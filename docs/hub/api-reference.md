@@ -76,7 +76,7 @@ Path/query keys ending in `Id` must be UUID-shaped. Invalid values fail as `INVA
 | Method/path | Access | Input | Result/behavior |
 |---|---|---|---|
 | `GET /api/health` | Public | none | `{ok:true}` or 503 `{ok:false,error:"DATABASE_UNAVAILABLE"}`; verifies DB, migration ledger, and required migration |
-| `GET /api/meta` | Public | none | protocol/package version, additive capabilities, and bounded provider availability; `campaign.rules_policy.v1` is present only when the new management surface is enabled |
+| `GET /api/meta` | Public | none | protocol/package version, additive capabilities, versioned `itemAwardTargets` support metadata, and bounded provider availability; `campaign.rules_policy.v1` is present only when the new management surface is enabled |
 | `POST /api/auth/invite-contexts` | Public, exact Origin, current protocol, 10/min | `{token,provider,returnTo}` | Validates a campaign invite and atomically creates one server-side context plus its bound OAuth transaction; returns `{authorizationUrl,retryToken}` and sets that transaction's signed correlation cookie |
 | `POST /api/auth/invite-contexts/retry` | Public, exact Origin, current protocol, 10/min | `{retryToken,provider,returnTo}` | After a consumed callback which did not commit admission, replaces the old context/transaction with a fresh same-provider pair and rotated opaque retry token |
 | `GET /auth/:provider/start` | Public, 10/min | concrete `github`, `discord`, or `google` route; query `returnTo?` | Creates a one-time durable transaction, sets signed correlation cookie, and redirects using the adapter's declared PKCE/nonce capabilities |
@@ -330,16 +330,16 @@ per-target grant/projection events, the optional stash invalidation, and the rec
 all. Exact retries replay the same ordered response without another debit or grant. Award responses and events
 contain only the bounded summary even though authoritative inventory retains the complete trusted item.
 Those returned/event/audit summaries are derived from the resolved authoritative item, so browser-supplied
-display metadata cannot disagree with the persisted object. Event and audit `sourceKind` identify the resolved
-authority; the response source continues to describe the normalized submitted command for retry identity.
+display metadata cannot disagree with the persisted object. Event, audit, and response `sourceKind` identify
+the resolved authority; retry identity remains the normalized command fingerprint and idempotency key.
 Before submission, the browser persists the exact award body, idempotency key, fingerprint, and 23-hour replay
 deadline in account/campaign-scoped session storage. After an outcome-uncertain failure or reload, it locks the
 item and recipient controls to that command and labels the only available submission action `Retry previous
 award`. Before the deadline it replays the exact command. Each committed `item.granted` event records the actor's
 command ID; that field is redacted from every other viewer. After the deadline, the browser never resubmits the
 expired key: it scans authoritative campaign history for that actor-only correlation. A match proves the atomic
-award committed and refreshes inventories; a complete scan with no match clears the old command but requires a
-new explicit submission; an incomplete or failed scan remains locked. The composer otherwise unlocks only after
+award committed and refreshes inventories; a complete scan with no match remains an unknown outcome and keeps
+the old command locked; an incomplete or failed scan remains locked. The composer otherwise unlocks only after
 a definitive failure or confirmed success, so it never presents editable award B while submission would replay
 retained award A.
 

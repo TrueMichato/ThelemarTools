@@ -11,8 +11,10 @@ import {
 	filterAwardItems,
 	getAwardCommandFingerprint,
 	getAwardItemSelectionKey,
+	getAwardRecoveryItem,
 	getOrStageAwardMutationDraft,
 	getAwardSourceRequest,
+	isPartyStashAwardCompatibilityError,
 	parseAwardMutationDraft,
 	resolveAwardItemSelection,
 	stageAwardMutationDraft,
@@ -316,6 +318,7 @@ describe("Hub item award presentation contract", () => {
 			fnNow: () => 1_000,
 			replayWindowMs: 23_000,
 		});
+
 		const fnGetSubmission = jest.fn(() => {
 			throw new Error("The refreshed form no longer has a selected item.");
 		});
@@ -341,6 +344,41 @@ describe("Hub item award presentation contract", () => {
 			idempotencyKey: originalIdempotencyKey,
 		});
 		expect(result.idempotencyKey).toBe(originalIdempotencyKey);
+	});
+
+	it("reconstructs the locked recovery presentation from the exact stash-destination draft", () => {
+		const request = {
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB", page: 5, weight: 1}},
+			target: {kind: "party_inventory"},
+			quantity: 7,
+			note: "Shared light",
+		};
+		expect(getAwardRecoveryItem(request)).toEqual({
+			name: "Torch",
+			source: "PHB",
+			page: 5,
+			weight: 1,
+			sourceKind: "catalog",
+		});
+	});
+
+	it("retains a party-stash retry after a compatibility rejection but keeps fresh invalid commands definitive", () => {
+		const request = {target: {kind: "party_inventory"}};
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request,
+			isRetry: true,
+		})).toBe(true);
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request,
+			isRetry: false,
+		})).toBe(false);
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request: {target: {kind: "characters", characterIds: ["a"]}},
+			isRetry: true,
+		})).toBe(false);
 	});
 
 	it("persists and validates the exact award command through its conservative replay deadline", () => {

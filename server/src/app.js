@@ -51,7 +51,11 @@ import {
 	getPublicExternalIdentity,
 	normalizeIdentityRetentionRequiredProviders,
 } from "./account-identities.js";
-import {HUB_PROTOCOL_VERSION} from "../../js/hub/hub-capabilities.js";
+import {
+	HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
+	HUB_ITEM_AWARD_TARGETS_VERSION,
+	HUB_PROTOCOL_VERSION,
+} from "../../js/hub/hub-capabilities.js";
 import crypto from "node:crypto";
 
 const {normalizeIP} = rateLimit;
@@ -761,9 +765,11 @@ export async function createHubApp ({
 
 	app.get("/api/meta", async () => ({
 		protocolVersion: HUB_PROTOCOL_VERSION,
+		itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters", "party_inventory"]},
 		appVersion: process.env.npm_package_version || null,
 		capabilities: [
 			HUB_CAPABILITY_ROLL_HISTORY,
+			HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 			AUTH_PROVIDER_REGISTRY_CAPABILITY,
 			ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 			...(config.isInviteAccountAdmissionEnabled ? [INVITE_ADMISSION_CAPABILITY] : []),
@@ -1239,10 +1245,12 @@ export async function createHubApp ({
 			csrfToken: getCsrfToken({csrfSecret: config.csrfSecret, sessionId: auth.session.id}),
 			capabilities: [
 				HUB_CAPABILITY_ROLL_HISTORY,
+				HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 				ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 				...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 				...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
 			],
+			itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters", "party_inventory"]},
 		};
 	});
 

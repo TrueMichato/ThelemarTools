@@ -51,6 +51,13 @@ The browser retains a failed attempt's key against that same normalized command 
 IDs. Incidental form controls and whitespace that normalize away cannot rotate the key, while any source,
 ordered-target, quantity, or note change must mint a new key before another request is sent.
 
+Party-stash destinations are an explicitly advertised protocol-6 capability: the server publishes
+`item_award.party_stash.v1` together with `itemAwardTargets.version === 1` and the supported target kinds from
+`/api/meta` and `/api/session`. A client must not show or stage that destination without both declarations.
+Legacy character-target request bodies remain valid. A restored uncertain stash draft remains locked with its
+exact body and key when a later server lacks the capability; a compatibility rejection does not prove that the
+earlier attempt did not execute.
+
 ### Item trust and normalization
 
 Catalog, recent, and campaign-item requests accept only this bounded summary:
@@ -108,8 +115,8 @@ across bundle changes and export/reload.
 The transaction:
 
 1. validates the actor, membership, targets, source summary, normalized quantity/note, and receipt;
-2. resolves catalog-like identities from trusted server-side content and rechecks campaign content policy
-   against the complete authoritative item;
+2. resolves catalog-like identities from trusted server-side content and rechecks source/edition campaign
+   content admission against the current policy, including party-inventory destinations;
 3. stages all character destination inventory merges, or one party-inventory stack merge, and removes stale
    character `data.carry` authority;
 4. stages the one optional stash debit;
@@ -118,13 +125,20 @@ The transaction:
 7. emits one `item.granted` fact followed by one `character.projection.invalidated` event for each character
    target in request order; a party-inventory destination emits no character grant facts;
 8. emits one final `party_inventory.invalidated` event when the stash changed;
-9. stores the response receipt and commits.
+9. emits an actor-only `item.award_committed` recovery fact for a stash destination, carrying only command
+   correlation, award id, resolved source kind, bounded item summary, destination kind, quantity, and note;
+10. stores the response receipt and commits.
 
 `item.granted` is visible only to the actor/DM policy and that character's owner. Its payload carries the shared
 `awardId`, deterministic target index/count, source kind, bounded note, and a safe projection of the granted
 entry. It deliberately omits entries/effects, provenance, custom metadata, and wrapper notes even though those
 fields remain in authoritative inventory. The batch audit is administrative evidence; there is no additional
 broad event exposing the recipient list.
+
+`party_inventory.invalidated` remains metadata-only for all members. The actor-only `item.award_committed`
+fact is the bounded recovery authority after the replay window; absence is unknown rather than proof that a
+command did not commit. Current DM/co-DM authorization remains required before exact receipt replay or
+recovery evidence is returned.
 
 ### Preview and live reconciliation
 

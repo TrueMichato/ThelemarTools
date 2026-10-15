@@ -112,6 +112,18 @@ export function buildAwardSuccessEvent ({result, events = []}) {
 	};
 }
 
+export function getAwardRecoveryItem (request) {
+	const source = request?.source;
+	if (!source || source.kind === "party_inventory" || !source.item) return null;
+	return {...source.item, sourceKind: source.kind};
+}
+
+export function isPartyStashAwardCompatibilityError ({error, request, isRetry}) {
+	return isRetry
+		&& request?.target?.kind === "party_inventory"
+		&& error?.status === 400;
+}
+
 export function buildStashAwardItems (partyInventory) {
 	return (Array.isArray(partyInventory?.inventory) ? partyInventory.inventory : [])
 		.map(entry => {

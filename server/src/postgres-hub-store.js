@@ -52,6 +52,7 @@ import {
 	assertCharacterCampaignContentMutation,
 	assertCampaignContentPolicyCatalog,
 	assertCampaignContentPolicyVersion,
+	assertCampaignItemCampaignContentAdmission,
 	assertNewCharacterCampaignContent,
 	pGetCampaignContentCatalog,
 	pGetCampaignContentEnforcement,
@@ -9455,6 +9456,7 @@ export class PostgresHubStore {
 			await client.query("BEGIN");
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey: commandIdempotencyKey});
 			if (prior) {
+				await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -9483,7 +9485,7 @@ export class PostgresHubStore {
 			}
 			const targetsById = new Map(targetResult.rows.map(row => [row.id, getCharacter(row)]));
 			const targetCharacters = (request.targetCharacterIds || []).map(characterId => targetsById.get(characterId));
-			const enforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
+			let enforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
 
 			let item;
 			let incomingEntry;
@@ -9530,6 +9532,21 @@ export class PostgresHubStore {
 				resolvedSourceKind = resolution.sourceKind;
 				validateCloudValue(authoritativeItem, {label: "Awarded item"});
 				item = getSafeItemSummary(authoritativeItem);
+				const currentEnforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
+				if (currentEnforcement.activeBrewBundleVersionId !== enforcement.activeBrewBundleVersionId) {
+					throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this item was awarded.`, {status: 409});
+				}
+				assertCampaignContentPolicyVersion({...currentEnforcement, rulesVersionId});
+				if (isPartyInventoryTarget) {
+					assertCampaignItemCampaignContentAdmission({
+						contentPolicy: currentEnforcement.contentPolicy,
+						contentCatalog: currentEnforcement.contentCatalog,
+						item: authoritativeItem,
+						rulesVersionId,
+						activeRulesVersionId: currentEnforcement.activeRulesVersionId,
+					});
+				}
+				enforcement = currentEnforcement;
 				incomingEntry = {item: authoritativeItem, quantity: request.quantity};
 			}
 			validateCloudValue(item, {label: "Awarded item"});
@@ -9647,6 +9664,26 @@ export class PostgresHubStore {
 					aggregateId: campaignId,
 					aggregateRevision: partyInventoryResponse.revision,
 					payload: {},
+				});
+				await this._pAppendEvent({
+					client,
+					campaignId,
+					actorAccountId: accountId,
+					type: "item.award_committed",
+					aggregateType: "campaign",
+					aggregateId: campaignId,
+					aggregateRevision: partyInventoryResponse.revision,
+					visibility: "explicit_accounts",
+					visibleAccountIds: [accountId],
+					payload: {
+						actorCommandId: commandIdempotencyKey.key,
+						awardId,
+						sourceKind: resolvedSourceKind,
+						target: {kind: "party_inventory"},
+						item: structuredClone(item),
+						quantity: request.quantity,
+						note: request.note,
+					},
 				});
 				if (request.source.kind === "party_inventory") {
 					await this._pCancelInsufficientStashRequests({

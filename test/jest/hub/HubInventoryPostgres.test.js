@@ -1441,9 +1441,16 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			}),
 		]));
 		const events = await store.pListVisibleEvents({accountId: dm.id, campaignId: campaign.id});
-		expect(events.at(-1)).toMatchObject({
+		expect(events.at(-2)).toMatchObject({
 			type: "party_inventory.invalidated",
 			aggregateRevision: after.revision,
+		});
+		expect(events.at(-1)).toMatchObject({
+			type: "item.award_committed",
+			payload: expect.objectContaining({
+				actorCommandId: `${prefix}-stash-award`,
+				target: {kind: "party_inventory"},
+			}),
 		});
 	});
 

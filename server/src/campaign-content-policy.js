@@ -7,6 +7,7 @@ import {
 	getCampaignContentPolicy,
 	getCharacterCampaignContentCompliance,
 	getCharacterCampaignContentMutationCompliance,
+	evaluateCampaignContentEntity,
 	isCampaignContentPolicyRestrictive,
 } from "../../js/hub/hub-content-policy.js";
 import {getCampaignRulesContentPolicy} from "../../js/hub/hub-campaign-rules.js";
@@ -322,6 +323,30 @@ export function assertCampaignContentPolicyVersion ({contentPolicy, activeRulesV
 		status: 409,
 		details: {activeRulesVersionId},
 	});
+}
+
+export function assertCampaignItemCampaignContentAdmission ({
+	contentPolicy,
+	item,
+	contentCatalog,
+	rulesVersionId,
+	activeRulesVersionId,
+}) {
+	assertCampaignContentPolicyVersion({contentPolicy, activeRulesVersionId, rulesVersionId});
+	const report = evaluateCampaignContentEntity({
+		contentPolicy,
+		entity: item,
+		kind: "item",
+		availableSources: contentCatalog.sources,
+		sourceEditions: contentCatalog.sourceEditions,
+	});
+	if (!report.isAllowed) {
+		throw new HubStoreError("CONTENT_POLICY_VIOLATION", `This item is not allowed by the active campaign policy.`, {
+			status: 409,
+			details: {report},
+		});
+	}
+	return report;
 }
 
 export function assertNewCharacterCampaignContent ({

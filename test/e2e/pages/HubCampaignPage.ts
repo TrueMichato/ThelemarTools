@@ -2786,6 +2786,58 @@ export class HubCampaignPage {
 		}
 	}
 
+	async awardCatalogItemToPartyStash ({
+		campaignId,
+		itemName,
+		source,
+		quantity,
+	}: {
+		campaignId: string;
+		itemName: string;
+		source: string;
+		quantity: number;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-item-source-catalog").click();
+		const search = this.page.locator("#campaign-item-search");
+		await search.fill(itemName);
+		const itemResults = this.page.locator("#campaign-item-results");
+		const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+		await expect(option).toBeAttached();
+		await itemResults.selectOption(await option.getAttribute("value") || "");
+		await this.page.locator("#campaign-item-use-selection").click();
+		const partyStashTarget = this.page.locator("input[name='itemAwardTarget'][value='party_inventory']");
+		await expect(partyStashTarget).toBeVisible();
+		await expect(partyStashTarget).toBeEnabled();
+		await partyStashTarget.check();
+		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
+		await expect(this.page.locator("#campaign-item-preview-summary"))
+			.toHaveText(`${quantity} × ${itemName} to the party stash.`);
+
+		const requestBodies: unknown[] = [];
+		const requestUrl = `**/api/campaigns/${campaignId}/item-awards`;
+		await this.page.route(requestUrl, async route => {
+			requestBodies.push(route.request().postDataJSON());
+			await route.continue();
+		});
+		try {
+			await this.page.locator("#campaign-item-form button[type='submit']").click();
+			await expect(this.page.locator("#campaign-item-form-status"))
+				.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
+		} finally {
+			await this.page.unroute(requestUrl);
+		}
+		expect(requestBodies).toEqual([expect.objectContaining({
+			source: {
+				kind: "catalog",
+				item: expect.objectContaining({name: itemName, source}),
+			},
+			target: {kind: "party_inventory"},
+			quantity,
+		})]);
+	}
+
 	async expectInsufficientSpellSlotSpend ({campaignId, characterName, level, amount}: {campaignId: string; characterName: string; level: number; amount: number}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();

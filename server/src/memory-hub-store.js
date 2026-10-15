@@ -53,6 +53,7 @@ import {
 	assertCharacterCampaignContentMutation,
 	assertCampaignContentPolicyCatalog,
 	assertCampaignContentPolicyVersion,
+	assertCampaignItemCampaignContentAdmission,
 	assertNewCharacterCampaignContent,
 	pGetCampaignContentCatalog,
 	pGetCampaignContentEnforcement,
@@ -6434,9 +6435,9 @@ export class MemoryHubStore {
 	}) {
 		const request = normalizeItemAwardRequest({source, target, targetCharacterIds, quantity, note});
 		const commandIdempotencyKey = getItemAwardIdempotencyKey({idempotencyKey, campaignId, request});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const prior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		let enforcement = await this._pGetCampaignContentEnforcement(campaignId);
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
 		if (resumedPrior) return resumedPrior;
@@ -6468,10 +6469,6 @@ export class MemoryHubStore {
 		let stagedPartyInventory = null;
 		let partyInventoryResponse = null;
 		let partyInventory = null;
-		if (isPartyInventoryTarget) {
-			partyInventory = this._getPartyInventory(campaignId);
-			partyInventoryResponse = {id: partyInventory.id, revision: partyInventory.revision + 1};
-		}
 		if (request.source.kind === "party_inventory") {
 			const sourcePartyInventory = this._partyInventories.get(campaignId);
 			if (!sourcePartyInventory) {
@@ -6526,12 +6523,25 @@ export class MemoryHubStore {
 				throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this item was awarded.`, {status: 409});
 			}
 			assertCampaignContentPolicyVersion({...currentEnforcement, rulesVersionId});
+			if (isPartyInventoryTarget) {
+				assertCampaignItemCampaignContentAdmission({
+					contentPolicy: currentEnforcement.contentPolicy,
+					contentCatalog: currentEnforcement.contentCatalog,
+					item: authoritativeItem,
+					rulesVersionId,
+					activeRulesVersionId: currentEnforcement.activeRulesVersionId,
+				});
+			}
 			enforcement = currentEnforcement;
 			targetCharacters = getTargetCharacters();
 			incomingEntry = {item: authoritativeItem, quantity: request.quantity};
 		}
 		validateCloudValue(item, {label: "Awarded item"});
 		assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});
+		if (isPartyInventoryTarget) {
+			partyInventory = this._getPartyInventory(campaignId);
+			partyInventoryResponse = {id: partyInventory.id, revision: partyInventory.revision + 1};
+		}
 		const stagedCharacters = targetCharacters.map((character, index) => {
 			const added = addAwardedEntryToCharacter({
 				container: character.data,
@@ -6647,6 +6657,25 @@ export class MemoryHubStore {
 				aggregateId: campaignId,
 				aggregateRevision: stagedPartyInventory.revision,
 				payload: {},
+			});
+			this._appendEvent({
+				campaignId,
+				actorAccountId: accountId,
+				type: "item.award_committed",
+				aggregateType: "campaign",
+				aggregateId: campaignId,
+				aggregateRevision: stagedPartyInventory.revision,
+				visibility: "explicit_accounts",
+				visibleAccountIds: [accountId],
+				payload: {
+					actorCommandId: commandIdempotencyKey.key,
+					awardId,
+					sourceKind: resolvedSourceKind,
+					target: {kind: "party_inventory"},
+					item: copy(item),
+					quantity: request.quantity,
+					note: request.note,
+				},
 			});
 			if (request.source.kind === "party_inventory") {
 				this._cancelInsufficientStashRequests({

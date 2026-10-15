@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
+import {CAMPAIGN_CONTENT_RULE_IDS} from "../../../js/hub/hub-content-policy.js";
 import {createHubApp} from "../../../server/src/app.js";
 import {
 	addAwardedEntryToCharacter,
@@ -435,6 +436,7 @@ describe("Campaign Hub item award domain", () => {
 			accountId: ctx.accounts.dm.id,
 			campaignId: ctx.campaign.id,
 		});
+
 		const result = await ctx.store.pAwardItems({
 			accountId: ctx.accounts.dm.id,
 			campaignId: ctx.campaign.id,
@@ -468,6 +470,97 @@ describe("Campaign Hub item award domain", () => {
 				aggregateId: ctx.campaign.id,
 				aggregateRevision: after.revision,
 			});
+		expect(ctx.store.getDomainEvents().filter(event => event.type === "item.award_committed").at(-1))
+			.toMatchObject({
+				visibility: "explicit_accounts",
+				visibleAccountIds: [ctx.accounts.dm.id],
+				payload: {
+					actorCommandId: "award-to-stash",
+					target: {kind: "party_inventory"},
+					item: {name: "Torch", source: "PHB"},
+					quantity: 3,
+				},
+			});
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(true);
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.playerA.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+	});
+
+	it("applies current source and edition admission to a stash destination", async () => {
+		const ctx = await pCreateStoreFixture();
+		const policy = createDefaultCampaignRulesPolicy();
+		policy.rules.find(rule => rule.id === CAMPAIGN_CONTENT_RULE_IDS.sources).parameters.sources = ["DMG"];
+		policy.rules.find(rule => rule.id === CAMPAIGN_CONTENT_RULE_IDS.editions).parameters.editions = ["2014"];
+		const created = await ctx.store.pCreateRulesVersion({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			schemaVersion: 1,
+			rules: policy,
+			idempotencyKey: "stash-policy-create",
+		});
+		await ctx.store.pActivateRulesVersion({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			rulesVersionId: created.rulesVersion.id,
+			idempotencyKey: "stash-policy-activate",
+		});
+		const before = structuredClone(ctx.store._partyInventories.get(ctx.campaign.id));
+		const auditCount = ctx.store.getAuditEntries().length;
+		const eventCount = ctx.store.getDomainEvents().length;
+		await expect(ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			rulesVersionId: created.rulesVersion.id,
+			idempotencyKey: "stash-policy-reject",
+		})).rejects.toMatchObject({code: "CONTENT_POLICY_VIOLATION"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id)).toEqual(before);
+		expect(ctx.store.getAuditEntries()).toHaveLength(auditCount);
+		expect(ctx.store.getDomainEvents()).toHaveLength(eventCount);
+	});
+
+	it("re-reads the current stash after distinct asynchronous awards resolve", async () => {
+		let resolveCount = 0;
+		let release;
+		const barrier = new Promise(resolve => { release = resolve; });
+		const ctx = await pCreateStoreFixture({
+			fnResolveAwardItem: async ({item}) => {
+				resolveCount++;
+				if (resolveCount === 2) release();
+				await (resolveCount < 2 ? barrier : Promise.resolve());
+				return structuredClone(item);
+			},
+		});
+		const first = ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 2,
+			idempotencyKey: "distinct-stash-a",
+		});
+		const second = ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Rope", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			idempotencyKey: "distinct-stash-b",
+		});
+		await Promise.all([first, second]);
+		const inventory = ctx.store._partyInventories.get(ctx.campaign.id).inventory;
+		expect(inventory).toEqual(expect.arrayContaining([
+			expect.objectContaining({item: {name: "Torch", source: "PHB"}, quantity: 2}),
+			expect.objectContaining({item: {name: "Rope", source: "PHB"}, quantity: 3}),
+		]));
+		expect(inventory).toHaveLength(2);
 	});
 
 	it("rejects a party-stash source with a party-stash destination before mutation", async () => {
@@ -1141,6 +1234,24 @@ describe("Campaign Hub item award domain", () => {
 		await expect(ctx.store.pAwardItems({...input, quantity: 3})).rejects.toMatchObject({code: "IDEMPOTENCY_KEY_REUSED"});
 	});
 
+	it("does not replay an award receipt after the DM loses the current role", async () => {
+		const ctx = await pCreateStoreFixture();
+		const input = {
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "role-fenced-award",
+		};
+		const first = await ctx.store.pAwardItems(input);
+		const membership = ctx.store._memberships.get(`${ctx.campaign.id}::${ctx.accounts.dm.id}`);
+		membership.role = "spectator";
+		await expect(ctx.store.pAwardItems(input)).rejects.toMatchObject({code: "FORBIDDEN"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id).inventory)
+			.toEqual([expect.objectContaining({item: first.source.item, quantity: 1})]);
+	});
+
 	it("rechecks the active rules version after asynchronous authoritative resolution", async () => {
 		let fnMarkResolutionStarted;
 		let fnReleaseResolution;
@@ -1258,6 +1369,7 @@ describe("Campaign Hub item award domain", () => {
 			"item.granted",
 			"character.projection.invalidated",
 			"party_inventory.invalidated",
+			"item.award_committed",
 			"transfer.cancelled",
 		]);
 		expect(awardEvents.at(-1).payload.reason).toBe("source_insufficient");

@@ -21,6 +21,7 @@ import {
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	isPartyStashAwardTargetSupported,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
 import {
@@ -58,7 +59,9 @@ import {
 	createGenerationFencedCatalogLoader,
 	filterAwardItems,
 	getAwardItemSelectionKey,
+	getAwardRecoveryItem,
 	getOrStageAwardMutationDraft,
+	isPartyStashAwardCompatibilityError,
 	parseAwardMutationDraft,
 	resolveAwardItemSelection,
 } from "./hub-item-award.js";
@@ -101,7 +104,7 @@ async function pFindAwardEventByCommandId ({campaignId, actorCommandId}) {
 			limit: 200,
 		});
 		const match = page.events.find(event =>
-			event.type === "item.granted"
+			["item.granted", "item.award_committed"].includes(event.type)
 			&& event.payload?.actorCommandId === actorCommandId);
 		if (match) return match;
 		if (!page.history?.hasMore) return null;
@@ -653,7 +656,13 @@ function setTransferProposalControls ({form, proposalRequest, characters, partyI
 	}
 }
 
-async function pInitItemAwardComposer ({context, partyInventory, targetCharacters, events = []}) {
+async function pInitItemAwardComposer ({
+	context,
+	partyInventory,
+	targetCharacters,
+	events = [],
+	isPartyStashSupported = false,
+}) {
 	const form = document.getElementById("campaign-item-form");
 	const tabs = [...document.querySelectorAll("[data-item-award-source]")];
 	const sourceKind = document.getElementById("campaign-item-source-kind");
@@ -674,6 +683,9 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const previewList = document.getElementById("campaign-item-preview-list");
 	const previewWarning = document.getElementById("campaign-item-preview-warning");
 	const targetControls = form ? [...form.querySelectorAll("input[name='itemAwardTarget']")] : [];
+	const partyStashTargetControl = targetControls.find(control => control.value === "party_inventory");
+	partyStashTargetControl?.closest("label")?.toggleAttribute("hidden", !isPartyStashSupported);
+	if (partyStashTargetControl) partyStashTargetControl.hidden = !isPartyStashSupported;
 	const targetsFieldset = targetsRoot?.closest("fieldset");
 	const submit = form?.querySelector("button[type='submit']");
 	if (!form || !sourceKind || !search || !results || !targetsRoot || !quantity || !note || !submit) {
@@ -685,6 +697,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			setEvents () {},
 			setPartyInventory () {},
 			setPending () {},
+			setRecoveryDraft () {},
 			setTargets () {},
 		};
 	}
@@ -703,6 +716,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	let visibleItems = [];
 	let activeSourceKind = "catalog";
 	let targetKind = "characters";
+	let isRecoveredUnsupportedPartyStash = false;
 	let isTargetSelectionInitialized = false;
 	const catalogRenderFence = createCatalogRenderFence({
 		getCatalogGeneration: () => catalogLoader.getGeneration(),
@@ -843,7 +857,9 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			return label;
 		}));
 		targetsStatus.textContent = targetKind === "party_inventory"
-			? "One authoritative party stash destination; no character recipient is selected."
+			? isRecoveredUnsupportedPartyStash
+				? "This saved award targets the party stash, but the current server does not advertise that destination. The original command remains locked and its outcome is unknown."
+				: "One authoritative party stash destination; no character recipient is selected."
 			: currentTargets.length
 				? `${selectedTargetIds.size} of ${currentTargets.length} eligible character${currentTargets.length === 1 ? "" : "s"} selected.`
 				: "No eligible campaign characters are available.";
@@ -1003,6 +1019,24 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			note.value = "";
 			noteCount.textContent = "0 / 500 characters";
 			void renderResults();
+			renderPreview();
+		},
+		setRecoveryDraft (draft) {
+			const request = draft?.request;
+			isRecoveredUnsupportedPartyStash = request?.target?.kind === "party_inventory" && !isPartyStashSupported;
+			const recoveredItem = getAwardRecoveryItem(request);
+			if (recoveredItem) {
+				selectedItem = recoveredItem;
+				sourceKind.value = recoveredItem.sourceKind;
+				selectionKey.value = getAwardItemSelectionKey(recoveredItem);
+				selectionSummary.textContent = `Selected: ${recoveredItem.name} · ${recoveredItem.source}`;
+			}
+			if (Number.isSafeInteger(request?.quantity)) quantity.value = `${request.quantity}`;
+			note.value = request?.note || "";
+			noteCount.textContent = `${note.value.length} / 500 characters`;
+			targetKind = request?.target?.kind === "party_inventory" ? "party_inventory" : "characters";
+			for (const control of targetControls) control.checked = control.value === targetKind;
+			renderTargets();
 			renderPreview();
 		},
 		setCampaignBrewContent (content) {
@@ -3657,7 +3691,13 @@ async function pInitCampaignForms ({
 	const dmScreenLink = document.getElementById("campaign-open-dm-screen");
 	if (dmScreenLink) dmScreenLink.href = `dmscreen.html?hubCampaign=${encodeURIComponent(campaignId)}`;
 	let partyInventory = null;
-	const itemAward = await pInitItemAwardComposer({context, partyInventory, targetCharacters, events});
+	const itemAward = await pInitItemAwardComposer({
+		context,
+		partyInventory,
+		targetCharacters,
+		events,
+		isPartyStashSupported: isPartyStashAwardTargetSupported(session),
+	});
 	const itemAwardForm = document.getElementById("campaign-item-form");
 	const itemAwardDraftStorageKey = getAwardDraftStorageKey({
 		accountId: session.account.id,
@@ -3682,6 +3722,7 @@ async function pInitCampaignForms ({
 		itemAwardForm._hubMutationKey = restoredAwardDraft.idempotencyKey;
 		itemAwardForm._hubMutationFingerprint = restoredAwardDraft.fingerprint;
 		itemAward.setPending(true, {isRetry: true});
+		itemAward.setRecoveryDraft(restoredAwardDraft);
 		setFormStatus({
 			formId: "campaign-item-form",
 			message: "The previous award outcome is unknown. Retry before the recovery deadline, or reconcile it from campaign history afterward.",
@@ -4265,8 +4306,10 @@ async function pInitCampaignForms ({
 		renderError(null);
 		let isAwardComplete = false;
 		let isAwardRetryRequired = false;
+		let isAwardRetry = false;
+		let awardSubmission = null;
 		try {
-			const isAwardRetry = !!form._hubAwardMutationDraft;
+			isAwardRetry = !!form._hubAwardMutationDraft;
 			const awardDraft = getOrStageAwardMutationDraft({
 				draft: form._hubAwardMutationDraft,
 				fnGetSubmission: () => itemAward.getSubmission(),
@@ -4298,21 +4341,22 @@ async function pInitCampaignForms ({
 					});
 					return;
 				}
-				clearAwardDraftState();
-				isAwardRetryRequired = false;
-				itemAward.setPending(false);
 				if (!committedEvent) {
 					setFormStatus({
 						formId,
-						message: "No committed award was found after the safe retry window. Review current inventories, then submit again to create a new command.",
+						message: "The award outcome is still unknown after the safe retry window. The original command remains locked; reconcile campaign history before retrying.",
+						isError: true,
 					});
 					return;
 				}
+				clearAwardDraftState();
+				isAwardRetryRequired = false;
+				itemAward.setPending(false);
 				itemAward.onSuccess({
 					awardId: committedEvent.payload.awardId,
 					source: {
 						kind: committedEvent.payload.sourceKind,
-						item: committedEvent.payload.entry?.item,
+						item: committedEvent.payload.entry?.item || committedEvent.payload.item,
 					},
 					targets: [],
 				});
@@ -4327,6 +4371,7 @@ async function pInitCampaignForms ({
 				return;
 			}
 			const submission = awardDraft.request;
+			awardSubmission = submission;
 			let result;
 			await pRunFormMutation({
 				form,
@@ -4388,16 +4433,23 @@ async function pInitCampaignForms ({
 				});
 			}
 		} catch (error) {
-			isAwardRetryRequired = isMutationOutcomeUncertain(error);
+			const isUnsupportedPartyStashRetry = isPartyStashAwardCompatibilityError({
+				error,
+				request: awardSubmission,
+				isRetry: isAwardRetry,
+			});
+			isAwardRetryRequired = isMutationOutcomeUncertain(error) || isUnsupportedPartyStashRetry;
 			if (!isAwardRetryRequired) {
 				clearAwardDraftState();
 				form._hubMutationKey = null;
 				form._hubMutationFingerprint = null;
 			}
 			if (!fnIsCurrent()) return;
-			const message = isAwardRetryRequired
-				? "The award outcome could not be confirmed. The original item and recipients are locked; retry the previous award to reconcile it safely."
-				: error instanceof HubApiError ? getErrorMessage(error) : error.message;
+			const message = isUnsupportedPartyStashRetry
+				? "The current server does not advertise party-stash awards. The earlier attempt remains unknown; keep the original command locked until it is reconciled on a compatible server."
+				: isAwardRetryRequired
+					? "The award outcome could not be confirmed. The original item and recipients are locked; retry the previous award to reconcile it safely."
+					: error instanceof HubApiError ? getErrorMessage(error) : error.message;
 			setFormStatus({formId, message, isError: true});
 			if (error instanceof HubApiError) renderError(error);
 		} finally {

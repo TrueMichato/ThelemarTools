@@ -69,7 +69,8 @@ describe("Hub durable GitHub registry flow", () => {
 		const response = await app.inject({method: "GET", url: "/api/meta"});
 		expect(response.json()).toEqual(expect.objectContaining({
 			protocolVersion: "6",
-			capabilities: ["character.roll_history.v1", "auth.provider_registry.v1", "campaign.active_context.v1"],
+			capabilities: ["character.roll_history.v1", "item_award.party_stash.v1", "auth.provider_registry.v1", "campaign.active_context.v1"],
+			itemAwardTargets: {version: 1, kinds: ["characters", "party_inventory"]},
 			authProviders: [{
 				slug: "github",
 				label: "GitHub",

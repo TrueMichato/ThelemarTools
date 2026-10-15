@@ -161,6 +161,15 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   reprojects the stored historical command outcome through the current audience/privacy mask without changing
   the receipt, command, event, or leg identities. Later workflow commands never replace the original outcome.
   Withdrawn authority receives not-found rather than a stale privileged response.
+- Party-stash award recovery uses a separate actor-only bounded event. It carries command correlation and the
+  resolved item summary needed to identify the committed command, but never the full authoritative inventory
+  document or recipient roster. A missing recovery event is treated as an unknown outcome; clients must not
+  mint a replacement command merely because the event search found no result, and exact receipt replay remains
+  subject to current DM/co-DM authorization after any receipt-lock wait.
+- Party-stash award controls are fail-closed on the additive `item_award.party_stash.v1` capability plus
+  `itemAwardTargets` version/kind metadata. A compatibility `400` while replaying a retained uncertain stash
+  command does not establish nonexecution; the exact body/key remain locked for recovery. Fresh invalid commands
+  still receive their normal definitive validation result.
 - PostgreSQL participant reads and replay projection acquire the seed-6 campaign advisory lock in shared mode
   before current membership and ascending character shares. Workflow/lifecycle writers use the exclusive form;
   privacy writes do not need it to append their campaign event. Readers hold no campaign row lock. This both
