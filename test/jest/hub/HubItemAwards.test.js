@@ -651,7 +651,7 @@ describe("Campaign Hub item award domain", () => {
 		const recentGrant = ctx.store.getDomainEvents()
 			.find(event => event.type === "item.granted" && event.payload.awardId === recent.awardId);
 		expect(recentGrant.payload.sourceKind).toBe("catalog");
-		expect(recent.source.kind).toBe("recent");
+		expect(recent.source.kind).toBe("catalog");
 	});
 
 	it("rejects an unprojectable authoritative item before mutating or consuming idempotency", async () => {

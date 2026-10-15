@@ -350,18 +350,18 @@
 									<input id="campaign-item-source-kind" name="sourceKind" type="hidden" value="catalog">
 									<input id="campaign-item-selection-key" name="selectionKey" type="hidden">
 									<div id="campaign-item-source-tabs" class="hub-item-award__tabs" role="tablist" aria-label="Item source">
-										<button id="campaign-item-source-catalog" class="hub-item-award__tab" type="button" role="tab" aria-selected="true" aria-controls="campaign-item-source-panel" data-item-award-source="catalog">Catalog</button>
+										<button id="campaign-item-source-catalog" class="hub-item-award__tab" type="button" role="tab" aria-selected="true" aria-controls="campaign-item-source-panel" data-item-award-source="catalog">All items</button>
 										<button id="campaign-item-source-recent" class="hub-item-award__tab" type="button" role="tab" aria-selected="false" aria-controls="campaign-item-source-panel" data-item-award-source="recent" tabindex="-1">Recent</button>
 										<button id="campaign-item-source-campaign" class="hub-item-award__tab" type="button" role="tab" aria-selected="false" aria-controls="campaign-item-source-panel" data-item-award-source="campaign_item" tabindex="-1">Campaign</button>
 										<button id="campaign-item-source-stash" class="hub-item-award__tab" type="button" role="tab" aria-selected="false" aria-controls="campaign-item-source-panel" data-item-award-source="party_inventory" tabindex="-1">Party stash</button>
 									</div>
 									<div id="campaign-item-source-panel" class="hub-item-award__source" role="tabpanel" aria-labelledby="campaign-item-source-catalog">
-										<label id="campaign-item-search-label" class="hub-label" for="campaign-item-search">Search the item catalog</label>
+										<label id="campaign-item-search-label" class="hub-label" for="campaign-item-search">Search catalog, recent awards, or campaign items</label>
 										<input id="campaign-item-search" class="hub-input" name="itemSearch" type="search" autocomplete="off" placeholder="Type at least 2 characters">
 										<label class="hub-label" for="campaign-item-results">Matching items</label>
 										<select id="campaign-item-results" class="hub-input hub-item-award__results" name="itemResult" autocomplete="off" size="7" aria-describedby="campaign-item-results-status"></select>
 										<div class="hub-item-award__selection-controls">
-											<p id="campaign-item-results-status" class="hub-form-hint" role="status" aria-live="polite">Type at least 2 characters to load and search the catalog.</p>
+											<p id="campaign-item-results-status" class="hub-form-hint" role="status" aria-live="polite">Type at least 2 characters to search all trusted item sources.</p>
 											<button id="campaign-item-use-selection" class="hub-button" type="button" disabled>Use selected item</button>
 										</div>
 									</div>

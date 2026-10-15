@@ -4,6 +4,7 @@ import {
 	buildAwardPreview,
 	buildAwardSuccessEvent,
 	buildRecentAwardItems,
+	buildUnifiedAwardItems,
 	buildStashAwardItems,
 	createCatalogRenderFence,
 	createGenerationFencedCatalogLoader,
@@ -119,6 +120,22 @@ describe("Hub item award presentation contract", () => {
 		];
 		expect(filterAwardItems({items, query: "l", isQueryRequired: true})).toEqual([]);
 		expect(filterAwardItems({items, query: "mo"})).toEqual([{name: "Moon Blade", source: "TGTT"}]);
+	});
+
+	it("unifies catalog, recent, and campaign-item choices without retaining legacy ambiguous duplicates", () => {
+		expect(buildUnifiedAwardItems({
+			catalog: [
+				{name: "Campaign Harp", source: "TST", sourceKind: "campaign_item", weight: 2},
+				{name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1},
+			],
+			events: [
+				{sequence: 4, type: "item.granted", payload: {sourceKind: "recent", entry: {item: {name: "Torch", source: "PHB", weight: 9}}}},
+				{sequence: 3, type: "item.granted", payload: {sourceKind: "catalog", entry: {item: {name: "Torch", source: "PHB", weight: 1}}}},
+			],
+		})).toEqual([
+			{name: "Campaign Harp", source: "TST", sourceKind: "campaign_item", weight: 2},
+			{name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1},
+		]);
 	});
 
 	it("resolves a selected catalog option by stable identity across a projection refresh", () => {

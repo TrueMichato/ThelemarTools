@@ -6565,7 +6565,7 @@ export class MemoryHubStore {
 
 		const response = {
 			awardId,
-			source: {kind: request.source.kind, item: copy(item)},
+			source: {kind: resolvedSourceKind, item: copy(item)},
 			quantity: request.quantity,
 			note: request.note,
 			targets: stagedCharacters.map(({index, character, entry}) => ({

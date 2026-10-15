@@ -308,7 +308,7 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			idempotencyKey: `${prefix}-recent-authority`,
 		});
 
-		expect(result.source.kind).toBe("recent");
+		expect(result.source.kind).toBe("catalog");
 		const event = (await pool.query(`
 			SELECT payload
 			FROM hub.domain_events

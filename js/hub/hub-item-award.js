@@ -87,6 +87,17 @@ export function buildRecentAwardItems (events = []) {
 	return [...byUid.values()];
 }
 
+export function buildUnifiedAwardItems ({catalog = [], events = []} = {}) {
+	const byUid = new Map();
+	for (const item of [...catalog, ...buildRecentAwardItems(events)]) {
+		const uid = getItemUid(item);
+		if (!uid) continue;
+		if (!byUid.has(uid)) byUid.set(uid, item);
+	}
+	return [...byUid.values()]
+		.sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
+}
+
 export function buildAwardSuccessEvent ({result, events = []}) {
 	const awarded = result?.source?.item;
 	if (!awarded) return null;

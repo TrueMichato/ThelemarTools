@@ -9569,7 +9569,7 @@ export class PostgresHubStore {
 			const awardId = crypto.randomUUID();
 			const response = {
 				awardId,
-				source: {kind: request.source.kind, item: structuredClone(item)},
+				source: {kind: resolvedSourceKind, item: structuredClone(item)},
 				quantity: request.quantity,
 				note: request.note,
 				targets: updatedTargets.map(({index, character, entry}) => ({

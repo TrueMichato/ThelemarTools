@@ -52,6 +52,7 @@ import {
 	buildAwardPreview,
 	buildAwardSuccessEvent,
 	buildRecentAwardItems,
+	buildUnifiedAwardItems,
 	buildStashAwardItems,
 	createCatalogRenderFence,
 	createGenerationFencedCatalogLoader,
@@ -698,6 +699,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	let currentTargets = targetCharacters;
 	let currentEvents = events;
 	let visibleItems = [];
+	let activeSourceKind = "catalog";
 	let isTargetSelectionInitialized = false;
 	const catalogRenderFence = createCatalogRenderFence({
 		getCatalogGeneration: () => catalogLoader.getGeneration(),
@@ -733,11 +735,11 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 
 	const getSourceItems = () => {
 		const catalog = catalogLoader.getCatalog();
-		switch (sourceKind.value) {
+		switch (activeSourceKind) {
 			case "recent": return buildRecentAwardItems(currentEvents);
 			case "campaign_item": return (catalog || []).filter(item => item.sourceKind === "campaign_item");
 			case "party_inventory": return buildStashAwardItems(currentPartyInventory);
-			default: return (catalog || []).filter(item => item.sourceKind === "catalog");
+			default: return buildUnifiedAwardItems({catalog: catalog || [], events: currentEvents});
 		}
 	};
 
@@ -837,8 +839,8 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const renderResults = async () => {
 		const isCurrentRender = catalogRenderFence.begin();
 		const previousSelectionKey = results.value;
-		const isCatalogSource = ["catalog", "campaign_item"].includes(sourceKind.value);
-		if (isCatalogSource && (sourceKind.value === "campaign_item" || search.value.trim().length >= 2)) {
+		const isCatalogSource = ["catalog", "campaign_item"].includes(activeSourceKind);
+		if (isCatalogSource && (activeSourceKind === "campaign_item" || search.value.trim().length >= 2)) {
 			try {
 				await pEnsureCatalog();
 			} catch (error) {
@@ -853,13 +855,19 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		visibleItems = filterAwardItems({
 			items: getSourceItems(),
 			query: search.value,
-			isQueryRequired: sourceKind.value === "catalog",
+			isQueryRequired: activeSourceKind === "catalog",
 		});
 		results.replaceChildren(...visibleItems.map(item => {
 			const option = document.createElement("option");
 			option.value = getAwardItemSelectionKey(item);
 			const amount = item.sourceKind === "party_inventory" ? ` · ${item.availableQuantity} available` : "";
-			option.textContent = `${item.name} — ${item.source}${amount}`;
+			const sourceLabel = {
+				catalog: "catalog",
+				recent: "recent",
+				campaign_item: "campaign",
+				party_inventory: "party stash",
+			}[item.sourceKind] || "item";
+			option.textContent = `${item.name} — ${item.source} · ${sourceLabel}${amount}`;
 			option._hubAwardItem = item;
 			return option;
 		}));
@@ -867,10 +875,10 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			results.value = previousSelectionKey;
 		}
 		useSelection.disabled = !visibleItems.length;
-		if (sourceKind.value === "catalog" && search.value.trim().length < 2) {
-			resultsStatus.textContent = "Type at least 2 characters to load and search the catalog.";
+		if (activeSourceKind === "catalog" && search.value.trim().length < 2) {
+			resultsStatus.textContent = "Type at least 2 characters to load and search all trusted item sources.";
 		} else if (!visibleItems.length) {
-			resultsStatus.textContent = `No ${tabs.find(tab => tab.dataset.itemAwardSource === sourceKind.value)?.textContent.toLowerCase() || ""} items match this search.`;
+			resultsStatus.textContent = `No ${tabs.find(tab => tab.dataset.itemAwardSource === activeSourceKind)?.textContent.toLowerCase() || ""} items match this search.`;
 		} else {
 			resultsStatus.textContent = `${visibleItems.length}${visibleItems.length === 100 ? "+" : ""} matching item${visibleItems.length === 1 ? "" : "s"}.`;
 		}
@@ -892,12 +900,14 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		});
 		if (!item) return;
 		selectedItem = item;
+		sourceKind.value = item.sourceKind;
 		selectionKey.value = getAwardItemSelectionKey(item);
 		selectionSummary.textContent = `Selected: ${item.name} · ${item.source}${item.sourceKind === "party_inventory" ? ` · ${item.availableQuantity} in the party stash` : ""}`;
 		renderPreview();
 	};
 
 	const setSource = async (nextSource, {isFocusSearch = true} = {}) => {
+		activeSourceKind = nextSource;
 		sourceKind.value = nextSource;
 		clearSelection();
 		search.value = "";
@@ -909,7 +919,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		const activeTab = tabs.find(tab => tab.dataset.itemAwardSource === nextSource);
 		panel?.setAttribute("aria-labelledby", activeTab?.id || "");
 		const labels = {
-			catalog: ["Search the item catalog", "Type at least 2 characters"],
+			catalog: ["Search catalog, recent awards, or campaign items", "Type at least 2 characters"],
 			recent: ["Search recent awards", "Search by item name or source"],
 			campaign_item: ["Search campaign items", "Search published campaign items"],
 			party_inventory: ["Search the party stash", "Search shared item stacks"],
@@ -976,7 +986,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		setCampaignBrewContent (content) {
 			if (isRetryPending) return;
 			catalogLoader.setCampaignBrewContent(content);
-			if (["catalog", "campaign_item"].includes(sourceKind.value)) {
+			if (["catalog", "campaign_item"].includes(activeSourceKind)) {
 				if (sourceKind.value === "campaign_item" || selectedItem?.sourceKind === "campaign_item") clearSelection();
 				void renderResults();
 			}
@@ -984,12 +994,12 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		setEvents (nextEvents) {
 			if (isRetryPending) return;
 			currentEvents = nextEvents;
-			if (sourceKind.value === "recent") void renderResults();
+			if (activeSourceKind === "recent" || activeSourceKind === "catalog") void renderResults();
 		},
 		setPartyInventory (nextPartyInventory) {
 			if (isRetryPending) return;
 			currentPartyInventory = nextPartyInventory;
-			if (sourceKind.value === "party_inventory") {
+			if (activeSourceKind === "party_inventory") {
 				const refreshedSelection = selectedItem?.sourceKind === "party_inventory"
 					? buildStashAwardItems(currentPartyInventory).find(item => item.entryId === selectedItem.entryId)
 					: null;
