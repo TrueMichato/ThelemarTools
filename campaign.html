@@ -368,12 +368,16 @@
 									<p id="campaign-item-selection-summary" class="hub-item-award__selected" role="status">No item selected.</p>
 									<div class="hub-item-award__columns">
 										<fieldset class="hub-item-award__targets">
-											<legend>Recipients</legend>
+											<legend>Destination</legend>
+											<div class="hub-item-award__destination-list">
+												<label><input type="radio" name="itemAwardTarget" value="characters" checked> Characters</label>
+												<label><input type="radio" name="itemAwardTarget" value="party_inventory"> Party stash</label>
+											</div>
 											<div id="campaign-item-targets" class="hub-item-award__target-list"></div>
 											<p id="campaign-item-targets-status" class="hub-form-hint">Select one or more eligible campaign characters.</p>
 										</fieldset>
 										<div class="hub-item-award__details">
-											<label class="hub-label" for="campaign-item-quantity">Quantity for each recipient</label>
+											<label class="hub-label" for="campaign-item-quantity">Quantity</label>
 											<input id="campaign-item-quantity" class="hub-input" name="quantity" type="number" inputmode="numeric" min="1" max="100000" step="1" value="1" autocomplete="off" required>
 											<label class="hub-label" for="campaign-item-note">Award note (optional)</label>
 											<textarea id="campaign-item-note" class="hub-input hub-item-award__note" name="note" maxlength="500" rows="3" placeholder="Why the party received this item"></textarea>

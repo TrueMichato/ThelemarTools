@@ -429,6 +429,65 @@ describe("Campaign Hub item award domain", () => {
 		expect(playerGrant.payload).not.toHaveProperty("actorCommandId");
 	});
 
+	it("awards a catalog item atomically to the authoritative party stash", async () => {
+		const ctx = await pCreateStoreFixture();
+		const before = await ctx.store.pGetPartyInventory({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		});
+		const result = await ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+			idempotencyKey: "award-to-stash",
+		});
+
+		expect(result).toMatchObject({
+			awardId: expect.any(String),
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+			partyInventory: {id: before.id, revision: before.revision + 1},
+		});
+		const after = await ctx.store.pGetPartyInventory({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		});
+		expect(after.inventory).toEqual([
+			expect.objectContaining({
+				item: {name: "Torch", source: "PHB"},
+				quantity: 3,
+			}),
+		]);
+		expect(ctx.store.getDomainEvents().filter(event => event.type === "party_inventory.invalidated").at(-1))
+			.toMatchObject({
+				aggregateId: ctx.campaign.id,
+				aggregateRevision: after.revision,
+			});
+	});
+
+	it("rejects a party-stash source with a party-stash destination before mutation", async () => {
+		const ctx = await pCreateStoreFixture();
+		const before = structuredClone(ctx.store._partyInventories.get(ctx.campaign.id));
+		const auditCount = ctx.store.getAuditEntries().length;
+		const eventCount = ctx.store.getDomainEvents().length;
+		await expect(ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "party_inventory", entryId: "missing"},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "stash-to-stash",
+		})).rejects.toMatchObject({code: "ITEM_AWARD_INVALID"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id)).toEqual(before);
+		expect(ctx.store.getAuditEntries()).toHaveLength(auditCount);
+		expect(ctx.store.getDomainEvents()).toHaveLength(eventCount);
+	});
+
 	it("persists trusted campaign-item metadata while keeping command and event summaries bounded", async () => {
 		const ctx = await pCreateStoreFixture({fnResolveAwardItem: resolveItemAward});
 		const authoritativeItem = {
@@ -1695,6 +1754,7 @@ describe("POST /api/campaigns/:campaignId/item-awards", () => {
 		["negative metadata", body => ({...body, source: {...body.source, item: {...body.source.item, weight: -1}}})],
 		["string metadata", body => ({...body, source: {...body.source, item: {...body.source.item, weight: "1"}}})],
 		["unsafe edition", body => ({...body, source: {...body.source, item: {...body.source.item, edition: "2014"}}})],
+		["ambiguous destination fields", body => ({...body, target: {kind: "party_inventory"}})],
 		["duplicate target", body => ({...body, targetCharacterIds: [body.targetCharacterIds[0], body.targetCharacterIds[0]]})],
 		["no targets", body => ({...body, targetCharacterIds: []})],
 		["too many targets", body => ({...body, targetCharacterIds: Array.from({length: 51}, () => crypto.randomUUID())})],
@@ -1730,7 +1790,29 @@ describe("POST /api/campaigns/:campaignId/item-awards", () => {
 			headers: getHeaders(ctx.dm),
 			payload: {item: {name: "Potion", source: "DMG", entries: ["arbitrary"]}, quantity: 2},
 		});
+
 		expect(rejected.statusCode).toBe(400);
 		expect(rejected.json()).toEqual({error: "INVALID_REQUEST"});
+	});
+
+	it("accepts an atomic party-stash destination through the award route", async () => {
+		const ctx = await pSetupRouteFixture();
+		const response = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${ctx.campaign.id}/item-awards`,
+			headers: getHeaders(ctx.dm),
+			payload: {
+				source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+				target: {kind: "party_inventory"},
+				quantity: 2,
+				note: "Shared light",
+			},
+		});
+		expect(response.statusCode).toBe(200);
+		expect(response.json()).toMatchObject({
+			target: {kind: "party_inventory"},
+			targets: [],
+			partyInventory: {id: expect.any(String), revision: 2},
+		});
 	});
 });

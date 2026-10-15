@@ -2586,7 +2586,12 @@ export class HubCampaignPage {
 		await expect(catalogTab).toBeFocused();
 		const search = this.page.locator("#campaign-item-search");
 		await search.fill(itemName);
-		await this.page.locator("#campaign-item-results").selectOption({label: `${itemName} — ${source}`});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const matchingOption = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+		await expect(matchingOption).toBeAttached();
+		const optionValue = await matchingOption.getAttribute("value");
+		if (!optionValue) throw new Error(`No selectable award option was found for ${itemName} — ${source}.`);
+		await itemResults.selectOption(optionValue);
 		await beforeUseSelection?.();
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText(`${itemName} · ${source}`);

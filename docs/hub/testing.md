@@ -919,6 +919,8 @@ See [CI and provenance](ci-and-provenance.md) for job ownership, test-auth bound
   independently reserved whole stacks, stash conservation under contention, memory/PostgreSQL parity, carry
   invalidation, stable audit/event/projection ordering,
   privacy-safe preview states, normalized retry identity, legacy-summary Character Sheet rehydration, trusted
+  party-stash destination awards (including stack merge, metadata custody, no-character-event ordering, invalid
+  same-stash source, and atomic rollback),
   focus/weapon hydration across quantity-only authoritative changes, custom-item metadata preservation, raw
   patch-value rematerialization, and open-sheet authoritative reconciliation. A complete generated-artifact
   equality test prevents the browser

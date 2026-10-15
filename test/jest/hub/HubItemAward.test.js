@@ -243,6 +243,27 @@ describe("Hub item award presentation contract", () => {
 		expect(getAwardCommandFingerprint(reordered)).not.toBe(getAwardCommandFingerprint(first));
 	});
 
+	it("builds a party-stash destination and rejects a same-stash source", () => {
+		const selectedItem = {name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1};
+		const submission = buildAwardSubmission({
+			selectedItem,
+			targetKind: "party_inventory",
+			quantity: "3",
+			note: "  Shared light  ",
+		});
+		expect(submission).toEqual({
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB", weight: 1}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+		});
+		expect(() => buildAwardSubmission({
+			selectedItem: {...selectedItem, sourceKind: "party_inventory", entryId: "stash-entry"},
+			targetKind: "party_inventory",
+			quantity: 1,
+		})).toThrow(/catalog or campaign item/i);
+	});
+
 	it("replays the exact staged award request across projection reorder or removal", () => {
 		const selectedItem = {name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1};
 		const targets = [

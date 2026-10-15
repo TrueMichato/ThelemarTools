@@ -134,7 +134,7 @@ export function normalizeItemAwardQuantity (quantity) {
 	return quantity;
 }
 
-export function normalizeItemAwardRequest ({source, targetCharacterIds, quantity, note = null}) {
+export function normalizeItemAwardRequest ({source, target, targetCharacterIds, quantity, note = null}) {
 	assertExactKeys(source, ["kind", "item", "entryId"], "Award source");
 	if (!ITEM_AWARD_SOURCE_KINDS.includes(source.kind)) throwItemAwardInvalid(`Award source kind is unsupported.`);
 	let normalizedSource;
@@ -148,15 +148,38 @@ export function normalizeItemAwardRequest ({source, targetCharacterIds, quantity
 		assertExactKeys(source, ["kind", "item"], "Catalog award source");
 		normalizedSource = {kind: source.kind, item: normalizeSafeItemSummary(source.item)};
 	}
-	if (!Array.isArray(targetCharacterIds) || !targetCharacterIds.length || targetCharacterIds.length > 50) {
-		throwItemAwardInvalid(`Award targets must contain between 1 and 50 characters.`);
-	}
 	const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-	if (targetCharacterIds.some(id => typeof id !== "string" || !uuidPattern.test(id))) {
-		throwItemAwardInvalid(`Award targets must be valid character IDs.`);
+	let normalizedTarget;
+	if (target != null && targetCharacterIds !== undefined) {
+		throwItemAwardInvalid(`Provide either target or targetCharacterIds, not both.`);
 	}
-	if (new Set(targetCharacterIds).size !== targetCharacterIds.length) {
-		throwItemAwardInvalid(`Award targets must be unique.`);
+	if (target != null) {
+		assertExactKeys(target, ["kind", "characterIds"], "Award target");
+		if (target.kind === "party_inventory") {
+			if (Object.hasOwn(target, "characterIds")) throwItemAwardInvalid(`Party-inventory targets cannot include character IDs.`);
+			if (source.kind === "party_inventory") throwItemAwardInvalid(`Party-inventory awards cannot move an item within the same stash.`);
+			normalizedTarget = {kind: "party_inventory"};
+		} else if (target.kind === "characters") {
+			if (!Array.isArray(target.characterIds)) throwItemAwardInvalid(`Character targets must contain character IDs.`);
+			normalizedTarget = {kind: "characters", characterIds: [...target.characterIds]};
+		} else {
+			throwItemAwardInvalid(`Award target kind is unsupported.`);
+		}
+	} else {
+		normalizedTarget = {kind: "characters", characterIds: targetCharacterIds};
+	}
+	if (!Array.isArray(normalizedTarget.characterIds)) {
+		if (normalizedTarget.kind !== "party_inventory") throwItemAwardInvalid(`Award targets must contain between 1 and 50 characters.`);
+	} else {
+		if (!normalizedTarget.characterIds.length || normalizedTarget.characterIds.length > 50) {
+			throwItemAwardInvalid(`Award targets must contain between 1 and 50 characters.`);
+		}
+		if (normalizedTarget.characterIds.some(id => typeof id !== "string" || !uuidPattern.test(id))) {
+			throwItemAwardInvalid(`Award targets must be valid character IDs.`);
+		}
+		if (new Set(normalizedTarget.characterIds).size !== normalizedTarget.characterIds.length) {
+			throwItemAwardInvalid(`Award targets must be unique.`);
+		}
 	}
 	normalizeItemAwardQuantity(quantity);
 	if (note != null && (typeof note !== "string" || note.length > 500)) {
@@ -164,7 +187,9 @@ export function normalizeItemAwardRequest ({source, targetCharacterIds, quantity
 	}
 	return {
 		source: normalizedSource,
-		targetCharacterIds: [...targetCharacterIds],
+		...(normalizedTarget.kind === "characters"
+			? {targetCharacterIds: normalizedTarget.characterIds}
+			: {target: normalizedTarget}),
 		quantity,
 		note,
 	};

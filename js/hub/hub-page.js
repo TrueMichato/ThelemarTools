@@ -673,6 +673,8 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const previewSummary = document.getElementById("campaign-item-preview-summary");
 	const previewList = document.getElementById("campaign-item-preview-list");
 	const previewWarning = document.getElementById("campaign-item-preview-warning");
+	const targetControls = form ? [...form.querySelectorAll("input[name='itemAwardTarget']")] : [];
+	const targetsFieldset = targetsRoot?.closest("fieldset");
 	const submit = form?.querySelector("button[type='submit']");
 	if (!form || !sourceKind || !search || !results || !targetsRoot || !quantity || !note || !submit) {
 		return {
@@ -700,6 +702,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	let currentEvents = events;
 	let visibleItems = [];
 	let activeSourceKind = "catalog";
+	let targetKind = "characters";
 	let isTargetSelectionInitialized = false;
 	const catalogRenderFence = createCatalogRenderFence({
 		getCatalogGeneration: () => catalogLoader.getGeneration(),
@@ -751,7 +754,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const getSelectedTargets = () => currentTargets.filter(target => selectedTargetIds.has(getProjectionId(target)));
 
 	const renderPreview = () => {
-		const selectedTargets = getSelectedTargets();
+		const selectedTargets = targetKind === "characters" ? getSelectedTargets() : [];
 		const perTargetQuantity = Number(quantity.value);
 		const preview = buildAwardPreview({
 			targets: selectedTargets,
@@ -769,17 +772,24 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			return item;
 		}));
 		const requiredFromStash = selectedItem?.sourceKind === "party_inventory"
-			? perTargetQuantity * selectedTargets.length
+			? perTargetQuantity * (targetKind === "party_inventory" ? 1 : selectedTargets.length)
 			: 0;
 		const isQuantityValid = Number.isSafeInteger(perTargetQuantity) && perTargetQuantity >= 1 && perTargetQuantity <= 100000;
 		const isStashInsufficient = requiredFromStash > (selectedItem?.availableQuantity || 0);
+		const isInvalidStashDestination = targetKind === "party_inventory" && selectedItem?.sourceKind === "party_inventory";
 		quantity.toggleAttribute("aria-invalid", !isQuantityValid || isStashInsufficient);
-		if (!selectedItem || !selectedTargets.length) {
-			previewSummary.textContent = "Choose an item and at least one recipient to preview this award.";
+		if (!selectedItem || (targetKind === "characters" && !selectedTargets.length)) {
+			previewSummary.textContent = targetKind === "party_inventory"
+				? "Choose an item to preview this award to the party stash."
+				: "Choose an item and at least one recipient to preview this award.";
 		} else {
-			previewSummary.textContent = `${perTargetQuantity || 0} × ${selectedItem.name} for ${selectedTargets.length} recipient${selectedTargets.length === 1 ? "" : "s"}.`;
+			previewSummary.textContent = targetKind === "party_inventory"
+				? `${perTargetQuantity || 0} × ${selectedItem.name} to the party stash.`
+				: `${perTargetQuantity || 0} × ${selectedItem.name} for ${selectedTargets.length} recipient${selectedTargets.length === 1 ? "" : "s"}.`;
 		}
-		if (isStashInsufficient) {
+		if (isInvalidStashDestination) {
+			previewWarning.textContent = "A party stash stack cannot be awarded back to the same party stash.";
+		} else if (isStashInsufficient) {
 			previewWarning.textContent = `The party stash has ${selectedItem.availableQuantity}; this award needs ${requiredFromStash}. Nothing will move unless the full batch is available.`;
 		} else if (preview.rows.some(row => row.state === "lower_bound")) {
 			previewWarning.textContent = "At least one carry total is a lower bound. The server will not block this advisory award.";
@@ -791,13 +801,16 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 				: "";
 		}
 		submit.disabled = !selectedItem
-			|| !selectedTargets.length
+			|| (targetKind === "characters" && !selectedTargets.length)
 			|| !isQuantityValid
 			|| isStashInsufficient
+			|| isInvalidStashDestination
 			|| preview.isPolicyBlocked;
 	};
 
 	const renderTargets = () => {
+		targetsFieldset?.toggleAttribute("data-party-inventory-target", targetKind === "party_inventory");
+		targetsRoot.hidden = targetKind === "party_inventory";
 		const availableIds = new Set(currentTargets.map(getProjectionId));
 		for (const id of [...selectedTargetIds]) {
 			if (!availableIds.has(id)) selectedTargetIds.delete(id);
@@ -829,9 +842,11 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			label.append(checkbox, text);
 			return label;
 		}));
-		targetsStatus.textContent = currentTargets.length
-			? `${selectedTargetIds.size} of ${currentTargets.length} eligible character${currentTargets.length === 1 ? "" : "s"} selected.`
-			: "No eligible campaign characters are available.";
+		targetsStatus.textContent = targetKind === "party_inventory"
+			? "One authoritative party stash destination; no character recipient is selected."
+			: currentTargets.length
+				? `${selectedTargetIds.size} of ${currentTargets.length} eligible character${currentTargets.length === 1 ? "" : "s"} selected.`
+				: "No eligible campaign characters are available.";
 		renderPreview();
 		applyPendingControlState();
 	};
@@ -955,6 +970,12 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	useSelection.addEventListener("click", applySelection);
 	quantity.addEventListener("input", renderPreview);
 	note.addEventListener("input", () => noteCount.textContent = `${note.value.length} / 500 characters`);
+	for (const control of targetControls) {
+		control.addEventListener("change", () => {
+			targetKind = control.value;
+			renderTargets();
+		});
+	}
 	renderTargets();
 	await setSource("catalog", {isFocusSearch: false});
 
@@ -967,6 +988,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 				selectedItem,
 				targets: currentTargets,
 				selectedTargetIds,
+				targetKind,
 				quantity: quantity.value,
 				note: note.value,
 			});
@@ -4326,7 +4348,9 @@ async function pInitCampaignForms ({
 				itemAward.onSuccess(result);
 				setFormStatus({
 					formId,
-					message: `${submission.quantity} × ${result.source.item.name} awarded to ${result.targets.length} character${result.targets.length === 1 ? "" : "s"}.`,
+					message: result.target?.kind === "party_inventory"
+						? `${submission.quantity} × ${result.source.item.name} awarded to the party stash.`
+						: `${submission.quantity} × ${result.source.item.name} awarded to ${result.targets.length} character${result.targets.length === 1 ? "" : "s"}.`,
 				});
 			};
 			const deferAwardCompletionUi = ({isApplySuccessUi = false} = {}) => {

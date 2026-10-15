@@ -166,6 +166,7 @@ export function buildAwardSubmission ({
 	selectedItem,
 	targets = [],
 	selectedTargetIds = [],
+	targetKind = "characters",
 	quantity,
 	note = "",
 } = {}) {
@@ -175,24 +176,28 @@ export function buildAwardSubmission ({
 		.filter(characterId => selectedIds.has(characterId));
 	const parsedQuantity = Number(quantity);
 	if (!selectedItem) throw new Error("Choose an item before awarding it.");
-	if (!targetCharacterIds.length) throw new Error("Choose at least one recipient.");
+	if (targetKind === "characters" && !targetCharacterIds.length) throw new Error("Choose at least one recipient.");
+	if (!["characters", "party_inventory"].includes(targetKind)) throw new Error("Choose a valid award destination.");
+	if (targetKind === "party_inventory" && selectedItem.sourceKind === "party_inventory") {
+		throw new Error("Choose a catalog or campaign item when awarding to the party stash.");
+	}
 	if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > 100000) {
-		throw new Error("Enter a whole quantity from 1 to 100,000 for each recipient.");
+		throw new Error("Enter a whole quantity from 1 to 100,000.");
 	}
 	const source = getAwardSourceRequest(selectedItem);
-	if (source.kind === "party_inventory" && parsedQuantity * targetCharacterIds.length > selectedItem.availableQuantity) {
+	if (source.kind === "party_inventory" && parsedQuantity * (targetKind === "party_inventory" ? 1 : targetCharacterIds.length) > selectedItem.availableQuantity) {
 		throw new Error(`The party stash has only ${selectedItem.availableQuantity} of that item.`);
 	}
 	return {
 		source,
-		targetCharacterIds,
+		...(targetKind === "party_inventory" ? {target: {kind: "party_inventory"}} : {targetCharacterIds}),
 		quantity: parsedQuantity,
 		note: note.trim() || null,
 	};
 }
 
-export function getAwardCommandFingerprint ({source, targetCharacterIds, quantity, note, rulesVersionId = null}) {
-	return JSON.stringify({source, targetCharacterIds, quantity, note, rulesVersionId});
+export function getAwardCommandFingerprint ({source, target, targetCharacterIds, quantity, note, rulesVersionId = null}) {
+	return JSON.stringify({source, ...(target ? {target} : {targetCharacterIds}), quantity, note, rulesVersionId});
 }
 
 export function stageAwardMutationDraft ({

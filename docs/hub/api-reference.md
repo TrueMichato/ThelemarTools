@@ -273,7 +273,7 @@ list or route through it.
 | `POST /api/campaigns/:campaignId/actions/:operationId/resolve` | Target owner, proposer, or DM/co-DM according to decision | `{contractVersion?,commandId,decision}` where decision is `accept`, `reject`, or `cancel` | Stable operation/lifecycle metadata; acceptance returns the applied target event identity, revision, and authorized watermarks |
 | `POST /api/campaigns/:campaignId/characters/:characterId/xp-grants` | DM/co-DM mutation | integer amount 1-1,000,000; reason <=500 | Updated character |
 | `POST /api/campaigns/:campaignId/characters/:characterId/item-grants` | DM/co-DM mutation | bounded safe item summary; quantity 1-100,000 | Compatibility route: updated character + stable entry |
-| `POST /api/campaigns/:campaignId/item-awards` | DM/co-DM mutation | source union; 1-50 ordered unique character UUIDs; quantity 1-100,000 each; note <=500 | One atomic award response in request target order |
+| `POST /api/campaigns/:campaignId/item-awards` | DM/co-DM mutation | source union; destination is either 1-50 ordered unique character UUIDs or `{kind:"party_inventory"}`; quantity 1-100,000; note <=500 | One atomic award response in character target order, or a party-inventory revision with no character targets |
 
 Every semantic command uses a UUID `commandId` equal to `Idempotency-Key`. Exact retries return the stored
 operation and event ids; any actor/body reuse returns `IDEMPOTENCY_KEY_REUSED`.

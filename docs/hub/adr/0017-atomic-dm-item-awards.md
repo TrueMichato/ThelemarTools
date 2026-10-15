@@ -29,11 +29,14 @@ intentionally unavailable, and cannot be reconstructed from hidden peer state.
 `POST /api/campaigns/:campaignId/item-awards` is one DM/co-DM command. Its request contains:
 
 - one source: `catalog`, `recent`, `campaign_item`, or `party_inventory`;
-- one to 50 ordered, unique, active campaign character UUIDs;
+- one destination: either one to 50 ordered, unique, active campaign character UUIDs or the authoritative
+  campaign party inventory;
 - one safe integer quantity from 1 through 100,000, applied to every target;
 - an optional note of at most 500 characters.
 
-The ordered target list is part of the command identity. Success returns targets in that same order. Any invalid,
+The ordered target list is part of the command identity; the party-inventory destination has one stable
+destination kind and no character target list. Success returns character targets in that same order, or an empty
+target result plus the party-inventory revision. Any invalid,
 ineligible, missing, oversized, unsafe, or insufficient input aborts the complete batch before a canonical write,
 audit row, event, outbox row, or receipt is committed.
 
@@ -107,12 +110,13 @@ The transaction:
 1. validates the actor, membership, targets, source summary, normalized quantity/note, and receipt;
 2. resolves catalog-like identities from trusted server-side content and rechecks campaign content policy
    against the complete authoritative item;
-3. stages all destination inventory merges and removes stale `data.carry` authority;
+3. stages all character destination inventory merges, or one party-inventory stack merge, and removes stale
+   character `data.carry` authority;
 4. stages the one optional stash debit;
 5. validates every resulting character against cloud size/safety limits;
 6. writes one `item.award_batch` audit snapshot;
-7. emits one `item.granted` fact followed by one `character.projection.invalidated` event for each target in
-   request order;
+7. emits one `item.granted` fact followed by one `character.projection.invalidated` event for each character
+   target in request order; a party-inventory destination emits no character grant facts;
 8. emits one final `party_inventory.invalidated` event when the stash changed;
 9. stores the response receipt and commits.
 
@@ -148,7 +152,7 @@ sheets do not attach this integration.
 
 ## Consequences
 
-- Multi-recipient and stash-backed awards are all-or-nothing and retry-safe.
+- Multi-recipient, party-stash-destination, and stash-backed awards are all-or-nothing and retry-safe.
 - Memory and PostgreSQL expose the same normalized request, response ordering, audit, and event ordering.
 - The browser still sends only a strict summary; the BFF resolves it through generated/active trusted content
   and persists the full authoritative item.

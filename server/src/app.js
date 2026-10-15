@@ -543,9 +543,15 @@ export async function createHubApp ({
 	const rejectUnknownAwardFields = async (request, reply) => {
 		const body = request.body;
 		if (
-			!hasOnlyKeys(body, new Set(["source", "targetCharacterIds", "quantity", "note", "rulesVersionId"]))
-			|| !Array.isArray(body.targetCharacterIds)
-			|| body.targetCharacterIds.some(id => typeof id !== "string")
+			!hasOnlyKeys(body, new Set(["source", "target", "targetCharacterIds", "quantity", "note", "rulesVersionId"]))
+			|| (body.targetCharacterIds === undefined && body.target === undefined)
+			|| (body.targetCharacterIds !== undefined && body.target !== undefined)
+			|| (body.targetCharacterIds !== undefined && !Array.isArray(body.targetCharacterIds))
+			|| (body.targetCharacterIds?.some(id => typeof id !== "string"))
+			|| (body.target !== undefined && !hasOnlyKeys(body.target, new Set(["kind", "characterIds"])))
+			|| (body.target?.kind === "characters" && (!Array.isArray(body.target.characterIds) || body.target.characterIds.some(id => typeof id !== "string")))
+			|| (body.target?.kind === "party_inventory" && Object.hasOwn(body.target, "characterIds"))
+			|| (body.target !== undefined && !["characters", "party_inventory"].includes(body.target.kind))
 			|| !Number.isSafeInteger(body.quantity)
 			|| (body.note !== undefined && body.note !== null && typeof body.note !== "string")
 		) {
@@ -2314,8 +2320,12 @@ export async function createHubApp ({
 			},
 			body: {
 				type: "object",
-				required: ["source", "targetCharacterIds", "quantity"],
+				required: ["source", "quantity"],
 				additionalProperties: false,
+				anyOf: [
+					{required: ["targetCharacterIds"]},
+					{required: ["target"]},
+				],
 				properties: {
 					source: {
 						oneOf: [
@@ -2346,6 +2356,33 @@ export async function createHubApp ({
 						uniqueItems: true,
 						items: {type: "string", format: "uuid"},
 					},
+					target: {
+						oneOf: [
+							{
+								type: "object",
+								required: ["kind", "characterIds"],
+								additionalProperties: false,
+								properties: {
+									kind: {type: "string", const: "characters"},
+									characterIds: {
+										type: "array",
+										minItems: 1,
+										maxItems: 50,
+										uniqueItems: true,
+										items: {type: "string", format: "uuid"},
+									},
+								},
+							},
+							{
+								type: "object",
+								required: ["kind"],
+								additionalProperties: false,
+								properties: {
+									kind: {type: "string", const: "party_inventory"},
+								},
+							},
+						],
+					},
 					quantity: {type: "integer", minimum: 1, maximum: 100000},
 					note: {type: ["string", "null"], maxLength: 500},
 					rulesVersionId: {type: ["string", "null"], format: "uuid"},
@@ -2356,6 +2393,7 @@ export async function createHubApp ({
 		accountId: request.hubAuth.account.id,
 		campaignId: request.params.campaignId,
 		source: request.body.source,
+		target: request.body.target,
 		targetCharacterIds: request.body.targetCharacterIds,
 		quantity: request.body.quantity,
 		note: request.body.note ?? null,
