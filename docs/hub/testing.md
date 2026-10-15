@@ -157,8 +157,12 @@ The separately approved normal local commit `281b505b48a5405092cec26d823e31fad80
 subsequently recorded exactly those 26 candidate files, with all file hashes unchanged after hooks.
 Its parent is `25df6289ce2d08d090bfa5f664755202af6dd636`; all 16 unrelated modified/untracked files
 remained unchanged and outside the commit. Normal lint-staged and related-Jest hooks passed
-(19 suites/423 tests). That commit is not published and has no new remote-CI or release identity;
-the preceding full-stack measurements remain exact-candidate local evidence.
+(19 suites/423 tests). It was then published in documentation descendant
+`5b6c1a7dff2ae96ff23c82b491c0189979d07487`; mandatory pre-push lint/style/full Jest passed
+(715 suites/20,122 tests, with 8 suites/286 checks skipped). All four jobs passed in separately
+dispatched [exact-source CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
+The workflow has no push trigger; publication alone did not create that run. The preceding
+full-stack measurements remain exact-candidate local evidence, not a B3 or release claim.
 
 The A4 journey uses the existing disposable real-PG harness, five synthetic account profiles (source, two target
 owners, unrelated player, DM), and two identically named characters for one owner. It starts capability-disabled,
