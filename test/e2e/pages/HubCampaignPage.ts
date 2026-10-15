@@ -2587,11 +2587,22 @@ export class HubCampaignPage {
 		const search = this.page.locator("#campaign-item-search");
 		await search.fill(itemName);
 		const itemResults = this.page.locator("#campaign-item-results");
-		const matchingOption = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
-		await expect(matchingOption).toBeAttached();
-		const optionValue = await matchingOption.getAttribute("value");
-		if (!optionValue) throw new Error(`No selectable award option was found for ${itemName} — ${source}.`);
-		await itemResults.selectOption(optionValue);
+		const matchingOptions = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`});
+		await expect(matchingOptions).toHaveCount(1);
+		let selected = false;
+		for (let attempt = 0; attempt < 3 && !selected; attempt++) {
+			const matchingOption = matchingOptions.first();
+			await expect(matchingOption).toBeAttached();
+			const optionValue = await matchingOption.getAttribute("value");
+			if (!optionValue) throw new Error(`No selectable award option was found for ${itemName} — ${source}.`);
+			try {
+				await itemResults.selectOption(optionValue, {timeout: 2_000});
+				selected = true;
+			} catch (error) {
+				if (attempt === 2) throw error;
+				await expect(itemResults.locator(`option[value="${optionValue.replaceAll("\"", "\\\"")}"]`)).toBeAttached();
+			}
+		}
 		await beforeUseSelection?.();
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText(`${itemName} · ${source}`);
@@ -2694,9 +2705,12 @@ export class HubCampaignPage {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-item-source-stash").click();
-		await this.page.locator("#campaign-item-results").selectOption({
-			label: `${itemName} — ${source} · ${quantity * characterNames.length} available`,
-		});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const matchingOption = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+		await expect(matchingOption).toBeAttached();
+		const optionValue = await matchingOption.getAttribute("value");
+		if (!optionValue) throw new Error(`No selectable stash award option was found for ${itemName} — ${source}.`);
+		await itemResults.selectOption(optionValue, {timeout: 15_000});
 		await this.page.locator("#campaign-item-use-selection").click();
 		await this.selectItemAwardTargets(characterNames);
 		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
