@@ -121,6 +121,8 @@ second character or apply the move twice. Local character JSON does not gain Hub
   accepted; Wave A authority and Sheet workflow integrated/published, default-off and not deployed
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implementation pending, existing approvals unchanged
+- [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
+  accepted product/privacy boundary; implementation pending, default off
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always
@@ -143,6 +145,8 @@ Wave A includes normalized migration 0011 after A2's migration 0010, recovery/li
 event-reference indexes 0014, protocol-6 routes/events, both stores, the A4 Sheet workflow and reviewed A5
 healing templates. The capability remains default-off. Publication does not change deployed r11f or enroll
 a campaign; A7 release, migration/rollback and enablement approvals remain separate.
+ADR 0022 accepts per-membership, default-off disclosure of fixed provider labels to current DMs/co-DMs only;
+its schema, API, projector, browser controls, and compatibility evidence remain implementation/release work.
 
 ## Local BFF setup
 

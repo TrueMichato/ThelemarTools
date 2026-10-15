@@ -1,6 +1,6 @@
 # Campaign Hub migration guide
 
-> **Status:** Implemented through semantic event-reference lookup migration 0014
+> **Status:** Deployed/applied schema remains migration 0014; source includes proposed, unapplied migration 0015
 > **Last verified:** 2026-09-21
 > **Owner:** Campaign Hub maintainers
 
@@ -121,6 +121,12 @@ Current migrations:
   The runner builds the indexes in one transaction, not concurrently. These builds take write-blocking locks
   on the three semantic tables until commit; growth-dependent build time and a release/maintenance window
   require separate operator approval before live application.
+- 0015 proposed additive per-membership provider-label consent with a false default, an opaque consent-context
+  UUID, and a trigger that clears consent and rotates context on every membership status transition. Its
+  volatile per-row UUID default may rewrite/lock `hub.memberships`; assess populated-table duration and the
+  maintenance window before application. It adds no identity ledger, campaign event, outbox, or provider-facing
+  data. The source migration is not applied or operator-approved; its previous-app compatibility classification
+  is **PROPOSED** and must be independently verified before any release or application.
 
 Migration 0007 is additive and keeps protocol-3 cost-free rows readable while new source-cost rows require a
 protocol-4 application. Migration 0006 is additive and leaves existing GitHub subjects, account ids, and old
@@ -151,6 +157,12 @@ history cleanup, so protocol 3/4/5 replay cannot reopen after detailed rows age 
 Migration-level guards freeze the live parent and candidate membership: proposal identity cannot be updated,
 live parents/candidates cannot be deleted, and no candidate can be inserted after `candidate_count` is complete.
 Terminal 90-day cleanup and purge may still delete history in the explicit parent-first cleanup transaction.
+Migration 0015's proposed previous-app compatibility is based on predecessor membership inserts using explicit
+column lists and campaign/member/context data using explicit projections; its roster mapper does not select or
+serialize either added column. Its status-transition trigger resets consent and rotates the opaque context
+when a predecessor changes membership lifecycle status. These are source-level compatibility claims only, not
+permission to apply the migration; exact-predecessor compatibility and runtime privilege/rollback review remain
+release gates.
 Migration 0005 is additive apart from terminalizing legacy `structured_effect` rows still in `proposed`.
 Protocol v3 never resolves those legacy bodies. Migration 0012 adds only a partial target-owner recovery index
 over existing migration-0011 columns; it changes no runtime authority, protocol, capability, retention, or

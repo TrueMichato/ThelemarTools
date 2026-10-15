@@ -14,6 +14,7 @@
 | Invite admission context | Binds one validated invite, hash-only retry handle, one OAuth transaction, and terminal first-access outcome | BFF/store only; excluded from backups/export/logs | <=5 minutes; replaced once after a non-committing callback or removed by bounded maintenance after expiry/consumption/invite deletion |
 | Session token hash/user agent/timestamps/identity provenance | Authentication/device diagnostics | account/BFF only | expiry/revoke; automated 30-day technical cleanup |
 | Campaign/member/role | Authorization and campaign roster | active campaign members | campaign/account lifecycle |
+| Membership provider-label consent/context | Per-campaign preference and opaque current-lifetime command context | member may read/change own setting; current DMs/co-DMs receive labels only when opted in | consent defaults false; both consent and context reset/rotate on every membership status transition; removed with membership/campaign/account |
 | Invite token hash/role/usage/expiry | Join authorization | creator/authority; raw token returned at creation | expiry/revoke; automated 30-day cleanup pending |
 | Raw invite token in browser | Share/redeem invite | visible in creator output/link; recipient URL fragment until the Hub removes it, then callback-local memory only until the invite-context POST succeeds | never carried through OAuth; authenticated direct redemption still submits it once in a POST body |
 | Opaque invite retry handle | Restart a failed/cancelled invite OAuth attempt without the raw invite | one browser tab's session storage and hash-only server context | rotated on retry; cleared after sign-in; expires with the <=5-minute context |
@@ -51,6 +52,14 @@
   `private` preset — while owner/DM management receives `PROJECTION_POLICY_INVALID`.
 - Owner attribution on the roster is campaign metadata carrying a membership id, gated on the character's
   identity being peer-visible; a character with hidden identity is not peer-targetable.
+- Provider-label disclosure is a separate account-metadata boundary ([ADR 0022](adr/0022-member-provider-disclosure-consent.md)).
+  Persisted campaign values are only the member's per-membership boolean consent (default false) and an opaque
+  lifetime command context, not an identity ledger. Current provider labels are derived from current linked identities only for current DM/co-DM
+  projections; handles, display names, email, subjects/identifiers, identity-row ids, provider status,
+  credentials, security history, peer labels, and character-private fields never enter that projection.
+  Opt-out and no current linked labels are represented identically. Leave/removal transitions clear consent
+  and rotate the opaque command context, so an uncommitted command from a prior membership lifetime cannot
+  carry across rejoin even when a supported predecessor performs the transition.
 - Shared events carry no owner association for a character whose identity is hidden. Payload stripping alone is
   insufficient because the envelope names the actor beside the aggregate id, so `character.created` and the
   privacy-setting invalidation itself are actor-redacted for peers. Attribution survives wherever it is

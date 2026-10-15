@@ -42,12 +42,14 @@ function isMessageRateLimitExceeded ({connection, isReplayContinuation = false})
 export class HubRealtime {
 	constructor ({
 		store,
+		logger = console,
 		fnNow = () => new Date(),
 		heartbeatIntervalMs = 25_000,
 		fnSetInterval = setInterval,
 		fnClearInterval = clearInterval,
 	}) {
 		this._store = store;
+		this._logger = logger;
 		this._fnNow = fnNow;
 		this._heartbeatIntervalMs = heartbeatIntervalMs;
 		this._fnSetInterval = fnSetInterval;
@@ -248,6 +250,73 @@ export class HubRealtime {
 			}
 			sendJson(connection.socket, {type: "event", event: viewerEvent});
 		}
+	}
+
+	async pInvalidateProviderLabelRosterForAccount ({accountId, campaignId = null}) {
+		let failedCount = 0;
+		for (const connection of this._connections.values()) {
+			if (campaignId && connection.campaignId !== campaignId) continue;
+			try {
+				const disposition = await this._store.pWithProviderLabelRosterAuthority({
+					accountId: connection.accountId,
+					campaignId: connection.campaignId,
+					sessionId: connection.sessionId,
+					targetAccountId: accountId,
+					fnWithAuthority: authority => {
+						if (!authority.isSessionCurrent) return "session_expired";
+						if (!authority.viewerMembership) return "membership_revoked";
+						if (
+							authority.isCampaignActive
+							&& authority.targetMembership
+							&& ["dm", "co_dm"].includes(authority.viewerMembership.role)
+							&& connection.protocolVersion === "6"
+						) {
+							sendJson(connection.socket, {type: "roster.invalidated"});
+						}
+						return "current";
+					},
+				});
+				if (disposition === "session_expired") connection.socket.close(1008, "Session expired");
+				else if (disposition === "membership_revoked") connection.socket.close(1008, "Membership revoked");
+			} catch (error) {
+				failedCount++;
+				this._logProviderLabelFanoutFailure(error);
+				this._closeProviderLabelObserver(connection);
+			}
+		}
+		return {failedCount};
+	}
+
+	_logProviderLabelFanoutFailure (error) {
+		this._logger.error({
+			failure: "provider_label_roster_invalidation",
+			errorName: typeof error?.name === "string" ? error.name : "UnknownError",
+			errorCode: typeof error?.code === "string" ? error.code : "UNKNOWN",
+		}, "Provider-label roster invalidation failed; closing the affected observer connection.");
+	}
+
+	_closeProviderLabelObserver (connection) {
+		try {
+			connection.socket.close(1011, "Roster refresh required");
+		} catch (closeError) {
+			this._logProviderLabelFanoutFailure(closeError);
+			if (typeof connection.socket.terminate !== "function") return;
+			try {
+				connection.socket.terminate();
+			} catch (terminateError) {
+				this._logProviderLabelFanoutFailure(terminateError);
+			}
+		}
+	}
+
+	closeConnectionsForProviderLabelRefresh ({campaignId = null} = {}) {
+		let closedCount = 0;
+		for (const connection of this._connections.values()) {
+			if (campaignId && connection.campaignId !== campaignId) continue;
+			closedCount++;
+			this._closeProviderLabelObserver(connection);
+		}
+		return closedCount;
 	}
 
 	async pBroadcastPresence ({campaignId}) {
