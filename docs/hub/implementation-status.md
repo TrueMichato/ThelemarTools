@@ -45,6 +45,18 @@ The subsequent normal local commit preserves all 26 candidate files byte-for-byt
 manual exact-source CI completed at the documentation descendant above. This is not B3 qualification,
 deployment, capability enablement or physical acceptance.
 
+**GD-FIND-010 disease-marker subset, local only:** source commit
+`70678ad9399a05fea863fed4bf199670ab465b09` was normally integrated as
+`8e498cc2909f0e11ea9e8e689fe5f4479215dcce`. The existing condition picker now admits the actual site and
+campaign-brew `disease[]` arrays alongside conditions. These are source-qualified markers using the existing
+`condition.add/remove` contract, not new disease mechanics, status support, spellcasting or Lay on Hands
+disease removal. Parent review, a real-call-site negative control, focused runtime-role PostgreSQL/browser
+qualification and the integrated full Hub unit suite passed; see
+[local qualification](testing.md#disease-marker-local-qualification--2026-10-15).
+The seven qualified files remained byte-identical through normal source/integration hooks, with unrelated
+edits excluded. This subset is not published or deployed and does not close the broader selected typed-DM
+scope or its participant acceptance.
+
 The reviewed **A4 workflow** extends the existing shared Character Sheet source-targeting and incoming-effects
 controllers with fixed-set multi-target collection, independent per-character consent, deselectable source-owned
 candidates, and one atomic selected-subset finalization. It consumes reviewed A3 protocol-6 DTOs without authority,
