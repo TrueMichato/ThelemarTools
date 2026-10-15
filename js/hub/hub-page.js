@@ -3965,8 +3965,8 @@ async function pInitCampaignForms ({
 			const option = document.createElement("option");
 			option.value = "";
 			option.textContent = ["module_failed", "module_exhausted", "data_failed"].includes(conditionCatalogState)
-				? "Condition catalog unavailable"
-				: "Loading conditions...";
+				? "Condition/disease catalog unavailable"
+				: "Loading conditions and diseases...";
 			actionCondition.replaceChildren(option);
 			return;
 		}
@@ -4027,7 +4027,7 @@ async function pInitCampaignForms ({
 				pRefreshConditionOptions();
 				setFormStatus({
 					formId: "campaign-action-form",
-					message: "Condition options are unavailable until this page is reloaded.",
+					message: "Condition and disease options are unavailable until this page is reloaded.",
 					isError: true,
 				});
 				actionCondition.disabled = true;
@@ -4046,7 +4046,7 @@ async function pInitCampaignForms ({
 				setFormStatus({
 					formId: "campaign-action-form",
 					message: conditionCatalogState === "module_exhausted"
-						? "Condition options are unavailable until this page is reloaded."
+						? "Condition and disease options are unavailable until this page is reloaded."
 						: getErrorMessage(error),
 					isError: true,
 				});

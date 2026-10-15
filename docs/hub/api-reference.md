@@ -304,12 +304,16 @@ command ID are displayable but cannot prove an uncertain command absent. Offline
 not queued cloud writes. Roll History does not PATCH the character, acquire its editor lease, or support
 campaign Clear; changing the future-roll audience remains an ordinary owner setting write.
 
-The Campaign Overview condition action uses the canonical site condition catalog plus the active campaign brew
-catalog. The submitted operation always carries the selected `name` and `source`; there is no free-form source
+The Campaign Overview condition action uses the canonical site `condition[]` and `disease[]` catalogs plus the
+active campaign brew's top-level or `body` `condition`/`disease` arrays. It deliberately excludes `status[]`.
+The existing typed operation remains `condition.add`/`condition.remove`: a selected disease is a
+source-qualified marker in that same canonical conditions lane, not a disease-mechanics evaluator or a second
+backend. The submitted operation always carries the selected `name` and `source`; there is no free-form source
 fallback. Removal choices additionally include exact conditions already present on an authorized canonical
 target, including legacy bare-string conditions normalized to their established `XPHB` identity, so retiring a
-brew version cannot strand an applied condition. Remote `brew.activated` events refresh the catalog; a later
-live refresh retries a transient catalog-load failure.
+brew version cannot strand an applied condition. Name/source collisions across condition and disease catalogs
+dedupe by the existing case-insensitive UID. Remote `brew.activated` events refresh the catalog; a later live
+refresh retries a transient catalog-load failure.
 
 The item-award source is either `{kind:"party_inventory",entryId}` or
 `{kind:"catalog"|"recent"|"campaign_item",item}`. A browser-supplied item is restricted to `name`, `source`,
