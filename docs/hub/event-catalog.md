@@ -16,7 +16,7 @@
 | `aggregateType` / `aggregateId` | Entity affected |
 | `aggregateRevision` | Canonical revision when applicable |
 | `visibility` | all_members/dm_only/actor_and_dm/explicit_accounts |
-| `visibleAccountIds` | Required only for explicit_accounts |
+| `visibleAccountIds` | Required only for explicit_accounts; `item.award_committed` is additionally fenced to its actor's current DM/co-DM membership by the event projector |
 | `correlationId` | Reserved; not consistently populated in V1 |
 | `payload` | Minimal client payload; never assume it is a full aggregate. Character-related events may include bounded `characterNameSnapshot`, `targetCharacterNameSnapshot`, or endpoint snapshot objects with `{version: 1, displayName}`. |
 | `createdAt` | Database timestamp |

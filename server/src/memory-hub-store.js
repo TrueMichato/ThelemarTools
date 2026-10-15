@@ -6440,7 +6440,10 @@ export class MemoryHubStore {
 		if (prior) return prior;
 		let enforcement = await this._pGetCampaignContentEnforcement(campaignId);
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
-		if (resumedPrior) return resumedPrior;
+		if (resumedPrior) {
+			this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+			return resumedPrior;
+		}
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 
 		const getTargetCharacters = () => (request.targetCharacterIds || []).map(characterId => {
@@ -6517,7 +6520,10 @@ export class MemoryHubStore {
 			item = getSafeItemSummary(authoritativeItem);
 			const currentEnforcement = await this._pGetCampaignContentEnforcement(campaignId);
 			const replayed = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
-			if (replayed) return replayed;
+			if (replayed) {
+				this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+				return replayed;
+			}
 			this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 			if (currentEnforcement.activeBrewBundleVersionId !== enforcement.activeBrewBundleVersionId) {
 				throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this item was awarded.`, {status: 409});
@@ -6658,7 +6664,7 @@ export class MemoryHubStore {
 				aggregateRevision: stagedPartyInventory.revision,
 				payload: {},
 			});
-			this._appendEvent({
+			if (isPartyInventoryTarget) this._appendEvent({
 				campaignId,
 				actorAccountId: accountId,
 				type: "item.award_committed",

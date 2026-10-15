@@ -489,6 +489,16 @@ describe("Campaign Hub item award domain", () => {
 			accountId: ctx.accounts.playerA.id,
 			campaignId: ctx.campaign.id,
 		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+		const coDmEvents = await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.coDm.id,
+			campaignId: ctx.campaign.id,
+		});
+		expect(coDmEvents.some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+		ctx.store._memberships.get(`${ctx.campaign.id}::${ctx.accounts.dm.id}`).role = "spectator";
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
 	});
 
 	it("applies current source and edition admission to a stash destination", async () => {
@@ -1369,7 +1379,6 @@ describe("Campaign Hub item award domain", () => {
 			"item.granted",
 			"character.projection.invalidated",
 			"party_inventory.invalidated",
-			"item.award_committed",
 			"transfer.cancelled",
 		]);
 		expect(awardEvents.at(-1).payload.reason).toBe("source_insufficient");

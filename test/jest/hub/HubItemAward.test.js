@@ -370,6 +370,11 @@ describe("Hub item award presentation contract", () => {
 			isRetry: true,
 		})).toBe(true);
 		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 426},
+			request,
+			isRetry: true,
+		})).toBe(true);
+		expect(isPartyStashAwardCompatibilityError({
 			error: {status: 400},
 			request,
 			isRetry: false,

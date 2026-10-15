@@ -4327,6 +4327,17 @@ async function pInitCampaignForms ({
 			if (Date.now() >= awardDraft.replayUntil) {
 				isAwardRetryRequired = true;
 				itemAward.setPending(true, {isRetry: true});
+				if (
+					awardDraft.request?.target?.kind === "party_inventory"
+					&& !isPartyStashAwardTargetSupported(session)
+				) {
+					setFormStatus({
+						formId,
+						message: "This server does not currently support party-stash awards. The original command remains locked; reconcile it on a compatible server.",
+						isError: true,
+					});
+					return;
+				}
 				let committedEvent;
 				try {
 					committedEvent = await pFindAwardEventByCommandId({
@@ -4349,6 +4360,7 @@ async function pInitCampaignForms ({
 					});
 					return;
 				}
+				if (!fnIsCurrent()) return;
 				clearAwardDraftState();
 				isAwardRetryRequired = false;
 				itemAward.setPending(false);
@@ -4388,7 +4400,6 @@ async function pInitCampaignForms ({
 			});
 			if (!result) return;
 			itemAward.setPending(true);
-			clearAwardDraftState();
 			const applyAwardSuccessUi = () => {
 				itemAward.onSuccess(result);
 				setFormStatus({
@@ -4409,9 +4420,9 @@ async function pInitCampaignForms ({
 				});
 			};
 			if (!fnIsCurrent()) {
-				deferAwardCompletionUi({isApplySuccessUi: true});
 				return;
 			}
+			clearAwardDraftState();
 			applyAwardSuccessUi();
 			isAwardComplete = true;
 			try {

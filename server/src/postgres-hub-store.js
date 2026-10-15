@@ -9665,7 +9665,7 @@ export class PostgresHubStore {
 					aggregateRevision: partyInventoryResponse.revision,
 					payload: {},
 				});
-				await this._pAppendEvent({
+				if (isPartyInventoryTarget) await this._pAppendEvent({
 					client,
 					campaignId,
 					actorAccountId: accountId,

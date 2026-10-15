@@ -535,7 +535,7 @@ export class HubCampaignPage {
 		}
 	}
 
-	private async openCampaignWorkbench (): Promise<void> {
+	async openCampaignWorkbench (): Promise<void> {
 		const disclosure = this.page.locator("#campaign-workbench");
 		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
 			await disclosure.evaluate(element => {

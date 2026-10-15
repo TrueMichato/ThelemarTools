@@ -185,7 +185,10 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   5-live/source-account or 20-pending/target-owner caps and opposite owner discovery cannot deadlock.
 - WebSocket upgrades require same origin, session, active membership, and protocol version.
 - Event visibility is enforced server-side (`all_members`, `dm_only`, `actor_and_dm`,
-  `explicit_accounts`) before replay or broadcast.
+  `explicit_accounts`) before replay or broadcast. Bounded recovery facts such as
+  `item.award_committed` receive an additional event-type projector fence: only the
+  actor's current DM/co-DM membership may see them; they must not be implemented by
+  granting every current DM access.
 - Campaign-owned semantic event linkage uses campaign-scoped foreign keys; historical operation references
   tolerate later character movement while creation/apply revalidate same-campaign truth.
 - Character Sheet realtime subscribes only after signed-session campaign activation and canonical character

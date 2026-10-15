@@ -121,7 +121,7 @@ export function getAwardRecoveryItem (request) {
 export function isPartyStashAwardCompatibilityError ({error, request, isRetry}) {
 	return isRetry
 		&& request?.target?.kind === "party_inventory"
-		&& error?.status === 400;
+		&& [400, 426].includes(error?.status);
 }
 
 export function buildStashAwardItems (partyInventory) {
