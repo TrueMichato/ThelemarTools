@@ -2713,6 +2713,46 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
 	}
 
+	async applyCondition ({
+		campaignId,
+		characterName,
+		conditionName,
+		source,
+	}: {
+		campaignId: string;
+		characterName: string;
+		conditionName: string;
+		source: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: characterName});
+		await this.page.locator("#campaign-action-type").selectOption("condition_add");
+		await this.page.locator("#campaign-action-condition").selectOption({label: `${conditionName} (${source})`});
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
+	}
+
+	async removeCondition ({
+		campaignId,
+		characterName,
+		conditionName,
+		source,
+	}: {
+		campaignId: string;
+		characterName: string;
+		conditionName: string;
+		source: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: characterName});
+		await this.page.locator("#campaign-action-type").selectOption("condition_remove");
+		await this.page.locator("#campaign-action-condition").selectOption({label: `${conditionName} (${source})`});
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
+	}
+
 	async spendSpellSlot ({campaignId, characterName, level, amount}: {campaignId: string; characterName: string; level: number; amount: number}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();

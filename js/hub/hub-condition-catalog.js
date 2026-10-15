@@ -4,9 +4,12 @@ function getConditionUid ({name, source}) {
 
 function getConditionsFromBrewDocument (document) {
 	if (!document || typeof document !== "object") return [];
-	if (Array.isArray(document.condition)) return document.condition;
-	if (Array.isArray(document.body?.condition)) return document.body.condition;
-	return [];
+	return [
+		...(Array.isArray(document.condition) ? document.condition : []),
+		...(Array.isArray(document.disease) ? document.disease : []),
+		...(Array.isArray(document.body?.condition) ? document.body.condition : []),
+		...(Array.isArray(document.body?.disease) ? document.body.disease : []),
+	];
 }
 
 export function getCampaignConditionCatalog ({
@@ -17,6 +20,7 @@ export function getCampaignConditionCatalog ({
 	const out = new Map();
 	const conditions = [
 		...(Array.isArray(siteData?.condition) ? siteData.condition : []),
+		...(Array.isArray(siteData?.disease) ? siteData.disease : []),
 		...(Array.isArray(campaignBrewContent)
 			? campaignBrewContent.flatMap(getConditionsFromBrewDocument)
 			: []),
