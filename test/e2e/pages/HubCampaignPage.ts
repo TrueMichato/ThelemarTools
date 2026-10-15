@@ -2799,11 +2799,15 @@ export class HubCampaignPage {
 		itemName,
 		source,
 		quantity,
+		recoverLostResponse = false,
+		expectedTotalQuantity = quantity,
 	}: {
 		campaignId: string;
 		itemName: string;
 		source: string;
 		quantity: number;
+		recoverLostResponse?: boolean;
+		expectedTotalQuantity?: number;
 	}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
@@ -2823,19 +2827,81 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-item-preview-summary"))
 			.toHaveText(`${quantity} × ${itemName} to the party stash.`);
 
-		const requestBodies: unknown[] = [];
+		const requestBodies: any[] = [];
+		const idempotencyKeys: string[] = [];
 		const requestUrl = `**/api/campaigns/${campaignId}/item-awards`;
-		await this.page.route(requestUrl, async route => {
+		const routeHandler = async (route: Route) => {
+			idempotencyKeys.push(route.request().headers()["idempotency-key"]);
 			requestBodies.push(route.request().postDataJSON());
-			await route.continue();
-		});
+			if (!recoverLostResponse) return route.continue();
+			await route.fetch();
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				body: JSON.stringify({error: "HUB_UNAVAILABLE"}),
+			});
+		};
+		await this.page.route(requestUrl, routeHandler);
 		try {
 			await this.page.locator("#campaign-item-form button[type='submit']").click();
-			await expect(this.page.locator("#campaign-item-form-status"))
-				.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
+			if (!recoverLostResponse) {
+				await expect(this.page.locator("#campaign-item-form-status"))
+					.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
+			} else {
+				await expect(this.page.locator("#campaign-item-form-status")).toContainText("could not be confirmed");
+				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
+				await expect(this.page.locator("input[name='itemAwardTarget'][value='party_inventory']")).toBeChecked();
+				await expect(this.page.locator("#campaign-item-selection-summary")).toHaveText(`Selected: ${itemName} · ${source}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toHaveValue(`${quantity}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toBeDisabled();
+
+				await this.page.reload({waitUntil: "domcontentloaded"});
+				await this.openCampaignWorkbench();
+				await expect(this.page.locator("#campaign-item-form-status")).toContainText("previous award outcome is unknown");
+				await expect(this.page.locator("input[name='itemAwardTarget'][value='party_inventory']")).toBeChecked();
+				await expect(this.page.locator("#campaign-item-selection-summary")).toHaveText(`Selected: ${itemName} · ${source}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toHaveValue(`${quantity}`);
+
+				await this.page.evaluate(() => {
+					const storageKey = Object.keys(sessionStorage).find(key => key.startsWith("hub-item-award-draft:"));
+					if (!storageKey) throw new Error("The item-award recovery draft was not persisted.");
+					const draft = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+					draft.replayUntil = 1;
+					sessionStorage.setItem(storageKey, JSON.stringify(draft));
+				});
+				await this.page.reload({waitUntil: "domcontentloaded"});
+				await this.openCampaignWorkbench();
+				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
+				await this.page.locator("#campaign-item-form button[type='submit']").click();
+				await expect(this.page.locator("#campaign-item-form-status"))
+					.toHaveText("The previously submitted award was already committed. Latest inventories are loaded.", {timeout: 15_000});
+				expect(idempotencyKeys).toHaveLength(1);
+				expect(requestBodies).toHaveLength(1);
+			}
 		} finally {
-			await this.page.unroute(requestUrl);
+			await this.page.unroute(requestUrl, routeHandler);
 		}
+		expect(requestBodies).toHaveLength(1);
+		expect(idempotencyKeys).toHaveLength(1);
+		expect(requestBodies[0]).toEqual(expect.objectContaining({
+			source: {
+				kind: "catalog",
+				item: expect.objectContaining({name: itemName, source}),
+			},
+			target: {kind: "party_inventory"},
+			quantity,
+		}));
+		const inventory = await this.getPartyInventory(campaignId);
+		const awardedEntry = inventory.inventory.find((entry: any) => entry.item?.name === itemName && entry.item?.source === source);
+		const expectedItem = {...requestBodies[0].source.item};
+		if (expectedItem.typeCode) {
+			expectedItem.type = expectedItem.typeCode;
+			delete expectedItem.typeCode;
+		}
+		expect(awardedEntry).toEqual(expect.objectContaining({
+			quantity: expectedTotalQuantity,
+			item: expect.objectContaining(expectedItem),
+		}));
 		expect(requestBodies).toEqual([expect.objectContaining({
 			source: {
 				kind: "catalog",

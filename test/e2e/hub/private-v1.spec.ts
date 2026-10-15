@@ -193,9 +193,19 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 			itemName: "Torch",
 			source: "PHB",
 			quantity: 4,
+			recoverLostResponse: true,
 		});
 		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
 			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(4);
+		await dm.awardCatalogItemToPartyStash({
+			campaignId,
+			itemName: "Torch",
+			source: "PHB",
+			quantity: 2,
+			expectedTotalQuantity: 6,
+		});
+		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
+			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(6);
 		await player.expectInventoryWorkspace({
 			role: "player",
 			itemName: "Torch",
