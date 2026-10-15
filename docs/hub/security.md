@@ -74,6 +74,14 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   one identity and one configured retention-provider identity, rotates the current session, revokes every prior
   account session and lease in the same transaction, and closes their sockets after commit. Identity audits
   contain only provider slug plus opaque Hub identity id.
+- Provider-label disclosure is a separate per-campaign-member preference, false by default, and uses a fresh
+  current-protocol self-consent command bound to an opaque membership-lifetime context. Only active campaigns'
+  current DM/co-DM roster projections can contain fixed registry labels for opted-in active members. The
+  projection reads provider slugs internally and emits labels only; non-DMs receive the unchanged roster shape,
+  and opt-out/no-link states have no marker or count. Consent has a minimal administrative audit with no
+  setting value or identity data and no campaign event/outbox; identity changes also produce no campaign
+  history. Generic roster invalidation is DM/co-DM-only, unsequenced and payload-free. Browser concealment,
+  transaction races, mixed-version behavior and real-stack parity remain unverified in this branch.
 - The replacement credential for link/unlink is deterministic under the server cookie secret and exact command
   identity, but is never stored or returned outside the secure session cookie. A bounded consumed-link receipt
   or exact revoked-session/idempotency/CSRF proof can recover a lost success response without rerunning the
@@ -206,6 +214,19 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   ADR 0010 this adapter stays **disabled**: Caddy is the only ingress, so `HUB_TRUST_PROXY` names its fixed
   private address and `X-Forwarded-For` is trusted from that hop alone. It is re-enabled only if a managed
   provider that injects its own header is adopted.
+
+## Accepted but not implemented: provider-label disclosure
+
+ADR 0022 permits only per-campaign-membership opt-in to fixed provider labels for current DMs/co-DMs. This
+does not authorize exposing handles, display names, email, provider subjects/identifiers, identity-row ids,
+tokens, credentials, provider status, account security or consent history, peer labels, or character-private
+fields to campaign members. Consent defaults false; the current member may change only their own setting.
+Changes receive only a minimal administrative audit entry with generic action and actor/campaign/membership
+references, never user-visible history or provider details. DM authorization and membership are checked from
+current state at projection time, and leave/removal transitions clear consent and rotate the opaque
+membership-lifetime context used by outstanding commands.
+Opt-out and no linked labels are indistinguishable in the DM roster. The source policy is marked proposed:
+no route, browser control, live identity configuration, release, or deployment authority is implied.
 
 ## Content restrictions
 
