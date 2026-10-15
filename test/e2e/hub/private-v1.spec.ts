@@ -200,7 +200,7 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 			role: "player",
 			itemName: "Torch",
 			quantity: 4,
-			ownedNames: ["Rowan"],
+			ownedNames: ["Rowan", "Mira"],
 		});
 		await spectator.expectInventoryWorkspace({
 			role: "spectator",

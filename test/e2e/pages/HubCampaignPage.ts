@@ -529,12 +529,20 @@ export class HubCampaignPage {
 			has: this.page.locator(":scope > summary").filter({hasText: name}),
 		});
 		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
-			await disclosure.locator(":scope > summary").click();
+			await disclosure.scrollIntoViewIfNeeded();
+			await disclosure.locator(":scope > summary").click({force: true});
+			await expect(disclosure).toHaveAttribute("open", "");
 		}
 	}
 
 	private async openCampaignWorkbench (): Promise<void> {
-		await this.openCampaignDisclosure("Campaign actions");
+		const disclosure = this.page.locator("#campaign-workbench");
+		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
+			await disclosure.evaluate(element => {
+				(element.querySelector(":scope > summary") as HTMLElement).click();
+			});
+			await expect(disclosure).toHaveAttribute("open", "");
+		}
 	}
 
 	async createInvite (campaignId: string, role = "player"): Promise<string> {
