@@ -1,0 +1,11 @@
+[
+  {"version":"0001","filename":"0001_hub_core.sql","checksum":"52a76455ec4a6ecc9706a5c18f9b2ea53f8c3621f89ac0b7b95186e097c833f2"},
+  {"version":"0002","filename":"0002_lifecycle_administration.sql","checksum":"6e9c57cbe25767d0e1eee3f3e8844dd08f834fca642f4e6e21627aaec8435f47"},
+  {"version":"0003","filename":"0003_operational_runs.sql","checksum":"bd3bc4c1643f77f37955d71cb18217afcd67d54705c07c87d657fbd25a7f5e05"},
+  {"version":"0004","filename":"0004_character_projection_policy.sql","checksum":"fb9c15d74c25c32a9f581f746b2bd9f252a08b2b7fb6ecf42b35e7dcd7855b4d"},
+  {"version":"0005","filename":"0005_semantic_character_operations.sql","checksum":"6462fc7510a1a4b331fdbeaf9ce3b5ae050390e3b3b5e7cc62e1a141e65c18a4"},
+  {"version":"0006","filename":"0006_multi_provider_identity.sql","checksum":"7a5a5018280bb1c264423f13f2fcaeb2bcf6c514ae76be43a867644819fb0fb5"},
+  {"version":"0007","filename":"0007_peer_source_costs.sql","checksum":"d9136beb09bc774a6b9b0ce33edaedb130b0ea5d7101341cc9041f5382a1d266"},
+  {"version":"0008","filename":"0008_invite_gated_first_access.sql","checksum":"83eaab54c6f34c84ad4672681c1ac017ec0e0dfc3a9cae1bb5d59a3c45ee3771"},
+  {"version":"0009","filename":"0009_account_entitlements.sql","checksum":"789487751e44a73efcc84d32eb0df95013add0b593ab15756e5952caee8c5128"}
+]

@@ -20,6 +20,7 @@ describe("Hub portable deployment contract", () => {
 	const serviceWorkerBuild = read("node/build-sw.mjs");
 	const opsDockerfile = read("server/ops.Dockerfile");
 	const opsDockerignore = read("server/ops.Dockerfile.dockerignore");
+	const opsImagePermissionSmoke = read("scripts/test-hub-ops-image-permissions.mjs");
 	const roles = read("deploy/hub/init-roles.sh");
 	const monitor = read("deploy/hub/monitor-host.sh");
 	const pullBackups = read("deploy/hub/pull-backups.sh");
@@ -258,6 +259,33 @@ describe("Hub portable deployment contract", () => {
 		expect(opsDockerfile).toContain("find /app/server/scripts -type f -exec chmod 0644 {} +");
 		expect(opsDockerfile).toContain("USER postgres");
 		expect(opsDockerignore).toContain("!server/scripts/**");
+	});
+
+	it("admits only the required operations validator and copies matching ignore rules into the actual smoke build context", () => {
+		expect(opsDockerignore.trim().split(/\r?\n/)).toEqual([
+			"*",
+			"!server",
+			"!server/scripts",
+			"!server/scripts/**",
+			"!server/src",
+			"!server/src/recovery-evidence.js",
+		]);
+		expect(opsDockerfile).toContain("COPY --chown=postgres:postgres server/src/recovery-evidence.js ./server/src/recovery-evidence.js");
+		expect(opsImagePermissionSmoke).toContain(
+			"fs.copyFileSync(path.join(repoRoot, \"server\", \"ops.Dockerfile\"), path.join(serverDir, \"ops.Dockerfile\"));",
+		);
+		expect(opsImagePermissionSmoke).toContain(
+			"fs.copyFileSync(path.join(repoRoot, \"server\", \"ops.Dockerfile.dockerignore\"), path.join(serverDir, \"ops.Dockerfile.dockerignore\"));",
+		);
+		expect(opsImagePermissionSmoke).toContain([
+			"copyRestrictiveScripts();",
+			"\trun(\"docker\", [",
+			"\t\t\"build\",",
+			"\t\t\"--file\", path.join(tempDir, \"server\", \"ops.Dockerfile\"),",
+			"\t\t\"--tag\", imageTag,",
+			"\t\ttempDir,",
+			"\t]);",
+		].join("\n"));
 	});
 
 	it("makes Oracle backup output host-readable and safe to copy off-machine", () => {

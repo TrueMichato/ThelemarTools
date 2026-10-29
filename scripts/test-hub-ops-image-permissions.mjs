@@ -31,6 +31,7 @@ function copyRestrictiveScripts () {
 	fs.mkdirSync(serverDir, {recursive: true});
 	fs.mkdirSync(srcDir, {recursive: true});
 	fs.copyFileSync(path.join(repoRoot, "server", "ops.Dockerfile"), path.join(serverDir, "ops.Dockerfile"));
+	fs.copyFileSync(path.join(repoRoot, "server", "ops.Dockerfile.dockerignore"), path.join(serverDir, "ops.Dockerfile.dockerignore"));
 	fs.cpSync(path.join(repoRoot, "server", "scripts"), scriptsDir, {recursive: true});
 	fs.copyFileSync(
 		path.join(repoRoot, "server", "src", "recovery-evidence.js"),

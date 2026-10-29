@@ -31,7 +31,7 @@ const SAFE_RESTORE_FAILURE_CODES = new Set([
 const R11F_RELEASE_SOURCE_SHA = "4578c8671a7b05066fb9a19411cb8a31cdd753ef";
 const R11F_BFF_IMAGE_ID = "sha256:7dc84ccefba2d58f6f0dc8fc3a47551d0ba8bcd75f847b9742a90cb769aac231";
 const R11F_STATIC_IMAGE_ID = "sha256:6318106691636a821735b0b025478846d4fdce1827e5078ea4566dee6fdc3254";
-export const R11F_MIGRATION_LEDGER_SHA256 = "336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747";
+export const R11F_MIGRATION_LEDGER_SHA256 = "6149200af5c833099bf21bf240630e3722404c8bf15c2d5ed42af1fc156bbab6";
 
 function getTimestamp (value, label) {
 	const timestamp = Date.parse(value);

@@ -464,6 +464,128 @@ hands-on acceptance; neither is evidence before deployment. Private launch remai
 selected first delivery does not cancel later Brew, privacy-15, named-modifier-16, B3/B4, Wave D,
 physical-game-day or decision-owner work.
 
+## Isolated E-only recovery source gates
+
+The dedicated `test/recovery/` surface covers never-deployed E-only recovery tooling, not M/FULL-B or
+operational acceptance. This repository candidate remains **uncommitted**. The private coupled source
+review and later corrected-30-path repository source review are distinct from execution evidence.
+The first separately approved repository gate stopped on the new temp regression, as recorded below;
+a later exact-v3 affected selection passed. The subsequent cleanup-flow/test and scoped lint preparation
+is a new working delta, not covered by those earlier results. Source-only/UNRUN labels remain historical
+labels, not a substitute for exact-operand gate records.
+
+The first actual-repository review of the 26-path freeze was **not full repository SOURCE-CLEAR**.
+Its finite follow-up corrects the existing `HubRecoveryEvidence` fake-psql snapshot to the PG17/nested
+schema contract and exact D0009 checksum, and canonicalizes only the witnessed fixture's newly owned
+temporary directory. The added symlink-temp-root regression drives the actual fixture and recording
+entrypoint, retaining rejection of a symlink-spelled operational registry. Historical private 201-test
+results do not qualify these new runner/fixture paths.
+The separately approved packaging-source follow-up narrowly admits the required validator in the
+Dockerfile-specific allowlist and copies that same ignore file beside the smoke's actual Dockerfile.
+`HubDeploymentContract` checks the exact allowlist and actual helper copy/build-context call sites.
+No packaging smoke, normal-context build or image qualification has run.
+
+The first actual repository gate used separately approved normal locked checkout-local installation,
+not borrowed dependencies. Its recorded tools were Node 24.12.0, npm 11.6.2 and local Jest 30.1.3.
+The existing RecoveryEvidence/DeploymentContract/DocumentationContract selector passed 3 suites/29 tests;
+the two explicit Node files passed 52 tests. Witnessed Jest passed 201 tests and failed the new temp
+regression before fixture construction: assigning Jest's `process.env.TMPDIR` did not alter the value
+returned by `os.tmpdir()` in that run. This is the observed provider/environment mismatch, not a claim
+about universal OS caching or a production custody failure. The failed run remains failed; no retry or
+planned packaging negative/restored gate followed. These results belong to the unchanged v2 operands,
+not the subsequent test correction or a complete repository gate PASS.
+
+The finite source correction spies only on the unit temp-provider call during actual fixture construction,
+returning the real owned symlink alias and requiring the fixture to use that provider once. The spy is
+restored before recording checks and again in `finally`; realpath, private registry custody, recording and
+filesystem behavior are not mocked. Real symlink-registry rejection before any DB I/O and canonical
+original-run confirmation assertions remain. The exact-v3 full witnessed selection subsequently passed
+202 tests and the documentation selector passed 7. Removing only the operative validator include rule
+caused the deployment source-contract assertion to fail; exact restoration passed all 18 cases. These
+are source-contract/unit results, not Docker ignore evaluation or a usable image. They do not prove
+that the host's actual TMPDIR changed.
+
+The normal runner-pinned pre-commit then stopped at ESLint `no-unsafe-finally` in recorder cleanup,
+before related Jest or any commit. Its normal lint-staged rollback preserved all reviewed contents and
+staged Git modes, but recreated the 30 working files as 0600 under an inherited 077 umask. The approved
+source preparation restores only those working-file modes to 0644 and leaves the original reviewed index
+untouched. Its recorder refactor defers the terminal result until lock cleanup and both descriptor-close
+attempts finish; cleanup failure cannot become success or erase a primary failure. Safe coded cleanup
+errors and any primary error are retained in an `AggregateError` cause on `OWNED_LOCK_RELEASE_FAILED`.
+New focused actual-entrypoint tests cover primary/cleanup combinations, confirmed-but-cleanup-failed
+results, early descriptor identity/stat failures and unresolved writer custody. They remain **unrun**.
+One scoped existing ESLint `--fix` preparation on the 15 staged JavaScript paths completed without lint
+errors and automatically formatted eight files. Its formatting/source bytes must be reviewed as a new
+delta, not described as byte-identical private inputs or automatically qualified by historical 52/202/28
+results. This is not a hook or commit retry, and the original staged index remains unchanged.
+
+| Separately authorized private evidence | Earned scope and limit |
+|---|---|
+| Initial helper gate: 37 tests, 22 passed / 15 failed | Source-inherited wrong ledger expectation masked later paths; this remains a failed sample, not 15 independently demonstrated defects or a relabeled pass. |
+| Corrected helper family: 52 passed; actual byte-cap mutant failed; restored 52 passed | Two explicit built-in Node files, source-derived nine-D raw-SQL ledger and injected-I/O seams; no actual restore, installed browser or BFF-serving qualification. |
+| Coupled witnessed family: 201 passed across two suites; actual tool-source guard mutant failed; restored 201 passed | Pure completion plus actual recording entrypoints with synthetic attestor/DB and disposable unit filesystem; no actual operational registry or power-loss proof. |
+| PG17.6 fixture family: 28 passed; actual invalid-index semantic mutant failed; restored 28 passed | Real cast/catalog, unchanged complete D0009 DDL over minimal prerequisites, constraint/index identity, legitimate revocation/transfer and pristine-profile S1 checks. Not a restored nine-migration DB or actual pg_stat_activity/BFF/browser/session proof. |
+
+Baseline/restored runs repeat the same cases; do not sum them into 104, 402 or 56 distinct tests. The PG
+semantic failure and repeated green outcomes were independently accepted from retained captured logs;
+exact transferred mutant/restoration byte provenance remains coordinator-attested, not independently
+byte-proven. No current-repository PASS, broad CI credit, actual tool source/image/fingerprint admission,
+method/recovery/release PASS or launch GO follows from those private results.
+
+After separate execution approval, use the explicit commands from the repository root:
+
+```bash
+# Directly coupled existing Hub compatibility and packaging source contracts
+npm run test:unit -- --runTestsByPath \
+  test/jest/hub/HubRecoveryEvidence.test.js \
+  test/jest/hub/HubDeploymentContract.test.js \
+  test/jest/hub/HubDocumentationContract.test.js \
+  --runInBand --no-coverage --forceExit
+
+# Built-in Node: exactly two ordinary unit files, never a discovery wildcard
+npm run test:hub:recovery:unit
+
+# Jest/ESM: exactly the two witnessed .mjs suites in the dedicated config
+npm run test:hub:recovery:witnessed
+
+# Built-in Node: separately admitted empty, exclusive disposable PG17 fixture only
+npm run test:hub:recovery:postgres
+```
+
+The last command is a mutating fixture test, **not an optional/skip-based check**. It requires
+`E_HELPER_PG_FIXTURE_CONFIRM=EMPTY_DISPOSABLE_SCHEMA_FIXTURE_ONLY`,
+`E_HELPER_PG_FIXTURE_URL` with scheme `postgresql:`, host exactly `127.0.0.1`, an explicit numeric port,
+database name `e_helper_source_test_` followed by 32 lowercase hex characters, and no query/fragment;
+plus `E_HELPER_PG_DEPENDENCY_ROOT`, an absolute separately admitted existing dependency root providing `pg`.
+Supply credentials only through the approved private environment, never printed or checked in. The named
+database must be newly allocated/exclusively owned and object-empty, with only system namespaces and an
+object-empty public schema; catalog checks are not independent isolation proof. Tests create/drop their
+own `hub`/`helper_other` schemas and public routine/enum sentinels. Failed cleanup makes the target uncertain:
+do not reuse it. Never use production, a restored campaign database or a shared development database.
+No provisioning, installation, Docker or cleanup launcher is added by these scripts.
+
+`test/recovery/jest.config.json` restricts discovery to the two named witnessed `.mjs` files, with no
+transform, a node environment and a 10-second per-test timeout. The command runs serially. The root Jest
+configuration remains JS-only; neither built-in Node units nor the PG suite are accidentally discovered by
+Jest. `npm run test:hub` and its CI selection remain unchanged; these are dedicated opt-in gates, not new
+broad-CI coverage. Future bounded qualification still needs its own approved outer time/capture limits and
+actual-call-site negative controls, not a pass inferred from file presence.
+
+The ordinary Jest commands require an admitted checkout-local Node/Jest/dependency installation; they
+do not fetch a runner or fall back to another checkout. The witnessed fixture requires a writable POSIX
+temporary root and canonicalizes the path of its own newly created directory before deriving registry
+paths. A symlink-spelled temporary root is supplied through a scoped unit-provider spy, not by assuming
+a host default or changing global runner environment. The regression restores the provider and removes
+only its own sentinel tree. Production registry paths must still satisfy the unchanged canonical-path and
+private-custody checks. Real packaging build/smoke gates remain separate, explicitly authorized actions;
+source-string contracts do not establish Docker ignore semantics or a usable operations image.
+
+Raw D SQL fixtures and the correct logical ledger fixture remain byte-identical to their reviewed inputs.
+No dependency, lockfile, migration, capability or protocol change accompanies this integration.
+The [E-only source contract and approved timing term](runbooks/backup-restore.md#e-only-recovery-tooling-source-candidate-not-operational-admission)
+describe remaining material and operational holds. Receipt/preparation/full-row ACK remain mandatory even
+though they follow the approved four-hour durable-evidence endpoint. Programme OPEN / private-launch NO-GO.
+
 ## Current commands
 
 ```bash
