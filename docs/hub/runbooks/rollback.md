@@ -154,6 +154,42 @@ Migration 0014's transactional indexes require a measured isolated build/lock/wr
 operator-approved maintenance window with evidence-based abort/escalation limits before promotion. Do not
 guess a live lock or statement timeout, modify the immutable migration, or run a down migration.
 
+#### Measuring the 0010-0014 window on an isolated copy
+
+`npm run hub:migration-window:measure -- --isolated-copy --label <label> --output <mode-0600 path>` applies the
+pending 0010-0014 migrations through the real migration runner, then the real role grants, to the database in
+`HUB_MIGRATION_WINDOW_DATABASE_URL`. The target must be:
+
+- a separately restored owner-role copy at the source-derived 0001-0009 ledger;
+- idle (no other client backends), with the runtime, backup and operations roles already provisioned;
+- on loopback or an isolated drill alias (`hub-restore-db[-<id>]` or `hub-mw-<name>`).
+
+It refuses the Compose `db` host, the Hub public domain, any host or database name containing `prod`, other
+private or public hosts, and host-override query parameters. A refusal exits 2 and a failure exits 1.
+
+While the migrations run, a monitor connection samples the migration backend's relation locks and
+`pg_stat_progress_create_index`. A per-table probe pair repeatedly takes `ROW EXCLUSIVE` (write) and
+`ACCESS SHARE` (read) table locks without touching rows. The JSON records:
+
+- aggregate row counts and table/index/TOAST sizes before and after;
+- each migration's transaction, SQL and commit time;
+- lock modes and hold bounds per relation, and per-index build bounds;
+- probe write/read latency per phase;
+- verification of the ledger, constraints, index validity and grants;
+- derived planning inputs: `escalateAfterMs = max(2·T·f, T·f + 2 s)`, `abortAfterMs = max(3·T·f, T·f + 5 s)`,
+  and the live-lock wait budget left under the 10 s BFF query timeout.
+
+`T` is the measured transaction time and `f` is the `--hardware-factor` against production. The window is the sum
+of `abortAfterMs` across migrations, plus the grant abort, plus operator overhead from release evidence.
+
+The output contains no row IDs, row content, URLs or credentials. These numbers are inputs to a human-approved
+window; they are not timeouts to configure. Migration 0011 also takes `ACCESS EXCLUSIVE` on `semantic_operations`,
+`semantic_operation_commands` and `campaigns` (blocking reads), and write-blocking locks on its FK-referenced tables.
+The window must cover it, not only 0014.
+
+For local rehearsal only, `npm run hub:migration-window:seed-synthetic -- --synthetic-disposable --operations <n>`
+seeds a loopback, empty, migrated-to-0009 database with synthetic rows.
+
 ### 2026-09-12 exact-release evidence
 
 Release r7 evidence identified predecessor `hub-staging-2026-09-08-r6` at
