@@ -5,7 +5,7 @@
 // HTTP client and cookie signer are injected by the caller.
 import crypto from "node:crypto";
 
-export const HANDOFF_SCHEMA_VERSION = 1;
+export const HANDOFF_SCHEMA_VERSION = 2;
 export const QUALIFICATION_APP_ORIGIN = "https://hub-qualification.invalid";
 
 const SESSION_COOKIE = "__Host-hub_session";
@@ -315,10 +315,13 @@ function getHttpActionSteps ({campaign, sourceCharacterId, targetRef, sourceEnti
 /* ------------------------------------------- Candidate (M) side ------------------------------------------ */
 
 /**
- * Writes protocol-6 singular and multi-target history with the candidate's own code into the
- * workflow campaign, leaving live operations for the fallback to finish.
+ * Writes protocol-6 history with the candidate's own code under the superset configuration:
+ *   - the synthetic workflow campaign gets every singular and multi-target workflow plus live
+ *     operations for the fallback to finish under both configurations;
+ *   - the real-ID peer campaign gets singular history (and, when it is also exact-enrolled for
+ *     multi-target operations, a live multi-target operation) for the exact-configuration phase.
  */
-export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, lohData, workflowCampaignId, configuredCampaignIds}) {
+export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, lohData, plan}) {
 	for (const uid of LOH_FEATURE_REFS) {
 		if (!lohData?.[uid]) throw new QualificationFailure(`Lay on Hands source data for ${uid} is required.`);
 	}
@@ -328,22 +331,21 @@ export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, l
 	const dm = scenario.actor("dm");
 
 	const campaigns = {configured: []};
-	campaigns.workflow = await pCreateCampaignWithRules(store, dm, {forcedId: workflowCampaignId, name: "Recovery qualification workflow campaign"});
-	for (const campaignId of configuredCampaignIds.filter(id => id !== workflowCampaignId)) {
-		campaigns.configured.push(await pCreateCampaignWithRules(store, dm, {forcedId: campaignId, name: "Recovery qualification configured campaign"}));
+	campaigns.workflow = await pCreateCampaignWithRules(store, dm, {forcedId: plan.workflowCampaignId, name: "Recovery qualification synthetic workflow campaign"});
+	campaigns.peer = await pCreateCampaignWithRules(store, dm, {forcedId: plan.peerCampaignId, name: "Recovery qualification real-ID peer campaign"});
+	for (const campaignId of plan.configuredCampaignIds) {
+		campaigns.configured.push(await pCreateCampaignWithRules(store, dm, {forcedId: campaignId, name: "Recovery qualification real-ID configured campaign"}));
 	}
 	campaigns.control = await pCreateCampaignWithRules(store, dm, {name: "Recovery qualification unconfigured control campaign"});
 	for (const label of ["caster", "ownerA", "ownerB", "peer"]) {
-		await pJoin(store, dm, scenario.actor(label), campaigns.workflow);
-		await pJoin(store, dm, scenario.actor(label), campaigns.control);
+		for (const key of ["workflow", "peer", "control"]) await pJoin(store, dm, scenario.actor(label), campaigns[key]);
 	}
-	const W = campaigns.workflow;
 
 	const storeReplays = [];
 	const httpReplays = [];
-	const pStore = async (name, method, args) => {
+	const pStore = async (campaignKey, name, method, args) => {
 		const result = await store[method](args);
-		storeReplays.push({name, method, args, expected: {eventIds: result.eventIds, status: result.operation?.status ?? null}});
+		storeReplays.push({campaignKey, name: `${campaignKey}.${name}`, method, args, expected: {eventIds: result.eventIds, status: result.operation?.status ?? null}});
 		return result;
 	};
 	const pHttpStep = async (steps, actorLabel, step) => {
@@ -352,84 +354,107 @@ export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, l
 		steps.push({actorLabel, ...step, expected: {statusCode: response.statusCode, eventIds: response.body.eventIds, status: response.body.operation?.status ?? null}});
 		return response.body;
 	};
-	const pHttpAction = async (name, {sourceLabel, targetLabel, sourceEntity, effectTemplateId, choice}) => {
+	const pHttpAction = async (campaignKey, name, {sourceLabel, targetLabel, sourceEntity, effectTemplateId, choice}) => {
 		const steps = [];
-		const http = getHttpActionSteps({campaign: W, sourceCharacterId: scenario.character(sourceLabel).id, targetRef: scenario.character(targetLabel).targetRef, sourceEntity, effectTemplateId, choice});
-		const proposed = await pHttpStep(steps, "caster", http.propose);
-		await pHttpStep(steps, scenario.character(targetLabel).ownerLabel, http.resolve(proposed.operation.operationId));
-		httpReplays.push({name, sourceLabel, targetLabel, steps});
+		const httpSteps = getHttpActionSteps({campaign: campaigns[campaignKey], sourceCharacterId: scenario.character(sourceLabel).id, targetRef: scenario.character(targetLabel).targetRef, sourceEntity, effectTemplateId, choice});
+		const proposed = await pHttpStep(steps, "caster", httpSteps.propose);
+		await pHttpStep(steps, scenario.character(targetLabel).ownerLabel, httpSteps.resolve(proposed.operation.operationId));
+		httpReplays.push({campaignKey, name, sourceLabel, targetLabel, steps});
 	};
 
-	// Singular spells: Cure Wounds through the store, Healing Word through the candidate's HTTP surface.
-	for (const source of ["phb", "xphb"]) {
-		for (const spellKey of ["cw", "hw"]) {
-			const sourceLabel = `m-${spellKey}-${source}-source`;
-			const targetLabel = `m-${spellKey}-${source}-target`;
-			await scenario.pCreateCharacter("caster", sourceLabel, W, getSpellSourceData(sourceLabel, spellKey, source));
-			await scenario.pCreateCharacter("ownerA", targetLabel, W, getBaseCharacterData(targetLabel, 5));
-			const sourceEntity = {type: "spell", uid: `${SPELL[spellKey].name.toLowerCase()}|${source}`, version: ENTITY_VERSION[source]};
-			const choice = {castLevel: SPELL[spellKey].level};
-			if (spellKey === "hw") {
-				await pHttpAction(`healingWord${source.toUpperCase()}`, {sourceLabel, targetLabel, sourceEntity, effectTemplateId: SPELL.hw.template, choice});
-				continue;
-			}
-			const proposed = await pStore(`cureWounds${source.toUpperCase()}.propose`, "pCreateStructuredAction", scenario.singularArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabel, entity: sourceEntity, template: SPELL.cw.template, choice}));
-			await pStore(`cureWounds${source.toUpperCase()}.resolve`, "pResolveStructuredAction", scenario.resolveArgs({actorLabel: "ownerA", campaign: W, operationId: proposed.operation.operationId}));
-		}
-	}
-
-	// Lay on Hands: every boundary amount for both reviewed feature identities; 11 and 100 on the
-	// default identity are written over HTTP so the fallback replays them through its own BFF.
 	const lohCases = [];
-	for (const featureUid of LOH_FEATURE_REFS) {
-		const refKey = featureUid === LOH_FEATURE_REFS[0] ? "xphb" : "paladin";
-		for (const amount of LOH_BOUNDARY_CASES) {
-			const sourceLabel = `m-loh-${refKey}-${amount}-source`;
-			const targetLabel = `m-loh-${refKey}-${amount}-target`;
-			await scenario.pCreateCharacter("caster", sourceLabel, W, getLayOnHandsSourceData(sourceLabel, lohData, featureUid));
-			await scenario.pCreateCharacter("ownerA", targetLabel, W, getBaseCharacterData(targetLabel, 5));
-			if (refKey === "xphb" && amount !== 1) {
-				await pHttpAction(`layOnHands${amount}`, {sourceLabel, targetLabel, sourceEntity: {...LOH_ENTITY}, effectTemplateId: LOH_TEMPLATE, choice: {amount}});
-			} else {
-				const proposed = await pStore(`layOnHands.${refKey}.${amount}.propose`, "pCreateStructuredAction", scenario.singularArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount}}));
-				await pStore(`layOnHands.${refKey}.${amount}.resolve`, "pResolveStructuredAction", scenario.resolveArgs({actorLabel: "ownerA", campaign: W, operationId: proposed.operation.operationId}));
+	const pending = {};
+	const pWriteSingularHistory = async campaignKey => {
+		const campaign = campaigns[campaignKey];
+		const prefix = `m-${campaignKey}`;
+		// Singular spells: Cure Wounds through the store, Healing Word through the candidate's HTTP surface.
+		for (const source of ["phb", "xphb"]) {
+			for (const spellKey of ["cw", "hw"]) {
+				const sourceLabel = `${prefix}-${spellKey}-${source}-source`;
+				const targetLabel = `${prefix}-${spellKey}-${source}-target`;
+				await scenario.pCreateCharacter("caster", sourceLabel, campaign, getSpellSourceData(sourceLabel, spellKey, source));
+				await scenario.pCreateCharacter("ownerA", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
+				const sourceEntity = {type: "spell", uid: `${SPELL[spellKey].name.toLowerCase()}|${source}`, version: ENTITY_VERSION[source]};
+				const choice = {castLevel: SPELL[spellKey].level};
+				if (spellKey === "hw") {
+					await pHttpAction(campaignKey, `healingWord${source.toUpperCase()}`, {sourceLabel, targetLabel, sourceEntity, effectTemplateId: SPELL.hw.template, choice});
+					continue;
+				}
+				const proposed = await pStore(campaignKey, `cureWounds${source.toUpperCase()}.propose`, "pCreateStructuredAction", scenario.singularArgs({actorLabel: "caster", campaign, sourceLabel, targetLabel, entity: sourceEntity, template: SPELL.cw.template, choice}));
+				await pStore(campaignKey, `cureWounds${source.toUpperCase()}.resolve`, "pResolveStructuredAction", scenario.resolveArgs({actorLabel: "ownerA", campaign, operationId: proposed.operation.operationId}));
 			}
-			lohCases.push({featureUid, amount, sourceLabel, targetLabel, expectedTargetHp: Math.min(100, 5 + amount), expectedPool: LOH_POOL - amount});
 		}
-	}
+		// Lay on Hands: every boundary amount for both reviewed feature identities; 11 and 100 on the
+		// default identity are written over HTTP so the fallback replays them through its own BFF.
+		for (const featureUid of LOH_FEATURE_REFS) {
+			const refKey = featureUid === LOH_FEATURE_REFS[0] ? "xphb" : "paladin";
+			for (const amount of LOH_BOUNDARY_CASES) {
+				const sourceLabel = `${prefix}-loh-${refKey}-${amount}-source`;
+				const targetLabel = `${prefix}-loh-${refKey}-${amount}-target`;
+				await scenario.pCreateCharacter("caster", sourceLabel, campaign, getLayOnHandsSourceData(sourceLabel, lohData, featureUid));
+				await scenario.pCreateCharacter("ownerA", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
+				if (refKey === "xphb" && amount !== 1) {
+					await pHttpAction(campaignKey, `layOnHands${amount}`, {sourceLabel, targetLabel, sourceEntity: {...LOH_ENTITY}, effectTemplateId: LOH_TEMPLATE, choice: {amount}});
+				} else {
+					const proposed = await pStore(campaignKey, `layOnHands.${refKey}.${amount}.propose`, "pCreateStructuredAction", scenario.singularArgs({actorLabel: "caster", campaign, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount}}));
+					await pStore(campaignKey, `layOnHands.${refKey}.${amount}.resolve`, "pResolveStructuredAction", scenario.resolveArgs({actorLabel: "ownerA", campaign, operationId: proposed.operation.operationId}));
+				}
+				lohCases.push({campaignKey, featureUid, amount, sourceLabel, targetLabel, expectedTargetHp: Math.min(100, 5 + amount), expectedPool: LOH_POOL - amount});
+			}
+		}
+		// A live Lay on Hands operation the fallback must take over.
+		const sourceLabel = `${prefix}-pending-loh-source`;
+		const targetLabel = `${prefix}-pending-loh-target`;
+		await scenario.pCreateCharacter("caster", sourceLabel, campaign, getLayOnHandsSourceData(sourceLabel, lohData, LOH_FEATURE_REFS[0]));
+		await scenario.pCreateCharacter("ownerA", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
+		const proposed = await pStore(campaignKey, "pendingLayOnHands.propose", "pCreateStructuredAction", scenario.singularArgs({
+			actorLabel: "caster", campaign, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount: 11},
+		}));
+		pending[`${campaignKey}LayOnHands`] = {campaignKey, sourceLabel, targetLabel, operationId: proposed.operation.operationId, amount: 11, featureUid: LOH_FEATURE_REFS[0]};
+	};
+	await pWriteSingularHistory("workflow");
+	await pWriteSingularHistory("peer");
 
-	// Mass Healing Word at the six-target maximum, including a full-HP no-op target.
-	const pCreateMultiFixture = async (prefix, source, count, {fullIndex = -1} = {}) => {
+	const pCreateMultiFixture = async (campaignKey, prefix, source, count, {fullIndex = -1} = {}) => {
+		const campaign = campaigns[campaignKey];
 		const sourceLabel = `${prefix}-source`;
-		await scenario.pCreateCharacter("caster", sourceLabel, W, getSpellSourceData(sourceLabel, "mhw", source));
+		await scenario.pCreateCharacter("caster", sourceLabel, campaign, getSpellSourceData(sourceLabel, "mhw", source));
 		const targetLabels = [];
 		for (let index = 0; index < count; ++index) {
 			const label = `${prefix}-target-${index}`;
-			await scenario.pCreateCharacter(index % 2 ? "ownerB" : "ownerA", label, W, getBaseCharacterData(label, index === fullIndex ? 100 : 5));
+			await scenario.pCreateCharacter(index % 2 ? "ownerB" : "ownerA", label, campaign, getBaseCharacterData(label, index === fullIndex ? 100 : 5));
 			targetLabels.push(label);
 		}
-		return {sourceLabel, targetLabels};
+		return {campaignKey, sourceLabel, targetLabels};
 	};
-	const pApprove = async (name, operation, targetLabels, indexes) => {
+	const pApprove = async (campaignKey, name, operation, targetLabels, indexes) => {
 		for (const index of indexes) {
-			await pStore(`${name}.respond.${index}`, "pRespondMultiTargetInvitation", scenario.respondArgs({
+			await pStore(campaignKey, `${name}.respond.${index}`, "pRespondMultiTargetInvitation", scenario.respondArgs({
 				actorLabel: scenario.character(targetLabels[index]).ownerLabel,
-				campaign: W,
+				campaign: campaigns[campaignKey],
 				operationId: operation.operationId,
 				invitationId: operation.targets[index].invitationId,
 			}));
 		}
 	};
+	const pProposePending = async (campaignKey, name, prefix, source, count, approvedIndexes) => {
+		const fixture = await pCreateMultiFixture(campaignKey, prefix, source, count);
+		const proposed = await pStore(campaignKey, `${name}.propose`, "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: campaigns[campaignKey], sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source}));
+		await pApprove(campaignKey, name, proposed.operation, fixture.targetLabels, approvedIndexes);
+		return {...fixture, operationId: proposed.operation.operationId, invitationIds: proposed.operation.targets.map(target => target.invitationId), approvedIndexes};
+	};
+
+	// Mass Healing Word at the six-target maximum, including a full-HP no-op target.
 	const multiTarget = {};
 	for (const source of ["phb", "xphb"]) {
 		const name = `massHealingWord${source.toUpperCase()}`;
 		const fullTargetIndex = MULTI_TARGET_MAXIMUM - 1;
-		const fixture = await pCreateMultiFixture(`m-mhw-${source}`, source, MULTI_TARGET_MAXIMUM, {fullIndex: fullTargetIndex});
-		const proposed = await pStore(`${name}.propose`, "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source}));
-		await pApprove(name, proposed.operation, fixture.targetLabels, fixture.targetLabels.map((_, index) => index));
-		const finalized = await pStore(`${name}.finalize`, "pFinalizeMultiTargetOperation", scenario.finalizeArgs({
+		const fixture = await pCreateMultiFixture("workflow", `m-workflow-mhw-${source}`, source, MULTI_TARGET_MAXIMUM, {fullIndex: fullTargetIndex});
+		const proposed = await pStore("workflow", `${name}.propose`, "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: campaigns.workflow, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source}));
+		await pApprove("workflow", name, proposed.operation, fixture.targetLabels, fixture.targetLabels.map((_, index) => index));
+		const finalized = await pStore("workflow", `${name}.finalize`, "pFinalizeMultiTargetOperation", scenario.finalizeArgs({
 			actorLabel: "caster",
-			campaign: W,
+			campaign: campaigns.workflow,
 			operationId: proposed.operation.operationId,
 			selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId),
 		}));
@@ -437,35 +462,20 @@ export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, l
 		multiTarget[name] = {...fixture, operationId: proposed.operation.operationId, fullTargetIndex};
 	}
 	{
-		const fixture = await pCreateMultiFixture("m-mhw-cancelled", "xphb", 2);
-		const proposed = await pStore("massHealingWordCancelled.propose", "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source: "xphb"}));
-		const cancelled = await pStore("massHealingWordCancelled.cancel", "pCancelMultiTargetOperation", scenario.cancelArgs({actorLabel: "caster", campaign: W, operationId: proposed.operation.operationId}));
+		const fixture = await pCreateMultiFixture("workflow", "m-workflow-mhw-cancelled", "xphb", 2);
+		const proposed = await pStore("workflow", "massHealingWordCancelled.propose", "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: campaigns.workflow, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source: "xphb"}));
+		const cancelled = await pStore("workflow", "massHealingWordCancelled.cancel", "pCancelMultiTargetOperation", scenario.cancelArgs({actorLabel: "caster", campaign: campaigns.workflow, operationId: proposed.operation.operationId}));
 		if (cancelled.operation.status !== "cancelled") throw new QualificationFailure("Candidate cancellation did not terminalize.", {status: cancelled.operation.status});
 		multiTarget.massHealingWordCancelled = {...fixture, operationId: proposed.operation.operationId};
 	}
 
-	// Live operations the fallback must take over.
-	const pending = {};
-	{
-		const fixture = await pCreateMultiFixture("m-pending-finish", "xphb", 3);
-		const proposed = await pStore("pendingFinish.propose", "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source: "xphb"}));
-		await pApprove("pendingFinish", proposed.operation, fixture.targetLabels, [0]);
-		pending.multiTargetFinish = {...fixture, operationId: proposed.operation.operationId, invitationIds: proposed.operation.targets.map(target => target.invitationId), approvedIndexes: [0]};
-	}
-	{
-		const fixture = await pCreateMultiFixture("m-pending-cancel", "phb", 2);
-		const proposed = await pStore("pendingCancel.propose", "pCreateMultiTargetOperation", scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel: fixture.sourceLabel, targetLabels: fixture.targetLabels, source: "phb"}));
-		pending.multiTargetCancel = {...fixture, operationId: proposed.operation.operationId};
-	}
-	{
-		const sourceLabel = "m-pending-loh-source";
-		const targetLabel = "m-pending-loh-target";
-		await scenario.pCreateCharacter("caster", sourceLabel, W, getLayOnHandsSourceData(sourceLabel, lohData, LOH_FEATURE_REFS[0]));
-		await scenario.pCreateCharacter("ownerA", targetLabel, W, getBaseCharacterData(targetLabel, 5));
-		const proposed = await pStore("pendingLayOnHands.propose", "pCreateStructuredAction", scenario.singularArgs({
-			actorLabel: "caster", campaign: W, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount: 11},
-		}));
-		pending.layOnHands = {sourceLabel, targetLabel, operationId: proposed.operation.operationId, amount: 11, featureUid: LOH_FEATURE_REFS[0]};
+	// Live multi-target operations the fallback must take over. The synthetic campaign leaves the
+	// exact configuration's multi-target list, so its exact-phase finish must fail closed; cancel is ungated.
+	pending.workflowMultiTargetFinish = await pProposePending("workflow", "pendingFinish", "m-workflow-pending-finish", "xphb", 3, [0]);
+	pending.workflowMultiTargetFinishExact = await pProposePending("workflow", "pendingFinishExact", "m-workflow-pending-finish-exact", "phb", 3, [0]);
+	pending.workflowMultiTargetCancel = await pProposePending("workflow", "pendingCancel", "m-workflow-pending-cancel", "phb", 2, []);
+	if (plan.isPeerCampaignMultiTarget) {
+		pending.peerMultiTargetFinish = await pProposePending("peer", "pendingFinish", "m-peer-pending-finish", "xphb", 3, [0]);
 	}
 
 	const snapshots = {};
@@ -475,6 +485,7 @@ export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, l
 		schemaVersion: HANDOFF_SCHEMA_VERSION,
 		appOrigin: QUALIFICATION_APP_ORIGIN,
 		campaigns,
+		isPeerCampaignMultiTarget: Boolean(plan.isPeerCampaignMultiTarget),
 		actors: scenario.actors,
 		characters: scenario.characters,
 		storeReplays,
@@ -489,247 +500,350 @@ export async function pRunHandoffWrites ({store, pRequest, sign, cookieSecret, l
 
 /* ------------------------------------------- Fallback (B) side ------------------------------------------- */
 
-/**
- * Recovers the candidate-written history with the fallback's exact code and proves every
- * reviewed workflow. Throws QualificationFailure on the first failing check.
- */
-export async function pRunFallbackQualification ({store, queryable, pRequest, sign, cookieSecret, handoff, pGetRecoveryCompatibility, log = () => {}}) {
-	if (handoff?.schemaVersion !== HANDOFF_SCHEMA_VERSION) throw new QualificationFailure("Unsupported qualification handoff.");
+export const FALLBACK_PHASES = ["superset", "exact"];
+
+function createFallbackContext ({store, queryable, pRequest, sign, cookieSecret, handoff, log}) {
 	const recorder = new Recorder(log);
 	const scenario = new Scenario({store});
 	Object.assign(scenario.actors, handoff.actors);
 	Object.assign(scenario.characters, handoff.characters);
 	const http = new HttpActorClient({pRequest, sign, cookieSecret, origin: handoff.appOrigin});
-	const W = handoff.campaigns.workflow;
-	const C = handoff.campaigns.control;
-	const pCountEvents = async () => Number((await queryable.query("SELECT count(*)::int AS count FROM hub.domain_events")).rows[0].count);
-	const labels = Object.keys(handoff.snapshots);
-	const pSnapshotAll = async () => {
+	const ctx = {recorder, scenario, http, handoff, store};
+	ctx.pCountEvents = async () => Number((await queryable.query("SELECT count(*)::int AS count FROM hub.domain_events")).rows[0].count);
+	ctx.pSnapshotAll = async () => {
 		const out = {};
-		for (const label of labels) out[label] = await scenario.pSnapshot(label);
+		for (const label of Object.keys(scenario.characters)) out[label] = await scenario.pSnapshot(label);
 		return out;
 	};
-	const pSlots = async (label, level) => (await scenario.pRead(label)).data.spellcasting.spellSlots[String(level)].current;
-	const pHp = async label => (await scenario.pRead(label)).data.hp.current;
+	ctx.pSlots = async (label, level) => (await scenario.pRead(label)).data.spellcasting.spellSlots[String(level)].current;
+	ctx.pHp = async label => (await scenario.pRead(label)).data.hp.current;
+	return ctx;
+}
 
-	// 1. Recovery preflight on candidate-written history, with the fallback's own checker.
-	const compatibilityBefore = await pGetRecoveryCompatibility(queryable);
-	recorder.equal("multiTargetLifecycle", "recovery-compatibility-before", {compatible: compatibilityBefore.compatible, blockers: compatibilityBefore.blockers}, {compatible: true, blockers: []});
-	recorder.check("multiTargetLifecycle", "candidate-wrote-0011-usage-marker", compatibilityBefore.diagnostics?.multiTarget?.usageMarkerPresent === true);
-	recorder.check("sourceTemplateMatrix", "candidate-wrote-singular-history", compatibilityBefore.diagnostics?.singularOperationCount >= 11, {count: compatibilityBefore.diagnostics?.singularOperationCount});
-	recorder.check("multiTargetLifecycle", "candidate-wrote-multi-target-history", compatibilityBefore.diagnostics?.multiTargetOperationCount >= 5, {count: compatibilityBefore.diagnostics?.multiTargetOperationCount});
+async function pCheckCompatibility (ctx, pGetRecoveryCompatibility, queryable, id) {
+	const compatibility = await pGetRecoveryCompatibility(queryable);
+	ctx.recorder.equal("multiTargetLifecycle", id, {compatible: compatibility.compatible, blockers: compatibility.blockers}, {compatible: true, blockers: []});
+	ctx.recorder.check("multiTargetLifecycle", `${id}:0011-usage-marker`, compatibility.diagnostics?.multiTarget?.usageMarkerPresent === true);
+	ctx.recorder.check("sourceTemplateMatrix", `${id}:singular-history`, compatibility.diagnostics?.singularOperationCount >= 22, {count: compatibility.diagnostics?.singularOperationCount});
+	ctx.recorder.check("multiTargetLifecycle", `${id}:multi-target-history`, compatibility.diagnostics?.multiTargetOperationCount >= 6, {count: compatibility.diagnostics?.multiTargetOperationCount});
+	return compatibility;
+}
 
-	// 2. The fallback reads exactly what the candidate committed.
-	const readBack = await pSnapshotAll();
-	for (const label of labels) recorder.equal("exactReplay", `read-back:${label}`, readBack[label], handoff.snapshots[label]);
+function checkReadBack (ctx, current, labels) {
+	for (const label of labels) ctx.recorder.equal("exactReplay", `read-back:${label}`, current[label], ctx.handoff.snapshots[label]);
+}
 
-	// 3. Exact replay through the fallback's own BFF HTTP surface.
-	for (const replay of handoff.httpReplays) {
-		const eventsBefore = await pCountEvents();
+// Exact replay through the fallback's own BFF HTTP surface.
+async function pCheckHttpReplays (ctx, campaignKey) {
+	const {recorder, scenario, http, handoff} = ctx;
+	for (const replay of handoff.httpReplays.filter(it => it.campaignKey === campaignKey)) {
+		const eventsBefore = await ctx.pCountEvents();
 		for (const [index, step] of replay.steps.entries()) {
 			const response = await http.pSend(scenario.actor(step.actorLabel), step);
-			recorder.equal("exactReplay", `${replay.name}:http-step-${index}`, {statusCode: response.statusCode, eventIds: response.body?.eventIds}, {statusCode: step.expected.statusCode, eventIds: step.expected.eventIds});
+			recorder.equal("exactReplay", `${campaignKey}.${replay.name}:http-step-${index}`, {statusCode: response.statusCode, eventIds: response.body?.eventIds}, {statusCode: step.expected.statusCode, eventIds: step.expected.eventIds});
 		}
-		recorder.equal("exactReplay", `${replay.name}:no-new-events`, await pCountEvents(), eventsBefore);
+		recorder.equal("exactReplay", `${campaignKey}.${replay.name}:no-new-events`, await ctx.pCountEvents(), eventsBefore);
 		for (const label of [replay.sourceLabel, replay.targetLabel]) {
-			recorder.equal("exactReplay", `${replay.name}:unchanged:${label}`, await scenario.pSnapshot(label), handoff.snapshots[label]);
+			recorder.equal("exactReplay", `${campaignKey}.${replay.name}:unchanged:${label}`, await scenario.pSnapshot(label), handoff.snapshots[label]);
 		}
 	}
+}
 
-	// 4. Exact replay of every candidate-written store command (singular, respond, finalize, cancel).
-	{
-		const eventsBefore = await pCountEvents();
-		for (const replay of handoff.storeReplays) {
-			const result = await store[replay.method](replay.args);
-			recorder.equal("exactReplay", `${replay.name}:store-replay`, result.eventIds, replay.expected.eventIds);
-		}
-		recorder.equal("exactReplay", "store-replays:no-new-events", await pCountEvents(), eventsBefore);
-		const after = await pSnapshotAll();
-		for (const label of labels) recorder.equal("exactReplay", `store-replays:unchanged:${label}`, after[label], handoff.snapshots[label]);
+// Exact replay of every candidate-written store command (singular, respond, finalize, cancel) in
+// every campaign; replays return the original receipt before any current enrollment gate.
+async function pCheckStoreReplays (ctx) {
+	const {recorder, store, handoff} = ctx;
+	const eventsBefore = await ctx.pCountEvents();
+	const before = await ctx.pSnapshotAll();
+	for (const replay of handoff.storeReplays) {
+		const result = await store[replay.method](replay.args);
+		recorder.equal("exactReplay", `${replay.name}:store-replay`, result.eventIds, replay.expected.eventIds);
 	}
+	recorder.equal("exactReplay", "store-replays:no-new-events", await ctx.pCountEvents(), eventsBefore);
+	recorder.equal("exactReplay", "store-replays:no-character-changes", await ctx.pSnapshotAll(), before);
+}
 
-	// 5. Candidate-applied outcomes and resource mirrors as the fallback reads them.
-	for (const lohCase of handoff.lohCases) {
+// Candidate-applied singular outcomes and resource mirrors as the fallback reads them.
+async function pCheckCandidateSingularOutcomes (ctx, campaignKey) {
+	const {recorder, scenario, handoff} = ctx;
+	for (const lohCase of handoff.lohCases.filter(it => it.campaignKey === campaignKey)) {
 		const pool = getLayOnHandsPool(await scenario.pRead(lohCase.sourceLabel), lohCase.featureUid);
-		recorder.equal("resourceMirrors", `candidate-loh:${lohCase.featureUid}:${lohCase.amount}:mirror`, {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: lohCase.expectedPool, featureUsesCurrent: lohCase.expectedPool});
-		recorder.equal("layOnHands", `candidate-loh:${lohCase.featureUid}:${lohCase.amount}:target-hp`, await pHp(lohCase.targetLabel), lohCase.expectedTargetHp);
+		recorder.equal("resourceMirrors", `${campaignKey}.candidate-loh:${lohCase.featureUid}:${lohCase.amount}:mirror`, {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: lohCase.expectedPool, featureUsesCurrent: lohCase.expectedPool});
+		recorder.equal("layOnHands", `${campaignKey}.candidate-loh:${lohCase.featureUid}:${lohCase.amount}:target-hp`, await ctx.pHp(lohCase.targetLabel), lohCase.expectedTargetHp);
 	}
-	for (const replay of handoff.httpReplays.filter(it => it.name.startsWith("healingWord"))) {
-		recorder.equal("resourceMirrors", `candidate-${replay.name}:slot-spent`, await pSlots(replay.sourceLabel, 1), 0);
-		recorder.check("healingWord", `candidate-${replay.name}:target-healed`, await pHp(replay.targetLabel) > 5);
+	for (const replay of handoff.httpReplays.filter(it => it.campaignKey === campaignKey && it.name.startsWith("healingWord"))) {
+		recorder.equal("resourceMirrors", `${campaignKey}.candidate-${replay.name}:slot-spent`, await ctx.pSlots(replay.sourceLabel, 1), 0);
+		recorder.check("healingWord", `${campaignKey}.candidate-${replay.name}:target-healed`, await ctx.pHp(replay.targetLabel) > 5);
 	}
+}
+
+async function pCheckCandidateMultiTargetOutcomes (ctx) {
+	const {recorder, handoff} = ctx;
 	for (const [name, fixture] of Object.entries(handoff.multiTarget)) {
 		if (name === "massHealingWordCancelled") {
-			recorder.equal("resourceMirrors", `candidate-${name}:slot-not-spent`, await pSlots(fixture.sourceLabel, 3), 1);
+			recorder.equal("resourceMirrors", `candidate-${name}:slot-not-spent`, await ctx.pSlots(fixture.sourceLabel, 3), 1);
 			continue;
 		}
 		for (const [index, label] of fixture.targetLabels.entries()) {
-			const hp = await pHp(label);
+			const hp = await ctx.pHp(label);
 			recorder.check("multiTargetLifecycle", `candidate-${name}:target-${index}`, index === fixture.fullTargetIndex ? hp === 100 : hp > 5, {hp});
 		}
-		recorder.equal("resourceMirrors", `candidate-${name}:slot-spent`, await pSlots(fixture.sourceLabel, 3), 0);
+		recorder.equal("resourceMirrors", `candidate-${name}:slot-spent`, await ctx.pSlots(fixture.sourceLabel, 3), 0);
 	}
+}
 
-	// 6. The fallback takes over live candidate operations.
-	{
-		const item = handoff.pending.layOnHands;
-		const args = scenario.resolveArgs({actorLabel: "ownerA", campaign: W, operationId: item.operationId});
-		const resolved = await store.pResolveStructuredAction(args);
-		recorder.equal("layOnHands", "pending-loh:applied-by-fallback", resolved.operation.status, "applied");
-		recorder.equal("exactReplay", "pending-loh:fallback-replay", (await store.pResolveStructuredAction(args)).eventIds, resolved.eventIds);
-		const pool = getLayOnHandsPool(await scenario.pRead(item.sourceLabel), item.featureUid);
-		recorder.check("privacy", "pending-loh:no-resource-id", !JSON.stringify(resolved).includes(pool.resourceId));
-		recorder.equal("resourceMirrors", "pending-loh:mirror", {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: LOH_POOL - item.amount, featureUsesCurrent: LOH_POOL - item.amount});
-		recorder.equal("layOnHands", "pending-loh:target-hp", await pHp(item.targetLabel), 5 + item.amount);
-	}
-	{
-		const item = handoff.pending.multiTargetFinish;
-		for (const index of item.targetLabels.map((_, index) => index).filter(index => !item.approvedIndexes.includes(index))) {
-			const args = scenario.respondArgs({actorLabel: scenario.character(item.targetLabels[index]).ownerLabel, campaign: W, operationId: item.operationId, invitationId: item.invitationIds[index]});
-			const responded = await store.pRespondMultiTargetInvitation(args);
-			recorder.equal("exactReplay", `pending-mhw-finish:respond-${index}-replay`, (await store.pRespondMultiTargetInvitation(args)).eventIds, responded.eventIds);
-		}
-		const finalizeArgs = scenario.finalizeArgs({actorLabel: "caster", campaign: W, operationId: item.operationId, selectedInvitationIds: item.invitationIds});
-		const finalized = await store.pFinalizeMultiTargetOperation(finalizeArgs);
-		recorder.equal("multiTargetLifecycle", "pending-mhw-finish:applied-by-fallback", finalized.operation.status, "applied");
-		recorder.equal("exactReplay", "pending-mhw-finish:finalize-replay", (await store.pFinalizeMultiTargetOperation(finalizeArgs)).eventIds, finalized.eventIds);
-		const serializedTargets = JSON.stringify(finalized.operation.targets || []);
-		recorder.check("privacy", "pending-mhw-finish:finalize-hides-target-refs", item.targetLabels.every(label => !serializedTargets.includes(scenario.character(label).targetRef)));
-		const targetOwnerView = await store.pGetMultiTargetOperation({accountId: scenario.actor(scenario.character(item.targetLabels[0]).ownerLabel).accountId, campaignId: W.id, operationId: item.operationId});
-		recorder.check("privacy", "pending-mhw-finish:target-owner-hides-source-cost", !hasSourceCost(targetOwnerView));
-		for (const label of item.targetLabels) recorder.check("multiTargetLifecycle", `pending-mhw-finish:healed:${label}`, await pHp(label) > 5);
-		recorder.equal("resourceMirrors", "pending-mhw-finish:slot-spent", await pSlots(item.sourceLabel, 3), 0);
-	}
-	{
-		const item = handoff.pending.multiTargetCancel;
-		const args = scenario.cancelArgs({actorLabel: "caster", campaign: W, operationId: item.operationId});
-		const cancelled = await store.pCancelMultiTargetOperation(args);
-		recorder.equal("multiTargetLifecycle", "pending-mhw-cancel:cancelled-by-fallback", cancelled.operation.status, "cancelled");
-		recorder.equal("exactReplay", "pending-mhw-cancel:cancel-replay", (await store.pCancelMultiTargetOperation(args)).eventIds, cancelled.eventIds);
-		recorder.equal("resourceMirrors", "pending-mhw-cancel:slot-not-spent", await pSlots(item.sourceLabel, 3), 1);
-		for (const label of item.targetLabels) recorder.equal("multiTargetLifecycle", `pending-mhw-cancel:unchanged:${label}`, await pHp(label), 5);
-	}
+async function pTakeOverPendingLayOnHands (ctx, item) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const id = `${item.campaignKey}.pending-loh`;
+	const args = scenario.resolveArgs({actorLabel: "ownerA", campaign: handoff.campaigns[item.campaignKey], operationId: item.operationId});
+	const resolved = await store.pResolveStructuredAction(args);
+	recorder.equal("layOnHands", `${id}:applied-by-fallback`, resolved.operation.status, "applied");
+	recorder.equal("exactReplay", `${id}:fallback-replay`, (await store.pResolveStructuredAction(args)).eventIds, resolved.eventIds);
+	const pool = getLayOnHandsPool(await scenario.pRead(item.sourceLabel), item.featureUid);
+	recorder.check("privacy", `${id}:no-resource-id`, !JSON.stringify(resolved).includes(pool.resourceId));
+	recorder.check("privacy", `${id}:target-owner-hides-source-cost`, !hasSourceCost(resolved));
+	recorder.equal("resourceMirrors", `${id}:mirror`, {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: LOH_POOL - item.amount, featureUsesCurrent: LOH_POOL - item.amount});
+	recorder.equal("layOnHands", `${id}:target-hp`, await ctx.pHp(item.targetLabel), 5 + item.amount);
+}
 
-	// 7. Privacy projections over candidate history.
-	{
-		const applied = handoff.multiTarget.massHealingWordXPHB;
-		const firstTarget = scenario.character(applied.targetLabels[0]);
-		const ownerDetail = await store.pGetMultiTargetOperation({accountId: scenario.actor(firstTarget.ownerLabel).accountId, campaignId: W.id, operationId: applied.operationId});
-		for (const field of ["sourceCharacterId", "sourceResult", "candidateCount", "counts"]) {
-			recorder.check("privacy", `owner-detail-hides-${field}`, !Object.hasOwn(ownerDetail.operation, field));
-		}
-		recorder.check("privacy", "owner-detail-hides-source-cost", !hasSourceCost(ownerDetail));
-		recorder.check("privacy", "owner-detail-shows-own-target", (ownerDetail.operation.targets || []).some(target => target.targetRef === firstTarget.targetRef));
-		for (const viewer of ["caster", "dm"]) {
-			const detail = await store.pGetMultiTargetOperation({accountId: scenario.actor(viewer).accountId, campaignId: W.id, operationId: applied.operationId});
-			const serialized = JSON.stringify(detail.operation.targets || []);
-			recorder.check("privacy", `${viewer}-detail-hides-target-refs`, applied.targetLabels.every(label => !serialized.includes(scenario.character(label).targetRef)));
-		}
-		recorder.equal("privacy", "outsider-character-hidden", await pExpectStoreError(store.pGetCharacter({accountId: scenario.actor("outsider").accountId, characterId: firstTarget.id})), "CHARACTER_NOT_FOUND");
-		const outsiderOperation = await pExpectStoreError(store.pGetMultiTargetOperation({accountId: scenario.actor("outsider").accountId, campaignId: W.id, operationId: applied.operationId}));
-		recorder.check("privacy", "outsider-operation-hidden", outsiderOperation != null, {code: outsiderOperation});
-		const lohSource = handoff.lohCases[0];
-		const peerView = await store.pGetCharacter({accountId: scenario.actor("peer").accountId, characterId: scenario.character(lohSource.sourceLabel).id});
-		recorder.check("privacy", "peer-view-not-owner-truth", peerView.kind !== "owner_truth", {kind: peerView.kind});
-		const lohResourceId = getLayOnHandsPool(await scenario.pRead(lohSource.sourceLabel), lohSource.featureUid).resourceId;
-		recorder.check("privacy", "peer-view-hides-loh-resource", Boolean(lohResourceId) && !JSON.stringify(peerView).includes(lohResourceId));
-		recorder.equal("privacy", "owner-truth-for-owner", (await store.pGetCharacter({accountId: scenario.actor("ownerA").accountId, characterId: firstTarget.id})).kind, "owner_truth");
-		const anonymous = await http.pGetAnonymous(`/api/campaigns/${W.id}/multi-target-operations/${applied.operationId}`);
-		recorder.equal("privacy", "anonymous-http-rejected", anonymous.statusCode, 401);
+async function pRespondRemaining (ctx, item, id) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const campaign = handoff.campaigns[item.campaignKey];
+	for (const index of item.targetLabels.map((_, index) => index).filter(index => !item.approvedIndexes.includes(index))) {
+		const args = scenario.respondArgs({actorLabel: scenario.character(item.targetLabels[index]).ownerLabel, campaign, operationId: item.operationId, invitationId: item.invitationIds[index]});
+		const responded = await store.pRespondMultiTargetInvitation(args);
+		recorder.equal("exactReplay", `${id}:respond-${index}-replay`, (await store.pRespondMultiTargetInvitation(args)).eventIds, responded.eventIds);
 	}
+}
 
-	// 8. Fresh full source/template matrix written by the fallback itself.
+async function pFinishPendingMultiTarget (ctx, item, name, {expectedStatus}) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const campaign = handoff.campaigns[item.campaignKey];
+	const id = `${item.campaignKey}.${name}`;
+	await pRespondRemaining(ctx, item, id);
+	const finalizeArgs = scenario.finalizeArgs({actorLabel: "caster", campaign, operationId: item.operationId, selectedInvitationIds: item.invitationIds});
+	const finalized = await store.pFinalizeMultiTargetOperation(finalizeArgs);
+	recorder.equal("multiTargetLifecycle", `${id}:${expectedStatus}-by-fallback`, finalized.operation.status, expectedStatus);
+	recorder.equal("exactReplay", `${id}:finalize-replay`, (await store.pFinalizeMultiTargetOperation(finalizeArgs)).eventIds, finalized.eventIds);
+	const serializedTargets = JSON.stringify(finalized.operation.targets || []);
+	recorder.check("privacy", `${id}:finalize-hides-target-refs`, item.targetLabels.every(label => !serializedTargets.includes(scenario.character(label).targetRef)));
+	const targetOwnerView = await store.pGetMultiTargetOperation({accountId: scenario.actor(scenario.character(item.targetLabels[0]).ownerLabel).accountId, campaignId: campaign.id, operationId: item.operationId});
+	recorder.check("privacy", `${id}:target-owner-hides-source-cost`, !hasSourceCost(targetOwnerView));
+	if (expectedStatus === "applied") {
+		for (const label of item.targetLabels) recorder.check("multiTargetLifecycle", `${id}:healed:${label}`, await ctx.pHp(label) > 5);
+		recorder.equal("resourceMirrors", `${id}:slot-spent`, await ctx.pSlots(item.sourceLabel, 3), 0);
+	} else {
+		for (const label of item.targetLabels) recorder.equal("multiTargetLifecycle", `${id}:unchanged:${label}`, await ctx.pHp(label), 5);
+		recorder.equal("resourceMirrors", `${id}:slot-not-spent`, await ctx.pSlots(item.sourceLabel, 3), 1);
+	}
+}
+
+async function pCancelPendingMultiTarget (ctx, item) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const id = `${item.campaignKey}.pending-mhw-cancel`;
+	const args = scenario.cancelArgs({actorLabel: "caster", campaign: handoff.campaigns[item.campaignKey], operationId: item.operationId});
+	const cancelled = await store.pCancelMultiTargetOperation(args);
+	recorder.equal("multiTargetLifecycle", `${id}:cancelled-by-fallback`, cancelled.operation.status, "cancelled");
+	recorder.equal("exactReplay", `${id}:cancel-replay`, (await store.pCancelMultiTargetOperation(args)).eventIds, cancelled.eventIds);
+	recorder.equal("resourceMirrors", `${id}:slot-not-spent`, await ctx.pSlots(item.sourceLabel, 3), 1);
+	for (const label of item.targetLabels) recorder.equal("multiTargetLifecycle", `${id}:unchanged:${label}`, await ctx.pHp(label), 5);
+}
+
+async function pCheckMultiTargetPrivacy (ctx) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const W = handoff.campaigns.workflow;
+	const applied = handoff.multiTarget.massHealingWordXPHB;
+	const firstTarget = scenario.character(applied.targetLabels[0]);
+	const ownerDetail = await store.pGetMultiTargetOperation({accountId: scenario.actor(firstTarget.ownerLabel).accountId, campaignId: W.id, operationId: applied.operationId});
+	for (const field of ["sourceCharacterId", "sourceResult", "candidateCount", "counts"]) {
+		recorder.check("privacy", `owner-detail-hides-${field}`, !Object.hasOwn(ownerDetail.operation, field));
+	}
+	recorder.check("privacy", "owner-detail-hides-source-cost", !hasSourceCost(ownerDetail));
+	recorder.check("privacy", "owner-detail-shows-own-target", (ownerDetail.operation.targets || []).some(target => target.targetRef === firstTarget.targetRef));
+	for (const viewer of ["caster", "dm"]) {
+		const detail = await store.pGetMultiTargetOperation({accountId: scenario.actor(viewer).accountId, campaignId: W.id, operationId: applied.operationId});
+		const serialized = JSON.stringify(detail.operation.targets || []);
+		recorder.check("privacy", `${viewer}-detail-hides-target-refs`, applied.targetLabels.every(label => !serialized.includes(scenario.character(label).targetRef)));
+	}
+	const outsiderOperation = await pExpectStoreError(store.pGetMultiTargetOperation({accountId: scenario.actor("outsider").accountId, campaignId: W.id, operationId: applied.operationId}));
+	recorder.check("privacy", "outsider-operation-hidden", outsiderOperation != null, {code: outsiderOperation});
+	const anonymous = await ctx.http.pGetAnonymous(`/api/campaigns/${W.id}/multi-target-operations/${applied.operationId}`);
+	recorder.equal("privacy", "anonymous-multi-target-http-rejected", anonymous.statusCode, 401);
+}
+
+async function pCheckSingularPrivacy (ctx, campaignKey) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const lohSource = handoff.lohCases.find(it => it.campaignKey === campaignKey);
+	const target = scenario.character(lohSource.targetLabel);
+	recorder.equal("privacy", `${campaignKey}.outsider-character-hidden`, await pExpectStoreError(store.pGetCharacter({accountId: scenario.actor("outsider").accountId, characterId: target.id})), "CHARACTER_NOT_FOUND");
+	const peerView = await store.pGetCharacter({accountId: scenario.actor("peer").accountId, characterId: scenario.character(lohSource.sourceLabel).id});
+	recorder.check("privacy", `${campaignKey}.peer-view-not-owner-truth`, peerView.kind !== "owner_truth", {kind: peerView.kind});
+	const lohResourceId = getLayOnHandsPool(await scenario.pRead(lohSource.sourceLabel), lohSource.featureUid).resourceId;
+	recorder.check("privacy", `${campaignKey}.peer-view-hides-loh-resource`, Boolean(lohResourceId) && !JSON.stringify(peerView).includes(lohResourceId));
+	recorder.equal("privacy", `${campaignKey}.owner-truth-for-owner`, (await store.pGetCharacter({accountId: scenario.actor(target.ownerLabel).accountId, characterId: target.id})).kind, "owner_truth");
+	const anonymous = await ctx.http.pGetAnonymous(`/api/campaigns/${handoff.campaigns[campaignKey].id}`);
+	recorder.equal("privacy", `${campaignKey}.anonymous-campaign-http-rejected`, anonymous.statusCode, 401);
+}
+
+// Fresh singular source/template matrix written by the fallback itself.
+async function pRunFreshSingularMatrix (ctx, campaignKey) {
+	const {recorder, scenario, store, http, handoff} = ctx;
+	const campaign = handoff.campaigns[campaignKey];
+	const prefix = `b-${campaignKey}`;
 	for (const source of ["phb", "xphb"]) {
 		for (const spellKey of ["cw", "hw"]) {
-			const sourceLabel = `b-${spellKey}-${source}-source`;
-			const targetLabel = `b-${spellKey}-${source}-target`;
-			await scenario.pCreateCharacter("caster", sourceLabel, W, getSpellSourceData(sourceLabel, spellKey, source));
-			await scenario.pCreateCharacter("ownerB", targetLabel, W, getBaseCharacterData(targetLabel, 5));
+			const sourceLabel = `${prefix}-${spellKey}-${source}-source`;
+			const targetLabel = `${prefix}-${spellKey}-${source}-target`;
+			await scenario.pCreateCharacter("caster", sourceLabel, campaign, getSpellSourceData(sourceLabel, spellKey, source));
+			await scenario.pCreateCharacter("ownerB", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
 			const entity = {type: "spell", uid: `${SPELL[spellKey].name.toLowerCase()}|${source}`, version: ENTITY_VERSION[source]};
-			const proposed = await store.pCreateStructuredAction(scenario.singularArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabel, entity, template: SPELL[spellKey].template, choice: {castLevel: 1}}));
-			const resolved = await store.pResolveStructuredAction(scenario.resolveArgs({actorLabel: "ownerB", campaign: W, operationId: proposed.operation.operationId}));
-			recorder.check("privacy", `fresh-${spellKey}-${source}:target-owner-hides-source-cost`, !hasSourceCost(resolved));
+			const proposed = await store.pCreateStructuredAction(scenario.singularArgs({actorLabel: "caster", campaign, sourceLabel, targetLabel, entity, template: SPELL[spellKey].template, choice: {castLevel: 1}}));
+			const resolved = await store.pResolveStructuredAction(scenario.resolveArgs({actorLabel: "ownerB", campaign, operationId: proposed.operation.operationId}));
+			const id = `${campaignKey}.fresh-${spellKey}-${source}`;
+			recorder.check("privacy", `${id}:target-owner-hides-source-cost`, !hasSourceCost(resolved));
 			const workflow = spellKey === "hw" ? "healingWord" : "sourceTemplateMatrix";
-			recorder.equal(workflow, `fresh-${spellKey}-${source}:applied`, resolved.operation.status, "applied");
-			recorder.check(workflow, `fresh-${spellKey}-${source}:target-healed`, await pHp(targetLabel) > 5);
-			recorder.equal("resourceMirrors", `fresh-${spellKey}-${source}:slot-spent`, await pSlots(sourceLabel, 1), 0);
+			recorder.equal(workflow, `${id}:applied`, resolved.operation.status, "applied");
+			recorder.check(workflow, `${id}:target-healed`, await ctx.pHp(targetLabel) > 5);
+			recorder.equal("resourceMirrors", `${id}:slot-spent`, await ctx.pSlots(sourceLabel, 1), 0);
 		}
 	}
 	for (const featureUid of LOH_FEATURE_REFS) {
 		for (const amount of LOH_BOUNDARY_CASES) {
-			const sourceLabel = `b-loh-${featureUid}-${amount}-source`;
-			const targetLabel = `b-loh-${featureUid}-${amount}-target`;
-			await scenario.pCreateCharacter("caster", sourceLabel, W, getLayOnHandsSourceData(sourceLabel, handoff.lohData, featureUid));
-			await scenario.pCreateCharacter("ownerB", targetLabel, W, getBaseCharacterData(targetLabel, 5));
-			const proposed = await store.pCreateStructuredAction(scenario.singularArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount}}));
-			const resolved = await store.pResolveStructuredAction(scenario.resolveArgs({actorLabel: "ownerB", campaign: W, operationId: proposed.operation.operationId}));
-			recorder.equal("layOnHands", `fresh-loh:${featureUid}:${amount}:applied`, resolved.operation.status, "applied");
-			recorder.equal("layOnHands", `fresh-loh:${featureUid}:${amount}:target-hp`, await pHp(targetLabel), Math.min(100, 5 + amount));
+			const sourceLabel = `${prefix}-loh-${featureUid}-${amount}-source`;
+			const targetLabel = `${prefix}-loh-${featureUid}-${amount}-target`;
+			await scenario.pCreateCharacter("caster", sourceLabel, campaign, getLayOnHandsSourceData(sourceLabel, handoff.lohData, featureUid));
+			await scenario.pCreateCharacter("ownerB", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
+			const proposed = await store.pCreateStructuredAction(scenario.singularArgs({actorLabel: "caster", campaign, sourceLabel, targetLabel, entity: {...LOH_ENTITY}, template: LOH_TEMPLATE, choice: {amount}}));
+			const resolved = await store.pResolveStructuredAction(scenario.resolveArgs({actorLabel: "ownerB", campaign, operationId: proposed.operation.operationId}));
+			const id = `${campaignKey}.fresh-loh:${featureUid}:${amount}`;
+			recorder.equal("layOnHands", `${id}:applied`, resolved.operation.status, "applied");
+			recorder.equal("layOnHands", `${id}:target-hp`, await ctx.pHp(targetLabel), Math.min(100, 5 + amount));
 			const pool = getLayOnHandsPool(await scenario.pRead(sourceLabel), featureUid);
-			recorder.equal("resourceMirrors", `fresh-loh:${featureUid}:${amount}:mirror`, {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: LOH_POOL - amount, featureUsesCurrent: LOH_POOL - amount});
-			recorder.check("privacy", `fresh-loh:${featureUid}:${amount}:no-resource-id`, !JSON.stringify(resolved).includes(pool.resourceId) && !hasSourceCost(resolved));
+			recorder.equal("resourceMirrors", `${id}:mirror`, {current: pool.current, featureUsesCurrent: pool.featureUsesCurrent}, {current: LOH_POOL - amount, featureUsesCurrent: LOH_POOL - amount});
+			recorder.check("privacy", `${id}:no-resource-id`, !JSON.stringify(resolved).includes(pool.resourceId) && !hasSourceCost(resolved));
 		}
 	}
 	{
 		// Out-of-contract amounts are rejected by the fallback's BFF without touching the source.
-		const sourceLabel = "b-loh-negative-source";
-		const targetLabel = "b-loh-negative-target";
-		await scenario.pCreateCharacter("caster", sourceLabel, W, getLayOnHandsSourceData(sourceLabel, handoff.lohData, LOH_FEATURE_REFS[0]));
-		await scenario.pCreateCharacter("ownerB", targetLabel, W, getBaseCharacterData(targetLabel, 5));
+		const sourceLabel = `${prefix}-loh-negative-source`;
+		const targetLabel = `${prefix}-loh-negative-target`;
+		await scenario.pCreateCharacter("caster", sourceLabel, campaign, getLayOnHandsSourceData(sourceLabel, handoff.lohData, LOH_FEATURE_REFS[0]));
+		await scenario.pCreateCharacter("ownerB", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
 		const before = await scenario.pSnapshot(sourceLabel);
 		for (const amount of [0, 101]) {
-			const steps = getHttpActionSteps({campaign: W, sourceCharacterId: scenario.character(sourceLabel).id, targetRef: scenario.character(targetLabel).targetRef, sourceEntity: {...LOH_ENTITY}, effectTemplateId: LOH_TEMPLATE, choice: {amount}});
+			const steps = getHttpActionSteps({campaign, sourceCharacterId: scenario.character(sourceLabel).id, targetRef: scenario.character(targetLabel).targetRef, sourceEntity: {...LOH_ENTITY}, effectTemplateId: LOH_TEMPLATE, choice: {amount}});
 			const response = await http.pSend(scenario.actor("caster"), steps.propose);
-			recorder.equal("layOnHands", `fresh-loh-amount-${amount}:rejected`, {statusCode: response.statusCode, error: response.body?.error}, {statusCode: 400, error: "INVALID_REQUEST"});
+			recorder.equal("layOnHands", `${campaignKey}.fresh-loh-amount-${amount}:rejected`, {statusCode: response.statusCode, error: response.body?.error}, {statusCode: 400, error: "INVALID_REQUEST"});
 		}
-		recorder.equal("layOnHands", "fresh-loh-negative:source-unchanged", await scenario.pSnapshot(sourceLabel), before);
+		recorder.equal("layOnHands", `${campaignKey}.fresh-loh-negative:source-unchanged`, await scenario.pSnapshot(sourceLabel), before);
 	}
+}
+
+async function pRunFreshMultiTarget (ctx, campaignKey) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const campaign = handoff.campaigns[campaignKey];
 	for (const source of ["phb", "xphb"]) {
-		const prefix = `b-mhw-${source}`;
+		const prefix = `b-${campaignKey}-mhw-${source}`;
+		const id = `${campaignKey}.fresh-mhw-${source}`;
 		const sourceLabel = `${prefix}-source`;
-		await scenario.pCreateCharacter("caster", sourceLabel, W, getSpellSourceData(sourceLabel, "mhw", source));
+		await scenario.pCreateCharacter("caster", sourceLabel, campaign, getSpellSourceData(sourceLabel, "mhw", source));
 		const targetLabels = [];
 		for (let index = 0; index < MULTI_TARGET_MAXIMUM + 1; ++index) {
 			const label = `${prefix}-target-${index}`;
-			await scenario.pCreateCharacter(index % 2 ? "ownerB" : "ownerA", label, W, getBaseCharacterData(label, index === 0 ? 100 : 5));
+			await scenario.pCreateCharacter(index % 2 ? "ownerB" : "ownerA", label, campaign, getBaseCharacterData(label, index === 0 ? 100 : 5));
 			targetLabels.push(label);
 		}
-		const overMaximum = await pExpectStoreError(store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabels, source})));
-		recorder.check("multiTargetLifecycle", `fresh-mhw-${source}:seven-targets-rejected`, overMaximum != null, {code: overMaximum});
+		const overMaximum = await pExpectStoreError(store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign, sourceLabel, targetLabels, source})));
+		recorder.check("multiTargetLifecycle", `${id}:seven-targets-rejected`, overMaximum != null, {code: overMaximum});
 		const selected = targetLabels.slice(0, MULTI_TARGET_MAXIMUM);
-		const proposed = await store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign: W, sourceLabel, targetLabels: selected, source}));
+		const proposed = await store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign, sourceLabel, targetLabels: selected, source}));
 		for (const [index, label] of selected.entries()) {
-			await store.pRespondMultiTargetInvitation(scenario.respondArgs({actorLabel: scenario.character(label).ownerLabel, campaign: W, operationId: proposed.operation.operationId, invitationId: proposed.operation.targets[index].invitationId}));
+			await store.pRespondMultiTargetInvitation(scenario.respondArgs({actorLabel: scenario.character(label).ownerLabel, campaign, operationId: proposed.operation.operationId, invitationId: proposed.operation.targets[index].invitationId}));
 		}
-		const finalized = await store.pFinalizeMultiTargetOperation(scenario.finalizeArgs({actorLabel: "caster", campaign: W, operationId: proposed.operation.operationId, selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId)}));
-		recorder.equal("multiTargetLifecycle", `fresh-mhw-${source}:six-targets-applied`, finalized.operation.status, "applied");
-		recorder.equal("multiTargetLifecycle", `fresh-mhw-${source}:full-hp-no-op`, await pHp(selected[0]), 100);
-		for (const label of selected.slice(1)) recorder.check("multiTargetLifecycle", `fresh-mhw-${source}:healed:${label}`, await pHp(label) > 5);
-		recorder.equal("resourceMirrors", `fresh-mhw-${source}:slot-spent`, await pSlots(sourceLabel, 3), 0);
+		const finalized = await store.pFinalizeMultiTargetOperation(scenario.finalizeArgs({actorLabel: "caster", campaign, operationId: proposed.operation.operationId, selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId)}));
+		recorder.equal("multiTargetLifecycle", `${id}:six-targets-applied`, finalized.operation.status, "applied");
+		recorder.equal("multiTargetLifecycle", `${id}:full-hp-no-op`, await ctx.pHp(selected[0]), 100);
+		for (const label of selected.slice(1)) recorder.check("multiTargetLifecycle", `${id}:healed:${label}`, await ctx.pHp(label) > 5);
+		recorder.equal("resourceMirrors", `${id}:slot-spent`, await ctx.pSlots(sourceLabel, 3), 0);
 	}
+}
 
-	// 9. The exact enrollment gates still hold outside configured campaigns.
-	{
-		const sourceLabel = "b-control-hw-source";
-		const targetLabel = "b-control-hw-target";
-		await scenario.pCreateCharacter("caster", sourceLabel, C, getSpellSourceData(sourceLabel, "hw", "xphb"));
-		await scenario.pCreateCharacter("ownerA", targetLabel, C, getBaseCharacterData(targetLabel, 5));
-		const singular = await pExpectStoreError(store.pCreateStructuredAction(scenario.singularArgs({
-			actorLabel: "caster", campaign: C, sourceLabel, targetLabel, entity: {type: "spell", uid: "healing word|xphb", version: ENTITY_VERSION.xphb}, template: SPELL.hw.template, choice: {castLevel: 1},
+// The active configuration's enrollment gates hold in a campaign it does not enroll.
+async function pCheckEnrollmentGates (ctx, campaignKey, {singular, multiTarget}) {
+	const {recorder, scenario, store, handoff} = ctx;
+	const campaign = handoff.campaigns[campaignKey];
+	const sourceLabel = `b-gate-${campaignKey}-hw-source`;
+	const targetLabel = `b-gate-${campaignKey}-hw-target`;
+	await scenario.pCreateCharacter("caster", sourceLabel, campaign, getSpellSourceData(sourceLabel, "hw", "xphb"));
+	await scenario.pCreateCharacter("ownerA", targetLabel, campaign, getBaseCharacterData(targetLabel, 5));
+	if (singular) {
+		const result = await pExpectStoreError(store.pCreateStructuredAction(scenario.singularArgs({
+			actorLabel: "caster", campaign, sourceLabel, targetLabel, entity: {type: "spell", uid: "healing word|xphb", version: ENTITY_VERSION.xphb}, template: SPELL.hw.template, choice: {castLevel: 1},
 		})));
-		recorder.equal("sourceTemplateMatrix", "unconfigured-campaign-peer-cost-gated", singular, "CAPABILITY_UNAVAILABLE");
-		const mhwSource = "b-control-mhw-source";
-		await scenario.pCreateCharacter("caster", mhwSource, C, getSpellSourceData(mhwSource, "mhw", "xphb"));
-		const multi = await pExpectStoreError(store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign: C, sourceLabel: mhwSource, targetLabels: [targetLabel], source: "xphb"})));
-		recorder.equal("multiTargetLifecycle", "unconfigured-campaign-multi-target-gated", multi, "CAPABILITY_UNAVAILABLE");
+		recorder.equal("sourceTemplateMatrix", `${campaignKey}.unenrolled-peer-cost-gated`, result, "CAPABILITY_UNAVAILABLE");
 	}
+	if (multiTarget) {
+		const mhwSource = `b-gate-${campaignKey}-mhw-source`;
+		await scenario.pCreateCharacter("caster", mhwSource, campaign, getSpellSourceData(mhwSource, "mhw", "xphb"));
+		const result = await pExpectStoreError(store.pCreateMultiTargetOperation(scenario.multiArgs({actorLabel: "caster", campaign, sourceLabel: mhwSource, targetLabels: [targetLabel], source: "xphb"})));
+		recorder.equal("multiTargetLifecycle", `${campaignKey}.unenrolled-multi-target-gated`, result, "CAPABILITY_UNAVAILABLE");
+	}
+}
 
-	const compatibilityAfter = await pGetRecoveryCompatibility(queryable);
-	recorder.equal("multiTargetLifecycle", "recovery-compatibility-after", {compatible: compatibilityAfter.compatible, blockers: compatibilityAfter.blockers}, {compatible: true, blockers: []});
+/**
+ * Recovers the candidate-written history with the fallback's exact code and proves every reviewed
+ * workflow for one configuration phase. Throws QualificationFailure on the first failing check.
+ *   superset  The BFF runs the candidate's superset configuration (exact + synthetic campaign): the
+ *             synthetic campaign's full singular and multi-target workflows.
+ *   exact     The BFF runs the exact (production) configuration: real-ID peer campaign workflows,
+ *             replay of all history, and the synthetic campaign's pending operations, which must
+ *             cancel normally and fail closed on finish now that it is unenrolled.
+ */
+export async function pRunFallbackQualification ({store, queryable, pRequest, sign, cookieSecret, handoff, pGetRecoveryCompatibility, phase, log = () => {}}) {
+	if (handoff?.schemaVersion !== HANDOFF_SCHEMA_VERSION) throw new QualificationFailure("Unsupported qualification handoff.");
+	if (!FALLBACK_PHASES.includes(phase)) throw new QualificationFailure(`Unknown fallback qualification phase ${phase}.`);
+	const ctx = createFallbackContext({store, queryable, pRequest, sign, cookieSecret, handoff, log});
+	const peerLabels = Object.values(handoff.characters).filter(character => character.campaignId === handoff.campaigns.peer.id).map(character => character.label);
 
+	const compatibilityBefore = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-before");
+	if (phase === "superset") {
+		checkReadBack(ctx, await ctx.pSnapshotAll(), Object.keys(handoff.snapshots));
+		await pCheckHttpReplays(ctx, "workflow");
+		await pCheckStoreReplays(ctx);
+		await pCheckCandidateSingularOutcomes(ctx, "workflow");
+		await pCheckCandidateMultiTargetOutcomes(ctx);
+		await pTakeOverPendingLayOnHands(ctx, handoff.pending.workflowLayOnHands);
+		await pFinishPendingMultiTarget(ctx, handoff.pending.workflowMultiTargetFinish, "pending-mhw-finish", {expectedStatus: "applied"});
+		await pCheckMultiTargetPrivacy(ctx);
+		await pCheckSingularPrivacy(ctx, "workflow");
+		await pRunFreshSingularMatrix(ctx, "workflow");
+		await pRunFreshMultiTarget(ctx, "workflow");
+		await pCheckEnrollmentGates(ctx, "control", {singular: true, multiTarget: true});
+	} else {
+		// The superset phase never touches the real-ID peer campaign, so it still reads as written.
+		checkReadBack(ctx, await ctx.pSnapshotAll(), peerLabels);
+		await pCheckHttpReplays(ctx, "peer");
+		await pCheckStoreReplays(ctx);
+		await pCheckCandidateSingularOutcomes(ctx, "peer");
+		await pTakeOverPendingLayOnHands(ctx, handoff.pending.peerLayOnHands);
+		if (handoff.pending.peerMultiTargetFinish) {
+			await pFinishPendingMultiTarget(ctx, handoff.pending.peerMultiTargetFinish, "pending-mhw-finish", {expectedStatus: "applied"});
+		}
+		await pFinishPendingMultiTarget(ctx, handoff.pending.workflowMultiTargetFinishExact, "pending-mhw-finish-unenrolled", {expectedStatus: "failed"});
+		await pCancelPendingMultiTarget(ctx, handoff.pending.workflowMultiTargetCancel);
+		await pCheckSingularPrivacy(ctx, "peer");
+		await pRunFreshSingularMatrix(ctx, "peer");
+		if (handoff.isPeerCampaignMultiTarget) await pRunFreshMultiTarget(ctx, "peer");
+		await pCheckEnrollmentGates(ctx, "workflow", {singular: true, multiTarget: true});
+		if (!handoff.isPeerCampaignMultiTarget) await pCheckEnrollmentGates(ctx, "peer", {singular: false, multiTarget: true});
+		await pCheckEnrollmentGates(ctx, "control", {singular: true, multiTarget: true});
+	}
+	const compatibilityAfter = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-after");
+
+	const checks = ctx.recorder.checks.map(check => ({phase, ...check}));
 	const workflows = Object.fromEntries(WORKFLOW_KEYS.map(key => {
-		const checks = recorder.checks.filter(check => check.workflow === key);
-		return [key, checks.length > 0 && checks.every(check => check.ok)];
+		const keyed = checks.filter(check => check.workflow === key);
+		return [key, keyed.length > 0 && keyed.every(check => check.ok)];
 	}));
-	return {workflows, checkCount: recorder.checks.length, checks: recorder.checks, compatibility: {before: compatibilityBefore, after: compatibilityAfter}};
+	return {phase, workflows, checkCount: checks.length, checks, compatibility: {before: compatibilityBefore, after: compatibilityAfter}};
 }

@@ -162,17 +162,33 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
 1. `build-images --source-sha <B>` builds B's BFF, static and operations images from `git archive`, with the
    revision/source labels that `validate_recovery_fallback` checks. The ordinary release build does not add
    those labels to the static image, so a static image built by `release.sh` cannot pass that check.
-2. `run --source-sha <B> --candidate-sha <M> --bff-image … --static-image … --operations-image …
-   --configuration <five-field.json> --out <dir>` starts an isolated Postgres. M migrates it and writes
-   protocol-6 singular and multi-target history, including pending operations. B's exact BFF image then starts on
-   that database, passes the recovery preflight, and replays, recovers and finishes every contract case; it
-   then passes the postflight. The run also serves the static image and takes an encrypted backup with the
-   operations image. It writes the mode-0600 `qualification-run.json`.
-   `--configuration` takes the five fingerprinted, non-secret fields, either as a flat object or as a resolved
-   Compose config. The run uses those campaign IDs, so it needs one campaign enrolled for both peer source costs
-   and multi-target operations. If `--configuration` is omitted, it uses a random fixture campaign, which binds a
-   fixture fingerprint that the host's `revalidate` will reject.
-3. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
+2. `resolve-configuration --env-file <.env.hub> --out <five-field.json>` resolves the five fingerprinted,
+   non-secret fields the way `compose_current config` does: a field that is unset or empty takes its
+   `${VAR:-default}` from `compose.hub.yml`. It assumes the operator's shell does not export those variables.
+   A resolved Compose config (`docker compose … config --format json`) can be passed to `run` directly instead.
+3. `run --source-sha <B> --candidate-sha <M> --bff-image … --static-image … --operations-image …
+   --configuration <five-field.json> --out <dir>` starts an isolated Postgres, and M migrates it. The run has
+   two configurations:
+   - **Superset**: the exact configuration plus one synthetic campaign in both campaign lists. M writes under
+     it. The synthetic campaign gets every singular and multi-target workflow, including the six-target Mass
+     Healing Word lifecycle and pending operations. M also creates campaigns with every real ID in the exact
+     configuration and writes singular history and a pending Lay on Hands in one real-ID peer campaign. B's
+     exact BFF then starts under the superset. It passes the recovery preflight, then recovers, replays and
+     finishes the synthetic campaign's workflows, then passes the postflight.
+   - **Exact**: B's BFF restarts under the exact configuration, which the manifest binds. The preflight and
+     postflight must be `compatible` over the full history, including the multi-target rows. In the real-ID
+     peer campaign, B replays M's Healing Word and Lay on Hands 11/100 commands over HTTP, takes over the
+     pending Lay on Hands, and runs the Healing Word/Lay on Hands 1/11/100 matrix and the privacy checks.
+     The synthetic campaign is now unenrolled, so a pending finish there must fail closed with no effect, and
+     a pending cancel must still cancel. If an exact campaign is in both lists, B also finishes a pending
+     operation there and runs the six-target matrix.
+
+   The run also serves the static image and takes an encrypted backup with the operations image. It writes
+   the mode-0600 `qualification-run.json`. Its `phases` record which fingerprint each phase ran under, and its
+   `configurationBinding` is always the exact one. The run stops with `STOP:` if the exact
+   `HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS` is empty. Without `--configuration`, it uses a fixture with one peer
+   campaign and no multi-target campaigns. The host's `revalidate` rejects that fixture's fingerprint.
+4. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
    <dir>` binds the run to B's annotated tag. It writes `qualified-fallback.json` and
    `qualified-fallback-evidence.json` (mode 0600), then checks them with `release-helper.py recovery-manifest`.
    Re-running finalize for a new tag does not re-qualify the images.

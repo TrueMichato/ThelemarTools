@@ -9,20 +9,26 @@ import {
 	RUN_SCHEMA_VERSION,
 	classifyRecoveryPreflight,
 	getConfigurationBinding,
+	getCombinedWorkflows,
+	getComposeDefaults,
 	getConfigurationProjection,
 	getFinalArtifacts,
+	getFixtureConfiguration,
+	getSupersetConfiguration,
 	getQualificationContract,
 	getSha256,
 	getSourceDeclarations,
 	pFinalize,
+	resolveConfiguration,
 	writePrivateFile,
 } from "../../../server/scripts/qualify-recovery-fallback.mjs";
 import {WORKFLOW_KEYS} from "../../../server/scripts/recovery-qualification/workflows.mjs";
-import {getWorkflowCampaignIds} from "../../../server/scripts/recovery-qualification/m-writer.mjs";
+import {getCampaignPlan} from "../../../server/scripts/recovery-qualification/m-writer.mjs";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const releaseHelper = path.join(repoRoot, "deploy/hub/release-helper.py");
 const CAMPAIGN_ID = "6d35c39f-4aef-4b8a-9586-75a6e9bbaf03";
+const SYNTHETIC_ID = "0b6c1f7e-1111-4a2b-9c3d-4e5f60718293";
 
 function runGit (args, cwd) {
 	const result = spawnSync("git", args, {cwd, encoding: "utf8", env: getIsolatedGitEnv(process.env)});
@@ -33,7 +39,7 @@ function runGit (args, cwd) {
 function getConfiguration () {
 	return {
 		HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: CAMPAIGN_ID,
-		HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: CAMPAIGN_ID,
+		HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: "",
 		HUB_AUTH_PROVIDERS: "github,google",
 		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS: "",
 		HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS: "github",
@@ -82,6 +88,13 @@ function makeRunRecord ({sourceSha, sourceTreeSha, candidateSha}, overrides = {}
 		configurationProfile: "resolved",
 		configuration,
 		configurationBinding: getConfigurationBinding(configuration),
+		syntheticCampaignId: SYNTHETIC_ID,
+		supersetConfigurationBinding: getConfigurationBinding(getSupersetConfiguration(configuration, SYNTHETIC_ID)),
+		phases: [
+			{name: "candidate-writes", configurationProfile: "superset", configurationSha256: getConfigurationBinding(getSupersetConfiguration(configuration, SYNTHETIC_ID)).sha256},
+			{name: "fallback-superset", configurationProfile: "superset", configurationSha256: getConfigurationBinding(getSupersetConfiguration(configuration, SYNTHETIC_ID)).sha256},
+			{name: "fallback-exact", configurationProfile: "exact", configurationSha256: getConfigurationBinding(configuration).sha256},
+		],
 		workflows: Object.fromEntries(WORKFLOW_KEYS.map(key => [key, true])),
 		checkCount: 280,
 		checks: [],
@@ -129,7 +142,13 @@ describe("Campaign Hub fallback qualification runner", () => {
 		const manifest = JSON.parse(fs.readFileSync(result.manifestPath, "utf8"));
 		const evidenceBytes = fs.readFileSync(result.evidencePath);
 		expect(manifest.qualification).toEqual({status: "passed", type: QUALIFICATION_TYPE, evidenceSha256: getSha256(evidenceBytes)});
-		expect(JSON.parse(evidenceBytes).qualificationRun.sha256).toBe(getSha256(fs.readFileSync(runFile)));
+		const evidence = JSON.parse(evidenceBytes);
+		expect(evidence.qualificationRun.sha256).toBe(getSha256(fs.readFileSync(runFile)));
+		expect(manifest.configurationBinding.sha256).toBe(getConfigurationBinding(getConfiguration()).sha256);
+		expect(evidence.qualificationRun.phases.map(phase => [phase.name, phase.configurationProfile])).toEqual([
+			["candidate-writes", "superset"], ["fallback-superset", "superset"], ["fallback-exact", "exact"],
+		]);
+		expect(evidence.qualificationRun.supersetConfigurationBinding.sha256).not.toBe(manifest.configurationBinding.sha256);
 		const fields = Object.fromEntries(result.releaseHelper.stdout.trim().split("\n").map(line => line.split("\t")));
 		expect(fields).toMatchObject({
 			source_sha: fixture.sourceSha,
@@ -162,6 +181,9 @@ describe("Campaign Hub fallback qualification runner", () => {
 		expect(() => getFinalArtifacts({...base, runRecord: makeRunRecord(fixture, {workflows: {...makeRunRecord(fixture).workflows, privacy: false}})})).toThrow(/every workflow/);
 		expect(() => getFinalArtifacts({...base, runRecord: makeRunRecord(fixture), tagName: "v1.0.0"})).toThrow(/hub-\*/);
 		expect(() => getFinalArtifacts({...base, runRecord: makeRunRecord(fixture), tagObjectSha: "abc"})).toThrow(/tag object SHA/);
+		const supersetBound = makeRunRecord(fixture);
+		supersetBound.phases[2].configurationSha256 = supersetBound.supersetConfigurationBinding.sha256;
+		expect(() => getFinalArtifacts({...base, runRecord: supersetBound})).toThrow(/exact-configuration phase/);
 
 		const runFile = path.join(dir, "lightweight-run.json");
 		writePrivateFile(runFile, makeRunRecord(fixture));
@@ -169,10 +191,64 @@ describe("Campaign Hub fallback qualification runner", () => {
 		expect(() => pFinalize({runFile, tagName: "hub-lightweight-20261030", tagObjectSha: lightweight, outDir: path.join(dir, "lightweight"), gitRoot: dir})).toThrow(/release-helper.py rejected/);
 	});
 
-	it("runs the workflows in a campaign enrolled for both peer source costs and multi-target operations", () => {
-		expect(getWorkflowCampaignIds({peerSourceCostsCampaignIds: ["b", "a", "c"], multiTargetOperationsCampaignIds: ["c", "b"]}))
-			.toEqual({workflowCampaignId: "b", configuredCampaignIds: ["a", "b", "c"]});
-		expect(() => getWorkflowCampaignIds({peerSourceCostsCampaignIds: ["a"], multiTargetOperationsCampaignIds: ["b"]})).toThrow(/at least one campaign enrolled in both/);
+	it("plans the superset/exact campaigns and stops on an empty exact peer list", () => {
+		const exact = getConfiguration();
+		const superset = getSupersetConfiguration(exact, SYNTHETIC_ID.toUpperCase());
+		expect(superset).toEqual({...exact, HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: `${CAMPAIGN_ID},${SYNTHETIC_ID}`, HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: SYNTHETIC_ID});
+		expect(() => getSupersetConfiguration({...exact, HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: " "}, SYNTHETIC_ID)).toThrow(/^STOP: .*PEER_SOURCE_COSTS.* is empty/);
+		expect(() => getSupersetConfiguration({...exact, HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: "*"}, SYNTHETIC_ID)).toThrow(/exact campaign UUIDs/);
+		expect(() => getSupersetConfiguration(exact, CAMPAIGN_ID)).toThrow(/fresh UUID/);
+		const fixtureConfiguration = getFixtureConfiguration();
+		expect(fixtureConfiguration.HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS.split(",")).toHaveLength(1);
+		expect(fixtureConfiguration.HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS).toBe("");
+
+		const plan = args => getCampaignPlan({syntheticCampaignId: "s", ...args, peerSourceCostsCampaignIds: [...args.exactPeerSourceCostsCampaignIds, "s"], multiTargetOperationsCampaignIds: [...args.exactMultiTargetOperationsCampaignIds, "s"]});
+		expect(plan({exactPeerSourceCostsCampaignIds: ["p"], exactMultiTargetOperationsCampaignIds: []}))
+			.toEqual({workflowCampaignId: "s", peerCampaignId: "p", isPeerCampaignMultiTarget: false, configuredCampaignIds: []});
+		expect(plan({exactPeerSourceCostsCampaignIds: ["b", "a"], exactMultiTargetOperationsCampaignIds: ["c", "b"]}))
+			.toEqual({workflowCampaignId: "s", peerCampaignId: "b", isPeerCampaignMultiTarget: true, configuredCampaignIds: ["a", "c"]});
+		expect(() => plan({exactPeerSourceCostsCampaignIds: [], exactMultiTargetOperationsCampaignIds: ["c"]})).toThrow(/no peer-source-cost campaign/);
+		expect(() => getCampaignPlan({syntheticCampaignId: "s", exactPeerSourceCostsCampaignIds: ["p"], exactMultiTargetOperationsCampaignIds: [], peerSourceCostsCampaignIds: ["p", "s"], multiTargetOperationsCampaignIds: []}))
+			.toThrow(/exact configuration plus the synthetic campaign/);
+	});
+
+	it("passes a workflow only when both fallback phases exercised it", () => {
+		const phaseResult = phase => ({
+			phase,
+			workflows: Object.fromEntries(WORKFLOW_KEYS.map(key => [key, true])),
+			checks: WORKFLOW_KEYS.map(workflow => ({phase, workflow, id: workflow, ok: true})),
+		});
+		expect(Object.values(getCombinedWorkflows({superset: phaseResult("superset"), exact: phaseResult("exact")})).every(Boolean)).toBe(true);
+		const exact = phaseResult("exact");
+		exact.checks = exact.checks.filter(check => check.workflow !== "healingWord");
+		expect(getCombinedWorkflows({superset: phaseResult("superset"), exact}).healingWord).toBe(false);
+		expect(getCombinedWorkflows({superset: phaseResult("superset")}).privacy).toBe(false);
+	});
+
+	it("resolves the five fields from .env.hub with compose.hub.yml defaults", () => {
+		const composeText = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
+		expect(getComposeDefaults(composeText)).toEqual({
+			HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: "",
+			HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: "",
+			HUB_AUTH_PROVIDERS: "github",
+			HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS: "",
+			HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS: "github",
+		});
+		const envText = [
+			"# comment",
+			"HUB_COOKIE_SECRET=not-projected",
+			`export HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS="${CAMPAIGN_ID}"`,
+			"HUB_AUTH_PROVIDERS=github,google # inline",
+			"HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS=",
+			"HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=''",
+		].join("\n");
+		expect(resolveConfiguration({envText, composeText})).toEqual({
+			HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: CAMPAIGN_ID,
+			HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: "",
+			HUB_AUTH_PROVIDERS: "github,google",
+			HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS: "",
+			HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS: "github",
+		});
 	});
 
 	it("classifies recovery preflight output like release.sh", () => {

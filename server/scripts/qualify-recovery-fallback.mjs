@@ -3,8 +3,13 @@
 //
 //   build-images  Build the fallback source's BFF, static and operations images from `git archive`
 //                 with the revision/source labels release.sh verifies.
-//   run           Candidate (this checkout) writes protocol-6 history into an isolated Postgres, then
-//                 the fallback's exact images take over that database and must recover and replay it.
+//   resolve-configuration
+//                 Resolves the five fingerprinted fields from a raw .env.hub with compose.hub.yml's
+//                 `${VAR:-default}` defaults, as release.sh's `compose_current config` does.
+//   run           Candidate (this checkout) writes protocol-6 history into an isolated Postgres under a
+//                 superset configuration (the exact configuration plus one synthetic campaign in both
+//                 lists), then the fallback's exact images take over that database: first under the
+//                 superset, then restarted under the EXACT configuration the manifest binds.
 //                 Writes <out>/qualification-run.json (mode 0600). No tag is needed.
 //   finalize      Binds a passed run to the fallback's annotated hub-* tag and writes mode-0600
 //                 qualified-fallback.json + qualified-fallback-evidence.json, then self-checks them
@@ -21,7 +26,7 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const releaseHelper = path.join(repoRoot, "deploy/hub/release-helper.py");
 const qualificationDir = path.join(repoRoot, "server/scripts/recovery-qualification");
-export const RUN_SCHEMA_VERSION = 1;
+export const RUN_SCHEMA_VERSION = 2;
 export const EXPECTED_SOURCE_LABEL = "https://github.com/TrueMichato/ThelemarTools";
 export const QUALIFICATION_TYPE = "isolated-exact-binary";
 export const CONFIGURATION_FIELDS = [
@@ -121,15 +126,82 @@ export function getConfigurationProjection (value) {
 	return out;
 }
 
+// A stand-in "production" configuration: one peer-source-cost campaign, no multi-target campaigns.
 export function getFixtureConfiguration () {
-	const campaignId = crypto.randomUUID();
 	return {
-		HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: campaignId,
-		HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: campaignId,
+		HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: crypto.randomUUID(),
+		HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: "",
 		HUB_AUTH_PROVIDERS: "github",
 		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS: "",
 		HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS: "github",
 	};
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function parseCampaignIdList (value, field) {
+	const ids = [...new Set(String(value || "").split(",").map(it => it.trim().toLowerCase()).filter(Boolean))].sort();
+	for (const id of ids) if (!UUID.test(id)) throw new Error(`${field} must list exact campaign UUIDs; found ${JSON.stringify(id)}.`);
+	return ids;
+}
+
+// The exact configuration must enroll at least one peer-source-cost campaign: the fallback's singular
+// workflows can only be qualified under the exact configuration in a campaign it enrolls.
+export function assertExactConfigurationQualifiable (configuration) {
+	const peer = parseCampaignIdList(configuration.HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS, "HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS");
+	const multi = parseCampaignIdList(configuration.HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS, "HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS");
+	if (!peer.length) {
+		throw new Error("STOP: the exact configuration's HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS is empty, so no real-ID campaign can run the fallback's singular workflows under it. Report this; do not qualify.");
+	}
+	return {peer, multi};
+}
+
+// Exact configuration plus the synthetic campaign appended to both lists; every other field is unchanged.
+export function getSupersetConfiguration (configuration, syntheticCampaignId) {
+	const {peer, multi} = assertExactConfigurationQualifiable(configuration);
+	const synthetic = syntheticCampaignId.toLowerCase();
+	if (!UUID.test(synthetic) || peer.includes(synthetic) || multi.includes(synthetic)) throw new Error("The synthetic campaign ID must be a fresh UUID outside the exact configuration.");
+	return {
+		...configuration,
+		HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: [...peer, synthetic].join(","),
+		HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: [...multi, synthetic].join(","),
+	};
+}
+
+// Docker Compose .env semantics for the lines this needs: KEY=VALUE, optional `export `, `#` comments,
+// matching single/double quotes, and ` #` inline comments on unquoted values. Last assignment wins.
+export function parseEnvFile (text) {
+	const out = {};
+	for (const rawLine of text.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || line.startsWith("#")) continue;
+		const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+		if (!match) continue;
+		let value = match[2];
+		const quoted = /^(["'])(.*)\1(?:\s+#.*)?$/.exec(value);
+		if (quoted) value = quoted[2];
+		else value = value.replace(/\s+#.*$/, "").trim();
+		out[match[1]] = value;
+	}
+	return out;
+}
+
+// compose.hub.yml's `FIELD: ${FIELD:-default}` defaults for the five fields.
+export function getComposeDefaults (composeText) {
+	const out = {};
+	for (const field of CONFIGURATION_FIELDS) {
+		const match = new RegExp(`^\\s+${field}:\\s*\\$\\{${field}:-([^}]*)\\}\\s*$`, "m").exec(composeText);
+		if (!match) throw new Error(`compose file does not declare ${field} as \${${field}:-default}.`);
+		out[field] = match[1];
+	}
+	return out;
+}
+
+// `${VAR:-default}`: unset or empty both resolve to the default.
+export function resolveConfiguration ({envText, composeText}) {
+	const env = parseEnvFile(envText);
+	const defaults = getComposeDefaults(composeText);
+	return Object.fromEntries(CONFIGURATION_FIELDS.map(field => [field, env[field] ? env[field] : defaults[field]]));
 }
 
 export function getConfigurationBinding (configuration) {
@@ -145,6 +217,8 @@ export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 	if (!TAG_NAME.test(tagName || "")) throw new Error("--tag-name must be an immutable hub-* tag name.");
 	if (!FULL_SHA.test(tagObjectSha || "")) throw new Error("--tag-object-sha must be a full annotated tag object SHA.");
 	const {source, images, contract, configurationBinding} = runRecord;
+	const exactPhase = (runRecord.phases || []).find(phase => phase.name === "fallback-exact");
+	if (exactPhase?.configurationSha256 !== configurationBinding?.sha256) throw new Error("The run's exact-configuration phase is not bound to the manifest's configuration fingerprint.");
 	const evidence = {
 		status: "passed",
 		type: QUALIFICATION_TYPE,
@@ -166,6 +240,9 @@ export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 			runnerCommit: runRecord.runner.commit,
 			candidate: runRecord.candidate,
 			configurationProfile: runRecord.configurationProfile,
+			syntheticCampaignId: runRecord.syntheticCampaignId,
+			supersetConfigurationBinding: runRecord.supersetConfigurationBinding,
+			phases: runRecord.phases,
 			workflows: runRecord.workflows,
 			checkCount: runRecord.checkCount,
 			stages: runRecord.stages,
@@ -273,6 +350,15 @@ export function classifyRecoveryPreflight (stdout, status) {
 	}
 }
 
+// A workflow passes only if every fallback phase exercised it and every check passed.
+export function getCombinedWorkflows (phaseResults) {
+	const results = ["superset", "exact"].map(phase => phaseResults[phase]);
+	return Object.fromEntries(WORKFLOW_KEYS.map(key => [key, results.every(result => {
+		const keyed = (result?.checks || []).filter(check => check.workflow === key);
+		return result?.workflows?.[key] === true && keyed.length > 0 && keyed.every(check => check.ok);
+	})]));
+}
+
 async function pRun (options) {
 	const startedAt = new Date().toISOString();
 	const runId = `hub-bq-${crypto.randomBytes(4).toString("hex")}`;
@@ -307,7 +393,11 @@ async function pRun (options) {
 	const configuration = options.configuration
 		? getConfigurationProjection(JSON.parse(fs.readFileSync(options.configuration, "utf8")))
 		: getFixtureConfiguration();
+	const exactLists = assertExactConfigurationQualifiable(configuration);
 	const configurationBinding = getConfigurationBinding(configuration);
+	const syntheticCampaignId = crypto.randomUUID();
+	const supersetConfiguration = getSupersetConfiguration(configuration, syntheticCampaignId);
+	const supersetConfigurationBinding = getConfigurationBinding(supersetConfiguration);
 
 	const images = {
 		bff: getImageInspection(options.bffImage).id,
@@ -315,7 +405,7 @@ async function pRun (options) {
 		operations: getImageInspection(options.operationsImage).id,
 	};
 	const imageInspections = verifyImages({images, sourceSha});
-	log(`fallback ${sourceSha} images verified; candidate ${candidateSha}; configuration ${configurationProfile} ${configurationBinding.sha256}`);
+	log(`fallback ${sourceSha} images verified; candidate ${candidateSha}; exact configuration (${configurationProfile}) ${configurationBinding.sha256}; superset ${supersetConfigurationBinding.sha256}`);
 
 	const secrets = {
 		postgres: getSecret(),
@@ -329,10 +419,11 @@ async function pRun (options) {
 		backupKey: crypto.randomBytes(32).toString("base64"),
 	};
 	const names = {network: `${runId}-net`, db: `${runId}-db`, bff: `${runId}-bff`, static: `${runId}-static`};
+	const phases = [];
 	const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `${runId}-`));
 	const stagingDir = path.join(workDir, "qualification");
 	const stages = {};
-	let workflowResult;
+	const phaseResults = {};
 	const containerLogs = {};
 	try {
 		docker(["network", "create", "--label", `com.thelemar.hub-qualification=${runId}`, names.network]);
@@ -378,14 +469,18 @@ async function pRun (options) {
 			HUB_COOKIE_SECRET: secrets.cookie,
 			HUB_CSRF_SECRET: secrets.csrf,
 			HUB_INVITE_TOKEN_SECRET: secrets.invite,
-			HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: configuration.HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS,
-			HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: configuration.HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS,
+			HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS: supersetConfiguration.HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS,
+			HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: supersetConfiguration.HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS,
+			HUB_QUAL_SYNTHETIC_CAMPAIGN_ID: syntheticCampaignId,
+			HUB_QUAL_EXACT_PEER_SOURCE_COSTS_CAMPAIGN_IDS: exactLists.peer.join(","),
+			HUB_QUAL_EXACT_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: exactLists.multi.join(","),
 		}});
 		stages.candidateWrites = JSON.parse(writer.stdout.trim().split("\n").at(-1));
-		log(`candidate wrote history: ${JSON.stringify(stages.candidateWrites)}`);
+		phases.push({name: "candidate-writes", runs: "candidate", configurationProfile: "superset", configurationSha256: supersetConfigurationBinding.sha256});
+		log(`candidate wrote history under the superset configuration: ${JSON.stringify(stages.candidateWrites)}`);
 
 		// The fallback BFF takes over the candidate-written database with the deployed environment shape.
-		const bffEnv = {
+		const getBffEnv = phaseConfiguration => ({
 			HUB_APP_ORIGIN: "https://hub-qualification.invalid",
 			HUB_HOST: "0.0.0.0",
 			HUB_PORT: "5052",
@@ -394,7 +489,7 @@ async function pRun (options) {
 			HUB_INVITE_TOKEN_SECRET: secrets.invite,
 			HUB_METRICS_TOKEN: secrets.metrics,
 			HUB_LOG_LEVEL: "warn",
-			...configuration,
+			...phaseConfiguration,
 			HUB_INVITE_ACCOUNT_ADMISSION_ENABLED: "false",
 			HUB_ACCOUNT_ENTITLEMENTS_ENABLED: "false",
 			HUB_ACCOUNT_IDENTITY_LINKING_ENABLED: "false",
@@ -406,44 +501,68 @@ async function pRun (options) {
 			DISCORD_CLIENT_SECRET: "qualification-placeholder",
 			GOOGLE_CLIENT_ID: "qualification-placeholder",
 			GOOGLE_CLIENT_SECRET: "qualification-placeholder",
-		};
-		const envArgs = env => Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
-		docker(["run", "-d", "--name", names.bff, "--network", names.network, "--network-alias", "bff",
-			"--label", `com.thelemar.hub-qualification=${runId}`, "--read-only", "--tmpfs", "/tmp",
-			"-p", "127.0.0.1::5052", ...envArgs(bffEnv), images.bff]);
-		const bffPort = getPublishedPort(names.bff, 5052);
-		await pWaitFor("fallback BFF readiness", async () => {
-			const state = docker(["inspect", "-f", "{{.State.Running}}", names.bff]).stdout.trim();
-			if (state !== "true") throw new Error(`fallback BFF exited: ${docker(["logs", names.bff], {isAllowFailure: true}).stderr.slice(-2000)}`);
-			return (await fetch(`http://127.0.0.1:${bffPort}/api/ready`)).ok;
 		});
-		stages.fallbackBffStartup = {ready: true, readinessPath: "/api/ready"};
-		log("fallback BFF ready on candidate-written database");
-
-		// The release.sh recovery preflight, run exactly as recover_to_qualified_fallback runs it.
-		const preflight = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp", ...envArgs(bffEnv),
-			images.bff, "node", "server/scripts/check-recovery-compatibility.mjs"], {isAllowFailure: true});
-		stages.recoveryPreflight = {status: preflight.status, classification: classifyRecoveryPreflight(preflight.stdout, preflight.status), result: (() => { try { return JSON.parse(preflight.stdout.trim()); } catch { return null; } })()};
-		if (stages.recoveryPreflight.classification !== "compatible") throw new Error(`Fallback recovery preflight classified ${stages.recoveryPreflight.classification}.`);
-
-		// Full workflows, run inside the fallback BFF image against the fallback BFF over HTTP.
+		const envArgs = env => Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+		const pRunRecoveryCheck = bffEnv => {
+			const result = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp", ...envArgs(bffEnv),
+				images.bff, "node", "server/scripts/check-recovery-compatibility.mjs"], {isAllowFailure: true});
+			return {status: result.status, classification: classifyRecoveryPreflight(result.stdout, result.status), result: (() => { try { return JSON.parse(result.stdout.trim()); } catch { return null; } })()};
+		};
 		for (const file of ["workflows.mjs", "b-driver.mjs"]) fs.copyFileSync(path.join(qualificationDir, file), path.join(stagingDir, file));
 		for (const file of fs.readdirSync(stagingDir)) fs.chmodSync(path.join(stagingDir, file), 0o644);
-		const driver = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp",
-			"-v", `${stagingDir}:/qualification:ro`, "--entrypoint", "node",
-			...envArgs({...bffEnv, HUB_QUAL_BFF_URL: "http://bff:5052"}),
-			images.bff, "/qualification/b-driver.mjs", "/qualification/handoff.json"], {isAllowFailure: true});
-		process.stderr.write(driver.stderr);
-		workflowResult = JSON.parse(driver.stdout.trim().split("\n").at(-1));
-		if (driver.status !== 0 || !workflowResult.ok) {
-			const failed = (workflowResult.checks || []).filter(check => !check.ok);
-			throw Object.assign(new Error(`Fallback workflow qualification failed: ${workflowResult.error?.message || "unknown"}`), {failed});
+
+		const fallbackPhases = [
+			{phase: "superset", name: "fallback-superset", configurationProfile: "superset", phaseConfiguration: supersetConfiguration, binding: supersetConfigurationBinding},
+			{phase: "exact", name: "fallback-exact", configurationProfile: "exact", phaseConfiguration: configuration, binding: configurationBinding},
+		];
+		for (const {phase, name, configurationProfile: phaseProfile, phaseConfiguration, binding} of fallbackPhases) {
+			const bffEnv = getBffEnv(phaseConfiguration);
+			docker(["rm", "-f", names.bff], {isAllowFailure: true});
+			docker(["run", "-d", "--name", names.bff, "--network", names.network, "--network-alias", "bff",
+				"--label", `com.thelemar.hub-qualification=${runId}`, "--read-only", "--tmpfs", "/tmp",
+				"-p", "127.0.0.1::5052", ...envArgs(bffEnv), images.bff]);
+			const bffPort = getPublishedPort(names.bff, 5052);
+			await pWaitFor(`fallback BFF readiness (${phase})`, async () => {
+				const state = docker(["inspect", "-f", "{{.State.Running}}", names.bff]).stdout.trim();
+				if (state !== "true") throw new Error(`fallback BFF exited: ${docker(["logs", names.bff], {isAllowFailure: true}).stderr.slice(-2000)}`);
+				return (await fetch(`http://127.0.0.1:${bffPort}/api/ready`)).ok;
+			});
+			const phaseStage = {configurationProfile: phaseProfile, configurationSha256: binding.sha256, bffStartup: {ready: true, readinessPath: "/api/ready"}};
+			stages[name] = phaseStage;
+			log(`fallback BFF ready under the ${phaseProfile} configuration ${binding.sha256}`);
+
+			// The release.sh recovery preflight, run exactly as recover_to_qualified_fallback runs it.
+			phaseStage.recoveryPreflight = pRunRecoveryCheck(bffEnv);
+			if (phaseStage.recoveryPreflight.classification !== "compatible") throw new Error(`Fallback recovery preflight (${phase}) classified ${phaseStage.recoveryPreflight.classification}.`);
+
+			// Workflows run inside the fallback BFF image against the fallback BFF over HTTP.
+			const driver = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp",
+				"-v", `${stagingDir}:/qualification:ro`, "--entrypoint", "node",
+				...envArgs({...bffEnv, HUB_QUAL_BFF_URL: "http://bff:5052", HUB_QUAL_PHASE: phase}),
+				images.bff, "/qualification/b-driver.mjs", "/qualification/handoff.json"], {isAllowFailure: true});
+			process.stderr.write(driver.stderr);
+			const result = JSON.parse(driver.stdout.trim().split("\n").at(-1));
+			if (driver.status !== 0 || !result.ok) {
+				const failed = (result.checks || []).filter(check => !check.ok);
+				throw Object.assign(new Error(`Fallback workflow qualification (${phase}) failed: ${result.error?.message || "unknown"}`), {failed});
+			}
+			if (result.phase !== phase) throw new Error(`Fallback driver reported phase ${result.phase}, expected ${phase}.`);
+			phaseResults[phase] = result;
+			phaseStage.workflows = {checkCount: result.checkCount, failedChecks: result.checks.filter(check => !check.ok).length};
+
+			phaseStage.recoveryPostflight = pRunRecoveryCheck(bffEnv);
+			if (phaseStage.recoveryPostflight.classification !== "compatible") throw new Error(`Fallback recovery postflight (${phase}) classified ${phaseStage.recoveryPostflight.classification}.`);
+			phases.push({
+				name,
+				runs: "fallback",
+				configurationProfile: phaseProfile,
+				configurationSha256: binding.sha256,
+				workflows: result.workflows,
+				checkCount: result.checkCount,
+				recoveryPreflight: phaseStage.recoveryPreflight.classification,
+				recoveryPostflight: phaseStage.recoveryPostflight.classification,
+			});
 		}
-		stages.workflows = {checkCount: workflowResult.checkCount, failedChecks: workflowResult.checks.filter(check => !check.ok).length};
-		const postflight = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp", ...envArgs(bffEnv),
-			images.bff, "node", "server/scripts/check-recovery-compatibility.mjs"], {isAllowFailure: true});
-		stages.recoveryPostflight = {status: postflight.status, classification: classifyRecoveryPreflight(postflight.stdout, postflight.status)};
-		if (stages.recoveryPostflight.classification !== "compatible") throw new Error(`Fallback recovery postflight classified ${stages.recoveryPostflight.classification}.`);
 
 		// Static image serves the fallback client.
 		docker(["run", "-d", "--name", names.static, "--network", names.network, "--label", `com.thelemar.hub-qualification=${runId}`, "-p", "127.0.0.1::80", images.static]);
@@ -489,6 +608,9 @@ async function pRun (options) {
 			images,
 			configurationProfile,
 			configurationBinding,
+			syntheticCampaignId,
+			supersetConfigurationBinding,
+			phases,
 		};
 		writePrivateFile(path.join(outDir, "qualification-run.failed.json"), failure);
 		throw error;
@@ -500,6 +622,9 @@ async function pRun (options) {
 		}
 	}
 
+	const checks = Object.values(phaseResults).flatMap(result => result.checks);
+	const workflows = getCombinedWorkflows(phaseResults);
+	if (!WORKFLOW_KEYS.every(key => workflows[key])) throw new Error(`Combined workflows did not pass: ${JSON.stringify(workflows)}`);
 	const record = {
 		schemaVersion: RUN_SCHEMA_VERSION,
 		status: "passed",
@@ -517,14 +642,18 @@ async function pRun (options) {
 		configurationProfile,
 		configuration,
 		configurationBinding,
-		workflows: workflowResult.workflows,
-		checkCount: workflowResult.checkCount,
-		checks: workflowResult.checks,
-		compatibility: workflowResult.compatibility,
+		syntheticCampaignId,
+		supersetConfiguration,
+		supersetConfigurationBinding,
+		phases,
+		workflows,
+		checkCount: checks.length,
+		checks,
+		compatibility: Object.fromEntries(Object.entries(phaseResults).map(([phase, result]) => [phase, result.compatibility])),
 		stages,
 	};
 	writePrivateFile(runFile, record);
-	return {runFile, runSha256: getSha256(fs.readFileSync(runFile)), images, configurationBinding, workflows: record.workflows, checkCount: record.checkCount};
+	return {runFile, runSha256: getSha256(fs.readFileSync(runFile)), images, configurationBinding, supersetConfigurationBinding, phases: phases.map(({name, configurationProfile, configurationSha256, checkCount}) => ({name, configurationProfile, configurationSha256, checkCount})), workflows: record.workflows, checkCount: record.checkCount};
 }
 
 function pBuildImages ({sourceSha, tagSuffix, npmRegistry}) {
@@ -564,6 +693,7 @@ function parseArgs (argv) {
 
 const USAGE = `Usage:
   qualify-recovery-fallback.mjs build-images --source-sha <B> [--tag-suffix <s>] [--npm-registry <url>]
+  qualify-recovery-fallback.mjs resolve-configuration --env-file <.env.hub> [--compose-file <compose.hub.yml>] --out <five-field.json>
   qualify-recovery-fallback.mjs run --source-sha <B> --candidate-sha <M> --bff-image <id> --static-image <id> \\
       --operations-image <id> --out <dir> [--configuration <five-field.json>] [--postgres-image <ref>] [--keep]
   qualify-recovery-fallback.mjs finalize --run <dir>/qualification-run.json --tag-name <hub-*> \\
@@ -578,6 +708,15 @@ async function pMain () {
 	if (options.command === "build-images") {
 		require("sourceSha");
 		result = pBuildImages(options);
+	} else if (options.command === "resolve-configuration") {
+		require("envFile", "out");
+		const configuration = resolveConfiguration({
+			envText: fs.readFileSync(options.envFile, "utf8"),
+			composeText: fs.readFileSync(options.composeFile || path.join(repoRoot, "compose.hub.yml"), "utf8"),
+		});
+		if (fs.existsSync(options.out)) throw new Error(`${options.out} already exists.`);
+		writePrivateFile(options.out, configuration);
+		result = {out: options.out, configuration, configurationBinding: getConfigurationBinding(configuration), note: "Assumes the operator shell does not export these variables; Compose interpolation prefers the shell over --env-file."};
 	} else if (options.command === "run") {
 		require("sourceSha", "candidateSha", "bffImage", "staticImage", "operationsImage", "out");
 		result = await pRun({postgresImage: "postgres:17.6-bookworm", ...options});

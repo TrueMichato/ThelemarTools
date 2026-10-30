@@ -4,7 +4,8 @@
 // Usage (from a checkout of the candidate source, after migrate.mjs has applied its schema):
 //   DATABASE_URL=... HUB_DATABASE_SSL=false HUB_COOKIE_SECRET=... HUB_CSRF_SECRET=... \
 //   HUB_INVITE_TOKEN_SECRET=... HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=... \
-//   HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=... \
+//   HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=... HUB_QUAL_SYNTHETIC_CAMPAIGN_ID=... \
+//   HUB_QUAL_EXACT_PEER_SOURCE_COSTS_CAMPAIGN_IDS=... HUB_QUAL_EXACT_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=... \
 //   node server/scripts/recovery-qualification/m-writer.mjs <handoff.json>
 import fs from "node:fs";
 import path from "node:path";
@@ -24,13 +25,33 @@ function requireEnv (name) {
 	return value;
 }
 
-export function getWorkflowCampaignIds ({peerSourceCostsCampaignIds, multiTargetOperationsCampaignIds}) {
-	const multi = new Set(multiTargetOperationsCampaignIds);
-	const shared = [...new Set(peerSourceCostsCampaignIds)].filter(id => multi.has(id)).sort();
-	if (!shared.length) {
-		throw new Error("Full-workflow qualification requires at least one campaign enrolled in both HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS and HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS.");
+// The candidate writes under the superset configuration: the exact (production) configuration plus one
+// synthetic campaign enrolled in both lists. The synthetic campaign carries the full multi-target
+// history; the real-ID peer campaign carries singular history the fallback later drives under the
+// exact configuration. When an exact peer campaign is also exact-enrolled for multi-target operations,
+// it is preferred so the exact phase can also complete real-ID multi-target work.
+export function getCampaignPlan ({syntheticCampaignId, exactPeerSourceCostsCampaignIds, exactMultiTargetOperationsCampaignIds, peerSourceCostsCampaignIds, multiTargetOperationsCampaignIds}) {
+	const lower = ids => [...new Set(ids.map(id => id.toLowerCase()))].sort();
+	const synthetic = String(syntheticCampaignId || "").toLowerCase();
+	const exactPeer = lower(exactPeerSourceCostsCampaignIds);
+	const exactMulti = lower(exactMultiTargetOperationsCampaignIds);
+	if (!synthetic) throw new Error("A synthetic qualification campaign ID is required.");
+	if (!exactPeer.length) {
+		throw new Error("The exact configuration enrolls no peer-source-cost campaign; the fallback cannot be qualified under it.");
 	}
-	return {workflowCampaignId: shared[0], configuredCampaignIds: [...new Set([...peerSourceCostsCampaignIds, ...multiTargetOperationsCampaignIds])].sort()};
+	if (exactPeer.includes(synthetic) || exactMulti.includes(synthetic)) throw new Error("The synthetic campaign must not be part of the exact configuration.");
+	const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	if (!isSame(lower(peerSourceCostsCampaignIds), lower([...exactPeer, synthetic])) || !isSame(lower(multiTargetOperationsCampaignIds), lower([...exactMulti, synthetic]))) {
+		throw new Error("The candidate configuration must be the exact configuration plus the synthetic campaign in both lists.");
+	}
+	const shared = exactPeer.filter(id => exactMulti.includes(id));
+	const peerCampaignId = shared[0] ?? exactPeer[0];
+	return {
+		workflowCampaignId: synthetic,
+		peerCampaignId,
+		isPeerCampaignMultiTarget: shared.length > 0,
+		configuredCampaignIds: lower([...exactPeer, ...exactMulti]).filter(id => id !== peerCampaignId),
+	};
 }
 
 async function pGetLayOnHandsData () {
@@ -74,7 +95,13 @@ async function pMain () {
 	if (!handoffPath) throw new Error("Usage: m-writer.mjs <handoff.json>");
 	const peerSourceCostsCampaignIds = parsePeerSourceCostsCampaignIds(process.env.HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS) || [];
 	const multiTargetOperationsCampaignIds = parseMultiTargetOperationsCampaignIds(process.env.HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS) || [];
-	const {workflowCampaignId, configuredCampaignIds} = getWorkflowCampaignIds({peerSourceCostsCampaignIds, multiTargetOperationsCampaignIds});
+	const plan = getCampaignPlan({
+		syntheticCampaignId: requireEnv("HUB_QUAL_SYNTHETIC_CAMPAIGN_ID"),
+		exactPeerSourceCostsCampaignIds: parsePeerSourceCostsCampaignIds(process.env.HUB_QUAL_EXACT_PEER_SOURCE_COSTS_CAMPAIGN_IDS) || [],
+		exactMultiTargetOperationsCampaignIds: parseMultiTargetOperationsCampaignIds(process.env.HUB_QUAL_EXACT_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS) || [],
+		peerSourceCostsCampaignIds,
+		multiTargetOperationsCampaignIds,
+	});
 	const cookieSecret = requireEnv("HUB_COOKIE_SECRET");
 	const lohData = await pGetLayOnHandsData();
 	const store = PostgresHubStore.fromConnectionString({
@@ -95,7 +122,7 @@ async function pMain () {
 			try { body = response.json(); } catch { body = null; }
 			return {statusCode: response.statusCode, body};
 		};
-		const handoff = await pRunHandoffWrites({store, pRequest, sign, cookieSecret, lohData, workflowCampaignId, configuredCampaignIds});
+		const handoff = await pRunHandoffWrites({store, pRequest, sign, cookieSecret, lohData, plan});
 		fs.writeFileSync(handoffPath, `${JSON.stringify(handoff)}\n`, {mode: 0o600});
 		process.stdout.write(`${JSON.stringify({ok: true, characters: Object.keys(handoff.characters).length, storeReplays: handoff.storeReplays.length, httpReplays: handoff.httpReplays.length})}\n`);
 	} finally {

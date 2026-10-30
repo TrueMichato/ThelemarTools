@@ -3,7 +3,7 @@
 //   docker run --rm --network <net> -v <dir>:/qualification:ro --entrypoint node \
 //     -e DATABASE_URL=... -e HUB_DATABASE_SSL=false -e HUB_COOKIE_SECRET=... \
 //     -e HUB_QUAL_BFF_URL=http://<bff>:5052 -e HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=... \
-//     -e HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=... <bff-image-id> /qualification/b-driver.mjs /qualification/handoff.json
+//     -e HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=... -e HUB_QUAL_PHASE=superset|exact <bff-image-id> /qualification/b-driver.mjs /qualification/handoff.json
 // The result is printed as one JSON line on stdout; progress goes to stderr.
 import fs from "node:fs";
 import path from "node:path";
@@ -57,6 +57,7 @@ async function pMain () {
 			cookieSecret: requireEnv("HUB_COOKIE_SECRET"),
 			handoff,
 			pGetRecoveryCompatibility,
+			phase: requireEnv("HUB_QUAL_PHASE"),
 			log: line => process.stderr.write(`${line}\n`),
 		});
 		process.stdout.write(`${JSON.stringify({ok: true, ...result})}\n`);
