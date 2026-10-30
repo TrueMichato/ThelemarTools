@@ -154,6 +154,34 @@ Migration 0014's transactional indexes require a measured isolated build/lock/wr
 operator-approved maintenance window with evidence-based abort/escalation limits before promotion. Do not
 guess a live lock or statement timeout, modify the immutable migration, or run a down migration.
 
+#### Producing B's qualification evidence
+
+`server/scripts/qualify-recovery-fallback.mjs` produces the manifest and evidence. Run it from a checkout of the
+candidate M whose runtime paths are clean. It needs Docker and touches no host, archive, or production key.
+
+1. `build-images --source-sha <B>` builds B's BFF, static and operations images from `git archive`, with the
+   revision/source labels that `validate_recovery_fallback` checks. The ordinary release build does not add
+   those labels to the static image, so a static image built by `release.sh` cannot pass that check.
+2. `run --source-sha <B> --candidate-sha <M> --bff-image … --static-image … --operations-image …
+   --configuration <five-field.json> --out <dir>` starts an isolated Postgres. M migrates it and writes
+   protocol-6 singular and multi-target history, including pending operations. B's exact BFF image then starts on
+   that database, passes the recovery preflight, and replays, recovers and finishes every contract case; it
+   then passes the postflight. The run also serves the static image and takes an encrypted backup with the
+   operations image. It writes the mode-0600 `qualification-run.json`.
+   `--configuration` takes the five fingerprinted, non-secret fields, either as a flat object or as a resolved
+   Compose config. The run uses those campaign IDs, so it needs one campaign enrolled for both peer source costs
+   and multi-target operations. If `--configuration` is omitted, it uses a random fixture campaign, which binds a
+   fixture fingerprint that the host's `revalidate` will reject.
+3. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
+   <dir>` binds the run to B's annotated tag. It writes `qualified-fallback.json` and
+   `qualified-fallback-evidence.json` (mode 0600), then checks them with `release-helper.py recovery-manifest`.
+   Re-running finalize for a new tag does not re-qualify the images.
+
+The manifest binds exact image IDs. Transfer the qualified images themselves to the host with `docker save` /
+`docker load`, which preserves IDs and labels; do not rebuild them there. Place both files in
+`~/.local/state/thelemar-hub/recovery/`. The tag must also be pushed, because `validate_recovery_fallback`
+resolves it against origin.
+
 ### 2026-09-12 exact-release evidence
 
 Release r7 evidence identified predecessor `hub-staging-2026-09-08-r6` at
