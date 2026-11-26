@@ -111,6 +111,29 @@ consumes only the one-shot action parameter, and delegates to the existing New C
 controller. It rejects non-local/cloud authority with visible feedback. These routes never create a
 campaign copy; adding a cloud copy remains an explicit separate action.
 
+### Create character in this campaign (`hubAction=create`)
+
+The campaign page's primary action links to `charactersheet.html?hubCampaign=<id>&hubAction=create`
+(`getCampaignCharacterCreateUrl` in `js/hub/hub-character-sheet-routes.js`). `_pHandleHubActionUrl()` consumes
+the one-shot parameter after initialization and opens the builder only on a campaign page whose context is
+installed and current and whose membership role is `dm`, `co_dm` or `player`; otherwise it shows why and keeps
+the builder closed. While a campaign page has no installed context, `filterByAllowedSources`,
+`isCampaignContentEntityAllowed` and `isCampaignContentMutationAllowed` return nothing/deny, and the builder
+renders a blocking notice instead of an unfiltered step.
+
+Until the builder finishes (`saveCharacter({isBuilderFinish: true})`), saves only refresh a one-time local
+backup through `LocalCharacterRepository`; nothing reaches the campaign. The finishing save writes the backup
+first (`getCampaignCreateLocalBackupData`: no campaign overlays, carry authority stripped, own local id,
+`localBackup: {kind: "campaignCreate", campaignId, campaignName, createdAt}`), then creates the campaign
+character once through the repository create intent and rewrites the URL to the cloud character. The local list
+labels the backup "Backup of <name> (<campaign>)" (`getLocalCharacterDisplayName`); it is never synced. A rejected
+create reports the actionable campaign message and where the backup is. Opening the backup on the local sheet
+shows a warning in the campaign connection panel (`CharacterSheetCampaign._getLocalBackupNotice()`) that it is a
+one-time local snapshot that is not synced with the campaign character. Opening the builder clears the page's
+never-saved blank character without saving it (`_onNewCharacter({isSkipSaveOfBlankNew: true})`), and the
+connection panel restarts an interrupted load for the new character (`resetCharacterScope()`), then refreshes to
+the campaign once the create succeeds.
+
 ### Constructor
 
 ```javascript

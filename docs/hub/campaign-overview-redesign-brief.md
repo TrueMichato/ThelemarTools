@@ -160,7 +160,9 @@ Campaign Overview
 
 The player primary action depends on campaign-character count:
 
-- **Zero:** **Add a local character copy** moves focus to the existing campaign-copy import.
+- **Zero:** **Create character in this campaign** opens the campaign-authority builder (decision B2). Existing
+  browser-local characters, Add cloud copy and the explicit-local Create/Open/Import links sit behind the
+  secondary **Bring an existing character** disclosure.
 - **One:** **Open _character name_** opens that character directly.
 - **Many:** **Choose a character** opens an accessible chooser, then opens the explicit selection. It never silently
   chooses or opens the first character.
