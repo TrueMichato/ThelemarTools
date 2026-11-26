@@ -15,9 +15,9 @@ const _LISTENER_TYPES = new Set([
 	"rollLogged",
 	"rulesChanged",
 	"semanticOperation",
-	"targetingConcealed",
 	"targetingInvalidated",
 	"targetingRefresh",
+	"targetingRevalidate",
 ]);
 
 const _CHARACTER_TEARDOWN_EVENT_TYPES = new Set([
@@ -341,9 +341,10 @@ export class CharacterSheetRealtimeCoordinator {
 			&& event.actorAccountId === active.viewerAccountId
 			&& this._repository.isLocalCharacterWriter?.({characterId: active.characterId}) === true;
 		if (isCampaignProjectionInvalidation && !isOwnEcho) {
-			// The same payload-free event also carries a peer's sharing-policy change, so conceal projection-derived
-			// target names and pickers synchronously. This is not a reconnect: authority and targeting stay installed.
-			this._emit("targetingConcealed", {campaignId: this._campaignId, sequence: event.sequence});
+			// The same payload-free event also carries a peer's sharing-policy change (ADR 0011), so fence target reads
+			// synchronously and let targeting re-read what it shows; it conceals only if that view actually changed.
+			// This is not a reconnect: authority and targeting stay installed.
+			this._emit("targetingRevalidate", {campaignId: this._campaignId, sequence: event.sequence});
 		}
 		if (
 			isViewerRoleChange

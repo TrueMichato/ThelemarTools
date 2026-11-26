@@ -211,7 +211,7 @@ const pMakeHarness = async ({seed = {}, access = "owner"} = {}) => {
 		onApplicationError: jest.fn(),
 		onAuthoritativeCoverage: jest.fn(),
 	};
-	const peerTargeting = {suspend: jest.fn(), concealProjections: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
+	const peerTargeting = {suspend: jest.fn(), concealProjections: jest.fn(), revalidateProjections: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
 	// The sheet modules destructure `JqueryUtil` at load time, so mutate the shared object rather than
 	// replacing it (see test/jest/charactersheet/setup.js).
 	globalThis.JqueryUtil.doToast = message => toasts.push(message);
@@ -2740,7 +2740,8 @@ describe("Character Sheet Hub refresh churn", () => {
 			rulesRefreshes: h.host._pRefreshHubRules.mock.calls.length,
 			targetingSuspends: h.peerTargeting.suspend.mock.calls.length,
 			targetingConceals: h.peerTargeting.concealProjections.mock.calls.length,
-		}).toEqual({reads: 0, renders: 0, rulesRefreshes: 0, targetingSuspends: 0, targetingConceals: 0});
+			targetingRevalidations: h.peerTargeting.revalidateProjections.mock.calls.length,
+		}).toEqual({reads: 0, renders: 0, rulesRefreshes: 0, targetingSuspends: 0, targetingConceals: 0, targetingRevalidations: 0});
 		expect(h.toasts).toEqual([]);
 	});
 
@@ -2758,10 +2759,11 @@ describe("Character Sheet Hub refresh churn", () => {
 		expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
 	});
 
-	it("synchronously conceals peer targeting for a foreign invalidation without suspending it", () => {
+	it("synchronously asks peer targeting to revalidate a foreign invalidation without concealing or suspending it", () => {
 		return pMakeChurnHarness().then(h => {
 			h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: null}));
-			expect(h.peerTargeting.concealProjections).toHaveBeenCalledTimes(1);
+			expect(h.peerTargeting.revalidateProjections).toHaveBeenCalledTimes(1);
+			expect(h.peerTargeting.concealProjections).not.toHaveBeenCalled();
 			expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
 			expect(h.hubEffects.suspend).not.toHaveBeenCalled();
 		});

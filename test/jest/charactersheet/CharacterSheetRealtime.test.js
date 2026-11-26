@@ -1186,28 +1186,32 @@ describe("Character Sheet realtime coordinator refresh churn", () => {
 		]);
 	});
 
-	it("synchronously conceals projection-derived targeting for a foreign campaign-scope invalidation only", () => {
+	it("asks targeting to revalidate, without concealing, for a foreign campaign-scope invalidation only", () => {
 		const {coordinator, client} = attachWithBaseline();
-		const concealed = [];
-		coordinator.on("targetingConcealed", event => concealed.push(event));
+		const invalidated = jest.fn();
+		const revalidations = [];
+		coordinator.on("targetingInvalidated", invalidated);
+		coordinator.on("targetingRevalidate", event => revalidations.push(event));
 		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
-		expect(concealed).toEqual([]);
-		// A peer's sharing-policy change arrives as an identical payload-free invalidation; conceal before any await.
-		client.emit("event", campaignInvalidation({id: "policy", sequence: 32, actorAccountId: null}));
-		expect(concealed).toEqual([{campaignId: "campaign-1", sequence: 32}]);
+		expect(revalidations).toEqual([]);
+		// A peer's autosave and a peer's sharing-policy change arrive as the same payload-free invalidation (ADR 0011).
+		// The cue is synchronous so earlier target reads are fenced before any await; concealment waits for the re-read.
+		client.emit("event", campaignInvalidation({id: "peer", sequence: 32, actorAccountId: null}));
+		expect(revalidations).toEqual([{campaignId: "campaign-1", sequence: 32}]);
+		expect(invalidated).not.toHaveBeenCalled();
 	});
 
 	it("treats a same-account write as foreign when this page does not hold the editor lease", async () => {
 		const {coordinator, client, repository} = attachWithBaseline({isLocalWriter: false});
 		await pFlush();
-		const concealed = jest.fn();
+		const revalidate = jest.fn();
 		const invalidations = [];
-		coordinator.on("targetingConcealed", concealed);
+		coordinator.on("targetingRevalidate", revalidate);
 		coordinator.on("projectionInvalidated", event => invalidations.push(event));
 		client.emit("event", campaignInvalidation({id: "second-device", sequence: 31, actorAccountId: "owner"}));
 		await pFlush();
 		expect(repository.isLocalCharacterWriter).toHaveBeenCalledWith({characterId: "character-1"});
-		expect(concealed).toHaveBeenCalledTimes(1);
+		expect(revalidate).toHaveBeenCalledTimes(1);
 		expect(invalidations).toEqual([
 			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 31}),
 		]);

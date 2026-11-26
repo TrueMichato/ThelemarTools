@@ -7,6 +7,8 @@ import {resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
 
 const {e_} = /** @type {*} */ (globalThis);
+const CONCEALED_TARGET_NAME = "Campaign character";
+const MAX_PROJECTION_VERIFICATION_ATTEMPTS = 4;
 
 const _CAPABILITY = Object.freeze({
 	contractVersion: 1,
@@ -79,6 +81,9 @@ export class CharacterSheetPeerTargeting {
 		this._fnOnAuthoritativeApplied = fnOnAuthoritativeApplied;
 		this._generation = 0;
 		this._projectionGeneration = 0;
+		this._projectionReadFence = 0;
+		this._pickerTargets = null;
+		this._projectionVerification = null;
 		this._refreshSequence = 0;
 		this._collectionRevision = 0;
 		this._characterId = null;
@@ -149,7 +154,7 @@ export class CharacterSheetPeerTargeting {
 		this._isAuthorityRevalidating = true;
 		this._generation++;
 		for (const draft of this._drafts.values()) {
-			if (!draft.isMulti) draft.target = {...draft.target, name: "Campaign character"};
+			if (!draft.isMulti) draft.target = {...draft.target, name: CONCEALED_TARGET_NAME};
 			if (draft.isMulti) {
 				draft.isSubmitting = false;
 				draft.error = "Reconnect before retrying the original request.";
@@ -167,20 +172,89 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	/**
-	 * A peer's sharing policy can change in any campaign-scope projection invalidation, so target names and
-	 * picker contents loaded earlier may no longer be visible. Close the picker, conceal draft names and discard
-	 * in-flight target reads without suspending: authority and capability are unchanged.
+	 * Target names and picker contents loaded earlier are no longer known to be visible. Close the picker,
+	 * conceal draft names and discard in-flight target reads without suspending: authority and capability
+	 * are unchanged.
 	 */
 	concealProjections () {
 		if (!this._characterId) return false;
 		this._projectionGeneration++;
+		this._projectionReadFence++;
 		this._cancelTargetPicker?.();
 		for (const draft of this._drafts.values()) {
-			if (!draft.isMulti) draft.target = {...draft.target, name: "Campaign character"};
+			if (!draft.isMulti) draft.target = {...draft.target, name: CONCEALED_TARGET_NAME};
 		}
 		this._render();
 		if (this._outgoing.size && !this._isSuspended) void this.pRefresh();
 		return true;
+	}
+
+	/**
+	 * A campaign-scope invalidation is metadata-only and does not say whether a peer merely saved or changed
+	 * what they share (ADR 0011). Discard target reads already in flight, then re-read through the authorized
+	 * projection list and conceal only when what is on screen (the open picker's targets or a draft's target)
+	 * is no longer shown identically. A choice made meanwhile waits for that re-read.
+	 */
+	revalidateProjections () {
+		if (!this._characterId) return false;
+		this._projectionReadFence++;
+		if (this._outgoing.size && !this._isSuspended) void this.pRefresh();
+		const isDraftNameShown = [...this._drafts.values()]
+			.some(draft => !draft.isMulti && draft.target?.targetRef && draft.target.name !== CONCEALED_TARGET_NAME);
+		if (this._pickerTargets || isDraftNameShown) this._pVerifyProjections();
+		return true;
+	}
+
+	_pVerifyProjections () {
+		if (this._projectionVerification) return this._projectionVerification;
+		const token = {generation: this._generation, characterId: this._characterId};
+		const projectionGeneration = this._projectionGeneration;
+		const verification = (async () => {
+			for (let attempt = 0; attempt < MAX_PROJECTION_VERIFICATION_ATTEMPTS; attempt++) {
+				const readFence = this._projectionReadFence;
+				let targets = null;
+				try {
+					targets = await this._pFetchTargets();
+				} catch {
+					targets = null;
+				}
+				if (!this._isCurrent(token) || projectionGeneration !== this._projectionGeneration) return;
+				if (readFence !== this._projectionReadFence) continue;
+				if (!targets || !this._isProjectionViewCurrent(targets)) this.concealProjections();
+				return;
+			}
+			if (this._isCurrent(token) && projectionGeneration === this._projectionGeneration) this.concealProjections();
+		})().finally(() => {
+			if (this._projectionVerification === verification) this._projectionVerification = null;
+		});
+		this._projectionVerification = verification;
+		return verification;
+	}
+
+	_isProjectionViewCurrent (targets) {
+		const fingerprint = list => JSON.stringify(list
+			.map(target => [target.characterId, target.name, target.targetRef, target.isSelf === true])
+			.sort((a, b) => `${a[0]}`.localeCompare(`${b[0]}`)));
+		if (this._pickerTargets && fingerprint(this._pickerTargets) !== fingerprint(targets)) return false;
+		const byRef = new Map(targets.map(target => [target.targetRef, target]));
+		return [...this._drafts.values()]
+			.filter(draft => !draft.isMulti && draft.target?.targetRef && draft.target.name !== CONCEALED_TARGET_NAME)
+			.every(draft => {
+				const current = byRef.get(draft.target.targetRef);
+				return current?.characterId === draft.target.characterId && current.name === draft.target.name;
+			});
+	}
+
+	/** Show the picker while tracking its targets, and hold the choice until any re-read of them settles. */
+	async _pPickWithRevalidation (fnPick, options) {
+		this._pickerTargets = options.targets;
+		try {
+			const choice = await fnPick(options);
+			while (this._projectionVerification) await this._projectionVerification;
+			return choice;
+		} finally {
+			if (this._pickerTargets === options.targets) this._pickerTargets = null;
+		}
 	}
 
 	deactivate () {
@@ -311,7 +385,7 @@ export class CharacterSheetPeerTargeting {
 		}
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use")) return {handled: true, proposed: false};
 		const projectionGeneration = this._projectionGeneration;
-		const picked = await this._fnPickTarget({spell: feature, slotLevel: null, targets, tableRules: descriptor.tableRules});
+		const picked = await this._pPickWithRevalidation(this._fnPickTarget, {spell: feature, slotLevel: null, targets, tableRules: descriptor.tableRules});
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use") || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
 		if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (picked.kind === "local") return {handled: false, local: true};
@@ -387,7 +461,7 @@ export class CharacterSheetPeerTargeting {
 		if (!this._isCurrent(token) || this._isSuspended) return {handled: true, proposed: false};
 
 		const projectionGeneration = this._projectionGeneration;
-		const choice = await this._fnPickTarget({spell, slotLevel: selectedSlot.level, targets});
+		const choice = await this._pPickWithRevalidation(this._fnPickTarget, {spell, slotLevel: selectedSlot.level, targets});
 		if (!this._isCurrent(token) || this._isSuspended || !choice || choice.kind === "cancel") return {handled: true, proposed: false};
 		if (choice.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (choice.kind === "local") return {handled: false};
@@ -570,9 +644,9 @@ export class CharacterSheetPeerTargeting {
 
 	async _pLoadTargets () {
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const projectionGeneration = this._projectionGeneration;
+			const readFence = this._projectionReadFence;
 			const targets = await this._pFetchTargets();
-			if (projectionGeneration === this._projectionGeneration) return targets;
+			if (readFence === this._projectionReadFence) return targets;
 		}
 		throw Object.assign(new Error("Campaign characters changed."), {code: "TARGETS_CHANGED"});
 	}
@@ -723,7 +797,7 @@ export class CharacterSheetPeerTargeting {
 			if (!this._isCurrent(token)) return {handled: true, proposed: false};
 			const maxTargets = Math.min(descriptor.maxTargets || 8, 8);
 			const projectionGeneration = this._projectionGeneration;
-			const picked = await this._fnPickTargets({spell, slotLevel: selectedSlot?.level, targets, maxTargets, tableRules: descriptor.tableRules});
+			const picked = await this._pPickWithRevalidation(this._fnPickTargets, {spell, slotLevel: selectedSlot?.level, targets, maxTargets, tableRules: descriptor.tableRules});
 			if (!this._isCurrent(token) || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
 			if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 			if (picked.kind === "local") return {handled: false};

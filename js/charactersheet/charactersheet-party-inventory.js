@@ -22,6 +22,7 @@ import {
 const DM_ROLES = new Set(["dm", "co_dm"]);
 const CURRENCY_TYPES = ["cp", "sp", "ep", "gp", "pp"];
 const MAX_SEEN_EVENT_KEYS = 2_000;
+const MAX_AUTHORIZATION_CHECK_ATTEMPTS = 4;
 const TERMINAL_ACCESS_ERROR_CODES = new Set([
 	"AUTH_REQUIRED",
 	"CAMPAIGN_NOT_FOUND",
@@ -151,6 +152,28 @@ export function getPartyInventoryStashAction (role) {
 	return null;
 }
 
+/**
+ * What a projection read authorizes, independent of ordinary content: every character's authorization
+ * class and projection revision (which a sharing-policy change bumps), the peer-visible names, and the
+ * targetable roster. A content write leaves it unchanged; a policy or roster change does not.
+ */
+export function getProjectionAuthorizationFingerprint ({projections, roster}) {
+	if (!Array.isArray(projections) || !Array.isArray(roster)) return null;
+	return JSON.stringify({
+		projections: projections
+			.map(projection => [
+				getProjectionId(projection) ?? null,
+				projection?.kind ?? null,
+				projection?.projectionRevision ?? null,
+				getProjectionView(projection).name ?? null,
+			])
+			.sort((a, b) => `${a[0]}`.localeCompare(`${b[0]}`)),
+		roster: roster
+			.map(entry => [entry?.characterId ?? null, entry?.targetRef ?? null, entry?.ownerMembershipId ?? null])
+			.sort((a, b) => `${a[0]}`.localeCompare(`${b[0]}`)),
+	});
+}
+
 export function getPartyInventoryRecipients ({projections = [], roster = [], currentCharacterId}) {
 	return getTargetableProjections({projections, roster})
 		.filter(projection => getProjectionId(projection) !== currentCharacterId)
@@ -276,6 +299,9 @@ export class CharacterSheetPartyInventory {
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
 		this._projectionVisibilityEpoch = 0;
+		this._authorizationFingerprint = null;
+		this._authorizationCheckFence = 0;
+		this._authorizationCheck = null;
 		this._scheduledRefresh = false;
 		this._activationRetryTimer = null;
 		this._seenEventKeys = new Set();
@@ -396,6 +422,9 @@ export class CharacterSheetPartyInventory {
 		this._refreshPromise = null;
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
+		this._authorizationFingerprint = null;
+		this._authorizationCheckFence++;
+		this._authorizationCheck = null;
 		this._scheduledRefresh = false;
 		this._connectionState = null;
 		this._isLoading = false;
@@ -759,9 +788,10 @@ export class CharacterSheetPartyInventory {
 
 	/**
 	 * The server emits one metadata-only campaign invalidation for every character mutation, including this
-	 * viewer's own autosaves, and the cursor reports every own document revision. Only a sharing-policy change
-	 * (projection revision) can change what this owner may see, so only that conceals; a foreign mutation is a
-	 * background, coalesced refetch that replaces the view through the authorized reads.
+	 * viewer's own autosaves and a peer's sharing-policy change, without saying which (ADR 0011). The cursor
+	 * reports this owner's own projection revision, so an own policy change conceals at once. A foreign
+	 * invalidation drops any in-flight party read and refetches quietly, while a separate authorization read
+	 * decides whether the visible recipients and incoming transfers must be concealed before slower reads land.
 	 */
 	_onProjectionInvalidated (event) {
 		const active = this._active;
@@ -774,10 +804,47 @@ export class CharacterSheetPartyInventory {
 			return;
 		}
 		if (event?.scope === "campaign") {
-			if (event.isOwnEcho !== true) this._scheduleRefresh({party: true});
+			if (event.isOwnEcho === true) return;
+			this._partyFetchToken = null;
+			this._scheduleRefresh({party: true});
+			this._verifyAuthorization();
 			return;
 		}
 		this._onVisibilityChanged();
+	}
+
+	/**
+	 * Compare a fresh authorization-scoped projection read against the one the visible view was built
+	 * from. Coalesced: an invalidation during the read discards it and reads again, and a failed or
+	 * exhausted check fails closed.
+	 */
+	_verifyAuthorization () {
+		this._authorizationCheckFence++;
+		if (this._authorizationFingerprint == null || this._authorizationCheck) return;
+		const active = this._active;
+		const check = (async () => {
+			for (let attempt = 0; attempt < MAX_AUTHORIZATION_CHECK_ATTEMPTS; ++attempt) {
+				const fence = this._authorizationCheckFence;
+				let fingerprint = null;
+				try {
+					const response = await this._api.pListCampaignCharacterProjections({campaignId: this._campaignId});
+					fingerprint = getProjectionAuthorizationFingerprint({projections: response?.projections, roster: response?.roster});
+				} catch (error) {
+					if (TERMINAL_ACCESS_ERROR_CODES.has(error?.code)) {
+						if (this._isCurrent(active)) this.detach();
+						return;
+					}
+				}
+				if (!this._isCurrent(active) || this._authorizationCheck !== check) return;
+				if (fence !== this._authorizationCheckFence) continue;
+				if (fingerprint == null || fingerprint !== this._authorizationFingerprint) this._onVisibilityChanged();
+				return;
+			}
+			if (this._isCurrent(active) && this._authorizationCheck === check) this._onVisibilityChanged();
+		})().finally(() => {
+			if (this._authorizationCheck === check) this._authorizationCheck = null;
+		});
+		this._authorizationCheck = check;
 	}
 
 	_onVisibilityChanged ({isAuthorityChanged = false} = {}) {
@@ -961,6 +1028,7 @@ export class CharacterSheetPartyInventory {
 		}
 		if (partyResult.status === "fulfilled") this._partyInventory = partyResult.value;
 		if (snapshot) {
+			this._authorizationFingerprint = getProjectionAuthorizationFingerprint({projections: snapshot.characters, roster: snapshot.roster});
 			this._role = snapshot.membership?.role || null;
 			this._isAuthorityPending = false;
 			if (!this._hasTransferAuthority()) {

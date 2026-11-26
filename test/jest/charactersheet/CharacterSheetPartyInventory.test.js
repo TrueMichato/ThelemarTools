@@ -155,6 +155,10 @@ describe("Character Sheet party inventory", () => {
 				pGetPartyInventory: jest.fn(async () => structuredClone(party)),
 				pGetCampaignSnapshot: jest.fn(async () => structuredClone(snapshot)),
 				pListTransfers: jest.fn(async () => structuredClone(transfers)),
+				pListCampaignCharacterProjections: jest.fn(async () => ({
+					projections: structuredClone(snapshot.characters),
+					roster: structuredClone(snapshot.roster),
+				})),
 				pProposeTransfer: jest.fn(async request => {
 					const transfer = {
 						id: "transfer-1",
@@ -249,6 +253,11 @@ describe("Character Sheet party inventory", () => {
 				renders: controller._render.mock.calls.length,
 			});
 			const invalidate = event => listeners.get("projectionInvalidated")({characterId: "character-1", ...event});
+			const makeDeferred = () => {
+				let resolve;
+				const promise = new Promise(fnResolve => { resolve = fnResolve; });
+				return {promise, resolve};
+			};
 
 			beforeEach(() => {
 				listeners.clear();
@@ -336,6 +345,89 @@ describe("Character Sheet party inventory", () => {
 				expect(field("quantity").value).toBe("3");
 				expect(document.activeElement).toBe(field("quantity"));
 				expect(controller._draft.quantity).toBe("3");
+			});
+
+			describe("foreign campaign invalidation authorization check", () => {
+				const pEstablishView = async () => {
+					transfers = [{id: "incoming-1", status: "reserved", targetKind: "character", targetId: "character-1", sourceKind: "character", sourceId: "peer-1", payload: {}}];
+					await controller._pRefreshParty(controller._active);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					controller._render.mockClear();
+					api.pListCampaignCharacterProjections.mockClear();
+				};
+
+				it("keeps the incoming transfer and recipients visible when a peer's write leaves authorization unchanged", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 60});
+					await flush();
+
+					expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(1);
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					expect(controller._recipients.map(recipient => recipient.label)).toEqual(["Mira"]);
+					expect(controller._root.textContent).not.toContain("Rechecking");
+					held.resolve(structuredClone(transfers));
+					await flush();
+					expect(controller._render).not.toHaveBeenCalled();
+				});
+
+				it("conceals and rechecks before held reads return when a peer's sharing policy changed", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					snapshot.characters[1] = {kind: "peer_profile", id: "peer-1", projectionRevision: 2, data: {}};
+					snapshot.roster = [{characterId: "character-1"}];
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 61});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					expect(controller._recipients).toEqual([]);
+					expect(controller._incomingError).toBe("Rechecking incoming transfer visibility...");
+					held.resolve(structuredClone(transfers));
+					await flush();
+					expect(controller._isAuthorityPending).toBe(false);
+				});
+
+				it("fails closed when the authorization read fails", async () => {
+					await pEstablishView();
+					api.pListCampaignCharacterProjections.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 62});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
+
+				it("re-reads when another invalidation arrives during the authorization read", async () => {
+					await pEstablishView();
+					const first = makeDeferred();
+					api.pListCampaignCharacterProjections.mockImplementationOnce(() => first.promise);
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementation(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 63});
+					await flush();
+					snapshot.characters[1] = {kind: "peer_profile", id: "peer-1", projectionRevision: 2, data: {}};
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 64});
+					first.resolve({projections: [], roster: []});
+					await flush();
+
+					expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(2);
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
 			});
 
 			it("still conceals and rechecks transfers when the sharing policy changes", async () => {

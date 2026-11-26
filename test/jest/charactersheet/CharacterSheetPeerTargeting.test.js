@@ -1001,4 +1001,135 @@ describe("Character Sheet peer targeting", () => {
 			expect(controller._outgoing.get("operation-1").status).toBe("proposed");
 		});
 	});
+
+	describe("foreign campaign invalidation revalidation", () => {
+		const CURE_WOUNDS = {spell: {id: "spell-1", name: "Cure Wounds", source: "PHB", level: 1}, selectedSlot: {level: 1, current: 1}};
+
+		const pOpenPicker = async () => {
+			await pFlush();
+			const cancel = jest.fn();
+			const picker = makeDeferred();
+			fnPickTarget.mockImplementationOnce(() => {
+				controller._cancelTargetPicker = cancel;
+				return picker.promise;
+			});
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+			expect(fnPickTarget).toHaveBeenCalledTimes(1);
+			return {cancel, picker, pending};
+		};
+
+		it("keeps the open picker and the player's choice when a peer's write leaves the visible targets unchanged", async () => {
+			const {cancel, picker, pending} = await pOpenPicker();
+			const reads = api.pListCampaignCharacterProjections.mock.calls.length;
+
+			expect(controller.revalidateProjections()).toBe(true);
+			await pFlush();
+			expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(reads + 1);
+			expect(cancel).not.toHaveBeenCalled();
+
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: true});
+			expect(api.pCreatePeerAction).toHaveBeenCalledWith(expect.objectContaining({targetRef: "opaque-target"}));
+		});
+
+		it("closes the open picker when the authorized re-read no longer shows the same targets", async () => {
+			const {cancel, picker, pending} = await pOpenPicker();
+			const revoked = makeProjectionResponse();
+			revoked.projections[1].data.identity = null;
+			api.pListCampaignCharacterProjections.mockResolvedValueOnce(revoked);
+
+			controller.revalidateProjections();
+			await pFlush();
+			expect(cancel).toHaveBeenCalledTimes(1);
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: false});
+			expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+		});
+
+		it("fails closed when the authorized re-read fails", async () => {
+			const {cancel, picker, pending} = await pOpenPicker();
+			api.pListCampaignCharacterProjections.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+
+			controller.revalidateProjections();
+			await pFlush();
+			expect(cancel).toHaveBeenCalledTimes(1);
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: false});
+		});
+
+		it("holds a choice made during the re-read until the re-read proves the target still visible", async () => {
+			const {picker, pending} = await pOpenPicker();
+			const verification = makeDeferred();
+			api.pListCampaignCharacterProjections.mockImplementationOnce(() => verification.promise);
+
+			controller.revalidateProjections();
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			await pFlush();
+			expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+			const revoked = makeProjectionResponse();
+			revoked.projections[1].data.identity = null;
+			verification.resolve(revoked);
+			expect(await pending).toEqual({handled: true, proposed: false});
+			expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+		});
+
+		it("re-reads after an invalidation that arrives during an earlier re-read", async () => {
+			const {cancel, picker, pending} = await pOpenPicker();
+			const first = makeDeferred();
+			api.pListCampaignCharacterProjections.mockImplementationOnce(() => first.promise);
+			const revoked = makeProjectionResponse();
+			revoked.projections[1].data.identity = null;
+			api.pListCampaignCharacterProjections.mockResolvedValueOnce(revoked);
+
+			controller.revalidateProjections();
+			controller.revalidateProjections();
+			first.resolve(makeProjectionResponse());
+			await pFlush();
+			expect(cancel).toHaveBeenCalledTimes(1);
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: false});
+		});
+
+		it("conceals a draft target name only when the re-read no longer shows it", async () => {
+			await pFlush();
+			const create = makeDeferred();
+			api.pCreatePeerAction.mockImplementationOnce(() => create.promise);
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+			const draft = [...controller._drafts.values()][0];
+
+			controller.revalidateProjections();
+			await pFlush();
+			expect(draft.target.name).toBe("Bram");
+
+			const revoked = makeProjectionResponse();
+			revoked.projections[1].data.identity = null;
+			api.pListCampaignCharacterProjections.mockResolvedValueOnce(revoked);
+			controller.revalidateProjections();
+			await pFlush();
+			expect(draft.target.name).toBe("Campaign character");
+			create.resolve({operation: {operationId: "operation-1", status: "proposed", expiresAt: "2026-01-02T00:00:00.000Z"}});
+			expect(await pending).toEqual({handled: true, proposed: true});
+		});
+
+		it("discards a target read started before the invalidation without reading when nothing is shown", async () => {
+			await pFlush();
+			const reads = api.pListCampaignCharacterProjections.mock.calls.length;
+			controller.revalidateProjections();
+			await pFlush();
+			expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(reads);
+
+			const staleLoad = makeDeferred();
+			api.pListCampaignCharacterProjections.mockImplementationOnce(() => staleLoad.promise);
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+			controller.revalidateProjections();
+			const stale = makeProjectionResponse();
+			stale.projections[1].data.identity.name = "Hidden Bram";
+			staleLoad.resolve(stale);
+			expect(await pending).toEqual({handled: true, proposed: true});
+			expect(fnPickTarget.mock.calls[0][0].targets.map(target => target.name)).toEqual(["Aster", "Bram"]);
+		});
+	});
 });
