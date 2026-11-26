@@ -4,6 +4,7 @@ import {
 	getTargetableProjections,
 } from "../hub/hub-character-view.js";
 import {getCarryProfile, getCarryStatus, getCoinWeight} from "../hub/hub-carry-contract.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {
 	getInventoryStackWeight,
 	getInventoryTransferStatusMessage,
@@ -246,6 +247,7 @@ export class CharacterSheetPartyInventory {
 		this._incomingOutcomeWarning = null;
 		this._incomingUnconfirmed = null;
 		this._incomingBusyTransferId = null;
+		this._lastRenderedViewFingerprint = null;
 		this._incomingButtonRefs = new WeakMap();
 		this._outgoingTransfers = [];
 		this._outgoingStatuses = new Map();
@@ -289,9 +291,9 @@ export class CharacterSheetPartyInventory {
 		if (!this._realtime?.on) return;
 		this._unsubscribers.push(
 			this._realtime.on("inventoryTransfer", event => this._onInventoryTransfer(event)),
-			this._realtime.on("projectionInvalidated", () => {
+			this._realtime.on("projectionInvalidated", event => {
 				if (this._active?.isActivationPending) void this._pActivate(this._active);
-				else this._onVisibilityChanged();
+				else this._onProjectionInvalidated(event);
 			}),
 			this._realtime.on("membershipChanged", () => {
 				if (this._active?.isActivationPending) void this._pActivate(this._active);
@@ -312,6 +314,7 @@ export class CharacterSheetPartyInventory {
 			isActivationPending: true,
 			activationPromise: null,
 			needsActivationRetry: false,
+			cursorProjectionRevision: undefined,
 		};
 		this._active = active;
 		return this._pActivate(active);
@@ -394,6 +397,7 @@ export class CharacterSheetPartyInventory {
 		this._connectionState = null;
 		this._isLoading = false;
 		this._isSubmitting = false;
+		this._lastRenderedViewFingerprint = null;
 		this._inventoryObserver?.disconnect();
 		this._inventoryObserver = null;
 		if (this._isDocumentListenerBound && typeof document !== "undefined") document.removeEventListener("click", this._boundDocumentClick);
@@ -726,6 +730,7 @@ export class CharacterSheetPartyInventory {
 
 	_onConnectionState (state) {
 		if (!this._active) return;
+		const previousState = this._connectionState;
 		this._connectionState = state?.state || null;
 		if (state?.state === "access_lost") {
 			this.detach();
@@ -735,8 +740,33 @@ export class CharacterSheetPartyInventory {
 			if (state?.state === "live" && this._active.isActivationPending) void this._pActivate(this._active);
 			return;
 		}
-		if (state?.state === "live") this._scheduleRefresh({party: true});
-		else if (["reconnecting", "unavailable"].includes(state?.state)) this._render();
+		// Only a transition into live can follow missed events; a repeated live announcement carries nothing new.
+		if (state?.state === "live") {
+			if (previousState !== "live") this._scheduleRefresh({party: true});
+		} else if (["reconnecting", "unavailable"].includes(state?.state)) this._render();
+	}
+
+	/**
+	 * The server emits one metadata-only campaign invalidation for every character mutation, including this
+	 * viewer's own autosaves, and the cursor reports every own document revision. Only a sharing-policy change
+	 * (projection revision) can change what this owner may see, so only that conceals; a foreign mutation is a
+	 * background, coalesced refetch that replaces the view through the authorized reads.
+	 */
+	_onProjectionInvalidated (event) {
+		const active = this._active;
+		if (!active?.isOwner) return;
+		if (event?.source === "cursor") {
+			const previous = active.cursorProjectionRevision;
+			active.cursorProjectionRevision = event.projectionRevision;
+			if (previous === undefined || previous === event.projectionRevision) return;
+			this._onVisibilityChanged();
+			return;
+		}
+		if (event?.scope === "campaign") {
+			if (event.isOwnEcho !== true) this._scheduleRefresh({party: true});
+			return;
+		}
+		this._onVisibilityChanged();
 	}
 
 	_onVisibilityChanged ({isAuthorityChanged = false} = {}) {
@@ -888,8 +918,11 @@ export class CharacterSheetPartyInventory {
 		if (!this._isCurrent(active) || !active?.isOwner) return false;
 		const fetchToken = Symbol("party-inventory-fetch");
 		this._partyFetchToken = fetchToken;
-		this._isLoading = true;
-		this._render();
+		// Background refreshes keep the last synced stash on screen; only a first load shows a loading state.
+		if (!this._partyInventory) {
+			this._isLoading = true;
+			this._render();
+		}
 		const [partyResult, snapshotResult, transfersResult] = await Promise.allSettled([
 			this._api.pGetPartyInventory({campaignId: this._campaignId}),
 			this._api.pGetCampaignSnapshot({campaignId: this._campaignId}),
@@ -999,7 +1032,9 @@ export class CharacterSheetPartyInventory {
 					? getErrorMessage(transfersResult.reason)
 					: isTransferListValid ? null : "The incoming transfer response is invalid. Refresh before responding.";
 		this._isLoading = false;
-		this._render();
+		this._refreshDraftTransferLimit();
+		const viewFingerprint = this._getViewFingerprint();
+		if (viewFingerprint == null || viewFingerprint !== this._lastRenderedViewFingerprint) this._render();
 		this._decorateCharacterInventory();
 		return partyResult.status === "fulfilled" && snapshotResult.status === "fulfilled"
 			&& isTransferListValid;
@@ -1150,6 +1185,42 @@ export class CharacterSheetPartyInventory {
 		}));
 		this._renderIncomingTransfers();
 		this._restoreFocus(focus);
+		this._lastRenderedViewFingerprint = this._getViewFingerprint();
+	}
+
+	/**
+	 * Everything a refetch can change that the panel renders. An identical fingerprint means a background
+	 * refresh would rebuild the same DOM, re-announce the same live-region text and disturb focus for nothing.
+	 */
+	_getViewFingerprint () {
+		try {
+			return getStableJsonFingerprint({
+				partyInventory: this._partyInventory,
+				recipients: this._recipients,
+				outgoingTransfers: this._outgoingTransfers,
+				incomingTransfers: this._incomingTransfers,
+				incomingError: this._incomingError,
+				incomingOutcomeWarning: this._incomingOutcomeWarning,
+				incomingUnconfirmed: this._incomingUnconfirmed,
+				incomingBusyTransferId: this._incomingBusyTransferId,
+				partyError: this._partyError,
+				error: this._error,
+				reconcileError: this._reconcileError,
+				refreshNotice: this._refreshNotice,
+				announcement: this._announcement,
+				role: this._role,
+				isAuthorityPending: this._isAuthorityPending,
+				connectionState: this._connectionState,
+				isLoading: this._isLoading,
+				isSubmitting: this._isSubmitting,
+				needsAuthoritativeRefresh: this._needsAuthoritativeRefresh,
+				draft: this._draft,
+				draftEntry: this._draft ? this._getEntry(this._draft) : null,
+				carryProfile: this._draft ? this._fnGetCarryProfile?.() : null,
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	_renderIncomingTransfers () {
