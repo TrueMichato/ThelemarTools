@@ -432,7 +432,7 @@ describe("hub realtime", () => {
 
 			client._handleMessage({
 				type: "resync_complete",
-				cursor: {campaignId: "cmp", lastSequence: 4},
+				cursor: {campaignId: "cmp", lastSequence: 5},
 				campaign: {
 					id: "cmp",
 					activeRulesVersionId: "rules-2",
@@ -442,8 +442,9 @@ describe("hub realtime", () => {
 				events: [
 					{id: "rules-1", sequence: 1, type: "rules.activated", aggregateId: "rules-1"},
 					{id: "rules-2", sequence: 2, type: "rules.activated", aggregateId: "rules-2"},
-					{id: "brew-1", sequence: 3, type: "brew.activated", aggregateId: "brew-1"},
-					{id: "roll-1", sequence: 4, type: "roll.logged"},
+					{id: "brew-0", sequence: 3, type: "brew.deactivated", aggregateId: "brew-0"},
+					{id: "brew-1", sequence: 4, type: "brew.activated", aggregateId: "brew-1"},
+					{id: "roll-1", sequence: 5, type: "roll.logged"},
 				],
 			});
 
@@ -451,7 +452,7 @@ describe("hub realtime", () => {
 				activeRulesVersionId: "rules-2",
 				activeBrewBundleVersionId: "brew-1",
 			}));
-			expect(events).toEqual([{id: "roll-1", sequence: 4, type: "roll.logged"}]);
+			expect(events).toEqual([{id: "roll-1", sequence: 5, type: "roll.logged"}]);
 		});
 
 		it("lets consumers omit snapshot-covered role history while receiving a later live authority change", async () => {

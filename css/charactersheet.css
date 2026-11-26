@@ -393,6 +393,12 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	color: var(--cs-warning-text, #fcd34d);
 }
 
+.charsheet__campaign-feedback-link {
+	color: inherit;
+	font-weight: 600;
+	text-decoration: underline;
+}
+
 .charsheet__campaign-policy-warning {
 	padding: var(--cs-space-sm, 8px) var(--cs-space-md, 16px);
 	border: 1px solid var(--cs-warning, #d97706);

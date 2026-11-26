@@ -413,6 +413,9 @@ export class DmScreenHubController {
 		if (event?.type === "brew.activated") {
 			void this._pRefreshCampaignContext({brewBundleVersionId: event.aggregateId});
 		}
+		if (event?.type === "brew.deactivated") {
+			void this._pRefreshCampaignContext({brewBundleVersionId: null});
+		}
 		if ([
 			"character.created",
 			"character.cloned",
@@ -435,6 +438,7 @@ export class DmScreenHubController {
 			// DM Screen keeps showing the last accepted numbers indefinitely.
 			"rules.activated",
 			"brew.activated",
+			"brew.deactivated",
 		].includes(event?.type)) {
 			this._queueProjectionResync();
 		}

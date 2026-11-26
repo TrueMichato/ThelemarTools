@@ -148,8 +148,63 @@ describe("campaign hub pages", () => {
 		expect(campaignHtml).not.toMatch(/<details id="campaign-workbench"[^>]*\sopen(?:\s|>)/);
 		expect(campaignHtml).toContain("<details class=\"hub-disclosure\">");
 		expect(campaignHtml).toContain("People and invitations");
-		expect(campaignHtml).toContain("Rules and homebrew");
+		expect(campaignHtml).toContain("Campaign content");
+		expect(campaignHtml).toContain("Campaign rules");
 		expect(campaignHtml).not.toContain("<dialog");
+	});
+
+	it("explains campaign content to every member and keeps homebrew management to DMs", () => {
+		const source = read("js/hub/hub-page.js");
+		const panel = read("js/hub/hub-campaign-content-panel.js");
+		for (const id of [
+			"campaign-homebrew",
+			"campaign-content-status",
+			"campaign-content-site-count",
+			"campaign-content-site-list",
+			"campaign-content-brew-status",
+			"campaign-content-brew-sources",
+			"campaign-content-versions",
+			"campaign-content-remove",
+			"campaign-content-action-status",
+			"campaign-content-rules-list",
+			"campaign-content-manage",
+			"campaign-content-browser-load",
+			"campaign-content-browser-list",
+			"campaign-content-browser-preview",
+			"campaign-content-browser-publish",
+			"campaign-content-browser-status",
+			"campaign-content-player-note",
+			"campaign-rules",
+		]) expect(campaignHtml).toContain(`id="${id}"`);
+		for (const heading of ["Always available", "Campaign homebrew", "Allowed by rules", "Add homebrew from my browser"]) {
+			expect(campaignHtml).toContain(heading);
+		}
+		expect(campaignHtml).toMatch(/<details id="campaign-homebrew" class="hub-disclosure">/);
+		expect(campaignHtml).toContain("href=\"#campaign-rules\"");
+		expect(campaignHtml).toContain("href=\"#campaign-homebrew\"");
+		// Management (including the JSON upload) sits inside the DM-only area of the panel.
+		expect(campaignHtml).toMatch(/<section id="campaign-content-manage" class="[^"]*ve-hidden/);
+		expect(campaignHtml.indexOf("id=\"campaign-content-manage\""))
+			.toBeLessThan(campaignHtml.indexOf("id=\"campaign-brew-form\""));
+		expect(campaignHtml.indexOf("id=\"campaign-brew-form\""))
+			.toBeLessThan(campaignHtml.indexOf("id=\"campaign-rules\""));
+		expect(campaignHtml).toMatch(/id="campaign-content-remove" class="[^"]*ve-hidden/);
+
+		expect(source).toContain("import(\"./hub-campaign-content-panel.js\")");
+		expect(source).not.toContain("from \"./hub-campaign-content-panel.js\"");
+		expect(source).toContain("campaignContentPanel?.replaceContext(context)");
+		expect(source).toContain("campaignContentPanel?.conceal()");
+		expect(source).toContain("canManage: isCampaignContentManager(campaign)");
+		expect(source).toContain("campaign.status === \"active\"");
+		expect(source).toContain("{isManager: isCampaignContentManager(currentCampaign)}");
+		expect(source).toContain("getCampaignContentPanelLink");
+		expect(source).toContain("case \"BREW_VERSION_STALE\":");
+		expect(source).toContain("case \"BREW_NOT_FOUND\":");
+
+		expect(panel).toContain("setHidden(this._manage, !this._canManage)");
+		expect(panel).toContain("import(\"./hub-local-character-adapter.js\")");
+		expect(panel).not.toContain("innerHTML");
+		expect(panel).not.toMatch(/setItem|localStorage|sessionStorage|StorageUtil|BrewUtil/);
 	});
 
 	it("preserves every campaign action behind semantic progressive disclosure", () => {
@@ -306,6 +361,7 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("conditionCatalogByUid");
 		expect(source).toContain("getCurrentTargetConditions");
 		expect(source).toContain("event.type === \"brew.activated\"");
+		expect(source).toContain("event.type === \"brew.deactivated\"");
 		expect(source).toContain("pRefreshContextBoundControls");
 		expect(source).not.toContain("source: \"PHB\"");
 	});
@@ -358,8 +414,9 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("setHidden(document.getElementById(\"campaign-characters-panel\"), isSpectator)");
 		expect(source).toContain("campaign.status === \"active\" && campaign.role === \"player\" ? characters : []");
 		expect(source).toContain("playerCharacters.length === 1");
-		expect(source).toContain("hasCharacterChoices ? \"Choose a character\" : \"Add a local character copy\"");
-		expect(source).toContain("characterSetup.href = hasCharacterChoices ? \"#campaign-character-list\" : \"#campaign-upload-local\"");
+		expect(source).toContain("hasCharacterChoices ? \"Choose a character\" : \"Create character in this campaign\"");
+		// eslint-disable-next-line no-template-curly-in-string
+		expect(source).toContain(": `charactersheet.html?hubCampaign=${encodeURIComponent(campaign.id)}&hubAction=create`;");
 		expect(source).toContain("setHidden(characterSetup, campaign.status !== \"active\" || campaign.role !== \"player\" || playerCharacters.length === 1)");
 		expect(source).toContain("setHidden(readonlyPrimary, !isSpectator && campaign.status === \"active\")");
 		expect(source).toContain("characters: charactersNxt,\n\t\t\t\tsession,\n\t\t\t\tisDm: [\"dm\", \"co_dm\"].includes(campaign.role)");
@@ -370,7 +427,7 @@ describe("campaign hub pages", () => {
 			"campaign-open-dm-screen",
 			"campaign-primary-readonly",
 		]) expect(campaignHtml).toContain(`id="${id}"`);
-		expect(campaignHtml).toContain("id=\"campaign-open-character-setup\" class=\"hub-button hub-button--primary ve-hidden\" href=\"#campaign-upload-local\"");
+		expect(campaignHtml).toContain("id=\"campaign-open-character-setup\" class=\"hub-button hub-button--primary ve-hidden\" href=\"#campaign-character-entry\"");
 	});
 
 	it("opens campaign actions before moving keyboard focus to a requested task", () => {
@@ -379,6 +436,7 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("if (workbench) workbench.open = true");
 		expect(source).toContain("requestAnimationFrame(() => document.getElementById(targetId)?.querySelector(\"select, input, button\")?.focus())");
 		expect(source).toContain("document.getElementById(\"campaign-open-character-setup\")?.addEventListener(\"click\"");
+		expect(source).toContain("if (!href.startsWith(\"#\")) return;");
 		expect(source).toContain("target?.matches(\"[tabindex], button, a, input, select, textarea\")");
 		expect(campaignHtml).toContain("id=\"campaign-character-list\" class=\"hub-data-list hub-data-list--flush\" tabindex=\"-1\" aria-labelledby=\"campaign-character-title\"");
 		expect(campaignHtml).toContain("href=\"#campaign-action-form\"");
@@ -727,6 +785,16 @@ describe("campaign hub pages", () => {
 		expect(source).not.toContain("globalThis.InputUiUtil");
 	});
 
+	it("uploads a prepared local character and explains content or rules rejections beside the control", () => {
+		const source = read("js/hub/hub-page.js");
+		expect(source).toContain("const data = getCampaignUploadCharacterData(character);");
+		expect(source).not.toContain("data: character,");
+		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return fnGetContentViolationMessage?.(error.details?.report, {isManager: isCampaignContentManager(currentCampaign)})");
+		expect(source).toContain("await import(\"./hub-content-policy.js\")");
+		expect(source).toContain("if (error.code === \"CONTENT_POLICY_VIOLATION\") await pLoadContentViolationMessages()");
+		expect(source).toMatch(/uploadStatus\.textContent = `\$\{getErrorMessage\(error\)\} The local original is unchanged\.`;/);
+	});
+
 	it("offers explicit local entry separately from adding a cloud copy", () => {
 		expect(campaignHtml).toContain("id=\"campaign-local-character-actions\"");
 		expect(campaignHtml).toContain("aria-label=\"Local character actions\"");
@@ -734,6 +802,35 @@ describe("campaign hub pages", () => {
 		expect(campaignHtml).toContain("href=\"charactersheet.html?local=1\"");
 		expect(campaignHtml).toContain("href=\"charactersheet.html?local=1&amp;localAction=import\"");
 		expect(read("js/hub/hub-page.js")).toContain("setHidden(document.getElementById(\"campaign-local-character-actions\"), !canPlay)");
+	});
+
+	it("makes creating in the campaign primary and keeps browser-local characters behind a disclosure", () => {
+		const source = read("js/hub/hub-page.js");
+		const create = campaignHtml.indexOf("id=\"campaign-create-character\"");
+		const bringExisting = campaignHtml.indexOf("<details id=\"campaign-bring-existing\"");
+		expect(campaignHtml).toContain("id=\"campaign-create-character\" class=\"hub-button hub-button--primary ve-hidden\"");
+		expect(create).toBeGreaterThan(-1);
+		expect(bringExisting).toBeGreaterThan(create);
+		expect(campaignHtml).not.toMatch(/<details id="campaign-bring-existing"[^>]*\sopen(?:\s|>)/);
+		expect(campaignHtml).toContain("<summary>Bring an existing character</summary>");
+		for (const id of ["campaign-upload-local", "campaign-upload-local-confirm", "campaign-local-character-actions"]) {
+			expect(campaignHtml.indexOf(`id="${id}"`)).toBeGreaterThan(bringExisting);
+			expect(campaignHtml.indexOf(`id="${id}"`)).toBeLessThan(campaignHtml.indexOf("</details>", bringExisting));
+		}
+		expect(campaignHtml).toContain("These characters live only in this browser.");
+		// eslint-disable-next-line no-template-curly-in-string
+		expect(source).toContain("createCharacter.href = `charactersheet.html?hubCampaign=${encodeURIComponent(campaign.id)}&hubAction=create`;");
+		expect(source).toContain("setHidden(createCharacter, !canPlay || campaign.status !== \"active\");");
+		expect(source).toContain("setHidden(document.getElementById(\"campaign-create-character\"), true);");
+	});
+
+	it("pre-flights an Add cloud copy against the installed campaign context before the server create", () => {
+		const source = read("js/hub/hub-page.js");
+		const preflight = source.indexOf("getCampaignCharacterPreflightReport({character: data, context: currentContext})");
+		expect(preflight).toBeGreaterThan(-1);
+		expect(preflight).toBeLessThan(source.indexOf("await api.pCreateCharacter({\n\t\t\t\tclientImportId: character.id,"));
+		expect(source).toContain("getCampaignContentViolationMessage(preflight, {isManager: isCampaignContentManager(campaign)})");
+		expect(source).toContain("option.textContent = getLocalCharacterDisplayName(character);");
 	});
 
 	it("uses the latest campaign context for long-lived mutation forms", () => {

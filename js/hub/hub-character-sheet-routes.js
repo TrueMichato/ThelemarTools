@@ -2,6 +2,8 @@ import {isActiveCampaignUuid} from "./hub-active-campaign-record.js";
 
 export const CHARACTER_SHEET_RETURN_CAMPAIGN_PARAM = "returnHubCampaign";
 export const CHARACTER_SHEET_RETURN_CHARACTER_PARAM = "returnHubCharacter";
+export const CHARACTER_SHEET_HUB_ACTION_PARAM = "hubAction";
+export const CHARACTER_SHEET_HUB_ACTION_CREATE = "create";
 
 function getRelativeCharacterSheetUrl (url) {
 	return `${url.pathname.split("/").pop()}${url.search}${url.hash}`;
@@ -24,6 +26,11 @@ export function getCampaignCharacterSheetUrl ({campaignId, characterId = null}) 
 	}
 	parts.push(`hubCampaign=${encodeURIComponent(campaignId)}`);
 	return `charactersheet.html?${parts.join("&")}`;
+}
+
+/** The Character Sheet builder for a brand-new character that is saved straight into the campaign. */
+export function getCampaignCharacterCreateUrl ({campaignId}) {
+	return `${getCampaignCharacterSheetUrl({campaignId})}&${CHARACTER_SHEET_HUB_ACTION_PARAM}=${CHARACTER_SHEET_HUB_ACTION_CREATE}`;
 }
 
 export function getDetachedCloudCharacterSheetUrl ({characterId}) {

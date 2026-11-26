@@ -320,7 +320,7 @@ export class CharacterSheetRealtimeCoordinator {
 		if (isViewerRoleChangeCoveredByBaseline) return;
 		if (
 			isViewerRoleChange
-			|| ["campaign.archived", "rules.activated", "brew.activated", "character.projection.invalidated"].includes(event.type)
+			|| ["campaign.archived", "rules.activated", "brew.activated", "brew.deactivated", "character.projection.invalidated"].includes(event.type)
 			|| _CHARACTER_TEARDOWN_EVENT_TYPES.has(event.type)
 		) {
 			// Conceal consent/picker metadata immediately, even while the document queue is behind a save.
@@ -359,7 +359,7 @@ export class CharacterSheetRealtimeCoordinator {
 			return;
 		}
 
-		if (event.type === "brew.activated") {
+		if (event.type === "brew.activated" || event.type === "brew.deactivated") {
 			this._enqueue(active, {
 				type: "campaignContextChanged",
 				value: {

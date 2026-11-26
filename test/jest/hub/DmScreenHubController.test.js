@@ -285,6 +285,33 @@ describe("campaign DM Screen controller", () => {
 		expect(ownerCalls[0].fnIsCurrent()).toBe(true);
 	});
 
+	it("pins the context refresh to no active brew when campaign homebrew is removed", async () => {
+		const realtime = new Observable();
+		const ownerCalls = [];
+		const controller = new DmScreenHubController({
+			campaignId: "campaign-1",
+			api: {pGetCampaignContext: () => { throw new Error("raw API bypassed context owner"); }},
+			document: null,
+			fnSetTimeout: () => 1,
+			fnClearTimeout: () => {},
+			pRefreshCampaignContext: async options => {
+				ownerCalls.push(options);
+				return {rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}}, brewBundle: null};
+			},
+		});
+		controller.attach({
+			board: {fireBoardEvent: () => {}, setHubCampaignContext: () => {}},
+			repository: null,
+			realtime,
+		});
+
+		realtime.emit("event", {type: "brew.deactivated", aggregateId: "brew-2"});
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(ownerCalls).toEqual([expect.objectContaining({expectedBrewBundleVersionId: null})]);
+	});
+
 	it("invalidates and refreshes campaign context when brew activation arrives live", async () => {
 		const realtime = new Observable();
 		const contexts = [];

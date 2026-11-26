@@ -375,6 +375,32 @@ describe("hub API client", () => {
 		}
 	});
 
+	it("lists campaign brew versions and removes the expected active bundle with a stable key", async () => {
+		const calls = [];
+		const client = new HubApiClient({
+			fnFetch: async (path, opts = {}) => {
+				calls.push({path, opts});
+				if (path === "/api/session") return getResponse({body: {signedIn: true, csrfToken: "csrf-1"}});
+				if (path.endsWith("/brew-versions")) return getResponse({body: {versions: [{id: "brew-1"}], canManage: true}});
+				return getResponse({body: {brewBundle: null, deactivatedBrewBundleId: "brew-1", version: 1}});
+			},
+		});
+		await client.pGetSession();
+		await expect(client.pListBrewBundleVersions({campaignId: "campaign 1"})).resolves.toEqual({versions: [{id: "brew-1"}], canManage: true});
+		await expect(client.pDeactivateBrewBundle({
+			campaignId: "campaign 1",
+			expectedBrewBundleVersionId: "brew-1",
+			idempotencyKey: "remove-1",
+		})).resolves.toEqual({brewBundle: null, deactivatedBrewBundleId: "brew-1", version: 1});
+
+		expect(calls[1].path).toBe("/api/campaigns/campaign%201/brew-versions");
+		expect(calls[1].opts.method || "GET").toBe("GET");
+		expect(calls[2].path).toBe("/api/campaigns/campaign%201/brew-versions/deactivate");
+		expect(calls[2].opts.method).toBe("POST");
+		expect(JSON.parse(calls[2].opts.body)).toEqual({expectedBrewBundleVersionId: "brew-1"});
+		expect(calls[2].opts.headers).toEqual(expect.objectContaining({"idempotency-key": "remove-1", "x-csrf-token": "csrf-1"}));
+	});
+
 	it("refuses a mutation before session bootstrap", async () => {
 		const client = new HubApiClient({fnFetch: async () => getResponse()});
 		await expect(client.pCreateCampaign({name: "Campaign"})).rejects.toEqual(expect.objectContaining({

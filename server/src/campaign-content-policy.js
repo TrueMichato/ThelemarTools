@@ -16,6 +16,7 @@ const _DATA_ROOT = fileURLToPath(new URL("../../data/", import.meta.url));
 const _LOCAL_BREW_ROOT = fileURLToPath(new URL("../../homebrew/", import.meta.url));
 const _LOCAL_BREW_INDEX_PATH = fileURLToPath(new URL("../../homebrew/index.json", import.meta.url));
 const _SITE_CATALOG_PATH = fileURLToPath(new URL("../data/campaign-content-site-catalog.json", import.meta.url));
+const _SITE_BREW_MANIFEST_PATH = fileURLToPath(new URL("../data/campaign-content-site-brews.json", import.meta.url));
 const _ROOT_CONTENT_FILES = [
 	"backgrounds.json",
 	"crafting.json",
@@ -142,10 +143,10 @@ function addDocumentToCatalog (catalog, document, {
 	for (const race of document?.race || []) {
 		const key = `${`${race.name || ""}`.toLowerCase()}|${`${race.source || ""}`.toLowerCase()}`;
 		const subraces = [...(race.subraces || []), ...(subracesByParent.get(key) || [])];
-		const baseName = subraces.some(subrace => !subrace.name)
-			? `${race.name} (Base)`
-			: race.name;
-		addSpecies(baseName, race.source);
+		const hasNamelessSubrace = subraces.some(subrace => !subrace.name);
+		addSpecies(hasNamelessSubrace ? `${race.name} (Base)` : race.name, race.source);
+		// A nameless subrace merges into a selectable species that keeps the bare race name (e.g. "Human|PHB").
+		if (hasNamelessSubrace) addSpecies(race.name, race.source);
 		addVersions(race);
 		for (const subrace of subraces) {
 			if (!subrace.name) continue;
@@ -166,7 +167,116 @@ async function pReadJson (path) {
 	return JSON.parse(await readFile(path, "utf8"));
 }
 
-export async function pBuildCampaignContentSiteCatalog () {
+const _LOCAL_SITE_BREW_PATTERN = /^[^/\\]+\.json$/i;
+
+export class SiteBrewCatalogError extends Error {
+	constructor (message) {
+		super(message);
+		this.name = "SiteBrewCatalogError";
+	}
+}
+
+/**
+ * Classifies every `homebrew/index.json` `toImport` entry the site auto-loads. Local file names are read from the
+ * repository; https URLs are served to every visitor too, so they belong to the versioned site catalog through
+ * the committed site-brew manifest. Anything else fails loudly instead of being silently dropped.
+ */
+export function getSiteBrewIndexEntries (index) {
+	if (!Array.isArray(index?.toImport)) throw new SiteBrewCatalogError(`homebrew/index.json has no "toImport" array.`);
+	return index.toImport.map((entry, ix) => {
+		if (typeof entry === "string" && _LOCAL_SITE_BREW_PATTERN.test(entry)) return {kind: "local", name: entry};
+		if (typeof entry === "string") {
+			let url = null;
+			try {
+				url = new URL(entry);
+			} catch {
+				url = null;
+			}
+			if (url?.protocol === "https:") return {kind: "url", url: entry};
+		}
+		throw new SiteBrewCatalogError(`homebrew/index.json toImport[${ix}] is neither a local brew file name nor an https URL: ${JSON.stringify(entry)}`);
+	});
+}
+
+function getReducedVersions (versions) {
+	if (!Array.isArray(versions)) return undefined;
+	return versions.map(version => ({
+		name: version?.name,
+		source: version?.source,
+		_abstract: version?._abstract
+			? {name: version._abstract.name, source: version._abstract.source}
+			: undefined,
+		_implementations: Array.isArray(version?._implementations)
+			? version._implementations.map(implementation => ({_variables: implementation?._variables || {}}))
+			: undefined,
+	}));
+}
+
+/**
+ * Reduces a served brew document to exactly the facts `addDocumentToCatalog` reads: edition metadata, declared
+ * sources, every referenced source in first-sighting order, and race/subrace naming. Building a catalog from the
+ * reduced document is equivalent to building it from the full document, so the committed manifest stays small.
+ */
+export function getSiteBrewCatalogDocument (document) {
+	const sourceRefs = [];
+	const seenSources = new Set();
+	walk(document, entity => {
+		if (typeof entity.source !== "string" || seenSources.has(entity.source)) return;
+		seenSources.add(entity.source);
+		sourceRefs.push({source: entity.source});
+	});
+	const out = {
+		_meta: {
+			edition: document?._meta?.edition,
+			sources: (document?._meta?.sources || []).map(source => ({json: source?.json, edition: source?.edition})),
+		},
+		_sourceRefs: sourceRefs,
+	};
+	if (Array.isArray(document?.race)) {
+		out.race = document.race.map(race => ({
+			name: race?.name,
+			source: race?.source,
+			subraces: Array.isArray(race?.subraces)
+				? race.subraces.map(subrace => ({name: subrace?.name, _versions: getReducedVersions(subrace?._versions)}))
+				: undefined,
+			_versions: getReducedVersions(race?._versions),
+		}));
+	}
+	if (Array.isArray(document?.subrace)) {
+		out.subrace = document.subrace.map(subrace => ({
+			name: subrace?.name,
+			raceName: subrace?.raceName,
+			raceSource: subrace?.raceSource,
+			_copy: subrace?._copy ? {raceName: subrace._copy.raceName, raceSource: subrace._copy.raceSource} : undefined,
+			_versions: getReducedVersions(subrace?._versions),
+		}));
+	}
+	return JSON.parse(JSON.stringify(out));
+}
+
+function getSiteBrewManifestDocuments ({manifest, urls}) {
+	if (manifest?.version !== 1 || !Array.isArray(manifest.brews)) {
+		throw new SiteBrewCatalogError(`Site brew manifest is invalid; run "npm run gen:hub-content-catalog".`);
+	}
+	const manifestUrls = manifest.brews.map(brew => brew?.url);
+	if (manifestUrls.length !== urls.length || manifestUrls.some((url, ix) => url !== urls[ix])) {
+		const missing = urls.filter(url => !manifestUrls.includes(url));
+		const extra = manifestUrls.filter(url => !urls.includes(url));
+		throw new SiteBrewCatalogError([
+			`Site brew manifest does not match homebrew/index.json; run "npm run gen:hub-content-catalog".`,
+			...missing.map(url => `  missing: ${url}`),
+			...extra.map(url => `  not in index: ${url}`),
+		].join("\n"));
+	}
+	return new Map(manifest.brews.map(brew => {
+		if (!brew.document || typeof brew.document !== "object") {
+			throw new SiteBrewCatalogError(`Site brew manifest entry for ${brew.url} has no catalog document.`);
+		}
+		return [brew.url, brew.document];
+	}));
+}
+
+export async function pBuildCampaignContentSiteCatalog ({siteBrewManifest = null} = {}) {
 	await import("../../js/parser.js");
 	const threshold = new Date(globalThis.Parser.sourceJsonToDate(globalThis.Parser.SRC_XPHB));
 	const catalog = {sources: new Set(), species: new Set(), sourceEditions: new Map(), sourceIdsByLower: new Map()};
@@ -176,15 +286,18 @@ export async function pBuildCampaignContentSiteCatalog () {
 	const spellFiles = (await readdir(`${_DATA_ROOT}/spells`))
 		.filter(name => /^spells-.*\.json$/.test(name))
 		.map(name => `${_DATA_ROOT}/spells/${name}`);
-	const localBrewIndex = await pReadJson(_LOCAL_BREW_INDEX_PATH);
-	const localBrewFiles = (localBrewIndex?.toImport || [])
-		.filter(name => typeof name === "string" && /^[^/\\]+\.json$/i.test(name))
-		.map(name => `${_LOCAL_BREW_ROOT}/${name}`);
+	const siteBrewEntries = getSiteBrewIndexEntries(await pReadJson(_LOCAL_BREW_INDEX_PATH));
+	const remoteBrewDocuments = getSiteBrewManifestDocuments({
+		manifest: siteBrewManifest || await pReadJson(_SITE_BREW_MANIFEST_PATH),
+		urls: siteBrewEntries.filter(entry => entry.kind === "url").map(entry => entry.url),
+	});
 	const documents = await Promise.all([
 		..._ROOT_CONTENT_FILES.map(name => pReadJson(`${_DATA_ROOT}/${name}`)),
 		...classFiles.map(pReadJson),
 		...spellFiles.map(pReadJson),
-		...localBrewFiles.map(pReadJson),
+		...siteBrewEntries.map(entry => entry.kind === "local"
+			? pReadJson(`${_LOCAL_BREW_ROOT}/${entry.name}`)
+			: remoteBrewDocuments.get(entry.url)),
 	]);
 	for (const document of documents) {
 		addDocumentToCatalog(catalog, document, {

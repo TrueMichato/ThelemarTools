@@ -618,6 +618,10 @@ describe("campaign activity event presentation", () => {
 		}));
 		expect(normalize("character.projection.invalidated", {projectionRevision: 2}, "character")).toBeNull();
 		expect(normalize("brew.activated", {version: 4}).details).toContain("Version: 4");
+		expect(normalize("brew.deactivated", {version: 4})).toEqual(expect.objectContaining({
+			title: expect.stringContaining("removed campaign homebrew."),
+			details: ["Version: 4"],
+		}));
 		expect(normalize("rules.activated", {version: 7}).details).toContain("Version: 7");
 		expect(normalize("transfer.committed", {
 			sourceKind: "character",

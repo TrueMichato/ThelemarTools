@@ -44,6 +44,7 @@ import {
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
+	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
@@ -4260,6 +4261,94 @@ export class PostgresHubStore {
 
 	async pActivateBrewBundleVersion ({accountId, campaignId, brewBundleId, idempotencyKey}) {
 		return this._pActivateCampaignVersion({accountId, campaignId, versionId: brewBundleId, idempotencyKey, kind: "brew"});
+	}
+
+	async pListBrewBundleVersions ({accountId, campaignId}) {
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+			const membershipResult = await client.query(`
+				SELECT m.role, c.active_brew_bundle_version_id
+				FROM hub.memberships m
+				JOIN hub.campaigns c ON c.id = m.campaign_id AND c.status <> 'deleting'
+				WHERE m.campaign_id = $1 AND m.account_id = $2 AND m.status = 'active'
+			`, [campaignId, accountId]);
+			if (!membershipResult.rowCount) {
+				throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			}
+			const canManage = ["dm", "co_dm"].includes(membershipResult.rows[0].role);
+			const activeBrewBundleVersionId = membershipResult.rows[0].active_brew_bundle_version_id || null;
+			const versionsResult = await client.query(`
+				SELECT v.id, v.version, v.content_hash, v.content, v.manifest, v.created_at, a.display_name AS created_by_display_name
+				FROM hub.brew_bundle_versions v
+				LEFT JOIN hub.memberships cm ON cm.id = v.created_by_membership_id
+				LEFT JOIN hub.accounts a ON a.id = cm.account_id
+				WHERE v.campaign_id = $1 AND ($2::boolean OR v.id = $3::uuid)
+				ORDER BY v.version DESC
+			`, [campaignId, canManage, activeBrewBundleVersionId]);
+			const response = {
+				campaignId,
+				activeBrewBundleVersionId,
+				canManage,
+				versions: versionsResult.rows.map(row => getPublicCampaignBrewVersion({
+					id: row.id,
+					version: row.version,
+					contentHash: row.content_hash,
+					content: row.content,
+					manifest: row.manifest,
+					createdAt: row.created_at,
+					createdBy: row.created_by_display_name ? {displayName: row.created_by_display_name} : null,
+					isActive: row.id === activeBrewBundleVersionId,
+				})),
+			};
+			await client.query("COMMIT");
+			return response;
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
+	}
+
+	async pDeactivateBrewBundle ({accountId, campaignId, expectedBrewBundleVersionId, idempotencyKey}) {
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN");
+			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
+			if (prior) {
+				await client.query("COMMIT");
+				return prior;
+			}
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
+			const campaignResult = await client.query(`
+				SELECT c.active_brew_bundle_version_id, v.version
+				FROM hub.campaigns c
+				LEFT JOIN hub.brew_bundle_versions v ON v.id = c.active_brew_bundle_version_id
+				WHERE c.id = $1
+				FOR UPDATE OF c
+			`, [campaignId]);
+			const activeBrewBundleVersionId = campaignResult.rows[0]?.active_brew_bundle_version_id || null;
+			if (!activeBrewBundleVersionId || activeBrewBundleVersionId !== expectedBrewBundleVersionId) {
+				throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before it was removed.`, {
+					status: 409,
+					details: {activeBrewBundleVersionId},
+				});
+			}
+			const version = Number(campaignResult.rows[0].version);
+			await client.query(`UPDATE hub.campaigns SET active_brew_bundle_version_id = NULL, updated_at = now() WHERE id = $1`, [campaignId]);
+			await this._pAppendAudit({client, campaignId, actorAccountId: accountId, action: "brew.deactivated", targetType: "brew_bundle_version", targetId: activeBrewBundleVersionId});
+			await this._pAppendEvent({client, campaignId, actorAccountId: accountId, type: "brew.deactivated", aggregateType: "brew_bundle_version", aggregateId: activeBrewBundleVersionId, payload: {version}});
+			const response = {brewBundle: null, deactivatedBrewBundleId: activeBrewBundleVersionId, version};
+			await this._pSaveReceipt({client, accountId, idempotencyKey, commandType: "brew.deactivated", response});
+			await client.query("COMMIT");
+			return response;
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
 	}
 
 	async pCreateRulesVersion ({accountId, campaignId, schemaVersion, rules, idempotencyKey}) {

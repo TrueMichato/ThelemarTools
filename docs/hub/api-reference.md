@@ -308,7 +308,7 @@ The Campaign Overview condition action uses the canonical site condition catalog
 catalog. The submitted operation always carries the selected `name` and `source`; there is no free-form source
 fallback. Removal choices additionally include exact conditions already present on an authorized canonical
 target, including legacy bare-string conditions normalized to their established `XPHB` identity, so retiring a
-brew version cannot strand an applied condition. Remote `brew.activated` events refresh the catalog; a later
+brew version cannot strand an applied condition. Remote `brew.activated` and `brew.deactivated` events refresh the catalog; a later
 live refresh retries a transient catalog-load failure.
 
 The item-award source is either `{kind:"party_inventory",entryId}` or
@@ -631,11 +631,33 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 |---|---|---|---|
 | `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version |
 | `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
+| `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
+| `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
 | `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
 | `POST /api/campaigns/:campaignId/rules-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
 | `GET /api/campaigns/:campaignId/rules-policy` | DM/co-DM; capability-gated | none | Closed catalog plus active immutable version and newest-first history |
 | `POST /api/campaigns/:campaignId/rules-policy` | DM/co-DM mutation; capability-gated | `{policy, expectedActiveRulesVersionId}` | Atomically validates, creates, and activates one immutable schema-v2 version; 201 |
 | `POST /api/campaigns/:campaignId/rules-policy/activate` | DM/co-DM mutation; capability-gated | `{rulesVersionId, expectedActiveRulesVersionId}` | Activates an existing immutable version as a rollback without rewriting it |
+
+Brew version listing never returns documents. Each version is `{id, version, contentHash, createdAt,
+createdBy: {displayName} | null, documentCount, sources: [{source, name, entityCount}], isActive}`; members who
+need content read it through the campaign context. Outsiders receive `404 CAMPAIGN_NOT_FOUND`.
+
+Removing campaign homebrew requires session, exact Origin, CSRF, protocol, the DM/co-DM role (checked by the
+route and again by the store), and a request-bound idempotency key. `expectedBrewBundleVersionId` must equal the
+active pointer; a stale value or a campaign with no active bundle returns `409 BREW_VERSION_STALE` with
+`details.activeBrewBundleVersionId`, so removal cannot discard a newer activation. The pointer change, audit
+`brew.deactivated`, ordered metadata-only event/outbox row, and receipt commit atomically; an exact retry
+replays the receipt. The immutable version is kept and can be activated again. No migration was needed: the
+nullable `campaigns.active_brew_bundle_version_id` already represents "no campaign homebrew". Existing
+characters are not rewritten; later creates, imports, and deltas are evaluated against the remaining content.
+
+The campaign page's **Campaign content** panel (`campaign.html#campaign-homebrew`) uses these routes. Every member
+sees what is always available, the active bundle by source, and what the rules allow; only the roles above see
+version history, Activate, Remove, JSON upload, and **Add homebrew from my browser**. The browser picker reads
+personal browser homebrew only after the DM opens it, shows source names and entity counts, marks site-served
+and already-published sources, and publishes the DM's explicit selection through the existing create + activate
+routes, keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
 
 Schema-v2 policy publication rejects unknown/duplicate/unavailable rule ids, unsupported catalog/rule schema
 versions or modes, malformed parameters/notes, invalid dependencies, and stale active-version bases. The command
@@ -670,9 +692,18 @@ Campaign role alone does not permit reading another DM's workspace.
 | Concurrency/lifecycle conflicts | `REVISION_CONFLICT`, `LEASE_HELD`, `LEASE_EXPIRED`, `LEASE_FENCED`, `CHARACTER_BUSY`, `CAMPAIGN_BUSY`, `MEMBERSHIP_OWNER_PROTECTED`, `ACCOUNT_OWNS_CAMPAIGN` |
 | Character/cloud content | `CHARACTER_INVALID`, `CHARACTER_TOO_LARGE`, `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, `CLOUD_DATA_TOO_DEEP`, `CLOUD_HTML_FORBIDDEN`, `CLOUD_URL_FORBIDDEN`, `CLOUD_KEY_FORBIDDEN` |
 | Campaign content | `BREW_INVALID`, `BREW_TOO_LARGE`, `BREW_TOO_DEEP`, `BREW_BLOCKLIST_FORBIDDEN`, `BREW_RAW_HTML_FORBIDDEN`, `BREW_URL_FORBIDDEN`, `BREW_KEY_FORBIDDEN`, `BREW_DEPENDENCY_MISSING`, `RULES_INVALID`; generic `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, or `CLOUD_DATA_TOO_DEEP` may surface from the shared JSON-safety pass |
-| Campaign rule authority | `RULES_VERSION_STALE`, `POLICY_VERSION_STALE`, `RULES_SCHEMA_UNSUPPORTED`, `RULES_CATALOG_UNSUPPORTED`, `RULES_PROTOCOL_UNSUPPORTED`, `RULES_UNAVAILABLE` |
+| Campaign rule authority | `CONTENT_POLICY_VIOLATION`, `RULES_VERSION_STALE`, `POLICY_VERSION_STALE`, `RULES_SCHEMA_UNSUPPORTED`, `RULES_CATALOG_UNSUPPORTED`, `RULES_PROTOCOL_UNSUPPORTED`, `RULES_UNAVAILABLE` |
 | Actions/transfers/awards | `ACTION_INVALID`, `OPERATION_FORBIDDEN`, `SOURCE_OR_TARGET_UNAVAILABLE`, `SOURCE_COST_UNSUPPORTED`, `PROPOSAL_STALE`, `RESOURCE_INSUFFICIENT`, `NUMERIC_INVALID`, `ITEM_AWARD_INVALID`, `ITEM_AWARD_SOURCE_NOT_FOUND`, `ITEM_AWARD_SOURCE_INVALID`, `TRANSFER_EMPTY`, `TRANSFER_INSUFFICIENT`, `TRANSFER_ITEM_LINKED`, `TRANSFER_TARGET_INVALID` |
 | Availability | `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR` |
+
+`CONTENT_POLICY_VIOLATION` (409) is returned when a character create, patch, clone, attach, or cross-campaign
+move introduces content the active campaign rules reject. `details.report` is the bounded ADR 0015 compliance
+report (`total`, at most ten `findings` with `code`, `ruleId`, and `entity` `{uid, source, edition, kind}`, and
+`isTruncated`); it describes only identities in the requester's submitted document. Finding codes are
+`CONTENT_SOURCE_UNKNOWN`, `CONTENT_SPECIES_UNKNOWN`, `CONTENT_EDITION_UNKNOWN`, `CONTENT_ID_INVALID`, and the
+`*_NOT_ALLOWED` variants. Clients should name the content and offer the fix rather than a generic error. A
+campaign page's local-character upload drops the derived `carry` block before POST, as campaign transitions do,
+so a rules-v2 campaign does not reject it with `POLICY_VERSION_STALE`.
 
 Most validation/domain errors default to 400. Authorization uses 401/403, hidden/unavailable resources use
 404, conflicts use 409, gone idempotency results use 410, size uses 413, protocol skew uses 426, readiness

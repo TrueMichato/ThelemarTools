@@ -266,6 +266,29 @@ describe("HTTP character repository", () => {
 		expect(repository.getCharacterAccess({characterId: "server-id"})).toBe("owner");
 	});
 
+	it("keeps the server's content rejection on the blocked campaign create so the sheet can explain it", async () => {
+		const report = {version: 1, rulesVersionId: "rules-1", total: 1, isTruncated: false, findings: [{code: "CONTENT_SOURCE_NOT_ALLOWED"}]};
+		const rejection = Object.assign(new Error("Content not allowed"), {
+			code: "CONTENT_POLICY_VIOLATION",
+			status: 409,
+			details: {report},
+		});
+		const api = {
+			pGetSession: async () => ({signedIn: true}),
+			pGetCharacter: jest.fn(),
+			pCreateCharacter: jest.fn(async () => { throw rejection; }),
+		};
+		const repository = new HubHttpCharacterRepository({campaignId: "campaign-1", api});
+		repository._recoveryStorage = new MemoryStorage();
+
+		const error = await repository.pUpsert({character: {id: "temporary-id", name: "Mira"}, isCreate: true})
+			.catch(it => it);
+		expect(error).toMatchObject({code: "CHARACTER_RECOVERY_EXACT_REQUEST_UNAVAILABLE", recovery: expect.any(Object)});
+		expect(error.cause).toBe(rejection);
+		expect(error.cause.details.report).toBe(report);
+		expect(api.pCreateCharacter).toHaveBeenCalledTimes(1);
+	});
+
 	it("uses the canonical id for a server-normalization patch immediately after create", async () => {
 		const leaseCalls = [];
 		const patchCalls = [];

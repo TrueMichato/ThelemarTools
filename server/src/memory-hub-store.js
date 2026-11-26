@@ -45,6 +45,7 @@ import {
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
+	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
@@ -182,6 +183,7 @@ export class MemoryHubStore {
 		this._characters = new Map();
 		this._characterLeases = new Map();
 		this._brewVersions = new Map();
+		this._brewVersionCreators = new Map();
 		this._rulesVersions = new Map();
 		this._dmWorkspaces = new Map();
 		this._dmWorkspaceLeases = new Map();
@@ -3111,6 +3113,7 @@ export class MemoryHubStore {
 			createdAt: this._fnNow().toISOString(),
 		};
 		this._brewVersions.set(brewBundle.id, brewBundle);
+		this._brewVersionCreators.set(brewBundle.id, accountId);
 		this._appendAudit({campaignId, actorAccountId: accountId, action: "brew.created", targetType: "brew_bundle_version", targetId: brewBundle.id});
 		return this._setReceipt({accountId, idempotencyKey, response: {brewBundle}});
 	}
@@ -3130,6 +3133,50 @@ export class MemoryHubStore {
 		this._appendAudit({campaignId, actorAccountId: accountId, action: "brew.activated", targetType: "brew_bundle_version", targetId: brewBundleId});
 		this._appendEvent({campaignId, actorAccountId: accountId, type: "brew.activated", aggregateType: "brew_bundle_version", aggregateId: brewBundleId, payload: {contentHash: brewBundle.contentHash, version: brewBundle.version}});
 		return this._setReceipt({accountId, idempotencyKey, response: {brewBundle}});
+	}
+
+	async pListBrewBundleVersions ({accountId, campaignId}) {
+		const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+		const campaign = this._campaigns.get(campaignId);
+		const canManage = ["dm", "co_dm"].includes(membership.role);
+		const activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;
+		const versions = [...this._brewVersions.values()]
+			.filter(version => version.campaignId === campaignId && (canManage || version.id === activeBrewBundleVersionId))
+			.sort((a, b) => b.version - a.version)
+			.map(version => {
+				const creatorAccountId = this._brewVersionCreators.get(version.id);
+				const displayName = creatorAccountId ? this._accounts.get(creatorAccountId)?.displayName : null;
+				return getPublicCampaignBrewVersion({
+					...version,
+					createdBy: displayName ? {displayName} : null,
+					isActive: version.id === activeBrewBundleVersionId,
+				});
+			});
+		return {campaignId, activeBrewBundleVersionId, canManage, versions};
+	}
+
+	async pDeactivateBrewBundle ({accountId, campaignId, expectedBrewBundleVersionId, idempotencyKey}) {
+		const prior = this._getReceipt({accountId, idempotencyKey});
+		if (prior) return prior;
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		const campaign = this._campaigns.get(campaignId);
+		const activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;
+		if (!activeBrewBundleVersionId || activeBrewBundleVersionId !== expectedBrewBundleVersionId) {
+			throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before it was removed.`, {
+				status: 409,
+				details: {activeBrewBundleVersionId},
+			});
+		}
+		const {version} = this._brewVersions.get(activeBrewBundleVersionId);
+		campaign.activeBrewBundleVersionId = null;
+		this._appendAudit({campaignId, actorAccountId: accountId, action: "brew.deactivated", targetType: "brew_bundle_version", targetId: activeBrewBundleVersionId});
+		this._appendEvent({campaignId, actorAccountId: accountId, type: "brew.deactivated", aggregateType: "brew_bundle_version", aggregateId: activeBrewBundleVersionId, payload: {version}});
+		return this._setReceipt({
+			accountId,
+			idempotencyKey,
+			commandType: "brew.deactivated",
+			response: {brewBundle: null, deactivatedBrewBundleId: activeBrewBundleVersionId, version},
+		});
 	}
 
 	async pCreateRulesVersion ({accountId, campaignId, schemaVersion, rules, idempotencyKey}) {
@@ -7087,7 +7134,11 @@ export class MemoryHubStore {
 		this._campaigns.delete(campaignId);
 		for (const [key, membership] of this._memberships) if (membership.campaignId === campaignId) this._memberships.delete(key);
 		for (const invite of [...this._invites.values()]) if (invite.campaignId === campaignId) this._deleteInvite(invite);
-		for (const [key, version] of this._brewVersions) if (version.campaignId === campaignId) this._brewVersions.delete(key);
+		for (const [key, version] of this._brewVersions) {
+			if (version.campaignId !== campaignId) continue;
+			this._brewVersions.delete(key);
+			this._brewVersionCreators.delete(key);
+		}
 		for (const [key, version] of this._rulesVersions) if (version.campaignId === campaignId) this._rulesVersions.delete(key);
 		for (const [key, workspace] of this._dmWorkspaces) if (workspace.campaignId === campaignId) this._dmWorkspaces.delete(key);
 		this._partyInventories.delete(campaignId);

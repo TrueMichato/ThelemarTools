@@ -287,6 +287,7 @@ export class HubRealtimeClient {
 					"action.applied",
 					"rules.activated",
 					"brew.activated",
+					"brew.deactivated",
 				].includes(event.type)) continue;
 				this._rememberEvent(event);
 				this._emit("event", event);

@@ -1,5 +1,6 @@
 import {expect, type Locator, Page, Request, Route} from "@playwright/test";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
+import {BuilderWizardPage} from "./BuilderWizardPage";
 
 type HubSession = {
 	signedIn: boolean;
@@ -307,11 +308,15 @@ export class HubCampaignPage {
 		}
 		if (primaryAction === "character-setup") {
 			const setup = this.page.locator(primarySelectors["character-setup"]);
-			await expect(setup).toHaveText("Add a local character copy");
-			await expect(setup).toHaveAttribute("href", "#campaign-upload-local");
-			await setup.click();
-			await expect(this.page.locator("#campaign-upload-local")).toBeFocused();
+			const campaignId = new URL(this.page.url()).searchParams.get("id")!;
+			const createHref = `charactersheet.html?hubCampaign=${encodeURIComponent(campaignId)}&hubAction=create`;
+			await expect(setup).toHaveText("Create character in this campaign");
+			await expect(setup).toHaveAttribute("href", createHref);
+			await expect(this.page.locator("#campaign-create-character")).toBeVisible();
+			await expect(this.page.locator("#campaign-create-character")).toHaveAttribute("href", createHref);
+			await expect(this.page.locator("#campaign-bring-existing")).not.toHaveAttribute("open", "");
 		}
+		if (primaryAction === "read-only") await expect(this.page.locator("#campaign-create-character")).toBeHidden();
 		if (primaryAction === "character-choice") {
 			const chooser = this.page.locator(primarySelectors["character-choice"]);
 			await expect(chooser).toHaveText("Choose a character");
@@ -549,7 +554,7 @@ export class HubCampaignPage {
 
 	async expectRulesPolicySelectionJourney (campaignId: string): Promise<void> {
 		await this.gotoCampaign(campaignId);
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		const manager = this.page.locator("#campaign-rules-policy-manager");
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
@@ -606,7 +611,7 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-activate")).toBeDisabled();
 		await this.page.reload();
 		await expect(this.page.locator("#campaign-content")).toBeVisible();
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		await expect(manager).toBeVisible();
 
 		const managementResponse = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
@@ -628,7 +633,7 @@ export class HubCampaignPage {
 
 		await this.page.reload();
 		await expect(this.page.locator("#campaign-content")).toBeVisible();
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-history")).toBeEnabled();
 		const versionOneValue = await this.page.locator("#campaign-rules-history option", {hasText: "Version 1"}).getAttribute("value");
@@ -639,9 +644,167 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Version 1 is active again");
 	}
 
+	async expectCharacterCreateRejectedByContentPolicy ({campaignId, race}: {
+		campaignId: string;
+		race: {name: string; source: string};
+	}): Promise<void> {
+		const response = await this.page.request.post("/api/characters", {
+			headers: await this.getMutationHeaders(),
+			data: {
+				clientImportId: `e2e-content-${crypto.randomUUID()}`,
+				campaignId,
+				schemaVersion: 1,
+				data: {
+					name: "Rejected Content Character",
+					abilities: {str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10},
+					race,
+					classes: [{name: "Fighter", source: "PHB", level: 1}],
+					hp: {current: 12, max: 12, temp: 0},
+					inventory: [],
+				},
+			},
+		});
+		expect(response.status(), await response.text()).toBe(409);
+		expect((await response.json()).error).toBe("CONTENT_POLICY_VIOLATION");
+	}
+
+	/** Open the Campaign content panel and wait until its version history has loaded. */
+	async openCampaignContent (campaignId: string): Promise<Locator> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign content");
+		const panel = this.page.locator("#campaign-homebrew");
+		await expect(panel).toHaveJSProperty("open", true);
+		await expect(this.page.locator("#campaign-content-status")).toHaveText("", {timeout: 30_000});
+		await expect(this.page.locator("#campaign-content-site-count")).not.toHaveText("Loading...");
+		return panel;
+	}
+
+	async uploadCampaignBrewFile ({filename, body}: {filename: string; body: unknown}): Promise<void> {
+		await this.page.locator("#campaign-brew-file").setInputFiles({
+			name: filename,
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(body)),
+		});
+		await this.page.locator("#campaign-brew-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-brew-form-status")).toHaveText("Campaign homebrew published.", {timeout: 30_000});
+	}
+
+	async expectCampaignContentBrew ({status, sources, versions}: {
+		status: string | RegExp;
+		sources: string[];
+		versions: string[];
+	}): Promise<void> {
+		await expect(this.page.locator("#campaign-content-brew-status")).toHaveText(status, {timeout: 30_000});
+		const sourceList = this.page.locator("#campaign-content-brew-sources");
+		if (sources.length) await expect(sourceList.locator("li")).toHaveText(sources);
+		else await expect(sourceList).toBeHidden();
+		await expect(this.page.locator("#campaign-content-versions .hub-content-version > .hub-data-row__main > span:first-child"))
+			.toHaveText(versions);
+	}
+
+	async expectCampaignContentReadOnly (): Promise<void> {
+		await expect(this.page.locator("#campaign-content-manage")).toBeHidden();
+		await expect(this.page.locator("#campaign-content-remove")).toBeHidden();
+		await expect(this.page.locator("#campaign-content-versions button")).toHaveCount(0);
+		await expect(this.page.locator("#campaign-content-player-note")).toBeVisible();
+		await expect(this.page.locator("#campaign-brew-form")).toBeHidden();
+	}
+
+	async removeCampaignHomebrew (): Promise<void> {
+		this.page.once("dialog", dialog => {
+			expect(dialog.message()).toContain("Remove campaign homebrew?");
+			void dialog.accept();
+		});
+		await this.page.locator("#campaign-content-remove").click();
+		await expect(this.page.locator("#campaign-content-action-status"))
+			.toHaveText("Campaign homebrew removed. Previous versions can be activated again.", {timeout: 30_000});
+	}
+
+	async activateCampaignBrewVersion (version: number): Promise<void> {
+		await this.page.getByRole("button", {name: `Activate campaign homebrew version ${version}`}).click();
+		await expect(this.page.locator("#campaign-content-action-status"))
+			.toHaveText(`Version ${version} is now the campaign homebrew.`, {timeout: 30_000});
+	}
+
+	/** Seed personal browser homebrew (the site's BrewUtil storage) through the site's own storage layer. */
+	async seedBrowserHomebrew (docs: Array<{head: Record<string, unknown>; body: Record<string, unknown>}>): Promise<void> {
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		await this.page.evaluate(async stored => (window as any).StorageUtil.pSet("HOMEBREW_2_STORAGE", stored), docs);
+	}
+
+	async getBrowserHomebrew (): Promise<unknown> {
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		return this.page.evaluate(async () => (window as any).StorageUtil.pGet("HOMEBREW_2_STORAGE"));
+	}
+
+	/** Review and publish browser homebrew from the Campaign content picker. */
+	async publishBrowserHomebrew ({select, expectStatuses, expectPreview}: {
+		select: string[];
+		expectStatuses: Record<string, string | RegExp>;
+		expectPreview: string[];
+	}): Promise<void> {
+		await this.page.locator("#campaign-content-browser-load").click();
+		const list = this.page.locator("#campaign-content-browser-list");
+		await expect(list).toBeVisible();
+		for (const [name, status] of Object.entries(expectStatuses)) {
+			await expect(list.locator(`[data-brew-candidate="${name}"]`)).toContainText(status);
+		}
+		const publish = this.page.locator("#campaign-content-browser-publish");
+		await expect(publish).toBeDisabled();
+		for (const name of select) await list.locator(`[data-brew-candidate="${name}"] input[type='checkbox']`).check();
+		await expect(this.page.locator("#campaign-content-browser-preview li")).toHaveText(expectPreview);
+		await publish.click();
+		await expect(this.page.locator("#campaign-content-browser-status"))
+			.toContainText("Personal homebrew in this browser is unchanged.", {timeout: 30_000});
+	}
+
+	/**
+	 * Copy a local character into a campaign from the Character Sheet and expect a content rejection that sends
+	 * the player to the campaign's Campaign content panel. Follows the link and returns its panel.
+	 */
+	async expectLocalCharacterCopyRejectedToCampaignContent ({campaignId, name, race, expectedText}: {
+		campaignId: string;
+		name: string;
+		race: {name: string; source: string};
+		expectedText: Array<string | RegExp>;
+	}): Promise<void> {
+		const localId = `local-brew-${crypto.randomUUID()}`;
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		await this.page.evaluate(
+			async character => (window as any).StorageUtil.pSet("charsheet-characters", [character]),
+			{
+				id: localId,
+				name,
+				abilities: {str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10},
+				classes: [{name: "Fighter", source: "PHB", level: 1}],
+				race,
+				hp: {current: 12, max: 12, temp: 0},
+				inventory: [],
+			},
+		);
+		await this._gotoCharacterSheetAndWaitForName({
+			path: `/charactersheet.html?local=1&id=${encodeURIComponent(localId)}`,
+			name,
+		});
+		await this.page.locator("#charsheet-campaign button[aria-controls='charsheet-campaign-panel']").click();
+		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
+		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
+		for (const text of expectedText) await expect(rejection).toContainText(text, {timeout: 30_000});
+		const link = rejection.getByRole("link", {name: "Open Campaign content"});
+		await expect(link).toHaveAttribute("href", `campaign.html?id=${encodeURIComponent(campaignId)}#campaign-homebrew`);
+		await link.click();
+		await this.page.waitForURL(url => url.pathname.endsWith("/campaign.html") && url.hash === "#campaign-homebrew", {timeout: 30_000});
+		await expect(this.page.locator("#campaign-homebrew")).toHaveJSProperty("open", true, {timeout: 30_000});
+		await expect(this.page.locator("#campaign-content-status")).toHaveText("", {timeout: 30_000});
+	}
+
 	async expectReadOnlyCampaignPolicySummary (campaignId: string): Promise<void> {
 		await this.gotoCampaign(campaignId);
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		const summary = this.page.locator("#campaign-policy-summary");
 		await expect(summary).toBeVisible();
 		await expect(summary).toContainText("Version 1");
@@ -1005,7 +1168,9 @@ export class HubCampaignPage {
 		await toggle.click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
-		await expect(this.page.locator("#charsheet-campaign [role='alert']")).toContainText("adds content the campaign does not allow");
+		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
+		await expect(rejection).toContainText("The campaign can't accept some of this character's content");
+		await expect(rejection).toContainText(`class Fighter (${source})`);
 		expect(new URL(this.page.url()).searchParams.get("id")).toBe(localId);
 		expect(new URL(this.page.url()).searchParams.get("local")).toBe("1");
 		const localCharacters = await this.page.evaluate(
@@ -1014,18 +1179,163 @@ export class HubCampaignPage {
 		expect(localCharacters).toContainEqual(expect.objectContaining({id: localId, name}));
 	}
 
-	async seedLocalCharacterForCampaignImport ({name}: {name: string}): Promise<string> {
+	async openBringExistingCharacter (): Promise<void> {
+		const disclosure = this.page.locator("#campaign-bring-existing");
+		await expect(disclosure).toBeVisible({timeout: 15_000});
+		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
+			await disclosure.locator(":scope > summary").click();
+		}
+		await expect(disclosure).toHaveJSProperty("open", true);
+	}
+
+	async openLocalCharacterCopyPicker (): Promise<void> {
+		await this.openBringExistingCharacter();
+		await this.page.locator("#campaign-upload-local").click();
+		await expect(this.page.locator("#campaign-upload-local-select")).toBeFocused();
+	}
+
+	/**
+	 * "Create character in this campaign": the builder opens under campaign authority, finishes a minimal
+	 * campaign-allowed build, and lands on the cloud campaign character. Returns its id.
+	 */
+	async createCharacterInCampaign ({campaignId, name, campaignName, deniedRace}: {
+		campaignId: string;
+		name: string;
+		campaignName: string;
+		deniedRace?: string;
+	}): Promise<string> {
+		await this.gotoCampaign(campaignId);
+		const create = this.page.locator("#campaign-create-character");
+		await expect(create).toBeVisible();
+		await expect(create).toHaveText("Create character in this campaign");
+		// Nothing, not even the page's blank placeholder, may reach the campaign before the builder finishes.
+		let isCreatePosted = false;
+		this.page.on("request", request => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === "/api/characters") isCreatePosted = true;
+		});
+		await create.click();
+		await this.page.waitForURL(/charactersheet\.html\?hubCampaign=/, {timeout: 30_000});
+		await waitForToolsLoaded(this.page);
+		const builder = new BuilderWizardPage(this.page);
+		await expect(builder.wizardContainer).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#charsheet-builder-campaign-notice")).toContainText("You're creating this character in the campaign");
+		await expect(this.page.locator("#charsheet-builder-campaign-notice")).toContainText("not synced");
+		expect(new URL(this.page.url()).searchParams.has("hubAction")).toBe(false);
+		expect(await this.page.evaluate(() => (window as any).charSheet.isCampaignCreateBuildPending())).toBe(true);
+
+		await builder.completeNameStep(name);
+		const raceNames = this.page.locator("#builder-race-list .charsheet__builder-list-item-name");
+		await expect(raceNames.filter({hasText: /^Human\b/}).first()).toBeVisible({timeout: 30_000});
+		if (deniedRace) await expect(raceNames.filter({hasText: new RegExp(`^${deniedRace}\\b`)})).toHaveCount(0);
+		const expectStep = (step: number) => expect.poll(() => builder.getCurrentStep(), {timeout: 10_000}).toBe(step);
+		await builder.selectRaceExact("Human", "PHB'14");
+		if (await builder.hasSubraceSelection()) {
+			const subrace = builder.subraceSelect.locator("option:not([value=''])").first();
+			await builder.subraceSelect.selectOption({value: (await subrace.getAttribute("value"))!});
+		}
+		await builder.selectAllRacialChoices();
+		await builder.clickNext();
+		await expectStep(2);
+		await builder.selectBackgroundExact("Soldier", "PHB'14");
+		await builder.selectFirstAvailableFeatureOptions(10);
+		await builder.clickNext();
+		await expectStep(3);
+		await builder.selectClassExact("Fighter", "PHB'14");
+		await builder.selectFirstAvailableSkills(2);
+		await builder.selectFirstAvailableOptionalFeatures(1);
+		await builder.selectFirstAvailableFeatureOptions(10);
+		await builder.clickNext();
+		await expectStep(4);
+		await builder.assignStandardArrayDefaults();
+		await builder.clickNext();
+		await expectStep(5);
+		await builder.selectEquipmentOption("gold");
+		await builder.clickNext();
+		await expectStep(6);
+		await builder.autoFillStartingSpells();
+		await builder.clickNext();
+		await builder.acceptSkipSpellsDialog();
+		await expectStep(7);
+		// Nothing reaches the campaign until the build finishes.
+		expect(isCreatePosted).toBe(false);
+
+		const createResponse = this.page.waitForResponse(response =>
+			response.request().method() === "POST" && new URL(response.url()).pathname === "/api/characters",
+		{timeout: 60_000});
+		await builder.fillDetails({name});
+		await builder.finishWizard();
+		const created = await (await createResponse).json();
+		const characterId = created.character?.id ?? created.id;
+		expect(characterId).toBeTruthy();
+		await expect.poll(() => new URL(this.page.url()).searchParams.get("id"), {timeout: 30_000}).toBe(characterId);
+		expect(new URL(this.page.url()).searchParams.get("hubCampaign")).toBe(campaignId);
+		await expect(this.page.locator(".charsheet__campaign-authority--local")).toHaveCount(0);
+		// The connection panel must settle on the campaign, not stay on the opening "Checking…" load.
+		await expect(this.page.locator("#charsheet-campaign .charsheet__campaign-title")).toHaveText(campaignName, {timeout: 30_000});
+		await expect(this.page.locator(".toast").filter({hasText: `Backup of ${name} (${campaignName})`}).first())
+			.toBeVisible({timeout: 15_000});
+		return characterId;
+	}
+
+	async expectCampaignCharacterListed ({campaignId, name}: {campaignId: string; name: string}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await expect(this.page.locator("#campaign-character-list")).toContainText(name, {timeout: 30_000});
+	}
+
+	/** The one-time local backup the campaign create left in this browser, as the local sheet stores it. */
+	async getCampaignCreateLocalBackups (campaignId: string): Promise<any[]> {
+		const characters = await this.page.evaluate(async () => (window as any).StorageUtil.pGet("charsheet-characters"));
+		return (characters || []).filter((character: any) => character?.localBackup?.campaignId === campaignId);
+	}
+
+	/** Pre-flight blocks an incompatible "Add cloud copy" before any POST, naming the content the server would reject. */
+	async expectLocalCharacterCopyPreflightBlocked ({campaignId, localCharacterName, expectedText}: {
+		campaignId: string;
+		localCharacterName: string;
+		expectedText: Array<string | RegExp>;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		let isCreatePosted = false;
+		const onRequest = (request: any) => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === "/api/characters") isCreatePosted = true;
+		};
+		this.page.on("request", onRequest);
+		try {
+			await this.openLocalCharacterCopyPicker();
+			await this.page.locator("#campaign-upload-local-select").selectOption({label: localCharacterName});
+			await this.page.locator("#campaign-upload-local-confirm").click();
+			const status = this.page.locator("#campaign-upload-local-status");
+			for (const text of expectedText) await expect(status).toContainText(text);
+			await expect(status).toContainText("The local original is unchanged.");
+			expect(isCreatePosted).toBe(false);
+		} finally {
+			this.page.off("request", onRequest);
+		}
+	}
+
+	async seedLocalCharacterForCampaignImport ({
+		name,
+		classSource = "PHB",
+		race = {name: "Human (Base)", source: "PHB", edition: "classic"},
+	}: {
+		name: string;
+		classSource?: string;
+		race?: {name: string; source: string; edition?: string};
+	}): Promise<string> {
 		const localId = `local-context-${crypto.randomUUID()}`;
 		await this.page.goto("/charactersheet.html?local=1");
 		await waitForToolsLoaded(this.page);
 		await this.page.evaluate(
-			async character => (window as any).StorageUtil.pSet("charsheet-characters", [character]),
+			async character => {
+				const storage = (window as any).StorageUtil;
+				await storage.pSet("charsheet-characters", [...(await storage.pGet("charsheet-characters") || []), character]);
+			},
 			{
 				id: localId,
 				name,
 				abilities: {str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10},
-				classes: [{name: "Fighter", source: "PHB", level: 1}],
-				race: {name: "Human (Base)", source: "PHB", edition: "classic"},
+				classes: [{name: "Fighter", source: classSource, level: 1}],
+				race,
 				hp: {current: 12, max: 12, temp: 0},
 				inventory: [],
 			},
@@ -1048,8 +1358,7 @@ export class HubCampaignPage {
 			request.method() === "POST"
 			&& new URL(request.url()).pathname === "/api/characters",
 		);
-		await this.page.locator("#campaign-upload-local").click();
-		await expect(this.page.locator("#campaign-upload-local-select")).toBeFocused();
+		await this.openLocalCharacterCopyPicker();
 		await this.page.locator("#campaign-upload-local-select").selectOption({label: localCharacterName});
 		await this.page.locator("#campaign-upload-local-confirm").click();
 		expect((await createRequest).postDataJSON()).toEqual(expect.objectContaining({rulesVersionId}));
@@ -1478,6 +1787,7 @@ export class HubCampaignPage {
 	async openLocalEntryAction ({campaignId, action}: {campaignId: string; action: "create" | "open" | "import"}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		const labels = {create: "Create local character", open: "Open local sheet", import: "Import character JSON"};
+		await this.openBringExistingCharacter();
 		const navigation = this.page.getByRole("navigation", {name: "Local character actions"});
 		await expect(navigation).toBeVisible();
 		await this.page.getByRole("link", {name: labels[action], exact: true}).click();

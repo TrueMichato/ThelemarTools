@@ -1,18 +1,31 @@
 import crypto from "node:crypto";
+import {existsSync} from "node:fs";
+import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
 
 import {
 	canonicalizeCampaignSourceId,
 	evaluateCampaignContentEntity,
 	filterCampaignContentEntities,
 	getCharacterCampaignContentCompliance,
+	getCampaignCharacterPreflightReport,
+	getCampaignContentViolationMessage,
+	getCampaignContentPanelHref,
 	getCharacterCampaignContentMutationCompliance,
 } from "../../../js/hub/hub-content-policy.js";
+import {getCampaignUploadCharacterData} from "../../../js/hub/hub-local-character-adapter.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {
+	getSiteBrewCatalogDocument,
+	getSiteBrewIndexEntries,
 	pBuildCampaignContentSiteCatalog,
 	pGetCampaignContentCatalog,
 } from "../../../server/src/campaign-content-policy.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
+
+const SITE_BREW_MANIFEST_PATH = fileURLToPath(new URL("../../../server/data/campaign-content-site-brews.json", import.meta.url));
+const SITE_BREW_INDEX_PATH = fileURLToPath(new URL("../../../homebrew/index.json", import.meta.url));
+const SITE_BREW_CACHE_DIR = fileURLToPath(new URL("../../../.cache/site-brew", import.meta.url));
 
 const AVAILABLE_SOURCES = ["PHB", "XPHB", "DMG", "CMP"];
 const AVAILABLE_SPECIES = ["Human|PHB", "Elf (High)|PHB", "Elf (High)|XPHB", "Elf|XPHB", "Firbolg|CMP"];
@@ -262,11 +275,76 @@ describe("Campaign content policy evaluator", () => {
 		]));
 	});
 
+	it("admits only player-authored custom items and backgrounds outside the source catalog", () => {
+		const restrictive = getContentPolicy({sources: ["PHB"], species: ["Human|PHB"], editions: ["2014"]});
+		for (const contentPolicy of [getContentPolicy({sources: [], editions: ["2014", "2024"]}), restrictive]) {
+			const report = getCharacterCampaignContentMutationCompliance({
+				contentPolicy,
+				before: {},
+				after: {
+					background: {name: "My Backstory", source: "Custom", _isCustom: true},
+					inventory: [{id: "locket", item: {name: "Grandma's Locket", source: "Custom", _isCustom: true, type: "gear"}, quantity: 1}],
+				},
+				availableSources: AVAILABLE_SOURCES,
+				availableSpecies: AVAILABLE_SPECIES,
+			});
+			expect(report.total).toBe(0);
+		}
+
+		const governed = getCharacterCampaignContentMutationCompliance({
+			contentPolicy: getContentPolicy({sources: [], editions: ["2014", "2024"]}),
+			before: {},
+			after: {
+				race: {name: "Custom folk", source: "Custom", _isCustom: true},
+				classes: [{name: "Custom class", source: "Custom", _isCustom: true, subclass: {name: "Custom path", source: "Custom", _isCustom: true}}],
+				feats: [{name: "Custom feat", source: "Custom", _isCustom: true}],
+				spellcasting: {spellsKnown: [{name: "Custom spell", source: "Custom", _isCustom: true}]},
+				features: [{name: "Custom feature", source: "Custom", _isCustom: true}],
+				background: {name: "Unmarked custom", source: "Custom"},
+				inventory: [
+					{id: "spoof", item: {name: "Spoofed", source: "PERSONAL", _isCustom: true}, quantity: 1},
+					{id: "unmarked", item: {name: "Unmarked", source: "Custom"}, quantity: 1},
+				],
+			},
+			availableSources: AVAILABLE_SOURCES,
+			availableSpecies: AVAILABLE_SPECIES,
+			limit: 100,
+		});
+		expect(new Set(governed.findings.map(finding => finding.entity.kind))).toEqual(new Set([
+			"species",
+			"class",
+			"subclass",
+			"feat",
+			"spell",
+			"content",
+			"background",
+			"item",
+		]));
+		expect(governed.findings.filter(finding => finding.code === "CONTENT_SOURCE_UNKNOWN").map(finding => finding.entity.uid))
+			.toEqual(expect.arrayContaining(["Spoofed|PERSONAL", "Unmarked|Custom", "Unmarked custom|Custom"]));
+	});
+
 	it("includes active campaign brew sources and merged species variants in the publication catalog", async () => {
 		const generated = await pGetCampaignContentCatalog();
 		expect(generated).toEqual(await pBuildCampaignContentSiteCatalog());
 		expect(generated.sources).toEqual(expect.arrayContaining(["COMCRAF", "Arcadia11", "CaBoMP", "TGTT", "TGTT-2024"]));
 		expect(generated.species).toContain("Nyuidj|TGTT");
+		expect(generated.sources).toEqual(expect.arrayContaining([
+			"BH2022",
+			"ValdaPlayerPack",
+			"GrimHollowPG24",
+			"GrimHollowCG24",
+			"HumblewoodCampaignSetting",
+		]));
+		expect(generated.species).toEqual(expect.arrayContaining([
+			"Human|PHB",
+			"Mandrake|ValdaPlayerPack",
+			"Cervan|HumblewoodCampaignSetting",
+		]));
+		expect(generated.sourceEditions).toEqual(expect.objectContaining({
+			ValdaPlayerPack: "2024",
+			GrimHollowPG24: "2024",
+		}));
 		expect(generated.sourceEditions).toEqual(expect.objectContaining({
 			COMCRAF: "2014",
 			Arcadia11: "2014",
@@ -325,6 +403,139 @@ describe("Campaign content policy evaluator", () => {
 				],
 			},
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
+	});
+
+	it("names the blocking content and the fix in a bounded content-policy message", () => {
+		const finding = (code, kind, uid, source, edition = null) => ({
+			ruleId: "content.sources.allowed",
+			code,
+			entity: {uid, source, edition, kind},
+			provenance: "character",
+			disposition: "blocking",
+		});
+		expect(getCampaignContentViolationMessage(null)).toBeNull();
+		expect(getCampaignContentViolationMessage({findings: []})).toBeNull();
+
+		const notAllowed = getCampaignContentViolationMessage({
+			total: 4,
+			isTruncated: false,
+			findings: [
+				finding("CONTENT_SPECIES_NOT_ALLOWED", "species", "Elf (High)|PHB", "PHB", "2014"),
+				finding("CONTENT_SOURCE_NOT_ALLOWED", "spell", "Toll the Dead|XGE", "XGE", "2014"),
+				finding("CONTENT_EDITION_NOT_ALLOWED", "feat", "Alert|XPHB", "XPHB", "2024"),
+				finding("CONTENT_ID_INVALID", "item", null, null),
+			],
+		});
+		expect(notAllowed).toBe(
+			"The campaign can't accept some of this character's content: species Elf (High) (PHB), spell Toll the Dead (XGE), feat Alert (XPHB), and an item without a recognizable name or source. "
+			+ "The campaign rules don't allow source XGE, the 2024 edition, or species Elf (High) (PHB): ask the DM to allow it, or replace that content. "
+			+ "Remove or re-add content without a recognizable name or source.",
+		);
+
+		const many = getCampaignContentViolationMessage({
+			total: 14,
+			isTruncated: true,
+			findings: Array.from({length: 7}, (_, ix) => [
+				finding("CONTENT_SOURCE_UNKNOWN", "class", `Class ${ix}|SRC${ix}`, `SRC${ix}`),
+				finding("CONTENT_EDITION_UNKNOWN", "class", `Class ${ix}|SRC${ix}`, `SRC${ix}`),
+			]).flat().slice(0, 10),
+		});
+		expect(many).toBe(
+			"The campaign can't accept some of this character's content: class Class 0 (SRC0), class Class 1 (SRC1), class Class 2 (SRC2), class Class 3 (SRC3), class Class 4 (SRC4), and more. "
+			+ "This campaign has no content from SRC0, SRC1, SRC2, SRC3, SRC4, and more: ask your DM to add the homebrew that provides them in Campaign content, or remove or replace that content.",
+		);
+		expect(getCampaignContentViolationMessage({
+			total: 7,
+			isTruncated: false,
+			findings: Array.from({length: 7}, (_, ix) => finding("CONTENT_SPECIES_UNKNOWN", "species", `Folk ${ix}|SBR`, "SBR")),
+		})).toContain("species Folk 4 (SBR), and 2 more. This campaign has no content from SBR: ask your DM");
+
+		const managerReport = {
+			total: 2,
+			isTruncated: false,
+			findings: [
+				finding("CONTENT_SOURCE_UNKNOWN", "class", "Homebrew Knight|MyBrew", "MyBrew"),
+				finding("CONTENT_SOURCE_NOT_ALLOWED", "spell", "Toll the Dead|XGE", "XGE", "2014"),
+			],
+		};
+		expect(getCampaignContentViolationMessage(managerReport, {isManager: true})).toBe(
+			"The campaign can't accept some of this character's content: class Homebrew Knight (MyBrew) and spell Toll the Dead (XGE). "
+			+ "This campaign has no content from MyBrew: add the homebrew that provides it in Campaign content, or remove or replace that content. "
+			+ "The campaign rules don't allow source XGE: allow it in the campaign rules, or replace that content.",
+		);
+		expect(getCampaignContentViolationMessage(managerReport)).toContain("ask your DM to add the homebrew that provides it in Campaign content");
+	});
+
+	it("deep-links content rejections to the campaign's Campaign content panel", () => {
+		expect(getCampaignContentPanelHref("11111111-1111-4111-8111-111111111111"))
+			.toBe("campaign.html?id=11111111-1111-4111-8111-111111111111#campaign-homebrew");
+		expect(getCampaignContentPanelHref("a b&c")).toBe("campaign.html?id=a%20b%26c#campaign-homebrew");
+		expect(getCampaignContentPanelHref(null)).toBeNull();
+		expect(getCampaignContentPanelHref("")).toBeNull();
+	});
+
+	it("builds the site catalog from every served site-index brew and fails loudly when the manifest is stale", async () => {
+		const manifest = JSON.parse(await readFile(SITE_BREW_MANIFEST_PATH, "utf8"));
+		const index = JSON.parse(await readFile(SITE_BREW_INDEX_PATH, "utf8"));
+		const entries = getSiteBrewIndexEntries(index);
+		expect(entries.filter(entry => entry.kind === "url").map(entry => entry.url))
+			.toEqual(manifest.brews.map(brew => brew.url));
+		expect(entries.map(entry => entry.kind === "url" ? entry.url : entry.name)).toEqual(index.toImport);
+
+		const stale = structuredClone(manifest);
+		const [dropped] = stale.brews.splice(0, 1);
+		await expect(pBuildCampaignContentSiteCatalog({siteBrewManifest: stale}))
+			.rejects.toThrow(`missing: ${dropped.url}`);
+		expect(() => getSiteBrewIndexEntries({toImport: ["http://example.com/brew.json"]})).toThrow(/toImport\[0\]/);
+		expect(() => getSiteBrewIndexEntries({toImport: ["../outside.json"]})).toThrow(/toImport\[0\]/);
+
+		// A developer cache (gitignored, never required in CI) must reduce to exactly the committed manifest entry.
+		for (const brew of manifest.brews) {
+			const cachePath = `${SITE_BREW_CACHE_DIR}/${crypto.createHash("sha256").update(brew.url).digest("hex").slice(0, 16)}.json`;
+			if (!existsSync(cachePath)) continue;
+			const text = await readFile(cachePath, "utf8");
+			if (crypto.createHash("sha256").update(text).digest("hex") !== brew.sha256) continue;
+			expect(getSiteBrewCatalogDocument(JSON.parse(text))).toEqual(brew.document);
+		}
+	});
+
+	it("reduces a served brew to a catalog-equivalent manifest document", async () => {
+		const document = {
+			_meta: {
+				edition: "one",
+				sources: [{json: "SBR", abbreviation: "SBR", full: "Site brew", authors: ["A"]}],
+			},
+			spell: [{name: "Shared spell", source: "sbr", entries: [{type: "entries", entries: [{name: "Nested", source: "PHB"}]}]}],
+			race: [
+				{
+					name: "Folk",
+					source: "SBR",
+					entries: ["Long prose"],
+					subraces: [{entries: ["Nameless"]}, {name: "Hill", source: "SBR", entries: ["Prose"]}],
+				},
+				{
+					name: "Shifter",
+					source: "SBR",
+					_versions: [{
+						_abstract: {name: "Shifter; {{kind}}", source: "SBR", _mod: {entries: {mode: "appendArr"}}},
+						_implementations: [{_variables: {kind: "Beast"}}, {_variables: {kind: "Wild"}}],
+					}],
+				},
+			],
+			subrace: [{name: "Deep", raceName: "Folk", raceSource: "SBR", entries: ["Prose"]}],
+		};
+		const pCatalog = body => pGetCampaignContentCatalog({brewBundle: {content: [{head: {filename: "site-brew.json"}, body}]}});
+		const reduced = getSiteBrewCatalogDocument(document);
+		expect(await pCatalog(reduced)).toEqual(await pCatalog(document));
+		expect((await pCatalog(reduced)).species).toEqual(expect.arrayContaining([
+			"Folk|SBR",
+			"Folk (Base)|SBR",
+			"Folk (Hill)|SBR",
+			"Folk (Deep)|SBR",
+			"Shifter; Beast|SBR",
+			"Shifter; Wild|SBR",
+		]));
+		expect(JSON.stringify(reduced)).not.toContain("prose");
 	});
 
 	it("reuses a content-addressed campaign catalog without traversing the bundle again", async () => {
@@ -386,6 +597,117 @@ describe("Memory campaign content enforcement", () => {
 
 		expect(character.data.race.source).toBe("TGTT");
 		expect(character.data.inventory[0].item.source).toBe("COMCRAF");
+	});
+
+	it("admits site-index brew and player-authored custom content but still rejects personal brew", async () => {
+		const pCreate = (label, data) => store.pCreateCharacter({
+			accountId: account.id,
+			campaignId: campaign.id,
+			data: {name: label, ...data},
+			schemaVersion: 1,
+			clientImportId: label,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const admitted = [
+			["blood-hunter", {
+				race: {name: "Human", source: "PHB"},
+				classes: [{name: "Blood Hunter", source: "BH2022", level: 3, subclass: {name: "Order of the Lycan", shortName: "Lycan", source: "BH2022"}}],
+			}],
+			["valda", {
+				race: {name: "Mandrake", source: "ValdaPlayerPack"},
+				feats: [{name: "Brutal Grip", source: "ValdaPlayerPack"}],
+				spellcasting: {spellsKnown: [{name: "Accelerate/Decelerate", source: "ValdaPlayerPack"}]},
+			}],
+			["custom", {
+				background: {name: "My Backstory", source: "Custom", _isCustom: true},
+				inventory: [{id: "locket", item: {name: "Grandma's Locket", source: "Custom", _isCustom: true}, quantity: 1}],
+			}],
+		];
+		for (const [label, data] of admitted) {
+			expect((await pCreate(label, data)).character.campaignId).toBe(campaign.id);
+		}
+
+		const eventsBefore = store._events.length;
+		const receiptsBefore = store._commandReceipts.size;
+		const auditBefore = store._audit.length;
+		const charactersBefore = store._characters.size;
+		const rejection = await pCreate("personal-brew", {
+			classes: [{name: "Homebrew Knight", source: "MyPersonalBrew", level: 1}],
+		}).catch(error => error);
+		expect(rejection).toEqual(expect.objectContaining({
+			code: "CONTENT_POLICY_VIOLATION",
+			details: {report: expect.objectContaining({
+				findings: expect.arrayContaining([expect.objectContaining({
+					code: "CONTENT_SOURCE_UNKNOWN",
+					entity: expect.objectContaining({uid: "Homebrew Knight|MyPersonalBrew", kind: "class"}),
+				})]),
+			})},
+		}));
+		expect(getCampaignContentViolationMessage(rejection.details.report)).toBe(
+			"The campaign can't accept some of this character's content: class Homebrew Knight (MyPersonalBrew). "
+			+ "This campaign has no content from MyPersonalBrew: ask your DM to add the homebrew that provides it in Campaign content, or remove or replace that content.",
+		);
+		expect(store._events).toHaveLength(eventsBefore);
+		expect(store._commandReceipts.size).toBe(receiptsBefore);
+		expect(store._audit).toHaveLength(auditBefore);
+		expect(store._characters.size).toBe(charactersBefore);
+	});
+
+	it("pre-flights an Add cloud copy against the browser's campaign context exactly as the server rejects it", async () => {
+		const policy = setContentPolicy(createDefaultCampaignRulesPolicy(), {
+			sources: ["PHB"],
+			species: ["Human (Base)|PHB"],
+			editions: ["2014"],
+		});
+		const {rulesVersion} = await store.pCreateAndActivateRulesPolicy({
+			accountId: account.id,
+			campaignId: campaign.id,
+			policy,
+			expectedActiveRulesVersionId: null,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const serverContext = await store.pGetCampaignContext({accountId: account.id, campaignId: campaign.id});
+		// The browser receives the context as JSON, with the catalog the context route adds.
+		const context = JSON.parse(JSON.stringify({
+			...serverContext,
+			contentCatalog: await pGetCampaignContentCatalog({brewBundle: serverContext.brewBundle}),
+		}));
+		const pCreate = (label, data) => store.pCreateCharacter({
+			accountId: account.id,
+			campaignId: campaign.id,
+			data,
+			schemaVersion: 1,
+			clientImportId: label,
+			rulesVersionId: rulesVersion.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+
+		const incompatible = getCampaignUploadCharacterData({
+			id: "local-elf",
+			_savedAt: 1,
+			name: "Elowen",
+			race: {name: "Elf", source: "XPHB", edition: "one"},
+			classes: [{name: "Homebrew Knight", source: "MyPersonalBrew", level: 1}],
+			background: {name: "My Backstory", source: "Custom", _isCustom: true},
+		});
+		const preflight = getCampaignCharacterPreflightReport({character: incompatible, context});
+		const rejection = await pCreate("local-elf", incompatible).catch(error => error);
+		expect(rejection.code).toBe("CONTENT_POLICY_VIOLATION");
+		expect(preflight).toEqual(rejection.details.report);
+		expect(preflight.findings.map(finding => finding.entity.uid)).not.toContain("My Backstory|Custom");
+		const message = getCampaignContentViolationMessage(preflight);
+		expect(message).toBe(getCampaignContentViolationMessage(rejection.details.report));
+		expect(message).toContain("Homebrew Knight (MyPersonalBrew)");
+		expect(message).toContain("Elf");
+
+		const compatible = getCampaignUploadCharacterData({
+			id: "local-human",
+			name: "Hal",
+			race: {name: "Human (Base)", source: "PHB", edition: "classic"},
+			background: {name: "My Backstory", source: "Custom", _isCustom: true},
+		});
+		expect(getCampaignCharacterPreflightReport({character: compatible, context})).toMatchObject({total: 0, findings: []});
+		await expect(pCreate("local-human", compatible)).resolves.toMatchObject({character: {campaignId: campaign.id}});
 	});
 
 	it("rejects invalid brew before create or historical activation side effects", async () => {

@@ -51,6 +51,7 @@
 | `character.moved` | character | all_members in target | source campaign/character ids | Same character id, new campaign |
 | `character.archived` | character | all_members | empty/default | Character preserved for owner |
 | `brew.activated` | brew bundle version | all_members | version | Context consumers refetch/activate |
+| `brew.deactivated` | brew bundle version | all_members | version | Campaign has no active homebrew; context consumers refetch and replace the overlay, the version stays re-activatable |
 | `rules.activated` | rules version | all_members | version id/number; schema/catalog version and `publish`/`rollback` operation when emitted by policy management | Context consumers refetch/activate; policy body, parameters, notes, and before/after values are never emitted |
 | `roll.logged` | character or campaign | caller-selected all_members/dm_only/actor_and_dm | formula, total, context, detail, actor-only actorCommandId on new events | Cooperative evidence, not cryptographic roll authority. Activity presentation prefers bounded `detail.title` and selectively renders safe breakdown/result/advantage/critical/spell/ability/target fields. The undeployed owner-history candidate reads bounded own-event projections; other viewers never receive command correlation. Legacy events remain readable without it. |
 | `xp.granted` | character | explicit DM+owner | amount, reason, resulting XP | DM/co-DM also included by visibility policy; activity and the recipient notice render the bounded reason when present |
@@ -205,7 +206,7 @@ Current audit actions include:
 - `membership.role_changed`, `membership.removed`, `membership.left`;
 - `character.created`, `character.reactivated`, `character.cloned`, `character.moved`,
   `character.archived`, `spell.used`;
-- `brew.created`, `brew.activated`;
+- `brew.created`, `brew.activated`, `brew.deactivated`;
 - `rules.created`, `rules.activated`;
 - `dm_workspace.created`, `dm_workspace.updated`;
 - `character.operation.proposed`, `.applied`, `.rejected`, `.cancelled`, `.expired`;

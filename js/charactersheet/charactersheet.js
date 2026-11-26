@@ -40,10 +40,12 @@ import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 import {
 	CharacterSheetCampaign,
+	getCampaignControlErrorMessage,
 	getCloudCharacterUrl,
 	isTerminalCharacterCampaignAccessError,
 } from "./charactersheet-campaign.js";
 import {LocalCharacterRepository} from "../hub/hub-character-repository.js";
+import {getCampaignCreateLocalBackupData, getLocalCharacterDisplayName} from "../hub/hub-local-character-adapter.js";
 import {HubHttpCharacterRepository} from "../hub/hub-http-character-repository.js";
 import {HubActiveCampaignCoordinator} from "../hub/hub-active-campaign-coordinator.js";
 import {HubApiClient} from "../hub/hub-api-client.js";
@@ -51,7 +53,11 @@ import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
 import {HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT} from "../hub/hub-capabilities.js";
 import {HUB_CAPABILITY_ROLL_HISTORY} from "../hub/hub-roll-history.js";
 import {getCampaignSurfaceDefaultUrl} from "../hub/hub-surface-defaults.js";
-import {normalizeCharacterSheetAuthorityNavigationUrl} from "../hub/hub-character-sheet-routes.js";
+import {
+	CHARACTER_SHEET_HUB_ACTION_CREATE,
+	CHARACTER_SHEET_HUB_ACTION_PARAM,
+	normalizeCharacterSheetAuthorityNavigationUrl,
+} from "../hub/hub-character-sheet-routes.js";
 import {HubRollLogAdapter} from "../hub/hub-roll-log-adapter.js";
 import {
 	CHARACTER_REALTIME_ACCESS_END_CAUSES,
@@ -1565,6 +1571,7 @@ class CharacterSheetPage {
 		recovery,
 		fnIsCurrent = () => this._currentCharacterId === characterId,
 		saveFence = null,
+		preface = null,
 	} = {}) {
 		if (typeof this._characterRepository?.pResolveUnprovableRecovery !== "function") return false;
 		const resolutionFence = saveFence || getCharacterSaveFence(this);
@@ -1586,11 +1593,12 @@ class CharacterSheetPage {
 			&& ["CHARACTER_NOT_FOUND", "IDEMPOTENCY_RESULT_GONE"].includes(failedCommand?.failureCode);
 		const isRecoveryOnlyCreate = recovery?.intent === "create" && failedOperation !== "patch";
 		const exportName = isFailedCommandRecovery ? "character-cloud-recovery" : "character-activity-recovery";
+		const htmlPreface = preface ? `<p>${CharacterSheetClassUtils.escapeHtml(preface)}</p>` : "";
 		const choice = await InputUiUtil.pGetUserBoolean({
 			title: isMissingServerPatchRecovery
 				? "Cloud Character Is No Longer Available"
 				: (isFailedCommandRecovery ? "Cloud Save Needs Your Choice" : "Recovered Activity Needs Your Choice"),
-			htmlDescription: isMissingServerPatchRecovery
+			htmlDescription: htmlPreface + (isMissingServerPatchRecovery
 				? "The server character no longer exists, so this blocked recovery cannot be applied or loaded. Export every queued change, then remove the inaccessible local copy to continue."
 				: isFailedCommandRecovery
 					? (isRecoveryOnlyCreate
@@ -1598,7 +1606,7 @@ class CharacterSheetPage {
 						: "This failed cloud save cannot be retried safely. Load the latest server version to discard the blocked recovery. You can export every queued change first.")
 					: (isRecoveryOnlyCreate
 						? "This older recovery cannot safely resend its activity, and no server character may exist. Discard the blocked recovery to continue. You can export every queued change first."
-						: "This older recovery cannot safely resend its activity. Load the latest server version to discard the blocked recovery. You can export every queued change first."),
+						: "This older recovery cannot safely resend its activity. Load the latest server version to discard the blocked recovery. You can export every queued change first.")),
 			textYes: isMissingServerPatchRecovery
 				? "Export Then Remove Local Copy"
 				: (isRecoveryOnlyCreate ? "Export Then Discard" : "Export Then Use Server"),
@@ -1767,8 +1775,9 @@ class CharacterSheetPage {
 			// `_pCanonicalizeHubCharacterUrl` performs the authoritative rebind via navigation.
 			shouldActivateContext: ({campaignId}) => campaignId === this._hubCampaignId,
 			pPreflightSwitch: async () => ({safe: !this._characterRepository?.hasPendingWrites?.()}),
-			pOnContextActivated: async ({context}) => {
+			pOnContextActivated: async ({campaign, context}) => {
 				this._applyHubContext(context);
+				this._hubCampaignName = typeof campaign?.name === "string" ? campaign.name : null;
 				// Stamp the carry summary with the context it was computed under, immediately
 				// beside the overlay whose values feed its settings digest — the two must not
 				// be able to drift. Without this the sheet would keep publishing a `detached`
@@ -2028,6 +2037,7 @@ class CharacterSheetPage {
 			setTimeout(() => elOverlay.remove(), 300);
 		}
 		await this._pHandleLocalActionUrl(urlParams);
+		await this._pHandleHubActionUrl(urlParams);
 
 		// Add page unload protection. The canonical store is IndexedDB (async), which cannot be
 		// written reliably during unload, so we SYNCHRONOUSLY mirror ONLY the active character to
@@ -3562,7 +3572,7 @@ class CharacterSheetPage {
 	}
 
 	_getCharacterDropdownLabel (character) {
-		const name = character?.name || "Unnamed Character";
+		const name = getLocalCharacterDisplayName(character);
 		const totalLevel = character?.classes?.reduce((sum, cls) => sum + (cls.level || 0), 0) || 0;
 		const classNames = character?.classes?.map(cls => cls.name).join("/") || "";
 		const classInfo = classNames ? `${classNames} ${totalLevel}` : "";
@@ -4003,12 +4013,129 @@ class CharacterSheetPage {
 		}
 	}
 
+	/** Campaign roles the server lets create a character in a campaign (`POST /api/characters` with `campaignId`). */
+	static _CAMPAIGN_CREATE_ROLES = new Set(["dm", "co_dm", "player"]);
+
+	/**
+	 * One-shot `hubAction=create`: open the builder for a brand-new character that is saved straight into this
+	 * campaign. The builder only opens once the campaign's rules overlay, brew and content policy are installed, so
+	 * a picker can never render unfiltered content.
+	 */
+	async _pHandleHubActionUrl (urlParams) {
+		const action = urlParams.get(CHARACTER_SHEET_HUB_ACTION_PARAM);
+		if (!action) return;
+		const url = new URL(window.location.href);
+		url.searchParams.delete(CHARACTER_SHEET_HUB_ACTION_PARAM);
+		window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+		if (!this._isHubCharacter || !this._hubCampaignId || urlParams.get("local") === "1") {
+			JqueryUtil.doToast({type: "warning", content: "Creating a campaign character needs the campaign's Character Sheet. Open \"Create character in this campaign\" from the campaign page."});
+			return;
+		}
+		if (action !== CHARACTER_SHEET_HUB_ACTION_CREATE) {
+			JqueryUtil.doToast({type: "warning", content: "That campaign character action is not supported. Return to the campaign page and try again."});
+			return;
+		}
+		if (this.isCampaignContentAuthorityUnavailable() || !this._isHubOperationAuthorityReady()) {
+			JqueryUtil.doToast({type: "warning", content: "The campaign's rules and content aren't available yet, so the builder stays closed. Reload this page, or return to the campaign page and try again."});
+			return;
+		}
+		if (!CharacterSheetPage._CAMPAIGN_CREATE_ROLES.has(this._hubContext?.membership?.role)) {
+			JqueryUtil.doToast({type: "warning", content: "Your campaign role can't create characters in this campaign. Ask the DM for a player seat."});
+			return;
+		}
+		try {
+			await this._onNewCharacter({isSkipSaveOfBlankNew: true});
+			if (this._isCurrentCharacterNew && this._currentCharacterId) {
+				this._campaignCreateBuildCharacterId = this._currentCharacterId;
+				this._builder?._goToStep?.(0);
+			}
+		} catch (error) {
+			// eslint-disable-next-line no-console
+			console.error("[CharSheet Campaign Create]", error);
+			JqueryUtil.doToast({type: "danger", content: "The campaign character builder could not open. Return to the campaign page and try again."});
+		}
+	}
+
+	_getHubCampaignDisplayName () {
+		return this._hubCampaignName || this._campaign?._currentCampaign?.name || null;
+	}
+
+	/** Whether a new character on this page is created in a campaign (and so gets a local backup). */
+	isCampaignCharacterCreate () {
+		return !!(this._isHubCharacter && this._hubCampaignId && this._isCurrentCharacterNew);
+	}
+
+	/** Whether the builder opened by "Create character in this campaign" has not finished yet. */
+	isCampaignCreateBuildPending () {
+		return !!this._campaignCreateBuildCharacterId
+			&& this._campaignCreateBuildCharacterId === this._currentCharacterId
+			&& this.isCampaignCharacterCreate();
+	}
+
+	/** One-shot: whether the last save already told the player their campaign character was created. */
+	consumeCampaignCreateNotice () {
+		const isShown = !!this._isCampaignCreateNoticeShown;
+		this._isCampaignCreateNoticeShown = false;
+		return isShown;
+	}
+
+	_getLocalBackupRepository () {
+		this._localBackupRepository ||= new LocalCharacterRepository({storage: StorageUtil});
+		return this._localBackupRepository;
+	}
+
+	/**
+	 * Save the one-time, un-overlaid local backup of a character about to be created in the campaign. Written
+	 * before the create so a rejected or failed create still leaves the player their character. A retry of the
+	 * same new character overwrites the same backup rather than adding another.
+	 * @returns {Promise<{label: ?string, error: ?Error}>}
+	 */
+	async _pWriteCampaignCreateLocalBackup (charData) {
+		if (this._campaignCreateBackup?.characterId !== charData.id || this._campaignCreateBackup?.campaignId !== this._hubCampaignId) {
+			this._campaignCreateBackup = {characterId: charData.id, campaignId: this._hubCampaignId, backupId: CryptUtil.uid()};
+		}
+		try {
+			const backup = getCampaignCreateLocalBackupData({
+				data: charData,
+				backupId: this._campaignCreateBackup.backupId,
+				campaignId: this._hubCampaignId,
+				campaignName: this._getHubCampaignDisplayName(),
+			});
+			await this._getLocalBackupRepository().pUpsert({character: backup});
+			return {label: getLocalCharacterDisplayName(backup), error: null};
+		} catch (error) {
+			// eslint-disable-next-line no-console
+			console.warn("[CharSheet Campaign Create] Local backup could not be saved:", error);
+			return {label: null, error};
+		}
+	}
+
+	_getCampaignCreateBackupSentence (backup) {
+		return backup?.label
+			? `Your character is safe: a one-time backup, "${backup.label}", is in this browser's local characters. It is not synced with the campaign.`
+			: "The local backup could not be saved in this browser, so export the character if you need a copy.";
+	}
+
+	_setCampaignCharacterUrl (characterId) {
+		const url = new URL(window.location.href);
+		url.searchParams.set("id", characterId);
+		url.searchParams.set("hubCampaign", this._hubCampaignId);
+		url.searchParams.delete("hubCharacter");
+		url.searchParams.delete(CHARACTER_SHEET_HUB_ACTION_PARAM);
+		window.history?.replaceState?.({}, "", url);
+	}
+
 	// #endregion
 
-	async _onNewCharacter () {
+	/**
+	 * @param {object} [opts]
+	 * @param {boolean} [opts.isSkipSaveOfBlankNew] Replace a never-saved new character instead of saving it first. Used
+	 * when a fresh page load opens the builder, so the page's blank placeholder is never sent to a campaign.
+	 */
+	async _onNewCharacter ({isSkipSaveOfBlankNew = false} = {}) {
 		const sourceFence = getCharacterSaveFence(this);
 		// Save current character before creating new to prevent data loss
-		if (this._currentCharacterId) {
+		if (this._currentCharacterId && !(isSkipSaveOfBlankNew && this._isCurrentCharacterNew)) {
 			if (!await this._saveCurrentCharacter()) return;
 			if (!isCharacterSaveFenceCurrent({sheet: this, saveFence: sourceFence})) return;
 		}
@@ -5867,7 +5994,7 @@ class CharacterSheetPage {
 		return true;
 	}
 
-	async _saveCurrentCharacter ({isInteractiveConflict = true, activity = null} = {}) {
+	async _saveCurrentCharacter ({isInteractiveConflict = true, activity = null, isBuilderFinish = false} = {}) {
 		if (!this._currentCharacterId) return;
 		if (this._currentCharacterAccess === CHARACTER_ACCESS_MODES.DM_READ_ONLY) {
 			this._updateSaveIndicator("readonly");
@@ -5905,6 +6032,18 @@ class CharacterSheetPage {
 		// loader even if the async IndexedDB write below never settles.
 		if (this._characterRepository.isRescueMirrorEnabled) this._writeActiveCharacterMirror(charData);
 
+		const isCampaignCreate = !!this.isCampaignCharacterCreate?.();
+		// The finishing save is the one campaign create; if it fails, later saves retry it rather than stay draft-only.
+		if (isBuilderFinish && this.isCampaignCreateBuildPending?.()) this._campaignCreateBuildCharacterId = null;
+		const campaignCreateBackup = isCampaignCreate ? await this._pWriteCampaignCreateLocalBackup(charData) : null;
+		if (isCampaignCreate && this.isCampaignCreateBuildPending?.() && !isBuilderFinish) {
+			// The campaign character is created exactly once, when the builder finishes. Until then a save (switching
+			// away, a sheet edit) only refreshes the labelled local backup, so nothing half-built reaches the campaign.
+			if (!isSaveCurrent()) return false;
+			this._updateSaveIndicator(campaignCreateBackup?.label ? "saved" : "error");
+			return !!campaignCreateBackup?.label;
+		}
+
 		try {
 			const persisted = await this._characterRepository.pUpsert({
 				character: charData,
@@ -5912,7 +6051,11 @@ class CharacterSheetPage {
 				isCreate: !!this._isCurrentCharacterNew,
 			});
 			if (!isSaveCurrent()) return true;
+			// The server record exists now; refreshes below must look it up rather than treat it as unsaved.
+			this._isCurrentCharacterNew = false;
+			let isPersistedUiRefreshed = false;
 			if (persisted?.id && persisted.id !== charData.id && this._currentCharacterId === charData.id) {
+				isPersistedUiRefreshed = true;
 				const previousCharacterId = charData.id;
 				const identity = this._adoptCanonicalCharacterIdentity({canonicalId: persisted.id, saveFence});
 				if (!identity.isCurrent) return true;
@@ -5928,6 +6071,24 @@ class CharacterSheetPage {
 				characterId: persisted?.id || this._currentCharacterId,
 			}) || CHARACTER_ACCESS_MODES.OWNER;
 			this._isCurrentCharacterNew = false;
+			if (isCampaignCreate) {
+				this._campaignCreateBuildCharacterId = null;
+				this._setCampaignCharacterUrl(this._currentCharacterId);
+				// The connection panel last loaded while the character was unsaved; show its campaign now.
+				if (!isPersistedUiRefreshed) {
+					this._campaign?.pRefreshCurrentCharacter?.().catch(error => {
+						// eslint-disable-next-line no-console
+						console.error("Failed to refresh campaign control:", error);
+					});
+				}
+				const name = this._state.getName?.() || "Your character";
+				const campaignName = this._getHubCampaignDisplayName() || "the campaign";
+				JqueryUtil.doToast({
+					type: campaignCreateBackup?.label ? "success" : "warning",
+					content: `${name} was created in ${campaignName}. ${this._getCampaignCreateBackupSentence(campaignCreateBackup)}`,
+				});
+				this._isCampaignCreateNoticeShown = true;
+			}
 			if (persisted) {
 				const getClean = data => {
 					const out = MiscUtil.copyFast(data);
@@ -5998,6 +6159,15 @@ class CharacterSheetPage {
 					recovery: err.recovery,
 					fnIsCurrent: isSaveCurrent,
 					saveFence,
+					preface: isCampaignCreate
+						? `${getCampaignControlErrorMessage(err.cause)} ${this._getCampaignCreateBackupSentence(campaignCreateBackup)}`
+						: null,
+				});
+			}
+			if (isCampaignCreate) {
+				JqueryUtil.doToast({
+					type: "warning",
+					content: `The character could not be created in the campaign yet. ${this._getCampaignCreateBackupSentence(campaignCreateBackup)}`,
 				});
 			}
 			if (err?.code === "CHARACTER_LIVE_CONFLICT") {
@@ -21881,8 +22051,23 @@ class CharacterSheetPage {
 	 * @param {Array} entities - Array of entities with `source` and `name` properties
 	 * @returns {Array} Filtered array
 	 */
+	/**
+	 * Whether a campaign page currently lacks installed content authority. Campaign pickers fail closed rather than
+	 * fall back to the unfiltered catalog while the rules/brew/content policy are missing or being replaced.
+	 */
+	isCampaignContentAuthorityUnavailable () {
+		if (!this._hubCampaignId) return false;
+		return !this._hubContext
+			|| !!this._isHubContextRefreshing || !!this._isHubContextUnavailable
+			|| !!this._isHubContextRevalidationRequired;
+	}
+
+	_isCampaignContentAuthorityMissing () {
+		return !!this._hubCampaignId && !this._hubContext;
+	}
+
 	filterByAllowedSources (entities) {
-		if (this._isHubContextRefreshing || this._isHubContextUnavailable) return [];
+		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isCampaignContentAuthorityMissing()) return [];
 		// First filter by allowed sources
 		const allowed = this._state.getAllowedSources();
 		let filtered = allowed ? entities.filter(e => allowed.includes(e.source)) : entities;
@@ -21907,6 +22092,7 @@ class CharacterSheetPage {
 
 	isCampaignContentEntityAllowed (entity) {
 		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;
+		if (this._isCampaignContentAuthorityMissing()) return false;
 		if (!this._hubContext) return true;
 		return !!filterCampaignContentEntities({
 			contentPolicy: getCampaignContentPolicy(this._hubContext.rulesVersion?.contentPolicy),
@@ -21919,6 +22105,7 @@ class CharacterSheetPage {
 
 	isCampaignContentMutationAllowed ({before = null, after}) {
 		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;
+		if (this._isCampaignContentAuthorityMissing()) return false;
 		if (!this._hubContext) return true;
 		const beforeUid = before ? getCampaignEntityUid(before) : null;
 		const afterUid = getCampaignEntityUid(after);
@@ -21962,7 +22149,7 @@ class CharacterSheetPage {
 		if (!Array.isArray(all) || !all.length) return filtered;
 		// Skip the walk entirely when no source filter is active — `filtered === all`.
 		if (filtered === all || filtered.length === all.length) return filtered;
-		if (this._isHubContextRefreshing || this._isHubContextUnavailable) return filtered;
+		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isCampaignContentAuthorityMissing()) return filtered;
 
 		let classes;
 		try { classes = this._state?.getClasses?.() || []; } catch (e) { classes = []; }

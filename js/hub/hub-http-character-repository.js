@@ -3224,11 +3224,14 @@ export class HubHttpCharacterRepository {
 					throw storageError;
 				}
 				if (this._isDefinitiveRecoveryFailure(error)) {
-					throw this._getBlockedRecoveryError({
+					const blocked = this._getBlockedRecoveryError({
 						characterId,
 						queue: queueNxt,
 						command: queueNxt[0],
 					});
+					// Keep the server's rejection (e.g. a content-policy report) so the sheet can name the fix.
+					blocked.cause = error;
+					throw blocked;
 				}
 				throw error;
 			}

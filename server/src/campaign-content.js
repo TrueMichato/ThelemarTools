@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import {HubStoreError} from "./hub-store-error.js";
 import {validateCloudValue} from "./cloud-data-validation.js";
+import {getCampaignBrewSourceSummary} from "../../js/hub/hub-brew-summary.js";
 import {
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
 	CampaignRulesPolicyError,
@@ -156,6 +157,23 @@ export function normalizeCampaignRules (rules) {
 		out[key] = value;
 	}
 	return out;
+}
+
+/**
+ * The listing shape of a campaign brew version: identity, provenance, and per-source entity counts, never the
+ * documents themselves (members who need content read it through the campaign context).
+ */
+export function getPublicCampaignBrewVersion ({id, version, contentHash, content, manifest, createdAt, createdBy = null, isActive}) {
+	return {
+		id,
+		version: Number(version),
+		contentHash,
+		createdAt: createdAt == null ? null : new Date(createdAt).toISOString(),
+		createdBy: createdBy?.displayName ? {displayName: createdBy.displayName} : null,
+		documentCount: Number(manifest?.documentCount ?? (Array.isArray(content) ? content.length : 0)),
+		sources: getCampaignBrewSourceSummary(content),
+		isActive: Boolean(isActive),
+	};
 }
 
 export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = false} = {}) {

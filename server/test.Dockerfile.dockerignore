@@ -12,6 +12,7 @@ server/**/.env*
 !js/hub/hub-capabilities.js
 !js/hub/hub-campaign-rules.js
 !js/hub/hub-content-policy.js
+!js/hub/hub-brew-summary.js
 !js/hub/hub-campaign-rule-evaluator.js
 !js/hub/hub-character-view.js
 !js/hub/hub-json-patch.js

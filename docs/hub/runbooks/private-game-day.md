@@ -161,7 +161,9 @@ works; denial does not reveal private resource existence beyond the user's autho
 
 ### GD-04 — local copy and multi-device character synchronization
 
-1. Player A creates `Aster` locally, then uses **Add cloud copy** for Campaign A.
+1. Player A creates `Aster` locally, then uses **Add cloud copy** for Campaign A (under **Bring an existing
+   character**). Alternatively, **Create character in this campaign** builds it directly in the campaign and
+   leaves a labelled local backup.
 2. Confirm the local original still exists and the campaign copy has a distinct authoritative identity.
 3. Open Aster on Player A's second device/profile.
 4. Change one safe field on the first device, save, and observe the second device.

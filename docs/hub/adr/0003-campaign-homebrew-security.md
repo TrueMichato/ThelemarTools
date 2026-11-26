@@ -45,3 +45,14 @@ httpOnly cookies alone do not stop injected same-origin script from acting as th
 
 A strict CSP remains future defense in depth because core renderer behavior still relies on inline handlers.
 Relaxing the campaign-brew rejection policy requires a new ADR and security review.
+
+## Amendment 2026-11: explicit publication from personal browser homebrew
+
+Game-day finding GD-FIND-011 asked how a DM can use homebrew installed only in their own browser. The Campaign
+content panel's **Add homebrew from my browser** picker answers it without weakening this ADR: personal brew is
+read only after a DM/co-DM opens the picker, every candidate is shown with its source names and entity counts,
+site-served sources are marked as not needing publication, and nothing is sent until the DM selects sources and
+confirms. Publication reuses the existing create + activate routes, so every upload check above still applies.
+Personal brew is never imported silently, and campaign brew is still never written into personal brew or
+character JSON. A DM can also remove the active campaign homebrew (`brew.deactivated`) without deleting the
+immutable versions.
