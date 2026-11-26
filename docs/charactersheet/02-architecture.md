@@ -348,11 +348,16 @@ owned identity through fresh `owner_truth.targetRef` equality and open the corre
 consent. HTTP receipts and realtime legs use only the existing repository delivery queue for adoption.
 Character-scope projection, rules and lifecycle invalidations synchronously conceal targeting and close its picker,
 even behind a save. Campaign-scope projection invalidations, which the server emits for every character write in
-the campaign including the viewer's own autosaves, are refetch cues only: they do not conceal targeting, reload
-campaign rules or re-render the sheet, and the viewer's own echo is ignored (see the refresh churn contract in
-`docs/hub/realtime-protocol.md`). Peer targeting and pending effects render only when their fingerprinted view
-changes, and refetch on window focus or tab restoration only while realtime is not live, after a failed load, or
-while a draft awaits reconciliation.
+the campaign including the viewer's own autosaves, are refetch cues: they do not reload campaign rules or
+re-render the sheet. Because a peer's sharing-policy change arrives in the same shape, a non-echo campaign
+invalidation closes the open target picker and conceals draft target names (`concealProjections()`) without
+suspending targeting. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
+is ignored (see the refresh churn contract in `docs/hub/realtime-protocol.md`). Peer targeting and pending effects
+render only when their fingerprinted view changes, and refetch on window focus or tab restoration only while
+realtime is not live, after a failed load, or while a draft awaits reconciliation. The coordinator's
+`resyncTick` is the retry clock for failed reads: the sheet's authoritative reconcile, Roll History
+(`onHubResyncTick`), pending effects and peer targeting (`onResyncTick`) and Party Inventory each retry only while
+their own failure or pending flag is set.
 
 Held XPHB Lay on Hands routes the actual feature Use control through an amount prompt and the same singular
 target/owner-consent controller. The visible pre-confirmation copy explains equal HP-point cost and the

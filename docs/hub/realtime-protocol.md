@@ -341,9 +341,12 @@ on every tick, and every consumer answered with a full fan-out of authorization-
 quiet four-hour session produced hundreds of snapshot, party-inventory, transfer, action and projection reads and
 constantly interrupted players. Consumers now follow these rules:
 
-- `resynced` is a retry clock only. Flag-guarded recovery work (a failed DM read-only refetch, a blocked rules or
-  context refresh, pending authoritative reconcile, or a pending campaign-context retry on the DM Screen) may run
-  on it. It never implies new data and must not start a fan-out.
+- `resynced` is a retry clock only. Flag-guarded recovery work may run on it, and only while its failure or
+  pending flag is set: a failed DM read-only refetch, a blocked rules or context refresh, a pending or failed
+  authoritative reconcile, a failed Roll History, pending-effects, outgoing-targeting or Party Inventory read, a
+  targeting draft awaiting authoritative reconciliation, a pending campaign-context retry or failed projection
+  refetch on the DM Screen, and a failed Campaign page live refresh. It never implies new data and must not
+  start a fan-out. A retried reconcile that fails again keeps the error indicator but does not re-toast.
 - Missed events are replayed as ordinary events, so each consumer refetches only the resource those events
   affect: one in-flight read plus one trailing read per resource. A real reconnect (a transition out of and back
   into `live`) and, on the Campaign page, a cursor whose sequence is ahead of the last refreshed sequence still
@@ -355,10 +358,15 @@ constantly interrupted players. Consumers now follow these rules:
   a failed load, and while a targeting draft awaits authoritative reconciliation.
 - A campaign-scope `character.projection.invalidated` follows every character write in the campaign, including
   the viewer's own autosave. On the Character Sheet it is only a metadata-only refetch cue. It does not reload
-  campaign rules or context, and it does not conceal targeting. The viewer's own echo (the actor equals the
-  viewer; the actor is never redacted for the viewer's own writes) is ignored, and Party Inventory refetches in the
-  background without concealing its rendered view. Character-scope invalidations, sharing-policy changes, rules
-  and brew activation, role changes and lifecycle events still conceal synchronously and refetch.
+  campaign rules or context. The server sends the same metadata-free shape for a peer's sharing-policy change, so
+  any campaign-scope invalidation that is not this device's own echo emits `targetingConcealed`: the open
+  peer-target picker closes, draft target names are concealed and earlier target reads are discarded, without
+  suspending targeting authority. An own echo is device-scoped: same actor account *and* this page holds a fresh,
+  unsuperseded editor lease for the open character (`HubHttpCharacterRepository.isLocalCharacterWriter`). A
+  same-account second device or tab without that lease treats the write as foreign and reconciles. Own echoes are
+  ignored entirely, and Party Inventory refetches in the background without concealing its rendered view.
+  Character-scope invalidations, sharing-policy cursor changes, rules and brew activation, role changes and
+  lifecycle events still conceal synchronously and refetch.
 
 Campaign roster consumers coalesce repeated `character.projection.invalidated` events and perform one
 authorization-scoped HTTP fetch. The response **replaces** the previous projection rather than merging with

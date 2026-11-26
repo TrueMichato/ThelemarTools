@@ -197,7 +197,7 @@ edge Compose topology verified locally and deployed on Oracle. Phase 6G currentl
   mutations within Character Sheet invariants without duplicating the sheet's calculation engine.
 - Owned cloud Character Sheets render party inventory as a separate stash section, fetch canonical stacks on
   open/reconnect/relevant events (not on each no-change periodic resync, and without re-rendering an unchanged
-  view), and reconcile affected character truth through the HTTP repository rather
+  view; a failed refetch retries on later resync ticks until it succeeds), and reconcile affected character truth through the HTTP repository rather
   than mutating local state from transfer payloads. Local and signed-out sheets retain the original inventory
   UI and do not install stash listeners or make party-inventory requests.
 - Transfer lifecycle events are restricted to DMs and involved owners, with non-owned endpoint/account
