@@ -166,9 +166,13 @@ metadata fail publication or a newly governed choice rather than being guessed.
 
 Source IDs are case-insensitive after canonicalization. `PHB14`/`PHB2014`, `DMG14`/`DMG2014`, and
 `MM14`/`MM2014` canonicalize to `PHB`, `DMG`, and `MM`; their 2024 counterparts canonicalize to `XPHB`,
-`XDMG`, and `XMM`. TGTT edition aliases canonicalize to `TGTT-2014` or `TGTT-2024`. Repository-bundled
-content listed by the local `homebrew/index.json`, plus generated character-facing crafting data, is part of
-the versioned site catalog. Any other homebrew source is available only when it is in the active immutable
+`XDMG`, and `XMM`. TGTT edition aliases canonicalize to `TGTT-2014` or `TGTT-2024`. Every brew the site serves
+to every visitor through `homebrew/index.json` `toImport`, plus generated character-facing crafting data, is part
+of the versioned site catalog. That includes the repository-bundled local files and the remote
+`raw.githubusercontent.com` URL entries that `BrewUtil` auto-loads (amended 2026-11, see game-day finding
+GD-FIND-015): `npm run gen:hub-content-catalog` fetches the URL entries through a gitignored `.cache/site-brew`
+cache, commits a reduced identity manifest (`server/data/campaign-content-site-brews.json`), and fails rather
+than silently omitting an index entry. Any other homebrew source is available only when it is in the active immutable
 campaign brew bundle, and it is permitted only when its canonical source is also allowed. Personal brew that
 is neither bundled site content nor in that campaign bundle never widens campaign policy.
 
@@ -262,6 +266,11 @@ The boundaries are:
   item preserves its source identity; an unchanged grandfathered identity remains editable, while renaming an
   off-policy custom identity remains a new blocked choice. Custom backgrounds follow the same pre-mutation gate,
   and prose-only equipment-pack entries inherit the pack source rather than inventing a personal source.
+- Player-authored content is not catalog content (amended 2026-11, GD-FIND-015). An item or background that
+  the Character Sheet's custom builders mark `_isCustom: true` with exactly `source: "Custom"` is admitted
+  without source, edition, or catalog checks, because no site or brew catalog can describe it. The exemption is
+  deliberately narrow: classes, subclasses, feats, features, spells, species, and any custom-flagged entity
+  claiming a real or brew source remain fully governed, and unflagged `Custom` content is still unknown.
 - Introducing a new item identity is a governed delta. This includes direct character document patches, DM
   grants/awards, accepted transfers into characters, import adjuncts, batch commands, and stale or bypassed
   clients. It must satisfy the current source/edition policy.
@@ -347,6 +356,12 @@ Findings are sorted by stable kind and UID, capped at ten on server summaries an
 warning. Mutation reports use `blocking`; loaded-character reports use `grandfathered`. The Character Sheet
 turns each finding into actionable safe text explaining that the identity may be kept, used, or removed but
 cannot be added again. The server exposes counts and rule IDs, not character names or authored document text.
+A blocking `CONTENT_POLICY_VIOLATION` rejection returns this report in `details.report` only to the requester
+whose submitted document introduced those identities, so naming them reveals nothing the requester did not
+send and no hidden campaign state. Browser surfaces turn it into a bounded message (first five identities by
+kind, name, and source, then "and N more") with the fix: ask the DM to add the homebrew that provides an unknown
+source to the campaign homebrew, ask the DM to allow a disallowed source/edition/species, or remove or replace
+the content.
 
 ### Version pinning and migration
 

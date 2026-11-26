@@ -11,6 +11,16 @@ Campaign policy has two shared interpretation boundaries:
 - `js/hub/hub-content-policy.js` and `server/src/campaign-content-policy.js` handle source/species/edition identity,
   candidate filtering, admission, and authoritative delta enforcement against the generated site catalog plus the
   active campaign-brew catalog.
+  - The site catalog covers every brew `homebrew/index.json` `toImport` serves to all visitors, including the
+    remote URL entries. `npm run gen:hub-content-catalog` fetches those through a gitignored `.cache/site-brew`
+    cache (`--refresh` re-fetches, `--offline` uses only the cache), prints which entries were fetched or cached,
+    and fails instead of dropping one. The committed `server/data/campaign-content-site-brews.json` manifest keeps
+    the catalog freshness test offline. Personal brew outside the index and the campaign bundle stays unknown.
+  - Player-authored items and backgrounds (`_isCustom: true` with exactly `source: "Custom"`) are admitted
+    without catalog checks; no other kind, and no custom-flagged entity claiming another source, is exempt.
+  - A blocking rejection carries the compliance report in `details.report`. `getCampaignContentViolationMessage`
+    turns it into a bounded user message that names the blocking content and the fix; the Character Sheet and the
+    Hub campaign page both use it.
 
 These evaluators perform no fetch, DOM, storage, or character mutation. Their callers own context loading,
 presentation, transaction locking, and canonical writes.
