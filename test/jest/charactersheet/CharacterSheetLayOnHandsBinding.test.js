@@ -316,3 +316,78 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 		expect(state.toJson()).toEqual(before);
 	});
 });
+
+describe("TGTT Paladin hosting the verbatim XPHB Lay on Hands feature", () => {
+	const brew = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8"));
+	const tgttPaladin = brew.class.find(entry => entry.name === "Paladin");
+
+	function build (cls) {
+		const state = new State();
+		const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+		Object.assign(builder, {
+			_state: state,
+			_page: {getClassFeatures: () => [...data.classFeature, ...(brew.classFeature || [])], getSubclassFeatures: () => []},
+			_selectedClass: cls,
+			_selectedSubclass: null,
+			_selectedSkills: [],
+			_selectedExpertise: [],
+			_selectedWeaponMasteries: [],
+			_selectedClassFeatureLanguages: [],
+			_selectedClassToolProficiencies: [],
+			_getClassFeatureLanguageGrants: () => null,
+		});
+		state.addClass({name: cls.name, source: cls.source, level: 1});
+		builder._applyClassFeatures();
+		return state;
+	}
+
+	it("pins the brew: the TGTT Paladin references the XPHB feature and no TGTT content restates Lay on Hands", () => {
+		expect(tgttPaladin).toMatchObject({source: "TGTT", edition: "one"});
+		expect(tgttPaladin.classFeatures).toContain("Lay on Hands|Paladin|XPHB|1");
+		expect(JSON.stringify(brew).match(/lay on hands/gi)).toHaveLength(1);
+	});
+
+	it("binds one linked pool through the real builder, levels it with class resources and derives the production template", () => {
+		const state = build(tgttPaladin);
+		const {resource, sourceCost} = binding(state, 3);
+		expect(state.getResources().filter(entry => entry.name === "Lay on Hands")).toHaveLength(1);
+		expect(derive(state.toJson(), 3).sourceCost).toEqual(sourceCost);
+		state._data.classes[0].level = 4;
+		ClassUtils.updateClassResources(state, state.getClasses()[0], 4, tgttPaladin);
+		expect(state.getResources().filter(entry => entry.name === "Lay on Hands")).toHaveLength(1);
+		expect(binding(state).resource).toMatchObject({id: resource.id, current: 20, max: 20});
+		expect(derive(state.toJson(), 20).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 20}});
+	});
+
+	it("adopts the name-only pool the builder minted for TGTT Paladins saved before host support", () => {
+		const built = build(tgttPaladin);
+		const {feature, resource} = binding(built);
+		const saved = built.toJson();
+		saved.resources = saved.resources.filter(entry => entry.id !== resource.id);
+		const storedFeature = saved.features.find(entry => entry.id === feature.id);
+		delete storedFeature.resourceId;
+		delete storedFeature.uses;
+		const minting = new State();
+		minting.addClass({name: "Paladin", source: "TGTT", level: 1});
+		const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+		builder._state = minting;
+		builder._addClassResources(tgttPaladin, 1);
+		const pool = minting.toJson().resources.find(entry => entry.name === "Lay on Hands");
+		pool.current = 2;
+		saved.resources.push(pool);
+		expect(() => derive(saved)).toThrow();
+		const loaded = new State();
+		loaded.loadFromJson(saved);
+		expect(binding(loaded).resource).toMatchObject({id: pool.id, current: 2, max: 5});
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
+		expect(derive(loaded.toJson(), 2).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 2}});
+	});
+
+	it.each([["PHB", 1], ["TST", 1], ["TGTT", 2]])("keeps a %s host (Paladin classes: %i) unsupported", (source, count) => {
+		const state = build(tgttPaladin);
+		const json = state.toJson();
+		json.classes[0].source = source;
+		if (count === 2) json.classes.push({name: "Paladin", source: "XPHB", level: 1});
+		expect(() => derive(json)).toThrow();
+	});
+});

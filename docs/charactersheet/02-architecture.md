@@ -358,7 +358,8 @@ an explicit local choice spends only the chosen points and leaves target healing
 Legacy resource reconciliation needs an exact feature-ID link or exact resource `featureRef`; a name alone
 never supplies ownership, except for the exact pool the Sheet minted before the binding existed (sole Paladin,
 sole feature, keys exactly `{id, current, name, max, recharge}`, long rest, `max = 5 × level`), which is adopted
-in place and saved on load via `consumeLayOnHandsBindingRepair()`. Explicit unrelated PHB manual pools are preserved byte-for-byte during new XPHB
+in place and saved on load via `consumeLayOnHandsBindingRepair()`. The host class is a sole XPHB or TGTT
+Paladin (`isReviewedLayOnHandsHostClass`); the TGTT class reuses the verbatim XPHB feature. Explicit unrelated PHB manual pools are preserved byte-for-byte during new XPHB
 acquisition, which creates a distinct resource ID. Anonymous/malformed legacy pools remain unsupported with
 the normal diagnostic. Existing reciprocal links do not permit contradictory resource source/class/UID/brew
 provenance; the server independently rechecks it before proposal and final cost.

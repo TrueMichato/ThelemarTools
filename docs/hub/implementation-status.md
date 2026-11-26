@@ -143,7 +143,10 @@ maximum grows or shrinks. Ambiguous, malformed, innate or contradictory bindings
 diagnostics; no synthetic resource or display-name fallback is introduced. Play-testing found that every XPHB
 Paladin created before A5 carried the Sheet's own name-only pool and so could never propose; the sheet now adopts
 exactly that untouched shape (sole Paladin, sole feature, keys `{id,current,name,max,recharge}`, long rest,
-`max = 5 × level`) and persists the repair on load. Other name-only pools remain unsupported.
+`max = 5 × level`) and persists the repair on load. Other name-only pools remain unsupported. The same finding
+showed TGTT Paladins (which reference the verbatim XPHB feature) could never bind; `isReviewedLayOnHandsHostClass`
+now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2014) Lay on Hands, which also cures
+disease/poison, stays outside this template.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with

@@ -5,7 +5,7 @@
 
 import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
-import {hasReviewedLayOnHandsResourceProvenance} from "../hub/hub-lay-on-hands.js";
+import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
 import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
@@ -42537,7 +42537,7 @@ class CharacterSheetState {
 			if (!quiet) console.warn("[CharSheet State] Unsupported XPHB Lay on Hands binding:", reason);
 			return null;
 		};
-		const classes = this._data.classes.filter(cls => cls.name?.toLowerCase() === "paladin" && cls.source === "XPHB");
+		const classes = this._data.classes.filter(isReviewedLayOnHandsHostClass);
 		if (features.length !== 1 || classes.length !== 1 || !Number.isSafeInteger(classes[0].level) || classes[0].level < 1 || classes[0].level > 20) {
 			return unsupported("Exact unique XPHB feature and Paladin class evidence is required.");
 		}

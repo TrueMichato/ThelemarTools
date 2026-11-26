@@ -310,6 +310,24 @@ for (const backend of ["memory", "postgres"]) {
 			expect((await ctx.pRead(ctx.sourceOwner)).revision).toBe(source.revision);
 		});
 
+		it.each(["TGTT", "PHB"])("Lay on Hands hosted by a %s Paladin class binds only for the reviewed TGTT host", async host => {
+			const data = acquiredLayOnHandsData();
+			data.classes[0].source = host;
+			const ctx = await pFixture(store, layOnHands, {sourceData: data});
+			const before = await ctx.pRead(ctx.sourceOwner);
+			if (host === "PHB") {
+				await expect(ctx.pPropose()).rejects.toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE"});
+				expect(await ctx.pRead(ctx.sourceOwner)).toEqual(before);
+				return;
+			}
+			const proposed = await ctx.pPropose();
+			const result = await ctx.pRespond({operationId: proposed.operation.operationId});
+			expect(result.operation.status).toBe("applied");
+			const pool = (await ctx.pRead(ctx.sourceOwner)).data.resources.find(resource => resource.featureRef?.uid === "lay on hands|xphb");
+			expect(pool).toMatchObject({current: 1, max: 5});
+			expect((await ctx.pRead(ctx.ownerA, ctx.targets[0])).data.hp.current).toBe(9);
+		});
+
 		it("Lay on Hands fails atomically when its ordinary linked pool becomes unavailable before consent finalizes", async () => {
 			const ctx = await pFixture(store, layOnHands, {sourceData: acquiredLayOnHandsData()});
 			const proposed = await ctx.pPropose();

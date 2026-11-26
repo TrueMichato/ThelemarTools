@@ -14,7 +14,7 @@ import {
 	MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION,
 } from "../../js/hub/hub-multi-target-operations.js";
 import {isReviewedHealingWordSpellRecord, REVIEWED_HEALING_WORD_SPELLS} from "../../js/hub/hub-healing-word-spells.js";
-import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsFeature, REVIEWED_LAY_ON_HANDS} from "../../js/hub/hub-lay-on-hands.js";
+import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsFeature, isReviewedLayOnHandsHostClass, REVIEWED_LAY_ON_HANDS} from "../../js/hub/hub-lay-on-hands.js";
 
 const MAX_IDENTITY_LENGTH = 200;
 const MAX_TEMPLATE_ID_LENGTH = 120;
@@ -257,9 +257,7 @@ function getHealingWordTemplate (definition) {
 function getLayOnHandsBinding (character) {
 	const data = character?.data;
 	const fail = () => { throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404}); };
-	const classes = (Array.isArray(data?.classes) ? data.classes : []).filter(cls =>
-		String(cls?.name || "").trim().toLowerCase() === "paladin" && cls.source === "XPHB",
-	);
+	const classes = (Array.isArray(data?.classes) ? data.classes : []).filter(isReviewedLayOnHandsHostClass);
 	const features = (Array.isArray(data?.features) ? data.features : []).filter(isReviewedLayOnHandsFeature);
 	if (classes.length !== 1 || features.length !== 1 || !Number.isSafeInteger(classes[0].level) || classes[0].level < 1 || classes[0].level > 20) fail();
 	const [feature] = features;

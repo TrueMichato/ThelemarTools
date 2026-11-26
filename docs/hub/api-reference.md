@@ -423,11 +423,13 @@ The heal-only production template uses `lay on hands|xphb`, version `xphb-2024-v
 remaining pool (at most 100). The server selects the actual persisted `feature_use` resource identity; the
 caller cannot supply a resource ID. One exact XPHB Paladin feature and one ordinary resource must link
 reciprocally, with unique canonical IDs, matching current/max mirrors, long-rest recovery and a maximum of
-five times the actual XPHB Paladin level. Duplicate, ambiguous, innate, brew, stale or contradictory bindings
+five times the actual Paladin level. The host class is exactly one Paladin with class source `XPHB` or `TGTT`:
+the checked-in Traveler's Guide to Thelemar Paladin lists the verbatim `Lay on Hands|Paladin|XPHB|1` feature and
+no TGTT content restates it (pinned by a Jest data test). PHB and any other host remain unsupported. Duplicate, ambiguous, innate, brew, stale or contradictory bindings
 fail closed. Ordinary acquisition, load/save, level-up/down/respec, rest and parser recalculation preserve IDs
 and spent points. Safe legacy repair requires exact feature-ID ownership or an exact source-qualified
 resource `featureRef`, not a shared display name. The one exception is the pool this Sheet itself minted
-before the binding existed: a sole Paladin class (XPHB), one Lay on Hands feature, and exactly one resource
+before the binding existed: a sole Paladin class (XPHB or TGTT host), one Lay on Hands feature, and exactly one resource
 whose keys are exactly `{id, current, name: "Lay on Hands", max, recharge: "long"}` with `max` equal to five
 times the actual level is adopted in place, keeping its ID and spent points. Any extra key (`source`,
 `description`, links), a stale maximum, a second Paladin class or a second such pool leaves it unsupported.
