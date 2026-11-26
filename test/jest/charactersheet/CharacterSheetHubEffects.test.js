@@ -146,6 +146,24 @@ describe("Character Sheet Hub effect controls", () => {
 			expect(buildCard).not.toHaveBeenCalled();
 		});
 
+		it("retries a failed load on resync ticks only until it succeeds", async () => {
+			api.pListCharacterPendingActions.mockRejectedValueOnce(new Error("offline"));
+			controller.activate({characterId: "character-1"});
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			api.pListCharacterPendingActions.mockImplementation(async () => [makeAction()]);
+			const before = api.pListCharacterPendingActions.mock.calls.length;
+
+			controller.onResyncTick?.();
+			await pFlush();
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(before + 1);
+			for (let i = 0; i < 3; i++) {
+				controller.onResyncTick();
+				await pFlush();
+			}
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(before + 1);
+		});
+
 		it("still refetches on focus after a failed load and rebuilds only when requests change", async () => {
 			api.pListCharacterPendingActions.mockRejectedValueOnce(new Error("offline"));
 			controller.activate({characterId: "character-1"});

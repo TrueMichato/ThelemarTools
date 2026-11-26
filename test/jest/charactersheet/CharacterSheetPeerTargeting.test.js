@@ -901,6 +901,52 @@ describe("Character Sheet peer targeting", () => {
 		});
 	});
 
+	describe("resync tick retries", () => {
+		it("retries a failed outgoing-actions load on resync ticks only until it loads", async () => {
+			await pFlush();
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			for (let i = 0; i < 3; i++) controller.onResyncTick?.();
+			await pFlush();
+			const settled = api.pListCharacterOutgoingActions.mock.calls.length;
+			api.pListCharacterOutgoingActions.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+			await controller.pRefresh();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(settled + 1);
+
+			controller.onResyncTick();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(settled + 2);
+			for (let i = 0; i < 3; i++) controller.onResyncTick();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(settled + 2);
+		});
+
+		it("keeps reconciling a definitive proposal on resync ticks until authority recovery succeeds", async () => {
+			await pFlush();
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			const commandIds = ["command-1", "command-2"];
+			controller._fnCreateId = jest.fn(() => commandIds.shift());
+			api.pCreatePeerAction
+				.mockRejectedValueOnce(Object.assign(new Error("response lost"), {code: "NETWORK_UNAVAILABLE"}))
+				.mockRejectedValueOnce(Object.assign(new Error("rules changed"), {code: "POLICY_VERSION_STALE"}));
+			const request = {spell: {name: "Cure Wounds", source: "XPHB", level: 1}, selectedSlot: {level: 1}};
+			await controller.pMaybeProposeSpell(request);
+			api.pListCharacterOutgoingActions.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+			await controller.pMaybeProposeSpell(request);
+			expect(controller._hasDraftAwaitingAuthoritativeReconciliation()).toBe(true);
+
+			controller.onResyncTick?.();
+			await pFlush();
+			await pFlush();
+			expect(controller._drafts.size).toBe(0);
+			const reads = api.pListCharacterOutgoingActions.mock.calls.length;
+			for (let i = 0; i < 3; i++) controller.onResyncTick();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads);
+		});
+	});
+
 	describe("peer projection concealment", () => {
 		const CURE_WOUNDS = {spell: {id: "spell-1", name: "Cure Wounds", source: "PHB", level: 1}, selectedSlot: {level: 1, current: 1}};
 

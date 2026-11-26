@@ -271,6 +271,7 @@ export class CharacterSheetPartyInventory {
 		this._isLoading = false;
 		this._isSubmitting = false;
 		this._refreshFlags = {character: false, party: false};
+		this._failedRefreshFlags = {character: false, party: false};
 		this._refreshPromise = null;
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
@@ -300,6 +301,7 @@ export class CharacterSheetPartyInventory {
 				else this._onVisibilityChanged({isAuthorityChanged: true});
 			}),
 			this._realtime.on("connectionState", state => this._onConnectionState(state)),
+			this._realtime.on("resyncTick", () => this._onResyncTick()),
 		);
 	}
 
@@ -390,6 +392,7 @@ export class CharacterSheetPartyInventory {
 		this._tokenByItemKey.clear();
 		this._seenEventKeys.clear();
 		this._refreshFlags = {character: false, party: false};
+		this._failedRefreshFlags = {character: false, party: false};
 		this._refreshPromise = null;
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
@@ -728,6 +731,14 @@ export class CharacterSheetPartyInventory {
 		});
 	}
 
+	/** Realtime resync clock: retries only a refresh that failed, never a healthy view. */
+	_onResyncTick () {
+		const active = this._active;
+		if (!active?.isOwner || this._connectionState !== "live" || this._refreshPromise?.active === active) return;
+		const {character, party} = this._failedRefreshFlags;
+		if (character || party) this._scheduleRefresh({character, party});
+	}
+
 	_onConnectionState (state) {
 		if (!this._active) return;
 		const previousState = this._connectionState;
@@ -829,18 +840,23 @@ export class CharacterSheetPartyInventory {
 			) {
 				const flags = this._refreshFlags;
 				this._refreshFlags = {character: false, party: false};
-				const tasks = [];
-				if (flags.character) {
-					tasks.push(this._pReconcileCharacter(active)
-						.then(result => {
-							const isReconciled = ["reconciled", "stale", "unchanged"].includes(result?.status);
-							hasCharacterRefresh ||= isReconciled;
-							return isReconciled;
-						})
-						.catch(() => false));
+				const [isCharacterOk, isPartyOk] = await Promise.all([
+					flags.character
+						? this._pReconcileCharacter(active)
+							.then(result => {
+								const isReconciled = ["reconciled", "stale", "unchanged"].includes(result?.status);
+								hasCharacterRefresh ||= isReconciled;
+								return isReconciled;
+							})
+							.catch(() => false)
+						: null,
+					flags.party ? this._pRefreshParty(active).catch(() => false) : null,
+				]);
+				if (this._isCurrent(active)) {
+					if (flags.character) this._failedRefreshFlags.character = !isCharacterOk;
+					if (flags.party) this._failedRefreshFlags.party = !isPartyOk;
 				}
-				if (flags.party) tasks.push(this._pRefreshParty(active).catch(() => false));
-				if ((await Promise.all(tasks)).some(result => !result)) isSuccessful = false;
+				if ((flags.character && !isCharacterOk) || (flags.party && !isPartyOk)) isSuccessful = false;
 			}
 			if (isSuccessful && hasCharacterRefresh) this._settleAcknowledgedAuthorityDraft(active);
 			return isSuccessful;

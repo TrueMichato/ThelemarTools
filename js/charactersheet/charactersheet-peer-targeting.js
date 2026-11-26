@@ -91,6 +91,7 @@ export class CharacterSheetPeerTargeting {
 		this._isAuthorityRevalidating = false;
 		this._isLoading = false;
 		this._loadError = null;
+		this._isRefreshFailed = false;
 		this._definitiveRecoveryPromise = null;
 		this._cancelTargetPicker = null;
 		this._connectionState = null;
@@ -160,6 +161,7 @@ export class CharacterSheetPeerTargeting {
 		this._refreshSequence++;
 		this._isLoading = false;
 		this._loadError = null;
+		this._isRefreshFailed = false;
 		this._render();
 		return true;
 	}
@@ -195,6 +197,7 @@ export class CharacterSheetPeerTargeting {
 		this._isLoading = false;
 		this._loadError = null;
 		this._definitiveRecoveryPromise = null;
+		this._isRefreshFailed = false;
 		this._render();
 	}
 
@@ -208,6 +211,19 @@ export class CharacterSheetPeerTargeting {
 		return this._connectionState !== "live"
 			|| !!this._loadError
 			|| this._hasDraftAwaitingAuthoritativeReconciliation();
+	}
+
+	/**
+	 * Realtime resync clock: retries only a failed outgoing read or a proposal still awaiting authoritative
+	 * reconciliation, never a healthy view.
+	 */
+	onResyncTick () {
+		if (
+			this._connectionState !== "live" || !this._characterId || this._isSuspended
+			|| this._membershipRole !== "player" || this._isLoading || this._definitiveRecoveryPromise
+			|| !(this._isRefreshFailed || this._hasDraftAwaitingAuthoritativeReconciliation())
+		) return;
+		void this.pRefresh();
 	}
 
 	onConnectionState (state) {
@@ -472,6 +488,7 @@ export class CharacterSheetPeerTargeting {
 				.concat(multi.filter(operation => operation.sourceCharacterId === token.characterId).map(operation => this._normalizeMultiOutgoing(operation)).filter(Boolean));
 			this._outgoing = new Map(outgoing.map(action => [action.actionId, action]));
 			this._isAuthorityRevalidating = false;
+			this._isRefreshFailed = false;
 			return true;
 		} catch (error) {
 			if (!this._isRefreshCurrent(token)) return false;
@@ -484,6 +501,7 @@ export class CharacterSheetPeerTargeting {
 				return false;
 			}
 			this._loadError = _getSafeError(error);
+			this._isRefreshFailed = true;
 			return false;
 		} finally {
 			if (this._isRefreshCurrent(token)) {

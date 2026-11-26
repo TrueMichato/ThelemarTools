@@ -74,6 +74,24 @@ describe("Campaign Sheet retained roll history", () => {
 		expect(sheet._saveCurrentCharacter).not.toHaveBeenCalled();
 	});
 
+	it("retries a failed history read on resync ticks only until it loads", async () => {
+		await history.activateHubScope(scope);
+		history.onHubConnectionState({state: "live"});
+		await flush();
+		for (let i = 0; i < 3; i++) history.onHubResyncTick?.();
+		await flush();
+		const settledCalls = api.pListCharacterRollHistory.mock.calls.length;
+		api.pListCharacterRollHistory.mockRejectedValueOnce(new Error("Network unavailable"));
+		await history.pRefreshHubHistory();
+		expect(api.pListCharacterRollHistory).toHaveBeenCalledTimes(settledCalls + 1);
+		history.onHubResyncTick();
+		await flush();
+		expect(api.pListCharacterRollHistory).toHaveBeenCalledTimes(settledCalls + 2);
+		for (let i = 0; i < 3; i++) history.onHubResyncTick();
+		await flush();
+		expect(api.pListCharacterRollHistory).toHaveBeenCalledTimes(settledCalls + 2);
+	});
+
 	it("replaces an old HTTP snapshot while retaining socket rolls newer than its high-water boundary", async () => {
 		await history.activateHubScope(scope);
 		const read = deferred();

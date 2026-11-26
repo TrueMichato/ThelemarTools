@@ -47,6 +47,7 @@ export class CharacterSheetRollHistory {
 		this._hubReadGeneration = 0;
 		this._hubReadAbort = null;
 		this._hubHistoryError = "";
+		this._isHubHistoryRefreshFailed = false;
 		this._hubRecoveryError = "";
 		this._isHubLoading = false;
 		this._isHubConnected = false;
@@ -319,11 +320,15 @@ export class CharacterSheetRollHistory {
 			}
 			this._isHubAuthorityInvalid = false;
 			this._hubHistoryError = "";
+			this._isHubHistoryRefreshFailed = false;
 			this._syncHubRows();
 			return true;
 		} catch (error) {
 			if (!this._isHubScopeCurrent(scope, generation) || readGeneration !== this._hubReadGeneration) return false;
-			if (!this._handleHubReadAccessError(error)) this._hubHistoryError = `${error.message || "Roll History could not be loaded."} Refresh history to try again; existing sends are unchanged.`;
+			if (!this._handleHubReadAccessError(error)) {
+				this._hubHistoryError = `${error.message || "Roll History could not be loaded."} Refresh history to try again; existing sends are unchanged.`;
+				this._isHubHistoryRefreshFailed = true;
+			}
 			return false;
 		} finally {
 			if (this._isHubScopeCurrent(scope, generation) && readGeneration === this._hubReadGeneration) {
@@ -388,6 +393,15 @@ export class CharacterSheetRollHistory {
 			pending.syncError = "Campaign permissions changed. Refresh history before checking this roll.";
 		}
 		this._syncHubRows();
+		void this.pRefreshHubHistory();
+	}
+
+	/** Realtime resync clock: retries only a history read that failed, never a healthy one. */
+	onHubResyncTick () {
+		if (
+			!this._isCampaign() || !this._isHubConnected || !this._hubScope
+			|| this._isHubLoading || !this._isHubHistoryRefreshFailed
+		) return;
 		void this.pRefreshHubHistory();
 	}
 
@@ -522,6 +536,7 @@ export class CharacterSheetRollHistory {
 		this._isHubAuthorityInvalid = false;
 		this._isHubAuthorityRefreshRequired = false;
 		this._hubHistoryError = "";
+		this._isHubHistoryRefreshFailed = false;
 		this._hubRecoveryError = "";
 		this._pendingHubRolls.clear();
 		this._hubEvents.clear();

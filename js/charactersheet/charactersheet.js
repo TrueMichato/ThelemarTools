@@ -156,6 +156,7 @@ class CharacterSheetPage {
 		this._isHubReadOnlyRefreshRequired = false;
 		this._hubAuthoritativeReconcileRequest = null;
 		this._hubAuthoritativeReconcilePromise = null;
+		this._hubAuthoritativeReconcileFailedCharacterId = null;
 		this._isHubAuthoritativeReconcileScheduled = false;
 		this._isHubCharacterConflictPromptOpen = false;
 		this._isAuthorityNavigationPending = false;
@@ -396,6 +397,7 @@ class CharacterSheetPage {
 	_fenceHubGeneration () {
 		this._hubRealtimeGeneration++;
 		this._hubAuthoritativeReconcileRequest = null;
+		this._hubAuthoritativeReconcileFailedCharacterId = null;
 		this._hubReadOnlyRefreshRequest = null;
 		this._isHubReadOnlyRefreshRequired = false;
 		this._rollHistory?.onHubConnectionState?.({state: "suspended"});
@@ -778,12 +780,25 @@ class CharacterSheetPage {
 		if (
 			this._currentCharacterId
 			&& this._isHubOperationAuthorityReady()
-			&& this._characterRepository.getPendingRecovery?.(this._currentCharacterId)
+			&& (
+				this._characterRepository.getPendingRecovery?.(this._currentCharacterId)
+				// A failed reconcile of a newer foreign revision is not re-announced by a quiet cursor.
+				|| this._hubAuthoritativeReconcileFailedCharacterId === this._currentCharacterId
+			)
+			&& !(isResyncTick && this._hubAuthoritativeReconcilePromise)
 		) this._scheduleHubAuthoritativeReconcile({characterId: this._currentCharacterId});
 	}
 
+	/**
+	 * A quiet resync no longer re-announces "live" or the cursor, so it is the retry clock for each module's
+	 * failed or unconfirmed read. Every hook is a no-op unless that module has something to retry.
+	 */
 	_onHubRealtimeResyncTick () {
+		if (this._isHubLiveTransitionRetryPending) return;
 		this._runHubLiveRetries({isResyncTick: true});
+		this._rollHistory?.onHubResyncTick?.();
+		this._hubEffects?.onResyncTick?.();
+		if (!this.isCurrentCharacterReadOnly?.()) this._peerTargeting?.onResyncTick?.();
 	}
 
 	_onHubRealtimeConnectionState (state) {
@@ -1517,6 +1532,8 @@ class CharacterSheetPage {
 		}).catch(error => ({status: "failed", error}));
 		if (!fnIsCurrent()) return false;
 
+		const isRetryOfFailedReconcile = this._hubAuthoritativeReconcileFailedCharacterId === characterId;
+		this._hubAuthoritativeReconcileFailedCharacterId = result?.status === "failed" ? characterId : null;
 		switch (result?.status) {
 			case "reconciled":
 				this._renderCharacter();
@@ -1535,8 +1552,13 @@ class CharacterSheetPage {
 				if (this._handleTerminalCharacterCampaignAccessError?.({
 					error: result.error,
 					characterId,
-				})) return false;
+				})) {
+					this._hubAuthoritativeReconcileFailedCharacterId = null;
+					return false;
+				}
 				this._updateSaveIndicator("error");
+				// Resync ticks keep retrying quietly; one toast per failure episode is enough.
+				if (isRetryOfFailedReconcile) return false;
 				JqueryUtil.doToast({
 					type: "danger",
 					content: `Could not reconcile this character with the campaign server. Your local copy was preserved; retry or export it before reloading.`,

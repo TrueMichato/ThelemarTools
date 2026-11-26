@@ -275,6 +275,25 @@ describe("Character Sheet party inventory", () => {
 				expect(getCounts()).toEqual({party: 0, snapshot: 0, transfers: 0, renders: 0});
 			});
 
+			it("retries a failed background refetch on resync ticks only until it succeeds", async () => {
+				listeners.get("connectionState")({state: "live"});
+				await flush();
+				for (let i = 0; i < 3; ++i) listeners.get("resyncTick")?.({isBaseline: false, isCursorChanged: false});
+				await flush();
+				const settled = getCounts().party;
+				api.pGetPartyInventory.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+				invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 50});
+				await flush();
+				expect(getCounts().party).toBe(settled + 1);
+
+				listeners.get("resyncTick")({isBaseline: false, isCursorChanged: false});
+				await flush();
+				expect(getCounts().party).toBe(settled + 2);
+				for (let i = 0; i < 3; ++i) listeners.get("resyncTick")({isBaseline: false, isCursorChanged: false});
+				await flush();
+				expect(getCounts().party).toBe(settled + 2);
+			});
+
 			it("coalesces a burst of foreign invalidations into one background refetch that keeps transfers visible", async () => {
 				transfers = [{id: "incoming-1", status: "reserved", targetKind: "character", targetId: "character-1", payload: {}}];
 				controller._incomingTransfers = structuredClone(transfers);

@@ -2767,6 +2767,48 @@ describe("Character Sheet Hub refresh churn", () => {
 		});
 	});
 
+	it("retries a failed foreign-revision reconcile on resync ticks until it converges, then stops", async () => {
+		const h = await pMakeChurnHarness();
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 7, max: 44, temp: 0}}, 2);
+		h.api.pGetCharacter
+			.mockImplementationOnce(async () => { throw new Error("Network unavailable"); })
+			.mockImplementationOnce(async () => { throw new Error("Network unavailable"); });
+		h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: "account-2"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect(h.state.toJson().hp.current).toBe(30);
+		const toastsAfterFailure = h.toasts.length;
+		expect(toastsAfterFailure).toBeGreaterThan(0);
+		const tick = async () => {
+			h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 11});
+			await pFlush();
+			await pFlush();
+			await h.host._hubAuthoritativeReconcilePromise;
+		};
+		await tick();
+		expect(h.state.toJson().hp.current).toBe(30);
+		// A quiet retry that fails again does not re-toast the player every resync.
+		expect(h.toasts).toHaveLength(toastsAfterFailure);
+		await tick();
+		expect(h.state.toJson().hp.current).toBe(7);
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(3);
+		for (let i = 0; i < 3; i++) await tick();
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(3);
+		expect(h.host._renderCount).toBe(1);
+	});
+
+	it("forwards resync ticks to the roll history, hub effects and peer targeting retry hooks", async () => {
+		const h = await pMakeChurnHarness();
+		h.host._rollHistory = {onHubResyncTick: jest.fn()};
+		h.hubEffects.onResyncTick = jest.fn();
+		h.peerTargeting.onResyncTick = jest.fn();
+		h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
+		expect(h.host._rollHistory.onHubResyncTick).toHaveBeenCalledTimes(1);
+		expect(h.hubEffects.onResyncTick).toHaveBeenCalledTimes(1);
+		expect(h.peerTargeting.onResyncTick).toHaveBeenCalledTimes(1);
+	});
+
 	it("converges a foreign write burst through one in-flight plus one trailing read without a context reload", async () => {
 		const h = await pMakeChurnHarness();
 		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 12, max: 44, temp: 0}}, 2);

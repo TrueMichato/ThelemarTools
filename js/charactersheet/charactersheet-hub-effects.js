@@ -227,6 +227,15 @@ export class CharacterSheetHubEffects {
 		return this._connectionState !== "live" || !this._isAuthorized || !!this._loadError;
 	}
 
+	/** Realtime resync clock: retries only a failed load while live, never a healthy view. */
+	onResyncTick () {
+		if (
+			!this._characterId || this._isCapabilityRevoked || this._connectionState !== "live"
+			|| !this._loadError || this._pRefreshActive
+		) return;
+		void this.pRefresh();
+	}
+
 	onConnectionState (state) {
 		this._connectionState = state?.state ?? null;
 		if (["access_lost", "closed"].includes(state?.state)) {
