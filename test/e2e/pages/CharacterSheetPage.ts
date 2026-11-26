@@ -226,7 +226,8 @@ export class CharacterSheetPage {
 					unsubscribe?.();
 					reject(new Error("Timed out waiting for Character Sheet realtime resync."));
 				}, 15_000);
-				const unsubscribe = client.on("cursor", () => {
+				// A no-op resync no longer re-emits "cursor"; "resynced" fires for every completed resync.
+				const unsubscribe = client.on("resynced", () => {
 					clearTimeout(timer);
 					unsubscribe();
 					resolve();
