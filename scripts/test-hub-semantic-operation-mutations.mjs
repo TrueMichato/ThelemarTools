@@ -323,6 +323,8 @@ async function copyTree (root) {
 	await fs.mkdir(path.join(root, "data/spells"), {recursive: true});
 	await fs.mkdir(path.join(root, "data/class"), {recursive: true});
 	await fs.copyFile(path.join(ROOT, "data/class/class-paladin.json"), path.join(root, "data/class/class-paladin.json"));
+	await fs.mkdir(path.join(root, "homebrew"), {recursive: true});
+	await fs.copyFile(path.join(ROOT, "homebrew/TravelersGuidetoThelemar.json"), path.join(root, "homebrew/TravelersGuidetoThelemar.json"));
 	for (const source of ["phb", "xphb"]) {
 		await fs.copyFile(path.join(ROOT, `data/spells/spells-${source}.json`), path.join(root, `data/spells/spells-${source}.json`));
 	}
