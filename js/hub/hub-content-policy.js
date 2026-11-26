@@ -178,6 +178,22 @@ export function isCampaignContentPolicyRestrictive (policy) {
 		|| normalized.editions.length !== CAMPAIGN_CONTENT_EDITIONS.length;
 }
 
+export const CAMPAIGN_PLAYER_AUTHORED_SOURCE = "Custom";
+const _PLAYER_AUTHORED_KINDS = new Set(["item", "background"]);
+
+/**
+ * Player-authored custom items and backgrounds (the Character Sheet's custom-item and custom-background builders)
+ * carry `source: "Custom"` and `_isCustom: true`. They are not book or brew content, so the site/brew source
+ * catalog cannot govern them. The exemption is deliberately narrow: every other kind, and any custom-flagged
+ * entity claiming a real source, still goes through the full catalog and policy checks.
+ */
+export function isCampaignPlayerAuthoredContent (entity, kind) {
+	return _PLAYER_AUTHORED_KINDS.has(kind)
+		&& entity?._isCustom === true
+		&& typeof entity.source === "string"
+		&& entity.source.trim() === CAMPAIGN_PLAYER_AUTHORED_SOURCE;
+}
+
 export function evaluateCampaignContentEntity ({
 	contentPolicy,
 	entity,
@@ -188,6 +204,18 @@ export function evaluateCampaignContentEntity ({
 }) {
 	const policy = getCampaignContentPolicy({contentPolicy});
 	const resolvedKind = kind || inferCampaignContentKind(entity);
+	if (isCampaignPlayerAuthoredContent(entity, resolvedKind)) {
+		return {
+			isAllowed: true,
+			entity: {
+				uid: getCampaignEntityUid(entity),
+				source: CAMPAIGN_PLAYER_AUTHORED_SOURCE,
+				edition: getCampaignEntityEdition(entity),
+				kind: resolvedKind,
+			},
+			violations: [],
+		};
+	}
 	const rawSource = canonicalizeCampaignSourceId(resolvedKind === "species" ? entity?._baseSource || entity?.source : entity?.source);
 	const source = getKnownCanonical(rawSource, availableSources) || rawSource;
 	const normalizedEntity = resolvedKind === "species"

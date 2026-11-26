@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import {existsSync} from "node:fs";
+import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
 
 import {
 	canonicalizeCampaignSourceId,
@@ -9,10 +12,16 @@ import {
 } from "../../../js/hub/hub-content-policy.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {
+	getSiteBrewCatalogDocument,
+	getSiteBrewIndexEntries,
 	pBuildCampaignContentSiteCatalog,
 	pGetCampaignContentCatalog,
 } from "../../../server/src/campaign-content-policy.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
+
+const SITE_BREW_MANIFEST_PATH = fileURLToPath(new URL("../../../server/data/campaign-content-site-brews.json", import.meta.url));
+const SITE_BREW_INDEX_PATH = fileURLToPath(new URL("../../../homebrew/index.json", import.meta.url));
+const SITE_BREW_CACHE_DIR = fileURLToPath(new URL("../../../.cache/site-brew", import.meta.url));
 
 const AVAILABLE_SOURCES = ["PHB", "XPHB", "DMG", "CMP"];
 const AVAILABLE_SPECIES = ["Human|PHB", "Elf (High)|PHB", "Elf (High)|XPHB", "Elf|XPHB", "Firbolg|CMP"];
@@ -262,11 +271,76 @@ describe("Campaign content policy evaluator", () => {
 		]));
 	});
 
+	it("admits only player-authored custom items and backgrounds outside the source catalog", () => {
+		const restrictive = getContentPolicy({sources: ["PHB"], species: ["Human|PHB"], editions: ["2014"]});
+		for (const contentPolicy of [getContentPolicy({sources: [], editions: ["2014", "2024"]}), restrictive]) {
+			const report = getCharacterCampaignContentMutationCompliance({
+				contentPolicy,
+				before: {},
+				after: {
+					background: {name: "My Backstory", source: "Custom", _isCustom: true},
+					inventory: [{id: "locket", item: {name: "Grandma's Locket", source: "Custom", _isCustom: true, type: "gear"}, quantity: 1}],
+				},
+				availableSources: AVAILABLE_SOURCES,
+				availableSpecies: AVAILABLE_SPECIES,
+			});
+			expect(report.total).toBe(0);
+		}
+
+		const governed = getCharacterCampaignContentMutationCompliance({
+			contentPolicy: getContentPolicy({sources: [], editions: ["2014", "2024"]}),
+			before: {},
+			after: {
+				race: {name: "Custom folk", source: "Custom", _isCustom: true},
+				classes: [{name: "Custom class", source: "Custom", _isCustom: true, subclass: {name: "Custom path", source: "Custom", _isCustom: true}}],
+				feats: [{name: "Custom feat", source: "Custom", _isCustom: true}],
+				spellcasting: {spellsKnown: [{name: "Custom spell", source: "Custom", _isCustom: true}]},
+				features: [{name: "Custom feature", source: "Custom", _isCustom: true}],
+				background: {name: "Unmarked custom", source: "Custom"},
+				inventory: [
+					{id: "spoof", item: {name: "Spoofed", source: "PERSONAL", _isCustom: true}, quantity: 1},
+					{id: "unmarked", item: {name: "Unmarked", source: "Custom"}, quantity: 1},
+				],
+			},
+			availableSources: AVAILABLE_SOURCES,
+			availableSpecies: AVAILABLE_SPECIES,
+			limit: 100,
+		});
+		expect(new Set(governed.findings.map(finding => finding.entity.kind))).toEqual(new Set([
+			"species",
+			"class",
+			"subclass",
+			"feat",
+			"spell",
+			"content",
+			"background",
+			"item",
+		]));
+		expect(governed.findings.filter(finding => finding.code === "CONTENT_SOURCE_UNKNOWN").map(finding => finding.entity.uid))
+			.toEqual(expect.arrayContaining(["Spoofed|PERSONAL", "Unmarked|Custom", "Unmarked custom|Custom"]));
+	});
+
 	it("includes active campaign brew sources and merged species variants in the publication catalog", async () => {
 		const generated = await pGetCampaignContentCatalog();
 		expect(generated).toEqual(await pBuildCampaignContentSiteCatalog());
 		expect(generated.sources).toEqual(expect.arrayContaining(["COMCRAF", "Arcadia11", "CaBoMP", "TGTT", "TGTT-2024"]));
 		expect(generated.species).toContain("Nyuidj|TGTT");
+		expect(generated.sources).toEqual(expect.arrayContaining([
+			"BH2022",
+			"ValdaPlayerPack",
+			"GrimHollowPG24",
+			"GrimHollowCG24",
+			"HumblewoodCampaignSetting",
+		]));
+		expect(generated.species).toEqual(expect.arrayContaining([
+			"Human|PHB",
+			"Mandrake|ValdaPlayerPack",
+			"Cervan|HumblewoodCampaignSetting",
+		]));
+		expect(generated.sourceEditions).toEqual(expect.objectContaining({
+			ValdaPlayerPack: "2024",
+			GrimHollowPG24: "2024",
+		}));
 		expect(generated.sourceEditions).toEqual(expect.objectContaining({
 			COMCRAF: "2014",
 			Arcadia11: "2014",
@@ -325,6 +399,70 @@ describe("Campaign content policy evaluator", () => {
 				],
 			},
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
+	});
+
+	it("builds the site catalog from every served site-index brew and fails loudly when the manifest is stale", async () => {
+		const manifest = JSON.parse(await readFile(SITE_BREW_MANIFEST_PATH, "utf8"));
+		const index = JSON.parse(await readFile(SITE_BREW_INDEX_PATH, "utf8"));
+		const entries = getSiteBrewIndexEntries(index);
+		expect(entries.filter(entry => entry.kind === "url").map(entry => entry.url))
+			.toEqual(manifest.brews.map(brew => brew.url));
+		expect(entries.map(entry => entry.kind === "url" ? entry.url : entry.name)).toEqual(index.toImport);
+
+		const stale = structuredClone(manifest);
+		const [dropped] = stale.brews.splice(0, 1);
+		await expect(pBuildCampaignContentSiteCatalog({siteBrewManifest: stale}))
+			.rejects.toThrow(`missing: ${dropped.url}`);
+		expect(() => getSiteBrewIndexEntries({toImport: ["http://example.com/brew.json"]})).toThrow(/toImport\[0\]/);
+		expect(() => getSiteBrewIndexEntries({toImport: ["../outside.json"]})).toThrow(/toImport\[0\]/);
+
+		// A developer cache (gitignored, never required in CI) must reduce to exactly the committed manifest entry.
+		for (const brew of manifest.brews) {
+			const cachePath = `${SITE_BREW_CACHE_DIR}/${crypto.createHash("sha256").update(brew.url).digest("hex").slice(0, 16)}.json`;
+			if (!existsSync(cachePath)) continue;
+			const text = await readFile(cachePath, "utf8");
+			if (crypto.createHash("sha256").update(text).digest("hex") !== brew.sha256) continue;
+			expect(getSiteBrewCatalogDocument(JSON.parse(text))).toEqual(brew.document);
+		}
+	});
+
+	it("reduces a served brew to a catalog-equivalent manifest document", async () => {
+		const document = {
+			_meta: {
+				edition: "one",
+				sources: [{json: "SBR", abbreviation: "SBR", full: "Site brew", authors: ["A"]}],
+			},
+			spell: [{name: "Shared spell", source: "sbr", entries: [{type: "entries", entries: [{name: "Nested", source: "PHB"}]}]}],
+			race: [
+				{
+					name: "Folk",
+					source: "SBR",
+					entries: ["Long prose"],
+					subraces: [{entries: ["Nameless"]}, {name: "Hill", source: "SBR", entries: ["Prose"]}],
+				},
+				{
+					name: "Shifter",
+					source: "SBR",
+					_versions: [{
+						_abstract: {name: "Shifter; {{kind}}", source: "SBR", _mod: {entries: {mode: "appendArr"}}},
+						_implementations: [{_variables: {kind: "Beast"}}, {_variables: {kind: "Wild"}}],
+					}],
+				},
+			],
+			subrace: [{name: "Deep", raceName: "Folk", raceSource: "SBR", entries: ["Prose"]}],
+		};
+		const pCatalog = body => pGetCampaignContentCatalog({brewBundle: {content: [{head: {filename: "site-brew.json"}, body}]}});
+		const reduced = getSiteBrewCatalogDocument(document);
+		expect(await pCatalog(reduced)).toEqual(await pCatalog(document));
+		expect((await pCatalog(reduced)).species).toEqual(expect.arrayContaining([
+			"Folk|SBR",
+			"Folk (Base)|SBR",
+			"Folk (Hill)|SBR",
+			"Folk (Deep)|SBR",
+			"Shifter; Beast|SBR",
+			"Shifter; Wild|SBR",
+		]));
+		expect(JSON.stringify(reduced)).not.toContain("prose");
 	});
 
 	it("reuses a content-addressed campaign catalog without traversing the bundle again", async () => {
@@ -386,6 +524,56 @@ describe("Memory campaign content enforcement", () => {
 
 		expect(character.data.race.source).toBe("TGTT");
 		expect(character.data.inventory[0].item.source).toBe("COMCRAF");
+	});
+
+	it("admits site-index brew and player-authored custom content but still rejects personal brew", async () => {
+		const pCreate = (label, data) => store.pCreateCharacter({
+			accountId: account.id,
+			campaignId: campaign.id,
+			data: {name: label, ...data},
+			schemaVersion: 1,
+			clientImportId: label,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const admitted = [
+			["blood-hunter", {
+				race: {name: "Human", source: "PHB"},
+				classes: [{name: "Blood Hunter", source: "BH2022", level: 3, subclass: {name: "Order of the Lycan", shortName: "Lycan", source: "BH2022"}}],
+			}],
+			["valda", {
+				race: {name: "Mandrake", source: "ValdaPlayerPack"},
+				feats: [{name: "Brutal Grip", source: "ValdaPlayerPack"}],
+				spellcasting: {spellsKnown: [{name: "Accelerate/Decelerate", source: "ValdaPlayerPack"}]},
+			}],
+			["custom", {
+				background: {name: "My Backstory", source: "Custom", _isCustom: true},
+				inventory: [{id: "locket", item: {name: "Grandma's Locket", source: "Custom", _isCustom: true}, quantity: 1}],
+			}],
+		];
+		for (const [label, data] of admitted) {
+			expect((await pCreate(label, data)).character.campaignId).toBe(campaign.id);
+		}
+
+		const eventsBefore = store._events.length;
+		const receiptsBefore = store._commandReceipts.size;
+		const auditBefore = store._audit.length;
+		const charactersBefore = store._characters.size;
+		const rejection = await pCreate("personal-brew", {
+			classes: [{name: "Homebrew Knight", source: "MyPersonalBrew", level: 1}],
+		}).catch(error => error);
+		expect(rejection).toEqual(expect.objectContaining({
+			code: "CONTENT_POLICY_VIOLATION",
+			details: {report: expect.objectContaining({
+				findings: expect.arrayContaining([expect.objectContaining({
+					code: "CONTENT_SOURCE_UNKNOWN",
+					entity: expect.objectContaining({uid: "Homebrew Knight|MyPersonalBrew", kind: "class"}),
+				})]),
+			})},
+		}));
+		expect(store._events).toHaveLength(eventsBefore);
+		expect(store._commandReceipts.size).toBe(receiptsBefore);
+		expect(store._audit).toHaveLength(auditBefore);
+		expect(store._characters.size).toBe(charactersBefore);
 	});
 
 	it("rejects invalid brew before create or historical activation side effects", async () => {

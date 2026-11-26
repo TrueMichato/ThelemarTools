@@ -1,0 +1,1617 @@
+{
+	"version": 1,
+	"brews": [
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%201.json",
+			"sha256": "238424da04f72061558920bcba556099961906e91466a62794e247ff66e15dec",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar1"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar1"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "DMG"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%202.json",
+			"sha256": "fecb1371b6d18b4ed74f4e436c1e571a12d2c2ea59e3a0e240ad3b5c4ddf685e",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar2"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar2"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%203.json",
+			"sha256": "bf03a91813863f68af965a090287554c41c5fc0a9e46a7a46a4ceedc7c783d02",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar3"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar3"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				],
+				"race": [
+					{
+						"name": "Lucidling",
+						"source": "Ar3"
+					},
+					{
+						"name": "Sand Speaker",
+						"source": "Ar3"
+					},
+					{
+						"name": "Somnian",
+						"source": "Ar3"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%204.json",
+			"sha256": "c3e46bd50e995bfcf8a439cb56dbdf7f7807bad904eefe1cd9ef9a1aec50c5f9",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar4"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar4"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%205.json",
+			"sha256": "4cd7f1a27464f7f7a62ad68ab640491168c4d7e78f59708bd4e0e011cd9a50d6",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar5"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar5"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%206.json",
+			"sha256": "8e95b33cff5d22673eb3a901659a4e5445fc36b0f6f3dd6c95def5f76133536b",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar6"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar6"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%207.json",
+			"sha256": "a0845ba980a179c9e40497f7732333351d450e6538bb8a73f6af0072891f8d93",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar7"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar7"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%208.json",
+			"sha256": "846707bca9480fa8c0da5e5f24f5370844399963c42cf7d1c2c6ffe7032b8de9",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar8"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar8"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%209.json",
+			"sha256": "1f83796f4ac54328e0bf6158fb8c7970ee11ec1336ccc7d55cf4942b84015eb1",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Arcadia9"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia9"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2010.json",
+			"sha256": "60fee7d5aa51eec09499bae9509310a4e915b3158e02c289a9699edf020c8717",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Arcadia10"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia10"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2011.json",
+			"sha256": "10654c71b2b8311f71e93b754ca17b836adc61dcdc891a637e407a032d919062",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Arcadia11"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia11"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "PHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Scion",
+						"source": "Arcadia11"
+					}
+				],
+				"subrace": [
+					{
+						"name": "Chthonic",
+						"raceName": "Scion",
+						"raceSource": "Arcadia11"
+					},
+					{
+						"name": "Godsong",
+						"raceName": "Scion",
+						"raceSource": "Arcadia11"
+					},
+					{
+						"name": "Primordial",
+						"raceName": "Scion",
+						"raceSource": "Arcadia11"
+					},
+					{
+						"name": "Vindicator",
+						"raceName": "Scion",
+						"raceSource": "Arcadia11"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2019.json",
+			"sha256": "f9bbc81fda36bfb2cf9df25fb42380a6d4d08584e61dbdd61881c66abd8f2346",
+			"document": {
+				"_meta": {
+					"edition": "one",
+					"sources": [
+						{
+							"json": "Arcadia19"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia19"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2020.json",
+			"sha256": "8a01fa49e4746e343a4714f7e3523517518f9e61d9620127e24095dac3bb7b1f",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Ar20"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Ar20"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2021.json",
+			"sha256": "ef48e1715e8f963d712759eeeb9c34d83cade23746ef5cb9e38dddf112cc8c4a",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Arcadia21"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia21"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "DMG"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Arcadia%20Issue%2027.json",
+			"sha256": "7d3aa51857850d955bf32b58bad80c8c0447abdcd74a057c362f363805767296",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "Arcadia27"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "Arcadia27"
+					},
+					{
+						"source": "BST"
+					},
+					{
+						"source": "MM"
+					},
+					{
+						"source": "FleeMortals"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/MCDM%20Productions%3B%20Beastheart.json",
+			"sha256": "413305ce043b5c79d9df7be80f10bbcaf0baecddeb5c4c74924ae6747c55b9d9",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "BST"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "BST"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/MCDM%20Productions%3B%20The%20Illrigger%20Revised.json",
+			"sha256": "a8c94b3ef0c8c4a98fd0f5585314aef7d4616d544026d0ee3d1044b399ec505d",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "IllriggerRevised"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "IllriggerRevised"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/MCDM%20Productions%3B%20The%20Talent%20and%20Psionics.json",
+			"sha256": "7ff5a711435da464a33722c60b388f1db74ab0d1e4f9eaff1619bf664c66b15a",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "TalPsi"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "TalPsi"
+					}
+				],
+				"race": [
+					{
+						"name": "Gemstone Dragonborn",
+						"source": "TalPsi",
+						"_versions": [
+							{
+								"_abstract": {
+									"name": "Dragonborn ({{gemstone}})",
+									"source": "TalPsi"
+								},
+								"_implementations": [
+									{
+										"_variables": {
+											"gemstone": "Amethyst",
+											"power": "Feedback",
+											"entriesText": "When a creature within 30 feet of you that you can see damages you, you can use your reaction to force the creature to make an Intelligence saving throw. The save DC equals 8 + your Intelligence, Wisdom, or Charisma modifier (your choice) + your proficiency bonus. The creature takes {@damage 3d6} psychic damage on a failed save, or half as much damage on a successful one. Once you use this trait, you can't use it again until you finish a short or long rest."
+										}
+									},
+									{
+										"_variables": {
+											"gemstone": "Emerald",
+											"power": "Interference",
+											"entriesText": "When a creature within 30 feet of you that you can see takes damage from a spell or power, you can use your reaction to disrupt the effect. Roll a {@dice d12} and add your level, then reduce the damage the creature takes by the total. Once you use this trait, you can't use it again until you finish a short or long rest."
+										}
+									},
+									{
+										"_variables": {
+											"gemstone": "Ruby",
+											"power": "Amplification",
+											"entriesText": "As an action, you target a creature you can see within 30 feet of you. The target rolls a {@dice d4}, and until the end of your next turn, their power or spell save DC (your choice) is increased by the number rolled. Once you use this trait, you can't use it again until you finish a short or long rest."
+										}
+									},
+									{
+										"_variables": {
+											"gemstone": "Sapphire",
+											"power": "Awe",
+											"entriesText": "As a reaction when a creature you can see within 30 feet of you targets you with an attack, you force the creature to make a Charisma saving throw. The save DC equals 8 + your Intelligence, Wisdom, or Charisma modifier (your choice) + your proficiency bonus. On a failed save, the attack misses. On a success, you take half as much damage from the attack. Once you use this trait, you can't use it again until you finish a short or long rest."
+										}
+									},
+									{
+										"_variables": {
+											"gemstone": "Topaz",
+											"power": "Uplift",
+											"entriesText": "As an action, you target a creature you can see within 30 feet of you. For 1 minute, whenever the target makes an Intelligence, Wisdom, or Charisma check or saving throw, they can roll a {@dice d4} and add the number rolled to the {@dice d20} roll. Once you use this trait, you can't use it again until you finish a long rest."
+										}
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/Matthew%20Mercer%3B%20Blood%20Hunter%20(2022).json",
+			"sha256": "00c08ba8d0067cf2b8b0754ab8e3826f375f569ce9e9f9fd58302560aa02f5e3",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "BH2022"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "BH2022"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Kobold%20Press%3B%20Book%20of%20Ebon%20Tides.json",
+			"sha256": "cc244f5c03f54f595da14e49c36a029c887d7a08a7f1548032b1e4d1f10135c8",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "BookOfEbonTides"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "BookOfEbonTides"
+					},
+					{
+						"source": "PHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Bearfolk",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Darakhul",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Erina",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Quickstep",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Ratatosk",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Ravenfolk",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Satarre",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Shade",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Shadow Goblin",
+						"source": "BookOfEbonTides"
+					},
+					{
+						"name": "Umbral Human",
+						"source": "BookOfEbonTides"
+					}
+				],
+				"subrace": [
+					{
+						"name": "Shadowborn",
+						"raceName": "Bearfolk",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Bearfolk Heritage",
+						"raceName": "Darakhul",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Shadow Goblin Heritage",
+						"raceName": "Darakhul",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Lunar",
+						"raceName": "Elf",
+						"raceSource": "PHB"
+					},
+					{
+						"name": "Sable",
+						"raceName": "Elf",
+						"raceSource": "PHB"
+					},
+					{
+						"name": "Shadow Fey",
+						"raceName": "Elf",
+						"raceSource": "PHB"
+					},
+					{
+						"name": "Spiritfarer",
+						"raceName": "Erina",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Wyrd",
+						"raceName": "Gnome",
+						"raceSource": "PHB"
+					},
+					{
+						"name": "Ekorre; Clever Tusk",
+						"raceName": "Ratatosk",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Tradvakt; Tree Protector",
+						"raceName": "Ratatosk",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Sublime",
+						"raceName": "Ravenfolk",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Unbound",
+						"raceName": "Satarre",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Stygian",
+						"raceName": "Shade",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Changeling",
+						"raceName": "Umbral Human",
+						"raceSource": "BookOfEbonTides"
+					},
+					{
+						"name": "Gifted",
+						"raceName": "Umbral Human",
+						"raceSource": "BookOfEbonTides"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/variantrule/Matthew%20Mercer%3B%20Corruption%20Rules.json",
+			"sha256": "86d64290527256d61a69538d62cc87e16372d1f8a2983dcdfd58d1ccaf05a370",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "CorruptionRules"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "CorruptionRules"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Ghostfire%20Gaming%3B%20Dungeons%20of%20Drakkenheim.json",
+			"sha256": "6f91e5ae76738168b209cf71d3e62f71dc9be019ba0a21e459d6cd72750133e7",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "DungeonsDrakkenheim"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "DungeonsDrakkenheim"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Dungeon%20Dudes%3B%20Sebastian%20Crowe's%20Guide%20to%20Drakkenheim.json",
+			"sha256": "e10d84189394f238173d6e994767aec85298326087ae169ac7be863f2dfff773",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "SCGtD"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "SCGtD"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/ac5129f566ac62b9858d7780a60e066d68fd6071/adventure/Ghostfire%20Gaming%3B%20Dungeons%20of%20Drakkenheim%20In%20Search%20of%20the%20Smuggler%27s%20Secrets.json",
+			"sha256": "f21c9b63f31197b0de66015dae1fb7f8f3fc1f0dc4f9e4212fe849fa1c346499",
+			"document": {
+				"_meta": {
+					"edition": "one",
+					"sources": [
+						{
+							"json": "DoDkSearchSmugglersSecrets"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "DoDkSearchSmugglersSecrets"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/creature/MCDM%20Productions%3B%20Flee%2C%20Mortals!.json",
+			"sha256": "d887fe7f06ecbe4f7ddb8f5b82e1da5705bcc3e30b1db15890656d2f922d7c00",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "FleeMortals"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "FleeMortals"
+					},
+					{
+						"source": "BST"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Jetpack7%3B%20Gods%20and%20Goddesses%20Redux.json",
+			"sha256": "1d6f0ac3bb8a14bb37e4813a1ffebdd4cbe793e8425b3251075988350f53020c",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "GaGR"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GaGR"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Jasmine%20Yang%3B%20Hamund's%20Herbalism%20Handbook.json",
+			"sha256": "6a2af2f391c13ecfec34f42a84d537e2d303713ddd22d1a8e567b6a1b5cacd3d",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HHbH"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HHbH"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "TCE"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Jasmine%20Yang%3B%20Hamund's%20Harvesting%20Handbook%20I.json",
+			"sha256": "76b751df9fe04924be2fda957aeebf61b57a1b064b93fd9614194d78e0ac7c41",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HHHVI"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HHHVI"
+					},
+					{
+						"source": "HHHVII"
+					},
+					{
+						"source": "HHHVIII"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "DMG"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Jasmine%20Yang%3B%20Hamund's%20Harvesting%20Handbook%20II.json",
+			"sha256": "67129b712749fa9e4452d32d4df3be3ca5d91aeaffc0cb6df0ce64d0ce6217c3",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HHHVII"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HHHVII"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "HHHVI"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Jasmine%20Yang%3B%20Hamund's%20Harvesting%20Handbook%20III.json",
+			"sha256": "42d22325ebcc75451d82ef9200d35ffd449d5188a4b7be0f37f3905a154b9560",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HHHVIII"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HHHVIII"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "HHHVI"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Hit%20Point%20Press%3B%20Humblewood%20Tales.json",
+			"sha256": "1722659550249bb925b9ab2f98b3f74f6256525b967653c84ed7757b27eb6aaf",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HumblewoodTales"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HumblewoodTales"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "HumblewoodCampaignSetting"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Hit%20Point%20Press%3B%20Humblewood%20Campaign%20Setting.json",
+			"sha256": "9e7bd2bdc5c42f402804f623e6423bcfda82026ef455c6b4f77a2f2a65b03111",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "HumblewoodCampaignSetting"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"source": "HumblewoodTales"
+					},
+					{
+						"source": "PHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Cervan",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Corvum",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Gallus",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Hedge",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Jerbeen",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Luma",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Mapach",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Raptor",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Strig",
+						"source": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Vulpin",
+						"source": "HumblewoodCampaignSetting"
+					}
+				],
+				"subrace": [
+					{
+						"name": "Grove",
+						"raceName": "Cervan",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Pronghorn",
+						"raceName": "Cervan",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Dusk",
+						"raceName": "Corvum",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Kindled",
+						"raceName": "Corvum",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Bright",
+						"raceName": "Gallus",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Huden",
+						"raceName": "Gallus",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Sable",
+						"raceName": "Luma",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Sera",
+						"raceName": "Luma",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Maran",
+						"raceName": "Raptor",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Mistral",
+						"raceName": "Raptor",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Stout",
+						"raceName": "Strig",
+						"raceSource": "HumblewoodCampaignSetting"
+					},
+					{
+						"name": "Swift",
+						"raceName": "Strig",
+						"raceSource": "HumblewoodCampaignSetting"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/MCDM%20Productions%3B%20Kingdoms%20%26%20Warfare.json",
+			"sha256": "27bea77ecad7892b9453b6a67bc8a747d1e5af50464b54f26530ce55ab973cfe",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "KaW"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "KaW"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Griffin%20Macaulay%3B%20The%20Griffon's%20Saddlebag%2C%20Book%201.json",
+			"sha256": "bc9e85d0e2e147efdc1ea97bc23864f165589c6f93286d0a85d5f7af8b8e4c3d",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "tgs1"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "tgs1"
+					}
+				],
+				"race": [
+					{
+						"name": "Feathren",
+						"source": "tgs1"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Griffin%20Macaulay%3B%20The%20Griffon's%20Saddlebag%2C%20Book%202.json",
+			"sha256": "a6037dda9844b0d3bdaf1bae821887f6c8d402e83fa45df1bde4002e90dde8aa",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "GriffonsSaddlebag2"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GriffonsSaddlebag2"
+					}
+				],
+				"race": [
+					{
+						"name": "Etherean",
+						"source": "GriffonsSaddlebag2"
+					},
+					{
+						"name": "Geleton",
+						"source": "GriffonsSaddlebag2"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Griffin%20Macaulay%3B%20The%20Griffon%27s%20Saddlebag%2C%20Book%203.json",
+			"sha256": "63dca90a4330e0a56b8a4c0908f42f16ed5f4bfdb1634b833180fa864384cc9d",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "GriffonsSaddlebag3"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GriffonsSaddlebag3"
+					},
+					{
+						"source": "PHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Half-Dryad",
+						"source": "GriffonsSaddlebag3"
+					},
+					{
+						"name": "Ruun",
+						"source": "GriffonsSaddlebag3"
+					}
+				],
+				"subrace": [
+					{
+						"name": "Rangol",
+						"raceName": "Ruun",
+						"raceSource": "GriffonsSaddlebag3"
+					},
+					{
+						"name": "Rooble",
+						"raceName": "Ruun",
+						"raceSource": "GriffonsSaddlebag3"
+					},
+					{
+						"name": "Ruglunk",
+						"raceName": "Ruun",
+						"raceSource": "GriffonsSaddlebag3"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Griffin%20Macaulay%3B%20The%20Griffon's%20Saddlebag%2C%20Book%204.json",
+			"sha256": "6b18d7b7f90754d6423b881b99a5ec99b35c9f38f596f0fda31d4e70f7a9909f",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "GriffonsSaddlebag4"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GriffonsSaddlebag4"
+					},
+					{
+						"source": "DMG"
+					},
+					{
+						"source": "PHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Neurophaged",
+						"source": "GriffonsSaddlebag4"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Griffin%20Macaulay%3B%20The%20Griffon's%20Saddlebag%2C%20Book%205.json",
+			"sha256": "dfe878410f74d39a99fe9e6d68c1695b24b8faf2b4096ff51d3274de4dc62a6b",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "GriffonsSaddlebag5"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GriffonsSaddlebag5"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "DMG"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/MCDM%20Productions%3B%20Strongholds%20and%20Followers.json",
+			"sha256": "8125f767c0cf45d938e1ddfa9efa12c18ba6d330b135152ee824c8f2421d5ff5",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "SaF"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "SaF"
+					},
+					{
+						"source": "MM"
+					}
+				],
+				"race": [
+					{
+						"name": "Gemstone Dragonborn",
+						"source": "SaF"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/ac5129f566ac62b9858d7780a60e066d68fd6071/collection/Darrington%20Press%3B%20Tal'Dorei%20Campaign%20Setting%20Reborn.json",
+			"sha256": "8934fc8eeef7bde1d1078e874d1c98da248a778b64e607737a38598939f47689",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "TalDoreiCampaignSettingReborn"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "TalDoreiCampaignSettingReborn"
+					},
+					{
+						"source": "PHB"
+					},
+					{
+						"source": "DMG"
+					},
+					{
+						"source": "MM"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Kobold%20Press%3B%20Tales%20from%20the%20Shadows.json",
+			"sha256": "c7300667bfe71309845b5ec763a2d849bb15a16948d4a38b5a1798abe54aa2bd",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "TalesFromTheShadows"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "TalesFromTheShadows"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Heavyarms%3B%20The%20Complete%20Armorer's%20Handbook.json",
+			"sha256": "59062bd8d23b8e7fea7bb3e691feb19036644e659e0c2d003270cda2e1ed41a1",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "TCAH"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "TCAH"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/creature/Kobold%20Press%3B%20Tome%20of%20Beasts%201%20(2023%20Edition).json",
+			"sha256": "783cce46c4280f7f96509d1cf20ab69df801d2c0c6c83c1c2e361d4310c8a7ca",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "ToB1-2023"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "ToB1-2023"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/creature/Kobold%20Press%3B%20Tome%20of%20Beasts%202.json",
+			"sha256": "0891649a9301b89487296e27f2c6dd7fed22695004758c21b6583415a52a7f6e",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "ToB2"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "ToB2"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/book/2CGaming%3B%20Total%20Party%20Kill%20Bestiary%20-%20Vol.%201.json",
+			"sha256": "b59accee65bdf51dd3b7563f1be46243ed3461c003e41028356af4a8ab5331ea",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "TPK"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "TPK"
+					},
+					{
+						"source": "PHB"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Mage%20Hand%20Press%3B%20Valda's%20Spire%20of%20Secrets%20-%20Player%20Pack.json",
+			"sha256": "a22a93401130450cb7410ab16233d7ef5586dfbff67729dd2aac6eb74b097f60",
+			"document": {
+				"_meta": {
+					"edition": "one",
+					"sources": [
+						{
+							"json": "ValdaPlayerPack"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "ValdaPlayerPack"
+					},
+					{
+						"source": "ValdaSpire24"
+					},
+					{
+						"source": "ValdaGunslinger"
+					},
+					{
+						"source": "XPHB"
+					}
+				],
+				"race": [
+					{
+						"name": "Geppettin",
+						"source": "ValdaPlayerPack",
+						"_versions": [
+							{
+								"name": "Geppettin; Bisque",
+								"source": "ValdaPlayerPack"
+							},
+							{
+								"name": "Geppettin; Marionette",
+								"source": "ValdaPlayerPack"
+							},
+							{
+								"name": "Geppettin; Plushie",
+								"source": "ValdaPlayerPack"
+							}
+						]
+					},
+					{
+						"name": "Mandrake",
+						"source": "ValdaPlayerPack",
+						"_versions": [
+							{
+								"name": "Mandrake; Autumn",
+								"source": "ValdaPlayerPack"
+							},
+							{
+								"name": "Mandrake; Spring",
+								"source": "ValdaPlayerPack"
+							},
+							{
+								"name": "Mandrake; Summer",
+								"source": "ValdaPlayerPack"
+							},
+							{
+								"name": "Mandrake; Winter",
+								"source": "ValdaPlayerPack"
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/MCDM%20Productions%3B%20Where%20Evil%20Lives.json",
+			"sha256": "5fa1fa6e1baccc9459df8ca48d9310b132aea79154db2f699daebdc9f7912589",
+			"document": {
+				"_meta": {
+					"edition": "classic",
+					"sources": [
+						{
+							"json": "WhereEvilLives"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "WhereEvilLives"
+					},
+					{
+						"source": "FleeMortals"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Ghostfire%20Gaming%3B%20Grim%20Hollow%20-%20Campaign%20Guide%20-%202024.json",
+			"sha256": "1a87a664e1bd9f4251dc77607a17da53fc2f053870c7a305a102951a0e41aa4f",
+			"document": {
+				"_meta": {
+					"edition": "one",
+					"sources": [
+						{
+							"json": "GrimHollowCG24"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GrimHollowCG24"
+					}
+				]
+			}
+		},
+		{
+			"url": "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/collection/Ghostfire%20Gaming%3B%20Grim%20Hollow%20-%20Player's%20Guide%20-%202024.json",
+			"sha256": "db3789f0851c868dbf28b3843f6782e38110228d7692cb780dca79454235c488",
+			"document": {
+				"_meta": {
+					"edition": "one",
+					"sources": [
+						{
+							"json": "GrimHollowPG24"
+						}
+					]
+				},
+				"_sourceRefs": [
+					{
+						"source": "GrimHollowPG24"
+					},
+					{
+						"source": "XPHB"
+					},
+					{
+						"source": "GrimHollowMG24"
+					}
+				],
+				"race": [
+					{
+						"name": "Accursed",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Arisen",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Dhampir",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Disembodied",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Downcast",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Dragonborn",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Dreamer",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Dwarf",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Elf",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Gnome",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Grudgel",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Halfling",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Human",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Laneshi",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Ogresh",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Wechselkind",
+						"source": "GrimHollowPG24"
+					},
+					{
+						"name": "Wulven",
+						"source": "GrimHollowPG24"
+					}
+				]
+			}
+		}
+	]
+}
