@@ -236,7 +236,7 @@ async function probeCharacterSheetOwners ({readSource}) {
 	const source = await readSource("js/charactersheet/charactersheet.js");
 	assert.match(source, /_clearHubRules[\s\S]*this\._hubContext = cleared\.hubContext;/);
 	assert.match(source, /catch \(error\) \{[\s\S]*this\._clearHubRules\(\);[\s\S]*_hubRulesRefreshBlocked/);
-	assert.match(source, /state\?\.state === "live" && this\._hubRulesRefreshBlocked[\s\S]*_pRefreshHubRules/);
+	assert.match(source, /else if \(this\._hubRulesRefreshBlocked && \(!isResyncTick \|\| !this\._isHubContextRefreshing\)\) \{\s*void this\._pRefreshHubRules\(\);/);
 	assert.match(
 		source,
 		/if \(expectedRulesVersionId && context\?\.rulesVersion\?\.id !== expectedRulesVersionId\) \{\s*this\._clearHubRules\(\);\s*this\._hubRulesRefreshBlocked = true;\s*this\._hubRulesPendingVersionId = expectedRulesVersionId;\s*return false;/,
@@ -799,7 +799,7 @@ const MUTANTS = [
 		probe: probeCharacterSheetOwners,
 		mutations: {
 			"js/charactersheet/charactersheet.js": source => source.replace(
-				"} else if (state?.state === \"live\" && this._hubRulesRefreshBlocked) {",
+				"} else if (this._hubRulesRefreshBlocked && (!isResyncTick || !this._isHubContextRefreshing)) {",
 				"} else if (false) {",
 			),
 		},
