@@ -680,6 +680,80 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 		});
 	});
 
+	it("matches memory admission of served URL brews and player-authored custom content, and rejects personal brew", async () => {
+		const pRun = async (store, label) => {
+			const account = await store.pUpsertOAuthAccount({
+				provider: "test",
+				providerSubject: `${label}-site-brew-${crypto.randomUUID()}`,
+				displayName: `${label} site brew DM`,
+			});
+			const campaign = (await store.pCreateCampaign({
+				accountId: account.id,
+				name: `${label} site brew`,
+				idempotencyKey: command(`${label}:site-brew:campaign`),
+			})).campaign;
+			const {rulesVersion} = await store.pCreateAndActivateRulesPolicy({
+				accountId: account.id,
+				campaignId: campaign.id,
+				policy: createDefaultCampaignRulesPolicy(),
+				expectedActiveRulesVersionId: null,
+				idempotencyKey: command(`${label}:site-brew:rules`),
+			});
+			const pCreate = (key, data) => store.pCreateCharacter({
+				accountId: account.id,
+				campaignId: campaign.id,
+				data,
+				schemaVersion: 1,
+				clientImportId: `${label}:${key}`,
+				rulesVersionId: rulesVersion.id,
+				idempotencyKey: command(`${label}:site-brew:${key}`),
+			});
+			const admitted = await pCreate("admitted", {
+				name: "Served brew hunter",
+				race: {name: "Human", source: "PHB"},
+				background: {name: "My Backstory", source: "Custom", _isCustom: true},
+				classes: [{name: "Blood Hunter", source: "BH2022", level: 1}],
+				inventory: [{id: "custom-locket", item: {name: "Grandma's Locket", source: "Custom", _isCustom: true}, quantity: 1}],
+			});
+			const eventsBefore = (await store.pListVisibleEvents({accountId: account.id, campaignId: campaign.id, limit: 500})).length;
+			let rejection = null;
+			try {
+				await pCreate("personal-brew", {
+					name: "Personal brew",
+					inventory: [{id: "personal-item", item: {name: "Personal Blade", source: "HBXPERSONAL"}, quantity: 1}],
+				});
+			} catch (error) {
+				rejection = {code: error.code, status: error.status, report: error.details?.report};
+			}
+			const eventsAfter = (await store.pListVisibleEvents({accountId: account.id, campaignId: campaign.id, limit: 500})).length;
+			return {
+				admittedName: admitted.character.data.name,
+				rejection: rejection && {...rejection, report: {...rejection.report, rulesVersionId: rejection.report?.rulesVersionId === rulesVersion.id}},
+				rejectedEventDelta: eventsAfter - eventsBefore,
+			};
+		};
+		const memory = await pRun(new MemoryHubStore(), "memory");
+		const postgresStore = new PostgresHubStore({pool});
+		await postgresStore.pCheckHealth();
+		const postgres = await pRun(postgresStore, "postgres");
+
+		expect(postgres).toEqual(memory);
+		expect(postgres).toMatchObject({
+			admittedName: "Served brew hunter",
+			rejection: {
+				code: "CONTENT_POLICY_VIOLATION",
+				status: 409,
+				report: {
+					rulesVersionId: true,
+					findings: expect.arrayContaining([
+						expect.objectContaining({code: "CONTENT_SOURCE_UNKNOWN", entity: expect.objectContaining({uid: "Personal Blade|HBXPERSONAL", kind: "item"})}),
+					]),
+				},
+			},
+			rejectedEventDelta: 0,
+		});
+	});
+
 	it("supplies the complete active rules identity to carry projections", async () => {
 		const store = new PostgresHubStore({pool});
 		const account = await store.pUpsertOAuthAccount({
