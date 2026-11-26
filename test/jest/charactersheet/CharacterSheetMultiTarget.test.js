@@ -190,6 +190,25 @@ describe("Shared sheet multi-target workflow", () => {
 		}
 	});
 
+	it("sends a prepared XPHB Mass Healing Word from a TGTT Cleric with no class-source gate, and explains the unprepared record", async () => {
+		const classes = [{name: "Cleric", source: "TGTT", level: 5}];
+		for (const prepared of [false, true]) {
+			const spell = {name: "Mass Healing Word", source: "XPHB", level: 3, prepared, alwaysPrepared: false, sourceClass: "Cleric", className: "Cleric"};
+			const {controller, api} = makeSource({resolver: resolveReviewedMultiTargetSpell, classes});
+			await pFlush();
+			expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: prepared});
+			expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(prepared ? 1 : 0);
+			if (prepared) {
+				expect(api.pCreateMultiTargetOperation).toHaveBeenCalledWith(expect.objectContaining({
+					sourceEntity: {type: "spell", uid: "mass healing word|xphb", version: "xphb-2024-v1"},
+					effectTemplateId: "spell.mass-healing-word.heal",
+					choice: {castLevel: 3},
+				}));
+			} else expect(controller._loadError).toMatch(/Mass Healing Word.*prepared.*No spell slot has been spent/);
+			controller.destroy();
+		}
+	});
+
 	it("keeps a definitive multi-target rejection visible after authoritative reconciliation retires the draft", async () => {
 		const refreshCampaignContext = jest.fn(async () => true);
 		const {controller, api} = makeSource({

@@ -26,6 +26,34 @@ function acquiredLayOnHandsData (level = 1, priorResources = []) {
 	return state.toJson();
 }
 
+const tgttClericCases = [
+	{name: "Mass Healing Word", source: "XPHB", level: 3, template: "spell.mass-healing-word.heal", multi: true},
+	{name: "Healing Word", source: "XPHB", level: 1, template: "spell.healing-word.heal", multi: false},
+	{name: "Cure Wounds", source: "XPHB", level: 1, template: "spell.cure-wounds.heal", multi: false},
+];
+
+// Mirrors the play-tested production caster: one saved Thelemar (TGTT) Cleric holding an XPHB spell record.
+function tgttClericData (definition, {prepared}) {
+	const state = new globalThis.CharacterSheetState();
+	state.addClass({name: "Cleric", source: "TGTT", level: 5});
+	const data = state.toJson();
+	data.spellcasting.spellsKnown = [{name: definition.name, source: definition.source, level: definition.level, prepared, alwaysPrepared: false, sourceClass: "Cleric", className: "Cleric"}];
+	return data;
+}
+
+async function pHttpSession (app) {
+	const start = await app.inject({method: "GET", url: "/auth/github/start"});
+	const oauthState = new URL(start.headers.location).searchParams.get("state");
+	const callback = await app.inject({
+		method: "GET",
+		url: `/auth/github/callback?code=x&state=${oauthState}`,
+		headers: {cookie: `__Host-hub_oauth=${start.cookies.find(cookie => cookie.name === "__Host-hub_oauth").value}`},
+	});
+	const cookie = `__Host-hub_session=${callback.cookies.find(cookie => cookie.name === "__Host-hub_session").value}`;
+	const session = (await app.inject({method: "GET", url: "/api/session", headers: {cookie}})).json();
+	return {cookie, csrfToken: session.csrfToken};
+}
+
 async function pFixture (store, definition, {targetCount = 2, full = false, sourceFull = false, prepared = true, wisdom = 16, castLevel = definition.level, sourceData = null} = {}) {
 	const pActor = async label => {
 		const identity = {provider: "github", providerSubject: `a5-${label}-${crypto.randomUUID()}`, displayName: label};
@@ -485,6 +513,75 @@ for (const backend of ["memory", "postgres"]) {
 			const ctx = await pFixture(store, definition);
 			await expect(ctx.pPropose({entityOverride: {type: "spell", uid: `${definition.name}|${definition.source === "PHB" ? "XPHB" : "PHB"}`.toLowerCase(), version: definition.source === "PHB" ? "xphb-2024-v1" : "phb-2014-v1"}})).rejects.toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE"});
 			expect((await ctx.pRead(ctx.sourceOwner)).revision).toBe(ctx.source.revision);
+		});
+
+		it.each(tgttClericCases)("$name $source from a TGTT Cleric is a bounded 404 while unprepared, then proposes over HTTP, applies and spends one slot once prepared", async definition => {
+			const ctx = await pFixture(store, definition, {sourceData: tgttClericData(definition, {prepared: false})});
+			expect(ctx.source.data.classes).toEqual([expect.objectContaining({name: "Cleric", source: "TGTT", level: 5})]);
+			const slotsBefore = structuredClone(ctx.source.data.spellcasting.spellSlots);
+			expect(slotsBefore[definition.level]).toMatchObject({current: expect.any(Number)});
+			expect(slotsBefore[definition.level].current).toBeGreaterThan(0);
+			const app = await createHubApp({
+				store,
+				oauthProvider: {getAuthorizationUrl: ({state}) => `https://example.invalid/?state=${state}`, pExchangeCode: async () => ctx.sourceOwner.identity},
+				config: {appOrigin: "https://tools.example", cookieSecret: "x".repeat(32), csrfSecret: "y".repeat(32)},
+			});
+			try {
+				const session = await pHttpSession(app);
+				const pPost = () => {
+					const commandId = crypto.randomUUID();
+					return app.inject({
+						method: "POST",
+						url: `/api/campaigns/${ctx.campaign.id}/${definition.multi ? "multi-target-operations" : "actions"}`,
+						headers: {cookie: session.cookie, origin: "https://tools.example", "x-csrf-token": session.csrfToken, "x-hub-protocol-version": definition.multi ? "6" : "4", "idempotency-key": commandId},
+						payload: {
+							contractVersion: 1,
+							commandId,
+							sourceCharacterId: ctx.source.id,
+							sourceEntity: {type: "spell", uid: `${definition.name}|${definition.source}`.toLowerCase(), version: "xphb-2024-v1"},
+							effectTemplateId: definition.template,
+							choice: {castLevel: definition.level},
+							rulesVersionId: ctx.rules.id,
+							...(definition.multi ? {targetRefs: ctx.targets.map(target => target.targetRef)} : {targetRef: ctx.targets[0].targetRef}),
+						},
+					});
+				};
+
+				const before = await ctx.pRead(ctx.sourceOwner);
+				const eventsBefore = await store.pListVisibleEvents({accountId: ctx.sourceOwner.account.id, campaignId: ctx.campaign.id});
+				const refused = await pPost();
+				expect(refused.statusCode).toBe(404);
+				expect(refused.json()).toMatchObject({error: "SOURCE_OR_TARGET_UNAVAILABLE"});
+				await expect(ctx.pPropose()).rejects.toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE", status: 404});
+				expect(await ctx.pRead(ctx.sourceOwner)).toEqual(before);
+				expect(await store.pListVisibleEvents({accountId: ctx.sourceOwner.account.id, campaignId: ctx.campaign.id})).toEqual(eventsBefore);
+
+				await ctx.pPatchSource([{op: "replace", path: "/spellcasting/spellsKnown/0/prepared", value: true}]);
+				const created = await pPost();
+				expect(created.statusCode).toBe(201);
+				const proposed = created.json();
+				expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots).toEqual(slotsBefore);
+				if (definition.multi) {
+					await ctx.pApprove(proposed);
+					const request = {operationId: proposed.operation.operationId, selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId), commandId: crypto.randomUUID()};
+					const [first, retry] = await Promise.all([ctx.pFinalize(request), ctx.pFinalize(request)]);
+					expect(first.operation.status).toBe("applied");
+					expect(retry.eventIds).toEqual(first.eventIds);
+					expect((await ctx.pRead(ctx.ownerB, ctx.targets[1])).data.hp.current).toBeGreaterThan(5);
+				} else {
+					const request = {operationId: proposed.operation.operationId, commandId: crypto.randomUUID()};
+					const [first, retry] = await Promise.all([ctx.pRespond(request), ctx.pRespond(request)]);
+					expect(first.operation.status).toBe("applied");
+					expect(retry.eventIds).toEqual(first.eventIds);
+				}
+				expect((await ctx.pRead(ctx.ownerA, ctx.targets[0])).data.hp.current).toBeGreaterThan(5);
+				expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots).toEqual({
+					...slotsBefore,
+					[definition.level]: {...slotsBefore[definition.level], current: slotsBefore[definition.level].current - 1},
+				});
+			} finally {
+				await app.close();
+			}
 		});
 
 		it.each(cases)("$name $source rechecks source cost after consent, with no target effect on failure", async definition => {
