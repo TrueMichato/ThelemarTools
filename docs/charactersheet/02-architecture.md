@@ -351,11 +351,13 @@ even behind a save. Campaign-scope projection invalidations, which the server em
 the campaign including the viewer's own autosaves, are refetch cues: they do not reload campaign rules or
 re-render the sheet. Because a peer's sharing-policy change arrives in the same metadata-free shape, a non-echo
 campaign invalidation emits `targetingRevalidate`: `revalidateProjections()` bumps the target read fence and, only
-while the picker is open or a draft shows a target name, re-reads the authorized targets. An unchanged view keeps
-the picker and its selection; a changed view or failed re-read closes the picker and conceals draft target names
+while the picker is open or a draft shows a target name, re-reads the authorized targets. A re-read that still shows
+every on-screen target identically (extra newly visible targets are ignored) keeps the picker and its selection; a
+removed or changed target or a failed re-read closes the picker and conceals draft target names
 (`concealProjections()`) without suspending targeting, and a pick made meanwhile is held until the re-read
-settles. Party Inventory re-reads `/character-projections` and hides/rechecks only when its authorization
-fingerprint (projection revision, visible name, roster target refs) changed. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
+settles. Party Inventory re-reads `/character-projections` and hides/rechecks only when an authorization key its
+view was built from (projection revision, visible name, roster target refs) is missing or the read fails; a party
+read superseded by the cue is re-read rather than reported as a failed refresh. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
 is ignored (see the refresh churn contract in `docs/hub/realtime-protocol.md`). Peer targeting and pending effects
 render only when their fingerprinted view changes, and refetch on window focus or tab restoration only while
 realtime is not live, after a failed load, or while a draft awaits reconciliation. The coordinator's

@@ -232,10 +232,10 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	_isProjectionViewCurrent (targets) {
-		const fingerprint = list => JSON.stringify(list
-			.map(target => [target.characterId, target.name, target.targetRef, target.isSelf === true])
-			.sort((a, b) => `${a[0]}`.localeCompare(`${b[0]}`)));
-		if (this._pickerTargets && fingerprint(this._pickerTargets) !== fingerprint(targets)) return false;
+		// A newly visible target reveals nothing the picker already shows; only a removed or changed one conceals.
+		const getKey = target => JSON.stringify([target.characterId, target.name, target.targetRef, target.isSelf === true]);
+		const currentKeys = new Set(targets.map(getKey));
+		if (this._pickerTargets && !this._pickerTargets.every(target => currentKeys.has(getKey(target)))) return false;
 		const byRef = new Map(targets.map(target => [target.targetRef, target]));
 		return [...this._drafts.values()]
 			.filter(draft => !draft.isMulti && draft.target?.targetRef && draft.target.name !== CONCEALED_TARGET_NAME)

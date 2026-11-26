@@ -374,6 +374,23 @@ describe("Character Sheet party inventory", () => {
 					expect(controller._render).not.toHaveBeenCalled();
 				});
 
+				it("keeps the view visible when the authorization read only adds a newly visible character", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					snapshot.characters.push({kind: "peer_profile", id: "peer-2", projectionRevision: 1, data: {identity: {name: "Cass"}}});
+					snapshot.roster.push({characterId: "peer-2", targetRef: "target-peer-2"});
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 66});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					expect(controller._root.textContent).not.toContain("Rechecking");
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
+
 				it("conceals and rechecks before held reads return when a peer's sharing policy changed", async () => {
 					await pEstablishView();
 					const held = makeDeferred();
@@ -406,6 +423,26 @@ describe("Character Sheet party inventory", () => {
 					expect(controller._incomingTransfers).toEqual([]);
 					held.resolve(structuredClone(transfers));
 					await flush();
+				});
+
+				it("re-reads instead of failing a post-transfer refresh that a peer's write superseded", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					const partyReads = api.pGetPartyInventory.mock.calls.length;
+
+					const refresh = controller._pRefreshAfterTransfer({
+						active: controller._active,
+						visibilityEpoch: controller._projectionVisibilityEpoch,
+					});
+					await flush();
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 65});
+					held.resolve(structuredClone(transfers));
+
+					await expect(refresh).resolves.toBe(true);
+					expect(api.pGetPartyInventory.mock.calls.length).toBe(partyReads + 2);
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._failedRefreshFlags.party).toBe(false);
 				});
 
 				it("re-reads when another invalidation arrives during the authorization read", async () => {

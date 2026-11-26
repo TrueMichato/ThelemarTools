@@ -1033,6 +1033,20 @@ describe("Character Sheet peer targeting", () => {
 			expect(api.pCreatePeerAction).toHaveBeenCalledWith(expect.objectContaining({targetRef: "opaque-target"}));
 		});
 
+		it("keeps the open picker when the authorized re-read only adds a newly visible target", async () => {
+			const {cancel, picker, pending} = await pOpenPicker();
+			const widened = makeProjectionResponse();
+			widened.projections[2].data.identity = {name: "Cass"};
+			widened.roster.push({characterId: "hidden-character", targetRef: "opaque-cass"});
+			api.pListCampaignCharacterProjections.mockResolvedValueOnce(widened);
+
+			controller.revalidateProjections();
+			await pFlush();
+			expect(cancel).not.toHaveBeenCalled();
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: true});
+		});
+
 		it("closes the open picker when the authorized re-read no longer shows the same targets", async () => {
 			const {cancel, picker, pending} = await pOpenPicker();
 			const revoked = makeProjectionResponse();
