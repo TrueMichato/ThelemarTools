@@ -835,4 +835,136 @@ describe("party stash weight path", () => {
 		expect(Object.keys(payload).sort()).toEqual(["knownWeight", "stackCount", "state", "unknownStackCount"]);
 		expect(JSON.stringify(payload)).not.toContain("Crown of Secrets");
 	});
+	describe("refresh churn", () => {
+		const makeChurnController = ({pGetCampaignContext, pListCampaignCharacterProjections} = {}) => {
+			const realtime = new Observable();
+			const timers = [];
+			const counts = {projections: 0, context: 0};
+			const controller = new DmScreenHubController({
+				campaignId: "campaign-1",
+				api: {
+					pListCampaignCharacterProjections: async () => {
+						counts.projections++;
+						if (pListCampaignCharacterProjections) return pListCampaignCharacterProjections();
+						return {characters: []};
+					},
+					pGetCampaignContext: pGetCampaignContext || (async () => {
+						counts.context++;
+						return {rulesVersion: {id: "rules-1", ruleDecision: {blocking: false}}, brewBundle: null};
+					}),
+					pGetPartyInventory: async () => ({inventory: [], currency: {}}),
+				},
+				document: null,
+				fnSetTimeout: fn => {
+					timers.push(fn);
+					return timers.length;
+				},
+				fnClearTimeout: id => {
+					timers[id - 1] = null;
+				},
+			});
+			controller.attach({
+				board: {
+					fireBoardEvent: () => {},
+					getHubCampaignContext: () => ({rulesVersion: {id: "rules-1"}, brewBundle: null}),
+					setHubCampaignContext: () => {},
+					setHubPartyProjection: () => {},
+				},
+				repository: null,
+				realtime,
+			});
+			const pRunTimers = async () => {
+				for (const [i, fn] of timers.entries()) {
+					if (!fn) continue;
+					timers[i] = null;
+					fn();
+				}
+				for (let i = 0; i < 4; i++) await Promise.resolve();
+			};
+			return {controller, realtime, counts, pRunTimers};
+		};
+		const cursor = (refs, lastSequence = 4) => ({
+			cursor: {campaignId: "campaign-1", lastSequence},
+			campaign: {activeRulesVersionId: "rules-1", activeBrewBundleVersionId: null},
+			characterRefs: refs,
+		});
+
+		it("refetches projections only when cursor character refs change or after leaving live", async () => {
+			const {realtime, counts, pRunTimers} = makeChurnController();
+			await pRunTimers();
+			const before = counts.projections;
+			const refs = [{id: "c2", revision: 1, projectionRevision: 1}, {id: "c1", revision: 3, projectionRevision: 1}];
+
+			realtime.emit("state", {state: "live"});
+			for (let i = 0; i < 5; i++) {
+				realtime.emit("cursor", cursor([...refs].reverse(), 4 + i));
+				await pRunTimers();
+			}
+			expect(counts.projections - before).toBe(1);
+
+			realtime.emit("cursor", cursor([refs[0], {...refs[1], revision: 4}], 10));
+			await pRunTimers();
+			expect(counts.projections - before).toBe(2);
+
+			realtime.emit("state", {state: "reconnecting"});
+			realtime.emit("state", {state: "live"});
+			realtime.emit("cursor", cursor([refs[0], {...refs[1], revision: 4}], 11));
+			await pRunTimers();
+			expect(counts.projections - before).toBe(3);
+		});
+
+		it("retries a failed context refresh on a no-change resync tick", async () => {
+			let attempts = 0;
+			const {realtime} = makeChurnController({
+				pGetCampaignContext: async () => {
+					attempts++;
+					if (attempts === 1) throw new Error("offline");
+					return {rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}}, brewBundle: null};
+				},
+			});
+			realtime.emit("event", {type: "rules.activated", aggregateId: "rules-2"});
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+			expect(attempts).toBe(1);
+
+			realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 4});
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+			expect(attempts).toBe(2);
+
+			realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 4});
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+			expect(attempts).toBe(2);
+		});
+
+		it("retries a failed projection refetch on resync ticks until it succeeds, then stops", async () => {
+			let isOffline = false;
+			const {controller, realtime, counts, pRunTimers} = makeChurnController({
+				pListCampaignCharacterProjections: async () => {
+					if (isOffline) throw new Error("offline");
+					return {characters: [{id: "c1"}]};
+				},
+			});
+			await pRunTimers();
+			realtime.emit("state", {state: "live"});
+			const refs = [{id: "c1", revision: 3, projectionRevision: 1}];
+			isOffline = true;
+			realtime.emit("cursor", cursor(refs, 5));
+			await pRunTimers();
+			expect(controller.getState().sync).toBe("stale");
+			const failedAt = counts.projections;
+
+			// The same refs on the next resync must not be mistaken for an already-applied snapshot.
+			isOffline = false;
+			realtime.emit("cursor", cursor(refs, 5));
+			realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 5});
+			await pRunTimers();
+			expect(counts.projections).toBe(failedAt + 1);
+			expect(controller.getState().sync).toBe("live");
+
+			for (let i = 0; i < 3; i++) {
+				realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 5});
+				await pRunTimers();
+			}
+			expect(counts.projections).toBe(failedAt + 1);
+		});
+	});
 });

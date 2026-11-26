@@ -106,7 +106,7 @@ describe("Character Sheet Hub effect controls", () => {
 		]);
 	});
 
-	it("fetches on open, reconnect, focus, and visible-tab restoration", async () => {
+	it("fetches on open, reconnect, and focus or visible-tab restoration until realtime is live", async () => {
 		controller.activate({characterId: "character-1"});
 		await pFlush();
 		expect(api.pListCharacterPendingActions).toHaveBeenCalledWith({
@@ -114,13 +114,76 @@ describe("Character Sheet Hub effect controls", () => {
 			characterId: "character-1",
 		});
 
-		controller.onConnectionState({state: "live"});
-		await pFlush();
 		listeners.get("window:focus")();
 		await pFlush();
 		listeners.get("document:visibilitychange")();
 		await pFlush();
+		expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(3);
+
+		controller.onConnectionState({state: "live"});
+		await pFlush();
 		expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(4);
+	});
+
+	describe("refresh churn", () => {
+		it("does not refetch or rebuild approvals on focus, tab restoration, or identical refreshes while live", async () => {
+			api.pListCharacterPendingActions.mockImplementation(async () => [makeAction()]);
+			controller.activate({characterId: "character-1"});
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			const fetchesAfterLive = api.pListCharacterPendingActions.mock.calls.length;
+			const buildCard = jest.spyOn(controller, "_getApprovalCard");
+
+			for (let i = 0; i < 5; i++) {
+				listeners.get("window:focus")();
+				listeners.get("document:visibilitychange")();
+				await pFlush();
+			}
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(fetchesAfterLive);
+
+			for (let i = 0; i < 3; i++) await controller.pRefresh();
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(fetchesAfterLive + 3);
+			expect(buildCard).not.toHaveBeenCalled();
+		});
+
+		it("retries a failed load on resync ticks only until it succeeds", async () => {
+			api.pListCharacterPendingActions.mockRejectedValueOnce(new Error("offline"));
+			controller.activate({characterId: "character-1"});
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			api.pListCharacterPendingActions.mockImplementation(async () => [makeAction()]);
+			const before = api.pListCharacterPendingActions.mock.calls.length;
+
+			controller.onResyncTick?.();
+			await pFlush();
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(before + 1);
+			for (let i = 0; i < 3; i++) {
+				controller.onResyncTick();
+				await pFlush();
+			}
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(before + 1);
+		});
+
+		it("still refetches on focus after a failed load and rebuilds only when requests change", async () => {
+			api.pListCharacterPendingActions.mockRejectedValueOnce(new Error("offline"));
+			controller.activate({characterId: "character-1"});
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			api.pListCharacterPendingActions.mockImplementation(async () => [makeAction()]);
+			const before = api.pListCharacterPendingActions.mock.calls.length;
+
+			listeners.get("window:focus")();
+			await pFlush();
+			expect(api.pListCharacterPendingActions).toHaveBeenCalledTimes(before + 1);
+			const buildCard = jest.spyOn(controller, "_getApprovalCard");
+
+			await controller.pRefresh();
+			expect(buildCard).not.toHaveBeenCalled();
+
+			api.pListCharacterPendingActions.mockImplementation(async () => [makeAction(), makeAction({actionId: "action-2"})]);
+			await controller.pRefresh();
+			expect(buildCard.mock.calls.map(([action]) => action.actionId)).toEqual(["action-1", "action-2"]);
+		});
 	});
 
 	it("refetches when a proposal arrives during the initial authorization read", async () => {

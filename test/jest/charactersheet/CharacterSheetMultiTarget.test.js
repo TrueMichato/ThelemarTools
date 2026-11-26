@@ -463,10 +463,37 @@ describe("Shared sheet multi-target workflow", () => {
 		api.pListMultiTargetOutgoing.mockResolvedValue({operations: [detail], nextCursor: null});
 		await controller.pRefresh();
 		expect([...controller._outgoing.get("multi-1").selectedInvitationIds]).toEqual(["inv-1"]);
-		controller._outgoing.get("multi-1").selectedInvitationIds.clear();
-		detail.targets[0].status = "approved_by_source";
+		controller.destroy();
+	});
+
+	it("applies a subset checkbox to the current action after an unchanged refresh skipped the rebuild", async () => {
+		const operation = status => ({
+			operationId: "multi-1",
+			sourceCharacterId: "character-0",
+			status,
+			capabilities: {canFinalize: status === "awaiting_source_selection", canCancel: true},
+			targets: [{invitationId: "inv-twin", status: status === "awaiting_source_selection" ? "approved" : "pending", presentation: {targetName: "Twin"}}],
+		});
+		const {controller, api} = makeSource();
+		const findAll = (node, predicate, found = []) => {
+			if (predicate(node)) found.push(node);
+			for (const child of node?.children || []) findAll(child, predicate, found);
+			return found;
+		};
+		const getFinalize = () => findAll(controller._root, node => node.textContent === "Finalize selected effects" && node.tag === "button").at(-1);
+		api.pListMultiTargetOutgoing.mockResolvedValue({operations: [operation("collecting_responses")], nextCursor: null});
 		await controller.pRefresh();
-		expect([...controller._outgoing.get("multi-1").selectedInvitationIds]).toEqual([]);
+		api.pListMultiTargetOutgoing.mockResolvedValue({operations: [operation("awaiting_source_selection")], nextCursor: null});
+		await controller.pRefresh();
+		expect(getFinalize().disabled).toBe(true);
+		const checkbox = findAll(controller._root, node => node.dataset?.hubInvitationId === "inv-twin").at(-1);
+
+		await controller.pRefresh();
+		checkbox.checked = true;
+		checkbox._handlers.change();
+
+		expect([...controller._outgoing.get("multi-1").selectedInvitationIds]).toEqual(["inv-twin"]);
+		expect(getFinalize().disabled).toBe(false);
 		controller.destroy();
 	});
 

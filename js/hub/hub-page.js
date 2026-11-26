@@ -24,6 +24,7 @@ import {
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
 import {
+	bindHubLiveRefreshRetry,
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
 	HubRealtimeClient,
@@ -2488,6 +2489,12 @@ async function pInitCampaign ({session}) {
 	let isRefreshing = false;
 	let isRefreshQueued = false;
 	let isCampaignContextRefreshQueued = false;
+	// Events and cursor gaps queue their own refresh; a failed one is retried on resync ticks instead.
+	const liveRefreshRetry = bindHubLiveRefreshRetry({
+		realtime,
+		fnQueueRefresh: () => queueLiveRefresh(),
+		fnIsRetryAllowed: () => !isCampaignReloadRequired && navigator.onLine && !isRefreshing && refreshTimer == null,
+	});
 	const pRefreshLiveViews = async () => {
 		if (isCampaignReloadRequired || !navigator.onLine) return;
 		if (isRefreshing) {
@@ -2697,12 +2704,14 @@ async function pInitCampaign ({session}) {
 			refreshActionFields({isRetryConditionCatalog: false});
 			projectionControlSelectionDraft = null;
 			isProjectionRefreshSuccessful = true;
+			liveRefreshRetry.markSucceeded();
 		} catch (error) {
 			if (!fnIsProjectionCurrent()) {
 				concealProjectionFormControls();
 				isRefreshQueued = true;
 				return;
 			}
+			liveRefreshRetry.markFailed();
 			renderError(error);
 		} finally {
 			isRefreshing = false;
@@ -2775,18 +2784,25 @@ async function pInitCampaign ({session}) {
 			|| event.type === "brew.deactivated";
 		queueLiveRefresh({isCampaignContextRefresh});
 	});
+	let isCursorRefreshPendingReconnect = true;
 	realtime.on("cursor", baseline => {
 		authorityBaselineSequence = Math.max(authorityBaselineSequence, baseline?.cursor?.lastSequence || 0);
 		if (baseline?.membership?.role && baseline.membership.role !== campaign.role) {
 			reloadForAuthorityChange();
 			return;
 		}
-		if ((baseline?.cursor?.lastSequence || 0) >= liveLastSequence) {
-			liveLastSequence = baseline.cursor.lastSequence;
+		const cursorSequence = baseline?.cursor?.lastSequence || 0;
+		// Events through `liveLastSequence` already queued their own refetch (or were loaded by one), so
+		// a cursor only refetches for a sequence gap or the first cursor after (re)connecting.
+		const isCursorRefreshRequired = isCursorRefreshPendingReconnect || cursorSequence > liveLastSequence;
+		isCursorRefreshPendingReconnect = false;
+		if (cursorSequence >= liveLastSequence) {
+			liveLastSequence = cursorSequence;
 		}
-		queueLiveRefresh();
+		if (isCursorRefreshRequired) queueLiveRefresh();
 	});
 	realtime.on("state", ({state, reason}) => {
+		if (state !== "live") isCursorRefreshPendingReconnect = true;
 		if (isCampaignReloadRequired) return;
 		if (state === "live") setCampaignConnectionStatus({label: "Live updates connected", state: "connected"});
 		else if (state === "reconnecting") setCampaignConnectionStatus({label: "Live updates reconnecting", state: "warning"});

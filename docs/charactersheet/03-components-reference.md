@@ -26,7 +26,11 @@ authority rather than issuing another transfer. A known terminal transfer remain
 its proposal replay deadline; proposal-expiry delegation applies only while transfer identity is unknown.
 Fresh commands recheck connection readiness after the awaited source save and remain unsent until
 another explicit submission if transport becomes unavailable or reconnecting. Terminal changes schedule owner catch-up through
-the serialized repository path. Projection revalidation conceals peer labels and blocks submission;
+the serialized repository path. Realtime-triggered refreshes run in the background: once the stash is visible
+they do not show a loading state, and a refetch whose authorized view is unchanged does not re-render or
+announce. The controller refreshes on the transition to live (not on every periodic resync), and another
+member's campaign-scope projection invalidation refetches without concealing; the viewer's own write echo is
+ignored. Sharing-policy projection revalidation conceals peer labels and blocks submission;
 membership/scope changes conceal shared details and discard editable drafts. Existing Share...
 focus/scroll/announcement, return focus and incoming Accept/Reject notice remain available.
 

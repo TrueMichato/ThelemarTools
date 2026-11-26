@@ -211,7 +211,7 @@ const pMakeHarness = async ({seed = {}, access = "owner"} = {}) => {
 		onApplicationError: jest.fn(),
 		onAuthoritativeCoverage: jest.fn(),
 	};
-	const peerTargeting = {suspend: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
+	const peerTargeting = {suspend: jest.fn(), concealProjections: jest.fn(), revalidateProjections: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
 	// The sheet modules destructure `JqueryUtil` at load time, so mutate the shared object rather than
 	// replacing it (see test/jest/charactersheet/setup.js).
 	globalThis.JqueryUtil.doToast = message => toasts.push(message);
@@ -247,6 +247,10 @@ const pMakeHarness = async ({seed = {}, access = "owner"} = {}) => {
 		"_initHubRealtimeListeners",
 		"_onHubRealtimeCursor",
 		"_onHubRealtimeConnectionState",
+		"_runHubLiveRetries",
+		"_onHubRealtimeResyncTick",
+		"_onHubRealtimeProjectionInvalidated",
+		"_isHubRevisionAlreadyAccepted",
 		"_onHubRealtimeDeliveryError",
 		"_onHubRecipientNotice",
 		"_pRefreshHubReadOnlyCharacter",
@@ -2682,5 +2686,181 @@ describe("Applicable maximum through live reconciliation", () => {
 		expect(ordinaryElement.remove).not.toHaveBeenCalled();
 		expect(ordinaryCleanup).not.toHaveBeenCalled();
 		CharacterSheetModal._resetForTests();
+	});
+});
+
+describe("Character Sheet Hub refresh churn", () => {
+	const campaignInvalidation = ({sequence, actorAccountId}) => ({
+		id: `campaign-invalidation-${sequence}`,
+		campaignId: "campaign-1",
+		sequence,
+		type: "character.projection.invalidated",
+		aggregateType: "campaign",
+		aggregateId: "campaign-1",
+		aggregateRevision: null,
+		actorAccountId,
+		payload: {},
+	});
+	const emitCursor = (h, {lastSequence, revision = 1, projectionRevision = 1}) => h.clients.at(-1).emit("cursor", {
+		cursor: {campaignId: "campaign-1", lastSequence},
+		membership: {role: h.role, accountId: "account-1"},
+		characterRefs: [{id: "character-1", revision, projectionRevision}],
+	});
+	const pMakeChurnHarness = async ({access} = {}) => {
+		const h = await pMakeHarness({access});
+		h.role = access === "dm_readonly" ? "dm" : "player";
+		h.coordinator.detach();
+		h.coordinator.attach({characterId: "character-1", membershipRole: h.role});
+		h.client = h.clients.at(-1);
+		h.host._pRefreshHubRules = jest.fn(async () => true);
+		emitCursor(h, {lastSequence: 10});
+		await pFlush();
+		await pFlush();
+		h.api.pGetCharacter.mockClear();
+		h.api.pGetCharacterProjection?.mockClear();
+		h.host._renderCount = 0;
+		return h;
+	};
+	const getReads = h => h.api.pGetCharacter.mock.calls.length + (h.api.pGetCharacterProjection?.mock.calls.length || 0);
+
+	it("ignores resync ticks, own-write echoes and cursors confirming the accepted revision", async () => {
+		const h = await pMakeChurnHarness();
+		// The page that just saved holds the one-editor lease, so same-account invalidations are its own echoes.
+		await h.repository.pAcquireLease({characterId: "character-1"});
+		for (let i = 0; i < 10; i++) h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
+		for (let i = 0; i < 5; i++) h.client.emit("event", campaignInvalidation({sequence: 11 + i, actorAccountId: "account-1"}));
+		// A cursor that advances only the projection (sharing-policy) revision confirms the accepted document.
+		emitCursor(h, {lastSequence: 16, projectionRevision: 2});
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect({
+			reads: getReads(h),
+			renders: h.host._renderCount,
+			rulesRefreshes: h.host._pRefreshHubRules.mock.calls.length,
+			targetingSuspends: h.peerTargeting.suspend.mock.calls.length,
+			targetingConceals: h.peerTargeting.concealProjections.mock.calls.length,
+			targetingRevalidations: h.peerTargeting.revalidateProjections.mock.calls.length,
+		}).toEqual({reads: 0, renders: 0, rulesRefreshes: 0, targetingSuspends: 0, targetingConceals: 0, targetingRevalidations: 0});
+		expect(h.toasts).toEqual([]);
+	});
+
+	it("converges a same-account second device that does not hold the editor lease", async () => {
+		const h = await pMakeChurnHarness();
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 9, max: 44, temp: 0}}, 2);
+		h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: "account-1"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(1);
+		expect(h.state.toJson().hp.current).toBe(9);
+		expect(h.host._renderCount).toBe(1);
+		expect(h.host._pRefreshHubRules).not.toHaveBeenCalled();
+		expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
+	});
+
+	it("synchronously asks peer targeting to revalidate a foreign invalidation without concealing or suspending it", () => {
+		return pMakeChurnHarness().then(h => {
+			h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: null}));
+			expect(h.peerTargeting.revalidateProjections).toHaveBeenCalledTimes(1);
+			expect(h.peerTargeting.concealProjections).not.toHaveBeenCalled();
+			expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
+			expect(h.hubEffects.suspend).not.toHaveBeenCalled();
+		});
+	});
+
+	it("retries a failed foreign-revision reconcile on resync ticks until it converges, then stops", async () => {
+		const h = await pMakeChurnHarness();
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 7, max: 44, temp: 0}}, 2);
+		h.api.pGetCharacter
+			.mockImplementationOnce(async () => { throw new Error("Network unavailable"); })
+			.mockImplementationOnce(async () => { throw new Error("Network unavailable"); });
+		h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: "account-2"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect(h.state.toJson().hp.current).toBe(30);
+		const toastsAfterFailure = h.toasts.length;
+		expect(toastsAfterFailure).toBeGreaterThan(0);
+		const tick = async () => {
+			h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 11});
+			await pFlush();
+			await pFlush();
+			await h.host._hubAuthoritativeReconcilePromise;
+		};
+		await tick();
+		expect(h.state.toJson().hp.current).toBe(30);
+		// A quiet retry that fails again does not re-toast the player every resync.
+		expect(h.toasts).toHaveLength(toastsAfterFailure);
+		await tick();
+		expect(h.state.toJson().hp.current).toBe(7);
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(3);
+		for (let i = 0; i < 3; i++) await tick();
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(3);
+		expect(h.host._renderCount).toBe(1);
+	});
+
+	it("forwards resync ticks to the roll history, hub effects and peer targeting retry hooks", async () => {
+		const h = await pMakeChurnHarness();
+		h.host._rollHistory = {onHubResyncTick: jest.fn()};
+		h.hubEffects.onResyncTick = jest.fn();
+		h.peerTargeting.onResyncTick = jest.fn();
+		h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
+		expect(h.host._rollHistory.onHubResyncTick).toHaveBeenCalledTimes(1);
+		expect(h.hubEffects.onResyncTick).toHaveBeenCalledTimes(1);
+		expect(h.peerTargeting.onResyncTick).toHaveBeenCalledTimes(1);
+	});
+
+	it("converges a foreign write burst through one in-flight plus one trailing read without a context reload", async () => {
+		const h = await pMakeChurnHarness();
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 12, max: 44, temp: 0}}, 2);
+		for (let i = 0; i < 3; i++) h.client.emit("event", campaignInvalidation({sequence: 11 + i, actorAccountId: "account-2"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		await pFlush();
+		emitCursor(h, {lastSequence: 13, revision: 2});
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect(h.state.toJson().hp.current).toBe(12);
+		// Invalidations landing while the first read is in flight may postdate it, so exactly one trailing read
+		// follows; the cursor confirming the now-accepted revision costs nothing.
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(2);
+		expect(h.host._renderCount).toBe(1);
+		expect(h.host._pRefreshHubRules).not.toHaveBeenCalled();
+		expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
+	});
+
+	it("does not reload a DM read-only view when a refetch returns the same truth", async () => {
+		const h = await pMakeChurnHarness({access: "dm_readonly"});
+		for (let i = 0; i < 5; i++) {
+			h.client.emit("event", campaignInvalidation({sequence: 11 + i, actorAccountId: "account-2"}));
+			await pFlush();
+			await pFlush();
+			await h.host._hubReadOnlyRefreshPromise;
+		}
+		const rendersAfterFirstApply = h.host._renderCount;
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 3, max: 44, temp: 0}}, 2);
+		h.client.emit("event", campaignInvalidation({sequence: 20, actorAccountId: "account-2"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubReadOnlyRefreshPromise;
+		// Only the first refetch applies (the initial load seeds no fingerprint); identical truth never reloads.
+		expect(rendersAfterFirstApply).toBe(1);
+		expect(h.host._renderCount).toBe(rendersAfterFirstApply + 1);
+		expect(h.state.toJson().hp.current).toBe(3);
+		expect(h.host._pRefreshHubRules).not.toHaveBeenCalled();
+	});
+
+	it("retries a failed context revalidation on a resync tick without waiting for a reconnect", async () => {
+		const h = await pMakeChurnHarness();
+		h.host._hubCampaignContext = {};
+		h.host._onHubCampaignContextChanged = jest.fn();
+		h.host._isHubContextRevalidationRequired = true;
+		h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
+		h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
+		expect(h.host._onHubCampaignContextChanged).toHaveBeenCalledTimes(1);
+		expect(h.host._onHubCampaignContextChanged).toHaveBeenCalledWith({type: "reconnected"});
 	});
 });

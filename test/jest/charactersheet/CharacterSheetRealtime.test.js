@@ -267,6 +267,8 @@ describe("Character Sheet realtime coordinator", () => {
 				sequence: 15,
 				revision: null,
 				projectionRevision: undefined,
+				scope: "campaign",
+				isOwnEcho: false,
 			},
 		]);
 	});
@@ -1161,5 +1163,102 @@ describe("Character Sheet realtime coordinator", () => {
 		}]);
 		expect(JSON.stringify(errors)).not.toContain("amount");
 		expect(coordinator).not.toHaveProperty("_eventQueue");
+	});
+});
+
+describe("Character Sheet realtime coordinator refresh churn", () => {
+	const campaignInvalidation = ({id, sequence, actorAccountId}) => ({
+		id,
+		campaignId: "campaign-1",
+		sequence,
+		type: "character.projection.invalidated",
+		aggregateType: "campaign",
+		aggregateId: "campaign-1",
+		aggregateRevision: null,
+		actorAccountId,
+		payload: {},
+	});
+
+	const attachWithBaseline = ({isLocalWriter = true} = {}) => {
+		const repository = {
+			...makeRepository(),
+			isLocalCharacterWriter: jest.fn(() => isLocalWriter),
+		};
+		const {coordinator, clients} = makeCoordinator({repository});
+		coordinator.attach({characterId: "character-1", membershipRole: "player"});
+		clients[0].emit("cursor", {
+			cursor: {campaignId: "campaign-1", lastSequence: 30},
+			membership: {role: "player", accountId: "owner"},
+			characterRefs: [{id: "character-1", revision: 4, projectionRevision: 2}],
+		});
+		return {coordinator, client: clients[0], repository};
+	};
+
+	it("keeps campaign-scope invalidations out of full authority revalidation and labels device-own echoes", async () => {
+		const {coordinator, client, repository} = attachWithBaseline();
+		await pFlush();
+		const invalidate = jest.fn();
+		const invalidations = [];
+		coordinator.on("targetingInvalidated", invalidate);
+		coordinator.on("projectionInvalidated", event => invalidations.push(event));
+		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
+		client.emit("event", campaignInvalidation({id: "foreign", sequence: 32, actorAccountId: "other"}));
+		await pFlush();
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(repository.isLocalCharacterWriter).toHaveBeenCalledWith({characterId: "character-1"});
+		expect(invalidations).toEqual([
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: true, sequence: 31}),
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 32}),
+		]);
+	});
+
+	it("asks targeting to revalidate, without concealing, for a foreign campaign-scope invalidation only", () => {
+		const {coordinator, client} = attachWithBaseline();
+		const invalidated = jest.fn();
+		const revalidations = [];
+		coordinator.on("targetingInvalidated", invalidated);
+		coordinator.on("targetingRevalidate", event => revalidations.push(event));
+		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
+		expect(revalidations).toEqual([]);
+		// A peer's autosave and a peer's sharing-policy change arrive as the same payload-free invalidation (ADR 0011).
+		// The cue is synchronous so earlier target reads are fenced before any await; concealment waits for the re-read.
+		client.emit("event", campaignInvalidation({id: "peer", sequence: 32, actorAccountId: null}));
+		expect(revalidations).toEqual([{campaignId: "campaign-1", sequence: 32}]);
+		expect(invalidated).not.toHaveBeenCalled();
+	});
+
+	it("treats a same-account write as foreign when this page does not hold the editor lease", async () => {
+		const {coordinator, client, repository} = attachWithBaseline({isLocalWriter: false});
+		await pFlush();
+		const revalidate = jest.fn();
+		const invalidations = [];
+		coordinator.on("targetingRevalidate", revalidate);
+		coordinator.on("projectionInvalidated", event => invalidations.push(event));
+		client.emit("event", campaignInvalidation({id: "second-device", sequence: 31, actorAccountId: "owner"}));
+		await pFlush();
+		expect(repository.isLocalCharacterWriter).toHaveBeenCalledWith({characterId: "character-1"});
+		expect(revalidate).toHaveBeenCalledTimes(1);
+		expect(invalidations).toEqual([
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 31}),
+		]);
+	});
+
+	it("forwards every completed resync as a retry-only tick without fanning out cursor or state", async () => {
+		const {coordinator, client} = attachWithBaseline();
+		await pFlush();
+		const ticks = [];
+		const states = jest.fn();
+		coordinator.on("resyncTick", tick => ticks.push(tick));
+		coordinator.on("connectionState", states);
+		for (let i = 0; i < 3; i++) client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 30});
+		expect(ticks).toEqual([
+			{isBaseline: false, isCursorChanged: false},
+			{isBaseline: false, isCursorChanged: false},
+			{isBaseline: false, isCursorChanged: false},
+		]);
+		expect(states).not.toHaveBeenCalled();
+		coordinator.detach();
+		client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 30});
+		expect(ticks).toHaveLength(3);
 	});
 });

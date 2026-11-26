@@ -1,11 +1,14 @@
 import {getProjectionId, getProjectionName, getTargetableProjections} from "../hub/hub-character-view.js";
 import {isTransferOutcomeUncertain} from "../hub/hub-api-client.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability, MULTI_TARGET_OPERATION_LIVE_STATUSES, MULTI_TARGET_OPERATION_TERMINAL_STATUSES, resolveReviewedMultiTargetSpell} from "../hub/hub-multi-target-operations.js";
 import {isHubCastableSpellRecord, resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
 
 const {e_} = /** @type {*} */ (globalThis);
+const CONCEALED_TARGET_NAME = "Campaign character";
+const MAX_PROJECTION_VERIFICATION_ATTEMPTS = 4;
 
 const _CAPABILITY = Object.freeze({
 	contractVersion: 1,
@@ -38,6 +41,7 @@ const _getSafeError = error => {
 		case "SOURCE_COST_UNSUPPORTED": return "This casting option cannot be paid atomically yet.";
 		case "FINALIZATION_SELECTION_INVALID": return "The selected subset changed. Refresh requests and choose currently approved candidates.";
 		case "IDEMPOTENCY_KEY_REUSED": return "This request changed while retrying. Start a new cast.";
+		case "TARGETS_CHANGED": return "Campaign characters changed. Cast again to choose a current target.";
 		default: return "The campaign request could not be sent. Retry without spending the spell slot.";
 	}
 };
@@ -78,6 +82,10 @@ export class CharacterSheetPeerTargeting {
 		this._fnPickTarget = fnPickTarget || (options => this._pPickTarget(options));
 		this._fnOnAuthoritativeApplied = fnOnAuthoritativeApplied;
 		this._generation = 0;
+		this._projectionGeneration = 0;
+		this._projectionReadFence = 0;
+		this._pickerTargets = null;
+		this._projectionVerification = null;
 		this._refreshSequence = 0;
 		this._collectionRevision = 0;
 		this._characterId = null;
@@ -90,13 +98,17 @@ export class CharacterSheetPeerTargeting {
 		this._isAuthorityRevalidating = false;
 		this._isLoading = false;
 		this._loadError = null;
+		this._isRefreshFailed = false;
 		this._definitiveRecoveryPromise = null;
 		this._cancelTargetPicker = null;
+		this._connectionState = null;
+		this._lastRenderFingerprint = null;
+		this._refreshButtons = [];
 		this._onFocus = () => {
-			if (this._characterId && !this._isSuspended) void this.pRefresh();
+			if (this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 		this._onVisibilityChange = () => {
-			if (document.visibilityState === "visible" && this._characterId && !this._isSuspended) void this.pRefresh();
+			if (document.visibilityState === "visible" && this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 	}
 
@@ -144,7 +156,7 @@ export class CharacterSheetPeerTargeting {
 		this._isAuthorityRevalidating = true;
 		this._generation++;
 		for (const draft of this._drafts.values()) {
-			if (!draft.isMulti) draft.target = {...draft.target, name: "Campaign character"};
+			if (!draft.isMulti) draft.target = {...draft.target, name: CONCEALED_TARGET_NAME};
 			if (draft.isMulti) {
 				draft.isSubmitting = false;
 				draft.error = "Reconnect before retrying the original request.";
@@ -156,8 +168,95 @@ export class CharacterSheetPeerTargeting {
 		this._refreshSequence++;
 		this._isLoading = false;
 		this._loadError = null;
+		this._isRefreshFailed = false;
 		this._render();
 		return true;
+	}
+
+	/**
+	 * Target names and picker contents loaded earlier are no longer known to be visible. Close the picker,
+	 * conceal draft names and discard in-flight target reads without suspending: authority and capability
+	 * are unchanged.
+	 */
+	concealProjections () {
+		if (!this._characterId) return false;
+		this._projectionGeneration++;
+		this._projectionReadFence++;
+		this._cancelTargetPicker?.();
+		for (const draft of this._drafts.values()) {
+			if (!draft.isMulti) draft.target = {...draft.target, name: CONCEALED_TARGET_NAME};
+		}
+		this._render();
+		if (this._outgoing.size && !this._isSuspended) void this.pRefresh();
+		return true;
+	}
+
+	/**
+	 * A campaign-scope invalidation is metadata-only and does not say whether a peer merely saved or changed
+	 * what they share (ADR 0011). Discard target reads already in flight, then re-read through the authorized
+	 * projection list and conceal only when what is on screen (the open picker's targets or a draft's target)
+	 * is no longer shown identically. A choice made meanwhile waits for that re-read.
+	 */
+	revalidateProjections () {
+		if (!this._characterId) return false;
+		this._projectionReadFence++;
+		if (this._outgoing.size && !this._isSuspended) void this.pRefresh();
+		const isDraftNameShown = [...this._drafts.values()]
+			.some(draft => !draft.isMulti && draft.target?.targetRef && draft.target.name !== CONCEALED_TARGET_NAME);
+		if (this._pickerTargets || isDraftNameShown) this._pVerifyProjections();
+		return true;
+	}
+
+	_pVerifyProjections () {
+		if (this._projectionVerification) return this._projectionVerification;
+		const token = {generation: this._generation, characterId: this._characterId};
+		const projectionGeneration = this._projectionGeneration;
+		const verification = (async () => {
+			for (let attempt = 0; attempt < MAX_PROJECTION_VERIFICATION_ATTEMPTS; attempt++) {
+				const readFence = this._projectionReadFence;
+				let targets = null;
+				try {
+					targets = await this._pFetchTargets();
+				} catch {
+					targets = null;
+				}
+				if (!this._isCurrent(token) || projectionGeneration !== this._projectionGeneration) return;
+				if (readFence !== this._projectionReadFence) continue;
+				if (!targets || !this._isProjectionViewCurrent(targets)) this.concealProjections();
+				return;
+			}
+			if (this._isCurrent(token) && projectionGeneration === this._projectionGeneration) this.concealProjections();
+		})().finally(() => {
+			if (this._projectionVerification === verification) this._projectionVerification = null;
+		});
+		this._projectionVerification = verification;
+		return verification;
+	}
+
+	_isProjectionViewCurrent (targets) {
+		// A newly visible target reveals nothing the picker already shows; only a removed or changed one conceals.
+		const getKey = target => JSON.stringify([target.characterId, target.name, target.targetRef, target.isSelf === true]);
+		const currentKeys = new Set(targets.map(getKey));
+		if (this._pickerTargets && !this._pickerTargets.every(target => currentKeys.has(getKey(target)))) return false;
+		const byRef = new Map(targets.map(target => [target.targetRef, target]));
+		return [...this._drafts.values()]
+			.filter(draft => !draft.isMulti && draft.target?.targetRef && draft.target.name !== CONCEALED_TARGET_NAME)
+			.every(draft => {
+				const current = byRef.get(draft.target.targetRef);
+				return current?.characterId === draft.target.characterId && current.name === draft.target.name;
+			});
+	}
+
+	/** Show the picker while tracking its targets, and hold the choice until any re-read of them settles. */
+	async _pPickWithRevalidation (fnPick, options) {
+		this._pickerTargets = options.targets;
+		try {
+			const choice = await fnPick(options);
+			while (this._projectionVerification) await this._projectionVerification;
+			return choice;
+		} finally {
+			if (this._pickerTargets === options.targets) this._pickerTargets = null;
+		}
 	}
 
 	deactivate () {
@@ -174,10 +273,37 @@ export class CharacterSheetPeerTargeting {
 		this._isLoading = false;
 		this._loadError = null;
 		this._definitiveRecoveryPromise = null;
+		this._isRefreshFailed = false;
 		this._render();
 	}
 
+	/**
+	 * While realtime is live, request outcomes arrive as operations and a reconnect refetches on its live
+	 * transition, so focus/tab restoration refetches only as a fallback (no socket yet, a failed load, or a
+	 * proposal still awaiting authoritative reconciliation).
+	 */
+	_isFocusRefreshNeeded () {
+		if (!this._characterId || this._isSuspended) return false;
+		return this._connectionState !== "live"
+			|| !!this._loadError
+			|| this._hasDraftAwaitingAuthoritativeReconciliation();
+	}
+
+	/**
+	 * Realtime resync clock: retries only a failed outgoing read or a proposal still awaiting authoritative
+	 * reconciliation, never a healthy view.
+	 */
+	onResyncTick () {
+		if (
+			this._connectionState !== "live" || !this._characterId || this._isSuspended
+			|| this._membershipRole !== "player" || this._isLoading || this._definitiveRecoveryPromise
+			|| !(this._isRefreshFailed || this._hasDraftAwaitingAuthoritativeReconciliation())
+		) return;
+		void this.pRefresh();
+	}
+
 	onConnectionState (state) {
+		this._connectionState = state?.state ?? null;
 		if (["access_lost", "closed"].includes(state?.state)) {
 			this.deactivate();
 			return;
@@ -260,8 +386,10 @@ export class CharacterSheetPeerTargeting {
 			return {handled: true, proposed: false};
 		}
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use")) return {handled: true, proposed: false};
-		const picked = await this._fnPickTarget({spell: feature, slotLevel: null, targets, tableRules: descriptor.tableRules});
+		const projectionGeneration = this._projectionGeneration;
+		const picked = await this._pPickWithRevalidation(this._fnPickTarget, {spell: feature, slotLevel: null, targets, tableRules: descriptor.tableRules});
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use") || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
+		if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (picked.kind === "local") return {handled: false, local: true};
 		const target = targets.find(entry => entry.targetRef === picked.targetRef);
 		if (!target) {
@@ -335,8 +463,10 @@ export class CharacterSheetPeerTargeting {
 		}
 		if (!this._isCurrent(token) || this._isSuspended) return {handled: true, proposed: false};
 
-		const choice = await this._fnPickTarget({spell, slotLevel: selectedSlot.level, targets});
+		const projectionGeneration = this._projectionGeneration;
+		const choice = await this._pPickWithRevalidation(this._fnPickTarget, {spell, slotLevel: selectedSlot.level, targets});
 		if (!this._isCurrent(token) || this._isSuspended || !choice || choice.kind === "cancel") return {handled: true, proposed: false};
+		if (choice.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (choice.kind === "local") return {handled: false};
 
 		const target = targets.find(it => it.targetRef === choice.targetRef);
@@ -435,6 +565,7 @@ export class CharacterSheetPeerTargeting {
 				.concat(multi.filter(operation => operation.sourceCharacterId === token.characterId).map(operation => this._normalizeMultiOutgoing(operation)).filter(Boolean));
 			this._outgoing = new Map(outgoing.map(action => [action.actionId, action]));
 			this._isAuthorityRevalidating = false;
+			this._isRefreshFailed = false;
 			return true;
 		} catch (error) {
 			if (!this._isRefreshCurrent(token)) return false;
@@ -447,6 +578,7 @@ export class CharacterSheetPeerTargeting {
 				return false;
 			}
 			this._loadError = _getSafeError(error);
+			this._isRefreshFailed = true;
 			return false;
 		} finally {
 			if (this._isRefreshCurrent(token)) {
@@ -514,6 +646,21 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	async _pLoadTargets () {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const readFence = this._projectionReadFence;
+			const targets = await this._pFetchTargets();
+			if (readFence === this._projectionReadFence) return targets;
+		}
+		throw Object.assign(new Error("Campaign characters changed."), {code: "TARGETS_CHANGED"});
+	}
+
+	_isTargetChoiceStale (projectionGeneration) {
+		if (projectionGeneration === this._projectionGeneration) return false;
+		this._showError(_getSafeError({code: "TARGETS_CHANGED"}));
+		return true;
+	}
+
+	async _pFetchTargets () {
 		const response = await this._api.pListCampaignCharacterProjections({campaignId: this._campaignId});
 		const roster = Array.isArray(response?.roster) ? response.roster : [];
 		const targetRefs = new Map(roster
@@ -653,8 +800,10 @@ export class CharacterSheetPeerTargeting {
 			const targets = await this._pLoadTargets();
 			if (!this._isCurrent(token)) return {handled: true, proposed: false};
 			const maxTargets = Math.min(descriptor.maxTargets || 8, 8);
-			const picked = await this._fnPickTargets({spell, slotLevel: selectedSlot?.level, targets, maxTargets, tableRules: descriptor.tableRules});
+			const projectionGeneration = this._projectionGeneration;
+			const picked = await this._pPickWithRevalidation(this._fnPickTargets, {spell, slotLevel: selectedSlot?.level, targets, maxTargets, tableRules: descriptor.tableRules});
 			if (!this._isCurrent(token) || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
+			if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 			if (picked.kind === "local") return {handled: false};
 			const refs = picked.targetRefs;
 			const selected = Array.isArray(refs) ? refs.map(ref => targets.find(target => target.targetRef === ref)) : [];
@@ -1143,8 +1292,19 @@ export class CharacterSheetPeerTargeting {
 
 	_render () {
 		if (!this._root) return;
-		this._root.innerHTML = "";
 		this._root.setAttribute("aria-busy", this._isLoading ? "true" : "false");
+		// A background refresh that returns the same requests must not rebuild the list: the rebuild
+		// dropped focus and re-announced the polite live region on every refresh.
+		const fingerprint = this._getRenderFingerprint();
+		if (fingerprint != null && fingerprint === this._lastRenderFingerprint) {
+			// Only re-enable in place; disabling a focused control would drop focus.
+			if (!this._isLoading) for (const button of this._refreshButtons) button.disabled = false;
+			return;
+		}
+		this._lastRenderFingerprint = fingerprint;
+		const focusedKey = document.activeElement?.dataset?.hubPeerFocusKey || null;
+		this._refreshButtons = [];
+		this._root.innerHTML = "";
 		this._root.setAttribute("aria-live", "polite");
 		if (this._isSuspended || this._isAuthorityRevalidating) {
 			this._root.append(e_({tag: "p", text: "Campaign targeting is reconnecting. Requests keep their original identities; wait for authorized context before continuing."}));
@@ -1152,11 +1312,14 @@ export class CharacterSheetPeerTargeting {
 				const refresh = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-default", text: "Refresh requests"});
 				refresh.type = "button";
 				refresh.disabled = this._isLoading;
+				refresh.dataset.hubPeerFocusKey = "refresh";
 				refresh.addEventListener("click", () => void this.pRefresh());
+				this._refreshButtons.push(refresh);
 				this._root.append(refresh);
 				if (this._loadError) this._root.append(e_({tag: "p", text: this._loadError, attrs: {role: "alert"}}));
 			}
 			this._root.hidden = false;
+			this._restoreRenderFocus(focusedKey);
 			return;
 		}
 
@@ -1172,12 +1335,37 @@ export class CharacterSheetPeerTargeting {
 			const refresh = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-default", text: "Refresh requests"});
 			refresh.type = "button";
 			refresh.disabled = this._isLoading;
+			refresh.dataset.hubPeerFocusKey = "refresh";
 			refresh.addEventListener("click", () => void this.pRefresh());
+			this._refreshButtons.push(refresh);
 			this._root.append(refresh);
 		}
 		for (const draft of drafts) this._root.append(this._getDraftCard(draft));
 		for (const action of actions) this._root.append(this._getActionCard(action));
 		this._root.hidden = !this._loadError && !drafts.length && !actions.length;
+		this._restoreRenderFocus(focusedKey);
+	}
+
+	// A genuine change rebuilds the list; return focus to the same control so a player's keyboard position survives.
+	_restoreRenderFocus (focusedKey) {
+		if (!focusedKey || !this._root) return;
+		const target = this._root.querySelector?.(`[data-hub-peer-focus-key="${CSS.escape(focusedKey)}"]:not(:disabled)`)
+			|| this._root.querySelector?.("button:not(:disabled)");
+		target?.focus?.({preventScroll: true});
+	}
+
+	_getRenderFingerprint () {
+		try {
+			return getStableJsonFingerprint({
+				isSuspended: this._isSuspended,
+				isAuthorityRevalidating: this._isAuthorityRevalidating,
+				loadError: this._loadError,
+				drafts: [...this._drafts.values()].filter(draft => draft.isSubmitting || draft.error),
+				outgoing: [...this._outgoing.values()],
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	_getDraftCard (draft) {
@@ -1224,11 +1412,15 @@ export class CharacterSheetPeerTargeting {
 					const checkbox = e_({tag: "input"});
 					checkbox.type = "checkbox";
 					checkbox.dataset.hubInvitationId = target.invitationId;
+					checkbox.dataset.hubPeerFocusKey = `invitation:${action.actionId}:${target.invitationId}`;
 					checkbox.checked = action.selectedInvitationIds.has(target.invitationId);
 					checkbox.disabled = this._isSuspended || action.isSubmitting || !!action.command;
 					checkbox.addEventListener("change", () => {
-						if (checkbox.checked) action.selectedInvitationIds.add(target.invitationId);
-						else action.selectedInvitationIds.delete(target.invitationId);
+						// An unchanged refresh replaces the action object but skips the rebuild, so resolve the live one.
+						const current = this._outgoing.get(action.actionId);
+						if (!current?.selectedInvitationIds) return;
+						if (checkbox.checked) current.selectedInvitationIds.add(target.invitationId);
+						else current.selectedInvitationIds.delete(target.invitationId);
 						this._render();
 						this._focusAction(action.actionId, target.invitationId);
 					});
@@ -1240,6 +1432,7 @@ export class CharacterSheetPeerTargeting {
 			if (action.canFinalize || action.command?.kind === "finalize") {
 				const finalize = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", text: action.command ? "Retry exact finalization" : "Finalize selected effects"});
 				finalize.type = "button";
+				finalize.dataset.hubPeerFocusKey = `finalize:${action.actionId}`;
 				finalize.disabled = this._isSuspended || action.isSubmitting || (!action.command && !action.targets.some(target => action.selectedInvitationIds.has(target.invitationId) && ["approved", "approved_by_source"].includes(target.status)));
 				finalize.addEventListener("click", () => void this.pFinalize({actionId: action.actionId}));
 				card.append(finalize);
@@ -1254,6 +1447,7 @@ export class CharacterSheetPeerTargeting {
 			cancel.type = "button";
 			cancel.disabled = this._isSuspended || action.isSubmitting || (action.command && action.command.kind !== "cancel");
 			cancel.dataset.hubActionId = action.actionId;
+			cancel.dataset.hubPeerFocusKey = `cancel:${action.actionId}`;
 			cancel.setAttribute("aria-label", `Cancel ${action.presentation.effectLabel} request for ${action.presentation.targetName}`);
 			cancel.addEventListener("click", () => void this.pCancel({actionId: action.actionId}));
 			card.append(cancel);

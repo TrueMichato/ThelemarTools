@@ -55,6 +55,9 @@ const _DEFINITIVE_RECOVERY_FAILURE_CODES = new Set([
 	"CLOUD_KEY_FORBIDDEN",
 ]);
 
+// Matches the server's character lease TTL; a lease older than this may already belong to another device.
+const _LOCAL_WRITER_LEASE_WINDOW_MS = 30_000;
+
 const isServerAuthoritativeCharacterPath = path => _SERVER_AUTHORITATIVE_CHARACTER_PATHS
 	.some(authoritativePath => path === authoritativePath || path.startsWith(`${authoritativePath}/`));
 
@@ -94,6 +97,7 @@ export class HubHttpCharacterRepository {
 		this._canonicalIds = new Map();
 		this._recoveryOnlyIds = new Set();
 		this._leases = new Map();
+		this._leaseAcquiredAt = new WeakMap();
 		this._conflicts = new Map();
 		this._pMutationQueue = Promise.resolve();
 		this._pendingWrites = 0;
@@ -407,8 +411,24 @@ export class HubHttpCharacterRepository {
 		this._assertCharacterEditable({characterId: canonicalId});
 		const lease = await this._api.pAcquireCharacterLease({characterId: canonicalId, isTakeover});
 		this._leases.set(canonicalId, lease);
+		if (lease && typeof lease === "object") this._leaseAcquiredAt.set(lease, this._fnNow());
 		this._broadcastSync?.announceLease({resourceId: canonicalId, epoch: lease.epoch});
 		return lease;
+	}
+
+	/**
+	 * Whether this page is the character's current writer: it holds the one-editor lease, acquired locally
+	 * within the server lease lifetime, and no same-browser tab has since claimed it. A same-account device or tab
+	 * without the lease is a reader and must converge on the writer's changes. Measured on the local clock only.
+	 */
+	isLocalCharacterWriter ({characterId}) {
+		const canonicalId = this._canonicalIds.get(characterId) || characterId;
+		if (this.isCharacterReadOnly({characterId: canonicalId})) return false;
+		const lease = this._leases.get(canonicalId);
+		const acquiredAt = lease && typeof lease === "object" ? this._leaseAcquiredAt.get(lease) : undefined;
+		if (acquiredAt == null || this._fnNow() - acquiredAt > _LOCAL_WRITER_LEASE_WINDOW_MS) return false;
+		const remoteEditor = this._broadcastSync?.getRemoteEditor?.(canonicalId);
+		return !(remoteEditor && Number(remoteEditor.epoch) >= Number(lease.epoch));
 	}
 
 	_pRunMutation (fnMutate) {
@@ -812,6 +832,14 @@ export class HubHttpCharacterRepository {
 			acceptedSequence: this._getOperationWatermark(characterId, accepted),
 			appliedOperationLegIds: this._getCoverageBook(characterId).acceptedOperationLegIds,
 		});
+	}
+
+	/** The document revision this repository last accepted from the server, or null when unknown. */
+	getAcceptedRevision ({characterId} = {}) {
+		if (typeof characterId !== "string" || !characterId) return null;
+		const canonicalId = this._canonicalIds.get(characterId) || characterId;
+		const revision = this._accepted.get(canonicalId)?.revision;
+		return Number.isInteger(revision) ? revision : null;
 	}
 
 	/**

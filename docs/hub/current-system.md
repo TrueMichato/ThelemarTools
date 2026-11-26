@@ -100,9 +100,10 @@ edge Compose topology verified locally and deployed on Oracle. Phase 6G currentl
 - `owner_truth` and `dm_truth` remain distinct after loading. DM truth may stay live for inspection but cannot
   acquire a lease, save/archive the document, open sharing/pending-action controls, or use owner-only targeting
   and party-inventory integrations. Character-document invalidations trigger a generation- and character-fenced
-  `dm_truth` refetch and full manual render, so an already-open DM inspection converges after ordinary owner saves
-  without becoming editable. A transient failed refetch remains pending and retries when realtime returns live,
-  even if the reconnect cursor itself is unchanged. Realtime live/resync states cannot reactivate owner-only
+  `dm_truth` refetch and a full manual render when the fetched document differs from the one already applied, so an
+  already-open DM inspection converges after ordinary owner saves without becoming editable or reloading for
+  unrelated writes. A transient failed refetch remains pending and retries when realtime returns live and after
+  each later completed resync, even if the reconnect cursor itself is unchanged. Realtime live/resync states cannot reactivate owner-only
   targeting.
 - Lease takeover increments the epoch; a stale device is fenced even if it reconnects.
 - Disjoint local changes may rebase over a server result. Overlapping changes require explicit local/server
@@ -195,7 +196,8 @@ edge Compose topology verified locally and deployed on Oracle. Phase 6G currentl
   selected as ammunition, tracked by item effects, or referenced by an active state. This keeps server
   mutations within Character Sheet invariants without duplicating the sheet's calculation engine.
 - Owned cloud Character Sheets render party inventory as a separate stash section, fetch canonical stacks on
-  open/reconnect/relevant events, and reconcile affected character truth through the HTTP repository rather
+  open/reconnect/relevant events (not on each no-change periodic resync, and without re-rendering an unchanged
+  view; a failed refetch retries on later resync ticks until it succeeds), and reconcile affected character truth through the HTTP repository rather
   than mutating local state from transfer payloads. Local and signed-out sheets retain the original inventory
   UI and do not install stash listeners or make party-inventory requests.
 - Transfer lifecycle events are restricted to DMs and involved owners, with non-owned endpoint/account

@@ -291,11 +291,27 @@ test("owned Character Sheets reconcile authoritative party inventory across devi
 		await player.expectCharacterQuantity({characterId: sourceCharacter.id, itemName: "Rations", quantity: 6});
 		await player.expectStashQuantity({itemName: "Rations", quantity: 2});
 
+		// A peer's sharing change is the authorization change a foreign invalidation may carry; an ordinary
+		// content write (for example a DM's damage) leaves the authorized view unchanged and conceals nothing.
+		const recipientPolicy = await recipient.hub.getProjectionPolicy(recipientCharacter.id);
+		let recipientProjectionRevision = recipientPolicy.projectionRevision;
 		await player.requestStashItemDuringProjectionRevalidation({
 			campaignId,
 			itemName: "Rations",
 			quantity: 1,
-			onProposalHeld: () => dm.hub.applyDamage({campaignId, characterName: "Rowan", amount: 1}),
+			onProposalHeld: async () => {
+				const result = await recipient.hub.setProjectionPolicy({
+					characterId: recipientCharacter.id,
+					expectedProjectionRevision: recipientProjectionRevision,
+					policy: {version: 1, preset: "private", overrides: {}},
+				});
+				recipientProjectionRevision = result.projectionRevision;
+			},
+		});
+		await recipient.hub.setProjectionPolicy({
+			characterId: recipientCharacter.id,
+			expectedProjectionRevision: recipientProjectionRevision,
+			policy: recipientPolicy.policy,
 		});
 		await dm.hub.resolveFirstPendingTransferAfterLostResponse({
 			campaignId,

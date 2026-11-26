@@ -11,11 +11,13 @@ const _LISTENER_TYPES = new Set([
 	"membershipChanged",
 	"projectionInvalidated",
 	"recipientNotice",
+	"resyncTick",
 	"rollLogged",
 	"rulesChanged",
 	"semanticOperation",
 	"targetingInvalidated",
 	"targetingRefresh",
+	"targetingRevalidate",
 ]);
 
 const _CHARACTER_TEARDOWN_EVENT_TYPES = new Set([
@@ -139,6 +141,7 @@ export class CharacterSheetRealtimeCoordinator {
 			client.on("event", event => this._handleEvent(active, event)),
 			client.on("cursor", baseline => this._handleCursor(active, baseline)),
 			client.on("state", state => this._handleConnectionState(active, state)),
+			client.on("resynced", tick => this._handleResynced(active, tick)),
 		);
 		this._connect(active);
 		return true;
@@ -191,6 +194,15 @@ export class CharacterSheetRealtimeCoordinator {
 			this.detach();
 		}
 		this._emit("connectionState", safeState);
+	}
+
+	// Every completed resync (including no-change ticks) is a retry clock only; it never implies new data.
+	_handleResynced (active, tick) {
+		if (!this._isCurrent(active)) return;
+		this._emit("resyncTick", {
+			isBaseline: tick?.isBaseline === true,
+			isCursorChanged: tick?.isCursorChanged === true,
+		});
 	}
 
 	_handleCursor (active, baseline) {
@@ -318,9 +330,26 @@ export class CharacterSheetRealtimeCoordinator {
 				baselineSequence: active.authorityBaselineSequence,
 			});
 		if (isViewerRoleChangeCoveredByBaseline) return;
+		// The server emits one campaign-scope, metadata-only invalidation for every character mutation (including
+		// the viewer's own autosaves). It is a cue to refetch through authorized reads, not an authority change.
+		const isCampaignProjectionInvalidation = event.type === "character.projection.invalidated"
+			&& event.aggregateType === "campaign";
+		// Only the page holding the one-editor lease writes this character, so an echo is "own" per device, not per
+		// account: a same-account second device or a lease-less tab must still converge on the lease holder's writes.
+		const isOwnEcho = isCampaignProjectionInvalidation
+			&& !!active.viewerAccountId
+			&& event.actorAccountId === active.viewerAccountId
+			&& this._repository.isLocalCharacterWriter?.({characterId: active.characterId}) === true;
+		if (isCampaignProjectionInvalidation && !isOwnEcho) {
+			// The same payload-free event also carries a peer's sharing-policy change (ADR 0011), so fence target reads
+			// synchronously and let targeting re-read what it shows; it conceals only if that view actually changed.
+			// This is not a reconnect: authority and targeting stay installed.
+			this._emit("targetingRevalidate", {campaignId: this._campaignId, sequence: event.sequence});
+		}
 		if (
 			isViewerRoleChange
-			|| ["campaign.archived", "rules.activated", "brew.activated", "brew.deactivated", "character.projection.invalidated"].includes(event.type)
+			|| ["campaign.archived", "rules.activated", "brew.activated", "brew.deactivated"].includes(event.type)
+			|| (event.type === "character.projection.invalidated" && !isCampaignProjectionInvalidation)
 			|| _CHARACTER_TEARDOWN_EVENT_TYPES.has(event.type)
 		) {
 			// Conceal consent/picker metadata immediately, even while the document queue is behind a save.
@@ -424,6 +453,12 @@ export class CharacterSheetRealtimeCoordinator {
 					sequence: event.sequence,
 					revision: event.aggregateRevision,
 					projectionRevision: event.payload?.projectionRevision,
+					...(isCampaignProjectionInvalidation
+						? {
+							scope: "campaign",
+							isOwnEcho,
+						}
+						: {}),
 				},
 			});
 			return;

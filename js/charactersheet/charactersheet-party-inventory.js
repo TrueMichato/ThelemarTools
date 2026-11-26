@@ -4,6 +4,7 @@ import {
 	getTargetableProjections,
 } from "../hub/hub-character-view.js";
 import {getCarryProfile, getCarryStatus, getCoinWeight} from "../hub/hub-carry-contract.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {
 	getInventoryStackWeight,
 	getInventoryTransferStatusMessage,
@@ -21,6 +22,8 @@ import {
 const DM_ROLES = new Set(["dm", "co_dm"]);
 const CURRENCY_TYPES = ["cp", "sp", "ep", "gp", "pp"];
 const MAX_SEEN_EVENT_KEYS = 2_000;
+const MAX_AUTHORIZATION_CHECK_ATTEMPTS = 4;
+const PARTY_READ_SUPERSEDED = Symbol("party-read-superseded");
 const TERMINAL_ACCESS_ERROR_CODES = new Set([
 	"AUTH_REQUIRED",
 	"CAMPAIGN_NOT_FOUND",
@@ -150,6 +153,35 @@ export function getPartyInventoryStashAction (role) {
 	return null;
 }
 
+/**
+ * What a projection read authorizes, independent of ordinary content: every character's authorization
+ * class and projection revision (which a sharing-policy change bumps), the peer-visible names, and the
+ * targetable roster. A content write leaves it unchanged; a policy or roster change does not.
+ */
+/**
+ * One key per authorization-scoped fact the visible view was built from. A later read retains the view when every
+ * key is still present; a newly visible character adds keys and reveals nothing the view already shows.
+ */
+function getProjectionAuthorizationKeys ({projections, roster}) {
+	if (!Array.isArray(projections) || !Array.isArray(roster)) return null;
+	return [
+		...projections.map(projection => JSON.stringify([
+			"projection",
+			getProjectionId(projection) ?? null,
+			projection?.kind ?? null,
+			projection?.projectionRevision ?? null,
+			getProjectionView(projection).name ?? null,
+		])),
+		...roster.map(entry => JSON.stringify(["roster", entry?.characterId ?? null, entry?.targetRef ?? null, entry?.ownerMembershipId ?? null])),
+	];
+}
+
+function isAuthorizationViewRetained (baselineKeys, currentKeys) {
+	if (!baselineKeys || !currentKeys) return false;
+	const current = new Set(currentKeys);
+	return baselineKeys.every(key => current.has(key));
+}
+
 export function getPartyInventoryRecipients ({projections = [], roster = [], currentCharacterId}) {
 	return getTargetableProjections({projections, roster})
 		.filter(projection => getProjectionId(projection) !== currentCharacterId)
@@ -246,6 +278,7 @@ export class CharacterSheetPartyInventory {
 		this._incomingOutcomeWarning = null;
 		this._incomingUnconfirmed = null;
 		this._incomingBusyTransferId = null;
+		this._lastRenderedViewFingerprint = null;
 		this._incomingButtonRefs = new WeakMap();
 		this._outgoingTransfers = [];
 		this._outgoingStatuses = new Map();
@@ -269,10 +302,15 @@ export class CharacterSheetPartyInventory {
 		this._isLoading = false;
 		this._isSubmitting = false;
 		this._refreshFlags = {character: false, party: false};
+		this._failedRefreshFlags = {character: false, party: false};
 		this._refreshPromise = null;
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
+		this._supersededPartyFetchToken = null;
 		this._projectionVisibilityEpoch = 0;
+		this._authorizationKeys = null;
+		this._authorizationCheckFence = 0;
+		this._authorizationCheck = null;
 		this._scheduledRefresh = false;
 		this._activationRetryTimer = null;
 		this._seenEventKeys = new Set();
@@ -289,15 +327,16 @@ export class CharacterSheetPartyInventory {
 		if (!this._realtime?.on) return;
 		this._unsubscribers.push(
 			this._realtime.on("inventoryTransfer", event => this._onInventoryTransfer(event)),
-			this._realtime.on("projectionInvalidated", () => {
+			this._realtime.on("projectionInvalidated", event => {
 				if (this._active?.isActivationPending) void this._pActivate(this._active);
-				else this._onVisibilityChanged();
+				else this._onProjectionInvalidated(event);
 			}),
 			this._realtime.on("membershipChanged", () => {
 				if (this._active?.isActivationPending) void this._pActivate(this._active);
 				else this._onVisibilityChanged({isAuthorityChanged: true});
 			}),
 			this._realtime.on("connectionState", state => this._onConnectionState(state)),
+			this._realtime.on("resyncTick", () => this._onResyncTick()),
 		);
 	}
 
@@ -312,6 +351,7 @@ export class CharacterSheetPartyInventory {
 			isActivationPending: true,
 			activationPromise: null,
 			needsActivationRetry: false,
+			cursorProjectionRevision: undefined,
 		};
 		this._active = active;
 		return this._pActivate(active);
@@ -387,13 +427,19 @@ export class CharacterSheetPartyInventory {
 		this._tokenByItemKey.clear();
 		this._seenEventKeys.clear();
 		this._refreshFlags = {character: false, party: false};
+		this._failedRefreshFlags = {character: false, party: false};
 		this._refreshPromise = null;
 		this._manualRefreshPromise = null;
 		this._partyFetchToken = null;
+		this._supersededPartyFetchToken = null;
+		this._authorizationKeys = null;
+		this._authorizationCheckFence++;
+		this._authorizationCheck = null;
 		this._scheduledRefresh = false;
 		this._connectionState = null;
 		this._isLoading = false;
 		this._isSubmitting = false;
+		this._lastRenderedViewFingerprint = null;
 		this._inventoryObserver?.disconnect();
 		this._inventoryObserver = null;
 		if (this._isDocumentListenerBound && typeof document !== "undefined") document.removeEventListener("click", this._boundDocumentClick);
@@ -724,8 +770,17 @@ export class CharacterSheetPartyInventory {
 		});
 	}
 
+	/** Realtime resync clock: retries only a refresh that failed, never a healthy view. */
+	_onResyncTick () {
+		const active = this._active;
+		if (!active?.isOwner || this._connectionState !== "live" || this._refreshPromise?.active === active) return;
+		const {character, party} = this._failedRefreshFlags;
+		if (character || party) this._scheduleRefresh({character, party});
+	}
+
 	_onConnectionState (state) {
 		if (!this._active) return;
+		const previousState = this._connectionState;
 		this._connectionState = state?.state || null;
 		if (state?.state === "access_lost") {
 			this.detach();
@@ -735,14 +790,80 @@ export class CharacterSheetPartyInventory {
 			if (state?.state === "live" && this._active.isActivationPending) void this._pActivate(this._active);
 			return;
 		}
-		if (state?.state === "live") this._scheduleRefresh({party: true});
-		else if (["reconnecting", "unavailable"].includes(state?.state)) this._render();
+		// Only a transition into live can follow missed events; a repeated live announcement carries nothing new.
+		if (state?.state === "live") {
+			if (previousState !== "live") this._scheduleRefresh({party: true});
+		} else if (["reconnecting", "unavailable"].includes(state?.state)) this._render();
+	}
+
+	/**
+	 * The server emits one metadata-only campaign invalidation for every character mutation, including this
+	 * viewer's own autosaves and a peer's sharing-policy change, without saying which (ADR 0011). The cursor
+	 * reports this owner's own projection revision, so an own policy change conceals at once. A foreign
+	 * invalidation drops any in-flight party read and refetches quietly, while a separate authorization read
+	 * decides whether the visible recipients and incoming transfers must be concealed before slower reads land.
+	 */
+	_onProjectionInvalidated (event) {
+		const active = this._active;
+		if (!active?.isOwner) return;
+		if (event?.source === "cursor") {
+			const previous = active.cursorProjectionRevision;
+			active.cursorProjectionRevision = event.projectionRevision;
+			if (previous === undefined || previous === event.projectionRevision) return;
+			this._onVisibilityChanged();
+			return;
+		}
+		if (event?.scope === "campaign") {
+			if (event.isOwnEcho === true) return;
+			// Superseded, not failed: the drain re-reads rather than reporting an acknowledged transfer as unrefreshed.
+			this._supersededPartyFetchToken = this._partyFetchToken;
+			this._partyFetchToken = null;
+			this._scheduleRefresh({party: true});
+			this._verifyAuthorization();
+			return;
+		}
+		this._onVisibilityChanged();
+	}
+
+	/**
+	 * Compare a fresh authorization-scoped projection read against the one the visible view was built
+	 * from. Coalesced: an invalidation during the read discards it and reads again, and a failed or
+	 * exhausted check fails closed.
+	 */
+	_verifyAuthorization () {
+		this._authorizationCheckFence++;
+		if (this._authorizationKeys == null || this._authorizationCheck) return;
+		const active = this._active;
+		const check = (async () => {
+			for (let attempt = 0; attempt < MAX_AUTHORIZATION_CHECK_ATTEMPTS; ++attempt) {
+				const fence = this._authorizationCheckFence;
+				let currentKeys = null;
+				try {
+					const response = await this._api.pListCampaignCharacterProjections({campaignId: this._campaignId});
+					currentKeys = getProjectionAuthorizationKeys({projections: response?.projections, roster: response?.roster});
+				} catch (error) {
+					if (TERMINAL_ACCESS_ERROR_CODES.has(error?.code)) {
+						if (this._isCurrent(active)) this.detach();
+						return;
+					}
+				}
+				if (!this._isCurrent(active) || this._authorizationCheck !== check) return;
+				if (fence !== this._authorizationCheckFence) continue;
+				if (!isAuthorizationViewRetained(this._authorizationKeys, currentKeys)) this._onVisibilityChanged();
+				return;
+			}
+			if (this._isCurrent(active) && this._authorizationCheck === check) this._onVisibilityChanged();
+		})().finally(() => {
+			if (this._authorizationCheck === check) this._authorizationCheck = null;
+		});
+		this._authorizationCheck = check;
 	}
 
 	_onVisibilityChanged ({isAuthorityChanged = false} = {}) {
 		if (!this._active?.isOwner) return;
 		this._projectionVisibilityEpoch++;
 		this._partyFetchToken = null;
+		this._supersededPartyFetchToken = null;
 		this._isAuthorityPending = true;
 		if (this._draft?.awaitingAuthorityRefresh) this._draft.needsStatusCheck = true;
 		this._recipients = [];
@@ -799,18 +920,31 @@ export class CharacterSheetPartyInventory {
 			) {
 				const flags = this._refreshFlags;
 				this._refreshFlags = {character: false, party: false};
-				const tasks = [];
-				if (flags.character) {
-					tasks.push(this._pReconcileCharacter(active)
-						.then(result => {
-							const isReconciled = ["reconciled", "stale", "unchanged"].includes(result?.status);
-							hasCharacterRefresh ||= isReconciled;
-							return isReconciled;
-						})
-						.catch(() => false));
+				const [isCharacterOk, isPartyOk] = await Promise.all([
+					flags.character
+						? this._pReconcileCharacter(active)
+							.then(result => {
+								const isReconciled = ["reconciled", "stale", "unchanged"].includes(result?.status);
+								hasCharacterRefresh ||= isReconciled;
+								return isReconciled;
+							})
+							.catch(() => false)
+						: null,
+					flags.party
+						? this._pRefreshParty(active)
+							.then(result => {
+								if (result !== PARTY_READ_SUPERSEDED) return result;
+								this._refreshFlags.party = true;
+								return true;
+							})
+							.catch(() => false)
+						: null,
+				]);
+				if (this._isCurrent(active)) {
+					if (flags.character) this._failedRefreshFlags.character = !isCharacterOk;
+					if (flags.party) this._failedRefreshFlags.party = !isPartyOk;
 				}
-				if (flags.party) tasks.push(this._pRefreshParty(active).catch(() => false));
-				if ((await Promise.all(tasks)).some(result => !result)) isSuccessful = false;
+				if ((flags.character && !isCharacterOk) || (flags.party && !isPartyOk)) isSuccessful = false;
 			}
 			if (isSuccessful && hasCharacterRefresh) this._settleAcknowledgedAuthorityDraft(active);
 			return isSuccessful;
@@ -888,14 +1022,18 @@ export class CharacterSheetPartyInventory {
 		if (!this._isCurrent(active) || !active?.isOwner) return false;
 		const fetchToken = Symbol("party-inventory-fetch");
 		this._partyFetchToken = fetchToken;
-		this._isLoading = true;
-		this._render();
+		// Background refreshes keep the last synced stash on screen; only a first load shows a loading state.
+		if (!this._partyInventory) {
+			this._isLoading = true;
+			this._render();
+		}
 		const [partyResult, snapshotResult, transfersResult] = await Promise.allSettled([
 			this._api.pGetPartyInventory({campaignId: this._campaignId}),
 			this._api.pGetCampaignSnapshot({campaignId: this._campaignId}),
 			Promise.resolve().then(() => this._api.pListTransfers({campaignId: this._campaignId})),
 		]);
-		if (!this._isCurrent(active) || this._partyFetchToken !== fetchToken) return false;
+		if (!this._isCurrent(active)) return false;
+		if (this._partyFetchToken !== fetchToken) return this._supersededPartyFetchToken === fetchToken ? PARTY_READ_SUPERSEDED : false;
 		const accessError = [partyResult, snapshotResult, transfersResult]
 			.find(result => result.status === "rejected" && TERMINAL_ACCESS_ERROR_CODES.has(result.reason?.code));
 		if (accessError) {
@@ -912,6 +1050,7 @@ export class CharacterSheetPartyInventory {
 		}
 		if (partyResult.status === "fulfilled") this._partyInventory = partyResult.value;
 		if (snapshot) {
+			this._authorizationKeys = getProjectionAuthorizationKeys({projections: snapshot.characters, roster: snapshot.roster});
 			this._role = snapshot.membership?.role || null;
 			this._isAuthorityPending = false;
 			if (!this._hasTransferAuthority()) {
@@ -999,7 +1138,9 @@ export class CharacterSheetPartyInventory {
 					? getErrorMessage(transfersResult.reason)
 					: isTransferListValid ? null : "The incoming transfer response is invalid. Refresh before responding.";
 		this._isLoading = false;
-		this._render();
+		this._refreshDraftTransferLimit();
+		const viewFingerprint = this._getViewFingerprint();
+		if (viewFingerprint == null || viewFingerprint !== this._lastRenderedViewFingerprint) this._render();
 		this._decorateCharacterInventory();
 		return partyResult.status === "fulfilled" && snapshotResult.status === "fulfilled"
 			&& isTransferListValid;
@@ -1150,6 +1291,42 @@ export class CharacterSheetPartyInventory {
 		}));
 		this._renderIncomingTransfers();
 		this._restoreFocus(focus);
+		this._lastRenderedViewFingerprint = this._getViewFingerprint();
+	}
+
+	/**
+	 * Everything a refetch can change that the panel renders. An identical fingerprint means a background
+	 * refresh would rebuild the same DOM, re-announce the same live-region text and disturb focus for nothing.
+	 */
+	_getViewFingerprint () {
+		try {
+			return getStableJsonFingerprint({
+				partyInventory: this._partyInventory,
+				recipients: this._recipients,
+				outgoingTransfers: this._outgoingTransfers,
+				incomingTransfers: this._incomingTransfers,
+				incomingError: this._incomingError,
+				incomingOutcomeWarning: this._incomingOutcomeWarning,
+				incomingUnconfirmed: this._incomingUnconfirmed,
+				incomingBusyTransferId: this._incomingBusyTransferId,
+				partyError: this._partyError,
+				error: this._error,
+				reconcileError: this._reconcileError,
+				refreshNotice: this._refreshNotice,
+				announcement: this._announcement,
+				role: this._role,
+				isAuthorityPending: this._isAuthorityPending,
+				connectionState: this._connectionState,
+				isLoading: this._isLoading,
+				isSubmitting: this._isSubmitting,
+				needsAuthoritativeRefresh: this._needsAuthoritativeRefresh,
+				draft: this._draft,
+				draftEntry: this._draft ? this._getEntry(this._draft) : null,
+				carryProfile: this._draft ? this._fnGetCarryProfile?.() : null,
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	_renderIncomingTransfers () {

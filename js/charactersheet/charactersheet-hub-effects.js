@@ -1,6 +1,7 @@
 import {getAppliedEffectNotice} from "../hub/hub-effect-presentation.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability} from "../hub/hub-multi-target-operations.js";
 import {getCampaignCharacterSheetUrl} from "../hub/hub-character-sheet-routes.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 
 const {e_} = /** @type {*} */ (globalThis);
 
@@ -66,11 +67,13 @@ export class CharacterSheetHubEffects {
 		this._commandIds = new Map();
 		this._multiCommands = new Map();
 		this._pRefreshActive = null;
+		this._connectionState = null;
+		this._lastApprovalsFingerprint = null;
 		this._onFocus = () => {
-			if (this._characterId) void this.pRefresh();
+			if (this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 		this._onVisibilityChange = () => {
-			if (document.visibilityState === "visible" && this._characterId) void this.pRefresh();
+			if (document.visibilityState === "visible" && this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 	}
 
@@ -214,7 +217,27 @@ export class CharacterSheetHubEffects {
 		return promise;
 	}
 
+	/**
+	 * While realtime is live, proposals and outcomes arrive as operations and a reconnect refetches on its
+	 * live transition, so window focus/tab restoration only refetches as a fallback (no socket yet, or a
+	 * failed load). Refetching on every focus interrupted players mid-turn.
+	 */
+	_isFocusRefreshNeeded () {
+		if (!this._characterId) return false;
+		return this._connectionState !== "live" || !this._isAuthorized || !!this._loadError;
+	}
+
+	/** Realtime resync clock: retries only a failed load while live, never a healthy view. */
+	onResyncTick () {
+		if (
+			!this._characterId || this._isCapabilityRevoked || this._connectionState !== "live"
+			|| !this._loadError || this._pRefreshActive
+		) return;
+		void this.pRefresh();
+	}
+
 	onConnectionState (state) {
+		this._connectionState = state?.state ?? null;
 		if (["access_lost", "closed"].includes(state?.state)) {
 			this._revokeApprovalCapability();
 			return;
@@ -650,8 +673,16 @@ export class CharacterSheetHubEffects {
 		if (!this._approvalsRoot) return;
 		const focusedActionId = document.activeElement?.dataset?.hubActionId || null;
 		const focusedDecision = document.activeElement?.dataset?.hubDecision || null;
-		this._approvalsRoot.innerHTML = "";
 		this._approvalsRoot.setAttribute("aria-busy", this._isLoading ? "true" : "false");
+		// Background refreshes that return the same requests must not rebuild the cards (focus, the
+		// re-announced alert, and in-progress clicks were lost every refresh).
+		const fingerprint = this._getApprovalsFingerprint();
+		if (fingerprint != null && fingerprint === this._lastApprovalsFingerprint) {
+			this._updateRootVisibility();
+			return;
+		}
+		this._lastApprovalsFingerprint = fingerprint;
+		this._approvalsRoot.innerHTML = "";
 
 		if (this._loadError && this._characterId) {
 			const error = e_({tag: "div", clazz: "charsheet__hub-approval-error", text: this._loadError});
@@ -682,6 +713,26 @@ export class CharacterSheetHubEffects {
 			focusTarget?.focus({preventScroll: true});
 		}
 		this._updateRootVisibility();
+	}
+
+	_getApprovalsFingerprint () {
+		try {
+			return getStableJsonFingerprint({
+				campaignId: this._campaignId,
+				characterId: this._characterId,
+				loadError: this._loadError,
+				// Transient decision fields are absent on a first read and null once carried over.
+				actions: [...this._actions.values()].map(action => ({
+					...action,
+					decisionState: action.decisionState ?? null,
+					decision: action.decision ?? null,
+					error: action.error ?? null,
+				})),
+				multiCommands: [...this._multiCommands.entries()],
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	_getApprovalCard (action) {

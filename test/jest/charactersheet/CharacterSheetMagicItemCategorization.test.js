@@ -1052,7 +1052,9 @@ describe("Hub authoritative inventory reconciliation", () => {
 			scfType: canonicalItem.scfType,
 			quantity: 2,
 		}));
-		expect(host._renderCharacter).toHaveBeenCalledTimes(1);
+		// The canonical response differs only by the repaired legacy aliases, so the live edit is kept
+		// without reloading or re-rendering the sheet under the player.
+		expect(host._renderCharacter).not.toHaveBeenCalled();
 		expect(repository.getLiveConflictRecovery("character-1")).toBeNull();
 	});
 

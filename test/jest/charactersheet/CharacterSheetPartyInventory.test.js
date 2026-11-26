@@ -155,6 +155,10 @@ describe("Character Sheet party inventory", () => {
 				pGetPartyInventory: jest.fn(async () => structuredClone(party)),
 				pGetCampaignSnapshot: jest.fn(async () => structuredClone(snapshot)),
 				pListTransfers: jest.fn(async () => structuredClone(transfers)),
+				pListCampaignCharacterProjections: jest.fn(async () => ({
+					projections: structuredClone(snapshot.characters),
+					roster: structuredClone(snapshot.roster),
+				})),
 				pProposeTransfer: jest.fn(async request => {
 					const transfer = {
 						id: "transfer-1",
@@ -235,6 +239,243 @@ describe("Character Sheet party inventory", () => {
 			expect(summary()).toContain("DM must approve");
 			expect(summary()).toContain("leaves the stash unchanged");
 			expect(field("submit").textContent).toBe("Send request");
+		});
+
+		describe("refresh churn", () => {
+			const listeners = new Map();
+			const flush = async () => {
+				for (let i = 0; i < 8; ++i) await new Promise(resolve => setImmediate(resolve));
+			};
+			const getCounts = () => ({
+				party: api.pGetPartyInventory.mock.calls.length,
+				snapshot: api.pGetCampaignSnapshot.mock.calls.length,
+				transfers: api.pListTransfers.mock.calls.length,
+				renders: controller._render.mock.calls.length,
+			});
+			const invalidate = event => listeners.get("projectionInvalidated")({characterId: "character-1", ...event});
+			const makeDeferred = () => {
+				let resolve;
+				const promise = new Promise(fnResolve => { resolve = fnResolve; });
+				return {promise, resolve};
+			};
+
+			beforeEach(() => {
+				listeners.clear();
+				controller._realtime = {
+					on: (type, listener) => {
+						listeners.set(type, listener);
+						return () => {};
+					},
+				};
+				controller._bindRealtime();
+				const render = controller._render.bind(controller);
+				controller._render = jest.fn(render);
+			});
+
+			it("ignores own-write echoes, document-only cursors and repeated live announcements", async () => {
+				invalidate({source: "cursor", revision: 4, projectionRevision: 1, isCharacterDocumentChanged: false});
+				for (let i = 0; i < 5; ++i) {
+					invalidate({source: "event", scope: "campaign", isOwnEcho: true, sequence: 20 + i});
+					invalidate({source: "cursor", revision: 5 + i, projectionRevision: 1, isCharacterDocumentChanged: true});
+					listeners.get("connectionState")({state: "live"});
+				}
+				await flush();
+
+				expect(getCounts()).toEqual({party: 0, snapshot: 0, transfers: 0, renders: 0});
+			});
+
+			it("retries a failed background refetch on resync ticks only until it succeeds", async () => {
+				listeners.get("connectionState")({state: "live"});
+				await flush();
+				for (let i = 0; i < 3; ++i) listeners.get("resyncTick")?.({isBaseline: false, isCursorChanged: false});
+				await flush();
+				const settled = getCounts().party;
+				api.pGetPartyInventory.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+				invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 50});
+				await flush();
+				expect(getCounts().party).toBe(settled + 1);
+
+				listeners.get("resyncTick")({isBaseline: false, isCursorChanged: false});
+				await flush();
+				expect(getCounts().party).toBe(settled + 2);
+				for (let i = 0; i < 3; ++i) listeners.get("resyncTick")({isBaseline: false, isCursorChanged: false});
+				await flush();
+				expect(getCounts().party).toBe(settled + 2);
+			});
+
+			it("coalesces a burst of foreign invalidations into one background refetch that keeps transfers visible", async () => {
+				transfers = [{id: "incoming-1", status: "reserved", targetKind: "character", targetId: "character-1", payload: {}}];
+				controller._incomingTransfers = structuredClone(transfers);
+				party.inventory.push({id: "stash-rope", item: {name: "Rope", source: "PHB", weight: 10}, quantity: 1});
+				const incomingSeen = [];
+				const renderIncoming = controller._renderIncomingTransfers.bind(controller);
+				controller._renderIncomingTransfers = () => {
+					incomingSeen.push(controller._incomingTransfers.length);
+					renderIncoming();
+				};
+
+				for (let i = 0; i < 3; ++i) invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 30 + i});
+				await flush();
+
+				expect(getCounts()).toEqual({party: 1, snapshot: 1, transfers: 1, renders: 1});
+				expect(incomingSeen).toEqual([1]);
+				expect(controller._root.textContent).not.toContain("Rechecking");
+				expect(controller._root.textContent).not.toContain("Refreshing...");
+				expect(controller._root.textContent).toContain("Rope");
+			});
+
+			it("does not re-render a refetch that returns the same stash, and preserves the composer when it changes", async () => {
+				for (let sequence = 40; sequence < 45; ++sequence) {
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence});
+					await flush();
+				}
+				expect(getCounts()).toEqual({party: 5, snapshot: 5, transfers: 5, renders: 0});
+
+				field("share").fire("click");
+				chooseItem("character", "character-stack");
+				change("quantity", "3");
+				field("quantity").focus();
+				const rendersBeforeChange = controller._render.mock.calls.length;
+				party.inventory[0].quantity = 2;
+
+				invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 42});
+				await flush();
+
+				expect(controller._render.mock.calls.length).toBe(rendersBeforeChange + 1);
+				expect(field("quantity").value).toBe("3");
+				expect(document.activeElement).toBe(field("quantity"));
+				expect(controller._draft.quantity).toBe("3");
+			});
+
+			describe("foreign campaign invalidation authorization check", () => {
+				const pEstablishView = async () => {
+					transfers = [{id: "incoming-1", status: "reserved", targetKind: "character", targetId: "character-1", sourceKind: "character", sourceId: "peer-1", payload: {}}];
+					await controller._pRefreshParty(controller._active);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					controller._render.mockClear();
+					api.pListCampaignCharacterProjections.mockClear();
+				};
+
+				it("keeps the incoming transfer and recipients visible when a peer's write leaves authorization unchanged", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 60});
+					await flush();
+
+					expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(1);
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					expect(controller._recipients.map(recipient => recipient.label)).toEqual(["Mira"]);
+					expect(controller._root.textContent).not.toContain("Rechecking");
+					held.resolve(structuredClone(transfers));
+					await flush();
+					expect(controller._render).not.toHaveBeenCalled();
+				});
+
+				it("keeps the view visible when the authorization read only adds a newly visible character", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					snapshot.characters.push({kind: "peer_profile", id: "peer-2", projectionRevision: 1, data: {identity: {name: "Cass"}}});
+					snapshot.roster.push({characterId: "peer-2", targetRef: "target-peer-2"});
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 66});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._incomingTransfers).toHaveLength(1);
+					expect(controller._root.textContent).not.toContain("Rechecking");
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
+
+				it("conceals and rechecks before held reads return when a peer's sharing policy changed", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					snapshot.characters[1] = {kind: "peer_profile", id: "peer-1", projectionRevision: 2, data: {}};
+					snapshot.roster = [{characterId: "character-1"}];
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 61});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					expect(controller._recipients).toEqual([]);
+					expect(controller._incomingError).toBe("Rechecking incoming transfer visibility...");
+					held.resolve(structuredClone(transfers));
+					await flush();
+					expect(controller._isAuthorityPending).toBe(false);
+				});
+
+				it("fails closed when the authorization read fails", async () => {
+					await pEstablishView();
+					api.pListCampaignCharacterProjections.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 62});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
+
+				it("re-reads instead of failing a post-transfer refresh that a peer's write superseded", async () => {
+					await pEstablishView();
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementationOnce(() => held.promise);
+					const partyReads = api.pGetPartyInventory.mock.calls.length;
+
+					const refresh = controller._pRefreshAfterTransfer({
+						active: controller._active,
+						visibilityEpoch: controller._projectionVisibilityEpoch,
+					});
+					await flush();
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 65});
+					held.resolve(structuredClone(transfers));
+
+					await expect(refresh).resolves.toBe(true);
+					expect(api.pGetPartyInventory.mock.calls.length).toBe(partyReads + 2);
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(controller._failedRefreshFlags.party).toBe(false);
+				});
+
+				it("re-reads when another invalidation arrives during the authorization read", async () => {
+					await pEstablishView();
+					const first = makeDeferred();
+					api.pListCampaignCharacterProjections.mockImplementationOnce(() => first.promise);
+					const held = makeDeferred();
+					api.pListTransfers.mockImplementation(() => held.promise);
+
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 63});
+					await flush();
+					snapshot.characters[1] = {kind: "peer_profile", id: "peer-1", projectionRevision: 2, data: {}};
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 64});
+					first.resolve({projections: [], roster: []});
+					await flush();
+
+					expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(2);
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(controller._incomingTransfers).toEqual([]);
+					held.resolve(structuredClone(transfers));
+					await flush();
+				});
+			});
+
+			it("still conceals and rechecks transfers when the sharing policy changes", async () => {
+				invalidate({source: "cursor", revision: 4, projectionRevision: 1, isCharacterDocumentChanged: false});
+				invalidate({source: "cursor", revision: 4, projectionRevision: 2, isCharacterDocumentChanged: false});
+				expect(controller._incomingError).toBe("Rechecking incoming transfer visibility...");
+				await flush();
+
+				expect(getCounts()).toMatchObject({party: 1, snapshot: 1, transfers: 1});
+				expect(controller._incomingError).toBeNull();
+			});
 		});
 
 		it("resets contents explicitly on intent changes rather than repurposing a draft", () => {
@@ -1071,7 +1312,7 @@ describe("Character Sheet party inventory", () => {
 		expect(partyInventory._partyInventory.inventory).toEqual([]);
 	});
 
-	it("shows an active refresh while retaining the last synced stash", async () => {
+	it("keeps the last synced stash on screen without a loading flash during a background refresh", async () => {
 		let resolveParty;
 		let resolveSnapshot;
 		const partyInventory = new CharacterSheetPartyInventory({
@@ -1091,8 +1332,8 @@ describe("Character Sheet party inventory", () => {
 
 		const refreshing = partyInventory._pRefreshParty();
 
-		expect(partyInventory._isLoading).toBe(true);
-		expect(partyInventory._render).toHaveBeenCalled();
+		expect(partyInventory._isLoading).toBe(false);
+		expect(partyInventory._render).not.toHaveBeenCalled();
 
 		resolveParty({id: "party-1", inventory: [], currency: {}});
 		resolveSnapshot({
@@ -1698,9 +1939,19 @@ describe("Character Sheet party inventory", () => {
 		listeners.get("projectionInvalidated")({
 			characterId: "character-1",
 			source: "cursor",
+			revision: 2,
+			projectionRevision: 1,
 			isCharacterDocumentChanged: true,
 		});
+		listeners.get("projectionInvalidated")({
+			characterId: "character-1",
+			source: "cursor",
+			revision: 2,
+			projectionRevision: 2,
+			isCharacterDocumentChanged: false,
+		});
 
+		expect(partyInventory._scheduleRefresh).toHaveBeenCalledTimes(1);
 		expect(partyInventory._scheduleRefresh).toHaveBeenCalledWith({party: true});
 	});
 

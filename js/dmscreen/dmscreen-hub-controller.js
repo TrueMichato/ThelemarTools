@@ -1,3 +1,5 @@
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
+
 const DM_ROLES = new Set(["dm", "co_dm"]);
 const DEFAULT_STALE_AFTER_MS = 30_000;
 const DEFAULT_RESYNC_DELAY_MS = 100;
@@ -35,6 +37,8 @@ export class DmScreenHubController {
 		this._realtime = null;
 		this._staleTimer = null;
 		this._resyncTimer = null;
+		this._cursorRefsFingerprint = null;
+		this._isProjectionRefreshFailed = false;
 		this._partyInventoryTimer = null;
 		// Projection reads can overlap across rapid invalidations; only the newest response
 		// from the current attachment may replace the Board's authorization-scoped snapshot.
@@ -167,8 +171,20 @@ export class DmScreenHubController {
 			// A resync baseline now carries only a cursor and cache-invalidation refs, so the
 			// projections themselves are refetched over HTTP.
 			this._unsubscribers.push(realtime.on("cursor", baseline => {
-				this._queueProjectionResync();
+				// Live invalidation events already refetch projections; a cursor only needs to when the
+				// character refs moved or the connection left live since the last one (missed-event recovery).
+				const refsFingerprint = getStableJsonFingerprint(
+					[...(baseline?.characterRefs || [])].sort((a, b) => String(a?.id).localeCompare(String(b?.id))),
+				);
+				if (refsFingerprint !== this._cursorRefsFingerprint) this._queueProjectionResync();
+				this._cursorRefsFingerprint = refsFingerprint;
 				this._handleCampaignCursor(baseline);
+			}));
+			// Every completed resync (including a no-change tick) is the retry clock for a failed context or
+			// projection refresh; with nothing failed it costs nothing.
+			this._unsubscribers.push(realtime.on("resynced", () => {
+				this._retryPendingCampaignContext();
+				if (this._isProjectionRefreshFailed) this._queueProjectionResync();
 			}));
 		}
 
@@ -190,6 +206,8 @@ export class DmScreenHubController {
 		this._clearStaleTimer();
 		this._clearResyncTimer();
 		this._clearPartyInventoryTimer();
+		this._cursorRefsFingerprint = null;
+		this._isProjectionRefreshFailed = false;
 		// Invalidate in-flight requests as well as pending timers: without this a fetch that
 		// completes after teardown would publish onto a Board this controller no longer owns.
 		this._generation++;
@@ -217,10 +235,13 @@ export class DmScreenHubController {
 			const result = await this._api.pListCampaignCharacterProjections({campaignId});
 			if (isStale()) return false;
 			this._projectionAppliedSeq = seq;
+			this._isProjectionRefreshFailed = false;
 			this.applySnapshot({characters: result?.projections || [], roster: result?.roster || []});
 			return true;
 		} catch (error) {
 			if (isStale()) return false;
+			// The cursor fingerprint already records these refs, so only a resync tick can retry a transient failure.
+			this._isProjectionRefreshFailed = !this._isAuthoritativeAccessError(error);
 			this.handleRealtimeError(error);
 			return false;
 		}
@@ -371,6 +392,7 @@ export class DmScreenHubController {
 	}
 
 	_handleRealtimeState ({state, reason} = {}) {
+		if (state !== "live") this._cursorRefsFingerprint = null;
 		switch (state) {
 			case "connecting":
 				this._state.sync = "connecting";

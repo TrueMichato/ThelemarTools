@@ -1,5 +1,16 @@
 import {HUB_PROTOCOL_VERSION} from "./hub-capabilities.js";
 
+/** Key-order-independent JSON used to compare fetched payloads and cursors without re-rendering no-ops. */
+export function getStableJsonFingerprint (value) {
+	if (Array.isArray(value)) return `[${value.map(it => getStableJsonFingerprint(it)).join(",")}]`;
+	if (value instanceof Map) return `Map${getStableJsonFingerprint([...value.entries()])}`;
+	if (value instanceof Set) return `Set[${[...value].map(it => getStableJsonFingerprint(it)).sort().join(",")}]`;
+	if (value && typeof value === "object") {
+		return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${getStableJsonFingerprint(value[key])}`).join(",")}}`;
+	}
+	return JSON.stringify(value ?? null);
+}
+
 export function isRealtimeEventCoveredByBaseline ({event, baselineSequence}) {
 	return Number.isSafeInteger(event?.sequence)
 		&& Number.isSafeInteger(baselineSequence)
@@ -75,6 +86,7 @@ export class HubRealtimeClient {
 			: 0;
 		this._isSnapshotSuppressionPending = initialLastSequence == null;
 		this._hasBaseline = false;
+		this._cursorFingerprint = null;
 		this._bufferedEvents = [];
 		this._resyncAccumulatedEvents = [];
 		this._resyncScannedThroughSequence = null;
@@ -115,6 +127,11 @@ export class HubRealtimeClient {
 		this._emit("state", this.getConnectionState());
 	}
 
+	static _getCursorFingerprint ({cursor, campaign, membership, characterRefs}) {
+		const refs = [...(characterRefs || [])].sort((a, b) => String(a?.id).localeCompare(String(b?.id)));
+		return getStableJsonFingerprint({cursor, campaign, membership, characterRefs: refs});
+	}
+
 	_getEventKey (event) {
 		return event.id || `${event.sequence}:${event.type || ""}`;
 	}
@@ -139,6 +156,7 @@ export class HubRealtimeClient {
 		this._pConnecting = new Promise((resolve, reject) => {
 			this._pendingConnectionReject = {generation, reject};
 			this._hasBaseline = false;
+			this._cursorFingerprint = null;
 			if (this._resyncStartSequence == null) this._bufferedEvents = [];
 			const protocol = this._location.protocol === "https:" ? "wss:" : "ws:";
 			const url = `${protocol}//${this._location.host}/ws/campaign/${encodeURIComponent(this._campaignId)}?v=${HUB_PROTOCOL_VERSION}`;
@@ -254,13 +272,22 @@ export class HubRealtimeClient {
 			// ADR 0011: resync carries a cursor and cache-invalidation refs only. Consumers
 			// refetch through the authorization-scoped HTTP projector.
 			const snapshotSequence = message.cursor?.lastSequence || 0;
-			if (!this._hasBaseline || snapshotSequence >= this._lastSequence) {
-				this._emit("cursor", {
-					cursor: message.cursor,
-					campaign: message.campaign,
-					membership: message.membership,
-					characterRefs: message.characterRefs || [],
-				});
+			const isBaseline = !this._hasBaseline;
+			const cursor = {
+				cursor: message.cursor,
+				campaign: message.campaign,
+				membership: message.membership,
+				characterRefs: message.characterRefs || [],
+			};
+			// The periodic resync is a gap-safety net. A tick whose cursor, campaign, membership and
+			// character refs are unchanged carries no new authority, so re-emitting it only made every
+			// consumer refetch and re-render (release M play-test refresh churn).
+			const cursorFingerprint = HubRealtimeClient._getCursorFingerprint(cursor);
+			let isCursorChanged = false;
+			if (isBaseline || snapshotSequence >= this._lastSequence) {
+				isCursorChanged = isBaseline || cursorFingerprint !== this._cursorFingerprint;
+				this._cursorFingerprint = cursorFingerprint;
+				if (isCursorChanged) this._emit("cursor", cursor);
 			}
 			// Initial replay rows may be covered by the HTTP-loaded snapshot, but an event received live after
 			// this socket subscribed is not historical merely because the cursor later advances through it.
@@ -298,7 +325,9 @@ export class HubRealtimeClient {
 			this._isSnapshotSuppressionPending = false;
 			this._hasBaseline = true;
 			this._reconnectAttempt = 0;
-			this._setConnectionState("live");
+			if (this._connectionState.state !== "live") this._setConnectionState("live");
+			// Every completed resync, changed or not, so retry-only consumers keep their liveness clock.
+			this._emit("resynced", {isBaseline, isCursorChanged, lastSequence: this._lastSequence});
 			return;
 		}
 		if (message.type === "error" && this._resyncStartSequence != null) {
@@ -406,3 +435,25 @@ export class HubRealtimeClient {
 		this._disconnect({isResetReplay: true});
 	}
 }
+
+/**
+ * The realtime client's periodic resync is silent when nothing changed, so a live view whose refresh
+ * failed cannot wait for the next cursor to heal it. While (and only while) a refresh has failed, each
+ * completed resync queues one more attempt; `fnIsRetryAllowed` keeps it from stacking onto a refresh
+ * that is already queued or in flight.
+ */
+export const bindHubLiveRefreshRetry = ({realtime, fnQueueRefresh, fnIsRetryAllowed = () => true}) => {
+	let isFailed = false;
+	const unsubscribe = realtime.on("resynced", () => {
+		if (isFailed && fnIsRetryAllowed()) fnQueueRefresh();
+	});
+	return {
+		markFailed: () => { isFailed = true; },
+		markSucceeded: () => { isFailed = false; },
+		isFailed: () => isFailed,
+		unbind: () => {
+			isFailed = false;
+			if (typeof unsubscribe === "function") unsubscribe();
+		},
+	};
+};

@@ -324,12 +324,78 @@ DM/co-DM; the target leg never exposes source resource ids or values.
 2. fences every socket generation so messages, timers, and closes from replaced sockets are inert;
 3. sends resync from last accepted sequence;
 4. buffers live events while resync is in progress;
-5. applies the cursor baseline and emits `cursor` with `characterRefs`;
+5. applies the cursor baseline and emits `cursor` with `characterRefs` for the first baseline of a socket and
+   afterwards only when the stable fingerprint of cursor, campaign, membership and sorted character refs changed;
 6. pages replay in batches of 500 without advancing past an unread sequence range;
 7. applies replay events;
 8. suppresses cursor-covered historical state events;
 9. applies buffered events in order;
-10. emits current presence/events to page consumers.
+10. emits current presence/events to page consumers;
+11. announces `live` only on a transition into `live`, and emits `resynced`
+    `{isBaseline, isCursorChanged, lastSequence}` after every completed resync, including no-change ticks.
+
+### Refresh churn contract
+
+The 10-second periodic resync is a gap-safety net, not a refresh clock. Release M re-emitted `cursor` and `live`
+on every tick, and every consumer answered with a full fan-out of authorization-scoped reads and a rebuild, so a
+quiet four-hour session produced hundreds of snapshot, party-inventory, transfer, action and projection reads and
+constantly interrupted players. Consumers now follow these rules:
+
+- `resynced` is a retry clock only. Flag-guarded recovery work may run on it, and only while its failure or
+  pending flag is set: a failed DM read-only refetch, a blocked rules or context refresh, a pending or failed
+  authoritative reconcile, a failed Roll History, pending-effects, outgoing-targeting or Party Inventory read, a
+  targeting draft awaiting authoritative reconciliation, a pending campaign-context retry or failed projection
+  refetch on the DM Screen, and a failed Campaign page live refresh. It never implies new data and must not
+  start a fan-out. A retried reconcile that fails again keeps the error indicator but does not re-toast.
+- Missed events are replayed as ordinary events, so each consumer refetches only the resource those events
+  affect: one in-flight read plus one trailing read per resource. A real reconnect (a transition out of and back
+  into `live`) and, on the Campaign page, a cursor whose sequence is ahead of the last refreshed sequence still
+  refresh the full view.
+- Fetched payloads are compared by a stable fingerprint before rendering. An unchanged payload does not rebuild
+  the DOM, does not show a loading state once data is visible, and does not announce through a live region.
+- The Character Sheet no longer refetches outgoing or pending actions on every window `focus` or
+  `visibilitychange` while realtime is live. That refetch remains the fallback while realtime is not live, after
+  a failed load, and while a targeting draft awaits authoritative reconciliation.
+- A campaign-scope `character.projection.invalidated` follows every character write in the campaign, including
+  the viewer's own autosave. On the Character Sheet it is only a metadata-only refetch cue. It does not reload
+  campaign rules or context. The server sends the same metadata-free shape (`payload: {}`, ADR 0011) for a
+  peer's sharing-policy change, so the client cannot tell a peer's autosave from a revocation and does not try
+  to: no cause or other field is added to the wire event, and no protocol or capability version changes. Any
+  campaign-scope invalidation that is not this device's own echo emits `targetingRevalidate`. Peer targeting
+  bumps its read fence (so earlier target reads are discarded) and, only while the target picker is open or a
+  draft shows a target name, re-reads its authorized targets. If the re-read still shows every picker target and
+  draft target identically (same character, name, `targetRef` and self flag; a newly visible extra target reveals
+  nothing already on screen and is ignored) the picker stays open with its selection; if any shown target was
+  removed or changed, or the re-read fails, the picker closes and draft names are concealed
+  (`concealProjections()`), without suspending targeting authority. A pick made while that re-read is in flight
+  is held until it settles. Party Inventory similarly refetches quietly and verifies its authorization keys
+  (projection `id`/`kind`/`projectionRevision`/visible name plus roster `characterId`/`targetRef`/
+  `ownerMembershipId`, taken from the `/snapshot` its view was built from) through a separate
+  `/character-projections` read that its held stash reads cannot delay; if any key is missing from that read, or
+  the read fails or is superseded four times, the panel hides and rechecks exactly as a character-scope
+  invalidation does. Keys only present in the new read (a newly visible character) do not conceal. A foreign cue
+  that supersedes an in-flight party read makes the refresh re-read rather than report failure, so a just
+  acknowledged transfer is not shown as unrefreshed. Each foreign cue therefore costs at most one
+  `/character-projections` read per verifying view (Party Inventory, plus an open picker); the two are not shared,
+  because joining a read that started before the cue would accept pre-cue data as verification. A peer's sharing-policy change bumps that peer's `projectionRevision`, so
+  it always conceals; an ordinary write does not. The residual exposure is one re-read round trip during which
+  an already-rendered, already-authorized view stays visible; the server still re-authorizes every target and
+  transfer on submit. A peer renaming its character also changes a key and briefly conceals. An own
+  echo is device-scoped: same actor account *and* this page holds a fresh, unsuperseded editor lease for the open
+  character (`HubHttpCharacterRepository.isLocalCharacterWriter`). A same-account second device or tab without
+  that lease treats the write as foreign and reconciles. Own echoes are ignored entirely. Character-scope
+  invalidations, sharing-policy cursor changes, rules and brew activation, role changes and lifecycle events
+  still conceal synchronously and refetch.
+- A successful autosave adopts the canonical response without reloading or re-rendering the sheet when it
+  differs from the submitted document only in client-derived fields the server does not persist (item type
+  aliases such as `typeCode`, `armor` and `shield`, empty upgrade/gem arrays, and top-level `carry`). Both sides
+  are compared after the same normalization; a real server-side difference still reloads and re-renders.
+- `test/e2e/hub/sheet-refresh-churn.spec.ts` is the real-stack guard: three idle resync ticks and the owner's own
+  autosaves cost no campaign reads and no sheet re-render; a peer's write costs at most one background stash
+  refetch per received stash cue, one authorization check per verifying view and cue, and one coalesced
+  own-document reconcile, without moving focus, drafts, open
+  disclosures, scroll position or flashing a loading notice; and a peer's autosave keeps an open peer-target
+  picker open with its keyboard selection, which can then still be submitted.
 
 Campaign roster consumers coalesce repeated `character.projection.invalidated` events and perform one
 authorization-scoped HTTP fetch. The response **replaces** the previous projection rather than merging with
@@ -350,8 +416,9 @@ offline recovery drafts are retried after reconnect; overlapping paths open the 
 dialog and remain unsaved until the player chooses. Client save timestamps do not participate in overlap
 detection, and `Use Local` retains the actual local candidate rather than the server-biased inventory recovery
 candidate, except for server-owned inventory and XP paths. A missing canonical ref or matching remote archive/move
-event queues teardown behind already-accepted delivery. Cursor revision changes always schedule this refetch
-after the repository's ordered replay queue, because one reconnect window can contain both semantic operations
+event queues teardown behind already-accepted delivery. Cursor revision changes schedule this refetch
+after the repository's ordered replay queue, unless the repository has already accepted exactly that revision and
+has no pending recovery or resync for the character, because one reconnect window can contain both semantic operations
 and ordinary document changes; operation coverage prevents the semantic leg from being applied twice.
 Snapshot-covered replay rows are suppressed only for the initial baseline. Events received live after the
 socket subscribed remain live even when the completing cursor advances through the same batch; replay/live
