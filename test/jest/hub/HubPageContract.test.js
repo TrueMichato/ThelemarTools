@@ -727,6 +727,14 @@ describe("campaign hub pages", () => {
 		expect(source).not.toContain("globalThis.InputUiUtil");
 	});
 
+	it("uploads a prepared local character and explains content or rules rejections beside the control", () => {
+		const source = read("js/hub/hub-page.js");
+		expect(source).toContain("data: getCampaignUploadCharacterData(character),");
+		expect(source).not.toContain("data: character,");
+		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return getCampaignContentViolationMessage(error.details?.report)");
+		expect(source).toMatch(/uploadStatus\.textContent = `\$\{getErrorMessage\(error\)\} The local original is unchanged\.`;/);
+	});
+
 	it("offers explicit local entry separately from adding a cloud copy", () => {
 		expect(campaignHtml).toContain("id=\"campaign-local-character-actions\"");
 		expect(campaignHtml).toContain("aria-label=\"Local character actions\"");

@@ -505,3 +505,110 @@ export function getCharacterCampaignContentMutationCompliance ({
 	}
 	return getBoundedReport({findings, rulesVersionId, limit});
 }
+
+const _CONTENT_KIND_LABELS = Object.freeze({
+	species: "species",
+	class: "class",
+	subclass: "subclass",
+	background: "background",
+	feat: "feat",
+	optionalFeature: "optional feature",
+	spell: "spell",
+	item: "item",
+	content: "feature",
+});
+const _CONTENT_MESSAGE_LIMIT = 5;
+
+function getMessageList (items, {overflow = null, conjunction = "and"} = {}) {
+	const parts = overflow ? [...items, overflow] : [...items];
+	if (parts.length <= 1) return parts.join("");
+	if (parts.length === 2) return `${parts[0]} ${conjunction} ${parts[1]}`;
+	return `${parts.slice(0, -1).join(", ")}, ${conjunction} ${parts.at(-1)}`;
+}
+
+function getMessageOverflow ({hiddenCount, isTruncated}) {
+	if (isTruncated) return "more";
+	return hiddenCount > 0 ? `${hiddenCount} more` : null;
+}
+
+function getBoundedMessageList (values, {isTruncated = false, conjunction = "and"} = {}) {
+	const shown = values.slice(0, _CONTENT_MESSAGE_LIMIT);
+	return {
+		text: getMessageList(shown, {
+			overflow: getMessageOverflow({hiddenCount: values.length - shown.length, isTruncated}),
+			conjunction,
+		}),
+		isPlural: shown.length > 1 || values.length > shown.length || isTruncated,
+	};
+}
+
+function getContentFindingLabel (entity) {
+	const kind = _CONTENT_KIND_LABELS[entity?.kind] || "feature";
+	const uid = typeof entity?.uid === "string" ? entity.uid : "";
+	const separatorIx = uid.lastIndexOf("|");
+	const name = separatorIx > 0 ? uid.slice(0, separatorIx) : uid;
+	const source = typeof entity?.source === "string" && entity.source
+		? entity.source
+		: separatorIx > 0 ? uid.slice(separatorIx + 1) : "";
+	if (!name || !source) return `${/^[aeiou]/i.test(kind) ? "an" : "a"} ${kind} without a recognizable name or source`;
+	return `${kind} ${name} (${source})`;
+}
+
+/**
+ * A player-facing explanation of a CONTENT_POLICY_VIOLATION `details.report`: which of the requester's own
+ * submitted entities are blocking (bounded) and what to do about each kind of finding. The report only ever
+ * describes content the requester sent, so naming it reveals no campaign state beyond what the rejection implies.
+ * @param {?object} report The bounded report from `details.report`.
+ * @returns {?string} `null` when the report has no usable findings.
+ */
+export function getCampaignContentViolationMessage (report) {
+	const findings = Array.isArray(report?.findings)
+		? report.findings.filter(finding => finding && typeof finding === "object" && typeof finding.code === "string")
+		: [];
+	if (!findings.length) return null;
+	const isTruncated = report.isTruncated === true;
+
+	const entities = new Map();
+	for (const finding of findings) {
+		const entity = finding.entity && typeof finding.entity === "object" ? finding.entity : {};
+		const key = [entity.kind, entity.uid, entity.source].join("\u0000");
+		if (!entities.has(key)) entities.set(key, {entity, label: getContentFindingLabel(entity), codes: new Set()});
+		entities.get(key).codes.add(finding.code);
+	}
+	const entries = [...entities.values()];
+
+	const unknownSources = new Set();
+	const unclearEditions = [];
+	const notAllowed = {sources: new Set(), editions: new Set(), species: []};
+	let hasInvalidId = false;
+	for (const {entity, label, codes} of entries) {
+		const source = typeof entity.source === "string" && entity.source ? entity.source : null;
+		if (codes.has("CONTENT_ID_INVALID") || !source) hasInvalidId = true;
+		else if (codes.has("CONTENT_SOURCE_UNKNOWN") || codes.has("CONTENT_SPECIES_UNKNOWN")) unknownSources.add(source);
+		else if (codes.has("CONTENT_EDITION_UNKNOWN")) unclearEditions.push(label);
+		if (codes.has("CONTENT_SOURCE_NOT_ALLOWED") && source) notAllowed.sources.add(source);
+		if (codes.has("CONTENT_EDITION_NOT_ALLOWED") && entity.edition) notAllowed.editions.add(entity.edition);
+		if (codes.has("CONTENT_SPECIES_NOT_ALLOWED")) notAllowed.species.push(label);
+	}
+
+	const sentences = [
+		`The campaign can't accept some of this character's content: ${getBoundedMessageList(entries.map(it => it.label), {isTruncated}).text}.`,
+	];
+	if (unknownSources.size) {
+		const {text, isPlural} = getBoundedMessageList([...unknownSources], {isTruncated});
+		sentences.push(`This campaign has no content from ${text}: ask the DM to add the homebrew that provides ${isPlural ? "them" : "it"} to the campaign homebrew, or remove or replace that content.`);
+	}
+	if (unclearEditions.length) {
+		sentences.push(`The campaign can't tell which edition ${getBoundedMessageList(unclearEditions).text} belongs to: remove it or re-add it from its source.`);
+	}
+	const disallowed = [
+		...[...notAllowed.sources].map(source => `source ${source}`),
+		...[...notAllowed.editions].map(edition => `the ${edition} edition`),
+		...notAllowed.species.map(label => label),
+	];
+	if (disallowed.length) {
+		sentences.push(`The campaign rules don't allow ${getBoundedMessageList(disallowed, {conjunction: "or"}).text}: ask the DM to allow it, or replace that content.`);
+	}
+	if (hasInvalidId) sentences.push("Remove or re-add content without a recognizable name or source.");
+	return sentences.join(" ");
+}

@@ -8,6 +8,7 @@ import {
 	evaluateCampaignContentEntity,
 	filterCampaignContentEntities,
 	getCharacterCampaignContentCompliance,
+	getCampaignContentViolationMessage,
 	getCharacterCampaignContentMutationCompliance,
 } from "../../../js/hub/hub-content-policy.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
@@ -401,6 +402,52 @@ describe("Campaign content policy evaluator", () => {
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
 	});
 
+	it("names the blocking content and the fix in a bounded content-policy message", () => {
+		const finding = (code, kind, uid, source, edition = null) => ({
+			ruleId: "content.sources.allowed",
+			code,
+			entity: {uid, source, edition, kind},
+			provenance: "character",
+			disposition: "blocking",
+		});
+		expect(getCampaignContentViolationMessage(null)).toBeNull();
+		expect(getCampaignContentViolationMessage({findings: []})).toBeNull();
+
+		const notAllowed = getCampaignContentViolationMessage({
+			total: 4,
+			isTruncated: false,
+			findings: [
+				finding("CONTENT_SPECIES_NOT_ALLOWED", "species", "Elf (High)|PHB", "PHB", "2014"),
+				finding("CONTENT_SOURCE_NOT_ALLOWED", "spell", "Toll the Dead|XGE", "XGE", "2014"),
+				finding("CONTENT_EDITION_NOT_ALLOWED", "feat", "Alert|XPHB", "XPHB", "2024"),
+				finding("CONTENT_ID_INVALID", "item", null, null),
+			],
+		});
+		expect(notAllowed).toBe(
+			"The campaign can't accept some of this character's content: species Elf (High) (PHB), spell Toll the Dead (XGE), feat Alert (XPHB), and an item without a recognizable name or source. "
+			+ "The campaign rules don't allow source XGE, the 2024 edition, or species Elf (High) (PHB): ask the DM to allow it, or replace that content. "
+			+ "Remove or re-add content without a recognizable name or source.",
+		);
+
+		const many = getCampaignContentViolationMessage({
+			total: 14,
+			isTruncated: true,
+			findings: Array.from({length: 7}, (_, ix) => [
+				finding("CONTENT_SOURCE_UNKNOWN", "class", `Class ${ix}|SRC${ix}`, `SRC${ix}`),
+				finding("CONTENT_EDITION_UNKNOWN", "class", `Class ${ix}|SRC${ix}`, `SRC${ix}`),
+			]).flat().slice(0, 10),
+		});
+		expect(many).toBe(
+			"The campaign can't accept some of this character's content: class Class 0 (SRC0), class Class 1 (SRC1), class Class 2 (SRC2), class Class 3 (SRC3), class Class 4 (SRC4), and more. "
+			+ "This campaign has no content from SRC0, SRC1, SRC2, SRC3, SRC4, and more: ask the DM to add the homebrew that provides them to the campaign homebrew, or remove or replace that content.",
+		);
+		expect(getCampaignContentViolationMessage({
+			total: 7,
+			isTruncated: false,
+			findings: Array.from({length: 7}, (_, ix) => finding("CONTENT_SPECIES_UNKNOWN", "species", `Folk ${ix}|SBR`, "SBR")),
+		})).toContain("species Folk 4 (SBR), and 2 more. This campaign has no content from SBR: ask the DM");
+	});
+
 	it("builds the site catalog from every served site-index brew and fails loudly when the manifest is stale", async () => {
 		const manifest = JSON.parse(await readFile(SITE_BREW_MANIFEST_PATH, "utf8"));
 		const index = JSON.parse(await readFile(SITE_BREW_INDEX_PATH, "utf8"));
@@ -570,6 +617,10 @@ describe("Memory campaign content enforcement", () => {
 				})]),
 			})},
 		}));
+		expect(getCampaignContentViolationMessage(rejection.details.report)).toBe(
+			"The campaign can't accept some of this character's content: class Homebrew Knight (MyPersonalBrew). "
+			+ "This campaign has no content from MyPersonalBrew: ask the DM to add the homebrew that provides it to the campaign homebrew, or remove or replace that content.",
+		);
 		expect(store._events).toHaveLength(eventsBefore);
 		expect(store._commandReceipts.size).toBe(receiptsBefore);
 		expect(store._audit).toHaveLength(auditBefore);

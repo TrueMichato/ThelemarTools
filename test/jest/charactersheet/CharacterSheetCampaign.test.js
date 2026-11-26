@@ -1052,4 +1052,31 @@ describe("Character Sheet campaign control", () => {
 		expect(getCampaignControlErrorMessage(new Error("offline")))
 			.toContain("character data is safe");
 	});
+
+	it("names the blocking content and how to fix campaign content and rules-version rejections", () => {
+		const contentError = new HubApiError({
+			code: "CONTENT_POLICY_VIOLATION",
+			status: 409,
+			details: {report: {
+				total: 2,
+				isTruncated: false,
+				findings: [
+					{code: "CONTENT_SOURCE_UNKNOWN", entity: {uid: "Blood Hunter|BH2022", source: "BH2022", edition: null, kind: "class"}},
+					{code: "CONTENT_EDITION_UNKNOWN", entity: {uid: "Blood Hunter|BH2022", source: "BH2022", edition: null, kind: "class"}},
+				],
+			}},
+		});
+		expect(getCampaignControlErrorMessage(contentError)).toBe(
+			"The campaign can't accept some of this character's content: class Blood Hunter (BH2022). "
+			+ "This campaign has no content from BH2022: ask the DM to add the homebrew that provides it to the campaign homebrew, or remove or replace that content.",
+		);
+		expect(getCampaignControlErrorMessage(new HubApiError({code: "CONTENT_POLICY_VIOLATION", status: 409})))
+			.toMatch(/Ask the DM/);
+		expect(getCampaignControlErrorMessage(new HubApiError({code: "POLICY_VERSION_STALE", status: 409})))
+			.toContain("try again");
+		expect(getCampaignControlErrorMessage(new HubApiError({code: "RULES_VERSION_STALE", status: 409})))
+			.toContain("try again");
+		expect(getCampaignControlErrorMessage(new HubApiError({code: "RULES_PROTOCOL_UNSUPPORTED", status: 422})))
+			.toContain("Reload");
+	});
 });

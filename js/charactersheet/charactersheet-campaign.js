@@ -4,7 +4,11 @@ import {
 	HubApiError,
 	isMutationOutcomeUncertain,
 } from "../hub/hub-api-client.js";
-import {getCampaignContentPolicy, getCharacterCampaignContentCompliance} from "../hub/hub-content-policy.js";
+import {
+	getCampaignContentPolicy,
+	getCampaignContentViolationMessage,
+	getCharacterCampaignContentCompliance,
+} from "../hub/hub-content-policy.js";
 import {CharacterSheetSharing} from "./charactersheet-sharing.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {getCampaignSettingsOverlayFromRulesVersion} from "../hub/hub-campaign-rule-evaluator.js";
@@ -102,8 +106,12 @@ export function getCampaignControlErrorMessage (error) {
 			? "Another device is editing this character. Close it there or wait for its editor to expire before moving."
 			: "This character changed elsewhere. Resolve the sync conflict before changing campaigns.";
 		case "REVISION_CONFLICT": return "This character changed elsewhere. Resolve the sync conflict before changing campaigns.";
-		case "RULES_VERSION_STALE": return "Campaign content rules changed before this update finished. Reload the campaign context and try again.";
-		case "CONTENT_POLICY_VIOLATION": return "That update adds content the campaign does not allow. Existing off-policy choices remain usable and removable.";
+		case "RULES_VERSION_STALE":
+		case "POLICY_VERSION_STALE":
+			return "The campaign's rules changed while this was being sent, so nothing was changed. Reload this page and try again to use the current rules.";
+		case "RULES_PROTOCOL_UNSUPPORTED": return "This page is out of date for the campaign's rules. Reload the page and try again.";
+		case "CONTENT_POLICY_VIOLATION": return getCampaignContentViolationMessage(error?.details?.report)
+			|| "The campaign does not allow some of this character's content. Ask the DM which homebrew and sources the campaign uses, or remove or replace the content you added.";
 		case "CLONE_RECOVERY_INVALID": return "This copy has recovery data that cannot be replayed safely. The command remains blocked to prevent a duplicate; preserve the source character and clear the saved recovery record only after checking the destination campaign.";
 		default: return "The Campaign Hub could not complete that request. Your current character was not changed; try again.";
 	}

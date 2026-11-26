@@ -23,6 +23,7 @@ import {
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
+import {getCampaignContentViolationMessage} from "./hub-content-policy.js";
 import {
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
@@ -229,6 +230,12 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
+const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
+	"CONTENT_POLICY_VIOLATION",
+	"POLICY_VERSION_STALE",
+	"RULES_VERSION_STALE",
+	"RULES_PROTOCOL_UNSUPPORTED",
+]);
 
 function setHidden (element, isHidden) {
 	element?.classList.toggle("ve-hidden", isHidden);
@@ -293,7 +300,11 @@ function getErrorMessage (error) {
 		case "HP_MAX_UNAVAILABLE": return "This character's hit point maximum could not be read, so nothing was applied. Open it in the character sheet once to refresh its totals, then try again.";
 		case "ACTION_NOT_FOUND": return "That effect request is no longer waiting. Reload the campaign inbox to see its latest status.";
 		case "REVISION_CONFLICT": return "This data changed on another device. Your changes were not discarded. Reload and use the recovery choice shown before editing again.";
-		case "RULES_VERSION_STALE": return "Campaign rules changed on another device. Refresh the active version before trying again.";
+		case "RULES_VERSION_STALE": return "Campaign rules changed on another device. Reload the campaign to get the active version, then try again.";
+		case "POLICY_VERSION_STALE": return "Campaign rules changed before this character was saved, so nothing was changed. Reload the campaign and try again.";
+		case "RULES_PROTOCOL_UNSUPPORTED": return "This page is out of date for the campaign's rules. Reload the page and try again.";
+		case "CONTENT_POLICY_VIOLATION": return getCampaignContentViolationMessage(error.details?.report)
+			|| "The campaign does not allow some of this character's content. Ask the DM which homebrew and sources the campaign uses, or remove or replace that content.";
 		case "RULES_UNKNOWN": return "That policy contains a rule this server does not recognize. No version was created.";
 		case "RULES_PARAMETER_INVALID":
 		case "RULES_COMBINATION_UNSUPPORTED":
@@ -3595,11 +3606,13 @@ async function pInitCampaignForms ({
 		const character = localCharacters[Number(uploadSelect.value)];
 		if (!character) return;
 		uploadConfirm.disabled = true;
+		if (uploadStatus) uploadStatus.textContent = "";
 		try {
+			const {getCampaignUploadCharacterData} = await import("./hub-local-character-adapter.js");
 			await api.pCreateCharacter({
 				clientImportId: character.id,
 				campaignId,
-				data: character,
+				data: getCampaignUploadCharacterData(character),
 				rulesVersionId: currentContext.rulesVersion?.id || null,
 				idempotencyKey: crypto.randomUUID(),
 			});
@@ -3614,7 +3627,10 @@ async function pInitCampaignForms ({
 			setHidden(uploadControls, true);
 			if (uploadStatus) uploadStatus.textContent = `${character.name || "Character"} was added as a cloud copy. The local original is unchanged.`;
 		} catch (error) {
-			renderError(error);
+			// Content and rules rejections are about this character, so explain them beside the upload control.
+			if (uploadStatus && error instanceof HubApiError && _UPLOAD_CHARACTER_REJECTION_CODES.has(error.code)) {
+				uploadStatus.textContent = `${getErrorMessage(error)} The local original is unchanged.`;
+			} else renderError(error);
 		} finally {
 			if (!isCampaignReloadRequired) uploadConfirm.disabled = false;
 		}
