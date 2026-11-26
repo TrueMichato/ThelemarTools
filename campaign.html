@@ -199,7 +199,7 @@
 								</div>
 								<div>
 									<dt>Homebrew</dt>
-									<dd id="campaign-brew-status">Loading...</dd>
+									<dd><a id="campaign-brew-status" href="#campaign-homebrew">Loading...</a></dd>
 								</div>
 								<div>
 									<dt>Rules</dt>
@@ -430,10 +430,57 @@
 							<button id="campaign-leave" class="hub-button hub-button--danger ve-hidden" type="button">Leave campaign</button>
 						</div>
 					</details>
-					<details class="hub-disclosure">
-						<summary>Rules and homebrew</summary>
+					<details id="campaign-homebrew" class="hub-disclosure">
+						<summary>Campaign content</summary>
 						<div class="hub-disclosure__content">
-							<p class="hub-campaign-section__description">Published campaign content is available to every campaign character without changing personal settings.</p>
+							<p class="hub-campaign-section__description">What characters in this campaign can use. Campaign homebrew is shared for this campaign only; it never changes anyone's personal homebrew or local characters.</p>
+							<p id="campaign-content-status" class="hub-inline-status" role="status" aria-live="polite">Loading campaign content...</p>
+							<section class="hub-content-section" aria-labelledby="campaign-content-always-title">
+								<h4 id="campaign-content-always-title" class="hub-subheading">Always available</h4>
+								<p class="hub-campaign-section__description">Official books and the homebrew this site serves to everyone need no campaign homebrew.</p>
+								<details class="hub-content-disclosure">
+									<summary>Site homebrew <span id="campaign-content-site-count">Loading...</span></summary>
+									<ul id="campaign-content-site-list" class="hub-content-list"></ul>
+								</details>
+							</section>
+							<section class="hub-content-section" aria-labelledby="campaign-content-brew-title">
+								<h4 id="campaign-content-brew-title" class="hub-subheading">Campaign homebrew</h4>
+								<p id="campaign-content-brew-status" class="hub-campaign-section__description"></p>
+								<ul id="campaign-content-brew-sources" class="hub-content-list ve-hidden" aria-label="Active campaign homebrew sources"></ul>
+								<h5 class="hub-rule-row__title">Version history</h5>
+								<ol id="campaign-content-versions" class="hub-data-list hub-data-list--flush" aria-label="Campaign homebrew versions"></ol>
+								<button id="campaign-content-remove" class="hub-button hub-button--danger ve-hidden" type="button">Remove campaign homebrew</button>
+								<p id="campaign-content-action-status" class="hub-inline-status" role="status" aria-live="polite"></p>
+							</section>
+							<section class="hub-content-section" aria-labelledby="campaign-content-rules-title">
+								<h4 id="campaign-content-rules-title" class="hub-subheading">Allowed by rules</h4>
+								<dl id="campaign-content-rules-list" class="hub-policy-summary__list"></dl>
+								<a class="hub-button hub-button--secondary" href="#campaign-rules">Open campaign rules</a>
+							</section>
+							<section id="campaign-content-manage" class="hub-content-section ve-hidden" aria-labelledby="campaign-content-browser-title">
+								<h4 id="campaign-content-browser-title" class="hub-subheading">Add homebrew from my browser</h4>
+								<p class="hub-campaign-section__description">Choose homebrew saved in this browser, review it, then publish it as a new campaign homebrew version. Nothing is shared until you publish, and your personal homebrew is not changed.</p>
+								<button id="campaign-content-browser-load" class="hub-button hub-button--secondary" type="button">Show my browser homebrew</button>
+								<ul id="campaign-content-browser-list" class="hub-content-candidates ve-hidden" aria-label="Homebrew saved in this browser"></ul>
+								<div id="campaign-content-browser-preview" class="hub-content-preview"></div>
+								<button id="campaign-content-browser-publish" class="hub-button" type="button" disabled>Publish selected homebrew</button>
+								<p id="campaign-content-browser-status" class="hub-inline-status" role="status" aria-live="polite"></p>
+								<form id="campaign-brew-form" class="hub-form">
+									<h4 class="hub-subheading">Or upload a homebrew JSON file</h4>
+									<p class="hub-campaign-section__description">The uploaded file becomes the whole campaign homebrew as a new version.</p>
+									<label class="hub-label" for="campaign-brew-file">Homebrew JSON</label>
+									<input id="campaign-brew-file" class="hub-input" name="homebrew" type="file" accept=".json,application/json" required>
+									<button class="hub-button" type="submit" data-pending-label="Publishing...">Validate and publish</button>
+									<p id="campaign-brew-form-status" class="hub-inline-status" data-hub-form-status role="status" aria-live="polite"></p>
+								</form>
+							</section>
+							<p id="campaign-content-player-note" class="hub-campaign-section__description">Your Dungeon Master manages campaign homebrew. If a character needs content listed nowhere here, ask them to add it.</p>
+						</div>
+					</details>
+					<details id="campaign-rules" class="hub-disclosure">
+						<summary>Campaign rules</summary>
+						<div class="hub-disclosure__content">
+							<p class="hub-campaign-section__description">Published campaign rules apply to every campaign character without changing personal settings.</p>
 							<section id="campaign-policy-summary" class="hub-policy-summary" aria-labelledby="campaign-policy-summary-title">
 								<div class="hub-policy-summary__heading">
 									<h4 id="campaign-policy-summary-title" class="hub-subheading">Campaign policy</h4>
@@ -444,13 +491,6 @@
 							</section>
 							<section id="campaign-dm-controls" class="ve-hidden">
 								<div class="hub-settings-grid">
-									<form id="campaign-brew-form" class="hub-form">
-										<h4 class="hub-subheading">Publish homebrew</h4>
-										<label class="hub-label" for="campaign-brew-file">Homebrew JSON</label>
-										<input id="campaign-brew-file" class="hub-input" name="homebrew" type="file" accept=".json,application/json" required>
-										<button class="hub-button" type="submit" data-pending-label="Publishing...">Validate and publish</button>
-										<p id="campaign-brew-form-status" class="hub-inline-status" data-hub-form-status role="status" aria-live="polite"></p>
-									</form>
 									<form id="campaign-rules-form" class="hub-form">
 										<h4 class="hub-subheading">Publish gameplay rules</h4>
 										<label class="hub-setting"><input id="campaign-rule-tgtt" name="enableTgtt" type="checkbox" checked> Enable Thelemar rules</label>
@@ -523,7 +563,7 @@
 									</section>
 								</div>
 							</section>
-							<p id="campaign-content-managed-note">Your Dungeon Master manages campaign rules and homebrew.</p>
+							<p id="campaign-content-managed-note">Your Dungeon Master manages campaign rules.</p>
 						</div>
 					</details>
 				</div>

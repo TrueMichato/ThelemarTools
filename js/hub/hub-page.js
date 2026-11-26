@@ -238,6 +238,23 @@ const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 // The content-policy formatter stays out of the signed-out static module graph; it loads on the first rejection.
 let fnGetContentViolationMessage = null;
 let lastRenderedError = null;
+// The open campaign and its lazily loaded Campaign content panel. Rejection wording and the panel's management
+// controls mirror the server's brew-route roles (DM / co-DM of an active campaign); the server still decides.
+let currentCampaign = null;
+let campaignContentPanel = null;
+const CAMPAIGN_CONTENT_PANEL_ANCHOR = "campaign-homebrew";
+
+function isCampaignContentManager (campaign) {
+	return !!campaign && ["dm", "co_dm"].includes(campaign.role) && campaign.status === "active";
+}
+
+function getCampaignContentPanelLink () {
+	const link = document.createElement("a");
+	link.className = "hub-inline-link";
+	link.href = `#${CAMPAIGN_CONTENT_PANEL_ANCHOR}`;
+	link.textContent = "Open Campaign content";
+	return link;
+}
 
 async function pLoadContentViolationMessages () {
 	if (fnGetContentViolationMessage) return;
@@ -299,6 +316,8 @@ function getErrorMessage (error) {
 		case "BREW_URL_FORBIDDEN":
 			return "That homebrew file is not safe or valid for campaign sharing. Your current campaign homebrew is unchanged.";
 		case "BREW_DEPENDENCY_MISSING": return "That homebrew is missing content it depends on. Add the required source documents and publish again.";
+		case "BREW_VERSION_STALE": return "Campaign homebrew changed elsewhere, so nothing was changed. The latest versions are shown; review them and try again.";
+		case "BREW_NOT_FOUND": return "That campaign homebrew version is no longer available. The latest versions are shown; nothing was changed.";
 		case "TRANSFER_INSUFFICIENT": return "The source no longer has enough of that item or currency. Nothing was moved. Reload the latest balances and try again.";
 		case "TRANSFER_ITEM_LINKED": return "That item is currently linked to character equipment or another feature, so it cannot be transferred safely.";
 		case "TRANSFER_EMPTY": return "Choose at least one item or enter a positive currency amount before sending a transfer.";
@@ -310,8 +329,8 @@ function getErrorMessage (error) {
 		case "RULES_VERSION_STALE": return "Campaign rules changed on another device. Reload the campaign to get the active version, then try again.";
 		case "POLICY_VERSION_STALE": return "Campaign rules changed before this character was saved, so nothing was changed. Reload the campaign and try again.";
 		case "RULES_PROTOCOL_UNSUPPORTED": return "This page is out of date for the campaign's rules. Reload the page and try again.";
-		case "CONTENT_POLICY_VIOLATION": return fnGetContentViolationMessage?.(error.details?.report)
-			|| "The campaign does not allow some of this character's content. Ask the DM which homebrew and sources the campaign uses, or remove or replace that content.";
+		case "CONTENT_POLICY_VIOLATION": return fnGetContentViolationMessage?.(error.details?.report, {isManager: isCampaignContentManager(currentCampaign)})
+			|| "The campaign does not allow some of this character's content. Check Campaign content for the homebrew and sources the campaign uses, or remove or replace that content.";
 		case "RULES_UNKNOWN": return "That policy contains a rule this server does not recognize. No version was created.";
 		case "RULES_PARAMETER_INVALID":
 		case "RULES_COMBINATION_UNSUPPORTED":
@@ -371,6 +390,7 @@ function renderError (
 		const text = document.createElement("span");
 		text.textContent = message;
 		wrp.append(text);
+		if (error?.code === "CONTENT_POLICY_VIOLATION" && currentCampaign) wrp.append(" ", getCampaignContentPanelLink());
 	}
 	if (error?.code === "PROTOCOL_UPDATE_REQUIRED") {
 		actionLabel = "Reload now";
@@ -2163,6 +2183,7 @@ async function pInitCampaign ({session}) {
 	// additional request and never fetches the campaign context for selection purposes.
 	// An archived campaign still renders read-only, but never becomes the active selection.
 	await activeCampaign.adoptVerified({session, campaign});
+	currentCampaign = campaign;
 	await pRenderActiveCampaignSwitcher();
 	const [members, characters, snapshot, inventoryContract, inventoryWorkspaceModule] = await Promise.all([
 		api.pListMembers({campaignId}),
@@ -2276,6 +2297,7 @@ async function pInitCampaign ({session}) {
 		liveRoster = [];
 		context = null;
 		projectionControlSelectionDraft = null;
+		campaignContentPanel?.conceal();
 		concealCampaignAuthorizationSurfaces();
 	};
 	const concealProjectionFormControls = () => {
@@ -2388,6 +2410,25 @@ async function pInitCampaign ({session}) {
 		},
 		isTerminal: () => isCampaignReloadRequired,
 	});
+	let pRefreshCampaignContentControls = null;
+	let pCampaignRulesPolicyManager = null;
+	initCampaignContentPanelLoader({
+		campaign,
+		campaignId,
+		getContext: () => context,
+		getAuthorizationGeneration: () => projectionAuthorizationGeneration,
+		pOnContextChanged: async () => {
+			const generation = projectionAuthorizationGeneration;
+			const contextNxt = await api.pGetCampaignContext({campaignId});
+			if (isCampaignReloadRequired || generation !== projectionAuthorizationGeneration) return;
+			context = contextNxt;
+			renderCampaignContext(contextNxt);
+			void pCampaignRulesPolicyManager?.then(manager => {
+				if (generation === projectionAuthorizationGeneration) manager?.replaceContext(contextNxt);
+			});
+			await pRefreshCampaignContentControls?.({context: contextNxt});
+		},
+	});
 	if (campaign.status !== "active") {
 		setHidden(document.getElementById("campaign-invite-form"), true);
 		setHidden(document.getElementById("campaign-upload-local"), true);
@@ -2439,6 +2480,8 @@ async function pInitCampaign ({session}) {
 		pRefreshInvites,
 		roster: snapshot.roster || [],
 	});
+	pRefreshCampaignContentControls = pRefreshContextBoundControls;
+	pCampaignRulesPolicyManager = rulesPolicyManagerPromise;
 	let liveLastSequence = snapshot.lastSequence;
 	let projectionSnapshotLastSequence = snapshot.lastSequence;
 	let authorityBaselineSequence = snapshot.lastSequence || 0;
@@ -2768,7 +2811,66 @@ async function pInitCampaign ({session}) {
 	setHidden(document.getElementById("campaign-content"), false);
 }
 
+function initCampaignContentPanelLoader ({campaign, campaignId, getContext, getAuthorizationGeneration, pOnContextChanged}) {
+	const disclosure = document.getElementById(CAMPAIGN_CONTENT_PANEL_ANCHOR);
+	if (!disclosure) return;
+	const status = document.getElementById("campaign-content-status");
+	let pLoad = null;
+	// The panel (and the site homebrew list it reads) loads only once the disclosure opens, keeping the campaign
+	// boot's module graph and request budget unchanged.
+	const pEnsurePanel = () => {
+		if (pLoad) return pLoad;
+		const generation = getAuthorizationGeneration();
+		pLoad = (async () => {
+			const {HubCampaignContentPanel} = await import("./hub-campaign-content-panel.js");
+			if (isCampaignReloadRequired || generation !== getAuthorizationGeneration() || !getContext()) return;
+			campaignContentPanel = new HubCampaignContentPanel({
+				root: disclosure,
+				api,
+				campaignId,
+				context: getContext(),
+				canManage: isCampaignContentManager(campaign),
+				fnGetErrorMessage: getErrorMessage,
+				pOnContextChanged,
+				fnRenderError: renderError,
+			});
+			await campaignContentPanel.pInit();
+		})().catch(error => {
+			pLoad = null;
+			if (status) status.textContent = "Campaign content could not be loaded. Close and reopen this section to try again.";
+			// eslint-disable-next-line no-console
+			console.warn("Failed to load campaign content:", error);
+		});
+		return pLoad;
+	};
+	const openDisclosure = id => {
+		const target = document.getElementById(id);
+		if (!(target instanceof HTMLDetailsElement)) return;
+		target.open = true;
+		if (id === CAMPAIGN_CONTENT_PANEL_ANCHOR) void pEnsurePanel();
+	};
+	disclosure.addEventListener("toggle", () => {
+		if (disclosure.open) void pEnsurePanel();
+	});
+	// In-page links (rejection messages, the summary rail, the panel's rules link) open their target disclosure,
+	// including when the URL already carries that hash.
+	document.addEventListener("click", event => {
+		const link = event.target instanceof Element ? event.target.closest("a[href^=\"#campaign-\"]") : null;
+		const id = link?.getAttribute("href")?.slice(1);
+		if (id === CAMPAIGN_CONTENT_PANEL_ANCHOR || id === "campaign-rules") openDisclosure(id);
+	});
+	const openFromHash = () => {
+		const id = window.location.hash.slice(1);
+		if (id !== CAMPAIGN_CONTENT_PANEL_ANCHOR && id !== "campaign-rules") return;
+		openDisclosure(id);
+		document.getElementById(id)?.scrollIntoView?.({block: "start"});
+	};
+	window.addEventListener("hashchange", openFromHash);
+	openFromHash();
+}
+
 function renderCampaignContext (context) {
+	campaignContentPanel?.replaceContext(context);
 	const brew = document.getElementById("campaign-brew-status");
 	const rules = document.getElementById("campaign-rules-status");
 	if (brew) {
@@ -3649,7 +3751,8 @@ async function pInitCampaignForms ({
 			const preflight = getCampaignCharacterPreflightReport({character: data, context: currentContext});
 			if (preflight?.total > 0) {
 				if (uploadStatus) {
-					uploadStatus.textContent = `${getCampaignContentViolationMessage(preflight) || "This character uses content this campaign does not allow."} The local original is unchanged.`;
+					uploadStatus.textContent = `${getCampaignContentViolationMessage(preflight, {isManager: isCampaignContentManager(campaign)}) || "This character uses content this campaign does not allow."} The local original is unchanged.`;
+					uploadStatus.append(" ", getCampaignContentPanelLink());
 				}
 				return;
 			}
@@ -3676,6 +3779,7 @@ async function pInitCampaignForms ({
 				// eslint-disable-next-line no-console
 				if (error.code === "CONTENT_POLICY_VIOLATION") await pLoadContentViolationMessages().catch(err => console.warn("Failed to load campaign content messages:", err));
 				uploadStatus.textContent = `${getErrorMessage(error)} The local original is unchanged.`;
+				if (error.code === "CONTENT_POLICY_VIOLATION") uploadStatus.append(" ", getCampaignContentPanelLink());
 			} else renderError(error);
 		} finally {
 			if (!isCampaignReloadRequired) uploadConfirm.disabled = false;

@@ -31,6 +31,18 @@ export async function pGetLocalCharacters ({storage = null} = {}) {
 	return characters;
 }
 
+// The site's personal homebrew collection (BrewUtil's `HOMEBREW_2_STORAGE`). Read-only here: campaign homebrew is
+// only ever published from it by an explicit, reviewed DM action, and nothing is written back.
+const _LOCAL_BREW_STORAGE_KEY = "HOMEBREW_2_STORAGE";
+
+export async function pGetLocalBrewDocs ({storage = null} = {}) {
+	const activeStorage = storage || await _pGetLocalforage();
+	const docs = await activeStorage.getItem(_LOCAL_BREW_STORAGE_KEY);
+	if (docs == null) return [];
+	if (!Array.isArray(docs)) throw new Error("Browser homebrew storage contains invalid data.");
+	return docs;
+}
+
 /**
  * Prepare a locally stored character for a Campaign Hub cloud copy made from the Hub page.
  *

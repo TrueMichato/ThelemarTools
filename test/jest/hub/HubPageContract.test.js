@@ -148,8 +148,63 @@ describe("campaign hub pages", () => {
 		expect(campaignHtml).not.toMatch(/<details id="campaign-workbench"[^>]*\sopen(?:\s|>)/);
 		expect(campaignHtml).toContain("<details class=\"hub-disclosure\">");
 		expect(campaignHtml).toContain("People and invitations");
-		expect(campaignHtml).toContain("Rules and homebrew");
+		expect(campaignHtml).toContain("Campaign content");
+		expect(campaignHtml).toContain("Campaign rules");
 		expect(campaignHtml).not.toContain("<dialog");
+	});
+
+	it("explains campaign content to every member and keeps homebrew management to DMs", () => {
+		const source = read("js/hub/hub-page.js");
+		const panel = read("js/hub/hub-campaign-content-panel.js");
+		for (const id of [
+			"campaign-homebrew",
+			"campaign-content-status",
+			"campaign-content-site-count",
+			"campaign-content-site-list",
+			"campaign-content-brew-status",
+			"campaign-content-brew-sources",
+			"campaign-content-versions",
+			"campaign-content-remove",
+			"campaign-content-action-status",
+			"campaign-content-rules-list",
+			"campaign-content-manage",
+			"campaign-content-browser-load",
+			"campaign-content-browser-list",
+			"campaign-content-browser-preview",
+			"campaign-content-browser-publish",
+			"campaign-content-browser-status",
+			"campaign-content-player-note",
+			"campaign-rules",
+		]) expect(campaignHtml).toContain(`id="${id}"`);
+		for (const heading of ["Always available", "Campaign homebrew", "Allowed by rules", "Add homebrew from my browser"]) {
+			expect(campaignHtml).toContain(heading);
+		}
+		expect(campaignHtml).toMatch(/<details id="campaign-homebrew" class="hub-disclosure">/);
+		expect(campaignHtml).toContain("href=\"#campaign-rules\"");
+		expect(campaignHtml).toContain("href=\"#campaign-homebrew\"");
+		// Management (including the JSON upload) sits inside the DM-only area of the panel.
+		expect(campaignHtml).toMatch(/<section id="campaign-content-manage" class="[^"]*ve-hidden/);
+		expect(campaignHtml.indexOf("id=\"campaign-content-manage\""))
+			.toBeLessThan(campaignHtml.indexOf("id=\"campaign-brew-form\""));
+		expect(campaignHtml.indexOf("id=\"campaign-brew-form\""))
+			.toBeLessThan(campaignHtml.indexOf("id=\"campaign-rules\""));
+		expect(campaignHtml).toMatch(/id="campaign-content-remove" class="[^"]*ve-hidden/);
+
+		expect(source).toContain("import(\"./hub-campaign-content-panel.js\")");
+		expect(source).not.toContain("from \"./hub-campaign-content-panel.js\"");
+		expect(source).toContain("campaignContentPanel?.replaceContext(context)");
+		expect(source).toContain("campaignContentPanel?.conceal()");
+		expect(source).toContain("canManage: isCampaignContentManager(campaign)");
+		expect(source).toContain("campaign.status === \"active\"");
+		expect(source).toContain("{isManager: isCampaignContentManager(currentCampaign)}");
+		expect(source).toContain("getCampaignContentPanelLink");
+		expect(source).toContain("case \"BREW_VERSION_STALE\":");
+		expect(source).toContain("case \"BREW_NOT_FOUND\":");
+
+		expect(panel).toContain("setHidden(this._manage, !this._canManage)");
+		expect(panel).toContain("import(\"./hub-local-character-adapter.js\")");
+		expect(panel).not.toContain("innerHTML");
+		expect(panel).not.toMatch(/setItem|localStorage|sessionStorage|StorageUtil|BrewUtil/);
 	});
 
 	it("preserves every campaign action behind semantic progressive disclosure", () => {
@@ -734,7 +789,7 @@ describe("campaign hub pages", () => {
 		const source = read("js/hub/hub-page.js");
 		expect(source).toContain("const data = getCampaignUploadCharacterData(character);");
 		expect(source).not.toContain("data: character,");
-		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return fnGetContentViolationMessage?.(error.details?.report)");
+		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return fnGetContentViolationMessage?.(error.details?.report, {isManager: isCampaignContentManager(currentCampaign)})");
 		expect(source).toContain("await import(\"./hub-content-policy.js\")");
 		expect(source).toContain("if (error.code === \"CONTENT_POLICY_VIOLATION\") await pLoadContentViolationMessages()");
 		expect(source).toMatch(/uploadStatus\.textContent = `\$\{getErrorMessage\(error\)\} The local original is unchanged\.`;/);
@@ -774,7 +829,7 @@ describe("campaign hub pages", () => {
 		const preflight = source.indexOf("getCampaignCharacterPreflightReport({character: data, context: currentContext})");
 		expect(preflight).toBeGreaterThan(-1);
 		expect(preflight).toBeLessThan(source.indexOf("await api.pCreateCharacter({\n\t\t\t\tclientImportId: character.id,"));
-		expect(source).toContain("getCampaignContentViolationMessage(preflight)");
+		expect(source).toContain("getCampaignContentViolationMessage(preflight, {isManager: isCampaignContentManager(campaign)})");
 		expect(source).toContain("option.textContent = getLocalCharacterDisplayName(character);");
 	});
 

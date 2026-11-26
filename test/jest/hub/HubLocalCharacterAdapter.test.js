@@ -3,6 +3,7 @@ import {
 	getCampaignUploadCharacterData,
 	getLocalCharacterBackupInfo,
 	getLocalCharacterDisplayName,
+	pGetLocalBrewDocs,
 	pGetLocalCharacters,
 } from "../../../js/hub/hub-local-character-adapter.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
@@ -24,6 +25,18 @@ describe("Hub local character adapter", () => {
 	it("rejects malformed local storage instead of treating it as an empty list", async () => {
 		await expect(pGetLocalCharacters({storage: {getItem: async () => ({name: "invalid"})}}))
 			.rejects.toThrow("Local character storage contains invalid data.");
+	});
+
+	it("reads personal browser homebrew read-only for an explicit campaign publish", async () => {
+		const requested = [];
+		const setItem = async () => { throw new Error("must not write personal homebrew"); };
+		const docs = [{head: {docIdLocal: "doc-1", filename: "knights.json"}, body: {_meta: {sources: [{json: "KNT"}]}}}];
+		await expect(pGetLocalBrewDocs({storage: {getItem: async key => { requested.push(key); return docs; }, setItem}}))
+			.resolves.toEqual(docs);
+		expect(requested).toEqual(["HOMEBREW_2_STORAGE"]);
+		await expect(pGetLocalBrewDocs({storage: {getItem: async () => null, setItem}})).resolves.toEqual([]);
+		await expect(pGetLocalBrewDocs({storage: {getItem: async () => ({head: {}}), setItem}}))
+			.rejects.toThrow("Browser homebrew storage contains invalid data.");
 	});
 
 	it("prepares a local character for a rules-v2 campaign instead of sending its detached carry authority", async () => {
