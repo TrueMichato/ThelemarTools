@@ -1153,31 +1153,63 @@ describe("Character Sheet realtime coordinator refresh churn", () => {
 		payload: {},
 	});
 
-	const attachWithBaseline = () => {
-		const {coordinator, clients} = makeCoordinator();
+	const attachWithBaseline = ({isLocalWriter = true} = {}) => {
+		const repository = {
+			...makeRepository(),
+			isLocalCharacterWriter: jest.fn(() => isLocalWriter),
+		};
+		const {coordinator, clients} = makeCoordinator({repository});
 		coordinator.attach({characterId: "character-1", membershipRole: "player"});
 		clients[0].emit("cursor", {
 			cursor: {campaignId: "campaign-1", lastSequence: 30},
 			membership: {role: "player", accountId: "owner"},
 			characterRefs: [{id: "character-1", revision: 4, projectionRevision: 2}],
 		});
-		return {coordinator, client: clients[0]};
+		return {coordinator, client: clients[0], repository};
 	};
 
-	it("does not conceal targeting for campaign-scope projection invalidations and labels own echoes", async () => {
-		const {coordinator, client} = attachWithBaseline();
+	it("keeps campaign-scope invalidations out of full authority revalidation and labels device-own echoes", async () => {
+		const {coordinator, client, repository} = attachWithBaseline();
 		await pFlush();
-		const conceal = jest.fn();
+		const invalidate = jest.fn();
 		const invalidations = [];
-		coordinator.on("targetingInvalidated", conceal);
+		coordinator.on("targetingInvalidated", invalidate);
 		coordinator.on("projectionInvalidated", event => invalidations.push(event));
 		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
 		client.emit("event", campaignInvalidation({id: "foreign", sequence: 32, actorAccountId: "other"}));
 		await pFlush();
-		expect(conceal).not.toHaveBeenCalled();
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(repository.isLocalCharacterWriter).toHaveBeenCalledWith({characterId: "character-1"});
 		expect(invalidations).toEqual([
 			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: true, sequence: 31}),
 			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 32}),
+		]);
+	});
+
+	it("synchronously conceals projection-derived targeting for a foreign campaign-scope invalidation only", () => {
+		const {coordinator, client} = attachWithBaseline();
+		const concealed = [];
+		coordinator.on("targetingConcealed", event => concealed.push(event));
+		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
+		expect(concealed).toEqual([]);
+		// A peer's sharing-policy change arrives as an identical payload-free invalidation; conceal before any await.
+		client.emit("event", campaignInvalidation({id: "policy", sequence: 32, actorAccountId: null}));
+		expect(concealed).toEqual([{campaignId: "campaign-1", sequence: 32}]);
+	});
+
+	it("treats a same-account write as foreign when this page does not hold the editor lease", async () => {
+		const {coordinator, client, repository} = attachWithBaseline({isLocalWriter: false});
+		await pFlush();
+		const concealed = jest.fn();
+		const invalidations = [];
+		coordinator.on("targetingConcealed", concealed);
+		coordinator.on("projectionInvalidated", event => invalidations.push(event));
+		client.emit("event", campaignInvalidation({id: "second-device", sequence: 31, actorAccountId: "owner"}));
+		await pFlush();
+		expect(repository.isLocalCharacterWriter).toHaveBeenCalledWith({characterId: "character-1"});
+		expect(concealed).toHaveBeenCalledTimes(1);
+		expect(invalidations).toEqual([
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 31}),
 		]);
 	});
 

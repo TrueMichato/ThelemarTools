@@ -39,6 +39,7 @@ const _getSafeError = error => {
 		case "SOURCE_COST_UNSUPPORTED": return "This casting option cannot be paid atomically yet.";
 		case "FINALIZATION_SELECTION_INVALID": return "The selected subset changed. Refresh requests and choose currently approved candidates.";
 		case "IDEMPOTENCY_KEY_REUSED": return "This request changed while retrying. Start a new cast.";
+		case "TARGETS_CHANGED": return "Campaign characters changed. Cast again to choose a current target.";
 		default: return "The campaign request could not be sent. Retry without spending the spell slot.";
 	}
 };
@@ -77,6 +78,7 @@ export class CharacterSheetPeerTargeting {
 		this._fnPickTarget = fnPickTarget || (options => this._pPickTarget(options));
 		this._fnOnAuthoritativeApplied = fnOnAuthoritativeApplied;
 		this._generation = 0;
+		this._projectionGeneration = 0;
 		this._refreshSequence = 0;
 		this._collectionRevision = 0;
 		this._characterId = null;
@@ -159,6 +161,23 @@ export class CharacterSheetPeerTargeting {
 		this._isLoading = false;
 		this._loadError = null;
 		this._render();
+		return true;
+	}
+
+	/**
+	 * A peer's sharing policy can change in any campaign-scope projection invalidation, so target names and
+	 * picker contents loaded earlier may no longer be visible. Close the picker, conceal draft names and discard
+	 * in-flight target reads without suspending: authority and capability are unchanged.
+	 */
+	concealProjections () {
+		if (!this._characterId) return false;
+		this._projectionGeneration++;
+		this._cancelTargetPicker?.();
+		for (const draft of this._drafts.values()) {
+			if (!draft.isMulti) draft.target = {...draft.target, name: "Campaign character"};
+		}
+		this._render();
+		if (this._outgoing.size && !this._isSuspended) void this.pRefresh();
 		return true;
 	}
 
@@ -275,8 +294,10 @@ export class CharacterSheetPeerTargeting {
 			return {handled: true, proposed: false};
 		}
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use")) return {handled: true, proposed: false};
+		const projectionGeneration = this._projectionGeneration;
 		const picked = await this._fnPickTarget({spell: feature, slotLevel: null, targets, tableRules: descriptor.tableRules});
 		if (!this._isCurrent(token) || !this._hasCapability("feature_use") || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
+		if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (picked.kind === "local") return {handled: false, local: true};
 		const target = targets.find(entry => entry.targetRef === picked.targetRef);
 		if (!target) {
@@ -349,8 +370,10 @@ export class CharacterSheetPeerTargeting {
 		}
 		if (!this._isCurrent(token) || this._isSuspended) return {handled: true, proposed: false};
 
+		const projectionGeneration = this._projectionGeneration;
 		const choice = await this._fnPickTarget({spell, slotLevel: selectedSlot.level, targets});
 		if (!this._isCurrent(token) || this._isSuspended || !choice || choice.kind === "cancel") return {handled: true, proposed: false};
+		if (choice.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (choice.kind === "local") return {handled: false};
 
 		const target = targets.find(it => it.targetRef === choice.targetRef);
@@ -528,6 +551,21 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	async _pLoadTargets () {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const projectionGeneration = this._projectionGeneration;
+			const targets = await this._pFetchTargets();
+			if (projectionGeneration === this._projectionGeneration) return targets;
+		}
+		throw Object.assign(new Error("Campaign characters changed."), {code: "TARGETS_CHANGED"});
+	}
+
+	_isTargetChoiceStale (projectionGeneration) {
+		if (projectionGeneration === this._projectionGeneration) return false;
+		this._showError(_getSafeError({code: "TARGETS_CHANGED"}));
+		return true;
+	}
+
+	async _pFetchTargets () {
 		const response = await this._api.pListCampaignCharacterProjections({campaignId: this._campaignId});
 		const roster = Array.isArray(response?.roster) ? response.roster : [];
 		const targetRefs = new Map(roster
@@ -666,8 +704,10 @@ export class CharacterSheetPeerTargeting {
 			const targets = await this._pLoadTargets();
 			if (!this._isCurrent(token)) return {handled: true, proposed: false};
 			const maxTargets = Math.min(descriptor.maxTargets || 8, 8);
+			const projectionGeneration = this._projectionGeneration;
 			const picked = await this._fnPickTargets({spell, slotLevel: selectedSlot?.level, targets, maxTargets, tableRules: descriptor.tableRules});
 			if (!this._isCurrent(token) || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
+			if (picked.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 			if (picked.kind === "local") return {handled: false};
 			const refs = picked.targetRefs;
 			const selected = Array.isArray(refs) ? refs.map(ref => targets.find(target => target.targetRef === ref)) : [];

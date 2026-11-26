@@ -230,6 +230,42 @@ describe("HTTP character repository", () => {
 		});
 	});
 
+	it("reports this page as the character's local writer only while it holds a fresh, unsuperseded lease", async () => {
+		let now = 1_000;
+		const remoteEditors = new Map();
+		const broadcastSync = {
+			announceLease: jest.fn(({resourceId}) => remoteEditors.delete(resourceId)),
+			getRemoteEditor: resourceId => remoteEditors.get(resourceId) || null,
+		};
+		const api = {
+			pGetSession: async () => ({signedIn: true}),
+			pAcquireCharacterLease: async () => ({epoch: 3, expiresAt: "2030-01-01T00:00:00.000Z"}),
+			pReleaseCharacterLease: async () => ({released: true}),
+		};
+		const repository = new HubHttpCharacterRepository({campaignId: "campaign-1", api, broadcastSync, fnNow: () => now});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(false);
+
+		await repository.pAcquireLease({characterId: "server-1"});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(true);
+		now += 30_001;
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(false);
+
+		await repository.pAcquireLease({characterId: "server-1"});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(true);
+		// A same-session tab claiming the lease keeps the epoch; this tab is no longer the writer.
+		remoteEditors.set("server-1", {tabId: "other-tab", epoch: 3, at: now});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(false);
+
+		await repository.pAcquireLease({characterId: "server-1"});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(true);
+		await repository.pReleaseLease({characterId: "server-1"});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(false);
+
+		repository._access.set("server-1", CHARACTER_ACCESS_MODES.DM_READ_ONLY);
+		repository._leases.set("server-1", {epoch: 4});
+		expect(repository.isLocalCharacterWriter({characterId: "server-1"})).toBe(false);
+	});
+
 	it("clears only retryable lease conflicts without discarding recovery data", () => {
 		const repository = new HubHttpCharacterRepository({campaignId: "campaign-1", api: {}});
 		const leaseRecovery = {

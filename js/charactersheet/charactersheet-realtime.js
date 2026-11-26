@@ -15,6 +15,7 @@ const _LISTENER_TYPES = new Set([
 	"rollLogged",
 	"rulesChanged",
 	"semanticOperation",
+	"targetingConcealed",
 	"targetingInvalidated",
 	"targetingRefresh",
 ]);
@@ -333,6 +334,17 @@ export class CharacterSheetRealtimeCoordinator {
 		// the viewer's own autosaves). It is a cue to refetch through authorized reads, not an authority change.
 		const isCampaignProjectionInvalidation = event.type === "character.projection.invalidated"
 			&& event.aggregateType === "campaign";
+		// Only the page holding the one-editor lease writes this character, so an echo is "own" per device, not per
+		// account: a same-account second device or a lease-less tab must still converge on the lease holder's writes.
+		const isOwnEcho = isCampaignProjectionInvalidation
+			&& !!active.viewerAccountId
+			&& event.actorAccountId === active.viewerAccountId
+			&& this._repository.isLocalCharacterWriter?.({characterId: active.characterId}) === true;
+		if (isCampaignProjectionInvalidation && !isOwnEcho) {
+			// The same payload-free event also carries a peer's sharing-policy change, so conceal projection-derived
+			// target names and pickers synchronously. This is not a reconnect: authority and targeting stay installed.
+			this._emit("targetingConcealed", {campaignId: this._campaignId, sequence: event.sequence});
+		}
 		if (
 			isViewerRoleChange
 			|| ["campaign.archived", "rules.activated", "brew.activated"].includes(event.type)
@@ -443,7 +455,7 @@ export class CharacterSheetRealtimeCoordinator {
 					...(isCampaignProjectionInvalidation
 						? {
 							scope: "campaign",
-							isOwnEcho: !!active.viewerAccountId && event.actorAccountId === active.viewerAccountId,
+							isOwnEcho,
 						}
 						: {}),
 				},

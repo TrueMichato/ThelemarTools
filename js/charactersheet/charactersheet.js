@@ -507,6 +507,7 @@ class CharacterSheetPage {
 			this._peerTargeting?.suspend();
 			this._hubEffects?.suspend();
 		});
+		this._hubRealtime.on("targetingConcealed", () => { this._peerTargeting?.concealProjections?.(); });
 		this._hubRealtime.on("targetingRefresh", () => { void this._pRefreshHubRules({isUseLatest: true}); });
 		this._hubRealtime.on("projectionInvalidated", event => this._onHubRealtimeProjectionInvalidated(event));
 		this._hubRealtime.on("semanticOperation", event => this._onHubSemanticOperation(event));
@@ -524,7 +525,9 @@ class CharacterSheetPage {
 	/**
 	 * Projection invalidations are metadata-only refetch cues. The server emits a campaign-scope invalidation for
 	 * every character write in the campaign (including this viewer's own autosaves), so it no longer reloads
-	 * campaign context or re-renders the sheet: context/rules changes arrive as their own events. Cursor-sourced
+	 * campaign context or re-renders the sheet: context/rules changes arrive as their own events. An own echo is
+	 * device-scoped (this page holds the editor lease); the coordinator has already concealed peer targeting
+	 * synchronously for any other invalidation. Cursor-sourced
 	 * invalidations that only confirm a revision this repository already accepted are dropped, so the periodic
 	 * resync and own-write echoes cost no reads; a genuinely newer revision still converges through one coalesced,
 	 * render-on-change reconcile.

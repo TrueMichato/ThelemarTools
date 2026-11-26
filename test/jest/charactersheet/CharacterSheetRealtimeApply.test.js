@@ -211,7 +211,7 @@ const pMakeHarness = async ({seed = {}, access = "owner"} = {}) => {
 		onApplicationError: jest.fn(),
 		onAuthoritativeCoverage: jest.fn(),
 	};
-	const peerTargeting = {suspend: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
+	const peerTargeting = {suspend: jest.fn(), concealProjections: jest.fn(), onConnectionState: jest.fn(), onRealtimeOperation: jest.fn()};
 	// The sheet modules destructure `JqueryUtil` at load time, so mutate the shared object rather than
 	// replacing it (see test/jest/charactersheet/setup.js).
 	globalThis.JqueryUtil.doToast = message => toasts.push(message);
@@ -2725,6 +2725,8 @@ describe("Character Sheet Hub refresh churn", () => {
 
 	it("ignores resync ticks, own-write echoes and cursors confirming the accepted revision", async () => {
 		const h = await pMakeChurnHarness();
+		// The page that just saved holds the one-editor lease, so same-account invalidations are its own echoes.
+		await h.repository.pAcquireLease({characterId: "character-1"});
 		for (let i = 0; i < 10; i++) h.client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 10});
 		for (let i = 0; i < 5; i++) h.client.emit("event", campaignInvalidation({sequence: 11 + i, actorAccountId: "account-1"}));
 		// A cursor that advances only the projection (sharing-policy) revision confirms the accepted document.
@@ -2737,8 +2739,32 @@ describe("Character Sheet Hub refresh churn", () => {
 			renders: h.host._renderCount,
 			rulesRefreshes: h.host._pRefreshHubRules.mock.calls.length,
 			targetingSuspends: h.peerTargeting.suspend.mock.calls.length,
-		}).toEqual({reads: 0, renders: 0, rulesRefreshes: 0, targetingSuspends: 0});
+			targetingConceals: h.peerTargeting.concealProjections.mock.calls.length,
+		}).toEqual({reads: 0, renders: 0, rulesRefreshes: 0, targetingSuspends: 0, targetingConceals: 0});
 		expect(h.toasts).toEqual([]);
+	});
+
+	it("converges a same-account second device that does not hold the editor lease", async () => {
+		const h = await pMakeChurnHarness();
+		h.api.state.character = makeCharacterDocument({...h.api.state.character.data, hp: {current: 9, max: 44, temp: 0}}, 2);
+		h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: "account-1"}));
+		await pFlush();
+		await pFlush();
+		await h.host._hubAuthoritativeReconcilePromise;
+		expect(h.api.pGetCharacter).toHaveBeenCalledTimes(1);
+		expect(h.state.toJson().hp.current).toBe(9);
+		expect(h.host._renderCount).toBe(1);
+		expect(h.host._pRefreshHubRules).not.toHaveBeenCalled();
+		expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
+	});
+
+	it("synchronously conceals peer targeting for a foreign invalidation without suspending it", () => {
+		return pMakeChurnHarness().then(h => {
+			h.client.emit("event", campaignInvalidation({sequence: 11, actorAccountId: null}));
+			expect(h.peerTargeting.concealProjections).toHaveBeenCalledTimes(1);
+			expect(h.peerTargeting.suspend).not.toHaveBeenCalled();
+			expect(h.hubEffects.suspend).not.toHaveBeenCalled();
+		});
 	});
 
 	it("converges a foreign write burst through one in-flight plus one trailing read without a context reload", async () => {

@@ -900,4 +900,59 @@ describe("Character Sheet peer targeting", () => {
 			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads + 3);
 		});
 	});
+
+	describe("peer projection concealment", () => {
+		const CURE_WOUNDS = {spell: {id: "spell-1", name: "Cure Wounds", source: "PHB", level: 1}, selectedSlot: {level: 1, current: 1}};
+
+		it("discards a target choice made in a picker opened before a peer's projection changed", async () => {
+			await pFlush();
+			const picker = makeDeferred();
+			fnPickTarget.mockImplementationOnce(() => picker.promise);
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+			expect(fnPickTarget).toHaveBeenCalledTimes(1);
+
+			expect(controller.concealProjections()).toBe(true);
+			picker.resolve({kind: "target", targetRef: "opaque-target"});
+			expect(await pending).toEqual({handled: true, proposed: false});
+			expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+			// Concealment is not a reconnect: targeting stays available for the next cast.
+			expect(controller.isSupportedSpellCast(CURE_WOUNDS)).toBe(true);
+		});
+
+		it("closes the open default picker and reloads targets read before the change", async () => {
+			await pFlush();
+			const cancel = jest.fn();
+			controller._cancelTargetPicker = cancel;
+			const staleLoad = makeDeferred();
+			api.pListCampaignCharacterProjections.mockImplementationOnce(() => staleLoad.promise);
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+
+			controller.concealProjections();
+			expect(cancel).toHaveBeenCalledTimes(1);
+			const stale = makeProjectionResponse();
+			stale.projections[1].data.identity.name = "Hidden Bram";
+			staleLoad.resolve(stale);
+			expect(await pending).toEqual({handled: true, proposed: true});
+			expect(api.pListCampaignCharacterProjections).toHaveBeenCalledTimes(2);
+			expect(fnPickTarget.mock.calls[0][0].targets.map(target => target.name)).toEqual(["Aster", "Bram"]);
+		});
+
+		it("conceals draft target names without suspending an in-flight submit", async () => {
+			await pFlush();
+			const create = makeDeferred();
+			api.pCreatePeerAction.mockImplementationOnce(() => create.promise);
+			const pending = controller.pMaybeProposeSpell(CURE_WOUNDS);
+			await pFlush();
+			const draft = [...controller._drafts.values()][0];
+			expect(draft.target.name).toBe("Bram");
+
+			controller.concealProjections();
+			expect(draft.target.name).toBe("Campaign character");
+			create.resolve({operation: {operationId: "operation-1", status: "proposed", expiresAt: "2026-01-02T00:00:00.000Z"}});
+			expect(await pending).toEqual({handled: true, proposed: true});
+			expect(controller._outgoing.get("operation-1").status).toBe("proposed");
+		});
+	});
 });
