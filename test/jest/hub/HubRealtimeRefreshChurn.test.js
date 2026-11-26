@@ -128,7 +128,7 @@ describe("hub realtime client refresh churn", () => {
 
 describe("campaign page live refresh retry", () => {
 	const makeRetry = async ({isRetryAllowed = () => true} = {}) => {
-		const {bindHubLiveRefreshRetry} = await import("../../../js/hub/hub-live-refresh-retry.js");
+		const {bindHubLiveRefreshRetry} = await import("../../../js/hub/hub-realtime-client.js");
 		const listeners = new Set();
 		const realtime = {
 			on: (type, listener) => {

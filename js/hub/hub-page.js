@@ -15,7 +15,6 @@ import {
 	resolvePendingIdentityLinkReauthenticationIntent,
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
-import {bindHubLiveRefreshRetry} from "./hub-live-refresh-retry.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
@@ -25,6 +24,7 @@ import {
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
 import {
+	bindHubLiveRefreshRetry,
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
 	HubRealtimeClient,
