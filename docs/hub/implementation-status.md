@@ -467,7 +467,9 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   authorization-scoped HTTP refetch that replaces rather than merges,
   debounce authoritative refreshes, sequence-fence stale refresh responses so newer roster state cannot
   regress, and run one bounded 10-second resync watchdog so a missed delivery cannot leave a live-looking
-  roster stale indefinitely.
+  roster stale indefinitely. That watchdog re-announces `cursor` and `live` only when something changed, and
+  Campaign, Character Sheet, Party Inventory and DM Screen consumers fingerprint fetched payloads before rendering
+  (see the refresh churn contract in `realtime-protocol.md`).
 - DM full character reads plus the exact peer preview; owner-chosen peer profiles for other members with a
   sharing UI on the Character Sheet; live Party Tracker linked rows.
 - Stale Character Sheet campaign URLs canonicalize before campaign rules/homebrew activation, and Hub-linked

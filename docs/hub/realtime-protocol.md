@@ -324,12 +324,41 @@ DM/co-DM; the target leg never exposes source resource ids or values.
 2. fences every socket generation so messages, timers, and closes from replaced sockets are inert;
 3. sends resync from last accepted sequence;
 4. buffers live events while resync is in progress;
-5. applies the cursor baseline and emits `cursor` with `characterRefs`;
+5. applies the cursor baseline and emits `cursor` with `characterRefs` for the first baseline of a socket and
+   afterwards only when the stable fingerprint of cursor, campaign, membership and sorted character refs changed;
 6. pages replay in batches of 500 without advancing past an unread sequence range;
 7. applies replay events;
 8. suppresses cursor-covered historical state events;
 9. applies buffered events in order;
-10. emits current presence/events to page consumers.
+10. emits current presence/events to page consumers;
+11. announces `live` only on a transition into `live`, and emits `resynced`
+    `{isBaseline, isCursorChanged, lastSequence}` after every completed resync, including no-change ticks.
+
+### Refresh churn contract
+
+The 10-second periodic resync is a gap-safety net, not a refresh clock. Release M re-emitted `cursor` and `live`
+on every tick, and every consumer answered with a full fan-out of authorization-scoped reads and a rebuild, so a
+quiet four-hour session produced hundreds of snapshot, party-inventory, transfer, action and projection reads and
+constantly interrupted players. Consumers now follow these rules:
+
+- `resynced` is a retry clock only. Flag-guarded recovery work (a failed DM read-only refetch, a blocked rules or
+  context refresh, pending authoritative reconcile, or a pending campaign-context retry on the DM Screen) may run
+  on it. It never implies new data and must not start a fan-out.
+- Missed events are replayed as ordinary events, so each consumer refetches only the resource those events
+  affect: one in-flight read plus one trailing read per resource. A real reconnect (a transition out of and back
+  into `live`) and, on the Campaign page, a cursor whose sequence is ahead of the last refreshed sequence still
+  refresh the full view.
+- Fetched payloads are compared by a stable fingerprint before rendering. An unchanged payload does not rebuild
+  the DOM, does not show a loading state once data is visible, and does not announce through a live region.
+- The Character Sheet no longer refetches outgoing or pending actions on every window `focus` or
+  `visibilitychange` while realtime is live. That refetch remains the fallback while realtime is not live, after
+  a failed load, and while a targeting draft awaits authoritative reconciliation.
+- A campaign-scope `character.projection.invalidated` follows every character write in the campaign, including
+  the viewer's own autosave. On the Character Sheet it is only a metadata-only refetch cue. It does not reload
+  campaign rules or context, and it does not conceal targeting. The viewer's own echo (the actor equals the
+  viewer; the actor is never redacted for the viewer's own writes) is ignored, and Party Inventory refetches in the
+  background without concealing its rendered view. Character-scope invalidations, sharing-policy changes, rules
+  and brew activation, role changes and lifecycle events still conceal synchronously and refetch.
 
 Campaign roster consumers coalesce repeated `character.projection.invalidated` events and perform one
 authorization-scoped HTTP fetch. The response **replaces** the previous projection rather than merging with
@@ -350,8 +379,9 @@ offline recovery drafts are retried after reconnect; overlapping paths open the 
 dialog and remain unsaved until the player chooses. Client save timestamps do not participate in overlap
 detection, and `Use Local` retains the actual local candidate rather than the server-biased inventory recovery
 candidate, except for server-owned inventory and XP paths. A missing canonical ref or matching remote archive/move
-event queues teardown behind already-accepted delivery. Cursor revision changes always schedule this refetch
-after the repository's ordered replay queue, because one reconnect window can contain both semantic operations
+event queues teardown behind already-accepted delivery. Cursor revision changes schedule this refetch
+after the repository's ordered replay queue, unless the repository has already accepted exactly that revision and
+has no pending recovery or resync for the character, because one reconnect window can contain both semantic operations
 and ordinary document changes; operation coverage prevents the semantic leg from being applied twice.
 Snapshot-covered replay rows are suppressed only for the initial baseline. Events received live after the
 socket subscribed remain live even when the completing cursor advances through the same batch; replay/live

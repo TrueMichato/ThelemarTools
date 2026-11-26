@@ -346,7 +346,13 @@ fresh outgoing/detail drives per-character response status and source subset fin
 are auto-approved only for this new workflow, not singular Cure Wounds or Healing Word. Account-wide incoming cards resolve exact
 owned identity through fresh `owner_truth.targetRef` equality and open the corresponding shared Sheet route before
 consent. HTTP receipts and realtime legs use only the existing repository delivery queue for adoption.
-Projection/rules/lifecycle invalidations synchronously conceal targeting and close its picker, even behind a save.
+Character-scope projection, rules and lifecycle invalidations synchronously conceal targeting and close its picker,
+even behind a save. Campaign-scope projection invalidations, which the server emits for every character write in
+the campaign including the viewer's own autosaves, are refetch cues only: they do not conceal targeting, reload
+campaign rules or re-render the sheet, and the viewer's own echo is ignored (see the refresh churn contract in
+`docs/hub/realtime-protocol.md`). Peer targeting and pending effects render only when their fingerprinted view
+changes, and refetch on window focus or tab restoration only while realtime is not live, after a failed load, or
+while a draft awaits reconciliation.
 
 Held XPHB Lay on Hands routes the actual feature Use control through an amount prompt and the same singular
 target/owner-consent controller. The visible pre-confirmation copy explains equal HP-point cost and the
