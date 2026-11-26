@@ -32,6 +32,12 @@ pass without retry. Exact-published-head verification remains separate from this
 New gameplay is not deployed or enabled: A7 must separately qualify
 migrations 0010-0014, the index-build window, rollback, exact release and campaign enrollment.
 
+The 2026-11-26 physical play-test fixes (healing, character onboarding with GD-FIND-004/011/015, and Sheet
+refresh churn) are merged together on integration branch `truemichato-hub-playtest-fixes-integration`, a
+release candidate on top of `hub-staging-2026-10-30-r12` (`3867e67049ca204898788a09c833bba96011ef2b`), still
+protocol 6 and schema `0014`. The candidate is not tagged, released or deployed; exact-source CI, release and
+physical retest remain required. See the [backlog](game-day-backlog.md#current-boundary).
+
 B1/B2 qualification was against the uncommitted delta on
 `25df6289ce2d08d090bfa5f664755202af6dd636`, not a new release SHA. The independently reviewed 15-file
 code/test/style manifest is `b44e22fa0a206fbf7ac9625b020c8a855e231464718e3b962cd95d02dad96be6`.
@@ -146,7 +152,8 @@ exactly that untouched shape (sole Paladin, sole feature, keys `{id,current,name
 `max = 5 × level`) and persists the repair on load. Other name-only pools remain unsupported. The same finding
 showed TGTT Paladins (which reference the verbatim XPHB feature) could never bind; `isReviewedLayOnHandsHostClass`
 now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2014) Lay on Hands, which also cures
-disease/poison, stays outside this template.
+disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
+explaining an unprepared-spell rejection, are merged into the play-test integration candidate, not deployed.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with
@@ -475,7 +482,8 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   regress, and run one bounded 10-second resync watchdog so a missed delivery cannot leave a live-looking
   roster stale indefinitely. That watchdog re-announces `cursor` and `live` only when something changed, and
   Campaign, Character Sheet, Party Inventory and DM Screen consumers fingerprint fetched payloads before rendering
-  (see the refresh churn contract in `realtime-protocol.md`).
+  (see the refresh churn contract in `realtime-protocol.md`). This play-test churn correction is merged into
+  the play-test integration candidate, not deployed.
 - DM full character reads plus the exact peer preview; owner-chosen peer profiles for other members with a
   sharing UI on the Character Sheet; live Party Tracker linked rows.
 - Stale Character Sheet campaign URLs canonicalize before campaign rules/homebrew activation, and Hub-linked
