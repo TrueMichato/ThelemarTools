@@ -306,6 +306,7 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("conditionCatalogByUid");
 		expect(source).toContain("getCurrentTargetConditions");
 		expect(source).toContain("event.type === \"brew.activated\"");
+		expect(source).toContain("event.type === \"brew.deactivated\"");
 		expect(source).toContain("pRefreshContextBoundControls");
 		expect(source).not.toContain("source: \"PHB\"");
 	});

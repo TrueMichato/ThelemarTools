@@ -2728,7 +2728,8 @@ async function pInitCampaign ({session}) {
 		// HTTP refetch that *replaces* the roster rather than merging into it, so a
 		// previously broader projection cannot survive a narrowed sharing policy.
 		const isCampaignContextRefresh = event.type === "rules.activated"
-			|| event.type === "brew.activated";
+			|| event.type === "brew.activated"
+			|| event.type === "brew.deactivated";
 		queueLiveRefresh({isCampaignContextRefresh});
 	});
 	realtime.on("cursor", baseline => {

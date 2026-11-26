@@ -107,7 +107,7 @@ const makeLifecycleEvent = ({
 });
 
 describe("Character Sheet realtime coordinator", () => {
-	it.each(["character.projection.invalidated", "character.archived", "rules.activated", "brew.activated"])("conceals targeting synchronously on %s while document delivery is queued behind a save", type => {
+	it.each(["character.projection.invalidated", "character.archived", "rules.activated", "brew.activated", "brew.deactivated"])("conceals targeting synchronously on %s while document delivery is queued behind a save", type => {
 		const queued = [];
 		const repository = {pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => { queued.push(fnDeliver); return new Promise(() => {}); })};
 		const {coordinator, clients} = makeCoordinator({repository});
@@ -432,6 +432,32 @@ describe("Character Sheet realtime coordinator", () => {
 			sequence: 4,
 			type: "brew.activated",
 			aggregateId: "active-brew.activated",
+		}]);
+	});
+
+	it("forwards campaign homebrew removal as a campaign context change", async () => {
+		const {clients, coordinator} = makeCoordinator();
+		const changes = [];
+		coordinator.on("campaignContextChanged", value => changes.push(value));
+		coordinator.attach({characterId: "character-1"});
+
+		clients[0].emit("event", {
+			id: "event-brew.deactivated",
+			campaignId: "campaign-1",
+			sequence: 5,
+			type: "brew.deactivated",
+			aggregateType: "brew_bundle_version",
+			aggregateId: "removed-brew",
+			payload: {version: 1},
+		});
+		await pFlush();
+
+		expect(changes).toEqual([{
+			eventId: "event-brew.deactivated",
+			campaignId: "campaign-1",
+			sequence: 5,
+			type: "brew.deactivated",
+			aggregateId: "removed-brew",
 		}]);
 	});
 

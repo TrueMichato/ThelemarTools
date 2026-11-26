@@ -285,7 +285,7 @@ describe("defects 5 and 6 — rotation invalidation and stash fencing", () => {
 	}
 	const flush = () => new Promise(resolve => setImmediate(resolve));
 
-	it.each(["rules.activated", "brew.activated"])("%s invalidates cached projections", async type => {
+	it.each(["rules.activated", "brew.activated", "brew.deactivated"])("%s invalidates cached projections", async type => {
 		// Neither event touches a character document, so no character-scoped invalidation is
 		// emitted — yet both change the basis the server validates carry against. Without this
 		// the DM Screen showed the last accepted numbers indefinitely after they went stale.

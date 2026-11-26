@@ -506,6 +506,21 @@ describe("Character Sheet campaign content context lifecycle", () => {
 		expect(page._isHubContextRefreshing).toBe(false);
 	});
 
+	it("refreshes when the active campaign homebrew is removed even though the event names the active bundle", () => {
+		const page = new CharacterSheetPage({characterRepository: {}});
+		page._applyHubContext({
+			...makeContentContext(),
+			brewBundle: {id: "brew-1", contentHash: "hash-1"},
+		});
+		page._campaign = {render: jest.fn()};
+		page._hubCampaignContext = {pRefresh: jest.fn(() => new Promise(() => {}))};
+
+		page._onHubCampaignContextChanged({type: "brew.deactivated", aggregateId: "brew-1"});
+
+		expect(page._hubCampaignContext.pRefresh).toHaveBeenCalledTimes(1);
+		expect(page._isHubContextRefreshing).toBe(true);
+	});
+
 	it("ignores an authoritative cursor that matches the active context", () => {
 		const page = new CharacterSheetPage({characterRepository: {}});
 		page._applyHubContext({

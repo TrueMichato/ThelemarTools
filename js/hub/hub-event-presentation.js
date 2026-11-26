@@ -215,6 +215,7 @@ function getActivityDetails ({event, members}) {
 			];
 		}
 		case "brew.activated":
+		case "brew.deactivated":
 		case "rules.activated": {
 			const numericVersion = getFiniteNumber(payload.version);
 			const version = numericVersion ?? getDetailText(payload.version);
@@ -319,6 +320,7 @@ export function normalizeHubEvent ({event, characters = [], members = [], actorD
 			? `${transferTarget || transferSource}'s transfer was cancelled.`
 			: "A transfer was cancelled.",
 		"brew.activated": `${actorName} published campaign homebrew.`,
+		"brew.deactivated": `${actorName} removed campaign homebrew.`,
 		"rules.activated": `${actorName} published campaign rules.`,
 	};
 	const description = descriptions[event.type];
