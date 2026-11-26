@@ -2,6 +2,7 @@ import {jest} from "@jest/globals";
 import fs from "node:fs";
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import "../../../js/charactersheet/charactersheet-builder.js";
 import {applySourceCost, resolveSourceCost} from "../../../js/hub/hub-source-costs.js";
 import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
 
@@ -18,6 +19,39 @@ function acquire (level = 1, priorResources = []) {
 	ClassUtils.updateClassResources(state, cls, level, paladin);
 	ClassUtils.reconcileClassFeatures(state, {getClassData: () => paladin, classFeatures: data.classFeature});
 	return state;
+}
+
+function derive (data, amount = 1) {
+	return createSemanticOperationRegistry().derive({
+		sourceCharacter: {id: "source", data},
+		targetCharacter: {id: "target", targetRef: "target-ref", data: {hp: {current: 1, max: 100}}},
+		targetRef: "target-ref",
+		sourceEntity: {type: "ability", uid: "lay on hands|xphb", version: "xphb-2024-v1"},
+		effectTemplateId: "ability.lay-on-hands.heal",
+		choice: {amount},
+	});
+}
+
+// Pre-A5 sheets: the real builder `_addClassResources` minted the Paladin pool by name, before
+// the feature/resource link existed. This reproduces that exact persisted shape.
+function preA5XphbPaladin (level = 1, spent = 0) {
+	const state = acquire(level);
+	const {feature, resource} = binding(state);
+	const legacy = state.toJson();
+	legacy.resources = legacy.resources.filter(entry => entry.id !== resource.id);
+	const storedFeature = legacy.features.find(entry => entry.id === feature.id);
+	delete storedFeature.resourceId;
+	delete storedFeature.uses;
+	const minting = new State();
+	minting.addClass({name: "Paladin", source: "XPHB", level});
+	const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+	builder._state = minting;
+	builder._addClassResources({name: "Paladin", source: "XPHB"}, level);
+	const pool = minting.toJson().resources.find(entry => entry.name === "Lay on Hands");
+	expect(Object.keys(pool).sort()).toEqual(["current", "id", "max", "name", "recharge"]);
+	pool.current -= spent;
+	legacy.resources.push(pool);
+	return {legacy, pool, featureId: feature.id};
 }
 
 function binding (state, amount = 1) {
@@ -133,7 +167,45 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 		expect(binding(loaded).resource).toMatchObject({id: own.resource.id, current: 4, max: 5});
 	});
 
-	it.each([undefined, "", "TST"])("leaves ambiguous name-only legacy ownership (source=%s) unsupported without resetting spent points or manufacturing links", source => {
+	it.each([1, 7])("adopts the exact pre-A5 builder-minted name-only pool of a sole level-%i XPHB Paladin, preserving its ID and spent points", level => {
+		const {legacy, pool, featureId} = preA5XphbPaladin(level, 3);
+		expect(() => derive(legacy)).toThrow();
+		const loaded = new State();
+		loaded.loadFromJson(legacy);
+		const adopted = binding(loaded, 2);
+		expect(adopted.feature.id).toBe(featureId);
+		expect(adopted.resource).toMatchObject({id: pool.id, current: 5 * level - 3, max: 5 * level, recharge: "long"});
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(false);
+		const persisted = loaded.toJson();
+		expect(derive(persisted, 2).sourceCost).toEqual(adopted.sourceCost);
+		const reloaded = new State();
+		reloaded.loadFromJson(persisted);
+		expect(binding(reloaded).resource).toMatchObject({id: pool.id, current: 5 * level - 3});
+		expect(reloaded.consumeLayOnHandsBindingRepair()).toBe(false);
+	});
+
+	it.each(["stale-max", "extra-field", "second-paladin", "second-pool", "custom-recharge"])("keeps a name-only pool with %s unsupported and unchanged", problem => {
+		const {legacy, pool} = preA5XphbPaladin(2);
+		const stored = legacy.resources.find(entry => entry.id === pool.id);
+		if (problem === "stale-max") stored.max = stored.current = 5;
+		if (problem === "extra-field") stored.description = "Manually tracked";
+		if (problem === "second-paladin") legacy.classes.push({name: "Paladin", source: "PHB", level: 1});
+		if (problem === "second-pool") legacy.resources.push({...stored, id: "other-pool"});
+		if (problem === "custom-recharge") stored.recharge = "short";
+		const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const loaded = new State();
+			loaded.loadFromJson(legacy);
+			expect(loaded.toJson().resources).toEqual(legacy.resources);
+			expect(loaded.consumeLayOnHandsBindingRepair()).toBe(false);
+			expect(() => derive(loaded.toJson())).toThrow();
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
+	it.each(["", "TST"])("leaves ambiguous name-only legacy ownership (source=%s) unsupported without resetting spent points or manufacturing links", source => {
 		const state = acquire();
 		const initial = binding(state);
 		state.setResourceCurrent(initial.resource.id, 2);
@@ -144,7 +216,7 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 		delete resource.featureRef;
 		delete feature.resourceId;
 		delete feature.uses;
-		if (source !== undefined) resource.source = source;
+		resource.source = source;
 		const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
 		try {
 			const loaded = new State();

@@ -2954,6 +2954,53 @@ describe("Character Sheet repository seam", () => {
 		}
 	});
 
+	it.each([true, false])("persists a load whose only repair is the Lay on Hands binding (%s) through the normal save", async repaired => {
+		const windowPrevious = globalThis.window;
+		globalThis.window = {
+			location: new URL("https://tools.example/charactersheet.html?id=character-2"),
+			history: {replaceState: jest.fn()},
+		};
+		const host = {
+			_characterLoadGeneration: 0,
+			_currentCharacterId: null,
+			_isCurrentCharacterNew: true,
+			_characterRepository: {
+				isRescueMirrorEnabled: false,
+				pGet: jest.fn(async () => ({id: "character-2", name: "Mira"})),
+				getCharacterAccess: jest.fn(() => CHARACTER_ACCESS_MODES.OWNER),
+			},
+			_selCharacter: {value: ""},
+			_hubContext: null,
+			_state: {
+				clearCampaignSettingsOverlay: jest.fn(),
+				loadFromJson: jest.fn(),
+				setCampaignSettingsOverlay: jest.fn(),
+				getBackgroundTheme: jest.fn(() => "default"),
+				consumeLayOnHandsBindingRepair: jest.fn(() => repaired),
+			},
+			_reconcilePersistedCharacter: jest.fn(canonical => ({chosen: canonical, mirrorWon: false})),
+			_reconcileClassFeatures: jest.fn(() => ({added: 0, backfilled: 0})),
+			_ensureLinguisticsSkillIfNeeded: jest.fn(),
+			_renderCharacter: jest.fn(),
+			_saveCurrentCharacter: jest.fn(async () => true),
+			_applyBackgroundTheme: jest.fn(),
+			_updateThemePickerSelection: jest.fn(),
+			_attachHubRealtime: jest.fn(),
+			_detachHubRealtime: jest.fn(),
+			_campaign: {resetCharacterScope: jest.fn(), pRefreshCurrentCharacter: jest.fn(async () => {})},
+			_layout: null,
+			_playMode: null,
+		};
+
+		try {
+			await expect(CharacterSheetPage.prototype._pLoadCharacter.call(host, "character-2")).resolves.toBe(true);
+			expect(host._state.consumeLayOnHandsBindingRepair).toHaveBeenCalledTimes(1);
+			expect(host._saveCurrentCharacter).toHaveBeenCalledTimes(repaired ? 1 : 0);
+		} finally {
+			globalThis.window = windowPrevious;
+		}
+	});
+
 	it("conceals a loaded Hub character when campaign refresh proves authority loss", async () => {
 		const windowPrevious = globalThis.window;
 		globalThis.window = {

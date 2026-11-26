@@ -140,7 +140,10 @@ The third template is the authorized **XPHB Lay on Hands heal-only** singular `f
 acquisition/lifecycle binds one exact source-qualified feature to one unique persisted resource, keeps current/max
 mirrors and the canonical five-points-per-Paladin-level pool synchronized, and preserves spent points as the
 maximum grows or shrinks. Ambiguous, malformed, innate or contradictory bindings remain unsupported with
-diagnostics; no synthetic resource or display-name fallback is introduced.
+diagnostics; no synthetic resource or display-name fallback is introduced. Play-testing found that every XPHB
+Paladin created before A5 carried the Sheet's own name-only pool and so could never propose; the sheet now adopts
+exactly that untouched shape (sole Paladin, sole feature, keys `{id,current,name,max,recharge}`, long rest,
+`max = 5 × level`) and persists the repair on load. Other name-only pools remain unsupported.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with

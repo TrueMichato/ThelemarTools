@@ -421,11 +421,17 @@ reciprocally, with unique canonical IDs, matching current/max mirrors, long-rest
 five times the actual XPHB Paladin level. Duplicate, ambiguous, innate, brew, stale or contradictory bindings
 fail closed. Ordinary acquisition, load/save, level-up/down/respec, rest and parser recalculation preserve IDs
 and spent points. Safe legacy repair requires exact feature-ID ownership or an exact source-qualified
-resource `featureRef`, not a shared display name. A separately tracked explicit PHB pool retains its ID and
+resource `featureRef`, not a shared display name. The one exception is the pool this Sheet itself minted
+before the binding existed: a sole Paladin class (XPHB), one Lay on Hands feature, and exactly one resource
+whose keys are exactly `{id, current, name: "Lay on Hands", max, recharge: "long"}` with `max` equal to five
+times the actual level is adopted in place, keeping its ID and spent points. Any extra key (`source`,
+`description`, links), a stale maximum, a second Paladin class or a second such pool leaves it unsupported.
+A separately tracked explicit PHB pool retains its ID and
 bytes while new XPHB acquisition creates a distinct qualified pool; anonymous or contradictory legacy ownership
 is diagnosed and left unsupported. Even reciprocal XPHB links cannot override contradictory resource
 `source`, `classSource`, `className`, `uid` or brew provenance at the server. Load-time acquisition
-repairs are persisted through the normal Sheet save, not an authority bypass.
+repairs, including that adoption, are persisted through the normal Sheet save (`consumeLayOnHandsBindingRepair()`
+joins the load-time `needsSave` decision), not an authority bypass; the server only ever binds the saved document.
 
 The existing singular HTTP `choice.amount` schema accepts integers 1 through 100. The production template
 still restricts the selected amount to the current canonical pool: overbound input is `400 INVALID_REQUEST`,
