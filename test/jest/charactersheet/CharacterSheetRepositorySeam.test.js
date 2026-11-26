@@ -1761,6 +1761,7 @@ describe("Character Sheet repository seam", () => {
 			_peerTargeting: {onConnectionState: jest.fn(), deactivate: jest.fn()},
 			_isHubContextRevalidationRequired: false,
 			_hubRulesRefreshBlocked: false,
+			_runHubLiveRetries: CharacterSheetPage.prototype._runHubLiveRetries,
 		};
 
 		CharacterSheetPage.prototype._onHubRealtimeConnectionState.call(host, {state: "live"});
@@ -1780,6 +1781,8 @@ describe("Character Sheet repository seam", () => {
 			_currentCharacterAccess: CHARACTER_ACCESS_MODES.DM_READ_ONLY,
 			_pRefreshHubReadOnlyCharacter: jest.fn(),
 			_onHubProjectionInvalidated: jest.fn(),
+			_onHubRealtimeProjectionInvalidated: CharacterSheetPage.prototype._onHubRealtimeProjectionInvalidated,
+			_isHubRevisionAlreadyAccepted: CharacterSheetPage.prototype._isHubRevisionAlreadyAccepted,
 			_onHubRealtimeCursor: jest.fn(),
 			_onHubSemanticOperation: jest.fn(),
 			_onHubRealtimeConnectionState: jest.fn(),

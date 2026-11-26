@@ -267,6 +267,8 @@ describe("Character Sheet realtime coordinator", () => {
 				sequence: 15,
 				revision: null,
 				projectionRevision: undefined,
+				scope: "campaign",
+				isOwnEcho: false,
 			},
 		]);
 	});
@@ -1135,5 +1137,66 @@ describe("Character Sheet realtime coordinator", () => {
 		}]);
 		expect(JSON.stringify(errors)).not.toContain("amount");
 		expect(coordinator).not.toHaveProperty("_eventQueue");
+	});
+});
+
+describe("Character Sheet realtime coordinator refresh churn", () => {
+	const campaignInvalidation = ({id, sequence, actorAccountId}) => ({
+		id,
+		campaignId: "campaign-1",
+		sequence,
+		type: "character.projection.invalidated",
+		aggregateType: "campaign",
+		aggregateId: "campaign-1",
+		aggregateRevision: null,
+		actorAccountId,
+		payload: {},
+	});
+
+	const attachWithBaseline = () => {
+		const {coordinator, clients} = makeCoordinator();
+		coordinator.attach({characterId: "character-1", membershipRole: "player"});
+		clients[0].emit("cursor", {
+			cursor: {campaignId: "campaign-1", lastSequence: 30},
+			membership: {role: "player", accountId: "owner"},
+			characterRefs: [{id: "character-1", revision: 4, projectionRevision: 2}],
+		});
+		return {coordinator, client: clients[0]};
+	};
+
+	it("does not conceal targeting for campaign-scope projection invalidations and labels own echoes", async () => {
+		const {coordinator, client} = attachWithBaseline();
+		await pFlush();
+		const conceal = jest.fn();
+		const invalidations = [];
+		coordinator.on("targetingInvalidated", conceal);
+		coordinator.on("projectionInvalidated", event => invalidations.push(event));
+		client.emit("event", campaignInvalidation({id: "own", sequence: 31, actorAccountId: "owner"}));
+		client.emit("event", campaignInvalidation({id: "foreign", sequence: 32, actorAccountId: "other"}));
+		await pFlush();
+		expect(conceal).not.toHaveBeenCalled();
+		expect(invalidations).toEqual([
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: true, sequence: 31}),
+			expect.objectContaining({source: "event", scope: "campaign", isOwnEcho: false, sequence: 32}),
+		]);
+	});
+
+	it("forwards every completed resync as a retry-only tick without fanning out cursor or state", async () => {
+		const {coordinator, client} = attachWithBaseline();
+		await pFlush();
+		const ticks = [];
+		const states = jest.fn();
+		coordinator.on("resyncTick", tick => ticks.push(tick));
+		coordinator.on("connectionState", states);
+		for (let i = 0; i < 3; i++) client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 30});
+		expect(ticks).toEqual([
+			{isBaseline: false, isCursorChanged: false},
+			{isBaseline: false, isCursorChanged: false},
+			{isBaseline: false, isCursorChanged: false},
+		]);
+		expect(states).not.toHaveBeenCalled();
+		coordinator.detach();
+		client.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 30});
+		expect(ticks).toHaveLength(3);
 	});
 });

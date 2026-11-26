@@ -53,6 +53,7 @@ import {HUB_CAPABILITY_ROLL_HISTORY} from "../hub/hub-roll-history.js";
 import {getCampaignSurfaceDefaultUrl} from "../hub/hub-surface-defaults.js";
 import {normalizeCharacterSheetAuthorityNavigationUrl} from "../hub/hub-character-sheet-routes.js";
 import {HubRollLogAdapter} from "../hub/hub-roll-log-adapter.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {
 	CHARACTER_REALTIME_ACCESS_END_CAUSES,
 	CharacterSheetRealtimeCoordinator,
@@ -507,16 +508,10 @@ class CharacterSheetPage {
 			this._hubEffects?.suspend();
 		});
 		this._hubRealtime.on("targetingRefresh", () => { void this._pRefreshHubRules({isUseLatest: true}); });
-		this._hubRealtime.on("projectionInvalidated", event => {
-			if (event?.source === "event") void this._pRefreshHubRules({isUseLatest: true});
-			if (this._currentCharacterAccess === CHARACTER_ACCESS_MODES.DM_READ_ONLY) {
-				void this._pRefreshHubReadOnlyCharacter({characterId: event?.characterId});
-				return;
-			}
-			this._onHubProjectionInvalidated(event);
-		});
+		this._hubRealtime.on("projectionInvalidated", event => this._onHubRealtimeProjectionInvalidated(event));
 		this._hubRealtime.on("semanticOperation", event => this._onHubSemanticOperation(event));
 		this._hubRealtime.on("connectionState", state => this._onHubRealtimeConnectionState(state));
+		this._hubRealtime.on("resyncTick", () => this._onHubRealtimeResyncTick());
 		this._hubRealtime.on("campaignContextChanged", event => this._onHubCampaignContextChanged(event));
 		this._hubRealtime.on("membershipChanged", event => this._onHubMembershipChanged(event));
 		this._hubRealtime.on("deliveryError", detail => this._onHubRealtimeDeliveryError(detail));
@@ -524,6 +519,34 @@ class CharacterSheetPage {
 		this._hubRealtime.on("rollLogged", event => this._rollHistory?.receiveHubRoll?.(event));
 		this._hubRealtime.on("rulesChanged", event => { void this._pRefreshHubRules(event); });
 		return true;
+	}
+
+	/**
+	 * Projection invalidations are metadata-only refetch cues. The server emits a campaign-scope invalidation for
+	 * every character write in the campaign (including this viewer's own autosaves), so it no longer reloads
+	 * campaign context or re-renders the sheet: context/rules changes arrive as their own events. Cursor-sourced
+	 * invalidations that only confirm a revision this repository already accepted are dropped, so the periodic
+	 * resync and own-write echoes cost no reads; a genuinely newer revision still converges through one coalesced,
+	 * render-on-change reconcile.
+	 */
+	_onHubRealtimeProjectionInvalidated (event) {
+		if (event?.source === "event" && event.scope !== "campaign") void this._pRefreshHubRules({isUseLatest: true});
+		const characterId = event?.characterId;
+		if (event?.source === "cursor" && this._isHubRevisionAlreadyAccepted({characterId, revision: event.revision})) return false;
+		if (this._currentCharacterAccess === CHARACTER_ACCESS_MODES.DM_READ_ONLY) {
+			return this._pRefreshHubReadOnlyCharacter({characterId});
+		}
+		if (event?.scope === "campaign" && event.isOwnEcho) return false;
+		return this._onHubProjectionInvalidated(event);
+	}
+
+	_isHubRevisionAlreadyAccepted ({characterId, revision}) {
+		const repository = this._characterRepository;
+		if (!characterId || characterId !== this._currentCharacterId || !Number.isInteger(revision)) return false;
+		if (typeof repository?.getAcceptedRevision !== "function") return false;
+		if (repository.getPendingRecovery?.(characterId) || repository.hasPendingResync?.(characterId)) return false;
+		if (this._currentCharacterAccess === CHARACTER_ACCESS_MODES.DM_READ_ONLY && this._isHubReadOnlyRefreshRequired) return false;
+		return repository.getAcceptedRevision({characterId}) === revision;
 	}
 
 	// Reuse the owner reconciliation pattern: one active read plus one replaceable trailing demand.
@@ -604,12 +627,24 @@ class CharacterSheetPage {
 			) {
 				throw Object.assign(new Error("Character inspection access changed."), {code: "CHARACTER_PROJECTION_SCOPED"});
 			}
+			// The same truth view refetched after another member's unrelated write must not reload the sheet.
+			const fingerprint = getStableJsonFingerprint(character);
+			const applied = this._hubReadOnlyAppliedFingerprint;
+			if (
+				applied?.characterId === characterId
+				&& applied.characterLoadGeneration === characterLoadGeneration
+				&& applied.fingerprint === fingerprint
+			) {
+				if (!this._hubReadOnlyRefreshRequest) this._isHubReadOnlyRefreshRequired = false;
+				return false;
+			}
 			this._clearLastHpChange?.();
 			this._state.loadFromJson(character);
 			this._state.setCampaignSettingsOverlay(_getHubRulesOverlay(this._hubContext));
 			this._reconcileClassFeatures();
 			_advanceCharacterDocumentGeneration(this);
 			this._renderCharacter();
+			this._hubReadOnlyAppliedFingerprint = {characterId, characterLoadGeneration, fingerprint};
 			if (!this._hubReadOnlyRefreshRequest) this._isHubReadOnlyRefreshRequired = false;
 			return true;
 		} catch (error) {
@@ -708,38 +743,53 @@ class CharacterSheetPage {
 		});
 	}
 
+	/**
+	 * Flag-guarded recovery that needs a live, resynced connection. It runs on the transition to "live" and on each
+	 * later completed resync (the realtime client no longer re-announces "live" every resync), so a failed refresh
+	 * keeps retrying without every no-change tick fanning out reads.
+	 */
+	_runHubLiveRetries ({isResyncTick = false} = {}) {
+		// A reconnect announces "live" and then completes its resync in the same turn; run the retries once.
+		if (isResyncTick && this._isHubLiveTransitionRetryPending) return;
+		if (!isResyncTick) {
+			this._isHubLiveTransitionRetryPending = true;
+			queueMicrotask(() => { this._isHubLiveTransitionRetryPending = false; });
+		}
+		if (this.isCurrentCharacterReadOnly?.() && this._isHubReadOnlyRefreshRequired) {
+			void this._pRefreshHubReadOnlyCharacter();
+		}
+		const isRefreshRoleRoster = this._isHubRoleRosterRevalidationRequired && this._hubCampaignContext;
+		if ((this._isHubContextRevalidationRequired || isRefreshRoleRoster) && this._hubCampaignContext) {
+			// A tick must not restart (and so cancel) a context refresh that is still in flight.
+			if (!isResyncTick || !this._isHubContextRefreshing) {
+				this._isHubContextRevalidationRequired = false;
+				this._isHubRoleRosterRevalidationRequired = false;
+				this._onHubCampaignContextChanged({
+					type: "reconnected",
+					...(isRefreshRoleRoster ? {roleRosterGeneration: this._hubRoleRosterGeneration} : {}),
+				});
+			}
+		} else if (this._hubRulesRefreshBlocked && (!isResyncTick || !this._isHubContextRefreshing)) {
+			void this._pRefreshHubRules();
+		}
+		if (
+			this._currentCharacterId
+			&& this._isHubOperationAuthorityReady()
+			&& this._characterRepository.getPendingRecovery?.(this._currentCharacterId)
+		) this._scheduleHubAuthoritativeReconcile({characterId: this._currentCharacterId});
+	}
+
+	_onHubRealtimeResyncTick () {
+		this._runHubLiveRetries({isResyncTick: true});
+	}
+
 	_onHubRealtimeConnectionState (state) {
 		this._rollHistory?.onHubConnectionState?.(state || {state: "unavailable"});
 		this._hubEffects?.onConnectionState(state);
 		const isReadOnly = this.isCurrentCharacterReadOnly?.();
 		if (isReadOnly) this._peerTargeting?.deactivate();
 		else this._peerTargeting?.onConnectionState(state);
-		if (state?.state === "live" && isReadOnly && this._isHubReadOnlyRefreshRequired) {
-			void this._pRefreshHubReadOnlyCharacter();
-		}
-		const isRefreshRoleRoster = state?.state === "live"
-			&& this._isHubRoleRosterRevalidationRequired
-			&& this._hubCampaignContext;
-		if (
-			state?.state === "live"
-			&& (this._isHubContextRevalidationRequired || isRefreshRoleRoster)
-			&& this._hubCampaignContext
-		) {
-			this._isHubContextRevalidationRequired = false;
-			this._isHubRoleRosterRevalidationRequired = false;
-			this._onHubCampaignContextChanged({
-				type: "reconnected",
-				...(isRefreshRoleRoster ? {roleRosterGeneration: this._hubRoleRosterGeneration} : {}),
-			});
-		} else if (state?.state === "live" && this._hubRulesRefreshBlocked) {
-			void this._pRefreshHubRules();
-		}
-		if (
-			state?.state === "live"
-			&& this._currentCharacterId
-			&& this._isHubOperationAuthorityReady()
-			&& this._characterRepository.getPendingRecovery?.(this._currentCharacterId)
-		) this._scheduleHubAuthoritativeReconcile({characterId: this._currentCharacterId});
+		if (state?.state === "live") this._runHubLiveRetries();
 		if (state?.state === "access_lost") {
 			// Fail closed synchronously; the coordinator then performs the full ordered teardown.
 			this._teardownHubRules();

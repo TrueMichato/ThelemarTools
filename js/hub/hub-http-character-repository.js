@@ -814,6 +814,14 @@ export class HubHttpCharacterRepository {
 		});
 	}
 
+	/** The document revision this repository last accepted from the server, or null when unknown. */
+	getAcceptedRevision ({characterId} = {}) {
+		if (typeof characterId !== "string" || !characterId) return null;
+		const canonicalId = this._canonicalIds.get(characterId) || characterId;
+		const revision = this._accepted.get(canonicalId)?.revision;
+		return Number.isInteger(revision) ? revision : null;
+	}
+
 	/**
 	 * Record the authoritative cursor for a character. `operationWatermark` is the campaign sequence of the
 	 * latest applied operation already reflected in canonical truth, and is the `afterSequence` used when

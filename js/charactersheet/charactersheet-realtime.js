@@ -11,6 +11,7 @@ const _LISTENER_TYPES = new Set([
 	"membershipChanged",
 	"projectionInvalidated",
 	"recipientNotice",
+	"resyncTick",
 	"rollLogged",
 	"rulesChanged",
 	"semanticOperation",
@@ -139,6 +140,7 @@ export class CharacterSheetRealtimeCoordinator {
 			client.on("event", event => this._handleEvent(active, event)),
 			client.on("cursor", baseline => this._handleCursor(active, baseline)),
 			client.on("state", state => this._handleConnectionState(active, state)),
+			client.on("resynced", tick => this._handleResynced(active, tick)),
 		);
 		this._connect(active);
 		return true;
@@ -191,6 +193,15 @@ export class CharacterSheetRealtimeCoordinator {
 			this.detach();
 		}
 		this._emit("connectionState", safeState);
+	}
+
+	// Every completed resync (including no-change ticks) is a retry clock only; it never implies new data.
+	_handleResynced (active, tick) {
+		if (!this._isCurrent(active)) return;
+		this._emit("resyncTick", {
+			isBaseline: tick?.isBaseline === true,
+			isCursorChanged: tick?.isCursorChanged === true,
+		});
 	}
 
 	_handleCursor (active, baseline) {
@@ -318,9 +329,14 @@ export class CharacterSheetRealtimeCoordinator {
 				baselineSequence: active.authorityBaselineSequence,
 			});
 		if (isViewerRoleChangeCoveredByBaseline) return;
+		// The server emits one campaign-scope, metadata-only invalidation for every character mutation (including
+		// the viewer's own autosaves). It is a cue to refetch through authorized reads, not an authority change.
+		const isCampaignProjectionInvalidation = event.type === "character.projection.invalidated"
+			&& event.aggregateType === "campaign";
 		if (
 			isViewerRoleChange
-			|| ["campaign.archived", "rules.activated", "brew.activated", "character.projection.invalidated"].includes(event.type)
+			|| ["campaign.archived", "rules.activated", "brew.activated"].includes(event.type)
+			|| (event.type === "character.projection.invalidated" && !isCampaignProjectionInvalidation)
 			|| _CHARACTER_TEARDOWN_EVENT_TYPES.has(event.type)
 		) {
 			// Conceal consent/picker metadata immediately, even while the document queue is behind a save.
@@ -424,6 +440,12 @@ export class CharacterSheetRealtimeCoordinator {
 					sequence: event.sequence,
 					revision: event.aggregateRevision,
 					projectionRevision: event.payload?.projectionRevision,
+					...(isCampaignProjectionInvalidation
+						? {
+							scope: "campaign",
+							isOwnEcho: !!active.viewerAccountId && event.actorAccountId === active.viewerAccountId,
+						}
+						: {}),
 				},
 			});
 			return;
