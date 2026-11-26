@@ -334,6 +334,66 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		expect(typeof saved._savedAt).toBe("number");
 	});
 
+	it("does not reload or re-render when the canonical save only drops client-derived fields", async () => {
+		const live = {
+			name: "Aster",
+			hp: {current: 9, max: 12, temp: 0},
+			inventory: [{
+				id: "rations",
+				quantity: 5,
+				item: {
+					name: "Rations",
+					source: "PHB",
+					type: "G",
+					typeCode: "G",
+					shield: false,
+					armor: false,
+					appliedUpgrades: [],
+					socketedGemstones: [],
+				},
+			}],
+			carry: {schemaVersion: 1, basis: {kind: "campaign"}},
+		};
+		const host = makeHost({state: {toJson: () => structuredClone(live), loadFromJson: jest.fn()}});
+		host._currentCharacterId = "cloud-id";
+		host._reconcileClassFeatures = jest.fn();
+		host._renderCharacter = jest.fn();
+		host._characterRepository = {
+			isRescueMirrorEnabled: false,
+			pUpsert: jest.fn(async ({character}) => {
+				const canonical = structuredClone(character);
+				delete canonical._savedAt;
+				delete canonical.carry;
+				for (const key of ["typeCode", "shield", "armor", "appliedUpgrades", "socketedGemstones"]) {
+					delete canonical.inventory[0].item[key];
+				}
+				return canonical;
+			}),
+		};
+
+		await expect(host._saveCurrentCharacter()).resolves.toBe(true);
+
+		expect(host._state.loadFromJson).not.toHaveBeenCalled();
+		expect(host._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it("still adopts and re-renders a canonical save that changed character data", async () => {
+		const live = {name: "Aster", hp: {current: 9, max: 12, temp: 0}};
+		const host = makeHost({state: {toJson: () => structuredClone(live), loadFromJson: jest.fn()}});
+		host._currentCharacterId = "cloud-id";
+		host._reconcileClassFeatures = jest.fn();
+		host._renderCharacter = jest.fn();
+		host._characterRepository = {
+			isRescueMirrorEnabled: false,
+			pUpsert: jest.fn(async ({character}) => ({...structuredClone(character), hp: {current: 9, max: 14, temp: 0}})),
+		};
+
+		await expect(host._saveCurrentCharacter()).resolves.toBe(true);
+
+		expect(host._state.loadFromJson).toHaveBeenCalledWith(expect.objectContaining({hp: {current: 9, max: 14, temp: 0}}));
+		expect(host._renderCharacter).toHaveBeenCalledTimes(1);
+	});
+
 	it("surfaces a campaign-operation conflict without opening the takeover dialog", async () => {
 		const conflict = Object.assign(new Error("Character is being edited on another device."), {
 			code: "CHARACTER_CONFLICT",

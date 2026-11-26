@@ -6010,13 +6010,15 @@ class CharacterSheetPage {
 				};
 				const submitted = getClean(charData);
 				const canonical = getClean(persisted);
-				if (diffJson(submitted, canonical).length) {
+				const getComparable = document => _getHubComparableCharacterDocument({
+					document,
+					repairItems: this._itemRepairItems,
+					pristineItems: this._itemRepairData,
+				});
+				// The server drops client-derived fields (item aliases, carry); only a real data change may
+				// reload and re-render the sheet, or every autosave would interrupt the player.
+				if (diffJson(getComparable(submitted), getComparable(canonical)).length) {
 					const live = getClean(this._state.toJson());
-					const getComparable = document => _getHubComparableCharacterDocument({
-						document,
-						repairItems: this._itemRepairItems,
-						pristineItems: this._itemRepairData,
-					});
 					const rebased = rebaseJsonChanges({
 						base: getComparable(submitted),
 						local: getComparable(live),

@@ -367,6 +367,14 @@ constantly interrupted players. Consumers now follow these rules:
   ignored entirely, and Party Inventory refetches in the background without concealing its rendered view.
   Character-scope invalidations, sharing-policy cursor changes, rules and brew activation, role changes and
   lifecycle events still conceal synchronously and refetch.
+- A successful autosave adopts the canonical response without reloading or re-rendering the sheet when it
+  differs from the submitted document only in client-derived fields the server does not persist (item type
+  aliases such as `typeCode`, `armor` and `shield`, empty upgrade/gem arrays, and top-level `carry`). Both sides
+  are compared after the same normalization; a real server-side difference still reloads and re-renders.
+- `test/e2e/hub/sheet-refresh-churn.spec.ts` is the real-stack guard: three idle resync ticks and the owner's own
+  autosaves cost no campaign reads and no sheet re-render; a peer's write costs at most one background stash
+  refetch per received stash cue plus one coalesced own-document reconcile, without moving focus, drafts, open
+  disclosures, scroll position or flashing a loading notice.
 
 Campaign roster consumers coalesce repeated `character.projection.invalidated` events and perform one
 authorization-scoped HTTP fetch. The response **replaces** the previous projection rather than merging with
