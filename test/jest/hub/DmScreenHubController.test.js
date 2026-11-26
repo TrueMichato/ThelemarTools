@@ -809,7 +809,7 @@ describe("party stash weight path", () => {
 		expect(JSON.stringify(payload)).not.toContain("Crown of Secrets");
 	});
 	describe("refresh churn", () => {
-		const makeChurnController = ({pGetCampaignContext} = {}) => {
+		const makeChurnController = ({pGetCampaignContext, pListCampaignCharacterProjections} = {}) => {
 			const realtime = new Observable();
 			const timers = [];
 			const counts = {projections: 0, context: 0};
@@ -818,6 +818,7 @@ describe("party stash weight path", () => {
 				api: {
 					pListCampaignCharacterProjections: async () => {
 						counts.projections++;
+						if (pListCampaignCharacterProjections) return pListCampaignCharacterProjections();
 						return {characters: []};
 					},
 					pGetCampaignContext: pGetCampaignContext || (async () => {
@@ -853,7 +854,7 @@ describe("party stash weight path", () => {
 				}
 				for (let i = 0; i < 4; i++) await Promise.resolve();
 			};
-			return {realtime, counts, pRunTimers};
+			return {controller, realtime, counts, pRunTimers};
 		};
 		const cursor = (refs, lastSequence = 4) => ({
 			cursor: {campaignId: "campaign-1", lastSequence},
@@ -905,6 +906,38 @@ describe("party stash weight path", () => {
 			realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 4});
 			for (let i = 0; i < 4; i++) await Promise.resolve();
 			expect(attempts).toBe(2);
+		});
+
+		it("retries a failed projection refetch on resync ticks until it succeeds, then stops", async () => {
+			let isOffline = false;
+			const {controller, realtime, counts, pRunTimers} = makeChurnController({
+				pListCampaignCharacterProjections: async () => {
+					if (isOffline) throw new Error("offline");
+					return {characters: [{id: "c1"}]};
+				},
+			});
+			await pRunTimers();
+			realtime.emit("state", {state: "live"});
+			const refs = [{id: "c1", revision: 3, projectionRevision: 1}];
+			isOffline = true;
+			realtime.emit("cursor", cursor(refs, 5));
+			await pRunTimers();
+			expect(controller.getState().sync).toBe("stale");
+			const failedAt = counts.projections;
+
+			// The same refs on the next resync must not be mistaken for an already-applied snapshot.
+			isOffline = false;
+			realtime.emit("cursor", cursor(refs, 5));
+			realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 5});
+			await pRunTimers();
+			expect(counts.projections).toBe(failedAt + 1);
+			expect(controller.getState().sync).toBe("live");
+
+			for (let i = 0; i < 3; i++) {
+				realtime.emit("resynced", {isBaseline: false, isCursorChanged: false, lastSequence: 5});
+				await pRunTimers();
+			}
+			expect(counts.projections).toBe(failedAt + 1);
 		});
 	});
 });

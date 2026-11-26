@@ -38,6 +38,7 @@ export class DmScreenHubController {
 		this._staleTimer = null;
 		this._resyncTimer = null;
 		this._cursorRefsFingerprint = null;
+		this._isProjectionRefreshFailed = false;
 		this._partyInventoryTimer = null;
 		// Projection reads can overlap across rapid invalidations; only the newest response
 		// from the current attachment may replace the Board's authorization-scoped snapshot.
@@ -179,8 +180,12 @@ export class DmScreenHubController {
 				this._cursorRefsFingerprint = refsFingerprint;
 				this._handleCampaignCursor(baseline);
 			}));
-			// Every completed resync (including a no-change tick) is the retry clock for a failed context refresh.
-			this._unsubscribers.push(realtime.on("resynced", () => this._retryPendingCampaignContext()));
+			// Every completed resync (including a no-change tick) is the retry clock for a failed context or
+			// projection refresh; with nothing failed it costs nothing.
+			this._unsubscribers.push(realtime.on("resynced", () => {
+				this._retryPendingCampaignContext();
+				if (this._isProjectionRefreshFailed) this._queueProjectionResync();
+			}));
 		}
 
 		this._publishBoardStatus();
@@ -202,6 +207,7 @@ export class DmScreenHubController {
 		this._clearResyncTimer();
 		this._clearPartyInventoryTimer();
 		this._cursorRefsFingerprint = null;
+		this._isProjectionRefreshFailed = false;
 		// Invalidate in-flight requests as well as pending timers: without this a fetch that
 		// completes after teardown would publish onto a Board this controller no longer owns.
 		this._generation++;
@@ -229,10 +235,13 @@ export class DmScreenHubController {
 			const result = await this._api.pListCampaignCharacterProjections({campaignId});
 			if (isStale()) return false;
 			this._projectionAppliedSeq = seq;
+			this._isProjectionRefreshFailed = false;
 			this.applySnapshot({characters: result?.projections || [], roster: result?.roster || []});
 			return true;
 		} catch (error) {
 			if (isStale()) return false;
+			// The cursor fingerprint already records these refs, so only a resync tick can retry a transient failure.
+			this._isProjectionRefreshFailed = !this._isAuthoritativeAccessError(error);
 			this.handleRealtimeError(error);
 			return false;
 		}
