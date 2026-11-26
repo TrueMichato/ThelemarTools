@@ -1398,8 +1398,11 @@ export class CharacterSheetPeerTargeting {
 					checkbox.checked = action.selectedInvitationIds.has(target.invitationId);
 					checkbox.disabled = this._isSuspended || action.isSubmitting || !!action.command;
 					checkbox.addEventListener("change", () => {
-						if (checkbox.checked) action.selectedInvitationIds.add(target.invitationId);
-						else action.selectedInvitationIds.delete(target.invitationId);
+						// An unchanged refresh replaces the action object but skips the rebuild, so resolve the live one.
+						const current = this._outgoing.get(action.actionId);
+						if (!current?.selectedInvitationIds) return;
+						if (checkbox.checked) current.selectedInvitationIds.add(target.invitationId);
+						else current.selectedInvitationIds.delete(target.invitationId);
 						this._render();
 						this._focusAction(action.actionId, target.invitationId);
 					});
