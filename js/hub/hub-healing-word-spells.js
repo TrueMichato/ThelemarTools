@@ -49,3 +49,40 @@ export function resolveReviewedHealingWordSpell ({spell, selectedSlot, hasMetama
 		tableRules: definition.tableRules,
 	};
 }
+
+const _KNOWN_CASTER_NAMES = new Set(["bard", "ranger", "sorcerer", "warlock"]);
+const _PREPARED_CASTER_NAMES = new Set(["artificer", "cleric", "druid", "paladin", "wizard"]);
+
+/**
+ * Owner-side explanation mirror of the server's spell-source predicate
+ * (`isUsableLeveledSpell` in server/src/semantic-operation-registry.js): the sheet's own
+ * record must belong to one of its spellcasting classes, and prepared casters must have it
+ * prepared. The server remains the authority; this only avoids sending a cast it must refuse.
+ */
+export function isHubCastableSpellRecord ({spell, classes} = {}) {
+	if (
+		!spell
+		|| spell.sourceItem
+		|| spell.itemName
+		|| ["item", "innate"].includes(String(spell.sourceType || spell.sourceKind || spell.grantType || "").toLowerCase())
+		|| spell.isInnate === true
+	) return false;
+	const norm = value => String(value).trim().toLowerCase();
+	const keys = [spell.sourceClass, spell.sourceSubclass].filter(Boolean).map(norm);
+	if (!keys.length) return false;
+	const owner = (Array.isArray(classes) ? classes : []).find(cls => [cls?.name, cls?.subclass?.name, cls?.subclass?.shortName]
+		.filter(Boolean)
+		.some(key => keys.includes(norm(key))));
+	if (!owner) return false;
+	const name = norm(owner.name || "");
+	if (owner.spellsKnownProgression || _KNOWN_CASTER_NAMES.has(name)) return true;
+	if (
+		owner.preparedSpellsProgression
+		|| owner.preparedSpells
+		|| owner.spellsKnownProgressionFixed
+		|| _PREPARED_CASTER_NAMES.has(name)
+		|| owner.casterProgression
+		|| owner.spellcastingAbility
+	) return spell.prepared === true || spell.alwaysPrepared === true;
+	return false;
+}

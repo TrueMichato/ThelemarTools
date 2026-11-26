@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
 import {resolveReviewedMultiTargetSpell} from "../../../js/hub/hub-multi-target-operations.js";
-import {resolveReviewedHealingWordSpell} from "../../../js/hub/hub-healing-word-spells.js";
+import {isHubCastableSpellRecord, resolveReviewedHealingWordSpell} from "../../../js/hub/hub-healing-word-spells.js";
+import "../charactersheet/setup.js";
+import "../../../js/charactersheet/charactersheet-state.js";
 
 const registry = createSemanticOperationRegistry();
 const SEED = "a".repeat(64);
@@ -164,5 +166,42 @@ describe("Reviewed Healing Word production templates", () => {
 			{...options, hasMetamagic: true},
 			{...options, hasVariantComponent: true},
 		]) expect(resolveReviewedMultiTargetSpell(invalid)).toBeNull();
+	});
+
+	describe("Sheet-built spell records", () => {
+		const catalog = [
+			...JSON.parse(fs.readFileSync("data/spells/spells-phb.json", "utf8")).spell,
+			...JSON.parse(fs.readFileSync("data/spells/spells-xphb.json", "utf8")).spell,
+		];
+		const sheetData = ({className, source, record}) => {
+			const state = new globalThis.CharacterSheetState();
+			state.setSpellData(catalog);
+			state.addClass({name: className, source, level: 5});
+			state.addSpell(record);
+			return state.toJson();
+		};
+		const variants = [
+			["Cleric", "level-up prepared", {prepared: true, sourceClass: "Cleric"}, true],
+			["Cleric", "spell-picker unprepared", {prepared: false, sourceClass: "Cleric"}, false],
+			["Cleric", "domain always-prepared", {alwaysPrepared: true, prepared: true, sourceClass: "Cleric", sourceFeature: "Life Domain Spells"}, true],
+			["Cleric", "unattributed prepared", {prepared: true}, false],
+			["Bard", "known", {sourceClass: "Bard"}, true],
+		];
+		it.each(["PHB", "XPHB"].flatMap(source => variants.map(variant => [source, ...variant])))("%s %s %s Mass Healing Word: the owner-side guard agrees with server source authority", (source, className, _label, overrides, isUsable) => {
+			const data = sheetData({className, source, record: {name: "Mass Healing Word", source, level: 3, ...overrides}});
+			const [record] = data.spellcasting.spellsKnown.filter(spell => spell.name === "Mass Healing Word");
+			const sourceEntity = {type: "spell", uid: `mass healing word|${source.toLowerCase()}`, version: source === "PHB" ? "phb-2014-v1" : "xphb-2024-v1"};
+			const template = registry.getTemplate({sourceEntity, effectTemplateId: "spell.mass-healing-word.heal"});
+			let isServerUsable = true;
+			try {
+				template.hasSource({character: {id: "source", data}, sourceEntity});
+			} catch (error) {
+				expect(error).toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE", status: 404});
+				isServerUsable = false;
+			}
+			expect(isServerUsable).toBe(isUsable);
+			expect(isHubCastableSpellRecord({spell: record, classes: data.classes})).toBe(isUsable);
+			expect(resolveReviewedMultiTargetSpell({spell: record, selectedSlot: {level: 3}})).not.toBeNull();
+		});
 	});
 });

@@ -1957,6 +1957,7 @@ class CharacterSheetPage {
 					fnIsOwner: () => !this.isCurrentCharacterReadOnly(),
 					fnGetRulesVersionId: () => this._hubContext?.rulesVersion?.id ?? null,
 					fnGetCapability: () => this._hubCampaignContext?.context?.capabilities?.peerSourceCosts ?? null,
+					fnGetSpellcastingClasses: () => this._state.getClasses?.() ?? [],
 					fnGetMultiTargetCapability: () => this._hubCampaignContext?.context?.capabilities?.multiTargetOperations ?? null,
 					fnGetAuthorityVersion: () => `${this._hubRealtimeGeneration}:${this._hubContextGeneration}:${this._hubRoleRosterGeneration}`,
 					fnRefreshCampaignContext: () => this._pRefreshHubRules({isUseLatest: true}),

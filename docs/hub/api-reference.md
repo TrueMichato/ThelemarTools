@@ -391,6 +391,11 @@ the existing exact name/source/class acquisition evidence. Any non-null `brewBun
 `brewContentHash`, including malformed empty provenance, is unsupported for these production definitions.
 Both proposal and current final rederivation enforce this; consent cannot authorize a changed source record.
 This additional A5 validation does not change Cure Wounds.
+The Character Sheet mirrors this source-record predicate as explanatory UX only: a HW/MHW record that is not
+attributed to one of the character's classes, or a prepared-caster (e.g. Cleric/Druid/Paladin/Wizard) record that
+is neither `prepared` nor `alwaysPrepared` such as a Spells-tab picker addition, is explained locally before any
+target picker or request instead of being sent for a generic `404`. A definitive rejection message also outlives
+the draft retired by authoritative reconciliation. The server remains the authority.
 They consume exactly one standard slot of the chosen level, only when the effect atomically applies.
 
 | Spell | Source | Minimum slot | Healing dice at slot level L | Candidate cap |
