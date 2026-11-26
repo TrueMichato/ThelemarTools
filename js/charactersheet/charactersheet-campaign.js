@@ -5,6 +5,7 @@ import {
 	isMutationOutcomeUncertain,
 } from "../hub/hub-api-client.js";
 import {
+	getCampaignContentPanelHref,
 	getCampaignContentPolicy,
 	getCampaignContentViolationMessage,
 	getCharacterCampaignContentCompliance,
@@ -88,7 +89,7 @@ export function getCampaignPreparedCharacterData ({data, context}) {
 	return getCloudCharacterData(state.toJson());
 }
 
-export function getCampaignControlErrorMessage (error) {
+export function getCampaignControlErrorMessage (error, {isManager = false} = {}) {
 	const code = error instanceof HubApiError || typeof error?.code === "string"
 		? error.code
 		: null;
@@ -111,11 +112,25 @@ export function getCampaignControlErrorMessage (error) {
 		case "POLICY_VERSION_STALE":
 			return "The campaign's rules changed while this was being sent, so nothing was changed. Reload this page and try again to use the current rules.";
 		case "RULES_PROTOCOL_UNSUPPORTED": return "This page is out of date for the campaign's rules. Reload the page and try again.";
-		case "CONTENT_POLICY_VIOLATION": return getCampaignContentViolationMessage(error?.details?.report)
+		case "CONTENT_POLICY_VIOLATION": return getCampaignContentViolationMessage(error?.details?.report, {isManager})
 			|| "The campaign does not allow some of this character's content. Ask the DM which homebrew and sources the campaign uses, or remove or replace the content you added.";
 		case "CLONE_RECOVERY_INVALID": return "This copy has recovery data that cannot be replayed safely. The command remains blocked to prevent a duplicate; preserve the source character and clear the saved recovery record only after checking the destination campaign.";
 		default: return "The Campaign Hub could not complete that request. Your current character was not changed; try again.";
 	}
+}
+
+/**
+ * Error feedback for a campaign command. A content rejection also links to the destination campaign's Campaign
+ * content panel, where its homebrew is listed and (for a DM or co-DM) managed.
+ */
+export function getCampaignControlErrorFeedback (error, {campaignId = null, role = null} = {}) {
+	const feedback = {
+		type: "error",
+		text: getCampaignControlErrorMessage(error, {isManager: ["dm", "co_dm"].includes(role)}),
+	};
+	const href = error?.code === "CONTENT_POLICY_VIOLATION" ? getCampaignContentPanelHref(campaignId) : null;
+	if (href) feedback.link = {href, label: "Open Campaign content"};
+	return feedback;
 }
 
 function getRuleLabel (key) {
@@ -339,11 +354,19 @@ export class CharacterSheetCampaign {
 		this._root.append(status, actions);
 
 		if (this._feedback) {
-			this._root.append(createElement("div", {
+			const feedback = createElement("div", {
 				className: `charsheet__campaign-feedback charsheet__campaign-feedback--${this._feedback.type}`,
 				text: this._feedback.text,
 				attrs: {role: this._feedback.type === "error" ? "alert" : "status"},
-			}));
+			});
+			if (this._feedback.link) {
+				feedback.append(" ", createElement("a", {
+					className: "charsheet__campaign-feedback-link",
+					text: this._feedback.link.label,
+					attrs: {href: this._feedback.link.href},
+				}));
+			}
+			this._root.append(feedback);
 		}
 		if (this._campaignReturnStatus === "unavailable") {
 			this._root.append(createElement("div", {
@@ -802,12 +825,9 @@ export class CharacterSheetCampaign {
 			this._fnNavigate(getCampaignCharacterUrl({campaignId, characterId: result.character.id}));
 		} catch (error) {
 			if (!isCurrentCharacter()) return;
-			this._feedback = {
-				type: "error",
-				text: error?.message === "LOCAL_SAVE_FAILED"
-					? "The local character could not be saved, so no cloud copy was created. Try saving again first."
-					: getCampaignControlErrorMessage(error),
-			};
+			this._feedback = error?.message === "LOCAL_SAVE_FAILED"
+				? {type: "error", text: "The local character could not be saved, so no cloud copy was created. Try saving again first."}
+				: this._getCampaignErrorFeedback({error, campaignId});
 		} finally {
 			this._isBusy = false;
 			this.render();
@@ -907,12 +927,9 @@ export class CharacterSheetCampaign {
 				&& !isMutationOutcomeUncertain(error)
 			) this._clearCloneCommand({characterId, campaignId});
 			if (!isCurrentCharacter()) return;
-			this._feedback = {
-				type: "error",
-				text: error?.message === "CLOUD_SAVE_FAILED"
-					? "This character could not finish syncing, so no copy was created. Resolve the save error and try again."
-					: getCampaignControlErrorMessage(error),
-			};
+			this._feedback = error?.message === "CLOUD_SAVE_FAILED"
+				? {type: "error", text: "This character could not finish syncing, so no copy was created. Resolve the save error and try again."}
+				: this._getCampaignErrorFeedback({error, campaignId});
 		} finally {
 			this._isBusy = false;
 			this.render();
@@ -1103,16 +1120,18 @@ export class CharacterSheetCampaign {
 				&& isDefiniteRejection
 				&& this._page._canRestoreHubRealtimeAfterError?.(error) !== false
 			) this._page._attachHubRealtime?.({characterId});
-			this._feedback = {
-				type: "error",
-				text: error?.message === "CLOUD_SAVE_FAILED"
-					? "This character could not finish syncing, so its campaign was not changed. Resolve the save error and try again."
-					: getCampaignControlErrorMessage(error),
-			};
+			this._feedback = error?.message === "CLOUD_SAVE_FAILED"
+				? {type: "error", text: "This character could not finish syncing, so its campaign was not changed. Resolve the save error and try again."}
+				: this._getCampaignErrorFeedback({error, campaignId});
 		} finally {
 			this._isBusy = false;
 			this.render();
 		}
+	}
+
+	_getCampaignErrorFeedback ({error, campaignId}) {
+		const role = this._campaigns.find(campaign => campaign?.id === campaignId)?.role ?? null;
+		return getCampaignControlErrorFeedback(error, {campaignId, role});
 	}
 
 	_getPendingCommand ({kind, characterId, campaignId}) {

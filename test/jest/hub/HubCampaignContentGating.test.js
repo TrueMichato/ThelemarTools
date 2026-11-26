@@ -10,6 +10,7 @@ import {
 	getCharacterCampaignContentCompliance,
 	getCampaignCharacterPreflightReport,
 	getCampaignContentViolationMessage,
+	getCampaignContentPanelHref,
 	getCharacterCampaignContentMutationCompliance,
 } from "../../../js/hub/hub-content-policy.js";
 import {getCampaignUploadCharacterData} from "../../../js/hub/hub-local-character-adapter.js";
@@ -441,13 +442,36 @@ describe("Campaign content policy evaluator", () => {
 		});
 		expect(many).toBe(
 			"The campaign can't accept some of this character's content: class Class 0 (SRC0), class Class 1 (SRC1), class Class 2 (SRC2), class Class 3 (SRC3), class Class 4 (SRC4), and more. "
-			+ "This campaign has no content from SRC0, SRC1, SRC2, SRC3, SRC4, and more: ask the DM to add the homebrew that provides them to the campaign homebrew, or remove or replace that content.",
+			+ "This campaign has no content from SRC0, SRC1, SRC2, SRC3, SRC4, and more: ask your DM to add the homebrew that provides them in Campaign content, or remove or replace that content.",
 		);
 		expect(getCampaignContentViolationMessage({
 			total: 7,
 			isTruncated: false,
 			findings: Array.from({length: 7}, (_, ix) => finding("CONTENT_SPECIES_UNKNOWN", "species", `Folk ${ix}|SBR`, "SBR")),
-		})).toContain("species Folk 4 (SBR), and 2 more. This campaign has no content from SBR: ask the DM");
+		})).toContain("species Folk 4 (SBR), and 2 more. This campaign has no content from SBR: ask your DM");
+
+		const managerReport = {
+			total: 2,
+			isTruncated: false,
+			findings: [
+				finding("CONTENT_SOURCE_UNKNOWN", "class", "Homebrew Knight|MyBrew", "MyBrew"),
+				finding("CONTENT_SOURCE_NOT_ALLOWED", "spell", "Toll the Dead|XGE", "XGE", "2014"),
+			],
+		};
+		expect(getCampaignContentViolationMessage(managerReport, {isManager: true})).toBe(
+			"The campaign can't accept some of this character's content: class Homebrew Knight (MyBrew) and spell Toll the Dead (XGE). "
+			+ "This campaign has no content from MyBrew: add the homebrew that provides it in Campaign content, or remove or replace that content. "
+			+ "The campaign rules don't allow source XGE: allow it in the campaign rules, or replace that content.",
+		);
+		expect(getCampaignContentViolationMessage(managerReport)).toContain("ask your DM to add the homebrew that provides it in Campaign content");
+	});
+
+	it("deep-links content rejections to the campaign's Campaign content panel", () => {
+		expect(getCampaignContentPanelHref("11111111-1111-4111-8111-111111111111"))
+			.toBe("campaign.html?id=11111111-1111-4111-8111-111111111111#campaign-homebrew");
+		expect(getCampaignContentPanelHref("a b&c")).toBe("campaign.html?id=a%20b%26c#campaign-homebrew");
+		expect(getCampaignContentPanelHref(null)).toBeNull();
+		expect(getCampaignContentPanelHref("")).toBeNull();
 	});
 
 	it("builds the site catalog from every served site-index brew and fails loudly when the manifest is stale", async () => {
@@ -621,7 +645,7 @@ describe("Memory campaign content enforcement", () => {
 		}));
 		expect(getCampaignContentViolationMessage(rejection.details.report)).toBe(
 			"The campaign can't accept some of this character's content: class Homebrew Knight (MyPersonalBrew). "
-			+ "This campaign has no content from MyPersonalBrew: ask the DM to add the homebrew that provides it to the campaign homebrew, or remove or replace that content.",
+			+ "This campaign has no content from MyPersonalBrew: ask your DM to add the homebrew that provides it in Campaign content, or remove or replace that content.",
 		);
 		expect(store._events).toHaveLength(eventsBefore);
 		expect(store._commandReceipts.size).toBe(receiptsBefore);

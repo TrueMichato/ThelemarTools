@@ -491,6 +491,41 @@ describe("Character Sheet campaign control", () => {
 		expect(local).toEqual({name: "Mira", settings: {thelemar_carryWeight: true}});
 	});
 
+	it("links a local copy's content rejection to the destination campaign's Campaign content panel", async () => {
+		const {control} = getControl();
+		control._campaigns = [{id: "campaign-1", name: "Source", role: "player"}];
+		control._api.pCreateCharacter.mockRejectedValue(new HubApiError({
+			code: "CONTENT_POLICY_VIOLATION",
+			status: 409,
+			details: {
+				report: {
+					total: 1,
+					isTruncated: false,
+					findings: [
+						{code: "CONTENT_SOURCE_UNKNOWN", entity: {uid: "Blood Hunter|BH2022", source: "BH2022", edition: null, kind: "class"}},
+					],
+				},
+			},
+		}));
+
+		await control._pCopyLocalCharacter({campaignId: "campaign-1"});
+
+		expect(control._feedback).toEqual({
+			type: "error",
+			text: expect.stringContaining("ask your DM to add the homebrew that provides it in Campaign content"),
+			link: {href: "campaign.html?id=campaign-1#campaign-homebrew", label: "Open Campaign content"},
+		});
+
+		control._campaigns = [{id: "campaign-1", name: "Source", role: "dm"}];
+		await control._pCopyLocalCharacter({campaignId: "campaign-1"});
+		expect(control._feedback.text).toContain("BH2022: add the homebrew that provides it in Campaign content");
+		expect(control._feedback.link.href).toBe("campaign.html?id=campaign-1#campaign-homebrew");
+
+		control._api.pCreateCharacter.mockRejectedValue(new HubApiError({code: "LEASE_HELD", status: 409}));
+		await control._pCopyLocalCharacter({campaignId: "campaign-1"});
+		expect(control._feedback).not.toHaveProperty("link");
+	});
+
 	it("does not upload when the local save fails", async () => {
 		const {control} = getControl({saveResult: false});
 
@@ -1068,8 +1103,10 @@ describe("Character Sheet campaign control", () => {
 		});
 		expect(getCampaignControlErrorMessage(contentError)).toBe(
 			"The campaign can't accept some of this character's content: class Blood Hunter (BH2022). "
-			+ "This campaign has no content from BH2022: ask the DM to add the homebrew that provides it to the campaign homebrew, or remove or replace that content.",
+			+ "This campaign has no content from BH2022: ask your DM to add the homebrew that provides it in Campaign content, or remove or replace that content.",
 		);
+		expect(getCampaignControlErrorMessage(contentError, {isManager: true}))
+			.toContain("BH2022: add the homebrew that provides it in Campaign content");
 		expect(getCampaignControlErrorMessage(new HubApiError({code: "CONTENT_POLICY_VIOLATION", status: 409})))
 			.toMatch(/Ask the DM/);
 		expect(getCampaignControlErrorMessage(new HubApiError({code: "POLICY_VERSION_STALE", status: 409})))

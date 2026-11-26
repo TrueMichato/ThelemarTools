@@ -580,10 +580,14 @@ export function getCampaignCharacterPreflightReport ({character, context}) {
  * A player-facing explanation of a CONTENT_POLICY_VIOLATION `details.report`: which of the requester's own
  * submitted entities are blocking (bounded) and what to do about each kind of finding. The report only ever
  * describes content the requester sent, so naming it reveals no campaign state beyond what the rejection implies.
+ * Campaign homebrew is managed in the campaign page's Campaign content panel, so the advice names it; a DM or
+ * co-DM (`isManager`) is told to act there, everyone else to ask their DM.
  * @param {?object} report The bounded report from `details.report`.
+ * @param {object} [options]
+ * @param {boolean} [options.isManager] Whether the reader can manage the campaign's homebrew and rules.
  * @returns {?string} `null` when the report has no usable findings.
  */
-export function getCampaignContentViolationMessage (report) {
+export function getCampaignContentViolationMessage (report, {isManager = false} = {}) {
 	const findings = Array.isArray(report?.findings)
 		? report.findings.filter(finding => finding && typeof finding === "object" && typeof finding.code === "string")
 		: [];
@@ -618,7 +622,8 @@ export function getCampaignContentViolationMessage (report) {
 	];
 	if (unknownSources.size) {
 		const {text, isPlural} = getBoundedMessageList([...unknownSources], {isTruncated});
-		sentences.push(`This campaign has no content from ${text}: ask the DM to add the homebrew that provides ${isPlural ? "them" : "it"} to the campaign homebrew, or remove or replace that content.`);
+		const pronoun = isPlural ? "them" : "it";
+		sentences.push(`This campaign has no content from ${text}: ${isManager ? "add" : "ask your DM to add"} the homebrew that provides ${pronoun} in Campaign content, or remove or replace that content.`);
 	}
 	if (unclearEditions.length) {
 		sentences.push(`The campaign can't tell which edition ${getBoundedMessageList(unclearEditions).text} belongs to: remove it or re-add it from its source.`);
@@ -629,8 +634,20 @@ export function getCampaignContentViolationMessage (report) {
 		...notAllowed.species.map(label => label),
 	];
 	if (disallowed.length) {
-		sentences.push(`The campaign rules don't allow ${getBoundedMessageList(disallowed, {conjunction: "or"}).text}: ask the DM to allow it, or replace that content.`);
+		sentences.push(`The campaign rules don't allow ${getBoundedMessageList(disallowed, {conjunction: "or"}).text}: ${isManager ? "allow it in the campaign rules" : "ask the DM to allow it"}, or replace that content.`);
 	}
 	if (hasInvalidId) sentences.push("Remove or re-add content without a recognizable name or source.");
 	return sentences.join(" ");
+}
+
+export const CAMPAIGN_CONTENT_PANEL_ANCHOR = "campaign-homebrew";
+
+/**
+ * Where a content rejection sends the reader: the campaign page's Campaign content panel.
+ * @param {?string} campaignId
+ * @returns {?string} A page-relative href, or `null` without a campaign.
+ */
+export function getCampaignContentPanelHref (campaignId) {
+	if (typeof campaignId !== "string" || !campaignId) return null;
+	return `campaign.html?id=${encodeURIComponent(campaignId)}#${CAMPAIGN_CONTENT_PANEL_ANCHOR}`;
 }
