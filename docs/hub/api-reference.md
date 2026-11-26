@@ -391,6 +391,11 @@ the existing exact name/source/class acquisition evidence. Any non-null `brewBun
 `brewContentHash`, including malformed empty provenance, is unsupported for these production definitions.
 Both proposal and current final rederivation enforce this; consent cannot authorize a changed source record.
 This additional A5 validation does not change Cure Wounds.
+The Character Sheet mirrors this source-record predicate as explanatory UX only: a HW/MHW record that is not
+attributed to one of the character's classes, or a prepared-caster (e.g. Cleric/Druid/Paladin/Wizard) record that
+is neither `prepared` nor `alwaysPrepared` such as a Spells-tab picker addition, is explained locally before any
+target picker or request instead of being sent for a generic `404`. A definitive rejection message also outlives
+the draft retired by authoritative reconciliation. The server remains the authority.
 They consume exactly one standard slot of the chosen level, only when the effect atomically applies.
 
 | Spell | Source | Minimum slot | Healing dice at slot level L | Candidate cap |
@@ -418,14 +423,22 @@ The heal-only production template uses `lay on hands|xphb`, version `xphb-2024-v
 remaining pool (at most 100). The server selects the actual persisted `feature_use` resource identity; the
 caller cannot supply a resource ID. One exact XPHB Paladin feature and one ordinary resource must link
 reciprocally, with unique canonical IDs, matching current/max mirrors, long-rest recovery and a maximum of
-five times the actual XPHB Paladin level. Duplicate, ambiguous, innate, brew, stale or contradictory bindings
+five times the actual Paladin level. The host class is exactly one Paladin with class source `XPHB` or `TGTT`:
+the checked-in Traveler's Guide to Thelemar Paladin lists the verbatim `Lay on Hands|Paladin|XPHB|1` feature and
+no TGTT content restates it (pinned by a Jest data test). PHB and any other host remain unsupported. Duplicate, ambiguous, innate, brew, stale or contradictory bindings
 fail closed. Ordinary acquisition, load/save, level-up/down/respec, rest and parser recalculation preserve IDs
 and spent points. Safe legacy repair requires exact feature-ID ownership or an exact source-qualified
-resource `featureRef`, not a shared display name. A separately tracked explicit PHB pool retains its ID and
+resource `featureRef`, not a shared display name. The one exception is the pool this Sheet itself minted
+before the binding existed: a sole Paladin class (XPHB or TGTT host), one Lay on Hands feature, and exactly one resource
+whose keys are exactly `{id, current, name: "Lay on Hands", max, recharge: "long"}` with `max` equal to five
+times the actual level is adopted in place, keeping its ID and spent points. Any extra key (`source`,
+`description`, links), a stale maximum, a second Paladin class or a second such pool leaves it unsupported.
+A separately tracked explicit PHB pool retains its ID and
 bytes while new XPHB acquisition creates a distinct qualified pool; anonymous or contradictory legacy ownership
 is diagnosed and left unsupported. Even reciprocal XPHB links cannot override contradictory resource
 `source`, `classSource`, `className`, `uid` or brew provenance at the server. Load-time acquisition
-repairs are persisted through the normal Sheet save, not an authority bypass.
+repairs, including that adoption, are persisted through the normal Sheet save (`consumeLayOnHandsBindingRepair()`
+joins the load-time `needsSave` decision), not an authority bypass; the server only ever binds the saved document.
 
 The existing singular HTTP `choice.amount` schema accepts integers 1 through 100. The production template
 still restricts the selected amount to the current canonical pool: overbound input is `400 INVALID_REQUEST`,

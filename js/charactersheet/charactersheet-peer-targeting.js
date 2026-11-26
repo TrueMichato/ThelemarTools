@@ -2,7 +2,7 @@ import {getProjectionId, getProjectionName, getTargetableProjections} from "../h
 import {isTransferOutcomeUncertain} from "../hub/hub-api-client.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability, MULTI_TARGET_OPERATION_LIVE_STATUSES, MULTI_TARGET_OPERATION_TERMINAL_STATUSES, resolveReviewedMultiTargetSpell} from "../hub/hub-multi-target-operations.js";
-import {resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
+import {isHubCastableSpellRecord, resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
 
 const {e_} = /** @type {*} */ (globalThis);
@@ -51,6 +51,7 @@ export class CharacterSheetPeerTargeting {
 		fnIsOwner,
 		fnGetRulesVersionId,
 		fnGetCapability,
+		fnGetSpellcastingClasses = null,
 		fnGetMultiTargetCapability = () => null,
 		fnResolveMultiTargetSpell = resolveReviewedMultiTargetSpell,
 		fnPickTargets = null,
@@ -67,6 +68,7 @@ export class CharacterSheetPeerTargeting {
 		this._fnIsOwner = fnIsOwner;
 		this._fnGetRulesVersionId = fnGetRulesVersionId;
 		this._fnGetCapability = fnGetCapability;
+		this._fnGetSpellcastingClasses = fnGetSpellcastingClasses;
 		this._fnGetMultiTargetCapability = fnGetMultiTargetCapability;
 		this._fnResolveMultiTargetSpell = fnResolveMultiTargetSpell;
 		this._fnPickTargets = fnPickTargets || (options => this._pPickTargets(options));
@@ -322,6 +324,7 @@ export class CharacterSheetPeerTargeting {
 			return {handled: true, proposed: false};
 		}
 		if (!this.isSupportedSpellCast({spell, selectedSlot, hasMetamagic, hasVariantComponent})) return {handled: false};
+		if (this._showUncastableSpellSource(spell)) return {handled: true, proposed: false};
 		const token = {generation: this._generation, characterId: this._characterId};
 		let targets;
 		try {
@@ -644,6 +647,7 @@ export class CharacterSheetPeerTargeting {
 			this._showError("Reconnect and verify campaign requests before sending another request. No source cost has been spent.");
 			return {handled: true, proposed: false};
 		}
+		if (this._showUncastableSpellSource(spell)) return {handled: true, proposed: false};
 		const token = {generation: this._generation, characterId: this._characterId, isMulti: true};
 		try {
 			const targets = await this._pLoadTargets();
@@ -731,6 +735,7 @@ export class CharacterSheetPeerTargeting {
 			if (!this._isCurrent(token)) return false;
 			draft.isSubmitting = false;
 			draft.error = _getSafeError(error);
+			draft.errorCode = error?.code;
 			if (_ACCESS_LOSS_CODES.has(error?.code)) this.deactivate();
 			else {
 				this._render();
@@ -907,7 +912,8 @@ export class CharacterSheetPeerTargeting {
 				this._setDefinitiveRecoveryError();
 				return false;
 			}
-			this._retireDraftsAwaitingAuthoritativeReconciliation();
+			const retiredError = this._retireDraftsAwaitingAuthoritativeReconciliation();
+			if (retiredError) this._loadError = retiredError;
 			this._render();
 			return true;
 		})();
@@ -927,10 +933,22 @@ export class CharacterSheetPeerTargeting {
 		this._render();
 	}
 
+	/** Returns the last retired rejection message so the cause outlives its draft. */
 	_retireDraftsAwaitingAuthoritativeReconciliation () {
+		let retiredError = null;
 		for (const [draftKey, draft] of this._drafts.entries()) {
-			if (draft.isAwaitingAuthoritativeReconciliation) this._drafts.delete(draftKey);
+			if (!draft.isAwaitingAuthoritativeReconciliation) continue;
+			if (draft.error && draft.errorCode !== "POLICY_VERSION_STALE") retiredError = draft.error;
+			this._drafts.delete(draftKey);
 		}
+		return retiredError;
+	}
+
+	_showUncastableSpellSource (spell) {
+		if (typeof this._fnGetSpellcastingClasses !== "function") return false;
+		if (isHubCastableSpellRecord({spell, classes: this._fnGetSpellcastingClasses()})) return false;
+		this._showError(`${spell.name} is not prepared for one of this character's spellcasting classes, so the campaign cannot cast it. Prepare it on the Spells tab, then cast again. No spell slot has been spent.`);
+		return true;
 	}
 
 	_getProposalRequest ({commandId, sourceCharacterId, spell, slotLevel, targetRef, descriptor = null}) {

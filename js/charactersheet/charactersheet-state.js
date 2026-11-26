@@ -5,7 +5,7 @@
 
 import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
-import {hasReviewedLayOnHandsResourceProvenance} from "../hub/hub-lay-on-hands.js";
+import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
 import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
@@ -5489,6 +5489,7 @@ class CharacterSheetState {
 	toJSON () { return this.toJson(); }
 
 	loadFromJson (json) {
+		this._hasUnsavedLayOnHandsBindingRepair = false;
 		const campaignSettingsOverlay = this._campaignSettingsOverlay
 			? MiscUtil.copyFast(this._campaignSettingsOverlay)
 			: null;
@@ -42536,7 +42537,7 @@ class CharacterSheetState {
 			if (!quiet) console.warn("[CharSheet State] Unsupported XPHB Lay on Hands binding:", reason);
 			return null;
 		};
-		const classes = this._data.classes.filter(cls => cls.name?.toLowerCase() === "paladin" && cls.source === "XPHB");
+		const classes = this._data.classes.filter(isReviewedLayOnHandsHostClass);
 		if (features.length !== 1 || classes.length !== 1 || !Number.isSafeInteger(classes[0].level) || classes[0].level < 1 || classes[0].level > 20) {
 			return unsupported("Exact unique XPHB feature and Paladin class evidence is required.");
 		}
@@ -42563,7 +42564,15 @@ class CharacterSheetState {
 				&& (entry.featureRef == null || phbUids.includes(norm(entry.featureRef.uid)));
 		};
 		if (!resource && named.some(entry => !isExplicitPhbPool(entry))) {
-			return unsupported("A name-only legacy pool has no exact source/ownership evidence.");
+			// Before the reviewed binding existed, the sheet itself minted the sole Paladin's pool
+			// as exactly `{id, current, name, max, recharge}`; only that untouched shape is adopted.
+			const legacy = named.filter(entry => !isExplicitPhbPool(entry));
+			const isSheetMintedPool = legacy.length === 1
+				&& Object.keys(legacy[0]).sort().join() === "current,id,max,name,recharge"
+				&& legacy[0].recharge === "long" && legacy[0].max === 5 * classes[0].level
+				&& this._data.classes.filter(cls => cls.name?.toLowerCase() === "paladin").length === 1;
+			if (!isSheetMintedPool) return unsupported("A name-only legacy pool has no exact source/ownership evidence.");
+			resource = legacy[0];
 		}
 		if (resource) {
 			if (typeof resource.id !== "string" || !resource.id || resource.id.trim() !== resource.id
@@ -42595,6 +42604,7 @@ class CharacterSheetState {
 			|| (feature.uses.recharge != null && feature.uses.recharge !== "long") || feature.uses.shortRestRecovery != null)) {
 			return unsupported("Existing resource and feature-use mirrors disagree or are malformed.");
 		}
+		const prior = resource ? JSON.stringify([resource, feature.resourceId, feature.uses]) : null;
 		const oldPool = resource || (!newlyAcquired ? feature.uses : null);
 		const current = oldPool ? Math.max(0, max - (oldPool.max - oldPool.current)) : max;
 		if (!resource) {
@@ -42605,7 +42615,18 @@ class CharacterSheetState {
 		delete resource.shortRestRecovery;
 		feature.resourceId = resource.id;
 		feature.uses = {current, max, recharge: "long"};
+		if (JSON.stringify([resource, feature.resourceId, feature.uses]) !== prior) this._hasUnsavedLayOnHandsBindingRepair = true;
 		return {feature, resource};
+	}
+
+	/**
+	 * Whether the Lay on Hands binding was repaired in memory since the last load. The Hub
+	 * derives peer healing from the saved document, so the controller persists such repairs.
+	 */
+	consumeLayOnHandsBindingRepair () {
+		const repaired = !!this._hasUnsavedLayOnHandsBindingRepair;
+		this._hasUnsavedLayOnHandsBindingRepair = false;
+		return repaired;
 	}
 
 	// #region Illrigger Seals (Baleful Interdict)

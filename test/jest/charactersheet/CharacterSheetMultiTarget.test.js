@@ -14,7 +14,7 @@ const deferred = () => {
 	const promise = new Promise(res => { resolve = res; });
 	return {promise, resolve};
 };
-const makeSource = ({refs = ["ref-0"], resolver = () => descriptor, apiOverrides = {}} = {}) => {
+const makeSource = ({refs = ["ref-0"], resolver = () => descriptor, apiOverrides = {}, classes = null, refreshCampaignContext = null} = {}) => {
 	let version = 1;
 	const api = {
 		pListCampaignCharacterProjections: jest.fn(async () => projections()),
@@ -47,6 +47,8 @@ const makeSource = ({refs = ["ref-0"], resolver = () => descriptor, apiOverrides
 		fnPickTargets: async () => ({kind: "targets", targetRefs: refs}),
 		fnOnAuthoritativeApplied: applied,
 		fnCreateId: () => "exact-command",
+		...(classes ? {fnGetSpellcastingClasses: () => classes} : {}),
+		...(refreshCampaignContext ? {fnRefreshCampaignContext: refreshCampaignContext} : {}),
 	});
 	controller.init();
 	controller.activate({characterId: "character-0", membershipRole: "player"});
@@ -163,6 +165,64 @@ describe("Shared sheet multi-target workflow", () => {
 		expect(await controller.pMaybeProposeSpell(options)).toMatchObject({handled: true, proposed: false});
 		expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(1);
 		expect(controller._isSupportedSpellShape(options)).toBe(false);
+		controller.destroy();
+	});
+
+	it.each(["PHB", "XPHB"])("explains instead of sending a %s Mass Healing Word the campaign cannot use from the sheet's own spell record", async source => {
+		const spellRecord = overrides => ({name: "Mass Healing Word", source, level: 3, prepared: false, alwaysPrepared: false, sourceClass: "Cleric", sourceFeature: "Cleric", ...overrides});
+		const cases = [
+			[[{name: "Cleric", source, level: 5}], spellRecord(), false],
+			[[{name: "Cleric", source, level: 5}], spellRecord({prepared: true, sourceClass: null}), false],
+			[[{name: "Cleric", source, level: 5}], spellRecord({prepared: true}), true],
+			[[{name: "Cleric", source, level: 5, subclass: {name: "Life Domain", shortName: "Life"}}], spellRecord({alwaysPrepared: true, prepared: true, sourceClass: "Cleric", sourceFeature: "Life Domain Spells"}), true],
+			[[{name: "Bard", source, level: 5}], spellRecord({sourceClass: "Bard"}), true],
+		];
+		for (const [classes, spell, isSent] of cases) {
+			const {controller, api} = makeSource({resolver: resolveReviewedMultiTargetSpell, classes});
+			await pFlush();
+			expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: isSent});
+			expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(isSent ? 1 : 0);
+			if (!isSent) {
+				expect(controller._loadError).toMatch(/Mass Healing Word.*prepared.*No spell slot has been spent/);
+				expect(controller._root.hidden).toBe(false);
+			}
+			controller.destroy();
+		}
+	});
+
+	it("sends a prepared XPHB Mass Healing Word from a TGTT Cleric with no class-source gate, and explains the unprepared record", async () => {
+		const classes = [{name: "Cleric", source: "TGTT", level: 5}];
+		for (const prepared of [false, true]) {
+			const spell = {name: "Mass Healing Word", source: "XPHB", level: 3, prepared, alwaysPrepared: false, sourceClass: "Cleric", className: "Cleric"};
+			const {controller, api} = makeSource({resolver: resolveReviewedMultiTargetSpell, classes});
+			await pFlush();
+			expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: prepared});
+			expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(prepared ? 1 : 0);
+			if (prepared) {
+				expect(api.pCreateMultiTargetOperation).toHaveBeenCalledWith(expect.objectContaining({
+					sourceEntity: {type: "spell", uid: "mass healing word|xphb", version: "xphb-2024-v1"},
+					effectTemplateId: "spell.mass-healing-word.heal",
+					choice: {castLevel: 3},
+				}));
+			} else expect(controller._loadError).toMatch(/Mass Healing Word.*prepared.*No spell slot has been spent/);
+			controller.destroy();
+		}
+	});
+
+	it("keeps a definitive multi-target rejection visible after authoritative reconciliation retires the draft", async () => {
+		const refreshCampaignContext = jest.fn(async () => true);
+		const {controller, api} = makeSource({
+			resolver: resolveReviewedMultiTargetSpell,
+			refreshCampaignContext,
+			apiOverrides: {pCreateMultiTargetOperation: jest.fn(async () => { throw Object.assign(new Error("unavailable"), {code: "SOURCE_OR_TARGET_UNAVAILABLE", status: 404}); })},
+		});
+		await pFlush();
+		expect(await controller.pMaybeProposeSpell({spell: {name: "Mass Healing Word", source: "XPHB", level: 3}, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: false});
+		expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(1);
+		expect(refreshCampaignContext).toHaveBeenCalledTimes(1);
+		expect(controller._drafts.size).toBe(0);
+		expect(controller._root.hidden).toBe(false);
+		expect(controller._loadError).toBe("That spell or target is no longer available.");
 		controller.destroy();
 	});
 

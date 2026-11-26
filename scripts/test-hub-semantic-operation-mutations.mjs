@@ -128,6 +128,30 @@ const MUTATIONS = [
 		pattern: "installed-authority fence",
 	},
 	{
+		name: "healing-word-browser-unprepared-source",
+		file: "js/hub/hub-healing-word-spells.js",
+		from: ") return spell.prepared === true || spell.alwaysPrepared === true;",
+		to: ") return true;",
+		test: "test/jest/hub/HubHealingWordTemplates.test.js",
+		pattern: "owner-side guard agrees with server source authority",
+	},
+	{
+		name: "healing-word-mass-unchecked-source",
+		file: "js/charactersheet/charactersheet-peer-targeting.js",
+		from: "\t\tif (this._showUncastableSpellSource(spell)) return {handled: true, proposed: false};\n\t\tconst token = {generation: this._generation, characterId: this._characterId, isMulti: true};",
+		to: "\t\tconst token = {generation: this._generation, characterId: this._characterId, isMulti: true};",
+		test: "test/jest/charactersheet/CharacterSheetMultiTarget.test.js",
+		pattern: "explains instead of sending",
+	},
+	{
+		name: "healing-word-silent-definitive-rejection",
+		file: "js/charactersheet/charactersheet-peer-targeting.js",
+		from: "if (retiredError) this._loadError = retiredError;",
+		to: "",
+		test: "test/jest/charactersheet/CharacterSheetMultiTarget.test.js",
+		pattern: "definitive multi-target rejection visible",
+	},
+	{
 		name: "skip-current-role-recheck",
 		file: "server/src/memory-hub-store.js",
 		from: "if (![\"dm\", \"co_dm\"].includes(membership.role)) {",
@@ -299,6 +323,8 @@ async function copyTree (root) {
 	await fs.mkdir(path.join(root, "data/spells"), {recursive: true});
 	await fs.mkdir(path.join(root, "data/class"), {recursive: true});
 	await fs.copyFile(path.join(ROOT, "data/class/class-paladin.json"), path.join(root, "data/class/class-paladin.json"));
+	await fs.mkdir(path.join(root, "homebrew"), {recursive: true});
+	await fs.copyFile(path.join(ROOT, "homebrew/TravelersGuidetoThelemar.json"), path.join(root, "homebrew/TravelersGuidetoThelemar.json"));
 	for (const source of ["phb", "xphb"]) {
 		await fs.copyFile(path.join(ROOT, `data/spells/spells-${source}.json`), path.join(root, `data/spells/spells-${source}.json`));
 	}

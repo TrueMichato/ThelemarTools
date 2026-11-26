@@ -2,6 +2,7 @@ import {jest} from "@jest/globals";
 import fs from "node:fs";
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import "../../../js/charactersheet/charactersheet-builder.js";
 import {applySourceCost, resolveSourceCost} from "../../../js/hub/hub-source-costs.js";
 import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
 
@@ -18,6 +19,39 @@ function acquire (level = 1, priorResources = []) {
 	ClassUtils.updateClassResources(state, cls, level, paladin);
 	ClassUtils.reconcileClassFeatures(state, {getClassData: () => paladin, classFeatures: data.classFeature});
 	return state;
+}
+
+function derive (data, amount = 1) {
+	return createSemanticOperationRegistry().derive({
+		sourceCharacter: {id: "source", data},
+		targetCharacter: {id: "target", targetRef: "target-ref", data: {hp: {current: 1, max: 100}}},
+		targetRef: "target-ref",
+		sourceEntity: {type: "ability", uid: "lay on hands|xphb", version: "xphb-2024-v1"},
+		effectTemplateId: "ability.lay-on-hands.heal",
+		choice: {amount},
+	});
+}
+
+// Pre-A5 sheets: the real builder `_addClassResources` minted the Paladin pool by name, before
+// the feature/resource link existed. This reproduces that exact persisted shape.
+function preA5XphbPaladin (level = 1, spent = 0) {
+	const state = acquire(level);
+	const {feature, resource} = binding(state);
+	const legacy = state.toJson();
+	legacy.resources = legacy.resources.filter(entry => entry.id !== resource.id);
+	const storedFeature = legacy.features.find(entry => entry.id === feature.id);
+	delete storedFeature.resourceId;
+	delete storedFeature.uses;
+	const minting = new State();
+	minting.addClass({name: "Paladin", source: "XPHB", level});
+	const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+	builder._state = minting;
+	builder._addClassResources({name: "Paladin", source: "XPHB"}, level);
+	const pool = minting.toJson().resources.find(entry => entry.name === "Lay on Hands");
+	expect(Object.keys(pool).sort()).toEqual(["current", "id", "max", "name", "recharge"]);
+	pool.current -= spent;
+	legacy.resources.push(pool);
+	return {legacy, pool, featureId: feature.id};
 }
 
 function binding (state, amount = 1) {
@@ -133,7 +167,45 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 		expect(binding(loaded).resource).toMatchObject({id: own.resource.id, current: 4, max: 5});
 	});
 
-	it.each([undefined, "", "TST"])("leaves ambiguous name-only legacy ownership (source=%s) unsupported without resetting spent points or manufacturing links", source => {
+	it.each([1, 7])("adopts the exact pre-A5 builder-minted name-only pool of a sole level-%i XPHB Paladin, preserving its ID and spent points", level => {
+		const {legacy, pool, featureId} = preA5XphbPaladin(level, 3);
+		expect(() => derive(legacy)).toThrow();
+		const loaded = new State();
+		loaded.loadFromJson(legacy);
+		const adopted = binding(loaded, 2);
+		expect(adopted.feature.id).toBe(featureId);
+		expect(adopted.resource).toMatchObject({id: pool.id, current: 5 * level - 3, max: 5 * level, recharge: "long"});
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(false);
+		const persisted = loaded.toJson();
+		expect(derive(persisted, 2).sourceCost).toEqual(adopted.sourceCost);
+		const reloaded = new State();
+		reloaded.loadFromJson(persisted);
+		expect(binding(reloaded).resource).toMatchObject({id: pool.id, current: 5 * level - 3});
+		expect(reloaded.consumeLayOnHandsBindingRepair()).toBe(false);
+	});
+
+	it.each(["stale-max", "extra-field", "second-paladin", "second-pool", "custom-recharge"])("keeps a name-only pool with %s unsupported and unchanged", problem => {
+		const {legacy, pool} = preA5XphbPaladin(2);
+		const stored = legacy.resources.find(entry => entry.id === pool.id);
+		if (problem === "stale-max") stored.max = stored.current = 5;
+		if (problem === "extra-field") stored.description = "Manually tracked";
+		if (problem === "second-paladin") legacy.classes.push({name: "Paladin", source: "PHB", level: 1});
+		if (problem === "second-pool") legacy.resources.push({...stored, id: "other-pool"});
+		if (problem === "custom-recharge") stored.recharge = "short";
+		const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const loaded = new State();
+			loaded.loadFromJson(legacy);
+			expect(loaded.toJson().resources).toEqual(legacy.resources);
+			expect(loaded.consumeLayOnHandsBindingRepair()).toBe(false);
+			expect(() => derive(loaded.toJson())).toThrow();
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
+	it.each(["", "TST"])("leaves ambiguous name-only legacy ownership (source=%s) unsupported without resetting spent points or manufacturing links", source => {
 		const state = acquire();
 		const initial = binding(state);
 		state.setResourceCurrent(initial.resource.id, 2);
@@ -144,7 +216,7 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 		delete resource.featureRef;
 		delete feature.resourceId;
 		delete feature.uses;
-		if (source !== undefined) resource.source = source;
+		resource.source = source;
 		const warning = jest.spyOn(console, "warn").mockImplementation(() => {});
 		try {
 			const loaded = new State();
@@ -242,5 +314,80 @@ describe("XPHB Lay on Hands ordinary acquisition and resource binding", () => {
 			choice: {amount},
 		})).toThrow();
 		expect(state.toJson()).toEqual(before);
+	});
+});
+
+describe("TGTT Paladin hosting the verbatim XPHB Lay on Hands feature", () => {
+	const brew = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8"));
+	const tgttPaladin = brew.class.find(entry => entry.name === "Paladin");
+
+	function build (cls) {
+		const state = new State();
+		const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+		Object.assign(builder, {
+			_state: state,
+			_page: {getClassFeatures: () => [...data.classFeature, ...(brew.classFeature || [])], getSubclassFeatures: () => []},
+			_selectedClass: cls,
+			_selectedSubclass: null,
+			_selectedSkills: [],
+			_selectedExpertise: [],
+			_selectedWeaponMasteries: [],
+			_selectedClassFeatureLanguages: [],
+			_selectedClassToolProficiencies: [],
+			_getClassFeatureLanguageGrants: () => null,
+		});
+		state.addClass({name: cls.name, source: cls.source, level: 1});
+		builder._applyClassFeatures();
+		return state;
+	}
+
+	it("pins the brew: the TGTT Paladin references the XPHB feature and no TGTT content restates Lay on Hands", () => {
+		expect(tgttPaladin).toMatchObject({source: "TGTT", edition: "one"});
+		expect(tgttPaladin.classFeatures).toContain("Lay on Hands|Paladin|XPHB|1");
+		expect(JSON.stringify(brew).match(/lay on hands/gi)).toHaveLength(1);
+	});
+
+	it("binds one linked pool through the real builder, levels it with class resources and derives the production template", () => {
+		const state = build(tgttPaladin);
+		const {resource, sourceCost} = binding(state, 3);
+		expect(state.getResources().filter(entry => entry.name === "Lay on Hands")).toHaveLength(1);
+		expect(derive(state.toJson(), 3).sourceCost).toEqual(sourceCost);
+		state._data.classes[0].level = 4;
+		ClassUtils.updateClassResources(state, state.getClasses()[0], 4, tgttPaladin);
+		expect(state.getResources().filter(entry => entry.name === "Lay on Hands")).toHaveLength(1);
+		expect(binding(state).resource).toMatchObject({id: resource.id, current: 20, max: 20});
+		expect(derive(state.toJson(), 20).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 20}});
+	});
+
+	it("adopts the name-only pool the builder minted for TGTT Paladins saved before host support", () => {
+		const built = build(tgttPaladin);
+		const {feature, resource} = binding(built);
+		const saved = built.toJson();
+		saved.resources = saved.resources.filter(entry => entry.id !== resource.id);
+		const storedFeature = saved.features.find(entry => entry.id === feature.id);
+		delete storedFeature.resourceId;
+		delete storedFeature.uses;
+		const minting = new State();
+		minting.addClass({name: "Paladin", source: "TGTT", level: 1});
+		const builder = Object.create(globalThis.CharacterSheetBuilder.prototype);
+		builder._state = minting;
+		builder._addClassResources(tgttPaladin, 1);
+		const pool = minting.toJson().resources.find(entry => entry.name === "Lay on Hands");
+		pool.current = 2;
+		saved.resources.push(pool);
+		expect(() => derive(saved)).toThrow();
+		const loaded = new State();
+		loaded.loadFromJson(saved);
+		expect(binding(loaded).resource).toMatchObject({id: pool.id, current: 2, max: 5});
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
+		expect(derive(loaded.toJson(), 2).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 2}});
+	});
+
+	it.each([["PHB", 1], ["TST", 1], ["TGTT", 2]])("keeps a %s host (Paladin classes: %i) unsupported", (source, count) => {
+		const state = build(tgttPaladin);
+		const json = state.toJson();
+		json.classes[0].source = source;
+		if (count === 2) json.classes.push({name: "Paladin", source: "XPHB", level: 1});
+		expect(() => derive(json)).toThrow();
 	});
 });

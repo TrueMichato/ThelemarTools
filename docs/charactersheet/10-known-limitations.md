@@ -38,7 +38,8 @@ an authored RAW minimum and does not change Cure Wounds, other spells or positiv
 targets use the reviewed revisionless no-op privacy behavior. Held XPHB Lay on Hands heal-only targeting binds
 the actual ordinary resource through exact source-qualified acquisition and lifecycle repair, preserving IDs,
 spent points and feature/resource mirrors. Touch and bonus-action eligibility are table-adjudicated; condition
-removal and ambiguous/malformed bindings remain unsupported. Singular HW/LoH no-effect acceptance privately
+removal and ambiguous/malformed bindings remain unsupported. XPHB and TGTT Paladin hosts are supported; PHB (2014)
+Lay on Hands is not, since it needs its own reviewed template. Singular HW/LoH no-effect acceptance privately
 fails without spending or changing either character; it does not adopt MHW's applied no-op policy.
 Capabilities remain default-off; isolated synthetic
 test enrollment is not live enablement. Integration, publication, deployment and independent review remain separate.

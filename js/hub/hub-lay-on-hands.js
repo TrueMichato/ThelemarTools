@@ -16,6 +16,14 @@ export function isReviewedLayOnHandsFeature (feature) {
 		&& !feature?.brewBundleVersionId && !feature?.brewContentHash;
 }
 
+// The TGTT Paladin's `classFeatures` references the verbatim `Lay on Hands|Paladin|XPHB|1`, and no TGTT
+// content restates it, so that class hosts the same reviewed feature and pool.
+const REVIEWED_LAY_ON_HANDS_HOST_CLASS_SOURCES = Object.freeze(["XPHB", "TGTT"]);
+
+export function isReviewedLayOnHandsHostClass (cls) {
+	return String(cls?.name || "").trim().toLowerCase() === "paladin" && REVIEWED_LAY_ON_HANDS_HOST_CLASS_SOURCES.includes(cls?.source);
+}
+
 export function hasReviewedLayOnHandsResourceProvenance (resource) {
 	const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
 	return (resource.source == null || norm(resource.source) === "xphb")

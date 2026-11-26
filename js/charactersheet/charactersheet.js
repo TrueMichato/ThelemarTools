@@ -1957,6 +1957,7 @@ class CharacterSheetPage {
 					fnIsOwner: () => !this.isCurrentCharacterReadOnly(),
 					fnGetRulesVersionId: () => this._hubContext?.rulesVersion?.id ?? null,
 					fnGetCapability: () => this._hubCampaignContext?.context?.capabilities?.peerSourceCosts ?? null,
+					fnGetSpellcastingClasses: () => this._state.getClasses?.() ?? [],
 					fnGetMultiTargetCapability: () => this._hubCampaignContext?.context?.capabilities?.multiTargetOperations ?? null,
 					fnGetAuthorityVersion: () => `${this._hubRealtimeGeneration}:${this._hubContextGeneration}:${this._hubRoleRosterGeneration}`,
 					fnRefreshCampaignContext: () => this._pRefreshHubRules({isUseLatest: true}),
@@ -3825,7 +3826,8 @@ class CharacterSheetPage {
 			// concurrent character switch: only save if THIS load is still the active character
 			// (the await above can interleave with another load).
 			const needsSave = mirrorWon
-				|| (reconcileResult && (reconcileResult.added > 0 || reconcileResult.backfilled > 0));
+				|| (reconcileResult && (reconcileResult.added > 0 || reconcileResult.backfilled > 0))
+				|| this._state.consumeLayOnHandsBindingRepair?.();
 			if (needsSave && this._currentCharacterId === resolvedId) {
 				await this._saveCurrentCharacter();
 			} else if (this._characterRepository.isRescueMirrorEnabled && this._currentCharacterId === resolvedId) {

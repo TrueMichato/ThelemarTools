@@ -237,6 +237,17 @@ describe("Character Sheet peer targeting", () => {
 		expect(JSON.stringify(fnPickTarget.mock.calls[0][0].targets)).not.toContain("hp");
 	});
 
+	it.each(["PHB", "XPHB"])("explains an unprepared %s cleric Healing Word before picking or sending a campaign target", async source => {
+		await pFlush();
+		controller._fnGetSpellcastingClasses = () => [{name: "Cleric", source, level: 3}];
+		const spell = {name: "Healing Word", source, level: 1, prepared: false, sourceClass: "Cleric"};
+		expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 1}})).toEqual({handled: true, proposed: false});
+		expect(fnPickTarget).not.toHaveBeenCalled();
+		expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+		expect(controller._loadError).toMatch(/^Healing Word is not prepared.*No spell slot has been spent\.$/);
+		expect(await controller.pMaybeProposeSpell({spell: {...spell, prepared: true}, selectedSlot: {level: 1}})).toEqual({handled: true, proposed: true});
+	});
+
 	it.each(["PHB", "XPHB"])("keeps %s Healing Word self manual, local opt-out and modified casts local", async source => {
 		await pFlush();
 		const spell = {name: "Healing Word", source, level: 1};
