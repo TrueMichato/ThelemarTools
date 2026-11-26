@@ -40,21 +40,26 @@ function expectNoChurnReads (counts: HubSheetChurnCounts, message: string): void
 
 /**
  * A foreign campaign write may change the party stash and may (invisibly, since campaign-scope invalidations are
- * metadata-only) have touched this player's own character. So each received stash cue may cost at most one
- * lockstep background stash refetch (party inventory + snapshot + transfers), plus at most one coalesced
- * reconcile of the player's own document. Nothing else may be re-read.
+ * metadata-only) have touched this player's own character or changed what a peer shares. So each received stash
+ * cue may cost at most one lockstep background stash refetch (party inventory + snapshot + transfers), one
+ * authorized `/character-projections` check per view that must prove it may stay visible (the party view, plus an
+ * open peer-target picker), and at most one coalesced reconcile of the player's own document. Nothing else.
  */
-function expectBoundedForeignReads (counts: HubSheetChurnCounts, message: string): void {
+function expectBoundedForeignReads (counts: HubSheetChurnCounts, message: string, {verifyingViews = 1}: {verifyingViews?: number} = {}): void {
 	const reads = HubSheetChurnProbe.pickChurnReads(counts);
 	const stashRefetches = reads.snapshot;
+	const authorizationChecks = reads["character-projections"];
 	expect.soft(reads, message).toEqual({
 		...Object.fromEntries(Object.keys(reads).map(kind => [kind, 0])),
 		"snapshot": stashRefetches,
 		"party-inventory": stashRefetches,
 		"transfers": stashRefetches,
+		"character-projections": authorizationChecks,
 		"character": Math.min(reads.character, 1),
 	});
 	expect.soft(stashRefetches, `${message}: at most one stash refetch per received stash cue`).toBeLessThanOrEqual(counts.stashCues);
+	expect.soft(authorizationChecks, `${message}: at most one authorization check per verifying view and cue`)
+		.toBeLessThanOrEqual(counts.stashCues * verifyingViews);
 }
 
 interface Table {
@@ -73,7 +78,12 @@ interface Table {
  * A DM observing the campaign page, player B on B's sheet, and player A on A's sheet with every Hub panel a
  * player normally has active: party stash (inventory tab), pending effects, peer targeting and Roll History.
  */
-async function pOpenTable (browser: Browser, label: string, contexts: BrowserContext[]): Promise<Table> {
+async function pOpenTable (
+	browser: Browser,
+	label: string,
+	contexts: BrowserContext[],
+	{isOwnerHealer = false}: {isOwnerHealer?: boolean} = {},
+): Promise<Table> {
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	const contextOptions = {
@@ -101,7 +111,26 @@ async function pOpenTable (browser: Browser, label: string, contexts: BrowserCon
 	await owner.hub.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
 	const rulesVersionId = await dm.publishDefaultCampaignRulesViaApi(campaignId);
 	const inventory = [{id: "rations", item: RATIONS, quantity: 5}];
-	const ownerCharacter = await owner.hub.createCharacter({campaignId, name: "Aster", inventory, rulesVersionId});
+	const ownerCharacter = await owner.hub.createCharacter({
+		campaignId,
+		name: "Aster",
+		inventory,
+		rulesVersionId,
+		...(isOwnerHealer
+			? {
+				className: "Cleric",
+				spellsKnown: [{
+					id: "cure-wounds|PHB",
+					name: "Cure Wounds",
+					source: "PHB",
+					level: 1,
+					prepared: true,
+					sourceClass: "Cleric",
+					sourceFeature: "Prepared Spells",
+				}],
+			}
+			: {}),
+	});
 	const peerCharacter = await peer.createCharacter({campaignId, name: "Bryn", inventory, rulesVersionId});
 
 	await dm.gotoCampaign(campaignId);
@@ -208,6 +237,41 @@ test.describe("Character Sheet realtime refresh churn", () => {
 			expectBoundedForeignReads(counts, "A peer's write costs at most one background stash refetch and one own reconcile");
 			await expect(owner.page.locator("#charsheet-ipt-xp-add")).toBeFocused();
 			await expect(owner.page.locator("#charsheet-ipt-xp-add")).toHaveValue("250");
+		} finally {
+			await Promise.all(contexts.map(pCloseContext));
+		}
+	});
+
+	test("another member's autosave keeps an open peer-target picker and its selection", async ({browser}) => {
+		test.setTimeout(240_000);
+		const contexts: BrowserContext[] = [];
+		try {
+			const table = await pOpenTable(browser, "target-picker", contexts, {isOwnerHealer: true});
+			const {owner, ownerProbe, peer, peerProbe, peerCharacterId} = table;
+
+			const before = await ownerProbe.beginPeerTargetSelection({spellName: "Cure Wounds", targetName: "Bryn"});
+			expect(before).toMatchObject({isOpen: true, focusedTarget: "Request Cure Wounds for Bryn"});
+			expect(before.targets).toContain("Request Cure Wounds for Bryn");
+			const sequenceBefore = await ownerProbe.getRealtimeSequence();
+			const foreign = ownerProbe.mark();
+			await peerProbe.editSheetHp({
+				hp: 5,
+				fnGetServerHp: async () => (await peer.getCharacter(peerCharacterId)).data.hp.current,
+			});
+			await expect.poll(() => ownerProbe.getRealtimeSequence(), {
+				message: "The owner's sheet must receive the peer's write for this check to mean anything",
+				timeout: 15_000,
+			}).toBeGreaterThan(sequenceBefore);
+			await ownerProbe.waitForResyncTicks(foreign, 2);
+
+			const after = await ownerProbe.capturePeerTargetPickerState();
+			const counts = ownerProbe.countsSince(foreign);
+			attachCounts("owner picker during peer write", {...counts, paths: ownerProbe.pathsSince(foreign), before, after});
+			expect(after, "The open picker, its targets and the keyboard selection must survive a peer's autosave").toEqual(before);
+			expect(counts.stashCues, "The peer's autosave reaches the owner as exactly one campaign-scope cue").toBe(1);
+			expectBoundedForeignReads(counts, "A peer's autosave costs the bounded background refetch plus the picker's own authorization check", {verifyingViews: 2});
+			await ownerProbe.confirmSelectedPeerTarget();
+			await expect(owner.page.locator("#charsheet-peer-targeting")).toContainText("Bryn");
 		} finally {
 			await Promise.all(contexts.map(pCloseContext));
 		}

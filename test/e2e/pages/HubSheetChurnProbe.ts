@@ -65,6 +65,12 @@ export interface HubSheetInstrumentation {
 	flashes: string[];
 }
 
+export interface HubSheetTargetPickerState {
+	isOpen: boolean;
+	focusedTarget: string | null;
+	targets: string[];
+}
+
 export interface HubSheetInteractionState {
 	activeElementId: string | null;
 	xpDraft: string | null;
@@ -273,6 +279,45 @@ export class HubSheetChurnProbe {
 		expect(state.activeElementId).toBe("charsheet-ipt-xp-add");
 		expect(state.scrollTop, "The sheet must be scrollable for the scroll-position check to mean anything").toBeGreaterThan(0);
 		return state;
+	}
+
+	/**
+	 * Open the peer-target picker for a known spell and move keyboard selection onto one target, without choosing it.
+	 */
+	async beginPeerTargetSelection ({spellName, targetName}: {spellName: string; targetName: string}): Promise<HubSheetTargetPickerState> {
+		await this.page.locator('a[href="#charsheet-tab-spells"]').click();
+		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
+		await expect(spell).toBeVisible();
+		await spell.locator(".charsheet__spell-cast").click();
+		const picker = this.page.locator(".charsheet__peer-target-picker");
+		await expect(picker).toBeVisible();
+		const target = picker.getByRole("button", {name: `Request ${spellName} for ${targetName}`});
+		await target.focus();
+		await expect(target).toBeFocused();
+		return this.capturePeerTargetPickerState();
+	}
+
+	async capturePeerTargetPickerState (): Promise<HubSheetTargetPickerState> {
+		return this.page.evaluate(() => {
+			const picker = document.querySelector(".charsheet__peer-target-picker");
+			const isOpen = !!picker && picker.getClientRects().length > 0;
+			const active = document.activeElement;
+			return {
+				isOpen,
+				focusedTarget: isOpen && active && picker!.contains(active) ? active.getAttribute("aria-label") : null,
+				targets: [...(picker?.querySelectorAll(".charsheet__peer-target-option") || [])].map(option => option.getAttribute("aria-label") || ""),
+			};
+		});
+	}
+
+	/** Confirm the keyboard-selected picker target and wait for the server to accept the request. */
+	async confirmSelectedPeerTarget (): Promise<void> {
+		const picker = this.page.locator(".charsheet__peer-target-picker");
+		const response = this.page.waitForResponse(response => response.request().method() === "POST" && /\/actions$/.test(new URL(response.url()).pathname));
+		await this.page.keyboard.press("Enter");
+		const created = await response;
+		expect(created.status(), await created.text()).toBe(201);
+		await expect(picker).toBeHidden();
 	}
 
 	async captureInteractionState (): Promise<HubSheetInteractionState> {
