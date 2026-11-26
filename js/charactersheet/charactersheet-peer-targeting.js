@@ -97,7 +97,10 @@ export class CharacterSheetPeerTargeting {
 		this._isSuspended = false;
 		this._isAuthorityRevalidating = false;
 		this._isLoading = false;
+		// `_loadError` explains a rejected or refused request and stays until the next request or lifecycle
+		// reset; `_refreshError` is a failed outgoing read, which every refresh clears and retries.
 		this._loadError = null;
+		this._refreshError = null;
 		this._isRefreshFailed = false;
 		this._definitiveRecoveryPromise = null;
 		this._cancelTargetPicker = null;
@@ -136,6 +139,7 @@ export class CharacterSheetPeerTargeting {
 			this._authorityVersion = this._fnGetAuthorityVersion();
 			this._isSuspended = false;
 			this._loadError = null;
+			this._refreshError = null;
 			this._render();
 			void this.pRefresh();
 			return true;
@@ -168,6 +172,7 @@ export class CharacterSheetPeerTargeting {
 		this._refreshSequence++;
 		this._isLoading = false;
 		this._loadError = null;
+		this._refreshError = null;
 		this._isRefreshFailed = false;
 		this._render();
 		return true;
@@ -272,6 +277,7 @@ export class CharacterSheetPeerTargeting {
 		this._isAuthorityRevalidating = false;
 		this._isLoading = false;
 		this._loadError = null;
+		this._refreshError = null;
 		this._definitiveRecoveryPromise = null;
 		this._isRefreshFailed = false;
 		this._render();
@@ -285,7 +291,7 @@ export class CharacterSheetPeerTargeting {
 	_isFocusRefreshNeeded () {
 		if (!this._characterId || this._isSuspended) return false;
 		return this._connectionState !== "live"
-			|| !!this._loadError
+			|| !!this._refreshError
 			|| this._hasDraftAwaitingAuthoritativeReconciliation();
 	}
 
@@ -522,7 +528,7 @@ export class CharacterSheetPeerTargeting {
 		};
 		let isCollectionStale = false;
 		this._isLoading = true;
-		this._loadError = null;
+		this._refreshError = null;
 		this._render();
 		try {
 			const actions = await this._api.pListCharacterOutgoingActions({
@@ -577,7 +583,7 @@ export class CharacterSheetPeerTargeting {
 				this.deactivate();
 				return false;
 			}
-			this._loadError = _getSafeError(error);
+			this._refreshError = _getSafeError(error);
 			this._isRefreshFailed = true;
 			return false;
 		} finally {
@@ -688,6 +694,7 @@ export class CharacterSheetPeerTargeting {
 		draft.isSubmitting = true;
 		draft.error = null;
 		draft.errorCode = null;
+		this._loadError = null;
 		this._render();
 		try {
 			const response = await this._api.pCreatePeerAction(draft.request);
@@ -862,6 +869,7 @@ export class CharacterSheetPeerTargeting {
 		if (!this._isCurrent(token) || this._isAuthorityRevalidating || draft.isSubmitting || draft.isAwaitingAuthoritativeReconciliation) return false;
 		draft.isSubmitting = true;
 		draft.error = null;
+		this._loadError = null;
 		this._render();
 		try {
 			const receipt = await this._api.pCreateMultiTargetOperation(draft.request);
@@ -1316,15 +1324,18 @@ export class CharacterSheetPeerTargeting {
 				refresh.addEventListener("click", () => void this.pRefresh());
 				this._refreshButtons.push(refresh);
 				this._root.append(refresh);
-				if (this._loadError) this._root.append(e_({tag: "p", text: this._loadError, attrs: {role: "alert"}}));
+				for (const message of [this._refreshError, this._loadError]) {
+					if (message) this._root.append(e_({tag: "p", text: message, attrs: {role: "alert"}}));
+				}
 			}
 			this._root.hidden = false;
 			this._restoreRenderFocus(focusedKey);
 			return;
 		}
 
-		if (this._loadError) {
-			const error = e_({tag: "div", clazz: "charsheet__peer-action-error", text: this._loadError});
+		for (const message of [this._refreshError, this._loadError]) {
+			if (!message) continue;
+			const error = e_({tag: "div", clazz: "charsheet__peer-action-error", text: message});
 			error.setAttribute("role", "alert");
 			this._root.append(error);
 		}
@@ -1342,7 +1353,7 @@ export class CharacterSheetPeerTargeting {
 		}
 		for (const draft of drafts) this._root.append(this._getDraftCard(draft));
 		for (const action of actions) this._root.append(this._getActionCard(action));
-		this._root.hidden = !this._loadError && !drafts.length && !actions.length;
+		this._root.hidden = !this._refreshError && !this._loadError && !drafts.length && !actions.length;
 		this._restoreRenderFocus(focusedKey);
 	}
 
@@ -1360,6 +1371,7 @@ export class CharacterSheetPeerTargeting {
 				isSuspended: this._isSuspended,
 				isAuthorityRevalidating: this._isAuthorityRevalidating,
 				loadError: this._loadError,
+				refreshError: this._refreshError,
 				drafts: [...this._drafts.values()].filter(draft => draft.isSubmitting || draft.error),
 				outgoing: [...this._outgoing.values()],
 			});

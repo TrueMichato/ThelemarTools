@@ -226,6 +226,43 @@ describe("Shared sheet multi-target workflow", () => {
 		controller.destroy();
 	});
 
+	it("keeps a healing rejection visible through a peer-save revalidation and a focus refresh until the next request", async () => {
+		const rejected = Object.assign(new Error("unavailable"), {code: "SOURCE_OR_TARGET_UNAVAILABLE", status: 404});
+		const {controller, api} = makeSource({
+			resolver: resolveReviewedMultiTargetSpell,
+			refreshCampaignContext: jest.fn(async () => true),
+			classes: [{name: "Cleric", source: "XPHB", level: 5}],
+			apiOverrides: {
+				pListCharacterOutgoingActions: jest.fn(async () => [{actionId: "earlier-request", status: "proposed"}]),
+				pCreateMultiTargetOperation: jest.fn(async () => { throw rejected; }),
+			},
+		});
+		await pFlush();
+		const spell = {name: "Mass Healing Word", source: "XPHB", level: 3, prepared: true, sourceClass: "Cleric"};
+		const pPeerSaveThenFocus = async () => {
+			const reads = api.pListCharacterOutgoingActions.mock.calls.length;
+			controller.revalidateProjections();
+			await pFlush();
+			controller._onFocus();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions.mock.calls.length).toBe(reads + 2);
+		};
+
+		expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: false});
+		await pPeerSaveThenFocus();
+		expect(controller._loadError).toBe("That spell or target is no longer available.");
+
+		expect(await controller.pMaybeProposeSpell({spell: {...spell, prepared: false}, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: false});
+		await pPeerSaveThenFocus();
+		expect(controller._loadError).toMatch(/Mass Healing Word is not prepared.*No spell slot has been spent/);
+		expect(controller._root.hidden).toBe(false);
+
+		api.pCreateMultiTargetOperation.mockResolvedValueOnce({operation: {operationId: "multi-1"}});
+		expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: 3}})).toMatchObject({handled: true, proposed: true});
+		expect(controller._loadError).toBeNull();
+		controller.destroy();
+	});
+
 	it.each(["PHB", "XPHB"])("keeps production %s Mass Healing Word local when the exact multi capability is disabled", async source => {
 		const {controller, api} = makeSource({resolver: resolveReviewedMultiTargetSpell});
 		controller._fnGetMultiTargetCapability = () => getMultiTargetOperationsCapability({enabled: false});

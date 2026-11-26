@@ -355,7 +355,10 @@ constantly interrupted players. Consumers now follow these rules:
   the DOM, does not show a loading state once data is visible, and does not announce through a live region.
 - The Character Sheet no longer refetches outgoing or pending actions on every window `focus` or
   `visibilitychange` while realtime is live. That refetch remains the fallback while realtime is not live, after
-  a failed load, and while a targeting draft awaits authoritative reconciliation.
+  a failed load, and while a targeting draft awaits authoritative reconciliation. A failed outgoing read is the
+  only message a refresh clears. The explanation of a refused or definitively rejected request (for example an
+  unprepared Healing Word or Mass Healing Word) is not a load failure. It stays visible through these refreshes,
+  `targetingRevalidate` and focus, until the player sends another request or targeting is suspended or reset.
 - A campaign-scope `character.projection.invalidated` follows every character write in the campaign, including
   the viewer's own autosave. On the Character Sheet it is only a metadata-only refetch cue. It does not reload
   campaign rules or context. The server sends the same metadata-free shape (`payload: {}`, ADR 0011) for a
