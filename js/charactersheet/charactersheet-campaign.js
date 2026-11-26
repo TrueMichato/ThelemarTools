@@ -18,6 +18,7 @@ import {
 	getDetachedCloudCharacterSheetUrl,
 	getLocalCharacterSheetUrl,
 } from "../hub/hub-character-sheet-routes.js";
+import {getLocalCharacterBackupInfo} from "../hub/hub-local-character-adapter.js";
 
 const _CAMPAIGN_ROLES = new Set(["dm", "co_dm", "player"]);
 const _TERMINAL_CHARACTER_ACCESS_ERROR_CODES = new Set([
@@ -197,6 +198,18 @@ export class CharacterSheetCampaign {
 	}
 
 	resetCharacterScope () {
+		const isLoadInterrupted = this._isLoading && this._isInitialized;
+		this._resetCharacterScopeState();
+		// The reset retires an in-flight load; restart it for the new scope rather than stay on "Checking…".
+		if (isLoadInterrupted) {
+			this._pRefresh().catch(error => {
+				// eslint-disable-next-line no-console
+				console.error("Failed to load campaign control:", error);
+			});
+		}
+	}
+
+	_resetCharacterScopeState () {
 		this._refreshGeneration++;
 		this._currentCharacter = null;
 		this._currentCampaign = null;
@@ -211,7 +224,7 @@ export class CharacterSheetCampaign {
 	}
 
 	async pRefreshCurrentCharacter () {
-		this.resetCharacterScope();
+		this._resetCharacterScopeState();
 		if (!this._isInitialized) return;
 		await this._pRefresh();
 	}
@@ -237,7 +250,8 @@ export class CharacterSheetCampaign {
 			const campaigns = session.signedIn
 				? await this._api.pListCampaigns()
 				: [];
-			const currentCharacter = session.signedIn && this._page._isHubCharacter && characterId
+			// A never-saved new character has no server record yet.
+			const currentCharacter = session.signedIn && this._page._isHubCharacter && characterId && !this._page._isCurrentCharacterNew
 				? await this._api.pGetCharacter({characterId})
 				: null;
 			const currentCampaignId = currentCharacter?.campaignId || null;
@@ -338,6 +352,14 @@ export class CharacterSheetCampaign {
 				attrs: {role: "status"},
 			}));
 		}
+		const localBackupNotice = isCloud ? null : this._getLocalBackupNotice();
+		if (localBackupNotice) {
+			this._root.append(createElement("div", {
+				className: "charsheet__campaign-feedback charsheet__campaign-feedback--warning",
+				text: localBackupNotice,
+				attrs: {role: "status"},
+			}));
+		}
 		this._renderContentPolicyWarnings();
 
 		if (this._isExpanded) this._root.append(this._getExpandedPanel({isCloud}));
@@ -347,6 +369,14 @@ export class CharacterSheetCampaign {
 			this._root.append(this._sharing.render({fnRerender: () => this.render()}));
 			restoreSharingFocus?.();
 		}
+	}
+
+	/** A "Create character in this campaign" backup is a labelled one-time snapshot; say so whenever it is open. */
+	_getLocalBackupNotice () {
+		if (this._page._isHubCharacter || !this._page._currentCharacterId) return null;
+		const backup = getLocalCharacterBackupInfo(this._page._state?.toJson?.());
+		if (!backup) return null;
+		return `This is a one-time local backup of the character created in ${backup.campaignName || "a campaign"}. It is not synced: changes here never reach the campaign character.`;
 	}
 
 	_renderContentPolicyWarnings () {

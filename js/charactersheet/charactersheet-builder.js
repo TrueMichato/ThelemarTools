@@ -2516,8 +2516,8 @@ class CharacterSheetBuilder {
 			await this._page.processPendingFeatureChoices();
 		}
 
-		// Save the character
-		await this._page.saveCharacter();
+		// Save the character. For "Create character in this campaign" this is the one campaign create.
+		this._lastFinishSaveResult = await this._page.saveCharacter({isBuilderFinish: true});
 
 		// Update tab visibility (hide builder, show respec)
 		this._page._updateTabVisibility();
@@ -2539,13 +2539,19 @@ class CharacterSheetBuilder {
 	}
 
 	async _finishCharacter () {
+		if (this._page.isCampaignContentAuthorityUnavailable?.()) {
+			JqueryUtil.doToast({type: "warning", content: "The campaign's rules and content aren't available right now, so the character can't be finished yet. Reload the page; your backup is kept in this browser."});
+			return;
+		}
 		const quickBuildLaunchData = await this._finishCharacterCore();
+		// The sheet already reported a campaign create (and its local backup) or why it could not be created.
+		const isCampaignCreateReported = this._page.consumeCampaignCreateNotice?.() || this._lastFinishSaveResult === false;
 
 		// Check if Quick Build target level is set
 		if (quickBuildLaunchData && this._page._quickBuild) {
 			// Switch to overview first so user sees the character
 			this._page.switchToTab("#charsheet-tab-overview");
-			JqueryUtil.doToast({type: "success", content: "Character created! Opening Quick Build wizard..."});
+			if (!isCampaignCreateReported) JqueryUtil.doToast({type: "success", content: "Character created! Opening Quick Build wizard..."});
 
 			// Small delay to let the UI settle, then open Quick Build
 			setTimeout(() => {
@@ -2558,13 +2564,27 @@ class CharacterSheetBuilder {
 		} else {
 			// Switch to overview tab
 			this._page.switchToTab("#charsheet-tab-overview");
-			JqueryUtil.doToast({type: "success", content: "Character created successfully!"});
+			if (!isCampaignCreateReported) JqueryUtil.doToast({type: "success", content: "Character created successfully!"});
 		}
 	}
 
 	_renderCurrentStep () {
 		const content = /** @type {*} */ (document.getElementById("charsheet-builder-content"));
 		content.innerHTML = "";
+
+		if (this._page.isCampaignContentAuthorityUnavailable?.()) {
+			content.append(this._getCampaignCreateNotice({
+				isBlocked: true,
+				text: "This campaign's rules and content aren't available right now, so the builder can't offer any options. Reload the page to try again — nothing from outside the campaign's rules is shown in the meantime.",
+			}));
+			return;
+		}
+		if (this._page.isCampaignCharacterCreate?.()) {
+			content.append(this._getCampaignCreateNotice({
+				isBlocked: false,
+				text: "You're creating this character in the campaign. Only content the campaign allows is offered. When you finish, it is saved to the campaign once, and a one-time backup is saved in this browser's local characters. The backup is not synced with the campaign.",
+			}));
+		}
 
 		switch (this._currentStep) {
 			case 0:
@@ -2592,6 +2612,15 @@ class CharacterSheetBuilder {
 				this._renderDetailsStep(content);
 				break;
 		}
+	}
+
+	_getCampaignCreateNotice ({isBlocked, text}) {
+		const notice = document.createElement("div");
+		notice.id = "charsheet-builder-campaign-notice";
+		notice.className = `alert ${isBlocked ? "alert-warning" : "alert-info"} mb-2`;
+		notice.setAttribute("role", isBlocked ? "alert" : "status");
+		notice.textContent = text;
+		return notice;
 	}
 
 	// #region Step 0: Name
