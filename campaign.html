@@ -76,7 +76,7 @@
 						</div>
 						<div class="hub-button-row hub-campaign-header__actions">
 							<a id="campaign-open-primary-character" class="hub-button hub-button--primary ve-hidden" href="charactersheet.html">Open character sheet</a>
-							<a id="campaign-open-character-setup" class="hub-button hub-button--primary ve-hidden" href="#campaign-upload-local">Add a local character copy</a>
+							<a id="campaign-open-character-setup" class="hub-button hub-button--primary ve-hidden" href="#campaign-character-entry">Create character in this campaign</a>
 							<a id="campaign-open-dm-screen" class="hub-button hub-button--primary ve-hidden" href="dmscreen.html">Open DM workspace</a>
 							<span id="campaign-primary-readonly" class="hub-primary-readonly ve-hidden">Read-only campaign view</span>
 						</div>
@@ -132,22 +132,32 @@
 							</div>
 							<div id="campaign-character-list" class="hub-data-list hub-data-list--flush" tabindex="-1" aria-labelledby="campaign-character-title"></div>
 							<p id="campaign-character-empty" class="hub-empty hub-empty--compact ve-hidden"></p>
-							<nav id="campaign-local-character-actions" class="hub-local-copy" aria-label="Local character actions">
-								<p class="hub-campaign-section__description">Create, open, or import in this browser. Add a cloud copy separately to join this campaign.</p>
+							<div id="campaign-character-entry" class="hub-local-copy">
+								<p class="hub-campaign-section__description">Build a new character with this campaign's rules. It is saved to the campaign, and a one-time backup is kept in this browser.</p>
 								<div class="hub-button-row">
-									<a class="hub-button" href="charactersheet.html?local=1&amp;localAction=create">Create local character</a>
-									<a class="hub-button" href="charactersheet.html?local=1">Open local sheet</a>
-									<a class="hub-button" href="charactersheet.html?local=1&amp;localAction=import">Import character JSON</a>
+									<a id="campaign-create-character" class="hub-button hub-button--primary ve-hidden" href="campaign.html">Create character in this campaign</a>
 								</div>
-							</nav>
-							<button id="campaign-upload-local" class="hub-button" type="button">Add a local character copy</button>
-							<div id="campaign-upload-local-controls" class="hub-local-copy ve-hidden">
-								<label class="hub-label" for="campaign-upload-local-select">Local character</label>
-								<select id="campaign-upload-local-select" class="hub-input" name="localCharacter" autocomplete="off"></select>
-								<div class="hub-button-row">
-									<button id="campaign-upload-local-confirm" class="hub-button hub-button--primary" type="button">Add cloud copy</button>
-									<button id="campaign-upload-local-cancel" class="hub-button" type="button">Cancel</button>
-								</div>
+								<details id="campaign-bring-existing" class="hub-local-copy ve-hidden">
+									<summary>Bring an existing character</summary>
+									<p class="hub-campaign-section__description">These characters live only in this browser. Adding a cloud copy checks it against the campaign's rules first; the local original stays separate and is not synced.</p>
+									<button id="campaign-upload-local" class="hub-button" type="button">Add a local character copy</button>
+									<div id="campaign-upload-local-controls" class="hub-local-copy ve-hidden">
+										<label class="hub-label" for="campaign-upload-local-select">Local character</label>
+										<select id="campaign-upload-local-select" class="hub-input" name="localCharacter" autocomplete="off"></select>
+										<div class="hub-button-row">
+											<button id="campaign-upload-local-confirm" class="hub-button hub-button--primary" type="button">Add cloud copy</button>
+											<button id="campaign-upload-local-cancel" class="hub-button" type="button">Cancel</button>
+										</div>
+									</div>
+									<nav id="campaign-local-character-actions" class="hub-local-copy" aria-label="Local character actions">
+										<p class="hub-campaign-section__description">Or work in this browser only: create, open, or import a local character, then add a cloud copy above.</p>
+										<div class="hub-button-row">
+											<a class="hub-button" href="charactersheet.html?local=1&amp;localAction=create">Create local character</a>
+											<a class="hub-button" href="charactersheet.html?local=1">Open local sheet</a>
+											<a class="hub-button" href="charactersheet.html?local=1&amp;localAction=import">Import character JSON</a>
+										</div>
+									</nav>
+								</details>
 							</div>
 							<p id="campaign-upload-local-status" class="hub-inline-status" role="status" aria-live="polite"></p>
 							</div>

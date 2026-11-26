@@ -1088,6 +1088,13 @@ function applyCampaignRoleLayout ({campaign, characters}) {
 	setHidden(document.getElementById("campaign-open-dm-screen"), !isDm);
 	setHidden(document.getElementById("campaign-upload-local"), !canPlay);
 	setHidden(document.getElementById("campaign-local-character-actions"), !canPlay);
+	// Mirrors the server's POST /api/characters campaign rule (dm, co_dm, player in an active campaign); the
+	// server still decides. The sheet re-checks the role and fails closed until the campaign's rules are installed.
+	const createCharacter = document.getElementById("campaign-create-character");
+	if (createCharacter) createCharacter.href = `charactersheet.html?hubCampaign=${encodeURIComponent(campaign.id)}&hubAction=create`;
+	setHidden(createCharacter, !canPlay || campaign.status !== "active");
+	setHidden(document.getElementById("campaign-bring-existing"), !canPlay || campaign.status !== "active");
+	setHidden(document.getElementById("campaign-character-entry"), !canPlay || campaign.status !== "active");
 
 	const primaryCharacter = document.getElementById("campaign-open-primary-character");
 	const characterSetup = document.getElementById("campaign-open-character-setup");
@@ -1100,8 +1107,10 @@ function applyCampaignRoleLayout ({campaign, characters}) {
 	}
 	if (characterSetup && playerCharacters.length !== 1) {
 		const hasCharacterChoices = playerCharacters.length > 1;
-		characterSetup.href = hasCharacterChoices ? "#campaign-character-list" : "#campaign-upload-local";
-		characterSetup.textContent = hasCharacterChoices ? "Choose a character" : "Add a local character copy";
+		characterSetup.href = hasCharacterChoices
+			? "#campaign-character-list"
+			: `charactersheet.html?hubCampaign=${encodeURIComponent(campaign.id)}&hubAction=create`;
+		characterSetup.textContent = hasCharacterChoices ? "Choose a character" : "Create character in this campaign";
 	}
 	setHidden(primaryCharacter, !primaryPlayerCharacter);
 	setHidden(characterSetup, campaign.status !== "active" || campaign.role !== "player" || playerCharacters.length === 1);
@@ -1128,7 +1137,9 @@ function initCampaignWorkbenchLinks () {
 	}
 
 	document.getElementById("campaign-open-character-setup")?.addEventListener("click", event => {
-		const targetId = event.currentTarget.getAttribute("href")?.slice(1);
+		const href = event.currentTarget.getAttribute("href") || "";
+		if (!href.startsWith("#")) return;
+		const targetId = href.slice(1);
 		if (!targetId) return;
 		requestAnimationFrame(() => {
 			const target = document.getElementById(targetId);
@@ -2380,6 +2391,9 @@ async function pInitCampaign ({session}) {
 	if (campaign.status !== "active") {
 		setHidden(document.getElementById("campaign-invite-form"), true);
 		setHidden(document.getElementById("campaign-upload-local"), true);
+		setHidden(document.getElementById("campaign-create-character"), true);
+		setHidden(document.getElementById("campaign-bring-existing"), true);
+		setHidden(document.getElementById("campaign-character-entry"), true);
 		setHidden(document.getElementById("campaign-dm-controls"), true);
 		setHidden(document.getElementById("campaign-open-dm-screen"), true);
 		setHidden(document.getElementById("campaign-inbox-panel"), true);
@@ -3594,16 +3608,16 @@ async function pInitCampaignForms ({
 		upload.disabled = true;
 		if (uploadStatus) uploadStatus.textContent = "";
 		try {
-			const {pGetLocalCharacters} = await import("./hub-local-character-adapter.js");
+			const {getLocalCharacterDisplayName, pGetLocalCharacters} = await import("./hub-local-character-adapter.js");
 			localCharacters = await pGetLocalCharacters();
 			if (!localCharacters.length) {
-				if (uploadStatus) uploadStatus.textContent = "No local characters are available to copy. Create one in the Character Sheet first.";
+				if (uploadStatus) uploadStatus.textContent = "No local characters are available to copy. Use \"Create character in this campaign\" instead, or create one in the Character Sheet first.";
 				return;
 			}
 			uploadSelect.replaceChildren(...localCharacters.map((character, index) => {
 				const option = document.createElement("option");
 				option.value = `${index}`;
-				option.textContent = character.name || "Unnamed Character";
+				option.textContent = getLocalCharacterDisplayName(character);
 				return option;
 			}));
 			setHidden(uploadControls, false);
@@ -3624,11 +3638,24 @@ async function pInitCampaignForms ({
 		uploadConfirm.disabled = true;
 		if (uploadStatus) uploadStatus.textContent = "";
 		try {
-			const {getCampaignUploadCharacterData} = await import("./hub-local-character-adapter.js");
+			const [{getCampaignUploadCharacterData}, {getCampaignCharacterPreflightReport, getCampaignContentViolationMessage}] = await Promise.all([
+				import("./hub-local-character-adapter.js"),
+				import("./hub-content-policy.js"),
+			]);
+			const data = getCampaignUploadCharacterData(character);
+			// Pre-flight against the campaign's installed rules and content so the player sees exactly what the server
+			// would reject before committing. The server remains the authority and re-checks the create below.
+			const preflight = getCampaignCharacterPreflightReport({character: data, context: currentContext});
+			if (preflight?.total > 0) {
+				if (uploadStatus) {
+					uploadStatus.textContent = `${getCampaignContentViolationMessage(preflight) || "This character uses content this campaign does not allow."} The local original is unchanged.`;
+				}
+				return;
+			}
 			await api.pCreateCharacter({
 				clientImportId: character.id,
 				campaignId,
-				data: getCampaignUploadCharacterData(character),
+				data,
 				rulesVersionId: currentContext.rulesVersion?.id || null,
 				idempotencyKey: crypto.randomUUID(),
 			});
