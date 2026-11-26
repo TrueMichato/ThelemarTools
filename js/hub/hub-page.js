@@ -23,7 +23,6 @@ import {
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
-import {getCampaignContentViolationMessage} from "./hub-content-policy.js";
 import {
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
@@ -236,6 +235,14 @@ const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 	"RULES_VERSION_STALE",
 	"RULES_PROTOCOL_UNSUPPORTED",
 ]);
+// The content-policy formatter stays out of the signed-out static module graph; it loads on the first rejection.
+let fnGetContentViolationMessage = null;
+let lastRenderedError = null;
+
+async function pLoadContentViolationMessages () {
+	if (fnGetContentViolationMessage) return;
+	({getCampaignContentViolationMessage: fnGetContentViolationMessage} = await import("./hub-content-policy.js"));
+}
 
 function setHidden (element, isHidden) {
 	element?.classList.toggle("ve-hidden", isHidden);
@@ -303,7 +310,7 @@ function getErrorMessage (error) {
 		case "RULES_VERSION_STALE": return "Campaign rules changed on another device. Reload the campaign to get the active version, then try again.";
 		case "POLICY_VERSION_STALE": return "Campaign rules changed before this character was saved, so nothing was changed. Reload the campaign and try again.";
 		case "RULES_PROTOCOL_UNSUPPORTED": return "This page is out of date for the campaign's rules. Reload the page and try again.";
-		case "CONTENT_POLICY_VIOLATION": return getCampaignContentViolationMessage(error.details?.report)
+		case "CONTENT_POLICY_VIOLATION": return fnGetContentViolationMessage?.(error.details?.report)
 			|| "The campaign does not allow some of this character's content. Ask the DM which homebrew and sources the campaign uses, or remove or replace that content.";
 		case "RULES_UNKNOWN": return "That policy contains a rule this server does not recognize. No version was created.";
 		case "RULES_PARAMETER_INVALID":
@@ -349,6 +356,15 @@ function renderError (
 	if (!wrp) return;
 	const error = messageOrError instanceof HubApiError ? messageOrError : null;
 	if (!isAuthorizationHandled && error && campaignAuthorizationErrorHandler?.(error)) return;
+	lastRenderedError = messageOrError;
+	if (error?.code === "CONTENT_POLICY_VIOLATION" && !fnGetContentViolationMessage) {
+		pLoadContentViolationMessages()
+			.then(() => {
+				if (lastRenderedError === messageOrError) renderError(messageOrError, {actionLabel, fnAction, isAuthorizationHandled: true});
+			})
+			// eslint-disable-next-line no-console
+			.catch(err => console.warn("Failed to load campaign content messages:", err));
+	}
 	const message = error ? getErrorMessage(error) : messageOrError;
 	wrp.replaceChildren();
 	if (message) {
@@ -3629,6 +3645,8 @@ async function pInitCampaignForms ({
 		} catch (error) {
 			// Content and rules rejections are about this character, so explain them beside the upload control.
 			if (uploadStatus && error instanceof HubApiError && _UPLOAD_CHARACTER_REJECTION_CODES.has(error.code)) {
+				// eslint-disable-next-line no-console
+				if (error.code === "CONTENT_POLICY_VIOLATION") await pLoadContentViolationMessages().catch(err => console.warn("Failed to load campaign content messages:", err));
 				uploadStatus.textContent = `${getErrorMessage(error)} The local original is unchanged.`;
 			} else renderError(error);
 		} finally {

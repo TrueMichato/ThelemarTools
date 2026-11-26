@@ -731,7 +731,9 @@ describe("campaign hub pages", () => {
 		const source = read("js/hub/hub-page.js");
 		expect(source).toContain("data: getCampaignUploadCharacterData(character),");
 		expect(source).not.toContain("data: character,");
-		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return getCampaignContentViolationMessage(error.details?.report)");
+		expect(source).toContain("case \"CONTENT_POLICY_VIOLATION\": return fnGetContentViolationMessage?.(error.details?.report)");
+		expect(source).toContain("await import(\"./hub-content-policy.js\")");
+		expect(source).toContain("if (error.code === \"CONTENT_POLICY_VIOLATION\") await pLoadContentViolationMessages()");
 		expect(source).toMatch(/uploadStatus\.textContent = `\$\{getErrorMessage\(error\)\} The local original is unchanged\.`;/);
 	});
 
