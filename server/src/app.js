@@ -2613,6 +2613,45 @@ export async function createHubApp ({
 		idempotencyKey: getIdempotencyKey(request),
 	}));
 
+	app.get("/api/campaigns/:campaignId/brew-versions", {
+		preHandler: [requireAuth, requireCampaignRole(["dm", "co_dm", "player", "spectator"])],
+		schema: {
+			params: {
+				type: "object",
+				required: ["campaignId"],
+				additionalProperties: false,
+				properties: {campaignId: {type: "string", format: "uuid"}},
+			},
+		},
+	}, async request => store.pListBrewBundleVersions({
+		accountId: request.hubAuth.account.id,
+		campaignId: request.params.campaignId,
+	}));
+
+	app.post("/api/campaigns/:campaignId/brew-versions/deactivate", {
+		preHandler: [requireMutationSecurity, requireCampaignRole(["dm", "co_dm"])],
+		config: {rateLimit: {max: 20, timeWindow: "1 minute"}},
+		schema: {
+			params: {
+				type: "object",
+				required: ["campaignId"],
+				additionalProperties: false,
+				properties: {campaignId: {type: "string", format: "uuid"}},
+			},
+			body: {
+				type: "object",
+				required: ["expectedBrewBundleVersionId"],
+				additionalProperties: false,
+				properties: {expectedBrewBundleVersionId: {type: "string", format: "uuid"}},
+			},
+		},
+	}, async request => store.pDeactivateBrewBundle({
+		accountId: request.hubAuth.account.id,
+		campaignId: request.params.campaignId,
+		expectedBrewBundleVersionId: request.body.expectedBrewBundleVersionId,
+		idempotencyKey: getIdempotencyKey(request),
+	}));
+
 	app.post("/api/campaigns/:campaignId/rules-versions", {
 		preHandler: [requireMutationSecurity, requireCampaignRole(["dm", "co_dm"])],
 		schema: {
