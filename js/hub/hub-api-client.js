@@ -719,6 +719,19 @@ export class HubApiClient {
 		});
 	}
 
+	async pListBrewBundleVersions ({campaignId}) {
+		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions`);
+	}
+
+	async pDeactivateBrewBundle ({campaignId, expectedBrewBundleVersionId, idempotencyKey}) {
+		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions/deactivate`, {
+			method: "POST",
+			body: {expectedBrewBundleVersionId},
+			isMutation: true,
+			idempotencyKey,
+		});
+	}
+
 	async pCreateRulesVersion ({campaignId, rules, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-versions`, {
 			method: "POST",
