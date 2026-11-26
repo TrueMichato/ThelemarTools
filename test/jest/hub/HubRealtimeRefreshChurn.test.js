@@ -48,10 +48,10 @@ const makeClient = () => {
 	return {client, sockets, intervals, timeouts, seen};
 };
 
-const makeResync = ({lastSequence, revision = 3, events = [], rulesId = "rules-1"}) => ({
+const makeResync = ({lastSequence, revision = 3, events = [], rulesId = "rules-1", brewId = null}) => ({
 	type: "resync_complete",
 	cursor: {campaignId: "cmp", lastSequence},
-	campaign: {id: "cmp", activeRulesVersionId: rulesId, activeBrewBundleVersionId: null},
+	campaign: {id: "cmp", activeRulesVersionId: rulesId, activeBrewBundleVersionId: brewId},
 	membership: {role: "player", accountId: "acct-1"},
 	characterRefs: [
 		{id: "char-b", revision: 1, projectionRevision: 1},
@@ -102,6 +102,21 @@ describe("hub realtime client refresh churn", () => {
 		expect(seen.event).toEqual([invalidation]);
 		expect(seen.resynced.map(it => it.isCursorChanged)).toEqual([true, true, false]);
 		expect(seen.state.filter(state => state.state === "live")).toHaveLength(1);
+		client.close();
+	});
+
+	it("surfaces a campaign homebrew removal on a periodic tick when no character changed", async () => {
+		const {client, intervals, seen} = makeClient();
+		await client.pConnect();
+		client._handleMessage(makeResync({lastSequence: 10, brewId: "brew-1"}));
+		const removal = {id: "ev-11", sequence: 11, type: "brew.deactivated", aggregateType: "campaign", aggregateId: "brew-1"};
+		tick({intervals, client, message: makeResync({lastSequence: 11, events: [removal]})});
+		tick({intervals, client, message: makeResync({lastSequence: 11})});
+
+		expect(seen.cursor).toHaveLength(2);
+		expect(seen.cursor[1].campaign.activeBrewBundleVersionId).toBeNull();
+		expect(seen.event).toEqual([removal]);
+		expect(seen.resynced.map(it => it.isCursorChanged)).toEqual([true, true, false]);
 		client.close();
 	});
 
