@@ -54,6 +54,17 @@ noncompliant characters are grandfathered with bounded warnings and are never si
 unknown or disallowed identities fail closed. Campaign brew augments only the active campaign catalog and never
 widens policy through unrelated personal brew.
 
+Removing campaign homebrew (`POST .../brew-versions/deactivate`) clears the active brew pointer under the same
+campaign lock as activation and emits `brew.deactivated`; context consumers (Hub page, Character Sheet, DM Screen)
+refetch and replace their overlay exactly as for `brew.activated`. The merged catalog then contains only site
+content, so a later create, import, attach, or delta that introduces the removed sources fails closed with
+`CONTENT_POLICY_VIOLATION`. Characters admitted earlier keep their raw identities and are grandfathered, not
+rewritten. Semantic operations that pinned the old `brewBundleVersionId`/`brewContentHash` no longer match the
+active (null) bundle and are rejected rather than admitted. Re-activating the retained version restores
+admission. Rejection messages deep-link to the campaign page's **Campaign content** panel
+(`campaign.html?id=<campaign>#campaign-homebrew`): players are told to ask their DM to add the homebrew there,
+DMs/co-DMs to add it there themselves.
+
 Transition handling is deliberately fail-closed: memory and PostgreSQL clone/attach/move paths resolve and lock
 the destination policy before changing the character. A carry block is retained only when its immutable policy
 identity is the destination identity; detached, malformed, or source-policy blocks are removed from the cloned
@@ -67,6 +78,8 @@ document, leaving all raw character inputs intact until the destination sheet re
 | `HubRulesPolicyPostgres` | PostgreSQL transaction parity for missing, detached, stale, current, and protocol-mismatched bases, including clone/attach/move under active destination policy |
 | `HubCampaignContentGating` | Source aliasing, species variants, editions, candidate filtering, admission, grandfathering, direct deltas, and context teardown |
 | `HubRulesPolicyApi` / `HubRulesPolicyPostgres` | Content publication/activation, stale-pin fencing, memory/PostgreSQL admission and delta parity, and privacy-safe rejection |
+| `HubCampaignBrewManagement` / `HubCampaignBrewManagementPostgres` | Version listing shape and role scoping, removal role/stale/idempotency fences, audit/event/outbox parity, concurrent removals, and removal/re-activation admission |
+| `campaign-content-management.spec.ts` | Production-stack DM publish, read-only player view, removal rejection with the Campaign content deep link, re-activation, and the reviewed browser-homebrew picker |
 | `campaign-content-gating.spec.ts` | Production-derived Builder, Level Up, import, direct-write, grandfather, rollback, multi-tab, and local-restoration journey |
 | `private-v1-character-campaigns.spec.ts` | Production-derived active-policy attach, clone, and move journey |
 | `HubCarryFreshness` / `HubCarryContractParity` | Carry basis and privacy-preserving projection parity |

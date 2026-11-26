@@ -363,6 +363,15 @@ kind, name, and source, then "and N more") with the fix: ask the DM to add the h
 source to the campaign homebrew, ask the DM to allow a disallowed source/edition/species, or remove or replace
 the content.
 
+Amended 2026-11 (game-day findings GD-FIND-011 and GD-FIND-015, campaign content option A1): campaign brew
+availability now has an explicit "none" state. DM/co-DM `POST /api/campaigns/:campaignId/brew-versions/deactivate`
+clears the active pointer under a stale-version fence (`expectedBrewBundleVersionId`, `409 BREW_VERSION_STALE`)
+and emits `brew.deactivated`; the immutable version is retained and can be activated again through the existing
+activation route. Removal follows the same rules as activating a smaller bundle: new identities are evaluated
+against the new catalog, existing characters are grandfathered, and no character is mutated. The rejection fix
+text names the campaign page's **Campaign content** panel and differs by role (players ask their DM; DMs add it
+there). No schema change was required.
+
 ### Version pinning and migration
 
 Every campaign page pins the complete active tuple:

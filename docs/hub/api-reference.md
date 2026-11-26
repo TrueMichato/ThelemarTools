@@ -308,7 +308,7 @@ The Campaign Overview condition action uses the canonical site condition catalog
 catalog. The submitted operation always carries the selected `name` and `source`; there is no free-form source
 fallback. Removal choices additionally include exact conditions already present on an authorized canonical
 target, including legacy bare-string conditions normalized to their established `XPHB` identity, so retiring a
-brew version cannot strand an applied condition. Remote `brew.activated` events refresh the catalog; a later
+brew version cannot strand an applied condition. Remote `brew.activated` and `brew.deactivated` events refresh the catalog; a later
 live refresh retries a transient catalog-load failure.
 
 The item-award source is either `{kind:"party_inventory",entryId}` or
@@ -618,11 +618,33 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 |---|---|---|---|
 | `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version |
 | `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
+| `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
+| `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
 | `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
 | `POST /api/campaigns/:campaignId/rules-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
 | `GET /api/campaigns/:campaignId/rules-policy` | DM/co-DM; capability-gated | none | Closed catalog plus active immutable version and newest-first history |
 | `POST /api/campaigns/:campaignId/rules-policy` | DM/co-DM mutation; capability-gated | `{policy, expectedActiveRulesVersionId}` | Atomically validates, creates, and activates one immutable schema-v2 version; 201 |
 | `POST /api/campaigns/:campaignId/rules-policy/activate` | DM/co-DM mutation; capability-gated | `{rulesVersionId, expectedActiveRulesVersionId}` | Activates an existing immutable version as a rollback without rewriting it |
+
+Brew version listing never returns documents. Each version is `{id, version, contentHash, createdAt,
+createdBy: {displayName} | null, documentCount, sources: [{source, name, entityCount}], isActive}`; members who
+need content read it through the campaign context. Outsiders receive `404 CAMPAIGN_NOT_FOUND`.
+
+Removing campaign homebrew requires session, exact Origin, CSRF, protocol, the DM/co-DM role (checked by the
+route and again by the store), and a request-bound idempotency key. `expectedBrewBundleVersionId` must equal the
+active pointer; a stale value or a campaign with no active bundle returns `409 BREW_VERSION_STALE` with
+`details.activeBrewBundleVersionId`, so removal cannot discard a newer activation. The pointer change, audit
+`brew.deactivated`, ordered metadata-only event/outbox row, and receipt commit atomically; an exact retry
+replays the receipt. The immutable version is kept and can be activated again. No migration was needed: the
+nullable `campaigns.active_brew_bundle_version_id` already represents "no campaign homebrew". Existing
+characters are not rewritten; later creates, imports, and deltas are evaluated against the remaining content.
+
+The campaign page's **Campaign content** panel (`campaign.html#campaign-homebrew`) uses these routes. Every member
+sees what is always available, the active bundle by source, and what the rules allow; only the roles above see
+version history, Activate, Remove, JSON upload, and **Add homebrew from my browser**. The browser picker reads
+personal browser homebrew only after the DM opens it, shows source names and entity counts, marks site-served
+and already-published sources, and publishes the DM's explicit selection through the existing create + activate
+routes, keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
 
 Schema-v2 policy publication rejects unknown/duplicate/unavailable rule ids, unsupported catalog/rule schema
 versions or modes, malformed parameters/notes, invalid dependencies, and stale active-version bases. The command
