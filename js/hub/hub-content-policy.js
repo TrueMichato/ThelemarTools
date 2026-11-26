@@ -555,6 +555,28 @@ function getContentFindingLabel (entity) {
 }
 
 /**
+ * Client pre-flight for adding a new character to a campaign: the same mutation-compliance evaluation the server's
+ * `assertNewCharacterCampaignContent` runs on create, against the campaign context the browser already holds. The
+ * server stays authoritative; this only lets the player see blocking content before committing.
+ * @param {object} options
+ * @param {object} options.character The character data exactly as it would be submitted.
+ * @param {?object} options.context The campaign context (`rulesVersion` and `contentCatalog`).
+ * @returns {{version: number, rulesVersionId: ?string, total: number, findings: object[], isTruncated: boolean}}
+ */
+export function getCampaignCharacterPreflightReport ({character, context}) {
+	const contentCatalog = context?.contentCatalog || {};
+	return getCharacterCampaignContentMutationCompliance({
+		contentPolicy: getCampaignContentPolicy(context?.rulesVersion?.contentPolicy),
+		before: {},
+		after: character,
+		availableSources: contentCatalog.sources ?? null,
+		availableSpecies: contentCatalog.species ?? null,
+		sourceEditions: contentCatalog.sourceEditions ?? null,
+		rulesVersionId: context?.rulesVersion?.id ?? null,
+	});
+}
+
+/**
  * A player-facing explanation of a CONTENT_POLICY_VIOLATION `details.report`: which of the requester's own
  * submitted entities are blocking (bounded) and what to do about each kind of finding. The report only ever
  * describes content the requester sent, so naming it reveals no campaign state beyond what the rejection implies.

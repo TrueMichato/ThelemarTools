@@ -8,9 +8,11 @@ import {
 	evaluateCampaignContentEntity,
 	filterCampaignContentEntities,
 	getCharacterCampaignContentCompliance,
+	getCampaignCharacterPreflightReport,
 	getCampaignContentViolationMessage,
 	getCharacterCampaignContentMutationCompliance,
 } from "../../../js/hub/hub-content-policy.js";
+import {getCampaignUploadCharacterData} from "../../../js/hub/hub-local-character-adapter.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {
 	getSiteBrewCatalogDocument,
@@ -625,6 +627,63 @@ describe("Memory campaign content enforcement", () => {
 		expect(store._commandReceipts.size).toBe(receiptsBefore);
 		expect(store._audit).toHaveLength(auditBefore);
 		expect(store._characters.size).toBe(charactersBefore);
+	});
+
+	it("pre-flights an Add cloud copy against the browser's campaign context exactly as the server rejects it", async () => {
+		const policy = setContentPolicy(createDefaultCampaignRulesPolicy(), {
+			sources: ["PHB"],
+			species: ["Human (Base)|PHB"],
+			editions: ["2014"],
+		});
+		const {rulesVersion} = await store.pCreateAndActivateRulesPolicy({
+			accountId: account.id,
+			campaignId: campaign.id,
+			policy,
+			expectedActiveRulesVersionId: null,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const serverContext = await store.pGetCampaignContext({accountId: account.id, campaignId: campaign.id});
+		// The browser receives the context as JSON, with the catalog the context route adds.
+		const context = JSON.parse(JSON.stringify({
+			...serverContext,
+			contentCatalog: await pGetCampaignContentCatalog({brewBundle: serverContext.brewBundle}),
+		}));
+		const pCreate = (label, data) => store.pCreateCharacter({
+			accountId: account.id,
+			campaignId: campaign.id,
+			data,
+			schemaVersion: 1,
+			clientImportId: label,
+			rulesVersionId: rulesVersion.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+
+		const incompatible = getCampaignUploadCharacterData({
+			id: "local-elf",
+			_savedAt: 1,
+			name: "Elowen",
+			race: {name: "Elf", source: "XPHB", edition: "one"},
+			classes: [{name: "Homebrew Knight", source: "MyPersonalBrew", level: 1}],
+			background: {name: "My Backstory", source: "Custom", _isCustom: true},
+		});
+		const preflight = getCampaignCharacterPreflightReport({character: incompatible, context});
+		const rejection = await pCreate("local-elf", incompatible).catch(error => error);
+		expect(rejection.code).toBe("CONTENT_POLICY_VIOLATION");
+		expect(preflight).toEqual(rejection.details.report);
+		expect(preflight.findings.map(finding => finding.entity.uid)).not.toContain("My Backstory|Custom");
+		const message = getCampaignContentViolationMessage(preflight);
+		expect(message).toBe(getCampaignContentViolationMessage(rejection.details.report));
+		expect(message).toContain("Homebrew Knight (MyPersonalBrew)");
+		expect(message).toContain("Elf");
+
+		const compatible = getCampaignUploadCharacterData({
+			id: "local-human",
+			name: "Hal",
+			race: {name: "Human (Base)", source: "PHB", edition: "classic"},
+			background: {name: "My Backstory", source: "Custom", _isCustom: true},
+		});
+		expect(getCampaignCharacterPreflightReport({character: compatible, context})).toMatchObject({total: 0, findings: []});
+		await expect(pCreate("local-human", compatible)).resolves.toMatchObject({character: {campaignId: campaign.id}});
 	});
 
 	it("rejects invalid brew before create or historical activation side effects", async () => {

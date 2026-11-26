@@ -1,4 +1,10 @@
-import {getCampaignUploadCharacterData, pGetLocalCharacters} from "../../../js/hub/hub-local-character-adapter.js";
+import {
+	getCampaignCreateLocalBackupData,
+	getCampaignUploadCharacterData,
+	getLocalCharacterBackupInfo,
+	getLocalCharacterDisplayName,
+	pGetLocalCharacters,
+} from "../../../js/hub/hub-local-character-adapter.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 
@@ -53,5 +59,56 @@ describe("Hub local character adapter", () => {
 		expect(prepared).toEqual({name: "Rowan", settings: {enableTgtt: true}});
 		expect(local.carry.basis.kind).toBe("detached");
 		await expect(create(prepared, "prepared")).resolves.toMatchObject({character: {data: {name: "Rowan"}}});
+	});
+
+	it("labels a campaign-create backup without changing the character's own name", () => {
+		expect(getLocalCharacterDisplayName({name: "Rowan"})).toBe("Rowan");
+		expect(getLocalCharacterDisplayName({})).toBe("Unnamed Character");
+		const backup = {name: "Rowan", localBackup: {kind: "campaignCreate", campaignId: "cmp", campaignName: "Saltmarsh"}};
+		expect(getLocalCharacterDisplayName(backup)).toBe("Backup of Rowan (Saltmarsh)");
+		expect(getLocalCharacterDisplayName({...backup, localBackup: {kind: "campaignCreate", campaignId: "cmp"}})).toBe("Backup of Rowan (campaign)");
+		expect(getLocalCharacterDisplayName({name: "Rowan", localBackup: {kind: "unknown"}})).toBe("Rowan");
+		expect(getLocalCharacterBackupInfo({localBackup: "campaignCreate"})).toBeNull();
+	});
+
+	it("snapshots a campaign-created character as an un-overlaid local document with its own id", () => {
+		const data = {
+			id: "campaign-client-id",
+			_savedAt: 10,
+			name: "Rowan",
+			settings: {enableTgtt: false},
+			carry: {schemaVersion: 1, basis: {kind: "campaign", rulesVersionId: "rules-1", brewBundleHash: "hash"}},
+			localBackup: {kind: "campaignCreate", campaignId: "stale"},
+		};
+		const backup = getCampaignCreateLocalBackupData({
+			data,
+			backupId: "backup-id",
+			campaignId: "cmp",
+			campaignName: " Saltmarsh ",
+			now: Date.UTC(2025, 0, 2),
+		});
+		expect(backup).toEqual({
+			id: "backup-id",
+			_savedAt: Date.UTC(2025, 0, 2),
+			name: "Rowan",
+			settings: {enableTgtt: false},
+			localBackup: {
+				kind: "campaignCreate",
+				campaignId: "cmp",
+				campaignName: "Saltmarsh",
+				createdAt: "2025-01-02T00:00:00.000Z",
+			},
+		});
+		expect(JSON.stringify(backup)).not.toMatch(/rules-1|brewBundleHash/);
+		expect(data.carry.basis.rulesVersionId).toBe("rules-1");
+		expect(() => getCampaignCreateLocalBackupData({data, backupId: "", campaignId: "cmp"})).toThrow(TypeError);
+	});
+
+	it("never carries a backup label into a cloud copy", () => {
+		expect(getCampaignUploadCharacterData({
+			id: "backup-id",
+			name: "Rowan",
+			localBackup: {kind: "campaignCreate", campaignId: "cmp"},
+		})).toEqual({name: "Rowan"});
 	});
 });

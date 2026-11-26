@@ -1,4 +1,5 @@
 import {
+	getCampaignCharacterCreateUrl,
 	getCampaignCharacterSheetUrl,
 	getCharacterSheetCampaignReturnTarget,
 	getLocalCharacterSheetUrl,
@@ -67,5 +68,14 @@ describe("Character Sheet authority routes", () => {
 			currentCampaignId: CAMPAIGN,
 			currentCharacterId: CHARACTER,
 		})).toBe(`charactersheet.html?hubCampaign=${OTHER_CAMPAIGN}`);
+	});
+
+	it("opens the builder under campaign authority with an explicit create action", () => {
+		expect(getCampaignCharacterCreateUrl({campaignId: CAMPAIGN}))
+			.toBe(`charactersheet.html?hubCampaign=${CAMPAIGN}&hubAction=create`);
+		expect(() => getCampaignCharacterCreateUrl({campaignId: ""})).toThrow(TypeError);
+		const url = new URL(getCampaignCharacterCreateUrl({campaignId: CAMPAIGN}), "https://tools.example/");
+		expect(url.searchParams.get("local")).toBeNull();
+		expect(url.searchParams.get("id")).toBeNull();
 	});
 });
