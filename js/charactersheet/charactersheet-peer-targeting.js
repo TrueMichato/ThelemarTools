@@ -1,6 +1,7 @@
 import {getProjectionId, getProjectionName, getTargetableProjections} from "../hub/hub-character-view.js";
 import {isTransferOutcomeUncertain} from "../hub/hub-api-client.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability, MULTI_TARGET_OPERATION_LIVE_STATUSES, MULTI_TARGET_OPERATION_TERMINAL_STATUSES, resolveReviewedMultiTargetSpell} from "../hub/hub-multi-target-operations.js";
 import {resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
@@ -90,11 +91,14 @@ export class CharacterSheetPeerTargeting {
 		this._loadError = null;
 		this._definitiveRecoveryPromise = null;
 		this._cancelTargetPicker = null;
+		this._connectionState = null;
+		this._lastRenderFingerprint = null;
+		this._refreshButtons = [];
 		this._onFocus = () => {
-			if (this._characterId && !this._isSuspended) void this.pRefresh();
+			if (this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 		this._onVisibilityChange = () => {
-			if (document.visibilityState === "visible" && this._characterId && !this._isSuspended) void this.pRefresh();
+			if (document.visibilityState === "visible" && this._isFocusRefreshNeeded()) void this.pRefresh();
 		};
 	}
 
@@ -175,7 +179,20 @@ export class CharacterSheetPeerTargeting {
 		this._render();
 	}
 
+	/**
+	 * While realtime is live, request outcomes arrive as operations and a reconnect refetches on its live
+	 * transition, so focus/tab restoration refetches only as a fallback (no socket yet, a failed load, or a
+	 * proposal still awaiting authoritative reconciliation).
+	 */
+	_isFocusRefreshNeeded () {
+		if (!this._characterId || this._isSuspended) return false;
+		return this._connectionState !== "live"
+			|| !!this._loadError
+			|| this._hasDraftAwaitingAuthoritativeReconciliation();
+	}
+
 	onConnectionState (state) {
+		this._connectionState = state?.state ?? null;
 		if (["access_lost", "closed"].includes(state?.state)) {
 			this.deactivate();
 			return;
@@ -1125,8 +1142,19 @@ export class CharacterSheetPeerTargeting {
 
 	_render () {
 		if (!this._root) return;
-		this._root.innerHTML = "";
 		this._root.setAttribute("aria-busy", this._isLoading ? "true" : "false");
+		// A background refresh that returns the same requests must not rebuild the list: the rebuild
+		// dropped focus and re-announced the polite live region on every refresh.
+		const fingerprint = this._getRenderFingerprint();
+		if (fingerprint != null && fingerprint === this._lastRenderFingerprint) {
+			// Only re-enable in place; disabling a focused control would drop focus.
+			if (!this._isLoading) for (const button of this._refreshButtons) button.disabled = false;
+			return;
+		}
+		this._lastRenderFingerprint = fingerprint;
+		const focusedKey = document.activeElement?.dataset?.hubPeerFocusKey || null;
+		this._refreshButtons = [];
+		this._root.innerHTML = "";
 		this._root.setAttribute("aria-live", "polite");
 		if (this._isSuspended || this._isAuthorityRevalidating) {
 			this._root.append(e_({tag: "p", text: "Campaign targeting is reconnecting. Requests keep their original identities; wait for authorized context before continuing."}));
@@ -1134,11 +1162,14 @@ export class CharacterSheetPeerTargeting {
 				const refresh = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-default", text: "Refresh requests"});
 				refresh.type = "button";
 				refresh.disabled = this._isLoading;
+				refresh.dataset.hubPeerFocusKey = "refresh";
 				refresh.addEventListener("click", () => void this.pRefresh());
+				this._refreshButtons.push(refresh);
 				this._root.append(refresh);
 				if (this._loadError) this._root.append(e_({tag: "p", text: this._loadError, attrs: {role: "alert"}}));
 			}
 			this._root.hidden = false;
+			this._restoreRenderFocus(focusedKey);
 			return;
 		}
 
@@ -1154,12 +1185,37 @@ export class CharacterSheetPeerTargeting {
 			const refresh = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-default", text: "Refresh requests"});
 			refresh.type = "button";
 			refresh.disabled = this._isLoading;
+			refresh.dataset.hubPeerFocusKey = "refresh";
 			refresh.addEventListener("click", () => void this.pRefresh());
+			this._refreshButtons.push(refresh);
 			this._root.append(refresh);
 		}
 		for (const draft of drafts) this._root.append(this._getDraftCard(draft));
 		for (const action of actions) this._root.append(this._getActionCard(action));
 		this._root.hidden = !this._loadError && !drafts.length && !actions.length;
+		this._restoreRenderFocus(focusedKey);
+	}
+
+	// A genuine change rebuilds the list; return focus to the same control so a player's keyboard position survives.
+	_restoreRenderFocus (focusedKey) {
+		if (!focusedKey || !this._root) return;
+		const target = this._root.querySelector?.(`[data-hub-peer-focus-key="${CSS.escape(focusedKey)}"]:not(:disabled)`)
+			|| this._root.querySelector?.("button:not(:disabled)");
+		target?.focus?.({preventScroll: true});
+	}
+
+	_getRenderFingerprint () {
+		try {
+			return getStableJsonFingerprint({
+				isSuspended: this._isSuspended,
+				isAuthorityRevalidating: this._isAuthorityRevalidating,
+				loadError: this._loadError,
+				drafts: [...this._drafts.values()].filter(draft => draft.isSubmitting || draft.error),
+				outgoing: [...this._outgoing.values()],
+			});
+		} catch {
+			return null;
+		}
 	}
 
 	_getDraftCard (draft) {
@@ -1206,6 +1262,7 @@ export class CharacterSheetPeerTargeting {
 					const checkbox = e_({tag: "input"});
 					checkbox.type = "checkbox";
 					checkbox.dataset.hubInvitationId = target.invitationId;
+					checkbox.dataset.hubPeerFocusKey = `invitation:${action.actionId}:${target.invitationId}`;
 					checkbox.checked = action.selectedInvitationIds.has(target.invitationId);
 					checkbox.disabled = this._isSuspended || action.isSubmitting || !!action.command;
 					checkbox.addEventListener("change", () => {
@@ -1222,6 +1279,7 @@ export class CharacterSheetPeerTargeting {
 			if (action.canFinalize || action.command?.kind === "finalize") {
 				const finalize = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", text: action.command ? "Retry exact finalization" : "Finalize selected effects"});
 				finalize.type = "button";
+				finalize.dataset.hubPeerFocusKey = `finalize:${action.actionId}`;
 				finalize.disabled = this._isSuspended || action.isSubmitting || (!action.command && !action.targets.some(target => action.selectedInvitationIds.has(target.invitationId) && ["approved", "approved_by_source"].includes(target.status)));
 				finalize.addEventListener("click", () => void this.pFinalize({actionId: action.actionId}));
 				card.append(finalize);
@@ -1236,6 +1294,7 @@ export class CharacterSheetPeerTargeting {
 			cancel.type = "button";
 			cancel.disabled = this._isSuspended || action.isSubmitting || (action.command && action.command.kind !== "cancel");
 			cancel.dataset.hubActionId = action.actionId;
+			cancel.dataset.hubPeerFocusKey = `cancel:${action.actionId}`;
 			cancel.setAttribute("aria-label", `Cancel ${action.presentation.effectLabel} request for ${action.presentation.targetName}`);
 			cancel.addEventListener("click", () => void this.pCancel({actionId: action.actionId}));
 			card.append(cancel);

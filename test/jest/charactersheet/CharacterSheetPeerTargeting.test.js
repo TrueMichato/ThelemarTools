@@ -834,4 +834,70 @@ describe("Character Sheet peer targeting", () => {
 		expect(root.hidden).toBe(true);
 		expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(readsBeforeAuthorityChange);
 	});
+	describe("refresh churn", () => {
+		const outgoing = (actionId = "operation-1", status = "proposed") => ({
+			actionId,
+			sourceCharacterId: "source-character",
+			status,
+			presentation: {effectLabel: "Cure Wounds", targetName: "Bram", outcomeLabel: "Healing"},
+			sourceCostState: "pending",
+			capabilities: {canCancel: true},
+		});
+
+		it("does not refetch on focus or tab restoration while live, and never rebuilds identical requests", async () => {
+			api.pListCharacterOutgoingActions.mockImplementation(async () => [outgoing()]);
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			const reads = api.pListCharacterOutgoingActions.mock.calls.length;
+			const buildCard = jest.spyOn(controller, "_getActionCard");
+
+			for (let i = 0; i < 5; i++) {
+				listeners.get("window:focus")();
+				listeners.get("document:visibilitychange")();
+				await pFlush();
+			}
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads);
+
+			for (let i = 0; i < 3; i++) await controller.pRefresh();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads + 3);
+			expect(buildCard).not.toHaveBeenCalled();
+
+			api.pListCharacterOutgoingActions.mockImplementation(async () => [outgoing("operation-1", "applied")]);
+			await controller.pRefresh();
+			expect(buildCard).toHaveBeenCalledTimes(1);
+		});
+
+		it("returns focus to the same control when a genuine change rebuilds the list", async () => {
+			api.pListCharacterOutgoingActions.mockImplementation(async () => [outgoing()]);
+			await controller.pRefresh();
+			const cancelKeys = root._children.flatMap(card => card._children || []).map(it => it.dataset?.hubPeerFocusKey);
+			expect(cancelKeys).toContain("cancel:operation-1");
+
+			const replacementCancel = {focus: jest.fn()};
+			globalThis.CSS = {escape: value => value};
+			root.querySelector = jest.fn(selector => selector.includes("cancel:operation-1") ? replacementCancel : null);
+			document.activeElement = {dataset: {hubPeerFocusKey: "cancel:operation-1"}};
+			api.pListCharacterOutgoingActions.mockImplementation(async () => [{
+				...outgoing(),
+				presentation: {effectLabel: "Cure Wounds", targetName: "Bram", outcomeLabel: "Healing (awaiting Bram)"},
+			}]);
+			await controller.pRefresh();
+			expect(replacementCancel.focus).toHaveBeenCalledWith({preventScroll: true});
+		});
+
+		it("still refetches on focus before realtime is live and after a failed load", async () => {
+			await pFlush();
+			const reads = api.pListCharacterOutgoingActions.mock.calls.length;
+			listeners.get("window:focus")();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads + 1);
+
+			api.pListCharacterOutgoingActions.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+			controller.onConnectionState({state: "live"});
+			await pFlush();
+			listeners.get("document:visibilitychange")();
+			await pFlush();
+			expect(api.pListCharacterOutgoingActions).toHaveBeenCalledTimes(reads + 3);
+		});
+	});
 });
