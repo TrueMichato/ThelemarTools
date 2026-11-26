@@ -15,6 +15,7 @@ import {
 	resolvePendingIdentityLinkReauthenticationIntent,
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
+import {bindHubLiveRefreshRetry} from "./hub-live-refresh-retry.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
@@ -2404,6 +2405,12 @@ async function pInitCampaign ({session}) {
 	let isRefreshing = false;
 	let isRefreshQueued = false;
 	let isCampaignContextRefreshQueued = false;
+	// Events and cursor gaps queue their own refresh; a failed one is retried on resync ticks instead.
+	const liveRefreshRetry = bindHubLiveRefreshRetry({
+		realtime,
+		fnQueueRefresh: () => queueLiveRefresh(),
+		fnIsRetryAllowed: () => !isCampaignReloadRequired && navigator.onLine && !isRefreshing && refreshTimer == null,
+	});
 	const pRefreshLiveViews = async () => {
 		if (isCampaignReloadRequired || !navigator.onLine) return;
 		if (isRefreshing) {
@@ -2613,12 +2620,14 @@ async function pInitCampaign ({session}) {
 			refreshActionFields({isRetryConditionCatalog: false});
 			projectionControlSelectionDraft = null;
 			isProjectionRefreshSuccessful = true;
+			liveRefreshRetry.markSucceeded();
 		} catch (error) {
 			if (!fnIsProjectionCurrent()) {
 				concealProjectionFormControls();
 				isRefreshQueued = true;
 				return;
 			}
+			liveRefreshRetry.markFailed();
 			renderError(error);
 		} finally {
 			isRefreshing = false;

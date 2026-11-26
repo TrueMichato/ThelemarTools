@@ -125,3 +125,70 @@ describe("hub realtime client refresh churn", () => {
 		client.close();
 	});
 });
+
+describe("campaign page live refresh retry", () => {
+	const makeRetry = async ({isRetryAllowed = () => true} = {}) => {
+		const {bindHubLiveRefreshRetry} = await import("../../../js/hub/hub-live-refresh-retry.js");
+		const listeners = new Set();
+		const realtime = {
+			on: (type, listener) => {
+				if (type !== "resynced") return () => {};
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			emit: (type, value) => type === "resynced" && [...listeners].forEach(listener => listener(value)),
+		};
+		const queued = [];
+		const retry = bindHubLiveRefreshRetry({
+			realtime,
+			fnQueueRefresh: () => queued.push(true),
+			fnIsRetryAllowed: isRetryAllowed,
+		});
+		return {retry, realtime, queued};
+	};
+
+	it("does nothing on resync ticks while no refresh has failed", async () => {
+		const {realtime, queued} = await makeRetry();
+		for (let i = 0; i < 3; i++) realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(0);
+	});
+
+	it("retries a failed refresh on each resync tick until a refresh succeeds", async () => {
+		const {retry, realtime, queued} = await makeRetry();
+		retry.markFailed();
+		realtime.emit("resynced", {isCursorChanged: false});
+		realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(2);
+		retry.markSucceeded();
+		realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(2);
+	});
+
+	it("does not stack a retry onto a refresh that is already queued or in flight", async () => {
+		let isBusy = true;
+		const {retry, realtime, queued} = await makeRetry({isRetryAllowed: () => !isBusy});
+		retry.markFailed();
+		realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(0);
+		isBusy = false;
+		realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(1);
+	});
+
+	it("stops retrying once unbound", async () => {
+		const {retry, realtime, queued} = await makeRetry();
+		retry.markFailed();
+		retry.unbind();
+		realtime.emit("resynced", {isCursorChanged: false});
+		expect(queued).toHaveLength(0);
+	});
+
+	it("is wired into the campaign page's live refresh success and failure paths", async () => {
+		const {readFileSync} = await import("node:fs");
+		const source = readFileSync(new URL("../../../js/hub/hub-page.js", import.meta.url), "utf8");
+		const refresh = source.slice(source.indexOf("const pRefreshLiveViews = async"), source.indexOf("const queueLiveRefresh = "));
+		expect(source).toContain("bindHubLiveRefreshRetry({");
+		expect(refresh).toMatch(/isProjectionRefreshSuccessful = true;[\s\S]*liveRefreshRetry\.markSucceeded\(\)/);
+		expect(refresh).toMatch(/renderError\(error\);[\s\S]*liveRefreshRetry\.markFailed\(\)|liveRefreshRetry\.markFailed\(\);\s*renderError\(error\);/);
+	});
+});
