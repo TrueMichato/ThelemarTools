@@ -554,7 +554,7 @@ export class HubCampaignPage {
 
 	async expectRulesPolicySelectionJourney (campaignId: string): Promise<void> {
 		await this.gotoCampaign(campaignId);
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		const manager = this.page.locator("#campaign-rules-policy-manager");
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
@@ -611,7 +611,7 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-activate")).toBeDisabled();
 		await this.page.reload();
 		await expect(this.page.locator("#campaign-content")).toBeVisible();
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		await expect(manager).toBeVisible();
 
 		const managementResponse = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
@@ -633,7 +633,7 @@ export class HubCampaignPage {
 
 		await this.page.reload();
 		await expect(this.page.locator("#campaign-content")).toBeVisible();
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-history")).toBeEnabled();
 		const versionOneValue = await this.page.locator("#campaign-rules-history option", {hasText: "Version 1"}).getAttribute("value");
@@ -644,9 +644,167 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Version 1 is active again");
 	}
 
+	async expectCharacterCreateRejectedByContentPolicy ({campaignId, race}: {
+		campaignId: string;
+		race: {name: string; source: string};
+	}): Promise<void> {
+		const response = await this.page.request.post("/api/characters", {
+			headers: await this.getMutationHeaders(),
+			data: {
+				clientImportId: `e2e-content-${crypto.randomUUID()}`,
+				campaignId,
+				schemaVersion: 1,
+				data: {
+					name: "Rejected Content Character",
+					abilities: {str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10},
+					race,
+					classes: [{name: "Fighter", source: "PHB", level: 1}],
+					hp: {current: 12, max: 12, temp: 0},
+					inventory: [],
+				},
+			},
+		});
+		expect(response.status(), await response.text()).toBe(409);
+		expect((await response.json()).error).toBe("CONTENT_POLICY_VIOLATION");
+	}
+
+	/** Open the Campaign content panel and wait until its version history has loaded. */
+	async openCampaignContent (campaignId: string): Promise<Locator> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign content");
+		const panel = this.page.locator("#campaign-homebrew");
+		await expect(panel).toHaveJSProperty("open", true);
+		await expect(this.page.locator("#campaign-content-status")).toHaveText("", {timeout: 30_000});
+		await expect(this.page.locator("#campaign-content-site-count")).not.toHaveText("Loading...");
+		return panel;
+	}
+
+	async uploadCampaignBrewFile ({filename, body}: {filename: string; body: unknown}): Promise<void> {
+		await this.page.locator("#campaign-brew-file").setInputFiles({
+			name: filename,
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(body)),
+		});
+		await this.page.locator("#campaign-brew-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-brew-form-status")).toHaveText("Campaign homebrew published.", {timeout: 30_000});
+	}
+
+	async expectCampaignContentBrew ({status, sources, versions}: {
+		status: string | RegExp;
+		sources: string[];
+		versions: string[];
+	}): Promise<void> {
+		await expect(this.page.locator("#campaign-content-brew-status")).toHaveText(status, {timeout: 30_000});
+		const sourceList = this.page.locator("#campaign-content-brew-sources");
+		if (sources.length) await expect(sourceList.locator("li")).toHaveText(sources);
+		else await expect(sourceList).toBeHidden();
+		await expect(this.page.locator("#campaign-content-versions .hub-content-version > .hub-data-row__main > span:first-child"))
+			.toHaveText(versions);
+	}
+
+	async expectCampaignContentReadOnly (): Promise<void> {
+		await expect(this.page.locator("#campaign-content-manage")).toBeHidden();
+		await expect(this.page.locator("#campaign-content-remove")).toBeHidden();
+		await expect(this.page.locator("#campaign-content-versions button")).toHaveCount(0);
+		await expect(this.page.locator("#campaign-content-player-note")).toBeVisible();
+		await expect(this.page.locator("#campaign-brew-form")).toBeHidden();
+	}
+
+	async removeCampaignHomebrew (): Promise<void> {
+		this.page.once("dialog", dialog => {
+			expect(dialog.message()).toContain("Remove campaign homebrew?");
+			void dialog.accept();
+		});
+		await this.page.locator("#campaign-content-remove").click();
+		await expect(this.page.locator("#campaign-content-action-status"))
+			.toHaveText("Campaign homebrew removed. Previous versions can be activated again.", {timeout: 30_000});
+	}
+
+	async activateCampaignBrewVersion (version: number): Promise<void> {
+		await this.page.getByRole("button", {name: `Activate campaign homebrew version ${version}`}).click();
+		await expect(this.page.locator("#campaign-content-action-status"))
+			.toHaveText(`Version ${version} is now the campaign homebrew.`, {timeout: 30_000});
+	}
+
+	/** Seed personal browser homebrew (the site's BrewUtil storage) through the site's own storage layer. */
+	async seedBrowserHomebrew (docs: Array<{head: Record<string, unknown>; body: Record<string, unknown>}>): Promise<void> {
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		await this.page.evaluate(async stored => (window as any).StorageUtil.pSet("HOMEBREW_2_STORAGE", stored), docs);
+	}
+
+	async getBrowserHomebrew (): Promise<unknown> {
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		return this.page.evaluate(async () => (window as any).StorageUtil.pGet("HOMEBREW_2_STORAGE"));
+	}
+
+	/** Review and publish browser homebrew from the Campaign content picker. */
+	async publishBrowserHomebrew ({select, expectStatuses, expectPreview}: {
+		select: string[];
+		expectStatuses: Record<string, string | RegExp>;
+		expectPreview: string[];
+	}): Promise<void> {
+		await this.page.locator("#campaign-content-browser-load").click();
+		const list = this.page.locator("#campaign-content-browser-list");
+		await expect(list).toBeVisible();
+		for (const [name, status] of Object.entries(expectStatuses)) {
+			await expect(list.locator(`[data-brew-candidate="${name}"]`)).toContainText(status);
+		}
+		const publish = this.page.locator("#campaign-content-browser-publish");
+		await expect(publish).toBeDisabled();
+		for (const name of select) await list.locator(`[data-brew-candidate="${name}"] input[type='checkbox']`).check();
+		await expect(this.page.locator("#campaign-content-browser-preview li")).toHaveText(expectPreview);
+		await publish.click();
+		await expect(this.page.locator("#campaign-content-browser-status"))
+			.toContainText("Personal homebrew in this browser is unchanged.", {timeout: 30_000});
+	}
+
+	/**
+	 * Copy a local character into a campaign from the Character Sheet and expect a content rejection that sends
+	 * the player to the campaign's Campaign content panel. Follows the link and returns its panel.
+	 */
+	async expectLocalCharacterCopyRejectedToCampaignContent ({campaignId, name, race, expectedText}: {
+		campaignId: string;
+		name: string;
+		race: {name: string; source: string};
+		expectedText: Array<string | RegExp>;
+	}): Promise<void> {
+		const localId = `local-brew-${crypto.randomUUID()}`;
+		await this.page.goto("/charactersheet.html?local=1");
+		await waitForToolsLoaded(this.page);
+		await this.page.evaluate(
+			async character => (window as any).StorageUtil.pSet("charsheet-characters", [character]),
+			{
+				id: localId,
+				name,
+				abilities: {str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10},
+				classes: [{name: "Fighter", source: "PHB", level: 1}],
+				race,
+				hp: {current: 12, max: 12, temp: 0},
+				inventory: [],
+			},
+		);
+		await this._gotoCharacterSheetAndWaitForName({
+			path: `/charactersheet.html?local=1&id=${encodeURIComponent(localId)}`,
+			name,
+		});
+		await this.page.locator("#charsheet-campaign button[aria-controls='charsheet-campaign-panel']").click();
+		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
+		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
+		for (const text of expectedText) await expect(rejection).toContainText(text, {timeout: 30_000});
+		const link = rejection.getByRole("link", {name: "Open Campaign content"});
+		await expect(link).toHaveAttribute("href", `campaign.html?id=${encodeURIComponent(campaignId)}#campaign-homebrew`);
+		await link.click();
+		await this.page.waitForURL(url => url.pathname.endsWith("/campaign.html") && url.hash === "#campaign-homebrew", {timeout: 30_000});
+		await expect(this.page.locator("#campaign-homebrew")).toHaveJSProperty("open", true, {timeout: 30_000});
+		await expect(this.page.locator("#campaign-content-status")).toHaveText("", {timeout: 30_000});
+	}
+
 	async expectReadOnlyCampaignPolicySummary (campaignId: string): Promise<void> {
 		await this.gotoCampaign(campaignId);
-		await this.openCampaignDisclosure("Rules and homebrew");
+		await this.openCampaignDisclosure("Campaign rules");
 		const summary = this.page.locator("#campaign-policy-summary");
 		await expect(summary).toBeVisible();
 		await expect(summary).toContainText("Version 1");
