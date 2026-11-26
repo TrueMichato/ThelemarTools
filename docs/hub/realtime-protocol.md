@@ -358,15 +358,28 @@ constantly interrupted players. Consumers now follow these rules:
   a failed load, and while a targeting draft awaits authoritative reconciliation.
 - A campaign-scope `character.projection.invalidated` follows every character write in the campaign, including
   the viewer's own autosave. On the Character Sheet it is only a metadata-only refetch cue. It does not reload
-  campaign rules or context. The server sends the same metadata-free shape for a peer's sharing-policy change, so
-  any campaign-scope invalidation that is not this device's own echo emits `targetingConcealed`: the open
-  peer-target picker closes, draft target names are concealed and earlier target reads are discarded, without
-  suspending targeting authority. An own echo is device-scoped: same actor account *and* this page holds a fresh,
-  unsuperseded editor lease for the open character (`HubHttpCharacterRepository.isLocalCharacterWriter`). A
-  same-account second device or tab without that lease treats the write as foreign and reconciles. Own echoes are
-  ignored entirely, and Party Inventory refetches in the background without concealing its rendered view.
-  Character-scope invalidations, sharing-policy cursor changes, rules and brew activation, role changes and
-  lifecycle events still conceal synchronously and refetch.
+  campaign rules or context. The server sends the same metadata-free shape (`payload: {}`, ADR 0011) for a
+  peer's sharing-policy change, so the client cannot tell a peer's autosave from a revocation and does not try
+  to: no cause or other field is added to the wire event, and no protocol or capability version changes. Any
+  campaign-scope invalidation that is not this device's own echo emits `targetingRevalidate`. Peer targeting
+  bumps its read fence (so earlier target reads are discarded) and, only while the target picker is open or a
+  draft shows a target name, re-reads its authorized targets. If the re-read view is unchanged (same character,
+  name, `targetRef` and self flag for every picker target and draft target) the picker stays open with its
+  selection; if it changed or the re-read fails, the picker closes and draft names are concealed
+  (`concealProjections()`), without suspending targeting authority. A pick made while that re-read is in flight
+  is held until it settles. Party Inventory similarly refetches quietly and verifies its authorization
+  fingerprint (sorted projection `id`/`kind`/`projectionRevision`/visible name plus roster
+  `characterId`/`targetRef`/`ownerMembershipId`) through a separate `/character-projections` read that its held
+  stash reads cannot delay; a changed fingerprint or a failed read hides and rechecks the panel exactly as a
+  character-scope invalidation does. A peer's sharing-policy change bumps that peer's `projectionRevision`, so
+  it always conceals; an ordinary write does not. The residual exposure is one re-read round trip during which
+  an already-rendered, already-authorized view stays visible; the server still re-authorizes every target and
+  transfer on submit. A peer renaming its character also changes the fingerprint and briefly conceals. An own
+  echo is device-scoped: same actor account *and* this page holds a fresh, unsuperseded editor lease for the open
+  character (`HubHttpCharacterRepository.isLocalCharacterWriter`). A same-account second device or tab without
+  that lease treats the write as foreign and reconciles. Own echoes are ignored entirely. Character-scope
+  invalidations, sharing-policy cursor changes, rules and brew activation, role changes and lifecycle events
+  still conceal synchronously and refetch.
 - A successful autosave adopts the canonical response without reloading or re-rendering the sheet when it
   differs from the submitted document only in client-derived fields the server does not persist (item type
   aliases such as `typeCode`, `armor` and `shield`, empty upgrade/gem arrays, and top-level `carry`). Both sides
@@ -374,7 +387,8 @@ constantly interrupted players. Consumers now follow these rules:
 - `test/e2e/hub/sheet-refresh-churn.spec.ts` is the real-stack guard: three idle resync ticks and the owner's own
   autosaves cost no campaign reads and no sheet re-render; a peer's write costs at most one background stash
   refetch per received stash cue plus one coalesced own-document reconcile, without moving focus, drafts, open
-  disclosures, scroll position or flashing a loading notice.
+  disclosures, scroll position or flashing a loading notice; and a peer's autosave keeps an open peer-target
+  picker open with its keyboard selection, which can then still be submitted.
 
 Campaign roster consumers coalesce repeated `character.projection.invalidated` events and perform one
 authorization-scoped HTTP fetch. The response **replaces** the previous projection rather than merging with
