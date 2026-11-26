@@ -450,8 +450,8 @@ const MUTANTS = [
 		probe: probeEntityMutationRefreshFence,
 		mutations: {
 			"js/charactersheet/charactersheet.js": source => source.replace(
-				"\t\tif (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;\n\t\tif (!this._hubContext) return true;",
-				"\t\tif (!this._hubContext) return true;\n\t\tif (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;",
+				"\t\tif (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;\n\t\tif (this._isCampaignContentAuthorityMissing()) return false;\n\t\tif (!this._hubContext) return true;",
+				"\t\tif (this._isCampaignContentAuthorityMissing()) return false;\n\t\tif (!this._hubContext) return true;\n\t\tif (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;",
 			),
 		},
 	},
