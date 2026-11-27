@@ -4,6 +4,7 @@ import {
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
 	CampaignRulesPolicyError,
+	TGTT_SUBRULE_SETTING_KEYS,
 	getCampaignRulesPolicy,
 } from "./hub-campaign-rules.js";
 
@@ -331,13 +332,7 @@ export function evaluateCampaignRules (input = {}) {
 		});
 	}
 	if (effectiveSettings.enableTgtt === false) {
-		for (const key of [
-			"thelemar_carryWeight",
-			"thelemar_encumbranceTiers",
-			"thelemar_jumping",
-			"thelemar_linguisticsBonus",
-			"thelemar_criticalRolls",
-		]) effectiveSettings[key] = false;
+		for (const key of TGTT_SUBRULE_SETTING_KEYS) effectiveSettings[key] = false;
 	}
 
 	return {
