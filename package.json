@@ -88,6 +88,9 @@
 		"hub:restore:baseline": "node server/scripts/restore-drill-baseline.mjs",
 		"hub:restore:finalize": "node server/scripts/finalize-restore-drill.mjs",
 		"test:hub": "node --localstorage-file test/localstorage.tmp --experimental-vm-modules node_modules/jest/bin/jest.js test/jest/hub/ --no-coverage --forceExit",
+		"test:hub:recovery:unit": "node --test test/recovery/helper-repairs.unit.test.mjs test/recovery/helper-ledger.unit.test.mjs",
+		"test:hub:recovery:witnessed": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config test/recovery/jest.config.json --runInBand --no-coverage --forceExit",
+		"test:hub:recovery:postgres": "node --test test/recovery/helper-repairs.postgres.test.mjs",
 		"test:hub:ops-image": "node scripts/test-hub-ops-image-permissions.mjs",
 		"test:hub:mutations": "node scripts/test-hub-active-context-mutations.mjs && node scripts/test-hub-rules-policy-mutations.mjs && node scripts/test-hub-content-policy-mutations.mjs && node scripts/test-hub-campaign-brew-mutations.mjs && node scripts/test-hub-account-entitlement-mutations.mjs && node scripts/test-hub-account-identity-mutations.mjs && node scripts/test-hub-semantic-operation-mutations.mjs && node scripts/test-hub-multi-target-mutations.mjs",
 		"test:hub:e2e:stack": "node server/scripts/run-hub-e2e.mjs"

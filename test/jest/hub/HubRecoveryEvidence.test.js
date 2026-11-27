@@ -20,7 +20,7 @@ const R11F_MIGRATIONS = [
 	["0006", "0006_multi_provider_identity.sql", "7a5a5018280bb1c264423f13f2fcaeb2bcf6c514ae76be43a867644819fb0fb5"],
 	["0007", "0007_peer_source_costs.sql", "d9136beb09bc774a6b9b0ce33edaedb130b0ea5d7101341cc9041f5382a1d266"],
 	["0008", "0008_invite_gated_first_access.sql", "83eaab54c6f34c84ad4672681c1ac017ec0e0dfc3a9cae1bb5d59a3c45ee3771"],
-	["0009", "0009_account_entitlements.sql", "7894877510e44a73efcc84d32eb0df95013add0b593ab15756e5952caee8c5128"],
+	["0009", "0009_account_entitlements.sql", "789487751e44a73efcc84d32eb0df95013add0b593ab15756e5952caee8c5128"],
 ].map(([version, filename, checksum]) => ({version, filename, checksum}));
 
 const FAKE_PSQL_DIAGNOSTIC_PREFIX = "HUB_TEST_FAKE_PSQL ";
@@ -260,6 +260,33 @@ function expectFakePsqlDiagnostics (result, stage) {
 	).toBe(true);
 }
 
+function getBaselineSnapshot ({migrations = R11F_MIGRATIONS, fixtureCollision = false, counts = {accounts: 2}} = {}) {
+	return {
+		serverVersion: "17.6",
+		serverVersionNum: "170006",
+		migrations,
+		migration0009AppliedAt: "2026-01-01T00:00:00.000000Z",
+		fixtureCollision,
+		constraints: {
+			allValidated: true,
+			unvalidatedCount: 0,
+			requiredFound: 6,
+			requiredValid: 6,
+			activeGrantIndexValid: true,
+		},
+		entitlements: {
+			invalidCount: 0,
+			activeCreateGrantCount: 0,
+			activePlatformOperatorCount: 1,
+			activeDuplicateCount: 0,
+			backfillInvalidCount: 0,
+			backfillRowCount: 0,
+		},
+		applicationSessionCount: 0,
+		counts,
+	};
+}
+
 function runBaseline ({phase = "before", collision = false, migrationVersions, counts = {accounts: 2}} = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-baseline-"));
 	try {
@@ -268,12 +295,11 @@ function runBaseline ({phase = "before", collision = false, migrationVersions, c
 		const migrations = migrationVersions
 			? migrationVersions.map(version => ({version, filename: `${version}_migration.sql`, checksum: "a".repeat(64)}))
 			: R11F_MIGRATIONS;
-		const snapshot = {
+		const snapshot = getBaselineSnapshot({
 			migrations,
 			fixtureCollision: collision,
-			unvalidatedConstraintCount: 0,
 			counts,
-		};
+		});
 		const fakePsql = writeFakePsql(binDir, snapshot);
 		const fixtureMode = fs.statSync(fakePsql).mode & 0o777;
 		const stage = collision
@@ -522,6 +548,7 @@ describe("Campaign Hub recovery evidence", () => {
 			protocolVersion: 5,
 			appliedMigrationVersions: ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"],
 			pendingMigrationVersions: [],
+			migrationLedgerSha256: R11F_MIGRATION_LEDGER_SHA256,
 			fixtureCollisionChecked: true,
 			fixtureCollision: false,
 			structuralCounts: {accounts: 2, campaigns: 1},
@@ -550,12 +577,10 @@ describe("Campaign Hub recovery evidence", () => {
 			fs.mkdirSync(binDir);
 			const altered = R11F_MIGRATIONS.map(row => ({...row}));
 			altered[0].checksum = "a".repeat(64);
-			writeFakePsql(binDir, {
+			writeFakePsql(binDir, getBaselineSnapshot({
 				migrations: altered,
-				fixtureCollision: false,
-				unvalidatedConstraintCount: 0,
 				counts: {accounts: 1},
-			});
+			}));
 			const result = spawnSync("node", [restoreBaseline, "before"], {
 				encoding: "utf8",
 				env: {

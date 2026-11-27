@@ -2,3 +2,5 @@
 !server
 !server/scripts
 !server/scripts/**
+!server/src
+!server/src/recovery-evidence.js
