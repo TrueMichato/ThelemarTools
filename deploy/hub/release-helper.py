@@ -45,6 +45,21 @@ ACTIVE_FALLBACK_STATE_FIELDS = frozenset({
 	"control_grant_roles_image_id",
 })
 RECOVERY_JOB_ENV_FIELDS = frozenset({"HUB_RECOVERY_BFF_IMAGE", "HUB_RECOVERY_BACKUP_IMAGE"})
+# Protocols with a defined qualified-fallback contract. Anything else fails closed until a new
+# contract (and the fallback qualification proving it) is reviewed.
+SUPPORTED_RECOVERY_PROTOCOLS = ("6", "7")
+# ADR 0023: a protocol-7 fallback must also read persisted version-2 named-modifier history.
+PROTOCOL_7_MINIMUM_MIGRATION = "0016"
+NAMED_MODIFIER_CAPABILITY = "character.named_modifier_actions.v2"
+NAMED_MODIFIER_OPERATION_VERSION = 2
+NAMED_MODIFIER_PROTOCOL_MARKER = "_hubNamedModifierProtocolVersion"
+NAMED_MODIFIER_RECOVERY_WORKFLOWS = (
+	"namedModifierV2History",
+	"namedModifierExactReplay",
+	"namedModifierPrivacy",
+	"protocol6ClientFence",
+)
+NAMED_MODIFIER_KIND_PATTERN = r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*"
 
 
 def read_dotenv(path: Path) -> dict[str, str]:
@@ -188,6 +203,67 @@ def get_source_declarations(root: Path, source_sha: str) -> tuple[str, str]:
 	return protocol_match.group(1), migration_match.group(1)
 
 
+def get_named_modifier_declarations(root: Path, source_sha: str) -> list[str]:
+	"""Returns the closed v2 named-modifier kinds a source declares, failing closed on any ambiguity."""
+	capabilities = get_git_output(root, "show", f"{source_sha}:js/hub/hub-capabilities.js")
+	try:
+		semantic = get_git_output(root, "show", f"{source_sha}:js/hub/hub-semantic-operations.js")
+	except subprocess.CalledProcessError as error:
+		raise ValueError("named-modifier semantic operation declarations are missing") from error
+	if (
+		not re.search(rf'HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS\s*=\s*"{re.escape(NAMED_MODIFIER_CAPABILITY)}"', capabilities)
+		or not re.search(rf"SEMANTIC_MODIFIER_OPERATION_VERSION\s*=\s*{NAMED_MODIFIER_OPERATION_VERSION}\s*;", semantic)
+		or not re.search(rf'SEMANTIC_MODIFIER_PROTOCOL_MARKER\s*=\s*"{re.escape(NAMED_MODIFIER_PROTOCOL_MARKER)}"', semantic)
+	):
+		raise ValueError("named-modifier capability, version, or protocol marker declarations are missing")
+	declarations = re.findall(r"SEMANTIC_MODIFIER_OPERATION_KINDS\s*=\s*Object\.freeze\(\[(.*?)\]\)", semantic, re.S)
+	if len(declarations) != 1:
+		raise ValueError("named-modifier operation kinds must be declared exactly once")
+	body = declarations[0]
+	# Only a literal list is accepted; spreads or references could hide kinds from this gate.
+	if not re.fullmatch(rf'\s*"{NAMED_MODIFIER_KIND_PATTERN}"(?:\s*,\s*"{NAMED_MODIFIER_KIND_PATTERN}")*\s*,?\s*', body):
+		raise ValueError("named-modifier operation kinds must be a closed literal list")
+	kinds = re.findall(rf'"({NAMED_MODIFIER_KIND_PATTERN})"', body)
+	if len(set(kinds)) != len(kinds):
+		raise ValueError("named-modifier operation kinds contain duplicates")
+	return kinds
+
+
+def validate_protocol_7_recovery_contract(
+	root: Path,
+	source_sha: str,
+	candidate_sha: str,
+	source_migration: str,
+	candidate_migration: str,
+	contract: dict[str, object],
+) -> None:
+	"""A protocol-7 fallback must be able to read every persisted v2 named-modifier row the candidate can write."""
+	if source_migration < PROTOCOL_7_MINIMUM_MIGRATION or candidate_migration < PROTOCOL_7_MINIMUM_MIGRATION:
+		raise ValueError("protocol-7 recovery requires a fallback and candidate at migration 0016 or later")
+	history = contract.get("namedModifierHistory")
+	if not isinstance(history, dict) or set(history) != {"capability", "operationVersion", "protocolMarker", "operationKinds"}:
+		raise ValueError("protocol-7 recovery contract lacks named-modifier v2 history qualification")
+	operation_kinds = history.get("operationKinds")
+	if (
+		history.get("capability") != NAMED_MODIFIER_CAPABILITY
+		or history.get("operationVersion") != NAMED_MODIFIER_OPERATION_VERSION
+		or history.get("protocolMarker") != NAMED_MODIFIER_PROTOCOL_MARKER
+		or not isinstance(operation_kinds, list)
+		or not operation_kinds
+		or any(not isinstance(kind, str) for kind in operation_kinds)
+		or len(set(operation_kinds)) != len(operation_kinds)
+	):
+		raise ValueError("protocol-7 named-modifier history contract is invalid")
+	workflows = contract.get("workflows")
+	if not isinstance(workflows, dict) or any(workflows.get(name) is not True for name in NAMED_MODIFIER_RECOVERY_WORKFLOWS):
+		raise ValueError("protocol-7 named-modifier v2 workflow qualification is incomplete")
+	if get_named_modifier_declarations(root, source_sha) != operation_kinds:
+		raise ValueError("protocol-7 fallback source does not declare the qualified named-modifier kinds")
+	missing = set(get_named_modifier_declarations(root, candidate_sha)) - set(operation_kinds)
+	if missing:
+		raise ValueError("protocol-7 fallback cannot read every named-modifier kind the candidate can persist")
+
+
 def read_resolved_compose_configuration(value: str) -> dict[str, object]:
 	if value == "-":
 		resolved = json.load(sys.stdin)
@@ -282,6 +358,8 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		if stat.S_IMODE(info.st_mode) != 0o600:
 			raise ValueError(f"{path.name} must have mode 0600")
 
+	if args.protocol not in SUPPORTED_RECOVERY_PROTOCOLS:
+		raise ValueError("candidate protocol has no qualified full-workflow fallback contract")
 	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 	evidence_bytes = evidence_path.read_bytes()
 	evidence = json.loads(evidence_bytes)
@@ -484,6 +562,8 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		raise ValueError("recovery boundary, replay, or multi-target amount contract is incomplete")
 	if contract.get("configurationScope") != "current-exact-campaign-configuration":
 		raise ValueError("recovery configuration scope is not pinned")
+	if args.protocol == "7":
+		validate_protocol_7_recovery_contract(root, source_sha, args.candidate_sha, args.source_migration, args.migration, contract)
 	configuration_binding = manifest.get("configurationBinding")
 	if (
 		not isinstance(configuration_binding, dict)
@@ -710,6 +790,11 @@ def command_recovery_state(args: argparse.Namespace) -> int:
 		raise ValueError("next release is not A7-compatible")
 	if int(state["protocol_version"]) < 6 or state["schema_compatible_through"] < args.candidate_migration:
 		raise ValueError("active fallback is not compatible with the next release schema")
+	if args.candidate_protocol not in SUPPORTED_RECOVERY_PROTOCOLS:
+		raise ValueError("next release protocol has no qualified full-workflow fallback contract")
+	# A protocol-6 binary cannot read v2 named-modifier history written under a protocol-7 fallback.
+	if state["protocol_version"] != args.candidate_protocol:
+		raise ValueError("active fallback protocol does not match the next release protocol")
 	if args.configuration_sha256 != state["configuration_sha256"]:
 		raise ValueError("active fallback campaign configuration changed")
 	for key, value in state.items():
@@ -797,7 +882,8 @@ def _load_recovery_job_binding(state_path: Path, env_path: Path, blocked_path: P
 	if not RECOVERY_TAG_PATTERN.fullmatch(state["source_tag_name"]):
 		raise ValueError("recovery-mode source tag is invalid")
 	if (
-		state["protocol_version"] != "6"
+		state["protocol_version"] not in SUPPORTED_RECOVERY_PROTOCOLS
+		or (state["protocol_version"] == "7" and state["required_migration_version"] < PROTOCOL_7_MINIMUM_MIGRATION)
 		or not re.fullmatch(r"[0-9]{4}", state["required_migration_version"])
 		or not re.fullmatch(r"[0-9]{4}", state["schema_compatible_through"])
 		or int(state["schema_compatible_through"]) < int(state["required_migration_version"])

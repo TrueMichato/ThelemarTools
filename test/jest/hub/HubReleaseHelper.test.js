@@ -4,6 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import {spawn, spawnSync} from "node:child_process";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
+import {
+	NAMED_MODIFIER_OPERATION_KINDS,
+	makeConfigurationBinding,
+	makeProtocol7RecoveryContract,
+	makeRecoveryContract,
+	writeQualifiedFallback,
+	writeRecoverySourceDeclarations,
+} from "./release-recovery-fixtures.js";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const releaseHelper = path.join(repoRoot, "deploy/hub/release-helper.py");
@@ -547,11 +555,197 @@ describe("Campaign Hub release helper recovery binding", () => {
 			expect(candidateMissingFallback.status).not.toBe(0);
 			expect(candidateMissingFallback.stderr).toMatch(/does not include the active fallback source/i);
 
+			for (const [candidateProtocol, message] of [
+				// A protocol-6 active fallback cannot read v2 named-modifier history a protocol-7 candidate writes.
+				["7", /active fallback protocol does not match the next release protocol/i],
+				["8", /no qualified full-workflow fallback contract/i],
+			]) {
+				const protocolArgs = [...args];
+				protocolArgs[protocolArgs.indexOf("--candidate-protocol") + 1] = candidateProtocol;
+				const mismatched = runHelper(protocolArgs);
+				expect(mismatched.status).not.toBe(0);
+				expect(mismatched.stderr).toMatch(message);
+			}
+
 			state.executing_engine_source_sha = sourceSha;
 			writeState();
 			const replacedEngine = runHelper(args);
 			expect(replacedEngine.status).not.toBe(0);
 			expect(replacedEngine.stderr).toMatch(/does not bind the executing release engine/i);
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	});
+});
+
+describe("Campaign Hub release helper protocol-7 fallback contract", () => {
+	/** Builds a fallback tag and a candidate commit, then runs recovery-manifest against a written qualification. */
+	function runProtocol7Manifest ({
+		fallbackProtocol = "7",
+		fallbackMigration = "0016",
+		fallbackKinds = NAMED_MODIFIER_OPERATION_KINDS,
+		candidateProtocol = "7",
+		candidateMigration = "0016",
+		candidateKinds = NAMED_MODIFIER_OPERATION_KINDS,
+		contract = makeProtocol7RecoveryContract(),
+		mutateFallback,
+	} = {}) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-protocol7-"));
+		try {
+			runGit(["init"], dir);
+			runGit(["config", "user.name", "Recovery Test"], dir);
+			runGit(["config", "user.email", "recovery@example.invalid"], dir);
+			writeRecoverySourceDeclarations(dir, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallbackKinds});
+			mutateFallback?.(dir);
+			runGit(["add", "-A"], dir);
+			runGit(["commit", "-m", "fallback source"], dir);
+			const source = {sha: runGit(["rev-parse", "HEAD"], dir), treeSha: runGit(["rev-parse", "HEAD^{tree}"], dir), tagName: "hub-recovery-p7"};
+			runGit(["tag", "-a", source.tagName, "-m", "qualified fallback"], dir);
+			source.tagObjectSha = runGit(["rev-parse", `refs/tags/${source.tagName}`], dir);
+			writeRecoverySourceDeclarations(dir, {protocol: candidateProtocol, migration: candidateMigration, operationKinds: candidateKinds});
+			fs.writeFileSync(path.join(dir, "candidate-marker"), "candidate\n");
+			runGit(["add", "-A"], dir);
+			runGit(["commit", "-m", "candidate"], dir);
+			const candidateSha = runGit(["rev-parse", "HEAD"], dir);
+			const configurationBinding = makeConfigurationBinding();
+			const manifestPath = path.join(dir, "manifest.json");
+			const evidencePath = path.join(dir, "qualification.json");
+			writeQualifiedFallback({
+				manifestPath,
+				evidencePath,
+				source,
+				protocol: fallbackProtocol,
+				migration: fallbackMigration,
+				schemaCompatibleThrough: candidateMigration,
+				contract,
+				configurationBinding,
+			});
+			return runHelper([
+				"recovery-manifest",
+				"--manifest", manifestPath,
+				"--evidence", evidencePath,
+				"--git-root", dir,
+				"--candidate-sha", candidateSha,
+				"--protocol", candidateProtocol,
+				"--source-migration", fallbackMigration,
+				"--migration", candidateMigration,
+				"--configuration-sha256", configurationBinding.sha256,
+			]);
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	it("binds a protocol-7 fallback that declares and qualified every named-modifier v2 kind", () => {
+		const result = runProtocol7Manifest();
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain("protocol_version\t7\n");
+		expect(result.stdout).toContain("required_migration_version\t0016\n");
+	});
+
+	it("never lets a protocol-6 qualification stand in for a protocol-7 candidate", () => {
+		for (const [options, message] of [
+			[{fallbackProtocol: "6", fallbackMigration: "0014", contract: makeRecoveryContract()}, /recovery protocol does not match/i],
+			[{fallbackProtocol: "6", fallbackMigration: "0014", contract: makeProtocol7RecoveryContract()}, /recovery protocol does not match/i],
+			[{contract: makeRecoveryContract()}, /lacks named-modifier v2 history qualification/i],
+		]) {
+			const result = runProtocol7Manifest(options);
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(message);
+		}
+	});
+
+	it("requires the complete named-modifier v2 history proof in a protocol-7 qualification", () => {
+		const withHistory = mutate => {
+			const contract = makeProtocol7RecoveryContract();
+			mutate(contract);
+			return contract;
+		};
+		for (const [contract, message] of [
+			...["namedModifierV2History", "namedModifierExactReplay", "namedModifierPrivacy", "protocol6ClientFence"].map(flag => [
+				withHistory(contract => { delete contract.workflows[flag]; }),
+				/workflow qualification is incomplete/i,
+			]),
+			[withHistory(contract => { contract.workflows.namedModifierV2History = "true"; }), /workflow qualification is incomplete/i],
+			[withHistory(contract => { contract.namedModifierHistory.operationVersion = 1; }), /history contract is invalid/i],
+			[withHistory(contract => { contract.namedModifierHistory.operationVersion = "2"; }), /history contract is invalid/i],
+			[withHistory(contract => { contract.namedModifierHistory.capability = "character.named_modifier_actions.v1"; }), /history contract is invalid/i],
+			[withHistory(contract => { contract.namedModifierHistory.protocolMarker = "_hubProtocolVersion"; }), /history contract is invalid/i],
+			[withHistory(contract => { contract.namedModifierHistory.operationKinds = []; }), /history contract is invalid/i],
+			[withHistory(contract => { contract.namedModifierHistory.extra = true; }), /lacks named-modifier v2 history qualification/i],
+			[makeProtocol7RecoveryContract({operationKinds: NAMED_MODIFIER_OPERATION_KINDS.slice(0, 2)}), /does not declare the qualified named-modifier kinds/i],
+		]) {
+			const result = runProtocol7Manifest({contract});
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(message);
+		}
+	});
+
+	it("rejects a protocol-7 fallback that cannot read every kind the candidate can persist", () => {
+		const candidateKinds = [...NAMED_MODIFIER_OPERATION_KINDS, "named_modifier.targeted_effect"];
+		const narrower = runProtocol7Manifest({candidateKinds});
+		expect(narrower.status).not.toBe(0);
+		expect(narrower.stderr).toMatch(/cannot read every named-modifier kind/i);
+
+		const matching = runProtocol7Manifest({
+			fallbackKinds: candidateKinds,
+			candidateKinds,
+			contract: makeProtocol7RecoveryContract({operationKinds: candidateKinds}),
+		});
+		expect(matching.stderr).toBe("");
+		expect(matching.status).toBe(0);
+	});
+
+	it("rejects protocol-7 fallback sources with missing, open, or pre-0016 declarations", () => {
+		for (const [options, message] of [
+			[{fallbackMigration: "0015"}, /migration 0016 or later/i],
+			[{candidateMigration: "0015"}, /migration 0016 or later/i],
+			[{mutateFallback: dir => fs.rmSync(path.join(dir, "js/hub/hub-semantic-operations.js"))}, /declarations are missing/i],
+			[{mutateFallback: dir => {
+				const file = path.join(dir, "js/hub/hub-semantic-operations.js");
+				fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("Object.freeze([", "Object.freeze([\n\t...OTHER_KINDS,"));
+			}}, /closed literal list/i],
+			[{mutateFallback: dir => {
+				const file = path.join(dir, "js/hub/hub-semantic-operations.js");
+				fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("SEMANTIC_MODIFIER_OPERATION_VERSION = 2;", "SEMANTIC_MODIFIER_OPERATION_VERSION = 1;"));
+			}}, /declarations are missing/i],
+			[{mutateFallback: dir => {
+				const file = path.join(dir, "js/hub/hub-capabilities.js");
+				fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^export const HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS.*$/m, ""));
+			}}, /declarations are missing/i],
+		]) {
+			const result = runProtocol7Manifest(options);
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(message);
+		}
+	});
+
+	it("fails closed for candidate protocols without a reviewed fallback contract", () => {
+		const result = runProtocol7Manifest({fallbackProtocol: "8", candidateProtocol: "8"});
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toMatch(/no qualified full-workflow fallback contract/i);
+	});
+
+	it("projects protocol-7 recovery jobs only for named-modifier-aware schemas", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-job-protocol7-"));
+		try {
+			const protocol7State = {
+				...makeActiveFallbackState(),
+				protocol_version: "7",
+				required_migration_version: "0016",
+				schema_compatible_through: "0016",
+			};
+			const binding = writeRecoveryJobBinding(dir, protocol7State);
+			const args = ["recovery-job-state", "--state", binding.statePath, "--env", binding.envPath, "--blocked", binding.blockedPath];
+			expect(runHelper(args).status).toBe(0);
+			for (const invalidState of [
+				{...protocol7State, required_migration_version: "0015"},
+				{...protocol7State, protocol_version: "8"},
+			]) {
+				writeRecoveryJobBinding(dir, invalidState);
+				expect(runHelper(args).status).not.toBe(0);
+			}
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});
 		}
