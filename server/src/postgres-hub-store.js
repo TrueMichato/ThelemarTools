@@ -102,6 +102,7 @@ import {
 	getMultiTargetOperationsCampaignCapability,
 	getMultiTargetSourceAudience,
 	getMultiTargetTargetResult,
+	isMultiTargetFinalizable,
 	isMultiTargetLiveStatus,
 	projectMultiTargetStoredCommandResponse,
 	MULTI_TARGET_COLLECTION_TTL_MS,
@@ -6065,13 +6066,13 @@ export class PostgresHubStore {
 		return event;
 	}
 
-	async _pTerminalizeElapsedMultiTarget ({client, operation, targets, dmAccountIds = null}) {
+	async _pTerminalizeElapsedMultiTarget ({client, operation, targets, dmAccountIds = null, isCloseCollection = false}) {
 		if (!isMultiTargetLiveStatus(operation.status)) return [];
 		const nowResult = await client.query(`SELECT now() AS now`);
 		const now = nowResult.rows[0].now;
 		const isOperationExpiry = new Date(operation.expiresAt) <= now;
 		const isCollectionExpiry = operation.status === "collecting_responses"
-			&& new Date(operation.collectionClosesAt) <= now;
+			&& (isCloseCollection || new Date(operation.collectionClosesAt) <= now);
 		if (!isOperationExpiry && !isCollectionExpiry) return [];
 		dmAccountIds ??= await this._pGetSemanticDmAccountIds({client, campaignId: operation.campaignId});
 		const eventIds = [];
@@ -7314,6 +7315,19 @@ export class PostgresHubStore {
 				targets,
 				dmAccountIds,
 			});
+			if (
+				operation.status === "collecting_responses"
+				&& isMultiTargetFinalizable({status: operation.status, targets})
+			) {
+				// Finalizing early closes collection with the same expired-leg and readiness transitions as the deadline.
+				elapsedEventIds.push(...await this._pTerminalizeElapsedMultiTarget({
+					client,
+					operation,
+					targets,
+					dmAccountIds,
+					isCloseCollection: true,
+				}));
+			}
 			if (operation.status !== "awaiting_source_selection") {
 				if (!isMultiTargetLiveStatus(operation.status)) {
 					const finalization = await this._pGetMultiTargetFinalization({
