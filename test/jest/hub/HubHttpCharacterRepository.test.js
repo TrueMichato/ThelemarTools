@@ -115,6 +115,92 @@ describe("HTTP character repository", () => {
 		await expect(repository.pList()).resolves.toEqual([{id: "server-1", name: "Mira"}]);
 	});
 
+	it("routes unsupported persisted operations as metadata only in a current owner write context", async () => {
+		const event = {
+			id: "event-unsupported",
+			campaignId: "campaign-1",
+			sequence: 12,
+			type: "character.operation.applied",
+			aggregateType: "character",
+			aggregateId: "character-1",
+			aggregateRevision: 5,
+			payload: {
+				operation: {
+					operationId: "operation-unsupported",
+					kind: "hp.adjust",
+					version: 1,
+					targetCharacterId: "character-1",
+					arguments: {amount: -3, privateNote: "must not leave history routing"},
+				},
+				resultingCharacterRevision: 5,
+			},
+		};
+		const api = {pListEventPage: jest.fn(async () => ({events: [event], hasMore: false}))};
+		const repository = new HubHttpCharacterRepository({campaignId: "campaign-1", api});
+		const historyRequest = {characterId: "character-1", afterSequence: 0};
+
+		expect(repository.isCharacterOwnerWriteContext({characterId: "character-1"})).toBe(false);
+		const unknownContext = await repository._pListOperationHistory(historyRequest);
+		expect(unknownContext.operations).toEqual([]);
+
+		repository._access.set("character-1", CHARACTER_ACCESS_MODES.DM_READ_ONLY);
+		expect(repository.isCharacterOwnerWriteContext({characterId: "character-1"})).toBe(false);
+		const readOnlyHistory = await repository._pListOperationHistory(historyRequest);
+		expect(readOnlyHistory.operations).toEqual([]);
+
+		repository._access.set("character-1", CHARACTER_ACCESS_MODES.OWNER);
+		expect(repository.isCharacterOwnerWriteContext({characterId: "character-1"})).toBe(true);
+		const ownerHistory = await repository._pListOperationHistory(historyRequest);
+		expect(ownerHistory).toMatchObject({isComplete: true, requiresOwnerWriteContext: true});
+		expect(ownerHistory.operations).toEqual([expect.objectContaining({
+			operationId: "operation-unsupported",
+			targetCharacterId: "character-1",
+			isOwnerOnlyFallback: true,
+			operation: {
+				operationId: "operation-unsupported",
+				kind: "__unsupported_semantic_operation__",
+				targetCharacterId: "character-1",
+				arguments: {},
+			},
+		})]);
+		expect(JSON.stringify(ownerHistory)).not.toContain("privateNote");
+	});
+
+	it("fences persisted owner-only fallback when access changes during the history read", async () => {
+		const pendingPage = makeDeferred();
+		const repository = new HubHttpCharacterRepository({
+			campaignId: "campaign-1",
+			api: {pListEventPage: jest.fn(() => pendingPage.promise)},
+		});
+		repository._access.set("character-1", CHARACTER_ACCESS_MODES.OWNER);
+		const resultPromise = repository._pListOperationHistory({characterId: "character-1", afterSequence: 0});
+		repository._access.set("character-1", CHARACTER_ACCESS_MODES.DM_READ_ONLY);
+		pendingPage.resolve({
+			events: [{
+				id: "event-unsupported",
+				campaignId: "campaign-1",
+				sequence: 12,
+				type: "character.operation.applied",
+				aggregateType: "character",
+				aggregateId: "character-1",
+				aggregateRevision: 5,
+				payload: {
+					operation: {
+						operationId: "operation-unsupported",
+						kind: "hp.adjust",
+						version: 1,
+						targetCharacterId: "character-1",
+						arguments: {amount: -3},
+					},
+					resultingCharacterRevision: 5,
+				},
+			}],
+			hasMore: false,
+		});
+
+		await expect(resultPromise).resolves.toMatchObject({isFenced: true, operations: []});
+	});
+
 	it("does not lease or patch when derived fields only contain omitted JSON properties", async () => {
 		const canonical = {
 			id: "character-1",

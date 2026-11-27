@@ -77,8 +77,8 @@ Path/query keys ending in `Id` must be UUID-shaped. Invalid values fail as `INVA
 |---|---|---|---|
 | `GET /api/health` | Public | none | `{ok:true}` or 503 `{ok:false,error:"DATABASE_UNAVAILABLE"}`; verifies DB, migration ledger, and required migration |
 | `GET /api/meta` | Public | none | protocol/package version, additive capabilities, and bounded provider availability; `campaign.rules_policy.v1` is present only when the new management surface is enabled |
-| `POST /api/auth/invite-contexts` | Public, exact Origin, current protocol, 10/min | `{token,provider,returnTo}` | Validates a campaign invite and atomically creates one server-side context plus its bound OAuth transaction; returns `{authorizationUrl,retryToken}` and sets that transaction's signed correlation cookie |
-| `POST /api/auth/invite-contexts/retry` | Public, exact Origin, current protocol, 10/min | `{retryToken,provider,returnTo}` | After a consumed callback which did not commit admission, replaces the old context/transaction with a fresh same-provider pair and rotated opaque retry token |
+| `POST /api/auth/invite-contexts` | Public, exact Origin, protocol 6 or 7, 10/min | `{token,provider,returnTo}` | Validates a campaign invite and atomically creates one server-side context plus its bound OAuth transaction; returns `{authorizationUrl,retryToken}` and sets that transaction's signed correlation cookie |
+| `POST /api/auth/invite-contexts/retry` | Public, exact Origin, protocol 6 or 7, 10/min | `{retryToken,provider,returnTo}` | After a consumed callback which did not commit admission, replaces the old context/transaction with a fresh same-provider pair and rotated opaque retry token |
 | `GET /auth/:provider/start` | Public, 10/min | concrete `github`, `discord`, or `google` route; query `returnTo?` | Creates a one-time durable transaction, sets signed correlation cookie, and redirects using the adapter's declared PKCE/nonce capabilities |
 | `GET /auth/:provider/callback` | OAuth correlation cookie, 20/min | concrete route; query `code`, `state` | Atomically consumes exact provider/operation/redirect-bound state and validates immutable subject. Existing identities sign in normally; reauthentication rotates the initiating session; link attaches only to the initiating account. A bound invite context atomically signs in and joins the campaign; an unknown sign-in identity additionally requires the default-off `auth.invite_admission.v1` rollout capability |
 | `GET /api/session` | Public | session cookie optional | `{signedIn:false}` or account + CSRF token |
@@ -240,9 +240,9 @@ List/event/log/export/backup surfaces never expose it.
 | `GET /api/characters/:characterId` | Any active campaign member; protocol-versioned | none | `{projection}` — one ADR 0011 envelope: `owner_truth`, `dm_truth`, or `peer_profile` |
 | `GET /api/characters/:characterId/projection-policy` | Owner only; protocol-versioned | none | `{policy, projectionRevision, preview}`; `preview` is the server-computed peer profile, and `error` reports `PROJECTION_POLICY_INVALID`. A character owned by somebody else and one that does not exist both return `404 PROJECTION_POLICY_NOT_AVAILABLE`, so the endpoint cannot confirm an id |
 | `PUT /api/characters/:characterId/projection-policy` | Owner mutation | `{policy, expectedProjectionRevision}` + `Idempotency-Key` | Updated policy/preview, `409 PROJECTION_POLICY_CONFLICT` with the current safe state, or `422 PROJECTION_POLICY_INVALID` |
-| `POST /api/characters/:characterId/lease` | Owner mutation | `{takeover?}` | Lease session, monotonic epoch, expiry |
-| `POST /api/characters/:characterId/lease/release` | Owner mutation; current protocol 6 required | Exact `{leaseEpoch, expiresAt}` returned by acquisition/renewal | `{released}`; protocol 3/4/5 clients receive `426 PROTOCOL_UPDATE_REQUIRED` before body validation |
-| `PATCH /api/characters/:characterId` | Owner mutation + held lease | `baseRevision`, `leaseEpoch`, up to 500 add/remove/replace patches; optional closed `spell.used` activity descriptor | Canonical character or revision/lease conflict |
+| `POST /api/characters/:characterId/lease` | Owner mutation; protocol-versioned | `{takeover?}` | Lease session, monotonic epoch, expiry; protocol 6 or earlier receives `426 PROTOCOL_UPDATE_REQUIRED` once named-modifier v2 history exists |
+| `POST /api/characters/:characterId/lease/release` | Owner mutation; protocol 6 or 7 | Exact `{leaseEpoch, expiresAt}` returned by acquisition/renewal | `{released}`; protocol 3/4/5 clients receive `426 PROTOCOL_UPDATE_REQUIRED` before body validation |
+| `PATCH /api/characters/:characterId` | Owner mutation + held lease; protocol-versioned | `baseRevision`, `leaseEpoch`, up to 500 add/remove/replace patches; optional closed `spell.used` activity descriptor | Canonical character or revision/lease conflict; protocol 6 or earlier receives `426 PROTOCOL_UPDATE_REQUIRED` once named-modifier v2 history exists, including on an exact receipt retry |
 | `DELETE /api/characters/:characterId` | Owner mutation | none | Soft archive; blocks outgoing reserved transfer |
 | `POST /api/characters/:characterId/clone` | Owner + target non-spectator membership | `{campaignId, rulesVersionId}` + `Idempotency-Key` | Independent character with new id |
 | `POST /api/characters/:characterId/move` | Owner + target non-spectator membership | `{campaignId}` | Same character moved; active lease/outgoing escrow blocks |
@@ -384,6 +384,36 @@ Direct DM/co-DM body:
   "operation": {"kind": "hp.heal", "version": 1, "arguments": {"amount": 5}}
 }
 ```
+
+The capability `character.named_modifier_actions.v2` advertises the closed version-2 manual modifier
+operations without changing the version-1 catalog. These actions require Hub protocol 7. Protocol 6 remains
+accepted for its existing unrelated routes and version-1 direct/peer/multi-target operations. DMs/co-DMs may add with
+`{"kind":"named_modifier.add","version":2,"arguments":{"modifier":{"name":"Blessing","type":"save:wis","value":1}}}`,
+update by stable `modifierId` with a non-empty closed `updates` object, or remove by `modifierId`. Supported
+fields are limited to the existing named-modifier calculation inputs: name, type, numeric value, note,
+enabled/advantage/disadvantage/per-level/proficiency flags, ability modifier, minimum, bonus die, conditional
+description, and duration text. Types are a server-validated allowlist of existing Character Sheet modifier
+consumers; unsupported fields/types are rejected. The allowlist excludes legacy editor labels with no matching
+live consumer (including `attack:weapon`, `attack:spell`, damage subtypes, `deathSave`, and `hp:max`); HP uses
+the Sheet's `hp` modifier type. `attack:melee` and `attack:ranged` are numeric-only contribution targets,
+while advantage/disadvantage, minimum, bonus dice, and conditional text are admitted only on roll targets read
+by the Sheet's per-roll aggregation. Ability-modifier scaling is skill-only. Damage modifiers are flat numeric
+bonuses; damage scaling and condition fields are rejected, as are proficiency-scaled per-level HP modifiers.
+A non-walk speed bonus also requires the target character to already have that movement type; the modifier
+does not grant flight, swimming, climbing, or burrowing speed. Update validation checks these combinations
+against the modifier's merged current fields, not only the submitted patch. Add identity is server-generated
+from the operation identity.
+Update/remove can address only manual modifiers, never feature- or item-sourced grants. Conditional descriptions
+remain opt-in for each roll; duration remains display metadata and does not create a timer. Existing stacking
+and calculation behavior is preserved. Capability absence disables these controls on older servers.
+Protocol-6 readers receive `426 PROTOCOL_UPDATE_REQUIRED` for affected character-document/import reads, event
+history or replay, and stale owner document writes once v2 state/history exists; protocol-6 WebSockets receive
+an explicit `protocol_update_required` control before close. Authorization is checked before exposing this
+compatibility result. Accepted no-op v2 operations are included in the read fence even though they do not change
+the document. The fence also covers lease acquisition and owner PATCH/replay, so an already-open protocol-6
+editor cannot overwrite the canonical modifier state. Protocol-6 local queued intent remains local and must be
+reconciled after upgrading; this source contract does not claim prior-binary history/rollback compatibility.
+The exact predecessor is protocol 6.
 
 Source-derived peer body:
 

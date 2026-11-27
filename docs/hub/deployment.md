@@ -26,7 +26,9 @@ Startup order:
 
 1. PostgreSQL initializes UTF-8 data and creates `hub_runtime`/`hub_backup` login roles.
 2. Database health passes.
-3. Migrator applies immutable migrations through required version 0013 under the owner credential.
+3. Migrator applies immutable migrations through the exact image's `HUB_REQUIRED_MIGRATION_VERSION` under the
+   owner credential. The current source requires migration 0016; its policy remains previous-app-incompatible
+   until the exact predecessor/history and runtime-role review gates are cleared.
 4. Role grant job idempotently creates any newly introduced login role when supplied its password, then
    assigns runtime DML, backup read-only, and operations-evidence privileges/defaults. The migration-0011 usage
    marker is the exception to broad runtime DML: runtime receives only `SELECT, INSERT`, while backup receives

@@ -32,6 +32,14 @@ incorrect, not an alternate accepted ledger. It came from a 65-character typo in
 (`7894877510e44…`; the real checksum is `789487751e44…`). `HubRecoveryEvidence` now recomputes the digest
 from the actual `server/migrations/0001`-`0009` files, so a reintroduced typo fails `test:unit`.
 No migration or restored ledger row is repaired by this change.
+Source migrations 0015 and 0016 are unapplied proposals outside this tooling's pinned boundary. A future
+restore whose exact released migration set includes 0016 must verify its named-modifier operation-version
+constraint, preserve v1 history, and treat any persisted v2 direct named-modifier operation as a rollback
+compatibility boundary ([ADR 0023](../adr/0023-typed-named-modifier-operations.md)) rather than assuming an
+older application can replay it.
+Restores of a 0016+ database must be validated with the protocol-7 application; a protocol-6 binary must not
+be pointed at a restored database containing v2 named-modifier rows or `_hubNamedModifierProtocolVersion: 2`
+documents.
 
 | Source surface | Bounded responsibility |
 |---|---|

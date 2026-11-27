@@ -234,7 +234,7 @@ describe("hub API client", () => {
 				headers: expect.objectContaining({
 					"x-csrf-token": "csrf-1",
 					"idempotency-key": "stable-key",
-					"x-hub-protocol-version": "6",
+					"x-hub-protocol-version": "7",
 				}),
 			}),
 		}));
@@ -314,7 +314,7 @@ describe("hub API client", () => {
 		expect(calls[2].path).toBe("/api/campaigns/campaign-1/characters/source-1/outgoing-actions");
 	});
 
-	it("uses protocol-6 multi-target proposal, invitation, finalization, and read routes", async () => {
+	it("uses current protocol headers for multi-target proposal, invitation, finalization, and read routes", async () => {
 		const calls = [];
 		const client = new HubApiClient({
 			fnFetch: async (path, opts = {}) => {
@@ -371,7 +371,7 @@ describe("hub API client", () => {
 			targetRefs: ["target-a", "target-b"],
 		});
 		for (const call of calls.slice(1, 5)) {
-			expect(call.opts.headers["x-hub-protocol-version"]).toBe("6");
+			expect(call.opts.headers["x-hub-protocol-version"]).toBe("7");
 		}
 	});
 
@@ -562,7 +562,7 @@ describe("hub API client", () => {
 		]);
 		for (const call of calls) {
 			expect(call.opts.method).toBe("POST");
-			expect(call.opts.headers["x-hub-protocol-version"]).toBe("6");
+			expect(call.opts.headers["x-hub-protocol-version"]).toBe("7");
 			expect(call.opts.headers).not.toHaveProperty("x-csrf-token");
 			expect(call.opts.headers).not.toHaveProperty("idempotency-key");
 		}

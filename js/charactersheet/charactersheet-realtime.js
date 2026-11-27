@@ -522,7 +522,9 @@ export class CharacterSheetRealtimeCoordinator {
 			return;
 		}
 
-		const routing = getCharacterOperationRouting(event);
+		const routing = getCharacterOperationRouting(event, {
+			isOwnerWriteContext: this._repository.isCharacterOwnerWriteContext?.({characterId: active.characterId}) === true,
+		});
 		if (!routing || (routing.characterId != null && routing.characterId !== active.characterId)) return;
 		// Event ids fence transport redelivery within one attachment. Stable operation-leg dedupe belongs to the
 		// repository, so a second envelope for the same leg can still advance durable history/cursor metadata.
@@ -550,7 +552,14 @@ export class CharacterSheetRealtimeCoordinator {
 				targetCharacterId: routing.targetCharacterId,
 				status: routing.status,
 				payload: routing.payload,
+				...(routing.isOwnerOnlyFallback ? {isAuthoritativeResult: true} : {}),
 			},
+			fnIsAuthorized: routing.isOwnerOnlyFallback
+				? () => this._repository.isCharacterOwnerWriteContext?.({characterId: active.characterId}) === true
+				: null,
+			fnOnSkipped: routing.isOwnerOnlyFallback
+				? () => active.operationKeys.delete(operationKey)
+				: null,
 		});
 	}
 
@@ -634,17 +643,26 @@ export class CharacterSheetRealtimeCoordinator {
 		});
 	}
 
-	_enqueue (active, {type, value}) {
+	_enqueue (active, {type, value, fnIsAuthorized = null, fnOnSkipped = null}) {
 		if (type === "semanticOperation") value = {...value, authorityGeneration: this._authorityGeneration};
 		void this._repository.pEnqueueRealtimeDelivery({
 			characterId: active.characterId,
 			fnDeliver: () => {
-				if (!this._isCurrent(active)) return false;
+				if (!this._isCurrent(active)) {
+					fnOnSkipped?.();
+					return false;
+				}
+				if (fnIsAuthorized && fnIsAuthorized() !== true) {
+					fnOnSkipped?.();
+					return false;
+				}
 				this._emit(type, value, {isThrowOnError: true});
 				return true;
 			},
 		}).catch(() => {
+			fnOnSkipped?.();
 			if (!this._isCurrent(active)) return;
+			if (fnIsAuthorized && fnIsAuthorized() !== true) return;
 			this._emit("deliveryError", {
 				characterId: active.characterId,
 				deliveryType: type,

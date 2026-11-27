@@ -11,6 +11,7 @@ import {
 	MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION,
 	MULTI_TARGET_OPERATIONS_TTL_SECONDS,
 	MULTI_TARGET_RESPONSE_TERMINAL_STATES,
+	isMultiTargetOperationsProtocolVersion,
 } from "../../js/hub/hub-multi-target-operations.js";
 
 export const MULTI_TARGET_COLLECTION_TTL_MS = MULTI_TARGET_OPERATIONS_COLLECTION_TTL_SECONDS * 1_000;
@@ -42,7 +43,7 @@ export function assertMultiTargetProtocol ({
 	contractVersion = MULTI_TARGET_OPERATIONS_CONTRACT_VERSION,
 }) {
 	if (
-		`${protocolVersion}` !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION
+		!isMultiTargetOperationsProtocolVersion(protocolVersion)
 		|| contractVersion !== MULTI_TARGET_OPERATIONS_CONTRACT_VERSION
 	) {
 		throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 6 is required.`, {status: 426});

@@ -17991,6 +17991,26 @@ class CharacterSheetPage {
 		return {total, parts, breakdownStr};
 	}
 
+	_rollNamedModifierDice (aggregated) {
+		const dice = aggregated?.bonusDice || [];
+		if (!dice.length) return null;
+		const martialArtsDie = this._state.getFeatureCalculations?.().martialArtsDie;
+		const parts = dice.map(die => {
+			const expression = die === "martial" ? martialArtsDie : die;
+			const canonicalExpression = typeof expression === "string" && /^d(?:4|6|8|10|12|20|100)$/.test(expression)
+				? `1${expression}`
+				: expression;
+			if (typeof canonicalExpression !== "string" || !/^(?:[1-9]|1[0-9]|20)d(?:4|6|8|10|12|20|100)$/.test(canonicalExpression)) {
+				throw new TypeError(`Unsupported named modifier bonus die.`);
+			}
+			return {dice: canonicalExpression, value: Renderer.dice.parseRandomise2(canonicalExpression)};
+		});
+		return {
+			total: parts.reduce((total, part) => total + part.value, 0),
+			breakdownStr: parts.map(part => `+ ${part.value} [${part.dice} modifier]`).join(" "),
+		};
+	}
+
 	/**
 	 * Get the mode label for display
 	 */
@@ -18086,8 +18106,8 @@ class CharacterSheetPage {
 				if (c.disadvantage) chips.push(`<span class="charsheet__cond-pick-chip charsheet__cond-pick-chip--dis">Disadvantage</span>`);
 				if (c.bonus) chips.push(`<span class="charsheet__cond-pick-chip">${c.bonus > 0 ? "+" : ""}${c.bonus}</span>`);
 				const chipHtml = chips.length ? chips.join(" ") : `<span class="ve-muted ve-small">applies</span>`;
-				const safeName = (c.name || "Conditional bonus").replace(/[<>]/g, "");
-				const safeCond = (c.conditional || "").replace(/[<>]/g, "");
+				const safeName = CharacterSheetClassUtils.escapeHtml(c.name || "Conditional bonus");
+				const safeCond = CharacterSheetClassUtils.escapeHtml(c.conditional || "");
 				return `
 					<label class="charsheet__cond-pick-row" data-idx="${i}">
 						<input type="checkbox" class="charsheet__cond-pick-cb" data-idx="${i}">
@@ -18828,7 +18848,9 @@ class CharacterSheetPage {
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
+		const modifierDice = this._rollNamedModifierDice(aggregated);
 		if (stateDice) total += stateDice.total;
+		if (modifierDice) total += modifierDice.total;
 
 		// Total floor (Indomitable Might). Applied AFTER every bonus, because RAW floors
 		// "your total for a Strength check", not the die and not the modifier.
@@ -18868,7 +18890,8 @@ class CharacterSheetPage {
 		const customBonusStr = customBonus !== 0 ? ` + ${customBonus} (custom)` : "";
 		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
 		const sourcesStr = aggregated.sources.length > 0 ? ` [${aggregated.sources.join(", ")}]` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "");
 
 		// Show animated dice if enabled
 		if (await this.pAnimateD20(rollResult) === false) return;
@@ -19002,11 +19025,15 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const total = effectiveRoll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const total = effectiveRoll + mod + aggregated.conditionalBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Bless's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
-		const totalFloor = this._applyTotalFloor(total + (stateDice ? stateDice.total : 0), aggregated.totalMinimum);
+		const modifierDice = this._rollNamedModifierDice(aggregated);
+		const totalFloor = this._applyTotalFloor(
+			total + (stateDice ? stateDice.total : 0) + (modifierDice ? modifierDice.total : 0),
+			aggregated.totalMinimum,
+		);
 		const totalWithDice = totalFloor.total;
 
 		// Thelemar crit visual cues
@@ -19049,7 +19076,8 @@ class CharacterSheetPage {
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
 		const sourcesStr = aggregated.sources.length > 0 ? ` [${aggregated.sources.join(", ")}]` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "");
 
 		// Show animated dice if enabled
 		if (await this.pAnimateD20(rollResult) === false) return;
@@ -19327,7 +19355,7 @@ class CharacterSheetPage {
 		const checkType = `check:${skillAbility}`;
 
 		// Probe both pools for conditional opt-ins.
-		const skillProbe = this._state.aggregateModifiers(skillType);
+		const skillProbe = this._state.aggregateModifiers(skillType, {skillAbilityOverride: skillAbility});
 		const checkProbe = this._state.aggregateModifiers(checkType);
 		const mergedAvailable = [];
 		const seenIds = new Set();
@@ -19350,14 +19378,18 @@ class CharacterSheetPage {
 			appliedConditionals = picked.applied;
 		}
 		const aggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(skillType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(skillType, {appliedConditionalIds, skillAbilityOverride: skillAbility})
 			: skillProbe;
-		const checkAggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(checkType, {appliedConditionalIds})
-			: checkProbe;
+		const checkAggregated = this._state.aggregateModifiers(checkType, {
+			appliedConditionalIds,
+			excludedModifierIds: new Set(aggregated.modifierIds || []),
+		});
 
 		// Check for advantage/disadvantage from skill and check modifiers
-		const advState = this._state.getAdvantageState?.(`skill:${skillKey}`, {appliedConditionalIds});
+		const advState = this._state.getAdvantageState?.(`skill:${skillKey}`, {
+			appliedConditionalIds,
+			skillAbilityOverride: skillAbility,
+		});
 		const hasAdvantage = advState?.advantage || aggregated.advantage || checkAggregated.advantage;
 		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || checkAggregated.disadvantage;
 
@@ -19408,16 +19440,20 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const total = effectiveRoll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const conditionalSkillBonus = aggregated.conditionalBonus + checkAggregated.conditionalBonus;
+		const total = effectiveRoll + mod + conditionalSkillBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total. Match against the
 		// underlying ability check so generic "check" buffs apply to skills.
 		const stateDice = this._rollStateDiceBonuses(checkType);
+		const modifierDice = this._rollNamedModifierDice(aggregated);
+		const checkModifierDice = this._rollNamedModifierDice(checkAggregated);
 		const maneuverBonus = this._combat?.consumeBattleMasterCheckBonus?.(`check:${overrideAbility || skillAbility}:${skillKey}`);
 		// Total floor (Indomitable Might). A Strength skill check IS a Strength check, so the
 		// floor arrives on `checkAggregated` (`check:str`) rather than the skill aggregate.
 		const totalFloor = this._applyTotalFloor(
-			total + (stateDice ? stateDice.total : 0) + (maneuverBonus?.roll || 0),
+			total + (stateDice ? stateDice.total : 0) + (modifierDice ? modifierDice.total : 0)
+				+ (checkModifierDice ? checkModifierDice.total : 0) + (maneuverBonus?.roll || 0),
 			checkAggregated.totalMinimum,
 		);
 		const totalWithDice = totalFloor.total;
@@ -19469,7 +19505,9 @@ class CharacterSheetPage {
 		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
 		const allSources = [...aggregated.sources, ...checkAggregated.sources.filter(s => !aggregated.sources.includes(s))];
 		const sourcesStr = allSources.length > 0 ? ` [${allSources.join(", ")}]` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
+			+ (checkModifierDice ? ` ${checkModifierDice.breakdownStr}` : "");
 
 		// Show animated dice if enabled
 		if (await this.pAnimateD20(rollResult) === false) return;
@@ -19622,18 +19660,37 @@ class CharacterSheetPage {
 	async _rollInitiative (event) {
 		const mod = this._state.getInitiative();
 		const exhaustionPenalty = this._getExhaustionPenalty();
+		const probe = this._state.aggregateModifiers("initiative");
+		let appliedConditionals = [];
+		let appliedConditionalIds = new Set();
+		if (probe.conditionalsAvailable?.length) {
+			const picked = await this._pPickConditionalModifiers({
+				rollLabel: "Initiative",
+				conditionalsAvailable: probe.conditionalsAvailable,
+			});
+			if (picked.cancelled) return;
+			appliedConditionals = picked.applied;
+			appliedConditionalIds = picked.appliedConditionalIds;
+		}
+		const aggregated = appliedConditionalIds.size
+			? this._state.aggregateModifiers("initiative", {appliedConditionalIds})
+			: probe;
 		// Initiative advantage/disadvantage from the modifier pipeline (custom items granting
 		// "advantage on initiative", Feral Instinct, active states, …). Previously dropped here —
 		// only the numeric bonus reached the roll (Bug #4). getInitiativeRollMode() resolves the
 		// cancel-aware adv/dis state; event keys still combine via _rollD20.
 		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
-		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const hasAdvantage = initMode.advantage || aggregated.advantage;
+		const hasDisadvantage = initMode.disadvantage || aggregated.disadvantage;
+		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const effectiveRoll = Math.max(rollResult.roll, aggregated.minimum ?? 0);
+		const total = effectiveRoll + mod + aggregated.conditionalBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses("initiative");
+		const modifierDice = this._rollNamedModifierDice(aggregated);
 		const maneuverBonus = this._combat?.consumeBattleMasterCheckBonus?.("initiative");
-		const totalWithDice = total + (stateDice ? stateDice.total : 0) + (maneuverBonus?.roll || 0);
+		const totalWithDice = total + (stateDice ? stateDice.total : 0) + (modifierDice ? modifierDice.total : 0) + (maneuverBonus?.roll || 0);
 
 		// Thelemar crit visual cues
 		let resultClass = "";
@@ -19648,7 +19705,13 @@ class CharacterSheetPage {
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : "");
+		if (effectiveRoll !== rollResult.roll) {
+			resultNote = resultNote
+				? `${resultNote} | Minimum ${effectiveRoll} applied (rolled ${rollResult.roll})`
+				: `Minimum ${effectiveRoll} applied (rolled ${rollResult.roll})`;
+		}
 		if (await this.pAnimateD20(rollResult) === false) return;
 		this._showDiceResult(
 			`Initiative${this._getModeLabel(rollResult.mode)}`,
@@ -19718,7 +19781,7 @@ class CharacterSheetPage {
 		// modifiers via the existing attack-building pipeline). Avoids double-
 		// counting registry mods while still letting players opt in to e.g.
 		// "+2 to attacks against frightened creatures".
-		const conditionalAttackBonus = appliedConditionals.reduce((acc, c) => acc + (c.bonus || 0), 0);
+		const conditionalAttackBonus = aggregated.conditionalBonus;
 		// Bladesong: while active, a weapon attack/damage roll uses MAX(weapon mod,
 		// INT). The weapon's normal mod is already baked into attack.attackBonus /
 		// attack.damage, so add only the (additive, never-baked-in) Bladesong delta.
@@ -19727,7 +19790,8 @@ class CharacterSheetPage {
 
 		// Buff dice (e.g. Bless's 1d4) rolled into the attack total.
 		const stateDice = this._rollStateDiceBonuses(attackType);
-		const attackTotalWithDice = attackTotal + (stateDice ? stateDice.total : 0);
+		const modifierDice = this._rollNamedModifierDice(aggregated);
+		const attackTotalWithDice = attackTotal + (stateDice ? stateDice.total : 0) + (modifierDice ? modifierDice.total : 0);
 
 		// Check for crit/fumble
 		let resultClass = "";
@@ -19768,7 +19832,8 @@ class CharacterSheetPage {
 		const rageDamageStr = rageDamage > 0 ? ` + ${rageDamage} (rage)` : "";
 		const stateDamageStr = stateBonusDamage > 0 ? ` + ${stateBonusDamage} (states)` : "";
 		const bladesongDamageStr = bladesongBonus > 0 ? ` + ${bladesongBonus} (Bladesong INT)` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "");
 
 		if (await this.pAnimateD20(rollResult) === false) return;
 		this._showDiceResult(
@@ -22500,16 +22565,20 @@ class CharacterSheetPage {
 				}
 
 				const effectsStr = effects.length ? effects.join(" ") : `<span class="ve-muted">+0</span>`;
+				const safeName = CharacterSheetClassUtils.escapeHtml(mod.name || "");
+				const safeTypeLabel = CharacterSheetClassUtils.escapeHtml(typeLabel);
+				const safeNote = CharacterSheetClassUtils.escapeHtml(mod.note || "");
+				const safeConditional = CharacterSheetClassUtils.escapeHtml(mod.conditional || "");
 
 				const rowEl = ee`<div class="charsheet__modifier-row ${mod.enabled ? "" : "charsheet__modifier-row--disabled"}">
 					<div class="charsheet__modifier-toggle">
 						<input type="checkbox" ${mod.enabled ? "checked" : ""} title="Enable/disable this modifier">
 					</div>
 					<div class="charsheet__modifier-info">
-						<div class="charsheet__modifier-name">${mod.name}</div>
-						<div class="charsheet__modifier-type ve-small ve-muted">${typeLabel}</div>
-						${mod.note ? `<div class="charsheet__modifier-note ve-small ve-muted">${mod.note}</div>` : ""}
-						${mod.conditional ? `<div class="charsheet__modifier-conditional ve-small ve-muted">⚡ ${mod.conditional}</div>` : ""}
+						<div class="charsheet__modifier-name">${safeName}</div>
+						<div class="charsheet__modifier-type ve-small ve-muted">${safeTypeLabel}</div>
+						${mod.note ? `<div class="charsheet__modifier-note ve-small ve-muted">${safeNote}</div>` : ""}
+						${mod.conditional ? `<div class="charsheet__modifier-conditional ve-small ve-muted">⚡ ${safeConditional}</div>` : ""}
 					</div>
 					<div class="charsheet__modifier-effects">${effectsStr}</div>
 					<div class="charsheet__modifier-actions">
@@ -22535,9 +22604,10 @@ class CharacterSheetPage {
 				// Delete handler
 				rowEl.querySelector(".charsheet__modifier-delete").addEventListener("click", async () => {
 					if (!isCurrentOwner()) return;
+					const safeName = CharacterSheetClassUtils.escapeHtml(mod.name || "");
 					const doDelete = await InputUiUtil.pGetUserBoolean({
 						title: "Remove Modifier",
-						htmlDescription: `<p>Remove "${mod.name}" modifier?</p>`,
+						htmlDescription: `<p>Remove "${safeName}" modifier?</p>`,
 						textYes: "Remove",
 						textNo: "Cancel",
 					});

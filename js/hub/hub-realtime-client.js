@@ -335,6 +335,17 @@ export class HubRealtimeClient {
 			(context?.socket || this._socket)?.close(4000, "Replay failed");
 			return;
 		}
+		if (message.type === "protocol_update_required") {
+			this._shouldReconnect = false;
+			this._emit("error", {
+				type: "error",
+				code: "PROTOCOL_UPDATE_REQUIRED",
+				protocolVersion: message.protocolVersion,
+			});
+			this._setConnectionState("update_required", {protocolVersion: message.protocolVersion});
+			(context?.socket || this._socket)?.close(4001, "Protocol update required");
+			return;
+		}
 		this._emit(message.type, message);
 	}
 

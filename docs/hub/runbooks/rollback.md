@@ -77,6 +77,18 @@ event foreign keys. Application rollback leaves them in place; do not drop the i
 or change foreign-key protections to speed cleanup. The index-only expansion does not change the migration-0011
 usage-marker decision below.
 
+Migration 0016 admits only the direct named-modifier v2 family while retaining v1 rows and peer/source-cost/
+multi-target shapes. It is conservatively marked previous-app-incompatible. Do not reverse the version
+constraint or assume that an older application can read v2 history. Before selecting an older rollback target,
+prove that no v2 operation rows/events remain or choose an exact bridge that understands v2 normalization and
+operation-aware Sheet reconciliation. This source contract is not evidence that migration 0016 was applied or
+that any predecessor binary has passed that proof.
+
+After a protocol-7 (migration 0016) release, the only qualified fallback is the protocol-7
+named-modifier-v2-aware fallback recorded in `qualified-fallback.json`; never fall back to a protocol-6
+tag/image (not qualified to read persisted v2 named-modifier history). Migration 0016 is
+`previousAppCompatible: false`, so application rollback to a protocol-6 release is unavailable once applied.
+
 For the later M/qualified-image profile, migration 0011 is previous-app-compatible only before use. A true
 pre-0011 rollback requires the preflight above to pass with an absent marker and zero normalized history. Once
 `hub.semantic_multi_target_usage` exists, the

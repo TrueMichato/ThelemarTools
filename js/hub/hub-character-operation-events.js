@@ -1,5 +1,6 @@
 import {getPendingEffectPresentation} from "./hub-effect-presentation.js";
 import {getMultiTargetOperationRouting} from "./hub-multi-target-operations.js";
+import {isSupportedSemanticOperation} from "./hub-semantic-operations.js";
 
 export const CHARACTER_OPERATION_EVENT_TYPES = Object.freeze([
 	"character.operation.proposed",
@@ -35,7 +36,7 @@ export function getOperationLegKey ({operationId, leg, legId = null}) {
 	return `${operationId}/${leg}${legId ? `/${legId}` : ""}`;
 }
 
-export function getCharacterOperationRouting (event) {
+export function getCharacterOperationRouting (event, {isOwnerWriteContext = false} = {}) {
 	if (event?.type?.startsWith("character.multi_operation.")) return getMultiTargetOperationRouting(event);
 	if (!CHARACTER_OPERATION_EVENT_TYPE_SET.has(event?.type)) return null;
 
@@ -84,7 +85,6 @@ export function getCharacterOperationRouting (event) {
 			|| !operation.operationId
 			|| typeof operation.kind !== "string"
 			|| !operation.kind
-			|| operation.version !== 1
 			|| typeof operation.targetCharacterId !== "string"
 			|| !operation.targetCharacterId
 			|| !_isRecord(operation.arguments)
@@ -92,6 +92,31 @@ export function getCharacterOperationRouting (event) {
 			|| event.aggregateRevision !== event.payload?.resultingCharacterRevision
 			|| (leg === CHARACTER_OPERATION_LEGS.COMBINED && !_isRecord(event.payload?.sourceCost))
 		) return null;
+		if (!isSupportedSemanticOperation(operation)) {
+			if (isOwnerWriteContext !== true) return null;
+			const operationLegKey = getOperationLegKey({operationId: operation.operationId, leg});
+			return {
+				characterId: operation.targetCharacterId,
+				leg,
+				operationId: operation.operationId,
+				operationLegKey,
+				payload: {
+					leg,
+					// Preserve only enough identity to trigger the owner's existing fail-closed validator.
+					operation: {
+						operationId: operation.operationId,
+						kind: "__unsupported_semantic_operation__",
+						targetCharacterId: operation.targetCharacterId,
+						arguments: {},
+					},
+					resultingCharacterRevision: event.payload.resultingCharacterRevision,
+					...(event.payload.changed === false ? {changed: false} : {}),
+				},
+				targetCharacterId: operation.targetCharacterId,
+				status: "applied",
+				isOwnerOnlyFallback: true,
+			};
+		}
 		const operationLegKey = getOperationLegKey({operationId: operation.operationId, leg});
 		return {
 			characterId: operation.targetCharacterId,

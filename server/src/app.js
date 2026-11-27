@@ -51,7 +51,12 @@ import {
 	getPublicExternalIdentity,
 	normalizeIdentityRetentionRequiredProviders,
 } from "./account-identities.js";
-import {HUB_PROTOCOL_VERSION} from "../../js/hub/hub-capabilities.js";
+import {
+	HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
+	HUB_PROTOCOL_6_VERSION,
+	HUB_PROTOCOL_VERSION,
+} from "../../js/hub/hub-capabilities.js";
+import {SEMANTIC_MODIFIER_TYPES} from "../../js/hub/hub-semantic-operations.js";
 import crypto from "node:crypto";
 
 const {normalizeIP} = rateLimit;
@@ -61,11 +66,13 @@ const OAUTH_COOKIE_PREFIX = `${OAUTH_COOKIE}-`;
 const INVITE_ADMISSION_CAPABILITY = "auth.invite_admission.v1";
 const HUB_LEGACY_PROTOCOL_VERSION = "3";
 const HUB_PROTOCOL_5_VERSION = "5";
+const HUB_PROTOCOL_7_VERSION = HUB_PROTOCOL_VERSION;
 const SUPPORTED_HUB_PROTOCOL_VERSIONS = new Set([
 	HUB_LEGACY_PROTOCOL_VERSION,
 	PEER_SOURCE_COSTS_PROTOCOL_VERSION,
 	HUB_PROTOCOL_5_VERSION,
-	HUB_PROTOCOL_VERSION,
+	HUB_PROTOCOL_6_VERSION,
+	HUB_PROTOCOL_7_VERSION,
 ]);
 const SAFE_ITEM_SUMMARY_KEYS = new Set(SAFE_ITEM_SUMMARY_FIELDS);
 const getProtocolCompatiblePendingActions = ({actions, protocolVersion}) => {
@@ -478,10 +485,10 @@ export async function createHubApp ({
 	const requirePeerSourceCostsProtocol = async (request, reply) => {
 		const auth = await pGetAuth(request);
 		if (!auth) return reply.code(401).send({error: "AUTH_REQUIRED"});
-		if (![PEER_SOURCE_COSTS_PROTOCOL_VERSION, HUB_PROTOCOL_5_VERSION, HUB_PROTOCOL_VERSION].includes(request.headers["x-hub-protocol-version"])) {
+		if (![PEER_SOURCE_COSTS_PROTOCOL_VERSION, HUB_PROTOCOL_5_VERSION, HUB_PROTOCOL_6_VERSION, HUB_PROTOCOL_VERSION].includes(request.headers["x-hub-protocol-version"])) {
 			return reply.code(426).send({
 				error: "PROTOCOL_UPDATE_REQUIRED",
-				protocolVersion: HUB_PROTOCOL_VERSION,
+				protocolVersion: PEER_SOURCE_COSTS_PROTOCOL_VERSION,
 			});
 		}
 	};
@@ -489,10 +496,10 @@ export async function createHubApp ({
 	const requireMultiTargetProtocol = async (request, reply) => {
 		const auth = await pGetAuth(request);
 		if (!auth) return reply.code(401).send({error: "AUTH_REQUIRED"});
-		if (request.headers["x-hub-protocol-version"] !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION) {
+		if (![MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.headers["x-hub-protocol-version"])) {
 			return reply.code(426).send({
 				error: "PROTOCOL_UPDATE_REQUIRED",
-				protocolVersion: HUB_PROTOCOL_VERSION,
+				protocolVersion: MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION,
 			});
 		}
 	};
@@ -509,9 +516,11 @@ export async function createHubApp ({
 			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_VERSION});
 		}
 	};
+	// Protocol 6 introduced the provider-label consent envelope; protocol 7 keeps it unchanged.
+	const isProviderLabelProtocol = request => [HUB_PROTOCOL_6_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.headers["x-hub-protocol-version"]);
 	const requireCurrentProtocolVersion = async (request, reply) => {
-		if (request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION) return;
-		return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_VERSION});
+		if (isProviderLabelProtocol(request)) return;
+		return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_6_VERSION});
 	};
 	const multiTargetRateWindows = new Map();
 	const requireMultiTargetMutation = ({accountLimit, campaignLimit}) => async (request, reply) => {
@@ -622,9 +631,33 @@ export async function createHubApp ({
 			if (!hasOnlyKeys(body.operation, new Set(["kind", "version", "arguments"]))) {
 				return reply.code(400).send({error: "INVALID_REQUEST"});
 			}
-			if (!hasOnlyKeys(body.operation.arguments, new Set(["amount", "condition", "level"]))) {
+			const allowedArgumentKeys = body.operation.version === 2
+				? {
+					"named_modifier.add": ["modifier"],
+					"named_modifier.update": ["modifierId", "updates"],
+					"named_modifier.remove": ["modifierId"],
+				}[body.operation.kind] || []
+				: ["amount", "condition", "level"];
+			if (!hasOnlyKeys(body.operation.arguments, new Set(allowedArgumentKeys))) {
 				return reply.code(400).send({error: "INVALID_REQUEST"});
 			}
+			const modifierFields = new Set([
+				"name", "type", "value", "note", "enabled", "conditional", "duration",
+				"advantage", "disadvantage", "setMinimum", "bonusDie", "perLevel",
+				"proficiencyBonus", "halfProficiency", "abilityMod",
+			]);
+			if (
+				body.operation.kind === "named_modifier.add"
+				&& body.operation.version === 2
+				&& body.operation.arguments?.modifier != null
+				&& !hasOnlyKeys(body.operation.arguments.modifier, modifierFields)
+			) return reply.code(400).send({error: "INVALID_REQUEST"});
+			if (
+				body.operation.kind === "named_modifier.update"
+				&& body.operation.version === 2
+				&& body.operation.arguments?.updates != null
+				&& !hasOnlyKeys(body.operation.arguments.updates, modifierFields)
+			) return reply.code(400).send({error: "INVALID_REQUEST"});
 			if (
 				body.operation.arguments.condition != null
 				&& !hasOnlyKeys(body.operation.arguments.condition, new Set(["name", "source"]))
@@ -714,7 +747,7 @@ export async function createHubApp ({
 			campaignId: request.params.campaignId,
 		});
 		if (!membership) return reply.code(404).send({error: "CAMPAIGN_NOT_FOUND"});
-		if (![PEER_SOURCE_COSTS_PROTOCOL_VERSION, HUB_PROTOCOL_5_VERSION, HUB_PROTOCOL_VERSION].includes(request.query.v)) {
+		if (![PEER_SOURCE_COSTS_PROTOCOL_VERSION, HUB_PROTOCOL_5_VERSION, HUB_PROTOCOL_6_VERSION, HUB_PROTOCOL_VERSION].includes(request.query.v)) {
 			const [capability, isProtocol4History] = await Promise.all([
 				store.pGetPeerSourceCostsCapability?.({
 					accountId: auth.account.id,
@@ -725,11 +758,11 @@ export async function createHubApp ({
 			if (capability?.enabled || isProtocol4History) {
 				return reply.code(426).send({
 					error: "PROTOCOL_UPDATE_REQUIRED",
-					protocolVersion: HUB_PROTOCOL_VERSION,
+					protocolVersion: PEER_SOURCE_COSTS_PROTOCOL_VERSION,
 				});
 			}
 		}
-		if (request.query.v !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION) {
+		if (![MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.query.v)) {
 			const [capability, isProtocol6History] = await Promise.all([
 				store.pGetMultiTargetOperationsCapability?.({
 					accountId: auth.account.id,
@@ -740,7 +773,7 @@ export async function createHubApp ({
 			if (capability?.enabled || isProtocol6History) {
 				return reply.code(426).send({
 					error: "PROTOCOL_UPDATE_REQUIRED",
-					protocolVersion: HUB_PROTOCOL_VERSION,
+					protocolVersion: MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION,
 				});
 			}
 		}
@@ -781,6 +814,7 @@ export async function createHubApp ({
 		appVersion: process.env.npm_package_version || null,
 		capabilities: [
 			HUB_CAPABILITY_ROLL_HISTORY,
+			HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
 			AUTH_PROVIDER_REGISTRY_CAPABILITY,
 			ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 			...(config.isInviteAccountAdmissionEnabled ? [INVITE_ADMISSION_CAPABILITY] : []),
@@ -807,8 +841,8 @@ export async function createHubApp ({
 		},
 	}, async (request, reply) => {
 		if (request.headers.origin !== config.appOrigin) return reply.code(403).send({error: "INVALID_ORIGIN"});
-		if (request.headers["x-hub-protocol-version"] !== HUB_PROTOCOL_VERSION) {
-			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_VERSION});
+		if (![HUB_PROTOCOL_6_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.headers["x-hub-protocol-version"])) {
+			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_6_VERSION});
 		}
 		const provider = providerRegistry.getAvailableProviders()
 			.find(it => it.slug === request.body.provider);
@@ -875,8 +909,8 @@ export async function createHubApp ({
 		},
 	}, async (request, reply) => {
 		if (request.headers.origin !== config.appOrigin) return reply.code(403).send({error: "INVALID_ORIGIN"});
-		if (request.headers["x-hub-protocol-version"] !== HUB_PROTOCOL_VERSION) {
-			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_VERSION});
+		if (![HUB_PROTOCOL_6_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.headers["x-hub-protocol-version"])) {
+			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_6_VERSION});
 		}
 		const provider = providerRegistry.getAvailableProviders()
 			.find(it => it.slug === request.body.provider);
@@ -1609,7 +1643,7 @@ export async function createHubApp ({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
 			providerMetadata: providerLabelMetadata,
-			isProviderLabelProjectionEnabled: request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION,
+			isProviderLabelProjectionEnabled: isProviderLabelProtocol(request),
 		}),
 	}));
 
@@ -1726,7 +1760,7 @@ export async function createHubApp ({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
 		});
-		const isCurrentProtocol = request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION;
+		const isCurrentProtocol = isProviderLabelProtocol(request);
 		return {
 			context: {
 				...context,
@@ -1768,6 +1802,7 @@ export async function createHubApp ({
 	}, async request => store.pListCampaignCharacterProjections({
 		accountId: request.hubAuth.account.id,
 		campaignId: request.params.campaignId,
+		protocolVersion: request.headers["x-hub-protocol-version"],
 	}));
 
 	app.get("/api/campaigns/:campaignId/snapshot", {
@@ -1785,7 +1820,8 @@ export async function createHubApp ({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
 			providerMetadata: providerLabelMetadata,
-			isProviderLabelProjectionEnabled: request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION,
+			isProviderLabelProjectionEnabled: isProviderLabelProtocol(request),
+			protocolVersion: request.headers["x-hub-protocol-version"],
 		}),
 	}));
 
@@ -1812,7 +1848,7 @@ export async function createHubApp ({
 		if (request.query.afterSequence != null && request.query.beforeSequence != null) {
 			throw new HubStoreError("INVALID_EVENT_CURSOR", "Only one event cursor may be supplied.", {status: 400});
 		}
-		if (request.headers["x-hub-protocol-version"] !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION) {
+		if (![MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION, HUB_PROTOCOL_7_VERSION].includes(request.headers["x-hub-protocol-version"])) {
 			const [capability, isProtocol6History] = await Promise.all([
 				store.pGetMultiTargetOperationsCapability?.({
 					accountId: request.hubAuth.account.id,
@@ -1830,6 +1866,16 @@ export async function createHubApp ({
 			afterSequence: request.query.afterSequence,
 			beforeSequence: request.query.beforeSequence,
 			limit: request.query.limit,
+		}).then(page => {
+			if (
+				request.headers["x-hub-protocol-version"] !== HUB_PROTOCOL_7_VERSION
+				&& page.events.some(event => event.type === "character.operation.applied"
+					&& event.payload?.operation?.version === 2
+					&& event.payload.operation.kind?.startsWith("named_modifier."))
+			) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier history.`, {status: 426});
+			}
+			return page;
 		});
 	});
 
@@ -2207,26 +2253,125 @@ export async function createHubApp ({
 						required: ["kind", "version", "arguments"],
 						additionalProperties: false,
 						properties: {
-							kind: {type: "string", enum: ["hp.damage", "hp.heal", "condition.add", "condition.remove", "spell_slot.spend", "spell_slot.restore"]},
-							version: {type: "integer", const: 1},
-							arguments: {
-								type: "object",
-								additionalProperties: false,
+							kind: {
+								type: "string",
+								enum: [
+									"hp.damage", "hp.heal", "condition.add", "condition.remove",
+									"spell_slot.spend", "spell_slot.restore",
+									"named_modifier.add", "named_modifier.update", "named_modifier.remove",
+								],
+							},
+							version: {type: "integer", enum: [1, 2]},
+							arguments: {type: "object"},
+						},
+						oneOf: [
+							{
 								properties: {
-									amount: {type: "number", exclusiveMinimum: 0},
-									condition: {
+									kind: {type: "string", enum: ["hp.damage", "hp.heal", "condition.add", "condition.remove", "spell_slot.spend", "spell_slot.restore"]},
+									version: {type: "integer", const: 1},
+									arguments: {
 										type: "object",
-										required: ["name", "source"],
 										additionalProperties: false,
 										properties: {
-											name: {type: "string", minLength: 1, maxLength: 100},
-											source: {type: "string", minLength: 1, maxLength: 30},
+											amount: {type: "number", exclusiveMinimum: 0},
+											condition: {
+												type: "object",
+												required: ["name", "source"],
+												additionalProperties: false,
+												properties: {
+													name: {type: "string", minLength: 1, maxLength: 100},
+													source: {type: "string", minLength: 1, maxLength: 30},
+												},
+											},
+											level: {type: "integer", minimum: 1, maximum: 9},
 										},
 									},
-									level: {type: "integer", minimum: 1, maximum: 9},
 								},
 							},
-						},
+							{
+								properties: {
+									kind: {type: "string", const: "named_modifier.add"},
+									version: {type: "integer", const: 2},
+									arguments: {
+										type: "object",
+										required: ["modifier"],
+										additionalProperties: false,
+										properties: {
+											modifier: {
+												type: "object",
+												required: ["name", "type", "value"],
+												additionalProperties: false,
+												properties: {
+													name: {type: "string", minLength: 1, maxLength: 100},
+													type: {type: "string", enum: SEMANTIC_MODIFIER_TYPES},
+													value: {type: "number", minimum: -1000, maximum: 1000},
+													note: {type: ["string", "null"], maxLength: 500},
+													enabled: {type: "boolean"},
+													conditional: {type: ["string", "null"], maxLength: 200},
+													duration: {type: ["string", "null"], maxLength: 200},
+													advantage: {type: "boolean"},
+													disadvantage: {type: "boolean"},
+													setMinimum: {type: "number", minimum: -1000, maximum: 1000},
+													bonusDie: {type: "string", maxLength: 40},
+													perLevel: {type: "boolean"},
+													proficiencyBonus: {type: "boolean"},
+													halfProficiency: {type: "boolean"},
+													abilityMod: {type: "string", enum: ["str", "dex", "con", "int", "wis", "cha"]},
+												},
+											},
+										},
+									},
+								},
+							},
+							{
+								properties: {
+									kind: {type: "string", const: "named_modifier.update"},
+									version: {type: "integer", const: 2},
+									arguments: {
+										type: "object",
+										required: ["modifierId", "updates"],
+										additionalProperties: false,
+										properties: {
+											modifierId: {type: "string", minLength: 1, maxLength: 100},
+											updates: {
+												type: "object",
+												minProperties: 1,
+												additionalProperties: false,
+												properties: {
+													name: {type: "string", minLength: 1, maxLength: 100},
+													type: {type: "string", enum: SEMANTIC_MODIFIER_TYPES},
+													value: {type: "number", minimum: -1000, maximum: 1000},
+													note: {type: ["string", "null"], maxLength: 500},
+													enabled: {type: "boolean"},
+													conditional: {type: ["string", "null"], maxLength: 200},
+													duration: {type: ["string", "null"], maxLength: 200},
+													advantage: {type: "boolean"},
+													disadvantage: {type: "boolean"},
+													setMinimum: {type: ["number", "null"], minimum: -1000, maximum: 1000},
+													bonusDie: {type: ["string", "null"], maxLength: 40},
+													perLevel: {type: "boolean"},
+													proficiencyBonus: {type: "boolean"},
+													halfProficiency: {type: "boolean"},
+													abilityMod: {type: ["string", "null"], enum: ["str", "dex", "con", "int", "wis", "cha", null]},
+												},
+											},
+										},
+									},
+								},
+							},
+							{
+								properties: {
+									kind: {type: "string", const: "named_modifier.remove"},
+									version: {type: "integer", const: 2},
+									arguments: {
+										type: "object",
+										required: ["modifierId"],
+										additionalProperties: false,
+										properties: {modifierId: {type: "string", minLength: 1, maxLength: 100}},
+									},
+								},
+							},
+						],
 					},
 					sourceCharacterId: {type: "string", format: "uuid"},
 					sourceEntity: {
@@ -2278,6 +2423,13 @@ export async function createHubApp ({
 		},
 	}, async (request, reply) => {
 		reply.header("Cache-Control", "no-store");
+		if (request.body.operation?.version === 2) {
+			const isNamedModifier = request.body.operation.kind?.startsWith("named_modifier.");
+			const requiredProtocolVersion = isNamedModifier ? HUB_PROTOCOL_7_VERSION : HUB_PROTOCOL_6_VERSION;
+			if (request.headers["x-hub-protocol-version"] !== requiredProtocolVersion) {
+				return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: requiredProtocolVersion});
+			}
+		}
 		const command = getSemanticCommand(request);
 		const created = await store.pCreateStructuredAction({
 			accountId: request.hubAuth.account.id,
@@ -2971,6 +3123,7 @@ export async function createHubApp ({
 		characters: await store.pListCharacters({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.query?.campaignId || null,
+			protocolVersion: request.headers["x-hub-protocol-version"],
 		}),
 	}));
 
@@ -2991,6 +3144,12 @@ export async function createHubApp ({
 			},
 		},
 	}, async (request, reply) => {
+		if (
+			request.headers["x-hub-protocol-version"] !== HUB_PROTOCOL_7_VERSION
+			&& request.body.data?._hubNamedModifierProtocolVersion === 2
+		) {
+			return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: HUB_PROTOCOL_7_VERSION});
+		}
 		const created = await store.pCreateCharacter({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.body.campaignId || null,
@@ -3018,6 +3177,7 @@ export async function createHubApp ({
 		projection: await store.pGetCharacter({
 			accountId: request.hubAuth.account.id,
 			characterId: request.params.characterId,
+			protocolVersion: request.headers["x-hub-protocol-version"],
 		}),
 	}));
 
@@ -3093,6 +3253,7 @@ export async function createHubApp ({
 			sessionId: request.hubAuth.session.id,
 			characterId: request.params.characterId,
 			isTakeover: !!request.body?.takeover,
+			protocolVersion: request.headers["x-hub-protocol-version"],
 		}),
 	}));
 

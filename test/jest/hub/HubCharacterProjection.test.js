@@ -190,6 +190,16 @@ describe("authorization-scoped character projections", () => {
 			});
 			expect(shared.data.hp).toEqual({current: 30, max: 44, temp: 5, effectiveMax: 54});
 
+			const legacy = computePeerProfile({
+				character: getCharacter({
+					data: getCharacterData({
+						classes: [{name: "Fighter", level: 1, source: "PHB"}],
+						hp: {current: 20, max: 25, temp: 0},
+					}),
+				}),
+			});
+			expect(legacy.data.hp).toEqual({current: 20, max: 25, temp: 0, effectiveMax: 25});
+
 			// A policy that withholds the maximum must not leak it back through the derived value.
 			const replaced = computePeerProfile({
 				character: getCharacter({
@@ -205,6 +215,22 @@ describe("authorization-scoped character projections", () => {
 				character: getCharacter({data: getCharacterData({hp: {current: 30, effectiveMax: 54}})}),
 			});
 			expect(orphaned.data.hp?.effectiveMax).toBeUndefined();
+		});
+
+		it("preserves authoritative fractional HP while transient states are stripped for baseline stats", () => {
+			const data = getCharacterData({
+				classes: [{name: "Wizard", level: 1, source: "PHB"}],
+				hp: {current: 8.5, max: 0, temp: 0, effectiveMax: 16.5},
+				activeStates: [{
+					id: "aid-state",
+					name: "Aid",
+					active: true,
+					customEffects: [{type: "hpMaxIncrease", value: 10.5}],
+				}],
+			});
+			const viewModel = buildCharacterViewModel(data, {expectedBasis: BASIS});
+
+			expect(viewModel.hp).toEqual({current: 8.5, max: 0, temp: 0, effectiveMax: 16.5});
 		});
 
 		it("rejects invalid presets, fields, modes, and replacement values", () => {

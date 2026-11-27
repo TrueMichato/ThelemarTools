@@ -57,6 +57,7 @@ const makeAppliedEvent = ({
 	args = {amount: 4},
 	targetCharacterId = "character-1",
 	leg = null,
+	changed = null,
 } = {}) => ({
 	id,
 	campaignId: "campaign-1",
@@ -69,6 +70,7 @@ const makeAppliedEvent = ({
 		...(leg ? {leg} : {}),
 		operation: {operationId, kind, version: 1, targetCharacterId, arguments: args},
 		resultingCharacterRevision: revision,
+		...(changed == null ? {} : {changed}),
 	},
 });
 
@@ -2319,9 +2321,10 @@ describe("Live campaign effects on an open Character Sheet", () => {
 		expect(hubEffects.onApplied).not.toHaveBeenCalled();
 	});
 
-	it("rejects an operation kind outside the closed catalog and pauses saving", async () => {
+	it.each([true, false])("rejects an operation kind outside the closed catalog and pauses saving (changed=%s)", async changed => {
 		const {clients, hubEffects, repository, state, toasts} = await pMakeHarness();
-		clients[0].emit("event", makeAppliedEvent({kind: "hp.adjust", args: {amount: 4}}));
+		const eventId = `unknown-operation-${changed}`;
+		clients[0].emit("event", makeAppliedEvent({id: eventId, kind: "hp.adjust", args: {amount: 4}, changed}));
 		await pFlush();
 
 		expect(state.getCurrentHp()).toBe(30);
@@ -2329,6 +2332,7 @@ describe("Live campaign effects on an open Character Sheet", () => {
 		expect(toasts.some(toast => toast.type === "danger")).toBe(true);
 		expect(hubEffects.onApplied).not.toHaveBeenCalled();
 		expect(hubEffects.onApplicationError).toHaveBeenCalledWith({operationId: "operation-1"});
+		expect(repository._appliedEventIds.get("character-1")?.has(eventId)).not.toBe(true);
 	});
 
 	it("stops applying effects once the campaign subscription is torn down", async () => {

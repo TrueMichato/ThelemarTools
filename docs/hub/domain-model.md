@@ -1,10 +1,12 @@
 # Campaign Hub domain model
 
-> **Status:** Current schema and authority behavior
-> **Last verified:** 2026-09-03
+> **Status:** Repository schema source; applied runtime version is determined from its migration ledger
+> **Last verified:** 2026-10-15 (source only; migrations 0015-0016 unapplied)
 > **Owner:** Campaign Hub maintainers
 
-The authoritative schema is `server/migrations/0001_hub_core.sql` plus immutable migrations through 0014 (deployed) and the proposed, unapplied source migration 0015. The PostgreSQL authority is
+The authoritative schema is `server/migrations/0001_hub_core.sql` plus immutable migrations through 0014 (deployed)
+and the proposed, unapplied source migrations 0015 and 0016; the currently verified runtime schema remains
+separately determined by its migration ledger. The PostgreSQL authority is
 `server/src/postgres-hub-store.js`; `MemoryHubStore` is a deterministic test double, not a production
 security boundary.
 
@@ -53,6 +55,7 @@ security boundary.
 | `semantic_operation_targets_owner_recovery_idx` | Partial target-owner participant-recovery index (migration 0012) | existing migration-0011 columns only; non-pending rows ordered by campaign/owner/update/id | supports bounded fresh-device recovery; stores no new authority or history |
 | migration 0013 validator replacement | Forward-only replacement of the deferred multi-target shape validator | source-owned lifecycle-terminal responses are legal inside a still-live parent; invalid source/peer consent and all selection/finalization constraints remain | prevents archive/move/member lifecycle rollback; no schema/data shape change |
 | migration 0014 event-reference indexes | Partial `(campaign_id, event_id)` indexes on the twelve existing semantic parent/target/finalization event links | original foreign keys and retention protections remain; null event links consume no index entries | avoids unrelated-campaign scans during event deletion; no row, authority, protocol or capability change |
+| migration 0016 named-modifier operations | Replaces the v1-only operation-version check with a closed v2 direct manual-modifier shape | v1 rows remain unchanged; v2 is limited to applied add/update/remove operations with no peer/source-cost/multi-target provenance | required by the v2 canonical `namedModifiers` write path; authored but unapplied, and rollback compatibility remains unproven |
 | `transfers` | Asset-transfer workflow | exactly one source and target container, status, escrow/request payload | direct authority is created as committed; approval-bound escrow is reserved -> committed/rejected/cancelled; player stash withdrawal is proposed -> committed/rejected/cancelled |
 | `domain_events` | Ordered client-visible history | unique campaign sequence; visibility and explicit-recipient constraint | replay/live fanout |
 | `audit_entries` | Security/admin history | nullable campaign/account/session refs; details JSON | mutations append relevant audit |

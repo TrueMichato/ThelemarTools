@@ -28,7 +28,8 @@ describe("Hub provider-label disclosure migration contract", () => {
 	});
 
 	it("keeps compatibility explicitly proposed and requires the reserved migration version", () => {
-		expect(HUB_REQUIRED_MIGRATION_VERSION).toBe("0015");
+		// Later reserved migrations (0016, ADR 0023) may raise the requirement; it must never fall below 0015.
+		expect(Number(HUB_REQUIRED_MIGRATION_VERSION)).toBeGreaterThanOrEqual(15);
 		expect(migrationPolicy.migrations["0015"]).toMatchObject({
 			phase: "expand",
 			previousAppCompatible: false,

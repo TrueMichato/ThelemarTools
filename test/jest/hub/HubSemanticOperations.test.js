@@ -84,6 +84,16 @@ describe("semantic character operations", () => {
 		return {...session, cookie: sessionCookie};
 	}
 
+	function getActiveMemorySessionId (accountId) {
+		const sessions = [...store._sessions.values()].filter(session =>
+			session.accountId === accountId
+			&& !session.revokedAt
+			&& new Date(session.expiresAt) > now,
+		);
+		if (sessions.length !== 1) throw new Error(`Expected exactly one active fixture session for account "${accountId}".`);
+		return sessions[0].id;
+	}
+
 	function mutationHeaders (session, idempotencyKey = `semantic-${++keyIndex}`) {
 		return {
 			cookie: session.cookie,
@@ -94,12 +104,12 @@ describe("semantic character operations", () => {
 		};
 	}
 
-	function semanticHeaders (session, commandId) {
-		return mutationHeaders(session, commandId);
+	function semanticHeaders (session, commandId, protocolVersion = "3") {
+		return {...mutationHeaders(session, commandId), "x-hub-protocol-version": protocolVersion};
 	}
 
-	function readHeaders (session) {
-		return {cookie: session.cookie, "x-hub-protocol-version": "3"};
+	function readHeaders (session, protocolVersion = "3") {
+		return {cookie: session.cookie, "x-hub-protocol-version": protocolVersion};
 	}
 
 	async function setup () {
@@ -169,6 +179,42 @@ describe("semantic character operations", () => {
 		};
 	}
 
+	it("rechecks current Memory store authorization before publishing named modifiers", async () => {
+		const {campaign, dm, coDm, characters} = await setup();
+		const event = {
+			campaignId: campaign.id,
+			aggregateId: characters.target.id,
+			type: "character.operation.applied",
+			payload: {operation: {version: 2, kind: "named_modifier.add"}},
+		};
+		let publishedRole = null;
+		const fnPublish = ({role}) => { publishedRole = role; };
+
+		expect(store.pRunNamedModifierEventWhileAuthorized({
+			event,
+			accountId: coDm.session.account.id,
+			sessionId: getActiveMemorySessionId(coDm.session.account.id),
+			fnPublish,
+		})).toMatchObject({isSessionActive: true, hasMembership: true, isAuthorized: true, role: "co_dm"});
+		expect(publishedRole).toBe("co_dm");
+
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "player",
+			idempotencyKey: `role-${crypto.randomUUID()}`,
+		});
+		publishedRole = null;
+		expect(store.pRunNamedModifierEventWhileAuthorized({
+			event,
+			accountId: coDm.session.account.id,
+			sessionId: getActiveMemorySessionId(coDm.session.account.id),
+			fnPublish,
+		})).toMatchObject({isSessionActive: true, hasMembership: true, isAuthorized: false, role: "player"});
+		expect(publishedRole).toBeNull();
+	});
+
 	it("refuses a heal against a document with no usable maximum, atomically", async () => {
 		const {campaign, dm, characters} = await setup();
 		// Reproduces a save written before the hit point maximum was first recalculated: the
@@ -221,6 +267,28 @@ describe("semantic character operations", () => {
 		expect(store._characters.get(characters.target.id).data.hp).toEqual({
 			current: 30, max: 20, temp: 0, effectiveMax: 30,
 		});
+	});
+
+	it("heals a legacy document against its canonical base maximum before any owner save", async () => {
+		const {campaign, dm, characters} = await setup();
+		const stored = store._characters.get(characters.target.id);
+		stored.data.hp = {current: 20, max: 25, temp: 0};
+		const commandId = crypto.randomUUID();
+
+		const response = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, commandId),
+			payload: getDirectBody({
+				commandId,
+				targetCharacterId: characters.target.id,
+				amount: 20,
+				kind: "hp.heal",
+			}),
+		});
+
+		expect(response.statusCode).toBe(201);
+		expect(store._characters.get(characters.target.id).data.hp).toEqual({current: 25, max: 25, temp: 0});
 	});
 
 	it("applies DM operations atomically and replays the stable result exactly once", async () => {
@@ -959,6 +1027,435 @@ describe("semantic character operations", () => {
 		});
 		expect(store._semanticOperations.get(proposed.json().operation.operationId).status).toBe("cancelled");
 		expect(await store.pListPendingActions({accountId: target.session.account.id, campaignId: campaign.id})).toEqual([]);
+	});
+
+	it("applies version-2 named modifier actions with replay, no-op, privacy, and fresh-role checks", async () => {
+		const {campaign, dm, coDm, source, target, characters} = await setup();
+		const targetData = store._characters.get(characters.target.id).data;
+		const preOperationTargetData = structuredClone(targetData);
+		const initialRevision = store._characters.get(characters.target.id).revision;
+		const initialLeaseKey = `modifier-owner-lease-${crypto.randomUUID()}`;
+		const initialLease = await app.inject({
+			method: "POST",
+			url: `/api/characters/${characters.target.id}/lease`,
+			headers: semanticHeaders(target.session, initialLeaseKey, "6"),
+			payload: {},
+		});
+		expect(initialLease.statusCode).toBe(200);
+		const preModifierPatchKey = `modifier-owner-patch-${crypto.randomUUID()}`;
+		const preModifierPatchBody = {
+			baseRevision: initialRevision,
+			leaseEpoch: initialLease.json().lease.epoch,
+			patches: [],
+		};
+		const preModifierPatch = await app.inject({
+			method: "PATCH",
+			url: `/api/characters/${characters.target.id}`,
+			headers: semanticHeaders(target.session, preModifierPatchKey, "6"),
+			payload: preModifierPatchBody,
+		});
+		expect(preModifierPatch.statusCode).toBe(200);
+		const commandId = crypto.randomUUID();
+		const addBody = {
+			commandId,
+			targetCharacterId: characters.target.id,
+			operation: {
+				kind: "named_modifier.add",
+				version: 2,
+				arguments: {modifier: {name: "DM blessing", type: "skill:arcana", value: 2, note: "Private note"}},
+			},
+		};
+		const metadata = await app.inject({method: "GET", url: "/api/meta"});
+		expect(metadata.json().capabilities).toContain("character.named_modifier_actions.v2");
+		const oldProtocol = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, commandId),
+			payload: addBody,
+		});
+		expect(oldProtocol.statusCode).toBe(426);
+		expect(oldProtocol.json()).toEqual({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: "7"});
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toBeUndefined();
+		const added = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, commandId, "7"),
+			payload: addBody,
+		});
+		expect(added.statusCode).toBe(201);
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toEqual([
+			expect.objectContaining({
+				id: added.json().operation.operationId,
+				name: "DM blessing",
+				type: "skill:arcana",
+				value: 2,
+				note: "Private note",
+			}),
+		]);
+		expect(store._characters.get(characters.target.id).revision).toBe(initialRevision + 1);
+		expect(targetData.namedModifiers).toBeUndefined();
+		const appliedEvent = store._events.find(event => event.id === added.json().eventIds[0]);
+		expect(appliedEvent.visibleAccountIds).toEqual(expect.arrayContaining([dm.account.id, target.session.account.id]));
+		expect(appliedEvent.visibleAccountIds).not.toContain(source.session.account.id);
+		expect(JSON.stringify(appliedEvent.payload)).not.toContain(source.session.account.id);
+
+		const replay = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, commandId, "7"),
+			payload: addBody,
+		});
+		expect(replay.json()).toEqual(added.json());
+		const mutatedReplay = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, commandId, "7"),
+			payload: {...addBody, operation: {...addBody.operation, arguments: {modifier: {name: "Changed", type: "ac", value: 4}}}},
+		});
+		expect(mutatedReplay.statusCode).toBe(409);
+		expect(mutatedReplay.json()).toEqual({error: "IDEMPOTENCY_KEY_REUSED"});
+
+		const updateCommandId = crypto.randomUUID();
+		const updateOperation = {
+			kind: "named_modifier.update",
+			version: 2,
+			arguments: {modifierId: added.json().operation.operationId, updates: {value: 4}},
+		};
+		const updated = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, updateCommandId, "7"),
+			payload: {commandId: updateCommandId, targetCharacterId: characters.target.id, operation: updateOperation},
+		});
+		expect(updated.statusCode).toBe(201);
+		expect(store._characters.get(characters.target.id).data.namedModifiers[0].value).toBe(4);
+
+		const noOpCommandId = crypto.randomUUID();
+		const noOp = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, noOpCommandId, "7"),
+			payload: {
+				commandId: noOpCommandId,
+				targetCharacterId: characters.target.id,
+				operation: updateOperation,
+			},
+		});
+		expect(noOp.statusCode).toBe(201);
+		expect(noOp.json().operation.changed).toBe(false);
+		expect(noOp.json().eventIds).toHaveLength(1);
+
+		const removeCommandId = crypto.randomUUID();
+		const removed = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, removeCommandId, "7"),
+			payload: {
+				commandId: removeCommandId,
+				targetCharacterId: characters.target.id,
+				operation: {
+					kind: "named_modifier.remove",
+					version: 2,
+					arguments: {modifierId: added.json().operation.operationId},
+				},
+			},
+		});
+		expect(removed.statusCode).toBe(201);
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toEqual([]);
+
+		for (const session of [target.session, dm, coDm.session]) {
+			for (const request of [
+				{method: "GET", url: `/api/characters/${characters.target.id}`},
+				{method: "GET", url: `/api/campaigns/${campaign.id}/character-projections`},
+				{method: "GET", url: `/api/campaigns/${campaign.id}/snapshot`},
+				{method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`},
+				{method: "GET", url: `/api/characters?campaignId=${campaign.id}`},
+			]) {
+				const response = await app.inject({...request, headers: readHeaders(session, "6")});
+				expect(response.statusCode).toBe(426);
+				expect(response.json()).toMatchObject({error: "PROTOCOL_UPDATE_REQUIRED"});
+			}
+		}
+		for (const request of [
+			{method: "GET", url: `/api/characters/${characters.target.id}`},
+			{method: "GET", url: `/api/campaigns/${campaign.id}/character-projections`},
+			{method: "GET", url: `/api/campaigns/${campaign.id}/snapshot`},
+			{method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`},
+		]) {
+			const response = await app.inject({...request, headers: readHeaders(source.session, "6")});
+			expect(response.statusCode).toBe(200);
+			expect(JSON.stringify(response.json())).not.toContain("DM blessing");
+			expect(JSON.stringify(response.json())).not.toContain("named_modifier.");
+		}
+
+		const oldProtocolReplay = await app.inject({
+			method: "PATCH",
+			url: `/api/characters/${characters.target.id}`,
+			headers: semanticHeaders(target.session, preModifierPatchKey, "6"),
+			payload: preModifierPatchBody,
+		});
+		expect(oldProtocolReplay.statusCode).toBe(426);
+		expect(oldProtocolReplay.json()).toEqual({error: "PROTOCOL_UPDATE_REQUIRED"});
+		const oldProtocolLease = await app.inject({
+			method: "POST",
+			url: `/api/characters/${characters.target.id}/lease`,
+			headers: semanticHeaders(target.session, `modifier-owner-lease-old-${crypto.randomUUID()}`, "6"),
+			payload: {},
+		});
+		expect(oldProtocolLease.statusCode).toBe(426);
+
+		const heldTargetData = structuredClone(preOperationTargetData);
+		heldTargetData.name = "Fresh protocol-6 save target";
+		expect(heldTargetData).not.toHaveProperty("_hubNamedModifierProtocolVersion");
+		expect(heldTargetData).not.toHaveProperty("namedModifiers");
+		const heldTarget = await store.pCreateCharacter({
+			accountId: target.session.account.id,
+			campaignId: campaign.id,
+			data: heldTargetData,
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: `modifier-held-target-${crypto.randomUUID()}`,
+			protocolVersion: "6",
+		});
+		const heldTargetId = heldTarget.character.id;
+		const heldTargetLease = await store.pAcquireCharacterLease({
+			accountId: target.session.account.id,
+			sessionId: getActiveMemorySessionId(target.session.account.id),
+			characterId: heldTargetId,
+			protocolVersion: "6",
+		});
+
+		let releaseHeldPatch;
+		let markPatchHeld;
+		let isPatchHeld = false;
+		const heldGate = new Promise(resolve => { releaseHeldPatch = resolve; });
+		const patchHeld = new Promise(resolve => { markPatchHeld = resolve; });
+		let patchHeldTimeout;
+		const patchHeldWithinBudget = Promise.race([
+			patchHeld,
+			new Promise((_, reject) => {
+				patchHeldTimeout = setTimeout(() => reject(new Error("Owner PATCH did not reach content enforcement.")), 10_000);
+			}),
+		]);
+		const originalContentEnforcement = store._pGetCampaignContentEnforcement;
+		store._pGetCampaignContentEnforcement = async function (...args) {
+			if (!isPatchHeld) {
+				isPatchHeld = true;
+				markPatchHeld();
+				await heldGate;
+			}
+			return originalContentEnforcement.apply(this, args);
+		};
+		const heldPatchKey = `modifier-owner-held-patch-${crypto.randomUUID()}`;
+		const heldPatchRevision = store._characters.get(heldTargetId).revision;
+		const heldPatchPromise = app.inject({
+			method: "PATCH",
+			url: `/api/characters/${heldTargetId}`,
+			headers: semanticHeaders(target.session, heldPatchKey, "6"),
+			payload: {
+				baseRevision: heldPatchRevision,
+				leaseEpoch: heldTargetLease.epoch,
+				patches: [{op: "replace", path: "/name", value: "Stale queued save"}],
+			},
+		});
+		try {
+			await patchHeldWithinBudget;
+			const concurrentCommandId = crypto.randomUUID();
+			const concurrentAction = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(dm, concurrentCommandId, "7"),
+				payload: {
+					commandId: concurrentCommandId,
+					targetCharacterId: heldTargetId,
+					operation: {
+						kind: "named_modifier.add",
+						version: 2,
+						arguments: {modifier: {name: "Concurrent DM change", type: "ac", value: 1}},
+					},
+				},
+			});
+			expect(concurrentAction.statusCode).toBe(201);
+		} finally {
+			clearTimeout(patchHeldTimeout);
+			releaseHeldPatch();
+			store._pGetCampaignContentEnforcement = originalContentEnforcement;
+		}
+		const heldPatch = await heldPatchPromise;
+		expect(heldPatch.statusCode).toBe(426);
+		expect(heldPatch.json()).toMatchObject({error: "PROTOCOL_UPDATE_REQUIRED"});
+		expect(store._characters.get(heldTargetId).data.name).not.toBe("Stale queued save");
+
+		const currentProtocolLease = await app.inject({
+			method: "POST",
+			url: `/api/characters/${heldTargetId}/lease`,
+			headers: semanticHeaders(target.session, `modifier-owner-lease-new-${crypto.randomUUID()}`, "7"),
+			payload: {},
+		});
+		expect(currentProtocolLease.statusCode).toBe(200);
+		expect(store._characters.get(heldTargetId).data.namedModifiers).toHaveLength(1);
+		const recoveredPatch = await app.inject({
+			method: "PATCH",
+			url: `/api/characters/${heldTargetId}`,
+			headers: semanticHeaders(target.session, `modifier-owner-recovered-patch-${crypto.randomUUID()}`, "7"),
+			payload: {
+				baseRevision: store._characters.get(heldTargetId).revision,
+				leaseEpoch: currentProtocolLease.json().lease.epoch,
+				patches: [{op: "replace", path: "/name", value: "Recovered after protocol upgrade"}],
+			},
+		});
+		expect(recoveredPatch.statusCode).toBe(200);
+		expect(store._characters.get(heldTargetId).data.name).toBe("Recovered after protocol upgrade");
+
+		const coDmCommandId = crypto.randomUUID();
+		const coDmBody = {
+			commandId: coDmCommandId,
+			targetCharacterId: characters.target.id,
+			operation: {kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Co-DM", type: "ac", value: 1}}},
+		};
+		const coDmApplied = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(coDm.session, coDmCommandId, "7"),
+			payload: coDmBody,
+		});
+		expect(coDmApplied.statusCode).toBe(201);
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "player",
+			idempotencyKey: `demote-codm-${crypto.randomUUID()}`,
+		});
+		const deniedReplay = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(coDm.session, coDmCommandId, "7"),
+			payload: coDmBody,
+		});
+		expect(deniedReplay.statusCode).toBe(403);
+		expect(deniedReplay.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toHaveLength(1);
+	});
+
+	it("admits each closed direct-operation variant over HTTP and rejects malformed or cross-version envelopes atomically", async () => {
+		const {campaign, dm, characters} = await setup();
+		const requests = [
+			{protocol: "6", operation: {kind: "hp.damage", version: 1, arguments: {amount: 1}}},
+			{protocol: "6", operation: {kind: "hp.heal", version: 1, arguments: {amount: 1}}},
+			{protocol: "6", operation: {kind: "condition.add", version: 1, arguments: {condition: {name: "Poisoned", source: "PHB"}}}},
+			{protocol: "6", operation: {kind: "condition.remove", version: 1, arguments: {condition: {name: "Poisoned", source: "PHB"}}}},
+			{protocol: "6", operation: {kind: "spell_slot.spend", version: 1, arguments: {level: 1, amount: 1}}},
+			{protocol: "6", operation: {kind: "spell_slot.restore", version: 1, arguments: {level: 1, amount: 1}}},
+			{protocol: "7", operation: {kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Route check", type: "ac", value: 0}}}},
+		];
+		let modifierId;
+		for (const request of requests) {
+			const commandId = crypto.randomUUID();
+			const response = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(dm, commandId, request.protocol),
+				payload: {commandId, targetCharacterId: characters.target.id, operation: request.operation},
+			});
+			expect(response.statusCode).toBe(201);
+			if (request.operation.kind === "named_modifier.add") modifierId = response.json().operation.operationId;
+		}
+
+		const updateCommandId = crypto.randomUUID();
+		const update = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, updateCommandId, "7"),
+			payload: {
+				commandId: updateCommandId,
+				targetCharacterId: characters.target.id,
+				operation: {
+					kind: "named_modifier.update",
+					version: 2,
+					arguments: {
+						modifierId,
+						updates: {
+							value: 0,
+							note: null,
+							conditional: null,
+							duration: null,
+							enabled: false,
+							advantage: false,
+							setMinimum: null,
+							bonusDie: null,
+							abilityMod: null,
+						},
+					},
+				},
+			},
+		});
+		expect(update.statusCode).toBe(201);
+		const removeCommandId = crypto.randomUUID();
+		const remove = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, removeCommandId, "7"),
+			payload: {
+				commandId: removeCommandId,
+				targetCharacterId: characters.target.id,
+				operation: {kind: "named_modifier.remove", version: 2, arguments: {modifierId}},
+			},
+		});
+		expect(remove.statusCode).toBe(201);
+
+		const damageCommandId = crypto.randomUUID();
+		const damageAdd = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, damageCommandId, "7"),
+			payload: {
+				commandId: damageCommandId,
+				targetCharacterId: characters.target.id,
+				operation: {
+					kind: "named_modifier.add",
+					version: 2,
+					arguments: {modifier: {name: "Flat damage", type: "damage", value: 1}},
+				},
+			},
+		});
+		expect(damageAdd.statusCode).toBe(201);
+		const damageModifierId = damageAdd.json().operation.operationId;
+
+		const revisionBefore = store._characters.get(characters.target.id).revision;
+		const targetBefore = JSON.stringify(store._characters.get(characters.target.id));
+		const eventCountBefore = store._events.length;
+		const outboxCountBefore = store._outbox.length;
+		const operationCountBefore = store._semanticOperations.size;
+		const commandCountBefore = store._semanticOperationCommands.size;
+		const receiptCountBefore = store._commandReceipts.size;
+		for (const operation of [
+			{kind: "named_modifier.unknown", version: 2, arguments: {}},
+			{kind: "named_modifier.add", version: 1, arguments: {modifier: {name: "Wrong version", type: "ac", value: 1}}},
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Bad field", type: "ac", value: 1, unknown: true}}},
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Bad target", type: "hp:max", value: 1}}},
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Inert target", type: "attack:spell", value: 1}}},
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Wrong condition target", type: "ac", value: 1, conditional: "while raging"}}},
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Wrong damage scaling", type: "damage", value: 1, perLevel: true}}},
+			{kind: "named_modifier.update", version: 2, arguments: {modifierId: damageModifierId, updates: {perLevel: true}}},
+			{kind: "hp.damage", version: 1, arguments: {amount: 1, unknown: true}},
+		]) {
+			const commandId = crypto.randomUUID();
+			const response = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(dm, commandId, "7"),
+				payload: {commandId, targetCharacterId: characters.target.id, operation},
+			});
+			expect(response.statusCode).toBe(400);
+		}
+		expect(store._characters.get(characters.target.id).revision).toBe(revisionBefore);
+		expect(JSON.stringify(store._characters.get(characters.target.id))).toBe(targetBefore);
+		expect(store._events).toHaveLength(eventCountBefore);
+		expect(store._outbox).toHaveLength(outboxCountBefore);
+		expect(store._semanticOperations.size).toBe(operationCountBefore);
+		expect(store._semanticOperationCommands.size).toBe(commandCountBefore);
+		expect(store._commandReceipts.size).toBe(receiptCountBefore);
 	});
 });
 

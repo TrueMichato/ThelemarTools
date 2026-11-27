@@ -21,6 +21,7 @@ import {
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
 import {
@@ -4258,6 +4259,98 @@ async function pInitCampaignForms ({
 	const actionConditionField = document.getElementById("campaign-action-condition-field");
 	const actionCondition = document.getElementById("campaign-action-condition");
 	const actionSlotFields = document.getElementById("campaign-action-slot-fields");
+	const actionModifierFields = document.getElementById("campaign-action-modifier-fields");
+	const actionModifierTargetField = document.getElementById("campaign-action-modifier-target-field");
+	const actionModifierTarget = document.getElementById("campaign-action-modifier-target");
+	const actionModifierDetails = document.getElementById("campaign-action-modifier-details");
+	const modifierControls = {
+		name: document.getElementById("campaign-action-modifier-name"),
+		type: document.getElementById("campaign-action-modifier-type"),
+		value: document.getElementById("campaign-action-modifier-value"),
+		note: document.getElementById("campaign-action-modifier-note"),
+		conditional: document.getElementById("campaign-action-modifier-conditional"),
+		duration: document.getElementById("campaign-action-modifier-duration"),
+		setMinimum: document.getElementById("campaign-action-modifier-set-minimum"),
+		bonusDie: document.getElementById("campaign-action-modifier-bonus-die"),
+		abilityMod: document.getElementById("campaign-action-modifier-ability-mod"),
+		enabled: document.getElementById("campaign-action-modifier-enabled"),
+		advantage: document.getElementById("campaign-action-modifier-advantage"),
+		disadvantage: document.getElementById("campaign-action-modifier-disadvantage"),
+		perLevel: document.getElementById("campaign-action-modifier-per-level"),
+		proficiencyBonus: document.getElementById("campaign-action-modifier-proficiency"),
+		halfProficiency: document.getElementById("campaign-action-modifier-half-proficiency"),
+	};
+	let isModifierDraftDirty = false;
+	let modifierDraftContext = null;
+	let pendingNamedModifierCommand = null;
+	const getModifierDraftContext = () => JSON.stringify({
+		targetId: document.getElementById("campaign-action-target")?.value?.split(":")[1] || null,
+		actionType: actionType.value,
+		modifierId: actionModifierTarget?.value || null,
+	});
+	let namedModifierActionsAvailable = false;
+	const getCurrentTargetModifiers = () => {
+		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
+		if (!targetId) return [];
+		const target = getCharacterById(targetCharacters, targetId);
+		if (!isCanonicalProjection(target)) return [];
+		const modifiers = getCanonicalCharacter(target)?.data?.namedModifiers;
+		if (!Array.isArray(modifiers)) return [];
+		return modifiers.filter(modifier => {
+			if (
+				!modifier
+				|| typeof modifier.id !== "string"
+				|| !modifier.id
+				|| Object.hasOwn(modifier, "sourceFeatureId")
+				|| Object.hasOwn(modifier, "sourceType")
+				|| modifier._divineFavor
+				|| `${modifier.id || ""}`.startsWith("divineFavor:")
+			) return false;
+			return modifiers.filter(candidate => candidate?.id === modifier.id).length === 1;
+		});
+	};
+	const getSelectedTargetModifier = () => getCurrentTargetModifiers().find(modifier => modifier.id === actionModifierTarget?.value);
+	const syncModifierControls = ({modifier = null, isAdd = false} = {}) => {
+		const context = getModifierDraftContext();
+		if (isModifierDraftDirty && modifierDraftContext === context) return;
+		modifierControls.name.value = modifier?.name || "";
+		modifierControls.type.value = modifier?.type || "";
+		modifierControls.value.value = modifier?.value ?? "";
+		modifierControls.note.value = modifier?.note || "";
+		modifierControls.conditional.value = modifier?.conditional || "";
+		modifierControls.duration.value = modifier?.duration || "";
+		modifierControls.setMinimum.value = modifier?.setMinimum ?? "";
+		modifierControls.bonusDie.value = modifier?.bonusDie || "";
+		modifierControls.abilityMod.value = modifier?.abilityMod || "";
+		for (const field of ["enabled", "advantage", "disadvantage", "perLevel", "proficiencyBonus", "halfProficiency"]) {
+			modifierControls[field].checked = modifier ? !!modifier[field] : field === "enabled" && isAdd;
+		}
+		modifierDraftContext = context;
+		isModifierDraftDirty = false;
+	};
+	const pRefreshModifierOptions = () => {
+		const previousValue = actionModifierTarget.value;
+		const modifiers = getCurrentTargetModifiers();
+		actionModifierTarget.replaceChildren();
+		if (!modifiers.length) {
+			const option = document.createElement("option");
+			option.value = "";
+			option.textContent = "No editable custom modifiers on this character";
+			actionModifierTarget.append(option);
+			actionModifierTarget.disabled = true;
+			syncModifierControls();
+			return;
+		}
+		for (const modifier of modifiers) {
+			const option = document.createElement("option");
+			option.value = modifier.id;
+			option.textContent = `${modifier.name} (${modifier.type})`;
+			actionModifierTarget.append(option);
+		}
+		if (modifiers.some(modifier => modifier.id === previousValue)) actionModifierTarget.value = previousValue;
+		actionModifierTarget.disabled = !["named_modifier_update", "named_modifier_remove"].includes(actionType.value);
+		syncModifierControls({modifier: getSelectedTargetModifier()});
+	};
 	const conditionCatalogByUid = new Map();
 	let conditionCatalogModule = null;
 	let conditionCatalogState = "idle";
@@ -4303,10 +4396,18 @@ async function pInitCampaignForms ({
 		const type = actionType.value;
 		const isSlot = ["spell_slot_spend", "spell_slot_restore"].includes(type);
 		const isCondition = ["condition_add", "condition_remove"].includes(type);
+		const isModifier = ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
+		const isModifierSelection = ["named_modifier_update", "named_modifier_remove"].includes(type);
+		const isModifierRemove = type === "named_modifier_remove";
 		setHidden(actionSlotFields, !isSlot);
 		setHidden(actionConditionField, !isCondition);
-		setHidden(actionValueLabel, isSlot || isCondition);
-		setHidden(actionValue, isSlot || isCondition);
+		setHidden(actionModifierFields, !isModifier);
+		setHidden(actionModifierTargetField, !isModifierSelection);
+		setHidden(actionModifierDetails, isModifierRemove);
+		actionModifierFields.disabled = !isModifier;
+		actionModifierTarget.disabled = !isModifierSelection || !actionModifierTarget.options.length || !actionModifierTarget.value;
+		setHidden(actionValueLabel, isSlot || isCondition || isModifier);
+		setHidden(actionValue, isSlot || isCondition || isModifier);
 		if (isCondition) {
 			pRefreshConditionOptions();
 			if (isRetryConditionCatalog && ["idle", "module_failed", "data_failed"].includes(conditionCatalogState)) {
@@ -4316,9 +4417,19 @@ async function pInitCampaignForms ({
 			}
 		}
 		actionCondition.disabled = !isCondition || !conditionCatalogByUid.size;
-		actionValue.disabled = isSlot || isCondition;
-		actionValue.required = !isSlot && !isCondition;
-		if (isSlot || isCondition) return;
+		actionValue.disabled = isSlot || isCondition || isModifier;
+		actionValue.required = !isSlot && !isCondition && !isModifier;
+		const actionSubmit = document.querySelector("#campaign-action-form button[type='submit']");
+		if (actionSubmit) {
+			actionSubmit.textContent = isModifier
+				? ({named_modifier_add: "Add modifier", named_modifier_update: "Save modifier", named_modifier_remove: "Remove modifier"})[type]
+				: "Apply effect";
+		}
+		if (isSlot || isCondition || isModifier) {
+			if (isModifierSelection) pRefreshModifierOptions();
+			else if (isModifier) syncModifierControls({isAdd: true});
+			return;
+		}
 		const configuration = {
 			damage: {label: "Damage amount", type: "number", placeholder: "1"},
 			healing: {label: "Healing amount", type: "number", placeholder: "1"},
@@ -4394,8 +4505,53 @@ async function pInitCampaignForms ({
 			return false;
 		}
 	};
-	actionType?.addEventListener("change", syncActionFields);
-	document.getElementById("campaign-action-target")?.addEventListener("change", syncActionFields);
+	actionType?.addEventListener("change", () => {
+		isModifierDraftDirty = false;
+		modifierDraftContext = null;
+		syncActionFields();
+	});
+	document.getElementById("campaign-action-target")?.addEventListener("change", () => {
+		isModifierDraftDirty = false;
+		modifierDraftContext = null;
+		syncActionFields();
+	});
+	actionModifierTarget?.addEventListener("change", () => {
+		isModifierDraftDirty = false;
+		modifierDraftContext = null;
+		syncModifierControls({modifier: getSelectedTargetModifier()});
+	});
+	for (const control of Object.values(modifierControls)) {
+		control.addEventListener("input", () => {
+			isModifierDraftDirty = true;
+			modifierDraftContext = getModifierDraftContext();
+		});
+		control.addEventListener("change", () => {
+			isModifierDraftDirty = true;
+			modifierDraftContext = getModifierDraftContext();
+		});
+	}
+	for (const option of actionType.querySelectorAll("[data-named-modifier-action]")) {
+		option.hidden = true;
+		option.disabled = true;
+	}
+	const isCurrentMetaResponse = captureProjectionAuthorization();
+	void api.pGetMeta().then(meta => {
+		if (!isCurrentMetaResponse()) return;
+		namedModifierActionsAvailable = meta?.capabilities?.includes(HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS) || false;
+		for (const option of actionType.querySelectorAll("[data-named-modifier-action]")) {
+			option.hidden = !namedModifierActionsAvailable;
+			option.disabled = !namedModifierActionsAvailable;
+		}
+		if (!namedModifierActionsAvailable && actionType.value.startsWith("named_modifier_")) actionType.value = "damage";
+		syncActionFields();
+	}).catch(error => {
+		if (!isCurrentMetaResponse()) return;
+		setFormStatus({
+			formId: "campaign-action-form",
+			message: `Custom modifier actions are unavailable until this Hub server advertises support. ${getErrorMessage(error)}`,
+			isError: true,
+		});
+	});
 	syncActionFields();
 	const pRefreshContextBoundControls = async ({context: contextNxt}) => {
 		currentContext = contextNxt;
@@ -4410,17 +4566,33 @@ async function pInitCampaignForms ({
 		event.preventDefault();
 		const fnIsCurrent = captureProjectionAuthorization();
 		const formId = "campaign-action-form";
+		const form = event.currentTarget;
+		let attemptedNamedModifierCommand = pendingNamedModifierCommand;
+		const modifierRequestFingerprint = pendingNamedModifierCommand?.fingerprint || getFormFingerprint(form);
 		setFormStatus({formId});
 		try {
-			const result = await pRunFormMutation({form: event.currentTarget,
-				fingerprint: getFormFingerprint(event.currentTarget),
+			const result = await pRunFormMutation({form,
+				fingerprint: modifierRequestFingerprint,
+				idempotencyKey: pendingNamedModifierCommand?.idempotencyKey || null,
 				fnMutate: async idempotencyKey => {
+					if (pendingNamedModifierCommand) {
+						attemptedNamedModifierCommand = pendingNamedModifierCommand;
+						return api.pCreateStructuredAction({
+							campaignId,
+							...pendingNamedModifierCommand.body,
+							idempotencyKey: pendingNamedModifierCommand.idempotencyKey,
+						});
+					}
 					const type = document.getElementById("campaign-action-type").value;
 					const targetCharacterId = document.getElementById("campaign-action-target").value.split(":")[1];
 					if (!targetCharacterId) throw new Error("Choose a target character.");
 					const rawValue = document.getElementById("campaign-action-value").value.trim();
 					if (["damage", "healing"].includes(type) && !(Number(rawValue) > 0)) {
 						throw new Error("Enter a positive amount.");
+					}
+					const isModifierAction = ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
+					if (isModifierAction && !namedModifierActionsAvailable) {
+						throw new Error("This Hub server does not support custom modifier actions. Refresh after the server is updated.");
 					}
 					const condition = conditionCatalogByUid.get(actionCondition.value) || null;
 					if (["condition_add", "condition_remove"].includes(type) && !condition) throw new Error("Choose a condition.");
@@ -4431,6 +4603,44 @@ async function pInitCampaignForms ({
 					}
 					if (["spell_slot_spend", "spell_slot_restore"].includes(type) && (!Number.isInteger(slotAmount) || slotAmount < 1)) {
 						throw new Error("Enter a whole number of spell slots of at least 1.");
+					}
+					const modifierId = isModifierAction ? actionModifierTarget.value : "";
+					let modifier = null;
+					if (type === "named_modifier_add" || type === "named_modifier_update") {
+						const value = modifierControls.value.value.trim();
+						if (!value || !Number.isFinite(Number(value))) throw new Error("Enter a finite modifier value.");
+						const fields = {
+							name: modifierControls.name.value.trim(),
+							type: modifierControls.type.value.trim(),
+							value: Number(value),
+							note: modifierControls.note.value.trim(),
+							conditional: modifierControls.conditional.value.trim(),
+							duration: modifierControls.duration.value.trim(),
+							enabled: modifierControls.enabled.checked,
+							advantage: modifierControls.advantage.checked,
+							disadvantage: modifierControls.disadvantage.checked,
+							perLevel: modifierControls.perLevel.checked,
+							proficiencyBonus: modifierControls.proficiencyBonus.checked,
+							halfProficiency: modifierControls.halfProficiency.checked,
+						};
+						if (type === "named_modifier_add") {
+							const minimum = modifierControls.setMinimum.value.trim();
+							const bonusDie = modifierControls.bonusDie.value.trim();
+							const abilityMod = modifierControls.abilityMod.value;
+							if (minimum) fields.setMinimum = Number(minimum);
+							if (bonusDie) fields.bonusDie = bonusDie;
+							if (abilityMod) fields.abilityMod = abilityMod;
+							modifier = fields;
+						} else {
+							if (!modifierId) throw new Error("Choose an existing custom modifier.");
+							fields.setMinimum = modifierControls.setMinimum.value.trim() ? Number(modifierControls.setMinimum.value) : null;
+							fields.bonusDie = modifierControls.bonusDie.value.trim() || null;
+							fields.abilityMod = modifierControls.abilityMod.value || null;
+							modifier = fields;
+						}
+					}
+					if (["named_modifier_update", "named_modifier_remove"].includes(type) && !modifierId) {
+						throw new Error("Choose an existing custom modifier.");
 					}
 					const operation = ["spell_slot_spend", "spell_slot_restore"].includes(type)
 						? {
@@ -4450,23 +4660,58 @@ async function pInitCampaignForms ({
 									version: 1,
 									arguments: {condition},
 								}
-								: null;
-					return api.pCreateStructuredAction({
-						campaignId,
+								: type === "named_modifier_add"
+									? {kind: "named_modifier.add", version: 2, arguments: {modifier}}
+									: type === "named_modifier_update"
+										? {kind: "named_modifier.update", version: 2, arguments: {modifierId, updates: modifier}}
+										: type === "named_modifier_remove"
+											? {kind: "named_modifier.remove", version: 2, arguments: {modifierId}}
+											: null;
+					if (!operation) throw new Error("Choose a supported effect.");
+					const body = {
 						targetCharacterId,
 						operation,
+					};
+					if (isModifierAction) {
+						pendingNamedModifierCommand = {
+							fingerprint: modifierRequestFingerprint,
+							idempotencyKey,
+							body,
+							scope: {
+								accountId: session.account.id,
+								campaignId,
+								targetCharacterId,
+							},
+						};
+						attemptedNamedModifierCommand = pendingNamedModifierCommand;
+					}
+					return api.pCreateStructuredAction({
+						campaignId,
+						...body,
 						idempotencyKey,
 					});
 				}});
 			if (!result) return;
+			const confirmedModifierCommand = pendingNamedModifierCommand;
+			pendingNamedModifierCommand = null;
+			if (confirmedModifierCommand) {
+				const hasNewerDraft = getFormFingerprint(form) !== confirmedModifierCommand.fingerprint;
+				isModifierDraftDirty = hasNewerDraft;
+				if (!hasNewerDraft) modifierDraftContext = null;
+			}
 			const statusMessage = result?.operation?.changed === false
 				? "Effect recorded; the character was already in that state."
-				: "Effect applied.";
+				: document.getElementById("campaign-action-type").value === "named_modifier_update"
+					? "Custom modifier updated."
+					: document.getElementById("campaign-action-type").value === "named_modifier_remove"
+						? "Custom modifier removed."
+						: "Effect applied.";
 			if (!fnIsCurrent()) {
 				deferMutationUi({
-					form: event.currentTarget,
+					form,
 					fnApply: () => {
 						document.getElementById("campaign-action-value").value = "";
+						if (document.getElementById("campaign-action-type").value === "named_modifier_add") syncModifierControls({isAdd: true});
 						setFormStatus({formId, message: statusMessage});
 					},
 				});
@@ -4495,9 +4740,29 @@ async function pInitCampaignForms ({
 				console.error("Effect committed but pending-action refresh failed:", refreshError);
 			}
 		} catch (error) {
-			if (!fnIsCurrent()) return;
+			const isSameRecoverableModifierScope = attemptedNamedModifierCommand
+				&& pendingNamedModifierCommand === attemptedNamedModifierCommand
+				&& attemptedNamedModifierCommand.scope?.accountId === session.account.id
+				&& attemptedNamedModifierCommand.scope?.campaignId === campaignId
+				&& attemptedNamedModifierCommand.scope?.targetCharacterId === attemptedNamedModifierCommand.body.targetCharacterId
+				&& !isCampaignReloadRequired;
+			if (!fnIsCurrent()) {
+				if (isSameRecoverableModifierScope && !isMutationOutcomeUncertain(error)) {
+					pendingNamedModifierCommand = null;
+				}
+				return;
+			}
 			const message = error instanceof HubApiError ? getErrorMessage(error) : error.message;
 			setFormStatus({formId, message, isError: true});
+			if (pendingNamedModifierCommand) {
+				if (isMutationOutcomeUncertain(error)) {
+					setFormStatus({
+						formId,
+						message: `${message} The modifier request outcome is unconfirmed; retry sends the exact original request and key.`,
+						isError: true,
+					});
+				} else pendingNamedModifierCommand = null;
+			}
 			if (error instanceof HubApiError) renderError(error);
 		}
 	});

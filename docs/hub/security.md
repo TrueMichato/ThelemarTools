@@ -11,6 +11,21 @@
 - PostgreSQL is canonical; client snapshots never overwrite state without revision and fencing checks.
 - Campaign homebrew is DM-authored but still untrusted content.
 
+### Protocol-7 named-modifier compatibility
+
+Protocol 7 is required only for the new direct named-modifier v2 family. Protocol 6 continues to serve its
+existing protocol-6 operations and unrelated routes. The named-modifier capability is
+`character.named_modifier_actions.v2`; advertising it does not establish migration application, predecessor
+binary compatibility, or operator approval. Current authorization and audience shaping precede compatibility
+errors, so event/history existence is not exposed to an unauthorized viewer. Authorized protocol-6 readers are
+rejected with an actionable update-required response for affected document/history/replay paths and receive an
+explicit update-required WebSocket control. Accepted no-op operations are fenced as well as changed operations,
+and a stale protocol-6 owner write cannot erase a v2 canonical effect. PostgreSQL named-modifier live fanout
+rechecks account/session, campaign, active membership/role, and active character immediately before sending,
+holding shared locks in account, session, campaign, membership, then character order through that synchronous send;
+role-change, member-removal, session-revocation, and target lifecycle writers cannot commit in the check-to-send
+gap. This narrow fence does not change other event families.
+
 ### Owner Roll History
 
 The protocol-5 `character.roll_history.v1` read requires current active membership/account and ownership

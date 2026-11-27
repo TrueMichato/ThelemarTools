@@ -13,6 +13,8 @@
  * API with the authority already loaded.
  */
 
+import {resolveApplicableMaxHp} from "../../js/hub/hub-semantic-hp.js";
+
 await import("../../js/parser.js");
 await import("../../js/utils.js");
 await import("../../js/charactersheet/charactersheet-state.js");
@@ -90,6 +92,11 @@ function toFiniteInteger (value) {
 	return Number.isFinite(number) ? Math.trunc(number) : null;
 }
 
+function toFiniteNumber (value) {
+	const number = Number(value);
+	return Number.isFinite(number) ? number : null;
+}
+
 /**
  * Ability totals, save and skill modifiers, AC and proficiency bonus, exactly as the
  * owner's sheet computes them.
@@ -104,10 +111,18 @@ export function getDerivedStats ({characterData, abilityKeys, skillKeys}) {
 function getDerivedStatsUnsafe ({characterData, abilityKeys, skillKeys}) {
 	const state = getLoadedState(characterData);
 	if (!state) return null;
+	const hpState = getLoadedState(characterData);
 
 	const read = fn => {
 		try {
 			return toFiniteInteger(fn());
+		} catch {
+			return null;
+		}
+	};
+	const readNumber = fn => {
+		try {
+			return toFiniteNumber(fn());
 		} catch {
 			return null;
 		}
@@ -138,5 +153,15 @@ function getDerivedStatsUnsafe ({characterData, abilityKeys, skillKeys}) {
 		saves: Object.keys(saves).length === abilityKeys.length ? saves : null,
 		skills: Object.keys(skills).length ? skills : null,
 		ac: read(() => state.getAC()),
+		hp: {
+			current: readNumber(() => characterData.hp?.current) ?? readNumber(() => hpState?.getCurrentHp()),
+			effectiveMax: resolveApplicableMaxHp(characterData.hp),
+		},
+		speed: Object.fromEntries(["walk", "fly", "swim", "climb", "burrow"]
+			.map(type => [type, read(() => state.getSpeedByType(type))])),
+		senses: Object.fromEntries([...new Set([
+			...Object.keys(state._data.senses || {}),
+			"darkvision", "blindsight", "tremorsense", "truesight",
+		])].map(sense => [sense, readNumber(() => state.getSense(sense))])),
 	};
 }

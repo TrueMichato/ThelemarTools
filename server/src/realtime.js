@@ -29,6 +29,12 @@ export function requiresHubProtocol6Event (event) {
 		&& event.type.startsWith("character.multi_operation.");
 }
 
+export function requiresHubProtocol7Event (event) {
+	return event?.type === "character.operation.applied"
+		&& event.payload?.operation?.version === 2
+		&& event.payload.operation.kind?.startsWith("named_modifier.");
+}
+
 function isMessageRateLimitExceeded ({connection, isReplayContinuation = false}) {
 	const now = Date.now();
 	if (now - connection.messageWindowStartedAt >= 1000) {
@@ -183,24 +189,29 @@ export class HubRealtime {
 				limit: 500,
 			});
 			if (
-				!["4", "5", "6"].includes(connection.protocolVersion)
+				!["4", "5", "6", "7"].includes(connection.protocolVersion)
 				&& eventPage.events.some(requiresHubProtocol4Event)
 			) {
 				connection.socket.close(1008, "Protocol update required");
 				return;
 			}
 			if (
-				!["5", "6"].includes(connection.protocolVersion)
+				!["5", "6", "7"].includes(connection.protocolVersion)
 				&& eventPage.events.some(requiresHubProtocol5Event)
 			) {
 				connection.socket.close(1008, "Protocol update required");
 				return;
 			}
 			if (
-				connection.protocolVersion !== "6"
+				!["6", "7"].includes(connection.protocolVersion)
 				&& eventPage.events.some(requiresHubProtocol6Event)
 			) {
 				connection.socket.close(1008, "Protocol update required");
+				return;
+			}
+			if (connection.protocolVersion !== "7" && eventPage.events.some(requiresHubProtocol7Event)) {
+				sendJson(connection.socket, {type: "protocol_update_required", protocolVersion: "7"});
+				connection.socket.close(4001, "Protocol update required");
 				return;
 			}
 			connection.replayContinuationAfterSequence = eventPage.replay.hasMore
@@ -236,16 +247,60 @@ export class HubRealtime {
 				: event;
 			// A null outcome means this viewer may not see the event at all.
 			if (!viewerEvent) continue;
-			if (!["4", "5", "6"].includes(connection.protocolVersion) && requiresHubProtocol4Event(viewerEvent)) {
+			if (requiresHubProtocol7Event(viewerEvent)) {
+				const authority = await this._store.pRunNamedModifierEventWhileAuthorized({
+					event: viewerEvent,
+					accountId: connection.accountId,
+					sessionId: connection.sessionId,
+					fnPublish: ({role}) => {
+						connection.role = role;
+						if (!canViewEvent({event: viewerEvent, accountId: connection.accountId, role})) return;
+						if (!["4", "5", "6", "7"].includes(connection.protocolVersion) && requiresHubProtocol4Event(viewerEvent)) {
+							connection.socket.close(1008, "Protocol update required");
+							return;
+						}
+						if (!["5", "6", "7"].includes(connection.protocolVersion) && requiresHubProtocol5Event(viewerEvent)) {
+							connection.socket.close(1008, "Protocol update required");
+							return;
+						}
+						if (!["6", "7"].includes(connection.protocolVersion) && requiresHubProtocol6Event(viewerEvent)) {
+							connection.socket.close(1008, "Protocol update required");
+							return;
+						}
+						if (connection.protocolVersion !== "7") {
+							sendJson(connection.socket, {type: "protocol_update_required", protocolVersion: "7"});
+							connection.socket.close(4001, "Protocol update required");
+							return;
+						}
+						sendJson(connection.socket, {type: "event", event: viewerEvent});
+					},
+				});
+				if (!authority.isSessionActive) {
+					connection.socket.close(1008, "Session expired");
+					continue;
+				}
+				if (!authority.hasMembership) {
+					connection.socket.close(1008, "Membership revoked");
+					continue;
+				}
+				if (authority.role !== connection.role) connection.role = authority.role;
+				continue;
+			}
+			if (!["4", "5", "6", "7"].includes(connection.protocolVersion) && requiresHubProtocol4Event(viewerEvent)) {
 				connection.socket.close(1008, "Protocol update required");
 				continue;
 			}
-			if (!["5", "6"].includes(connection.protocolVersion) && requiresHubProtocol5Event(viewerEvent)) {
+			if (!["5", "6", "7"].includes(connection.protocolVersion) && requiresHubProtocol5Event(viewerEvent)) {
 				connection.socket.close(1008, "Protocol update required");
 				continue;
 			}
-			if (connection.protocolVersion !== "6" && requiresHubProtocol6Event(viewerEvent)) {
+			if (!["6", "7"].includes(connection.protocolVersion) && requiresHubProtocol6Event(viewerEvent)) {
 				connection.socket.close(1008, "Protocol update required");
+				continue;
+			}
+			if (connection.protocolVersion !== "7" && requiresHubProtocol7Event(viewerEvent)) {
+				sendJson(connection.socket, {type: "protocol_update_required", protocolVersion: "7"});
+				connection.socket.close(4001, "Protocol update required");
 				continue;
 			}
 			sendJson(connection.socket, {type: "event", event: viewerEvent});
@@ -269,7 +324,7 @@ export class HubRealtime {
 							authority.isCampaignActive
 							&& authority.targetMembership
 							&& ["dm", "co_dm"].includes(authority.viewerMembership.role)
-							&& connection.protocolVersion === "6"
+							&& ["6", "7"].includes(connection.protocolVersion)
 						) {
 							sendJson(connection.socket, {type: "roster.invalidated"});
 						}

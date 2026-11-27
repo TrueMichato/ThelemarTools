@@ -1,4 +1,4 @@
-import {applySemanticOperationWithResult, normalizeSemanticOperation, SEMANTIC_OPERATION_KINDS, SEMANTIC_OPERATION_VERSION} from "./hub-semantic-operations.js";
+import {applySemanticOperationWithResult, isKnownSemanticOperationKind, normalizeSemanticOperation} from "./hub-semantic-operations.js";
 import * as SourceCosts from "./hub-source-costs.js";
 import {CHARACTER_OPERATION_LEGS, getOperationLegKey} from "./hub-character-operation-events.js";
 
@@ -167,11 +167,8 @@ export function validateDeliveredOperation (operation) {
 	if (!operation || typeof operation !== "object" || Array.isArray(operation)) {
 		return {error: {code: "OPERATION_INVALID", message: `Operation payload is required.`}};
 	}
-	if (!SEMANTIC_OPERATION_KINDS.includes(operation.kind)) {
+	if (!isKnownSemanticOperationKind(operation.kind)) {
 		return {error: {code: "OPERATION_INVALID", message: `Unsupported semantic operation.`}};
-	}
-	if (operation.version !== SEMANTIC_OPERATION_VERSION) {
-		return {error: {code: "OPERATION_VERSION_UNSUPPORTED", message: `Unsupported semantic operation version.`}};
 	}
 	try {
 		return {

@@ -65,13 +65,13 @@ async function pSeedInvite ({store, now, maxUses = 1, expiresAt = new Date(now.g
 	return {owner, campaign, token, invite: created.invite};
 }
 
-async function pStartInvite ({app, token, provider = "github"}) {
+async function pStartInvite ({app, token, provider = "github", protocolVersion = "6"}) {
 	const response = await app.inject({
 		method: "POST",
 		url: "/api/auth/invite-contexts",
 		headers: {
 			origin: ORIGIN,
-			"x-hub-protocol-version": "6",
+			"x-hub-protocol-version": protocolVersion,
 		},
 		payload: {token, provider, returnTo: "/hub.html"},
 	});
@@ -85,13 +85,13 @@ async function pStartInvite ({app, token, provider = "github"}) {
 	};
 }
 
-async function pRetryInvite ({app, retryToken, provider = "github", cookieHeader = null}) {
+async function pRetryInvite ({app, retryToken, provider = "github", cookieHeader = null, protocolVersion = "6"}) {
 	const response = await app.inject({
 		method: "POST",
 		url: "/api/auth/invite-contexts/retry",
 		headers: {
 			origin: ORIGIN,
-			"x-hub-protocol-version": "6",
+			"x-hub-protocol-version": protocolVersion,
 			...(cookieHeader ? {cookie: cookieHeader} : {}),
 		},
 		payload: {retryToken, provider, returnTo: "/hub.html"},
@@ -199,6 +199,22 @@ describe("Hub invite-gated first OAuth access", () => {
 		expect(callback.statusCode).toBe(302);
 		expect(await store.pGetMembership({accountId: existing.id, campaignId: seeded.campaign.id}))
 			.toEqual(expect.objectContaining({role: "player"}));
+	});
+
+	it("keeps invite admission available to protocol 7 without forcing protocol 6 clients to upgrade", async () => {
+		const seeded = await pSeedInvite({store, now});
+		const started = await pStartInvite({app, token: seeded.token, protocolVersion: "7"});
+		expect(started.response.statusCode).toBe(201);
+		const retried = await pRetryInvite({
+			app,
+			retryToken: started.retryToken,
+			cookieHeader: started.cookieHeader,
+			protocolVersion: "7",
+		});
+		expect(retried.response.statusCode).toBe(201);
+
+		const protocol6 = await pStartInvite({app, token: seeded.token, protocolVersion: "6"});
+		expect(protocol6.response.statusCode).toBe(201);
 	});
 
 	it("rejects unknown identities without admission and collapses invalid invite states", async () => {

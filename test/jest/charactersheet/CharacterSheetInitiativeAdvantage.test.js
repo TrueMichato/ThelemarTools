@@ -13,12 +13,19 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-customabilities.js";
 import "../../../js/charactersheet/charactersheet-combat.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 const CharacterSheetCombat = globalThis.CharacterSheetCombat;
+let CharacterSheetPage;
+
+beforeAll(async () => {
+	globalThis.window ||= {addEventListener: jest.fn()};
+	CharacterSheetPage = (await import("../../../js/charactersheet/charactersheet.js")).CharacterSheetPage;
+});
 
 function mkState () {
 	const state = new CharacterSheetState();
@@ -78,6 +85,38 @@ describe("Bug #4 — initiative advantage from an equipped custom ring", () => {
 		const mode = state.getInitiativeRollMode();
 		expect(mode.advantage).toBe(false);
 		expect(mode.disadvantage).toBe(false);
+	});
+});
+
+describe("named modifier initiative minimum", () => {
+	it("floors the actual initiative d20 result before adding the initiative modifier", async () => {
+		const state = mkState();
+		state.addNamedModifier({
+			id: "hub-initiative-minimum",
+			name: "Reliable initiative",
+			type: "initiative",
+			value: 0,
+			setMinimum: 15,
+		});
+		const page = Object.create(CharacterSheetPage.prototype);
+		const rollD20 = jest.fn(() => ({roll: 8, roll1: 8, roll2: 8, mode: "normal"}));
+		const showDiceResult = jest.fn();
+		Object.assign(page, {
+			_state: state,
+			_getExhaustionPenalty: () => 0,
+			_rollD20: rollD20,
+			_rollStateDiceBonuses: () => null,
+			pAnimateD20: async () => true,
+			_showDiceResult: showDiceResult,
+			_formatD20Breakdown: () => "",
+			_getModeLabel: () => "",
+		});
+
+		await page._rollInitiative(null);
+
+		expect(rollD20).toHaveBeenCalledWith({event: null, stateAdvantage: false, stateDisadvantage: false});
+		expect(showDiceResult.mock.calls[0][1]).toBe(15 + state.getInitiative());
+		expect(showDiceResult.mock.calls[0][4]).toContain("Minimum 15 applied (rolled 8)");
 	});
 });
 

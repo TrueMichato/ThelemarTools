@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
+import {SEMANTIC_MODIFIER_TYPES} from "../../../js/hub/hub-semantic-operations.js";
 
 const migrationUrl = new URL("../../../server/migrations/0001_hub_core.sql", import.meta.url);
 const sql = fs.readFileSync(migrationUrl, "utf8");
@@ -15,6 +16,7 @@ const multiTargetOperationsSql = fs.readFileSync(new URL("../../../server/migrat
 const multiTargetParticipantRecoverySql = fs.readFileSync(new URL("../../../server/migrations/0012_multi_target_participant_recovery.sql", import.meta.url), "utf8");
 const multiTargetSourceOwnedLifecycleSql = fs.readFileSync(new URL("../../../server/migrations/0013_multi_target_source_owned_lifecycle.sql", import.meta.url), "utf8");
 const semanticEventReferenceIndexesSql = fs.readFileSync(new URL("../../../server/migrations/0014_semantic_event_reference_indexes.sql", import.meta.url), "utf8");
+const namedModifierOperationsSql = fs.readFileSync(new URL("../../../server/migrations/0016_named_modifier_semantic_operations.sql", import.meta.url), "utf8");
 const postgresStore = fs.readFileSync(new URL("../../../server/src/postgres-hub-store.js", import.meta.url), "utf8");
 const migrationPolicy = JSON.parse(fs.readFileSync(new URL("../../../deploy/hub/migration-policy.json", import.meta.url), "utf8"));
 const migrationVersions = fs.readdirSync(new URL("../../../server/migrations/", import.meta.url))
@@ -358,6 +360,26 @@ describe("campaign hub first migration contract", () => {
 		expect(semanticEventReferenceIndexesSql).not.toMatch(/\b(?:ALTER|DROP|UPDATE|DELETE|INSERT|GRANT|REVOKE|BEGIN|COMMIT|ROLLBACK)\b/);
 	});
 
+	it("admits only the closed direct named-modifier v2 grammar while preserving v1", () => {
+		expect(namedModifierOperationsSql).toContain("DROP CONSTRAINT semantic_operations_version_check");
+		expect(namedModifierOperationsSql).toContain("version = 1");
+		expect(namedModifierOperationsSql).toContain("version = 2");
+		expect(namedModifierOperationsSql).toContain("status = 'applied'");
+		expect(namedModifierOperationsSql).toContain("source_character_id IS NULL");
+		expect(namedModifierOperationsSql).toContain("target_set_version IS NULL");
+		expect(namedModifierOperationsSql).toContain("source_cost_version IS NULL");
+		expect(namedModifierOperationsSql).toContain("kind IN ('named_modifier.add', 'named_modifier.update', 'named_modifier.remove')");
+		expect(namedModifierOperationsSql).toContain("NOT VALID");
+		for (const operationKind of ["named_modifier.add", "named_modifier.update", "named_modifier.remove"]) {
+			expect(namedModifierOperationsSql).toContain(`WHEN '${operationKind}' THEN`);
+		}
+		const sqlTypeList = namedModifierOperationsSql.match(/arguments->'modifier'->>'type' IN \(([\s\S]*?)\)/)?.[1];
+		expect(sqlTypeList).toBeDefined();
+		const sqlTypes = [...sqlTypeList.matchAll(/'([^']+)'/g)].map(([, type]) => type).sort();
+		expect(sqlTypes).toEqual([...SEMANTIC_MODIFIER_TYPES].sort());
+		expect(namedModifierOperationsSql).not.toMatch(/\b(?:UPDATE|DELETE|INSERT INTO|GRANT|REVOKE)\b/);
+	});
+
 	it("classifies every immutable migration for release rollback compatibility", () => {
 		expect(Object.keys(migrationPolicy.migrations).sort()).toEqual(migrationVersions);
 		expect(migrationPolicy.migrations["0007"]).toMatchObject({
@@ -390,6 +412,15 @@ describe("campaign hub first migration contract", () => {
 			previousAppCompatible: true,
 		});
 		expect(migrationPolicy.migrations["0014"].notes).toMatch(/block writes/i);
+		expect(migrationPolicy.migrations["0015"]).toMatchObject({
+			phase: "expand",
+			previousAppCompatible: false,
+		});
+		expect(migrationPolicy.migrations["0016"]).toMatchObject({
+			phase: "expand",
+			previousAppCompatible: false,
+		});
+		expect(migrationPolicy.migrations["0016"].notes).toMatch(/predecessor code/i);
 		expect(migrationPolicy.migrations["0011"].notes).toMatch(/usage marker/i);
 	});
 });

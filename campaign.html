@@ -280,6 +280,9 @@
 										<option value="condition_remove">Remove condition</option>
 										<option value="spell_slot_spend">Spend spell slot</option>
 										<option value="spell_slot_restore">Restore spell slot</option>
+										<option value="named_modifier_add" data-named-modifier-action hidden disabled>Add custom modifier</option>
+										<option value="named_modifier_update" data-named-modifier-action hidden disabled>Update custom modifier</option>
+										<option value="named_modifier_remove" data-named-modifier-action hidden disabled>Remove custom modifier</option>
 									</select>
 									<label id="campaign-action-value-label" class="hub-label" for="campaign-action-value">Damage amount</label>
 									<input id="campaign-action-value" class="hub-input" name="value" autocomplete="off" required>
@@ -309,6 +312,58 @@
 											<input id="campaign-action-slot-amount" class="hub-input" name="slotAmount" type="number" inputmode="numeric" min="1" value="1" autocomplete="off" required>
 										</div>
 									</div>
+									<fieldset id="campaign-action-modifier-fields" class="hub-form ve-hidden" disabled>
+										<legend>Custom modifier</legend>
+										<div id="campaign-action-modifier-target-field" class="hub-form ve-hidden">
+											<label class="hub-label" for="campaign-action-modifier-target">Existing custom modifier</label>
+											<select id="campaign-action-modifier-target" class="hub-input" name="modifierId" autocomplete="off"></select>
+										</div>
+											<div id="campaign-action-modifier-details" class="hub-form">
+											<label class="hub-label" for="campaign-action-modifier-name">Name</label>
+										<input id="campaign-action-modifier-name" class="hub-input" name="modifierName" maxlength="100" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-type">Modifier type</label>
+										<input id="campaign-action-modifier-type" class="hub-input" name="modifierType" list="campaign-action-modifier-types" maxlength="80" autocomplete="off" placeholder="e.g. ac, save:wis, skill:arcana">
+										<datalist id="campaign-action-modifier-types">
+											<option value="d20:all"></option>
+											<option value="ac"></option><option value="initiative"></option>
+											<option value="attack"></option><option value="attack:melee"></option><option value="attack:ranged"></option>
+											<option value="damage"></option>
+											<option value="speed:walk"></option><option value="speed:fly"></option><option value="speed:swim"></option><option value="speed:climb"></option><option value="speed:burrow"></option>
+											<option value="spellDc"></option><option value="spellAttack"></option><option value="concentration"></option>
+											<option value="save:all"></option><option value="save:str"></option><option value="save:dex"></option><option value="save:con"></option><option value="save:int"></option><option value="save:wis"></option><option value="save:cha"></option>
+											<option value="check:all"></option><option value="check:str"></option><option value="check:dex"></option><option value="check:con"></option><option value="check:int"></option><option value="check:wis"></option><option value="check:cha"></option>
+											<option value="skill:all"></option><option value="passive:all"></option>
+											<option value="skill:acrobatics"></option><option value="skill:animalhandling"></option><option value="skill:arcana"></option><option value="skill:athletics"></option><option value="skill:deception"></option><option value="skill:history"></option><option value="skill:insight"></option><option value="skill:intimidation"></option><option value="skill:investigation"></option><option value="skill:medicine"></option><option value="skill:nature"></option><option value="skill:perception"></option><option value="skill:performance"></option><option value="skill:persuasion"></option><option value="skill:religion"></option><option value="skill:sleightofhand"></option><option value="skill:stealth"></option><option value="skill:survival"></option>
+											<option value="passive:acrobatics"></option><option value="passive:animalhandling"></option><option value="passive:arcana"></option><option value="passive:athletics"></option><option value="passive:deception"></option><option value="passive:history"></option><option value="passive:insight"></option><option value="passive:intimidation"></option><option value="passive:investigation"></option><option value="passive:medicine"></option><option value="passive:nature"></option><option value="passive:perception"></option><option value="passive:performance"></option><option value="passive:persuasion"></option><option value="passive:religion"></option><option value="passive:sleightofhand"></option><option value="passive:stealth"></option><option value="passive:survival"></option>
+											<option value="hp"></option>
+											<option value="ability:str"></option><option value="ability:dex"></option><option value="ability:con"></option><option value="ability:int"></option><option value="ability:wis"></option><option value="ability:cha"></option>
+											<option value="sense:darkvision"></option><option value="sense:blindsight"></option><option value="sense:tremorsense"></option><option value="sense:truesight"></option>
+											<option value="proficiencyBonus"></option><option value="carryCapacity"></option>
+										</datalist>
+										<label class="hub-label" for="campaign-action-modifier-value">Value</label>
+										<input id="campaign-action-modifier-value" class="hub-input" name="modifierValue" type="number" min="-1000" max="1000" step="any" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-note">Note</label>
+										<input id="campaign-action-modifier-note" class="hub-input" name="modifierNote" maxlength="500" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-conditional">Conditional description (not automatically applied)</label>
+										<input id="campaign-action-modifier-conditional" class="hub-input" name="modifierConditional" maxlength="200" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-duration">Duration (display metadata only)</label>
+										<input id="campaign-action-modifier-duration" class="hub-input" name="modifierDuration" maxlength="200" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-set-minimum">Minimum result (optional)</label>
+										<input id="campaign-action-modifier-set-minimum" class="hub-input" name="modifierSetMinimum" type="number" min="-1000" max="1000" step="any" autocomplete="off">
+										<label class="hub-label" for="campaign-action-modifier-bonus-die">Bonus die (optional)</label>
+										<input id="campaign-action-modifier-bonus-die" class="hub-input" name="modifierBonusDie" maxlength="40" autocomplete="off" placeholder="e.g. d6 or 2d6">
+										<label class="hub-label" for="campaign-action-modifier-ability-mod">Ability modifier (optional)</label>
+										<select id="campaign-action-modifier-ability-mod" class="hub-input" name="modifierAbilityMod" autocomplete="off">
+											<option value="">None</option><option value="str">Strength</option><option value="dex">Dexterity</option><option value="con">Constitution</option><option value="int">Intelligence</option><option value="wis">Wisdom</option><option value="cha">Charisma</option>
+										</select>
+										<label><input id="campaign-action-modifier-enabled" name="modifierEnabled" type="checkbox" checked> Enabled</label>
+										<label><input id="campaign-action-modifier-advantage" name="modifierAdvantage" type="checkbox"> Advantage</label>
+										<label><input id="campaign-action-modifier-disadvantage" name="modifierDisadvantage" type="checkbox"> Disadvantage</label>
+										<label><input id="campaign-action-modifier-per-level" name="modifierPerLevel" type="checkbox"> Per character level</label>
+										<label><input id="campaign-action-modifier-proficiency" name="modifierProficiency" type="checkbox"> Add proficiency bonus</label>
+										<label><input id="campaign-action-modifier-half-proficiency" name="modifierHalfProficiency" type="checkbox"> Add half proficiency</label>
+										</div>
+									</fieldset>
 									<button class="hub-button hub-button--primary" type="submit" data-pending-label="Applying...">Apply effect</button>
 									<p id="campaign-action-form-status" class="hub-inline-status" data-hub-form-status role="status" aria-live="polite"></p>
 								</form>

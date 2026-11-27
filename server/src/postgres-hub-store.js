@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import pg from "pg";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
+import {hasNamedModifierProtocolV2} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
 import {getExpectedCarryBasis} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
@@ -286,6 +287,20 @@ export class PostgresHubStore {
 			process.stderr.write(`Campaign Hub PostgreSQL idle client error: ${error.stack || error.message}\n`);
 		});
 		this._pool.on?.("error", this._fnOnPoolError);
+	}
+
+	async _pHasNamedModifierProtocolV2History ({client = this._pool, characterIds}) {
+		if (!characterIds?.length) return new Set();
+		const result = await client.query(`
+			SELECT DISTINCT aggregate_id
+			FROM hub.domain_events
+			WHERE aggregate_type = 'character'
+				AND aggregate_id = ANY($1::uuid[])
+				AND event_type = 'character.operation.applied'
+				AND payload->'operation'->>'version' = '2'
+				AND payload->'operation'->>'kind' LIKE 'named_modifier.%'
+		`, [characterIds]);
+		return new Set(result.rows.map(row => row.aggregate_id));
 	}
 
 	static fromConnectionString ({
@@ -3327,13 +3342,19 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pListCharacters ({accountId, campaignId = null}) {
+	async pListCharacters ({accountId, campaignId = null, protocolVersion = null}) {
 		if (!campaignId) {
 			const result = await this._pool.query(`
 				SELECT * FROM hub.characters
 				WHERE owner_account_id = $1 AND status = 'active'
 				ORDER BY lower(data->>'name'), id
 			`, [accountId]);
+			const hasHistory = protocolVersion != null && protocolVersion !== "7"
+				? await this._pHasNamedModifierProtocolV2History({characterIds: result.rows.map(row => row.id)})
+				: new Set();
+			if (protocolVersion != null && protocolVersion !== "7" && result.rows.some(row => hasNamedModifierProtocolV2(row.data) || hasHistory.has(row.id))) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+			}
 			return result.rows.map(row => stripProjectionPolicy(getCharacter(row)));
 		}
 		const membership = await this.pGetMembership({accountId, campaignId});
@@ -3344,10 +3365,16 @@ export class PostgresHubStore {
 				AND ($2::boolean OR owner_account_id = $3)
 			ORDER BY lower(data->>'name'), id
 		`, [campaignId, ["dm", "co_dm"].includes(membership.role), accountId]);
+		const hasHistory = protocolVersion != null && protocolVersion !== "7"
+			? await this._pHasNamedModifierProtocolV2History({characterIds: result.rows.map(row => row.id)})
+			: new Set();
+		if (protocolVersion != null && protocolVersion !== "7" && result.rows.some(row => hasNamedModifierProtocolV2(row.data) || hasHistory.has(row.id))) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		return result.rows.map(row => stripProjectionPolicy(getCharacter(row)));
 	}
 
-	async pGetCharacter ({accountId, characterId}) {
+	async pGetCharacter ({accountId, characterId, protocolVersion = null}) {
 		const result = await this._pool.query(`
 			SELECT c.*, m.role AS requester_role
 			FROM hub.characters c
@@ -3365,6 +3392,17 @@ export class PostgresHubStore {
 		const authorizationClass = character.ownerAccountId === accountId
 			? "owner"
 			: (["dm", "co_dm"].includes(row.requester_role) ? "dm" : "peer");
+		if (
+			protocolVersion != null
+			&& protocolVersion !== "7"
+			&& authorizationClass !== "peer"
+			&& (
+				hasNamedModifierProtocolV2(character.data)
+				|| (await this._pHasNamedModifierProtocolV2History({characterIds: [character.id]})).has(character.id)
+			)
+		) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		const expectedBasis = getExpectedCarryBasis({
 			character,
 			...(await this._pGetCarryBasisContext(character.campaignId)),
@@ -3524,7 +3562,7 @@ export class PostgresHubStore {
 			}));
 	}
 
-	async pListCampaignCharacterProjections ({accountId, campaignId}) {
+	async pListCampaignCharacterProjections ({accountId, campaignId, protocolVersion = null}) {
 		const membership = await this.pGetMembership({accountId, campaignId});
 		if (!membership) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 		const result = await this._pool.query(`
@@ -3537,6 +3575,20 @@ export class PostgresHubStore {
 			WHERE c.campaign_id = $1 AND c.status = 'active'
 			ORDER BY lower(c.data->>'name'), c.id
 		`, [campaignId]);
+		const fullTruthRows = ["dm", "co_dm"].includes(membership.role)
+			? result.rows
+			: result.rows.filter(row => row.owner_account_id === accountId);
+		const namedModifierHistory = protocolVersion != null && protocolVersion !== "7"
+			&& fullTruthRows.length
+			? await this._pHasNamedModifierProtocolV2History({characterIds: fullTruthRows.map(row => row.id)})
+			: new Set();
+		if (
+			protocolVersion != null
+			&& protocolVersion !== "7"
+			&& fullTruthRows.some(row => hasNamedModifierProtocolV2(row.data) || namedModifierHistory.has(row.id))
+		) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		// Resolved once per request and shared by every character, so the list and the
 		// single-character read can never disagree about whether a summary is current.
 		const basisContext = await this._pGetCarryBasisContext(campaignId);
@@ -3641,6 +3693,9 @@ export class PostgresHubStore {
 		idempotencyKey,
 		protocolVersion = null,
 	}) {
+		if (protocolVersion !== "7" && hasNamedModifierProtocolV2(data)) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to import named modifier character data.`, {status: 426});
+		}
 		validateCloudCharacterData(data);
 		const client = await this._pool.connect();
 		try {
@@ -3762,7 +3817,7 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pAcquireCharacterLease ({accountId, sessionId, characterId, isTakeover = false, ttlMs = 30_000}) {
+	async pAcquireCharacterLease ({accountId, sessionId, characterId, isTakeover = false, ttlMs = 30_000, protocolVersion = null}) {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
@@ -3783,6 +3838,15 @@ export class PostgresHubStore {
 			if (!characterResult.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			const character = getCharacter(characterResult.rows[0]);
 			if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
+			if (
+				protocolVersion !== "7"
+				&& (
+					hasNamedModifierProtocolV2(character.data)
+					|| (await this._pHasNamedModifierProtocolV2History({client, characterIds: [character.id]})).has(character.id)
+				)
+			) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+			}
 			if (character.campaignId !== expectedCampaignId) throw new HubStoreError("REVISION_CONFLICT", `Character campaign changed.`, {status: 409});
 			const leaseResult = await client.query(`
 				SELECT character_id, session_id, epoch, expires_at
@@ -3885,10 +3949,6 @@ export class PostgresHubStore {
 		try {
 			await client.query("BEGIN");
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
 			const campaignLookup = await client.query(`SELECT campaign_id FROM hub.characters WHERE id = $1 AND status = 'active'`, [characterId]);
 			if (!campaignLookup.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			const expectedCampaignId = campaignLookup.rows[0].campaign_id;
@@ -3903,6 +3963,19 @@ export class PostgresHubStore {
 			const character = getCharacter(characterResult.rows[0]);
 			if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
 			if (character.campaignId !== expectedCampaignId) throw new HubStoreError("REVISION_CONFLICT", `Character campaign changed.`, {status: 409});
+			if (
+				protocolVersion !== "7"
+				&& (
+					hasNamedModifierProtocolV2(character.data)
+					|| (await this._pHasNamedModifierProtocolV2History({client, characterIds: [character.id]})).has(character.id)
+				)
+			) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+			}
+			if (prior) {
+				await client.query("COMMIT");
+				return prior;
+			}
 			const leaseResult = await client.query(`
 				SELECT session_id, epoch, expires_at
 				FROM hub.character_leases
@@ -5074,7 +5147,7 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
+	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false, protocolVersion = null}) {
 		const client = await this._pool.connect();
 		let isCampaignLockHeld = false;
 		try {
@@ -5102,6 +5175,22 @@ export class PostgresHubStore {
 				WHERE c.campaign_id = $1 AND c.status = 'active'
 				ORDER BY lower(c.data->>'name'), c.id
 			`, [campaignId]);
+			const fullTruthRows = ["dm", "co_dm"].includes(membership.role)
+				? characterResult.rows
+				: characterResult.rows.filter(row => row.owner_account_id === accountId);
+			const namedModifierHistory = protocolVersion != null && protocolVersion !== "7"
+				&& fullTruthRows.length
+				? await this._pHasNamedModifierProtocolV2History({client, characterIds: fullTruthRows.map(row => row.id)})
+				: new Set();
+			if (
+				protocolVersion != null
+				&& protocolVersion !== "7"
+				&& fullTruthRows.some(row =>
+					hasNamedModifierProtocolV2(row.data) || namedModifierHistory.has(row.id),
+				)
+			) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+			}
 			const sequenceResult = await client.query(`SELECT COALESCE(max(sequence), 0) AS sequence FROM hub.domain_events WHERE campaign_id = $1`, [campaignId]);
 			const members = isProviderLabelProjectionEnabled
 				? await this._pListCampaignMembers({
@@ -5236,6 +5325,11 @@ export class PostgresHubStore {
 			const characterIds = [...new Set(visibleRows.flatMap(row => {
 				const ids = [];
 				if (row.visibility === "all_members" && row.aggregate_type === "character") ids.push(row.aggregate_id);
+				if (
+					row.event_type === "character.operation.applied"
+					&& row.payload?.operation?.version === 2
+					&& row.payload.operation.kind?.startsWith("named_modifier.")
+				) ids.push(row.aggregate_id);
 				if (row.aggregate_type === "transfer") {
 					if (row.payload?.sourceKind === "character") ids.push(row.payload.sourceId);
 					if (row.payload?.targetKind === "character") ids.push(row.payload.targetId);
@@ -5360,6 +5454,14 @@ export class PostgresHubStore {
 			row = {...row, payload};
 		}
 		if (
+			row.event_type === "character.operation.applied"
+			&& row.payload?.operation?.version === 2
+			&& row.payload.operation.kind?.startsWith("named_modifier.")
+		) {
+			if (!character || (!["dm", "co_dm"].includes(role) && character.ownerAccountId !== accountId)) return null;
+			return {...row, visible_account_ids: null};
+		}
+		if (
 			row.event_type === "character.projection.invalidated"
 			&& row.visibility === "explicit_accounts"
 		) {
@@ -5450,6 +5552,15 @@ export class PostgresHubStore {
 	/** Realtime fanout shares the HTTP read's redaction rather than duplicating it. */
 	async redactEventForViewer ({event, accountId, role}) {
 		event = redactActorCommandEventForViewer({event, accountId});
+		if (
+			event.type === "character.operation.applied"
+			&& event.payload?.operation?.version === 2
+			&& event.payload.operation.kind?.startsWith("named_modifier.")
+		) {
+			const result = await this._pool.query(`SELECT owner_account_id FROM hub.characters WHERE id = $1`, [event.aggregateId]);
+			if (!result.rowCount || (!["dm", "co_dm"].includes(role) && result.rows[0].owner_account_id !== accountId)) return null;
+			return {...event, visibleAccountIds: null};
+		}
 		if (event.aggregateType === "transfer" && `${event.type || ""}`.startsWith("transfer.")) {
 			const characterIds = [
 				event.payload?.sourceKind === "character" ? event.payload.sourceId : null,
@@ -5576,6 +5687,97 @@ export class PostgresHubStore {
 		return canViewCharacterEventActor({character, accountId, role, actorAccountId: event.actorAccountId})
 			? event
 			: redactEventActor(event);
+	}
+
+	async pRunNamedModifierEventWhileAuthorized ({event, accountId, sessionId, fnPublish}) {
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN");
+			await client.query("SET LOCAL statement_timeout = '5s'");
+			await client.query("SET LOCAL lock_timeout = '2s'");
+			// Match lifecycle order: account before session; fnPublish stays synchronous under these locks.
+			const account = await client.query(`
+				SELECT id
+				FROM hub.accounts
+				WHERE id = $1 AND status IN ('active', 'deletion_requested')
+				FOR SHARE
+			`, [accountId]);
+			if (!account.rowCount) {
+				await client.query("COMMIT");
+				return {isSessionActive: false, hasMembership: false, isAuthorized: false};
+			}
+
+			const session = await client.query(`
+				SELECT id
+				FROM hub.sessions
+				WHERE id = $1
+					AND account_id = $2
+					AND revoked_at IS NULL
+					AND expires_at > clock_timestamp()
+				FOR SHARE
+			`, [sessionId, accountId]);
+			if (!session.rowCount) {
+				await client.query("COMMIT");
+				return {isSessionActive: false, hasMembership: false, isAuthorized: false};
+			}
+
+			// A fresh-carry owner PATCH and campaign lifecycle writers use the exclusive
+			// seed-6 lock before locking membership/campaign rows. This shared counterpart
+			// closes the PATCH/publication cycle without reversing lifecycle row order.
+			await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 6))", [event.campaignId]);
+			const campaign = await client.query(`
+				SELECT id
+				FROM hub.campaigns
+				WHERE id = $1 AND status = 'active'
+				FOR SHARE
+			`, [event.campaignId]);
+			if (!campaign.rowCount) {
+				await client.query("COMMIT");
+				return {isSessionActive: true, hasMembership: false, isAuthorized: false};
+			}
+
+			const membershipResult = await client.query(`
+				SELECT role
+				FROM hub.memberships
+				WHERE campaign_id = $1 AND account_id = $2 AND status = 'active'
+				FOR SHARE
+			`, [event.campaignId, accountId]);
+			if (!membershipResult.rowCount) {
+				await client.query("COMMIT");
+				return {isSessionActive: true, hasMembership: false, isAuthorized: false};
+			}
+			const role = membershipResult.rows[0].role;
+
+			const character = await client.query(`
+				SELECT owner_account_id
+				FROM hub.characters
+				WHERE id = $1 AND campaign_id = $2 AND status = 'active'
+				/* named modifier realtime authority target */
+				FOR SHARE
+			`, [event.aggregateId, event.campaignId]);
+			const currentSession = await client.query(`
+				SELECT id
+				FROM hub.sessions
+				WHERE id = $1
+					AND account_id = $2
+					AND revoked_at IS NULL
+					AND expires_at > clock_timestamp()
+			`, [sessionId, accountId]);
+			if (!currentSession.rowCount) {
+				await client.query("COMMIT");
+				return {isSessionActive: false, hasMembership: true, isAuthorized: false, role};
+			}
+			const isAuthorized = character.rowCount > 0
+				&& (["dm", "co_dm"].includes(role) || character.rows[0].owner_account_id === accountId);
+			if (isAuthorized) fnPublish({role});
+			await client.query("COMMIT");
+			return {isSessionActive: true, hasMembership: true, isAuthorized, role};
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
 	}
 
 	async pListCharacterRollHistory ({accountId, campaignId, characterId, beforeSequence = null, limit = 200, commandId = null}) {
@@ -6447,10 +6649,6 @@ export class PostgresHubStore {
 			await client.query("BEGIN");
 			const prior = await this._pLockSemanticCommand({client, accountId, commandId, idempotencyKey});
 			await this._pAssertSemanticSession({client, accountId, sessionId});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
 			const campaignResult = await client.query(`
 				SELECT *
@@ -6459,6 +6657,10 @@ export class PostgresHubStore {
 				FOR UPDATE
 			`, [campaignId]);
 			if (!campaignResult.rowCount) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			if (prior && !submittedOperation) {
+				await client.query("COMMIT");
+				return prior;
+			}
 			let membership;
 			const operationId = crypto.randomUUID();
 			if (submittedOperation) {
@@ -6483,6 +6685,10 @@ export class PostgresHubStore {
 				`, [campaignId, targetCharacterId]);
 				if (!targetResult.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 				const target = getCharacter(targetResult.rows[0]);
+				if (prior) {
+					await client.query("COMMIT");
+					return prior;
+				}
 				const normalized = normalizeSemanticOperation({
 					...submittedOperation,
 					operationId,

@@ -210,7 +210,12 @@ export function buildCharacterViewModel (characterData, {expectedBasis = undefin
 
 	const hp = {};
 	for (const key of ["current", "max", "temp", "effectiveMax"]) {
-		const value = toFiniteNumber(data.hp?.[key], {min: 0, max: MAX_HP});
+		const sourceValue = key === "current"
+			? derived?.hp?.current
+			: key === "effectiveMax"
+				? derived?.hp?.effectiveMax
+				: data.hp?.[key];
+		const value = toFiniteNumber(sourceValue, {min: 0, max: MAX_HP});
 		if (value != null) hp[key] = value;
 	}
 	// The applicable maximum only ever rides along with the base maximum, so a projection that
@@ -219,19 +224,17 @@ export function buildCharacterViewModel (characterData, {expectedBasis = undefin
 
 	const speed = {};
 	for (const key of MOVEMENT_KEYS) {
-		const value = toFiniteNumber(data.speed?.[key], {min: 0, max: MAX_SPEED});
+		const value = toFiniteNumber(derived?.speed?.[key] ?? data.speed?.[key], {min: 0, max: MAX_SPEED});
 		if (value != null) speed[key] = value;
 	}
 
 	const senses = [];
-	if (data.senses && typeof data.senses === "object" && !Array.isArray(data.senses)) {
-		for (const [key, value] of Object.entries(data.senses).slice(0, MAX_COLLECTION_LENGTH)) {
-			const name = toLabel(key, {maxLength: 40});
-			if (!name) continue;
-			const range = toFiniteNumber(value, {min: 0, max: MAX_SENSE_RANGE});
-			if (!range) continue;
-			senses.push({name, range});
-		}
+	for (const [key, value] of Object.entries(derived?.senses || {}).slice(0, MAX_COLLECTION_LENGTH)) {
+		const name = toLabel(key, {maxLength: 40});
+		if (!name) continue;
+		const range = toFiniteNumber(value, {min: 0, max: MAX_SENSE_RANGE});
+		if (range == null || range <= 0) continue;
+		senses.push({name, range});
 	}
 
 	const toDisplayLabels = source => (Array.isArray(source) ? source : [])

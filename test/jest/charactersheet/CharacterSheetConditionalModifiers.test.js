@@ -18,12 +18,18 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 
 let CharacterSheetState;
+let CharacterSheetPage;
+let CharacterSheetNpcExporter;
 let s;
 
 beforeAll(async () => {
+	globalThis.window ||= {addEventListener: jest.fn()};
 	CharacterSheetState = (await import("../../../js/charactersheet/charactersheet-state.js")).CharacterSheetState;
+	CharacterSheetPage = (await import("../../../js/charactersheet/charactersheet.js")).CharacterSheetPage;
+	CharacterSheetNpcExporter = (await import("../../../js/charactersheet/charactersheet-npc-exporter.js")).CharacterSheetNpcExporter;
 });
 
 beforeEach(() => {
@@ -34,6 +40,227 @@ beforeEach(() => {
 	s.setAbilityBase("int", 10);
 	s.setAbilityBase("wis", 12);
 	s.setAbilityBase("cha", 10);
+});
+
+describe("Conditional modifiers in static projections", () => {
+	test("legacy enabled conditional AC remains in Sheet AC and exports its negated alternate", () => {
+		s.setArmor({name: "Chain Mail", ac: 16, type: "heavy"});
+		const baseAc = s.getAc();
+		const modifierId = s.addNamedModifier({
+			id: "legacy-conditional-ac",
+			name: "Shield Ward",
+			type: "ac",
+			value: 1,
+			enabled: true,
+			conditional: "while wielding a shield",
+		});
+
+		const assertConditionalAc = state => {
+			expect(state.getCustomModifier("ac")).toBe(1);
+			expect(state.getAc()).toBe(baseAc + 1);
+			const ac = CharacterSheetNpcExporter.convertStateToMonster(state).ac;
+			expect(ac[0].ac).toBe(baseAc + 1);
+			expect(ac).toHaveLength(2);
+			expect(ac[1]).toMatchObject({ac: baseAc});
+			expect(ac[1].condition).toContain("when not wielding a shield");
+		};
+
+		assertConditionalAc(s);
+		s.updateNamedModifier(modifierId, {enabled: false});
+		expect(s.getAc()).toBe(baseAc);
+		expect(CharacterSheetNpcExporter.convertStateToMonster(s).ac).toHaveLength(1);
+
+		s.updateNamedModifier(modifierId, {enabled: true});
+		const restored = new CharacterSheetState();
+		restored.loadFromJson(JSON.stringify(s.toJson()));
+		assertConditionalAc(restored);
+
+		const twin = new CharacterSheetState();
+		twin.setArmor({name: "Chain Mail", ac: 16, type: "heavy"});
+		twin.addNamedModifier({
+			id: "legacy-conditional-ac-twin",
+			name: "Shield Ward",
+			type: "ac",
+			value: 1,
+			enabled: true,
+			conditional: "while wielding a shield",
+			sourceFeatureId: "shield-ward",
+		});
+		twin.addNamedModifier({
+			id: "legacy-unconditional-ac-twin",
+			name: "Shield Ward",
+			type: "ac",
+			value: 1,
+			enabled: true,
+			sourceFeatureId: "shield-ward",
+		});
+		expect(CharacterSheetNpcExporter.convertStateToMonster(twin).ac).toHaveLength(1);
+	});
+
+	test("conditional numeric d20 modifiers stay out of cached totals but remain opt-in per query", () => {
+		const cases = [
+			{type: "attack:melee", query: "attack:melee", read: () => s.getCustomModifier("attack")},
+			{type: "save:wis", query: "save:wis", read: () => s.getCustomModifier("save:wis")},
+			{type: "check:str", query: "check:str", read: () => s.getCustomModifier("check:str")},
+			{type: "skill:arcana", query: "skill:arcana", read: () => s.getCustomModifier("skill:arcana")},
+			{type: "initiative", query: "initiative", read: () => s.getCustomModifier("initiative")},
+			{type: "deathSave", query: "deathSave", read: () => s._data.customModifiers.deathSave || 0},
+			{type: "concentration", query: "concentration", read: () => s._data.customModifiers.concentration || 0},
+			{
+				type: "d20:all",
+				query: "attack",
+				read: () => [
+					s.getCustomModifier("attack"),
+					s.getCustomModifier("initiative"),
+					s.getCustomModifier("save:wis"),
+					s.getCustomModifier("check:int"),
+				],
+			},
+		];
+
+		for (const [index, {type, query, read}] of cases.entries()) {
+			const baseline = read();
+			const id = `conditional-static-roll-${index}`;
+			s.addNamedModifier({
+				id,
+				name: `Conditional ${type}`,
+				type,
+				value: 2,
+				enabled: true,
+				conditional: "while testing the roll",
+			});
+
+			expect(read()).toEqual(baseline);
+			const probe = s.aggregateModifiers(query);
+			expect(probe.bonus).toBe(0);
+			expect(probe.conditionalsAvailable).toHaveLength(1);
+			const selected = s.aggregateModifiers(query, {
+				appliedConditionalIds: new Set([probe.conditionalsAvailable[0].id]),
+			});
+			expect(selected.bonus).toBe(2);
+			expect(read()).toEqual(baseline);
+
+			s.removeNamedModifier(id);
+		}
+	});
+
+	test("legacy enabled non-d20 modifiers retain their Sheet projections and getter semantics", () => {
+		s.addClass({name: "Fighter", source: "PHB", level: 3});
+		s.setSpeed("walk", 30);
+		s.setSpellcastingAbility("int");
+
+		const before = {
+			hp: s.getMaxHp(),
+			speed: s.getWalkSpeed(),
+			abilityScore: s.getAbilityScore("str"),
+			spellDc: s.getSpellSaveDcForAbility("int"),
+			proficiencyBonus: s.getProficiencyBonus(),
+			carryFlatBonus: s.getCarryingCapacityBreakdown().flatBonus,
+			passivePerception: s.getPassivePerception(),
+		};
+
+		const addConditional = (id, type, value, extra = {}) => s.addNamedModifier({
+			id,
+			name: id,
+			type,
+			value,
+			enabled: true,
+			conditional: "while the legacy condition is active",
+			...extra,
+		});
+
+		const hpFlatId = addConditional("legacy-hp-flat", "hp", 4);
+		const hpPerLevelId = addConditional("legacy-hp-per-level", "hp", 2, {perLevel: true});
+		const speedId = addConditional("legacy-walk-speed", "speed:walk", 5);
+		addConditional("legacy-strength-score", "ability:str", 1);
+		addConditional("legacy-spell-dc", "spellDc", 1);
+		addConditional("legacy-proficiency", "proficiencyBonus", 1);
+		addConditional("legacy-carry-capacity", "carryCapacity", 10);
+		addConditional("legacy-damage", "damage", 2);
+		addConditional("legacy-darkvision", "sense:darkvision", 30);
+		addConditional("legacy-passive-perception", "passive:perception", 2);
+
+		expect(s.getMaxHp()).toBe(before.hp + 4 + 2 * 3);
+		expect(s.getCustomModifier("hp")).toBe(4);
+		expect(s.getCustomModifier("hpPerLevel")).toBe(2);
+		expect(s.getWalkSpeed()).toBe(before.speed + 5);
+		const speedBreakdown = s.getSpeedBreakdown("walk");
+		expect(speedBreakdown.total).toBe(before.speed + 5);
+		expect(speedBreakdown.components).toContainEqual(expect.objectContaining({name: "legacy-walk-speed", value: 5}));
+		expect(s.getAbilityScore("str")).toBe(before.abilityScore + 1);
+		expect(s.getSpellSaveDcForAbility("int")).toBe(before.spellDc + 2);
+		expect(s.getProficiencyBonus()).toBe(before.proficiencyBonus + 1);
+		expect(s.getCarryingCapacityBreakdown().flatBonus).toBe(before.carryFlatBonus + 10);
+		expect(s.getCustomModifier("damage")).toBe(2);
+		expect(s.getSense("darkvision")).toBe(30);
+		expect(s.getPassivePerception()).toBe(before.passivePerception);
+		const passive = s.aggregateModifiers("passive:perception");
+		expect(passive.bonus).toBe(0);
+		expect(passive.conditionalsAvailable).toHaveLength(1);
+
+		s.updateNamedModifier(speedId, {value: 7});
+		expect(s.getSpeedBreakdown("walk").total).toBe(before.speed + 7);
+		s.removeNamedModifier(speedId);
+		expect(s.getSpeedBreakdown("walk").total).toBe(before.speed);
+
+		s.updateNamedModifier(hpFlatId, {value: 5});
+		expect(s.getMaxHp()).toBe(before.hp + 5 + 2 * 3);
+		s.removeNamedModifier(hpFlatId);
+		expect(s.getMaxHp()).toBe(before.hp + 2 * 3);
+		s.removeNamedModifier(hpPerLevelId);
+		expect(s.getMaxHp()).toBe(before.hp);
+	});
+
+	test("conditional initiative bonus and advantage are applied exactly once after opt-in", async () => {
+		s.addNamedModifier({
+			id: "conditional-initiative-once",
+			name: "Quickened Reflexes",
+			type: "initiative",
+			value: 3,
+			advantage: true,
+			enabled: true,
+			conditional: "while alert",
+		});
+		const baseline = s.getInitiative();
+		expect(s.getCustomModifier("initiative")).toBe(0);
+
+		const makePage = ({isSelected}) => {
+			const page = Object.create(CharacterSheetPage.prototype);
+			const rollD20 = jest.fn(() => ({roll: 10, roll1: 10, roll2: 10, mode: "normal"}));
+			const showDiceResult = jest.fn();
+			Object.assign(page, {
+				_state: s,
+				_getExhaustionPenalty: () => 0,
+				_pPickConditionalModifiers: async ({conditionalsAvailable}) => ({
+					appliedConditionalIds: isSelected
+						? new Set(conditionalsAvailable.map(modifier => modifier.id))
+						: new Set(),
+					applied: isSelected ? conditionalsAvailable : [],
+					cancelled: false,
+				}),
+				_rollD20: rollD20,
+				_rollStateDiceBonuses: () => null,
+				_rollNamedModifierDice: () => null,
+				_combat: null,
+				pAnimateD20: async () => true,
+				_showDiceResult: showDiceResult,
+				_formatD20Breakdown: () => "",
+				_getModeLabel: () => "",
+			});
+			return {page, rollD20, showDiceResult};
+		};
+
+		const skipped = makePage({isSelected: false});
+		await skipped.page._rollInitiative(null);
+		expect(skipped.showDiceResult.mock.calls[0][1]).toBe(10 + baseline);
+		expect(skipped.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: false});
+
+		const selected = makePage({isSelected: true});
+		await selected.page._rollInitiative(null);
+		expect(selected.showDiceResult.mock.calls[0][1]).toBe(10 + baseline + 3);
+		expect(selected.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: true});
+		expect(s.getInitiative()).toBe(baseline);
+	});
 });
 
 describe("Conditional modifier helpers", () => {
@@ -198,6 +425,220 @@ describe("getAdvantageState / getModifierBonus opt forwarding", () => {
 			advantage: true,
 			conditional: "against being frightened",
 			name: "Dauntless Heritage",
+		});
+	});
+
+	describe("conditional numeric modifier roll consumer", () => {
+		test("adds a selected numeric save bonus exactly once and keeps its advantage opt-in", async () => {
+			s.addNamedModifier({
+				id: "hub-conditional-save",
+				name: "Situational ward",
+				type: "save:wis",
+				value: 3,
+				advantage: true,
+				conditional: "while resisting a spell",
+			});
+			const baselineSave = s.getSaveMod("wis");
+			expect(baselineSave).toBe(1);
+
+			const makePage = ({isSelected}) => {
+				const page = Object.create(CharacterSheetPage.prototype);
+				const rollD20 = jest.fn(() => ({roll: 10, roll1: 10, roll2: 10, mode: "normal"}));
+				const showDiceResult = jest.fn();
+				Object.assign(page, {
+					_state: s,
+					_getExhaustionPenalty: () => 0,
+					_pPickConditionalModifiers: async ({conditionalsAvailable}) => ({
+						appliedConditionalIds: isSelected
+							? new Set(conditionalsAvailable.map(modifier => modifier.id))
+							: new Set(),
+						applied: isSelected ? conditionalsAvailable : [],
+						cancelled: false,
+					}),
+					_rollD20: rollD20,
+					_pMaybeApplyFortuneIntervention: async ({effectiveRoll}) => ({effectiveRoll, note: ""}),
+					_rollStateDiceBonuses: () => null,
+					_applyTotalFloor: total => ({total, note: ""}),
+					_formatAppliedConditionalsNote: () => "",
+					_getActiveStateEffectLabel: () => "",
+					_getModeLabel: () => "",
+					_formatD20BreakdownWithMinimum: () => "",
+					pAnimateD20: async () => true,
+					_showDiceResult: showDiceResult,
+					_pMaybeApplyBloodPrice: async () => {},
+					_pMaybeApplyIndomitable: async () => {},
+				});
+				return {page, rollD20, showDiceResult};
+			};
+
+			const skipped = makePage({isSelected: false});
+			await skipped.page._rollSavingThrow("wis");
+			expect(skipped.showDiceResult.mock.calls[0][1]).toBe(10 + baselineSave);
+			expect(skipped.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: false});
+
+			const selected = makePage({isSelected: true});
+			await selected.page._rollSavingThrow("wis");
+			expect(selected.showDiceResult.mock.calls[0][1]).toBe(10 + baselineSave + 3);
+			expect(selected.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: true});
+		});
+
+		test("a conditional check modifier is opt-in and applies its numeric bonus, die, and advantage once on a skill roll", async () => {
+			s.addNamedModifier({
+				id: "hub-conditional-skill-check",
+				name: "Arcane guidance",
+				type: "check:int",
+				value: 2,
+				bonusDie: "d4",
+				advantage: true,
+				conditional: "while deciphering a spell",
+			});
+			s.addNamedModifier({
+				id: "hub-conditional-skill-only",
+				name: "Scholar's focus",
+				type: "skill:arcana",
+				value: 1,
+				bonusDie: "d4",
+				conditional: "while studying a spell",
+			});
+			s.addNamedModifier({
+				id: "hub-conditional-d20-all",
+				name: "Fortunate study",
+				type: "d20:all",
+				value: 1,
+				bonusDie: "d6",
+				conditional: "while studying a spell",
+			});
+			const baseline = s.getSkillModWithAbility("arcana", "int");
+			const makePage = ({isSelected}) => {
+				const page = Object.create(CharacterSheetPage.prototype);
+				const rollD20 = jest.fn(() => ({roll: 10, roll1: 10, roll2: 10, mode: "normal"}));
+				const showDiceResult = jest.fn();
+				Object.assign(page, {
+					_state: s,
+					_getExhaustionPenalty: () => 0,
+					_pPickConditionalModifiers: async ({conditionalsAvailable}) => ({
+						appliedConditionalIds: isSelected
+							? new Set(conditionalsAvailable.map(modifier => modifier.id))
+							: new Set(),
+						applied: isSelected ? conditionalsAvailable : [],
+						cancelled: false,
+					}),
+					_rollD20: rollD20,
+					_pMaybeApplyRedCant: async ({effectiveRoll}) => ({effectiveRoll, applied: false, note: ""}),
+					_pMaybeApplyFortuneIntervention: async ({effectiveRoll}) => ({effectiveRoll, note: ""}),
+					_rollStateDiceBonuses: () => null,
+					_applyTotalFloor: total => ({total, note: ""}),
+					_formatAppliedConditionalsNote: () => "",
+					_getActiveStateEffectLabel: () => "",
+					_getModeLabel: () => "",
+					_formatD20BreakdownWithMinimum: () => "",
+					pAnimateD20: async () => true,
+					_showDiceResult: showDiceResult,
+					_pMaybeApplyTacticalMind: async () => {},
+				});
+				return {page, rollD20, showDiceResult};
+			};
+
+			const skipped = makePage({isSelected: false});
+			globalThis.Renderer = globalThis.Renderer || {};
+			globalThis.Renderer.dice = globalThis.Renderer.dice || {};
+			globalThis.Renderer.dice.parseRandomise2 ||= expression => {
+				const match = /^(\d+)d(\d+)$/.exec(String(expression));
+				return match ? Number(match[1]) : 0;
+			};
+			const parseDie = jest.spyOn(globalThis.Renderer.dice, "parseRandomise2")
+				.mockImplementation(expression => expression === "1d6" ? 6 : 4);
+			await skipped.page._rollSkillCheck("arcana", "Arcana", null);
+			expect(skipped.showDiceResult.mock.calls[0][1]).toBe(10 + baseline);
+			expect(skipped.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: false});
+			expect(parseDie).not.toHaveBeenCalled();
+
+			const selected = makePage({isSelected: true});
+			await selected.page._rollSkillCheck("arcana", "Arcana", null);
+			expect(selected.showDiceResult.mock.calls[0][1]).toBe(10 + baseline + 4 + 4 + 4 + 6);
+			expect(selected.rollD20.mock.calls[0][0]).toMatchObject({stateAdvantage: true});
+			expect(parseDie).toHaveBeenCalledTimes(3);
+			expect(parseDie.mock.calls.map(([expression]) => expression)).toEqual(["1d4", "1d4", "1d6"]);
+			parseDie.mockRestore();
+		});
+
+		test("a skill roll override selects check modifiers for the effective ability only", async () => {
+			s.addNamedModifier({
+				id: "hub-default-ability-check",
+				name: "Intellect",
+				type: "check:int",
+				value: 2,
+				conditional: "while examining a clue",
+			});
+			s.addNamedModifier({
+				id: "hub-effective-ability-check",
+				name: "Insight",
+				type: "check:wis",
+				value: 3,
+				conditional: "while examining a clue",
+			});
+			const baseline = s.getSkillModWithAbility("arcana", "wis");
+			const page = Object.create(CharacterSheetPage.prototype);
+			const showDiceResult = jest.fn();
+			Object.assign(page, {
+				_state: s,
+				_getExhaustionPenalty: () => 0,
+				_pPickConditionalModifiers: async ({conditionalsAvailable}) => ({
+					appliedConditionalIds: new Set(conditionalsAvailable.map(modifier => modifier.id)),
+					applied: conditionalsAvailable,
+					cancelled: false,
+				}),
+				_rollD20: jest.fn(() => ({roll: 10, roll1: 10, roll2: 10, mode: "normal"})),
+				_pMaybeApplyRedCant: async ({effectiveRoll}) => ({effectiveRoll, applied: false, note: ""}),
+				_pMaybeApplyFortuneIntervention: async ({effectiveRoll}) => ({effectiveRoll, note: ""}),
+				_rollStateDiceBonuses: () => null,
+				_applyTotalFloor: total => ({total, note: ""}),
+				_formatAppliedConditionalsNote: () => "",
+				_getActiveStateEffectLabel: () => "",
+				_getModeLabel: () => "",
+				_formatD20BreakdownWithMinimum: () => "",
+				pAnimateD20: async () => true,
+				_showDiceResult: showDiceResult,
+				_pMaybeApplyTacticalMind: async () => {},
+			});
+
+			await page._rollSkillCheck("arcana", "Arcana", null, "wis");
+			expect(showDiceResult.mock.calls[0][1]).toBe(10 + baseline + 3);
+		});
+
+		test("a skill roll override does not inherit advantage from the default ability check", async () => {
+			s.addNamedModifier({
+				id: "hub-default-ability-advantage",
+				name: "Intellect",
+				type: "check:int",
+				advantage: true,
+			});
+			const page = Object.create(CharacterSheetPage.prototype);
+			const rollD20 = jest.fn(() => ({roll: 10, roll1: 10, roll2: 10, mode: "normal"}));
+			Object.assign(page, {
+				_state: s,
+				_getExhaustionPenalty: () => 0,
+				_pPickConditionalModifiers: async () => ({appliedConditionalIds: new Set(), applied: [], cancelled: false}),
+				_rollD20: rollD20,
+				_pMaybeApplyRedCant: async ({effectiveRoll}) => ({effectiveRoll, applied: false, note: ""}),
+				_pMaybeApplyFortuneIntervention: async ({effectiveRoll}) => ({effectiveRoll, note: ""}),
+				_rollStateDiceBonuses: () => null,
+				_applyTotalFloor: total => ({total, note: ""}),
+				_formatAppliedConditionalsNote: () => "",
+				_getActiveStateEffectLabel: () => "",
+				_getModeLabel: () => "",
+				_formatD20BreakdownWithMinimum: () => "",
+				pAnimateD20: async () => true,
+				_showDiceResult: jest.fn(),
+				_pMaybeApplyTacticalMind: async () => {},
+			});
+
+			await page._rollSkillCheck("arcana", "Arcana", null, "wis");
+
+			expect(rollD20).toHaveBeenCalledWith(expect.objectContaining({
+				stateAdvantage: false,
+				stateDisadvantage: false,
+			}));
 		});
 	});
 

@@ -178,6 +178,11 @@ export class HubHttpCharacterRepository {
 		return this.getCharacterAccess({characterId}) === CHARACTER_ACCESS_MODES.DM_READ_ONLY;
 	}
 
+	isCharacterOwnerWriteContext ({characterId}) {
+		return this.getCharacterAccess({characterId}) === CHARACTER_ACCESS_MODES.OWNER
+			&& this.isCharacterReadOnly({characterId}) === false;
+	}
+
 	invalidateRoleScopedCharacterAccess () {
 		this._roleScopedListGeneration++;
 		const characterIds = new Set([...this._access]
@@ -1535,13 +1540,31 @@ export class HubHttpCharacterRepository {
 		}
 	}
 
-	async _pListOperationHistory ({afterSequence}) {
+	async _pListOperationHistory ({characterId, afterSequence, fnIsCurrent = () => true}) {
 		const operations = [];
 		let cursor = Math.max(0, afterSequence || 0);
+		const canonicalId = this._canonicalIds.get(characterId) || characterId;
+		const campaignId = this._campaignId;
+		const initialAccess = this.getCharacterAccess({characterId: canonicalId});
+		const isCurrent = () => fnIsCurrent()
+			&& this._campaignId === campaignId
+			&& (this._canonicalIds.get(characterId) || characterId) === canonicalId
+			&& this.getCharacterAccess({characterId: canonicalId}) === initialAccess;
+		let requiresOwnerWriteContext = false;
 		for (let page = 0; page < _RESYNC_MAX_PAGES; ++page) {
-			const result = await this._api.pListEventPage({campaignId: this._campaignId, afterSequence: cursor, limit: _RESYNC_PAGE_LIMIT});
+			if (!isCurrent()) return {operations, isComplete: false, isFenced: true, requiresOwnerWriteContext};
+			let result;
+			try {
+				result = await this._api.pListEventPage({campaignId: this._campaignId, afterSequence: cursor, limit: _RESYNC_PAGE_LIMIT});
+			} catch (error) {
+				if (!isCurrent()) return {operations, isComplete: false, isFenced: true, requiresOwnerWriteContext};
+				throw error;
+			}
+			if (!isCurrent()) return {operations, isComplete: false, isFenced: true, requiresOwnerWriteContext};
+			const isOwnerWriteContext = initialAccess === CHARACTER_ACCESS_MODES.OWNER
+				&& this.isCharacterReadOnly({characterId: canonicalId}) === false;
 			for (const event of result?.events || []) {
-				const routing = getCharacterOperationRouting(event);
+				const routing = getCharacterOperationRouting(event, {isOwnerWriteContext});
 				if (!routing || routing.status !== "applied") continue;
 				operations.push({
 					eventId: event.id,
@@ -1556,7 +1579,9 @@ export class HubHttpCharacterRepository {
 					sourceCost: routing.payload.sourceCost,
 					resultingCharacterRevision: routing.payload.resultingCharacterRevision,
 					targetCharacterId: routing.targetCharacterId,
+					isOwnerOnlyFallback: routing.isOwnerOnlyFallback === true,
 				});
+				if (routing.isOwnerOnlyFallback) requiresOwnerWriteContext = true;
 			}
 			// The scanned marker is authoritative: a page can be short or empty while later visible events exist,
 			// so exhaustion must never be inferred from `events.length`.
@@ -1564,11 +1589,11 @@ export class HubHttpCharacterRepository {
 				? result.replay.scannedThroughSequence
 				: Number.isInteger(result?.scannedThroughSequence) ? result.scannedThroughSequence : null;
 			const hasMore = result?.replay?.hasMore ?? result?.hasMore ?? false;
-			if (!hasMore) return {operations, isComplete: true};
-			if (!Number.isInteger(scanned) || scanned <= cursor) return {operations, isComplete: false};
+			if (!hasMore) return {operations, isComplete: true, requiresOwnerWriteContext};
+			if (!Number.isInteger(scanned) || scanned <= cursor) return {operations, isComplete: false, requiresOwnerWriteContext};
 			cursor = scanned;
 		}
-		return {operations, isComplete: false};
+		return {operations, isComplete: false, requiresOwnerWriteContext};
 	}
 
 	/**
@@ -1596,7 +1621,11 @@ export class HubHttpCharacterRepository {
 					canonical = await this._api.pGetCharacter({characterId: canonicalId});
 					if (!fnIsCurrent()) return {status: "fenced"};
 					this._assertCharacterScope(canonical);
-					history = await this._pListOperationHistory({afterSequence: this._getResyncFloorSequence(canonicalId)});
+					history = await this._pListOperationHistory({
+						characterId: canonicalId,
+						afterSequence: this._getResyncFloorSequence(canonicalId),
+						fnIsCurrent,
+					});
 				} catch (error) {
 					if (!fnIsCurrent()) return {status: "fenced"};
 					this._setSaveBlock(canonicalId, {
@@ -1606,7 +1635,11 @@ export class HubHttpCharacterRepository {
 					});
 					return {status: "failed", error: {code: error?.code || "OPERATION_RESYNC_FAILED", message: error?.message}};
 				}
-				if (!fnIsCurrent()) return {status: "fenced"};
+				if (
+					history.isFenced
+					|| !fnIsCurrent()
+					|| (history.requiresOwnerWriteContext && !this.isCharacterOwnerWriteContext({characterId: canonicalId}))
+				) return {status: "fenced"};
 
 				const known = new Map();
 				for (const entry of history.operations) {

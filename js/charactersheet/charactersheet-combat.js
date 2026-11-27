@@ -10565,9 +10565,11 @@ class CharacterSheetCombat {
 				const condText = this._state.formatConditionalText?.(mod) || mod.conditional;
 				const sign = mod.value >= 0 ? "+" : "";
 				const typeLabel = mod.type === "attack" ? "atk" : "dmg";
+				const safeName = CharacterSheetClassUtils.escapeHtml(mod.name || "Custom modifier");
+				const safeCondition = CharacterSheetClassUtils.escapeHtml(condText || "");
 				conditionalSection.insertAdjacentHTML("beforeend", `
-					<div class="charsheet__effect-item badge badge-secondary mr-1 mb-1" title="From: ${mod.name}">
-						${sign}${mod.value} ${typeLabel} (${condText})
+					<div class="charsheet__effect-item badge badge-secondary mr-1 mb-1" title="From: ${safeName}">
+						${sign}${mod.value} ${typeLabel} (${safeCondition})
 					</div>
 				`);
 			}

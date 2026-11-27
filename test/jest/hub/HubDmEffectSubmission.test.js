@@ -12,23 +12,57 @@ function getSourceBetween (start, end) {
 	return source.slice(startIndex, endIndex);
 }
 
-function createSubmission ({refreshError = null, changed = true, isRefreshCurrent = true} = {}) {
-	const fields = new Map([
-		["campaign-action-type", {value: "damage"}],
-		["campaign-action-target", {value: "character:synthetic-target"}],
-		["campaign-action-value", {value: "3"}],
-		["campaign-action-slot-level", {value: "1"}],
-		["campaign-action-slot-amount", {value: "1"}],
-	]);
+const modifierDeclarations = getSourceBetween(
+	"\tconst actionType = document.getElementById(\"campaign-action-type\");",
+	"\tlet namedModifierActionsAvailable = false;",
+);
+
+function createSubmission ({refreshError = null, changed = true, isRefreshCurrent = true, type = "damage", modifierCapability = true} = {}) {
+	const control = (id, value, type = "text", checked = false) => ({id, value, type, checked, disabled: false});
+	const formControls = [
+		control("campaign-action-type", type, "select-one"),
+		control("campaign-action-target", "character:synthetic-target", "select-one"),
+		control("campaign-action-value", "3", "number"),
+		control("campaign-action-value-label", "Damage amount"),
+		control("campaign-action-condition-field", ""),
+		control("campaign-action-condition", "", "select-one"),
+		control("campaign-action-slot-fields", ""),
+		control("campaign-action-slot-level", "1", "select-one"),
+		control("campaign-action-slot-amount", "1", "number"),
+		control("campaign-action-modifier-fields", ""),
+		control("campaign-action-modifier-target-field", ""),
+		control("campaign-action-modifier-target", "modifier-1", "select-one"),
+		control("campaign-action-modifier-details", ""),
+		control("campaign-action-modifier-name", "DM blessing"),
+		control("campaign-action-modifier-type", "skill:arcana", "select-one"),
+		control("campaign-action-modifier-value", "2", "number"),
+		control("campaign-action-modifier-note", "Private note"),
+		control("campaign-action-modifier-conditional", "while studying"),
+		control("campaign-action-modifier-duration", "until the next rest"),
+		control("campaign-action-modifier-set-minimum", ""),
+		control("campaign-action-modifier-bonus-die", ""),
+		control("campaign-action-modifier-ability-mod", "", "select-one"),
+		...[
+			["enabled", true],
+			["advantage", false],
+			["disadvantage", false],
+			["per-level", false],
+			["proficiency", false],
+			["half-proficiency", false],
+		].map(([id, checked]) => control(`campaign-action-modifier-${id}`, "", "checkbox", checked)),
+	];
+	const fields = new Map(formControls.map(field => [field.id, field]));
 	let submit;
 	let isCurrent = true;
 	let privateVisible = true;
-	fields.set("campaign-action-form", {
+	const form = {
+		elements: formControls,
 		addEventListener: (type, listener) => {
 			if (type !== "submit") throw new Error("Unexpected campaign effect listener.");
 			submit = listener;
 		},
-	});
+	};
+	fields.set("campaign-action-form", form);
 	const conceal = () => {
 		isCurrent = false;
 		privateVisible = false;
@@ -40,17 +74,16 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		isCampaignReloadRequired: false,
 		captureProjectionAuthorization: () => () => isCurrent,
 		setFormStatus: jest.fn(),
-		getFormFingerprint: () => "synthetic-effect",
 		pRunFormMutation: ({fnMutate}) => fnMutate("synthetic-command"),
 		conditionCatalogByUid: new Map(),
-		actionCondition: {value: ""},
 		api: {pCreateStructuredAction: jest.fn().mockResolvedValue({operation: {changed}})},
 		campaign: {},
 		campaignId: "synthetic-campaign",
-		session: {},
+		session: {account: {id: "synthetic-account"}},
 		targetCharacters: [],
 		members: [],
 		rosterRef: {current: []},
+		namedModifierActionsAvailable: modifierCapability,
 		renderPendingActions: jest.fn(async () => {
 			isCurrent = isRefreshCurrent;
 			if (refreshError) throw refreshError;
@@ -65,7 +98,9 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 	};
 	// Execute the shipped listener and its real authorization dispatcher, not a duplicated handler.
 	vm.runInNewContext(
-		getSourceBetween("\tconst handleCampaignAuthorizationError = error => {", "\tbindHubActivityHistoryPagination({")
+		getSourceBetween("function getFormFingerprint (", "async function pRunFormMutation (")
+		+ modifierDeclarations
+		+ getSourceBetween("\tconst handleCampaignAuthorizationError = error => {", "\tbindHubActivityHistoryPagination({")
 		+ getSourceBetween(
 			"\tdocument.getElementById(\"campaign-action-form\")?.addEventListener(\"submit\"",
 			"\tdocument.getElementById(\"campaign-xp-form\")?.addEventListener(\"submit\"",
@@ -77,7 +112,108 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		context,
 		fields,
 		isPrivateVisible: () => privateVisible,
-		submit: () => submit({preventDefault: jest.fn(), currentTarget: fields.get("campaign-action-form")}),
+		submit: () => submit({preventDefault: jest.fn(), currentTarget: form}),
+	};
+}
+
+function createModifierRecoverySubmission ({firstError = new HubApiError({code: "SERVER_ERROR", status: 503}), onFirstRequest = null} = {}) {
+	const fields = new Map();
+	let submit;
+	let keyIndex = 0;
+	const control = (id, value, type = "text") => ({id, value, type, checked: false, disabled: false});
+	const form = {
+		elements: [],
+		addEventListener: (type, listener) => {
+			if (type !== "submit") throw new Error("Unexpected campaign effect listener.");
+			submit = listener;
+		},
+		querySelectorAll: () => [],
+		setAttribute: () => {},
+		removeAttribute: () => {},
+	};
+	const formFields = [
+		control("campaign-action-type", "named_modifier_add"),
+		control("campaign-action-target", "character:synthetic-target"),
+		control("campaign-action-value", ""),
+		control("campaign-action-value-label", ""),
+		control("campaign-action-condition-field", ""),
+		control("campaign-action-condition", "", "select-one"),
+		control("campaign-action-slot-fields", ""),
+		control("campaign-action-slot-level", "1", "select-one"),
+		control("campaign-action-slot-amount", "1"),
+		control("campaign-action-modifier-fields", ""),
+		control("campaign-action-modifier-target-field", ""),
+		control("campaign-action-modifier-target", "modifier-1", "select-one"),
+		control("campaign-action-modifier-details", ""),
+		control("campaign-action-modifier-name", "DM blessing"),
+		control("campaign-action-modifier-type", "skill:arcana"),
+		control("campaign-action-modifier-value", "2"),
+		control("campaign-action-modifier-note", "Original private note"),
+		control("campaign-action-modifier-conditional", ""),
+		control("campaign-action-modifier-duration", ""),
+		control("campaign-action-modifier-set-minimum", ""),
+		control("campaign-action-modifier-bonus-die", ""),
+		control("campaign-action-modifier-ability-mod", ""),
+		...["enabled", "advantage", "disadvantage", "per-level", "proficiency", "half-proficiency"].map(id => {
+			const field = control(`campaign-action-modifier-${id}`, "", "checkbox");
+			field.checked = id === "enabled";
+			return field;
+		}),
+	];
+	form.elements = formFields;
+	fields.set("campaign-action-form", form);
+	for (const field of formFields) fields.set(field.id, field);
+	const apiCall = jest.fn(async request => {
+		if (apiCall.mock.calls.length === 1) {
+			onFirstRequest?.(request);
+			throw firstError;
+		}
+		return {operation: {changed: true}};
+	});
+	const context = {
+		HubApiError,
+		crypto: {randomUUID: () => `named-modifier-key-${++keyIndex}`},
+		document: {getElementById: id => fields.get(id)},
+		campaignAuthorizationErrorHandler: null,
+		isCampaignReloadRequired: false,
+		captureProjectionAuthorization: () => () => true,
+		setFormStatus: jest.fn(),
+		pRunFormMutation: undefined,
+		conditionCatalogByUid: new Map(),
+		api: {pCreateStructuredAction: apiCall},
+		campaign: {},
+		campaignId: "synthetic-campaign",
+		session: {account: {id: "synthetic-account"}},
+		targetCharacters: [],
+		members: [],
+		rosterRef: {current: []},
+		namedModifierActionsAvailable: true,
+		renderPendingActions: jest.fn(async () => {}),
+		deferMutationUi: jest.fn(),
+		concealCampaignAuthorization: jest.fn(),
+		concealInventoryAuthorization: jest.fn(),
+		showSignedOutAfterSessionExpiry: jest.fn(),
+		stopCampaignLiveUpdates: jest.fn(),
+		renderError: jest.fn(),
+		getErrorMessage: error => error.message,
+		isMutationOutcomeUncertain: error => error.status >= 500,
+		console: {error: jest.fn()},
+	};
+	vm.runInNewContext(
+		getSourceBetween("function getFormFingerprint (", "async function pInitCampaignForms (")
+		+ modifierDeclarations
+		+ getSourceBetween("\tconst handleCampaignAuthorizationError = error => {", "\tbindHubActivityHistoryPagination({")
+		+ getSourceBetween(
+			"\tdocument.getElementById(\"campaign-action-form\")?.addEventListener(\"submit\"",
+			"\tdocument.getElementById(\"campaign-xp-form\")?.addEventListener(\"submit\"",
+		),
+		context,
+	);
+	if (!submit) throw new Error("Campaign modifier recovery listener was not registered.");
+	return {
+		context,
+		fields,
+		submit: () => submit({preventDefault: jest.fn(), currentTarget: form}),
 	};
 }
 
@@ -133,5 +269,85 @@ describe("Campaign DM effect post-commit refresh", () => {
 			message: "Effect recorded; the character was already in that state.",
 		});
 		expect(fixture.fields.get("campaign-action-value").value).toBe("");
+	});
+
+	it.each([
+		["named_modifier_add", "named_modifier.add", {modifier: {
+			name: "DM blessing",
+			type: "skill:arcana",
+			value: 2,
+			note: "Private note",
+			conditional: "while studying",
+			duration: "until the next rest",
+			enabled: true,
+			advantage: false,
+			disadvantage: false,
+			perLevel: false,
+			proficiencyBonus: false,
+			halfProficiency: false,
+		}}],
+		["named_modifier_update", "named_modifier.update", {modifierId: "modifier-1", updates: expect.any(Object)}],
+		["named_modifier_remove", "named_modifier.remove", {modifierId: "modifier-1"}],
+	])("submits the shipped structured action for %s", async (type, kind, expectedArguments) => {
+		const fixture = createSubmission({type});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).toHaveBeenCalledWith(expect.objectContaining({
+			campaignId: "synthetic-campaign",
+			targetCharacterId: "synthetic-target",
+			operation: {
+				kind,
+				version: 2,
+				arguments: expectedArguments,
+			},
+		}));
+	});
+
+	it("refuses custom modifier submission when the server does not advertise the capability", async () => {
+		const fixture = createSubmission({type: "named_modifier_add", modifierCapability: false});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
+		expect(fixture.context.setFormStatus.mock.calls.some(([status]) => status.isError)).toBe(true);
+	});
+
+	it("retries an uncertain modifier request with the exact body/key and keeps a newer draft editable", async () => {
+		const fixture = createModifierRecoverySubmission();
+		await fixture.submit();
+		expect(fixture.context.setFormStatus).toHaveBeenLastCalledWith({
+			formId: "campaign-action-form",
+			message: expect.stringContaining("retry sends the exact original request and key."),
+			isError: true,
+		});
+		const firstRequest = fixture.context.api.pCreateStructuredAction.mock.calls[0][0];
+		expect(firstRequest.operation.arguments.modifier.note).toBe("Original private note");
+		expect(firstRequest.idempotencyKey).toBe("named-modifier-key-1");
+
+		fixture.fields.get("campaign-action-modifier-note").value = "Newer unsent draft";
+		await fixture.submit();
+		const retryRequest = fixture.context.api.pCreateStructuredAction.mock.calls[1][0];
+		expect(retryRequest).toEqual(firstRequest);
+		expect(fixture.fields.get("campaign-action-modifier-note").value).toBe("Newer unsent draft");
+
+		await fixture.submit();
+		const nextIntent = fixture.context.api.pCreateStructuredAction.mock.calls[2][0];
+		expect(nextIntent.operation.arguments.modifier.note).toBe("Newer unsent draft");
+		expect(nextIntent.idempotencyKey).not.toBe(firstRequest.idempotencyKey);
+	});
+
+	it("retires a definitive same-scope rejection after projection freshness changes without replacing a newer draft", async () => {
+		let isCurrent = true;
+		const fixture = createModifierRecoverySubmission({
+			firstError: new HubApiError({code: "REVISION_CONFLICT", status: 409}),
+			onFirstRequest: () => { isCurrent = false; },
+		});
+		fixture.context.captureProjectionAuthorization = () => () => isCurrent;
+		await fixture.submit();
+
+		fixture.fields.get("campaign-action-modifier-note").value = "Newer unsent draft";
+		isCurrent = true;
+		await fixture.submit();
+		const correctedRequest = fixture.context.api.pCreateStructuredAction.mock.calls[1][0];
+		expect(correctedRequest.operation.arguments.modifier.note).toBe("Newer unsent draft");
+		expect(correctedRequest.idempotencyKey).not.toBe("named-modifier-key-1");
+		expect(fixture.fields.get("campaign-action-modifier-note").value).toBe("Newer unsent draft");
 	});
 });
