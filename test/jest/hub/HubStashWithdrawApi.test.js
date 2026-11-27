@@ -6,7 +6,8 @@ import {
 	createDefaultCampaignRulesPolicy,
 	withCampaignStashWithdrawalPolicy,
 } from "../../../js/hub/hub-campaign-rules.js";
-import {HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW} from "../../../js/hub/hub-capabilities.js";
+import {HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW, getSelfServiceWithdrawPin} from "../../../js/hub/hub-capabilities.js";
+import {getCampaignSettingsOverlayFromRulesVersion} from "../../../js/hub/hub-campaign-rule-evaluator.js";
 
 const ORIGIN = "https://tools.example";
 const IDENTITIES = {
@@ -139,6 +140,10 @@ describe("ADR 0021 stash withdrawal API surface", () => {
 		const context = (await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/context`, headers: {cookie: dm.cookie}})).json().context;
 		expect(context.rulesVersion.id).toBe(optedIn.json().rulesVersion.id);
 		expect(context.rulesVersion.policySummary.inventory).toEqual({selfServiceWithdrawals: true});
+		// The installed browser context must stay usable: an opted-in catalog-2 version is not a blocking decision.
+		expect(context.rulesVersion.ruleDecision).toEqual(expect.objectContaining({status: "compliant", blocking: false}));
+		expect(getCampaignSettingsOverlayFromRulesVersion(context.rulesVersion)).not.toBeNull();
+		expect(getSelfServiceWithdrawPin({session: dm, context})).toBe(optedIn.json().rulesVersion.id);
 	});
 
 	it("rejects the closed Withdraw intent at the schema boundary unless the capability is supported", async () => {

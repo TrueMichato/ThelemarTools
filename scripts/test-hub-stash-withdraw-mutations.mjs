@@ -235,6 +235,14 @@ const MUTATIONS = [
 		isPostgres: true,
 	},
 	{
+		name: "context-decision-ignores-pinned-catalog",
+		file: "server/src/campaign-content.js",
+		from: "rulesVersion: {...publicRulesVersion, catalogVersion: policy.catalogVersion},",
+		to: "rulesVersion: publicRulesVersion,",
+		test: WITHDRAW_API,
+		pattern: "serves the inventory catalog and accepts an opt-in",
+	},
+	{
 		name: "route-accepts-intent-without-capability",
 		file: "server/src/app.js",
 		from: "if (request.body.intent !== undefined && !config.isPartyStashSelfServiceWithdrawEnabled) {",

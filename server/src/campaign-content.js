@@ -204,7 +204,8 @@ export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = 
 				capabilities: [CAMPAIGN_RULES_POLICY_CAPABILITY],
 				personalSettings: {},
 				protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
-				rulesVersion: publicRulesVersion,
+				// Stored rows carry no catalog version; evaluate against the one the policy body pins.
+				rulesVersion: {...publicRulesVersion, catalogVersion: policy.catalogVersion},
 				surface: "characterOpen",
 			}),
 		};
