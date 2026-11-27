@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {createHubApp} from "../../../server/src/app.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {
@@ -173,5 +174,68 @@ describe("ADR 0021 stash withdrawal API surface", () => {
 			});
 			expect(invalid.statusCode).toBe(400);
 		}
+	});
+
+	it("commits an opted-in Withdraw over HTTP and binds the intent and policy pin into the idempotency body", async () => {
+		await pCreateApp({isCampaignRulesPolicyEnabled: true, isPartyStashSelfServiceWithdrawEnabled: true});
+		const dm = await pSignIn(IDENTITIES.dm);
+		const player = await pSignIn(IDENTITIES.player);
+		const campaign = await pCreateCampaign(dm);
+		const tokenHash = crypto.randomBytes(32).toString("hex");
+		await store.pCreateInvite({accountId: dm.account.id, campaignId: campaign.id, role: "player", tokenHash, expiresAt: new Date(Date.now() + 60_000), maxUses: 1, idempotencyKey: "invite"});
+		await store.pRedeemInvite({accountId: player.account.id, tokenHash, idempotencyKey: "redeem"});
+		const character = (await store.pCreateCharacter({
+			accountId: player.account.id,
+			campaignId: campaign.id,
+			data: {name: "Wren", inventory: [], currency: {gp: 4}, carry: {schemaVersion: 1, status: "known"}},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: "character",
+		})).character;
+		const party = await store.pGetPartyInventory({accountId: dm.account.id, campaignId: campaign.id});
+		const deposit = await store.pProposeTransfer({
+			accountId: player.account.id,
+			campaignId: campaign.id,
+			sourceKind: "character",
+			sourceId: character.id,
+			targetKind: "party_inventory",
+			targetId: party.id,
+			payload: {currency: {gp: 4}},
+			idempotencyKey: "deposit",
+		});
+		await store.pResolveTransfer({accountId: dm.account.id, campaignId: campaign.id, transferId: deposit.transfer.id, decision: "accept", idempotencyKey: "deposit-accept"});
+		const rulesVersion = (await publish({dm, campaign, policy: getOptedIn()})).json().rulesVersion;
+		const body = {
+			sourceKind: "party_inventory",
+			sourceId: party.id,
+			targetKind: "character",
+			targetId: character.id,
+			rulesVersionId: rulesVersion.id,
+			payload: {currency: {gp: 3}},
+			intent: "withdraw",
+		};
+		const post = (payload, idempotencyKey) => app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/transfers`,
+			headers: headers(player, idempotencyKey),
+			payload,
+		});
+		const committed = await post(body, "withdraw-1");
+		expect(committed.statusCode).toBe(201);
+		expect(committed.json().transfer).toEqual(expect.objectContaining({status: "committed", intent: "withdraw"}));
+		const {intent: _intent, ...legacyBody} = body;
+		for (const changed of [legacyBody, {...body, rulesVersionId: null}]) {
+			const reused = await post(changed, "withdraw-1");
+			expect(reused.statusCode).toBe(409);
+			expect(reused.json().error).toBe("IDEMPOTENCY_KEY_REUSED");
+		}
+		const replay = await post(body, "withdraw-1");
+		expect(replay.statusCode).toBe(201);
+		expect(replay.json().transfer.id).toBe(committed.json().transfer.id);
+		expect((await store.pGetPartyInventory({accountId: dm.account.id, campaignId: campaign.id})).currency.gp).toBe(1);
+		const request = await post({...legacyBody, payload: {currency: {gp: 1}}}, "request-1");
+		expect(request.statusCode).toBe(201);
+		expect(request.json().transfer.status).toBe("proposed");
+		expect(request.json().transfer.intent).toBeUndefined();
 	});
 });
