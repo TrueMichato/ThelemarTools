@@ -56,7 +56,7 @@ import {
 	HUB_PROTOCOL_6_VERSION,
 	HUB_PROTOCOL_VERSION,
 } from "../../js/hub/hub-capabilities.js";
-import {isProtocol7OperationEvent, isProtocol7OperationKind, SEMANTIC_MODIFIER_TYPES} from "../../js/hub/hub-semantic-operations.js";
+import {isProtocol7OperationEvent, isProtocol7OperationKind, SEMANTIC_MODIFIER_TYPES, SEMANTIC_TEMP_HP_GRANT_MAX} from "../../js/hub/hub-semantic-operations.js";
 import {EFFECT_GROUP_KINDS, EFFECT_GROUP_MECHANICS_VERSION, getEffectGroupCapability} from "../../js/hub/hub-effect-groups.js";
 import crypto from "node:crypto";
 
@@ -639,6 +639,7 @@ export async function createHubApp ({
 					"named_modifier.remove": ["modifierId"],
 					"effect_group.apply": ["group", "mechanicsVersion", "choice"],
 					"effect_group.remove": ["group", "mechanicsVersion"],
+					"hp.temp_grant": ["amount"],
 				}[body.operation.kind] || []
 				: ["amount", "condition", "level"];
 			if (!hasOnlyKeys(body.operation.arguments, new Set(allowedArgumentKeys))) {
@@ -2275,7 +2276,7 @@ export async function createHubApp ({
 									"hp.damage", "hp.heal", "condition.add", "condition.remove",
 									"spell_slot.spend", "spell_slot.restore",
 									"named_modifier.add", "named_modifier.update", "named_modifier.remove",
-									"effect_group.apply", "effect_group.remove",
+									"effect_group.apply", "effect_group.remove", "hp.temp_grant",
 								],
 							},
 							version: {type: "integer", enum: [1, 2]},
@@ -2385,6 +2386,18 @@ export async function createHubApp ({
 										required: ["modifierId"],
 										additionalProperties: false,
 										properties: {modifierId: {type: "string", minLength: 1, maxLength: 100}},
+									},
+								},
+							},
+							{
+								properties: {
+									kind: {type: "string", const: "hp.temp_grant"},
+									version: {type: "integer", const: 2},
+									arguments: {
+										type: "object",
+										required: ["amount"],
+										additionalProperties: false,
+										properties: {amount: {type: "integer", minimum: 1, maximum: SEMANTIC_TEMP_HP_GRANT_MAX}},
 									},
 								},
 							},

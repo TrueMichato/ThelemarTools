@@ -283,6 +283,7 @@
 										<option value="named_modifier_add" data-named-modifier-action hidden disabled>Add custom modifier</option>
 										<option value="named_modifier_update" data-named-modifier-action hidden disabled>Update custom modifier</option>
 										<option value="named_modifier_remove" data-named-modifier-action hidden disabled>Remove custom modifier</option>
+										<option value="hp_temp_grant" data-named-modifier-action hidden disabled>Grant temporary hit points</option>
 										<option value="effect_group_apply" data-effect-group-action hidden disabled>Apply curated effect</option>
 										<option value="effect_group_remove" data-effect-group-action hidden disabled>Remove curated effect</option>
 									</select>
@@ -297,7 +298,11 @@
 									<div id="campaign-action-effect-group-field" class="hub-form ve-hidden">
 										<label class="hub-label" for="campaign-action-effect-group">Curated effect</label>
 										<select id="campaign-action-effect-group" class="hub-input" name="effectGroup" autocomplete="off" disabled></select>
-										<p class="hub-campaign-section__description">The server adds the marker and its linked modifiers together; remove them together with Remove curated effect.</p>
+										<div id="campaign-action-effect-group-cast-level-field" class="ve-hidden">
+											<label class="hub-label" for="campaign-action-effect-group-cast-level">Spell level</label>
+											<select id="campaign-action-effect-group-cast-level" class="hub-input" name="effectGroupCastLevel" autocomplete="off" disabled></select>
+										</div>
+										<p class="hub-campaign-section__description">The server adds the curated marker and linked modifiers together; remove them together with Remove curated effect. Durations and concentration are not tracked, so remove an effect when it ends.</p>
 									</div>
 									<div id="campaign-action-slot-fields" class="hub-field-pair ve-hidden">
 										<div>

@@ -126,7 +126,14 @@ describe("semantic character operations", () => {
 		return {cookie: session.cookie, "x-hub-protocol-version": protocolVersion};
 	}
 
-	async function setup () {
+	// A level-1 fighter with Constitution 10 whose stored maximum is the Sheet-derived one, so curated effect groups,
+	// which rebuild Sheet modifiers, do not re-derive it.
+	const DERIVED_TARGET_DATA = {
+		classes: [{name: "Fighter", source: "PHB", level: 1}],
+		hp: {current: 5, max: 10, temp: 0},
+	};
+
+	async function setup ({targetData = {}} = {}) {
 		const dm = await signIn(IDENTITIES.dm);
 		const campaign = (await app.inject({
 			method: "POST",
@@ -167,6 +174,7 @@ describe("semantic character operations", () => {
 						conditions: [],
 						features: key === "source" ? [{name: "Test Blessing", source: "PHB"}] : [],
 						spellcasting: {spellSlots: {1: {current: 2, max: 2}}},
+						...(key === "target" ? targetData : {}),
 					},
 				},
 			})).json().character;
@@ -1353,7 +1361,7 @@ describe("semantic character operations", () => {
 	});
 
 	it("applies and removes server-built disease effect groups with linked-member, role, protocol, and privacy fences", async () => {
-		const {campaign, dm, coDm, source, target, characters} = await setup();
+		const {campaign, dm, coDm, source, target, characters} = await setup({targetData: DERIVED_TARGET_DATA});
 		const targetId = characters.target.id;
 		const postAction = (session, commandId, operation, protocolVersion = "7") => app.inject({
 			method: "POST",
@@ -1509,6 +1517,138 @@ describe("semantic character operations", () => {
 		});
 		const eventCountBeforeRetry = store._events.length;
 		const deniedRetry = await postAction(coDm.session, removeCommandId, removeOperation);
+		expect(deniedRetry.statusCode).toBe(403);
+		expect(deniedRetry.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		expect(store._events).toHaveLength(eventCountBeforeRetry);
+	});
+
+	it("applies DM-direct spell groups and temporary hit points with role, protocol, bound and privacy fences", async () => {
+		const {campaign, dm, coDm, source, target, characters} = await setup({targetData: DERIVED_TARGET_DATA});
+		const targetId = characters.target.id;
+		const postAction = (session, commandId, operation, protocolVersion = "7") => app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(session, commandId, protocolVersion),
+			payload: {commandId, targetCharacterId: targetId, operation},
+		});
+		const getSpellOperation = (kind, name, extra = {}) => ({
+			kind,
+			version: 2,
+			arguments: {group: {kind: "spell", ref: {name, source: "XPHB"}}, mechanicsVersion: "hub-effect-mechanics-v1", ...extra},
+		});
+		const getTempOperation = amount => ({kind: "hp.temp_grant", version: 2, arguments: {amount}});
+		const getTarget = () => store._characters.get(targetId).data;
+
+		const metadata = (await app.inject({method: "GET", url: "/api/meta"})).json();
+		expect(metadata.effectGroups.groups).toEqual(expect.arrayContaining([
+			{kind: "spell", name: "Shield of Faith", source: "XPHB", key: "spell:shield of faith|xphb"},
+			{kind: "spell", name: "Aid", source: "XPHB", key: "spell:aid|xphb", castLevel: {min: 2, isRequired: true}},
+		]));
+
+		for (const operation of [getSpellOperation("effect_group.apply", "Shield of Faith"), getTempOperation(5)]) {
+			const playerDenied = await postAction(target.session, crypto.randomUUID(), operation);
+			expect(playerDenied.statusCode).toBe(403);
+			expect(playerDenied.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+			const oldProtocol = await postAction(dm, crypto.randomUUID(), operation, "6");
+			expect(oldProtocol.statusCode).toBe(426);
+		}
+		for (const operation of [
+			getTempOperation(0),
+			getTempOperation(201),
+			getTempOperation(2.5),
+			{kind: "hp.temp_grant", version: 2, arguments: {amount: 5, temp: 5}},
+			{kind: "hp.temp_grant", version: 1, arguments: {amount: 5}},
+			getSpellOperation("effect_group.apply", "Aid", {choice: {castLevel: 10}}),
+		]) {
+			const rejected = await postAction(dm, crypto.randomUUID(), operation);
+			expect(rejected.statusCode).toBe(400);
+		}
+		const unsupported = await postAction(dm, crypto.randomUUID(), getSpellOperation("effect_group.apply", "Heroism"));
+		expect(unsupported.statusCode).toBe(422);
+		// The peer's maximum is hand-entered, so the Sheet would re-derive it from (absent) class levels.
+		const sourceId = characters.source.id;
+		const sourceRevision = store._characters.get(sourceId).revision;
+		for (const name of ["Aid", "Shield of Faith"]) {
+			const commandId = crypto.randomUUID();
+			const notDerived = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(dm, commandId, "7"),
+				payload: {commandId, targetCharacterId: sourceId, operation: getSpellOperation("effect_group.apply", name, name === "Aid" ? {choice: {castLevel: 3}} : {})},
+			});
+			expect(notDerived.statusCode).toBe(409);
+			expect(notDerived.json()).toMatchObject({error: "OPERATION_HP_MAX_NOT_DERIVED"});
+		}
+		expect(store._characters.get(sourceId).revision).toBe(sourceRevision);
+		expect(store._characters.get(sourceId).data.hp).toEqual({current: 14, max: 20, temp: 0});
+
+		const aid = await postAction(dm, crypto.randomUUID(), getSpellOperation("effect_group.apply", "Aid", {choice: {castLevel: 3}}));
+		expect(aid.statusCode).toBe(201);
+		expect(getTarget().hp).toMatchObject({current: 15, max: 20, temp: 0});
+		const aidRemoved = await postAction(dm, crypto.randomUUID(), getSpellOperation("effect_group.remove", "Aid"));
+		expect(aidRemoved.statusCode).toBe(201);
+		expect(getTarget().hp).toMatchObject({current: 10, max: 10, temp: 0});
+
+		const shield = await postAction(dm, crypto.randomUUID(), getSpellOperation("effect_group.apply", "Shield of Faith"));
+		expect(shield.statusCode).toBe(201);
+		expect(getTarget().conditions).toEqual([]);
+		expect(getTarget().namedModifiers).toEqual([expect.objectContaining({type: "ac", value: 2, effectGroup: expect.objectContaining({kind: "spell"})})]);
+
+		const grantCommandId = crypto.randomUUID();
+		const granted = await postAction(coDm.session, grantCommandId, getTempOperation(8));
+		expect(granted.statusCode).toBe(201);
+		expect(granted.json().operation).not.toHaveProperty("changed");
+		expect(getTarget().hp).toMatchObject({current: 10, max: 10, temp: 8});
+		const grantEvent = store._events.find(event => event.id === granted.json().eventIds[0]);
+		expect(grantEvent.visibleAccountIds).toEqual(expect.arrayContaining([dm.account.id, target.session.account.id]));
+		expect(grantEvent.visibleAccountIds).not.toContain(source.session.account.id);
+		const lower = await postAction(dm, crypto.randomUUID(), getTempOperation(3));
+		expect(lower.statusCode).toBe(201);
+		expect(lower.json().operation.changed).toBe(false);
+		expect(getTarget().hp.temp).toBe(8);
+		expect((await postAction(dm, crypto.randomUUID(), getTempOperation(12))).statusCode).toBe(201);
+		expect(getTarget().hp).toMatchObject({current: 10, max: 10, temp: 12});
+
+		const ownerEvents = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`, headers: readHeaders(target.session, "7")});
+		expect(ownerEvents.body).toContain("hp.temp_grant");
+		const ownerOldProtocol = await app.inject({method: "GET", url: `/api/characters/${targetId}`, headers: readHeaders(target.session, "6")});
+		expect(ownerOldProtocol.statusCode).toBe(426);
+		for (const protocolVersion of ["6", "7"]) {
+			const peerEvents = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`, headers: readHeaders(source.session, protocolVersion)});
+			expect(peerEvents.statusCode).toBe(200);
+			expect(peerEvents.body).not.toContain("hp.temp_grant");
+			expect(peerEvents.body).not.toContain("effect_group.");
+			expect(peerEvents.body).not.toContain("Shield of Faith");
+		}
+
+		const removed = await postAction(dm, crypto.randomUUID(), getSpellOperation("effect_group.remove", "Shield of Faith"));
+		expect(removed.statusCode).toBe(201);
+		expect(getTarget().namedModifiers).toEqual([]);
+
+		// A temporary hit point grant alone sets no data marker; its version-2 history still fences protocol 6.
+		const sourceProtocol6 = await app.inject({method: "GET", url: `/api/characters/${sourceId}`, headers: readHeaders(source.session, "6")});
+		expect(sourceProtocol6.statusCode).toBe(200);
+		const sourceCommandId = crypto.randomUUID();
+		const sourceGrant = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, sourceCommandId, "7"),
+			payload: {commandId: sourceCommandId, targetCharacterId: sourceId, operation: getTempOperation(4)},
+		});
+		expect(sourceGrant.statusCode).toBe(201);
+		expect(store._characters.get(sourceId).data.hp).toEqual({current: 14, max: 20, temp: 4});
+		expect(Object.keys(store._characters.get(sourceId).data).filter(key => key.startsWith("_hub"))).toEqual([]);
+		expect((await app.inject({method: "GET", url: `/api/characters/${sourceId}`, headers: readHeaders(source.session, "6")})).statusCode).toBe(426);
+
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "player",
+			idempotencyKey: `temp-demote-${crypto.randomUUID()}`,
+		});
+		const eventCountBeforeRetry = store._events.length;
+		const deniedRetry = await postAction(coDm.session, grantCommandId, getTempOperation(8));
 		expect(deniedRetry.statusCode).toBe(403);
 		expect(deniedRetry.json()).toEqual({error: "OPERATION_FORBIDDEN"});
 		expect(store._events).toHaveLength(eventCountBeforeRetry);

@@ -85,6 +85,14 @@ export function getAppliedEffectNotice ({operation, changed = true, beforeData =
 		}
 		return {id: operation.operationId, message: `${label} ${isApply ? "applied" : "removed"} by the DM.`};
 	}
+	if (operation.version === 2 && operation.kind === "hp.temp_grant") {
+		const amount = Number.isInteger(args.amount) ? args.amount : null;
+		const label = amount == null ? "Temporary hit points" : `${amount} temporary hit points`;
+		if (changed === false) {
+			return {id: operation.operationId, message: `${label} granted by the DM; your larger temporary hit points were kept.`};
+		}
+		return {id: operation.operationId, message: `${label} granted by the DM.`};
+	}
 	if (operation.version === 2) {
 		if (!["named_modifier.add", "named_modifier.update", "named_modifier.remove"].includes(operation.kind)) return null;
 		const modifierId = operation.kind === "named_modifier.add"

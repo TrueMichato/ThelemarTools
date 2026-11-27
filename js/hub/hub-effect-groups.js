@@ -5,7 +5,7 @@ import {HubStoreError} from "./hub-store-error.js";
 // DM could not already express with `named_modifier.add`. Changing any row requires a new mechanics version;
 // old versions must stay here so stored events still re-normalize during replay and reconciliation.
 export const EFFECT_GROUP_MECHANICS_VERSION = "hub-effect-mechanics-v1";
-export const EFFECT_GROUP_KINDS = Object.freeze(["disease"]);
+export const EFFECT_GROUP_KINDS = Object.freeze(["disease", "spell"]);
 export const EFFECT_GROUP_MAX_MODIFIERS = 6;
 
 const _disadvantage = (type, note) => ({type, value: 0, disadvantage: true, note});
@@ -24,17 +24,40 @@ const _DISEASES = [
 	{name: "Slimy Doom", source: "PHB", note: "Stunned on taking damage", types: ["check:con", "save:con"]},
 ];
 
+// DM-direct spell buffs. There are no timers or concentration automation: the DM removes the group explicitly.
+// Bless dice reach weapon attacks, saving throws and the Sheet's dice roller, but not the Sheet's spell attack or
+// death-save rolls, so the note tells the table to add the die there by hand.
+const _AID_HP = ({castLevel}) => 5 * (castLevel - 1);
+const _SPELLS = ["PHB", "XPHB"].flatMap(source => [
+	{
+		name: "Bless",
+		source,
+		fnModifiers: () => [
+			{type: "attack", value: 0, bonusDie: "1d4", note: "Concentration; also add the d4 to spell attacks and death saves by hand"},
+			{type: "save:all", value: 0, bonusDie: "1d4", note: "Concentration; also add the d4 to death saves by hand"},
+		],
+	},
+	{name: "Shield of Faith", source, fnModifiers: () => [{type: "ac", value: 2, note: "Concentration"}]},
+	{
+		name: "Aid",
+		source,
+		castLevel: {min: 2, isRequired: true},
+		fnModifiers: choice => [{type: "hp", value: _AID_HP(choice), note: `Spell level ${choice.castLevel}`}],
+		fnHpCurrentDelta: _AID_HP,
+	},
+]);
+
+const _getRowMap = rows => new Map(rows.map(row => [`${row.name}|${row.source}`.toLowerCase(), row]));
+
 const _TABLES = {
 	[EFFECT_GROUP_MECHANICS_VERSION]: {
-		disease: new Map(_DISEASES.map(row => [
-			`${row.name}|${row.source}`.toLowerCase(),
-			{
-				name: row.name,
-				source: row.source,
-				hasMarker: true,
-				fnModifiers: () => row.types.map(type => _disadvantage(type, row.note)),
-			},
-		])),
+		disease: _getRowMap(_DISEASES.map(row => ({
+			name: row.name,
+			source: row.source,
+			hasMarker: true,
+			fnModifiers: () => row.types.map(type => _disadvantage(type, row.note)),
+		}))),
+		spell: _getRowMap(_SPELLS),
 	},
 };
 

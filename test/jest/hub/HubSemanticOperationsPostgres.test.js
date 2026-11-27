@@ -45,6 +45,9 @@ function getCharacterData ({name, hpCurrent = 5, features = []}) {
 	};
 }
 
+// Curated effect groups rebuild Sheet modifiers, which re-derive a cached maximum from class levels.
+const DERIVED_HP_DATA = {classes: [{name: "Fighter", source: "PHB", level: 1}], hp: {current: 5, max: 10, temp: 0}};
+
 function getTestRegistry () {
 	return createSemanticOperationRegistry({
 		templates: [{
@@ -2505,7 +2508,7 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 		const directTarget = (await store.pCreateCharacter({
 			accountId: targetOwner.id,
 			campaignId: campaign.id,
-			data: {...getCharacterData({name: "Effect group target"}), conditions: []},
+			data: {...getCharacterData({name: "Effect group target"}), ...DERIVED_HP_DATA, conditions: []},
 			schemaVersion: 1,
 			clientImportId: crypto.randomUUID(),
 			idempotencyKey: crypto.randomUUID(),
@@ -2641,6 +2644,124 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 			idempotencyKey: crypto.randomUUID(),
 		});
 		await expect(store.pCreateStructuredAction(removeInput)).rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
+		await store.pArchiveCampaign({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+	});
+
+	test("applies DM-direct spell groups and max-of temporary hit points with parity fences", async () => {
+		campaign = (await store.pCreateCampaign({
+			accountId: dm.id,
+			name: `Spell group PostgreSQL ${crypto.randomUUID()}`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		coDmMembership = await pJoinCampaign({account: coDm, role: "co_dm"});
+		await pJoinCampaign({account: targetOwner});
+		await pJoinCampaign({account: sourceOwner, campaignId: campaign.id});
+		const createCharacter = async (actor, data) => (await store.pCreateCharacter({
+			accountId: actor.id,
+			campaignId: campaign.id,
+			data: {...data, conditions: []},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const directTarget = await createCharacter(targetOwner, {...getCharacterData({name: "Spell group target"}), ...DERIVED_HP_DATA});
+		const handEntered = await createCharacter(sourceOwner, getCharacterData({name: "Hand-entered target", hpCurrent: 14}));
+		const makeInput = ({actor, session, commandId = crypto.randomUUID(), operation, targetCharacterId = directTarget.id}) => ({
+			accountId: actor.id,
+			sessionId: session.id,
+			campaignId: campaign.id,
+			commandId,
+			targetCharacterId,
+			operation,
+			idempotencyKey: getIdempotency(commandId, {commandId, targetCharacterId, operation}),
+		});
+		const getSpellOperation = (kind, name, extra = {}) => ({
+			kind,
+			version: 2,
+			arguments: {group: {kind: "spell", ref: {name, source: "XPHB"}}, mechanicsVersion: "hub-effect-mechanics-v1", ...extra},
+		});
+		const getTempOperation = amount => ({kind: "hp.temp_grant", version: 2, arguments: {amount}});
+		const readCharacter = async (id = directTarget.id) => (await pool.query(`SELECT data, revision FROM hub.characters WHERE id = $1`, [id])).rows[0];
+
+		await expect(store.pCreateStructuredAction(makeInput({actor: targetOwner, session: targetSession, operation: getTempOperation(5)})))
+			.rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
+		for (const amount of [0, 201, 2.5, "5"]) {
+			await expect(store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getTempOperation(amount)})))
+				.rejects.toMatchObject({code: "OPERATION_INVALID"});
+		}
+		await expect(store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getSpellOperation("effect_group.apply", "Aid", {choice: {castLevel: 1}})})))
+			.rejects.toMatchObject({code: "OPERATION_INVALID"});
+
+		const handEnteredBefore = await readCharacter(handEntered.id);
+		await expect(store.pCreateStructuredAction(makeInput({
+			actor: dm,
+			session: dmSession,
+			targetCharacterId: handEntered.id,
+			operation: getSpellOperation("effect_group.apply", "Shield of Faith"),
+		}))).rejects.toMatchObject({code: "OPERATION_HP_MAX_NOT_DERIVED", status: 409});
+		expect(await readCharacter(handEntered.id)).toEqual(handEnteredBefore);
+
+		const aidInput = makeInput({actor: dm, session: dmSession, operation: getSpellOperation("effect_group.apply", "Aid", {choice: {castLevel: 3}})});
+		const [aided, aidReplay] = await Promise.all([store.pCreateStructuredAction(aidInput), store.pCreateStructuredAction(aidInput)]);
+		expect(aidReplay).toEqual(aided);
+		expect((await readCharacter()).data.hp).toMatchObject({current: 15, max: 20, temp: 0});
+		const higherAid = await store.pCreateStructuredAction(makeInput({actor: coDm, session: coDmSession, operation: getSpellOperation("effect_group.apply", "Aid", {choice: {castLevel: 5}})}));
+		expect(higherAid.operation.changed).toBe(false);
+		expect((await readCharacter()).data.hp).toMatchObject({current: 15, max: 20});
+
+		await store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getSpellOperation("effect_group.apply", "Shield of Faith")}));
+		const shielded = await readCharacter();
+		expect(shielded.data.conditions).toEqual([]);
+		expect(shielded.data.namedModifiers).toEqual(expect.arrayContaining([
+			expect.objectContaining({type: "ac", value: 2, effectGroup: expect.objectContaining({kind: "spell", key: "spell:shield of faith|xphb"})}),
+			expect.objectContaining({type: "hp", value: 10, effectGroup: expect.objectContaining({kind: "spell", key: "spell:aid|xphb"})}),
+		]));
+
+		const grantInput = makeInput({actor: coDm, session: coDmSession, operation: getTempOperation(8)});
+		const granted = await store.pCreateStructuredAction(grantInput);
+		expect(granted.operation).not.toHaveProperty("changed");
+		expect((await readCharacter()).data.hp).toMatchObject({current: 15, max: 20, temp: 8});
+		const lowerRevision = (await readCharacter()).revision;
+		const lower = await store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getTempOperation(3)}));
+		expect(lower.operation.changed).toBe(false);
+		expect((await readCharacter()).data.hp.temp).toBe(8);
+		expect(Number((await readCharacter()).revision)).toBe(Number(lowerRevision) + 1);
+		const grantRow = (await pool.query(`SELECT version, kind, arguments FROM hub.semantic_operations WHERE id = $1`, [granted.operation.operationId])).rows[0];
+		expect(grantRow).toEqual({version: 2, kind: "hp.temp_grant", arguments: {amount: 8}});
+		await expect(pool.query(`
+			INSERT INTO hub.semantic_operations (
+				id, campaign_id, target_character_id, status, version, kind, arguments, resulting_character_revision
+			) VALUES ($1, $2, $3, 'applied', 2, 'hp.temp_grant', $4::jsonb, 720001)
+		`, [crypto.randomUUID(), campaign.id, directTarget.id, JSON.stringify({amount: 201})])).rejects.toMatchObject({code: "23514"});
+
+		const grantEvent = (await pool.query(`SELECT visible_account_ids FROM hub.domain_events WHERE id = $1`, [granted.eventIds[0]])).rows[0];
+		expect(grantEvent.visible_account_ids).toEqual(expect.arrayContaining([dm.id, targetOwner.id]));
+		expect(grantEvent.visible_account_ids).not.toContain(sourceOwner.id);
+		await expect(store.pAcquireCharacterLease({
+			accountId: targetOwner.id,
+			sessionId: targetSession.id,
+			characterId: directTarget.id,
+			protocolVersion: "6",
+		})).rejects.toMatchObject({code: "PROTOCOL_UPDATE_REQUIRED", status: 426});
+
+		await store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getSpellOperation("effect_group.remove", "Aid")}));
+		await store.pCreateStructuredAction(makeInput({actor: dm, session: dmSession, operation: getSpellOperation("effect_group.remove", "Shield of Faith")}));
+		const cleared = await readCharacter();
+		expect(cleared.data.namedModifiers).toEqual([]);
+		expect(cleared.data.hp).toMatchObject({current: 10, max: 10, temp: 8});
+
+		await store.pChangeMemberRole({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			membershipId: coDmMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pCreateStructuredAction(grantInput)).rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
 		await store.pArchiveCampaign({
 			accountId: dm.id,
 			campaignId: campaign.id,

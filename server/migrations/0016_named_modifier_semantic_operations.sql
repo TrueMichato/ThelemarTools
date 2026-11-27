@@ -1,5 +1,6 @@
 -- ADR 0023: allow only the closed v2 direct named-modifier operation family, including the server-expanded
--- curated effect groups (`effect_group.apply` / `effect_group.remove`).
+-- curated disease and spell effect groups (`effect_group.apply` / `effect_group.remove`) and the DM-direct
+-- temporary hit-point grant (`hp.temp_grant`, an integer from 1 through 200).
 -- Protocol-v1 semantic and peer-operation rows remain unchanged.
 
 ALTER TABLE hub.semantic_operations
@@ -10,7 +11,7 @@ ALTER TABLE hub.semantic_operations
 				version = 1
 				AND kind NOT IN (
 					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
-					'effect_group.apply', 'effect_group.remove'
+					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant'
 				)
 			)
 			OR (
@@ -18,7 +19,7 @@ ALTER TABLE hub.semantic_operations
 				AND status = 'applied'
 				AND kind IN (
 					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
-					'effect_group.apply', 'effect_group.remove'
+					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant'
 				)
 				AND source_character_id IS NULL
 				AND target_ref IS NULL
@@ -363,7 +364,7 @@ ALTER TABLE hub.semantic_operations
 						AND jsonb_typeof(arguments->'group') = 'object'
 						AND (arguments->'group') ?& ARRAY['kind', 'ref', 'key']::text[]
 						AND (arguments->'group') - ARRAY['kind', 'ref', 'key']::text[] = '{}'::jsonb
-						AND arguments->'group'->>'kind' IN ('disease')
+						AND arguments->'group'->>'kind' IN ('disease', 'spell')
 						AND jsonb_typeof(arguments->'group'->'ref') = 'object'
 						AND (arguments->'group'->'ref') ?& ARRAY['name', 'source']::text[]
 						AND (arguments->'group'->'ref') - ARRAY['name', 'source']::text[] = '{}'::jsonb
@@ -419,7 +420,7 @@ ALTER TABLE hub.semantic_operations
 						AND jsonb_typeof(arguments->'group') = 'object'
 						AND (arguments->'group') ?& ARRAY['kind', 'ref', 'key']::text[]
 						AND (arguments->'group') - ARRAY['kind', 'ref', 'key']::text[] = '{}'::jsonb
-						AND arguments->'group'->>'kind' IN ('disease')
+						AND arguments->'group'->>'kind' IN ('disease', 'spell')
 						AND jsonb_typeof(arguments->'group'->'ref') = 'object'
 						AND (arguments->'group'->'ref') ?& ARRAY['name', 'source']::text[]
 						AND (arguments->'group'->'ref') - ARRAY['name', 'source']::text[] = '{}'::jsonb
@@ -431,6 +432,12 @@ ALTER TABLE hub.semantic_operations
 							|| lower((arguments->'group'->'ref'->>'name') || '|' || (arguments->'group'->'ref'->>'source'))
 						AND jsonb_typeof(arguments->'mechanicsVersion') = 'string'
 						AND length(arguments->>'mechanicsVersion') BETWEEN 1 AND 80
+					WHEN 'hp.temp_grant' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'amount'
+						AND arguments - ARRAY['amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:[1-9][0-9]?|1[0-9][0-9]|200)$'
 					ELSE false
 				END
 			)

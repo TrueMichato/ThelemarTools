@@ -28,7 +28,9 @@ gap. This narrow fence does not change other event families. Curated `effect_gro
 amendment) are in the same protocol-7 family through one shared predicate and follow the same fences. Their
 contents are expanded server-side from a closed, versioned table; a client cannot submit modifier contents, and
 a stored row that differs from a fresh expansion fails closed. Linked members cannot be edited or removed
-individually, and a version-1 marker removal that would orphan them is rejected.
+individually, and a version-1 marker removal that would orphan them is rejected. Curated spell groups (Bless,
+Shield of Faith, Aid with a closed spell level) and the DM-direct `hp.temp_grant` (integer 1–200, max-of) are
+in the same family, DM/co-DM only, and an apply that would re-derive a hand-entered maximum fails closed.
 
 ### Owner Roll History
 

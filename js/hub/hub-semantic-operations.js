@@ -23,7 +23,9 @@ export const SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([
 	"named_modifier.remove",
 	"effect_group.apply",
 	"effect_group.remove",
+	"hp.temp_grant",
 ]);
+export const SEMANTIC_TEMP_HP_GRANT_MAX = 200;
 export const SEMANTIC_MODIFIER_PROTOCOL_MARKER = "_hubNamedModifierProtocolVersion";
 
 export function hasNamedModifierProtocolV2 (data) {
@@ -431,6 +433,21 @@ function applyEffectGroupWithSheetState (data, operation) {
 		state._data.hp.current = Math.min(Number(state._data.hp.current || 0) + hpCurrentDelta, state.getUnhalvedMaxHp());
 	}
 	const out = writeBackEffectGroupState(data, state);
+	// Rebuilding modifiers makes the Sheet re-derive a cached hit-point maximum from class levels. A character whose
+	// stored maximum was entered by hand would silently lose hit points, so a group fails closed unless the maximum
+	// moves by exactly its own `hp` members.
+	const maxHpDelta = modifiers.reduce((sum, modifier) => modifier.type === "hp" ? sum + modifier.value : sum, 0);
+	const storedMaxHp = Number(data.hp?.max);
+	const isMaxHpDerived = storedMaxHp > 0
+		? out.hp.max === storedMaxHp + maxHpDelta
+		: !maxHpDelta;
+	if (!isMaxHpDerived) {
+		throw new HubStoreError(
+			"OPERATION_HP_MAX_NOT_DERIVED",
+			`This character's hit-point maximum is not derived from class levels; adjust it on the Character Sheet.`,
+			{status: 409},
+		);
+	}
 	if (marker) {
 		out.conditions = Array.isArray(out.conditions) ? out.conditions : [];
 		const identity = getConditionIdentity(marker);
@@ -569,6 +586,15 @@ export function normalizeSemanticOperation ({operationId = null, targetCharacter
 			}
 			break;
 		}
+		case "hp.temp_grant": {
+			assertOperationArguments(rawArguments, ["amount"]);
+			const amount = rawArguments.amount;
+			if (!Number.isInteger(amount) || amount < 1 || amount > SEMANTIC_TEMP_HP_GRANT_MAX) {
+				throw new HubStoreError("OPERATION_INVALID", `Temporary hit points must be an integer from 1 through ${SEMANTIC_TEMP_HP_GRANT_MAX}.`);
+			}
+			args = {amount};
+			break;
+		}
 		case "effect_group.remove": {
 			assertOperationArguments(rawArguments, ["group", "mechanicsVersion"]);
 			const {group} = resolveEffectGroup({group: rawArguments.group, mechanicsVersion: rawArguments.mechanicsVersion});
@@ -648,6 +674,15 @@ export function applySemanticOperationWithResult ({data, operation}) {
 				applicableMax: getApplicableMaxHp(hp),
 			});
 			out.hp = hp;
+			break;
+		}
+		case "hp.temp_grant": {
+			// Temporary hit points never stack: the character keeps whichever pool is larger.
+			const hp = getSemanticHp(out);
+			if (normalized.arguments.amount > hp.temp) {
+				hp.temp = normalized.arguments.amount;
+				out.hp = hp;
+			}
 			break;
 		}
 		case "condition.add": {

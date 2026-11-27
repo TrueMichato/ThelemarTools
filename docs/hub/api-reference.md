@@ -416,6 +416,18 @@ OPERATION_EFFECT_UNSUPPORTED`; a `mechanicsVersion` other than the advertised on
 the marker and all linked members atomically. `named_modifier.update/remove` on a linked member returns `403
 OPERATION_MODIFIER_GROUPED`, and a version-1 `condition.remove` of a disease marker with linked members returns
 `409 OPERATION_EFFECT_GROUP_LINKED`.
+The table also lists `spell` groups for PHB/XPHB Bless (`attack` and `save:all` `1d4` bonus dice), Shield of
+Faith (`ac` +2) and Aid. Aid requires `"choice":{"castLevel":N}` with an integer `N` from 2 through 9 and
+raises maximum and current hit points by 5 × (N − 1); other groups reject `choice`. Re-applying an active spell
+is a no-op (no stacking, no Aid upgrade). Every `effect_group.apply` returns `409 OPERATION_HP_MAX_NOT_DERIVED`,
+unchanged, when the target's stored maximum hit points are not the Sheet's class-derived value, because a
+modifier rebuild would otherwise re-derive and collapse them. Durations and concentration are not tracked; the
+DM removes a spell group explicitly. Bless's d4 reaches weapon attacks, saving throws, checks and initiative
+on the Sheet but not spell attacks or death saves, which the modifier note tells the table to add by hand.
+DMs/co-DMs grant temporary hit points with
+`{"kind":"hp.temp_grant","version":2,"arguments":{"amount":8}}`, `amount` an integer from 1 through 200.
+Temporary hit points do not stack: the pool becomes the larger of the current pool and `amount`, and a grant
+that is not larger returns `changed:false`.
 Update/remove can address only manual modifiers, never feature- or item-sourced grants. Conditional descriptions
 remain opt-in for each roll; duration remains display metadata and does not create a timer. Existing stacking
 and calculation behavior is preserved. Capability absence disables these controls on older servers.

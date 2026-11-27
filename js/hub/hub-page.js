@@ -4265,6 +4265,10 @@ async function pInitCampaignForms ({
 	const actionModifierDetails = document.getElementById("campaign-action-modifier-details");
 	const actionEffectGroupField = document.getElementById("campaign-action-effect-group-field");
 	const actionEffectGroup = document.getElementById("campaign-action-effect-group");
+	const actionEffectGroupCastLevelField = document.getElementById("campaign-action-effect-group-cast-level-field");
+	const actionEffectGroupCastLevel = document.getElementById("campaign-action-effect-group-cast-level");
+	// Mirrors the server's closed `hp.temp_grant` bound; the server remains the authority.
+	const SEMANTIC_TEMP_HP_GRANT_MAX_UI = 200;
 	const modifierControls = {
 		name: document.getElementById("campaign-action-modifier-name"),
 		type: document.getElementById("campaign-action-modifier-type"),
@@ -4322,6 +4326,23 @@ async function pInitCampaignForms ({
 			return option;
 		}));
 		if (options.some(group => group.key === previousValue)) actionEffectGroup.value = previousValue;
+	};
+	const getSelectedEffectGroup = () => effectGroupCapability?.groups?.find(group => group.key === actionEffectGroup.value) || null;
+	const syncEffectGroupCastLevel = ({isApply}) => {
+		const castLevel = isApply ? getSelectedEffectGroup()?.castLevel : null;
+		setHidden(actionEffectGroupCastLevelField, !castLevel);
+		actionEffectGroupCastLevel.disabled = !castLevel;
+		if (!castLevel) return;
+		const previousValue = actionEffectGroupCastLevel.value;
+		const levels = [];
+		for (let level = castLevel.min; level <= 9; ++level) levels.push(`${level}`);
+		actionEffectGroupCastLevel.replaceChildren(...levels.map(level => {
+			const option = document.createElement("option");
+			option.value = level;
+			option.textContent = ({2: "2nd", 3: "3rd"})[level] || `${level}th`;
+			return option;
+		}));
+		if (levels.includes(previousValue)) actionEffectGroupCastLevel.value = previousValue;
 	};
 	const getCurrentTargetModifiers = () => {
 		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
@@ -4439,6 +4460,7 @@ async function pInitCampaignForms ({
 		setHidden(actionEffectGroupField, !isEffectGroup);
 		if (isEffectGroup) pRefreshEffectGroupOptions();
 		actionEffectGroup.disabled = !isEffectGroup || !actionEffectGroup.value;
+		syncEffectGroupCastLevel({isApply: type === "effect_group_apply" && !actionEffectGroup.disabled});
 		setHidden(actionSlotFields, !isSlot);
 		setHidden(actionConditionField, !isCondition);
 		setHidden(actionModifierFields, !isModifier);
@@ -4474,12 +4496,14 @@ async function pInitCampaignForms ({
 		const configuration = {
 			damage: {label: "Damage amount", type: "number", placeholder: "1"},
 			healing: {label: "Healing amount", type: "number", placeholder: "1"},
+			hp_temp_grant: {label: "Temporary hit points (replaces a smaller amount)", type: "number", placeholder: "1", max: `${SEMANTIC_TEMP_HP_GRANT_MAX_UI}`},
 		}[type];
 		actionValueLabel.textContent = configuration.label;
 		actionValue.type = configuration.type;
 		actionValue.inputMode = configuration.type === "number" ? "numeric" : "text";
 		actionValue.placeholder = configuration.placeholder;
 		actionValue.min = configuration.type === "number" ? "1" : "";
+		actionValue.max = configuration.max || "";
 	};
 	const pRefreshConditionCatalog = async ({campaignBrewContent}) => {
 		const generation = ++conditionCatalogGeneration;
@@ -4556,6 +4580,7 @@ async function pInitCampaignForms ({
 		modifierDraftContext = null;
 		syncActionFields();
 	});
+	actionEffectGroup?.addEventListener("change", () => syncEffectGroupCastLevel({isApply: actionType.value === "effect_group_apply"}));
 	actionModifierTarget?.addEventListener("change", () => {
 		isModifierDraftDirty = false;
 		modifierDraftContext = null;
@@ -4583,7 +4608,7 @@ async function pInitCampaignForms ({
 			option.hidden = !namedModifierActionsAvailable;
 			option.disabled = !namedModifierActionsAvailable;
 		}
-		if (!namedModifierActionsAvailable && actionType.value.startsWith("named_modifier_")) actionType.value = "damage";
+		if (!namedModifierActionsAvailable && (actionType.value.startsWith("named_modifier_") || actionType.value === "hp_temp_grant")) actionType.value = "damage";
 		effectGroupCapability = namedModifierActionsAvailable
 			&& typeof meta?.effectGroups?.mechanicsVersion === "string"
 			&& Array.isArray(meta.effectGroups.groups)
@@ -4642,8 +4667,11 @@ async function pInitCampaignForms ({
 					if (["damage", "healing"].includes(type) && !(Number(rawValue) > 0)) {
 						throw new Error("Enter a positive amount.");
 					}
+					if (type === "hp_temp_grant" && !(/^\d+$/.test(rawValue) && Number(rawValue) >= 1 && Number(rawValue) <= SEMANTIC_TEMP_HP_GRANT_MAX_UI)) {
+						throw new Error(`Enter a whole number of temporary hit points from 1 to ${SEMANTIC_TEMP_HP_GRANT_MAX_UI}.`);
+					}
 					const isEffectGroupAction = ["effect_group_apply", "effect_group_remove"].includes(type);
-					const isModifierAction = isEffectGroupAction || ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
+					const isModifierAction = isEffectGroupAction || ["named_modifier_add", "named_modifier_update", "named_modifier_remove", "hp_temp_grant"].includes(type);
 					if (isModifierAction && !namedModifierActionsAvailable) {
 						throw new Error("This Hub server does not support custom modifier actions. Refresh after the server is updated.");
 					}
@@ -4651,6 +4679,12 @@ async function pInitCampaignForms ({
 						? effectGroupCapability?.groups?.find(group => group.key === actionEffectGroup.value) || null
 						: null;
 					if (isEffectGroupAction && !effectGroup) throw new Error("Choose a curated effect.");
+					const effectGroupCastLevel = type === "effect_group_apply" && effectGroup?.castLevel
+						? Number(actionEffectGroupCastLevel.value)
+						: null;
+					if (effectGroupCastLevel != null && !(Number.isInteger(effectGroupCastLevel) && effectGroupCastLevel >= effectGroup.castLevel.min && effectGroupCastLevel <= 9)) {
+						throw new Error(`Choose a spell level from ${effectGroup.castLevel.min} to 9.`);
+					}
 					const condition = conditionCatalogByUid.get(actionCondition.value) || null;
 					if (["condition_add", "condition_remove"].includes(type) && !condition) throw new Error("Choose a condition.");
 					if (
@@ -4730,16 +4764,19 @@ async function pInitCampaignForms ({
 										? {kind: "named_modifier.update", version: 2, arguments: {modifierId, updates: modifier}}
 										: type === "named_modifier_remove"
 											? {kind: "named_modifier.remove", version: 2, arguments: {modifierId}}
-											: isEffectGroupAction
-												? {
-													kind: type === "effect_group_apply" ? "effect_group.apply" : "effect_group.remove",
-													version: 2,
-													arguments: {
-														group: {kind: effectGroup.kind, ref: {name: effectGroup.name, source: effectGroup.source}},
-														mechanicsVersion: effectGroupCapability.mechanicsVersion,
-													},
-												}
-												: null;
+											: type === "hp_temp_grant"
+												? {kind: "hp.temp_grant", version: 2, arguments: {amount: Number(rawValue)}}
+												: isEffectGroupAction
+													? {
+														kind: type === "effect_group_apply" ? "effect_group.apply" : "effect_group.remove",
+														version: 2,
+														arguments: {
+															group: {kind: effectGroup.kind, ref: {name: effectGroup.name, source: effectGroup.source}},
+															mechanicsVersion: effectGroupCapability.mechanicsVersion,
+															...(effectGroupCastLevel != null ? {choice: {castLevel: effectGroupCastLevel}} : {}),
+														},
+													}
+													: null;
 					if (!operation) throw new Error("Choose a supported effect.");
 					const body = {
 						targetCharacterId,
@@ -4780,7 +4817,9 @@ async function pInitCampaignForms ({
 						? "Custom modifier removed."
 						: document.getElementById("campaign-action-type").value === "effect_group_remove"
 							? "Curated effect removed."
-							: "Effect applied.";
+							: document.getElementById("campaign-action-type").value === "hp_temp_grant"
+								? "Temporary hit points granted."
+								: "Effect applied.";
 			if (!fnIsCurrent()) {
 				deferMutationUi({
 					form,

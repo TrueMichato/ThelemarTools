@@ -831,7 +831,10 @@ duplicates its guard text. The multi-target `protocol-5-admitted` control now ta
 predicate. The effect-group amendment adds seven controls: accepting client-authored group contents, removing
 only one linked member, allowing individual edits of a linked member, letting a version-1 marker removal orphan
 linked members, narrowing the protocol-7 predicate back to `named_modifier.*`, and skipping the DM/co-DM role
-on a fresh write or an exact-command replay of an effect group.
+on a fresh write or an exact-command replay of an effect group. The spell and temporary hit-point slice adds
+seven more: stacking temporary hit points instead of keeping the larger pool, dropping the 200 upper bound,
+admitting a direct player grant, exempting `hp.temp_grant` from the protocol-7 predicate, accepting Aid below
+spell level 2, not raising current hit points with Aid, and skipping the derived-maximum-HP guard.
 
 Wave A3 server authority is covered by `HubMultiTargetOperations.test.js`,
 `HubMultiTargetOperationsPostgres.test.js`, migration/role/rollback suites, route/WebSocket protocol tests, and

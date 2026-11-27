@@ -2,6 +2,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import {jest} from "@jest/globals";
 import {HubApiError} from "../../../js/hub/hub-api-client.js";
+import {SEMANTIC_TEMP_HP_GRANT_MAX} from "../../../js/hub/hub-semantic-operations.js";
 
 const source = fs.readFileSync(new URL("../../../js/hub/hub-page.js", import.meta.url), "utf8");
 
@@ -19,7 +20,10 @@ const modifierDeclarations = getSourceBetween(
 
 const EFFECT_GROUP_CAPABILITY = {
 	mechanicsVersion: "hub-effect-mechanics-v1",
-	groups: [{kind: "disease", name: "Filth Fever", source: "PHB", key: "disease:filth fever|phb"}],
+	groups: [
+		{kind: "disease", name: "Filth Fever", source: "PHB", key: "disease:filth fever|phb"},
+		{kind: "spell", name: "Aid", source: "XPHB", key: "spell:aid|xphb", castLevel: {min: 2, isRequired: true}},
+	],
 };
 
 function createSubmission ({
@@ -31,12 +35,15 @@ function createSubmission ({
 	effectGroupCapability = EFFECT_GROUP_CAPABILITY,
 	activeEffectGroupKeys = [],
 	condition = null,
+	value = "3",
+	effectGroupKey = "disease:filth fever|phb",
+	castLevel = "",
 } = {}) {
 	const control = (id, value, type = "text", checked = false) => ({id, value, type, checked, disabled: false});
 	const formControls = [
 		control("campaign-action-type", type, "select-one"),
 		control("campaign-action-target", "character:synthetic-target", "select-one"),
-		control("campaign-action-value", "3", "number"),
+		control("campaign-action-value", value, "number"),
 		control("campaign-action-value-label", "Damage amount"),
 		control("campaign-action-condition-field", ""),
 		control("campaign-action-condition", condition ? "condition-uid" : "", "select-one"),
@@ -48,7 +55,8 @@ function createSubmission ({
 		control("campaign-action-modifier-target", "modifier-1", "select-one"),
 		control("campaign-action-modifier-details", ""),
 		control("campaign-action-effect-group-field", ""),
-		control("campaign-action-effect-group", "disease:filth fever|phb", "select-one"),
+		control("campaign-action-effect-group", effectGroupKey, "select-one"),
+		control("campaign-action-effect-group-cast-level", castLevel, "select-one"),
 		control("campaign-action-modifier-name", "DM blessing"),
 		control("campaign-action-modifier-type", "skill:arcana", "select-one"),
 		control("campaign-action-modifier-value", "2", "number"),
@@ -340,6 +348,53 @@ describe("Campaign DM effect post-commit refresh", () => {
 				},
 			},
 		});
+	});
+
+	it("submits Aid's spell level as the only curated choice", async () => {
+		const fixture = createSubmission({type: "effect_group_apply", effectGroupKey: "spell:aid|xphb", castLevel: "4"});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).toHaveBeenCalledWith(expect.objectContaining({
+			operation: {
+				kind: "effect_group.apply",
+				version: 2,
+				arguments: {
+					group: {kind: "spell", ref: {name: "Aid", source: "XPHB"}},
+					mechanicsVersion: "hub-effect-mechanics-v1",
+					choice: {castLevel: 4},
+				},
+			},
+		}));
+		for (const castLevel of ["1", "10", ""]) {
+			const invalid = createSubmission({type: "effect_group_apply", effectGroupKey: "spell:aid|xphb", castLevel});
+			await invalid.submit();
+			expect(invalid.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
+		}
+		const removal = createSubmission({type: "effect_group_remove", effectGroupKey: "spell:aid|xphb", castLevel: "4"});
+		await removal.submit();
+		expect(removal.context.api.pCreateStructuredAction.mock.calls[0][0].operation.arguments).not.toHaveProperty("choice");
+	});
+
+	it("submits a bounded DM temporary hit point grant", async () => {
+		const fixture = createSubmission({type: "hp_temp_grant", value: "8"});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).toHaveBeenCalledWith({
+			campaignId: "synthetic-campaign",
+			targetCharacterId: "synthetic-target",
+			idempotencyKey: "synthetic-command",
+			operation: {kind: "hp.temp_grant", version: 2, arguments: {amount: 8}},
+		});
+		expect(fixture.context.setFormStatus).toHaveBeenLastCalledWith({formId: "campaign-action-form", message: "Temporary hit points granted."});
+		for (const value of ["0", "2.5", "-3", `${SEMANTIC_TEMP_HP_GRANT_MAX + 1}`, "abc"]) {
+			const invalid = createSubmission({type: "hp_temp_grant", value});
+			await invalid.submit();
+			expect(invalid.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
+		}
+		const boundary = createSubmission({type: "hp_temp_grant", value: `${SEMANTIC_TEMP_HP_GRANT_MAX}`});
+		await boundary.submit();
+		expect(boundary.context.api.pCreateStructuredAction).toHaveBeenCalledTimes(1);
+		const unsupported = createSubmission({type: "hp_temp_grant", value: "8", modifierCapability: false});
+		await unsupported.submit();
+		expect(unsupported.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
 	});
 
 	it("refuses a curated effect the server did not advertise", async () => {

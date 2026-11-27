@@ -476,6 +476,34 @@ describe("Character Sheet Hub effect controls", () => {
 		]);
 	});
 
+	it("shows owner notices for DM temporary hit points and spell effect groups", async () => {
+		const grant = {
+			operationId: "temp-operation-1",
+			targetCharacterId: "character-1",
+			kind: "hp.temp_grant",
+			version: 2,
+			arguments: {amount: 8},
+		};
+		controller.activate({characterId: "character-1"});
+		await pFlush();
+		expect(controller.onApplied({operation: grant})).toBe(true);
+		expect(controller.onApplied({operation: {...grant, operationId: "temp-operation-2", arguments: {amount: 3}}, changed: false})).toBe(true);
+		expect(controller.onApplied({
+			operation: {
+				operationId: "spell-operation-1",
+				targetCharacterId: "character-1",
+				kind: "effect_group.apply",
+				version: 2,
+				arguments: {group: {kind: "spell", ref: {name: "Shield of Faith", source: "XPHB"}}},
+			},
+		})).toBe(true);
+		expect([...controller._notices.values()].map(notice => notice.message)).toEqual([
+			"8 temporary hit points granted by the DM.",
+			"3 temporary hit points granted by the DM; your larger temporary hit points were kept.",
+			"Shield of Faith (spell) applied by the DM.",
+		]);
+	});
+
 	it("forwards the approval response when realtime wins so repository deduplication can prove coverage", async () => {
 		api.pListCharacterPendingActions.mockResolvedValue([makeAction()]);
 		const response = makeDeferred();

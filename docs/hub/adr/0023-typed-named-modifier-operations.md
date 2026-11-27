@@ -51,8 +51,9 @@ change a frozen contract.
 ## Curated effect groups (amendment, unreleased)
 
 This amendment keeps the same operation version 2, protocol 7, capability, and migration 0016 (amended in place
-before any application). It adds two more closed direct kinds, `effect_group.apply` and `effect_group.remove`,
-to `SEMANTIC_MODIFIER_OPERATION_KINDS`; the release helper and the protocol-7 fences read that one list.
+before any application). It adds three more closed direct kinds, `effect_group.apply`, `effect_group.remove` and
+`hp.temp_grant`, to `SEMANTIC_MODIFIER_OPERATION_KINDS`; the release helper and the protocol-7 fences read that
+one list.
 
 - **Server-built contents.** `js/hub/hub-effect-groups.js` holds a closed, versioned table
   (`mechanicsVersion` `hub-effect-mechanics-v1`). A DM submits only `{group: {kind, ref: {name, source}},
@@ -94,12 +95,51 @@ to `SEMANTIC_MODIFIER_OPERATION_KINDS`; the release helper and the protocol-7 fe
   projection exposes no `effectGroup`, member ids or modifier contents. The disease marker remains an ordinary
   condition and is shared exactly as any v1 condition already is. The owner receives an operation notice naming
   the disease. Exact-command replay re-checks the current DM/co-DM role before returning the original outcome.
+- **Derived maximum hit points.** Any modifier rebuild in `CharacterSheetState` re-derives a positive maximum
+  from class levels and caps current hit points. Applying a group to a character whose stored maximum is not
+  that derived value (a hand-entered maximum, for example a classless character) would silently collapse its
+  hit points, so every `effect_group.apply` fails closed with `409 OPERATION_HP_MAX_NOT_DERIVED` unless the
+  resulting maximum equals the stored maximum plus the group's own `hp` members (a stored maximum of 0 is
+  accepted only for groups with no `hp` member). Removal is not guarded and follows ordinary Sheet behavior.
+  The same pre-existing hazard applies to a raw `named_modifier.add` of any type on such a character; it is a
+  residual of the base slice, not changed here.
 - **Sheet.** `CharacterSheetState` persists `effectGroup` on named modifiers, sanitizes it on load, and drops
   malformed provenance rather than trusting it. Saves without the field load unchanged.
-- **Constraint.** Migration 0016 admits the two kinds only at version 2, direct-only. `effect_group.apply`
-  requires `group`, `mechanicsVersion` and 1–6 `modifiers` whose `effectGroup.operationId` equals the row id,
-  whose key equals the group key, and whose ids are prefixed by the row id; disease rows require
-  `marker = group.ref`. Curated-table membership itself is enforced by the shared normalizer, not SQL.
+- **Constraint.** Migration 0016 admits the three kinds only at version 2, direct-only. `effect_group.apply`
+  requires a `disease` or `spell` `group`, `mechanicsVersion` and 1–6 `modifiers` whose
+  `effectGroup.operationId` equals the row id, whose key equals the group key, and whose ids are prefixed by the
+  row id; disease rows require `marker = group.ref` and spell rows forbid a marker. An optional `choice` admits
+  only an integer `castLevel` 1–9 and an optional `hpCurrentDelta` only an integer 1–99. `hp.temp_grant`
+  admits exactly `{amount}`, an integer 1–200. Curated-table membership, Aid's minimum level and the derived
+  hit-point arithmetic are enforced by the shared normalizer, not SQL.
+
+### DM-direct spell groups and temporary hit points
+
+The same table carries `spell` rows for PHB and XPHB Bless, Shield of Faith and Aid (`group.kind` `spell`; no
+condition marker). They are DM/co-DM direct actions only, with the same server-built contents, member
+immutability, atomic removal, owner notice, privacy and replay rules as diseases.
+
+- **Bless** adds `attack` and `save:all` named modifiers with `bonusDie` `1d4`. Design question Q2 was answered
+  by reading the Sheet: dice-valued named modifiers reach weapon attack rolls, saving throws, ability/skill
+  checks and initiative through the shared named-modifier dice roller, but **not** the Sheet's spell-attack
+  rolls (which add flat bonuses only) or death saving throws. Sheet mechanics are not widened here; each
+  member's note tells the table to add the d4 to spell attacks and death saves by hand.
+- **Shield of Faith** adds `ac` +2.
+- **Aid** takes a closed `choice: {castLevel}`, an integer 2–9 (required). It adds an `hp` member of
+  5 × (castLevel − 1) and raises current hit points by the same amount; the normalizer derives
+  `hpCurrentDelta`, which clients cannot submit. Removing Aid removes the maximum increase and the Sheet caps
+  current hit points at the new maximum.
+- **Duplicates.** A second apply of the same spell key is an accepted no-op: Bless and Shield of Faith do not
+  stack, and a higher-level Aid while one is active changes nothing until the DM removes the active one.
+- **No timers or concentration automation.** Durations, concentration and the caster losing concentration are
+  not tracked; the DM removes a group explicitly with `effect_group.remove`. The DM form states this.
+- **`hp.temp_grant {amount}`.** A DM-direct temporary hit-point grant, `amount` an integer 1–200 (strict in the
+  shared normalizer; the BFF schema bounds the same range and, like v1 integer fields, coerces numeric strings
+  before the normalizer runs). Temporary hit points do not stack: the new pool is `max(current temp, amount)`.
+  A grant not larger than the current pool is an accepted no-op (`changed:false`). It covers a DM granting
+  Heroism's or Inspiring Leader's temporary hit points once; it writes no data marker, so the protocol-7 fence
+  recognizes it from persisted v2 operation history. The kind uses a single dot (`hp.temp_grant`) because the
+  release helper's operation-kind grammar admits one namespace separator. The owner notice names the amount.
 
 ### Not in this slice
 
@@ -107,8 +147,8 @@ to `SEMANTIC_MODIFIER_OPERATION_KINDS`; the release helper and the protocol-7 fe
   and healing-item semantics are typed.
 - Player-cast peer or multi-target templates for any effect group (design Slice B), which would collide with the
   Group-1 lane on `PRODUCTION_TEMPLATES` and the peer-targeting UI.
-- Bardic Inspiration (the Sheet has no recipient-held die), Heroism per-turn temporary HP, Inspiring Leader as a
-  peer action, a caster-ends-concentration operation, native-buff deduplication, and a Sheet badge/collapse UI
+- Bardic Inspiration (the Sheet has no recipient-held die), Heroism's per-turn temporary HP ticking (only a
+  one-off DM grant exists), Inspiring Leader as a peer action, timers and durations, a caster-ends-concentration operation, native-buff deduplication, and a Sheet badge/collapse UI
   for grouped modifiers.
 
 ## Protocol and read compatibility
@@ -145,7 +185,7 @@ previousAppCompatible approval, migration-role review, and rollback/operator app
 ## Schema and compatibility
 
 Migration `0016_named_modifier_semantic_operations.sql` replaces the v1-only semantic-operation version check
-with a constraint that admits v1 unchanged or only valid applied direct named-modifier and effect-group v2 rows. It does not edit
+with a constraint that admits v1 unchanged or only valid applied direct named-modifier, effect-group and temporary hit-point v2 rows. It does not edit
 an applied migration, relabel v2 records as v1, or change peer/multi-target records. The migration is additive
 at the schema-contract level but is marked `previousAppCompatible: false`: no exact predecessor binary/history
 readback or runtime-role compatibility evidence has established rollback safety for persisted v2 rows.
@@ -165,5 +205,6 @@ parity. Memory-store tests do not establish PostgreSQL constraint behavior; disp
 old/new protocol compatibility, multi-user browser convergence, mutation coverage, and operational review
 remain separate verification gates.
 
-This ADR approves only the named-modifier vertical and its curated, DM-direct effect groups. It does not complete the broader typed-DM programme or
+This ADR approves only the named-modifier vertical, its curated DM-direct effect groups and the DM-direct
+temporary hit-point grant. It does not complete the broader typed-DM programme or
 authorize applying the migration.
