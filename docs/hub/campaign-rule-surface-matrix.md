@@ -52,22 +52,30 @@ The JT uses none of these rules. It is system-neutral and computes its own skill
 ## Production reachability
 
 "Hub status" in the summary table describes what the code **implements**. What a production campaign can reach
-depends on server configuration. Production does **not** set `HUB_CAMPAIGN_RULES_POLICY_ENABLED`, which the
-coordinator verified on the live host:
+depends on server configuration, specifically `HUB_CAMPAIGN_RULES_POLICY_ENABLED`. At the D0/D1 base the Compose
+file did not pass it, and the coordinator verified on the live host that it was unset. With the switch off:
 
-- `isCampaignRulesPolicyEnabled` is `false` (`server/src/index.js:91`).
-- The server does not advertise `campaign.rules_policy.v1` (`server/src/app.js:764`).
-- The schema-v2 policy catalog and publication routes are not registered (`server/src/app.js:2702`).
+- `isCampaignRulesPolicyEnabled` is `false` (`server/src/index.js:91` at the D0 base).
+- The server does not advertise `campaign.rules_policy.v1` (`server/src/app.js:764` at the D0 base).
+- The schema-v2 policy catalog and publication routes are not registered (`server/src/app.js:2702` at the D0 base).
 
-The effects in production:
+> **r14 update (2026-11-28):** r14's `compose.hub.yml` passes `HUB_CAMPAIGN_RULES_POLICY_ENABLED` to the BFF with
+> a default of `false`, so deploying r14 alone leaves the switch off. Production enablement is a separate, approved
+> operator step: the exact line `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true` in the host's `.env.hub`, applied by a
+> `release.sh` deploy ([operations](operations.md#campaign-rules-policy-switch)). This record does not claim that
+> production has it enabled. Verify the enabled state on the host (`/api/meta` lists `campaign.rules_policy.v1`).
+> Once it is on, the "Implemented status" column applies to campaigns that publish a schema-v2 policy, and the
+> column below applies only to campaigns still on schema-v1 rules.
+
+The effects while the switch is off:
 
 - Campaign owners can create and activate only **schema-v1 (legacy) rules versions**, through the legacy form or
   API. Browsers apply these as a legacy overlay with no compatibility check.
-- **No rule is server-enforced in production.** The carry/encumbrance fence runs only for schema-v2 rules
+- **No rule is server-enforced.** The carry/encumbrance fence runs only for schema-v2 rules
   versions (`assertCampaignRuleWriteFence`, `server/src/campaign-rule-authority.js:34`). Content rules exist only
   in schema v2.
 
-| Rule | Implemented status | Reachable in current production config |
+| Rule | Implemented status | Reachable with the switch off |
 |---|---|---|
 | `tgtt.enabled` | Advisory | Advisory (legacy v1 overlay) |
 | `rules.exhaustion.system` | Advisory | Advisory (legacy v1 overlay; may be `thelemar` with TGTT off, see D0-F1) |
@@ -75,7 +83,7 @@ The effects in production:
 | `tgtt.jumping`, `tgtt.linguistics-bonus`, `tgtt.critical-rolls` | Advisory | Advisory (legacy v1 overlay) |
 | `content.*` | Enforced (v2 only) | **Unavailable**: no schema-v1 equivalent |
 
-Per surface: the Sheet, PT and DM hub controller consume the v1 overlay in production. The schema-v2 policy
+Per surface: while the switch is off, the Sheet, PT and DM hub controller consume the v1 overlay. The schema-v2 policy
 editor, strict compatibility validation at publication, rollback of v2 versions and the BFF carry fence are
 implemented and tested, but they are not reachable until the capability is enabled.
 

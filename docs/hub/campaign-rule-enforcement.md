@@ -32,15 +32,21 @@ and stale policy pins block without applying a partial overlay. Contradictions a
 schema-v1 version can still combine Thelemar exhaustion with TGTT off (matrix D0-F1). No active rules version means
 explicit local mode, which returns personal settings unchanged.
 
-**Current production configuration.** Production does not set `HUB_CAMPAIGN_RULES_POLICY_ENABLED`
-(`server/src/index.js:91`). So the server neither advertises `campaign.rules_policy.v1` (`server/src/app.js:764`)
-nor registers the schema-v2 policy routes (`:2702`), and only schema-v1 legacy rules versions can be created and
-activated. The "Enforced" rows below describe implemented code. In production none of them is reachable:
+**Production configuration.** The schema-v2 policy surface is gated by `HUB_CAMPAIGN_RULES_POLICY_ENABLED`, which
+the BFF reads at startup and treats as on only for the exact value `true` (`server/src/index.js:87`). With it off,
+the server neither advertises `campaign.rules_policy.v1` (`server/src/app.js:792`) nor registers the schema-v2
+policy routes (`:2764`), and only schema-v1 legacy rules versions can be created and activated. Through r13 the
+Compose file did not pass the switch, and the coordinator verified on the live host that it was unset. Starting
+with r14, `compose.hub.yml` passes it with a default of `false`. Production enablement is a separate, approved
+operator step in `.env.hub` ([operations](operations.md#campaign-rules-policy-switch)). Verify the enabled state
+on the host; do not infer it from the deployed release.
 
-- The carry fence runs only for schema-v2 versions (`server/src/campaign-rule-authority.js:34`).
+The "Enforced" rows below describe implemented code. While the switch is off, none of them is reachable:
+
+- The carry fence runs only for schema-v2 versions (`server/src/campaign-rule-authority.js:33`).
 - Content rules exist only in schema v2.
 
-Every live campaign rule is therefore a browser overlay, and **no rule is server-enforced in production**. The
+With the switch off, every live campaign rule is therefore a browser overlay and no rule is server-enforced. The
 [matrix](campaign-rule-surface-matrix.md#production-reachability) has the per-rule breakdown.
 
 **Configured vs effective values (D1).** The wire decision and rules-version envelopes are unchanged, so older

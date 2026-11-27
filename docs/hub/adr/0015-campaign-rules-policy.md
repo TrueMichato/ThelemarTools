@@ -519,6 +519,19 @@ This note records decisions only. The accepted contract above is unchanged.
 
 The [matrix D1 status](../campaign-rule-surface-matrix.md#d1-status) lists finding-by-finding outcomes.
 
+## r14 note: production switch (2026-11-28)
+
+This note records a deployment change only. The accepted contract above, including the D1 note, is unchanged.
+
+- Through r13, `compose.hub.yml` did not pass `HUB_CAMPAIGN_RULES_POLICY_ENABLED` to the BFF. The D1 note's
+  "while `HUB_CAMPAIGN_RULES_POLICY_ENABLED` is unset" described that production configuration.
+- Starting with r14, `compose.hub.yml` passes it with a default of `false`, so a deploy alone leaves it off.
+  Enabling it in production is a separate, approved operator step in the host's `.env.hub`, described in
+  [operations](../operations.md#campaign-rules-policy-switch). This ADR does not record that production has it
+  enabled. Verify the enabled state on the host.
+- `deploy/hub/release.sh` refuses an ambient value in the invoking shell. It pins the switch off when it starts
+  the qualified recovery fallback, because that fallback was qualified with the switch off.
+
 ## Consequences
 
 - Campaign rules become explainable, version-pinned data rather than a growing bag of booleans.
