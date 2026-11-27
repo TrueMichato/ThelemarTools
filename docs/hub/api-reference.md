@@ -574,6 +574,9 @@ terminalization, and appends a table-visible `party_inventory.withdrawn` record.
 idempotency body; an exact retry whose saved result expired returns `409 IDEMPOTENCY_RESULT_EXPIRED` rather than
 debiting again. A body without `intent` is always the existing approval request, even after opt-in.
 Reusing an idempotency key with the same command replays its stored result rather than repeating either mutation.
+Proposal and resolution retries check current campaign membership (any role, archived campaigns included) before
+they reveal a stored outcome or `IDEMPOTENCY_KEY_REUSED`: a caller removed from the campaign receives
+`404 CAMPAIGN_NOT_FOUND` for both an exact and a changed-body retry in both stores.
 Transfer mutation responses and their replay receipts use the same viewer projection as the transfer collection:
 DM/co-DM viewers receive the full authority record, while non-DM viewers receive only owned character endpoint
 IDs and their own actor attribution; party-inventory IDs and foreign actor attribution remain concealed. A

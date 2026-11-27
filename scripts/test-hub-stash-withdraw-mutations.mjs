@@ -28,6 +28,7 @@ const CAPABILITIES = "test/jest/hub/HubCapabilities.test.js";
 const POLICY_MANAGER = "test/jest/hub/HubRulesPolicyManager.test.js";
 const WORKSPACE = "test/jest/hub/HubInventoryWorkspace.test.js";
 const SHEET = "test/jest/charactersheet/CharacterSheetPartyInventory.test.js";
+const RECOVERY = "test/jest/hub/HubInventoryRecovery.test.js";
 
 // PostgreSQL mutants run the PostgreSQL variant of the shared describe.each suite.
 const PG = name => `\\(PostgreSQL\\).*${name}`;
@@ -127,6 +128,14 @@ const MUTATIONS = [
 		pattern: MEM("fails a changed body under a used key"),
 	},
 	{
+		name: "memory-resolve-receipt-disclosed-before-membership",
+		file: MEMORY_STORE,
+		from: "const viewerMembership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});\n\t\t\treturn this._projectTransferResponseForViewer({response: this._getReceipt({accountId, idempotencyKey}), accountId, membership: viewerMembership});",
+		to: "const receipt = this._getReceipt({accountId, idempotencyKey});\n\t\t\tconst viewerMembership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});\n\t\t\treturn this._projectTransferResponseForViewer({response: receipt, accountId, membership: viewerMembership});",
+		test: RECOVERY,
+		pattern: MEM("cancel, response lost, then remove"),
+	},
+	{
 		name: "memory-skips-receipt-recheck-after-async-boundary",
 		file: MEMORY_STORE,
 		from: "const resumedPrior = getAuthorizedPrior();\n\t\t\tif (resumedPrior) return resumedPrior;\n",
@@ -181,6 +190,15 @@ const MUTATIONS = [
 		to: "const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});\n\t\t\t\tconst priorMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});\n\t\t\t\tconst response = await this._pProjectTransferResponseForViewer",
 		test: WITHDRAW,
 		pattern: PG("fails a changed body under a used key"),
+		isPostgres: true,
+	},
+	{
+		name: "postgres-resolve-receipt-disclosed-before-membership",
+		file: POSTGRES_STORE,
+		from: "const viewerMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});\n\t\t\t\tconst receipt = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});",
+		to: "const receipt = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});\n\t\t\t\tconst viewerMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});",
+		test: RECOVERY,
+		pattern: PG("cancel, response lost, then remove"),
 		isPostgres: true,
 	},
 	{

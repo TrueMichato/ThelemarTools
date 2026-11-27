@@ -6996,22 +6996,23 @@ export class MemoryHubStore {
 	}
 
 	async pResolveTransfer ({accountId, campaignId, transferId, decision, rulesVersionId = null, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) {
-			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-			return this._projectTransferResponseForViewer({response: prior, accountId, membership});
-		}
+		// Authority first: a caller who has lost campaign access learns nothing about the receipt, including whether
+		// a changed body reused its key; an exact retry keeps its historical outcome otherwise.
+		const getAuthorizedPrior = () => {
+			if (!this._hasReceipt({accountId, idempotencyKey})) return null;
+			const viewerMembership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+			return this._projectTransferResponseForViewer({response: this._getReceipt({accountId, idempotencyKey}), accountId, membership: viewerMembership});
+		};
+		const prior = getAuthorizedPrior();
+		if (prior) return prior;
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		const transferPre = this._transfers.get(transferId);
 		if (!transferPre || transferPre.campaignId !== campaignId || !["proposed", "reserved"].includes(transferPre.status)) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 		const enforcement = decision === "accept" && transferPre.targetKind === "character"
 			? await this._pGetCampaignContentEnforcement(campaignId)
 			: null;
-		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-		if (resumedPrior) {
-			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-			return this._projectTransferResponseForViewer({response: resumedPrior, accountId, membership});
-		}
+		const resumedPrior = getAuthorizedPrior();
+		if (resumedPrior) return resumedPrior;
 		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		const transfer = this._transfers.get(transferId);
 		if (!transfer || transfer.campaignId !== campaignId || !["proposed", "reserved"].includes(transfer.status)) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});

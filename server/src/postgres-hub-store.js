@@ -10987,9 +10987,13 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Authority first: a caller who has lost campaign access learns nothing about the receipt, including
+				// whether a changed body reused its key; an exact retry keeps its historical outcome otherwise.
+				const viewerMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const receipt = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: receipt, accountId, campaignId, membership: viewerMembership});
 				await client.query("COMMIT");
 				return response;
 			}
