@@ -16,6 +16,7 @@ import {
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
+import {getCampaignBrewStatusText} from "./hub-brew-context.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
@@ -27,6 +28,7 @@ import {
 	bindHubLiveRefreshRetry,
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
+	createHubCampaignContextRefreshRequest,
 	HubRealtimeClient,
 	isRealtimeEventCoveredByBaseline,
 } from "./hub-realtime-client.js";
@@ -2488,7 +2490,7 @@ async function pInitCampaign ({session}) {
 	let authorityBaselineSequence = snapshot.lastSequence || 0;
 	let isRefreshing = false;
 	let isRefreshQueued = false;
-	let isCampaignContextRefreshQueued = false;
+	const campaignContextRefresh = createHubCampaignContextRefreshRequest();
 	// Events and cursor gaps queue their own refresh; a failed one is retried on resync ticks instead.
 	const liveRefreshRetry = bindHubLiveRefreshRetry({
 		realtime,
@@ -2501,14 +2503,14 @@ async function pInitCampaign ({session}) {
 			isRefreshQueued = true;
 			return;
 		}
-		const isRefreshCampaignContext = isCampaignContextRefreshQueued;
 		const refreshProjectionGeneration = projectionAuthorizationGeneration;
 		const fnIsProjectionCurrent = () => (
 			!isCampaignReloadRequired
 			&& projectionAuthorizationGeneration === refreshProjectionGeneration
 		);
 		let isProjectionRefreshSuccessful = false;
-		isCampaignContextRefreshQueued = false;
+		// Settled in `finally`: an early return or failure keeps the context refetch requested for the next run.
+		const campaignContextRefreshClaim = campaignContextRefresh.claim();
 		isRefreshing = true;
 		try {
 			const pMembersNxt = api.pListMembers({campaignId});
@@ -2634,7 +2636,7 @@ async function pInitCampaign ({session}) {
 				isLoading: isActivityAuthorizationFenced,
 				isAuthorizationFenced: isActivityAuthorizationFenced,
 			});
-			if (isRefreshCampaignContext) {
+			if (campaignContextRefreshClaim.isRequested) {
 				const contextNxt = await api.pGetCampaignContext({campaignId});
 				if (!fnIsProjectionCurrent()) {
 					concealProjectionFormControls();
@@ -2715,6 +2717,7 @@ async function pInitCampaign ({session}) {
 			renderError(error);
 		} finally {
 			isRefreshing = false;
+			campaignContextRefreshClaim.settle({isApplied: isProjectionRefreshSuccessful});
 			if (isRefreshQueued) {
 				isRefreshQueued = false;
 				void pRefreshLiveViews();
@@ -2725,7 +2728,7 @@ async function pInitCampaign ({session}) {
 	};
 	const queueLiveRefresh = ({isCampaignContextRefresh = false} = {}) => {
 		if (isCampaignReloadRequired) return;
-		if (isCampaignContextRefresh) isCampaignContextRefreshQueued = true;
+		if (isCampaignContextRefresh) campaignContextRefresh.request();
 		if (refreshTimer != null) window.clearTimeout(refreshTimer);
 		refreshTimer = window.setTimeout(() => {
 			refreshTimer = null;
@@ -2890,9 +2893,7 @@ function renderCampaignContext (context) {
 	const brew = document.getElementById("campaign-brew-status");
 	const rules = document.getElementById("campaign-rules-status");
 	if (brew) {
-		brew.textContent = context.brewBundle
-			? `Version ${context.brewBundle.version} · ${context.brewBundle.manifest.documentCount} ${context.brewBundle.manifest.documentCount === 1 ? "document" : "documents"}`
-			: "Not published";
+		brew.textContent = getCampaignBrewStatusText(context);
 	}
 	if (rules) {
 		rules.textContent = context.rulesVersion

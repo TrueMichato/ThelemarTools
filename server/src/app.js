@@ -31,7 +31,13 @@ import {
 	getPublicCampaignRulesCatalog,
 } from "../../js/hub/hub-campaign-rules.js";
 import {HubOutboxDispatcher, HubRealtime} from "./realtime.js";
-import {getSafeRequestId, HubMetrics} from "./observability.js";
+import {
+	getSafeRejectionErrorCode,
+	getSafeRejectionLog,
+	getSafeRequestId,
+	HubMetrics,
+	isRejectedMutationResponse,
+} from "./observability.js";
 import {getClientIpHeader, getRequestClientIp} from "./client-ip.js";
 import {SAFE_ITEM_SUMMARY_FIELDS} from "./hub-actions.js";
 import {PEER_SOURCE_COSTS_PROTOCOL_VERSION} from "../../js/hub/hub-source-costs.js";
@@ -334,7 +340,11 @@ export async function createHubApp ({
 		})),
 	});
 	app.decorateRequest("hubClientIp", null);
+	app.decorateRequest("hubRejectedErrorCode", null);
 	app.addHook("onSend", async (request, reply, payload) => {
+		if (isRejectedMutationResponse({method: request.method, statusCode: reply.statusCode})) {
+			request.hubRejectedErrorCode = getSafeRejectionErrorCode(payload);
+		}
 		reply.header("x-request-id", request.id);
 		reply.header("x-content-type-options", "nosniff");
 		reply.header("x-frame-options", "DENY");
@@ -350,12 +360,18 @@ export async function createHubApp ({
 		request.hubClientIp = getRequestClientIp({request, clientIpHeader: config.clientIpHeader});
 	});
 	app.addHook("onResponse", async (request, reply) => {
+		const route = request.routeOptions?.url || "unknown";
 		metrics.observeRequest({
 			method: request.method,
-			route: request.routeOptions?.url || "unknown",
+			route,
 			statusCode: reply.statusCode,
 			durationMs: performance.now() - request.hubRequestStartedAt,
 		});
+		if (request.hubRejectedErrorCode && isRejectedMutationResponse({method: request.method, statusCode: reply.statusCode})) {
+			request.log.info({
+				hubRejection: getSafeRejectionLog({method: request.method, route, statusCode: reply.statusCode, errorCode: request.hubRejectedErrorCode}),
+			}, "Hub mutation rejected");
+		}
 	});
 
 	app.decorateRequest("hubAuth", null);

@@ -4,7 +4,7 @@ import {getClientIpHeader} from "./client-ip.js";
 import {parsePeerSourceCostsCampaignIds} from "./peer-source-cost-rollout.js";
 import {parseMultiTargetOperationsCampaignIds} from "./multi-target-operation-rollout.js";
 import {PostgresHubStore} from "./postgres-hub-store.js";
-import {getSafeRequestLog, HUB_LOG_REDACT_PATHS} from "./observability.js";
+import {getHubLoggerOptions} from "./observability.js";
 import {parseOperatorAccountIds} from "./account-entitlements.js";
 
 function requireEnv (name) {
@@ -70,11 +70,7 @@ const {
 const app = await createHubApp({
 	store,
 	authProviderRegistry,
-	logger: {
-		level: process.env.HUB_LOG_LEVEL || "info",
-		redact: {paths: [...HUB_LOG_REDACT_PATHS], censor: "[REDACTED]"},
-		serializers: {req: request => getSafeRequestLog(request, {clientIpHeader})},
-	},
+	logger: getHubLoggerOptions({level: process.env.HUB_LOG_LEVEL || "info", clientIpHeader}),
 	isStartOutboxDispatcher: true,
 	config: {
 		appOrigin: requireEnv("HUB_APP_ORIGIN"),

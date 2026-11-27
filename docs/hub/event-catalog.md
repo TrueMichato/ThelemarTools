@@ -206,8 +206,12 @@ Current audit actions include:
 - `membership.role_changed`, `membership.removed`, `membership.left`;
 - `character.created`, `character.reactivated`, `character.cloned`, `character.moved`,
   `character.archived`, `spell.used`;
-- `brew.created`, `brew.activated`, `brew.deactivated`;
-- `rules.created`, `rules.activated`;
+- `brew.created`, `brew.activated`, `brew.deactivated`, all with target type `brew_bundle_version` (the
+  `brew.activated`/`brew.deactivated` domain events use the same aggregate type and a `{version}` payload in
+  both stores). PostgreSQL `brew.activated` rows written before this alignment carry the legacy target/aggregate
+  type `brew_version`; audit and event rows are append-only and are not rewritten, so readers of historical
+  rows must accept either name;
+- `rules.created`, `rules.activated` (target type `rules_version`);
 - `dm_workspace.created`, `dm_workspace.updated`;
 - `character.operation.proposed`, `.applied`, `.rejected`, `.cancelled`, `.expired`;
 - `xp.granted`, compatibility `item.granted`, atomic `item.award_batch`;

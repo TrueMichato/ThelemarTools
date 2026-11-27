@@ -3132,7 +3132,7 @@ export class MemoryHubStore {
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		this._campaigns.get(campaignId).activeBrewBundleVersionId = brewBundleId;
 		this._appendAudit({campaignId, actorAccountId: accountId, action: "brew.activated", targetType: "brew_bundle_version", targetId: brewBundleId});
-		this._appendEvent({campaignId, actorAccountId: accountId, type: "brew.activated", aggregateType: "brew_bundle_version", aggregateId: brewBundleId, payload: {contentHash: brewBundle.contentHash, version: brewBundle.version}});
+		this._appendEvent({campaignId, actorAccountId: accountId, type: "brew.activated", aggregateType: "brew_bundle_version", aggregateId: brewBundleId, payload: {version: brewBundle.version}});
 		return this._setReceipt({accountId, idempotencyKey, response: {brewBundle}});
 	}
 

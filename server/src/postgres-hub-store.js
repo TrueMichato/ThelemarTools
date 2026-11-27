@@ -4736,8 +4736,10 @@ export class PostgresHubStore {
 					rules: row.rules,
 				}, {isIncludePolicy: true})};
 			const action = `${kind}.activated`;
-			await this._pAppendAudit({client, campaignId, actorAccountId: accountId, action, targetType: `${kind}_version`, targetId: versionId});
-			await this._pAppendEvent({client, campaignId, actorAccountId: accountId, type: action, aggregateType: `${kind}_version`, aggregateId: versionId, payload: {version: row.version}});
+			// Matches brew.created/brew.deactivated and MemoryHubStore; pre-alignment brew.activated rows used "brew_version".
+			const targetType = kind === "brew" ? "brew_bundle_version" : "rules_version";
+			await this._pAppendAudit({client, campaignId, actorAccountId: accountId, action, targetType, targetId: versionId});
+			await this._pAppendEvent({client, campaignId, actorAccountId: accountId, type: action, aggregateType: targetType, aggregateId: versionId, payload: {version: row.version}});
 			await this._pSaveReceipt({client, accountId, idempotencyKey, commandType: action, response});
 			await client.query("COMMIT");
 			return response;

@@ -1,6 +1,8 @@
 import {
 	getAllowedByRulesSummary,
 	getBrewPublishDocs,
+	getBrewPublishEffectText,
+	getBrewUploadEffectText,
 	getBrowserBrewCandidates,
 	getCampaignBrewStatusText,
 	getSiteBrewEntries,
@@ -27,16 +29,18 @@ describe("Campaign content panel model", () => {
 		expect(getSiteBrewEntries({toImport: [42, "", "https://example.test/"]})).toEqual([]);
 	});
 
-	it("describes the active campaign homebrew compactly", () => {
-		expect(getCampaignBrewStatusText({brewBundle: null})).toBe("None · official books and site homebrew only");
+	it("describes the active campaign homebrew in the same plain words as the campaign side rail", () => {
+		expect(getCampaignBrewStatusText({brewBundle: null})).toBe("No campaign homebrew · official books and site homebrew only");
 		expect(getCampaignBrewStatusText({brewBundle: {
 			version: 3,
+			manifest: {documentCount: 2},
 			content: [{head: {filename: "a.json"}, body: brewBody("ABC", {spells: 2})}, {head: {filename: "b.json"}, body: brewBody("DEF")}],
-		}})).toBe("Version 3 · 2 sources");
+		}})).toBe("Campaign homebrew active: 2 documents (version 3)");
+		// Without a manifest count the bundle's documents are counted, never its sources.
 		expect(getCampaignBrewStatusText({brewBundle: {
 			version: 1,
-			content: [{head: {filename: "a.json"}, body: brewBody("ABC", {spells: 2})}],
-		}})).toBe("Version 1 · 1 source");
+			content: [{head: {filename: "a.json"}, body: {...brewBody("ABC", {spells: 2}), _meta: {sources: [{json: "ABC"}, {json: "XYZ"}]}}}],
+		}})).toBe("Campaign homebrew active: 1 document (version 1)");
 	});
 
 	it("summarises what the active rules allow without implying restrictions that do not exist", () => {
@@ -98,5 +102,30 @@ describe("Campaign content panel model", () => {
 		]);
 		expect(replacedSources).toEqual(["KNT"]);
 		expect(getBrewPublishDocs({activeDocs: null, candidates: []}).brewDocs).toEqual([]);
+	});
+
+	it("states before publishing that the browser picker adds to the active campaign homebrew", () => {
+		const context = {brewBundle: {version: 2, manifest: {documentCount: 3}}};
+		const versions = [{version: 1}, {version: 3}, {version: 2}];
+		expect(getBrewPublishEffectText({context, versions, selectedCount: 2})).toBe(
+			"Publishing adds the 2 selected homebrews to the active campaign homebrew (version 2 → 4). Everything already published stays, except an older copy of a selected source, which is replaced.",
+		);
+		expect(getBrewPublishEffectText({context, versions: undefined, selectedCount: 1}))
+			.toContain("Publishing adds the 1 selected homebrew to the active campaign homebrew (version 2 → a new version).");
+		expect(getBrewPublishEffectText({context: {brewBundle: null}, versions: [{version: 1}], selectedCount: 1})).toBe(
+			"Publishing creates campaign homebrew version 2 from the 1 selected homebrew. No campaign homebrew is active now, so nothing is removed.",
+		);
+	});
+
+	it("states before publishing that a JSON upload replaces the entire active campaign homebrew", () => {
+		const context = {brewBundle: {version: 2, manifest: {documentCount: 3}}};
+		expect(getBrewUploadEffectText({context, versions: [{version: 1}, {version: 2}]})).toBe(
+			"Uploading replaces the entire active campaign homebrew (version 2, 3 documents) with this file as version 3. Documents not in the file are removed from the active campaign homebrew; version 2 stays available to activate again.",
+		);
+		expect(getBrewUploadEffectText({context: {brewBundle: {version: 1, manifest: {documentCount: 1}}}, versions: null}))
+			.toContain("(version 1, 1 document) with this file as a new version.");
+		expect(getBrewUploadEffectText({context: {brewBundle: null}, versions: []})).toBe(
+			"Uploading publishes this file as the campaign homebrew (as version 1). No campaign homebrew is active now, so nothing is removed.",
+		);
 	});
 });

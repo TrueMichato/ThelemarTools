@@ -95,6 +95,50 @@ export function getSafeRequestLog (request, {clientIpHeader = null} = {}) {
 	};
 }
 
+const SAFE_REJECTION_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+const SAFE_REJECTION_METHOD_PATTERN = /^[A-Z]{1,16}$/;
+const MAX_REJECTION_PAYLOAD_LENGTH = 64 * 1024;
+const MAX_REJECTION_ROUTE_LENGTH = 256;
+export const HUB_UNRECOGNIZED_REJECTION_CODE = "UNRECOGNIZED";
+
+export function isRejectedMutationResponse ({method, statusCode}) {
+	return method !== "GET" && method !== "HEAD" && statusCode >= 400 && statusCode < 500;
+}
+
+/** Returns only the stable `error` code of a rejection payload; never a message, detail, or body fragment. */
+export function getSafeRejectionErrorCode (payload) {
+	let parsed = payload;
+	if (typeof payload === "string" || Buffer.isBuffer(payload)) {
+		if (payload.length > MAX_REJECTION_PAYLOAD_LENGTH) return HUB_UNRECOGNIZED_REJECTION_CODE;
+		try {
+			parsed = JSON.parse(`${payload}`);
+		} catch {
+			return HUB_UNRECOGNIZED_REJECTION_CODE;
+		}
+	}
+	const code = parsed && typeof parsed === "object" ? parsed.error : null;
+	return typeof code === "string" && SAFE_REJECTION_CODE_PATTERN.test(code) ? code : HUB_UNRECOGNIZED_REJECTION_CODE;
+}
+
+/** Route is the registered template (for example `/api/characters/:characterId`), never the raw URL. */
+export function getSafeRejectionLog ({method, route, statusCode, errorCode}) {
+	return {
+		method: typeof method === "string" && SAFE_REJECTION_METHOD_PATTERN.test(method) ? method : "OTHER",
+		route: typeof route === "string" && route.startsWith("/") && route.length <= MAX_REJECTION_ROUTE_LENGTH && !route.includes("?") ? route : "unknown",
+		statusCode,
+		errorCode: typeof errorCode === "string" && SAFE_REJECTION_CODE_PATTERN.test(errorCode) ? errorCode : HUB_UNRECOGNIZED_REJECTION_CODE,
+	};
+}
+
+export function getHubLoggerOptions ({level = "info", clientIpHeader = null, stream = null} = {}) {
+	return {
+		level,
+		redact: {paths: [...HUB_LOG_REDACT_PATHS], censor: "[REDACTED]"},
+		serializers: {req: request => getSafeRequestLog(request, {clientIpHeader})},
+		...(stream ? {stream} : {}),
+	};
+}
+
 export const HUB_LOG_REDACT_PATHS = Object.freeze([
 	"req.headers.authorization",
 	"req.headers.cookie",

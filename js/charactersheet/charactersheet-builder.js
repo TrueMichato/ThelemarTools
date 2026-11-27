@@ -8269,7 +8269,7 @@ class CharacterSheetBuilder {
 			if (!this._isCampaignCustomBackgroundAllowed(customBackground)) {
 				JqueryUtil.doToast({
 					type: "warning",
-					content: "Custom backgrounds are unavailable in this campaign. Ask a DM to publish the background as campaign homebrew.",
+					content: "This custom background can't be checked against the campaign's content rules right now. Try again once the campaign finishes reconnecting.",
 				});
 				return;
 			}
@@ -8310,10 +8310,10 @@ class CharacterSheetBuilder {
 			|| this._page._isHubContextRevalidationRequired
 		) return false;
 		if (this._page.isCampaignContentMutationAllowed) {
-			return !!this._page.isCampaignContentMutationAllowed({after: background});
+			return !!this._page.isCampaignContentMutationAllowed({after: background, kind: "background"});
 		}
 		if (!this._page._hubContext) return true;
-		return !!this._page.isCampaignContentEntityAllowed?.(background);
+		return !!this._page.isCampaignContentEntityAllowed?.(background, {kind: "background"});
 	}
 
 	/**

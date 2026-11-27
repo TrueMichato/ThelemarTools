@@ -201,6 +201,22 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("case \"BREW_VERSION_STALE\":");
 		expect(source).toContain("case \"BREW_NOT_FOUND\":");
 
+		// The side rail and the Campaign content panel describe campaign homebrew with one shared plain-language formatter.
+		const brewContext = read("js/hub/hub-brew-context.js");
+		expect(brewContext).toContain("export function getCampaignBrewStatusText (context)");
+		expect(brewContext).toContain("\"No campaign homebrew · official books and site homebrew only\"");
+		expect(source).toContain("import {getCampaignBrewStatusText} from \"./hub-brew-context.js\";");
+		expect(source).toMatch(/function renderCampaignContext \(context\) \{[\s\S]*?brew\.textContent = getCampaignBrewStatusText\(context\);/);
+		expect(panel).toContain("import {getCampaignBrewDocumentCount, getCampaignBrewStatusText} from \"./hub-brew-context.js\";");
+		expect(panel).toContain("this._brewStatus.textContent = getCampaignBrewStatusText(context)");
+		expect(panel).not.toMatch(/Version \$\{brewBundle\.version\} ·/);
+		// The browser picker adds to the active campaign homebrew; a JSON upload replaces it. Both say so before publishing.
+		expect(campaignHtml).toContain("Publishing adds it to the active campaign homebrew as a new version");
+		expect(campaignHtml).toContain(">Add selected to campaign homebrew</button>");
+		expect(campaignHtml).toMatch(/<p id="campaign-brew-form-effect"[^>]*>Uploading replaces the entire active campaign homebrew with this file/);
+		expect(campaignHtml).toContain(">Validate and replace campaign homebrew</button>");
+		expect(panel).toMatch(/_renderPreview \(\) \{[\s\S]*getBrewPublishEffectText\(\{context: this\._context, versions: this\._versions\?\.versions, selectedCount: selected\.length\}\)/);
+		expect(panel).toContain("this._uploadEffect.textContent = getBrewUploadEffectText({context: this._context, versions: this._versions?.versions})");
 		expect(panel).toContain("setHidden(this._manage, !this._canManage)");
 		expect(panel).toContain("import(\"./hub-local-character-adapter.js\")");
 		expect(panel).not.toContain("innerHTML");
@@ -980,7 +996,7 @@ describe("campaign hub pages", () => {
 	it("refetches authorization-scoped campaign context after a rules activation event", () => {
 		const source = read("js/hub/hub-page.js");
 		expect(source).toContain("event.type === \"rules.activated\"");
-		expect(source).toMatch(/isCampaignContextRefreshQueued[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
+		expect(source).toMatch(/campaignContextRefreshClaim\.isRequested[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
 		expect(source).toContain("renderCampaignContext(context)");
 	});
 });
