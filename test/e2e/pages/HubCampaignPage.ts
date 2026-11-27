@@ -2227,7 +2227,9 @@ export class HubCampaignPage {
 		const apply = card.locator(`button[data-hub-peer-focus-key="finalize:${operationId}"]`);
 		await expect(apply).toHaveText(new RegExp(`^Apply .+ to ${invitationIds.length} selected$`));
 		await apply.click();
-		await expect(card).toContainText("applied");
+		// The pre-apply hint also says "applied", so wait for the operation state line itself.
+		await expect(card.locator(".charsheet__peer-action-state")).toHaveText(/^applied · source cost consumed$/);
+		await expect(card).not.toHaveClass(/charsheet__peer-action--actionable/);
 	}
 
 	async refreshMultiTargetRequests (): Promise<void> {
