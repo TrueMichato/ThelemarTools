@@ -557,3 +557,177 @@ describe("Campaign Hub release helper recovery binding", () => {
 		}
 	});
 });
+
+// deploy/hub/recovery-driver.sh is the reviewed producer of the never-deployed recovery-driver provenance pair.
+// It runs here against a throwaway clean checkout and a stub `docker` that answers like the built driver image.
+describe("Campaign Hub recovery-driver producer", () => {
+	const DRIVER_FILES = [
+		"deploy/hub/recovery-driver.sh",
+		"deploy/hub/release-helper.py",
+		"server/ops.Dockerfile",
+		"package-lock.json",
+		"server/scripts/restore-drill-baseline.mjs",
+		"server/scripts/finalize-restore-drill.mjs",
+		"server/scripts/restore-encrypted.mjs",
+		"server/scripts/operations-evidence.mjs",
+		"server/scripts/pg-env.mjs",
+		"server/src/recovery-evidence.js",
+		"server/src/restore-drill-targets.js",
+		"server/src/restore-drill-targets.json",
+	];
+	const IMAGE = `sha256:${"d".repeat(64)}`;
+	const STUB_DOCKER = `#!/bin/bash
+printf '%s\\n' "$*" >>"$FAKE_DOCKER_LOG"
+case "$1 $2" in
+	"build "*) exit 0 ;;
+	"image inspect")
+		case "$*" in
+			*image.revision*) printf '%s\\n' "$FAKE_REVISION" ;;
+			*image.source*) printf '%s\\n' "https://github.com/TrueMichato/ThelemarTools" ;;
+			*) printf '%s\\n' "$FAKE_IMAGE" ;;
+		esac; exit 0 ;;
+	"ps "*) printf '%s' "\${FAKE_CONTAINERS:-}"; exit 0 ;;
+	"inspect "*) printf '%s\\n' "$FAKE_IMAGE"; exit 0 ;;
+	"run "*)
+		case "$*" in
+			*"--entrypoint sha256sum"*)
+				files=(); for arg in "$@"; do case "$arg" in server/*) files+=("$arg") ;; esac; done
+				cd "$FAKE_SOURCE_ROOT" && shasum -a 256 "\${files[@]}" \\
+					| awk -v stale="\${FAKE_STALE_FILE:-}" '$2 == stale {$1 = sprintf("%064d", 0)} {print $1 "  " $2}'; exit 0 ;;
+			*"--entrypoint postgres"*) echo "postgres (PostgreSQL) \${FAKE_PG_MAJOR:-17}.6 (Debian 17.6-1.pgdg13+1)"; exit 0 ;;
+			*"--entrypoint psql"*) echo "psql (PostgreSQL) 17.6 (Debian 17.6-1.pgdg13+1)"; exit 0 ;;
+			*finalize-restore-drill.mjs*) echo "Error: Restore drill evidence is invalid." >&2; exit 1 ;;
+			*restore-drill-baseline.mjs*) echo "Error: DATABASE_URL is required." >&2; exit 1 ;;
+		esac ;;
+esac
+exit 1
+`;
+
+	function withDriverCheckout (callback) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-driver-"));
+		const checkout = path.join(dir, "checkout");
+		const stateRoot = path.join(dir, "state");
+		const binDir = path.join(dir, "bin");
+		const dockerLog = path.join(dir, "docker.log");
+		try {
+			for (const file of DRIVER_FILES) {
+				fs.mkdirSync(path.dirname(path.join(checkout, file)), {recursive: true});
+				fs.copyFileSync(path.join(repoRoot, file), path.join(checkout, file));
+			}
+			fs.chmodSync(path.join(checkout, "deploy/hub/recovery-driver.sh"), 0o755);
+			runGit(["init", "-q"], checkout);
+			runGit(["config", "user.name", "Recovery Test"], checkout);
+			runGit(["config", "user.email", "recovery@example.invalid"], checkout);
+			runGit(["add", "."], checkout);
+			runGit(["commit", "-q", "-m", "pin commit fixture"], checkout);
+			const sha = runGit(["rev-parse", "HEAD"], checkout);
+			fs.mkdirSync(binDir);
+			fs.writeFileSync(path.join(binDir, "docker"), STUB_DOCKER, {mode: 0o755});
+			const run = (phase, env = {}) => {
+				const result = spawnSync("bash", [path.join(checkout, "deploy/hub/recovery-driver.sh"), phase], {
+					encoding: "utf8",
+					env: getIsolatedGitEnv({
+						PATH: `${binDir}:${process.env.PATH}`,
+						HOME: path.join(dir, "home"),
+						LANG: "C",
+						STATE_ROOT: stateRoot,
+						HUB_ROOT: path.join(dir, "no-production-checkout"),
+						FAKE_DOCKER_LOG: dockerLog,
+						FAKE_IMAGE: IMAGE,
+						FAKE_REVISION: sha,
+						FAKE_SOURCE_ROOT: checkout,
+						...env,
+					}),
+				});
+				return {...result, dockerCalls: fs.existsSync(dockerLog) ? fs.readFileSync(dockerLog, "utf8").trim().split("\n") : []};
+			};
+			return callback({checkout, stateRoot, sha, driverDir: path.join(stateRoot, "recovery-driver", sha), run});
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	it("builds, qualifies in isolation and records a pair that release-helper.py accepts and verify re-checks", () => {
+		withDriverCheckout(({checkout, sha, driverDir, run}) => {
+			const built = run("build");
+			expect(built.stderr).toContain("provenance pair accepted by release-helper.py recovery-driver-provenance");
+			expect(built.status).toBe(0);
+			expect(runGit(["status", "--porcelain", "--untracked-files=all"], checkout)).toBe("");
+			const build = built.dockerCalls.find(call => call.startsWith("build "));
+			const root = fs.realpathSync(checkout);
+			expect(build).toBe(`build --pull=false -q -f ${root}/server/ops.Dockerfile --build-arg VCS_REF=${sha} --build-arg VERSION=recovery-driver-${sha.slice(0, 12)} -t hub-recovery-driver:${sha.slice(0, 12)} ${root}`);
+			for (const call of built.dockerCalls.filter(call => call.startsWith("run "))) {
+				expect(call).toMatch(/^run --rm --network none --read-only --pull never /);
+			}
+			expect(fs.readdirSync(driverDir).sort()).toEqual(["binding.tsv", "build.log", "evidence.json", "manifest.json"]);
+			for (const name of fs.readdirSync(driverDir)) expect(fs.statSync(path.join(driverDir, name)).mode & 0o777).toBe(0o600);
+
+			const evidenceBytes = fs.readFileSync(path.join(driverDir, "evidence.json"));
+			const evidence = JSON.parse(evidenceBytes);
+			const manifest = JSON.parse(fs.readFileSync(path.join(driverDir, "manifest.json"), "utf8"));
+			expect(manifest).toMatchObject({type: "never-deployed-recovery-driver", deploymentStatus: "never-deployed", source: {sha}, image: {id: IMAGE}});
+			expect(manifest.qualification.evidenceSha256).toBe(crypto.createHash("sha256").update(evidenceBytes).digest("hex"));
+			expect(evidence).toMatchObject({type: "reviewed-isolated-driver", status: "passed", sourceSha: sha, imageId: IMAGE});
+			expect(evidence.checks).toMatchObject({
+				revisionLabel: true,
+				sourceLabel: true,
+				finalizerRejectsInvalidEvidence: true,
+				baselineRefusesWithoutDatabaseUrl: true,
+				isolation: {network: "none", readOnlyRootFilesystem: true},
+			});
+			expect(Object.keys(evidence.checks.qualifiedFileSha256)).toHaveLength(8);
+			expect(evidence.checks.postgresVersion).toMatch(/^postgres \(PostgreSQL\) 17\./);
+
+			const helper = runHelper(["recovery-driver-provenance", "--manifest", path.join(driverDir, "manifest.json"),
+				"--evidence", path.join(driverDir, "evidence.json"), "--git-root", checkout]);
+			expect(helper.status).toBe(0);
+			expect(helper.stdout).toBe(fs.readFileSync(path.join(driverDir, "binding.tsv"), "utf8"));
+			const verified = run("verify");
+			expect(verified.status).toBe(0);
+			expect(verified.stdout).toBe(`${IMAGE}\t${sha}\n`);
+			expect(run("build").stderr).toContain(`a recovery driver for ${sha} already exists`);
+
+			// A tampered evidence byte breaks the manifest's evidence hash and verify refuses the driver.
+			fs.writeFileSync(path.join(driverDir, "evidence.json"), evidenceBytes.toString().replace("\"status\": \"passed\"", "\"status\": \"passed\" "), {mode: 0o600});
+			const tampered = run("verify");
+			expect(tampered.status).toBe(1);
+			expect(tampered.stderr).toContain("recovery-driver qualification evidence hash does not match");
+			expect(tampered.stderr).toContain("recovery-driver provenance no longer verifies");
+			expect(tampered.stdout).toBe("");
+		});
+	});
+
+	it("refuses a dirty checkout before building anything", () => {
+		withDriverCheckout(({checkout, driverDir, run}) => {
+			fs.writeFileSync(path.join(checkout, "untracked.txt"), "local edit\n");
+			const result = run("build");
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("is not clean; use a clean checkout of the reviewed pin commit");
+			expect(result.dockerCalls).toEqual([]);
+			expect(fs.existsSync(driverDir)).toBe(false);
+		});
+	});
+
+	it("records nothing when the image was ever deployed or fails isolated qualification", () => {
+		const cases = [
+			[{stateTsv: `candidate_image_4\t${IMAGE}\n`}, "is recorded in release state"],
+			[{env: {FAKE_CONTAINERS: "abc123\n"}}, "backs production container abc123"],
+			[{env: {FAKE_REVISION: "e".repeat(40)}}, "driver image revision label does not match"],
+			[{env: {FAKE_STALE_FILE: "server/src/recovery-evidence.js"}}, "server/src/recovery-evidence.js inside the driver does not match the reviewed checkout"],
+			[{env: {FAKE_PG_MAJOR: "16"}}, "driver PostgreSQL server is not major 17"],
+		];
+		for (const [{stateTsv, env}, message] of cases) {
+			withDriverCheckout(({stateRoot, driverDir, run}) => {
+				if (stateTsv) {
+					fs.mkdirSync(path.join(stateRoot, "releases/hub-staging-x"), {recursive: true});
+					fs.writeFileSync(path.join(stateRoot, "releases/hub-staging-x/state.tsv"), stateTsv);
+				}
+				const result = run("build", env);
+				expect({message, stderr: result.stderr}).toEqual({message, stderr: expect.stringContaining(message)});
+				expect(result.status).toBe(1);
+				expect(fs.existsSync(driverDir)).toBe(false);
+				expect(fs.readdirSync(path.join(stateRoot, "recovery-driver"))).toEqual([]);
+			});
+		}
+	});
+});
