@@ -13,7 +13,8 @@ function withPsqlStub (script, callback) {
 	const bin = path.join(dir, "bin");
 	fs.mkdirSync(bin);
 	const psqlPath = path.join(bin, "psql");
-	fs.writeFileSync(psqlPath, `#!/bin/sh\n${script}\n`);
+	// Consume the stdin query like real psql; exiting unread races spawnSync's write into EPIPE on Linux.
+	fs.writeFileSync(psqlPath, `#!/bin/sh\ncat >/dev/null\n${script}\n`);
 	fs.chmodSync(psqlPath, 0o700);
 	const originalPath = process.env.PATH;
 	process.env.PATH = `${bin}${path.delimiter}${originalPath || ""}`;

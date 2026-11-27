@@ -35,6 +35,21 @@ const SAFE_PSQL_SIGNALS = [
 	"SIGKILL", "SIGPIPE", "SIGQUIT", "SIGSEGV", "SIGTERM", "SIGTRAP",
 ];
 
+// Like real psql, the fake reads the whole query from stdin before answering. A fake that exits without
+// reading races spawnSync's stdin write into EPIPE on Linux, which the script correctly reports as a failure.
+function writeFakePsql (binDir, snapshot) {
+	const fakePsql = path.join(binDir, "psql");
+	fs.writeFileSync(fakePsql, [
+		"#!/bin/sh",
+		`query="$(cat)"`,
+		`case "$query" in *hub.schema_migrations*) ;; *) exit 64 ;; esac`,
+		`printf '%s\\n' '${JSON.stringify(snapshot)}'`,
+		"",
+	].join("\n"));
+	fs.chmodSync(fakePsql, 0o700);
+	return fakePsql;
+}
+
 function getRestoreEvidence () {
 	const migrationLedgerSha256 = R11F_MIGRATION_LEDGER_SHA256;
 	const structuralCounts = {
@@ -259,9 +274,7 @@ function runBaseline ({phase = "before", collision = false, migrationVersions, c
 			unvalidatedConstraintCount: 0,
 			counts,
 		};
-		const fakePsql = path.join(binDir, "psql");
-		fs.writeFileSync(fakePsql, `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(snapshot)}'\n`);
-		fs.chmodSync(fakePsql, 0o700);
+		const fakePsql = writeFakePsql(binDir, snapshot);
 		const fixtureMode = fs.statSync(fakePsql).mode & 0o777;
 		const stage = collision
 			? "fixture-collision-check"
@@ -537,14 +550,12 @@ describe("Campaign Hub recovery evidence", () => {
 			fs.mkdirSync(binDir);
 			const altered = R11F_MIGRATIONS.map(row => ({...row}));
 			altered[0].checksum = "a".repeat(64);
-			const fakePsql = path.join(binDir, "psql");
-			fs.writeFileSync(fakePsql, `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({
+			writeFakePsql(binDir, {
 				migrations: altered,
 				fixtureCollision: false,
 				unvalidatedConstraintCount: 0,
 				counts: {accounts: 1},
-			})}'\n`);
-			fs.chmodSync(fakePsql, 0o700);
+			});
 			const result = spawnSync("node", [restoreBaseline, "before"], {
 				encoding: "utf8",
 				env: {
@@ -555,6 +566,31 @@ describe("Campaign Hub recovery evidence", () => {
 			});
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).toMatch(/filenames\/checksums do not match the exact r11f source/i);
+			expect(result.stdout).toBe("");
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	});
+
+	it("reports only a redacted query failure cause", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-baseline-"));
+		try {
+			const binDir = path.join(dir, "bin");
+			fs.mkdirSync(binDir);
+			const fakePsql = path.join(binDir, "psql");
+			fs.writeFileSync(fakePsql, `#!/bin/sh\ncat >/dev/null\nprintf 'private-row\\n'\nprintf 'private-error\\n' >&2\nexit 3\n`);
+			fs.chmodSync(fakePsql, 0o700);
+			const result = spawnSync("node", [restoreBaseline, "before"], {
+				encoding: "utf8",
+				env: {
+					...process.env,
+					DATABASE_URL: "postgresql://hub_restore:url-secret@example.invalid/hub",
+					PATH: `${binDir}:${process.env.PATH}`,
+				},
+			});
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(/Restore baseline query failed \(error=none, status=3, signal=none\)\./);
+			expect(result.stderr).not.toMatch(/url-secret|private-row|private-error|example\.invalid/);
 			expect(result.stdout).toBe("");
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});

@@ -66,7 +66,15 @@ const result = spawnSync("psql", [
 	env: getPgEnv({databaseUrl}),
 });
 if (result.error || result.status !== 0) {
-	throw new Error(`Restore baseline query failed.`);
+	throw new Error(`Restore baseline query failed (${describeQueryFailure(result)}).`);
+}
+
+// Only the errno code, exit status, and signal name: never psql output, the environment, or the database URL.
+function describeQueryFailure ({error, status, signal}) {
+	const errorCode = /^E[A-Z0-9]+$/.test(error?.code ?? "") ? error.code : error ? "OTHER" : "none";
+	const exitStatus = Number.isInteger(status) ? status : "none";
+	const signalName = /^SIG[A-Z0-9]+$/.test(signal ?? "") ? signal : signal ? "OTHER" : "none";
+	return `error=${errorCode}, status=${exitStatus}, signal=${signalName}`;
 }
 
 let snapshot;
