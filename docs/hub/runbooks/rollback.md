@@ -190,6 +190,10 @@ The window must cover it, not only 0014.
 For local rehearsal only, `npm run hub:migration-window:seed-synthetic -- --synthetic-disposable --operations <n>`
 seeds a loopback, empty, migrated-to-0009 database with synthetic rows.
 
+On the Oracle host, `deploy/hub/restore-drill.sh mw-expose` publishes the validated 0009 drill copy on
+`127.0.0.1:${MW_DB_PORT:-55439}` only, for a measurement run through an SSH tunnel. `mw-close passed|failed`
+removes that drill database and its network and confirms the port is closed before `cleanup`.
+
 #### Producing B's qualification evidence
 
 `server/scripts/qualify-recovery-fallback.mjs` produces the manifest and evidence. Run it from a checkout of the

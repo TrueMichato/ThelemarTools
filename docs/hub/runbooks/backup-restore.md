@@ -34,6 +34,12 @@ Store the encryption key separately from backup archives.
 
 ## Restore drill
 
+`deploy/hub/restore-drill.sh` scripts the isolated phases of this drill on the Oracle host (preflight, import,
+validate, harness, rollback, optional migration-window exposure, cleanup). It labels and removes only its own
+drill resources and writes private RTO evidence. It never writes the production `restore_drill` row: freshness
+is still recorded only through the finalizer path under [Prove the restored service](#prove-the-restored-service).
+Its defaults are pinned to the r11f release identity; check them against the archive's release before use.
+
 ### Define the clocks before touching the archive
 
 - **RPO** measures data age: `drill T0 - selected backup timestamp`. It must be at most 24 hours.
