@@ -8280,18 +8280,6 @@ class CharacterSheetCombat {
 				return;
 			}
 
-			// Campaign-targetable Lay on Hands lists here via its keyword/uses, but it is not a
-			// classified activatable ability. Without this hand-off the legacy fall-through below
-			// spent one pool point locally with no healing and no Hub hp.heal request. The
-			// pipeline reports handled even when the amount prompt is cancelled, so the card
-			// leaves action economy to the table rather than blocking a retry this round.
-			if (this._page?._peerTargeting?.isSupportedHealingFeature?.({feature})) {
-				await this._page._pUseFeatureAbility(feature);
-				this.renderCombatActions();
-				this.renderCombatResources();
-				return;
-			}
-
 			// (R25) Route classified activatable ABILITIES through the SAME canonical pipeline
 			// the Features tab uses (_pUseFeatureAbility → _pHandleR20FeatureActivation → the
 			// generic limited-use / shared-pool / stamina consumption). This is where the

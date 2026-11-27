@@ -381,6 +381,10 @@ describe("TGTT Paladin hosting the verbatim XPHB Lay on Hands feature", () => {
 		expect(binding(loaded).resource).toMatchObject({id: pool.id, current: 2, max: 5});
 		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
 		expect(derive(loaded.toJson(), 2).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 2}});
+		// The Combat-tab card hands only classified activatable abilities to the Features-tab
+		// pipeline that owns the Hub hp.heal request; anything else takes a bare decrement.
+		const activatable = loaded.getActivatableFeatures().find(entry => entry.feature?.id === feature.id);
+		expect(State.isActivatableAbilityEntry(activatable)).toBe(true);
 	});
 
 	it("does not report a repair for an already-linked pool whose stored key order differs (PostgreSQL jsonb)", () => {
