@@ -207,3 +207,86 @@ describe("campaign page live refresh retry", () => {
 		expect(refresh).toMatch(/renderError\(error\);[\s\S]*liveRefreshRetry\.markFailed\(\)|liveRefreshRetry\.markFailed\(\);\s*renderError\(error\);/);
 	});
 });
+
+describe("campaign page campaign-context refresh request", () => {
+	/*
+	 * Play-test residual: the campaign page consumed its "refetch campaign context" request at the start of a
+	 * live refresh. When that refresh returned early (stale projection/snapshot) or failed, the request was
+	 * gone, so every later refresh skipped the context refetch until another rules/brew event arrived.
+	 * This harness mirrors the page's refresh run: claim before the run, settle on every exit path.
+	 */
+	const makeRefresh = async ({outcomes}) => {
+		const {createHubCampaignContextRefreshRequest} = await import("../../../js/hub/hub-realtime-client.js");
+		const contextRefresh = createHubCampaignContextRefreshRequest();
+		const runs = [];
+		const pRefresh = async () => {
+			const claim = contextRefresh.claim();
+			let isSucceeded = false;
+			try {
+				runs.push({isRefreshCampaignContext: claim.isRequested});
+				const outcome = outcomes.shift() || "success";
+				await Promise.resolve();
+				if (outcome === "early-return") return;
+				if (outcome === "failure") throw new Error("refresh failed");
+				isSucceeded = true;
+			} finally {
+				claim.settle({isApplied: isSucceeded});
+			}
+		};
+		return {contextRefresh, runs, pRefresh};
+	};
+
+	it("keeps a context refresh requested after the run that claimed it returns early", async () => {
+		const {contextRefresh, runs, pRefresh} = await makeRefresh({outcomes: ["early-return", "success", "success"]});
+		contextRefresh.request();
+		await pRefresh();
+		expect(contextRefresh.isPending()).toBe(true);
+		await pRefresh();
+		await pRefresh();
+		expect(runs.map(run => run.isRefreshCampaignContext)).toEqual([true, true, false]);
+		expect(contextRefresh.isPending()).toBe(false);
+	});
+
+	it("keeps a context refresh requested after the run that claimed it fails", async () => {
+		const {contextRefresh, runs, pRefresh} = await makeRefresh({outcomes: ["failure", "success"]});
+		contextRefresh.request();
+		await expect(pRefresh()).rejects.toThrow("refresh failed");
+		expect(contextRefresh.isPending()).toBe(true);
+		await pRefresh();
+		expect(runs.map(run => run.isRefreshCampaignContext)).toEqual([true, true]);
+		expect(contextRefresh.isPending()).toBe(false);
+	});
+
+	it("coalesces repeated requests into one context refetch and keeps a request made mid-run", async () => {
+		const {contextRefresh, runs, pRefresh} = await makeRefresh({outcomes: ["success", "success", "success"]});
+		contextRefresh.request();
+		contextRefresh.request();
+		const pFirst = pRefresh();
+		contextRefresh.request();
+		await pFirst;
+		expect(contextRefresh.isPending()).toBe(true);
+		await pRefresh();
+		await pRefresh();
+		expect(runs.map(run => run.isRefreshCampaignContext)).toEqual([true, true, false]);
+	});
+
+	it("does not invent a context refresh for a failed run that never claimed one", async () => {
+		const {contextRefresh, runs, pRefresh} = await makeRefresh({outcomes: ["failure", "success"]});
+		await expect(pRefresh()).rejects.toThrow("refresh failed");
+		expect(contextRefresh.isPending()).toBe(false);
+		await pRefresh();
+		expect(runs.map(run => run.isRefreshCampaignContext)).toEqual([false, false]);
+	});
+
+	it("is settled on every exit path of the campaign page's live refresh", async () => {
+		const {readFileSync} = await import("node:fs");
+		const source = readFileSync(new URL("../../../js/hub/hub-page.js", import.meta.url), "utf8");
+		const refresh = source.slice(source.indexOf("const pRefreshLiveViews = async"), source.indexOf("const queueLiveRefresh = "));
+		const queue = source.slice(source.indexOf("const queueLiveRefresh = "), source.indexOf("const reloadForAuthorityChange = "));
+		expect(source).toContain("createHubCampaignContextRefreshRequest()");
+		expect(refresh).toMatch(/const campaignContextRefreshClaim = campaignContextRefresh\.claim\(\);\s*isRefreshing = true;\s*try \{/);
+		expect(refresh).toMatch(/\} finally \{\s*isRefreshing = false;\s*campaignContextRefreshClaim\.settle\(\{isApplied: isProjectionRefreshSuccessful\}\);/);
+		expect(refresh).not.toMatch(/isCampaignContextRefreshQueued = false/);
+		expect(queue).toContain("if (isCampaignContextRefresh) campaignContextRefresh.request();");
+	});
+});

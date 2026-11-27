@@ -980,7 +980,7 @@ describe("campaign hub pages", () => {
 	it("refetches authorization-scoped campaign context after a rules activation event", () => {
 		const source = read("js/hub/hub-page.js");
 		expect(source).toContain("event.type === \"rules.activated\"");
-		expect(source).toMatch(/isCampaignContextRefreshQueued[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
+		expect(source).toMatch(/campaignContextRefreshClaim\.isRequested[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
 		expect(source).toContain("renderCampaignContext(context)");
 	});
 });
