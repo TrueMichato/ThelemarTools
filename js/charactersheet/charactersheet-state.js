@@ -35535,9 +35535,21 @@ class CharacterSheetState {
 								// Detect Portal (level 3) - sense planar portals
 								calculations.hasDetectPortal = true;
 
-								// Planar Warrior (level 3) - bonus action for force damage
+								// Planar Warrior (level 3) - bonus action to choose a creature;
+								// next weapon hit this turn deals extra force damage. Surface as
+								// a manual once-per-turn rider (same path as Focused Quarry /
+								// Colossus Slayer) so it stacks with those riders instead of
+								// replacing them. Not gated on Primal Focus mode.
 								calculations.hasPlanarWarrior = true;
 								calculations.planarWarriorDamage = level >= 11 ? "2d8" : "1d8";
+								(calculations.weaponDamageRiders = calculations.weaponDamageRiders || []).push({
+									id: "planarWarrior",
+									name: "Planar Warrior",
+									dice: calculations.planarWarriorDamage,
+									damageType: "force",
+									condition: "after using a bonus action to choose this creature this turn",
+									note: "once per turn · extra force; that attack's damage becomes force",
+								});
 
 								// Ethereal Step (level 7) - cast etherealness as bonus action
 								if (level >= 7) {

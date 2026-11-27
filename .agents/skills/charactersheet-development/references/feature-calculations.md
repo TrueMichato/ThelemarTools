@@ -727,6 +727,8 @@ The page layer (`charactersheet.js` `_pMaybeApplyFortuneIntervention` / `_pPromp
 
 `getAttackRiderNotes(attack)` returns generic per-attack rider strings, unioning `attack.sourceItem.attackRiders[]` with feature-derived riders. Riders surface as a badge in `_renderAttackItem` and are appended to the dice-toast title in `_rollAttack`, so a rider is never flavour text only.
 
+Combat extra-damage toggles (Colossus Slayer, Focused Quarry, Planar Warrior, …) live on `getFeatureCalculations().weaponDamageRiders` and are rendered generically by `_renderWeaponDamageRiders`. Multiple riders may be armed on the same hit — Horizon Walker Planar Warrior (`damageType: "force"`) is not exclusive with TGTT Focused Quarry. Do not add a one-off Horizon Walker combat panel; push another rider object instead.
+
 ## Subclass Cantrip Choice Slots
 
 `getSubclassCantripChoiceSlots()` + the static `getSubclassSpellListClass(subclass, cls)` mint pending cantrip choices from a subclass's own `cantripProgression`, unioned in by `_ensureSubclassSpellChoices()`. Because that hook is drained by Builder, Level-Up, Quick Build and Features alike, minting there surfaces the pick in **all four flows with no new UI**. The pending choice must use `featureName: "Cantrips Known"` (a member of `PLAYER_CHOSEN_SPELL_FEATURES`), or the result is filed as feature-granted and re-prompts forever.

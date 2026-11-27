@@ -7703,6 +7703,15 @@ class CharacterSheetClassUtils {
 		add(c.hasFeralSenses, {name: "Feral Senses", note: `You can attack creatures you can't see without disadvantage and sense invisible creatures within ${c.feralSensesRange || 30} feet.`, source: "PHB", level: 18, icon: "👂"});
 		add(c.hasFoeSlayer, {name: "Foe Slayer", note: `Once per turn, add +${c.foeSlayerBonus ?? "WIS"} to an attack or damage roll against your favored enemy.`, source: "PHB", level: 20, icon: "⚔️"});
 
+		// --- Horizon Walker (XGE / TGTT-2014 copy on Ranger|TGTT) ---
+		// Planar Warrior extra force dice live on the generic weaponDamageRiders
+		// combat toggles (and stack with Focused Quarry); do not double-list here.
+		add(c.hasPlanarWarrior, {name: "Planar Warrior", note: `Bonus action: choose a creature; your next weapon hit this turn deals extra ${c.planarWarriorDamage || "1d8"} force and that attack's damage becomes force.`, source: "XGE", level: 3, icon: "✨", appliedElsewhere: true});
+		add(c.hasDetectPortal, {name: "Detect Portal", note: "As an action, sense the distance and direction to the nearest planar portal within 1 mile (1/short rest).", source: "XGE", level: 3, icon: "🌀"});
+		add(c.hasEtherealStep, {name: "Ethereal Step", note: "As a bonus action, cast etherealness on yourself (1/short rest). Independent of Focus Switch / Planar Warrior — one bonus action per turn.", source: "XGE", level: 7, icon: "👻"});
+		add(c.hasDistantStrike, {name: "Distant Strike", note: `Teleport up to ${c.distantStrikeTeleportRange || 10} feet before each attack when you take the Attack action. If you attack at least two different creatures, make one additional attack against a third.`, source: "XGE", level: 11, icon: "💫"});
+		add(c.hasSpectralDefense, {name: "Spectral Defense", note: "When you take damage from an attack, use your reaction to gain resistance to that damage.", source: "XGE", level: 15, icon: "🛡️"});
+
 		// Surface only genuinely situational reminders; features whose entire benefit is
 		// already applied/shown on another panel are tagged `appliedElsewhere` and dropped.
 		return out.filter(e => !e.appliedElsewhere);

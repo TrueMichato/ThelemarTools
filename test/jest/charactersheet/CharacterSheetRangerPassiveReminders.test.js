@@ -172,4 +172,20 @@ describe("getRangerPassiveReminders", () => {
 			expect(entry.source.length).toBeGreaterThan(0);
 		});
 	});
+
+	test("Horizon Walker situational flags surface; Planar Warrior is applied-elsewhere (combat rider)", () => {
+		const out = CharacterSheetClassUtils.getRangerPassiveReminders({
+			hasPlanarWarrior: true,
+			planarWarriorDamage: "1d8",
+			hasDetectPortal: true,
+			hasEtherealStep: true,
+			hasDistantStrike: true,
+			distantStrikeTeleportRange: 10,
+			hasSpectralDefense: true,
+		});
+		const names = out.map(e => e.name);
+		expect(names).toEqual(expect.arrayContaining(["Detect Portal", "Ethereal Step", "Distant Strike", "Spectral Defense"]));
+		expect(names).not.toContain("Planar Warrior");
+		expect(out.find(e => e.name === "Distant Strike").note).toMatch(/10 feet/);
+	});
 });

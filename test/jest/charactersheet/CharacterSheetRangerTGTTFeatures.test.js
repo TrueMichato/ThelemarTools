@@ -18,10 +18,17 @@ import "../../../js/charactersheet/charactersheet-state.js";
 const CharacterSheetState = globalThis.CharacterSheetState;
 
 /** Build a TGTT Ranger at the given level (Hunter subclass once level >= 3). */
-function buildTgttRanger (level, {wis = 16, subclass = "Hunter"} = {}) {
+function buildTgttRanger (level, {wis = 16, subclass = "Hunter", subclassSource} = {}) {
 	const s = new CharacterSheetState();
 	s.setRace({name: "Human", source: "PHB"});
-	s.addClass({name: "Ranger", source: "TGTT", level, subclass: level >= 3 ? {name: subclass} : undefined});
+	s.addClass({
+		name: "Ranger",
+		source: "TGTT",
+		level,
+		subclass: level >= 3
+			? {name: subclass, ...(subclassSource ? {source: subclassSource} : {})}
+			: undefined,
+	});
 	s.setAbilityBase("str", 14);
 	s.setAbilityBase("dex", 16);
 	s.setAbilityBase("con", 14);
@@ -335,5 +342,113 @@ describe("TGTT Ranger — Apex Focus (level 20)", () => {
 		expect(acMod).toBeTruthy();
 		// Conditional ("while not wearing heavy armor") → stored as a disabled situational toggle
 		expect(acMod.enabled).toBe(false);
+	});
+});
+
+// ==========================================================================
+// PART 6: TGTT Ranger + Horizon Walker pairing
+// ==========================================================================
+/** Ranger|TGTT with the TGTT-2014 Horizon Walker conclave (XGE copy). */
+function buildTgttHorizonWalker (level, opts = {}) {
+	return buildTgttRanger(level, {subclass: "Horizon Walker", subclassSource: "TGTT-2014", ...opts});
+}
+
+function riderIds (state) {
+	return (state.getFeatureCalculations().weaponDamageRiders || []).map(r => r.id);
+}
+
+describe("TGTT Horizon Walker — chassis pairing", () => {
+	it("L3 gets Primal Focus AND Planar Warrior (TGTT-2014 source)", () => {
+		const s = buildTgttHorizonWalker(3);
+		expect(s.hasPrimalFocus()).toBe(true);
+		const calc = s.getFeatureCalculations();
+		expect(calc.hasPrimalFocus).toBe(true);
+		expect(calc.hasDetectPortal).toBe(true);
+		expect(calc.hasPlanarWarrior).toBe(true);
+		expect(calc.planarWarriorDamage).toBe("1d8");
+		expect(calc.hasDistantStrike).toBeFalsy();
+		expect(calc.hasSpectralDefense).toBeFalsy();
+		expect(calc.hasApexFocus).toBeFalsy();
+	});
+
+	it("does not grant Primal Focus to a PHB/XGE Horizon Walker", () => {
+		const s = new CharacterSheetState();
+		s.setRace({name: "Human", source: "PHB"});
+		s.addClass({name: "Ranger", source: "PHB", level: 3});
+		s.setSubclass("Ranger", {name: "Horizon Walker", source: "XGE"});
+		expect(s.hasPrimalFocus()).toBe(false);
+		const calc = s.getFeatureCalculations();
+		expect(calc.hasPrimalFocus).toBeFalsy();
+		expect(calc.hasPlanarWarrior).toBe(true);
+		expect(calc.hasApexFocus).toBeFalsy();
+	});
+});
+
+describe("TGTT Horizon Walker — Planar Warrior rider", () => {
+	it("exposes a force planarWarrior rider at L3 that stacks with Focused Quarry in Predator", () => {
+		const s = buildTgttHorizonWalker(3);
+		s.setPrimalFocusMode("predator");
+		const calc = s.getFeatureCalculations();
+		const ids = (calc.weaponDamageRiders || []).map(r => r.id);
+		expect(ids).toEqual(expect.arrayContaining(["planarWarrior", "focusedQuarry"]));
+		const pw = calc.weaponDamageRiders.find(r => r.id === "planarWarrior");
+		expect(pw.dice).toBe("1d8");
+		expect(pw.damageType).toBe("force");
+		const fq = calc.weaponDamageRiders.find(r => r.id === "focusedQuarry");
+		expect(fq.dice).toBe("1d4");
+	});
+
+	it("keeps Planar Warrior in Prey focus (does not drop it for Hunter's Dodge)", () => {
+		const s = buildTgttHorizonWalker(3);
+		s.setPrimalFocusMode("prey");
+		const ids = riderIds(s);
+		expect(ids).toContain("planarWarrior");
+		expect(ids).not.toContain("focusedQuarry");
+		expect(s.getFeatureCalculations().huntersDodgeUses).toBeGreaterThan(0);
+	});
+
+	it("scales Planar Warrior to 2d8 at L11", () => {
+		const s = buildTgttHorizonWalker(11);
+		const pw = s.getFeatureCalculations().weaponDamageRiders.find(r => r.id === "planarWarrior");
+		expect(pw.dice).toBe("2d8");
+		expect(s.getFeatureCalculations().planarWarriorDamage).toBe("2d8");
+	});
+});
+
+describe("TGTT Horizon Walker — Distant Strike / Spectral Defense / Apex Focus", () => {
+	it("L11 grants Distant Strike without dropping Primal Focus", () => {
+		const s = buildTgttHorizonWalker(11);
+		const calc = s.getFeatureCalculations();
+		expect(calc.hasPrimalFocus).toBe(true);
+		expect(calc.hasDistantStrike).toBe(true);
+		expect(calc.distantStrikeTeleportRange).toBe(10);
+		expect(calc.hasEtherealStep).toBe(true);
+		expect(calc.primalFocusUpgrade2).toBe(true);
+	});
+
+	it("L15 grants Spectral Defense", () => {
+		const s = buildTgttHorizonWalker(15);
+		const calc = s.getFeatureCalculations();
+		expect(calc.hasSpectralDefense).toBe(true);
+		expect(calc.hasPlanarWarrior).toBe(true);
+		expect(calc.hasPrimalFocus).toBe(true);
+	});
+
+	it("L20 has Apex Focus AND the full Horizon Walker line", () => {
+		const s = buildTgttHorizonWalker(20);
+		expect(s.hasPrimalFocus()).toBe(true);
+		const calc = s.getFeatureCalculations();
+		expect(calc.hasPrimalFocus).toBe(true);
+		expect(calc.hasApexFocus).toBe(true);
+		expect(calc.apexFocusTempHpPerTurn).toBe(20);
+		expect(calc.focusSwitchesMax).toBe("Unlimited");
+		expect(calc.hasDetectPortal).toBe(true);
+		expect(calc.hasPlanarWarrior).toBe(true);
+		expect(calc.planarWarriorDamage).toBe("2d8");
+		expect(calc.hasEtherealStep).toBe(true);
+		expect(calc.hasDistantStrike).toBe(true);
+		expect(calc.hasSpectralDefense).toBe(true);
+		const ids = (calc.weaponDamageRiders || []).map(r => r.id);
+		expect(ids).toEqual(expect.arrayContaining(["planarWarrior", "focusedQuarry"]));
 	});
 });

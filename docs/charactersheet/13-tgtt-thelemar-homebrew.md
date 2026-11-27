@@ -497,7 +497,8 @@ duration.
 
 | Conclave | Status | Key Features |
 |----------|--------|--------------|
-| **Primal Focus** | ✅ Complete | `predatorMode` / `preyMode` toggle, mode-specific bonuses |
+| **Primal Focus** | ✅ Complete | `predatorMode` / `preyMode` toggle, mode-specific bonuses. Requires `Ranger\|TGTT`. |
+| **Horizon Walker** | ✅ TGTT-compatible | TGTT-2014 copy of Horizon Walker\|XGE. Pair with `Ranger\|TGTT` (spawn `ranger[TGTT]/horizon walker`). Planar Warrior is a force `weaponDamageRiders` entry that stacks with Focused Quarry; Detect Portal, Ethereal Step, Distant Strike, Spectral Defense; Apex Focus at 20. Bonus actions are independent — the sheet does not hide Focus Switch or Quarry when Planar Warrior is present. |
 
 ### ✅ Rogue Archetypes
 

@@ -608,10 +608,20 @@ describe("Horizon Walker Subclass (XGE)", () => {
 			expect(calculations.planarWarriorDamage).toBe("1d8");
 		});
 
+		it("should surface Planar Warrior as a once-per-turn force weapon rider", () => {
+			const calculations = state.getFeatureCalculations();
+			const rider = (calculations.weaponDamageRiders || []).find(r => r.id === "planarWarrior");
+			expect(rider).toBeTruthy();
+			expect(rider.dice).toBe("1d8");
+			expect(rider.damageType).toBe("force");
+		});
+
 		it("should deal 2d8 force damage at level 11", () => {
 			state.addClass({name: "Ranger", source: "PHB", level: 11});
 			const calculations = state.getFeatureCalculations();
 			expect(calculations.planarWarriorDamage).toBe("2d8");
+			const rider = (calculations.weaponDamageRiders || []).find(r => r.id === "planarWarrior");
+			expect(rider.dice).toBe("2d8");
 		});
 	});
 
