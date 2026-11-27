@@ -89,6 +89,7 @@ const app = await createHubApp({
 		clientIpHeader,
 		isInviteAccountAdmissionEnabled,
 		isCampaignRulesPolicyEnabled: process.env.HUB_CAMPAIGN_RULES_POLICY_ENABLED === "true",
+		isPartyStashSelfServiceWithdrawEnabled: process.env.HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED === "true",
 		isAccountEntitlementsEnabled,
 		isAccountIdentityLinkingEnabled: process.env.HUB_ACCOUNT_IDENTITY_LINKING_ENABLED === "true",
 		identityRetentionRequiredProviders,

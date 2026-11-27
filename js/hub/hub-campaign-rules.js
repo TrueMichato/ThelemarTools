@@ -727,6 +727,21 @@ export function withCampaignStashWithdrawalPolicy (policy, {enabled}) {
 	return next;
 }
 
+/**
+ * Stores a catalog-2 policy that leaves stash custody at its approval-required default as the unchanged catalog-1
+ * identity, so only campaigns that explicitly opt in publish the newer catalog older clients cannot read.
+ */
+export function canonicalizeCampaignRulesPolicyCatalog (policy) {
+	if (policy?.catalogVersion !== CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION) return policy;
+	const selection = policy.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	if (selection?.mode === "enforced" && selection.parameters?.enabled === true) return policy;
+	return {
+		...copy(policy),
+		catalogVersion: CAMPAIGN_RULES_CATALOG_VERSION,
+		rules: copy(policy.rules.filter(rule => rule.id !== CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)),
+	};
+}
+
 export function getCampaignRulesContentPolicy (policy) {
 	const normalized = policy?.schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION && Array.isArray(policy.rules)
 		? normalizeCampaignRulesPolicyInternal(policy, {

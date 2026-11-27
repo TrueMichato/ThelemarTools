@@ -27,6 +27,8 @@ import {
 } from "./campaign-content.js";
 import {pGetCampaignContentCatalog} from "./campaign-content-policy.js";
 import {
+	CAMPAIGN_RULES_CATALOG_VERSION,
+	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
 	getPublicCampaignRulesCatalog,
 } from "../../js/hub/hub-campaign-rules.js";
@@ -53,6 +55,7 @@ import {
 } from "./account-identities.js";
 import {
 	HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
+	HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW,
 	HUB_ITEM_AWARD_TARGETS_VERSION,
 	HUB_PROTOCOL_VERSION,
 } from "../../js/hub/hub-capabilities.js";
@@ -216,6 +219,9 @@ function validateConfig (config) {
 		appOrigin,
 		clientIpHeader,
 	};
+	// ADR 0021 self-service withdrawals are a campaign-policy rule, so support requires the policy surface too.
+	normalized.isPartyStashSelfServiceWithdrawEnabled = normalized.isCampaignRulesPolicyEnabled === true
+		&& normalized.isPartyStashSelfServiceWithdrawEnabled === true;
 	normalized.operatorAccountIds = parseOperatorAccountIds(normalized.operatorAccountIds);
 	normalized.identityRetentionRequiredProviders = normalizeIdentityRetentionRequiredProviders(
 		normalized.identityRetentionRequiredProviders,
@@ -774,6 +780,7 @@ export async function createHubApp ({
 			ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 			...(config.isInviteAccountAdmissionEnabled ? [INVITE_ADMISSION_CAPABILITY] : []),
 			...(config.isCampaignRulesPolicyEnabled ? [CAMPAIGN_RULES_POLICY_CAPABILITY] : []),
+			...(config.isPartyStashSelfServiceWithdrawEnabled ? [HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW] : []),
 			...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 			...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
 		],
@@ -1247,6 +1254,7 @@ export async function createHubApp ({
 				HUB_CAPABILITY_ROLL_HISTORY,
 				HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 				ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
+				...(config.isPartyStashSelfServiceWithdrawEnabled ? [HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW] : []),
 				...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 				...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
 			],
@@ -2440,6 +2448,8 @@ export async function createHubApp ({
 					targetKind: {type: "string", enum: ["character", "party_inventory"]},
 					targetId: {type: "string", format: "uuid"},
 					rulesVersionId: {type: ["string", "null"], format: "uuid"},
+					// ADR 0021: a closed Withdraw intent, rejected below unless this server supports self-service.
+					intent: {type: "string", enum: ["withdraw"]},
 					payload: {
 						type: "object",
 						additionalProperties: false,
@@ -2468,6 +2478,9 @@ export async function createHubApp ({
 			},
 		},
 	}, async (request, reply) => {
+		if (request.body.intent !== undefined && !config.isPartyStashSelfServiceWithdrawEnabled) {
+			throw new HubStoreError("TRANSFER_INTENT_UNSUPPORTED", `Self-service stash withdrawals are not supported by this Hub.`);
+		}
 		const created = await store.pProposeTransfer({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
@@ -2774,7 +2787,11 @@ export async function createHubApp ({
 				}),
 			]);
 			return {
-				catalog: getPublicCampaignRulesCatalog(),
+				catalog: getPublicCampaignRulesCatalog({
+					catalogVersion: config.isPartyStashSelfServiceWithdrawEnabled
+						? CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION
+						: CAMPAIGN_RULES_CATALOG_VERSION,
+				}),
 				contentCatalog: await pGetCampaignContentCatalog({brewBundle: context.brewBundle}),
 				management,
 			};
@@ -2797,6 +2814,9 @@ export async function createHubApp ({
 			},
 		}, async (request, reply) => {
 			const policy = normalizeCampaignRulesPolicyForStorage(request.body.policy);
+			if (policy.catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION && !config.isPartyStashSelfServiceWithdrawEnabled) {
+				throw new HubStoreError("RULES_CATALOG_UNSUPPORTED", `Self-service stash withdrawals are not supported by this Hub.`);
+			}
 			const result = await store.pCreateAndActivateRulesPolicy({
 				accountId: request.hubAuth.account.id,
 				campaignId: request.params.campaignId,

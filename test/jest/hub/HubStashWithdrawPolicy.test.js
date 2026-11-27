@@ -4,6 +4,7 @@ import {
 	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
 	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	CampaignRulesPolicyError,
+	canonicalizeCampaignRulesPolicyCatalog,
 	createDefaultCampaignRulesPolicy,
 	diffCampaignRulesPolicies,
 	getCampaignRulesPolicySummary,
@@ -136,5 +137,17 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 		expect(overlay).toEqual(catalogOne.effectiveSettings);
 		const unknown = evaluateCampaignRules(input({...getCatalogTwoPolicy(true), catalogVersion: 3}));
 		expect(unknown).toEqual(expect.objectContaining({status: "blocked", errors: [{code: "RULES_CATALOG_UNSUPPORTED"}]}));
+	});
+
+	it("stores an opted-out catalog-2 draft as the unchanged catalog-1 identity so predecessor clients keep working", () => {
+		const optedOut = canonicalizeCampaignRulesPolicyCatalog(normalizeCampaignRulesPolicy(getCatalogTwoPolicy(false)));
+		expect(optedOut).toEqual(createDefaultCampaignRulesPolicy());
+		const missing = canonicalizeCampaignRulesPolicyCatalog(normalizeCampaignRulesPolicy({...createDefaultCampaignRulesPolicy(), catalogVersion: 2}));
+		expect(missing).toEqual(createDefaultCampaignRulesPolicy());
+		const optedIn = canonicalizeCampaignRulesPolicyCatalog(normalizeCampaignRulesPolicy(getCatalogTwoPolicy(true)));
+		expect(optedIn.catalogVersion).toBe(2);
+		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: optedIn}).selfServiceWithdrawals).toBe(true);
+		const catalogOne = createDefaultCampaignRulesPolicy();
+		expect(canonicalizeCampaignRulesPolicyCatalog(catalogOne)).toEqual(catalogOne);
 	});
 });
