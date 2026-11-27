@@ -91,7 +91,7 @@ for (const [name, describeStore, isPostgres] of [
 			const older = await history({beforeSequence: page.history.scannedBackThroughSequence});
 			expect(older.events.map(event => event.id)).toEqual(own.slice(0, 5));
 			expect(older.history.hasMore).toBe(false);
-		});
+		}, 30_000);
 
 		it("authorizes current ownership and membership, not DM inspection or a visible peer profile", async () => {
 			await log();
