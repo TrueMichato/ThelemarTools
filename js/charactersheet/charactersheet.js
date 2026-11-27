@@ -262,6 +262,7 @@ class CharacterSheetPage {
 		if (this._inventory) this._inventory.setItems(this._itemsData);
 		if (this._combat) this._combat.setItems(this._itemsData);
 		if (this._features) this._features.setFeats(this._featsData);
+		this._state._allFeats = this._featsData;
 		if (this._spells) this._spells.setSpells(this._spellsData);
 		if (this._upgrades) this._upgrades.setUpgrades(this._itemUpgradesData);
 		if (this._materials) this._materials.setMaterials(this._itemMaterialsData);
@@ -758,6 +759,7 @@ class CharacterSheetPage {
 		// Feats
 		if (brewData.feat?.length) {
 			this._featsData = [...this._featsData, ...MiscUtil.copyFast(brewData.feat)];
+			this._state._allFeats = this._featsData;
 		}
 
 		// Optional features (invocations, metamagic, etc.)

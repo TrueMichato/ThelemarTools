@@ -40112,6 +40112,357 @@
 							"desc": "Your bond with Zeus strengthens body and bearing: increase your Strength or Charisma score by 2, and increase that score's maximum by 2."
 						}
 					]
+				},
+				{
+					"favor": 100,
+					"name": "Champion",
+					"boons": [
+						{
+							"type": "grantedSpell",
+							"spell": {
+								"name": "Storm of Vengeance",
+								"source": "PHB",
+								"level": 9
+							},
+							"ability": "cha",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "You can cast {@spell Storm of Vengeance} through your devotion to Zeus once per long rest. Charisma is your spellcasting ability for it."
+						},
+						{
+							"type": "narrative",
+							"name": "Skyfather's Mandate",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "As an action, once per day, you become Zeus's living mandate for 1 minute. You gain a flying speed of 90 feet and advantage on all saving throws. Allies within 30 feet of you are immune to the {@condition frightened} condition. When you hit a creature with an attack, it must succeed on a Charisma saving throw against your spell save DC (Charisma) or be knocked {@condition prone} and take {@damage 4d8} lightning damage."
+						},
+						{
+							"type": "grantedFeat",
+							"key": "zeus-champion-feat",
+							"feat": {
+								"name": "Boon of Fate",
+								"source": "XPHB"
+							},
+							"boonChoices": [
+								{"name": "Boon of Combat Prowess", "source": "XPHB"},
+								{"name": "Boon of Dimensional Travel", "source": "XPHB"},
+								{"name": "Boon of Energy Resistance", "source": "XPHB"},
+								{"name": "Boon of Fate", "source": "XPHB"},
+								{"name": "Boon of Fortitude", "source": "XPHB"},
+								{"name": "Boon of Irresistible Offense", "source": "XPHB"},
+								{"name": "Boon of Recovery", "source": "XPHB"},
+								{"name": "Boon of Skill", "source": "XPHB"},
+								{"name": "Boon of Speed", "source": "XPHB"},
+								{"name": "Boon of Spell Recall", "source": "XPHB"},
+								{"name": "Boon of the Night Spirit", "source": "XPHB"},
+								{"name": "Boon of Truesight", "source": "XPHB"}
+							],
+							"desc": "Zeus grants you an extra epic boon (default: {@feat Boon of Fate|XPHB}). This stacks with any epic boon granted by your class; it does not replace that boon."
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Horus",
+			"source": "TGTT",
+			"page": 38,
+			"alignment": "Lawful Neutral",
+			"domains": [
+				"Light",
+				"Vengeance",
+				"Truth",
+				"Protection"
+			],
+			"expectedActs": [
+				"Hunting a guilty creature and bringing it to justice.",
+				"Exposing a hidden crime, curse, or magical disguise.",
+				"Protecting the innocent from fiends, undead, or those who shelter them.",
+				"Keeping a sworn vow of vengeance until it is fulfilled.",
+				"Striking down a creature that used magic to hide its nature or deeds.",
+				"Standing as judge when the guilty would otherwise escape."
+			],
+			"malicedActs": [
+				"Sheltering the guilty or helping them hide from justice.",
+				"Using magic to conceal a crime, identity, or true nature.",
+				"Sparing a condemned fiend or undead when you had the power to destroy it.",
+				"Perverting a trial, oath of vengeance, or rightful judgment.",
+				"Blinding others to truth for your own gain."
+			],
+			"tiers": [
+				{
+					"favor": 3,
+					"name": "Devotee",
+					"boons": [
+						{
+							"type": "limitedCastSpell",
+							"spell": {
+								"name": "Guiding Bolt",
+								"source": "PHB",
+								"level": 1
+							},
+							"ability": "wis",
+							"usesFormula": "abilityMod",
+							"recharge": "long",
+							"noMaterialComponents": true,
+							"desc": "You can cast {@spell Guiding Bolt} through your devotion to Horus, without material components, a number of times equal to your Wisdom modifier (minimum of once) per long rest. Wisdom is your spellcasting ability for it."
+						},
+						{
+							"type": "checkAdvantage",
+							"skill": "perception",
+							"conditional": "when hunting a guilty creature",
+							"desc": "While devoted to Horus, you have advantage on Perception checks made when hunting a guilty creature."
+						}
+					]
+				},
+				{
+					"favor": 10,
+					"name": "Votary",
+					"boons": [
+						{
+							"type": "grantedSpell",
+							"spell": {
+								"name": "Magic Circle",
+								"source": "PHB",
+								"level": 3
+							},
+							"ability": "wis",
+							"uses": 1,
+							"recharge": "long",
+							"castingTime": "1 action",
+							"desc": "You can cast {@spell Magic Circle} through your devotion to Horus once per long rest, as an action (the spell's normal casting time of 1 minute does not apply). Wisdom is your spellcasting ability for it."
+						}
+					]
+				},
+				{
+					"favor": 25,
+					"name": "Disciple",
+					"boons": [
+						{
+							"type": "narrative",
+							"name": "Eye of Horus",
+							"desc": "As an action, you open the Eye of Horus for 1 minute. You gain truesight out to 60 feet. When you see a creature with this truesight, you know its creature type and the source of any magic used to hide it."
+						}
+					]
+				},
+				{
+					"favor": 50,
+					"name": "Apostle",
+					"boons": [
+						{
+							"type": "abilityScoreBoost",
+							"key": "horus-apostle-asi",
+							"abilities": [
+								"int",
+								"wis"
+							],
+							"amount": 2,
+							"raiseMax": true,
+							"desc": "Your bond with Horus sharpens mind and sight: increase your Intelligence or Wisdom score by 2, and increase that score's maximum by 2."
+						}
+					]
+				},
+				{
+					"favor": 100,
+					"name": "Champion",
+					"boons": [
+						{
+							"type": "grantedSpell",
+							"spell": {
+								"name": "Sunburst",
+								"source": "PHB",
+								"level": 8
+							},
+							"ability": "wis",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "You can cast {@spell Sunburst} through your devotion to Horus once per long rest. Wisdom is your spellcasting ability for it."
+						},
+						{
+							"type": "narrative",
+							"name": "Vessel of the Avenger",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "As an action, once per day, you become a vessel of the Avenger for 1 minute. You gain a flying speed of 60 feet and resistance to necrotic damage. Once per turn when you hit a fiend or undead with an attack, you deal an extra {@damage 2d8} radiant damage. When a fiend hits you with an attack, you can force it to succeed on a Wisdom saving throw against your spell save DC (Wisdom) or become {@condition frightened} of you until the end of its next turn (once per turn)."
+						},
+						{
+							"type": "grantedFeat",
+							"key": "horus-champion-feat",
+							"feat": {
+								"name": "Boon of Truesight",
+								"source": "XPHB"
+							},
+							"boonChoices": [
+								{"name": "Boon of Combat Prowess", "source": "XPHB"},
+								{"name": "Boon of Dimensional Travel", "source": "XPHB"},
+								{"name": "Boon of Energy Resistance", "source": "XPHB"},
+								{"name": "Boon of Fate", "source": "XPHB"},
+								{"name": "Boon of Fortitude", "source": "XPHB"},
+								{"name": "Boon of Irresistible Offense", "source": "XPHB"},
+								{"name": "Boon of Recovery", "source": "XPHB"},
+								{"name": "Boon of Skill", "source": "XPHB"},
+								{"name": "Boon of Speed", "source": "XPHB"},
+								{"name": "Boon of Spell Recall", "source": "XPHB"},
+								{"name": "Boon of the Night Spirit", "source": "XPHB"},
+								{"name": "Boon of Truesight", "source": "XPHB"}
+							],
+							"desc": "Horus grants you an extra epic boon (default: {@feat Boon of Truesight|XPHB}). This stacks with any epic boon granted by your class; it does not replace that boon."
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Thor",
+			"source": "TGTT",
+			"page": 38,
+			"alignment": "Chaotic Good",
+			"domains": [
+				"Tempest",
+				"Strength",
+				"Protection",
+				"Courage"
+			],
+			"expectedActs": [
+				"Protecting others from a larger or stronger foe.",
+				"Smashing a giant, tyrant, or monster that preys on the weak.",
+				"Standing your ground in a storm, siege, or hopeless fight.",
+				"Using your strength to lift, break, or carry what others cannot.",
+				"Sharing food, drink, and shelter with warriors and wanderers.",
+				"Answering a challenge of might without cruelty."
+			],
+			"malicedActs": [
+				"Abandoning those you promised to protect.",
+				"Using thunder, storm, or strength to bully the weak.",
+				"Fleeing a fight you could have stood in to shield others.",
+				"Killing for sport rather than to protect or to meet a worthy challenge.",
+				"Mocking courage or breaking hospitality offered in good faith."
+			],
+			"tiers": [
+				{
+					"favor": 3,
+					"name": "Devotee",
+					"boons": [
+						{
+							"type": "limitedCastSpell",
+							"spell": {
+								"name": "Thunderwave",
+								"source": "PHB",
+								"level": 1
+							},
+							"ability": "cha",
+							"usesFormula": "abilityMod",
+							"recharge": "long",
+							"noMaterialComponents": true,
+							"desc": "You can cast {@spell Thunderwave} through your devotion to Thor, without material components, a number of times equal to your Charisma modifier (minimum of once) per long rest. Charisma is your spellcasting ability for it."
+						},
+						{
+							"type": "checkAdvantage",
+							"skill": "athletics",
+							"conditional": "when protecting others or smashing a larger foe",
+							"desc": "While devoted to Thor, you have advantage on Athletics checks made when protecting others or smashing a larger foe."
+						},
+						{
+							"type": "checkAdvantage",
+							"skill": "might",
+							"conditional": "when protecting others or smashing a larger foe",
+							"desc": "While devoted to Thor, you have advantage on Might checks made when protecting others or smashing a larger foe."
+						}
+					]
+				},
+				{
+					"favor": 10,
+					"name": "Votary",
+					"boons": [
+						{
+							"type": "grantedSpell",
+							"spell": {
+								"name": "Thunder Step",
+								"source": "XGE",
+								"level": 3
+							},
+							"ability": "cha",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "You can cast {@spell Thunder Step|XGE} through your devotion to Thor once per long rest. Charisma is your spellcasting ability for it."
+						}
+					]
+				},
+				{
+					"favor": 25,
+					"name": "Disciple",
+					"boons": [
+						{
+							"type": "narrative",
+							"name": "Storm-Born",
+							"desc": "You are storm-born. You have resistance to lightning and thunder damage. Once per turn when you hit a creature with an attack, you deal an extra {@damage 1d8} thunder damage."
+						}
+					]
+				},
+				{
+					"favor": 50,
+					"name": "Apostle",
+					"boons": [
+						{
+							"type": "abilityScoreBoost",
+							"key": "thor-apostle-asi",
+							"abilities": [
+								"str",
+								"con"
+							],
+							"amount": 2,
+							"raiseMax": true,
+							"desc": "Your bond with Thor hardens body and endurance: increase your Strength or Constitution score by 2, and increase that score's maximum by 2."
+						}
+					]
+				},
+				{
+					"favor": 100,
+					"name": "Champion",
+					"boons": [
+						{
+							"type": "grantedSpell",
+							"spell": {
+								"name": "Chain Lightning",
+								"source": "PHB",
+								"level": 6
+							},
+							"ability": "cha",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "You can cast {@spell Chain Lightning} through your devotion to Thor once per long rest. Charisma is your spellcasting ability for it."
+						},
+						{
+							"type": "narrative",
+							"name": "Thunderer's Champion",
+							"uses": 1,
+							"recharge": "long",
+							"desc": "As an action, once per day, you become the Thunderer's Champion for 1 minute. You gain a flying speed of 60 feet, and you are immune to being knocked {@condition prone} and to the {@condition frightened} condition. A 10-foot aura of crackling lightning surrounds you."
+						},
+						{
+							"type": "grantedFeat",
+							"key": "thor-champion-feat",
+							"feat": {
+								"name": "Boon of Irresistible Offense",
+								"source": "XPHB"
+							},
+							"boonChoices": [
+								{"name": "Boon of Combat Prowess", "source": "XPHB"},
+								{"name": "Boon of Dimensional Travel", "source": "XPHB"},
+								{"name": "Boon of Energy Resistance", "source": "XPHB"},
+								{"name": "Boon of Fate", "source": "XPHB"},
+								{"name": "Boon of Fortitude", "source": "XPHB"},
+								{"name": "Boon of Irresistible Offense", "source": "XPHB"},
+								{"name": "Boon of Recovery", "source": "XPHB"},
+								{"name": "Boon of Skill", "source": "XPHB"},
+								{"name": "Boon of Speed", "source": "XPHB"},
+								{"name": "Boon of Spell Recall", "source": "XPHB"},
+								{"name": "Boon of the Night Spirit", "source": "XPHB"},
+								{"name": "Boon of Truesight", "source": "XPHB"}
+							],
+							"desc": "Thor grants you an extra epic boon (default: {@feat Boon of Irresistible Offense|XPHB}). This stacks with any epic boon granted by your class; it does not replace that boon."
+						}
+					]
 				}
 			]
 		}

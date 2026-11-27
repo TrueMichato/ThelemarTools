@@ -6095,7 +6095,7 @@ class CharacterSheetState {
 	_createDetachedActorState (data, context = null) {
 		const actor = new CharacterSheetState({isDetached: true});
 		for (const key of [
-			"_allSpells", "_allItems", "_classCatalog", "_classFeatureCatalog",
+			"_allSpells", "_allItems", "_allFeats", "_classCatalog", "_classFeatureCatalog",
 			"_subclassFeatureCatalog", "_optionalFeatureCatalog", "_combatMethodCatalog",
 			"_itemMaterialCatalog", "_draconicResonanceCatalog", "_divineFavorCatalog",
 			"_classSummonTemplateCatalog",
@@ -62651,6 +62651,13 @@ class CharacterSheetState {
 				}
 			}
 		}
+		// 1g. Remove prior divine-favor granted feats (Champion epic boons, etc.).
+		// Tagged `_divineFavor` so a class L19 epic boon of the same name is left
+		// alone — this extra boon stacks; it does not replace the class slot.
+		if (Array.isArray(this._data.feats) && this._data.feats.some(f => f._divineFavor)) {
+			const dfFeats = this._data.feats.filter(f => f._divineFavor);
+			dfFeats.forEach(f => this.removeFeat(f.id));
+		}
 
 		// --- 2. Re-apply active boons ----------------------------------------
 		const god = this.getDivineFavorGodData();
@@ -62741,7 +62748,7 @@ class CharacterSheetState {
 				uses = Number(boon.uses) || 1;
 			}
 			const sourceFeature = `Divine Favor: ${god.name} — ${boon._tierName}`;
-			this.addInnateSpell({
+			const innatePayload = {
 				name: sp.name,
 				source,
 				level: sp.level,
@@ -62749,7 +62756,10 @@ class CharacterSheetState {
 				recharge: boon.recharge || "long",
 				spellcastingAbility: boon.ability || "wis",
 				sourceFeature,
-			});
+			};
+			const castingTime = boon.castingTime || sp.castingTime;
+			if (castingTime) innatePayload.castingTime = castingTime;
+			this.addInnateSpell(innatePayload);
 			const added = this._data.spellcasting.innateSpells.find(
 				s => s.name === sp.name && s.source === source && s.sourceFeature === sourceFeature,
 			);
@@ -62874,6 +62884,15 @@ class CharacterSheetState {
 				});
 			}
 		});
+
+		// Pass D: grantedFeat — extra feat/epic boon via addFeat. Stacks with a class
+		// L19 epic boon (different channel; only `_divineFavor` feats are stripped).
+		// `boonChoices` selects among listed options; `feat` is the default and is
+		// applied immediately so Champion (100) is real without a chooser click.
+		boons.forEach(boon => {
+			if (boon.type !== "grantedFeat") return;
+			this._applyDivineFavorGrantedFeat(boon, df);
+		});
 	}
 
 	/**
@@ -62917,6 +62936,68 @@ class CharacterSheetState {
 	static _divineFavorBoonFeatureId (god, boon) {
 		const slug = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 		return `dfboon_${slug(god?.name)}_${slug(boon?.name)}`;
+	}
+
+	/** Stable `name|source` uid for a grantedFeat choice. */
+	static _divineFavorFeatUid (ref) {
+		if (!ref) return "";
+		if (typeof ref === "string") return ref;
+		const name = ref.name || "";
+		if (!name) return "";
+		return `${name}|${ref.source || "XPHB"}`;
+	}
+
+	/**
+	 * Resolve which feat a `grantedFeat` boon should add. `boon.feat` is the default;
+	 * `chosenBoons[key]` (a uid or name) selects among `boonChoices`.
+	 * @private
+	 */
+	_resolveDivineFavorGrantedFeatRef (boon, df) {
+		const choices = Array.isArray(boon?.boonChoices) ? boon.boonChoices : [];
+		const fallback = boon?.feat || choices[0] || null;
+		const chosenRaw = df?.chosenBoons?.[boon?._boonKey];
+		if (!chosenRaw) return fallback;
+		const chosenUid = String(chosenRaw);
+		const fromChoices = choices.find(c => {
+			const uid = CharacterSheetState._divineFavorFeatUid(c);
+			return uid === chosenUid || c.name === chosenUid;
+		});
+		if (fromChoices) return fromChoices;
+		if (chosenUid.includes("|")) {
+			const [name, source] = chosenUid.split("|");
+			if (name) return {name, source: source || fallback?.source || "XPHB"};
+		}
+		return fallback;
+	}
+
+	/** Look up a feat in the page-stashed catalog (`_allFeats`), if any. */
+	_lookupDivineFavorFeat (ref) {
+		if (!ref?.name) return null;
+		const list = this._allFeats;
+		if (!Array.isArray(list)) return null;
+		return list.find(f => f.name === ref.name && (!ref.source || f.source === ref.source)) || null;
+	}
+
+	/**
+	 * Grant a Champion (or similar) extra feat via addFeat and tag it `_divineFavor`
+	 * so the strip pass can reverse it without touching a class L19 epic boon.
+	 * @private
+	 */
+	_applyDivineFavorGrantedFeat (boon, df) {
+		const ref = this._resolveDivineFavorGrantedFeatRef(boon, df);
+		if (!ref?.name) return;
+		const source = ref.source || "XPHB";
+		const catalog = this._lookupDivineFavorFeat({name: ref.name, source});
+		const featObj = catalog
+			? {...catalog}
+			: {name: ref.name, source, description: boon.desc || "Granted by Divine Favor."};
+		const prevLen = (this._data.feats || []).length;
+		const ok = this.addFeat(featObj);
+		if (!ok) return;
+		const added = this._data.feats?.[this._data.feats.length - 1];
+		if (added && added.name === ref.name && added.source === source && this._data.feats.length > prevLen) {
+			added._divineFavor = true;
+		}
 	}
 
 	/**

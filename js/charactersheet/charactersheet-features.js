@@ -3448,6 +3448,7 @@ class CharacterSheetFeatures {
 		// feature list + summary so a raised/lowered favour tier adds/removes the ability
 		// immediately, not only after a manual tab switch.
 		this._renderClassFeatures?.();
+		this._renderFeats?.();
 		this._renderFeaturesSummary?.();
 		// (Bug 4) Limited/granted-cast boons mint tracked resources (Resources tab) that also
 		// surface as castable Combat resources — refresh both so deity/favor/boon changes are
@@ -3614,6 +3615,42 @@ class CharacterSheetFeatures {
 					}
 				});
 			}
+			return row;
+		}
+
+		if (boon.type === "grantedFeat") {
+			const df = this._state.getDivineFavor();
+			const options = Array.isArray(boon.boonChoices) && boon.boonChoices.length
+				? boon.boonChoices
+				: (boon.feat ? [boon.feat] : []);
+			const defaultUid = globalThis.CharacterSheetState?._divineFavorFeatUid?.(boon.feat || options[0]) || "";
+			const chosen = df.chosenBoons?.[boon._boonKey] || defaultUid;
+			const featName = (options.find(c => (globalThis.CharacterSheetState?._divineFavorFeatUid?.(c) || c.name) === chosen) || boon.feat || options[0] || {}).name || "Epic Boon";
+			const row = e_({outer: `
+				<div class="charsheet__divine-favor-boon charsheet__divine-favor-boon--feat">
+					<div class="charsheet__divine-favor-boon-head">
+						<span class="charsheet__divine-favor-boon-name">${featName}</span>
+						${tierTag}
+						<label class="charsheet__divine-favor-boon-choice ml-auto">
+							<span class="ve-small ve-muted mr-1">Boon</span>
+							<select class="ve-form-control ve-form-control--sm charsheet__divine-favor-feat-select"></select>
+						</label>
+					</div>
+					<div class="charsheet__divine-favor-boon-desc ve-small ve-muted">${descHtml}</div>
+				</div>
+			`});
+			const sel = row.querySelector(".charsheet__divine-favor-feat-select");
+			options.forEach(optFeat => {
+				const uid = globalThis.CharacterSheetState?._divineFavorFeatUid?.(optFeat) || optFeat.name;
+				const opt = e_({tag: "option", attrs: {value: uid}, text: optFeat.name || uid});
+				if (uid === chosen) opt.setAttribute("selected", "selected");
+				sel.append(opt);
+			});
+			sel.value = chosen;
+			sel.addEventListener("change", () => {
+				this._state.setDivineFavorBoonChoice(boon._boonKey, sel.value || null);
+				this._onDivineFavorChanged();
+			});
 			return row;
 		}
 

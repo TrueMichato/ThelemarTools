@@ -37,11 +37,15 @@ const BREW_PATH = path.join(__dirnameLocal, "..", "..", "..", "homebrew", "Trave
 
 let PAN;
 let ZEUS;
+let HORUS;
+let THOR;
 
 beforeAll(() => {
 	const brew = JSON.parse(fs.readFileSync(BREW_PATH, "utf8"));
 	PAN = (brew.divineFavor || []).find(g => g.name === "Pan" && g.source === "TGTT");
 	ZEUS = (brew.divineFavor || []).find(g => g.name === "Zeus" && g.source === "TGTT");
+	HORUS = (brew.divineFavor || []).find(g => g.name === "Horus" && g.source === "TGTT");
+	THOR = (brew.divineFavor || []).find(g => g.name === "Thor" && g.source === "TGTT");
 });
 
 function makeState (catalog = [PAN]) {
@@ -64,7 +68,7 @@ describe("Divine Favor — data + catalog", () => {
 	test("Zeus is present in the homebrew divineFavor array", () => {
 		expect(ZEUS).toBeDefined();
 		expect(Array.isArray(ZEUS.tiers)).toBe(true);
-		expect(ZEUS.tiers.map(t => t.favor)).toEqual([3, 10, 25, 50]);
+		expect(ZEUS.tiers.map(t => t.favor)).toEqual([3, 10, 25, 50, 100]);
 		expect(ZEUS.alignment).toBe("Lawful Neutral");
 		expect(ZEUS.domains).toEqual(expect.arrayContaining(["Tempest", "Sky", "Kingship", "Hospitality"]));
 		expect(ZEUS.expectedActs.length).toBeGreaterThan(0);
@@ -86,6 +90,22 @@ describe("Divine Favor — data + catalog", () => {
 	test("expected/maliced acts are carried through as display data", () => {
 		expect(PAN.expectedActs.length).toBeGreaterThan(0);
 		expect(PAN.malicedActs.length).toBeGreaterThan(0);
+	});
+
+	test("Horus is present with Devotee through Champion", () => {
+		expect(HORUS).toBeDefined();
+		expect(HORUS.tiers.map(t => t.favor)).toEqual([3, 10, 25, 50, 100]);
+		expect(HORUS.tiers.map(t => t.name)).toEqual(["Devotee", "Votary", "Disciple", "Apostle", "Champion"]);
+	});
+
+	test("Thor is present with Devotee through Champion", () => {
+		expect(THOR).toBeDefined();
+		expect(THOR.tiers.map(t => t.favor)).toEqual([3, 10, 25, 50, 100]);
+		expect(THOR.tiers.map(t => t.name)).toEqual(["Devotee", "Votary", "Disciple", "Apostle", "Champion"]);
+	});
+
+	test("Pan has no Champion tier", () => {
+		expect(PAN.tiers.some(t => t.favor === 100 || t.name === "Champion")).toBe(false);
 	});
 });
 
@@ -148,6 +168,33 @@ describe("Divine Favor — Zeus boon application", () => {
 		expect(s.getAbilityScore("str")).toBe(17);
 		expect(s.getAbilityScoreMax("str")).toBe(22);
 		expect(s.getAbilityScoreMax("cha")).toBe(20);
+	});
+
+	test("Champion (100): Storm of Vengeance, Skyfather's Mandate, extra Boon of Fate", () => {
+		const s = makeState([ZEUS]);
+		s.setDivineFavorGod("Zeus|TGTT");
+		s.setDivineFavorLevel(100);
+
+		expect(s.getDivineFavorTier()?.name).toBe("Champion");
+		const storm = innate(s, "Storm of Vengeance");
+		expect(storm).toBeDefined();
+		expect(storm.spellcastingAbility).toBe("cha");
+		expect(storm.uses).toEqual({current: 1, max: 1});
+		expect(storm.recharge).toBe("long");
+
+		const mandate = (s._data.features || []).find(f => f._divineFavor && f.name === "Skyfather's Mandate");
+		expect(mandate).toBeDefined();
+		expect(mandate._dfNarrativeBoon).toBe(true);
+		const boonRes = (s._data.resources || []).filter(r => r.name === "Skyfather's Mandate");
+		expect(boonRes).toHaveLength(1);
+		expect(boonRes[0].max).toBe(1);
+
+		const fate = (s._data.feats || []).find(f => f.name === "Boon of Fate" && f.source === "XPHB");
+		expect(fate).toBeDefined();
+		expect(fate._divineFavor).toBe(true);
+		// Lower tiers still present
+		expect(innate(s, "Command")).toBeDefined();
+		expect(innate(s, "Call Lightning")).toBeDefined();
 	});
 });
 
@@ -681,5 +728,212 @@ describe("Divine Favor — Bug 4: real character (Lorian, Pan favour 100)", () =
 		// Uses = WIS mod (WIS boosted by the Apostle +2 boon) for the ability-mod cast.
 		const wisMod = s.getAbilityMod("wis");
 		expect(dfResource(s, "Animal Friendship").max).toBe(Math.max(1, wisMod));
+	});
+});
+
+function dfFeat (state, name, source = "XPHB") {
+	return (state._data.feats || []).find(f => f.name === name && f.source === source);
+}
+
+describe("Divine Favor — grantedFeat extra epic boon", () => {
+	test("default feat applies at Champion without a chooser click", () => {
+		const s = makeState([HORUS]);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(100);
+		const feat = dfFeat(s, "Boon of Truesight");
+		expect(feat).toBeDefined();
+		expect(feat._divineFavor).toBe(true);
+	});
+
+	test("boonChoices swaps the granted feat and strips the previous copy", () => {
+		const s = makeState([HORUS]);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(100);
+		expect(dfFeat(s, "Boon of Truesight")._divineFavor).toBe(true);
+
+		s.setDivineFavorBoonChoice("horus-champion-feat", "Boon of Fate|XPHB");
+		expect(dfFeat(s, "Boon of Truesight")).toBeUndefined();
+		expect(dfFeat(s, "Boon of Fate")._divineFavor).toBe(true);
+	});
+
+	test("re-applying does not duplicate the granted feat", () => {
+		const s = makeState([ZEUS]);
+		s.setDivineFavorGod("Zeus|TGTT");
+		s.setDivineFavorLevel(100);
+		s.applyDivineFavorEffects();
+		s.applyDivineFavorEffects();
+		expect((s._data.feats || []).filter(f => f.name === "Boon of Fate" && f._divineFavor)).toHaveLength(1);
+	});
+
+	test("stacks with an untagged class L19 epic boon of a different name", () => {
+		const s = makeState([THOR]);
+		s.addFeat({name: "Boon of Combat Prowess", source: "XPHB", description: "Class L19 boon."});
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(100);
+
+		const l19 = dfFeat(s, "Boon of Combat Prowess");
+		const df = dfFeat(s, "Boon of Irresistible Offense");
+		expect(l19).toBeDefined();
+		expect(l19._divineFavor).toBeUndefined();
+		expect(df).toBeDefined();
+		expect(df._divineFavor).toBe(true);
+	});
+
+	test("lowering favour below 100 strips only the DF-tagged feat", () => {
+		const s = makeState([ZEUS]);
+		s.addFeat({name: "Boon of Combat Prowess", source: "XPHB", description: "Class L19 boon."});
+		s.setDivineFavorGod("Zeus|TGTT");
+		s.setDivineFavorLevel(100);
+		expect(dfFeat(s, "Boon of Fate")._divineFavor).toBe(true);
+
+		s.setDivineFavorLevel(50);
+		expect(dfFeat(s, "Boon of Fate")).toBeUndefined();
+		expect(dfFeat(s, "Boon of Combat Prowess")).toBeDefined();
+	});
+});
+
+describe("Divine Favor — Horus boon application", () => {
+	test("Devotee (3): Guiding Bolt limited-cast + Perception when hunting the guilty", () => {
+		const s = makeState([HORUS]);
+		s.setAbilityBase("wis", 16);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(3);
+
+		const bolt = innate(s, "Guiding Bolt");
+		expect(bolt).toBeDefined();
+		expect(bolt.spellcastingAbility).toBe("wis");
+		expect(bolt.uses).toEqual({current: 3, max: 3});
+
+		const gated = s.aggregateModifiers("skill:perception");
+		expect(gated.advantage).toBe(false);
+		const avail = gated.conditionalsAvailable.find(c => /guilty/i.test(c.conditional || ""));
+		expect(avail).toBeDefined();
+		expect(avail.advantage).toBe(true);
+	});
+
+	test("Votary (10): Magic Circle 1/LR as an action", () => {
+		const s = makeState([HORUS]);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(10);
+
+		const circle = innate(s, "Magic Circle");
+		expect(circle).toBeDefined();
+		expect(circle.spellcastingAbility).toBe("wis");
+		expect(circle.uses).toEqual({current: 1, max: 1});
+		expect(circle.castingTime).toBe("1 action");
+	});
+
+	test("Disciple (25): Eye of Horus narrative", () => {
+		const s = makeState([HORUS]);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(25);
+		const eye = (s._data.features || []).find(f => f._divineFavor && f.name === "Eye of Horus");
+		expect(eye).toBeDefined();
+		expect(eye.description).toMatch(/truesight/i);
+		expect(eye.description).toMatch(/creature type/i);
+	});
+
+	test("Apostle (50): +2 INT or WIS and +2 max", () => {
+		const s = makeState([HORUS]);
+		s.setAbilityBase("int", 15);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(50);
+		s.setDivineFavorBoonChoice("horus-apostle-asi", "int");
+		expect(s.getAbilityScore("int")).toBe(17);
+		expect(s.getAbilityScoreMax("int")).toBe(22);
+		expect(s.getAbilityScoreMax("wis")).toBe(20);
+	});
+
+	test("Champion (100): Sunburst, Vessel of the Avenger, extra Boon of Truesight", () => {
+		const s = makeState([HORUS]);
+		s.setDivineFavorGod("Horus|TGTT");
+		s.setDivineFavorLevel(100);
+
+		expect(s.getDivineFavorTier()?.name).toBe("Champion");
+		const sun = innate(s, "Sunburst");
+		expect(sun).toBeDefined();
+		expect(sun.spellcastingAbility).toBe("wis");
+		expect(sun.uses).toEqual({current: 1, max: 1});
+
+		const vessel = (s._data.features || []).find(f => f._divineFavor && f.name === "Vessel of the Avenger");
+		expect(vessel).toBeDefined();
+		expect(vessel.description).toMatch(/flying speed of 60/i);
+		expect((s._data.resources || []).filter(r => r.name === "Vessel of the Avenger")).toHaveLength(1);
+
+		expect(dfFeat(s, "Boon of Truesight")._divineFavor).toBe(true);
+	});
+});
+
+describe("Divine Favor — Thor boon application", () => {
+	test("Devotee (3): Thunderwave + Athletics and Might advantage", () => {
+		const s = makeState([THOR]);
+		s.setAbilityBase("cha", 16);
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(3);
+
+		const tw = innate(s, "Thunderwave");
+		expect(tw).toBeDefined();
+		expect(tw.spellcastingAbility).toBe("cha");
+		expect(tw.uses).toEqual({current: 3, max: 3});
+
+		const ath = s.aggregateModifiers("skill:athletics").conditionalsAvailable
+			.find(c => /protecting others or smashing a larger foe/i.test(c.conditional || ""));
+		const might = s.aggregateModifiers("skill:might").conditionalsAvailable
+			.find(c => /protecting others or smashing a larger foe/i.test(c.conditional || ""));
+		expect(ath?.advantage).toBe(true);
+		expect(might?.advantage).toBe(true);
+	});
+
+	test("Votary (10): Thunder Step 1/LR", () => {
+		const s = makeState([THOR]);
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(10);
+		const step = innate(s, "Thunder Step");
+		expect(step).toBeDefined();
+		expect(step.source).toBe("XGE");
+		expect(step.spellcastingAbility).toBe("cha");
+		expect(step.uses).toEqual({current: 1, max: 1});
+		expect(innate(s, "Call Lightning")).toBeUndefined();
+		expect(innate(s, "Command")).toBeUndefined();
+	});
+
+	test("Disciple (25): Storm-Born narrative", () => {
+		const s = makeState([THOR]);
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(25);
+		const born = (s._data.features || []).find(f => f._divineFavor && f.name === "Storm-Born");
+		expect(born).toBeDefined();
+		expect(born.description).toMatch(/lightning and thunder/i);
+		expect(born.description).toMatch(/1d8/i);
+	});
+
+	test("Apostle (50): +2 STR or CON and +2 max", () => {
+		const s = makeState([THOR]);
+		s.setAbilityBase("str", 15);
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(50);
+		s.setDivineFavorBoonChoice("thor-apostle-asi", "str");
+		expect(s.getAbilityScore("str")).toBe(17);
+		expect(s.getAbilityScoreMax("str")).toBe(22);
+		expect(s.getAbilityScoreMax("con")).toBe(20);
+	});
+
+	test("Champion (100): Chain Lightning, Thunderer's Champion, extra Boon of Irresistible Offense", () => {
+		const s = makeState([THOR]);
+		s.setDivineFavorGod("Thor|TGTT");
+		s.setDivineFavorLevel(100);
+
+		expect(s.getDivineFavorTier()?.name).toBe("Champion");
+		const chain = innate(s, "Chain Lightning");
+		expect(chain).toBeDefined();
+		expect(chain.spellcastingAbility).toBe("cha");
+		expect(chain.uses).toEqual({current: 1, max: 1});
+
+		const champ = (s._data.features || []).find(f => f._divineFavor && f.name === "Thunderer's Champion");
+		expect(champ).toBeDefined();
+		expect(champ.description).toMatch(/flying speed of 60/i);
+		expect((s._data.resources || []).filter(r => r.name === "Thunderer's Champion")).toHaveLength(1);
+
+		expect(dfFeat(s, "Boon of Irresistible Offense")._divineFavor).toBe(true);
 	});
 });

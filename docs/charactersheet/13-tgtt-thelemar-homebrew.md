@@ -17,7 +17,7 @@ This document catalogs all Thelemar homebrew content implemented in the characte
 | **Combat Methods** | 17/17 traditions | 0 | ✅ |
 | **Battle Tactics** | 13/13 | 0 | ✅ |
 | **Dreamwalker Abilities** | 11/11 | 0 | ✅ |
-| **Divine Favor** | 2 gods (Pan, Zeus) seeded | Extensible — more gods are data-only | ✅ |
+| **Divine Favor** | 4 gods (Pan, Zeus, Horus, Thor) seeded | Extensible — more gods are data-only | ✅ |
 | **Item Materials** | 72/72 entities, P1 engine | P2 Magic Capacity, P3 draconic/blood/ioun, P4 durability/degradation | ✅ |
 | **Armor Upgrades** | Source-qualified TGTT descriptors, persisted choices, equipment-gated effects | Narrative upgrades remain reference-only | ✅ |
 | **Gemstone Empowerment** | 39/39 descriptors; host-scoped resources, standard passives, item powers, typed riders, Chalice storage | Narrative/world-state outcomes remain DM-adjudicated | ✅ |
@@ -921,18 +921,19 @@ the format scales to many gods):
 | Boon `type` | Effect | Channel |
 |-------------|--------|---------|
 | `limitedCastSpell` | Cast a spell `max(1, abilityMod)` / long rest, fixed spellcasting ability, optionally without material components | innate spell (`addInnateSpell`, `recharge:"long"`) |
-| `grantedSpell` | Cast a spell N/long rest (default 1) | innate spell |
+| `grantedSpell` | Cast a spell N/long rest (default 1). Optional `castingTime` overrides the catalog (e.g. Magic Circle as an action). | innate spell |
 | `checkAdvantage` | Advantage on a skill check under a condition | conditional named modifier (`skill:advantage:<skill>`, opt-in) |
 | `abilityScoreBoost` | +N to a chosen score **and** +N to its maximum | `customModifiers.abilityScores` + `abilityScoreMaxIncrease` |
 | `narrative` | Display-only active/narrative ability | none |
+| `grantedFeat` | Extra feat/epic boon (`feat` default; `boonChoices` to pick another). Stacks with a class L19 epic boon — it does not replace it. | `addFeat`, tagged `_divineFavor` so re-apply strips only the DF copy |
 
 ### Effect application
 
 `applyDivineFavorEffects()` (state) is **imperative and idempotent**: it strips
 every prior divine-favor contribution (named modifiers tagged `_divineFavor`,
 reverses the `_applied` ability-score ledger, removes innate spells whose
-`sourceFeature` starts `"Divine Favor:"`, and removes resources tagged
-`_divineFavor`), then re-applies the active boons — ability boosts first, so
+`sourceFeature` starts `"Divine Favor:"`, removes resources tagged
+`_divineFavor`, and `removeFeat`s feats tagged `_divineFavor`), then re-applies the active boons — ability boosts first, so
 limited-cast use counts reflect the boosted modifier. Spent uses are preserved
 across re-application (keyed by spell uid). The controller re-runs it after load
 (`_reconcileClassFeatures`), once the god catalog is available.
@@ -953,7 +954,7 @@ Gated behind `enableTgtt` (+ a loaded god catalog). A **Features-tab** panel
 (`#charsheet-divine-favor`) offers a deity picker, favour/malice inputs, the
 current tier display, devotion/transgression guidance, and the active boons
 (limited-cast spells surface as Cast/restore rows; `abilityScoreBoost` shows a
-score chooser). A compact **Overview** readout (`#charsheet-divine-favor-overview`)
+score chooser; `grantedFeat` shows an epic-boon chooser). A compact **Overview** readout (`#charsheet-divine-favor-overview`)
 shows the worshipped god + favour tier. Granted spells also appear in the Spells
 tab as innate spells, and limited/granted casts appear as tracked pools in the
 Resources and Combat Resources panels. `_onDivineFavorChanged` (features) re-renders
@@ -962,15 +963,12 @@ every affected tab immediately.
 
 ### Seeded gods
 
-- **Pan** — full seed: Devotee (Animal Friendship limited-cast + Persuasion-vs-animals
-  advantage), Votary (Conjure Animals 1/long-rest), Disciple (nature-sense
-  narrative), Apostle (+2 WIS/CHA & +2 to its max).
-- **Zeus** — full seed: Devotee (Command limited-cast + Insight-vs-oaths
-  advantage), Votary (Call Lightning 1/long-rest), Disciple (Aegis of Olympus
-  narrative), Apostle (+2 STR/CHA & +2 to its max). Domains: Tempest, Sky,
-  Order, Kingship, Hospitality.
+- **Pan** — Devotee–Apostle only (no Champion): Animal Friendship limited-cast + Persuasion-vs-animals advantage; Conjure Animals 1/LR; Attunement to Nature; +2 WIS/CHA (`raiseMax`).
+- **Zeus** — Devotee–Apostle plus **Champion (100)**: Command + Insight-vs-oaths; Call Lightning 1/LR; Aegis of Olympus; +2 STR/CHA (`raiseMax`); Champion grants Storm of Vengeance 1/LR, Skyfather's Mandate (1/day), and an extra epic boon (default {@feat Boon of Fate|XPHB}).
+- **Horus** — WIS spells. Guiding Bolt + Perception (hunting the guilty); Magic Circle 1/LR **as an action**; Eye of Horus; +2 INT/WIS (`raiseMax`); Champion grants Sunburst 1/LR, Vessel of the Avenger (1/day), and an extra epic boon (default {@feat Boon of Truesight|XPHB}).
+- **Thor** — CHA spells; distinct from Zeus (no Call Lightning, Command, or oaths). Thunderwave + Athletics and Might advantage (protecting others / smashing a larger foe); Thunder Step 1/LR; Storm-Born; +2 STR/CON (`raiseMax`); Champion grants Chain Lightning 1/LR, Thunderer's Champion (1/day), and an extra epic boon (default {@feat Boon of Irresistible Offense|XPHB}).
 
-Additional gods can be added purely as data (no code changes).
+`grantedFeat` Champion boons are extra — they stack with a class L19 epic boon and do not replace it. Additional gods can still be added as data; `grantedFeat` is the new engine type Champion uses.
 
 ---
 
@@ -1061,7 +1059,7 @@ These would require broader system changes:
 - `CharacterSheetTGTT.test.js` — 737 tests (core TGTT systems)
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests (Phase D: tradition parsing, stance integration, subclass tradition grants, edge cases, degree progression, DC calculation, stamina pool)
 - `CharacterSheetRumorSpell.test.js` — Rumor spell (level/school/components/duration, class availability, `rarity:rare`/`legality:illegal-II` tags, higher-level durations)
-- `CharacterSheetDivineFavor.test.js` — Divine Favor subsystem (Pan load, favour/malice tier computation, boon grants at favour 3/10/25/50, limited/granted casts, conditional advantage, Apostle +2 score & +2 max, save/load round-trip, apply/clear idempotency, and Bug 4: limited/granted casts minting tracked resources cross-linked to their innate spell — spend/restore sync across Spells/Resources/Combat, resource idempotency, and a real-character (Lorian, Pan favour 100) load check)
+- `CharacterSheetDivineFavor.test.js` — Divine Favor subsystem (Pan/Zeus/Horus/Thor load, favour/malice tiers, Pan 3/10/25/50, Zeus Champion 100, grantedFeat extra epic boons, limited/granted casts, conditional advantage, Apostle +2 score & +2 max, save/load, apply/clear idempotency, Bug 4 resources, Lorian Pan favour 100)
 - `CharacterSheetItemEffects.test.js` — TGTT Celtic artifact coverage (Gae Bolg init/truesight/surprised, Necklace spellward/resist/combat disadv, Spear/Sword damage riders, regen turn-start, combat notes, Ring CHA 22, Silver Hand STR 30, catalog field copy + rehydration)
 
 ### Test Categories
