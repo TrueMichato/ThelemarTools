@@ -11,7 +11,7 @@
 				"convertedBy": [
 					"Michato"
 				],
-				"version": "1.4.0",
+				"version": "1.4.1",
 				"dateReleased": "2026-08-01",
 				"color": "2f7180",
 				"colorNight": "67b8c7"
@@ -23,7 +23,7 @@
 			]
 		},
 		"dateAdded": 1785542400,
-		"dateLastModified": 1785918540,
+		"dateLastModified": 1789994523,
 		"edition": "one"
 	},
 	"itemEntry": [
@@ -239,7 +239,7 @@
 			"hasRefs": true,
 			"entries": [
 				"This heavy, glittering material surrounds Ioun Stones inside an intact geode. A small bag is worth up to 1,000 gp. It sometimes forms natural vortices that can hold Ioun Stones.",
-				"A master spellcaster and jeweler can shape Ioun Sand into a robe, cloak, helm, bracer, gauntlet, wand, staff, halo, ring, pendant, torc, or similar matrix. An Ioun Stone placed in such a matrix remains there until deliberately removed and every numerical property it grants is doubled, including bonuses, ranges, damage, healing, capacities, and durations. The DM adjudicates properties that can't coherently be doubled.",
+				"A master spellcaster and jeweler can shape Ioun Sand into a robe, cloak, helm, bracer, gauntlet, wand, staff, halo, ring, pendant, torc, or similar matrix. An Ioun Stone placed in such a matrix remains there until deliberately removed and every numerical property it grants is doubled, including bonuses, ranges, damage, healing, capacities, and durations. Any maximum or other ceiling on the result of a doubled effect is ignored. Finite capacities, such as charges or stored resources, are doubled normally rather than becoming unlimited. The DM adjudicates properties that can't coherently be doubled.",
 				"Complete suits and devices holding several stones are among the rarest and most valuable magic items in existence."
 			]
 		},
@@ -12632,7 +12632,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Strength increases by 4, to a maximum of 18, while this sky blue prism orbits your head. It doesn't function with another Ioun Stone that increases Strength."
+						"Your Strength increases by 4, to a maximum of 20, while this sky blue prism orbits your head. It doesn't function with another Ioun Stone that increases Strength."
 					]
 				},
 				{
@@ -12665,7 +12665,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Intelligence increases by 4, to a maximum of 18, while this scarlet and blue cylinder orbits your head. It doesn't function with another Ioun Stone that increases Intelligence."
+						"Your Intelligence increases by 4, to a maximum of 20, while this scarlet and blue cylinder orbits your head. It doesn't function with another Ioun Stone that increases Intelligence."
 					]
 				},
 				{
@@ -12698,7 +12698,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Wisdom increases by 4, to a maximum of 18, while this incandescent blue rectangle orbits your head. It doesn't function with another Ioun Stone that increases Wisdom."
+						"Your Wisdom increases by 4, to a maximum of 20, while this incandescent blue rectangle orbits your head. It doesn't function with another Ioun Stone that increases Wisdom."
 					]
 				},
 				{
@@ -12731,7 +12731,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Dexterity increases by 4, to a maximum of 18, while this deep red smooth torus orbits your head. It doesn't function with another Ioun Stone that increases Dexterity."
+						"Your Dexterity increases by 4, to a maximum of 20, while this deep red smooth torus orbits your head. It doesn't function with another Ioun Stone that increases Dexterity."
 					]
 				},
 				{
@@ -12764,7 +12764,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Constitution increases by 4, to a maximum of 18, while this pink rectangle orbits your head. It doesn't function with another Ioun Stone that increases Constitution. Your Hit Point maximum changes normally when your modifier changes."
+						"Your Constitution increases by 4, to a maximum of 20, while this pink rectangle orbits your head. It doesn't function with another Ioun Stone that increases Constitution. Your Hit Point maximum changes normally when your modifier changes."
 					]
 				},
 				{
@@ -12797,7 +12797,7 @@
 					"type": "entries",
 					"name": "Stone Effect",
 					"entries": [
-						"Your Charisma increases by 4, to a maximum of 18, while this pink and green prism orbits your head. It doesn't function with another Ioun Stone that increases Charisma."
+						"Your Charisma increases by 4, to a maximum of 20, while this pink and green prism orbits your head. It doesn't function with another Ioun Stone that increases Charisma."
 					]
 				},
 				{
