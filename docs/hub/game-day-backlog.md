@@ -161,6 +161,22 @@ identifiers, provider subjects, tokens, or private evidence into Git.
   proposals have now been exercised physically, but natural expiry has not. Disabling after this
   configuration-only redeploy requires separately approved
   config reversal and redeploy; application image rollback alone would not remove the allowlist.
+- **DEC-TARGET-POLICY — campaign-level targeting policy:** **implemented locally, unreleased** on branch
+  `truemichato-hub-targeting-policy`; **not merged, not deployed, not enabled**.
+  - A DM/co-DM On (default) / Off switch for peer targeting, with two authoring surfaces:
+    - the always-on Hub campaign rules form, as the schema-1 `peerTargeting` key stored only when Off;
+    - the env-gated rules-policy manager, as `peer-targeting.enabled` at catalog 2, stored only when Off.
+  - The switch is ANDed with the operator allowlists and can never enroll a campaign. Absent means On, which
+    preserves current eligibility.
+  - Off rejects new proposals with `CAPABILITY_UNAVAILABLE`. Pending acceptances and finalizations fail terminally
+    with no source-cost spend.
+  - Protocol stays 6 and migration stays 0014.
+  - Open before release:
+    - review/merge;
+    - Hub E2E on the docker stack;
+    - accepting that the switch is unreadable after a rollback to `hub-fallback-2026-10-30` (see the
+      [runbook mitigation](runbooks/peer-source-cost-rollout.md#dm-campaign-targeting-switch));
+    - a physical DM/player check.
 
 Implemented, merged, tagged, deployed, enabled for a specific campaign, and physically proven are distinct
 states. A green PR is not a new game-day release. The repository's GitHub Issues feature is disabled; use

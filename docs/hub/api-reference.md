@@ -528,6 +528,17 @@ versions, `maxTargets:8`, 600-second collection and 86,400-second operation dead
 consent, partial-selection-but-never-partial-commit flags, and `multi-target-effects-v1`. Exact campaign UUID
 enrollment and migration-0011 readiness are required before advertisement.
 
+**DM peer-targeting switch (DEC-TARGET-POLICY; implemented locally, unreleased, not deployed).**
+- Both `peerSourceCosts` and `multiTargetOperations` are additionally ANDed with the campaign's DM/co-DM switch
+  (`peer-targeting.enabled`, or the schema-1 `peerTargeting` key); absent means On. The switch can only turn an
+  operator-enabled capability off.
+- While Off:
+  - Cost-bearing `POST /actions` and `POST /multi-target-operations` fail with `409 CAPABILITY_UNAVAILABLE`.
+  - Singular acceptance and multi-target finalization terminate pending work as `failed` (participants see
+    `unavailable`; source cost `not_consumed`) without any character write.
+  - Reads, cancel, reject, and multi-target owner responses are unchanged.
+- No route, protocol version, or event type changed; `rules.activated` drives the context refetch.
+
 ## Party inventory and transfer routes
 
 | Method/path | Authorization | Input | Result |
@@ -633,7 +644,7 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 | `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
 | `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
 | `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
-| `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
+| `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object; optional `peerTargeting: false` turns the DM peer-targeting switch Off (`true`/absent is On and is not stored; unreleased) | 201 immutable rules version |
 | `POST /api/campaigns/:campaignId/rules-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
 | `GET /api/campaigns/:campaignId/rules-policy` | DM/co-DM; capability-gated | none | Closed catalog plus active immutable version and newest-first history |
 | `POST /api/campaigns/:campaignId/rules-policy` | DM/co-DM mutation; capability-gated | `{policy, expectedActiveRulesVersionId}` | Atomically validates, creates, and activates one immutable schema-v2 version; 201 |

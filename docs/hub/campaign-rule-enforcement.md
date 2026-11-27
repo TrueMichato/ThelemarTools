@@ -42,6 +42,12 @@ which returns personal settings unchanged.
 | `content.sources.allowed` | Enforced | Candidate UI; create/import/clone/attach/move admission; direct character deltas; grants/awards; accepted transfers |
 | `content.species.allowed` | Enforced | Species/race candidates; whole-document admission; race/species replacement and removal deltas |
 | `content.editions.allowed` | Enforced | All governed candidate pools; whole-document admission; every newly introduced governed identity |
+| `peer-targeting.enabled` (catalog 2, optional; unreleased) | Enforced | Hub campaign context capability projection; singular peer source-cost proposal/acceptance and multi-target creation/finalization in both stores; Character Sheet stops offering new targeting and explains the DM switch |
+
+`peer-targeting.enabled` (DEC-TARGET-POLICY, implemented locally, **not deployed**) is the DM/co-DM term of the
+peer-targeting capabilities and only ever restricts them. It is stored only when Off: as the policy rule at
+catalog 2, or as the optional schema-1 key `peerTargeting: false` from the always-on legacy rules form. Absent means
+On. See the [ADR 0015 amendment](adr/0015-campaign-rules-policy.md#amendment-dm-peer-targeting-switch-dec-target-policy--catalog-2).
 
 Character Sheet and Party Tracker layer the decision over personal settings in memory. Their serializers retain the
 personal values only. Teardown drops the decision and restores those values; realtime activation fetches and
