@@ -1,4 +1,5 @@
 import {
+	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
 	CampaignRulesPolicyError,
 	createDefaultCampaignRulesPolicy,
@@ -33,6 +34,25 @@ function getSelection (policy, ruleId) {
 
 function getPolicyValue (policy, definition) {
 	return getSelection(policy, definition.id)?.parameters?.[definition.parameter.key];
+}
+
+/**
+ * Optional rules (such as the peer-targeting switch) are stored only when they differ from their default, so the
+ * draft may lack a selection; insert one and raise the draft to the newest catalog before editing it. Normalization
+ * drops it again, and restores the older catalog, if the value returns to the default.
+ */
+function getOrCreateSelection (policy, definition) {
+	const existing = getSelection(policy, definition.id);
+	if (existing) return existing;
+	const selection = {
+		id: definition.id,
+		ruleSchemaVersion: definition.ruleSchemaVersion,
+		mode: definition.lifecycle === "implemented_enforced" ? "enforced" : "advisory",
+		parameters: {[definition.parameter.key]: structuredClone(definition.parameter.default)},
+	};
+	policy.rules.push(selection);
+	policy.catalogVersion = Math.max(policy.catalogVersion || 1, CAMPAIGN_RULES_CATALOG_VERSION);
+	return selection;
 }
 
 function getRuleSearchText (definition) {
@@ -307,10 +327,10 @@ export class HubRulesPolicyManager {
 					"data-campaign-rule-control": definition.id,
 				},
 			});
-			input.checked = !!getPolicyValue(this._draft, definition);
+			input.checked = !!(getPolicyValue(this._draft, definition) ?? definition.parameter.default);
 			input.disabled = this._isPolicyControlReadOnly();
 			input.addEventListener("change", () => {
-				getSelection(this._draft, definition.id).parameters[definition.parameter.key] = input.checked;
+				getOrCreateSelection(this._draft, definition).parameters[definition.parameter.key] = input.checked;
 				this._renderReview();
 			});
 			label.append(input, document.createTextNode(definition.parameter.label));

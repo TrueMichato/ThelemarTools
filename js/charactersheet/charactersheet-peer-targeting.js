@@ -5,9 +5,11 @@ import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability, MULTI_TARGET_OPERATION_LIVE_STATUSES, MULTI_TARGET_OPERATION_TERMINAL_STATUSES, resolveReviewedMultiTargetSpell} from "../hub/hub-multi-target-operations.js";
 import {isHubCastableSpellRecord, resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
+import {isPublicRulesVersionPeerTargetingDisabled} from "../hub/hub-campaign-rules.js";
 
 const {e_} = /** @type {*} */ (globalThis);
 const CONCEALED_TARGET_NAME = "Campaign character";
+const DM_POLICY_OFF_MESSAGE = "The DM has turned off peer targeting for this campaign. New requests to other characters are unavailable; pending requests will not apply and spend none of your resources.";
 const MAX_PROJECTION_VERIFICATION_ATTEMPTS = 4;
 
 const _CAPABILITY = Object.freeze({
@@ -54,6 +56,7 @@ export class CharacterSheetPeerTargeting {
 		fnGetCharacterId,
 		fnIsOwner,
 		fnGetRulesVersionId,
+		fnGetRulesVersion = () => null,
 		fnGetCapability,
 		fnGetSpellcastingClasses = null,
 		fnGetMultiTargetCapability = () => null,
@@ -71,6 +74,7 @@ export class CharacterSheetPeerTargeting {
 		this._fnGetCharacterId = fnGetCharacterId;
 		this._fnIsOwner = fnIsOwner;
 		this._fnGetRulesVersionId = fnGetRulesVersionId;
+		this._fnGetRulesVersion = fnGetRulesVersion;
 		this._fnGetCapability = fnGetCapability;
 		this._fnGetSpellcastingClasses = fnGetSpellcastingClasses;
 		this._fnGetMultiTargetCapability = fnGetMultiTargetCapability;
@@ -130,7 +134,7 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	activate ({characterId, membershipRole}) {
-		if (!characterId || membershipRole !== "player" || !this._hasOwnerAuthority() || !this._hasAnyCapability()) {
+		if (!characterId || membershipRole !== "player" || !this._hasOwnerAuthority() || !this._hasReadableRequests()) {
 			this.deactivate();
 			return false;
 		}
@@ -516,7 +520,7 @@ export class CharacterSheetPeerTargeting {
 			!this._hasOwnerAuthority()
 			|| this._isSuspended
 			|| !this._characterId
-			|| !this._hasAnyCapability()
+			|| !this._hasReadableRequests()
 			|| typeof this._api.pListCharacterOutgoingActions !== "function"
 		) return false;
 		const token = {
@@ -524,7 +528,7 @@ export class CharacterSheetPeerTargeting {
 			characterId: this._characterId,
 			refreshSequence: ++this._refreshSequence,
 			collectionRevision: this._collectionRevision,
-			isMulti: this._hasMultiCapability(),
+			isMulti: this._hasMultiCapability() || this._isDmPolicyOff(),
 		};
 		let isCollectionStale = false;
 		this._isLoading = true;
@@ -537,7 +541,7 @@ export class CharacterSheetPeerTargeting {
 			});
 			if (!this._isRefreshCurrent(token)) return false;
 			const multi = [];
-			if (this._hasMultiCapability()) {
+			if (token.isMulti) {
 				let cursor = null;
 				const seenCursors = new Set();
 				do {
@@ -793,6 +797,16 @@ export class CharacterSheetPeerTargeting {
 
 	_hasAnyCapability () {
 		return this._hasCapability() || this._hasCapability("feature_use") || this._hasMultiCapability();
+	}
+
+	/** The DM switch is public context: it only explains a disabled capability and never enables one. */
+	_isDmPolicyOff () {
+		return isPublicRulesVersionPeerTargetingDisabled(this._fnGetRulesVersion?.());
+	}
+
+	// While the DM switch is Off, existing requests stay readable and cancellable so their outcome is visible.
+	_hasReadableRequests () {
+		return this._hasAnyCapability() || this._isDmPolicyOff();
 	}
 
 	async _pMaybeProposeMultiTarget ({descriptor, spell, selectedSlot}) {
@@ -1132,8 +1146,8 @@ export class CharacterSheetPeerTargeting {
 	_isCurrent ({generation, characterId, isMulti = false}) {
 		return this._generation === generation && this._characterId === characterId
 			&& !this._isSuspended && this._hasOwnerAuthority()
-			&& this._fnGetCharacterId() === characterId && this._hasAnyCapability()
-			&& (!isMulti || this._hasMultiCapability())
+			&& this._fnGetCharacterId() === characterId && this._hasReadableRequests()
+			&& (!isMulti || this._hasMultiCapability() || this._isDmPolicyOff())
 			&& this._authorityVersion === this._fnGetAuthorityVersion();
 	}
 
@@ -1333,6 +1347,8 @@ export class CharacterSheetPeerTargeting {
 			return;
 		}
 
+		const isDmPolicyOff = !!this._characterId && this._isDmPolicyOff();
+		if (isDmPolicyOff) this._root.append(e_({tag: "p", clazz: "charsheet__peer-action-policy", text: DM_POLICY_OFF_MESSAGE}));
 		for (const message of [this._refreshError, this._loadError]) {
 			if (!message) continue;
 			const error = e_({tag: "div", clazz: "charsheet__peer-action-error", text: message});
@@ -1353,7 +1369,7 @@ export class CharacterSheetPeerTargeting {
 		}
 		for (const draft of drafts) this._root.append(this._getDraftCard(draft));
 		for (const action of actions) this._root.append(this._getActionCard(action));
-		this._root.hidden = !this._refreshError && !this._loadError && !drafts.length && !actions.length;
+		this._root.hidden = !isDmPolicyOff && !this._refreshError && !this._loadError && !drafts.length && !actions.length;
 		this._restoreRenderFocus(focusedKey);
 	}
 
@@ -1370,6 +1386,7 @@ export class CharacterSheetPeerTargeting {
 			return getStableJsonFingerprint({
 				isSuspended: this._isSuspended,
 				isAuthorityRevalidating: this._isAuthorityRevalidating,
+				isDmPolicyOff: !!this._characterId && this._isDmPolicyOff(),
 				loadError: this._loadError,
 				refreshError: this._refreshError,
 				drafts: [...this._drafts.values()].filter(draft => draft.isSubmitting || draft.error),

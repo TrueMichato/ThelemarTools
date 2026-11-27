@@ -344,3 +344,88 @@ describe("HubRulesPolicyManager busy controls", () => {
 		expect(controls.every(control => control.disabled)).toBe(true);
 	});
 });
+
+describe("HubRulesPolicyManager peer-targeting switch", () => {
+	let previousDocument;
+
+	beforeEach(() => previousDocument = globalThis.document);
+	afterEach(() => globalThis.document = previousDocument);
+
+	function getEventElement (overrides = {}) {
+		const listeners = {};
+		return getElement({
+			addEventListener (type, listener) { listeners[type] = listener; },
+			dispatch (type) { listeners[type]?.(); },
+			...overrides,
+		});
+	}
+
+	function findControl (element, ruleId) {
+		if (element?.attrs?.["data-campaign-rule-control"] === ruleId) return element;
+		for (const child of element?.children || []) {
+			const found = findControl(child, ruleId);
+			if (found) return found;
+		}
+		return null;
+	}
+
+	function getPeerTargetingFixture (activePolicy) {
+		const elements = {
+			"campaign-rules-review-list": getElement(),
+			"campaign-rules-review-empty": getElement(),
+			"campaign-rules-validation": getElement(),
+			"campaign-rules-activate": getElement({disabled: true}),
+		};
+		globalThis.document = {
+			createElement: () => {
+				const element = getEventElement({attrs: {}});
+				element.setAttribute = (name, value) => element.attrs[name] = value;
+				return element;
+			},
+			createTextNode: text => ({textContent: text}),
+			getElementById: id => elements[id] || null,
+		};
+		const catalog = getPublicCampaignRulesCatalog();
+		const manager = getManager({
+			_catalog: catalog,
+			_management: {activeRulesVersionId: "active", versions: [{id: "active", schemaVersion: 2, policy: activePolicy}]},
+			_draft: structuredClone(activePolicy),
+			_renderReview: HubRulesPolicyManager.prototype._renderReview,
+		});
+		const definition = catalog.rules.find(rule => rule.id === "peer-targeting.enabled");
+		const control = findControl(manager._renderRule(definition), definition.id);
+		return {manager, control, elements};
+	}
+
+	it("shows an absent (legacy) switch as On and publishes Off as a catalog-2 selection", () => {
+		const {manager, control, elements} = getPeerTargetingFixture(createDefaultCampaignRulesPolicy());
+		expect(control.checked).toBe(true);
+
+		control.checked = false;
+		control.dispatch("change");
+		expect(manager._draft.catalogVersion).toBe(2);
+		expect(manager._draft.rules.find(rule => rule.id === "peer-targeting.enabled"))
+			.toEqual({id: "peer-targeting.enabled", ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+		expect(elements["campaign-rules-review-list"].children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Peer targeting On to Off"]);
+		expect(elements["campaign-rules-activate"].disabled).toBe(false);
+
+		control.checked = true;
+		control.dispatch("change");
+		expect(manager._draft.catalogVersion).toBe(1);
+		expect(manager._draft.rules.some(rule => rule.id === "peer-targeting.enabled")).toBe(false);
+		expect(elements["campaign-rules-review-list"].children).toEqual([]);
+		expect(elements["campaign-rules-activate"].disabled).toBe(true);
+	});
+
+	it("keeps a saved legacy Off value instead of silently dropping it", () => {
+		const {manager, control, elements} = getPeerTargetingFixture(adaptLegacyCampaignRules({peerTargeting: false}));
+		expect(control.checked).toBe(false);
+
+		control.checked = true;
+		control.dispatch("change");
+		expect(manager._draft.rules.some(rule => rule.id === "peer-targeting.enabled")).toBe(false);
+		expect(elements["campaign-rules-review-list"].children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Peer targeting Off to On"]);
+	});
+});
