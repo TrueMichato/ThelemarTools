@@ -10035,6 +10035,7 @@ export class PostgresHubStore {
 		const {
 			_actorCommandId: actorCommandId = null,
 			_sourceRevision: sourceRevision = null,
+			_intent: intent = null,
 			...payload
 		} = row.payload || {};
 		return {
@@ -10047,6 +10048,7 @@ export class PostgresHubStore {
 			targetKind: row.target_character_id ? "character" : "party_inventory",
 			targetId: row.target_character_id || row.target_party_inventory_id,
 			...(Number.isSafeInteger(sourceRevision) ? {_sourceRevision: sourceRevision} : {}),
+			...(intent === TRANSFER_INTENT_WITHDRAW ? {intent} : {}),
 			status: row.status,
 			payload,
 			createdAt: row.created_at,
@@ -10788,14 +10790,49 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, idempotencyKey}) {
+	/** Reads the campaign's active rules version under the campaign share lock (ADR 0021 policy pin). */
+	async _pGetActiveRulesVersionForShare ({client, campaignId}) {
+		const result = await client.query(`
+			SELECT c.active_rules_version_id, r.id, r.schema_version, r.rules
+			FROM hub.campaigns c
+			LEFT JOIN hub.rules_versions r ON r.id = c.active_rules_version_id
+			WHERE c.id = $1 AND c.status = 'active'
+			FOR SHARE OF c
+		`, [campaignId]);
+		if (!result.rowCount) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+		const row = result.rows[0];
+		return {
+			activeRulesVersionId: row.active_rules_version_id || null,
+			activeRulesVersion: row.id ? {id: row.id, schemaVersion: row.schema_version, rules: row.rules} : null,
+		};
+	}
+
+	/**
+	 * A withdrawal whose receipt expired already committed; recovery must read current state rather than
+	 * debit the stash a second time under the same command identity.
+	 */
+	async _pAssertWithdrawalReceiptNotExpired ({client, campaignId, accountId, actorCommandId}) {
+		const result = await client.query(`
+			SELECT 1
+			FROM hub.transfers
+			WHERE campaign_id = $1 AND actor_account_id = $2 AND payload->>'_actorCommandId' = $3
+			LIMIT 1
+		`, [campaignId, accountId, actorCommandId]);
+		if (result.rowCount) throw getWithdrawalResultExpiredError();
+	}
+
+	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, intent = null, idempotencyKey}) {
 		const actorCommandId = this._normalizeIdempotencyKey(idempotencyKey).key;
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Exact retries keep their historical outcome (including after archive) under current membership;
+				// a changed body is disclosed only after that authority check.
+				const priorMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId, membership: priorMembership});
 				await client.query("COMMIT");
 				return response;
 			}
@@ -10811,7 +10848,19 @@ export class PostgresHubStore {
 			}
 			if (sourceKind === "character" && source.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can transfer from this character.`, {status: 403});
 			const isDm = ["dm", "co_dm"].includes(membership.role);
-			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm;
+			const isWithdraw = intent == null
+				? false
+				: assertStashWithdrawAuthority({
+					intent,
+					role: membership.role,
+					accountId,
+					sourceKind,
+					targetKind,
+					targetOwnerAccountId: target.ownerAccountId,
+					rulesVersionId,
+					...await this._pGetActiveRulesVersionForShare({client, campaignId}),
+				});
+			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm && !isWithdraw;
 			if (
 				isPlayerStashRequest
 				&& (
@@ -10821,13 +10870,14 @@ export class PostgresHubStore {
 			) {
 				throw new HubStoreError("FORBIDDEN", `Players can only request party inventory for one of their own characters.`, {status: 403});
 			}
-			const isDirectAuthority = isDirectTransferAuthority({
+			const isDirectAuthority = isWithdraw || isDirectTransferAuthority({
 				role: membership.role,
 				accountId,
 				sourceKind,
 				targetKind,
 				targetOwnerAccountId: target.ownerAccountId,
 			});
+			if (isWithdraw) await this._pAssertWithdrawalReceiptNotExpired({client, campaignId, accountId, actorCommandId});
 			const prepared = isPlayerStashRequest
 				? prepareTransferRequest({container: source.container, payload})
 				: removeTransferPayload({container: source.container, payload});
@@ -10871,6 +10921,7 @@ export class PostgresHubStore {
 						: {escrow: prepared.escrow}),
 					_actorCommandId: actorCommandId,
 					_sourceRevision: source.sourceRevision,
+					...(isWithdraw ? {_intent: TRANSFER_INTENT_WITHDRAW} : {}),
 				}),
 			]);
 			const transfer = this._getTransfer(inserted.rows[0]);
@@ -10888,6 +10939,18 @@ export class PostgresHubStore {
 				visibleAccountIds: [...new Set([accountId, target.ownerAccountId].filter(Boolean))],
 				payload: {sourceKind, sourceId, targetKind, targetId},
 			});
+			if (isWithdraw) {
+				await this._pAppendEvent({
+					client,
+					campaignId,
+					actorAccountId: accountId,
+					type: STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+					aggregateType: "campaign",
+					aggregateId: campaignId,
+					visibility: "all_members",
+					payload: getStashWithdrawActivityPayload(prepared.escrow),
+				});
+			}
 			if (isDirectAuthority && sourceKind === "party_inventory") {
 				await this._pCancelInsufficientStashRequests({
 					client,

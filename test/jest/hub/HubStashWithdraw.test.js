@@ -372,7 +372,8 @@ describe.each(VARIANTS)("ADR 0021 self-service stash withdrawals (%s)", (_label,
 			// The response is lost; meanwhile the remaining unit leaves the stash.
 			await pWithdraw({items: [{entryId: ctx.entry.rope.id, quantity: 1}]});
 			const replay = await pWithdraw({items: [{entryId: ctx.entry.rope.id, quantity: 2}], idempotencyKey});
-			expect(replay.transfer).toEqual(first.transfer);
+			// Compare the wire shape: PostgreSQL returns Date objects first and ISO strings on replay.
+			expect(JSON.parse(JSON.stringify(replay.transfer))).toEqual(JSON.parse(JSON.stringify(first.transfer)));
 			const character = await pReadCharacter(ctx.player.id, ctx.playerCharacter.id);
 			expect(getQuantity(character.data, ROPE.name)).toBe(4);
 			expect(getQuantity(await pReadStash(), ROPE.name)).toBe(0);
