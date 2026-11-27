@@ -49,6 +49,47 @@ function getCombatMethodIdentityErrors ({data, filePath}) {
 	return errors;
 }
 
+const RENDER_JS_PATH = "js/render.js";
+
+// Code-named groups (BM/BMD/BSG/MB) must use their full names; the character sheet and the
+// tradition colours (`Parser.CM_TRADITION_TO_CSS_CLASS`) key on these.
+const KNOWN_COMBAT_TRADITIONS = new Set([
+	"Ace Starfighter", "Adamant Mountain", "Arcane Knight", "Basic Methods", "Beast Unity",
+	"Biting Zephyr", "Blazing Starglaive", "Comedic Jabs", "Dueling Methods", "Eldritch Blackguard",
+	"Gallant Heart", "Mindful Body", "Mirror's Glint", "Mist and Shade", "Rapid Current",
+	"Razor's Edge", "Sanguine Knot", "Spirited Steed", "Tempered Iron", "Tooth and Claw",
+	"Unending Wheel", "Unerring Hawk",
+]);
+
+let _KNOWN_TAGS = null;
+
+function getKnownRendererTags () {
+	if (_KNOWN_TAGS) return _KNOWN_TAGS;
+	const src = fs.readFileSync(RENDER_JS_PATH, "utf8");
+	_KNOWN_TAGS = new Set([...src.matchAll(/^\s*tagName = "(\w+)";/gm)].map(m => m[1]));
+	return _KNOWN_TAGS;
+}
+
+function getCombatMethodSemanticErrors ({data, filePath, knownTags = getKnownRendererTags()}) {
+	const errors = [];
+
+	for (const method of data.combatMethod || []) {
+		const label = `${filePath} "${method.name}"`;
+		const entriesJson = JSON.stringify(method.entries || []);
+
+		if (!KNOWN_COMBAT_TRADITIONS.has(method.tradition)) errors.push(`${label} has unknown tradition "${method.tradition}".`);
+		if (!method.actionType) errors.push(`${label} is missing "actionType".`);
+		if (!method.isStance && (/\bStance\b/.test(method.name) || /\b(?:take|enter) (?:this|a)\b[^.]{0,20}\bstance\b/i.test(entriesJson))) {
+			errors.push(`${label} reads as a stance but lacks "isStance": true.`);
+		}
+		for (const [, tag] of entriesJson.matchAll(/\{@(\w+)/g)) {
+			if (!knownTags.has(tag)) errors.push(`${label} uses unknown tag "{@${tag}".`);
+		}
+	}
+
+	return errors;
+}
+
 function getCombatMethodCorpusErrors () {
 	const validate = getCombatMethodValidator();
 	const dataSite = JSON.parse(fs.readFileSync(COMBAT_METHOD_DATA_PATH, "utf8"));
@@ -60,6 +101,7 @@ function getCombatMethodCorpusErrors () {
 		...getCombatMethodIdentityErrors({data: dataSite, filePath: COMBAT_METHOD_DATA_PATH}),
 		...getCombatMethodSchemaErrors({data: dataBrew, filePath: `${COMBAT_METHOD_BREW_PATH}#combatMethod`, validate}),
 		...getCombatMethodIdentityErrors({data: dataBrew, filePath: `${COMBAT_METHOD_BREW_PATH}#combatMethod`}),
+		...getCombatMethodSemanticErrors({data: dataBrew, filePath: `${COMBAT_METHOD_BREW_PATH}#combatMethod`}),
 	];
 }
 
@@ -69,5 +111,7 @@ export {
 	getCombatMethodCorpusErrors,
 	getCombatMethodIdentityErrors,
 	getCombatMethodSchemaErrors,
+	getCombatMethodSemanticErrors,
 	getCombatMethodValidator,
+	KNOWN_COMBAT_TRADITIONS,
 };

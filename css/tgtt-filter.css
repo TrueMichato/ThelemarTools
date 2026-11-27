@@ -227,6 +227,10 @@ body:not(.tgtt-filter-active) .tgtt-winner {
 .ve-cm__tradition--uw { color: #16A085; } /* Unending Wheel — jade green */
 .ve-cm__tradition--uh { color: #1ABC9C; } /* Unerring Hawk — keen teal-green */
 .ve-cm__tradition--as { color: #3498DB; } /* Ace Starfighter — stellar blue */
+.ve-cm__tradition--bm { color: #95A5A6; } /* Basic Methods — plain grey */
+.ve-cm__tradition--bmd { color: #9B59B6; } /* Dueling Methods — duelist violet */
+.ve-cm__tradition--bsg { color: #F39C12; } /* Blazing Starglaive — blazing orange */
+.ve-cm__tradition--mb { color: #5D6D7E; } /* Mindful Body — calm slate */
 
 /* ==================== COMBAT METHOD TYPE (STANCE/STRIKE) ==================== */
 

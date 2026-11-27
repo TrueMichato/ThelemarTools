@@ -731,6 +731,25 @@ All traditions with 5 degrees of methods each:
 | Unerring Hawk | UH | Ranged, accuracy |
 | Ace Starfighter | AS | Space combat variant |
 
+#### Non-choosable method groups
+
+These methods exist in the TGTT data under their own `tradition` names but are **not** Combat
+Traditions a character can pick (they are absent from `getAllTraditions()` / the tradition picker).
+They resolve through `CharacterSheetClassUtils.TRADITION_EXTRA_CODE_TO_NAME`:
+
+| Group | Code | Notes |
+|-------|------|-------|
+| Basic Methods | BM | Grapple, Shove, Disarm, etc. |
+| Dueling Methods | BMD | One-on-one dueling techniques |
+| Blazing Starglaive | BSG | Starglaive techniques (Level Up *Voidrunner's Codex*) |
+| Mindful Body | MB | Mental discipline (Level Up *Voidrunner's Codex*) |
+
+#### Known data gaps
+
+`Pickpocket`, `Painful Pickpocket`, `Mugging Hit` (Mist and Shade) and `Pilot's Trance Stance`
+(Ace Starfighter) have truncated text. The truncation predates every copy in git history (back to
+the Jan 2026 `5etools Thelemar State` import), so the original wording must be re-authored.
+
 ### ✅ Method Effects Tracked
 
 ```javascript

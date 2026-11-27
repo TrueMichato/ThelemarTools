@@ -17736,6 +17736,7 @@ class CharacterSheetCombat {
 		const actionType = CharacterSheetClassUtils.getMethodActionType(method);
 		if (!actionType) return null;
 		const lower = actionType.toLowerCase();
+		if (lower.includes("free")) return null;
 		if (lower.includes("reaction")) return "R";
 		if (lower.includes("bonus")) return "BA";
 		if (lower.includes("action")) return "A";

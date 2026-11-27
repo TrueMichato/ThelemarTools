@@ -7173,12 +7173,38 @@ class CharacterSheetClassUtils {
 	};
 
 	/**
+	 * Method groups that exist in the TGTT data but are not choosable Combat Traditions:
+	 * resolvable by code/name, but deliberately absent from `getAllTraditions()` (the picker).
+	 */
+	static TRADITION_EXTRA_CODE_TO_NAME = {
+		"BM": "Basic Methods",
+		"BMD": "Dueling Methods",
+		"BSG": "Blazing Starglaive",
+		"MB": "Mindful Body",
+	};
+
+	static TRADITION_EXTRA_CODE_TO_DESC = {
+		"BM": "Fundamental combat actions such as grappling, shoving, and disarming.",
+		"BMD": "One-on-one dueling techniques that outwit a single opponent.",
+		"BSG": "Starglaive techniques of blazing light and deflection.",
+		"MB": "Mental discipline that steadies body and mind.",
+	};
+
+	/** Every resolvable code → name (choosable traditions plus non-choosable method groups). */
+	static TRADITION_ALL_CODE_TO_NAME = {
+		...CharacterSheetClassUtils.TRADITION_CODE_TO_NAME,
+		...CharacterSheetClassUtils.TRADITION_EXTRA_CODE_TO_NAME,
+	};
+
+	/**
 	 * Get a short description for a tradition by code.
 	 * @param {string} tradCode - Two-letter code
 	 * @returns {string}
 	 */
 	static getTraditionDescription (/** @type {*} */ tradCode) {
-		return (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_CODE_TO_DESC))[tradCode] || "";
+		return (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_CODE_TO_DESC))[tradCode]
+			|| (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_EXTRA_CODE_TO_DESC))[tradCode]
+			|| "";
 	}
 
 	/**
@@ -7229,7 +7255,7 @@ class CharacterSheetClassUtils {
 			}</div>`;
 	}
 
-	static TRADITION_NAME_TO_CODE = Object.entries(CharacterSheetClassUtils.TRADITION_CODE_TO_NAME)
+	static TRADITION_NAME_TO_CODE = Object.entries(CharacterSheetClassUtils.TRADITION_ALL_CODE_TO_NAME)
 		.reduce((acc, [code, name]) => ({...acc, [name.toLowerCase()]: code}), {});
 
 	/**
@@ -7248,7 +7274,7 @@ class CharacterSheetClassUtils {
 	 * @returns {string}
 	 */
 	static getTraditionName (/** @type {*} */ tradCode) {
-		return (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_CODE_TO_NAME))[tradCode] || tradCode;
+		return (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_ALL_CODE_TO_NAME))[tradCode] || tradCode;
 	}
 
 	/**
@@ -7311,7 +7337,7 @@ class CharacterSheetClassUtils {
 	static getTraditionCode (/** @type {*} */ tradName) {
 		if (!tradName) return null;
 		// Already a code?
-		if ((/** @type {*} */ (CharacterSheetClassUtils.TRADITION_CODE_TO_NAME))[tradName.toUpperCase()]) return tradName.toUpperCase();
+		if ((/** @type {*} */ (CharacterSheetClassUtils.TRADITION_ALL_CODE_TO_NAME))[tradName.toUpperCase()]) return tradName.toUpperCase();
 		return (/** @type {*} */ (CharacterSheetClassUtils.TRADITION_NAME_TO_CODE))[tradName.toLowerCase()] || null;
 	}
 

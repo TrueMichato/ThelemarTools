@@ -1,7 +1,7 @@
 /**
  * TGTT Feature Pools — Auto-generated. Do not edit by hand.
  *
- * Source:        homebrew/TravelersGuidetoThelemar.json (sha256:b01822a0006b)
+ * Source:        homebrew/TravelersGuidetoThelemar.json (sha256:b7150aa7a9cd)
  * Generator:     scripts/genTgttPools.mjs
  * Regenerate:    node scripts/genTgttPools.mjs
  *
@@ -490,6 +490,14 @@ export const TGTT_COMBAT_METHODS_BY_TRADITION: Record<string, RegExp[]> = {
 		/^Stormrider$/i,
 		/^Warding Flourish$/i,
 	],
+	"Basic Methods": [
+		/^Disarm$/i,
+		/^Grab On$/i,
+		/^Grapple$/i,
+		/^Knockdown$/i,
+		/^Overrun$/i,
+		/^Shove$/i,
+	],
 	"Beast Unity": [
 		/^Attack in Tandem$/i,
 		/^Bounding Charge$/i,
@@ -524,27 +532,7 @@ export const TGTT_COMBAT_METHODS_BY_TRADITION: Record<string, RegExp[]> = {
 		/^Ricochet$/i,
 		/^Trickshot$/i,
 	],
-	"BM": [
-		/^Disarm$/i,
-		/^Grab On$/i,
-		/^Grapple$/i,
-		/^Knockdown$/i,
-		/^Overrun$/i,
-		/^Shove$/i,
-	],
-	"BMD": [
-		/^Blinding Diversion$/i,
-		/^Block$/i,
-		/^Center$/i,
-		/^Deflect$/i,
-		/^Gain the High Ground$/i,
-		/^Goad$/i,
-		/^Knee Strike$/i,
-		/^Low Blow$/i,
-		/^Reposition$/i,
-		/^Taunt$/i,
-	],
-	"BSG": [
+	"Blazing Starglaive": [
 		/^Blinding Light$/i,
 		/^Deflect Missile$/i,
 		/^Earthstrike$/i,
@@ -577,6 +565,18 @@ export const TGTT_COMBAT_METHODS_BY_TRADITION: Record<string, RegExp[]> = {
 		/^Rolling With The Punches$/i,
 		/^Splash of Humor$/i,
 		/^This is Yours$/i,
+	],
+	"Dueling Methods": [
+		/^Blinding Diversion$/i,
+		/^Block$/i,
+		/^Center$/i,
+		/^Deflect$/i,
+		/^Gain the High Ground$/i,
+		/^Goad$/i,
+		/^Knee Strike$/i,
+		/^Low Blow$/i,
+		/^Reposition$/i,
+		/^Taunt$/i,
 	],
 	"Eldritch Blackguard": [
 		/^Blackguard's Blight$/i,
@@ -612,7 +612,7 @@ export const TGTT_COMBAT_METHODS_BY_TRADITION: Record<string, RegExp[]> = {
 		/^Triumphant Return$/i,
 		/^Wink and Smile$/i,
 	],
-	"MB": [
+	"Mindful Body": [
 		/^Always Prepared$/i,
 		/^Anticipated Intercept$/i,
 		/^Assess Defenses$/i,

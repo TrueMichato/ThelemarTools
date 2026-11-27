@@ -189,6 +189,17 @@ describe("ClassUtils Adapter — tradition maps", () => {
 		expect(CharacterSheetClassUtils.getTraditionCode("Biting Zephyr")).toBe("BZ");
 		expect(CharacterSheetClassUtils.getTraditionCode("Unknown")).toBeNull();
 	});
+
+	it("resolves the non-choosable method groups without offering them as traditions", () => {
+		const groups = {BM: "Basic Methods", BMD: "Dueling Methods", BSG: "Blazing Starglaive", MB: "Mindful Body"};
+		const choosable = CharacterSheetClassUtils.getAllTraditions().map(it => it.code);
+		for (const [code, name] of Object.entries(groups)) {
+			expect(CharacterSheetClassUtils.getTraditionCode(name)).toBe(code);
+			expect(CharacterSheetClassUtils.getTraditionName(code)).toBe(name);
+			expect(CharacterSheetClassUtils.getMethodTraditionCode({name: "X", tradition: name})).toBe(code);
+			expect(choosable).not.toContain(code);
+		}
+	});
 });
 
 describe("ClassUtils Adapter — normalizeMethodToCommon", () => {

@@ -3209,6 +3209,10 @@ Parser.CM_TRADITION_TO_CSS_CLASS = {
 	"Unending Wheel": "ve-cm__tradition--uw",
 	"Unerring Hawk": "ve-cm__tradition--uh",
 	"Ace Starfighter": "ve-cm__tradition--as",
+	"Basic Methods": "ve-cm__tradition--bm",
+	"Dueling Methods": "ve-cm__tradition--bmd",
+	"Blazing Starglaive": "ve-cm__tradition--bsg",
+	"Mindful Body": "ve-cm__tradition--mb",
 };
 
 Parser.cmTraditionToStyleClass = function (tradition) {

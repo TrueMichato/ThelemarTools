@@ -36044,7 +36044,7 @@
 			"staminaCost": 2,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (2 Stamina Points)}. Throwing personal safety by the wayside, you dive directly at your target to ensure the hit regardless of what little time there is to pull away afterward. Make an attack with advantage against a target in the same combat zone. After the attack make a {@dc 15} Strength Saving Throw or Dexterity Saving Throw saving throw (your choice). On a failed save you ram the target of your attack (see Star Captain's Manual) unless your target can successfully save to avoid you."
+				"{@b Action (2 Stamina Points)}. Throwing personal safety by the wayside, you dive directly at your target to ensure the hit regardless of what little time there is to pull away afterward. Make an attack with advantage against a target in the same combat zone. After the attack, make a {@dc 15} Strength or Dexterity saving throw (your choice). On a failed save, you ram the target of your attack (see Star Captain's Manual) unless it succeeds on a Dexterity saving throw against your method DC to avoid you."
 			]
 		},
 		{
@@ -36384,8 +36384,9 @@
 			"staminaCost": 2,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (2 Stamina Points)}. Choose an ally within 15 feet that you can see. As long as that ally stays within 15 feet of you, they increase their AC by 2. You can only ward one creature at a time, and cannot use this ward on yourself. This effect ends if you can no longer take actions."
-			]
+				"{@b Action (2 Stamina Points)}. You enter a warding stance. Choose an ally within 15 feet of you that you can see. While this stance lasts and that ally stays within 15 feet of you, it gains a +2 bonus to AC. You can only ward one creature at a time, and cannot use this ward on yourself."
+			],
+			"isStance": true
 		},
 		{
 			"name": "Blazing Pursuit",
@@ -36665,7 +36666,8 @@
 			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (3 Stamina Points)}. You and your animal companion must both take this stance to gain its benefits. When you make a melee attack against a creature, your animal companion gains advantage on attack rolls against that creature until the start of your next turn. In addition, your animal companion has advantage on saving throws and it takes half as much damage as normal."
-			]
+			],
+			"isStance": true
 		},
 		{
 			"name": "Bring the Mighty Low",
@@ -37079,7 +37081,7 @@
 			"staminaCost": 6,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (6 Stamina Points)}. As an action, you perform a display of comedic gymnastics. Make a Charisma (Performance) check. A number of creatures of your choice up to half the check's result become rapt onlookers. Roll a d20 and add 1 for each rapt onlooker. On a result of 20 or higher, you gain inspiration. If you do not roll a natural 20 on either the Performance check or the d20 roll, you gain one level of exhaustion. All rapt onlookers (including enemies) have disadvantage on Wisdom (Perception) and Wisdom (Insight) checks until the start of your next turn."
+				"{@b Action (6 Stamina Points)}. As an action, you perform a display of comedic gymnastics. Make a Charisma (Performance) check. A number of creatures of your choice within 30 feet of you that can see you, up to half the check's result (rounded down), become rapt onlookers. Roll a d20 and add 1 for each rapt onlooker. On a result of 20 or higher, you gain inspiration. If you do not roll a natural 20 on either the Performance check or the d20 roll, you gain one level of exhaustion. All rapt onlookers (including enemies) have disadvantage on Wisdom (Perception) and Wisdom (Insight) checks until the start of your next turn."
 			]
 		},
 		{
@@ -37434,7 +37436,7 @@
 			"staminaCost": 5,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (5 Stamina Points)}. Through moving words, you stir the hearts of your allies and captivate your enemies so completely that your allies go unseen. When you activate this method, roll a Persuasion check. Then choose up to six creatures within 30 feet of you that can hear you. You can choose which of the following two effects to apply to each target. If your Persuasion check was equal to or greater than the creature's passive Insight, the creature must make a Wisdom saving throw against your Persuasion check result, or it is fixated on you for 1 minute. This effect requires concentration like a spell and ends early if you lose concentration, drop to 0 hit points, or if the creature can no longer hear you. While fixated in this way, any ally who is not within 10 feet of you is considered to be {@condition hidden|tgtt} from the creature. An ally remains hidden until they reveal their position, such as by touching or attacking the creature or producing a lot of noise. The creature gains temporary hit points equal to your roll. Additionally, choose from {@condition frightened}, fixated, or {@condition charmed}. The creature is immune to the chosen condition for a number of rounds equal to your Charisma modifier. If it is currently under the effects of one of these conditions, the effects are suppressed for the duration, though they resume when the effect ends. Time spent suppressed counts against a condition's duration. You can only choose one condition each time you use this method."
+				"{@b Action (5 Stamina Points)}. Through moving words, you stir the hearts of your allies and captivate your enemies so completely that your allies go unseen. When you activate this method, make a Charisma (Persuasion) check. Then choose up to six creatures within 30 feet of you that can hear you, and apply one of the following two effects to each target. {@i Captivate.} If your Persuasion check was equal to or greater than the creature's passive Insight, the creature must succeed on a Wisdom saving throw with a DC equal to your Persuasion check result, or it is fixated on you for 1 minute. This effect requires concentration like a spell and ends early if you lose concentration, drop to 0 hit points, or if the creature can no longer hear you. While fixated in this way, any ally who is not within 10 feet of you is considered to be {@condition hidden|tgtt} from the creature. An ally remains hidden until they reveal their position, such as by touching or attacking the creature or producing a lot of noise. {@i Inspire.} The creature gains temporary hit points equal to your Persuasion check result. Additionally, choose from {@condition frightened}, fixated, or {@condition charmed}. The creature is immune to the chosen condition for a number of rounds equal to your Charisma modifier. If it is currently under the effects of one of these conditions, the effects are suppressed for the duration, though they resume when the effect ends. Time spent suppressed counts against a condition's duration. You can only choose one condition each time you use this method."
 			]
 		},
 		{
@@ -37904,6 +37906,7 @@
 			"tradition": "Rapid Current",
 			"degree": 2,
 			"staminaCost": 2,
+			"actionType": "free action",
 			"entries": [
 				"{@b Free Action (2 Stamina Points)}. As casually as any seasoned alchemist, you pluck the cork from a magical concoction and pour it down your throat or a companion's. You drink a potion or administer a potion to a creature within reach."
 			]
@@ -38572,7 +38575,7 @@
 			"staminaCost": 3,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (3 Stamina Points)}. From atop your mount, you strike down at your foes with powerful blows. When you activate this method, you take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. You must be mounted to use this method. Until the end of your next turn, when you use a melee weapon attack to hit a creature of a size smaller than your mount, it makes a Strength saving throw. On a failure, it suffers one of the following (your choice): confused until the start of your next turn, knocked {@condition prone}, or {@condiion slowed|tgtt} until the end of your next turn."
+				"{@b Action (3 Stamina Points)}. From atop your mount, you strike down at your foes with powerful blows. When you activate this method, you take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. You must be mounted to use this method. Until the end of your next turn, when you use a melee weapon attack to hit a creature of a size smaller than your mount, it makes a Strength saving throw. On a failure, it suffers one of the following (your choice): confused until the start of your next turn, knocked {@condition prone}, or {@condition slowed|tgtt} until the end of your next turn."
 			]
 		},
 		{
@@ -38609,7 +38612,8 @@
 			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (3 Stamina Points)}. You focus on a deep and unspoken connection with your mount, lending it strength and working together as one. When you make a melee attack against a creature, your mount gains advantage on attack rolls against that creature until the start of your next turn. In addition, your mount has advantage on saving throws and it takes half as much damage as normal."
-			]
+			],
+			"isStance": true
 		},
 		{
 			"name": "Reassuring Pat",
@@ -39402,7 +39406,7 @@
 			"staminaCost": 3,
 			"actionType": "action",
 			"entries": [
-				"{@b Action (3 Stamina Points)}. You've waited until just the right moment to spring your ambush and bring down your quarry. When you activate this method, choose a creature you are currently {@condition hidden|tgtt} from and take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. Any attacks you make in this way are made with advantage (instead of only the first as normal for surprised creatures) and each deals one additional weapon damage die."
+				"{@b Action (3 Stamina Points)}. You've waited until just the right moment to spring your ambush and bring down your quarry. When you activate this method, choose a creature you are currently {@condition hidden|tgtt} from and take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. All attacks you make in this way are made with advantage, and each deals one additional weapon damage die."
 			]
 		},
 		{
@@ -39444,9 +39448,11 @@
 		{
 			"name": "Knockdown",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. You can use the Knockdown method to trip or push a creature down. If you are able to make multiple attacks with the Attack action, this method replaces one of them. The target must be within your reach and be no more than one size category larger than you. The target makes a Strength saving throw against your method DC. On a failure, you deal basic melee damage and knock the target {@condition prone}."
 			]
@@ -39454,9 +39460,11 @@
 		{
 			"name": "Overrun",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. You can use an action or bonus action to make an Overrun method to move through a hostile creature's space by forcing your way past. Make a Strength saving throw against the target's method DC. On a success, you deal basic melee damage and can move through the hostile creature's space once this turn. The creature can choose to just let you pass instead of rolling. You have advantage if you are larger than the target, or disadvantage if you are smaller. If you are two or more sizes smaller than the target, you can move through the hostile creature's space without making a check. You still provoke opportunity attacks if you move beyond a creature's reach."
 			]
@@ -39464,9 +39472,11 @@
 		{
 			"name": "Disarm",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. You can use the Disarm method to attempt to knock an item or weapon from a creature's hand. If you are able to make multiple attacks with the Attack action, this method replaces one of them. The target must be within your reach and be holding an item (either carried or wielded). The target makes a Strength or Dexterity saving throw against your method DC. On a failure, you deal basic melee damage and the target drops the item in its space. The target has advantage if it is larger than you or holding the item with two or more hands, and a target smaller than you has disadvantage."
 			]
@@ -39474,9 +39484,11 @@
 		{
 			"name": "Grab On",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. While you cannot grapple a creature two or more size categories larger than you, you can grab onto it. By jumping onto its back or climbing up a limb, you can make a Strength or Dexterity saving throw against the creature's method DC to cling to or balance upon its body. On a success, you move into the creature's space and can move upon its body as if it is difficult terrain. While grabbing onto a larger creature, you gain advantage on attack rolls against it. The larger creature may be able to attack you as normal, depending on its limbs or attacks. It can also use an action or replace one of its attacks on its turn to try to dislodge you, such as shaking you loose or bashing you against a wall, forcing you to make a Strength or Dexterity saving throw against its method DC or fall {@condition prone} into the nearest space adjacent to the creature, taking its basic melee damage in the process. If the creature chooses to roll over in order to dislodge you, it becomes {@condition prone}, but you have disadvantage on the saving throw to hang on."
 			]
@@ -39484,9 +39496,11 @@
 		{
 			"name": "Grapple",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. You can use Grapple to grab or wrestle a creature. If you are able to make multiple attacks with the Attack action, this method replaces one of them. You must have at least one free hand to attempt a grapple, your target must be within your reach, and the target must be no more than one size category larger than you. The target makes a Strength or Dexterity saving throw against your method DC. On a failure, you deal basic melee damage and the target becomes {@condition grappled|tgtt} (see Appendix 1: Conditions). In addition to things that end the condition, you can release the target at any time (no action required). Escaping a Grapple. While {@condition grappled|tgtt}, a creature can use its action to attempt to escape. It must succeed on a Strength or Dexterity saving throw against your method DC. Moving a {@condition grappled|tgtt} Creature. When you move, you can drag or carry the {@condition grappled|tgtt} creature with you. When you do so, your Speed is halved, unless the creature's weight is within your carrying capacity and you are not encumbered by bulky items. Freeing a {@condition grappled|tgtt} Creature. You can use Grapple to try to free another {@condition grappled|tgtt} or {@condition restrained|tgtt} creature. The creature grappling or restraining the target makes a Strength saving throw against your method DC. If it fails the saving throw, the {@condition grappled|tgtt} or {@condition restrained|tgtt} creature is freed. Additionally, you may move the freed creature 5 feet in any direction."
 			]
@@ -39494,9 +39508,11 @@
 		{
 			"name": "Shove",
 			"source": "TGTT",
-			"tradition": "BM",
+			"page": 0,
+			"tradition": "Basic Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
 				"{@b Action}. You can use the Shove method to push a creature away. If you are able to make multiple attacks with the Attack action, this method replaces one of them. The target must be within your reach and be no more than one size category larger than you. The target makes a Strength saving throw against your method DC. On a failure, you deal basic melee damage and push the target a number of feet away from you equal to 5 + 5 for every 5 points it failed its saving throw by. You can move the creature in any direction away from you (to the side, forward, or diagonally away). A creature that is shoved off of a precipice is propelled off of whatever it is standing on—it does not receive any saving throw or ability check to grab onto something to avoid falling down below."
 			]
@@ -39504,29 +39520,35 @@
 		{
 			"name": "Taunt",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
-				"{@b Reaction}. Abilities:Charisma You taunt your opponent into attacking out of rage instead of skill. When you are the targeted by a weapon attack, you can use your reaction to taunt your opponent. The target makes a Wisdom saving throw against your method DC. On a failure, it makes the attack at disadvantage, but deals an additional damage die if the attack is successful."
+				"{@b Reaction}. {@i Abilities: Charisma.} You taunt your opponent into attacking out of rage instead of skill. When you are the targeted by a weapon attack, you can use your reaction to taunt your opponent. The target makes a Wisdom saving throw against your method DC. On a failure, it makes the attack at disadvantage, but deals an additional damage die if the attack is successful."
 			]
 		},
 		{
 			"name": "Gain the High Ground",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
-				"{@b Reaction}. Abilities: Dexterity, Wisdom, Intelligence You move higher on a slope, leap onto a table, or otherwise gain height on your opponent. If you are targeted by a melee attack and it misses you, you can move up after it hits or misses you, you can use your reaction to move up to 15 feet, without provoking opportunity attacks, onto a higher surface in range that allows you the benefits of Attacking from Above and the hazards of Pulling from Below. Depending on the arena, the Narrator may rule you can't use this dueling method."
+				"{@b Reaction}. {@i Abilities: Dexterity, Wisdom, Intelligence.} You move higher on a slope, leap onto a table, or otherwise gain height on your opponent. If you are targeted by a melee attack and it misses you, you can move up after it hits or misses you, you can use your reaction to move up to 15 feet, without provoking opportunity attacks, onto a higher surface in range that allows you the benefits of Attacking from Above and the hazards of Pulling from Below. Depending on the arena, the Narrator may rule you can't use this dueling method."
 			]
 		},
 		{
 			"name": "Goad",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction}. When a creature targets you with a melee attack, you can use your reaction to goad it. The creature must succeed on a Wisdom saving throw. On a failed save, it gains a bonus to its attack roll equal to your proficiency bonus, but after the attack, you can move the creature to an unoccupied space of your choice within 10 feet of its current position."
 			]
@@ -39534,59 +39556,71 @@
 		{
 			"name": "Low Blow",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
-				"{@b Action}. Abilities: Intelligence, WisdomYou attempt to catch your opponent off guard by stomping on its toes or or striking at some other vulnerable part of its anatomy. The target makes a Constitution saving throw against your method DC. On a failure, the creature takes your basic melee damage damage and is {@condition slowed|tgtt} until the end of its next turn. At the Narrator's discretion, this dueling method may not be effective against certain creatures, or you may have to succeed at a relevant knowledge check to be aware of a creature's weak points."
+				"{@b Action}. {@i Abilities: Intelligence, Wisdom.} You attempt to catch your opponent off guard by stomping on its toes or or striking at some other vulnerable part of its anatomy. The target makes a Constitution saving throw against your method DC. On a failure, the creature takes your basic melee damage damage and is {@condition slowed|tgtt} until the end of its next turn. At the Narrator's discretion, this dueling method may not be effective against certain creatures, or you may have to succeed at a relevant knowledge check to be aware of a creature's weak points."
 			]
 		},
 		{
 			"name": "Knee Strike",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "bonus action",
 			"entries": [
-				"{@b Bonus Action}. Abilities:Dexterity, Intelligence, WisdomYou precisely strike at your opponent's knees or other load-bearing point. The target makes a Constitution saving throw against your method DC. On a failure, it takes your basic melee damage and its base walking speed is halved until the end of its next turn."
+				"{@b Bonus Action}. {@i Abilities: Dexterity, Intelligence, Wisdom.} You precisely strike at your opponent's knees or other load-bearing point. The target makes a Constitution saving throw against your method DC. On a failure, it takes your basic melee damage and its base walking speed is halved until the end of its next turn."
 			]
 		},
 		{
 			"name": "Blinding Diversion",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "bonus action",
 			"entries": [
-				"{@b Bonus Action}. Abilities: Dexterity, Intelligence, or WisdomYou hamper your enemy's vision by throwing dirt in their face, poking at their eyes, or utilizing some similar tactic. The target makes a Dexterity saving throw against your method DC. On a failure, they are {@condition blinded} until the beginning of their next turn. You must have one free hand to attempt this dueling method."
+				"{@b Bonus Action}. {@i Abilities: Dexterity, Intelligence, or Wisdom.} You hamper your enemy's vision by throwing dirt in their face, poking at their eyes, or utilizing some similar tactic. The target makes a Dexterity saving throw against your method DC. On a failure, they are {@condition blinded} until the beginning of their next turn. You must have one free hand to attempt this dueling method."
 			]
 		},
 		{
 			"name": "Block",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
-				"{@b Reaction}. Abilities:Strength, ConstitutionYou use your weapon, armor, or shield to block an incoming attack. When a creature makes a weapon attack against you but before you know the result of its roll, you can use your reaction to make a saving throw against a DC equal to 8 + the target's attack modifier. On a success, you gain a +2 bonus to your AC against the triggering attack, potentially turning a hit into a miss. On a failure, the attacker rolls an additional damage die for this attack."
+				"{@b Reaction}. {@i Abilities: Strength, Constitution.} You use your weapon, armor, or shield to block an incoming attack. When a creature makes a weapon attack against you but before you know the result of its roll, you can use your reaction to make a saving throw against a DC equal to 8 + the target's attack modifier. On a success, you gain a +2 bonus to your AC against the triggering attack, potentially turning a hit into a miss. On a failure, the attacker rolls an additional damage die for this attack."
 			]
 		},
 		{
 			"name": "Reposition",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "action",
 			"entries": [
-				"{@b Action}. Abilities: Strength, DexterityYou drive your enemy where you want it to go. When you activate this dueling method, you take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. Until the start of your next turn, when you hit the target with a weapon attack, you can move it to an adjacent square of your choice (maximum 3 times). This movement does not provoke an opportunity attack."
+				"{@b Action}. {@i Abilities: Strength, Dexterity.} You drive your enemy where you want it to go. When you activate this dueling method, you take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. Until the start of your next turn, when you hit the target with a weapon attack, you can move it to an adjacent square of your choice (maximum 3 times). This movement does not provoke an opportunity attack."
 			]
 		},
 		{
 			"name": "Center",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction}. When you or your opponent takes an action or bonus action, you can take a moment to consider an opening to exploit. The next time you use a basic method or dueling method, you can use your choice of Intelligence, Wisdom, or Charisma to calculate your Method DC for that method, as well as to qualify for any ability score prerequisites it may have."
 			]
@@ -39594,19 +39628,23 @@
 		{
 			"name": "Deflect",
 			"source": "TGTT",
-			"tradition": "BMD",
+			"page": 0,
+			"tradition": "Dueling Methods",
 			"degree": 1,
 			"staminaCost": 0,
+			"actionType": "reaction",
 			"entries": [
-				"{@b Reaction}. Abilities: Dexterity, WisdomBy intuiting your enemy's movements or through sheer speed, you maneuver an attack away from you. When a creature makes a weapon attack against you but before you know the result of its roll, you can use your reaction to make a saving throw against a DC equal to 8 + the target's attack modifier. On a success, you gain a +3 bonus to your AC against the triggering attack, potentially turning a hit into a miss. On a failure, the attacker rolls an additional damage die on a hit."
+				"{@b Reaction}. {@i Abilities: Dexterity, Wisdom.} By intuiting your enemy's movements or through sheer speed, you maneuver an attack away from you. When a creature makes a weapon attack against you but before you know the result of its roll, you can use your reaction to make a saving throw against a DC equal to 8 + the target's attack modifier. On a success, you gain a +3 bonus to your AC against the triggering attack, potentially turning a hit into a miss. On a failure, the attacker rolls an additional damage die on a hit."
 			]
 		},
 		{
 			"name": "Trusting Stance",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1 Stamina Point)}. Relaxing your mind, you trust your instincts, allowing your psionic energy to guide your actions. When you roll a 9 or less on an attack roll with a starglaive, you may treat that roll as though it were a 10.",
 				"This stance lasts until you are {@condition incapacitated|tgtt} or use a bonus action to end it."
@@ -39616,9 +39654,11 @@
 		{
 			"name": "I Have The High Ground",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction (1 Stamina Point)}. When you have the high ground, you have the advantage. If you are 5 feet or more higher than your foe and they make a melee attack against you while within reach of your starglaive, you can use your reaction to interrupt their attack with an attack of your own. Make a melee attack. This attack takes place before your attacker's attack. Quickdraw (1 point)"
 			]
@@ -39626,9 +39666,11 @@
 		{
 			"name": "Reactive Re-arm",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction (1 Stamina Point)}. When your opponent disarms you, you recall your weapon instantly. If you are disarmed, you can use your reaction to instantly teleport your starglaive back to your hand."
 			]
@@ -39636,9 +39678,11 @@
 		{
 			"name": "Guided Throw",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 2,
 			"staminaCost": 1,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (1 Stamina Point)}. You throw your starglaive at your target, and it returns instantly to your hand. Make a melee weapon attack with a starglaive against a creature within 30 feet. If you have additional attacks granted by Extra Attack, this method replaces only one of them, and you may use the remaining attacks as normal"
 			]
@@ -39646,9 +39690,11 @@
 		{
 			"name": "Pass-Through",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 2,
 			"staminaCost": 2,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (2 Stamina Points)}. You deactivate your blade momentarily just before it would be blocked by your enemy's, and reactivate it to finish the strike. When you make an attack against an enemy with a starglaive or an energy-imbued weapon, you make the attack at advantage using a method to neatly bypass their defence."
 			]
@@ -39656,9 +39702,11 @@
 		{
 			"name": "Imbued Strike",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 2,
 			"staminaCost": 2,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (2 Stamina Points)}. You imbue your strike with additional psychic energy. When you next hit a target with a starglaive before the start of your next turn, you deal an additional {@dice 2d6} psychic damage."
 			]
@@ -39666,9 +39714,11 @@
 		{
 			"name": "Blinding Light",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 2,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. Focusing your mind on your weapon, the illumination from your starglaive intensifies, blinding your foes. Use an action to intensify your starglaive briefly. All creatures within 10 feet of you who can see the light of your starglaive must make a Constitution saving throw. On a failure, they are {@condition blinded} until the end of their next turn."
 			]
@@ -39676,19 +39726,24 @@
 		{
 			"name": "Shielded Stance",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 3,
 			"staminaCost": 1,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1 Stamina Point)}. You stand firm, deflecting incoming missile attacks. While you are wielding a starglaive, you can use your reaction to slice through or block ammunition when you are hit by a ranged weapon attack. When you do so, your AC against ranged attacks is increased by double your Wisdom modifier (including against the triggering attack) until the end of your next turn."
-			]
+			],
+			"isStance": true
 		},
 		{
 			"name": "Earthstrike",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 3,
 			"staminaCost": 2,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (2 Stamina Points)}. You strike the ground with a starglaive maul, causing a psychic shockwave to knock nearby creatures {@condition prone}. Use an action to strike the ground with a starglaive. All creatures within 10 feet of you make a Strength saving throw against your psionics save DC. On a failed save the target is pushed 5 feet and knocked {@condition prone}."
 			]
@@ -39696,9 +39751,11 @@
 		{
 			"name": "Psychic Sunder",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 3,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. Focusing your psychic energy, you strike an object with concentrated force. You make a single attack against an unattended object of size Large or smaller, such as a door, with a starglaive maul. On a hit, the object gains the broken condition. If the object is reinforced, you must instead beat its AC by 4 points or more in order to sunder it."
 			]
@@ -39706,9 +39763,11 @@
 		{
 			"name": "Deflect Missile",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 4,
 			"staminaCost": 1,
+			"actionType": "special",
 			"entries": [
 				"{@b Other (1 Stamina Point)}. You block a missile and direct it back at your attackers. If your Shielded Stance causes a missile to miss you, you can spend 1 stamina to make a thrown attack with it. You make this attack with proficiency, regardless of your weapon proficiencies, and it has a normal range of 20 feet and a long range of 60 feet. If you hit, the missile does the same damage it would normally have done to you if it had hit you. You do not need to spend any action type to deflect a missile as long as you are able to expend stamina points, but the maximum number of missiles you can deflect each round is equal to your proficiency modifier."
 			]
@@ -39716,9 +39775,11 @@
 		{
 			"name": "Reeling Strike",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 4,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. With a gesture, you telekinetically pull a distant foe towards you and strike them with your starglaive. One target you can see or sense within 30 feet makes a Strength saving throw or is pulled towards you until it hits a stationary barrier (e. g. a wall or force field) or is within reach of your melee attacks. If the target ends up within reach of your melee attacks, you immediately take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack."
 			]
@@ -39726,9 +39787,11 @@
 		{
 			"name": "Sever Limb",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 4,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. As an action, you make one melee attack with a starglaive blade or polearm with disadvantage. Your attack ignores the target's damage resistances (but not immunities). On a hit, you sever one of the target's limbs. The target takes an additional {@dice 1d10} psychic damage and gains one level of exhaustion. A limb is not severed if the target is immune to the weapon's damage type or is two or more sizes larger than you."
 			]
@@ -39736,9 +39799,11 @@
 		{
 			"name": "Total Dismemberment",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 5,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. As an action, you make one melee attack with a starglaive blade or polearm against a creature within reach. This attack is made with disadvantage. Your attack ignores the target's damage resistances (but not immunities). On a hit, you sever {@dice 1d4} of the target's limbs. The target takes an additional {@dice 1d10} psychic damage and gains one level of exhaustion for each limb severed. A limb is not severed if the target is immune to the weapon's damage type or is two or more sizes larger than you."
 			]
@@ -39746,9 +39811,11 @@
 		{
 			"name": "Unstoppable Attack",
 			"source": "TGTT",
-			"tradition": "BSG",
+			"page": 0,
+			"tradition": "Blazing Starglaive",
 			"degree": 5,
 			"staminaCost": 3,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (3 Stamina Points)}. Your attacks are ferocious enough that nothing can stop them. Attacks you make with a starglaive bypass immunity to its damage until the start of your next turn."
 			]
@@ -39756,9 +39823,11 @@
 		{
 			"name": "Anticipated Intercept",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction (1 Stamina Point)}. You intuit your enemy's movements and hamper them. When you see a creature start to use its movement, you can use your reaction to move up to your Speed to a square 5 feet from where it started its movement. The creature makes a Wisdom saving throw or its Speed is reduced to 0 for the remainder of its turn."
 			]
@@ -39766,9 +39835,11 @@
 		{
 			"name": "Blind Stance",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1 Stamina Point)}. Even when you can't see, you are able to sense your environment. While in this stance you have blindsight to a range of 30 feet, and you are immune to the {@condition blinded} condition.",
 				"This stance lasts until you are {@condition incapacitated|tgtt} or use a bonus action to end it."
@@ -39778,9 +39849,11 @@
 		{
 			"name": "Gunner's Focus",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 1,
 			"staminaCost": 1,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (1 Stamina Point)}. Bringing a heightened focus to the gunner's seat, you can make a difficult shot seem easy. You make an attack using a vehicle's direct fire or indirect fire weapon with advantage."
 			]
@@ -39788,9 +39861,11 @@
 		{
 			"name": "Always Prepared",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 1,
 			"staminaCost": 2,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (2 Stamina Points)}. You are always looking for the right opportunity. You take the Ready action as a bonus action."
 			]
@@ -39798,9 +39873,11 @@
 		{
 			"name": "Thoughtful Assistance",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 2,
 			"staminaCost": 1,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1 Stamina Point)}. You have a level of awareness and the presence of mind to support an ally in need. You take the {@action Help|TGTT} action."
 			]
@@ -39808,9 +39885,11 @@
 		{
 			"name": "Elusive Maneuvering",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 2,
 			"staminaCost": 0,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1-3 Stamina Points)}. You are ever-present in the moment, allowing you to evade foes with ease. You take the Dash or Disengage action (1 point) or the Dodge action (2 points) as a bonus action."
 			]
@@ -39818,9 +39897,11 @@
 		{
 			"name": "Martial Alacrity",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 2,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. With a little quick thinking on your feet, you can adjust your attack strategy to find additional ways to hit an opponent. When you activate this method, you take the Attack action and make a weapon attack, as well as any additional attacks granted by Extra Attack. Immediately after, you can make two unarmed strikes against the target of your last attack."
 			]
@@ -39828,9 +39909,11 @@
 		{
 			"name": "Calculated Trajectory",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 3,
 			"staminaCost": 1,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction (1 Stamina Point)}. When you make a ranged weapon attack, you can use your reaction to gain a bonus to the attack roll equal to your proficiency bonus. Alternatively, if using a firearm, you can forgo this bonus to ignore half and three-quarters cover."
 			]
@@ -39838,9 +39921,11 @@
 		{
 			"name": "Psychosomatic Encouragement",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 3,
 			"staminaCost": 2,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (2 Stamina Points)}. You can uplift an ally's spirits and boost their endurance. Select a friendly target that can see, hear, feel, or otherwise sense your presence. You impart the target with temporary hit points equal to {@dice 1d6} + your proficiency bonus + your Charisma modifier (minimum 0)."
 			]
@@ -39848,9 +39933,11 @@
 		{
 			"name": "Assess Defenses",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 3,
 			"staminaCost": 3,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (3 Stamina Points)}. A quick scan reveals weaknesses you can exploit. You can use a bonus action to gain advantage on all attack rolls made during an Attack action you take on the same turn."
 			]
@@ -39858,9 +39945,11 @@
 		{
 			"name": "Pilot's Trance Stance",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 4,
 			"staminaCost": 1,
+			"actionType": "bonus action",
 			"entries": [
 				"{@b Bonus Action (1 Stamina Point)}. You put your game face on as you strap into the pilot's seat. While piloting a vehicle:",
 				"This stance lasts until you are {@condition incapacitated|tgtt} or use a bonus action to end it."
@@ -39870,9 +39959,11 @@
 		{
 			"name": "Kinesthetic Geometry",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 4,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. When you take the Attack action, you can make your attacks with thrown weapons. Until the start of your next turn, any weapon you use with the {@itemProperty T|XPHB|thrown} property has its range doubled, you gain a bonus to its attack and damage rolls equal to your proficiency bonus, and if it hits a target, it rebounds back to your hand."
 			]
@@ -39880,9 +39971,11 @@
 		{
 			"name": "Tactical Retreat",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 4,
 			"staminaCost": 3,
+			"actionType": "reaction",
 			"entries": [
 				"{@b Reaction (3 Stamina Points)}. When you realize an expedient exit is needed (perhaps due to the arrival of enemy reinforcements), you can quickly identify the best route and create the space for you and your allies to make a hasty escape. You use your reaction to make a Wisdom (Deception) check opposed by an enemy's passive Perception. On a success, you and allies within 30 feet (or within the same region during a space battle) can take the Disengage action and move up to twice your Speed (or engage your FTL engines) without invoking an opportunity attack."
 			]
@@ -39890,9 +39983,11 @@
 		{
 			"name": "Sympathetic Heart Stop",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 5,
 			"staminaCost": 2,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (2 Stamina Points)}. By first aligning with then clashing violently against the exact rhythm of your opponent's movements, breath, and even heartbeat, your physical touch interrupts their life force. A living creature you touch makes a Dexterity saving throw or takes psychic damage equal to {@dice 6d8} + your Wisdom modifier and is {@condition stunned|tgtt} until the end of your next turn. On a success the creature takes half the damage and is {@condition slowed|tgtt} until the end of your next turn instead of {@condition stunned|tgtt}. A creature immune to being {@condition stunned|tgtt} automatically succeeds on its saving throw. The effort of activating this method drains you and you are {@condition dazed|tgtt} until the end of your next turn."
 			]
@@ -39900,9 +39995,11 @@
 		{
 			"name": "Starfield Vision",
 			"source": "TGTT",
-			"tradition": "MB",
+			"page": 0,
+			"tradition": "Mindful Body",
 			"degree": 5,
 			"staminaCost": 3,
+			"actionType": "action",
 			"entries": [
 				"{@b Action (3 Stamina Points)}. While aboard a capital ship, you can use your action to immediately take one of the ship's system actions. Any attack rolls made as part of this action are made with advantage, and any saving throws forced by it are made with disadvantage. Additionally, until the start of your next turn, you and any allies you communicate with can gain a bonus equal to your proficiency bonus to one saving throw, ability check, or attack roll of their choice."
 			]

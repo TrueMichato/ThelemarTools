@@ -65268,7 +65268,7 @@ class CharacterSheetState {
 	_normalizeCombatTradition (tradition) {
 		if (!tradition) return null;
 
-		const traditionMap = CharacterSheetClassUtils.TRADITION_CODE_TO_NAME;
+		const traditionMap = CharacterSheetClassUtils.TRADITION_ALL_CODE_TO_NAME;
 		const nameToCode = CharacterSheetClassUtils.TRADITION_NAME_TO_CODE;
 
 		if (typeof tradition === "string") {
