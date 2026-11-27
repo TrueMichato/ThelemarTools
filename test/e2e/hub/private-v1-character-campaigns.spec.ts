@@ -1,4 +1,4 @@
-import {allowHubConsoleErrors, expect, test} from "./fixtures";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 import {createCharacterViaWizard, PRESET_FIGHTER} from "../utils/characterBuilder";
@@ -49,7 +49,7 @@ test("Builder adopts the canonical cloud character through a failed roster refre
 		const missingCharacterReads: string[] = [];
 		allowHubConsoleErrors({
 			kind: "console",
-			message: /^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/,
+			message: /^Failed to load resource: the server responded with a status of 503 \((?:Service Unavailable)?\)$/,
 			url: /\/api\/characters(?:\?[^/]*)?$/,
 			reason: "The spec fulfills the first roster refresh after create with a synthetic 503 to prove canonical adoption.",
 		});
@@ -254,6 +254,11 @@ test("stale move completion cannot detach the selected character and terminal de
 			};
 		});
 		const failedLoadPattern = new RegExp(`/api/characters/${selectedCharacter.id}(?:\\?|$)`);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: new RegExp(`/api/characters/${selectedCharacter.id}$`),
+			reason: "The spec fulfills the selected character load with a synthetic 503 to prove the sheet keeps the current character.",
+		}));
 		await player.page.route(failedLoadPattern, async route => {
 			await route.fulfill({
 				status: 503,
@@ -358,6 +363,11 @@ test("stale move completion cannot detach the selected character and terminal de
 			.toBe(selectedCharacter.id);
 		await player.page.evaluate(() => (globalThis as any).charSheet._detachHubRealtime());
 		await otherDevice.deleteCharacterViaApi(selectedCharacter.id);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 404,
+			url: new RegExp(`/api/characters/${selectedCharacter.id}$`),
+			reason: "Another device deletes the open character on purpose; the sheet's terminal delete/read then gets 404 CHARACTER_NOT_FOUND.",
+		}));
 		const deleteOutcome = await player.page.evaluate(async () => {
 			const sheet = (globalThis as any).charSheet;
 			const preCallCharacterId = sheet._currentCharacterId;

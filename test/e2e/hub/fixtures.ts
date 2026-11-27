@@ -2,7 +2,7 @@ import {test as base, type Browser} from "@playwright/test";
 import {beginHubConsoleErrorGate, finishHubConsoleErrorGate, watchHubConsoleErrors} from "./consoleErrorGate";
 
 export {expect} from "@playwright/test";
-export {allowHubConsoleErrors, type HubConsoleErrorAllowance} from "./consoleErrorGate";
+export {allowHubConsoleErrors, hubNetworkFailure, hubResourceFailure, type HubConsoleErrorAllowance} from "./consoleErrorGate";
 
 type BrowserMethodName = "newContext" | "newPage";
 

@@ -1,4 +1,4 @@
-import {expect, test} from "./fixtures";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
@@ -250,6 +250,11 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		}
 		await expect.poll(isTransferStarted, {timeout: 15_000}).toBe(true);
 		await expect(secondDevice.page.locator("#campaign-party-roster")).toContainText("Rowan");
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 401,
+			url: new RegExp(`/api/campaigns/${campaignId}/transfers$`),
+			reason: "The held second-device transfer is released only after its session is revoked, so the BFF answers 401 AUTH_REQUIRED.",
+		}));
 		await player.revokeOtherSession();
 		continueTransfer();
 		expect((await secondDevice.page.request.get("/api/campaigns")).status()).toBe(401);
@@ -257,6 +262,11 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		await secondDevice.page.unroute(`**/api/campaigns/${campaignId}/transfers`);
 
 		await player.gotoCampaign(campaignId);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 404,
+			url: new RegExp(`/api/campaigns/${campaignId}$`),
+			reason: "After the DM removes Rowan, the Hub revalidates Rowan's stored active-campaign selection and the BFF answers 404 so the page clears it.",
+		}));
 		await dm.removeMember({campaignId, displayName: "Rowan Vale"});
 		await player.expectMembershipRevokedWhileOpen({characterName: "Rowan"});
 		expect((await player.page.request.get(`/api/campaigns/${campaignId}`)).status()).toBe(404);

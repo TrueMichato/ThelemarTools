@@ -1,4 +1,4 @@
-import {expect, test} from "./fixtures";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import type {BrowserContext, Route} from "@playwright/test";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
 
@@ -103,6 +103,11 @@ test("recipient accepts and rejects incoming transfers on the open Character She
 				body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}}),
 			});
 		};
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: new RegExp(`/api/campaigns/${campaignId}/transfers/[^/?#]+/resolve$`),
+			reason: "The spec commits the acceptance and then replaces its response with a synthetic 503 to prove lost-response recovery.",
+		}));
 		await target.page.route(resolveUrl, loseCommittedResponse);
 		try {
 			const notice = target.page.locator("[data-charsheet-incoming-transfers]");

@@ -1,5 +1,5 @@
 import {expect, type Locator, Page, Request, Route} from "@playwright/test";
-import {watchHubConsoleErrors} from "../hub/consoleErrorGate";
+import {allowHubConsoleErrors, hubNetworkFailure, hubResourceFailure, watchHubConsoleErrors} from "../hub/consoleErrorGate";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
 
@@ -58,6 +58,28 @@ type MultiTargetSheetFixtureHost = Window & {charSheet?: {
 		} | null;
 	};
 }};
+
+const HUB_API_URL = /^https?:\/\/[^/]+\/api\//;
+
+function escapeRegExp (text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getCampaignApiUrl (campaignId: string, suffix: string): RegExp {
+	return new RegExp(`/api/campaigns/${escapeRegExp(campaignId)}${suffix}$`);
+}
+
+function allowContentPolicyCopyRejection (): void {
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 409,
+		url: /\/api\/characters$/,
+		reason: "The cloud copy deliberately uses content the campaign policy rejects; the BFF answers 409 CONTENT_POLICY_VIOLATION.",
+	}));
+}
+
+function allowOfflineHubRequests (reason: string): void {
+	allowHubConsoleErrors(hubNetworkFailure({error: "ERR_INTERNET_DISCONNECTED", url: HUB_API_URL, reason}));
+}
 
 export class HubCampaignPage {
 	readonly page: Page;
@@ -156,6 +178,13 @@ export class HubCampaignPage {
 			})();
 			return inFlight;
 		};
+		if (isUnavailable) {
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 503,
+				url: /\/api\/account\/sessions$/,
+				reason: "holdAccountSessionRendering({isUnavailable: true}) fulfills the device-session read with a synthetic 503.",
+			}));
+		}
 		await this.page.route("**/api/account/sessions", handler);
 		return {
 			blocked,
@@ -332,6 +361,7 @@ export class HubCampaignPage {
 		await this.gotoCampaign(campaignId);
 		const campaignName = await this.page.locator("#campaign-name").textContent();
 		try {
+			allowOfflineHubRequests("expectOfflineReconnectPosture takes the campaign page offline on purpose.");
 			await this.page.context().setOffline(true);
 			await expect(this.page.locator("#campaign-connection-status")).toHaveText("Offline · shown data may be stale");
 			await expect(this.page.locator("#hub-error")).toContainText("changes cannot be saved until the connection returns");
@@ -476,6 +506,11 @@ export class HubCampaignPage {
 			if (response.status() !== 429 || attempt === 1) {
 				throw new Error(`Campaign creation failed with HTTP ${response.status()}.`);
 			}
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 429,
+				url: /\/api\/campaigns$/,
+				reason: "The suite creates many campaigns quickly; createCampaign absorbs the server's creation rate limit by waiting Retry-After and resubmitting.",
+			}));
 			const retryAfterSeconds = Number(response.headers()["retry-after"]);
 			if (!Number.isInteger(retryAfterSeconds) || retryAfterSeconds < 1 || retryAfterSeconds > 60) {
 				throw new Error(`Campaign creation returned an invalid Retry-After value: ${response.headers()["retry-after"] || "<missing>"}.`);
@@ -605,6 +640,7 @@ export class HubCampaignPage {
 
 		await this.page.locator("[data-campaign-rule-control='tgtt.critical-rolls']").uncheck();
 		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Thelemar critical rolls");
+		allowOfflineHubRequests("expectRulesPolicySelectionJourney takes the rules editor offline on purpose.");
 		await this.page.context().setOffline(true);
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Offline");
 		await expect(this.page.locator("#campaign-rules-activate")).toBeDisabled();
@@ -627,6 +663,11 @@ export class HubCampaignPage {
 			data: {policy: externalPolicy, expectedActiveRulesVersionId: active.id},
 		});
 		expect(externalPublish.status()).toBe(201);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: getCampaignApiUrl(campaignId, "/rules-policy"),
+			reason: "expectRulesPolicySelectionJourney publishes an external rules version first, so activating the stale draft is refused with 409.",
+		}));
 
 		await this.page.locator("[data-campaign-rule-control='tgtt.critical-rolls']").uncheck();
 		await this.page.locator("#campaign-rules-activate").click();
@@ -793,6 +834,7 @@ export class HubCampaignPage {
 		});
 		await this.page.locator("#charsheet-campaign button[aria-controls='charsheet-campaign-panel']").click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		allowContentPolicyCopyRejection();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
 		for (const text of expectedText) await expect(rejection).toContainText(text, {timeout: 30_000});
@@ -1169,6 +1211,7 @@ export class HubCampaignPage {
 		await expect(toggle).toHaveText("Add to campaign");
 		await toggle.click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		allowContentPolicyCopyRejection();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
 		await expect(rejection).toContainText("The campaign can't accept some of this character's content");
@@ -1460,6 +1503,11 @@ export class HubCampaignPage {
 	}
 
 	async attemptPreparedCharacterMoveExpectingLeaseRefusal (): Promise<void> {
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: /\/api\/characters\/[^/?#]+\/move$/,
+			reason: "Another device holds the lease on purpose, so the BFF refuses the move with 409 CHARACTER_LEASE_CONFLICT.",
+		}));
 		const panel = this.page.locator("#charsheet-campaign-panel");
 		await panel.getByLabel("I understand that this moves the character instead of creating a copy.").check();
 		await panel.locator("button", {hasText: "Move character"}).click();
@@ -1936,6 +1984,7 @@ export class HubCampaignPage {
 	}
 
 	async rollInitiativeOfflineForHistory (): Promise<void> {
+		allowOfflineHubRequests("rollInitiativeOfflineForHistory rolls while offline on purpose.");
 		await this.page.context().setOffline(true);
 		await this.page.locator("#charsheet-box-initiative").click();
 		await expect(this.page.locator(".charsheet__roll-history-entry[data-roll-sync-state='unsynced']")).toHaveCount(1);
@@ -2660,6 +2709,7 @@ export class HubCampaignPage {
 			await this.openCharacterSheet({campaignId, characterId, name});
 		}
 		await this.waitForCharacterRealtimeLive();
+		allowOfflineHubRequests("editCharacterHpWhileOffline edits the sheet while offline on purpose.");
 		await this.page.context().setOffline(true);
 		await this.page.locator("#charsheet-ipt-hp-current").fill(`${hp}`);
 		await this.page.locator("#charsheet-ipt-hp-current").blur();
@@ -2909,6 +2959,11 @@ export class HubCampaignPage {
 		const idempotencyKeys: string[] = [];
 		const requestBodies: string[] = [];
 		let attempt = 0;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/item-awards"),
+			reason: "awardCatalogItems commits the first award, then replaces its response with a synthetic 503 to prove recovery without resubmission.",
+		}));
 		await this.page.route(requestUrl, async route => {
 			idempotencyKeys.push(route.request().headers()["idempotency-key"]);
 			requestBodies.push(JSON.stringify(route.request().postDataJSON()));
@@ -3046,6 +3101,11 @@ export class HubCampaignPage {
 			await helper.openCampaignWorkbench();
 			const apiUrl = "**/api/**";
 			let intercepted = false;
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 426,
+				url: getCampaignApiUrl(campaignId, "/actions"),
+				reason: "expectProtocolUpgradeRecovery answers the action proposal with a synthetic 426 PROTOCOL_UPDATE_REQUIRED.",
+			}));
 			await page.route(apiUrl, async route => {
 				const request = route.request();
 				if (request.method() !== "POST" || !request.url().endsWith(`/api/campaigns/${campaignId}/actions`)) return route.continue();
@@ -3080,6 +3140,11 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-action-type").selectOption("spell_slot_spend");
 		await this.page.locator("#campaign-action-slot-level").selectOption(`${level}`);
 		await this.page.locator("#campaign-action-slot-amount").fill(`${amount}`);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: getCampaignApiUrl(campaignId, "/actions"),
+			reason: "expectInsufficientSpellSlotSpend spends more slots than the character has, so the BFF refuses the action with 409.",
+		}));
 		await this.page.locator("#campaign-action-form button[type='submit']").click();
 		await expect(this.page.locator("#hub-error")).toContainText("no longer has enough of that resource");
 	}
@@ -3182,6 +3247,11 @@ export class HubCampaignPage {
 		const proposalPath = `/api/campaigns/${campaignId}/transfers`;
 		const resolutionPathPrefix = `${proposalPath}/`;
 		const proposalMatcher = `**${proposalPath}`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/transfers"),
+			reason: "submitAuthoritativeItemTransfer commits the first proposal, then replaces its response with a synthetic 503 to prove an exact retry.",
+		}));
 		const proposalBodies: string[] = [];
 		const proposalKeys: Array<string | undefined> = [];
 		let proposalAttempts = 0;
@@ -3313,6 +3383,11 @@ export class HubCampaignPage {
 
 		const transferMatcher = `**/api/campaigns/${campaignId}/transfers`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "This transfer-recovery helper fails party-stash refreshes with a synthetic 503 on purpose.",
+		}));
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
@@ -3390,6 +3465,11 @@ export class HubCampaignPage {
 
 		const transferMatcher = `**/api/campaigns/${campaignId}/transfers`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "This transfer-recovery helper fails party-stash refreshes with a synthetic 503 on purpose.",
+		}));
 		let transferRequestCount = 0;
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
@@ -3665,6 +3745,18 @@ export class HubCampaignPage {
 
 		const resolveMatcher = `**/api/campaigns/${campaignId}/transfers/*/resolve`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/party-inventory"),
+				reason: "This transfer-resolution helper fails the post-resolution party-stash refresh with a synthetic 503 on purpose.",
+			}),
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/transfers/[^/?#]+/resolve"),
+				reason: "This transfer-resolution helper may replace the committed resolution response with a synthetic 503 on purpose.",
+			}),
+		);
 		const idempotencyKeys: string[] = [];
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
@@ -3721,6 +3813,18 @@ export class HubCampaignPage {
 
 		const resolveMatcher = `**/api/campaigns/${campaignId}/transfers/*/resolve`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/party-inventory"),
+				reason: "This transfer-resolution helper fails the post-resolution party-stash refresh with a synthetic 503 on purpose.",
+			}),
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/transfers/[^/?#]+/resolve"),
+				reason: "This transfer-resolution helper may replace the committed resolution response with a synthetic 503 on purpose.",
+			}),
+		);
 		const idempotencyKeys: string[] = [];
 		const resolutionBodies: string[] = [];
 		let attempt = 0;
@@ -3931,6 +4035,11 @@ export class HubCampaignPage {
 			const path = new URL(request.url()).pathname;
 			if (request.method() !== "GET" && /\/(?:transfers|item-awards)(?:\/|$)/.test(path)) mutations.push(path);
 		};
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "expectInventoryWorkspaceInitialReadRetry fails the first stash read with a synthetic 503 on purpose.",
+		}));
 		const failRead = (route: Route) => shouldFail
 			? route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}})})
 			: route.continue();
