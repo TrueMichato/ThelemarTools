@@ -46,6 +46,7 @@ import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
 	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
+	isRulesVersionPeerTargetingEnabled,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
 } from "./campaign-content.js";
@@ -2861,6 +2862,18 @@ export class PostgresHubStore {
 		return membership;
 	}
 
+	/** DM/co-DM peer-targeting switch of a campaign's active rules version (absent setting means On). */
+	async _pIsCampaignPeerTargetingPolicyEnabled ({client, rulesVersionId}) {
+		if (!rulesVersionId) return false;
+		const result = await client.query(`
+			SELECT schema_version, rules
+			FROM hub.rules_versions
+			WHERE id = $1
+		`, [rulesVersionId]);
+		const row = result.rows[0];
+		return isRulesVersionPeerTargetingEnabled(row ? {schemaVersion: row.schema_version, rules: row.rules} : null);
+	}
+
 	async _pLockSemanticMemberships ({client, campaignId, accountIds}) {
 		const unique = [...new Set(accountIds.filter(Boolean))].sort();
 		const result = await client.query(`
@@ -4099,12 +4112,14 @@ export class PostgresHubStore {
 				peerSourceCosts: getPeerSourceCostsCampaignCapability({
 					isEnabled: row.campaign_status === "active"
 						&& Boolean(row.rules_id)
-						&& this._isPeerSourceCostsEnabled(campaignId),
+						&& this._isPeerSourceCostsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled({schemaVersion: row.rules_schema_version, rules: row.rules}),
 				}),
 				multiTargetOperations: getMultiTargetOperationsCampaignCapability({
 					isEnabled: row.campaign_status === "active"
 						&& Boolean(row.rules_id)
-						&& this._isMultiTargetOperationsEnabled(campaignId),
+						&& this._isMultiTargetOperationsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled({schemaVersion: row.rules_schema_version, rules: row.rules}),
 				}),
 			},
 		};
@@ -6443,18 +6458,12 @@ export class PostgresHubStore {
 			if (isCostBearing && !isPeerSourceCostsProtocolVersion(protocolVersion)) {
 				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 4 or newer is required.`, {status: 426});
 			}
-			if (isCostBearing && (
-				contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
-				|| !this._isPeerSourceCostsEnabled(campaignId)
-			)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
-			if (!isCostBearing && contractVersion != null) {
-				throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
-			}
 			const contextResult = await client.query(`
 				SELECT
 					r.id AS rules_id,
 					r.version AS rules_version,
 					r.schema_version AS rules_schema_version,
+					r.rules,
 					b.id AS brew_id,
 					b.version AS brew_version,
 					b.content_hash
@@ -6464,6 +6473,16 @@ export class PostgresHubStore {
 				WHERE c.id = $1
 			`, [campaignId]);
 			const contextRow = contextResult.rows[0];
+			if (isCostBearing && (
+				contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
+				|| !this._isPeerSourceCostsEnabled(campaignId)
+				|| !isRulesVersionPeerTargetingEnabled(contextRow.rules_id
+					? {schemaVersion: contextRow.rules_schema_version, rules: contextRow.rules}
+					: null)
+			)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
+			if (!isCostBearing && contractVersion != null) {
+				throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
+			}
 			const rulesPin = isCostBearing ? getPeerSourceCostsRulesPin({
 				rulesVersion: contextRow.rules_id
 					? {
@@ -6668,7 +6687,10 @@ export class PostgresHubStore {
 				throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 			}
 			const campaign = campaignResult.rows[0];
-			if (!this._isMultiTargetOperationsEnabled(args.campaignId)) {
+			if (
+				!this._isMultiTargetOperationsEnabled(args.campaignId)
+				|| !(await this._pIsCampaignPeerTargetingPolicyEnabled({client, rulesVersionId: campaign.active_rules_version_id}))
+			) {
 				throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Multi-target operations are unavailable.`, {status: 409});
 			}
 			const memberships = await this._pLockSemanticMemberships({
@@ -7491,6 +7513,7 @@ export class PostgresHubStore {
 						r.id AS rules_id,
 						r.version AS rules_version,
 						r.schema_version AS rules_schema_version,
+						r.rules,
 						b.id AS brew_id,
 						b.version AS brew_version,
 						b.content_hash
@@ -7519,6 +7542,9 @@ export class PostgresHubStore {
 					!privateFailureCode
 					&& (
 						!this._isMultiTargetOperationsEnabled(args.campaignId)
+						|| !isRulesVersionPeerTargetingEnabled(context.rules_id
+							? {schemaVersion: context.rules_schema_version, rules: context.rules}
+							: null)
 						|| operation.templateRegistryVersion !== MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION
 						|| !isCanonicalEqual(operation.rulesPin, currentPin)
 					)
@@ -9091,6 +9117,7 @@ export class PostgresHubStore {
 							r.id AS rules_id,
 							r.version AS rules_version,
 							r.schema_version AS rules_schema_version,
+							r.rules,
 							b.id AS brew_id,
 							b.version AS brew_version,
 							b.content_hash
@@ -9119,7 +9146,10 @@ export class PostgresHubStore {
 					if (!isPeerSourceCostsPinCurrent({
 						operation,
 						rulesPin: currentPin,
-						isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId),
+						isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId)
+							&& isRulesVersionPeerTargetingEnabled(context.rules_id
+								? {schemaVersion: context.rules_schema_version, rules: context.rules}
+								: null),
 					})) privateFailureCode = "POLICY_VERSION_STALE";
 				}
 				if (!privateFailureCode && operation.sourceCost) {
