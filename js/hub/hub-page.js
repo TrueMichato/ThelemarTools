@@ -2006,7 +2006,6 @@ async function pInitHubIndex ({session}) {
 	// context or brew fetch) and cleared if the campaign was archived or access was lost.
 	// eslint-disable-next-line no-console
 	await activeCampaign.pResolve({trigger: "startup", session});
-	await pRenderActiveCampaignSwitcher();
 	const accountAction = new URLSearchParams(window.location.search).get("accountAction");
 	document.getElementById("hub-cancel-deletion")?.addEventListener("click", async event => {
 		const button = event.currentTarget;
@@ -2046,6 +2045,9 @@ async function pInitHubIndex ({session}) {
 		}
 		return;
 	}
+	// A deletion-pending account is refused every campaign read (423), so only an active account gets the
+	// campaign switcher and its roster request.
+	await pRenderActiveCampaignSwitcher();
 	setHidden(document.getElementById("hub-account-active"), false);
 	setHidden(document.getElementById("hub-account-deletion-pending"), true);
 	const [campaigns, characters] = await Promise.all([

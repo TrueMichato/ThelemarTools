@@ -88,6 +88,15 @@ describe("campaign hub pages", () => {
 		for (const id of ["campaign-invite-list", "campaign-leave"]) expect(campaignHtml).toContain(`id="${id}"`);
 	});
 
+	it("does not list campaigns for a deletion-pending account, which the BFF refuses with 423", () => {
+		const source = read("js/hub/hub-page.js");
+		const indexInit = source.slice(source.indexOf("async function pInitHubIndex"));
+		const deletionPendingIx = indexInit.indexOf("if (session.account.status === \"deletion_requested\")");
+		const switcherIx = indexInit.indexOf("await pRenderActiveCampaignSwitcher();");
+		expect(deletionPendingIx).toBeGreaterThan(-1);
+		expect(switcherIx).toBeGreaterThan(deletionPendingIx);
+	});
+
 	it("keeps account mutation controls inactive until listeners are bound and restores callback focus afterward", () => {
 		const source = read("js/hub/hub-page.js");
 		const init = source.slice(source.indexOf("async function pInitHubIndex"), source.indexOf("async function pInitCampaign"));
