@@ -340,7 +340,10 @@ a reviewed descriptor. Held A5 maps only PHB/XPHB Mass Healing Word through the 
 six-candidate ceiling and minimum standard slot 3; the generic fixture ceiling stays eight. Shared
 `hub-healing-word-spells.js` supplies static edition/slot/count/table-boundary descriptors used by browser and
 server. Healing Word uses the existing singular manual-consent flow. Neither capability default nor enrollment
-changes. Range/sight, bonus-action/verbal eligibility and PHB undead/construct applicability are explicitly
+changes. Group 1 adds `hub-reviewed-peer-spells.js` for PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi,
+caps 6 / XPHB Prayer 5), Heal (singular HP only) and Lesser/Greater Restoration (singular; a "Choose Effect" picker
+lists only the representable conditions and shows unsupported options as text). `loadFromJson()` prunes condition
+active states whose condition a Hub `condition.remove` deleted. Range/sight, bonus-action/verbal eligibility and PHB undead/construct applicability are explicitly
 table-adjudicated, not inferred from consent/privacy. A reviewed descriptor freezes opaque candidates without local cost;
 fresh outgoing/detail drives per-character response status and source subset finalization. Source-owned candidates
 are auto-approved only for this new workflow, not singular Cure Wounds or Healing Word. Account-wide incoming cards resolve exact

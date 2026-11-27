@@ -129,6 +129,17 @@ Missing, malformed, unknown, incompatible, or timed-out evidence, or a failed qu
 service isolated with the database and evidence preserved. Never start r11f after protocol-6 history is
 possible, never down-migrate, and do not treat a same-image restart as a predecessor-binary recovery drill.
 
+**Group 1 reviewed peer spells.** A candidate that adds the Group 1 templates (Prayer of Healing, Mass Cure
+Wounds, Heal, Lesser/Greater Restoration; [API reference](../api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration))
+keeps registry versions `peer-effects-v1` / `multi-target-effects-v1`, protocol 6 and migration 0014, and leaves
+the B manifest contract (`deploy/hub/release-helper.py`) and the recovery preflight
+(`server/scripts/check-recovery-compatibility.mjs`) unchanged. Those still name only the CW/HW/MHW/LoH set. Until
+any Group 1 history row exists, recovery to such a B is unaffected. After one does, the preflight classifies a
+singular Group 1 row as `UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY` and a Prayer of Healing / Mass Cure Wounds
+operation as `UNSUPPORTED_MULTI_TARGET_SOURCE_HISTORY`, so `recover_to_qualified_fallback` fails closed with
+`recovery_fallback_result=history-incompatible` and keeps the service isolated; it does not start B. Restoring
+fallback after that point requires a newly qualified B whose manifest and preflight include the Group 1 contract.
+
 After B is healthy, release automation binds a mode-0600 active-fallback record to B's annotated source tag,
 exact application and operations image IDs, resolved campaign/provider configuration, and the release engine
 that performed recovery. It restores the checkout to that preserved control-engine commit while B remains the

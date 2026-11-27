@@ -43,7 +43,7 @@ rather than inferring deployment or enablement from merged code.
 | **active** | Wave A first delivery — M14 schema 14 | A0-A6 engineering/review/integration/publication completed at `4d9a7220`; exact-source four-job CI passed with one Cure Wounds retry caveat. The decision owner selected protocol-6/schema-0014 A7 plus E; B source is now selected at `2c03c17a`, but remains unqualified and is not a regression hedge. Corrected E/M local evidence is recorded below; corrected exact-source publication and serial CI are approved but not yet run. Images and operational gates remain open. A7 release/migrations 0010-0014 remain separately gated; campaign enrollment and hands-on acceptance follow verified deployment and remain separately gated. #285 merged; #286-#288 remain historical open drafts awaiting disposition. Other approved program work remains active or sequenced for later delivery, not cancelled. |
 | **active** | V2-T4 party inventory, carry, and item awards | Player stash/direct-transfer and DM atomic-award slices are implemented, with shared carry summaries and enforced carry/content boundaries; broader unified party/DM inventory UX remains |
 | **active** | V2-T6 campaign policy | Source/species/edition and carry/encumbrance enforcement are implemented; `tgtt.enabled`, exhaustion, jumping, linguistics, and critical-roll behavior remain Advisory |
-| **active** | V2-T7 player targeting | The one-player PHB/XPHB Cure Wounds slice is implemented; broader spells, abilities, resources, party/multi-target, and NPC/monster targeting remain |
+| **active** | V2-T7 player targeting | The one-player PHB/XPHB Cure Wounds slice is implemented; Group 1 (Prayer of Healing, Mass Cure Wounds, Heal, Lesser/Greater Restoration, representable subsets only) is implemented locally; broader spells, abilities, resources, and NPC/monster targeting remain |
 | **active** | Wave A3/A4/A5 healing workflow | [ADR 0020](adr/0020-consented-multi-target-operations.md), protocol-6 authority, A4 shared Sheet workflow and A5 PHB/XPHB HW/MHW plus XPHB heal-only Lay on Hands are reviewed and published. Table-adjudicated rules, exact source/pool identity and no-op privacy remain unchanged. New capability is default-off and not deployed; the r11f waiver is not new-capability smoke or private-launch GO. |
 | **active** | 2026-11-26 play-test fixes — integration candidate | Healing, character-onboarding (GD-FIND-004/011/015) and Sheet refresh-churn fixes are merged on `truemichato-hub-playtest-fixes-integration`, a release candidate on top of `hub-staging-2026-10-30-r12` at `3867e67049ca204898788a09c833bba96011ef2b` (protocol 6, schema `0014` unchanged). Not tagged, released or deployed; exact-source CI, release and physical retest remain. See the [backlog](game-day-backlog.md#current-boundary). |
 | **active** | Remaining V2 scope | V2-T3 still requires broader Character Sheet effect implementation and enablement; the remaining T4/T7 scope and V2-T8 participant-level provider verification retain their own acceptance gates |
@@ -576,6 +576,12 @@ defaults and live-delivery gates are unchanged. The completed engineering sequen
 3. **A3:** normalized migration 0011, additive recovery-index migration 0012, validator-repair migration 0013, and server state machine implemented default-off, after A2's migration 0010.
 4. **A4:** Character Sheet proposal/response/finalization UX and per-leg reconciliation.
 5. **A5:** Healing Word, Mass Healing Word and XPHB heal-only Lay on Hands templates.
+6. **Group 1 (user-approved 2026-11-27, local, not reviewed or deployed):** PHB/XPHB Prayer of Healing and Mass
+   Cure Wounds (multi-target), Heal (HP only) and Lesser/Greater Restoration (`condition.remove` of one listed
+   condition). Same kinds, protocol 6, migration 0014 and registry versions. Disease cure, Greater Restoration
+   exhaustion/curse/ability-score/HP-maximum options, Heal's condition endings, and XPHB Prayer's Short Rest and
+   once-per-Long-Rest limit are **not implemented**; see the
+   [API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration).
 
 NPC/monster targets, arbitrary prose, damage combat resolution, offline writes, repeated partial commits,
 per-target costs, and post-proposal target additions remain deferred. A0's PR merged and reviewed descendants
