@@ -3,6 +3,9 @@
 > **Status:** D0 research record for the rule-authority programme (game-day backlog row D0-D5). It describes
 > code, not intent, and changes no behavior.
 > **Last verified:** 2026-11-27 against base `15027ab1df73cdfe9907d6a69325c36432cd7209`
+> **D1 update (2026-11-27):** the [production reachability](#production-reachability) section and the
+> [D1 status](#d1-status) table were added. Line numbers in the body still refer to the D0 base. D1 changes
+> are described in the status table.
 
 This record lists every entry in `CAMPAIGN_RULES_CATALOG` (`js/hub/hub-campaign-rules.js`). For each one it shows
 where the rule is configured, calculated, mutated and rolled, and what the Hub actually enforces. Line numbers are
@@ -45,6 +48,36 @@ server (`server/src/`).
 
 The JT uses none of these rules. It is system-neutral and computes its own skill bonus
 (`js/dmscreen/dmscreen-journeytracker-consts.js:746-758`) and its own raw nat-20/nat-1 classification (`:556-568`).
+
+## Production reachability
+
+"Hub status" in the summary table describes what the code **implements**. What a production campaign can reach
+depends on server configuration. Production does **not** set `HUB_CAMPAIGN_RULES_POLICY_ENABLED`, which the
+coordinator verified on the live host:
+
+- `isCampaignRulesPolicyEnabled` is `false` (`server/src/index.js:91`).
+- The server does not advertise `campaign.rules_policy.v1` (`server/src/app.js:764`).
+- The schema-v2 policy catalog and publication routes are not registered (`server/src/app.js:2702`).
+
+The effects in production:
+
+- Campaign owners can create and activate only **schema-v1 (legacy) rules versions**, through the legacy form or
+  API. Browsers apply these as a legacy overlay with no compatibility check.
+- **No rule is server-enforced in production.** The carry/encumbrance fence runs only for schema-v2 rules
+  versions (`assertCampaignRuleWriteFence`, `server/src/campaign-rule-authority.js:34`). Content rules exist only
+  in schema v2.
+
+| Rule | Implemented status | Reachable in current production config |
+|---|---|---|
+| `tgtt.enabled` | Advisory | Advisory (legacy v1 overlay) |
+| `rules.exhaustion.system` | Advisory | Advisory (legacy v1 overlay; may be `thelemar` with TGTT off, see D0-F1) |
+| `tgtt.carry-weight`, `tgtt.encumbrance-tiers` | Enforced (v2 fence) | **Advisory only**: no v2 version can be published, so the fence never runs |
+| `tgtt.jumping`, `tgtt.linguistics-bonus`, `tgtt.critical-rolls` | Advisory | Advisory (legacy v1 overlay) |
+| `content.*` | Enforced (v2 only) | **Unavailable**: no schema-v1 equivalent |
+
+Per surface: the Sheet, PT and DM hub controller consume the v1 overlay in production. The schema-v2 policy
+editor, strict compatibility validation at publication, rollback of v2 versions and the BFF carry fence are
+implemented and tested, but they are not reachable until the capability is enabled.
 
 ## How settings are configured and overlaid
 
@@ -244,6 +277,20 @@ or bumps the evaluator version, an older browser sees a non-closed decision, and
   context (`dmscreen-hub-controller.js:571`, `:580`). The Party Tracker then silently uses the DM's local settings
   (D0-F12).
 
+**After D1** the DM Screen also fails closed, and says so:
+
+- The controller clears the context when a `rulesVersion` exists but no overlay can be built
+  (`dmscreen-hub-controller.js` `_pRefreshCampaignContext`). It does the same on a rules-version mismatch or a
+  refresh failure for the current generation.
+- In all three cases it reports `rules: "unavailable"` through the existing Board hub status event and shows a
+  "Campaign rules unavailable — refresh or update this page" pill.
+- The PT shows a matching notice above the roster and in its settings modal. It names the local workspace
+  settings it falls back to.
+- Generation fencing, reconnect and teardown are unchanged: the state resets to `null` on detach.
+- Closed compatibility is kept. D1 adds no `ruleDecision`, `rulesVersion` or setting key and does not bump
+  `CAMPAIGN_RULE_EVALUATOR_VERSION`. Configured-vs-effective explanations are computed in the browser from the
+  existing envelope.
+
 ## Test coverage for DM Screen surfaces
 
 - `test/jest/dmscreen/PartyTrackerCampaignRules.test.js`: overlay layering for schema v1, and the schema-v2
@@ -257,6 +304,15 @@ or bumps the evaluator version, an older browser sees a non-closed decision, and
 - `test/e2e/hub/private-v1*.spec.ts`: production-stack DM Screen journeys.
 
 No test covers PT jump, linguistics or exhaustion formulas, or compares them with the Sheet.
+
+D1 adds:
+
+- `test/jest/hub/HubCampaignRuleExplanation.test.js`: the shared gate helpers; configured vs effective rows for
+  schema v1 and v2; the inert, legacy-ungated and unavailable states; an explicit boolean master on every overlay.
+- In `PartyTrackerCampaignRules.test.js`: read-only campaign settings for any installed overlay (including v1
+  without a decision); `2014` and legacy `standard` exhaustion mapping; the explicit unavailable state. The
+  existing non-persistence test still passes.
+- In `DmScreenHubController.test.js`: the controller fails closed and reports unavailable rules.
 
 ## Findings
 
@@ -277,6 +333,33 @@ No test covers PT jump, linguistics or exhaustion formulas, or compares them wit
 | D0-F13 | Low | The PT modal treats rules as campaign-managed only when `status === "compliant"`. A schema-v1 context without a decision applies the overlay, but the controls stay enabled. Edits change only the merged copy: they are neither saved nor kept after the next context. | `dmscreen-partytracker.js:81-84`, `:525`, `:609` | D1 |
 | D0-F14 | Low (docs; fixed in D0) | ADR 0015 said "six" settings (there are seven, including encumbrance tiers). It also said contradictory combinations fail activation (only strict schema-v2 publication rejects them) and implied no duplicate formulas exist (the PT and PDF duplicate them). The enforcement doc said schema v2 requires protocol 4 (4-6 are accepted) and listed "DM projection" as an effective surface without qualification. | `campaign-content.js:22-24`; `hub-campaign-rule-evaluator.js:427-428`; this record | D0 (this change) |
 | D0-F15 | Low | No test proves Sheet/PT parity for exhaustion, jumping or linguistics. The only PT overlay test uses schema v1 and checks exhaustion layering, not values. | Test coverage section above | D1-D4 (each slice adds its parity tests) |
+
+## D1 status
+
+D1 builds a configured-vs-effective substrate without changing the wire contract:
+
+- **Shared pure helpers** in `js/hub/hub-campaign-rules.js`: `TGTT_SUBRULE_SETTING_KEYS`,
+  `EXHAUSTION_RULE_SYSTEMS`, `isTgttMasterEnabled`, `isTgttSubruleEffective` and
+  `normalizeExhaustionRulesSetting`. The evaluator force-off loop and the PT DC calculator crit gate use them.
+- **A client-only explanation layer**, `js/hub/hub-campaign-rule-explanation.js`.
+  `getCampaignRuleSettingExplanations(rulesVersion)` returns one row per setting with `configured`, `effective`,
+  `state` (`applied`, `inert` or `legacyUngated`) and `reason`, or `status: "unavailable"`.
+- The server does not import the explanation module, and evaluator output is unchanged.
+
+| Finding | Status after D1 | Notes |
+|---|---|---|
+| D0-F1 | **Preserved and made explicit** (decision recorded in ADR 0015) | Legacy schema-v1 rules with TGTT off and `thelemar` exhaustion still apply Thelemar exhaustion in production. The explanation marks the exhaustion row `legacyUngated` with a "republish to choose explicitly" reason. The PT settings modal shows it. Strict schema-v2 publication still rejects the combination. Changing effective exhaustion semantics is left to D4. |
+| D0-F3 | **Fixed** | The PT exhaustion select uses catalog values (`thelemar`, `2024`, `2014`, labelled "Standard (2014)"). Saved workspaces with legacy `standard` load as `2014` (`deserializeSettings`). Calculations treat both values identically, so behavior is unchanged. A campaign `2014` now displays correctly. |
+| D0-F4 | **Fixed for the campaign case; Sheet adoption pending** | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it (`isMissingMasterOn: false`, keeping the local PT default of TGTT off). The Sheet should adopt it with `isMissingMasterOn: true`; D1 did not edit `charactersheet.js`. Local, non-campaign defaults are unchanged and documented on the helper. |
+| D0-F5 | Open | Defaults still differ outside campaigns (D4). |
+| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. |
+| D0-F12 | **Fixed (DM Screen fails closed and explicit)** | See [Protocol and compatibility paths](#protocol-and-compatibility-paths). No wire keys were added and the evaluator version is unchanged. |
+| D0-F13 | **Fixed** | Any installed overlay (schema v1 without a decision included) makes the governed PT controls read-only. The modal lists each campaign setting with its effective value, the configured value when it differs, and the reason. |
+| D0-F15 | Partly addressed | PT and explanation tests added. Cross-surface value parity remains for D2-D4. |
+| D0-F6 (D2, shared jumping) | See D2 commit | Reserved for the D2 lane; the coordinator reconciles the details. |
+
+Overlays stay temporary. Campaign values are never written to PT serialized settings, Board state, personal
+settings or character JSON. Only `_localSettings` is serialized, and the controller keeps rules state in memory.
 
 ## Slice map
 

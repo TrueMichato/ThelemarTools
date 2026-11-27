@@ -32,10 +32,38 @@ and stale policy pins block without applying a partial overlay. Contradictions a
 schema-v1 version can still combine Thelemar exhaustion with TGTT off (matrix D0-F1). No active rules version means
 explicit local mode, which returns personal settings unchanged.
 
+**Current production configuration.** Production does not set `HUB_CAMPAIGN_RULES_POLICY_ENABLED`
+(`server/src/index.js:91`). So the server neither advertises `campaign.rules_policy.v1` (`server/src/app.js:764`)
+nor registers the schema-v2 policy routes (`:2702`), and only schema-v1 legacy rules versions can be created and
+activated. The "Enforced" rows below describe implemented code. In production none of them is reachable:
+
+- The carry fence runs only for schema-v2 versions (`server/src/campaign-rule-authority.js:34`).
+- Content rules exist only in schema v2.
+
+Every live campaign rule is therefore a browser overlay, and **no rule is server-enforced in production**. The
+[matrix](campaign-rule-surface-matrix.md#production-reachability) has the per-rule breakdown.
+
+**Configured vs effective values (D1).** The wire decision and rules-version envelopes are unchanged, so older
+clients keep validating the closed decision. On top of them:
+
+- `getCampaignRuleSettingExplanations` (`js/hub/hub-campaign-rule-explanation.js`) is a pure, client-only
+  function. It derives, for each governed setting:
+  - the configured value, from the stored policy or the v1 settings;
+  - the effective value, from the same overlay the surfaces apply;
+  - a state: `applied`; `inert`, for a TGTT subrule with the master off; or `legacyUngated`, for legacy v1 Thelemar
+    exhaustion while TGTT is off, which is preserved on purpose (ADR 0015, D1 note).
+- `isTgttSubruleEffective` and `normalizeExhaustionRulesSetting` in `hub-campaign-rules.js` are the shared gate
+  and exhaustion-value helpers.
+- The Party Tracker makes every governed control read-only whenever a campaign overlay is installed, and explains
+  configured vs effective values.
+- When a campaign has a rules version but no usable overlay, the DM Screen now fails closed and explicit ("campaign
+  rules unavailable — refresh or update this page"), like the Sheet. It no longer falls back silently to local
+  settings.
+
 | Rule | Product status | Effective surfaces |
 |---|---|---|
 | `tgtt.enabled` | Advisory | Character runtime; Builder, Level Up, Quick Build, Respec, and content pickers (browser only); Party Tracker overlay. No server write check |
-| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay. Not gated by `tgtt.enabled`; the server stores only a raw level |
+| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay. Not gated by `tgtt.enabled`; legacy v1 `thelemar` with TGTT off is preserved and labelled `legacyUngated`. The server stores only a raw level |
 | `tgtt.carry-weight` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.encumbrance-tiers` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server |
@@ -80,6 +108,8 @@ document, leaving all raw character inputs intact until the destination sheet re
 | Evidence | Scope |
 |---|---|
 | `HubCampaignRuleEvaluator` | Closed decision fields, setting domains, catalog/schema identities, stable errors, and TGTT composition |
+| `HubCampaignRuleExplanation` | Shared TGTT gate helpers, configured vs effective rows, inert and legacy-ungated states, and no wire keys added |
+| `PartyTrackerCampaignRules` / `DmScreenHubController` | Read-only governed PT settings for any overlay, exhaustion `2014`/`standard` mapping, and fail-closed unavailable rules on the DM Screen |
 | `CharacterSheetHubTeardown` | Activation, rollback, failed replacement, reconnect recovery, stale ordering, and detached teardown |
 | `HubCampaignRuleAuthority` | Protocol/pin fences, no-partial memory writes, destination transition invalidation, and the shared create/patch basis matrix |
 | `HubRulesPolicyPostgres` | PostgreSQL transaction parity for missing, detached, stale, current, and protocol-mismatched bases, including clone/attach/move under active destination policy |

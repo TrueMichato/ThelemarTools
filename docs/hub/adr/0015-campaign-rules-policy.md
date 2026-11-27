@@ -495,6 +495,30 @@ where each catalog rule is configured, calculated, mutated and rolled. It found 
 Slices D1-D5 in the [game-day backlog](../game-day-backlog.md) address the findings. Until a slice ships with
 server and parity evidence, its rule stays advisory.
 
+## D1 note: configured vs effective values (2026-11-27)
+
+This note records decisions only. The accepted contract above is unchanged.
+
+- **Legacy ungated exhaustion is preserved.** A schema-v1 (legacy) rules version may store `enableTgtt: false`
+  with `exhaustionRules: "thelemar"`. Rollback may also activate one. Such a version keeps Thelemar exhaustion
+  effective.
+  - Forcing a different exhaustion system for existing legacy policies would silently change live play. Schema-v1
+    overlays are the only campaign rules reachable in production while `HUB_CAMPAIGN_RULES_POLICY_ENABLED` is unset.
+  - Instead, the browser explanation layer labels the value `legacyUngated` and tells the DM to republish the
+    rules to choose explicitly.
+  - Strict schema-v2 publication still rejects the combination.
+  - Exhaustion semantics are D4's scope.
+- **Closed compatibility is kept.** D1 adds no `ruleDecision`, `rulesVersion` or setting key and keeps
+  `CAMPAIGN_RULE_EVALUATOR_VERSION` at `"1"`. Configured-vs-effective explanations are a client-only pure function
+  of the existing envelope (`js/hub/hub-campaign-rule-explanation.js`). The server does not import it.
+- **One fail-closed reaction.** When a rules version exists but no overlay can be built, the DM Screen now clears
+  the campaign context and reports "campaign rules unavailable", as the Character Sheet already did. It no longer
+  falls back silently to local settings.
+- **Any installed overlay governs.** Any installed overlay makes the governed Party Tracker settings read-only. This
+  includes a schema-v1 version without a decision.
+
+The [matrix D1 status](../campaign-rule-surface-matrix.md#d1-status) lists finding-by-finding outcomes.
+
 ## Consequences
 
 - Campaign rules become explainable, version-pinned data rather than a growing bag of booleans.
