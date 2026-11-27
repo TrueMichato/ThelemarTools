@@ -402,8 +402,10 @@ recorded in this repository; keep them in the private release evidence.
 
 Multi-target operations remain enrolled only for campaign `0c149cf8…` (since 2026-11-04). The latest isolated
 restore drill is dated 2026-11-02, so the next is due by 2026-12-07. No r13 physical game day is recorded; an
-open play-test report says Mass Healing Word regains no HP and Lay on Hands may still be broken (see the
-[backlog](game-day-backlog.md#current-boundary)).
+open play-test report (GD-FIND-016) says Mass Healing Word regains no HP and Lay on Hands may still be broken
+(see the [backlog](game-day-backlog.md#current-boundary)). Its fix lane `31a9cf0b4` (early source finalize once
+any leg is approved, a prominent Sheet Apply step, favourites Lay on Hands **Use** through Hub healing) is
+integrated in the r14 integration candidate, which is not tagged or deployed; physical retest remains open.
 
 ### M14 non-image local qualification — 2026-10-17
 
