@@ -75,3 +75,76 @@ test("XPHB Heal and Lesser Restoration use production consent, stored condition 
 		await Promise.all(contexts.map(pClose));
 	}
 });
+
+test("XPHB Mass Cure Wounds applies one slot to the approved subset after early caster finalize", async ({ browser }) => {
+	test.setTimeout(240_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+	const contexts = await Promise.all(Array.from({ length: 4 }, () => browser.newContext({ baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443", ignoreHTTPSErrors: true })));
+	try {
+		const [dm, caster, owner, silentOwner] = await Promise.all(contexts.map(async (context) => new HubCampaignPage(await context.newPage())));
+		await Promise.all(
+			[dm, caster, owner, silentOwner].map((participant, index) =>
+				participant.signInSynthetic({
+					providerSubject: `group1-mass-cure-wounds-${index}`,
+					displayName: ["DM", "Cleric", "Peer owner", "Silent owner"][index],
+					secret,
+				}),
+			),
+		);
+		const campaignId = await dm.createCampaign("Group 1 Mass Cure Wounds");
+		for (const participant of [caster, owner, silentOwner]) await participant.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const rulesVersionId = await dm.publishDefaultCampaignRulesViaApi(campaignId);
+		const source = await caster.createCharacter({
+			campaignId,
+			rulesVersionId,
+			name: "Aster",
+			className: "Cleric",
+			classSource: "XPHB",
+			classLevel: 9,
+			spellSlots: { 1: { current: 4, max: 4 }, 2: { current: 3, max: 3 }, 3: { current: 3, max: 3 }, 4: { current: 3, max: 3 }, 5: { current: 1, max: 1 } },
+			spellsKnown: [{ id: "mass-cure-wounds|XPHB", name: "Mass Cure Wounds", source: "XPHB", level: 5, prepared: true, sourceClass: "Cleric", sourceFeature: "Prepared Spells" }],
+		});
+		const bryn = await owner.createCharacter({ campaignId, rulesVersionId, name: "Bryn", hpCurrent: 3 });
+		const cato = await silentOwner.createCharacter({ campaignId, rulesVersionId, name: "Cato", hpCurrent: 4 });
+		await caster.openCharacterSheetFromCampaign({ campaignId, characterId: source.id, name: "Aster" });
+		await caster.enableReviewedMultiTargetFixture({ campaignId, secret });
+		await caster.refreshProductionMultiTargetCapability();
+		await owner.openCharacterSheet({ campaignId, characterId: bryn.id, name: "Bryn" });
+		await owner.waitForCharacterRealtimeLive();
+
+		const refs = await caster.getMultiTargetRefs(campaignId);
+		const chosen = [bryn.id, cato.id].map((id) => {
+			const ref = refs.get(id);
+			if (!ref) throw new Error("An authorized production candidate reference is missing.");
+			return ref;
+		});
+		const operation = await test.step("Propose XPHB Mass Cure Wounds with its table rules", () =>
+			caster.castProductionReviewedMultiTargetSpell({ spellName: "Mass Cure Wounds", maxTargets: 6, targetRefs: chosen, tableRules: ["5d8 + your spellcasting modifier", "One roll applies to every approved target."] }),
+		);
+		const card = caster.page.locator(`#charsheet-peer-targeting article[data-hub-action-id="${operation.operationId}"]`);
+		await expect(card).toContainText("Waiting for an owner to approve");
+		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[5].current).toBe(1);
+
+		const invitation = (await owner.getMultiTargetInbox(campaignId)).find((entry) => entry.operationId === operation.operationId);
+		if (!invitation) throw new Error("The peer owner's invitation is missing.");
+		await owner.resolveMultiTargetInvitation({ operationId: operation.operationId, invitationId: invitation.invitationId, decision: "Approve" });
+		await caster.refreshMultiTargetRequests();
+		await expect(card).toContainText("1 owner has not answered");
+		await test.step("Finalize early with the silent owner still pending", () => caster.finalizeMultiTargetSubset({ operationId: operation.operationId, invitationIds: [invitation.invitationId] }));
+
+		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[5].current).toBe(0);
+		const brynHp = (await owner.getCharacter(bryn.id)).data.hp.current;
+		// 5d8 + modifier, floored at 1, capped by the 12 HP maximum.
+		expect(brynHp).toBeGreaterThan(3);
+		await owner.expectCharacterSheetHp(brynHp);
+		expect((await silentOwner.getCharacter(cato.id)).data.hp.current).toBe(4);
+		const detail = await dm.getMultiTargetDetail({ campaignId, operationId: operation.operationId });
+		expect(detail.status).toBe("applied");
+		expect(detail.targets).toHaveLength(2);
+		expect(detail.targets.filter((target) => target.status === "expired")).toHaveLength(1);
+		expect(detail.targets.some((target) => target.status === "pending")).toBe(false);
+	} finally {
+		await Promise.all(contexts.map(pClose));
+	}
+});

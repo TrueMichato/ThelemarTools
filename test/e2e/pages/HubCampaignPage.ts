@@ -2169,6 +2169,26 @@ export class HubCampaignPage {
 		return (await created.json()).operation;
 	}
 
+	async castProductionReviewedMultiTargetSpell ({spellName, maxTargets, targetRefs, tableRules}: {spellName: string; maxTargets: number; targetRefs: string[]; tableRules: string[]}): Promise<MultiTargetView> {
+		await this.waitForSettledProductionTargeting("multi");
+		await this.page.locator('a[href="#charsheet-tab-spells"]').click({timeout: 15_000});
+		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
+		await expect(spell).toBeVisible();
+		await spell.locator(".charsheet__spell-cast").click({timeout: 15_000});
+		const picker = this.page.locator(".charsheet__peer-target-picker");
+		await expect(picker).toBeVisible();
+		await expect(picker).toContainText(`Choose 1–${maxTargets}`);
+		await expect(picker).toContainText("No cost is reserved or spent");
+		for (const text of tableRules) await expect(picker).toContainText(text);
+		for (const targetRef of targetRefs) await picker.locator(`input[data-hub-target-ref="${targetRef}"]`).check({timeout: 15_000});
+		const response = this.page.waitForResponse(response => response.request().method() === "POST" && /\/multi-target-operations$/.test(new URL(response.url()).pathname));
+		await picker.getByRole("button", {name: "Send requests", exact: true}).click();
+		const created = await response;
+		expect(created.status(), await created.text()).toBe(201);
+		await expect(picker).toBeHidden();
+		return (await created.json()).operation;
+	}
+
 	async expectHealingTableBoundary ({operationId = null, incoming = false, phb = false}: {operationId?: string | null; incoming?: boolean; phb?: boolean} = {}): Promise<void> {
 		const root = this.page.locator(incoming ? "#charsheet-hub-effects" : "#charsheet-peer-targeting");
 		const card = operationId ? root.locator(`article[data-hub-action-id="${operationId}"]`) : root;
