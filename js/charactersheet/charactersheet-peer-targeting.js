@@ -39,6 +39,7 @@ const _getSafeError = error => {
 		case "CAPABILITY_UNAVAILABLE": return "Campaign targeting is not available right now.";
 		case "SOURCE_OR_TARGET_UNAVAILABLE": return "That spell or target is no longer available.";
 		case "SOURCE_COST_UNSUPPORTED": return "This casting option cannot be paid atomically yet.";
+		case "COLLECTION_NOT_READY": return "No recipient has approved yet. Nothing was applied or spent; apply as soon as anyone approves.";
 		case "FINALIZATION_SELECTION_INVALID": return "The selected subset changed. Refresh requests and choose currently approved candidates.";
 		case "IDEMPOTENCY_KEY_REUSED": return "This request changed while retrying. Start a new cast.";
 		case "TARGETS_CHANGED": return "Campaign characters changed. Cast again to choose a current target.";
@@ -887,6 +888,8 @@ export class CharacterSheetPeerTargeting {
 			this._drafts.delete(draft.draftKey);
 			this._collectionRevision++;
 			this._render();
+			// The heal only happens at finalization, so bring the caster to the card that performs it.
+			this._focusAction(action.actionId);
 			return true;
 		} catch (error) {
 			if (!this._isCurrent(token)) return false;
@@ -927,7 +930,7 @@ export class CharacterSheetPeerTargeting {
 			},
 			targets,
 			selectedInvitationIds: current?.selectedInvitationIds
-				? new Set([...current.selectedInvitationIds].filter(id => approvedIds.has(id)))
+				? this._getMultiSelectionAfterRefresh({current, approvedIds})
 				: approvedIds,
 			sourceCostState: operation.status === "applied" ? "consumed" : command && MULTI_TARGET_OPERATION_LIVE_STATUSES.includes(operation.status) ? "unconfirmed" : "not_consumed",
 			canCancel: operation.capabilities?.canCancel === true,
@@ -936,6 +939,17 @@ export class CharacterSheetPeerTargeting {
 			error: current?.error ?? null,
 			command,
 		};
+	}
+
+	/** Keeps the caster's choices; a candidate who approved since the last view joins the selection by default. */
+	_getMultiSelectionAfterRefresh ({current, approvedIds}) {
+		const previouslyApproved = new Set((current.targets || [])
+			.filter(target => ["approved", "approved_by_source"].includes(target.status))
+			.map(target => target.invitationId));
+		return new Set([
+			...[...current.selectedInvitationIds].filter(id => approvedIds.has(id)),
+			...[...approvedIds].filter(id => !previouslyApproved.has(id)),
+		]);
 	}
 
 	async _pAdoptMultiResult (operation, token) {
@@ -952,8 +966,22 @@ export class CharacterSheetPeerTargeting {
 	async _pResolveMultiSource ({actionId, kind, selectedInvitationIds}) {
 		const action = this._outgoing.get(actionId);
 		const token = {generation: this._generation, characterId: this._characterId, isMulti: true};
-		if (!action?.isMulti || !this._isCurrent(token) || this._isAuthorityRevalidating || action.isSubmitting) return false;
-		if (action.command && action.command.kind !== kind) return false;
+		// A duplicate click while the same command is in flight is the only silent refusal.
+		if (!action?.isMulti || !this._isCurrent(token) || action.isSubmitting) return false;
+		if (this._isAuthorityRevalidating) {
+			action.error = "Campaign status was refreshing, so nothing was sent. Check the refreshed request, then try again.";
+			this._render();
+			void this.pRefresh();
+			return false;
+		}
+		if (action.command && action.command.kind !== kind) {
+			action.error = action.command.kind === "cancel"
+				? "A cancel for this request is still unconfirmed, so nothing was applied. Retry the cancel or refresh requests first."
+				: "An apply for this request is still unconfirmed, so nothing was cancelled. Retry the exact apply or refresh requests first.";
+			this._render();
+			this._focusAction(actionId);
+			return false;
+		}
 		action.isSubmitting = true;
 		action.error = null;
 		this._render();
@@ -963,7 +991,7 @@ export class CharacterSheetPeerTargeting {
 				if (!this._isCurrent(token)) return false;
 				const operation = fresh?.operation;
 				const ids = selectedInvitationIds ?? [...action.selectedInvitationIds];
-				if (operation?.sourceCharacterId !== token.characterId || (kind === "cancel" ? operation.capabilities?.canCancel !== true : operation.status !== "awaiting_source_selection" || operation.capabilities?.canFinalize !== true)) {
+				if (operation?.sourceCharacterId !== token.characterId || (kind === "cancel" ? operation.capabilities?.canCancel !== true : operation.capabilities?.canFinalize !== true)) {
 					throw Object.assign(new Error("This operation is no longer ready."), {code: "ACTION_NOT_FOUND"});
 				}
 				if (kind === "finalize" && (!ids.length || ids.length > 8 || new Set(ids).size !== ids.length || ids.some(id => !operation.targets.some(target => target.invitationId === id && ["approved", "approved_by_source"].includes(target.status))))) {
@@ -1403,8 +1431,25 @@ export class CharacterSheetPeerTargeting {
 		return card;
 	}
 
+	_getMultiActionPrompt (action) {
+		if (!MULTI_TARGET_OPERATION_LIVE_STATUSES.includes(action.status) || action.command) return null;
+		const pendingCount = action.targets.filter(target => target.status === "pending").length;
+		if (!action.canFinalize) {
+			return action.status === "collecting_responses"
+				? {title: `Waiting for an owner to approve ${action.presentation.effectLabel}`, hints: ["You can apply it as soon as any recipient approves."]}
+				: null;
+		}
+		const hints = ["Nothing has been applied or spent yet. The cost is spent once, only when you apply."];
+		if (pendingCount) {
+			hints.push(`${pendingCount} owner${pendingCount === 1 ? " has" : "s have"} not answered. Applying now skips ${pendingCount === 1 ? "that character" : "those characters"}; wait if you want to include them.`);
+		}
+		return {title: `Choose recipients, then apply ${action.presentation.effectLabel}`, hints};
+	}
+
 	_getActionCard (action) {
-		const card = e_({tag: "article", clazz: "charsheet__peer-action"});
+		const prompt = action.isMulti ? this._getMultiActionPrompt(action) : null;
+		const isActionable = !!prompt && action.canFinalize;
+		const card = e_({tag: "article", clazz: `charsheet__peer-action${isActionable ? " charsheet__peer-action--actionable" : ""}`});
 		card.classList.add(`charsheet__peer-action--${action.status}`);
 		card.tabIndex = -1;
 		card.dataset.hubActionId = action.actionId;
@@ -1415,6 +1460,10 @@ export class CharacterSheetPeerTargeting {
 			e_({tag: "span", clazz: "charsheet__peer-action-state", text: `${action.status.replaceAll("_", " ")} · source cost ${action.sourceCostState.replaceAll("_", " ")}`}),
 		);
 		if (action.presentation.tableRules) copy.append(e_({tag: "span", text: action.presentation.tableRules}));
+		if (prompt) {
+			copy.prepend(e_({tag: "strong", clazz: "charsheet__peer-action-prompt", text: prompt.title}));
+			for (const hint of prompt.hints) copy.append(e_({tag: "span", text: hint}));
+		}
 		card.append(copy);
 		if (action.isMulti) {
 			for (const target of action.targets) {
@@ -1442,7 +1491,12 @@ export class CharacterSheetPeerTargeting {
 				card.append(row);
 			}
 			if (action.canFinalize || action.command?.kind === "finalize") {
-				const finalize = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", text: action.command ? "Retry exact finalization" : "Finalize selected effects"});
+				const selectedCount = action.targets.filter(target => action.selectedInvitationIds.has(target.invitationId) && ["approved", "approved_by_source"].includes(target.status)).length;
+				const finalize = e_({
+					tag: "button",
+					clazz: "ve-btn ve-btn-primary",
+					text: action.command ? "Retry exact finalization" : `Apply ${action.presentation.effectLabel} to ${selectedCount} selected`,
+				});
 				finalize.type = "button";
 				finalize.dataset.hubPeerFocusKey = `finalize:${action.actionId}`;
 				finalize.disabled = this._isSuspended || action.isSubmitting || (!action.command && !action.targets.some(target => action.selectedInvitationIds.has(target.invitationId) && ["approved", "approved_by_source"].includes(target.status)));

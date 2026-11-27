@@ -17,6 +17,7 @@ type MultiTargetView = {
 	status: string;
 	sourceCharacterId?: string;
 	sourceResult?: Record<string, unknown>;
+	capabilities?: {canFinalize?: boolean; canCancel?: boolean};
 	targets: Array<{invitationId: string; status: string; targetRef?: string; result?: Record<string, unknown>}>;
 };
 
@@ -2216,12 +2217,16 @@ export class HubCampaignPage {
 
 	async finalizeMultiTargetSubset ({operationId, invitationIds}: {operationId: string; invitationIds: string[]}): Promise<void> {
 		const card = this.page.locator(`#charsheet-peer-targeting article[data-hub-action-id="${operationId}"]`);
-		await expect(card).toContainText("awaiting source selection");
+		// Actionable as soon as one candidate approves, even while other owners are still collecting.
+		await expect(card).toHaveClass(/charsheet__peer-action--actionable/);
+		await expect(card).toContainText("Choose recipients, then apply");
 		for (const checkbox of await card.locator("input[data-hub-invitation-id]").all()) {
 			const id = await checkbox.getAttribute("data-hub-invitation-id");
 			await checkbox.setChecked(id != null && invitationIds.includes(id));
 		}
-		await card.getByRole("button", {name: "Finalize selected effects", exact: true}).click();
+		const apply = card.locator(`button[data-hub-peer-focus-key="finalize:${operationId}"]`);
+		await expect(apply).toHaveText(new RegExp(`^Apply .+ to ${invitationIds.length} selected$`));
+		await apply.click();
 		await expect(card).toContainText("applied");
 	}
 
