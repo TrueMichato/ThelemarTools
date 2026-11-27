@@ -1388,8 +1388,13 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-upload-local-status")).toContainText(`${localCharacterName} was added as a cloud copy`);
 
 		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-item-source-catalog").click();
+		await expect(this.page.locator("#campaign-item-source-catalog")).toHaveAttribute("aria-selected", "true");
 		await this.page.locator("#campaign-item-search").fill("Dagger");
-		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB"});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const daggerOption = itemResults.locator("option").filter({hasText: /^Dagger — PHB · catalog$/});
+		await expect(daggerOption).toHaveCount(1);
+		await itemResults.selectOption(await daggerOption.getAttribute("value") || "");
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText("Dagger · PHB");
 		await this.selectItemAwardTargets([localCharacterName]);
