@@ -1650,8 +1650,7 @@ ${body}
 
 	_getJumpString () {
 		// Same calculation and inputs as the Sheet's Physical panel (js/rules/rules-jumping.js).
-		const settings = this._state.getSettings?.() || {};
-		const isThelemar = !!(settings.enableTgtt !== false && settings.thelemar_jumping);
+		const isThelemar = this._state.isTgttSubruleEffective("thelemar_jumping");
 		const jump = computeJumpDistances(getCharacterSheetJumpInputs(this._state, {isThelemar}));
 		return `Long Jump ${jump.longRunning} ft. \u00B7 High Jump ${jump.highRunning} ft.`;
 	}

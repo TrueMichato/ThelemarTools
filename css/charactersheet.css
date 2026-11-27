@@ -13853,6 +13853,40 @@ body.has-quickbuild-overlay .toast__container {
 	font-size: var(--cs-text-xs, 0.8rem);
 }
 
+/* Campaign-managed rule settings (read-only rows shown when a campaign overlay is active) */
+.charsheet__settings-campaign-rules {
+	display: flex;
+	flex-direction: column;
+	gap: var(--cs-space-xs, 0.25rem);
+	margin-bottom: var(--cs-space-md, 0.75rem);
+	padding: var(--cs-space-sm, 0.5rem);
+	border: 1px solid var(--cs-border, rgba(255, 255, 255, 0.1));
+	border-radius: 4px;
+}
+
+.charsheet__settings-campaign-note {
+	margin: 0;
+	font-size: var(--cs-text-sm, 0.85rem);
+	color: var(--rgb-text-muted, #999);
+}
+
+.charsheet__settings-campaign-rule {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0 var(--cs-space-sm, 0.5rem);
+	font-size: var(--cs-text-sm, 0.85rem);
+}
+
+.charsheet__settings-campaign-rule-value {
+	font-weight: 600;
+}
+
+.charsheet__settings-campaign-rule-reason {
+	grid-column: 1 / -1;
+	font-size: var(--cs-text-xs, 0.8rem);
+	color: var(--rgb-text-muted, #999);
+}
+
 /* Theme Picker */
 .charsheet__theme-picker {
 	display: grid;

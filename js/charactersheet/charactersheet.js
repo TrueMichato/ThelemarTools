@@ -39,6 +39,7 @@ import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 import {computeJumpDistances, formatJumpBreakdown, getCharacterSheetJumpInputs} from "../rules/rules-jumping.js";
+import {getSheetRuleSettingsModel} from "./charactersheet-settings-model.js";
 import {
 	CharacterSheetCampaign,
 	getCampaignControlErrorMessage,
@@ -7714,9 +7715,8 @@ class CharacterSheetPage {
 
 		// Jump distances — one shared calculation (js/rules/rules-jumping.js) for the Sheet,
 		// its PDF export and the DM Screen Party Tracker. The rule gate stays here.
-		const jumpSettings = /** @type {*} */ (this._state.getSettings());
-		const useThelemarJumping = jumpSettings?.enableTgtt !== false && jumpSettings?.thelemar_jumping;
-		const jump = computeJumpDistances(getCharacterSheetJumpInputs(this._state, {isThelemar: !!useThelemarJumping}));
+		const useThelemarJumping = this._state.isTgttSubruleEffective("thelemar_jumping");
+		const jump = computeJumpDistances(getCharacterSheetJumpInputs(this._state, {isThelemar: useThelemarJumping}));
 
 		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-run"))).textContent = `${jump.longRunning}`;
 		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-stand"))).textContent = `${jump.longStanding}`;
@@ -7942,8 +7942,7 @@ class CharacterSheetPage {
 		// Reading Books is a TGTT linguistics rule, so gate on the granular
 		// Linguistics is a TGTT sub-rule, so the master toggle must gate it even when an
 		// older save still contains the granular flag.
-		const csSettings = this._state._data?.settings || {};
-		if (csSettings.enableTgtt !== false && csSettings.thelemar_linguisticsBonus) {
+		if (this._state.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
 			const pages = this._state.getReadingSpeed();
 			const item = document.createElement("div");
 			item.className = "charsheet__sense-item";
@@ -17883,7 +17882,7 @@ class CharacterSheetPage {
 
 		// Thelemar critical rolls rule: Nat 1 = -5, Nat 20 = +5 for non-attack rolls
 		let thelemar_critBonus = 0;
-		if (!isAttack && (/** @type {*} */ (this._state.getSettings()))?.enableTgtt !== false && (/** @type {*} */ (this._state.getSettings()))?.thelemar_criticalRolls) {
+		if (!isAttack && this._state.isTgttSubruleEffective("thelemar_criticalRolls")) {
 			if (roll === 1) thelemar_critBonus = -5;
 			else if (roll === 20) thelemar_critBonus = 5;
 		}
@@ -21293,6 +21292,64 @@ class CharacterSheetPage {
 	// #endregion
 
 	// #region Settings Modal
+	static _SETTINGS_CONTROL_SELECTORS = Object.freeze({
+		enableTgtt: "#settings-thelemar-all",
+		exhaustionRules: "#settings-exhaustion-rules",
+		thelemar_carryWeight: "#settings-thelemar-carry",
+		thelemar_encumbranceTiers: "#settings-thelemar-encumbrance-tiers",
+		thelemar_jumping: "#settings-thelemar-jumping",
+		thelemar_linguisticsBonus: "#settings-thelemar-linguistics",
+		thelemar_criticalRolls: "#settings-thelemar-crits",
+	});
+
+	/** Read-only "Campaign rules" rows for the settings modal; empty in local mode. */
+	_getSettingsCampaignRulesBlock (ruleSettingsModel) {
+		const block = document.createElement("div");
+		if (!ruleSettingsModel.isCampaignManaged) return block;
+		block.className = "charsheet__settings-campaign-rules";
+
+		const note = document.createElement("p");
+		note.className = "charsheet__settings-campaign-note";
+		note.textContent = ruleSettingsModel.note;
+		block.append(note);
+
+		ruleSettingsModel.campaignRules.forEach(row => {
+			const rowEl = document.createElement("div");
+			rowEl.className = `charsheet__settings-campaign-rule charsheet__settings-campaign-rule--${row.state}`;
+			rowEl.dataset.settingKey = row.settingKey;
+
+			const label = document.createElement("span");
+			label.className = "charsheet__settings-campaign-rule-label";
+			label.textContent = row.label;
+			const value = document.createElement("span");
+			value.className = "charsheet__settings-campaign-rule-value";
+			value.textContent = row.configuredLabel
+				? `${row.effectiveLabel} (configured: ${row.configuredLabel})`
+				: row.effectiveLabel;
+			rowEl.append(label, value);
+
+			if (row.reason) {
+				const reason = document.createElement("span");
+				reason.className = "charsheet__settings-campaign-rule-reason";
+				reason.textContent = row.reason;
+				rowEl.append(reason);
+			}
+			block.append(rowEl);
+		});
+		return block;
+	}
+
+	/** Campaign-governed controls are read-only: `setSetting` would refuse their writes anyway. */
+	_disableCampaignManagedSettingControls (modalInner, ruleSettingsModel) {
+		Object.entries(CharacterSheetPage._SETTINGS_CONTROL_SELECTORS).forEach(([settingKey, selector]) => {
+			if (!ruleSettingsModel.controls[settingKey]?.isManaged) return;
+			const control = /** @type {*} */ (modalInner.querySelector(selector));
+			if (!control) return;
+			control.disabled = true;
+			control.title = ruleSettingsModel.note;
+		});
+	}
+
 	async _showSettingsModal () {
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: "⚙️ Sheet Settings",
@@ -21346,8 +21403,17 @@ class CharacterSheetPage {
 			sourceFilter.append(groupEl);
 		});
 
+		// Campaign-governed rule controls: values mirror the Sheet's gates; under a campaign overlay
+		// they are read-only and explained (never written back to the character).
+		const ruleSettingsModel = getSheetRuleSettingsModel({
+			settings: this._state.getSettings(),
+			rulesVersion: this._hubContext?.rulesVersion ?? null,
+			managedSettingKeys: this._state.getCampaignManagedSettingKeys(),
+		});
+		const ruleControls = ruleSettingsModel.controls;
+
 		// Exhaustion rules toggle
-		const currentExhaustionRules = this._state.getExhaustionRules();
+		const currentExhaustionRules = ruleControls.exhaustionRules.value;
 		const exhaustionToggle = ee`<div class="charsheet__settings-option">
 			<label class="charsheet__settings-option-label">
 				<span class="charsheet__settings-option-icon">😫</span>
@@ -21361,15 +21427,17 @@ class CharacterSheetPage {
 		</div>`;
 
 		// Thelemar homebrew rules
-		const currentThelemar_carryWeight = (/** @type {*} */ (this._state.getSettings()))?.thelemar_carryWeight || false;
-		const currentThelemar_encumbranceTiers = (/** @type {*} */ (this._state.getSettings()))?.thelemar_encumbranceTiers !== false;
-		const currentThelemar_jumping = (/** @type {*} */ (this._state.getSettings()))?.thelemar_jumping || false;
-		const currentThelemar_linguisticsBonus = (/** @type {*} */ (this._state.getSettings()))?.thelemar_linguisticsBonus || false;
-		const currentThelemar_criticalRolls = (/** @type {*} */ (this._state.getSettings()))?.thelemar_criticalRolls || false;
+		const currentThelemar_carryWeight = ruleControls.thelemar_carryWeight.value;
+		const currentThelemar_encumbranceTiers = ruleControls.thelemar_encumbranceTiers.value;
+		const currentThelemar_jumping = ruleControls.thelemar_jumping.value;
+		const currentThelemar_linguisticsBonus = ruleControls.thelemar_linguisticsBonus.value;
+		const currentThelemar_criticalRolls = ruleControls.thelemar_criticalRolls.value;
 		const currentThelemar_asiFeat = (/** @type {*} */ (this._state.getSettings()))?.thelemar_asiFeat || false;
 		const currentThelemar_itemUtilization = (/** @type {*} */ (this._state.getSettings()))?.thelemar_itemUtilization || false;
 		const currentThelemar_spellRarityCheck = (/** @type {*} */ (this._state.getSettings()))?.thelemar_spellRarity !== false;
-		const currentEnableTgtt = (/** @type {*} */ (this._state.getSettings()))?.enableTgtt !== false;
+		const currentEnableTgtt = ruleControls.enableTgtt.value;
+
+		const campaignRulesBlock = this._getSettingsCampaignRulesBlock(ruleSettingsModel);
 
 		// Master toggle for all Thelemar rules (uses currentExhaustionRules from above)
 		const allThelemar = currentEnableTgtt && currentThelemar_carryWeight && currentThelemar_jumping && currentThelemar_linguisticsBonus && currentThelemar_criticalRolls && currentThelemar_asiFeat && currentThelemar_itemUtilization && currentThelemar_spellRarityCheck && currentExhaustionRules === "thelemar";
@@ -21659,6 +21727,7 @@ class CharacterSheetPage {
 			<div class="charsheet__settings-section">
 				<div class="charsheet__settings-section-title">🏠 Thelemar Homebrew Rules</div>
 				<p class="charsheet__settings-section-intro">Optional Thelemar house rules for customized gameplay.</p>
+				${campaignRulesBlock}
 				${thelemar_masterToggle}
 				<div class="charsheet__settings-thelemar-sub">
 					${thelemar_carryWeight}
@@ -21747,6 +21816,8 @@ class CharacterSheetPage {
 				this._updateAllowedSources(modalInner);
 			});
 		});
+
+		this._disableCampaignManagedSettingControls(modalInner, ruleSettingsModel);
 
 		// Thelemar master toggle helper - defined early so exhaustion handler can use it
 		const updateMasterToggleState = () => {

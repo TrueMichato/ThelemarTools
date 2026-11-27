@@ -6,9 +6,9 @@
  * and floored before multiplying, so it disagreed with the Sheet whenever a jump multiplier
  * or prowess bonus was in play.
  *
- * Gates are kept at each call site (Sheet/PDF: `enableTgtt !== false && thelemar_jumping`;
- * PT: truthy `enableTgtt && thelemar_jumping`). These cases set both keys explicitly so the
- * two gate expressions agree and only the arithmetic is compared.
+ * Gates are kept at each call site (Sheet/PDF: `state.isTgttSubruleEffective("thelemar_jumping")`,
+ * a missing master meaning on; PT: truthy `enableTgtt && thelemar_jumping`). These cases set
+ * both keys explicitly so the two gates agree and only the arithmetic is compared.
  */
 
 import "../charactersheet/setup.js";
@@ -39,8 +39,7 @@ const makeSheet = ({str, athleticsProf, level, settings}) => {
 
 /** Exactly what `CharacterSheetPage` renders, including its gate expression. */
 const sheetJump = state => {
-	const settings = state.getSettings();
-	const isThelemar = !!(settings?.enableTgtt !== false && settings?.thelemar_jumping);
+	const isThelemar = state.isTgttSubruleEffective("thelemar_jumping");
 	return computeJumpDistances(getCharacterSheetJumpInputs(state, {isThelemar}));
 };
 
