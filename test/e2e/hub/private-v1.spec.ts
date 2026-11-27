@@ -264,8 +264,8 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		await player.gotoCampaign(campaignId);
 		allowHubConsoleErrors(hubResourceFailure({
 			status: 404,
-			url: new RegExp(`/api/campaigns/${campaignId}$`),
-			reason: "After the DM removes Rowan, the Hub revalidates Rowan's stored active-campaign selection and the BFF answers 404 so the page clears it.",
+			url: new RegExp(`/api/campaigns/${campaignId}(?:/[a-z-]+)?(?:\\?[^#]*)?$`),
+			reason: "After the DM removes Rowan, Rowan's open campaign page discovers the access loss through non-enumerating 404s: the stored active-campaign revalidation and whichever realtime refresh reads (transfers, actions, members, ...) were in flight when removal committed.",
 		}));
 		await dm.removeMember({campaignId, displayName: "Rowan Vale"});
 		await player.expectMembershipRevokedWhileOpen({characterName: "Rowan"});
