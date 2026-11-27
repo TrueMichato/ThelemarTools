@@ -140,8 +140,7 @@ describe("Campaign item-award submission settlement", () => {
 		expect(fixture.itemAward.onSuccess).not.toHaveBeenCalled();
 		expect(fixture.deferred).toHaveLength(1);
 		// The composer stays locked, but never as a retry of the committed command, until success UI applies.
-		expect(fixture.itemAward.setPending).not.toHaveBeenCalledWith(false);
-		expect(fixture.itemAward.setPending).not.toHaveBeenCalledWith(true, {isRetry: true});
+		expect(fixture.itemAward.setPending.mock.calls.every(([isPending, options]) => isPending === true && !options?.isRetry)).toBe(true);
 		fixture.deferred[0].fnApply();
 		expect(fixture.itemAward.setPending).toHaveBeenLastCalledWith(false);
 		expect(fixture.itemAward.onSuccess).toHaveBeenCalledWith(expect.objectContaining({awardId: `award-${firstCall.idempotencyKey}`}));
