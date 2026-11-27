@@ -188,7 +188,13 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   `explicit_accounts`) before replay or broadcast. Bounded recovery facts such as
   `item.award_committed` receive an additional event-type projector fence: only the
   actor's current DM/co-DM membership may see them; they must not be implemented by
-  granting every current DM access.
+  granting every current DM access. Every PostgreSQL path that projects stored rows (history, forward replay,
+  and live outbox publication) passes the stored `event_type` to the projector together with the visibility
+  columns, so the fence matches Memory. Hidden rows still advance the raw scanned sequence marker.
+- Item-award retries check current DM/co-DM membership before disclosing a stored outcome or a changed-body
+  `IDEMPOTENCY_KEY_REUSED`. PostgreSQL keeps receipt-first locking for serialization but defers that disclosure
+  until authority passes, so demoted and removed actors get the same bounded error in both stores. Archived
+  campaigns admit only exact retries of an existing receipt; deleting campaigns and new keys remain closed.
 - Campaign-owned semantic event linkage uses campaign-scoped foreign keys; historical operation references
   tolerate later character movement while creation/apply revalidate same-campaign truth.
 - Character Sheet realtime subscribes only after signed-session campaign activation and canonical character

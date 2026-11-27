@@ -47,9 +47,23 @@ campaign party inventory through the existing lock classes. The memory store sta
 stash mutation before publishing them and relies on single-threaded command execution plus the same receipt
 contract.
 
+Retry disclosure is authority-first in both stores. PostgreSQL still takes the receipt advisory/row lock first
+for serialization, but neither store discloses a stored outcome or `IDEMPOTENCY_KEY_REUSED` until the caller's
+current DM/co-DM membership passes. A demoted actor therefore receives `FORBIDDEN` and a removed actor
+`CAMPAIGN_NOT_FOUND` for both exact and changed-body retries. Like inventory transfers, multi-target operations,
+and XP awards, an exact retry of a committed award keeps its historical outcome after the campaign is archived
+(any non-`deleting` status in PostgreSQL), because archived history remains readable to the DM and contains the
+same award evidence. A changed body on that key still fails `IDEMPOTENCY_KEY_REUSED`. A new key on an archived
+campaign fails `CAMPAIGN_NOT_FOUND` for every role and writes no inventory, receipt, audit, event, or outbox row.
+
 The browser retains a failed attempt's key against that same normalized command body, including ordered target
 IDs. Incidental form controls and whitespace that normalize away cannot rotate the key, while any source,
-ordered-target, quantity, or note change must mint a new key before another request is sent.
+ordered-target, quantity, or note change must mint a new key before another request is sent. A success response
+is a confirmed commit even when it arrives after the projection authorization generation advanced, for example
+because the award's own `character.projection.invalidated` event arrived over realtime first. The browser
+releases that command's draft and key at once, defers the success UI to the current generation, and keeps the
+composer pending but not in retry mode until the success UI applies. It never adopts stale projection data, and a
+later award can never replay the settled command's key or body.
 
 Party-stash destinations are an explicitly advertised protocol-6 capability: the server publishes
 `item_award.party_stash.v1` together with `itemAwardTargets.version === 1` and the supported target kinds from
@@ -136,7 +150,10 @@ fields remain in authoritative inventory. The batch audit is administrative evid
 broad event exposing the recipient list.
 
 `party_inventory.invalidated` remains metadata-only for all members. The actor-only `item.award_committed`
-fact is the bounded recovery authority after the replay window; absence is unknown rather than proof that a
+fact is visible only to its actor while that actor currently holds DM/co-DM. Peer DMs/co-DMs do not see it, and a
+demoted actor loses it. Both stores apply this fence by event type on live, forward-replay, and history paths, and
+the raw scanned sequence marker still advances past hidden rows. It is the bounded recovery authority after the
+replay window; absence is unknown rather than proof that a
 command did not commit. Current DM/co-DM authorization remains required before exact receipt replay or
 recovery evidence is returned.
 

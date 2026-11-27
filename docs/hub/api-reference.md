@@ -341,7 +341,16 @@ expired key: it scans authoritative campaign history for that actor-only correla
 award committed and refreshes inventories; a complete scan with no match remains an unknown outcome and keeps
 the old command locked; an incomplete or failed scan remains locked. The composer otherwise unlocks only after
 a definitive failure or confirmed success, so it never presents editable award B while submission would replay
-retained award A.
+retained award A. A success response that arrives after the projection authorization generation advanced is
+still a confirmed success. The browser clears the draft and key immediately and keeps the composer
+pending (not retry) until the deferred success UI applies on the current generation.
+
+Retry authorization comes before disclosure. Every exact or changed-body retry first requires current DM/co-DM
+membership. A demoted actor receives `403 FORBIDDEN` and a removed actor `404 CAMPAIGN_NOT_FOUND` in both stores,
+before any stored outcome or `IDEMPOTENCY_KEY_REUSED` is revealed. Matching inventory transfers, multi-target
+operations, and XP awards, an exact retry of a committed award replays its stored response after the campaign
+is archived. A changed body returns `409 IDEMPOTENCY_KEY_REUSED`. A new key on an archived campaign returns
+`404 CAMPAIGN_NOT_FOUND` for every role and changes no inventory, receipt, audit, event, or outbox state.
 
 Direct DM/co-DM body:
 
