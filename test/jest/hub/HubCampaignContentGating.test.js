@@ -16,6 +16,8 @@ import {
 import {getCampaignUploadCharacterData} from "../../../js/hub/hub-local-character-adapter.js";
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {
+	assertCharacterCampaignContentMutation,
+	assertNewCharacterCampaignContent,
 	getSiteBrewCatalogDocument,
 	getSiteBrewIndexEntries,
 	pBuildCampaignContentSiteCatalog,
@@ -555,6 +557,164 @@ describe("Campaign content policy evaluator", () => {
 		});
 
 		expect(await pGetCampaignContentCatalog({brewBundle})).toEqual(first);
+	});
+});
+
+describe("Player-authored custom content exemption boundaries", () => {
+	const OPEN_POLICY = getContentPolicy({sources: [], editions: ["2014", "2024"]});
+	const RESTRICTIVE_POLICY = getContentPolicy({sources: ["PHB"], species: ["Human|PHB"], editions: ["2014"]});
+	const CONTENT_CATALOG = {
+		sources: AVAILABLE_SOURCES,
+		species: AVAILABLE_SPECIES,
+		sourceEditions: {PHB: "2014", XPHB: "2024", DMG: "2014"},
+	};
+	const NON_EXEMPT_KINDS = ["species", "class", "subclass", "feat", "optionalFeature", "spell", "content"];
+	const getCustom = (name, overrides = {}) => ({name, source: "Custom", _isCustom: true, ...overrides});
+	const evaluate = (entity, kind, contentPolicy = OPEN_POLICY) => evaluateCampaignContentEntity({
+		contentPolicy,
+		entity,
+		kind,
+		availableSources: CONTENT_CATALOG.sources,
+		availableSpecies: CONTENT_CATALOG.species,
+		sourceEditions: CONTENT_CATALOG.sourceEditions,
+	});
+	const getCharacterWithCustomKind = (kind, entity) => {
+		const character = {
+			background: getCustom("My Backstory"),
+			inventory: [{id: "locket", item: getCustom("Grandma's Locket", {type: "gear"}), quantity: 1}],
+		};
+		if (kind === "species") character.race = entity;
+		if (kind === "class") character.classes = [{...entity, level: 1}];
+		if (kind === "subclass") character.classes = [{name: "Fighter", source: "PHB", level: 3, subclass: entity}];
+		if (kind === "feat") character.feats = [entity];
+		if (kind === "optionalFeature") character.features = [{...entity, featureType: "Optional Feature"}];
+		if (kind === "spell") character.spellcasting = {spellsKnown: [entity]};
+		if (kind === "content") character.features = [entity];
+		if (kind === "item") character.inventory.push({id: "boundary", item: entity, quantity: 1});
+		if (kind === "background") character.background = entity;
+		return character;
+	};
+	const getRejection = fn => {
+		try {
+			fn();
+		} catch (error) {
+			return error;
+		}
+		return null;
+	};
+	const getServerRejection = ({character, contentPolicy = OPEN_POLICY}) => getRejection(() => assertCharacterCampaignContentMutation({
+		contentPolicy,
+		before: {},
+		after: character,
+		contentCatalog: CONTENT_CATALOG,
+		rulesVersionId: "rules-1",
+	}));
+
+	it.each(["item", "background"])("exempts a custom-flagged %s with source Custom from catalog and policy checks", kind => {
+		for (const contentPolicy of [OPEN_POLICY, RESTRICTIVE_POLICY]) {
+			expect(evaluate(getCustom("Mine"), kind, contentPolicy)).toEqual({
+				isAllowed: true,
+				entity: {uid: "Mine|Custom", source: "Custom", edition: null, kind},
+				violations: [],
+			});
+		}
+	});
+
+	it.each(NON_EXEMPT_KINDS)("governs a custom-flagged %s with source Custom through the full catalog checks", kind => {
+		const result = evaluate(getCustom("Mine"), kind);
+		expect(result.isAllowed).toBe(false);
+		expect(result.violations).toContainEqual(expect.objectContaining({code: "CONTENT_SOURCE_UNKNOWN"}));
+	});
+
+	it.each(NON_EXEMPT_KINDS)("rejects a custom-flagged %s at the server mutation and create call sites alongside exempt custom items/backgrounds", kind => {
+		const character = getCharacterWithCustomKind(kind, getCustom(`Custom ${kind}`));
+		const rejection = getServerRejection({character});
+		expect(rejection?.code).toBe("CONTENT_POLICY_VIOLATION");
+		const {report} = rejection.details;
+		expect(report.isTruncated).toBe(false);
+		expect(report.findings.map(finding => finding.code)).toContain("CONTENT_SOURCE_UNKNOWN");
+		expect(new Set(report.findings.map(finding => finding.entity.kind))).toEqual(new Set([kind]));
+		expect(new Set(report.findings.map(finding => finding.entity.uid))).toEqual(new Set([`Custom ${kind}|Custom`]));
+
+		expect(getRejection(() => assertNewCharacterCampaignContent({
+			contentPolicy: OPEN_POLICY,
+			character,
+			contentCatalog: CONTENT_CATALOG,
+			rulesVersionId: "rules-1",
+		}))).toMatchObject({code: "CONTENT_POLICY_VIOLATION", details: {report}});
+		expect(getCampaignCharacterPreflightReport({
+			character,
+			context: {rulesVersion: {id: "rules-1", contentPolicy: OPEN_POLICY}, contentCatalog: CONTENT_CATALOG},
+		})).toEqual(report);
+	});
+
+	it("admits a character whose only off-catalog content is exempt custom items and backgrounds on every call site", () => {
+		const character = getCharacterWithCustomKind(null, null);
+		for (const contentPolicy of [OPEN_POLICY, RESTRICTIVE_POLICY]) {
+			expect(getServerRejection({character, contentPolicy})).toBeNull();
+			expect(getCampaignCharacterPreflightReport({
+				character,
+				context: {rulesVersion: {id: "rules-1", contentPolicy}, contentCatalog: CONTENT_CATALOG},
+			})).toMatchObject({total: 0, findings: []});
+		}
+	});
+
+	it.each([
+		["a book source the policy disallows", "PHB", getContentPolicy({sources: ["XPHB"], editions: ["2024"]}), "CONTENT_SOURCE_NOT_ALLOWED"],
+		["the other edition's book source", "XPHB", RESTRICTIVE_POLICY, "CONTENT_SOURCE_NOT_ALLOWED"],
+		["personal brew", "MyPersonalBrew", OPEN_POLICY, "CONTENT_SOURCE_UNKNOWN"],
+		["lowercase custom", "custom", OPEN_POLICY, "CONTENT_SOURCE_UNKNOWN"],
+		["uppercase CUSTOM", "CUSTOM", OPEN_POLICY, "CONTENT_SOURCE_UNKNOWN"],
+	])("governs a custom-flagged item or background claiming %s", (_label, source, contentPolicy, code) => {
+		for (const kind of ["item", "background"]) {
+			const entity = getCustom(`Spoofed ${kind}`, {source});
+			const result = evaluate(entity, kind, contentPolicy);
+			expect(result.isAllowed).toBe(false);
+			expect(result.violations).toContainEqual(expect.objectContaining({code}));
+
+			const rejection = getServerRejection({character: getCharacterWithCustomKind(kind, entity), contentPolicy});
+			expect(rejection?.code).toBe("CONTENT_POLICY_VIOLATION");
+			expect(rejection.details.report.findings).toContainEqual(expect.objectContaining({
+				code,
+				entity: expect.objectContaining({kind, uid: `Spoofed ${kind}|${source}`}),
+			}));
+		}
+	});
+
+	it.each([
+		["omits _isCustom", {}],
+		["sets _isCustom false", {_isCustom: false}],
+		["sets a truthy non-boolean _isCustom string", {_isCustom: "true"}],
+		["sets a truthy non-boolean _isCustom number", {_isCustom: 1}],
+	])("governs a Custom-source item or background that %s", (_label, flag) => {
+		for (const kind of ["item", "background"]) {
+			const entity = {name: `Unmarked ${kind}`, source: "Custom", ...flag};
+			const result = evaluate(entity, kind);
+			expect(result.isAllowed).toBe(false);
+			expect(result.violations).toContainEqual(expect.objectContaining({code: "CONTENT_SOURCE_UNKNOWN"}));
+
+			const rejection = getServerRejection({character: getCharacterWithCustomKind(kind, entity)});
+			expect(rejection?.code).toBe("CONTENT_POLICY_VIOLATION");
+			expect(new Set(rejection.details.report.findings.map(finding => finding.entity.uid))).toEqual(new Set([`Unmarked ${kind}|Custom`]));
+		}
+	});
+
+	it("applies the exemption only to item and background kinds inferred for picker filtering", () => {
+		const entities = [
+			getCustom("Picked item", {__prop: "item"}),
+			getCustom("Picked background", {__prop: "background"}),
+			getCustom("Picked spell", {__prop: "spell"}),
+			getCustom("Picked feat", {__prop: "feat"}),
+			getCustom("Picked race", {__prop: "race"}),
+			getCustom("Picked class", {__prop: "class"}),
+		];
+		expect(filterCampaignContentEntities({
+			contentPolicy: RESTRICTIVE_POLICY,
+			entities,
+			availableSources: CONTENT_CATALOG.sources,
+			availableSpecies: CONTENT_CATALOG.species,
+			sourceEditions: CONTENT_CATALOG.sourceEditions,
+		}).map(entity => entity.name)).toEqual(["Picked item", "Picked background"]);
 	});
 });
 
