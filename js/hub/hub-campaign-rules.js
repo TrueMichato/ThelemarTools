@@ -9,7 +9,16 @@ import {
 
 export const CAMPAIGN_RULES_POLICY_CAPABILITY = HUB_CAPABILITY_CAMPAIGN_RULES_POLICY;
 export const CAMPAIGN_RULES_POLICY_SCHEMA_VERSION = 2;
-export const CAMPAIGN_RULES_CATALOG_VERSION = 1;
+export const CAMPAIGN_RULES_LEGACY_CATALOG_VERSION = 1;
+/**
+ * Newest catalog. Catalog 2 adds only `peer-targeting.enabled`; a policy is stamped with catalog 2 only while it
+ * carries that rule (targeting Off), so every other policy stays byte-identical catalog 1 for older readers.
+ */
+export const CAMPAIGN_RULES_CATALOG_VERSION = 2;
+export const SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS = Object.freeze([1, 2]);
+export const CAMPAIGN_PEER_TARGETING_RULE_ID = "peer-targeting.enabled";
+/** Optional schema-1 settings key. Stored only as `false`; absent means the legacy default (targeting on). */
+export const CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting";
 
 export const DEFAULT_CAMPAIGN_SETTINGS = Object.freeze({
 	enableTgtt: true,
@@ -45,6 +54,10 @@ const ENFORCED_RULE_IDS = new Set([
 	"tgtt.carry-weight",
 	"tgtt.encumbrance-tiers",
 ]);
+
+/** Rules that are optional in a stored policy: absent means their default, and the default is never stored. */
+const OPTIONAL_RULE_IDS = new Set([CAMPAIGN_PEER_TARGETING_RULE_ID]);
+const RULE_MIN_CATALOG_VERSION = Object.freeze({[CAMPAIGN_PEER_TARGETING_RULE_ID]: 2});
 
 const HISTORICAL_ADVISORY_RULE_IDS = new Set([
 	"tgtt.carry-weight",
@@ -84,6 +97,19 @@ const SURFACES_TGTT_MASTER = Object.freeze({
 	hubAdmin: "implemented",
 });
 
+// Peer targeting has nothing to enforce on character-building surfaces; the Hub server enforces it on peer
+// source-cost and multi-target operations, and the Character Sheet stops offering new targeting.
+const SURFACES_PEER_TARGETING = Object.freeze({
+	characterOpen: "implemented",
+	builder: "implemented",
+	levelUp: "implemented",
+	quickBuild: "implemented",
+	respec: "implemented",
+	contentFilter: "implemented",
+	characterWrite: "implemented",
+	hubAdmin: "implemented",
+});
+
 const SURFACES_CONTENT = Object.freeze({
 	characterOpen: "implemented",
 	builder: "implemented",
@@ -96,7 +122,7 @@ const SURFACES_CONTENT = Object.freeze({
 });
 
 /**
- * @typedef {"content"|"core"|"thelemar"} CampaignRuleCategory
+ * @typedef {"content"|"core"|"thelemar"|"play"} CampaignRuleCategory
  * @typedef {"implemented_enforced"|"implemented_advisory"|"informational_planned"|"unavailable"} CampaignRuleLifecycle
  * @typedef {"boolean"|"enum"|"string_list"|"uid_list"} CampaignRuleParameterType
  * @typedef {{
@@ -308,6 +334,21 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		implementationStatus: SURFACES_TGTT_ADVISORY,
 		compatibility: {requires: [], conflicts: []},
 	},
+	{
+		id: CAMPAIGN_PEER_TARGETING_RULE_ID,
+		ruleSchemaVersion: 1,
+		category: "play",
+		applicability: {editions: ["2014", "2024"], scope: "campaign"},
+		title: "Peer targeting",
+		summary: "Let players cast supported spells and abilities on other members' characters.",
+		details: "On by default. Turning it off stops new peer-targeted requests (such as Healing Word, Cure Wounds, or Lay on Hands on another character) and invalidates pending ones without spending the caster's resources. It cannot enable targeting the Hub operator has not enabled.",
+		lifecycle: "implemented_enforced",
+		supportLabel: "Enforced",
+		isSelectable: true,
+		parameter: {key: "enabled", type: "boolean", label: "Allow peer targeting", default: true},
+		implementationStatus: SURFACES_PEER_TARGETING,
+		compatibility: {requires: [], conflicts: []},
+	},
 ].map(definition => Object.freeze(definition)));
 
 const CATALOG_BY_ID = new Map(CAMPAIGN_RULES_CATALOG.map(definition => [definition.id, definition]));
@@ -360,9 +401,15 @@ function getRuleValueLabel (definition, value) {
 	return definition.parameter.options?.find(option => option.value === value)?.label || `${value}`;
 }
 
-function normalizeLegacySettings (rules) {
+const LEGACY_SETTING_KEYS = new Set([...Object.keys(DEFAULT_CAMPAIGN_SETTINGS), CAMPAIGN_PEER_TARGETING_LEGACY_KEY]);
+
+/**
+ * Close schema-1 settings. `peerTargeting` is optional and canonicalized: `true` (the legacy default) is dropped so
+ * untouched or re-enabled campaigns keep the exact pre-existing seven-key shape.
+ */
+export function normalizeLegacyCampaignSettings (rules) {
 	assertPlainObject(rules, "RULES_INVALID", "Campaign rules must be an object.");
-	assertOnlyKeys(rules, new Set(Object.keys(DEFAULT_CAMPAIGN_SETTINGS)), "RULES_INVALID", "Unsupported campaign rule keys.");
+	assertOnlyKeys(rules, LEGACY_SETTING_KEYS, "RULES_INVALID", "Unsupported campaign rule keys.");
 	const out = {...DEFAULT_CAMPAIGN_SETTINGS};
 	for (const [key, value] of Object.entries(rules)) {
 		if (key === "exhaustionRules") {
@@ -372,6 +419,7 @@ function normalizeLegacySettings (rules) {
 		} else if (typeof value !== "boolean") {
 			throw new CampaignRulesPolicyError("RULES_INVALID", `Campaign rule "${key}" must be boolean.`);
 		}
+		if (key === CAMPAIGN_PEER_TARGETING_LEGACY_KEY && value === true) continue;
 		out[key] = value;
 	}
 	return out;
@@ -457,7 +505,7 @@ function normalizeCampaignRulesPolicyInternal (
 	if (policy.schemaVersion !== CAMPAIGN_RULES_POLICY_SCHEMA_VERSION) {
 		throw new CampaignRulesPolicyError("RULES_SCHEMA_UNSUPPORTED", "Campaign policy schema version is not supported.");
 	}
-	if (policy.catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION) {
+	if (!SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS.includes(policy.catalogVersion)) {
 		throw new CampaignRulesPolicyError("RULES_CATALOG_UNSUPPORTED", "Campaign rules catalog version is not supported.");
 	}
 	if (!Array.isArray(policy.rules) || policy.rules.length > CAMPAIGN_RULES_CATALOG.length) {
@@ -468,14 +516,14 @@ function normalizeCampaignRulesPolicyInternal (
 	}
 
 	const seenRuleIds = new Set();
-	const rules = policy.rules.map(selection => {
+	const rules = policy.rules.flatMap(selection => {
 		assertPlainObject(selection, "RULES_INVALID", "Every campaign rule selection must be an object.");
 		assertOnlyKeys(selection, new Set(["id", "ruleSchemaVersion", "mode", "parameters"]), "RULES_INVALID", "Unsupported campaign rule selection fields.");
 		if (typeof selection.id !== "string" || selection.id.length > 100) {
 			throw new CampaignRulesPolicyError("RULES_UNKNOWN", "Campaign rule ID is invalid.");
 		}
 		const definition = CATALOG_BY_ID.get(selection.id);
-		if (!definition) {
+		if (!definition || (RULE_MIN_CATALOG_VERSION[selection.id] ?? CAMPAIGN_RULES_LEGACY_CATALOG_VERSION) > policy.catalogVersion) {
 			throw new CampaignRulesPolicyError("RULES_UNKNOWN", `Campaign rule "${selection.id}" is unknown.`, {details: {ruleId: selection.id}});
 		}
 		if (seenRuleIds.has(selection.id)) {
@@ -495,12 +543,17 @@ function normalizeCampaignRulesPolicyInternal (
 		if (selection.mode !== supportedMode && !isHistoricalAdvisoryMode) {
 			throw new CampaignRulesPolicyError("RULES_MODE_UNSUPPORTED", `Campaign rule "${selection.id}" must use "${supportedMode}" mode.`);
 		}
-		return {
+		const parameters = normalizeRuleParameters(definition, selection.parameters);
+		if (
+			OPTIONAL_RULE_IDS.has(selection.id)
+			&& JSON.stringify(parameters[definition.parameter.key]) === JSON.stringify(definition.parameter.default)
+		) return [];
+		return [{
 			id: selection.id,
 			ruleSchemaVersion: selection.ruleSchemaVersion,
 			mode: isHistoricalAdvisoryMode ? "advisory" : supportedMode,
-			parameters: normalizeRuleParameters(definition, selection.parameters),
-		};
+			parameters,
+		}];
 	});
 	const missingRuleIds = REQUIRED_HISTORICAL_RULE_IDS.filter(id => !seenRuleIds.has(id));
 	if (missingRuleIds.length) {
@@ -538,7 +591,11 @@ function normalizeCampaignRulesPolicyInternal (
 	});
 	const normalized = {
 		schemaVersion: CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
-		catalogVersion: CAMPAIGN_RULES_CATALOG_VERSION,
+		// The lowest catalog that defines every stored rule, so only a policy that needs catalog 2 is stamped with it.
+		catalogVersion: Math.max(
+			CAMPAIGN_RULES_LEGACY_CATALOG_VERSION,
+			...rules.map(rule => RULE_MIN_CATALOG_VERSION[rule.id] ?? CAMPAIGN_RULES_LEGACY_CATALOG_VERSION),
+		),
 		rules,
 		notes,
 	};
@@ -551,7 +608,7 @@ export function normalizeCampaignRulesPolicy (policy) {
 }
 
 export function adaptLegacyCampaignRules (rules) {
-	const settings = normalizeLegacySettings(rules);
+	const settings = normalizeLegacyCampaignSettings(rules);
 	const selections = SUPPORTED_RULE_IDS.map(id => {
 		const definition = CATALOG_BY_ID.get(id);
 		const settingKey = SETTING_BY_RULE_ID[id];
@@ -566,6 +623,15 @@ export function adaptLegacyCampaignRules (rules) {
 			},
 		};
 	});
+	if (settings[CAMPAIGN_PEER_TARGETING_LEGACY_KEY] === false) {
+		const definition = CATALOG_BY_ID.get(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		selections.push({
+			id: definition.id,
+			ruleSchemaVersion: definition.ruleSchemaVersion,
+			mode: "enforced",
+			parameters: {[definition.parameter.key]: false},
+		});
+	}
 	return normalizeCampaignRulesPolicyInternal({
 		schemaVersion: CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
 		catalogVersion: CAMPAIGN_RULES_CATALOG_VERSION,
@@ -641,13 +707,24 @@ export function diffCampaignRulesPolicies ({before, after, isAfterStoredPolicy =
 		isAllowHistoricalAdvisoryModes: isAfterStoredPolicy,
 		isValidateCompatibility: !isAfterStoredPolicy,
 	});
-	return afterNormalized.rules.flatMap(selection => {
-		const definition = CATALOG_BY_ID.get(selection.id);
+	const afterMap = getSelectionMap(afterNormalized);
+	const ruleIds = [
+		...afterNormalized.rules.map(rule => rule.id),
+		...CAMPAIGN_RULES_CATALOG
+			.filter(definition => OPTIONAL_RULE_IDS.has(definition.id) && !afterMap.has(definition.id) && beforeMap.has(definition.id))
+			.map(definition => definition.id),
+	];
+	return ruleIds.flatMap(ruleId => {
+		const definition = CATALOG_BY_ID.get(ruleId);
 		const key = definition.parameter.key;
-		const beforeSelection = beforeMap.get(selection.id);
-		const beforeValue = beforeSelection?.parameters[key];
-		const afterValue = selection.parameters[key];
-		const isModeChanged = beforeSelection?.mode !== selection.mode;
+		const isOptional = OPTIONAL_RULE_IDS.has(ruleId);
+		const beforeSelection = beforeMap.get(ruleId);
+		const selection = afterMap.get(ruleId);
+		const beforeValue = beforeSelection
+			? beforeSelection.parameters[key]
+			: isOptional ? definition.parameter.default : undefined;
+		const afterValue = selection ? selection.parameters[key] : definition.parameter.default;
+		const isModeChanged = !(isOptional && (!beforeSelection || !selection)) && beforeSelection?.mode !== selection.mode;
 		if (JSON.stringify(beforeValue) === JSON.stringify(afterValue) && !isModeChanged) return [];
 		const getLabel = (value, mode) => {
 			const valueLabel = getRuleValueLabel(definition, value);
@@ -655,10 +732,10 @@ export function diffCampaignRulesPolicies ({before, after, isAfterStoredPolicy =
 			return `${valueLabel} (${mode === "enforced" ? "Enforced" : "Advisory"})`;
 		};
 		return [{
-			ruleId: selection.id,
+			ruleId,
 			title: definition.title,
 			before: getLabel(beforeValue, beforeSelection?.mode),
-			after: getLabel(afterValue, selection.mode),
+			after: getLabel(afterValue, selection?.mode),
 		}];
 	});
 }
@@ -670,7 +747,29 @@ export function getPublicCampaignRulesCatalog () {
 			{id: "content", label: "Content"},
 			{id: "core", label: "Core rules"},
 			{id: "thelemar", label: "Thelemar"},
+			{id: "play", label: "Table play"},
 		],
 		rules: copy(CAMPAIGN_RULES_CATALOG),
 	};
+}
+
+/**
+ * Whether the campaign DM policy allows peer targeting. Absent rule/key means the legacy default (allowed); an
+ * unreadable policy fails closed. This is only one AND term: operator gates, protocol, and eligibility still apply.
+ */
+export function isCampaignPeerTargetingEnabled ({schemaVersion, rules}) {
+	let policy;
+	try {
+		policy = getCampaignRulesPolicy({schemaVersion, rules});
+	} catch {
+		return false;
+	}
+	return policy.rules.find(rule => rule.id === CAMPAIGN_PEER_TARGETING_RULE_ID)?.parameters.enabled !== false;
+}
+
+/** Read the DM switch from a public (browser) rules version; its summary lists the rule only while it is Off. */
+export function isPublicRulesVersionPeerTargetingDisabled (rulesVersion) {
+	const rules = rulesVersion?.policySummary?.rules;
+	return Array.isArray(rules)
+		&& rules.some(rule => rule?.id === CAMPAIGN_PEER_TARGETING_RULE_ID && rule.value === "Off");
 }
