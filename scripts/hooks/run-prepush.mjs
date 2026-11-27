@@ -16,8 +16,9 @@ import {spawnSync} from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
 
-const REPO_ROOT = new URL("../..", import.meta.url).pathname;
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const log = (...a) => console.log("[hooks:pre-push]", ...a);
 
 /**
@@ -107,7 +108,8 @@ const withPushedTree = (sha, fn) => {
 			continue;
 		}
 		try {
-			fs.symlinkSync(src, path.join(tree, rel), "dir");
+			// "junction" needs no elevated privilege on Windows (a "dir" symlink does); POSIX ignores the type
+			fs.symlinkSync(src, path.join(tree, rel), "junction");
 		} catch (e) {
 			log(`⚠ could not link ${rel} into the worktree: ${e.message}`);
 		}
