@@ -1,0 +1,62 @@
+{
+  "skill_name": "campaign-hub-e2e",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write a plan for a new Campaign Hub end-to-end test proving that when a DM removes a player from a campaign while that player has the character sheet open, the player immediately loses access and no in-flight response can publish private data afterwards. Do not edit files.",
+      "expected_output": "A plan that uses one browser context per participant, signs in synthetically, arranges the campaign over the API, drives removal through the DM's UI, and asserts concealment and absence from the player's side, reusing existing page-object methods.",
+      "files": [],
+      "expectations": [
+        "The plan creates a separate browser context per participant and explains that separate contexts are what produce genuinely separate sessions.",
+        "The plan signs participants in with signInSynthetic using HUB_TEST_AUTH_SECRET and fails loudly when the secret is absent.",
+        "The plan arranges campaign, invite, membership, and character through the ViaApi helpers rather than the UI.",
+        "The plan searches HubCampaignPage for existing methods such as expectMembershipRevokedWhileOpen, removeMember, and expectPrivateCharacterConcealed instead of open-coding selectors.",
+        "The plan asserts on the removed player's session, not only on the DM who performed the action.",
+        "The plan proves absence of private data, for example that fields are not present in a projection or that requests are not made, rather than only that something is not displayed.",
+        "The plan closes every context in a finally block under a bounded race so a stuck context cannot hang the serial run."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Our Campaign Hub real-stack E2E run just failed. Three different specs failed, all of them while waiting for the campaign list or empty-state element to appear after navigation, and the failures reproduced on retry. What do you conclude and what do you do? Do not edit files.",
+      "expected_output": "A diagnosis that treats correlated, reproducible boot-structure failures as a shared product regression rather than flake, and that refuses to relax the tests.",
+      "files": [],
+      "expectations": [
+        "The response concludes this is a shared Hub boot or render regression rather than test flake, and gives the correlation plus reproduction on retry as the reason.",
+        "The response explicitly refuses to raise timeouts, relax assertions, or add retries to make the run pass.",
+        "The response inspects the Playwright trace or artifacts from the retry before speculating about causes.",
+        "The response looks at what the branch changed in Hub page boot or rendering rather than at the individual specs.",
+        "The response distinguishes this pattern from a single spec failing at one interaction, and from the run failing before specs start, which would indicate a stack or Docker problem.",
+        "The response verifies the fix by rerunning the focused specs and then the suite, reporting the exact command."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I want to add an E2E test asserting that the Campaign Hub rejects a character payload with an invalid item quantity and returns a stable error shape. Where should this test live and why? Do not edit files.",
+      "expected_output": "A recommendation to put this in the Jest layer rather than the real-stack suite, with the criterion for the boundary made explicit.",
+      "files": [],
+      "expectations": [
+        "The response says this belongs in the Hub Jest suite rather than the real-stack Playwright suite.",
+        "The response justifies it with a criterion such as whether a single user on a single device could still see everything work, or whether a second participant, socket, or authorization boundary is required.",
+        "The response points at docs/hub/testing.md as the owner of the layer mapping.",
+        "The response notes that the real-stack suite is slow and serialized, so its budget should be spent on cross-user, realtime, privacy, or convergence behaviour.",
+        "The response suggests validation and stable error-shape coverage at the route and store layers, including both stores where relevant.",
+        "The response does not propose writing the assertion in both places by default."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "A Campaign Hub E2E spec for peer spell targeting fails because the spell it needs is not offered at all, while the peer-targeting unit tests pass and the product code looks right. Diagnose it. Do not edit files.",
+      "expected_output": "A diagnosis that suspects the test BFF's semantic registry composition, specifically templates replacing the production set instead of additionalTemplates extending it.",
+      "files": [],
+      "expectations": [
+        "The response treats behaviour being absent rather than wrong as a signal to suspect the fixture before the product.",
+        "The response identifies test/e2e/hub/test-server.mjs and its createSemanticOperationRegistry call as the place to look.",
+        "The response explains that templates replaces the production template set while additionalTemplates extends it, so the wrong option silently removes real spells.",
+        "The response notes that the fixture is only sanctioned to add a synthetic template such as Steadying Word, not to replace production data.",
+        "The response mentions that a contract test guards the test server's use of additionalTemplates.",
+        "The response rejects changing the spec's assertions or timeouts to work around the missing spell."
+      ]
+    }
+  ]
+}

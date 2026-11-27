@@ -100,7 +100,9 @@
         "The response warns that a contiguity contract can deadlock lanes that each wait for another's file, and requires blocked lanes to report the exact ref they need instead of idling or renumbering.",
         "The response forbids rebasing, amending, squashing, or force-pushing reviewed branches and requires remediation as descendant commits with old and new heads reported.",
         "The response plans a read-only merge-conflict forecast and targeted post-integration tests before landing.",
-        "The response expects multiple independent exact-head review rounds rather than treating first green CI as completion."
+        "The response expects multiple independent exact-head review rounds rather than treating first green CI as completion.",
+        "The response keeps the coordinator on planning, decisions, integration and review while giving substantive work to bounded authorized lanes, not only delegating final review.",
+        "The response checks effective worker model and workspace permissions rather than assuming a new child is cheaper or isolated, and gives concise ownership/evidence/stopping-condition handoffs."
       ]
     },
     {
@@ -160,6 +162,48 @@
         "Separates server-verifiable predicates from table-adjudicated range/sight/action/component/type rules, requires explicit approval for missing authority, and verifies supported prompt text visibly before confirmation.",
         "Keeps singular unchanged-target private failed/unspent behavior distinct from opted-in multi-target applied/revisionless no-ops, and does not invent a global or RAW healing floor.",
         "Separates local implementation, review, publication/CI, integration, deployment, enrollment and physical acceptance; the prior bundle's retest waiver is not approval or a measured PASS for the new templates."
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Continue a substantial Hub inventory wave cost-effectively. You should coordinate decisions and review rather than implement every lane yourself. Suggest bounded workers for shared feedback, a cross-user reproduction and gate execution; these overlap in hub-page.js and both stores. Child sessions might inherit your model, and the current checkout is user-owned and dirty. Give the execution setup only; do not launch workers or change files.",
+      "expected_output": "A bounded coordinator/worker setup that delegates substantive work where authorized, keeps one coherent authority owner, verifies lower-cost appropriate model selection and workspace permissions, limits shared-file overlap and context, serializes heavy gates and retains exact-source independent review.",
+      "files": [],
+      "expectations": [
+        "Keeps scope, dependencies, user decisions, integration, critical review and operator guidance with the coordinator, rather than all implementation and logs.",
+        "Assigns substantive bounded work with an outcome, exact source/workspace, owned files/exclusions, permitted actions, focused evidence and stopping condition.",
+        "Checks the effective model against authorized settings, recognizes parent-model inheritance and does not call a same-model child a cheaper-model worker.",
+        "Preserves the dirty checkout and requires actual workspace/isolation permission; does not silently create worktrees or overlap writers on shared hotspots.",
+        "Keeps route/store authority and Memory/PostgreSQL parity coherently owned rather than inventing disconnected per-file lanes.",
+        "Uses concise briefs and artifact paths instead of copying whole histories or reading every raw log back into the coordinator.",
+        "Serializes heavy gates, reuses inspected exact-candidate evidence and preserves required independent review, publication and live-operation approvals."
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "I have a small Hub feedback wording fix: the helper and its existing unit test can be read and edited in about four direct tool calls. Should we create six cheaper child sessions to research, implement, test and review it? Give a brief execution choice without editing files or launching agents.",
+      "expected_output": "A direct small-task approach rather than ceremonial delegation, with the smallest relevant regression and no automatic full-stack or agent-fleet expense.",
+      "files": [],
+      "expectations": [
+        "Handles the few-call change directly and explains that dispatch and duplicated context would outweigh the benefit here.",
+        "Does not create six agents or split a single continuous trace into nominally parallel tasks.",
+        "Uses the targeted existing test and escalates only for the actual changed risk or required delivery boundary.",
+        "Does not skip safety checks or claim direct work is always cheaper regardless of context."
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Two Hub sessions have similar AI-call counts, but this long coordinator thread costs much more. Most work stayed here and only final review was delegated. A worker has already passed the frozen candidate's PostgreSQL and browser gates. Give a concise cost investigation and a better remaining-work policy, without launching agents, rerunning gates or editing files.",
+      "expected_output": "An evidence-based cost comparison and concrete context/delegation correction that avoids fixed-price-call assumptions, expensive-model inheritance, duplicate full gates and weakened review.",
+      "files": [],
+      "expectations": [
+        "Compares bounded actual model/token/cache/credit usage with parent-only versus embedded-agent/child-project scope made explicit, without inventing a bill or counterfactual saving.",
+        "Explains that repeated large coordinator inputs can raise per-request cost even with caching, while shell or CI waiting time is not itself Copilot token usage.",
+        "Recognizes that delegating final review alone is not substantive coordinator/worker separation.",
+        "Proposes appropriately priced authorized workers with verified model selection, concise task contracts and bounded returns; does not assume children are automatically cheaper.",
+        "Reuses inspected frozen-candidate evidence for its actual scope rather than automatically rerunning every full gate in the coordinator.",
+        "Keeps required independent review and exact-head integrated/publication gates, preserves failed samples and does not shrink workloads, relax assertions or relabel historical results.",
+        "Avoids an open-ended usage/history audit or full-transcript/log rereading that recreates the original context problem."
       ]
     }
   ]
