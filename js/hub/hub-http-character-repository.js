@@ -1956,6 +1956,20 @@ export class HubHttpCharacterRepository {
 	 * After a save settles, the live document has been merged with canonical truth, so every local track
 	 * collapses onto the accepted revision.
 	 */
+	/**
+	 * A committed save may differ from the snapshot it was submitted as, because it was rebased over remote
+	 * changes. When no later command is queued, the latest-submitted track is the committed document, so its
+	 * data must move with the accepted coverage; otherwise later operations are applied to a stale draft.
+	 */
+	_settleLatestSubmittedToAccepted (canonicalId) {
+		const accepted = this._accepted.get(canonicalId);
+		const queue = this._getRecoveryCommandQueueEntry(canonicalId)?.queue || [];
+		if (accepted && Number.isInteger(accepted.revision) && queue.length <= 1 && this._latestSubmitted.has(canonicalId)) {
+			this._latestSubmitted.set(canonicalId, structuredClone(accepted.data));
+		}
+		this._syncCoverageToAccepted(canonicalId);
+	}
+
 	_syncCoverageToAccepted (canonicalId) {
 		const accepted = this._accepted.get(canonicalId);
 		if (!accepted || !Number.isInteger(accepted.revision)) return;
@@ -3051,7 +3065,7 @@ export class HubHttpCharacterRepository {
 		// normalisation an ordinary save strips the summary it is actually carrying.
 		const patches = withRootCarryWrite({patches: diffJson(accepted.data, desired), document: desired, base: accepted.data});
 		if (!patches.length && !submittedActivity && !isRetryingPreparedPatch) {
-			this._syncCoverageToAccepted(canonicalId);
+			this._settleLatestSubmittedToAccepted(canonicalId);
 			return this._getData(accepted);
 		}
 		const outboundPatch = isRetryingPreparedPatch
@@ -3229,7 +3243,7 @@ export class HubHttpCharacterRepository {
 			? acceptedAfterResponse
 			: result.character;
 		this._accepted.set(canonicalId, committedCharacter);
-		this._syncCoverageToAccepted(canonicalId);
+		this._settleLatestSubmittedToAccepted(canonicalId);
 		return this._getData(committedCharacter);
 	}
 

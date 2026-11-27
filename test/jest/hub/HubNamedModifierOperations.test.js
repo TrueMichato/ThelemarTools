@@ -1,4 +1,5 @@
 import vm from "node:vm";
+import {jest} from "@jest/globals";
 import "../charactersheet/setup.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import {
@@ -10,6 +11,8 @@ import {createCoverage, planAppliedOperation, RECONCILE_STATUS, TRACK_DECISION} 
 import {getDerivedStats} from "../../../server/src/character-derived-stats.js";
 import {computePeerProfile, getDefaultProjectionPolicy} from "../../../server/src/character-projection.js";
 import {createDetachedCarryBasis} from "../../../js/hub/hub-carry-authority.js";
+import {HubHttpCharacterRepository} from "../../../js/hub/hub-http-character-repository.js";
+import {applyJsonPatch} from "../../../js/hub/hub-json-patch.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 const TARGET_ID = "character-named-modifier-target";
@@ -536,5 +539,88 @@ describe("Hub named modifier operations", () => {
 				value: 1,
 			}));
 		}
+	});
+	it("applies a later modifier update after the owner's save was rebased over the modifier's add", async () => {
+		const operation = ({operationId, kind, args}) => ({operationId, targetCharacterId: TARGET_ID, kind, version: 2, arguments: args});
+		const addOperation = operation({
+			operationId: "modifier-add-before-rebase",
+			kind: "named_modifier.add",
+			args: {modifier: {name: "DM Arcana Aid", type: "skill:arcana", value: 2, enabled: true}},
+		});
+		const updateOperation = operation({
+			operationId: "modifier-update-after-rebase",
+			kind: "named_modifier.update",
+			args: {modifierId: "modifier-add-before-rebase", updates: {value: 4, conditional: "while studying ancient magic"}},
+		});
+		const initialData = makeState().toJson();
+		delete initialData.id;
+		let canonical = {id: TARGET_ID, campaignId: "campaign-1", revision: 1, data: initialData};
+		const commitOperation = op => {
+			canonical = {...canonical, revision: canonical.revision + 1, data: apply(canonical.data, op).data};
+		};
+		const api = {
+			pGetSession: jest.fn(async () => ({signedIn: true, account: {id: "account-1"}})),
+			pGetCharacter: jest.fn(async () => structuredClone(canonical)),
+			pAcquireCharacterLease: jest.fn(async () => ({epoch: 1})),
+			pPatchCharacter: jest.fn(async ({baseRevision, patches}) => {
+				if (baseRevision !== canonical.revision) throw Object.assign(new Error("stale"), {code: "REVISION_CONFLICT"});
+				canonical = {...canonical, revision: canonical.revision + 1, data: applyJsonPatch(canonical.data, patches)};
+				return {character: structuredClone(canonical)};
+			}),
+		};
+		const sessionStorage = new Map();
+		const previousSessionStorage = globalThis.sessionStorage;
+		globalThis.sessionStorage = {
+			getItem: key => (sessionStorage.has(key) ? sessionStorage.get(key) : null),
+			setItem: (key, value) => sessionStorage.set(key, String(value)),
+			removeItem: key => sessionStorage.delete(key),
+		};
+		let repository;
+		try {
+			repository = new HubHttpCharacterRepository({campaignId: "campaign-1", api});
+		} finally {
+			if (previousSessionStorage === undefined) delete globalThis.sessionStorage;
+			else globalThis.sessionStorage = previousSessionStorage;
+		}
+		let live = await repository.pGet({characterId: TARGET_ID});
+		delete live.id;
+		const deliver = ({op, sequence}) => repository.applyRealtimeOperation({
+			characterId: TARGET_ID,
+			operation: op,
+			resultingCharacterRevision: canonical.revision,
+			eventId: `event-${op.operationId}`,
+			sequence,
+			liveData: structuredClone(live),
+			fnAdoptLive: next => { live = next; },
+		});
+
+		// The DM's add commits while the owner's rename is still based on the pre-add revision.
+		commitOperation(addOperation);
+		const addRevision = canonical.revision;
+		const saved = await repository.pUpsert({character: {...live, name: "Renamed while the DM acted", id: TARGET_ID}});
+		expect(api.pPatchCharacter).toHaveBeenCalledTimes(2);
+		live = {...saved};
+		delete live.id;
+		expect(live.namedModifiers).toContainEqual(expect.objectContaining({id: "modifier-add-before-rebase"}));
+
+		const addResult = repository.applyRealtimeOperation({
+			characterId: TARGET_ID,
+			operation: addOperation,
+			resultingCharacterRevision: addRevision,
+			eventId: "event-add",
+			sequence: 10,
+			liveData: structuredClone(live),
+			fnAdoptLive: next => { live = next; },
+		});
+		expect(["suppressed", "applied"]).toContain(addResult.status);
+
+		commitOperation(updateOperation);
+		const updateResult = deliver({op: updateOperation, sequence: 11});
+		expect(updateResult).toMatchObject({status: "applied"});
+		expect(repository.isSaveBlocked(TARGET_ID)).toBe(false);
+		expect(live.namedModifiers).toEqual([
+			expect.objectContaining({id: "modifier-add-before-rebase", value: 4, conditional: "while studying ancient magic"}),
+		]);
+		expect(makeState(live).getSkillModWithAbility("arcana", "int")).toBe(makeState(initialData).getSkillModWithAbility("arcana", "int"));
 	});
 });
