@@ -1454,6 +1454,75 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 		});
 	});
 
+	test("keeps award_committed actor-only for current DMs across history and forward replay", async () => {
+		const awardOwner = await pCreateAccount("Award Privacy Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award privacy`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const actor = await pCreateAccount("Award Privacy Actor Co-DM");
+		const peer = await pCreateAccount("Award Privacy Peer Co-DM");
+		const actorMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: actor});
+		const peerMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: peer});
+		for (const membershipId of [actorMembership.id, peerMembership.id]) {
+			await store.pChangeMemberRole({
+				accountId: awardOwner.id,
+				campaignId: awardCampaign.id,
+				membershipId,
+				role: "co_dm",
+				idempotencyKey: crypto.randomUUID(),
+			});
+		}
+		const idempotencyKey = `${prefix}-privacy-award`;
+		await store.pAwardItems({
+			accountId: actor.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: `${prefix} privacy token`, source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			note: "actor-only award note",
+			idempotencyKey,
+		});
+		const awardSequence = Number((await pool.query(`
+			SELECT sequence FROM hub.domain_events
+			WHERE campaign_id = $1 AND event_type = 'item.award_committed'
+		`, [awardCampaign.id])).rows[0].sequence);
+		const pReadBoth = async accountId => {
+			const replay = await store.pListVisibleEventPage({accountId, campaignId: awardCampaign.id, afterSequence: 0});
+			const history = await store.pListVisibleEventPage({
+				accountId,
+				campaignId: awardCampaign.id,
+				beforeSequence: Number.MAX_SAFE_INTEGER,
+			});
+			return {replay, history};
+		};
+		const hasAward = page => page.events.some(event => event.type === "item.award_committed");
+
+		const actorView = await pReadBoth(actor.id);
+		expect(hasAward(actorView.replay)).toBe(true);
+		expect(hasAward(actorView.history)).toBe(true);
+		for (const observerId of [awardOwner.id, peer.id]) {
+			const view = await pReadBoth(observerId);
+			expect(hasAward(view.replay)).toBe(false);
+			expect(hasAward(view.history)).toBe(false);
+			expect(view.replay.events.some(event => event.type === "party_inventory.invalidated")).toBe(true);
+			expect(view.replay.replay.scannedThroughSequence).toBeGreaterThanOrEqual(awardSequence);
+		}
+
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const demotedView = await pReadBoth(actor.id);
+		expect(hasAward(demotedView.replay)).toBe(false);
+		expect(hasAward(demotedView.history)).toBe(false);
+		expect(demotedView.replay.replay.scannedThroughSequence).toBeGreaterThanOrEqual(awardSequence);
+	});
+
 	test("enforces the DM role and current campaign target boundary", async () => {
 		const target = await pCreateTargetCharacter(`${prefix} authorization target`);
 		const award = {

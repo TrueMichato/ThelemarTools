@@ -5027,6 +5027,7 @@ export class PostgresHubStore {
 			const scannedRows = result.rows.slice(0, rawLimit);
 			const visibleRows = scannedRows.filter(row => canViewEvent({
 				event: {
+					type: row.event_type,
 					visibility: row.visibility,
 					actorAccountId: row.actor_account_id,
 					visibleAccountIds: row.visible_account_ids,
@@ -9754,26 +9755,28 @@ export class PostgresHubStore {
 					aggregateRevision: partyInventoryResponse.revision,
 					payload: {},
 				});
-				if (isPartyInventoryTarget) await this._pAppendEvent({
-					client,
-					campaignId,
-					actorAccountId: accountId,
-					type: "item.award_committed",
-					aggregateType: "campaign",
-					aggregateId: campaignId,
-					aggregateRevision: partyInventoryResponse.revision,
-					visibility: "explicit_accounts",
-					visibleAccountIds: [accountId],
-					payload: {
-						actorCommandId: commandIdempotencyKey.key,
-						awardId,
-						sourceKind: resolvedSourceKind,
-						target: {kind: "party_inventory"},
-						item: structuredClone(item),
-						quantity: request.quantity,
-						note: request.note,
-					},
-				});
+				if (isPartyInventoryTarget) {
+					await this._pAppendEvent({
+						client,
+						campaignId,
+						actorAccountId: accountId,
+						type: "item.award_committed",
+						aggregateType: "campaign",
+						aggregateId: campaignId,
+						aggregateRevision: partyInventoryResponse.revision,
+						visibility: "explicit_accounts",
+						visibleAccountIds: [accountId],
+						payload: {
+							actorCommandId: commandIdempotencyKey.key,
+							awardId,
+							sourceKind: resolvedSourceKind,
+							target: {kind: "party_inventory"},
+							item: structuredClone(item),
+							quantity: request.quantity,
+							note: request.note,
+						},
+					});
+				}
 				if (request.source.kind === "party_inventory") {
 					await this._pCancelInsufficientStashRequests({
 						client,
