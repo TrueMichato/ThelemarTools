@@ -7,7 +7,14 @@ const isPublishedNumber = value => ["number", "string"].includes(typeof value) &
 const formatNumber = value => Number(value).toLocaleString();
 
 /** Read-only presentation over the existing authorized stash, roster and event reads. */
-export function createHubInventoryWorkspace ({root, campaign, accountId, documentRef = document, pRefresh}) {
+export function createHubInventoryWorkspace ({
+	root,
+	campaign,
+	accountId,
+	documentRef = document,
+	pRefresh,
+	fnIsSelfServiceWithdrawEnabled = () => false,
+}) {
 	if (!root) return null;
 	const find = name => root.querySelector(`[data-inventory-${name}]`);
 	const status = find("status");
@@ -61,7 +68,9 @@ export function createHubInventoryWorkspace ({root, campaign, accountId, documen
 	const renderActions = () => {
 		// Keep the existing anchors alive on ordinary refreshes so keyboard focus survives.
 		const owned = characters.filter(character => getProjectionOwnerAccountId(character) === accountId);
-		const key = JSON.stringify([state === "ready" && isOnline && !isReloadRequired && !isTerminal, owned.map(character => [getProjectionId(character), getProjectionName(character)]), pendingCount]);
+		// ADR 0021: guidance only. Withdrawals are sent from the owned Sheet; the server re-checks the policy pin.
+		const isSelfServiceWithdrawEnabled = canPlay && !!fnIsSelfServiceWithdrawEnabled();
+		const key = JSON.stringify([state === "ready" && isOnline && !isReloadRequired && !isTerminal, owned.map(character => [getProjectionId(character), getProjectionName(character)]), pendingCount, isSelfServiceWithdrawEnabled]);
 		if (presentationKey === key) return;
 		const focusedHref = actions.contains(documentRef.activeElement) ? documentRef.activeElement.getAttribute("href") : null;
 		presentationKey = key;
@@ -69,8 +78,10 @@ export function createHubInventoryWorkspace ({root, campaign, accountId, documen
 		guidance.textContent = !canPlay
 			? "Read-only shared supplies. Inventory actions are not available for this campaign role or status."
 			: isDm
-				? "Move shared supplies with DM authority, review requests, or award items without editing a player's Sheet."
-				: "Use your owned Sheet to deposit, request shared supplies, or offer gear. A DM must approve stash requests before anything moves.";
+				? `Move shared supplies with DM authority, review requests, or award items without editing a player's Sheet.${isSelfServiceWithdrawEnabled ? " Players may withdraw from the party stash directly under this campaign's policy; the table sees each withdrawal." : ""}`
+				: isSelfServiceWithdrawEnabled
+					? "Use your owned Sheet to deposit, withdraw, request shared supplies, or offer gear. This campaign allows self-service withdrawals: they move immediately and the table sees who withdrew what. Requests still need DM approval."
+					: "Use your owned Sheet to deposit, request shared supplies, or offer gear. A DM must approve stash requests before anything moves.";
 		if (!canPlay || state !== "ready" || !isOnline || isReloadRequired || isTerminal) return;
 		if (isDm) {
 			addLink({label: "Move items or currency", href: "#campaign-transfer-form", targetId: "campaign-transfer-form"});
@@ -168,6 +179,10 @@ export function createHubInventoryWorkspace ({root, campaign, accountId, documen
 			state = "ready";
 			renderItems();
 			renderState();
+		},
+		onCampaignPolicyChanged () {
+			if (isTerminal) return;
+			renderActions();
 		},
 		setPending (count) {
 			if (isTerminal) return;
