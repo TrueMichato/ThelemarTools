@@ -255,6 +255,13 @@ jobs:
           HUB_MUTATIONS_REQUIRE_POSTGRES: "1"
         run: node scripts/test-hub-item-award-mutations.mjs
 
+      - name: PostgreSQL stash-withdraw mutation tests
+        env:
+          HUB_TEST_POSTGRES_URL: postgresql://hub_runtime:hub-runtime@127.0.0.1:5432/hub
+          HUB_DATABASE_SSL: "false"
+          HUB_MUTATIONS_REQUIRE_POSTGRES: "1"
+        run: node scripts/test-hub-stash-withdraw-mutations.mjs
+
       - name: PostgreSQL recovery compatibility history
         env:
           HUB_TEST_POSTGRES_URL: ${{ format('postgresql://{0}:{1}@127.0.0.1:5432/hub', env.HUB_RUNTIME_DB_ROLE, env.HUB_RUNTIME_DB_PASSWORD) }}

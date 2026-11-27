@@ -89,6 +89,7 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: createDefaultCampaignRulesPolicy()}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 1, rules: {enableTgtt: true}}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy(null).selfServiceWithdrawals).toBe(false);
+		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: getCatalogTwoPolicy(false)}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: {...getCatalogTwoPolicy(true), catalogVersion: 3}}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: {...getCatalogTwoPolicy(true), catalogVersion: 1}}).selfServiceWithdrawals).toBe(false);
 	});

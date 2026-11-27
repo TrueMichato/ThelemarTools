@@ -5,6 +5,7 @@ import {
 	createDefaultCampaignRulesPolicy,
 	withCampaignStashWithdrawalPolicy,
 } from "../../../js/hub/hub-campaign-rules.js";
+import {assertStashWithdrawAuthority} from "../../../server/src/hub-actions.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
 
@@ -40,6 +41,40 @@ async function pExpectError (promise, code) {
 	expect(error?.code).toEqual(code);
 	return error;
 }
+
+describe("ADR 0021 withdrawal authority", () => {
+	it("refuses a DM even when the destination is a character the DM owns", () => {
+		const activeRulesVersion = {id: "rules-2", schemaVersion: 2, rules: getPolicy(true)};
+		let error;
+		try {
+			assertStashWithdrawAuthority({
+				intent: "withdraw",
+				role: "dm",
+				accountId: "dm-account",
+				sourceKind: "party_inventory",
+				targetKind: "character",
+				targetOwnerAccountId: "dm-account",
+				rulesVersionId: "rules-2",
+				activeRulesVersionId: "rules-2",
+				activeRulesVersion,
+			});
+		} catch (caught) {
+			error = caught;
+		}
+		expect(error?.code).toBe("FORBIDDEN");
+		expect(assertStashWithdrawAuthority({
+			intent: "withdraw",
+			role: "player",
+			accountId: "player-account",
+			sourceKind: "party_inventory",
+			targetKind: "character",
+			targetOwnerAccountId: "player-account",
+			rulesVersionId: "rules-2",
+			activeRulesVersionId: "rules-2",
+			activeRulesVersion,
+		})).toBe(true);
+	});
+});
 
 describe.each(VARIANTS)("ADR 0021 self-service stash withdrawals (%s)", (_label, {isPostgres}) => {
 	let pool;
@@ -379,6 +414,19 @@ describe.each(VARIANTS)("ADR 0021 self-service stash withdrawals (%s)", (_label,
 			expect(getQuantity(await pReadStash(), ROPE.name)).toBe(0);
 		});
 
+		it("serializes concurrent exact retries onto one receipt and one debit", async () => {
+			const idempotencyKey = {key: key("concurrent"), requestHash: "f".repeat(64)};
+			const items = [{entryId: ctx.entry.rope.id, quantity: 2}];
+			const results = await Promise.all([
+				pWithdraw({items, idempotencyKey}),
+				pWithdraw({items, idempotencyKey}),
+			]);
+			expect(results[1].transfer.id).toBe(results[0].transfer.id);
+			expect(getQuantity(await pReadStash(), ROPE.name)).toBe(1);
+			const character = await pReadCharacter(ctx.player.id, ctx.playerCharacter.id);
+			expect(getQuantity(character.data, ROPE.name)).toBe(3);
+		});
+
 		it("fails a changed body under a used key, but only after current authority", async () => {
 			const used = key("mismatch");
 			await pWithdraw({items: [{entryId: ctx.entry.rope.id, quantity: 1}], idempotencyKey: {key: used, requestHash: "b".repeat(64)}});
@@ -536,6 +584,30 @@ describe.each(VARIANTS)("ADR 0021 self-service stash withdrawals (%s)", (_label,
 			}
 			await pExpectError(promise, "STASH_WITHDRAW_DISABLED");
 			expect(getQuantity(await pReadStash(), ROPE.name)).toBe(3);
+		});
+
+		(isPostgres ? it : it.skip)("holds the pinned policy under a share lock until the withdrawal transaction ends", async () => {
+			const withdrawal = await store._pool.connect();
+			const activation = await pool.connect();
+			try {
+				await withdrawal.query("BEGIN");
+				const read = await store._pGetActiveRulesVersionForShare({client: withdrawal, campaignId: ctx.campaign.id});
+				expect(read.activeRulesVersionId).toBe(ctx.activeRulesVersionId);
+				await activation.query("BEGIN");
+				await activation.query("SET LOCAL lock_timeout = '200ms'");
+				let error;
+				try {
+					await activation.query(`UPDATE hub.campaigns SET active_rules_version_id = active_rules_version_id WHERE id = $1`, [ctx.campaign.id]);
+				} catch (caught) {
+					error = caught;
+				}
+				expect(error?.code).toBe("55P03");
+			} finally {
+				await activation.query("ROLLBACK").catch(() => {});
+				await withdrawal.query("ROLLBACK").catch(() => {});
+				activation.release();
+				withdrawal.release();
+			}
 		});
 
 		it.each([
