@@ -4041,6 +4041,31 @@ export class HubCampaignPage {
 		await expect(request).toHaveCount(0);
 	}
 
+	/** The already-open workspace converges on the stash; zero means the empty-stash state. */
+	async expectInventoryWorkspaceStashQuantity ({itemName, quantity}: {itemName: string; quantity: number}): Promise<void> {
+		const root = this.page.locator("#campaign-inventory-workspace");
+		if (quantity === 0) {
+			await expect(root.locator("[data-inventory-empty]")).toContainText("shared stash is empty", {timeout: 20_000});
+			await expect(root.locator("[data-inventory-items] .hub-data-row", {hasText: itemName})).toHaveCount(0);
+			return;
+		}
+		await expect(root.locator("[data-inventory-items] .hub-data-row", {hasText: itemName}))
+			.toContainText(`${quantity} × ${itemName}`, {timeout: 20_000});
+	}
+
+	/** The DM inbox on the already-open campaign page converges on the pending transfers without navigation. */
+	async expectPendingTransferRows (count: number): Promise<void> {
+		await expect(this.page.locator("#campaign-pending-transfers .hub-data-row")).toHaveCount(count, {timeout: 20_000});
+	}
+
+	/** Counts full document loads from now on; same-document updates and hash links do not count. */
+	watchDocumentLoads (): {count: () => number; stop: () => void} {
+		let loads = 0;
+		const listener = () => { loads++; };
+		this.page.on("domcontentloaded", listener);
+		return {count: () => loads, stop: () => this.page.off("domcontentloaded", listener)};
+	}
+
 	async openInventoryWorkspaceSheet (characterName: string): Promise<void> {
 		await this.page.locator("[data-inventory-actions]").getByRole("link", {name: `Open ${characterName} Sheet`, exact: true}).click();
 		await expect(this.page.locator("#charsheet-campaign")).toContainText("Online · changes sync to this campaign", {timeout: 30_000});
