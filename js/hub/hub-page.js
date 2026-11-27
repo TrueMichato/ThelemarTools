@@ -4487,6 +4487,7 @@ async function pInitCampaignForms ({
 		setFormStatus({formId});
 		renderError(null);
 		let isAwardComplete = false;
+		let isAwardCompletionDeferred = false;
 		let isAwardRetryRequired = false;
 		let isAwardRetry = false;
 		let awardSubmission = null;
@@ -4582,6 +4583,7 @@ async function pInitCampaignForms ({
 			});
 			if (!result) return;
 			itemAward.setPending(true);
+			clearAwardDraftState();
 			const applyAwardSuccessUi = () => {
 				itemAward.onSuccess(result);
 				setFormStatus({
@@ -4592,6 +4594,7 @@ async function pInitCampaignForms ({
 				});
 			};
 			const deferAwardCompletionUi = ({isApplySuccessUi = false} = {}) => {
+				if (isApplySuccessUi) isAwardCompletionDeferred = true;
 				deferMutationUi({
 					form,
 					fnApply: () => {
@@ -4601,10 +4604,13 @@ async function pInitCampaignForms ({
 					},
 				});
 			};
+			// A confirmed commit is settled even when its reply lost the projection fence: the draft is already
+			// released above, and the composer stays non-retry pending until success UI applies on the current
+			// generation, so the next award can never replay this command or be reset mid-edit.
 			if (!fnIsCurrent()) {
+				deferAwardCompletionUi({isApplySuccessUi: true});
 				return;
 			}
-			clearAwardDraftState();
 			applyAwardSuccessUi();
 			isAwardComplete = true;
 			try {
@@ -4646,7 +4652,7 @@ async function pInitCampaignForms ({
 			setFormStatus({formId, message, isError: true});
 			if (error instanceof HubApiError) renderError(error);
 		} finally {
-			itemAward.setPending(isAwardRetryRequired, {isRetry: isAwardRetryRequired});
+			if (!isAwardCompletionDeferred) itemAward.setPending(isAwardRetryRequired, {isRetry: isAwardRetryRequired});
 			if (isAwardComplete) itemAward.focusPrimary();
 		}
 	});
