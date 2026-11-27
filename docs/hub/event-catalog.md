@@ -21,6 +21,14 @@
 | `payload` | Minimal client payload; never assume it is a full aggregate. Character-related events may include bounded `characterNameSnapshot`, `targetCharacterNameSnapshot`, or endpoint snapshot objects with `{version: 1, displayName}`. |
 | `createdAt` | Database timestamp |
 
+Provider-label consent is an account privacy preference, not campaign activity. A consent change creates one
+minimal administrative audit entry with the generic action and existing actor/campaign/membership references
+only; it records no consent value, provider list, or identity identifier and is not exposed as user-visible
+history. Consent and linked-identity changes do not create campaign domain events or outbox rows. The
+actor/body-bound command receipt is a short-lived retry mechanism whose response contains only a fixed
+acknowledgement. A generic `roster.invalidated` WebSocket control frame is ephemeral, unsequenced, and absent
+from replay/history; see [ADR 0022](adr/0022-member-provider-disclosure-consent.md).
+
 ## Current domain events
 
 | Event | Aggregate | Visibility | Payload/content | Notes |

@@ -146,18 +146,46 @@ the same bounded invalid-admission result.
 | `POST /api/campaigns` | Authenticated mutation, 10/min; active `campaign:create` when entitlement enforcement is enabled | `{name}` 1-120 chars | 201 campaign + owner DM membership, or `CAMPAIGN_CREATE_NOT_ENTITLED` with zero writes |
 | `GET /api/campaigns` | Authenticated | none | Active memberships' non-deleting campaigns |
 | `GET /api/campaigns/:campaignId` | Active member | none | Campaign with caller membership role/id |
-| `GET /api/campaigns/:campaignId/members` | Active member | none | Active member summaries |
+| `GET /api/campaigns/:campaignId/members` | Active member | none | Active member summaries; only current-protocol DM/co-DM readers may receive consented fixed provider labels for an active campaign |
 | `PATCH /api/campaigns/:campaignId/members/:membershipId` | Campaign owner mutation | role co_dm/player/spectator | Changes a non-owner role |
 | `DELETE /api/campaigns/:campaignId/members/:membershipId` | Owner or co-DM mutation | none | Removes allowed non-owner, resolves pending state, detaches characters |
 | `POST /api/campaigns/:campaignId/leave` | Non-owner mutation | none | Leaves and performs the same lifecycle cleanup |
-| `GET /api/campaigns/:campaignId/context` | Active member | none | Current membership role plus active immutable brew/rules versions and capability payloads |
-| `GET /api/campaigns/:campaignId/snapshot` | Active member; protocol-versioned | none | Campaign, membership, authorization-scoped character envelopes, roster metadata, last sequence |
+| `GET /api/campaigns/:campaignId/context` | Active member | none | Current membership role plus active immutable brew/rules versions and capability payloads; current protocol also includes only the caller's provider-label consent and opaque lifetime context |
+| `GET /api/campaigns/:campaignId/snapshot` | Active member; protocol-versioned | none | Campaign, membership, authorization-scoped character envelopes, roster metadata, last sequence; current protocol adds the authorized member projection |
 | `GET /api/campaigns/:campaignId/character-projections` | Active member; protocol-versioned | none | `{projections, roster}` — the batch scoped projector every consumer refetches through |
 | `GET /api/campaigns/:campaignId/events` | Active member | exactly one optional cursor: forward `afterSequence>=0` or backward `beforeSequence>=1`; `limit` 1-500 (default 200) | Forward: `{events, replay: {scannedThroughSequence, hasMore}}`. Backward: `{events, history: {scannedBackThroughSequence, hasMore}}`. Events are always returned in ascending sequence order |
 | `POST /api/campaigns/:campaignId/archive` | Campaign owner mutation | none | Cancels actions/releases leases/detaches characters, or `CAMPAIGN_BUSY` |
 | `POST /api/campaigns/:campaignId/transfer-ownership` | Campaign owner mutation | `{targetAccountId}` | Changes owner and owner/target roles atomically |
 
 The archive/ownership routes rely on store-level owner authorization in addition to session security.
+
+### Provider-label disclosure — source implemented; verification pending
+
+ADR 0022 defines this additive source contract. Store parity, race, mixed-version, browser and real-stack
+verification remain pending; implementation is not an authorization to apply or release migration 0015.
+
+| Method/path | Authorization | Input | Result |
+|---|---|---|---|
+| `PUT /api/campaigns/:campaignId/provider-label-consent` | Authenticated active member; self membership only | `{enabled: boolean, consentContext: uuid}` from current own context; exact Origin, CSRF, current protocol, schema, actor/body-bound idempotency | Metadata-free `{ok: true}` acknowledgement; caller refetches current context |
+
+Only a current-protocol caller's own campaign context exposes
+`membership.providerLabelsShared: boolean` and the opaque current `membership.providerLabelsConsentContext`
+UUID; neither is returned for another member. The mutation body must include that current `consentContext`.
+The store compares it with the locked membership-lifetime context before applying a command that has no
+prior receipt. This prevents a delayed never-committed command from crossing a remove/rejoin transition, even
+though the current predecessor reactivates the same membership row/id. An exact previously committed retry
+returns its historical acknowledgement without reapplying consent; the caller refetches current context.
+The DM/co-DM-only member-list projection adds `providerLabels: string[]`
+only in an active campaign when that member's current membership opted in and current linked identities
+resolve to labels in the fixed provider registry. With opt-out or no current linked identities, the property is omitted; no empty list,
+consent bit, linkage count, or placeholder distinguishes those states. Non-DM roster responses remain
+unchanged.
+
+The mutation cannot link/unlink/reauthenticate identities. Its receipt is actor/body-bound and records only the
+historical acknowledgement; retries refetch current context and roster rather than replaying historical
+consent or labels. Consent and identity-linkage changes use only generic, metadata-only, non-replayable roster
+invalidation for current DMs/co-DMs, not campaign events/outbox. Full identity rows remain within owner
+identity authority. See [ADR 0022](adr/0022-member-provider-disclosure-consent.md).
 
 Event replay pages can contain fewer than `limit` events, including zero, after character-projection privacy
 redaction. A client continues while `replay.hasMore` is true and passes `replay.scannedThroughSequence` as the
@@ -304,12 +332,16 @@ command ID are displayable but cannot prove an uncertain command absent. Offline
 not queued cloud writes. Roll History does not PATCH the character, acquire its editor lease, or support
 campaign Clear; changing the future-roll audience remains an ordinary owner setting write.
 
-The Campaign Overview condition action uses the canonical site condition catalog plus the active campaign brew
-catalog. The submitted operation always carries the selected `name` and `source`; there is no free-form source
+The Campaign Overview condition action uses the canonical site `condition[]` and `disease[]` catalogs plus the
+active campaign brew's top-level or `body` `condition`/`disease` arrays. It deliberately excludes `status[]`.
+The existing typed operation remains `condition.add`/`condition.remove`: a selected disease is a
+source-qualified marker in that same canonical conditions lane, not a disease-mechanics evaluator or a second
+backend. The submitted operation always carries the selected `name` and `source`; there is no free-form source
 fallback. Removal choices additionally include exact conditions already present on an authorized canonical
 target, including legacy bare-string conditions normalized to their established `XPHB` identity, so retiring a
-brew version cannot strand an applied condition. Remote `brew.activated` and `brew.deactivated` events refresh the catalog; a later
-live refresh retries a transient catalog-load failure.
+brew version cannot strand an applied condition. Name/source collisions across condition and disease catalogs
+dedupe by the existing case-insensitive UID. Remote `brew.activated` and `brew.deactivated` events refresh the
+catalog; a later live refresh retries a transient catalog-load failure.
 
 The item-award source is either `{kind:"party_inventory",entryId}` or
 `{kind:"catalog"|"recent"|"campaign_item",item}`. A browser-supplied item is restricted to `name`, `source`,

@@ -133,7 +133,7 @@ import {
 	redactEntitlementAuditForAccount,
 	redactEntitlementForAccount,
 } from "./account-entitlements.js";
-import {getIdentityUnlinkBlock} from "./account-identities.js";
+import {getIdentityUnlinkBlock, projectConsentedProviderLabels} from "./account-identities.js";
 
 const {Pool} = pg;
 
@@ -2531,6 +2531,83 @@ export class PostgresHubStore {
 		};
 	}
 
+	async pWithProviderLabelRosterAuthority ({
+		accountId,
+		campaignId,
+		sessionId,
+		targetAccountId,
+		fnWithAuthority,
+	}) {
+		if (typeof fnWithAuthority !== "function") throw new TypeError(`fnWithAuthority is required.`);
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+			const session = await client.query(`
+				SELECT s.id
+				FROM hub.sessions s
+				JOIN hub.accounts a ON a.id = s.account_id
+				WHERE s.id = $1
+					AND s.account_id = $2
+					AND s.revoked_at IS NULL
+					AND s.expires_at > now()
+					AND a.status IN ('active', 'deletion_requested')
+				FOR SHARE OF s
+			`, [sessionId, accountId]);
+			if (!session.rowCount) {
+				const result = await fnWithAuthority({
+					isCampaignActive: false,
+					isSessionCurrent: false,
+					viewerMembership: null,
+					targetMembership: null,
+				});
+				await client.query("COMMIT");
+				return result;
+			}
+			// Invite sign-in can hold the campaign lock before revoking this session.
+			// Never wait on that lock while holding the session share; contention closes the observer.
+			const campaignLock = await client.query(`
+				SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 6)) AS acquired
+			`, [campaignId]);
+			if (campaignLock.rows[0]?.acquired !== true) {
+				throw new HubStoreError(
+					"PROVIDER_LABEL_AUTHORITY_BUSY",
+					`Provider-label roster authority is busy.`,
+					{status: 503},
+				);
+			}
+			const campaign = await client.query(`
+				SELECT id
+				FROM hub.campaigns
+				WHERE id = $1 AND status = 'active'
+				FOR SHARE
+			`, [campaignId]);
+			const memberAccountIds = [...new Set([accountId, targetAccountId].filter(Boolean))].sort();
+			const memberships = await client.query(`
+				SELECT id, campaign_id, account_id, role, status
+				FROM hub.memberships
+				WHERE campaign_id = $1
+					AND account_id = ANY($2::uuid[])
+					AND status = 'active'
+				ORDER BY account_id
+				FOR SHARE
+			`, [campaignId, memberAccountIds]);
+			const byAccountId = new Map(memberships.rows.map(row => [row.account_id, getMembership(row)]));
+			const result = await fnWithAuthority({
+				isCampaignActive: !!campaign.rowCount,
+				isSessionCurrent: !!session.rowCount,
+				viewerMembership: byAccountId.get(accountId) || null,
+				targetMembership: byAccountId.get(targetAccountId) || null,
+			});
+			await client.query("COMMIT");
+			return result;
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
+	}
+
 	async _pGetMembershipForShare ({client, accountId, campaignId, roles = null}) {
 		const result = await client.query(`
 			SELECT id, campaign_id, account_id, role, status
@@ -2956,17 +3033,116 @@ export class PostgresHubStore {
 		`, [crypto.randomUUID(), campaignId, actorAccountId, action, targetType, targetId, JSON.stringify(details)]);
 	}
 
-	async pListMembers ({accountId, campaignId}) {
-		const membership = await this.pGetMembership({accountId, campaignId});
-		if (!membership) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
-		const result = await this._pool.query(`
-			SELECT m.id, m.campaign_id, m.account_id, m.role, m.status, a.display_name
+	async _pListCampaignMembers ({client, campaignId, viewerRole, providerMetadata, isProviderLabelProjectionEnabled}) {
+		const canProjectProviderLabels = isProviderLabelProjectionEnabled && ["dm", "co_dm"].includes(viewerRole);
+		const result = await client.query(`
+			SELECT
+				m.id, m.campaign_id, m.account_id, m.role, m.status, a.display_name,
+				m.provider_labels_shared,
+				COALESCE(
+					array_agg(ei.provider) FILTER (WHERE ei.provider IS NOT NULL),
+					ARRAY[]::text[]
+				) AS identity_providers
 			FROM hub.memberships m
 			JOIN hub.accounts a ON a.id = m.account_id
+			JOIN hub.campaigns c ON c.id = m.campaign_id
+			LEFT JOIN hub.external_identities ei
+				ON ei.account_id = m.account_id
+				AND $2::boolean
+				AND c.status = 'active'
+				AND m.provider_labels_shared
 			WHERE m.campaign_id = $1 AND m.status = 'active'
+			GROUP BY m.id, m.campaign_id, m.account_id, m.role, m.status, a.display_name, m.provider_labels_shared
 			ORDER BY lower(a.display_name), m.id
-		`, [campaignId]);
-		return result.rows.map(getMembership);
+		`, [campaignId, canProjectProviderLabels]);
+		return result.rows.map(row => {
+			const member = getMembership(row);
+			if (canProjectProviderLabels && row.provider_labels_shared) {
+				if (!Array.isArray(providerMetadata)) throw new TypeError(`Provider-label metadata is required for this projection.`);
+				const providerLabels = projectConsentedProviderLabels({
+					enabled: true,
+					identities: row.identity_providers.map(provider => ({provider})),
+					providerMetadata,
+				});
+				if (providerLabels) member.providerLabels = providerLabels;
+			}
+			return member;
+		});
+	}
+
+	async pListMembers ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+			await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 6))`, [campaignId]);
+			const viewer = await this._pGetMembershipForShare({client, accountId, campaignId});
+			const members = await this._pListCampaignMembers({
+				client,
+				campaignId,
+				viewerRole: viewer.role,
+				providerMetadata,
+				isProviderLabelProjectionEnabled,
+			});
+			await client.query("COMMIT");
+			return members;
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
+	}
+
+	async pSetProviderLabelConsent ({accountId, campaignId, enabled, consentContext, idempotencyKey}) {
+		if (typeof enabled !== "boolean" || typeof consentContext !== "string") {
+			throw new TypeError(`Provider-label consent command is invalid.`);
+		}
+		const client = await this._pool.connect();
+		try {
+			await client.query("BEGIN");
+			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId});
+			if (prior) {
+				await client.query("COMMIT");
+				return prior;
+			}
+			const current = (await client.query(`
+				SELECT provider_labels_consent_context
+				FROM hub.memberships
+				WHERE id = $1
+			`, [membership.id])).rows[0];
+			if (!current || current.provider_labels_consent_context !== consentContext) {
+				throw new HubStoreError("CONSENT_CONTEXT_STALE", `Campaign membership changed; refresh before changing provider-label sharing.`, {status: 409});
+			}
+			await client.query(`
+				UPDATE hub.memberships
+				SET provider_labels_shared = $2, updated_at = now()
+				WHERE id = $1
+			`, [membership.id, enabled]);
+			const response = {ok: true};
+			await this._pAppendAudit({
+				client,
+				campaignId,
+				actorAccountId: accountId,
+				action: "membership.provider_labels_consent_changed",
+				targetType: "membership",
+				targetId: membership.id,
+			});
+			await this._pSaveReceipt({
+				client,
+				accountId,
+				idempotencyKey,
+				commandType: "membership.provider_labels_consent",
+				response,
+			});
+			await client.query("COMMIT");
+			return response;
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
 	}
 
 	async pListInvites ({accountId, campaignId}) {
@@ -4057,7 +4233,7 @@ export class PostgresHubStore {
 		const result = await this._pool.query(`
 			SELECT
 				c.id AS campaign_id, c.status AS campaign_status,
-				m.role AS membership_role,
+				m.role AS membership_role, m.provider_labels_shared, m.provider_labels_consent_context,
 				b.id AS brew_id, b.version AS brew_version, b.content_hash,
 				b.content, b.manifest,
 				r.id AS rules_id, r.version AS rules_version,
@@ -4076,7 +4252,11 @@ export class PostgresHubStore {
 		const row = result.rows[0];
 		return {
 			campaignId: row.campaign_id,
-			membership: {role: row.membership_role},
+			membership: {
+				role: row.membership_role,
+				providerLabelsShared: row.provider_labels_shared,
+				providerLabelsConsentContext: row.provider_labels_consent_context,
+			},
 			brewBundle: row.brew_id ? {
 				id: row.brew_id,
 				campaignId: row.campaign_id,
@@ -4894,9 +5074,12 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pGetCampaignSnapshot ({accountId, campaignId}) {
+	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
 		const client = await this._pool.connect();
+		let isCampaignLockHeld = false;
 		try {
+			await client.query(`SELECT pg_advisory_lock_shared(hashtextextended($1, 6))`, [campaignId]);
+			isCampaignLockHeld = true;
 			await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
 			const membershipResult = await client.query(`
 				SELECT id, campaign_id, account_id, role, status
@@ -4920,6 +5103,15 @@ export class PostgresHubStore {
 				ORDER BY lower(c.data->>'name'), c.id
 			`, [campaignId]);
 			const sequenceResult = await client.query(`SELECT COALESCE(max(sequence), 0) AS sequence FROM hub.domain_events WHERE campaign_id = $1`, [campaignId]);
+			const members = isProviderLabelProjectionEnabled
+				? await this._pListCampaignMembers({
+					client,
+					campaignId,
+					viewerRole: membership.role,
+					providerMetadata,
+					isProviderLabelProjectionEnabled,
+				})
+				: null;
 			const campaign = campaignResult.rows[0];
 			const snapshot = {
 				campaign: {
@@ -4930,6 +5122,7 @@ export class PostgresHubStore {
 					createdAt: campaign.created_at,
 				},
 				membership,
+				...(members ? {members} : {}),
 				characters: characterResult.rows.map(row => this._projectOne({accountId, membership, character: getCharacter(row)})),
 				roster: this._getCampaignRoster({membership, rows: characterResult.rows}),
 				lastSequence: Number(sequenceResult.rows[0].sequence),
@@ -4940,7 +5133,13 @@ export class PostgresHubStore {
 			await client.query("ROLLBACK");
 			throw error;
 		} finally {
-			client.release();
+			try {
+				if (isCampaignLockHeld) {
+					await client.query(`SELECT pg_advisory_unlock_shared(hashtextextended($1, 6))`, [campaignId]);
+				}
+			} finally {
+				client.release();
+			}
 		}
 	}
 

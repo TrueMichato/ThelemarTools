@@ -518,7 +518,7 @@ try {
 	await pWaitForContainerHealthy({name: productionSmokeName});
 	await pCheckProductionProviderMetadata({name: productionSmokeName});
 	await pRemoveProductionSmoke();
-	setActivePhase("postgresql-parity", "Hub PostgreSQL authority suites including production healing and multi-target lifecycle");
+	setActivePhase("postgresql-parity", "Hub PostgreSQL authority suites including production healing, provider disclosure, and multi-target lifecycle");
 	await run("node", [
 		"--experimental-vm-modules",
 		"./node_modules/jest/bin/jest.js",
@@ -528,6 +528,7 @@ try {
 		"test/jest/hub/HubSemanticOperationsPostgres.test.js",
 		"test/jest/hub/HubInventoryPostgres.test.js",
 		"test/jest/hub/HubMultiProviderIdentityPostgres.test.js",
+		"test/jest/hub/HubProviderDisclosurePostgres.test.js",
 		"test/jest/hub/HubAccountEntitlementsPostgres.test.js",
 		"test/jest/hub/HubRulesPolicyPostgres.test.js",
 		"test/jest/hub/HubRollHistory.test.js",

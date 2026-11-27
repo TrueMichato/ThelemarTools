@@ -20,7 +20,7 @@
 | Integration seams | `CharacterSheetRealtime.test.js`, `CharacterSheetHubTeardown.test.js`, `CharacterSheetCampaign.test.js`, Character Sheet repository/rules/roll-history tests; `DmScreenHubController.test.js`; `HubPartyTrackerProjection.test.js` | Authenticated/canonical sheet subscription gates, target filtering, save-queue delivery, archive/move/demotion concealment, character-scoped sharing refresh, BFCache suspend/resume, fail-safe move recovery, existing page behavior, Campaign DM Screen access/recovery, live/manual Party Tracker separation, and local/Hub isolation |
 | Static UI/PWA contracts | `HubPageContract.test.js`, `HubRoutePolicy.test.js`, `HubPerformanceBudget.test.js` | Required states, boot order, navigation, service-worker and fixed limits |
 | B1/B2 inventory workspace/composer | `inventory-workspace-dom.spec.ts`, `inventory-workspace.spec.ts`, `CharacterSheetPartyInventory.test.js`, `CharacterSheetTransferCarryDelta.test.js`, existing inventory/recovery journeys | Role-adaptive entry points, safe stash text, raw draft/focus preservation, explicit denomination/intent validation, default approval custody, authoritative replacement, confirmed-vs-refresh-failed recovery, no hidden convenience reads and access-loss fences |
-| Campaign Overview/authority | `HubPageContract.test.js`, `HubConditionCatalog.test.js`, `HubLifecycle*.test.js`, `HubRealtime.test.js`, `HubInventoryPostgres.test.js`, `campaign-overview.spec.ts` | Pinned session brief, role-specific launch, preserved workbench, canonical and current-condition pickers, brew refresh/retry, historical-role replay fencing, archived read-only parity/mutation closure, and transactional cursor consistency |
+| Campaign Overview/authority | `HubPageContract.test.js`, `HubConditionCatalog.test.js`, `HubLifecycle*.test.js`, `HubRealtime.test.js`, `HubInventoryPostgres.test.js`, `campaign-overview.spec.ts` | Pinned session brief, role-specific launch, preserved workbench, canonical condition/disease-marker and current-condition pickers, brew refresh/retry, historical-role replay fencing, archived read-only parity/mutation closure, and transactional cursor consistency |
 | Database contract | `HubMigrationContract.test.js`, `HubSemanticOperationsPostgres.test.js`, local PostgreSQL drills | Schema clauses, runtime-role grants, source/target lock ordering, atomic cost/effect, replay, expiry, and restore |
 | Multi-target Wave A0/A3 contract | `HubMultiTargetOperationAdr.test.js`, `HubMultiTargetOperations*.test.js`, `test/fixtures/hub/adr-0020-multi-target-set-shaping.sql` | ADR completeness, normalized migration-0011 authority after A2's migration 0010, additive migration-0012 owner-recovery index, fixed-set/response/finalization/leg constraints, participant recovery, privacy, event sequence, hazards, fairness, and A1-A5 handoff |
 | Held A4 shared Sheet consumer | `CharacterSheetMultiTarget.test.js`, `HubMultiTargetConsumer.test.js`, existing realtime/reconciler suites, `shared-sheet-multi-target.spec.ts` | Frozen lost-create/finalize commands, fresh authoritative readiness, exact duplicate-name owned consent, 1/8 candidates, source-owned deselection, all-track/durable no-op coverage, mixed-batch storage/adoption rollback, save/HTTP/event interleavings, immediate queued authority fencing, and real multi-owner consent/subset/expiry/access-loss |
@@ -157,8 +157,39 @@ The separately approved normal local commit `281b505b48a5405092cec26d823e31fad80
 subsequently recorded exactly those 26 candidate files, with all file hashes unchanged after hooks.
 Its parent is `25df6289ce2d08d090bfa5f664755202af6dd636`; all 16 unrelated modified/untracked files
 remained unchanged and outside the commit. Normal lint-staged and related-Jest hooks passed
-(19 suites/423 tests). That commit is not published and has no new remote-CI or release identity;
-the preceding full-stack measurements remain exact-candidate local evidence.
+(19 suites/423 tests). It was then published in documentation descendant
+`5b6c1a7dff2ae96ff23c82b491c0189979d07487`; mandatory pre-push lint/style/full Jest passed
+(715 suites/20,122 tests, with 8 suites/286 checks skipped). All four jobs passed in separately
+dispatched [exact-source CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
+The workflow has no push trigger; publication alone did not create that run. The preceding
+full-stack measurements remain exact-candidate local evidence, not a B3 or release claim.
+
+### Disease-marker local qualification — 2026-10-15
+
+The bounded GD-FIND-010 subset is source commit `70678ad9399a05fea863fed4bf199670ab465b09`, normally
+integrated as `8e498cc2909f0e11ea9e8e689fe5f4479215dcce`. All seven committed runtime/test/documentation
+files match the qualified bytes after both normal hooks; no unrelated edits were included.
+The existing picker admits every real site condition/disease row and top-level or wrapped campaign-brew
+condition/disease records, excludes status-only identities, and keeps the existing source-qualified
+`condition.add/remove` marker contract. It adds no disease progression, prose interpretation, or healing-template
+disease-removal authority.
+
+| Gate | Actual result and scope |
+|---|---|
+| Real catalog call-site negative control | Removing site `disease[]` admission caused three disease regressions to fail; the exact original helper was restored before qualification |
+| `npm run test:unit -- test/jest/hub/HubConditionCatalog.test.js test/jest/hub/HubPageContract.test.js --runInBand --no-coverage --forceExit` | 2 suites / 49 passed on restored source; covers real rows, source-qualified identities, collisions, malformed input, retired removals, and page contracts |
+| `npm run test:hub:e2e:stack -- test/e2e/hub/campaign-overview.spec.ts` | 9 runtime-role PostgreSQL suites / 372 passed and the complete focused browser workload / 11 passed, no skips or retries; distinct DM/player contexts exercise real disease selection, canonical marker add/remove, and reload |
+| `npm run test:hub -- --runInBand`, with `HUB_TEST_POSTGRES_URL` absent, at integrated `8e498cc2909f0e11ea9e8e689fe5f4479215dcce` | 122 suites / 2,024 passed; 7 suites / 285 optional PostgreSQL checks skipped, not counted as passes |
+| Normal source and integration commit hooks | ESLint and related Jest passed without bypass; all seven qualified file hashes remained unchanged |
+
+The earlier focused runtime sample passed the new disease journey and all 372 PostgreSQL checks but failed
+one existing retry-exhaustion assertion against intentionally changed condition/disease wording. That failed
+10/11 browser sample is retained separately. Only the stale exact string was corrected; the full focused
+workload then passed at its original budgets. Both disposable runs recorded named-project cleanup.
+The counts overlap and are not a unique-test total. These are local source/integration results, not
+publication, remote CI, deployment, broader typed-DM completion, or real-provider/device/participant acceptance.
+
+### Shared Sheet and production healing journeys
 
 The A4 journey uses the existing disposable real-PG harness, five synthetic account profiles (source, two target
 owners, unrelated player, DM), and two identically named characters for one owner. It starts capability-disabled,

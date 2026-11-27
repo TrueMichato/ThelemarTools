@@ -134,10 +134,21 @@ import {
 	redactEntitlementAuditForAccount,
 	redactEntitlementForAccount,
 } from "./account-entitlements.js";
-import {getIdentityUnlinkBlock} from "./account-identities.js";
+import {getIdentityUnlinkBlock, projectConsentedProviderLabels} from "./account-identities.js";
 
 function copy (value) {
 	return value === undefined ? undefined : structuredClone(value);
+}
+
+function getSafeMembership (membership) {
+	if (!membership) return null;
+	return {
+		id: membership.id,
+		campaignId: membership.campaignId,
+		accountId: membership.accountId,
+		role: membership.role,
+		status: membership.status,
+	};
 }
 
 export class MemoryHubStore {
@@ -526,6 +537,8 @@ export class MemoryHubStore {
 					accountId: resolved.account.id,
 					role: invite.role,
 					status: "active",
+					providerLabelsShared: false,
+					providerLabelsConsentContext: crypto.randomUUID(),
 				};
 				this._memberships.set(membershipKey, membership);
 				invite.useCount++;
@@ -557,7 +570,7 @@ export class MemoryHubStore {
 			account: resolved.account,
 			identity: resolved.identity,
 			session,
-			membership,
+			membership: getSafeMembership(membership),
 			revokedSessionIds,
 		});
 	}
@@ -1670,6 +1683,8 @@ export class MemoryHubStore {
 			accountId,
 			role: "dm",
 			status: "active",
+			providerLabelsShared: false,
+			providerLabelsConsentContext: crypto.randomUUID(),
 		};
 		this._campaigns.set(campaign.id, campaign);
 		this._memberships.set(`${campaign.id}::${accountId}`, membership);
@@ -1697,7 +1712,7 @@ export class MemoryHubStore {
 		this._events.push(event);
 		this._campaignEvents.set(campaign.id, [event]);
 		this._outbox.push({id: this._outbox.length + 1, eventId: event.id, campaignId: campaign.id, status: "pending"});
-		const response = {campaign: copy(campaign), membership: copy(membership)};
+		const response = {campaign: copy(campaign), membership: getSafeMembership(membership)};
 		return this._setReceipt({accountId, idempotencyKey, response});
 	}
 
@@ -1724,7 +1739,37 @@ export class MemoryHubStore {
 
 	async pGetMembership ({accountId, campaignId}) {
 		const membership = this._memberships.get(`${campaignId}::${accountId}`);
-		return copy(membership?.status === "active" ? membership : null);
+		return getSafeMembership(membership?.status === "active" ? membership : null);
+	}
+
+	async pWithProviderLabelRosterAuthority ({
+		accountId,
+		campaignId,
+		sessionId,
+		targetAccountId,
+		fnWithAuthority,
+	}) {
+		if (typeof fnWithAuthority !== "function") throw new TypeError(`fnWithAuthority is required.`);
+		const session = [...this._sessions.values()].find(current => current.id === sessionId);
+		const account = session && this._accounts.get(session.accountId);
+		const isSessionCurrent = !!session
+			&& session.accountId === accountId
+			&& !session.revokedAt
+			&& new Date(session.expiresAt) > this._fnNow()
+			&& !!account
+			&& ["active", "deletion_requested"].includes(account.status);
+		const campaign = this._campaigns.get(campaignId);
+		const memberships = [accountId, targetAccountId]
+			.filter((id, index, all) => id && all.indexOf(id) === index)
+			.map(id => this._memberships.get(`${campaignId}::${id}`))
+			.filter(membership => membership?.status === "active");
+		const byAccountId = new Map(memberships.map(membership => [membership.accountId, getSafeMembership(membership)]));
+		return fnWithAuthority({
+			isCampaignActive: campaign?.status === "active",
+			isSessionCurrent,
+			viewerMembership: byAccountId.get(accountId) || null,
+			targetMembership: byAccountId.get(targetAccountId) || null,
+		});
 	}
 
 	_getMembership ({accountId, campaignId, roles = null, isRequireActiveCampaign = true}) {
@@ -1851,15 +1896,55 @@ export class MemoryHubStore {
 		});
 	}
 
-	async pListMembers ({accountId, campaignId}) {
-		this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+	async pListMembers ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
+		const viewer = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+		const isDm = isProviderLabelProjectionEnabled
+			&& this._campaigns.get(campaignId)?.status === "active"
+			&& ["dm", "co_dm"].includes(viewer.role);
 		return [...this._memberships.values()]
 			.filter(it => it.campaignId === campaignId && it.status === "active")
-			.map(it => ({
-				...copy(it),
-				displayName: this._accounts.get(it.accountId)?.displayName || "Unknown",
-			}))
+			.map(it => {
+				const member = {
+					...getSafeMembership(it),
+					displayName: this._accounts.get(it.accountId)?.displayName || "Unknown",
+				};
+				if (isDm && it.providerLabelsShared) {
+					if (!Array.isArray(providerMetadata)) throw new TypeError(`Provider-label metadata is required for this projection.`);
+					const identities = [...this._externalIdentities.values()]
+						.filter(identity => identity.accountId === it.accountId)
+						.map(identity => ({provider: identity.provider}));
+					const providerLabels = projectConsentedProviderLabels({
+						enabled: true,
+						identities,
+						providerMetadata,
+					});
+					if (providerLabels) member.providerLabels = providerLabels;
+				}
+				return member;
+			})
 			.sort((a, b) => a.displayName.localeCompare(b.displayName));
+	}
+
+	async pSetProviderLabelConsent ({accountId, campaignId, enabled, consentContext, idempotencyKey}) {
+		if (typeof enabled !== "boolean" || typeof consentContext !== "string") {
+			throw new TypeError(`Provider-label consent command is invalid.`);
+		}
+		const membership = this._getMembership({accountId, campaignId});
+		const prior = this._getReceipt({accountId, idempotencyKey});
+		if (prior) return prior;
+		if (membership.providerLabelsConsentContext !== consentContext) {
+			throw new HubStoreError("CONSENT_CONTEXT_STALE", `Campaign membership changed; refresh before changing provider-label sharing.`, {status: 409});
+		}
+		membership.providerLabelsShared = enabled;
+		const response = {ok: true};
+		this._appendAudit({
+			campaignId,
+			actorAccountId: accountId,
+			action: "membership.provider_labels_consent_changed",
+			targetType: "membership",
+			targetId: membership.id,
+		});
+		return this._setReceipt({accountId, idempotencyKey, commandType: "membership.provider_labels_consent", response});
 	}
 
 	async pListInvites ({accountId, campaignId}) {
@@ -1941,7 +2026,7 @@ export class MemoryHubStore {
 		if (this._campaigns.get(invite.campaignId)?.status !== "active") throw new HubStoreError("INVITE_INVALID", `Invite is invalid or expired.`, {status: 404});
 		const existing = this._memberships.get(`${invite.campaignId}::${accountId}`);
 		if (existing?.status === "active") {
-			return this._setReceipt({accountId, idempotencyKey, response: {membership: existing}});
+			return this._setReceipt({accountId, idempotencyKey, response: {membership: getSafeMembership(existing)}});
 		}
 		const membership = {
 			id: existing?.id || crypto.randomUUID(),
@@ -1949,6 +2034,8 @@ export class MemoryHubStore {
 			accountId,
 			role: invite.role,
 			status: "active",
+			providerLabelsShared: false,
+			providerLabelsConsentContext: crypto.randomUUID(),
 		};
 		this._memberships.set(`${invite.campaignId}::${accountId}`, membership);
 		invite.useCount++;
@@ -1968,7 +2055,7 @@ export class MemoryHubStore {
 			aggregateId: membership.id,
 			payload: {accountId, role: membership.role},
 		});
-		return this._setReceipt({accountId, idempotencyKey, response: {membership}});
+		return this._setReceipt({accountId, idempotencyKey, response: {membership: getSafeMembership(membership)}});
 	}
 
 	_getMembershipById ({campaignId, membershipId}) {
@@ -2023,7 +2110,7 @@ export class MemoryHubStore {
 		membership.role = role;
 		this._appendAudit({campaignId, actorAccountId: accountId, action: "membership.role_changed", targetType: "membership", targetId: membershipId, details: {role}});
 		this._appendEvent({campaignId, actorAccountId: accountId, type: "membership.role_changed", aggregateType: "membership", aggregateId: membershipId, payload: {accountId: membership.accountId, role}});
-		return this._setReceipt({accountId, idempotencyKey, response: {membership: copy(membership)}});
+		return this._setReceipt({accountId, idempotencyKey, response: {membership: getSafeMembership(membership)}});
 	}
 
 	_prepareTransferLifecycleCancellations ({transfers}) {
@@ -2226,6 +2313,8 @@ export class MemoryHubStore {
 			this._dmWorkspaceLeases.delete(workspace.id);
 		}
 		membership.status = status;
+		membership.providerLabelsShared = false;
+		membership.providerLabelsConsentContext = crypto.randomUUID();
 		membership.updatedAt = this._fnNow().toISOString();
 		this._appendAudit({campaignId: campaign.id, actorAccountId, action: `membership.${status}`, targetType: "membership", targetId: membership.id, details: {accountId: membership.accountId, detachedCharacterIds: characterIds}});
 		this._appendEvent({
@@ -2236,7 +2325,7 @@ export class MemoryHubStore {
 			aggregateId: membership.id,
 			payload: {accountId: membership.accountId, detachedCharacterIds: characterIds, characterNameSnapshots},
 		});
-		return {membership: copy(membership), removedAccountId: membership.accountId, detachedCharacterIds: characterIds};
+		return {membership: getSafeMembership(membership), removedAccountId: membership.accountId, detachedCharacterIds: characterIds};
 	}
 
 	async pRemoveMember ({accountId, campaignId, membershipId, idempotencyKey}) {
@@ -2248,7 +2337,7 @@ export class MemoryHubStore {
 		const target = this._getMembershipById({campaignId, membershipId});
 		if (target.accountId === campaign.ownerAccountId) throw new HubStoreError("MEMBERSHIP_OWNER_PROTECTED", `Campaign owner cannot be removed.`, {status: 409});
 		if (target.status !== "active") {
-			return this._setReceipt({accountId, idempotencyKey, response: {membership: copy(target), removedAccountId: target.accountId, detachedCharacterIds: []}});
+			return this._setReceipt({accountId, idempotencyKey, response: {membership: getSafeMembership(target), removedAccountId: target.accountId, detachedCharacterIds: []}});
 		}
 		if (campaign.ownerAccountId !== accountId && (actor.role !== "co_dm" || !["player", "spectator"].includes(target.role))) {
 			throw new HubStoreError("FORBIDDEN", `This member cannot be removed by the current role.`, {status: 403});
@@ -3021,7 +3110,11 @@ export class MemoryHubStore {
 			: null;
 		return {
 			campaignId,
-			membership: {role: membership.role},
+			membership: {
+				role: membership.role,
+				providerLabelsShared: membership.providerLabelsShared,
+				providerLabelsConsentContext: membership.providerLabelsConsentContext,
+			},
 			brewBundle: copy(brew),
 			rulesVersion: getPublicCampaignRulesVersion(copy(rules)),
 			capabilities: {
@@ -3450,13 +3543,21 @@ export class MemoryHubStore {
 		return this._setReceipt({accountId, idempotencyKey, response: {workspace}});
 	}
 
-	async pGetCampaignSnapshot ({accountId, campaignId}) {
+	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
 		const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
 		const active = [...this._characters.values()]
 			.filter(character => character.campaignId === campaignId && character.status === "active");
 		return {
 			campaign: copy(this._campaigns.get(campaignId)),
-			membership: copy(membership),
+			membership: getSafeMembership(membership),
+			...(isProviderLabelProjectionEnabled ? {
+				members: await this.pListMembers({
+					accountId,
+					campaignId,
+					providerMetadata,
+					isProviderLabelProjectionEnabled,
+				}),
+			} : {}),
 			characters: active.map(character => this._projectOne({accountId, membership, character})),
 			roster: this._getCampaignRoster({membership, characters: active}),
 			lastSequence: this._getCampaignLastSequence(campaignId),
@@ -3476,7 +3577,7 @@ export class MemoryHubStore {
 				lastSequence: this._getCampaignLastSequence(campaignId),
 			},
 			campaign: copy(this._campaigns.get(campaignId)),
-			membership: copy(membership),
+			membership: getSafeMembership(membership),
 			characterRefs: [...this._characters.values()]
 				.filter(character => character.campaignId === campaignId && character.status === "active")
 				.map(character => ({

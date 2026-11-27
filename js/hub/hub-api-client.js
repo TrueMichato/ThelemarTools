@@ -495,6 +495,15 @@ export class HubApiClient {
 		return (await this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/members`)).members;
 	}
 
+	async pSetProviderLabelConsent ({campaignId, enabled, consentContext, idempotencyKey}) {
+		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/provider-label-consent`, {
+			method: "PUT",
+			body: {enabled, consentContext},
+			isMutation: true,
+			idempotencyKey,
+		});
+	}
+
 	async pChangeMemberRole ({campaignId, membershipId, role, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/members/${encodeURIComponent(membershipId)}`, {
 			method: "PATCH",

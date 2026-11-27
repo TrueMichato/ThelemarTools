@@ -47,6 +47,7 @@ rather than inferring deployment or enablement from merged code.
 | **active** | Wave A3/A4/A5 healing workflow | [ADR 0020](adr/0020-consented-multi-target-operations.md), protocol-6 authority, A4 shared Sheet workflow and A5 PHB/XPHB HW/MHW plus XPHB heal-only Lay on Hands are reviewed and published. Table-adjudicated rules, exact source/pool identity and no-op privacy remain unchanged. New capability is default-off and not deployed; the r11f waiver is not new-capability smoke or private-launch GO. |
 | **active** | 2026-11-26 play-test fixes — integration candidate | Healing, character-onboarding (GD-FIND-004/011/015) and Sheet refresh-churn fixes are merged on `truemichato-hub-playtest-fixes-integration`, a release candidate on top of `hub-staging-2026-10-30-r12` at `3867e67049ca204898788a09c833bba96011ef2b` (protocol 6, schema `0014` unchanged). Not tagged, released or deployed; exact-source CI, release and physical retest remain. See the [backlog](game-day-backlog.md#current-boundary). |
 | **active** | Remaining V2 scope | V2-T3 still requires broader Character Sheet effect implementation and enablement; the remaining T4/T7 scope and V2-T8 participant-level provider verification retain their own acceptance gates |
+| **active** | Broader typed DM controls (GD-FIND-010) | The disease-marker catalog/UI subset is locally integrated at `8e498cc2909f0e11ea9e8e689fe5f4479215dcce`, with [focused and integrated qualification](testing.md#disease-marker-local-qualification--2026-10-15). It uses existing condition commands, adds no disease mechanics, and is not published/deployed. The remaining item, defense, modifier, spell-effect and rule-dependent controls, post-merge ability-damage adapter, and participant acceptance remain open. |
 | **shipped** | r9/r10 invite-gated identity | ADR 0018/migration 0008, ADR 0019/migration 0009, identity linking and r10 reauthentication UX are merged and deployed. Game-day public metadata reported GitHub/Discord/Google available, invite admission, entitlements and identity linking; full participant-by-participant identity checks remain incomplete. |
 | **deferred** | Horizons A-F and other exclusions | Retained under [Deferred horizons](#deferred-horizons-a-f) and [Explicitly deferred](#explicitly-deferred) |
 
@@ -424,7 +425,8 @@ move, award and approval controls; players continue from owned Sheets and specta
 One Sheet composer handles Deposit, approval-required Request and Pass, including currency-only commands.
 Independent review and full local qualification are complete. Normal local commit
 `281b505b48a5405092cec26d823e31fad80c8de7` preserves the qualified candidate; it is not
-published or deployed. [The exact-delta evidence](testing.md#b1b2-local-qualification--2026-10-15)
+deployed. It was published in documentation descendant `5b6c1a7dff2ae96ff23c82b491c0189979d07487`,
+whose four exact-source CI jobs passed. [The exact-delta evidence](testing.md#b1b2-local-qualification--2026-10-15)
 retains the failed samples and subsequent clean run separately.
 
 Remaining T4 scope includes B3 award/stash extensions, [ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)

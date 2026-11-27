@@ -21,8 +21,10 @@ selection and failing exit statuses after an observed open-handle pre-commit han
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
 ledger and approval rules. Independent correctness review and complete local qualification are finished,
-including controlled acknowledgement/revalidation recovery. It has not been
-published or deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
+`5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
+[CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
+It is not deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
@@ -45,7 +47,21 @@ The final canonical stack passed its 372-check runtime-role phase and all 75 bro
 full Hub and affected Sheet seam evidence is recorded in [testing](testing.md#b1b2-local-qualification--2026-10-15).
 Earlier failed samples remain separate, and this is not remote CI or physical acceptance.
 The subsequent normal local commit preserves all 26 candidate files byte-for-byte and excludes the
-16 unrelated modified/untracked files. Its normal hooks passed; publication remains separately gated.
+16 unrelated modified/untracked files. Its normal hooks passed; the separately approved publication and
+manual exact-source CI completed at the documentation descendant above. This is not B3 qualification,
+deployment, capability enablement or physical acceptance.
+
+**GD-FIND-010 disease-marker subset, local only:** source commit
+`70678ad9399a05fea863fed4bf199670ab465b09` was normally integrated as
+`8e498cc2909f0e11ea9e8e689fe5f4479215dcce`. The existing condition picker now admits the actual site and
+campaign-brew `disease[]` arrays alongside conditions. These are source-qualified markers using the existing
+`condition.add/remove` contract, not new disease mechanics, status support, spellcasting or Lay on Hands
+disease removal. Parent review, a real-call-site negative control, focused runtime-role PostgreSQL/browser
+qualification and the integrated full Hub unit suite passed; see
+[local qualification](testing.md#disease-marker-local-qualification--2026-10-15).
+The seven qualified files remained byte-identical through normal source/integration hooks, with unrelated
+edits excluded. This subset is not published or deployed and does not close the broader selected typed-DM
+scope or its participant acceptance.
 
 ### M14 first-delivery source and qualification — 2026-10-17
 
