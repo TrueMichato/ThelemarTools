@@ -1,6 +1,8 @@
 import {createHubApp} from "../../../server/src/app.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
+import {HubRealtime} from "../../../server/src/realtime.js";
+import {EventEmitter} from "node:events";
 
 const ORIGIN = "https://tools.example";
 const IDENTITIES = {
@@ -30,6 +32,18 @@ function getTestTemplate ({cost = "none"} = {}) {
 		},
 		deriveOperation: ({choice}) => ({kind: "hp.heal", arguments: {amount: choice.amount}}),
 	};
+}
+
+class MemoryRealtimeSocket extends EventEmitter {
+	readyState = 1;
+	sent = [];
+	closed = [];
+	send (message) { this.sent.push(JSON.parse(message)); }
+	close (code, reason) {
+		this.closed.push({code, reason});
+		this.readyState = 3;
+		this.emit("close", {code, reason});
+	}
 }
 
 function cookie (response, name) {
@@ -1336,6 +1350,182 @@ describe("semantic character operations", () => {
 		expect(deniedReplay.statusCode).toBe(403);
 		expect(deniedReplay.json()).toEqual({error: "OPERATION_FORBIDDEN"});
 		expect(store._characters.get(characters.target.id).data.namedModifiers).toHaveLength(1);
+	});
+
+	it("shapes named-modifier exact retries and event replay by current role after demotion, re-promotion, and owner removal", async () => {
+		const {campaign, dm, coDm, source, target, characters} = await setup();
+		const privateNote = "Co-DM private modifier note";
+		const coDmCommandId = crypto.randomUUID();
+		const coDmBody = {
+			commandId: coDmCommandId,
+			targetCharacterId: characters.target.id,
+			operation: {
+				kind: "named_modifier.add",
+				version: 2,
+				arguments: {modifier: {name: "Co-DM ward", type: "ac", value: 1, note: privateNote}},
+			},
+		};
+		const applied = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(coDm.session, coDmCommandId, "7"),
+			payload: coDmBody,
+		});
+		expect(applied.statusCode).toBe(201);
+		const appliedEventId = applied.json().eventIds[0];
+		for (const player of [source, target]) {
+			const playerCommandId = crypto.randomUUID();
+			const denied = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(player.session, playerCommandId, "7"),
+				payload: {...coDmBody, commandId: playerCommandId},
+			});
+			expect(denied.statusCode).toBe(403);
+			expect(denied.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		}
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toHaveLength(1);
+		const getEventsText = async session => {
+			const response = await app.inject({
+				method: "GET",
+				url: `/api/campaigns/${campaign.id}/events?afterSequence=0`,
+				headers: readHeaders(session, "7"),
+			});
+			return {statusCode: response.statusCode, text: response.body, events: response.json().events || []};
+		};
+		const realtime = new HubRealtime({store});
+		const pResyncAs = async ({session, membership, role}) => {
+			const socket = new MemoryRealtimeSocket();
+			realtime.addConnection({
+				socket,
+				account: {id: session.account.id, displayName: session.account.displayName},
+				session: {id: getActiveMemorySessionId(session.account.id)},
+				membership: {id: membership.id, role},
+				campaignId: campaign.id,
+				protocolVersion: "7",
+			});
+			socket.emit("message", Buffer.from(JSON.stringify({type: "resync", afterSequence: 0})));
+			for (let attempt = 0; attempt < 50 && !socket.sent.some(message => message.type === "resync") && !socket.closed.length; attempt++) {
+				await new Promise(resolve => setTimeout(resolve, 5));
+			}
+			const sent = [...socket.sent];
+			if (socket.readyState === 1) socket.close(1000, "test complete");
+			return {sent, closed: socket.closed, text: JSON.stringify(sent)};
+		};
+
+		const asCoDm = await getEventsText(coDm.session);
+		expect(asCoDm.events.map(event => event.id)).toContain(appliedEventId);
+		expect(asCoDm.text).toContain(privateNote);
+		const coDmSocket = await pResyncAs({session: coDm.session, membership: coDm.membership, role: "co_dm"});
+		expect(coDmSocket.text).toContain(privateNote);
+		const asSource = await getEventsText(source.session);
+		expect(asSource.events.map(event => event.id)).not.toContain(appliedEventId);
+		expect(asSource.text).not.toContain(privateNote);
+		expect(asSource.text).not.toContain("named_modifier.");
+		const sourceSocket = await pResyncAs({session: source.session, membership: source.membership, role: "player"});
+		expect(sourceSocket.text).not.toContain(privateNote);
+		expect(sourceSocket.text).not.toContain("named_modifier.");
+
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "player",
+			idempotencyKey: `f6-demote-${crypto.randomUUID()}`,
+		});
+		const eventCountBeforeRetry = store._events.length;
+		const revisionBeforeRetry = store._characters.get(characters.target.id).revision;
+		const deniedRetry = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(coDm.session, coDmCommandId, "7"),
+			payload: coDmBody,
+		});
+		expect(deniedRetry.statusCode).toBe(403);
+		expect(deniedRetry.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		expect(deniedRetry.body).not.toContain(privateNote);
+		expect(store._events).toHaveLength(eventCountBeforeRetry);
+		expect(store._characters.get(characters.target.id).revision).toBe(revisionBeforeRetry);
+		const demotedHttp = await getEventsText(coDm.session);
+		expect(demotedHttp.statusCode).toBe(200);
+		expect(demotedHttp.events.map(event => event.id)).not.toContain(appliedEventId);
+		expect(demotedHttp.text).not.toContain(privateNote);
+		expect(demotedHttp.text).not.toContain("named_modifier.");
+		// The socket still carries the stale co_dm role; replay must be shaped by the store's current role.
+		const demotedSocket = await pResyncAs({session: coDm.session, membership: coDm.membership, role: "co_dm"});
+		expect(demotedSocket.closed).toEqual([{code: 1000, reason: "test complete"}]);
+		expect(demotedSocket.text).not.toContain(privateNote);
+		expect(demotedSocket.text).not.toContain("named_modifier.");
+		for (const url of [
+			`/api/campaigns/${campaign.id}/character-projections`,
+			`/api/campaigns/${campaign.id}/snapshot`,
+		]) {
+			const response = await app.inject({method: "GET", url, headers: readHeaders(coDm.session, "7")});
+			expect(response.statusCode).toBe(200);
+			expect(response.body).not.toContain(privateNote);
+		}
+
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "co_dm",
+			idempotencyKey: `f6-promote-${crypto.randomUUID()}`,
+		});
+		const restoredRetry = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(coDm.session, coDmCommandId, "7"),
+			payload: coDmBody,
+		});
+		expect(restoredRetry.statusCode).toBe(201);
+		expect(restoredRetry.json()).toEqual(applied.json());
+		expect(store._events).toHaveLength(eventCountBeforeRetry + 1);
+		expect(store._characters.get(characters.target.id).data.namedModifiers).toHaveLength(1);
+		expect((await getEventsText(coDm.session)).events.map(event => event.id)).toContain(appliedEventId);
+
+		const dmCommandId = crypto.randomUUID();
+		const dmBody = {
+			commandId: dmCommandId,
+			targetCharacterId: characters.target.id,
+			operation: {kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "DM ward", type: "ac", value: 2, note: privateNote}}},
+		};
+		const dmApplied = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, dmCommandId, "7"),
+			payload: dmBody,
+		});
+		expect(dmApplied.statusCode).toBe(201);
+		await store.pRemoveMember({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: target.membership.id,
+			idempotencyKey: `f6-remove-target-${crypto.randomUUID()}`,
+		});
+		const removedOwnerEvents = await app.inject({
+			method: "GET",
+			url: `/api/campaigns/${campaign.id}/events?afterSequence=0`,
+			headers: readHeaders(target.session, "7"),
+		});
+		expect([403, 404]).toContain(removedOwnerEvents.statusCode);
+		expect(removedOwnerEvents.body).not.toContain(privateNote);
+		const eventCountBeforeDmRetry = store._events.length;
+		const dmRetry = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(dm, dmCommandId, "7"),
+			payload: dmBody,
+		});
+		expect(store._events).toHaveLength(eventCountBeforeDmRetry);
+		// The character left the campaign with its owner, so the DM's historical receipt is not replayed.
+		expect(dmRetry.statusCode).toBe(404);
+		expect(dmRetry.json()).toEqual({error: "CHARACTER_NOT_FOUND"});
+		expect(dmRetry.body).not.toContain(privateNote);
+		expect(store._characters.get(characters.target.id).campaignId).toBeNull();
+		const dmEvents = await getEventsText(dm);
+		expect(dmEvents.events.map(event => event.id)).toEqual(expect.arrayContaining([appliedEventId, dmApplied.json().eventIds[0]]));
+		expect((await getEventsText(source.session)).text).not.toContain(privateNote);
 	});
 
 	it("admits each closed direct-operation variant over HTTP and rejects malformed or cross-version envelopes atomically", async () => {

@@ -123,7 +123,7 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 	function pCreateGate () {
 		let resolve;
 		const promise = new Promise(resolvePromise => { resolve = resolvePromise; });
-		return {promise, resolve: () => resolve()};
+		return {promise, resolve: value => resolve(value)};
 	}
 
 	function pCreateOwnedPoolProxy (originalPool, {
@@ -2022,7 +2022,7 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 			idempotencyKey: crypto.randomUUID(),
 		})).campaign;
 		coDmMembership = await pJoinCampaign({account: coDm, role: "co_dm"});
-		await pJoinCampaign({account: targetOwner});
+		const targetOwnerMembership = await pJoinCampaign({account: targetOwner});
 		await pJoinCampaign({account: sourceOwner, campaignId: campaign.id});
 		const directTarget = (await store.pCreateCharacter({
 			accountId: targetOwner.id,
@@ -2424,9 +2424,29 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 		});
 		await expect(store.pCreateStructuredAction(coDmInput)).rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
 		expect(coDmApplied.operation.status).toBe("applied");
+		const demotedEvents = await store.pListVisibleEventPage({accountId: coDm.id, campaignId: campaign.id, afterSequence: 0});
+		expect(demotedEvents.events.some(event => event.payload?.operation?.kind?.startsWith("named_modifier."))).toBe(false);
+		expect(JSON.stringify(demotedEvents)).not.toContain("Co-DM action");
+		const coDmAppliedEvent = (await store.pListVisibleEventPage({accountId: dm.id, campaignId: campaign.id, afterSequence: 0}))
+			.events.find(event => event.id === coDmApplied.eventIds[0]);
+		expect(coDmAppliedEvent).toBeTruthy();
+		await expect(store.redactEventForViewer({event: coDmAppliedEvent, accountId: coDm.id, role: "player"})).resolves.toBeNull();
+		await expect(store.redactEventForViewer({event: coDmAppliedEvent, accountId: sourceOwner.id, role: "player"})).resolves.toBeNull();
+		await expect(store.redactEventForViewer({event: coDmAppliedEvent, accountId: targetOwner.id, role: "player"}))
+			.resolves.toMatchObject({id: coDmAppliedEvent.id, visibleAccountIds: null});
+		await store.pChangeMemberRole({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			membershipId: coDmMembership.id,
+			role: "co_dm",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pCreateStructuredAction(coDmInput)).resolves.toEqual(coDmApplied);
+		expect((await store.pListVisibleEventPage({accountId: coDm.id, campaignId: campaign.id, afterSequence: 0}))
+			.events.map(event => event.id)).toContain(coDmApplied.eventIds[0]);
 
 		const removeCommandId = crypto.randomUUID();
-		const removed = await store.pCreateStructuredAction(makeInput({
+		const removeInput = makeInput({
 			actor: dm,
 			session: dmSession,
 			commandId: removeCommandId,
@@ -2435,7 +2455,8 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 				version: 2,
 				arguments: {modifierId: added.operation.operationId},
 			},
-		}));
+		});
+		const removed = await store.pCreateStructuredAction(removeInput);
 		expect(removed.operation.status).toBe("applied");
 		await expect(store.pPatchCharacter(ownerPatchInput)).rejects.toMatchObject({
 			code: "PROTOCOL_UPDATE_REQUIRED",
@@ -2455,6 +2476,16 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 		})).resolves.toMatchObject({characterId: directTarget.id});
 		const finalState = await pool.query(`SELECT data->'namedModifiers' AS modifiers FROM hub.characters WHERE id = $1`, [directTarget.id]);
 		expect(finalState.rows[0].modifiers).toHaveLength(3);
+		await store.pRemoveMember({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			membershipId: targetOwnerMembership.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const eventCountBeforeRemovedOwnerRetry = (await pool.query(`SELECT count(*)::int AS count FROM hub.domain_events WHERE campaign_id = $1`, [campaign.id])).rows[0].count;
+		await expect(store.pCreateStructuredAction(removeInput)).rejects.toMatchObject({code: "CHARACTER_NOT_FOUND", status: 404});
+		expect((await pool.query(`SELECT count(*)::int AS count FROM hub.domain_events WHERE campaign_id = $1`, [campaign.id])).rows[0].count)
+			.toBe(eventCountBeforeRemovedOwnerRetry);
 		await store.pArchiveCampaign({
 			accountId: dm.id,
 			campaignId: campaign.id,

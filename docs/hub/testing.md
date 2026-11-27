@@ -823,6 +823,12 @@ retrying the mutation. Transient refresh failures preserve committed success; st
 `scripts/test-hub-semantic-operation-mutations.mjs` plants twenty defects at the real role, write/event ordering,
 idempotency, invalidation, coverage, document-track, post-await fence, and duplicate-delivery call sites. The
 gate must demonstrate that every mutant is killed before the unmodified result is accepted.
+ADR 0023 named-modifier v2 adds six controls to the same gate: skipping the current-role recheck before an
+exact-command replay, exposing v2 named-modifier events to peers, widening the closed modifier-type allowlist,
+dropping the unknown-field rejection, editing a feature-backed modifier, and admitting v2 named modifiers on
+protocol 6. The existing fresh-write role control is pinned to its original call site because the replay recheck
+duplicates its guard text. The multi-target `protocol-5-admitted` control now targets the shared protocol-6/7
+predicate.
 
 Wave A3 server authority is covered by `HubMultiTargetOperations.test.js`,
 `HubMultiTargetOperationsPostgres.test.js`, migration/role/rollback suites, route/WebSocket protocol tests, and

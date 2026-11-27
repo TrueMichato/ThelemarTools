@@ -262,6 +262,13 @@ describe("Campaign Hub multi-target Memory authority", () => {
 		}).toEqual(before);
 	});
 
+	it.each(["6", "7"])("accepts a multi-target proposal on protocol %s", async protocolVersion => {
+		const ctx = await pFixture();
+		const proposed = await ctx.pPropose({protocolVersion});
+		expect(proposed.operation).toMatchObject({status: expect.any(String)});
+		expect(ctx.store._semanticOperations.size).toBeGreaterThan(0);
+	});
+
 	it("enforces protocol-6 route schemas and serves proposal, response, finalization, and reads", async () => {
 		const ctx = await pFixture();
 		const app = await createHubApp({
