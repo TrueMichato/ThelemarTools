@@ -9930,11 +9930,14 @@ export class PostgresHubStore {
 	async _pWritePartyContainer ({client, party, container}) {
 		await client.query(`UPDATE hub.party_inventories SET currency = $2::jsonb, revision = revision + 1, updated_at = now() WHERE id = $1`, [party.id, JSON.stringify(container.currency)]);
 		await client.query(`DELETE FROM hub.inventory_entries WHERE party_inventory_id = $1`, [party.id]);
-		for (const entry of container.inventory) {
+		// Every row is rewritten in one transaction, so now() alone would tie them all and the
+		// `ORDER BY created_at, id` read would fall back to random id order. Offsetting by the array
+		// position keeps the stash in the same order MemoryHubStore preserves.
+		for (const [position, entry] of container.inventory.entries()) {
 			await client.query(`
 				INSERT INTO hub.inventory_entries (
-					id, campaign_id, party_inventory_id, item_uid, quantity, metadata
-				) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+					id, campaign_id, party_inventory_id, item_uid, quantity, metadata, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6::jsonb, now() + $7::integer * interval '1 microsecond')
 			`, [
 				entry.id,
 				party.campaign_id,
@@ -9942,6 +9945,7 @@ export class PostgresHubStore {
 				`${entry.item?.name || "item"}|${entry.item?.source || ""}`,
 				entry.quantity,
 				JSON.stringify({entry: Object.fromEntries(Object.entries(entry).filter(([key]) => !["id", "quantity"].includes(key)))}),
+				position,
 			]);
 		}
 	}
@@ -10989,10 +10993,12 @@ export class PostgresHubStore {
 				await client.query("COMMIT");
 				return response;
 			}
+			// Membership first: whether a transfer id exists or is still open is campaign state, not disclosed
+			// to a non-member, spectator, or caller on an archived campaign.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			const transferLookup = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved')`, [campaignId, transferId]);
 			if (!transferLookup.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 			const transferPre = this._getTransfer(transferLookup.rows[0]);
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			await this._pLockInventoryParticipants({client, ids: [transferPre.sourceId, transferPre.targetId]});
 			const transferResult = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved') FOR UPDATE`, [campaignId, transferId]);
 			if (!transferResult.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});

@@ -8,6 +8,8 @@ import path from "node:path";
  * ADR 0021 mutation probes: each mutant removes one self-service withdrawal authority guard (intent, role,
  * direction, ownership, policy opt-in, policy pin, async recheck, receipt-first serialization, expired-receipt
  * fence, stock/terminalization, table-activity privacy) or its browser counterpart. Every mutant must be killed.
+ * The B4 parity probes guard two PostgreSQL defects the inventory conservation ledger surfaced: resolve disclosing
+ * transfer existence before membership authority, and the stash rewrite losing its entry order.
  *
  * The shared sorted participant locks are deliberately not mutated here: a withdrawal always locks stash then its
  * owner's character, and every transfer that sources that character is serialized first by the same actor's
@@ -19,6 +21,7 @@ const HAS_POSTGRES = !!process.env.HUB_TEST_POSTGRES_URL;
 const IS_POSTGRES_REQUIRED = process.env.HUB_MUTATIONS_REQUIRE_POSTGRES === "1";
 
 const WITHDRAW = "test/jest/hub/HubStashWithdraw.test.js";
+const PARITY = "test/jest/hub/HubInventoryStoreParity.test.js";
 const WITHDRAW_API = "test/jest/hub/HubStashWithdrawApi.test.js";
 const WITHDRAW_POLICY = "test/jest/hub/HubStashWithdrawPolicy.test.js";
 const CAPABILITIES = "test/jest/hub/HubCapabilities.test.js";
@@ -232,6 +235,24 @@ const MUTATIONS = [
 		to: "if (false) {\n\t\t\t\tawait this._pAppendEvent({",
 		test: WITHDRAW,
 		pattern: PG("shows every member the actor's display name"),
+		isPostgres: true,
+	},
+	{
+		name: "postgres-resolve-discloses-transfer-before-membership",
+		file: POSTGRES_STORE,
+		from: "const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\"]});\n\t\t\tconst transferLookup = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved')`, [campaignId, transferId]);\n\t\t\tif (!transferLookup.rowCount) throw new HubStoreError(\"TRANSFER_NOT_FOUND\", `Transfer was not found.`, {status: 404});\n",
+		to: "const transferLookup = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved')`, [campaignId, transferId]);\n\t\t\tif (!transferLookup.rowCount) throw new HubStoreError(\"TRANSFER_NOT_FOUND\", `Transfer was not found.`, {status: 404});\n\t\t\tconst membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\"]});\n",
+		test: PARITY,
+		pattern: PG("reveals nothing before membership authority"),
+		isPostgres: true,
+	},
+	{
+		name: "postgres-stash-rewrite-loses-entry-order",
+		file: POSTGRES_STORE,
+		from: "now() + $7::integer * interval '1 microsecond'",
+		to: "now() + $7::integer * interval '0 microsecond'",
+		test: PARITY,
+		pattern: PG("keeps its entry order across every rewrite"),
 		isPostgres: true,
 	},
 	{
