@@ -10,6 +10,13 @@ import {
 export const CAMPAIGN_RULES_POLICY_CAPABILITY = HUB_CAPABILITY_CAMPAIGN_RULES_POLICY;
 export const CAMPAIGN_RULES_POLICY_SCHEMA_VERSION = 2;
 export const CAMPAIGN_RULES_CATALOG_VERSION = 1;
+/** ADR 0021: catalog 2 is catalog 1 plus the opt-in inventory custody rule; catalog 1 stays unchanged. */
+export const CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION = 2;
+export const CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS = Object.freeze([
+	CAMPAIGN_RULES_CATALOG_VERSION,
+	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+]);
+export const CAMPAIGN_STASH_SELF_SERVICE_RULE_ID = "inventory.stash.self-service-withdrawals";
 
 export const DEFAULT_CAMPAIGN_SETTINGS = Object.freeze({
 	enableTgtt: true,
@@ -310,7 +317,53 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 	},
 ].map(definition => Object.freeze(definition)));
 
-const CATALOG_BY_ID = new Map(CAMPAIGN_RULES_CATALOG.map(definition => [definition.id, definition]));
+// Inventory custody is enforced by the transfer command, not by character surfaces.
+const SURFACES_INVENTORY = Object.freeze({
+	characterOpen: "planned",
+	builder: "planned",
+	levelUp: "planned",
+	quickBuild: "planned",
+	respec: "planned",
+	contentFilter: "planned",
+	characterWrite: "planned",
+	hubAdmin: "implemented",
+});
+
+/** Definitions introduced after catalog 1. Each is valid only at or above its catalog version. */
+export const CAMPAIGN_RULES_INVENTORY_CATALOG = Object.freeze([
+	{
+		id: CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
+		ruleSchemaVersion: 1,
+		catalogVersion: CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+		category: "inventory",
+		applicability: {editions: ["2014", "2024"], scope: "campaign"},
+		title: "Self-service stash withdrawals",
+		summary: "Let players move shared stash items and coins straight to a character they own, without DM approval.",
+		details: "Off keeps every player withdrawal as a request the DM approves. On applies to all shared stash items and currency; the Hub still checks ownership, stock and the character's content rules, and the table sees who withdrew what. Turning it off stops new withdrawals but never undoes completed ones.",
+		lifecycle: "implemented_enforced",
+		supportLabel: "Enforced",
+		isSelectable: true,
+		parameter: {key: "enabled", type: "boolean", label: "Allow self-service withdrawals", default: false},
+		implementationStatus: SURFACES_INVENTORY,
+		compatibility: {requires: [], conflicts: []},
+	},
+].map(definition => Object.freeze(definition)));
+
+/** Every rule definition across supported catalogs, for closed validation of identities and decisions. */
+export const CAMPAIGN_RULES_ALL_DEFINITIONS = Object.freeze([
+	...CAMPAIGN_RULES_CATALOG,
+	...CAMPAIGN_RULES_INVENTORY_CATALOG,
+]);
+
+function getDefinitionCatalogVersion (definition) {
+	return definition.catalogVersion ?? CAMPAIGN_RULES_CATALOG_VERSION;
+}
+
+function getCatalogDefinitions (catalogVersion) {
+	return CAMPAIGN_RULES_ALL_DEFINITIONS.filter(definition => getDefinitionCatalogVersion(definition) <= catalogVersion);
+}
+
+const CATALOG_BY_ID = new Map(CAMPAIGN_RULES_ALL_DEFINITIONS.map(definition => [definition.id, definition]));
 const SETTING_BY_RULE_ID = Object.freeze({
 	"tgtt.enabled": "enableTgtt",
 	"rules.exhaustion.system": "exhaustionRules",
@@ -457,10 +510,11 @@ function normalizeCampaignRulesPolicyInternal (
 	if (policy.schemaVersion !== CAMPAIGN_RULES_POLICY_SCHEMA_VERSION) {
 		throw new CampaignRulesPolicyError("RULES_SCHEMA_UNSUPPORTED", "Campaign policy schema version is not supported.");
 	}
-	if (policy.catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION) {
+	if (!CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS.includes(policy.catalogVersion)) {
 		throw new CampaignRulesPolicyError("RULES_CATALOG_UNSUPPORTED", "Campaign rules catalog version is not supported.");
 	}
-	if (!Array.isArray(policy.rules) || policy.rules.length > CAMPAIGN_RULES_CATALOG.length) {
+	const catalogVersion = policy.catalogVersion;
+	if (!Array.isArray(policy.rules) || policy.rules.length > getCatalogDefinitions(catalogVersion).length) {
 		throw new CampaignRulesPolicyError("RULES_INVALID", "Campaign policy rules must be a bounded array.");
 	}
 	if (!Array.isArray(policy.notes) || policy.notes.length > 25) {
@@ -475,7 +529,7 @@ function normalizeCampaignRulesPolicyInternal (
 			throw new CampaignRulesPolicyError("RULES_UNKNOWN", "Campaign rule ID is invalid.");
 		}
 		const definition = CATALOG_BY_ID.get(selection.id);
-		if (!definition) {
+		if (!definition || getDefinitionCatalogVersion(definition) > catalogVersion) {
 			throw new CampaignRulesPolicyError("RULES_UNKNOWN", `Campaign rule "${selection.id}" is unknown.`, {details: {ruleId: selection.id}});
 		}
 		if (seenRuleIds.has(selection.id)) {
@@ -516,6 +570,15 @@ function normalizeCampaignRulesPolicyInternal (
 			parameters: {[definition.parameter.key]: copy(definition.parameter.default)},
 		});
 	}
+	for (const definition of CAMPAIGN_RULES_INVENTORY_CATALOG) {
+		if (seenRuleIds.has(definition.id) || getDefinitionCatalogVersion(definition) > catalogVersion) continue;
+		rules.push({
+			id: definition.id,
+			ruleSchemaVersion: definition.ruleSchemaVersion,
+			mode: "enforced",
+			parameters: {[definition.parameter.key]: copy(definition.parameter.default)},
+		});
+	}
 
 	const seenNoteIds = new Set();
 	const notes = policy.notes.map(note => {
@@ -538,7 +601,7 @@ function normalizeCampaignRulesPolicyInternal (
 	});
 	const normalized = {
 		schemaVersion: CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
-		catalogVersion: CAMPAIGN_RULES_CATALOG_VERSION,
+		catalogVersion,
 		rules,
 		notes,
 	};
@@ -619,7 +682,49 @@ export function getCampaignRulesPolicySummary (policy) {
 				supportLabel: selection.mode === "enforced" ? "Enforced" : "Advisory",
 			};
 		}),
+		...(normalized.catalogVersion >= CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION
+			? {inventory: getInventoryPolicyFromNormalized(normalized)}
+			: {}),
 	};
+}
+
+function getInventoryPolicyFromNormalized (normalized) {
+	const selection = normalized.catalogVersion >= CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION
+		? normalized.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)
+		: null;
+	return {selfServiceWithdrawals: selection?.mode === "enforced" && selection.parameters.enabled === true};
+}
+
+/**
+ * ADR 0021: the stored campaign policy's stash custody rule. Anything other than a valid catalog-2+ policy that
+ * explicitly enables the rule means approval required; this never throws.
+ */
+export function getCampaignStashWithdrawalPolicy (rulesVersion) {
+	try {
+		if (!rulesVersion || (rulesVersion.schemaVersion !== CAMPAIGN_RULES_POLICY_SCHEMA_VERSION
+			&& rulesVersion.rules?.schemaVersion !== CAMPAIGN_RULES_POLICY_SCHEMA_VERSION)) return {selfServiceWithdrawals: false};
+		return getInventoryPolicyFromNormalized(normalizeCampaignRulesPolicyInternal(rulesVersion.rules, {
+			isAllowHistoricalAdvisoryModes: true,
+			isValidateCompatibility: false,
+		}));
+	} catch {
+		return {selfServiceWithdrawals: false};
+	}
+}
+
+/** Returns a copy of a schema-2 policy on the inventory catalog with the stash custody rule set explicitly. */
+export function withCampaignStashWithdrawalPolicy (policy, {enabled}) {
+	const definition = CATALOG_BY_ID.get(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	const next = copy(policy);
+	next.catalogVersion = Math.max(next.catalogVersion ?? CAMPAIGN_RULES_CATALOG_VERSION, CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION);
+	next.rules = (next.rules || []).filter(rule => rule?.id !== CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	next.rules.push({
+		id: definition.id,
+		ruleSchemaVersion: definition.ruleSchemaVersion,
+		mode: "enforced",
+		parameters: {[definition.parameter.key]: enabled},
+	});
+	return next;
 }
 
 export function getCampaignRulesContentPolicy (policy) {
@@ -644,7 +749,11 @@ export function diffCampaignRulesPolicies ({before, after, isAfterStoredPolicy =
 	return afterNormalized.rules.flatMap(selection => {
 		const definition = CATALOG_BY_ID.get(selection.id);
 		const key = definition.parameter.key;
-		const beforeSelection = beforeMap.get(selection.id);
+		// A rule added by a newer catalog is compared against its default, so an untouched upgrade is no change.
+		const beforeSelection = beforeMap.get(selection.id) ??
+			(getDefinitionCatalogVersion(definition) > CAMPAIGN_RULES_CATALOG_VERSION
+				? {mode: selection.mode, parameters: {[key]: copy(definition.parameter.default)}}
+				: undefined);
 		const beforeValue = beforeSelection?.parameters[key];
 		const afterValue = selection.parameters[key];
 		const isModeChanged = beforeSelection?.mode !== selection.mode;
@@ -663,14 +772,18 @@ export function diffCampaignRulesPolicies ({before, after, isAfterStoredPolicy =
 	});
 }
 
-export function getPublicCampaignRulesCatalog () {
+export function getPublicCampaignRulesCatalog ({catalogVersion = CAMPAIGN_RULES_CATALOG_VERSION} = {}) {
+	if (!CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS.includes(catalogVersion)) {
+		throw new CampaignRulesPolicyError("RULES_CATALOG_UNSUPPORTED", "Campaign rules catalog version is not supported.");
+	}
 	return {
-		catalogVersion: CAMPAIGN_RULES_CATALOG_VERSION,
+		catalogVersion,
 		categories: [
 			{id: "content", label: "Content"},
 			{id: "core", label: "Core rules"},
 			{id: "thelemar", label: "Thelemar"},
+			...(catalogVersion >= CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION ? [{id: "inventory", label: "Inventory"}] : []),
 		],
-		rules: copy(CAMPAIGN_RULES_CATALOG),
+		rules: copy(getCatalogDefinitions(catalogVersion)),
 	};
 }
