@@ -155,10 +155,10 @@ async function pRunScenario (store, label) {
 function getMemoryEvidence (store, campaignId) {
 	return {
 		audit: store._audit
-			.filter(entry => entry.campaignId === campaignId && entry.action === "brew.deactivated")
+			.filter(entry => entry.campaignId === campaignId && entry.action.startsWith("brew."))
 			.map(entry => ({action: entry.action, targetType: entry.targetType, targetId: entry.targetId})),
 		events: store._events
-			.filter(event => event.campaignId === campaignId && event.type === "brew.deactivated")
+			.filter(event => event.campaignId === campaignId && event.type.startsWith("brew."))
 			.map(event => ({type: event.type, aggregateType: event.aggregateType, aggregateId: event.aggregateId, visibility: event.visibility, payload: event.payload})),
 		outboxEvents: store._outbox
 			.filter(entry => entry.campaignId === campaignId)
@@ -169,8 +169,8 @@ function getMemoryEvidence (store, campaignId) {
 
 async function pGetPostgresEvidence (pool, campaignId) {
 	const [audit, events, outbox] = await Promise.all([
-		pool.query(`SELECT action, target_type, target_id FROM hub.audit_entries WHERE campaign_id = $1 AND action = 'brew.deactivated' ORDER BY created_at, id`, [campaignId]),
-		pool.query(`SELECT event_type, aggregate_type, aggregate_id, visibility, payload FROM hub.domain_events WHERE campaign_id = $1 AND event_type = 'brew.deactivated' ORDER BY sequence`, [campaignId]),
+		pool.query(`SELECT action, target_type, target_id FROM hub.audit_entries WHERE campaign_id = $1 AND action LIKE 'brew.%' ORDER BY created_at, id`, [campaignId]),
+		pool.query(`SELECT event_type, aggregate_type, aggregate_id, visibility, payload FROM hub.domain_events WHERE campaign_id = $1 AND event_type LIKE 'brew.%' ORDER BY sequence`, [campaignId]),
 		pool.query(`
 			SELECT count(*)::integer AS count
 			FROM hub.outbox_entries o
@@ -218,7 +218,15 @@ describePostgres("Campaign brew management PostgreSQL parity", () => {
 		const memoryEvidence = getMemoryEvidence(memoryStore, memory.campaign.id);
 		const postgresEvidence = await pGetPostgresEvidence(pool, postgres.campaign.id);
 		expect(normalizeDynamicValues(postgresEvidence)).toEqual(normalizeDynamicValues(memoryEvidence));
-		expect(postgresEvidence.audit).toEqual([{action: "brew.deactivated", targetType: "brew_bundle_version", targetId: postgres.first.id}]);
+		expect(postgresEvidence.audit.map(entry => [entry.action, entry.targetType])).toEqual([
+			["brew.created", "brew_bundle_version"],
+			["brew.activated", "brew_bundle_version"],
+			["brew.created", "brew_bundle_version"],
+			["brew.deactivated", "brew_bundle_version"],
+			["brew.activated", "brew_bundle_version"],
+		]);
+		expect(postgresEvidence.audit.filter(entry => entry.action !== "brew.created").map(entry => entry.targetId)).toEqual([postgres.first.id, postgres.first.id, postgres.first.id]);
+		expect(postgresEvidence.events.find(event => event.type === "brew.activated")).toEqual(expect.objectContaining({aggregateType: "brew_bundle_version", aggregateId: postgres.first.id, payload: {version: 1}}));
 		expect(postgresEvidence.outboxEvents).toBe(1);
 	});
 
