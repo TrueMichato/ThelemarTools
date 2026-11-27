@@ -278,7 +278,7 @@ list or route through it.
 Every semantic command uses a UUID `commandId` equal to `Idempotency-Key`. Exact retries return the stored
 operation and event ids; any actor/body reuse returns `IDEMPOTENCY_KEY_REUSED`.
 
-### Owner Roll History (source candidate, not deployed)
+### Owner Roll History (deployed in r13)
 
 `character.roll_history.v1` is advertised in meta/session. This read selects from existing domain events,
 not a second roll ledger: campaign, current owned character, actor, event type, and historical audience

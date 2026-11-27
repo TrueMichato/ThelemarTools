@@ -1,9 +1,29 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-10-17
+> **Last updated:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 ## Status
+
+### Current deployment — r13 (2026-11-27)
+
+Oracle runs annotated release `hub-staging-2026-11-27-r13` (tag object
+`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted
+2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded. It serves realtime protocol 6 with the
+migration ledger through `0014`. Over `hub-staging-2026-10-30-r12` (`3867e67049ca204898788a09c833bba96011ef2b`,
+the protocol-6/schema-0014 M gameplay release) it adds the 2026-11-26 play-test fixes — healing spells and TGTT
+Paladin Lay on Hands, character onboarding (create-in-campaign), the Campaign content panel and brew-versions
+routes, and the Character Sheet refresh-churn fix — plus an apt/PAM security patch to the Hub BFF image.
+
+Enabled capability is separate from deployment: multi-target operations (ADR 0020; HW/MHW/LoH healing
+workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other campaigns remain default-off.
+An r13 play-test report says Mass Healing Word can be chosen and cast but regains no HP, and Lay on Hands may
+still be broken. That finding is **open** against r13 and is not fixed by this release. The latest isolated
+restore drill is dated 2026-11-02; the next is due by 2026-12-07 under the 35-day restore-drill limit.
+Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
+
+The remaining status below is dated source and qualification history; statements there that new gameplay is
+"not deployed" predate r12/r13.
 
 Wave A0-A6 implementation, independent review, chosen-branch integration and publication completed at
 `4d9a722075e74a5f48ac1500f4f1cb756ad4bf21`. All four exact-source jobs passed in
@@ -35,8 +55,8 @@ migrations 0010-0014, the index-build window, rollback, exact release and campai
 The 2026-11-26 physical play-test fixes (healing, character onboarding with GD-FIND-004/011/015, and Sheet
 refresh churn) are merged together on integration branch `truemichato-hub-playtest-fixes-integration`, a
 release candidate on top of `hub-staging-2026-10-30-r12` (`3867e67049ca204898788a09c833bba96011ef2b`), still
-protocol 6 and schema `0014`. The candidate is not tagged, released or deployed; exact-source CI, release and
-physical retest remain required. See the [backlog](game-day-backlog.md#current-boundary).
+protocol 6 and schema `0014`. The candidate was released and deployed as `hub-staging-2026-11-27-r13`;
+physical retest remains required. See the [backlog](game-day-backlog.md#current-boundary).
 
 B1/B2 qualification was against the uncommitted delta on
 `25df6289ce2d08d090bfa5f664755202af6dd636`, not a new release SHA. The independently reviewed 15-file
@@ -153,7 +173,8 @@ exactly that untouched shape (sole Paladin, sole feature, keys `{id,current,name
 showed TGTT Paladins (which reference the verbatim XPHB feature) could never bind; `isReviewedLayOnHandsHostClass`
 now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2014) Lay on Hands, which also cures
 disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
-explaining an unprepared-spell rejection, are merged into the play-test integration candidate, not deployed.
+explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report says
+Mass Healing Word still regains no HP and Lay on Hands may still be broken.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with
@@ -165,9 +186,10 @@ acceptance privately fails without spending or changing either canonical documen
 applied/revisionless target no-ops. A5 and the A6 composition review are complete and published.
 Deployment, enrollment, enablement and live migration approvals remain separate.
 
-The last independently verified private invite-only release is `hub-staging-2026-10-12-r11f` at
-`4578c8671a7b05066fb9a19411cb8a31cdd753ef` on the reused, Hub-only Oracle Always Free ARM
-instance. Foundry was intentionally decommissioned and is not a release prerequisite. The same-origin HTTPS,
+The current private invite-only release is `hub-staging-2026-11-27-r13` (see
+[Current deployment](#current-deployment--r13-2026-11-27)) on the reused, Hub-only Oracle Always Free ARM
+instance. Before r12/r13, the last independently verified release was `hub-staging-2026-10-12-r11f` at
+`4578c8671a7b05066fb9a19411cb8a31cdd753ef`. Foundry was intentionally decommissioned and is not a release prerequisite. The same-origin HTTPS,
 PostgreSQL, static site, BFF, API, WebSocket, and served service-worker checks passed r11f post-release
 verification. Phase 6G deployment and V1-G1 host-operations evidence are complete. The 2026-09-28 r10
 physical rerun returned **NO-GO** for a P1 Character Sheet context divergence and disabled player targeting;
@@ -386,7 +408,8 @@ A GD-FIND-007 correction, deployed in r11f, adds an owner-only incoming transfer
 to the open Character Sheet, backed by the existing authorization-scoped transfer list and resolution API.
 The notice refetches on realtime/reconnect, fails closed on incomplete transfer status, conceals stale
 source details before projection/membership revalidation, and fences decisions when the sheet detaches.
-The deployed r11f Sheet includes this recipient workflow; the later B0 wording/recovery follow-up is not deployed.
+The r11f Sheet included this recipient workflow; the later B0 wording/recovery follow-up was deployed with r12 and
+is carried by r13.
 
 A GD-FIND-009 correction, deployed in r11f, cancels pending stash requests that become definitively unfundable
 when another request, direct DM stash move, or stash-backed award consumes the source. Memory/PostgreSQL
@@ -439,9 +462,9 @@ encrypted backups with an RPO of up to 24 hours (ADR 0006); and image promotion 
 than registry digest, because the free tier is ARM while CI runners are x86 (ADR 0008).
 
 The guarded `do-connecting-ip` adapter and 25-second WebSocket heartbeat are implemented and pass the full
-real-stack gate; the adapter stays disabled on Oracle, where Caddy is the sole ingress. Release
-`hub-staging-2026-10-01-r11e` at `cf9b09f1a8df99e47167528aa37aa2cdfe766e9f` is the last verified
-Oracle source identity. Genuine daily timer and recovery evidence remain recorded; the approved
+real-stack gate; the adapter stays disabled on Oracle, where Caddy is the sole ingress. At the time of this
+record, release `hub-staging-2026-10-01-r11e` at `cf9b09f1a8df99e47167528aa37aa2cdfe766e9f` was the last
+verified Oracle source identity; the current deployment is r13. Genuine daily timer and recovery evidence remain recorded; the approved
 Campaign A-only same-tag configuration redeploy passed independent rollout checks and its release-time
 encrypted off-machine backup matched Oracle. A bounded later host check passed after the participant-reported
 physical canary; the next scenario requires a fresh backup comparison. Tested physical paths do not
@@ -482,8 +505,7 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   regress, and run one bounded 10-second resync watchdog so a missed delivery cannot leave a live-looking
   roster stale indefinitely. That watchdog re-announces `cursor` and `live` only when something changed, and
   Campaign, Character Sheet, Party Inventory and DM Screen consumers fingerprint fetched payloads before rendering
-  (see the refresh churn contract in `realtime-protocol.md`). This play-test churn correction is merged into
-  the play-test integration candidate, not deployed.
+  (see the refresh churn contract in `realtime-protocol.md`). This play-test churn correction is deployed in r13.
 - DM full character reads plus the exact peer preview; owner-chosen peer profiles for other members with a
   sharing UI on the Character Sheet; live Party Tracker linked rows.
 - Stale Character Sheet campaign URLs canonicalize before campaign rules/homebrew activation, and Hub-linked

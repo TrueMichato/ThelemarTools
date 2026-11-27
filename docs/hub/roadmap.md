@@ -1,7 +1,7 @@
 # Campaign Hub living roadmap
 
 > **Status:** Authoritative living roadmap
-> **Last reviewed:** 2026-10-17
+> **Last reviewed:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 This is the single source of truth for Campaign Hub delivery status, sequencing, dependencies, and acceptance
@@ -29,7 +29,8 @@ rather than inferring deployment or enablement from merged code.
 | Status | Milestone | Evidence or remaining decision |
 |---|---|---|
 | **shipped** | Private invite-only Hub implementation through Phase 6F | Server, browser, Character Sheet, DM Screen, lifecycle, migration, operations, CI, and real-stack evidence are summarized in [implementation status](implementation-status.md) |
-| **shipped** | Phase 6G Oracle deployment | Annotated `hub-staging-2026-10-12-r11f` at `4578c8671a7b05066fb9a19411cb8a31cdd753ef` passed independent runtime/static/off-machine backup checks, protocol 5 and migrations `0001`-`0009`. Existing Campaign A-only targeting is unchanged. Physical retest is waived, not a private-launch GO. |
+| **shipped** | Current Oracle deployment — r13 | Annotated `hub-staging-2026-11-27-r13` (tag object `e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` was promoted 2026-11-27 06:19Z by `deploy/hub/release.sh` (status succeeded): protocol 6, migrations through `0014`, the 2026-11-26 play-test fixes and an apt/PAM image security patch over r12. Multi-target operations are enrolled only for campaign `0c149cf8…` (since 2026-11-04). Physical retest of r13 and private-launch GO remain open. |
+| **shipped** | Phase 6G Oracle deployment | Phase 6G is complete. Historical: annotated `hub-staging-2026-10-12-r11f` at `4578c8671a7b05066fb9a19411cb8a31cdd753ef` passed independent runtime/static/off-machine backup checks on protocol 5 and migrations `0001`-`0009`; it was later superseded by r12 and r13. |
 | **shipped** | V2-T0 release automation and live promotion | [PR #219](https://github.com/TrueMichato/ThelemarTools/pull/219) implemented the release path; the r7 dry-run/promotion, immutable evidence, image preservation, and non-disruptive rollback prerequisites were proven on Oracle |
 | **shipped** | V2-T1 legible activity history | [PR #218](https://github.com/TrueMichato/ThelemarTools/pull/218) merged semantic titles, privacy-safe display-name snapshots, historical fallback, and lifecycle coverage |
 | **shipped** | Coordinated implementation closeout | All 59 planned implementation todos are complete. [PR #241](https://github.com/TrueMichato/ThelemarTools/pull/241) merged carry/encumbrance enforcement as `de5acaabfa6cc64ce804bb43b94b74ccf3bc2714`; [PR #242](https://github.com/TrueMichato/ThelemarTools/pull/242) integrated source/species/edition content enforcement as `168d6e9ac36c11e2c938f21a4324b803f3f2fb61`; [PR #243](https://github.com/TrueMichato/ThelemarTools/pull/243) merged the role-adaptive Campaign Overview and authority hardening as `b8d31d3416b934cc9275b859b5932db050005351` |
@@ -40,26 +41,35 @@ rather than inferring deployment or enablement from merged code.
 | **active** | V1 physical game-day remediation | The 2026-09-28 r10 physical rerun ended **NO-GO** for P1 refresh-persistent Character Sheet context divergence and disabled player targeting. See the [prioritized findings and re-entry gate](game-day-backlog.md). |
 | **active** | r10 game-day remediation | R11e deployed late-reapply/JSON-wire corrections; physical Campaign -> Local -> Return and Back/Forward reload made no lease/write, but actual BFCache was not observed and fresh-tab lease evidence expired (gap accepted to continue testing). Campaign A-only Cure Wounds targeting is enabled; participant-reported XPHB/PHB consent and self-target canaries passed, natural expiry remained automated-only. Private-launch NO-GO remains; [PR #289](https://github.com/TrueMichato/ThelemarTools/pull/289) is a separate draft. |
 | **shipped** | R11f correction delivery | GD-FIND-003/004/005/006/007/009/013 and account-action startup/supply-chain corrections are committed, published, tagged and deployed. The decision owner's physical-retest waiver permits engineering continuation, not private-pilot expansion or gameplay hold lift. |
-| **active** | Wave A first delivery — M14 schema 14 | A0-A6 engineering/review/integration/publication completed at `4d9a7220`; exact-source four-job CI passed with one Cure Wounds retry caveat. The decision owner selected protocol-6/schema-0014 A7 plus E; B source is now selected at `2c03c17a`, but remains unqualified and is not a regression hedge. Corrected E/M local evidence is recorded below; corrected exact-source publication and serial CI are approved but not yet run. Images and operational gates remain open. A7 release/migrations 0010-0014 remain separately gated; campaign enrollment and hands-on acceptance follow verified deployment and remain separately gated. #285 merged; #286-#288 remain historical open drafts awaiting disposition. Other approved program work remains active or sequenced for later delivery, not cancelled. |
+| **shipped** | Wave A first delivery — M14 schema 14 | Delivered: the A7/E maintenance transition is recorded by `hub-maintenance-2026-10-30` (E `aef1090e`) and gameplay release M by `hub-staging-2026-10-30-r12` (`3867e670`, protocol 6, schema `0014`); deployed r13 carries it. Exact-campaign multi-target enrollment is limited to campaign `0c149cf8…`; hands-on acceptance is still open (see the [r13 open finding](game-day-backlog.md#current-boundary)). Historical source-only record: A0-A6 engineering/review/integration/publication completed at `4d9a7220`; exact-source four-job CI passed with one Cure Wounds retry caveat. The decision owner selected protocol-6/schema-0014 A7 plus E; B source is now selected at `2c03c17a`, but remains unqualified and is not a regression hedge. Corrected E/M local evidence is recorded below; corrected exact-source publication and serial CI are approved but not yet run. Images and operational gates remain open. A7 release/migrations 0010-0014 remain separately gated; campaign enrollment and hands-on acceptance follow verified deployment and remain separately gated. #285 merged; #286-#288 remain historical open drafts awaiting disposition. Other approved program work remains active or sequenced for later delivery, not cancelled. |
 | **active** | V2-T4 party inventory, carry, and item awards | Player stash/direct-transfer and DM atomic-award slices are implemented, with shared carry summaries and enforced carry/content boundaries; broader unified party/DM inventory UX remains |
 | **active** | V2-T6 campaign policy | Source/species/edition and carry/encumbrance enforcement are implemented; `tgtt.enabled`, exhaustion, jumping, linguistics, and critical-roll behavior remain Advisory |
 | **active** | V2-T7 player targeting | The one-player PHB/XPHB Cure Wounds slice is implemented; broader spells, abilities, resources, party/multi-target, and NPC/monster targeting remain |
-| **active** | Wave A3/A4/A5 healing workflow | [ADR 0020](adr/0020-consented-multi-target-operations.md), protocol-6 authority, A4 shared Sheet workflow and A5 PHB/XPHB HW/MHW plus XPHB heal-only Lay on Hands are reviewed and published. Table-adjudicated rules, exact source/pool identity and no-op privacy remain unchanged. New capability is default-off and not deployed; the r11f waiver is not new-capability smoke or private-launch GO. |
-| **active** | 2026-11-26 play-test fixes — integration candidate | Healing, character-onboarding (GD-FIND-004/011/015) and Sheet refresh-churn fixes are merged on `truemichato-hub-playtest-fixes-integration`, a release candidate on top of `hub-staging-2026-10-30-r12` at `3867e67049ca204898788a09c833bba96011ef2b` (protocol 6, schema `0014` unchanged). Not tagged, released or deployed; exact-source CI, release and physical retest remain. See the [backlog](game-day-backlog.md#current-boundary). |
+| **active** | Wave A3/A4/A5 healing workflow | [ADR 0020](adr/0020-consented-multi-target-operations.md), protocol-6 authority, A4 shared Sheet workflow and A5 PHB/XPHB HW/MHW plus XPHB heal-only Lay on Hands are reviewed and published. Table-adjudicated rules, exact source/pool identity and no-op privacy remain unchanged. Deployed in r12/r13; default-off except campaign `0c149cf8…`, enrolled since 2026-11-04. An r13 play-test report says Mass Healing Word can be chosen and cast but regains no HP, and Lay on Hands may still be broken; this is an **open** finding, not fixed. |
+| **active** | 2026-11-26 play-test fixes — released in r13 | Healing spells/TGTT Paladin Lay on Hands, character onboarding (create-in-campaign, GD-FIND-004/011/015), the Campaign content panel, brew-versions routes and Sheet refresh-churn fixes were merged on `truemichato-hub-playtest-fixes-integration` over r12 and are deployed in r13 (protocol 6, schema `0014` unchanged). Physical retest remains; the open Mass Healing Word/Lay on Hands report means no healing finding is physically closed. See the [backlog](game-day-backlog.md#current-boundary). |
 | **active** | Remaining V2 scope | V2-T3 still requires broader Character Sheet effect implementation and enablement; the remaining T4/T7 scope and V2-T8 participant-level provider verification retain their own acceptance gates |
 | **shipped** | r9/r10 invite-gated identity | ADR 0018/migration 0008, ADR 0019/migration 0009, identity linking and r10 reauthentication UX are merged and deployed. Game-day public metadata reported GitHub/Discord/Google available, invite admission, entitlements and identity linking; full participant-by-participant identity checks remain incomplete. |
 | **deferred** | Horizons A-F and other exclusions | Retained under [Deferred horizons](#deferred-horizons-a-f) and [Explicitly deferred](#explicitly-deferred) |
 
-The last independently verified Oracle source is annotated release `hub-staging-2026-10-12-r11f` at
-`4578c8671a7b05066fb9a19411cb8a31cdd753ef`; the existing Campaign A-only targeting configuration
-is unchanged, and private launch remains NO-GO. Draft PRs and later repository changes are not
+The deployed Oracle release is annotated `hub-staging-2026-11-27-r13` (tag object
+`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted
+2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded. It runs realtime protocol 6 with the
+migration ledger through `0014`. Its predecessor `hub-staging-2026-10-30-r12` (`3867e67049ca204898788a09c833bba96011ef2b`)
+was the M gameplay release; r12's own promotion evidence is not recorded in this repository. Multi-target
+operations (ADR 0020) are enabled only for campaign `0c149cf8…`, enrolled through
+`HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` since 2026-11-04; other campaigns remain default-off. Private
+launch remains NO-GO. Draft PRs and later repository changes, including commits after `f5ea711a`, are not
 target-environment evidence until separately reviewed, merged, tagged, approved, and promoted.
-The latest recorded live observation is dated 2026-10-15 and identifies r11f/protocol 5/schema 9. No fresh
-host observation was made for this update, so local M14 source and unit evidence does not refresh runtime
-health. As of 2026-10-17, the previously recorded off-machine backup/RPO evidence and isolated-restore
-evidence have exceeded their 24-hour and 35-day freshness limits; current host evidence was not inspected.
+The latest recorded isolated restore drill is dated 2026-11-02. `deploy/hub/monitor-host.sh` fails when restore-drill
+age exceeds 35 days and the [release preconditions](runbooks/deploy-promote.md#preconditions) require a drill
+within 35 days, so the operator must complete the next drill by 2026-12-07.
 
 ## Selected M14 first delivery — source-only status
+
+> **Historical record.** M was subsequently tagged `hub-staging-2026-10-30-r12` at
+> `3867e67049ca204898788a09c833bba96011ef2b` (after the `hub-maintenance-2026-10-30` E transition), and its
+> protocol-6/schema-0014 gameplay is carried by deployed r13. The 2026-10-17 source-only status below is
+> preserved as written and no longer describes the deployment.
 
 The decision owner selected the schema-14 application with the A7/E release-engine work as the first
 delivery. The local chain is D `4578c8671a7b05066fb9a19411cb8a31cdd753ef`; E base
@@ -130,7 +140,8 @@ Phase 6G and V1-G1 are complete. The 2026-09-28 r10 physical game day returned *
 gate retains an explicit private-launch GO/NO-GO and unresolved design/evidence decisions; the r11f
 correction-release physical retest is waived. This rollout
 gate proceeds in parallel with V2 engineering and gates expansion of the private pilot, not implementation
-or merging of independently safe V2 work; Wave A's live delivery and enablement remain separately gated.
+or merging of independently safe V2 work. Wave A's live delivery happened through r12/r13; any enrollment beyond
+campaign `0c149cf8…` remains separately gated.
 
 ### V1-G1 — host-operations proof (**complete 2026-09-13**)
 
@@ -553,10 +564,11 @@ diagnosis, and audit; a target owner never sees co-target identity or decisions.
 Global source-account and target-owner caps are serialized across campaigns by dedicated seed-10 quota locks
 acquired in ascending account UUID order before campaign authority.
 
-The server authority is **reviewed, integrated and published, not deployed or enabled**. A2's migration 0010 precedes A3's
+The server authority is **reviewed, integrated, published and deployed (r12, carried by r13)**; it is enabled only
+for campaign `0c149cf8…` since 2026-11-04. A2's migration 0010 precedes A3's
 multi-target migration 0011, additive migration 0012 supplies only the bounded target-owner recovery index, and
 migration 0013 repairs only the source-owned lifecycle validator. Migration 0014 adds event-reference lookup
-indexes with an independently approved live write-blocking window still required.
+indexes; the deployed migration ledger now runs through `0014`.
 Protocol 6, routes, both stores, events, capability advertisement, required-version/
 policy/role/backup/restore contracts, and marker-aware rollback preflight are checked in.
 The reviewed A4 workflow extends the existing source/incoming controllers on the same Sheet route for Campaign

@@ -68,7 +68,7 @@ commands persist before POST in account/campaign/character-scoped session storag
 display cap. Reload and reconnect never auto-resend; failed/expired/mismatched reconciliation stays
 unconfirmed. Unavailable recovery storage blocks sends explicitly. Offline rolls are not cloud queues.
 Changing future-roll audience remains a deliberate owner setting save. See the
-[Hub API contract](../hub/api-reference.md#owner-roll-history-source-candidate-not-deployed).
+[Hub API contract](../hub/api-reference.md#owner-roll-history-deployed-in-r13).
 
 The nonmodal panel preserves keyboard focus across pending/checking/synced row replacement.
 Escape closes it and returns focus to the toggle; closed controls are inert. Recovery display
