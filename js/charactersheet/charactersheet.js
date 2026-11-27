@@ -22168,27 +22168,33 @@ class CharacterSheetPage {
 		return filtered;
 	}
 
-	isCampaignContentEntityAllowed (entity) {
+	/**
+	 * @param {object} entity
+	 * @param {{kind?: string|null}} [opts] Explicit policy kind (e.g. "item"/"background") for entities that carry no
+	 * `__prop`, such as player-authored custom items and backgrounds; otherwise the kind is inferred from `__prop`.
+	 */
+	isCampaignContentEntityAllowed (entity, {kind = null} = {}) {
 		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;
 		if (this._isCampaignContentAuthorityMissing()) return false;
 		if (!this._hubContext) return true;
 		return !!filterCampaignContentEntities({
 			contentPolicy: getCampaignContentPolicy(this._hubContext.rulesVersion?.contentPolicy),
 			entities: [entity],
+			kind,
 			availableSources: this._hubContext.contentCatalog?.sources,
 			availableSpecies: this._hubContext.contentCatalog?.species,
 			sourceEditions: this._hubContext.contentCatalog?.sourceEditions,
 		}).length;
 	}
 
-	isCampaignContentMutationAllowed ({before = null, after}) {
+	isCampaignContentMutationAllowed ({before = null, after, kind = null}) {
 		if (this._isHubContextRefreshing || this._isHubContextUnavailable || this._isHubContextRevalidationRequired) return false;
 		if (this._isCampaignContentAuthorityMissing()) return false;
 		if (!this._hubContext) return true;
 		const beforeUid = before ? getCampaignEntityUid(before) : null;
 		const afterUid = getCampaignEntityUid(after);
 		if (beforeUid && afterUid && beforeUid.toLowerCase() === afterUid.toLowerCase()) return true;
-		return this.isCampaignContentEntityAllowed(after);
+		return this.isCampaignContentEntityAllowed(after, {kind});
 	}
 
 	/**
