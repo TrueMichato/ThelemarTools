@@ -374,6 +374,13 @@ against the new catalog, existing characters are grandfathered, and no character
 text names the campaign page's **Campaign content** panel and differs by role (players ask their DM; DMs add it
 there). No schema change was required.
 
+Amended 2026-11 (stale-safe brew activation): `POST .../brew-versions/:versionId/activate` now requires
+`expectedActiveBrewBundleVersionId` (`uuid | null`) and returns `409 BREW_VERSION_STALE` with
+`details.activeBrewBundleVersionId` when it does not match, so a co-DM's concurrent publish or activation cannot be
+silently replaced. Both browser publish paths fence activation on the version the DM composed against; creating a
+version stays unconditional. An omitted precondition fails closed (`400`). Create, activate, and remove re-check
+current DM/co-DM authority before replaying a stored receipt. Protocol 6, no capability, no migration.
+
 ### Version pinning and migration
 
 Every campaign page pins the complete active tuple:

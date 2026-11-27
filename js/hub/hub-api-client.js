@@ -711,9 +711,11 @@ export class HubApiClient {
 		});
 	}
 
-	async pActivateBrewBundleVersion ({campaignId, versionId, idempotencyKey}) {
+	async pActivateBrewBundleVersion ({campaignId, versionId, expectedActiveBrewBundleVersionId, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions/${encodeURIComponent(versionId)}/activate`, {
 			method: "POST",
+			// `null` means "no campaign homebrew is active"; the BFF rejects an omitted precondition.
+			body: {expectedActiveBrewBundleVersionId: expectedActiveBrewBundleVersionId ?? null},
 			isMutation: true,
 			idempotencyKey,
 		});

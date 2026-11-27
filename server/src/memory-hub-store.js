@@ -3100,13 +3100,14 @@ export class MemoryHubStore {
 
 	async pCreateBrewBundleVersion ({accountId, campaignId, contentHash, content, manifest, idempotencyKey}) {
 		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		// Current authority is checked before any stored outcome is replayed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (prior) return prior;
 		validateCampaignBrewBundle(content);
 		await this._pGetCampaignContentCatalog({brewBundle: {content}});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
 		if (resumedPrior) return resumedPrior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const existing = [...this._brewVersions.values()].find(it => it.campaignId === campaignId && it.contentHash === contentHash);
 		if (existing) return this._setReceipt({accountId, idempotencyKey, response: {brewBundle: existing}});
 		const version = Math.max(0, ...[...this._brewVersions.values()].filter(it => it.campaignId === campaignId).map(it => it.version)) + 1;
@@ -3125,18 +3126,28 @@ export class MemoryHubStore {
 		return this._setReceipt({accountId, idempotencyKey, response: {brewBundle}});
 	}
 
-	async pActivateBrewBundleVersion ({accountId, campaignId, brewBundleId, idempotencyKey}) {
+	async pActivateBrewBundleVersion ({accountId, campaignId, brewBundleId, expectedActiveBrewBundleVersionId, idempotencyKey}) {
 		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		// Current authority is checked before any stored outcome is replayed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (prior) return prior;
 		const brewBundle = this._brewVersions.get(brewBundleId);
 		if (!brewBundle || brewBundle.campaignId !== campaignId) throw new HubStoreError("BREW_NOT_FOUND", `Brew bundle was not found.`, {status: 404});
 		validateCampaignBrewBundle(brewBundle.content);
 		await this._pGetCampaignContentCatalog({brewBundle});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
 		if (resumedPrior) return resumedPrior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
-		this._campaigns.get(campaignId).activeBrewBundleVersionId = brewBundleId;
+		// The precondition is evaluated in the final synchronous section so interleaved activations serialize.
+		const campaign = this._campaigns.get(campaignId);
+		const activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;
+		if (activeBrewBundleVersionId !== expectedActiveBrewBundleVersionId) {
+			throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this version was activated.`, {
+				status: 409,
+				details: {activeBrewBundleVersionId},
+			});
+		}
+		campaign.activeBrewBundleVersionId = brewBundleId;
 		this._appendAudit({campaignId, actorAccountId: accountId, action: "brew.activated", targetType: "brew_bundle_version", targetId: brewBundleId});
 		this._appendEvent({campaignId, actorAccountId: accountId, type: "brew.activated", aggregateType: "brew_bundle_version", aggregateId: brewBundleId, payload: {version: brewBundle.version}});
 		return this._setReceipt({accountId, idempotencyKey, response: {brewBundle}});
@@ -3164,8 +3175,9 @@ export class MemoryHubStore {
 
 	async pDeactivateBrewBundle ({accountId, campaignId, expectedBrewBundleVersionId, idempotencyKey}) {
 		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		// Current authority is checked before any stored outcome is replayed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (prior) return prior;
 		const campaign = this._campaigns.get(campaignId);
 		const activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;
 		if (!activeBrewBundleVersionId || activeBrewBundleVersionId !== expectedBrewBundleVersionId) {

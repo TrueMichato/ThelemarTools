@@ -214,9 +214,9 @@ describe("campaign hub pages", () => {
 		const brewContext = read("js/hub/hub-brew-context.js");
 		expect(brewContext).toContain("export function getCampaignBrewStatusText (context)");
 		expect(brewContext).toContain("\"No campaign homebrew · official books and site homebrew only\"");
-		expect(source).toContain("import {getCampaignBrewStatusText} from \"./hub-brew-context.js\";");
+		expect(source).toContain("import {getCampaignBrewStaleText, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from \"./hub-brew-context.js\";");
 		expect(source).toMatch(/function renderCampaignContext \(context\) \{[\s\S]*?brew\.textContent = getCampaignBrewStatusText\(context\);/);
-		expect(panel).toContain("import {getCampaignBrewDocumentCount, getCampaignBrewStatusText} from \"./hub-brew-context.js\";");
+		expect(panel).toContain("import {getCampaignBrewDocumentCount, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from \"./hub-brew-context.js\";");
 		expect(panel).toContain("this._brewStatus.textContent = getCampaignBrewStatusText(context)");
 		expect(panel).not.toMatch(/Version \$\{brewBundle\.version\} ·/);
 		// The browser picker adds to the active campaign homebrew; a JSON upload replaces it. Both say so before publishing.

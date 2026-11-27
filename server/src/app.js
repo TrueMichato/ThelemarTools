@@ -2667,11 +2667,21 @@ export async function createHubApp ({
 					versionId: {type: "string", format: "uuid"},
 				},
 			},
+			// Required, fail-closed precondition: `null` means "I expect no active campaign homebrew".
+			body: {
+				type: "object",
+				required: ["expectedActiveBrewBundleVersionId"],
+				additionalProperties: false,
+				properties: {
+					expectedActiveBrewBundleVersionId: {anyOf: [{type: "string", format: "uuid"}, {type: "null"}]},
+				},
+			},
 		},
 	}, async request => store.pActivateBrewBundleVersion({
 		accountId: request.hubAuth.account.id,
 		campaignId: request.params.campaignId,
 		brewBundleId: request.params.versionId,
+		expectedActiveBrewBundleVersionId: request.body.expectedActiveBrewBundleVersionId,
 		idempotencyKey: getIdempotencyKey(request),
 	}));
 

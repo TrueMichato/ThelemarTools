@@ -907,6 +907,7 @@ describe("Memory campaign content enforcement", () => {
 			accountId: account.id,
 			campaignId: campaign.id,
 			brewBundleId: historicalId,
+			expectedActiveBrewBundleVersionId: null,
 			idempotencyKey: "brew-validation:activate",
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
 		expect(store._campaigns.get(campaign.id).activeBrewBundleVersionId).toBeNull();

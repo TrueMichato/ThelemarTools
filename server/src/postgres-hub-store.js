@@ -4229,11 +4229,12 @@ export class PostgresHubStore {
 		try {
 			await client.query("BEGIN");
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
+			// Current authority is checked before any stored outcome is replayed.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			if (prior) {
 				await client.query("COMMIT");
 				return prior;
 			}
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
 			validateCampaignBrewBundle(content);
 			await pGetCampaignContentCatalog({brewBundle: {content}});
@@ -4276,8 +4277,8 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pActivateBrewBundleVersion ({accountId, campaignId, brewBundleId, idempotencyKey}) {
-		return this._pActivateCampaignVersion({accountId, campaignId, versionId: brewBundleId, idempotencyKey, kind: "brew"});
+	async pActivateBrewBundleVersion ({accountId, campaignId, brewBundleId, expectedActiveBrewBundleVersionId, idempotencyKey}) {
+		return this._pActivateCampaignVersion({accountId, campaignId, versionId: brewBundleId, expectedActiveVersionId: expectedActiveBrewBundleVersionId, idempotencyKey, kind: "brew"});
 	}
 
 	async pListBrewBundleVersions ({accountId, campaignId}) {
@@ -4333,11 +4334,12 @@ export class PostgresHubStore {
 		try {
 			await client.query("BEGIN");
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
+			// Current authority is checked before any stored outcome is replayed.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			if (prior) {
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const campaignResult = await client.query(`
 				SELECT c.active_brew_bundle_version_id, v.version
 				FROM hub.campaigns c
@@ -4708,23 +4710,39 @@ export class PostgresHubStore {
 		}
 	}
 
-	async _pActivateCampaignVersion ({accountId, campaignId, versionId, idempotencyKey, kind}) {
+	async _pActivateCampaignVersion ({accountId, campaignId, versionId, expectedActiveVersionId, idempotencyKey, kind}) {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
+			if (prior && kind !== "brew") {
+				await client.query("COMMIT");
+				return prior;
+			}
+			// Brew: current authority is checked before any stored outcome is replayed.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			if (prior) {
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const table = kind === "brew" ? "brew_bundle_versions" : "rules_versions";
 			const column = kind === "brew" ? "active_brew_bundle_version_id" : "active_rules_version_id";
+			// Lock the campaign row before asynchronous catalog work so the precondition and update share one lock.
+			const activeBrew = kind === "brew"
+				? await client.query(`SELECT active_brew_bundle_version_id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId])
+				: null;
 			const version = await client.query(`SELECT * FROM hub.${table} WHERE campaign_id = $1 AND id = $2`, [campaignId, versionId]);
 			if (!version.rowCount) throw new HubStoreError(kind === "brew" ? "BREW_NOT_FOUND" : "RULES_NOT_FOUND", `Campaign version was not found.`, {status: 404});
 			if (kind === "brew") {
 				validateCampaignBrewBundle(version.rows[0].content);
 				await pGetCampaignContentCatalog({brewBundle: {content: version.rows[0].content}});
+				const activeBrewBundleVersionId = activeBrew.rows[0]?.active_brew_bundle_version_id || null;
+				if (activeBrewBundleVersionId !== expectedActiveVersionId) {
+					throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this version was activated.`, {
+						status: 409,
+						details: {activeBrewBundleVersionId},
+					});
+				}
 			} else {
 				const active = await client.query(`
 					SELECT r.schema_version

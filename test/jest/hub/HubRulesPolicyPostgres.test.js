@@ -1219,6 +1219,7 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 			accountId: account.id,
 			campaignId: campaign.id,
 			brewBundleId: historicalId,
+			expectedActiveBrewBundleVersionId: null,
 			idempotencyKey: command("brew-validation-activate"),
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
 		expect(await getSideEffects()).toEqual(before);
