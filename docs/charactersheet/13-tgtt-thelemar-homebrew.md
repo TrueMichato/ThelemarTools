@@ -90,6 +90,10 @@ settings: {
 }
 ```
 
+The carry, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, which wraps the shared `isTgttSubruleEffective()` helper in `js/hub/hub-campaign-rules.js`. A missing master counts as on. A missing sub-toggle counts as off; older saves are not backfilled. Encumbrance tiers are opt-out, so only an explicit `false` turns them off.
+
+The settings modal reads these values through `getSheetRuleSettingsModel()` in `charactersheet-settings-model.js`. When a campaign rules overlay is installed, the governed controls are read-only, and a "Campaign rules" block shows each setting's effective value, its configured value when different, and the reason. Overlay values are never saved to the character.
+
 ### Exhaustion contract (Phase 1 doctrine)
 
 The single source of truth across **all** rule sets:
