@@ -106,14 +106,23 @@ function makeRunRecord ({sourceSha, sourceTreeSha, candidateSha}, overrides = {}
 describe("Campaign Hub fallback qualification runner", () => {
 	let dir;
 	let fixture;
+	let originalEnv;
 
 	beforeAll(() => {
+		// The runner and release-helper.py inherit process.env; a git hook's GIT_DIR/GIT_INDEX_FILE would
+		// otherwise redirect their fixture-repo git calls to the enclosing repository.
+		originalEnv = {...process.env};
+		const isolatedEnv = getIsolatedGitEnv(process.env);
+		for (const key of Object.keys(process.env)) if (!(key in isolatedEnv)) delete process.env[key];
+		Object.assign(process.env, isolatedEnv);
 		dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-qualification-"));
 		fixture = makeFixtureRepo(dir);
 	});
 
 	afterAll(() => {
 		fs.rmSync(dir, {recursive: true, force: true});
+		for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+		Object.assign(process.env, originalEnv);
 	});
 
 	it("binds the same five non-secret fields as the release helper", () => {
