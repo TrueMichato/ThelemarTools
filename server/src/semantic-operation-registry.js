@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import {HubStoreError} from "./hub-store-error.js";
-import {normalizeSemanticOperation, SEMANTIC_OPERATION_VERSION} from "./hub-actions.js";
+import {getConditionIdentity, normalizeSemanticOperation, SEMANTIC_OPERATION_VERSION} from "./hub-actions.js";
 import {
 	getSourceCostMutationFootprint,
 	normalizeSourceCost,
@@ -14,6 +14,7 @@ import {
 	MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION,
 } from "../../js/hub/hub-multi-target-operations.js";
 import {isReviewedHealingWordSpellRecord, REVIEWED_HEALING_WORD_SPELLS} from "../../js/hub/hub-healing-word-spells.js";
+import {getReviewedPeerSpellConditionTemplateId, REVIEWED_PEER_SPELLS} from "../../js/hub/hub-reviewed-peer-spells.js";
 import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsFeature, isReviewedLayOnHandsHostClass, REVIEWED_LAY_ON_HANDS} from "../../js/hub/hub-lay-on-hands.js";
 
 const MAX_IDENTITY_LENGTH = 200;
@@ -254,6 +255,103 @@ function getHealingWordTemplate (definition) {
 	});
 }
 
+function getReviewedPeerSpellBaseTemplate (definition) {
+	const {name, sourceEntity, level, maxTargets, tableRules} = definition;
+	return {
+		sourceEntity,
+		sourceCostVersion: SOURCE_COST_VERSION,
+		...(maxTargets > 1 ? {
+			multiTargetOnly: true,
+			multiTarget: Object.freeze({contractVersion: MULTI_TARGET_OPERATIONS_CONTRACT_VERSION, maxTargets, allowTargetNoOp: true}),
+		} : {}),
+		display: Object.freeze({label: name, outcomeLabel: "Healing", tableRules}),
+		normalizeChoice: choice => normalizeSpellSlotChoice(choice, level),
+		hasSource: ({character}) => {
+			getUsableSpell({sourceCharacter: character, sourceEntity, level, requireReviewedIdentity: true});
+			return true;
+		},
+		buildSourceCost: ({choice}) => ({
+			version: SOURCE_COST_VERSION,
+			components: [{kind: "spell_slot", pool: "standard", level: choice.castLevel, amount: 1}],
+		}),
+		sourceFootprint: ({sourceCost}) => getSourceCostMutationFootprint(sourceCost),
+	};
+}
+
+function getReviewedPeerHealDiceTemplate (definition) {
+	const {sourceEntity, effectTemplateId, level, dice, dieSize, dicePerHigherLevel, hasModifier} = definition;
+	return Object.freeze({
+		...getReviewedPeerSpellBaseTemplate(definition),
+		effectTemplateId,
+		deriveOperation: ({sourceCharacter, choice, effectResolutionSeed}) => {
+			const count = dice + dicePerHigherLevel * (choice.castLevel - level);
+			const modifier = hasModifier
+				? getSpellcastingModifier({sourceCharacter, sourceEntity, level, requireReviewedIdentity: true})
+				: 0;
+			const amount = rollDeterministicDice({seed: effectResolutionSeed, count, size: dieSize}) + modifier;
+			return {kind: "hp.heal", arguments: {amount: Math.max(1, amount)}};
+		},
+		targetFootprint: () => ["hp"],
+	});
+}
+
+function getReviewedPeerHealFixedTemplate (definition) {
+	const {effectTemplateId, level, amount, amountPerHigherLevel} = definition;
+	return Object.freeze({
+		...getReviewedPeerSpellBaseTemplate(definition),
+		effectTemplateId,
+		deriveOperation: ({choice}) => ({
+			kind: "hp.heal",
+			arguments: {amount: amount + amountPerHigherLevel * (choice.castLevel - level)},
+		}),
+		targetFootprint: () => ["hp"],
+	});
+}
+
+/**
+ * The stored identity of `conditionName` on the target, read at the authoritative derivation point so a
+ * Restoration removes the condition as the target's sheet stores it (PHB, XPHB, or a Thelemar variant)
+ * rather than only `name|XPHB`. It never fails on target state: an absent or unrepresentable entry falls
+ * back to the spell edition's canonical identity, whose removal is then an ordinary no-op at acceptance.
+ * The name is always the canonical spelling, so the pre-consent outcome label ("Remove Poisoned") is identical
+ * whether or not the target holds the condition; only the source, which callers see after application, varies.
+ */
+function getTargetConditionReference ({targetCharacter, conditionName, fallbackSource}) {
+	const wanted = conditionName.toLowerCase();
+	const stored = Array.isArray(targetCharacter?.data?.conditions) ? targetCharacter.data.conditions : [];
+	for (const condition of stored) {
+		const identity = getConditionIdentity(condition);
+		if (identity.slice(0, identity.lastIndexOf("|")) !== wanted) continue;
+		const source = String((typeof condition === "object" && condition?.source) || "XPHB").trim().toUpperCase();
+		if (source && source.length <= 30 && getConditionIdentity({name: conditionName, source}) === identity) {
+			return {name: conditionName, source};
+		}
+	}
+	return {name: conditionName, source: fallbackSource};
+}
+
+function getReviewedPeerConditionRemoveTemplates (definition) {
+	return definition.conditions.map(conditionName => Object.freeze({
+		...getReviewedPeerSpellBaseTemplate(definition),
+		effectTemplateId: getReviewedPeerSpellConditionTemplateId({definition, condition: conditionName}),
+		display: Object.freeze({label: definition.name, outcomeLabel: `Remove ${conditionName}`, tableRules: definition.tableRules}),
+		deriveOperation: ({targetCharacter}) => ({
+			kind: "condition.remove",
+			arguments: {condition: getTargetConditionReference({targetCharacter, conditionName, fallbackSource: definition.source})},
+		}),
+		targetFootprint: () => ["conditions"],
+	}));
+}
+
+function getReviewedPeerSpellTemplates (definition) {
+	switch (definition.effect) {
+		case "heal-dice": return [getReviewedPeerHealDiceTemplate(definition)];
+		case "heal-fixed": return [getReviewedPeerHealFixedTemplate(definition)];
+		case "condition-remove": return getReviewedPeerConditionRemoveTemplates(definition);
+		default: throw new TypeError(`Unsupported reviewed peer spell effect: ${definition.effect}`);
+	}
+}
+
 function getLayOnHandsBinding (character) {
 	const data = character?.data;
 	const fail = () => { throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404}); };
@@ -313,6 +411,7 @@ const PRODUCTION_TEMPLATES = Object.freeze([
 	getCureWoundsTemplate({source: "xphb", version: "xphb-2024-v1", dicePerLevel: 2}),
 	...REVIEWED_HEALING_WORD_SPELLS.map(getHealingWordTemplate),
 	getLayOnHandsTemplate(),
+	...REVIEWED_PEER_SPELLS.flatMap(getReviewedPeerSpellTemplates),
 ]);
 
 function normalizeBoundedString (value, {label, maxLength}) {

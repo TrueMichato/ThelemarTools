@@ -289,6 +289,45 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 			expect(incompleteResult.diagnostics.unsupportedSingularOperationCount).toBe(1);
 			await client.query("ROLLBACK TO SAVEPOINT incomplete_cost");
 			await client.query("RELEASE SAVEPOINT incomplete_cost");
+
+			// Group 1 peer spells postdate the pinned qualified fallback, so their history must block recovery.
+			for (const [effectTemplateId, uid, castLevel] of [
+				["spell.heal.heal", "heal|xphb", 6],
+				["spell.lesser-restoration.end-poisoned", "lesser restoration|phb", 2],
+			]) {
+				await client.query("SAVEPOINT group1_template");
+				const group1 = await client.query(`
+					INSERT INTO hub.semantic_operations
+					SELECT (jsonb_populate_record(
+						NULL::hub.semantic_operations,
+						to_jsonb(operation) || jsonb_build_object(
+							'id', gen_random_uuid(),
+							'effect_template_id', $2::text,
+							'source_entity', $3::jsonb,
+							'choice', $4::jsonb,
+							'source_cost', $5::jsonb
+						)
+					)).*
+					FROM hub.semantic_operations operation
+					WHERE operation.id = $1
+					RETURNING id
+				`, [
+					operationIds[0],
+					effectTemplateId,
+					JSON.stringify({type: "spell", uid, version: uid.endsWith("|phb") ? "phb-2014-v1" : "xphb-2024-v1"}),
+					JSON.stringify({castLevel}),
+					JSON.stringify({version: 1, components: [{kind: "spell_slot", pool: "standard", level: castLevel, amount: 1}]}),
+				]);
+				expect(group1.rowCount).toBe(1);
+				const group1Result = await pGetRecoveryCompatibility(client);
+				expect(group1Result).toMatchObject({
+					compatible: false,
+					blockers: ["UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY"],
+					diagnostics: {unsupportedSingularOperationCount: 1},
+				});
+				await client.query("ROLLBACK TO SAVEPOINT group1_template");
+				await client.query("RELEASE SAVEPOINT group1_template");
+			}
 			await client.query("ROLLBACK");
 		} catch (error) {
 			await client.query("ROLLBACK");
