@@ -543,7 +543,7 @@ enrollment and migration-0011 readiness are required before advertisement.
 |---|---|---|---|
 | `GET /api/campaigns/:campaignId/party-inventory` | Active member | none | Lazily created party inventory, entries, denomination currency |
 | `GET /api/campaigns/:campaignId/transfers` | Active member | none | Transfers visible to DM, actor, source owner, or target owner; non-DM views omit unowned character/container IDs and foreign actor attribution |
-| `POST /api/campaigns/:campaignId/transfers` | Active-member mutation; character source owner, DM/co-DM party source, or player requesting party inventory for their own character | source/target kind+UUID, <=100 item quantities, nonnegative denomination currency, and active `rulesVersionId` for a direct character destination under restrictive content policy | 201 viewer-scoped `committed` direct-authority transfer, `reserved` approval-bound escrow transfer, or non-escrowed `proposed` player stash request |
+| `POST /api/campaigns/:campaignId/transfers` | Active-member mutation; character source owner, DM/co-DM party source, or player requesting (or, under ADR 0021, withdrawing) party inventory for their own character | source/target kind+UUID, <=100 item quantities, nonnegative denomination currency, active `rulesVersionId` for a direct character destination under restrictive content policy or for a withdrawal, and optional closed `intent: "withdraw"` | 201 viewer-scoped `committed` direct-authority transfer or self-service withdrawal, `reserved` approval-bound escrow transfer, or non-escrowed `proposed` player stash request |
 | `POST /api/campaigns/:campaignId/transfers/:transferId/resolve` | Reserved: target owner or DM/co-DM; proposed stash request: DM/co-DM; originating actor may reject/cancel either | accept/reject plus active `rulesVersionId` when accepting into a character under restrictive content policy | viewer-scoped committed or rejected transfer/request |
 
 `sourceKind`/`targetKind` are `character` or `party_inventory`. Empty/insufficient transfers fail before a
@@ -563,6 +563,16 @@ per loser. The same check follows direct DM stash moves and stash-backed awards;
 remain proposed. No escrow exists for a proposed loser, so nothing is restored; a later attempt to approve
 one returns `TRANSFER_NOT_FOUND`. A newly requested unfunded transfer still fails with
 `TRANSFER_INSUFFICIENT` without committing a row. This correction is deployed in r11f.
+ADR 0021 self-service withdrawal (local, capability default off, not deployed or enabled): only when the server
+advertises `party_stash.self_service_withdraw.v1` may the body carry `intent: "withdraw"`; otherwise any `intent`
+returns `400 TRANSFER_INTENT_UNSUPPORTED`, and an unknown value is a schema `400`. A withdrawal must be
+`party_inventory` → a character the player owns (`400 TRANSFER_INTENT_INVALID` for another direction, `403
+FORBIDDEN` for a DM/co-DM/spectator or someone else's character), the active campaign policy must opt in (`409
+STASH_WITHDRAW_DISABLED`), and `rulesVersionId` must be the active version (`409 RULES_VERSION_STALE` with
+`details.activeRulesVersionId`). It then takes the direct `committed` path above, including insufficient-request
+terminalization, and appends a table-visible `party_inventory.withdrawn` record. The intent and pin are part of the
+idempotency body; an exact retry whose saved result expired returns `409 IDEMPOTENCY_RESULT_EXPIRED` rather than
+debiting again. A body without `intent` is always the existing approval request, even after opt-in.
 Reusing an idempotency key with the same command replays its stored result rather than repeating either mutation.
 Transfer mutation responses and their replay receipts use the same viewer projection as the transfer collection:
 DM/co-DM viewers receive the full authority record, while non-DM viewers receive only owned character endpoint
@@ -702,7 +712,7 @@ Campaign role alone does not permit reading another DM's workspace.
 | Character/cloud content | `CHARACTER_INVALID`, `CHARACTER_TOO_LARGE`, `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, `CLOUD_DATA_TOO_DEEP`, `CLOUD_HTML_FORBIDDEN`, `CLOUD_URL_FORBIDDEN`, `CLOUD_KEY_FORBIDDEN` |
 | Campaign content | `BREW_INVALID`, `BREW_TOO_LARGE`, `BREW_TOO_DEEP`, `BREW_BLOCKLIST_FORBIDDEN`, `BREW_RAW_HTML_FORBIDDEN`, `BREW_URL_FORBIDDEN`, `BREW_KEY_FORBIDDEN`, `BREW_DEPENDENCY_MISSING`, `RULES_INVALID`; generic `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, or `CLOUD_DATA_TOO_DEEP` may surface from the shared JSON-safety pass |
 | Campaign rule authority | `CONTENT_POLICY_VIOLATION`, `RULES_VERSION_STALE`, `POLICY_VERSION_STALE`, `RULES_SCHEMA_UNSUPPORTED`, `RULES_CATALOG_UNSUPPORTED`, `RULES_PROTOCOL_UNSUPPORTED`, `RULES_UNAVAILABLE` |
-| Actions/transfers/awards | `ACTION_INVALID`, `OPERATION_FORBIDDEN`, `SOURCE_OR_TARGET_UNAVAILABLE`, `SOURCE_COST_UNSUPPORTED`, `PROPOSAL_STALE`, `RESOURCE_INSUFFICIENT`, `NUMERIC_INVALID`, `ITEM_AWARD_INVALID`, `ITEM_AWARD_SOURCE_NOT_FOUND`, `ITEM_AWARD_SOURCE_INVALID`, `TRANSFER_EMPTY`, `TRANSFER_INSUFFICIENT`, `TRANSFER_ITEM_LINKED`, `TRANSFER_TARGET_INVALID` |
+| Actions/transfers/awards | `ACTION_INVALID`, `OPERATION_FORBIDDEN`, `SOURCE_OR_TARGET_UNAVAILABLE`, `SOURCE_COST_UNSUPPORTED`, `PROPOSAL_STALE`, `RESOURCE_INSUFFICIENT`, `NUMERIC_INVALID`, `ITEM_AWARD_INVALID`, `ITEM_AWARD_SOURCE_NOT_FOUND`, `ITEM_AWARD_SOURCE_INVALID`, `TRANSFER_EMPTY`, `TRANSFER_INSUFFICIENT`, `TRANSFER_ITEM_LINKED`, `TRANSFER_TARGET_INVALID`, `TRANSFER_INTENT_UNSUPPORTED`, `TRANSFER_INTENT_INVALID`, `STASH_WITHDRAW_DISABLED`, `IDEMPOTENCY_RESULT_EXPIRED` |
 | Availability | `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR` |
 
 `CONTENT_POLICY_VIOLATION` (409) is returned when a character create, patch, clone, attach, or cross-campaign

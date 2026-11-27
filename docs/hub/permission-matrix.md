@@ -96,6 +96,11 @@ account's campaign sockets immediately after the authoritative transaction commi
 - A player may request a party-inventory item only for a character they own. The request remains `proposed`,
   does not reserve or remove shared assets, and requires DM/co-DM approval. A stale approval fails with
   `TRANSFER_INSUFFICIENT` and leaves the request pending for decline/cancellation.
+- ADR 0021 (local; capability `party_stash.self_service_withdraw.v1` default off; not deployed or enabled): when
+  a DM/co-DM publishes a rules version that opts in, a player may send an explicit Withdraw for their own
+  character pinned to that version. It commits immediately and is recorded for the whole table. DMs/co-DMs,
+  spectators, other players' characters, stale pins and disabled policies are rejected; requests without the
+  Withdraw intent remain DM-approved requests.
 - A player transfer between two characters owned by the same account may resolve immediately because the
   source and destination authority are the same account. The server commits that proposal without an
   intermediate reservation. Peer and DM-owned destinations remain reserved until the target owner or a
