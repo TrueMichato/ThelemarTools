@@ -2,8 +2,8 @@
 # Campaign Hub isolated restore drill (Oracle host operator script).
 #
 # Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5
-# as released in 4578c8671a7b05066fb9a19411cb8a31cdd753ef (r11f). Validation happens first;
-# the single production write (one `restore_drill` row in hub.operational_runs) happens last.
+# as released in 4578c8671a7b05066fb9a19411cb8a31cdd753ef (r11f). It never writes production data: the
+# `restore_drill` freshness row is recorded only by finalize-restore-drill.mjs (backup-restore.md).
 #
 # Run as `ubuntu` on the Oracle host, one phase at a time, from any directory:
 #
@@ -20,13 +20,14 @@
 #   ./restore-drill.sh mw-expose          OPTIONAL: expose the 0009 copy on 127.0.0.1 for the 0014 measurement
 #   (Mac) run the migration-window measure tool through the tunnel
 #   ./restore-drill.sh mw-close passed    OPTIONAL: remove the exposure (use `failed` if the tool failed)
-#   ./restore-drill.sh record             re-import into a fresh throwaway DB with the operations URL -> 1 row
-#   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write evidence
+#   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write private
+#                                         RTO evidence (not finalizer evidence; writes no production row)
+#   (separately approved) record freshness with finalize-restore-drill.mjs per backup-restore.md
 #   ./restore-drill.sh monitor            read-only: restore-drill age metric + monitor service
 #   ./restore-drill.sh status             show the current drill and phase results
 #
-# Rules: never prints secrets; never touches production containers, volumes, timers, or the instance; the
-# only production write is the `record` phase evidence row. Every drill resource carries the label
+# Rules: never prints secrets; never touches production containers, networks, volumes, timers, or the
+# instance; never writes to the production database (`record` refuses). Every drill resource carries the label
 # thelemar.hub.drill=<drill-id> and a name containing the drill id. A failed phase leaves resources in
 # place for inspection; finish with `cleanup` (the evidence then says "failed"). Do not restart the RTO
 # clock after a failure: keep the same drill id (preflight reuses an unfinished drill).
@@ -150,14 +151,11 @@ names () {
 	MW_NET="hub-restore-$DRILL_ID-mw"
 	PG_VOL="hub-restore-pg-$DRILL_ID"
 	ARCHIVE_VOL="hub-restore-archive-$DRILL_ID"
-	RECORD_VOL="hub-restore-pg-record-$DRILL_ID"
 	DB_CT="hub-restore-db-$DRILL_ID"
 	RUNNER_CT="hub-restore-runner-$DRILL_ID"
 	BFF_CT="hub-restore-bff-$DRILL_ID"
 	STATIC_CT="hub-restore-static-$DRILL_ID"
 	EDGE_CT="hub-restore-edge-$DRILL_ID"
-	RECORD_DB_CT="hub-restore-record-db-$DRILL_ID"
-	RECORD_RUNNER_CT="hub-restore-record-runner-$DRILL_ID"
 	TEST_IMAGE="hub-restore-testbff:$DRILL_ID"
 	DRILL_ENV="$DRILL_ROOT/$DRILL_ID.env"
 	SECRETS="${DIR:-}/secrets.env"
@@ -388,14 +386,12 @@ phase_preflight () {
 	[ -f "$HUB_ENV_FILE" ] || die "missing $HUB_ENV_FILE"
 	[ "$(file_mode "$HUB_ENV_FILE")" = "600" ] || die "$HUB_ENV_FILE must be mode 0600"
 	local k
-	for k in HUB_BACKUP_ENCRYPTION_KEY HUB_OPERATIONS_DB_PASSWORD HUB_METRICS_TOKEN; do
+	for k in HUB_BACKUP_ENCRYPTION_KEY HUB_METRICS_TOKEN; do
 		env_get "$HUB_ENV_FILE" "$k" >/dev/null || die "$k is not set in $HUB_ENV_FILE"
 	done
-	env_get "$HUB_ENV_FILE" HUB_OPERATIONS_DB_PASSWORD | grep -Eq '^[A-Za-z0-9._~-]+$' \
-		|| die "HUB_OPERATIONS_DB_PASSWORD is not URL-safe; it cannot be placed in the evidence URL"
 	[ -n "$MONITOR_METRICS_URL" ] || env_get "$HUB_ENV_FILE" HUB_PUBLIC_DOMAIN >/dev/null \
 		|| die "HUB_PUBLIC_DOMAIN is not set in $HUB_ENV_FILE"
-	ok "$HUB_ENV_FILE is 0600 with the backup key, operations password, metrics token"
+	ok "$HUB_ENV_FILE is 0600 with the backup key and metrics token"
 	# Non-secret rollout fields (for the fallback qualification). Only these exact keys are read.
 	for k in HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS HUB_AUTH_PROVIDERS \
 		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS; do
@@ -568,12 +564,18 @@ phase_import () {
 	docker start --attach "$RUNNER_CT" >"$DIR/logs/import.log" 2>&1 || true
 	local rc; rc="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER_CT")"
 	save_var IMPORT_SECONDS "$(( $(now_epoch) - t_start ))"
-	# Expected: pg_restore --single-transaction commits, then evidence recording refuses (no URL) -> exit != 0.
+	# pg_restore --single-transaction commits, then either the r11f importer's evidence recording refuses
+	# (no URL) -> exit != 0, or a current archive-import-only importer reports completedDrill:false -> exit 0.
 	if grep -q 'pg_restore exited' "$DIR/logs/import.log"; then die "pg_restore failed (see $DIR/logs/import.log)"; fi
-	grep -q 'HUB_OPERATIONS_DATABASE_URL is required' "$DIR/logs/import.log" \
-		|| die "runner exited $rc without the expected post-restore evidence refusal (see $DIR/logs/import.log)"
-	[ "$rc" != "0" ] || die "runner exited 0 without an evidence URL; this should be impossible - stop and investigate"
-	ok "runner exit $rc with the expected 'HUB_OPERATIONS_DATABASE_URL is required' after a committed restore"
+	if grep -q 'HUB_OPERATIONS_DATABASE_URL is required' "$DIR/logs/import.log"; then
+		[ "$rc" != "0" ] || die "runner exited 0 after an evidence refusal; stop and investigate"
+		ok "runner exit $rc with the expected 'HUB_OPERATIONS_DATABASE_URL is required' after a committed restore"
+	elif [ "$rc" = "0" ] && grep -q '"phase": "archive-import-only"' "$DIR/logs/import.log" \
+		&& grep -q '"completedDrill": false' "$DIR/logs/import.log"; then
+		ok "runner exit 0 with archive-import-only output (completedDrill: false; never credited as a drill)"
+	else
+		die "runner exited $rc without the expected post-restore output (see $DIR/logs/import.log)"
+	fi
 	[ "$(psql_db -c "SELECT to_regclass('hub.schema_migrations') IS NOT NULL")" = "t" ] \
 		|| die "restored database has no migration ledger"
 	ok "restored database has hub.schema_migrations (import judged by database checks, not exit code)"
@@ -812,14 +814,14 @@ phase_rollback () {
 	probe_reads "r11f"
 	wipe "$DIR/jar-a" "$DIR/jar-a.csrf" "$DIR/jar-b" "$DIR/jar-b.csrf" "$DIR/bff-prior.env"
 	mark rollback ok
-	log "next: $0 record   (or first the optional 0014 measurement: $0 mw-expose)"
+	log "next: $0 cleanup   (or first the optional 0014 measurement: $0 mw-expose)"
 }
 
 # ----------------------------------------------------------------- optional 0014 migration-window proof
 phase_mw_expose () {
 	load_drill; require_phase rollback ok
 	[ -z "$(phase_status mw-expose)" ] || die "mw-expose already ran"
-	[ -z "$(phase_status record)" ] || die "record already ran; the validation copy is gone"
+	[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the validation copy is gone"
 	log "mw-expose: stop the drill application, expose the 0009 validation copy on 127.0.0.1:$MW_DB_PORT only"
 	docker rm -f "$BFF_CT" "$STATIC_CT" "$EDGE_CT" >/dev/null 2>&1 || true
 	docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
@@ -859,7 +861,8 @@ phase_mw_expose () {
 	mark mw-expose ok
 	cat <<EOF
 
-On the operator's Mac, from a CLEAN checkout of 6cf4d902f0c9cdd73c18ab50a7d750b73cc38ec5 (after npm ci):
+On the operator's Mac, from a CLEAN reviewed checkout that contains hub:migration-window:measure
+(6cf4d902f0c9cdd73c18ab50a7d750b73cc38ec5 or a descendant; after npm ci):
   terminal A: ssh -N -L $MW_MAC_PORT:127.0.0.1:$MW_DB_PORT $DRILL_SSH_TARGET
   terminal B: umask 077
               ssh $DRILL_SSH_TARGET cat $DIR/mw.env > ~/hub-mw-$DRILL_ID.env
@@ -868,7 +871,7 @@ On the operator's Mac, from a CLEAN checkout of 6cf4d902f0c9cdd73c18ab50a7d750b7
                 --output ~/hub-mw-oracle-restored-$DRILL_ID.json --hardware-factor 1
               rm -f ~/hub-mw-$DRILL_ID.env; unset HUB_MIGRATION_WINDOW_DATABASE_URL HUB_DATABASE_SSL
 Then on Oracle: $0 mw-close passed    (or: $0 mw-close failed)
-The tool migrates this disposable copy to 0014. 'record' always re-imports into a fresh database.
+The tool migrates this disposable copy to 0014; 'cleanup' removes it.
 EOF
 }
 
@@ -883,54 +886,16 @@ phase_mw_close () {
 	ok "measured copy, its loopback publish and $MW_NET removed"
 	mark mw-close "$1"
 	[ "$1" = passed ] || warn "0014 measurement failed; this does not change the restore drill result (reported separately)"
-	log "next: $0 record"
+	log "next: $0 cleanup"
 }
 
-# ------------------------------------------------------------------------- the single production write
+# --------------------------------------------------------------------- no production write from here
+# The r11f importer wrote the freshness row when given HUB_OPERATIONS_DATABASE_URL and the production network.
+# The current contract forbids both: restore-encrypted.mjs is archive-import-only, and only
+# finalize-restore-drill.mjs (--private-only, then the separately approved --record-operational) may write
+# the `restore_drill` row that hub_last_restore_drill_age_seconds and monitor-host.sh read.
 phase_record () {
-	load_drill
-	require_phase validate ok; require_phase harness ok; require_phase playwright passed; require_phase rollback ok
-	if [ -n "$(phase_status mw-expose)" ] && [ -z "$(phase_status mw-close)" ]; then die "run '$0 mw-close passed|failed' first"; fi
-	[ -z "$(phase_status record)" ] || die "record already ran for drill $DRILL_ID (never run it twice)"
-	log "record: fresh throwaway database, same archive, evidence URL set -> exactly one restore_drill row"
-	verify_source_immutable
-	verify_staged
-	docker rm -f "$BFF_CT" "$STATIC_CT" "$EDGE_CT" "$DB_CT" >/dev/null 2>&1 || true
-	docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
-	docker network inspect "$PROD_NETWORK" >/dev/null || die "production network $PROD_NETWORK is gone"
-	start_pg "$RECORD_DB_CT" "$RECORD_VOL"
-	ok "fresh record database $RECORD_DB_CT on $NET"
-
-	write_env "$DRILL_ENV" \
-		"DATABASE_URL=postgresql://hub_owner:$(secret OWNER_PW)@$RECORD_DB_CT:5432/hub" \
-		"HUB_BACKUP_ENCRYPTION_KEY=$(env_get "$HUB_ENV_FILE" HUB_BACKUP_ENCRYPTION_KEY)" \
-		"HUB_OPERATIONS_DATABASE_URL=postgresql://hub_operations:$(env_get "$HUB_ENV_FILE" HUB_OPERATIONS_DB_PASSWORD)@db:5432/hub"
-	[ "$(file_mode "$DRILL_ENV")" = "600" ] || die "$DRILL_ENV is not 0600"
-	! docker container inspect "$RECORD_RUNNER_CT" >/dev/null 2>&1 || die "$RECORD_RUNNER_CT already exists"
-	docker create --name "$RECORD_RUNNER_CT" --label "$LABEL" --network "$NET" \
-		--cpus 0.5 --memory 512m --pull never \
-		--env-file "$DRILL_ENV" --env HUB_RESTORE_CONFIRM=RESTORE \
-		--mount "type=volume,src=$ARCHIVE_VOL,dst=/secure,readonly" \
-		"$OPS_IMAGE" node server/scripts/restore-encrypted.mjs "/secure/$ARCHIVE_NAME" >/dev/null
-	docker network connect "$PROD_NETWORK" "$RECORD_RUNNER_CT"
-	docker start --attach "$RECORD_RUNNER_CT" >"$DIR/logs/record.log" 2>"$DIR/logs/record.err" || true
-	local rc; rc="$(docker inspect --format '{{.State.ExitCode}}' "$RECORD_RUNNER_CT")"
-	docker network disconnect "$PROD_NETWORK" "$RECORD_RUNNER_CT" >/dev/null 2>&1 || true
-	wipe "$DRILL_ENV"
-	if [ "$rc" != "0" ]; then
-		mark record failed
-		die "record runner exited $rc (see $DIR/logs/record.err). A 'failed' restore_drill row may have been recorded, as the runbook requires. Run '$0 cleanup'."
-	fi
-	docker rm "$RECORD_RUNNER_CT" >/dev/null
-	cp "$DIR/logs/record.log" "$DIR/record.json"
-	PSQL_CT="$RECORD_DB_CT"
-	[ "$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")" = "$EXPECTED_MIGRATION" ] \
-		|| die "record database ledger is not at $EXPECTED_MIGRATION"
-	ok "record runner exit 0; record database at $EXPECTED_MIGRATION"
-	ok "restore_drill 'succeeded' row written via $PROD_NETWORK (restoredAt $(json_get "$DIR/record.json" restoredAt))"
-	save_var RECORD_RESTORE_SECONDS "$(json_get "$DIR/record.json" durationSeconds)"
-	mark record ok
-	log "next: $0 cleanup"
+	die "record is not supported: this script never connects an importer to production or writes the restore_drill row. Run '$0 cleanup' for private RTO evidence, then follow docs/hub/runbooks/backup-restore.md (restore-drill-baseline.mjs + finalize-restore-drill.mjs) for the separately approved freshness write."
 }
 
 # ------------------------------------------------------------------------------------------- cleanup
@@ -991,7 +956,7 @@ t0 = int(v["T0"])
 rpo = t0 - int(v["ARCHIVE_TS"])
 rto = end - t0
 required = {"preflight": "ok", "import": "ok", "validate": "ok", "harness": "ok", "playwright": "passed",
-	"rollback": "ok", "record": "ok", "cleanup": "ok"}
+	"rollback": "ok", "cleanup": "ok"}
 passed = all(phases.get(k) == s for k, s in required.items()) and prod_ok and rpo <= int(v["MAX_RPO_SECONDS"]) \
 	and rto <= int(v["MAX_RTO_SECONDS"])
 mw = None
@@ -1011,9 +976,9 @@ evidence = {
 	"campaignOwnersWithoutCreate": int(v.get("COUNT_OWNERS_MISSING_CREATE") or 0),
 	"authRollbackBlockedAccounts": v.get("AUTH_ROLLBACK_BLOCKED"),
 	"validationImportSeconds": int(v.get("IMPORT_SECONDS") or 0),
-	"recordRestoreSeconds": float(v.get("RECORD_RESTORE_SECONDS") or 0),
 	"migrationWindowMeasurement": mw,
 	"productionContainersUnchanged": prod_ok, "drillResourcesRemoved": cleanup_ok,
+	"operationalFreshnessRecorded": False,
 }
 fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w") as handle:
@@ -1073,7 +1038,7 @@ main () {
 		cleanup) phase_cleanup ;;
 		monitor) phase_monitor ;;
 		status) show_status ;;
-		*) sed -n '2,32p' "$0"; exit 2 ;;
+		*) sed -n '2,33p' "$0"; exit 2 ;;
 	esac
 }
 main "$@"
