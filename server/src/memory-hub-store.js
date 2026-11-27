@@ -41,6 +41,11 @@ import {
 	orderTransfersForLifecycleCancellation,
 	prepareTransferRequest,
 	removeTransferPayload,
+	STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+	TRANSFER_INTENT_WITHDRAW,
+	assertStashWithdrawAuthority,
+	getStashWithdrawActivityPayload,
+	getWithdrawalResultExpiredError,
 } from "./hub-actions.js";
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
@@ -6817,12 +6822,28 @@ export class MemoryHubStore {
 		}
 	}
 
-	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) {
+	/**
+	 * A withdrawal whose receipt expired already committed; recovery must read current state rather than
+	 * debit the stash a second time under the same command identity.
+	 */
+	_assertWithdrawalReceiptNotExpired ({campaignId, accountId, actorCommandId}) {
+		const isCommitted = [...this._transfers.values()].some(transfer => transfer.campaignId === campaignId
+			&& transfer.actorAccountId === accountId
+			&& transfer.actorCommandId === actorCommandId);
+		if (isCommitted) throw getWithdrawalResultExpiredError();
+	}
+
+	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, intent = null, idempotencyKey}) {
+		// Exact retries keep their historical outcome (including after archive) under current membership; a
+		// changed body is disclosed only after that authority check.
+		const getAuthorizedPrior = () => {
+			if (!this._hasReceipt({accountId, idempotencyKey})) return null;
 			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+			const prior = this._getReceipt({accountId, idempotencyKey});
 			return this._projectTransferResponseForViewer({response: prior, accountId, membership});
-		}
+		};
+		const prior = getAuthorizedPrior();
+		if (prior) return prior;
 		if (sourceKind === targetKind && sourceId === targetId) {
 			throw new HubStoreError("TRANSFER_TARGET_INVALID", `Choose a different transfer destination.`, {status: 400});
 		}
@@ -6835,7 +6856,19 @@ export class MemoryHubStore {
 				throw new HubStoreError("FORBIDDEN", `Only the owner can transfer from this character.`, {status: 403});
 			}
 			const isDm = ["dm", "co_dm"].includes(membership.role);
-			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm;
+			const campaign = this._campaigns.get(campaignId);
+			const isWithdraw = assertStashWithdrawAuthority({
+				intent,
+				role: membership.role,
+				accountId,
+				sourceKind,
+				targetKind,
+				targetOwnerAccountId: target._character?.ownerAccountId,
+				rulesVersionId,
+				activeRulesVersionId: campaign.activeRulesVersionId || null,
+				activeRulesVersion: campaign.activeRulesVersionId ? this._rulesVersions.get(campaign.activeRulesVersionId) : null,
+			});
+			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm && !isWithdraw;
 			if (
 				isPlayerStashRequest
 				&& (
@@ -6849,8 +6882,9 @@ export class MemoryHubStore {
 				membership,
 				source,
 				target,
+				isWithdraw,
 				isPlayerStashRequest,
-				isDirectAuthority: isDirectTransferAuthority({
+				isDirectAuthority: isWithdraw || isDirectTransferAuthority({
 					role: membership.role,
 					accountId,
 					sourceKind,
@@ -6863,20 +6897,20 @@ export class MemoryHubStore {
 		let enforcement = null;
 		if (current.isDirectAuthority && current.target._character) {
 			enforcement = await this._pGetCampaignContentEnforcement(campaignId);
-			const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-			if (resumedPrior) {
-				const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-				return this._projectTransferResponseForViewer({response: resumedPrior, accountId, membership});
-			}
+			const resumedPrior = getAuthorizedPrior();
+			if (resumedPrior) return resumedPrior;
 			current = getCurrentState();
 			if (!current.isDirectAuthority) enforcement = null;
 		}
 		const {
 			source,
 			target,
+			isWithdraw,
 			isPlayerStashRequest,
 			isDirectAuthority,
 		} = current;
+		const actorCommandId = this._normalizeIdempotencyKey(idempotencyKey).key;
+		if (isWithdraw) this._assertWithdrawalReceiptNotExpired({campaignId, accountId, actorCommandId});
 		const sourceRevision = source._character?.revision ?? source._party?.revision ?? null;
 		const prepared = isPlayerStashRequest
 			? prepareTransferRequest({container: source.container, payload})
@@ -6905,12 +6939,13 @@ export class MemoryHubStore {
 			id: crypto.randomUUID(),
 			campaignId,
 			actorAccountId: accountId,
-			actorCommandId: this._normalizeIdempotencyKey(idempotencyKey).key,
+			actorCommandId,
 			sourceKind,
 			sourceId,
 			targetKind,
 			targetId,
 			_sourceRevision: sourceRevision,
+			...(isWithdraw ? {intent: TRANSFER_INTENT_WITHDRAW} : {}),
 			status: isPlayerStashRequest ? "proposed" : isDirectAuthority ? "committed" : "reserved",
 			payload: isPlayerStashRequest
 				? {request: prepared.request, preview: prepared.preview}
@@ -6932,6 +6967,17 @@ export class MemoryHubStore {
 			visibleAccountIds: [...new Set([accountId, target._character?.ownerAccountId].filter(Boolean))],
 			payload: {sourceKind, sourceId, targetKind, targetId},
 		});
+		if (isWithdraw) {
+			this._appendEvent({
+				campaignId,
+				actorAccountId: accountId,
+				type: STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+				aggregateType: "campaign",
+				aggregateId: campaignId,
+				visibility: "all_members",
+				payload: getStashWithdrawActivityPayload(prepared.escrow),
+			});
+		}
 		if (isDirectAuthority && sourceKind === "party_inventory") {
 			this._cancelInsufficientStashRequests({
 				campaignId,
