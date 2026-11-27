@@ -246,6 +246,7 @@ jobs:
         run: >
           npm run test:unit --
           test/jest/hub/HubInventoryPostgres.test.js
+          test/jest/hub/HubStashWithdraw.test.js
           --runInBand --no-coverage --forceExit
 
       - name: PostgreSQL item-award mutation tests

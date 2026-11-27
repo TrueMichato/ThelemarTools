@@ -567,8 +567,9 @@ export class HubCampaignPage {
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
 		await expect(this.page.locator("#campaign-rules-form")).toBeHidden();
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(10);
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(5);
+		// The E2E Hub advertises ADR 0021, so the catalog-2 stash opt-in is the eleventh (enforced) row.
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(11);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(6);
 		await expect(this.page.locator(".hub-rule-status--planned")).toHaveCount(0);
 		await expect(manager).toContainText("Enforced");
 		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--advisory")).toHaveCount(5);
@@ -650,6 +651,20 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-rollback-review")).toContainText("Linguistics bonus");
 		await this.page.locator("#campaign-rules-rollback").click();
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Version 1 is active again");
+	}
+
+	/** ADR 0021: the DM opts the campaign in or out of self-service stash withdrawals through the rules editor. */
+	async setStashSelfServiceWithdrawals ({campaignId, isEnabled}: {campaignId: string; isEnabled: boolean}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign rules");
+		await expect(this.page.locator("#campaign-rules-policy-manager")).toBeVisible();
+		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
+		const control = this.page.locator("[data-campaign-rule-control='inventory.stash.self-service-withdrawals']");
+		await expect(control).toBeVisible();
+		await control.setChecked(isEnabled);
+		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Self-service stash withdrawals");
+		await this.page.locator("#campaign-rules-activate").click();
+		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText(/Version \d+ is active/);
 	}
 
 	async expectCharacterCreateRejectedByContentPolicy ({campaignId, race}: {
