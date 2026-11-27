@@ -689,6 +689,47 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-brew-form-status")).toHaveText("Campaign homebrew published.", {timeout: 30_000});
 	}
 
+	/**
+	 * Upload a campaign homebrew file while another DM changes campaign homebrew between this page's create and
+	 * activate requests, then expect the stale-activation message. The race is forced at the network boundary so the
+	 * activation carries the active version this page composed against.
+	 */
+	async uploadCampaignBrewFileRacingActivation ({filename, body, fnChangeBeforeActivate, expectedText}: {
+		filename: string;
+		body: unknown;
+		fnChangeBeforeActivate: () => Promise<void>;
+		expectedText: string;
+	}): Promise<void> {
+		await this.page.route("**/api/campaigns/*/brew-versions/*/activate", async route => {
+			await fnChangeBeforeActivate();
+			await route.continue();
+		}, {times: 1});
+		await this.page.locator("#campaign-brew-file").setInputFiles({
+			name: filename,
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(body)),
+		});
+		await this.page.locator("#campaign-brew-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-brew-form-status")).toContainText(expectedText, {timeout: 30_000});
+	}
+
+	async getActiveCampaignBrewVersionIdViaApi (campaignId: string): Promise<string | null> {
+		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions`);
+		expect(response.ok()).toBe(true);
+		return (await response.json()).activeBrewBundleVersionId;
+	}
+
+	async removeCampaignHomebrewViaApi ({campaignId, expectedBrewBundleVersionId}: {
+		campaignId: string;
+		expectedBrewBundleVersionId: string;
+	}): Promise<void> {
+		const response = await this.page.request.post(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions/deactivate`, {
+			headers: await this.getMutationHeaders(),
+			data: {expectedBrewBundleVersionId},
+		});
+		expect(response.ok()).toBe(true);
+	}
+
 	async expectCampaignContentBrew ({status, sources, versions}: {
 		status: string | RegExp;
 		sources: string[];

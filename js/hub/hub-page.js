@@ -16,7 +16,7 @@ import {
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
-import {getCampaignBrewStatusText} from "./hub-brew-context.js";
+import {getCampaignBrewStaleText, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from "./hub-brew-context.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
@@ -319,7 +319,7 @@ function getErrorMessage (error) {
 		case "BREW_URL_FORBIDDEN":
 			return "That homebrew file is not safe or valid for campaign sharing. Your current campaign homebrew is unchanged.";
 		case "BREW_DEPENDENCY_MISSING": return "That homebrew is missing content it depends on. Add the required source documents and publish again.";
-		case "BREW_VERSION_STALE": return "Campaign homebrew changed elsewhere, so nothing was changed. The latest versions are shown; review them and try again.";
+		case "BREW_VERSION_STALE": return getCampaignBrewStaleText(error);
 		case "BREW_NOT_FOUND": return "That campaign homebrew version is no longer available. The latest versions are shown; nothing was changed.";
 		case "TRANSFER_INSUFFICIENT": return "The source no longer has enough of that item or currency. Nothing was moved. Reload the latest balances and try again.";
 		case "TRANSFER_ITEM_LINKED": return "That item is currently linked to character equipment or another feature, so it cannot be transferred safely.";
@@ -4818,9 +4818,11 @@ async function pInitCampaignForms ({
 			setFormStatus({formId: "campaign-brew-form", message: "Choose a homebrew JSON file before publishing.", isError: true});
 			return;
 		}
+		// An upload replaces the campaign homebrew the DM is looking at, so activation is fenced on that version.
+		const expectedActiveBrewBundleVersionId = currentContext?.brewBundle?.id || null;
 		try {
 			await pRunFormMutation({form: event.currentTarget,
-				fingerprint: getFormFingerprint(event.currentTarget),
+				fingerprint: JSON.stringify([getFormFingerprint(event.currentTarget), expectedActiveBrewBundleVersionId]),
 				fnMutate: async idempotencyKey => {
 					const parsed = JSON.parse(await file.text());
 					const brewDocs = Array.isArray(parsed)
@@ -4828,15 +4830,12 @@ async function pInitCampaignForms ({
 						: parsed.head && parsed.body
 							? [parsed]
 							: [{head: {filename: file.name}, body: parsed}];
-					const created = await api.pCreateBrewBundleVersion({
+					await pPublishCampaignBrewVersion({
+						api,
 						campaignId,
 						brewDocs,
+						expectedActiveBrewBundleVersionId,
 						idempotencyKey,
-					});
-					await api.pActivateBrewBundleVersion({
-						campaignId,
-						versionId: created.brewBundle.id,
-						idempotencyKey: `${idempotencyKey}:activate`,
 					});
 					const contextNxt = await api.pGetCampaignContext({campaignId});
 					renderCampaignContext(contextNxt);
@@ -4844,6 +4843,15 @@ async function pInitCampaignForms ({
 					setFormStatus({formId: "campaign-brew-form", message: "Campaign homebrew published."});
 				}});
 		} catch (error) {
+			if (error?.code === "BREW_VERSION_STALE") {
+				try {
+					const contextNxt = await api.pGetCampaignContext({campaignId});
+					renderCampaignContext(contextNxt);
+					await pRefreshContextBoundControls({context: contextNxt});
+				} catch {
+					// Realtime also refreshes the campaign context; the stale message still tells the DM to reload.
+				}
+			}
 			const message = error instanceof SyntaxError ? "The selected file is not valid JSON." : getErrorMessage(error);
 			setFormStatus({formId: "campaign-brew-form", message, isError: true});
 			renderError(error instanceof SyntaxError ? message : error);

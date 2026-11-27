@@ -111,6 +111,61 @@ test.describe("Campaign Hub campaign content management", () => {
 		}
 	});
 
+	test("a co-DM's upload never silently replaces campaign homebrew another DM changed meanwhile", async ({browser}) => {
+		test.setTimeout(240_000);
+		const dmContext = await browser.newContext(contextOptions);
+		const coDmContext = await browser.newContext(contextOptions);
+		const pageErrors: string[] = [];
+		try {
+			const dm = new HubCampaignPage(await dmContext.newPage());
+			const coDm = new HubCampaignPage(await coDmContext.newPage());
+			watchErrors(dm.page, pageErrors);
+			watchErrors(coDm.page, pageErrors);
+			await dm.signInSynthetic({providerSubject: "content-race-dm", displayName: "Content Race DM", secret: secret!});
+			await coDm.signInSynthetic({providerSubject: "content-race-co-dm", displayName: "Content Race Co-DM", secret: secret!});
+			const campaignId = await dm.createCampaign("Lantern Road Race");
+			await dm.publishDefaultCampaignRulesViaApi(campaignId);
+			await coDm.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId, "co_dm"));
+
+			await dm.openCampaignContent(campaignId);
+			await dm.uploadCampaignBrewFile({filename: "lantern-road.json", body: getBrewBody(LANTERN)});
+			await coDm.openCampaignContent(campaignId);
+			await coDm.expectCampaignContentBrew({
+				status: "Campaign homebrew active: 1 document (version 1)",
+				sources: ["Lantern Road Folios (LRF) · 2 entries"],
+				versions: ["Version 1 · Active"],
+			});
+
+			// The DM removes campaign homebrew after the co-DM composed the replacement against version 1.
+			const lanternId = await dm.getActiveCampaignBrewVersionIdViaApi(campaignId);
+			await coDm.uploadCampaignBrewFileRacingActivation({
+				filename: "ember-archive.json",
+				body: getBrewBody(EMBER),
+				fnChangeBeforeActivate: () => dm.removeCampaignHomebrewViaApi({campaignId, expectedBrewBundleVersionId: lanternId!}),
+				expectedText: "Someone else changed campaign homebrew while you were working. Your homebrew was saved as version 2 but not activated.",
+			});
+			// The DM's removal stands; the co-DM's upload is kept in history, inactive, and the view is current.
+			await coDm.expectCampaignContentBrew({
+				status: "No campaign homebrew · official books and site homebrew only",
+				sources: [],
+				versions: ["Version 2", "Version 1"],
+			});
+			expect(await dm.getActiveCampaignBrewVersionIdViaApi(campaignId)).toBeNull();
+
+			// After reviewing the current state, the co-DM deliberately activates the saved version.
+			await coDm.activateCampaignBrewVersion(2);
+			await coDm.expectCampaignContentBrew({
+				status: "Campaign homebrew active: 1 document (version 2)",
+				sources: ["Ember Archive (EMBA) · 2 entries"],
+				versions: ["Version 2 · Active", "Version 1"],
+			});
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await dmContext.close();
+			await coDmContext.close();
+		}
+	});
+
 	test("a DM reviews browser homebrew and publishes only the selected sources, leaving personal homebrew unchanged", async ({browser}) => {
 		test.setTimeout(240_000);
 		const context = await browser.newContext(contextOptions);
