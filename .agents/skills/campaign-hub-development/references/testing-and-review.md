@@ -68,6 +68,12 @@ suites, workload reached and owned cleanup. Keep failed samples alongside succes
 stack is evidence for its named scope, not proof that the canonical stack command passed. Do not mutate live
 campaigns or inspect private payloads merely to gather development evidence.
 
+Hub Playwright specs import `test`/`expect` from `test/e2e/hub/fixtures.ts`. Its console-error gate fails a test
+on any unallowed `pageerror` or `console.error` from any page it opens. Fix the page first; opt in to a
+deliberately provoked error only inside that test with `allowHubConsoleErrors({kind, message, url, reason})`.
+Wildcards are rejected and the shared allowlist is reserved for harness noise. See the browser console-error gate
+section of `docs/hub/testing.md`.
+
 ## Review checklist
 
 - Is the implementation authoritative in the server/store rather than UI-only?

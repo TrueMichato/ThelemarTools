@@ -704,6 +704,34 @@ proposals in two different campaigns for slot five under the seed-10 source-acco
 one committed winner, one stable `COLLECTION_LIMIT_REACHED` loser, no deadlock, and no loser parent, target-child,
 audit, domain-event, outbox, semantic-command, or receipt evidence.
 
+## Browser console-error gate
+
+Every Hub Playwright spec imports `test` and `expect` from `test/e2e/hub/fixtures.ts`, not from
+`@playwright/test` (type-only imports may stay). Its auto fixture watches every context and page the test opens
+— `browser.newContext()`, `browser.newPage()`, the built-in `context`/`page`, and popups — and fails the test at
+teardown on any uncaught page error (`pageerror`) or `console.error` message that is not allowed. The Hub page
+objects also watch their pages, so a spec still importing `@playwright/test` records a soft failure when a
+watched page closes.
+
+Fix the page rather than allowing an error. When a spec deliberately provokes one — typically Chromium's
+`Failed to load resource: the server responded with a status of 409 (Conflict)` console error for a 4xx/5xx it
+requested on purpose — opt in locally inside that test:
+
+```ts
+allowHubConsoleErrors({
+	kind: "console",
+	message: /^Failed to load resource: the server responded with a status of 409 \(Conflict\)$/,
+	url: /\/api\/characters\/[^/]+$/,
+	reason: "The second device saves against a stale revision on purpose.",
+});
+```
+
+Every allowance needs a reason and is scoped to the test that registered it. Patterns that match an empty or
+arbitrary string (`/.*/`, `/.+/`, `/[\s\S]*/`) are rejected; scope `message` exactly and add `url` for resource
+errors. `SHARED_HUB_CONSOLE_ALLOWLIST` in `test/e2e/hub/consoleErrorGate.ts` holds only harness noise (the
+self-signed-certificate ServiceWorker registration failure) and spec-scoped entries for specs that cannot yet opt in
+locally, each with a reason and a `TODO(<spec>)`.
+
 ## Test data rules
 
 - Never use a real OAuth token, invite token, database URL, or private character in fixtures.
