@@ -195,9 +195,16 @@ describe("Hub portable deployment contract", () => {
 		expect(compose).toContain("HUB_ACCOUNT_ENTITLEMENTS_ENABLED: $" + "{HUB_ACCOUNT_ENTITLEMENTS_ENABLED:-false}");
 		expect(compose).toContain("HUB_OPERATOR_ACCOUNT_IDS: $" + "{HUB_OPERATOR_ACCOUNT_IDS:-}");
 		expect(compose).toContain("HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: $" + "{HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS:-}");
+		expect(compose).toContain("HUB_CAMPAIGN_RULES_POLICY_ENABLED: $" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED:-false}");
 		expect(compose).toContain("HUB_ALLOWED_OAUTH_SUBJECTS: $" + "{HUB_ALLOWED_OAUTH_SUBJECTS:-}");
 		expect(compose).toContain("subnet: $" + "{HUB_PRIVATE_SUBNET:-172.30.0.0/24}");
 		expect(compose).toContain("$" + "{HUB_EDGE_PORT:-8443}:8443");
+	});
+
+	it("documents default-off campaign rollout switches in the BFF environment example", () => {
+		const envExample = read("server/.env.example");
+		expect(envExample).toMatch(/^HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS=$/m);
+		expect(envExample).toMatch(/^HUB_CAMPAIGN_RULES_POLICY_ENABLED=false$/m);
 	});
 
 	it("runs every BFF-image service without package-manager tooling", () => {
