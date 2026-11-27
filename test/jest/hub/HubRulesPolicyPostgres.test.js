@@ -861,7 +861,7 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 		});
 		const session = await store.pCreateSession({
 			accountId: account.id,
-			tokenHash: "b".repeat(64),
+			tokenHash: crypto.randomBytes(32).toString("hex"),
 			expiresAt: new Date(Date.now() + 60_000),
 		});
 		const lease = await store.pAcquireCharacterLease({
