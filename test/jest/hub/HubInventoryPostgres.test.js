@@ -1523,6 +1523,106 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 		expect(demotedView.replay.replay.scannedThroughSequence).toBeGreaterThanOrEqual(awardSequence);
 	});
 
+	test("checks current authority before disclosing an exact or changed-body award retry", async () => {
+		const awardOwner = await pCreateAccount("Award Authority Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award authority`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const actor = await pCreateAccount("Award Authority Co-DM");
+		const actorMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: actor});
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "co_dm",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const input = {
+			accountId: actor.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: `${prefix}-authority-first-award`,
+		};
+		await store.pAwardItems(input);
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pAwardItems(input)).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await store.pRemoveMember({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pAwardItems(input)).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+	});
+
+	test("replays an exact award retry after archive while keeping new awards closed", async () => {
+		const awardOwner = await pCreateAccount("Award Archive Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award archive`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const player = await pCreateAccount("Award Archive Player");
+		await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: player});
+		const character = (await store.pCreateCharacter({
+			accountId: player.id,
+			campaignId: awardCampaign.id,
+			data: {name: `${prefix} archive target`, inventory: [], currency: {}},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const input = {
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: `${prefix}-archived-replay-award`,
+		};
+		const first = await store.pAwardItems(input);
+		await store.pArchiveCampaign({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const pReadEvidence = async () => (await pool.query(`
+			SELECT
+				(SELECT count(*)::integer FROM hub.domain_events WHERE campaign_id = $1) AS event_count,
+				(SELECT count(*)::integer FROM hub.audit_entries WHERE campaign_id = $1) AS audit_count,
+				(SELECT count(*)::integer FROM hub.command_receipts WHERE actor_account_id = $2) AS receipt_count,
+				(SELECT revision::integer FROM hub.party_inventories WHERE campaign_id = $1) AS party_revision,
+				(SELECT revision::integer FROM hub.characters WHERE id = $3) AS character_revision
+		`, [awardCampaign.id, awardOwner.id, character.id])).rows[0];
+		const before = await pReadEvidence();
+
+		await expect(store.pAwardItems(input)).resolves.toEqual(JSON.parse(JSON.stringify(first)));
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "IDEMPOTENCY_KEY_REUSED", status: 409});
+		await expect(store.pAwardItems({...input, idempotencyKey: `${prefix}-archived-new-award`}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({
+			...input,
+			target: undefined,
+			targetCharacterIds: [character.id],
+			idempotencyKey: `${prefix}-archived-new-character-award`,
+		})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({...input, accountId: player.id}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		expect(await pReadEvidence()).toEqual(before);
+	});
+
 	test("enforces the DM role and current campaign target boundary", async () => {
 		const target = await pCreateTargetCharacter(`${prefix} authorization target`);
 		const award = {

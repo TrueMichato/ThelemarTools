@@ -1262,6 +1262,78 @@ describe("Campaign Hub item award domain", () => {
 			.toEqual([expect.objectContaining({item: first.source.item, quantity: 1})]);
 	});
 
+	it("checks current authority before disclosing an exact or changed-body award retry", async () => {
+		const ctx = await pCreateStoreFixture();
+		const input = {
+			accountId: ctx.accounts.coDm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "authority-first-award",
+		};
+		await ctx.store.pAwardItems(input);
+		const membershipId = ctx.store._memberships.get(`${ctx.campaign.id}::${ctx.accounts.coDm.id}`).id;
+		await ctx.store.pChangeMemberRole({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			membershipId,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(ctx.store.pAwardItems(input)).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await expect(ctx.store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await ctx.store.pRemoveMember({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			membershipId,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(ctx.store.pAwardItems(input)).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(ctx.store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+	});
+
+	it("replays an exact award retry after archive while keeping new awards closed", async () => {
+		const ctx = await pCreateStoreFixture();
+		const input = {
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "archived-replay-award",
+		};
+		const first = await ctx.store.pAwardItems(input);
+		await ctx.store.pArchiveCampaign({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const party = structuredClone(ctx.store._partyInventories.get(ctx.campaign.id));
+		const characterA = structuredClone(ctx.store._characters.get(ctx.characterA.id));
+		const auditCount = ctx.store.getAuditEntries().length;
+		const eventCount = ctx.store.getDomainEvents().length;
+		const receiptCount = ctx.store._commandReceipts.size;
+
+		await expect(ctx.store.pAwardItems(input)).resolves.toEqual(first);
+		await expect(ctx.store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "IDEMPOTENCY_KEY_REUSED", status: 409});
+		await expect(ctx.store.pAwardItems({...input, idempotencyKey: "archived-new-award"}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(ctx.store.pAwardItems({
+			...input,
+			target: undefined,
+			targetCharacterIds: [ctx.characterA.id],
+			idempotencyKey: "archived-new-character-award",
+		})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(ctx.store.pAwardItems({...input, accountId: ctx.accounts.playerA.id}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id)).toEqual(party);
+		expect(ctx.store._characters.get(ctx.characterA.id)).toEqual(characterA);
+		expect(ctx.store.getAuditEntries()).toHaveLength(auditCount);
+		expect(ctx.store.getDomainEvents()).toHaveLength(eventCount);
+		expect(ctx.store._commandReceipts.size).toBe(receiptCount);
+	});
+
 	it("rechecks the active rules version after asynchronous authoritative resolution", async () => {
 		let fnMarkResolutionStarted;
 		let fnReleaseResolution;
@@ -1935,5 +2007,31 @@ describe("POST /api/campaigns/:campaignId/item-awards", () => {
 			targets: [],
 			partyInventory: {id: expect.any(String), revision: 2},
 		});
+	});
+
+	it("replays an exact award retry through the route after archive but rejects a new key", async () => {
+		const ctx = await pSetupRouteFixture();
+		const payload = {
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			note: null,
+		};
+		const url = `/api/campaigns/${ctx.campaign.id}/item-awards`;
+		const first = await app.inject({method: "POST", url, headers: getHeaders(ctx.dm, "route-archived-award"), payload});
+		expect(first.statusCode).toBe(200);
+		const archived = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${ctx.campaign.id}/archive`,
+			headers: getHeaders(ctx.dm),
+			payload: {},
+		});
+		expect(archived.statusCode).toBe(200);
+		const retry = await app.inject({method: "POST", url, headers: getHeaders(ctx.dm, "route-archived-award"), payload});
+		expect(retry.statusCode).toBe(200);
+		expect(retry.json()).toEqual(first.json());
+		const fresh = await app.inject({method: "POST", url, headers: getHeaders(ctx.dm, "route-archived-new"), payload});
+		expect(fresh.statusCode).toBe(404);
+		expect(fresh.json()).toEqual({error: "CAMPAIGN_NOT_FOUND"});
 	});
 });

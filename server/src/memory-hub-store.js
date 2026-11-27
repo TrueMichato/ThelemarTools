@@ -1753,6 +1753,11 @@ export class MemoryHubStore {
 		return copy(receipt.response);
 	}
 
+	_hasReceipt ({accountId, idempotencyKey}) {
+		const normalized = this._normalizeIdempotencyKey(idempotencyKey);
+		return this._commandReceipts.has(`${accountId}::${normalized.key}`);
+	}
+
 	_setReceipt ({accountId, idempotencyKey, commandType = null, response}) {
 		const normalized = this._normalizeIdempotencyKey(idempotencyKey);
 		this._commandReceipts.set(`${accountId}::${normalized.key}`, {
@@ -6482,16 +6487,22 @@ export class MemoryHubStore {
 	}) {
 		const request = normalizeItemAwardRequest({source, target, targetCharacterIds, quantity, note});
 		const commandIdempotencyKey = getItemAwardIdempotencyKey({idempotencyKey, campaignId, request});
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
-		const prior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
+		// Exact retries keep their historical outcome after archive, but only under current DM authority;
+		// a changed body is disclosed only after that authority check, and new awards stay active-only.
+		const getAuthorizedPrior = () => {
+			this._getMembership({
+				accountId,
+				campaignId,
+				roles: ["dm", "co_dm"],
+				isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey: commandIdempotencyKey}),
+			});
+			return this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
+		};
+		const prior = getAuthorizedPrior();
 		if (prior) return prior;
 		let enforcement = await this._pGetCampaignContentEnforcement(campaignId);
-		const resumedPrior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
-		if (resumedPrior) {
-			this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
-			return resumedPrior;
-		}
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		const resumedPrior = getAuthorizedPrior();
+		if (resumedPrior) return resumedPrior;
 
 		const getTargetCharacters = () => (request.targetCharacterIds || []).map(characterId => {
 			const character = this._characters.get(characterId);
@@ -6711,25 +6722,27 @@ export class MemoryHubStore {
 				aggregateRevision: stagedPartyInventory.revision,
 				payload: {},
 			});
-			if (isPartyInventoryTarget) this._appendEvent({
-				campaignId,
-				actorAccountId: accountId,
-				type: "item.award_committed",
-				aggregateType: "campaign",
-				aggregateId: campaignId,
-				aggregateRevision: stagedPartyInventory.revision,
-				visibility: "explicit_accounts",
-				visibleAccountIds: [accountId],
-				payload: {
-					actorCommandId: commandIdempotencyKey.key,
-					awardId,
-					sourceKind: resolvedSourceKind,
-					target: {kind: "party_inventory"},
-					item: copy(item),
-					quantity: request.quantity,
-					note: request.note,
-				},
-			});
+			if (isPartyInventoryTarget) {
+				this._appendEvent({
+					campaignId,
+					actorAccountId: accountId,
+					type: "item.award_committed",
+					aggregateType: "campaign",
+					aggregateId: campaignId,
+					aggregateRevision: stagedPartyInventory.revision,
+					visibility: "explicit_accounts",
+					visibleAccountIds: [accountId],
+					payload: {
+						actorCommandId: commandIdempotencyKey.key,
+						awardId,
+						sourceKind: resolvedSourceKind,
+						target: {kind: "party_inventory"},
+						item: copy(item),
+						quantity: request.quantity,
+						note: request.note,
+					},
+				});
+			}
 			if (request.source.kind === "party_inventory") {
 				this._cancelInsufficientStashRequests({
 					campaignId,

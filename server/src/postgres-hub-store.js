@@ -2546,6 +2546,12 @@ export class PostgresHubStore {
 	}
 
 	async _pLockCommand ({client, accountId, idempotencyKey}) {
+		const prior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+		return this._pResolveLockedCommandReceipt({client, prior});
+	}
+
+	/** Locks the actor/key receipt without disclosing a body mismatch, so callers can authorize first. */
+	async _pLockCommandReceipt ({client, accountId, idempotencyKey}) {
 		const normalized = this._normalizeIdempotencyKey(idempotencyKey);
 		await client.query(`
 			SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))
@@ -2560,10 +2566,19 @@ export class PostgresHubStore {
 			WHERE actor_account_id = $1 AND idempotency_key = $2
 			FOR UPDATE
 		`, [accountId, normalized.key]);
-		if (prior.rowCount && prior.rows[0].request_hash !== normalized.requestHash) {
+		if (!prior.rowCount) return null;
+		return {
+			response: prior.rows[0].response,
+			isRequestMismatch: prior.rows[0].request_hash !== normalized.requestHash,
+		};
+	}
+
+	async _pResolveLockedCommandReceipt ({client, prior}) {
+		if (!prior) return null;
+		if (prior.isRequestMismatch) {
 			throw new HubStoreError("IDEMPOTENCY_KEY_REUSED", `Idempotency key was reused with a different request.`, {status: 409});
 		}
-		return prior.rowCount ? this._pHydrateReceiptResponse({client, response: prior.rows[0].response}) : null;
+		return this._pHydrateReceiptResponse({client, response: prior.response});
 	}
 
 	async _pSaveReceipt ({client, accountId, idempotencyKey, commandType, response}) {
@@ -2847,12 +2862,12 @@ export class PostgresHubStore {
 		return {key, requestHash: crypto.createHash("sha256").update(key).digest("hex")};
 	}
 
-	async _pGetMembershipForUpdate ({client, accountId, campaignId, roles = null}) {
+	async _pGetMembershipForUpdate ({client, accountId, campaignId, roles = null, isRequireActiveCampaign = true}) {
 		await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
 		const result = await client.query(`
 			SELECT m.id, m.campaign_id, m.account_id, m.role, m.status
 			FROM hub.memberships m
-			JOIN hub.campaigns c ON c.id = m.campaign_id AND c.status = 'active'
+			JOIN hub.campaigns c ON c.id = m.campaign_id AND ${isRequireActiveCampaign ? "c.status = 'active'" : "c.status <> 'deleting'"}
 			WHERE m.campaign_id = $1 AND m.account_id = $2 AND m.status = 'active'
 			FOR UPDATE OF m
 		`, [campaignId, accountId]);
@@ -9544,13 +9559,21 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey: commandIdempotencyKey});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey: commandIdempotencyKey});
+			// Exact retries keep their historical outcome after archive, but only under current DM authority;
+			// a changed body is disclosed only after that authority check, and new awards stay active-only.
+			await this._pGetMembershipForUpdate({
+				client,
+				accountId,
+				campaignId,
+				roles: ["dm", "co_dm"],
+				isRequireActiveCampaign: !lockedPrior,
+			});
+			const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 			if (prior) {
-				await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const partyParticipant = request.source.kind === "party_inventory" || isPartyInventoryTarget
 				? (await client.query(`SELECT id FROM hub.party_inventories WHERE campaign_id = $1`, [campaignId])).rows[0]?.id
 				: null;
