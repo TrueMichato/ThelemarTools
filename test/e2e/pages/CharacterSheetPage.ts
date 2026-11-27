@@ -353,6 +353,21 @@ export class CharacterSheetPage {
 	 * have no default timeout; they'd hang until the enclosing test's overall
 	 * timeout fires rather than failing fast).
 	 */
+	/** Wait for an exact Campaign Hub effect notice; notices are transient (15 s), so call this right after the action. */
+	async expectHubEffectNotice (message: string): Promise<void> {
+		await expect(this.page.locator(".charsheet__hub-effect-notices").getByText(message, {exact: true}))
+			.toBeVisible({timeout: 30_000});
+	}
+
+	/** Curated effect-group keys currently linked to named modifiers in the open sheet's state. */
+	async getHubEffectGroupKeys (): Promise<string[]> {
+		return this.page.evaluate(() => {
+			const modifiers = (globalThis as any).charSheet?._state?.getNamedModifiers?.() || [];
+			const keys = modifiers.map((modifier: any) => modifier?.effectGroup?.key).filter((key: unknown) => typeof key === "string");
+			return [...new Set<string>(keys)].sort();
+		});
+	}
+
 	async getConditionBadges (): Promise<string[]> {
 		await this.switchToTab(this.tabOverview).catch(() => null);
 		const badges = this.conditionsContainer.locator(".charsheet__condition-badge");

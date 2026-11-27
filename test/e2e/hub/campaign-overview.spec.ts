@@ -1852,3 +1852,102 @@ test("DM and co-DM named modifier actions reconcile the owner sheet and preserve
 		}
 	}
 });
+
+test("DM curated spell, disease and temporary hit point effects reach the owner's open sheet and are removed as groups", async ({browser}) => {
+	test.setTimeout(240_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+
+	const contextOptions = {
+		baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443",
+		ignoreHTTPSErrors: true,
+	};
+	const dmContext = await browser.newContext(contextOptions);
+	const ownerContext = await browser.newContext(contextOptions);
+	const peerContext = await browser.newContext(contextOptions);
+	try {
+		const dm = new HubCampaignPage(await dmContext.newPage());
+		const owner = new HubCampaignPage(await ownerContext.newPage());
+		const peer = new HubCampaignPage(await peerContext.newPage());
+		await dm.signInSynthetic({providerSubject: "effect-group-e2e-dm", displayName: "Effect Group DM", secret});
+		await owner.signInSynthetic({providerSubject: "effect-group-e2e-owner", displayName: "Effect Group Owner", secret});
+		await peer.signInSynthetic({providerSubject: "effect-group-e2e-peer", displayName: "Effect Group Peer", secret});
+
+		const campaignId = await dm.createCampaign("Curated Effect Groups E2E");
+		await owner.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		await peer.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const character = await owner.createCharacter({campaignId, name: "Effect Owner Rowan", hpCurrent: 8});
+		const ownerSheet = new CharacterSheetPage(owner.page);
+		await ownerSheet.gotoCampaignCharacter({campaignId, characterId: character.id});
+		await ownerSheet.waitForHubRealtimeLive();
+		const baselineAc = await ownerSheet.getAC();
+		const baselineMaxHp = await ownerSheet.getMaxHp();
+		expect(baselineMaxHp).toBe(12);
+		expect(await ownerSheet.getCurrentHp()).toBe(8);
+		expect(await ownerSheet.getHubEffectGroupKeys()).toEqual([]);
+
+		const shieldOfFaith = "spell:shield of faith|phb";
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		await ownerSheet.expectHubEffectNotice("Shield of Faith (spell) applied by the DM.");
+		await expect.poll(() => ownerSheet.getAC(), {timeout: 30_000}).toBe(baselineAc + 2);
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([shieldOfFaith]);
+
+		const repeated = await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		expect(repeated.operation.changed).toBe(false);
+		await ownerSheet.expectHubEffectNotice("Campaign effect update applied; Shield of Faith (spell) was already active.");
+		expect(await ownerSheet.getAC()).toBe(baselineAc + 2);
+
+		const filthFever = "disease:filth fever|phb";
+		const diseaseMarker = {name: "Filth Fever", source: "PHB"};
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: filthFever});
+		await ownerSheet.expectHubEffectNotice("Filth Fever (disease) applied by the DM.");
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([filthFever, shieldOfFaith]);
+		const withDisease = (await dm.getCharacter(character.id)).data;
+		expect(withDisease.conditions).toContainEqual(diseaseMarker);
+		expect(withDisease.namedModifiers.filter((modifier: any) => modifier.effectGroup?.key === filthFever)).toEqual([
+			expect.objectContaining({type: "check:str", disadvantage: true}),
+			expect.objectContaining({type: "save:str", disadvantage: true}),
+		]);
+
+		const aid = "spell:aid|phb";
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: aid, castLevel: 3});
+		await ownerSheet.expectHubEffectNotice("Aid (spell) applied by the DM.");
+		await expect.poll(() => ownerSheet.getMaxHp(), {timeout: 30_000}).toBe(baselineMaxHp + 10);
+		await expect.poll(() => ownerSheet.getCurrentHp(), {timeout: 30_000}).toBe(18);
+
+		await dm.grantTemporaryHitPoints({campaignId, targetCharacterName: character.name, amount: 5});
+		await ownerSheet.expectHubEffectNotice("5 temporary hit points granted by the DM.");
+		await expect.poll(() => ownerSheet.getTempHp(), {timeout: 30_000}).toBe(5);
+		const lowerGrant = await dm.grantTemporaryHitPoints({campaignId, targetCharacterName: character.name, amount: 3});
+		expect(lowerGrant.operation.changed).toBe(false);
+		await ownerSheet.expectHubEffectNotice("3 temporary hit points granted by the DM; your larger temporary hit points were kept.");
+		expect(await ownerSheet.getTempHp()).toBe(5);
+
+		const peerProjection = JSON.stringify(await peer.getCharacterProjection(character.id));
+		expect(peerProjection).not.toContain("effectGroup");
+		expect(peerProjection).not.toContain("Disadvantage on Str-based attacks");
+		expect(peerProjection).not.toContain("Spell level 3");
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		await ownerSheet.expectHubEffectNotice("Shield of Faith (spell) removed by the DM.");
+		await expect.poll(() => ownerSheet.getAC(), {timeout: 30_000}).toBe(baselineAc);
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: filthFever});
+		await ownerSheet.expectHubEffectNotice("Filth Fever (disease) removed by the DM.");
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([aid]);
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: aid});
+		await ownerSheet.expectHubEffectNotice("Aid (spell) removed by the DM.");
+		await expect.poll(() => ownerSheet.getMaxHp(), {timeout: 30_000}).toBe(baselineMaxHp);
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([]);
+		await expect.poll(() => ownerSheet.getCurrentHp(), {timeout: 30_000}).toBe(baselineMaxHp);
+
+		const cleared = (await dm.getCharacter(character.id)).data;
+		expect(cleared.conditions || []).not.toContainEqual(diseaseMarker);
+		expect((cleared.namedModifiers || []).filter((modifier: any) => modifier.effectGroup)).toEqual([]);
+		expect(cleared.hp.temp).toBe(5);
+		expect(await ownerSheet.getTempHp()).toBe(5);
+	} finally {
+		await Promise.all([pCloseContext(dmContext), pCloseContext(ownerContext), pCloseContext(peerContext)]);
+	}
+});

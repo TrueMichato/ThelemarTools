@@ -1572,6 +1572,104 @@ export class HubCampaignPage {
 		return result;
 	}
 
+	private async prepareCampaignAction ({
+		campaignId,
+		actionType,
+		targetCharacterName,
+	}: {
+		campaignId: string;
+		actionType: string;
+		targetCharacterName: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
+		const typeSelect = this.page.locator("#campaign-action-type");
+		const actionOption = typeSelect.locator(`option[value="${actionType}"]`);
+		await expect(actionOption).toHaveAttribute("hidden", null);
+		await expect(actionOption).toBeEnabled();
+		await typeSelect.selectOption(actionType);
+		// Re-select after the type change so the target-dependent options (active effect groups) refresh for it.
+		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
+	}
+
+	private async submitPreparedCampaignAction ({
+		campaignId,
+		label,
+		statusMessage,
+	}: {
+		campaignId: string;
+		label: string;
+		statusMessage: string;
+	}): Promise<any> {
+		const responsePromise = this.page.waitForResponse(response =>
+			response.request().method() === "POST"
+			&& new URL(response.url()).pathname === `/api/campaigns/${encodeURIComponent(campaignId)}/actions`,
+		);
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		const response = await responsePromise;
+		const responseText = await response.text();
+		expect(response.ok(), `${label} failed with HTTP ${response.status()}: ${responseText}`).toBe(true);
+		const result = JSON.parse(responseText);
+		await expect(this.page.locator("#campaign-action-form-status")).toHaveText(
+			result?.operation?.changed === false
+				? "Effect recorded; the character was already in that state."
+				: statusMessage,
+		);
+		return result;
+	}
+
+	/** Apply or remove a curated effect group (ADR 0023) through the DM workbench; `groupKey` is the server key. */
+	async submitEffectGroupAction ({
+		campaignId,
+		action,
+		targetCharacterName,
+		groupKey,
+		castLevel,
+	}: {
+		campaignId: string;
+		action: "apply" | "remove";
+		targetCharacterName: string;
+		groupKey: string;
+		castLevel?: number;
+	}): Promise<any> {
+		await this.prepareCampaignAction({campaignId, actionType: `effect_group_${action}`, targetCharacterName});
+		const groupSelect = this.page.locator("#campaign-action-effect-group");
+		await expect(groupSelect.locator(`option[value="${groupKey}"]`)).toHaveCount(1, {timeout: 30_000});
+		await groupSelect.selectOption(groupKey);
+		const castLevelSelect = this.page.locator("#campaign-action-effect-group-cast-level");
+		if (castLevel != null) {
+			await expect(castLevelSelect).toBeEnabled();
+			await castLevelSelect.selectOption(`${castLevel}`);
+		} else {
+			await expect(castLevelSelect).toBeDisabled();
+		}
+		return this.submitPreparedCampaignAction({
+			campaignId,
+			label: `Effect group ${action}`,
+			statusMessage: action === "apply" ? "Effect applied." : "Curated effect removed.",
+		});
+	}
+
+	async grantTemporaryHitPoints ({
+		campaignId,
+		targetCharacterName,
+		amount,
+	}: {
+		campaignId: string;
+		targetCharacterName: string;
+		amount: number;
+	}): Promise<any> {
+		await this.prepareCampaignAction({campaignId, actionType: "hp_temp_grant", targetCharacterName});
+		await this.page.locator("#campaign-action-value").fill(`${amount}`);
+		return this.submitPreparedCampaignAction({
+			campaignId,
+			label: "Temporary hit point grant",
+			statusMessage: "Temporary hit points granted.",
+		});
+	}
+
 	async deferNextCharacterPatchResponse (characterId: string): Promise<void> {
 		if (this._deferredCharacterPatchResponse) throw new Error("A character PATCH response is already deferred.");
 		const matcher = (url: URL) => url.pathname === `/api/characters/${encodeURIComponent(characterId)}`;
