@@ -98,6 +98,7 @@ async function pCreateStoreCampaign (variant) {
 				accountId: dm.id,
 				campaignId: campaign.id,
 				brewBundleId: brewBundle.id,
+				expectedActiveBrewBundleVersionId: store._campaigns.get(campaign.id).activeBrewBundleVersionId || null,
 				idempotencyKey: {key: crypto.randomUUID(), requestHash: crypto.randomUUID()},
 			});
 		}
@@ -164,7 +165,16 @@ async function probeRouteRoleGuard (variant) {
 		await app.inject({method: "POST", url: "/api/invites/redeem", headers: headers(player), payload: {token: invite.json().token}});
 		const created = await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions`, headers: headers(dm), payload: {brewDocs: getBrewDocs("CMP")}});
 		const {brewBundle} = created.json();
-		await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions/${brewBundle.id}/activate`, headers: headers(dm)});
+		// The activation precondition is required: an omitted field fails closed instead of activating unconditionally.
+		const unfenced = await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions/${brewBundle.id}/activate`, headers: headers(dm), payload: {}});
+		assert.equal(unfenced.statusCode, 400, "an activation without expectedActiveBrewBundleVersionId was not rejected");
+		const activated = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/brew-versions/${brewBundle.id}/activate`,
+			headers: headers(dm),
+			payload: {expectedActiveBrewBundleVersionId: null},
+		});
+		assert.equal(activated.statusCode, 200);
 
 		const forbidden = await app.inject({
 			method: "POST",
@@ -202,6 +212,59 @@ async function probeStaleRemovalFence (variant) {
 		idempotencyKey: {key: "stale-remove", requestHash: "hash"},
 	}), "BREW_VERSION_STALE");
 	assert.equal(store._campaigns.get(campaign.id).activeBrewBundleVersionId, second.id);
+}
+
+async function probeStaleActivationFence (variant) {
+	const {store, dm, campaign, pPublish} = await pCreateStoreCampaign(variant);
+	const first = await pPublish({source: "CMP"});
+	const draft = await pPublish({source: "NEXT", isActivate: false});
+	// A co-DM composed against "no campaign homebrew" before the first version was activated.
+	await expectRejectionCode(store.pActivateBrewBundleVersion({
+		accountId: dm.id,
+		campaignId: campaign.id,
+		brewBundleId: draft.id,
+		expectedActiveBrewBundleVersionId: null,
+		idempotencyKey: {key: "stale-activate", requestHash: "hash"},
+	}), "BREW_VERSION_STALE");
+	assert.equal(store._campaigns.get(campaign.id).activeBrewBundleVersionId, first.id, "a stale activation replaced the active campaign homebrew");
+}
+
+function getReplayRoleProbe (command) {
+	return async variant => {
+		const {store, dm, campaign, pPublish} = await pCreateStoreCampaign(variant);
+		const {getCampaignBrewHash, validateCampaignBrewBundle} = await variant.pImport("server/src/campaign-content.js");
+		const active = await pPublish({source: "CMP"});
+		const draft = await pPublish({source: "NEXT", isActivate: false});
+		const brewDocs = getBrewDocs("REPLAY");
+		const idempotencyKey = {key: `replay-${command}`, requestHash: `hash-${command}`};
+		const pRun = {
+			create: () => store.pCreateBrewBundleVersion({
+				accountId: dm.id,
+				campaignId: campaign.id,
+				contentHash: getCampaignBrewHash(brewDocs),
+				content: brewDocs,
+				manifest: validateCampaignBrewBundle(brewDocs),
+				idempotencyKey,
+			}),
+			activate: () => store.pActivateBrewBundleVersion({
+				accountId: dm.id,
+				campaignId: campaign.id,
+				brewBundleId: draft.id,
+				expectedActiveBrewBundleVersionId: active.id,
+				idempotencyKey,
+			}),
+			deactivate: () => store.pDeactivateBrewBundle({
+				accountId: dm.id,
+				campaignId: campaign.id,
+				expectedBrewBundleVersionId: active.id,
+				idempotencyKey,
+			}),
+		}[command];
+		await pRun();
+		// The former DM keeps the idempotency key but has lost the role; the stored outcome must not be replayed.
+		store._memberships.get(`${campaign.id}::${dm.id}`).role = "player";
+		await expectRejectionCode(pRun(), "FORBIDDEN");
+	};
 }
 
 async function probeRemovalReevaluatesCreates (variant) {
@@ -251,8 +314,8 @@ const MUTANTS = [
 		mutations: {
 			"server/src/memory-hub-store.js": replaceExactOnce(
 				"deactivate-store-admits-player",
-				"\t\tif (prior) return prior;\n\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tconst campaign = this._campaigns.get(campaignId);\n\t\tconst activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;",
-				"\t\tif (prior) return prior;\n\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\"]});\n\t\tconst campaign = this._campaigns.get(campaignId);\n\t\tconst activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;",
+				"\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tif (prior) return prior;\n\t\tconst campaign = this._campaigns.get(campaignId);\n\t\tconst activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;",
+				"\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\"]});\n\t\tif (prior) return prior;\n\t\tconst campaign = this._campaigns.get(campaignId);\n\t\tconst activeBrewBundleVersionId = campaign.activeBrewBundleVersionId || null;",
 			),
 		},
 	},
@@ -264,6 +327,61 @@ const MUTANTS = [
 				"deactivate-stale-expected-ignored",
 				"if (!activeBrewBundleVersionId || activeBrewBundleVersionId !== expectedBrewBundleVersionId) {",
 				"if (!activeBrewBundleVersionId) {",
+			),
+		},
+	},
+	{
+		name: "activate-route-precondition-optional",
+		probe: probeRouteRoleGuard,
+		mutations: {
+			"server/src/app.js": replaceExactOnce(
+				"activate-route-precondition-optional",
+				"\t\t\t\ttype: \"object\",\n\t\t\t\trequired: [\"expectedActiveBrewBundleVersionId\"],\n",
+				"\t\t\t\ttype: \"object\",\n",
+			),
+		},
+	},
+	{
+		name: "activate-stale-expected-ignored",
+		probe: probeStaleActivationFence,
+		mutations: {
+			"server/src/memory-hub-store.js": replaceExactOnce(
+				"activate-stale-expected-ignored",
+				"if (activeBrewBundleVersionId !== expectedActiveBrewBundleVersionId) {",
+				"if (activeBrewBundleVersionId === undefined) {",
+			),
+		},
+	},
+	{
+		name: "create-replays-receipt-before-role-check",
+		probe: getReplayRoleProbe("create"),
+		mutations: {
+			"server/src/memory-hub-store.js": replaceExactOnce(
+				"create-replays-receipt-before-role-check",
+				"\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tif (prior) return prior;\n\t\tvalidateCampaignBrewBundle(content);",
+				"\t\tif (prior) return prior;\n\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tvalidateCampaignBrewBundle(content);",
+			),
+		},
+	},
+	{
+		name: "activate-replays-receipt-before-role-check",
+		probe: getReplayRoleProbe("activate"),
+		mutations: {
+			"server/src/memory-hub-store.js": replaceExactOnce(
+				"activate-replays-receipt-before-role-check",
+				"\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tif (prior) return prior;\n\t\tconst brewBundle = this._brewVersions.get(brewBundleId);",
+				"\t\tif (prior) return prior;\n\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tconst brewBundle = this._brewVersions.get(brewBundleId);",
+			),
+		},
+	},
+	{
+		name: "deactivate-replays-receipt-before-role-check",
+		probe: getReplayRoleProbe("deactivate"),
+		mutations: {
+			"server/src/memory-hub-store.js": replaceExactOnce(
+				"deactivate-replays-receipt-before-role-check",
+				"\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tif (prior) return prior;\n\t\tconst campaign = this._campaigns.get(campaignId);",
+				"\t\tif (prior) return prior;\n\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n\t\tconst campaign = this._campaigns.get(campaignId);",
 			),
 		},
 	},

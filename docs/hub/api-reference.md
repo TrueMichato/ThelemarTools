@@ -629,8 +629,8 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 
 | Method/path | Authorization | Input | Result |
 |---|---|---|---|
-| `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version |
-| `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
+| `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version; never changes the active pointer |
+| `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | `{expectedActiveBrewBundleVersionId: uuid \| null}` (required) | Campaign pointer + activation event; `409 BREW_VERSION_STALE` when the active pointer is not the expected one |
 | `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
 | `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
 | `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
@@ -652,12 +652,41 @@ replays the receipt. The immutable version is kept and can be activated again. N
 nullable `campaigns.active_brew_bundle_version_id` already represents "no campaign homebrew". Existing
 characters are not rewritten; later creates, imports, and deltas are evaluated against the remaining content.
 
+Activating campaign homebrew is fenced the same way. The body must carry `expectedActiveBrewBundleVersionId`: the
+id of the version the DM saw active, or `null` when the DM saw no campaign homebrew. The store compares it with the
+current pointer in the same critical section that writes the pointer (PostgreSQL: under the campaign lock and the
+`campaigns` row lock in the activating transaction, taken before catalog validation). A mismatch returns `409
+BREW_VERSION_STALE` with `details.activeBrewBundleVersionId` and changes nothing: no pointer change, audit,
+event, outbox row, or receipt. A concurrent co-DM publish or activation therefore cannot be silently replaced.
+Creating a version stays unconditional because it never changes what is active; the fence lives only on
+activation. Both browser publish paths (the picker, which adds to the active homebrew, and the JSON upload, which
+replaces it) capture the active version id from the view the DM composed against before creating, then send it on
+the follow-up activate. If that activation is stale, the created version stays in history, inactive, and the page
+says so. The Activate button sends the active id it is showing. On `BREW_VERSION_STALE` from any of the three, the
+browser shows "Someone else changed campaign homebrew while you were working ...", reloads the campaign context and
+version list, and asks the DM to review and retry. Request receipts are body-bound, so a retry under the same
+idempotency key must resend the same expected value; the browser keys commands by that value.
+
+Compatibility decision: the precondition is **required and fails closed**. Static assets and the BFF ship
+together and the protocol stays 6, with no capability and no migration. The only clients that can omit the field
+are browser tabs loaded before the deploy. They receive `400 INVALID_REQUEST` rather than an unconditional
+activation, because treating omission as "activate anyway" would keep the silent-overwrite bug for exactly those
+tabs. Reloading the page fixes it. Store-level callers that pass no expected value get `BREW_VERSION_STALE`.
+
+Create, activate, and remove re-check the caller's **current** DM/co-DM role before replaying any stored
+receipt, in both stores, matching the item-award and transfer replay contract. A former DM or co-DM who was
+demoted or removed and retries an earlier key receives the same bounded `403 FORBIDDEN` or `404
+CAMPAIGN_NOT_FOUND` as a fresh call, never the stored result. The role is checked again after asynchronous
+catalog validation and before any resumed receipt is replayed. A still-authorized exact retry returns the
+original historical outcome, even if the active pointer has moved since. Reusing a key with a different body is
+still `409 IDEMPOTENCY_KEY_REUSED`.
+
 The campaign page's **Campaign content** panel (`campaign.html#campaign-homebrew`) uses these routes. Every member
 sees what is always available, the active bundle by source, and what the rules allow; only the roles above see
 version history, Activate, Remove, JSON upload, and **Add homebrew from my browser**. The browser picker reads
 personal browser homebrew only after the DM opens it, shows source names and entity counts, marks site-served
 and already-published sources, and publishes the DM's explicit selection through the existing create + activate
-routes, keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
+routes (activation fenced on the active version the selection was merged into), keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
 The two publish paths differ, and the panel states which one applies before the DM publishes: the browser picker
 **adds** the selection to the active campaign homebrew as the next version (only an older copy of a selected
 source is replaced; the preview names it), while **Validate and replace campaign homebrew** (JSON upload)
