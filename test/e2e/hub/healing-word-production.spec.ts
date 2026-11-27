@@ -173,3 +173,60 @@ test("XPHB Lay on Hands binds ordinary acquisition before heal-only cross-user c
 		await Promise.all(contexts.map(pClose));
 	}
 });
+test("TGTT Paladin L1 with a legacy name-only Lay on Hands pool heals another player's character once from the Combat tab", async ({ browser }) => {
+	test.setTimeout(240_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+	const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext({ baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443", ignoreHTTPSErrors: true })));
+	try {
+		const [dm, caster, owner] = await Promise.all(contexts.map(async (context) => new HubCampaignPage(await context.newPage())));
+		await Promise.all(
+			[dm, caster, owner].map((participant, index) =>
+				participant.signInSynthetic({
+					providerSubject: `a5-legacy-lay-on-hands-${index}`,
+					displayName: ["DM", "Thelemar Paladin", "Peer owner"][index],
+					secret,
+				}),
+			),
+		);
+		const campaignId = await dm.createCampaign("A5 legacy TGTT Lay on Hands");
+		for (const participant of [caster, owner]) await participant.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const rulesVersionId = await dm.publishDefaultCampaignRulesViaApi(campaignId);
+		// The production save: a TGTT Paladin from before host support, holding the verbatim XPHB
+		// feature without a link and the sheet-minted name-only pool.
+		const featureId = `legacy-loh-${crypto.randomUUID()}`;
+		const poolId = `legacy-pool-${crypto.randomUUID()}`;
+		const source = await caster.createCharacter({
+			campaignId,
+			rulesVersionId,
+			name: "Thelemar Paladin",
+			className: "Paladin",
+			classSource: "TGTT",
+			classLevel: 1,
+			hpCurrent: 3,
+			features: [{ id: featureId, name: "Lay on Hands", source: "XPHB", className: "Paladin", classSource: "XPHB", level: 1, featureType: "Class", description: "As a Bonus Action, touch a creature to restore Hit Points from your pool." }],
+			resources: [{ id: poolId, name: "Lay on Hands", current: 5, max: 5, recharge: "long" }],
+		});
+		const target = await owner.createCharacter({ campaignId, rulesVersionId, name: "Bryn", hpCurrent: 3 });
+		const pool = async () => (await caster.getCharacter(source.id)).data.resources.find((entry: { id: string }) => entry.id === poolId);
+		expect(await pool()).toEqual({ id: poolId, name: "Lay on Hands", current: 5, max: 5, recharge: "long" });
+		await caster.openCharacterSheet({ campaignId, characterId: source.id, name: "Thelemar Paladin" });
+		await test.step("The Sheet persists its load-time binding repair without a manual edit", () =>
+			expect.poll(async () => (await pool())?.featureRef?.uid, { timeout: 15_000 }).toBe("lay on hands|xphb"));
+		await owner.openCharacterSheet({ campaignId, characterId: target.id, name: "Bryn" });
+		await owner.waitForCharacterRealtimeLive();
+		await caster.useProductionLayOnHands({ featureId, amount: 4, targetName: "Bryn", surface: "combat" });
+		expect((await pool()).current).toBe(5);
+		await owner.resolveIncomingPeerSpell({ spellName: "Lay on Hands", decision: "Approve" });
+		await caster.expectOutgoingPeerSpellStatus({ spellName: "Lay on Hands", targetName: "Bryn", status: "applied" });
+		expect(await pool()).toMatchObject({ current: 1, max: 5, featureId });
+		expect((await caster.getCharacter(source.id)).data.features.find((entry: { id: string }) => entry.id === featureId)).toMatchObject({ resourceId: poolId, uses: { current: 1, max: 5 } });
+		expect((await owner.getCharacter(target.id)).data.hp.current).toBe(7);
+		await owner.expectCharacterSheetHp(7);
+		await caster.openCharacterSheet({ campaignId, characterId: source.id, name: "Thelemar Paladin" });
+		await caster.waitForCharacterRealtimeLive();
+		expect(await pool()).toMatchObject({ current: 1, max: 5 });
+	} finally {
+		await Promise.all(contexts.map(pClose));
+	}
+});

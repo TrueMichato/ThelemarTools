@@ -8,6 +8,27 @@ const ROOT = process.cwd();
 
 const MUTATIONS = [
 	{
+		name: "early-finalize-without-approved-candidate",
+		file: "server/src/multi-target-operation-authority.js",
+		from: "&& targets.some(target => [\"approved\", \"approved_by_source\"].includes(target.responseState));",
+		to: "&& targets.length > 0;",
+		pattern: "keeps collection open without evidence",
+	},
+	{
+		name: "early-finalize-capability-withheld-while-collecting",
+		file: "server/src/multi-target-operation-authority.js",
+		from: "canFinalize: canFinalize && isMultiTargetFinalizable({status: operation.status, targets}),",
+		to: "canFinalize: canFinalize && operation.status === \"awaiting_source_selection\",",
+		pattern: "while another owner never answers",
+	},
+	{
+		name: "early-finalize-leaves-pending-invitations-open",
+		file: "server/src/memory-hub-store.js",
+		from: "&& (isCloseCollection || new Date(operation.collectionClosesAt) <= now)",
+		to: "&& new Date(operation.collectionClosesAt) <= now",
+		pattern: "while another owner never answers",
+	},
+	{
 		name: "protocol-5-admitted",
 		file: "server/src/multi-target-operation-authority.js",
 		from: "`$" + "{protocolVersion}` !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION",

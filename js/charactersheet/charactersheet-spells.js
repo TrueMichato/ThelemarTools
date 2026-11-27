@@ -2734,7 +2734,7 @@ class CharacterSheetSpells {
 				JqueryUtil.doToast({
 					type: "success",
 					content: peerTargetingResult.isMulti
-						? `${spell.name} requests sent. No source cost is spent while owners respond; finalize a nonempty approved subset when the campaign reports it ready.`
+						? `${spell.name} requests sent. Nothing heals and no slot is spent yet: in "Your campaign requests" at the top of this sheet, choose recipients and apply as soon as anyone approves. The slot is spent once, when you apply.`
 						: `${spell.name} request sent. The spell slot will be spent only if the target approves and the cast is still available.`,
 				});
 			}

@@ -83,6 +83,16 @@ export function isMultiTargetResponseTerminal (state) {
 	return MULTI_TARGET_RESPONSE_TERMINAL_STATES.includes(state);
 }
 
+/**
+ * The source may finalize once collection has closed, or earlier as soon as one candidate is approved:
+ * finalizing early closes collection and expires every still-pending invitation in the same transaction.
+ */
+export function isMultiTargetFinalizable ({status, targets}) {
+	if (status === "awaiting_source_selection") return true;
+	return status === "collecting_responses"
+		&& targets.some(target => ["approved", "approved_by_source"].includes(target.responseState));
+}
+
 export function getMultiTargetCursor (parts) {
 	return Buffer.from(JSON.stringify(parts), "utf8").toString("base64url");
 }
@@ -135,7 +145,7 @@ export function getMultiTargetOperationSummary ({
 			terminal: targets.filter(target => isMultiTargetResponseTerminal(target.responseState)).length,
 		},
 		capabilities: {
-			canFinalize: canFinalize && operation.status === "awaiting_source_selection",
+			canFinalize: canFinalize && isMultiTargetFinalizable({status: operation.status, targets}),
 			canCancel: canCancel && isMultiTargetLiveStatus(operation.status),
 		},
 	};

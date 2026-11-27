@@ -11854,6 +11854,17 @@ class CharacterSheetPage {
 				if (!hasUses) return null;
 				const canUse = (entity.uses.current ?? 0) > 0;
 				const btn = make("Use", "ve-btn-primary", () => {
+					// Campaign Lay on Hands is an hp.heal request; a bare charge decrement here
+					// would spend a pool point with no healing.
+					if (this._peerTargeting?.isSupportedHealingFeature?.({feature: entity})) {
+						this._pUseFeatureAbility(entity)
+							.then(() => this._renderFavouritesOverview())
+							.catch(err => {
+								// eslint-disable-next-line no-console
+								console.warn("[CharSheet Favourites] Lay on Hands action error:", err);
+							});
+						return;
+					}
 					if (this._state.useFeature?.(entity.id || entity.name)) {
 						this._saveCurrentCharacter();
 						this._renderFavouritesOverview();
