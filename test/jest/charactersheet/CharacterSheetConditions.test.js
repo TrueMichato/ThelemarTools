@@ -712,6 +712,21 @@ describe("CharacterSheetConditions", () => {
 			// All active states should include both
 			expect(allActiveStates.length).toBeGreaterThan(conditionStates.length);
 		});
+
+		it("drops a condition's effects on load when the condition was removed from the raw document (Campaign Hub condition.remove)", () => {
+			state.addCondition({name: "Poisoned", source: "PHB"});
+			state.addCondition({name: "Blinded", source: "XPHB"});
+			state.addActiveState("dodge", {name: "Dodging"});
+			const json = state.toJson();
+			json.conditions = json.conditions.filter(condition => condition.name !== "Poisoned");
+
+			const loaded = new CharacterSheetState();
+			loaded.loadFromJson(json);
+
+			expect(loaded.getConditions()).toEqual([{name: "Blinded", source: "XPHB"}]);
+			expect(loaded.getConditionStates().map(s => `${s.conditionName}|${s.conditionSource}`)).toEqual(["Blinded|XPHB"]);
+			expect(loaded.getActiveStates().some(s => !s.isCondition && s.name === "Dodging")).toBe(true);
+		});
 	});
 
 	// ==========================================================================
