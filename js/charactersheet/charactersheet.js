@@ -38,6 +38,7 @@ import {CharacterSheetDruidResources} from "./charactersheet-druid-resources.js"
 import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
+import {computeJumpDistances, formatJumpBreakdown, getCharacterSheetJumpInputs} from "../rules/rules-jumping.js";
 import {
 	CharacterSheetCampaign,
 	getCampaignControlErrorMessage,
@@ -7711,67 +7712,18 @@ class CharacterSheetPage {
 		this._renderSpeedDisplay(/** @type {*} */ (speedDisplay));
 		this._renderStatBreakdown("#charsheet-speed-breakdown", this._state.getSpeedBreakdown("walk"));
 
-		// Jump distances
-		// Standard rules: Long jump = STR score, High jump = 3 + STR mod
-		// Thelemar rules: Long jump = 8 + Athletics mod, High jump = 2 + Athletics × 0.5
-		// Running jumps require a 10ft running start; standing jumps are half
+		// Jump distances — one shared calculation (js/rules/rules-jumping.js) for the Sheet,
+		// its PDF export and the DM Screen Party Tracker. The rule gate stays here.
 		const jumpSettings = /** @type {*} */ (this._state.getSettings());
 		const useThelemarJumping = jumpSettings?.enableTgtt !== false && jumpSettings?.thelemar_jumping;
+		const jump = computeJumpDistances(getCharacterSheetJumpInputs(this._state, {isThelemar: !!useThelemarJumping}));
 
-		let longJumpRunning, highJumpRunning;
-
-		if (useThelemarJumping) {
-			// Thelemar rules: Athletics-based
-			const athleticsMod = this._state.getSkillMod("athletics");
-			longJumpRunning = 8 + athleticsMod; // Long jump = 8 + Athletics modifier
-			highJumpRunning = Math.floor(2 + athleticsMod * 0.5); // High jump = 2 + Athletics × 0.5
-		} else {
-			// Standard rules: Strength-based
-			const strScore = this._state.getAbilityScore("str");
-			const strMod = this._state.getAbilityMod("str");
-			longJumpRunning = strScore; // Long jump = Strength score in feet
-			highJumpRunning = 3 + strMod; // High jump = 3 + Str mod in feet
-		}
-
-		const calc = this._state.getFeatureCalculations();
-		// CS-BUG-122: Stalker's Prowess jump bonuses are permanent RAW — only the
-		// trailing Improved Predatory Strikes benefit is hybrid-form gated.
-		if (calc.hasStalkersProwess) {
-			longJumpRunning += calc.longJumpBonus || 0;
-			highJumpRunning += calc.highJumpBonus || 0;
-		}
-
-		// Apply jump multiplier from active states (e.g. Step of the Wind)
-		const jumpMultiplier = this._state.getJumpMultiplierFromStates?.() || 1;
-		longJumpRunning = Math.floor(longJumpRunning * jumpMultiplier);
-		highJumpRunning = Math.floor(highJumpRunning * jumpMultiplier);
-
-		const gemstoneStandingJump = this._state.hasGemstoneStandingJumpSpeed?.()
-			? this._state.getWalkSpeed()
-			: null;
-		const longJumpStanding = gemstoneStandingJump ?? Math.floor(longJumpRunning / 2); // Standing = half of running
-		const highJumpStanding = gemstoneStandingJump ?? Math.floor(Math.max(0, highJumpRunning) / 2); // Standing = half of running
-
-		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-run"))).textContent = `${longJumpRunning}`;
-		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-stand"))).textContent = `${longJumpStanding}`;
-		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-high-run"))).textContent = `${Math.max(0, highJumpRunning)}`;
-		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-high-stand"))).textContent = `${highJumpStanding}`;
-
-		// Update tooltips based on rules being used
-		if (useThelemarJumping) {
-			const athleticsMod = this._state.getSkillMod("athletics");
-			const longTooltip = `Long Jump (Thelemar): 8 + Athletics (${athleticsMod >= 0 ? "+" : ""}${athleticsMod}) = ${longJumpRunning} ft. running, ${longJumpStanding} ft. standing`;
-			const highTooltip = `High Jump (Thelemar): 2 + Athletics × 0.5 = ${Math.max(0, highJumpRunning)} ft. running, ${highJumpStanding} ft. standing`;
-			document.querySelector(".charsheet__physical-stat-item[title*='Long Jump']").setAttribute("title", longTooltip);
-			document.querySelector(".charsheet__physical-stat-item[title*='High Jump']").setAttribute("title", highTooltip);
-		} else {
-			const strScore = this._state.getAbilityScore("str");
-			const strMod = this._state.getAbilityMod("str");
-			const longTooltip = `Long Jump: STR score (${strScore}) = ${longJumpRunning} ft. running, ${longJumpStanding} ft. standing`;
-			const highTooltip = `High Jump: 3 + STR mod (${strMod >= 0 ? "+" : ""}${strMod}) = ${Math.max(0, highJumpRunning)} ft. running, ${highJumpStanding} ft. standing`;
-			document.querySelector(".charsheet__physical-stat-item[title*='Long Jump']").setAttribute("title", longTooltip);
-			document.querySelector(".charsheet__physical-stat-item[title*='High Jump']").setAttribute("title", highTooltip);
-		}
+		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-run"))).textContent = `${jump.longRunning}`;
+		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-long-stand"))).textContent = `${jump.longStanding}`;
+		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-high-run"))).textContent = `${jump.highRunning}`;
+		(/** @type {*} */ (document.getElementById("charsheet-disp-jump-high-stand"))).textContent = `${jump.highStanding}`;
+		document.querySelector(".charsheet__physical-stat-item[title*='Long Jump']").setAttribute("title", formatJumpBreakdown(jump, "long"));
+		document.querySelector(".charsheet__physical-stat-item[title*='High Jump']").setAttribute("title", formatJumpBreakdown(jump, "high"));
 
 		// Carrying capacity (uses state breakdown which respects Thelemar homebrew
 		// rules and separates the bearer's physical body capacity from the implicit
