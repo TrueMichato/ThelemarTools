@@ -132,6 +132,34 @@ describe("R25 — Abilities-tab Use routes classified abilities through the unif
 		expect(toasts.some(t => t.type === "warning")).toBe(true);
 	});
 
+	it("routes campaign-targetable Lay on Hands through the Hub healing pipeline instead of the bare use decrement", async () => {
+		const feature = {
+			id: "loh",
+			name: "Lay on Hands",
+			source: "XPHB",
+			className: "Paladin",
+			classSource: "XPHB",
+			level: 1,
+			featureType: "Class",
+			resourceId: "pool",
+			uses: {current: 5, max: 5, recharge: "long"},
+			description: "As a Bonus Action, you can touch a creature and draw power from the pool of healing.",
+		};
+		const setFeatureUses = [];
+		combat._state.getFeatures = () => [feature];
+		combat._state.setFeatureUses = (id, current) => setFeatureUses.push([id, current]);
+		combat._page._peerTargeting = {isSupportedHealingFeature: ({feature: candidate}) => candidate === feature};
+
+		await combat._useCombatAction(feature);
+
+		expect(pUseFeatureAbilityCalls).toEqual(["Lay on Hands"]);
+		expect(feature.uses.current).toBe(5);
+		expect(setFeatureUses).toEqual([]);
+		// The pipeline returns handled even when the player cancels the amount prompt, so the
+		// card must not burn the bonus action and block a retry this round.
+		expect(combat._turnActionUsage.bonus).toBe(false);
+	});
+
 	it("leaves a NON-classified feature on the legacy combat path (no pipeline delegation)", async () => {
 		const feature = {
 			name: "Cunning Action",
