@@ -937,6 +937,7 @@ export class HubCampaignPage {
 		rulesVersionId = null,
 		inventory = null,
 		rollVisibility = "all_members",
+		conditions = [],
 	}: {
 		campaignId: string;
 		name: string;
@@ -960,6 +961,7 @@ export class HubCampaignPage {
 		rulesVersionId?: string | null;
 		inventory?: Array<Record<string, unknown>> | null;
 		rollVisibility?: "all_members" | "actor_and_dm";
+		conditions?: Array<{name: string; source: string}>;
 	}): Promise<any> {
 		const response = await this.page.request.post("/api/characters", {
 			headers: await this.getMutationHeaders(),
@@ -982,7 +984,7 @@ export class HubCampaignPage {
 						spellSlots,
 						...(spellsKnown.length ? {spellsKnown, cantripsKnown: []} : {}),
 					},
-					conditions: [],
+					conditions,
 					settings: {hubRollVisibility: rollVisibility},
 					inventory: inventory || [{id: "rations", item: {name: "Rations", source: "PHB"}, quantity: 5}],
 					currency: {cp: 8, sp: 6, ep: 4, gp: 10, pp: 2},
@@ -2282,18 +2284,32 @@ export class HubCampaignPage {
 		).toEqual({hasCapability: false, phbSupported: false, xphbSupported: false});
 	}
 
-	async castSpellAtPeerTarget ({spellName, targetName}: {spellName: string; targetName: string}): Promise<void> {
+	async castSpellAtPeerTarget ({spellName, targetName, conditionName = null, tableRules = null}: {
+		spellName: string;
+		targetName: string;
+		conditionName?: string | null;
+		tableRules?: string[] | null;
+	}): Promise<void> {
 		await this.waitForSettledProductionTargeting("spell_slot");
 		await this.page.locator('a[href="#charsheet-tab-spells"]').click();
 		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
 		await expect(spell).toBeVisible();
 		const castControl = spell.locator(".charsheet__spell-cast");
 		await castControl.click();
+		if (conditionName) {
+			const effectDialog = this.page.getByRole("dialog", {name: `${spellName} — Choose Effect`});
+			await expect(effectDialog).toBeVisible();
+			for (const text of tableRules || []) await expect(effectDialog).toContainText(text);
+			await effectDialog.getByRole("button", {name: `End ${conditionName} with ${spellName}`, exact: true}).click();
+			await expect(effectDialog).toBeHidden();
+		}
 		const picker = this.page.locator(".charsheet__peer-target-picker");
 		await expect(picker).toBeVisible();
 		const dialog = this.page.getByRole("dialog", {name: `Target ${spellName}`});
 		await expect(dialog).toHaveAttribute("aria-modal", "true");
-		if (spellName === "Cure Wounds") {
+		if (tableRules) {
+			for (const text of tableRules) await expect(picker).toContainText(text);
+		} else if (spellName === "Cure Wounds") {
 			await expect(picker).toContainText("within touch range");
 			await expect(picker).toContainText("Hidden hit points and applicability are checked privately");
 		} else {
