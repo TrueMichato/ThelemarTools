@@ -383,6 +383,17 @@ describe("TGTT Paladin hosting the verbatim XPHB Lay on Hands feature", () => {
 		expect(derive(loaded.toJson(), 2).operation).toMatchObject({kind: "hp.heal", arguments: {amount: 2}});
 	});
 
+	it("does not report a repair for an already-linked pool whose stored key order differs (PostgreSQL jsonb)", () => {
+		const state = build(tgttPaladin);
+		expect(binding(state).resource).toBeDefined();
+		const reorder = value => Array.isArray(value) ? value.map(reorder)
+			: value && typeof value === "object" ? Object.fromEntries(Object.keys(value).reverse().map(key => [key, reorder(value[key])])) : value;
+		const loaded = new State();
+		loaded.loadFromJson(reorder(state.toJson()));
+		expect(binding(loaded).resource.current).toBe(5);
+		expect(loaded.consumeLayOnHandsBindingRepair()).toBe(false);
+	});
+
 	it.each([["PHB", 1], ["TST", 1], ["TGTT", 2]])("keeps a %s host (Paladin classes: %i) unsupported", (source, count) => {
 		const state = build(tgttPaladin);
 		const json = state.toJson();

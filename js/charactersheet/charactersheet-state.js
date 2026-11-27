@@ -42604,7 +42604,11 @@ class CharacterSheetState {
 			|| (feature.uses.recharge != null && feature.uses.recharge !== "long") || feature.uses.shortRestRecovery != null)) {
 			return unsupported("Existing resource and feature-use mirrors disagree or are malformed.");
 		}
-		const prior = resource ? JSON.stringify([resource, feature.resourceId, feature.uses]) : null;
+		// Key-order-insensitive: PostgreSQL jsonb reorders object keys, which must not read as a repair.
+		const snapshot = () => JSON.stringify([resource, feature.resourceId, feature.uses], (key, value) => value && typeof value === "object" && !Array.isArray(value)
+			? Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]]))
+			: value);
+		const prior = resource ? snapshot() : null;
 		const oldPool = resource || (!newlyAcquired ? feature.uses : null);
 		const current = oldPool ? Math.max(0, max - (oldPool.max - oldPool.current)) : max;
 		if (!resource) {
@@ -42615,7 +42619,7 @@ class CharacterSheetState {
 		delete resource.shortRestRecovery;
 		feature.resourceId = resource.id;
 		feature.uses = {current, max, recharge: "long"};
-		if (JSON.stringify([resource, feature.resourceId, feature.uses]) !== prior) this._hasUnsavedLayOnHandsBindingRepair = true;
+		if (snapshot() !== prior) this._hasUnsavedLayOnHandsBindingRepair = true;
 		return {feature, resource};
 	}
 
