@@ -14,6 +14,17 @@ export function isPartyStashAwardTargetSupported ({capabilities = [], itemAwardT
 		&& itemAwardTargets.kinds?.includes("party_inventory") === true;
 }
 
+/**
+ * ADR 0021: the rules version a Withdraw must pin, or null. Requires both the server capability and the installed
+ * campaign context's current policy enabling self-service withdrawals; anything else keeps the Request flow.
+ */
+export function getSelfServiceWithdrawPin ({session, context} = {}) {
+	if (!hasHubCapability(session, HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW)) return null;
+	const rulesVersion = context?.rulesVersion;
+	if (rulesVersion?.policySummary?.inventory?.selfServiceWithdrawals !== true) return null;
+	return typeof rulesVersion.id === "string" && rulesVersion.id ? rulesVersion.id : null;
+}
+
 export function hasHubCapability (session, capability) {
 	return !!session?.signedIn && Array.isArray(session.capabilities) && session.capabilities.includes(capability);
 }
