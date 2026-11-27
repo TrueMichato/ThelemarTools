@@ -24,7 +24,11 @@ and a stale protocol-6 owner write cannot erase a v2 canonical effect. PostgreSQ
 rechecks account/session, campaign, active membership/role, and active character immediately before sending,
 holding shared locks in account, session, campaign, membership, then character order through that synchronous send;
 role-change, member-removal, session-revocation, and target lifecycle writers cannot commit in the check-to-send
-gap. This narrow fence does not change other event families.
+gap. This narrow fence does not change other event families. Curated `effect_group.apply/remove` (ADR 0023
+amendment) are in the same protocol-7 family through one shared predicate and follow the same fences. Their
+contents are expanded server-side from a closed, versioned table; a client cannot submit modifier contents, and
+a stored row that differs from a fresh expansion fails closed. Linked members cannot be edited or removed
+individually, and a version-1 marker removal that would orphan them is rejected.
 
 ### Owner Roll History
 

@@ -4263,6 +4263,8 @@ async function pInitCampaignForms ({
 	const actionModifierTargetField = document.getElementById("campaign-action-modifier-target-field");
 	const actionModifierTarget = document.getElementById("campaign-action-modifier-target");
 	const actionModifierDetails = document.getElementById("campaign-action-modifier-details");
+	const actionEffectGroupField = document.getElementById("campaign-action-effect-group-field");
+	const actionEffectGroup = document.getElementById("campaign-action-effect-group");
 	const modifierControls = {
 		name: document.getElementById("campaign-action-modifier-name"),
 		type: document.getElementById("campaign-action-modifier-type"),
@@ -4289,6 +4291,38 @@ async function pInitCampaignForms ({
 		modifierId: actionModifierTarget?.value || null,
 	});
 	let namedModifierActionsAvailable = false;
+	let effectGroupCapability = null;
+	const getCurrentTargetNamedModifiers = () => {
+		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
+		if (!targetId) return [];
+		const target = getCharacterById(targetCharacters, targetId);
+		if (!isCanonicalProjection(target)) return [];
+		const modifiers = getCanonicalCharacter(target)?.data?.namedModifiers;
+		return Array.isArray(modifiers) ? modifiers : [];
+	};
+	const getActiveTargetEffectGroupKeys = () => new Set(getCurrentTargetNamedModifiers()
+		.map(modifier => modifier?.effectGroup?.key)
+		.filter(key => typeof key === "string"));
+	const pRefreshEffectGroupOptions = () => {
+		const previousValue = actionEffectGroup.value;
+		const groups = effectGroupCapability?.groups || [];
+		const activeKeys = actionType.value === "effect_group_remove" ? getActiveTargetEffectGroupKeys() : null;
+		const options = groups.filter(group => !activeKeys || activeKeys.has(group.key));
+		if (!options.length) {
+			const option = document.createElement("option");
+			option.value = "";
+			option.textContent = activeKeys ? "No curated effects on this character" : "No curated effects are available";
+			actionEffectGroup.replaceChildren(option);
+			return;
+		}
+		actionEffectGroup.replaceChildren(...options.map(group => {
+			const option = document.createElement("option");
+			option.value = group.key;
+			option.textContent = `${group.name} (${group.kind}, ${group.source})`;
+			return option;
+		}));
+		if (options.some(group => group.key === previousValue)) actionEffectGroup.value = previousValue;
+	};
 	const getCurrentTargetModifiers = () => {
 		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
 		if (!targetId) return [];
@@ -4305,6 +4339,8 @@ async function pInitCampaignForms ({
 				|| Object.hasOwn(modifier, "sourceType")
 				|| modifier._divineFavor
 				|| `${modifier.id || ""}`.startsWith("divineFavor:")
+				// Curated effect-group members are only removable as a group.
+				|| modifier.effectGroup != null
 			) return false;
 			return modifiers.filter(candidate => candidate?.id === modifier.id).length === 1;
 		});
@@ -4399,6 +4435,10 @@ async function pInitCampaignForms ({
 		const isModifier = ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
 		const isModifierSelection = ["named_modifier_update", "named_modifier_remove"].includes(type);
 		const isModifierRemove = type === "named_modifier_remove";
+		const isEffectGroup = ["effect_group_apply", "effect_group_remove"].includes(type);
+		setHidden(actionEffectGroupField, !isEffectGroup);
+		if (isEffectGroup) pRefreshEffectGroupOptions();
+		actionEffectGroup.disabled = !isEffectGroup || !actionEffectGroup.value;
 		setHidden(actionSlotFields, !isSlot);
 		setHidden(actionConditionField, !isCondition);
 		setHidden(actionModifierFields, !isModifier);
@@ -4406,8 +4446,8 @@ async function pInitCampaignForms ({
 		setHidden(actionModifierDetails, isModifierRemove);
 		actionModifierFields.disabled = !isModifier;
 		actionModifierTarget.disabled = !isModifierSelection || !actionModifierTarget.options.length || !actionModifierTarget.value;
-		setHidden(actionValueLabel, isSlot || isCondition || isModifier);
-		setHidden(actionValue, isSlot || isCondition || isModifier);
+		setHidden(actionValueLabel, isSlot || isCondition || isModifier || isEffectGroup);
+		setHidden(actionValue, isSlot || isCondition || isModifier || isEffectGroup);
 		if (isCondition) {
 			pRefreshConditionOptions();
 			if (isRetryConditionCatalog && ["idle", "module_failed", "data_failed"].includes(conditionCatalogState)) {
@@ -4417,14 +4457,15 @@ async function pInitCampaignForms ({
 			}
 		}
 		actionCondition.disabled = !isCondition || !conditionCatalogByUid.size;
-		actionValue.disabled = isSlot || isCondition || isModifier;
-		actionValue.required = !isSlot && !isCondition && !isModifier;
+		actionValue.disabled = isSlot || isCondition || isModifier || isEffectGroup;
+		actionValue.required = !isSlot && !isCondition && !isModifier && !isEffectGroup;
 		const actionSubmit = document.querySelector("#campaign-action-form button[type='submit']");
 		if (actionSubmit) {
 			actionSubmit.textContent = isModifier
 				? ({named_modifier_add: "Add modifier", named_modifier_update: "Save modifier", named_modifier_remove: "Remove modifier"})[type]
-				: "Apply effect";
+				: type === "effect_group_remove" ? "Remove effect" : "Apply effect";
 		}
+		if (isEffectGroup) return;
 		if (isSlot || isCondition || isModifier) {
 			if (isModifierSelection) pRefreshModifierOptions();
 			else if (isModifier) syncModifierControls({isAdd: true});
@@ -4530,7 +4571,7 @@ async function pInitCampaignForms ({
 			modifierDraftContext = getModifierDraftContext();
 		});
 	}
-	for (const option of actionType.querySelectorAll("[data-named-modifier-action]")) {
+	for (const option of actionType.querySelectorAll("[data-named-modifier-action], [data-effect-group-action]")) {
 		option.hidden = true;
 		option.disabled = true;
 	}
@@ -4543,6 +4584,17 @@ async function pInitCampaignForms ({
 			option.disabled = !namedModifierActionsAvailable;
 		}
 		if (!namedModifierActionsAvailable && actionType.value.startsWith("named_modifier_")) actionType.value = "damage";
+		effectGroupCapability = namedModifierActionsAvailable
+			&& typeof meta?.effectGroups?.mechanicsVersion === "string"
+			&& Array.isArray(meta.effectGroups.groups)
+			&& meta.effectGroups.groups.length
+			? meta.effectGroups
+			: null;
+		for (const option of actionType.querySelectorAll("[data-effect-group-action]")) {
+			option.hidden = !effectGroupCapability;
+			option.disabled = !effectGroupCapability;
+		}
+		if (!effectGroupCapability && actionType.value.startsWith("effect_group_")) actionType.value = "damage";
 		syncActionFields();
 	}).catch(error => {
 		if (!isCurrentMetaResponse()) return;
@@ -4590,12 +4642,24 @@ async function pInitCampaignForms ({
 					if (["damage", "healing"].includes(type) && !(Number(rawValue) > 0)) {
 						throw new Error("Enter a positive amount.");
 					}
-					const isModifierAction = ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
+					const isEffectGroupAction = ["effect_group_apply", "effect_group_remove"].includes(type);
+					const isModifierAction = isEffectGroupAction || ["named_modifier_add", "named_modifier_update", "named_modifier_remove"].includes(type);
 					if (isModifierAction && !namedModifierActionsAvailable) {
 						throw new Error("This Hub server does not support custom modifier actions. Refresh after the server is updated.");
 					}
+					const effectGroup = isEffectGroupAction
+						? effectGroupCapability?.groups?.find(group => group.key === actionEffectGroup.value) || null
+						: null;
+					if (isEffectGroupAction && !effectGroup) throw new Error("Choose a curated effect.");
 					const condition = conditionCatalogByUid.get(actionCondition.value) || null;
 					if (["condition_add", "condition_remove"].includes(type) && !condition) throw new Error("Choose a condition.");
+					if (
+						type === "condition_remove"
+						&& effectGroupCapability?.groups?.some(group => group.kind === "disease"
+							&& group.name.toLowerCase() === condition.name.toLowerCase()
+							&& group.source.toLowerCase() === condition.source.toLowerCase()
+							&& getActiveTargetEffectGroupKeys().has(group.key))
+					) throw new Error(`${condition.name} has linked effects; use Remove curated effect to remove it.`);
 					const slotLevel = Number(document.getElementById("campaign-action-slot-level").value);
 					const slotAmount = Number(document.getElementById("campaign-action-slot-amount").value);
 					if (["spell_slot_spend", "spell_slot_restore"].includes(type) && (!Number.isInteger(slotLevel) || slotLevel < 1 || slotLevel > 9)) {
@@ -4666,7 +4730,16 @@ async function pInitCampaignForms ({
 										? {kind: "named_modifier.update", version: 2, arguments: {modifierId, updates: modifier}}
 										: type === "named_modifier_remove"
 											? {kind: "named_modifier.remove", version: 2, arguments: {modifierId}}
-											: null;
+											: isEffectGroupAction
+												? {
+													kind: type === "effect_group_apply" ? "effect_group.apply" : "effect_group.remove",
+													version: 2,
+													arguments: {
+														group: {kind: effectGroup.kind, ref: {name: effectGroup.name, source: effectGroup.source}},
+														mechanicsVersion: effectGroupCapability.mechanicsVersion,
+													},
+												}
+												: null;
 					if (!operation) throw new Error("Choose a supported effect.");
 					const body = {
 						targetCharacterId,
@@ -4705,7 +4778,9 @@ async function pInitCampaignForms ({
 					? "Custom modifier updated."
 					: document.getElementById("campaign-action-type").value === "named_modifier_remove"
 						? "Custom modifier removed."
-						: "Effect applied.";
+						: document.getElementById("campaign-action-type").value === "effect_group_remove"
+							? "Curated effect removed."
+							: "Effect applied.";
 			if (!fnIsCurrent()) {
 				deferMutationUi({
 					form,

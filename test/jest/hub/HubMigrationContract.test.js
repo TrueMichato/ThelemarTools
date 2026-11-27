@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
-import {SEMANTIC_MODIFIER_TYPES} from "../../../js/hub/hub-semantic-operations.js";
+import {SEMANTIC_MODIFIER_OPERATION_KINDS, SEMANTIC_MODIFIER_TYPES} from "../../../js/hub/hub-semantic-operations.js";
+import {EFFECT_GROUP_KINDS} from "../../../js/hub/hub-effect-groups.js";
 
 const migrationUrl = new URL("../../../server/migrations/0001_hub_core.sql", import.meta.url);
 const sql = fs.readFileSync(migrationUrl, "utf8");
@@ -368,11 +369,18 @@ describe("campaign hub first migration contract", () => {
 		expect(namedModifierOperationsSql).toContain("source_character_id IS NULL");
 		expect(namedModifierOperationsSql).toContain("target_set_version IS NULL");
 		expect(namedModifierOperationsSql).toContain("source_cost_version IS NULL");
-		expect(namedModifierOperationsSql).toContain("kind IN ('named_modifier.add', 'named_modifier.update', 'named_modifier.remove')");
+		const getKindList = pattern => [...namedModifierOperationsSql.match(pattern)?.[1].matchAll(/'([^']+)'/g) || []]
+			.map(([, kind]) => kind);
+		// Both the v1 exclusion and the v2 admission list name exactly the shared closed v2 kind list.
+		expect(getKindList(/kind NOT IN \(([^)]*)\)/)).toEqual([...SEMANTIC_MODIFIER_OPERATION_KINDS]);
+		expect(getKindList(/AND kind IN \(([^)]*)\)/)).toEqual([...SEMANTIC_MODIFIER_OPERATION_KINDS]);
 		expect(namedModifierOperationsSql).toContain("NOT VALID");
-		for (const operationKind of ["named_modifier.add", "named_modifier.update", "named_modifier.remove"]) {
+		for (const operationKind of SEMANTIC_MODIFIER_OPERATION_KINDS) {
 			expect(namedModifierOperationsSql).toContain(`WHEN '${operationKind}' THEN`);
 		}
+		const sqlGroupKinds = [...namedModifierOperationsSql.matchAll(/arguments->'group'->>'kind' IN \(([^)]*)\)/g)]
+			.map(([, list]) => [...list.matchAll(/'([^']+)'/g)].map(([, kind]) => kind));
+		expect(sqlGroupKinds).toEqual([[...EFFECT_GROUP_KINDS], [...EFFECT_GROUP_KINDS]]);
 		const sqlTypeList = namedModifierOperationsSql.match(/arguments->'modifier'->>'type' IN \(([\s\S]*?)\)/)?.[1];
 		expect(sqlTypeList).toBeDefined();
 		const sqlTypes = [...sqlTypeList.matchAll(/'([^']+)'/g)].map(([, type]) => type).sort();

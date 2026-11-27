@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import pg from "pg";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
-import {hasNamedModifierProtocolV2} from "../../js/hub/hub-semantic-operations.js";
+import {hasNamedModifierProtocolV2, isProtocol7OperationEvent, SEMANTIC_MODIFIER_OPERATION_KINDS} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
 import {getExpectedCarryBasis} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
@@ -298,8 +298,8 @@ export class PostgresHubStore {
 				AND aggregate_id = ANY($1::uuid[])
 				AND event_type = 'character.operation.applied'
 				AND payload->'operation'->>'version' = '2'
-				AND payload->'operation'->>'kind' LIKE 'named_modifier.%'
-		`, [characterIds]);
+				AND payload->'operation'->>'kind' = ANY($2::text[])
+		`, [characterIds, SEMANTIC_MODIFIER_OPERATION_KINDS]);
 		return new Set(result.rows.map(row => row.aggregate_id));
 	}
 
@@ -5325,11 +5325,7 @@ export class PostgresHubStore {
 			const characterIds = [...new Set(visibleRows.flatMap(row => {
 				const ids = [];
 				if (row.visibility === "all_members" && row.aggregate_type === "character") ids.push(row.aggregate_id);
-				if (
-					row.event_type === "character.operation.applied"
-					&& row.payload?.operation?.version === 2
-					&& row.payload.operation.kind?.startsWith("named_modifier.")
-				) ids.push(row.aggregate_id);
+				if (isProtocol7OperationEvent(row)) ids.push(row.aggregate_id);
 				if (row.aggregate_type === "transfer") {
 					if (row.payload?.sourceKind === "character") ids.push(row.payload.sourceId);
 					if (row.payload?.targetKind === "character") ids.push(row.payload.targetId);
@@ -5453,11 +5449,7 @@ export class PostgresHubStore {
 			delete payload.actorCommandId;
 			row = {...row, payload};
 		}
-		if (
-			row.event_type === "character.operation.applied"
-			&& row.payload?.operation?.version === 2
-			&& row.payload.operation.kind?.startsWith("named_modifier.")
-		) {
+		if (isProtocol7OperationEvent(row)) {
 			if (!character || (!["dm", "co_dm"].includes(role) && character.ownerAccountId !== accountId)) return null;
 			return {...row, visible_account_ids: null};
 		}
@@ -5552,11 +5544,7 @@ export class PostgresHubStore {
 	/** Realtime fanout shares the HTTP read's redaction rather than duplicating it. */
 	async redactEventForViewer ({event, accountId, role}) {
 		event = redactActorCommandEventForViewer({event, accountId});
-		if (
-			event.type === "character.operation.applied"
-			&& event.payload?.operation?.version === 2
-			&& event.payload.operation.kind?.startsWith("named_modifier.")
-		) {
+		if (isProtocol7OperationEvent(event)) {
 			const result = await this._pool.query(`SELECT owner_account_id FROM hub.characters WHERE id = $1`, [event.aggregateId]);
 			if (!result.rowCount || (!["dm", "co_dm"].includes(role) && result.rows[0].owner_account_id !== accountId)) return null;
 			return {...event, visibleAccountIds: null};

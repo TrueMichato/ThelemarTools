@@ -79,7 +79,7 @@
     "0016": {
       "phase": "expand",
       "previousAppCompatible": false,
-      "notes": "PROPOSED: replaces the v1-only semantic operation version constraint with a NOT VALID check that admits only applied, direct, closed named_modifier.add/update/remove v2 rows; v1 peer/source-cost/multi-target shapes remain valid and unchanged. The old version=1 check proves retained rows satisfy the new check's legacy branch, while all new writes and updates are constrained. The DDL takes a semantic_operations table lock; assess its duration in the migration window. Previous-binary compatibility is conservatively false until exact predecessor code, persisted v2 history behavior, runtime-role compatibility, and operator review are established. The migration has not been applied."
+      "notes": "PROPOSED: replaces the v1-only semantic operation version constraint with a NOT VALID check that admits only applied, direct, closed named_modifier.add/update/remove and server-expanded effect_group.apply/remove v2 rows (curated groups whose members carry the row's own operation identity); v1 peer/source-cost/multi-target shapes remain valid and unchanged. The old version=1 check proves retained rows satisfy the new check's legacy branch, while all new writes and updates are constrained. The DDL takes a semantic_operations table lock; assess its duration in the migration window. Previous-binary compatibility is conservatively false until exact predecessor code, persisted v2 history behavior, runtime-role compatibility, and operator review are established. The migration has not been applied."
     }
   }
 }

@@ -1,4 +1,5 @@
--- ADR 0023: allow only the closed v2 direct named-modifier operation family.
+-- ADR 0023: allow only the closed v2 direct named-modifier operation family, including the server-expanded
+-- curated effect groups (`effect_group.apply` / `effect_group.remove`).
 -- Protocol-v1 semantic and peer-operation rows remain unchanged.
 
 ALTER TABLE hub.semantic_operations
@@ -7,12 +8,18 @@ ALTER TABLE hub.semantic_operations
 		CHECK ((
 			(
 				version = 1
-				AND kind NOT IN ('named_modifier.add', 'named_modifier.update', 'named_modifier.remove')
+				AND kind NOT IN (
+					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
+					'effect_group.apply', 'effect_group.remove'
+				)
 			)
 			OR (
 				version = 2
 				AND status = 'applied'
-				AND kind IN ('named_modifier.add', 'named_modifier.update', 'named_modifier.remove')
+				AND kind IN (
+					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
+					'effect_group.apply', 'effect_group.remove'
+				)
 				AND source_character_id IS NULL
 				AND target_ref IS NULL
 				AND target_set_version IS NULL
@@ -349,6 +356,81 @@ ALTER TABLE hub.semantic_operations
 						AND length(arguments->>'modifierId') BETWEEN 1 AND 100
 						AND arguments->>'modifierId' = btrim(arguments->>'modifierId')
 						AND arguments->>'modifierId' !~ '[[:cntrl:]]'
+					WHEN 'effect_group.apply' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['group', 'mechanicsVersion', 'modifiers']::text[]
+						AND arguments - ARRAY['group', 'mechanicsVersion', 'choice', 'marker', 'modifiers', 'hpCurrentDelta']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'group') = 'object'
+						AND (arguments->'group') ?& ARRAY['kind', 'ref', 'key']::text[]
+						AND (arguments->'group') - ARRAY['kind', 'ref', 'key']::text[] = '{}'::jsonb
+						AND arguments->'group'->>'kind' IN ('disease')
+						AND jsonb_typeof(arguments->'group'->'ref') = 'object'
+						AND (arguments->'group'->'ref') ?& ARRAY['name', 'source']::text[]
+						AND (arguments->'group'->'ref') - ARRAY['name', 'source']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'group'->'ref'->'name') = 'string'
+						AND length(arguments->'group'->'ref'->>'name') BETWEEN 1 AND 100
+						AND jsonb_typeof(arguments->'group'->'ref'->'source') = 'string'
+						AND length(arguments->'group'->'ref'->>'source') BETWEEN 1 AND 30
+						AND arguments->'group'->>'key' = (arguments->'group'->>'kind') || ':'
+							|| lower((arguments->'group'->'ref'->>'name') || '|' || (arguments->'group'->'ref'->>'source'))
+						AND jsonb_typeof(arguments->'mechanicsVersion') = 'string'
+						AND length(arguments->>'mechanicsVersion') BETWEEN 1 AND 80
+						AND (
+							NOT (arguments ? 'choice')
+							OR (
+								jsonb_typeof(arguments->'choice') = 'object'
+								AND (arguments->'choice') - ARRAY['castLevel']::text[] = '{}'::jsonb
+								AND (
+									NOT ((arguments->'choice') ? 'castLevel')
+									OR (
+										jsonb_typeof(arguments->'choice'->'castLevel') = 'number'
+										AND (arguments->'choice'->>'castLevel') ~ '^[1-9]$'
+									)
+								)
+							)
+						)
+						AND (
+							CASE
+								WHEN arguments->'group'->>'kind' = 'disease' THEN
+									jsonb_typeof(arguments->'marker') = 'object'
+									AND arguments->'marker' = arguments->'group'->'ref'
+								ELSE NOT (arguments ? 'marker')
+							END
+						)
+						AND (
+							NOT (arguments ? 'hpCurrentDelta')
+							OR (
+								jsonb_typeof(arguments->'hpCurrentDelta') = 'number'
+								AND (arguments->>'hpCurrentDelta') ~ '^[1-9][0-9]?$'
+							)
+						)
+						AND jsonb_typeof(arguments->'modifiers') = 'array'
+						AND jsonb_array_length(arguments->'modifiers') BETWEEN 1 AND 6
+						-- Every member is an object linked to this row's group and server-assigned operation identity.
+						AND NOT jsonb_path_exists(
+							arguments->'modifiers',
+							'$[*] ? (!(@.effectGroup.operationId == $id && @.effectGroup.key == $key && @.id starts with $prefix))',
+							jsonb_build_object('id', id::text, 'key', arguments->'group'->'key', 'prefix', id::text || ':')
+						)
+					WHEN 'effect_group.remove' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['group', 'mechanicsVersion']::text[]
+						AND arguments - ARRAY['group', 'mechanicsVersion']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'group') = 'object'
+						AND (arguments->'group') ?& ARRAY['kind', 'ref', 'key']::text[]
+						AND (arguments->'group') - ARRAY['kind', 'ref', 'key']::text[] = '{}'::jsonb
+						AND arguments->'group'->>'kind' IN ('disease')
+						AND jsonb_typeof(arguments->'group'->'ref') = 'object'
+						AND (arguments->'group'->'ref') ?& ARRAY['name', 'source']::text[]
+						AND (arguments->'group'->'ref') - ARRAY['name', 'source']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'group'->'ref'->'name') = 'string'
+						AND length(arguments->'group'->'ref'->>'name') BETWEEN 1 AND 100
+						AND jsonb_typeof(arguments->'group'->'ref'->'source') = 'string'
+						AND length(arguments->'group'->'ref'->>'source') BETWEEN 1 AND 30
+						AND arguments->'group'->>'key' = (arguments->'group'->>'kind') || ':'
+							|| lower((arguments->'group'->'ref'->>'name') || '|' || (arguments->'group'->'ref'->>'source'))
+						AND jsonb_typeof(arguments->'mechanicsVersion') = 'string'
+						AND length(arguments->>'mechanicsVersion') BETWEEN 1 AND 80
 					ELSE false
 				END
 			)

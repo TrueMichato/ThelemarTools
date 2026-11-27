@@ -151,6 +151,11 @@ Named-modifier v2 readers require protocol 7. Older sockets receive `protocol_up
 and older HTTP history/document readers receive `426 PROTOCOL_UPDATE_REQUIRED` after the ordinary current
 authorization checks. This fence covers changed and accepted-no-op operations; no-op operations have no
 projection invalidation but remain represented in operation history.
+Version-2 `effect_group.apply` and `effect_group.remove` share this event, recipient set and protocol-7 fence
+(through the one shared protocol-7 operation predicate). The applied payload carries the server-expanded group,
+marker and linked modifiers for the owner, DMs and actor only; peers receive no event and their projection
+never contains `effectGroup` provenance or member contents. A disease marker is still an ordinary condition
+and appears in peer projections exactly as a version-1 condition does.
 
 ## Snapshot/replay interaction
 

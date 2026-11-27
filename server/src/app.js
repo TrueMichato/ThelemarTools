@@ -56,7 +56,8 @@ import {
 	HUB_PROTOCOL_6_VERSION,
 	HUB_PROTOCOL_VERSION,
 } from "../../js/hub/hub-capabilities.js";
-import {SEMANTIC_MODIFIER_TYPES} from "../../js/hub/hub-semantic-operations.js";
+import {isProtocol7OperationEvent, isProtocol7OperationKind, SEMANTIC_MODIFIER_TYPES} from "../../js/hub/hub-semantic-operations.js";
+import {EFFECT_GROUP_KINDS, EFFECT_GROUP_MECHANICS_VERSION, getEffectGroupCapability} from "../../js/hub/hub-effect-groups.js";
 import crypto from "node:crypto";
 
 const {normalizeIP} = rateLimit;
@@ -636,6 +637,8 @@ export async function createHubApp ({
 					"named_modifier.add": ["modifier"],
 					"named_modifier.update": ["modifierId", "updates"],
 					"named_modifier.remove": ["modifierId"],
+					"effect_group.apply": ["group", "mechanicsVersion", "choice"],
+					"effect_group.remove": ["group", "mechanicsVersion"],
 				}[body.operation.kind] || []
 				: ["amount", "condition", "level"];
 			if (!hasOnlyKeys(body.operation.arguments, new Set(allowedArgumentKeys))) {
@@ -661,6 +664,20 @@ export async function createHubApp ({
 			if (
 				body.operation.arguments.condition != null
 				&& !hasOnlyKeys(body.operation.arguments.condition, new Set(["name", "source"]))
+			) return reply.code(400).send({error: "INVALID_REQUEST"});
+			// Effect-group contents are server-defined: the client names a curated group and nothing else.
+			const effectGroup = body.operation.version === 2 ? body.operation.arguments.group : null;
+			if (
+				effectGroup != null
+				&& (
+					!hasOnlyKeys(effectGroup, new Set(["kind", "ref"]))
+					|| (effectGroup.ref != null && !hasOnlyKeys(effectGroup.ref, new Set(["name", "source"])))
+				)
+			) return reply.code(400).send({error: "INVALID_REQUEST"});
+			if (
+				body.operation.version === 2
+				&& body.operation.arguments.choice != null
+				&& !hasOnlyKeys(body.operation.arguments.choice, new Set(["castLevel"]))
 			) return reply.code(400).send({error: "INVALID_REQUEST"});
 		}
 	};
@@ -823,6 +840,7 @@ export async function createHubApp ({
 			...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
 		],
 		authProviders: providerRegistry.getPublicMetadata(),
+		effectGroups: getEffectGroupCapability(),
 	}));
 
 	app.post("/api/auth/invite-contexts", {
@@ -1869,11 +1887,9 @@ export async function createHubApp ({
 		}).then(page => {
 			if (
 				request.headers["x-hub-protocol-version"] !== HUB_PROTOCOL_7_VERSION
-				&& page.events.some(event => event.type === "character.operation.applied"
-					&& event.payload?.operation?.version === 2
-					&& event.payload.operation.kind?.startsWith("named_modifier."))
+				&& page.events.some(isProtocol7OperationEvent)
 			) {
-				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier history.`, {status: 426});
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier and effect history.`, {status: 426});
 			}
 			return page;
 		});
@@ -2259,6 +2275,7 @@ export async function createHubApp ({
 									"hp.damage", "hp.heal", "condition.add", "condition.remove",
 									"spell_slot.spend", "spell_slot.restore",
 									"named_modifier.add", "named_modifier.update", "named_modifier.remove",
+									"effect_group.apply", "effect_group.remove",
 								],
 							},
 							version: {type: "integer", enum: [1, 2]},
@@ -2371,6 +2388,42 @@ export async function createHubApp ({
 									},
 								},
 							},
+							{
+								properties: {
+									kind: {type: "string", enum: ["effect_group.apply", "effect_group.remove"]},
+									version: {type: "integer", const: 2},
+									arguments: {
+										type: "object",
+										required: ["group", "mechanicsVersion"],
+										additionalProperties: false,
+										properties: {
+											group: {
+												type: "object",
+												required: ["kind", "ref"],
+												additionalProperties: false,
+												properties: {
+													kind: {type: "string", enum: EFFECT_GROUP_KINDS},
+													ref: {
+														type: "object",
+														required: ["name", "source"],
+														additionalProperties: false,
+														properties: {
+															name: {type: "string", minLength: 1, maxLength: 100},
+															source: {type: "string", minLength: 1, maxLength: 30},
+														},
+													},
+												},
+											},
+											mechanicsVersion: {type: "string", const: EFFECT_GROUP_MECHANICS_VERSION},
+											choice: {
+												type: "object",
+												additionalProperties: false,
+												properties: {castLevel: {type: "integer", minimum: 1, maximum: 9}},
+											},
+										},
+									},
+								},
+							},
 						],
 					},
 					sourceCharacterId: {type: "string", format: "uuid"},
@@ -2424,8 +2477,8 @@ export async function createHubApp ({
 	}, async (request, reply) => {
 		reply.header("Cache-Control", "no-store");
 		if (request.body.operation?.version === 2) {
-			const isNamedModifier = request.body.operation.kind?.startsWith("named_modifier.");
-			const requiredProtocolVersion = isNamedModifier ? HUB_PROTOCOL_7_VERSION : HUB_PROTOCOL_6_VERSION;
+			const isProtocol7Operation = isProtocol7OperationKind(request.body.operation.kind);
+			const requiredProtocolVersion = isProtocol7Operation ? HUB_PROTOCOL_7_VERSION : HUB_PROTOCOL_6_VERSION;
 			if (request.headers["x-hub-protocol-version"] !== requiredProtocolVersion) {
 				return reply.code(426).send({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: requiredProtocolVersion});
 			}

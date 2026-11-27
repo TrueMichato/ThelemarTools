@@ -17,7 +17,21 @@ const modifierDeclarations = getSourceBetween(
 	"\tlet namedModifierActionsAvailable = false;",
 );
 
-function createSubmission ({refreshError = null, changed = true, isRefreshCurrent = true, type = "damage", modifierCapability = true} = {}) {
+const EFFECT_GROUP_CAPABILITY = {
+	mechanicsVersion: "hub-effect-mechanics-v1",
+	groups: [{kind: "disease", name: "Filth Fever", source: "PHB", key: "disease:filth fever|phb"}],
+};
+
+function createSubmission ({
+	refreshError = null,
+	changed = true,
+	isRefreshCurrent = true,
+	type = "damage",
+	modifierCapability = true,
+	effectGroupCapability = EFFECT_GROUP_CAPABILITY,
+	activeEffectGroupKeys = [],
+	condition = null,
+} = {}) {
 	const control = (id, value, type = "text", checked = false) => ({id, value, type, checked, disabled: false});
 	const formControls = [
 		control("campaign-action-type", type, "select-one"),
@@ -25,7 +39,7 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		control("campaign-action-value", "3", "number"),
 		control("campaign-action-value-label", "Damage amount"),
 		control("campaign-action-condition-field", ""),
-		control("campaign-action-condition", "", "select-one"),
+		control("campaign-action-condition", condition ? "condition-uid" : "", "select-one"),
 		control("campaign-action-slot-fields", ""),
 		control("campaign-action-slot-level", "1", "select-one"),
 		control("campaign-action-slot-amount", "1", "number"),
@@ -33,6 +47,8 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		control("campaign-action-modifier-target-field", ""),
 		control("campaign-action-modifier-target", "modifier-1", "select-one"),
 		control("campaign-action-modifier-details", ""),
+		control("campaign-action-effect-group-field", ""),
+		control("campaign-action-effect-group", "disease:filth fever|phb", "select-one"),
 		control("campaign-action-modifier-name", "DM blessing"),
 		control("campaign-action-modifier-type", "skill:arcana", "select-one"),
 		control("campaign-action-modifier-value", "2", "number"),
@@ -75,7 +91,10 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		captureProjectionAuthorization: () => () => isCurrent,
 		setFormStatus: jest.fn(),
 		pRunFormMutation: ({fnMutate}) => fnMutate("synthetic-command"),
-		conditionCatalogByUid: new Map(),
+		conditionCatalogByUid: new Map(condition ? [["condition-uid", condition]] : []),
+		effectGroupCapability,
+		getActiveTargetEffectGroupKeys: () => new Set(activeEffectGroupKeys),
+		getErrorMessage: error => error.message,
 		api: {pCreateStructuredAction: jest.fn().mockResolvedValue({operation: {changed}})},
 		campaign: {},
 		campaignId: "synthetic-campaign",
@@ -299,6 +318,50 @@ describe("Campaign DM effect post-commit refresh", () => {
 				version: 2,
 				arguments: expectedArguments,
 			},
+		}));
+	});
+
+	it.each([
+		["effect_group_apply", "effect_group.apply"],
+		["effect_group_remove", "effect_group.remove"],
+	])("submits only a curated group reference for %s, never its contents", async (type, kind) => {
+		const fixture = createSubmission({type});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).toHaveBeenCalledWith({
+			campaignId: "synthetic-campaign",
+			targetCharacterId: "synthetic-target",
+			idempotencyKey: "synthetic-command",
+			operation: {
+				kind,
+				version: 2,
+				arguments: {
+					group: {kind: "disease", ref: {name: "Filth Fever", source: "PHB"}},
+					mechanicsVersion: "hub-effect-mechanics-v1",
+				},
+			},
+		});
+	});
+
+	it("refuses a curated effect the server did not advertise", async () => {
+		const fixture = createSubmission({type: "effect_group_apply", effectGroupCapability: null});
+		await fixture.submit();
+		expect(fixture.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
+	});
+
+	it("routes removal of a disease marker with linked effects to Remove curated effect", async () => {
+		const condition = {name: "Filth Fever", source: "PHB"};
+		const linked = createSubmission({type: "condition_remove", condition, activeEffectGroupKeys: ["disease:filth fever|phb"]});
+		await linked.submit();
+		expect(linked.context.api.pCreateStructuredAction).not.toHaveBeenCalled();
+		expect(linked.context.setFormStatus).toHaveBeenCalledWith(expect.objectContaining({
+			message: expect.stringContaining("use Remove curated effect"),
+			isError: true,
+		}));
+
+		const unlinked = createSubmission({type: "condition_remove", condition});
+		await unlinked.submit();
+		expect(unlinked.context.api.pCreateStructuredAction).toHaveBeenCalledWith(expect.objectContaining({
+			operation: {kind: "condition.remove", version: 1, arguments: {condition}},
 		}));
 	});
 

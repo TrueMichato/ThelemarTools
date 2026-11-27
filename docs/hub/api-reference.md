@@ -403,6 +403,19 @@ A non-walk speed bonus also requires the target character to already have that m
 does not grant flight, swimming, climbing, or burrowing speed. Update validation checks these combinations
 against the modifier's merged current fields, not only the submitted patch. Add identity is server-generated
 from the operation identity.
+
+The same capability and protocol 7 cover curated effect groups (ADR 0023 amendment). `/api/meta` lists the
+server's closed table under `effectGroups: {mechanicsVersion, groups: [{kind, name, source, key}]}`. DMs/co-DMs
+apply one with
+`{"kind":"effect_group.apply","version":2,"arguments":{"group":{"kind":"disease","ref":{"name":"Filth Fever","source":"PHB"}},"mechanicsVersion":"hub-effect-mechanics-v1"}}`
+and remove it with `effect_group.remove` and the same `{group, mechanicsVersion}`. The server expands the row
+into the disease marker plus linked named modifiers (ids `<operationId>:<n>`); `modifiers`, `marker`, `choice`
+and other derived fields cannot be submitted (`400`). An uncurated row returns `422
+OPERATION_EFFECT_UNSUPPORTED`; a `mechanicsVersion` other than the advertised one is rejected by the schema
+(`400`). Re-applying the same group is an accepted no-op, and removal removes
+the marker and all linked members atomically. `named_modifier.update/remove` on a linked member returns `403
+OPERATION_MODIFIER_GROUPED`, and a version-1 `condition.remove` of a disease marker with linked members returns
+`409 OPERATION_EFFECT_GROUP_LINKED`.
 Update/remove can address only manual modifiers, never feature- or item-sourced grants. Conditional descriptions
 remain opt-in for each roll; duration remains display metadata and does not create a timer. Existing stacking
 and calculation behavior is preserved. Capability absence disables these controls on older servers.

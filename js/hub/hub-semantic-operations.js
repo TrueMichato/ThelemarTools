@@ -1,6 +1,7 @@
 import {HubStoreError} from "./hub-store-error.js";
 import {getHealedHp, resolveApplicableMaxHp} from "./hub-semantic-hp.js";
 import {stripCarryAuthority} from "./hub-carry-authority.js";
+import {expandEffectGroup, getStableEffectJson, resolveEffectGroup} from "./hub-effect-groups.js";
 
 // The pure, versioned semantic-operation catalog from ADR 0012. Shared verbatim between the Hub server
 // (`server/src/hub-actions.js` re-exports these) and the Character Sheet, so damage/heal/condition/spell-slot
@@ -20,6 +21,8 @@ export const SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([
 	"named_modifier.add",
 	"named_modifier.update",
 	"named_modifier.remove",
+	"effect_group.apply",
+	"effect_group.remove",
 ]);
 export const SEMANTIC_MODIFIER_PROTOCOL_MARKER = "_hubNamedModifierProtocolVersion";
 
@@ -74,6 +77,21 @@ export function isSupportedSemanticOperation ({kind, version} = {}) {
 		: version === SEMANTIC_MODIFIER_OPERATION_VERSION
 			? SEMANTIC_MODIFIER_OPERATION_KINDS.includes(kind)
 			: false;
+}
+
+/**
+ * The one protocol-7 fence predicate. Every history, realtime, redaction and admission fence must call this rather
+ * than matching a kind prefix, so a new version-2 kind cannot reach a protocol-6 reader through a missed site.
+ */
+export function isProtocol7OperationKind (kind) {
+	return SEMANTIC_MODIFIER_OPERATION_KINDS.includes(kind);
+}
+
+export function isProtocol7OperationEvent (event) {
+	const operation = event?.payload?.operation;
+	return (event?.type ?? event?.event_type) === "character.operation.applied"
+		&& operation?.version === SEMANTIC_MODIFIER_OPERATION_VERSION
+		&& isProtocol7OperationKind(operation.kind);
 }
 
 export function isKnownSemanticOperationKind (kind) {
@@ -360,6 +378,94 @@ function applyNamedModifierWithSheetState (data, operation) {
 	return stripCarryAuthority(result);
 }
 
+function normalizeEffectGroupModifier (raw) {
+	const modifier = normalizeManualModifierFields(raw);
+	validateModifierTargetFields(modifier);
+	return modifier;
+}
+
+function getSheetStateClass () {
+	const CharacterSheetState = globalThis.CharacterSheetState;
+	if (typeof CharacterSheetState !== "function") {
+		throw new HubStoreError("OPERATION_MECHANICS_UNAVAILABLE", `Character Sheet modifier mechanics are unavailable.`, {status: 503});
+	}
+	return CharacterSheetState;
+}
+
+function getEffectGroupMembers (data, key) {
+	return (Array.isArray(data.namedModifiers) ? data.namedModifiers : []).filter(modifier => modifier?.effectGroup?.key === key);
+}
+
+function writeBackEffectGroupState (data, state) {
+	const serialized = state.toJson();
+	const namedModifiers = structuredClone(serialized.namedModifiers);
+	const hasModifierChange = JSON.stringify(namedModifiers) !== JSON.stringify(data.namedModifiers || []);
+	return stripCarryAuthority({
+		...data,
+		...(hasModifierChange ? {[SEMANTIC_MODIFIER_PROTOCOL_MARKER]: SEMANTIC_MODIFIER_OPERATION_VERSION} : {}),
+		namedModifiers,
+		hp: {
+			...data.hp,
+			current: serialized.hp.current,
+			max: serialized.hp.max,
+			temp: serialized.hp.temp,
+			effectiveMax: serialized.hp.effectiveMax,
+		},
+	});
+}
+
+// One group key exists at most once: the same disease twice, or Bless from two casters, is a no-op. Every member
+// and the marker are added together or, on any conflict, the whole transform throws and the copy is discarded.
+function applyEffectGroupWithSheetState (data, operation) {
+	const CharacterSheetState = getSheetStateClass();
+	const {group, marker, modifiers, hpCurrentDelta} = operation.arguments;
+	if (getEffectGroupMembers(data, group.key).length) return data;
+	const state = new CharacterSheetState();
+	state.loadFromJson(JSON.stringify(data));
+	for (const modifier of modifiers) {
+		if (state.addNamedModifier(modifier) !== modifier.id) {
+			throw new HubStoreError("OPERATION_MODIFIER_ID_CONFLICT", `Modifier identity already exists with different data.`, {status: 409});
+		}
+	}
+	if (hpCurrentDelta) {
+		state._data.hp.current = Math.min(Number(state._data.hp.current || 0) + hpCurrentDelta, state.getUnhalvedMaxHp());
+	}
+	const out = writeBackEffectGroupState(data, state);
+	if (marker) {
+		out.conditions = Array.isArray(out.conditions) ? out.conditions : [];
+		const identity = getConditionIdentity(marker);
+		if (!out.conditions.some(condition => getConditionIdentity(condition) === identity)) {
+			out.conditions.push(structuredClone(marker));
+		}
+	}
+	return out;
+}
+
+// Removes every linked member and the disease marker together. Members the owner already deleted locally are
+// tolerated, so removing an absent or partial group is idempotent.
+function removeEffectGroupWithSheetState (data, operation) {
+	const {group} = operation.arguments;
+	const members = getEffectGroupMembers(data, group.key);
+	let out = data;
+	if (members.length) {
+		const CharacterSheetState = getSheetStateClass();
+		const allModifiers = data.namedModifiers;
+		if (members.some(member => allModifiers.filter(modifier => modifier?.id === member.id).length !== 1)) {
+			throw new HubStoreError("OPERATION_MODIFIER_AMBIGUOUS", `Custom modifier identity is ambiguous.`, {status: 409});
+		}
+		const state = new CharacterSheetState();
+		state.loadFromJson(JSON.stringify(data));
+		for (const member of members) state.removeNamedModifier(member.id);
+		out = writeBackEffectGroupState(data, state);
+	}
+	if (group.kind === "disease" && Array.isArray(out.conditions)) {
+		const identity = getConditionIdentity(group.ref);
+		const conditions = out.conditions.filter(condition => getConditionIdentity(condition) !== identity);
+		if (conditions.length !== out.conditions.length) out = {...out, conditions};
+	}
+	return out;
+}
+
 // Conditions are stored by the Character Sheet as either `{name, source}` or a legacy bare string; both must
 // resolve to the same identity so a server-applied condition dedupes against a locally-stored legacy one.
 export function getConditionIdentity (value) {
@@ -442,6 +548,33 @@ export function normalizeSemanticOperation ({operationId = null, targetCharacter
 			assertOperationArguments(rawArguments, ["modifierId"]);
 			args = {modifierId: normalizeModifierId(rawArguments.modifierId)};
 			break;
+		case "effect_group.apply": {
+			assertOperationArguments(rawArguments, ["group", "mechanicsVersion", "choice", "marker", "modifiers", "hpCurrentDelta"]);
+			if (typeof operationId !== "string" || !operationId) {
+				throw new HubStoreError("OPERATION_INVALID", `Effect operation identity is required.`);
+			}
+			normalizeModifierId(operationId);
+			args = expandEffectGroup({
+				group: rawArguments.group,
+				choice: rawArguments.choice,
+				operationId,
+				mechanicsVersion: rawArguments.mechanicsVersion,
+				fnNormalizeModifier: normalizeEffectGroupModifier,
+			});
+			// Stored canonical arguments re-normalize during replay; anything else is a client trying to author contents.
+			for (const field of ["marker", "modifiers", "hpCurrentDelta"]) {
+				if (Object.hasOwn(rawArguments, field) && getStableEffectJson(rawArguments[field]) !== getStableEffectJson(args[field])) {
+					throw new HubStoreError("OPERATION_INVALID", `Effect group contents are server-defined.`);
+				}
+			}
+			break;
+		}
+		case "effect_group.remove": {
+			assertOperationArguments(rawArguments, ["group", "mechanicsVersion"]);
+			const {group} = resolveEffectGroup({group: rawArguments.group, mechanicsVersion: rawArguments.mechanicsVersion});
+			args = {group, mechanicsVersion: rawArguments.mechanicsVersion};
+			break;
+		}
 	}
 	return {
 		...(operationId == null ? {} : {operationId}),
@@ -527,6 +660,13 @@ export function applySemanticOperationWithResult ({data, operation}) {
 		}
 		case "condition.remove": {
 			const identity = getConditionIdentity(normalized.arguments.condition);
+			if (getEffectGroupMembers(out, `disease:${identity}`).length) {
+				throw new HubStoreError(
+					"OPERATION_EFFECT_GROUP_LINKED",
+					`This disease has linked effects. Remove the effect group instead.`,
+					{status: 409},
+				);
+			}
 			if (Array.isArray(out.conditions)) {
 				out.conditions = out.conditions.filter(condition => getConditionIdentity(condition) !== identity);
 			}
@@ -567,6 +707,9 @@ export function applySemanticOperationWithResult ({data, operation}) {
 				if (normalized.kind === "named_modifier.remove") break;
 				throw new HubStoreError("OPERATION_MODIFIER_NOT_FOUND", `Custom modifier was not found.`, {status: 409});
 			}
+			if (modifier.effectGroup != null) {
+				throw new HubStoreError("OPERATION_MODIFIER_GROUPED", `This modifier belongs to an effect group. Remove the effect group instead.`, {status: 403});
+			}
 			if (!isManualModifier(modifier)) {
 				throw new HubStoreError("OPERATION_MODIFIER_FORBIDDEN", `Feature and item modifiers cannot be changed by this action.`, {status: 403});
 			}
@@ -583,6 +726,12 @@ export function applySemanticOperationWithResult ({data, operation}) {
 			}
 			break;
 		}
+		case "effect_group.apply":
+			out = applyEffectGroupWithSheetState(out, normalized);
+			break;
+		case "effect_group.remove":
+			out = removeEffectGroupWithSheetState(out, normalized);
+			break;
 	}
 	return {data: out, changed: JSON.stringify(out) !== JSON.stringify(data)};
 }

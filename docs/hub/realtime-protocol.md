@@ -209,7 +209,7 @@ fail closed whenever the campaign advertises multi-target authority or its perma
 shows that a multi-target proposal was accepted. Ordinary 90-day workflow cleanup cannot reopen an older
 protocol lane.
 
-Direct `named_modifier.*` v2 operations require protocol 7. A protocol-6 socket keeps all prior lanes, but when
+Direct `named_modifier.*` and `effect_group.*` v2 operations require protocol 7. A protocol-6 socket keeps all prior lanes, but when
 an authorized event is a v2 named-modifier operation the server sends
 `{type:"protocol_update_required",protocolVersion:"7"}` and closes the socket; it never silently drops the
 operation envelope and advances replay coverage. Authorization-scoped HTTP history/document reads and owner

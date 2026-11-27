@@ -5570,6 +5570,11 @@ class CharacterSheetState {
 			this._data.namedModifiers = [];
 		}
 		this._data.namedModifiers.forEach(modifier => {
+			if (modifier && typeof modifier === "object" && Object.hasOwn(modifier, "effectGroup")) {
+				const effectGroup = CharacterSheetState._sanitizeNamedModifierEffectGroup(modifier.effectGroup);
+				if (effectGroup) modifier.effectGroup = effectGroup;
+				else delete modifier.effectGroup;
+			}
 			if (!modifier?.derivedSkill) return;
 			const normalized = this._normalizeDerivedSkillDescriptor(modifier.type, modifier.derivedSkill);
 			if (normalized) modifier.derivedSkill = normalized;
@@ -53073,6 +53078,9 @@ class CharacterSheetState {
 		// reduction: Heavy Armor Master authors `["bludgeoning", "piercing", "slashing"]`
 		// and, without this line, reduced fire and psychic damage too.
 		if (modifier.damageTypes?.length) newModifier.damageTypes = [...modifier.damageTypes];
+		// Hub effect-group provenance (ADR 0023): members of one DM-applied disease or spell group.
+		const effectGroup = CharacterSheetState._sanitizeNamedModifierEffectGroup(modifier.effectGroup);
+		if (effectGroup) newModifier.effectGroup = effectGroup;
 
 		// Numeric modifier adjustments
 		if (modifier.perLevel) newModifier.perLevel = true;
@@ -53147,6 +53155,22 @@ class CharacterSheetState {
 		this._recalculateCustomModifiers();
 		this.recalculateHp();
 		return id;
+	}
+
+	/**
+	 * Hub effect-group provenance is four bounded strings in a fixed key order, so identical re-adds compare equal
+	 * even after PostgreSQL `jsonb` reorders the stored keys. Anything else is dropped (the modifier is ungrouped).
+	 * @param {*} value
+	 * @returns {?{key: string, kind: string, operationId: string, mechanicsVersion: string}}
+	 */
+	static _sanitizeNamedModifierEffectGroup (value) {
+		if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+		const out = {};
+		for (const field of ["key", "kind", "operationId", "mechanicsVersion"]) {
+			if (typeof value[field] !== "string" || !value[field] || value[field].length > 200) return null;
+			out[field] = value[field];
+		}
+		return out;
 	}
 
 	/**

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
-import {hasNamedModifierProtocolV2} from "../../js/hub/hub-semantic-operations.js";
+import {hasNamedModifierProtocolV2, isProtocol7OperationEvent} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
 import {getExpectedCarryBasis} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
@@ -1849,16 +1849,12 @@ export class MemoryHubStore {
 			|| this._events.some(event =>
 				event.aggregateType === "character"
 				&& event.aggregateId === character?.id
-				&& event.type === "character.operation.applied"
-				&& event.payload?.operation?.version === 2
-				&& event.payload.operation.kind?.startsWith("named_modifier."),
+				&& isProtocol7OperationEvent(event),
 			)
 			|| (character?.campaignId != null && this._getCampaignEvents(character.campaignId).some(event => (
 				event.aggregateType === "character"
 				&& event.aggregateId === character.id
-				&& event.type === "character.operation.applied"
-				&& event.payload?.operation?.version === 2
-				&& event.payload.operation.kind?.startsWith("named_modifier.")
+				&& isProtocol7OperationEvent(event)
 			)));
 	}
 
@@ -3741,11 +3737,7 @@ export class MemoryHubStore {
 	 */
 	redactEventForViewer ({event, accountId, role}) {
 		event = redactActorCommandEventForViewer({event, accountId});
-		if (
-			event.type === "character.operation.applied"
-			&& event.payload?.operation?.version === 2
-			&& event.payload.operation.kind?.startsWith("named_modifier.")
-		) {
+		if (isProtocol7OperationEvent(event)) {
 			const character = this._characters.get(event.aggregateId);
 			if (!character || (!["dm", "co_dm"].includes(role) && character.ownerAccountId !== accountId)) return null;
 			return {...event, visibleAccountIds: null, payload: copy(event.payload)};

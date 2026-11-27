@@ -1352,6 +1352,168 @@ describe("semantic character operations", () => {
 		expect(store._characters.get(characters.target.id).data.namedModifiers).toHaveLength(1);
 	});
 
+	it("applies and removes server-built disease effect groups with linked-member, role, protocol, and privacy fences", async () => {
+		const {campaign, dm, coDm, source, target, characters} = await setup();
+		const targetId = characters.target.id;
+		const postAction = (session, commandId, operation, protocolVersion = "7") => app.inject({
+			method: "POST",
+			url: `/api/campaigns/${campaign.id}/actions`,
+			headers: semanticHeaders(session, commandId, protocolVersion),
+			payload: {commandId, targetCharacterId: targetId, operation},
+		});
+		const filthFever = {kind: "disease", ref: {name: "Filth Fever", source: "PHB"}};
+		const getGroupOperation = (kind, group = filthFever, extra = {}) => ({
+			kind,
+			version: 2,
+			arguments: {group, mechanicsVersion: "hub-effect-mechanics-v1", ...extra},
+		});
+		const getTarget = () => store._characters.get(targetId).data;
+
+		const metadata = (await app.inject({method: "GET", url: "/api/meta"})).json();
+		expect(metadata.effectGroups.mechanicsVersion).toBe("hub-effect-mechanics-v1");
+		expect(metadata.effectGroups.groups).toEqual(expect.arrayContaining([
+			{kind: "disease", name: "Filth Fever", source: "PHB", key: "disease:filth fever|phb"},
+		]));
+		expect(JSON.stringify(metadata.effectGroups)).not.toContain("modifiers");
+
+		const playerDenied = await postAction(target.session, crypto.randomUUID(), getGroupOperation("effect_group.apply"));
+		expect(playerDenied.statusCode).toBe(403);
+		expect(playerDenied.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		const oldProtocol = await postAction(dm, crypto.randomUUID(), getGroupOperation("effect_group.apply"), "6");
+		expect(oldProtocol.statusCode).toBe(426);
+		expect(oldProtocol.json()).toEqual({error: "PROTOCOL_UPDATE_REQUIRED", protocolVersion: "7"});
+		for (const extra of [
+			{modifiers: [{id: "client", name: "Forged", type: "ac", value: 10, note: "", enabled: true}]},
+			{marker: {name: "Filth Fever", source: "PHB"}},
+			{hpCurrentDelta: 5},
+			{choice: {castLevel: 3, bonus: 1}},
+		]) {
+			const forged = await postAction(dm, crypto.randomUUID(), getGroupOperation("effect_group.apply", filthFever, extra));
+			expect(forged.statusCode).toBe(400);
+		}
+		const unknownGroup = await postAction(dm, crypto.randomUUID(), getGroupOperation("effect_group.apply", {kind: "disease", ref: {name: "Cackle Fever", source: "DMG"}}));
+		expect(unknownGroup.statusCode).toBe(422);
+		expect(getTarget().namedModifiers).toBeUndefined();
+		expect(getTarget().conditions).toEqual([]);
+
+		const applyCommandId = crypto.randomUUID();
+		const applied = await postAction(dm, applyCommandId, getGroupOperation("effect_group.apply"));
+		expect(applied.statusCode).toBe(201);
+		const operationId = applied.json().operation.operationId;
+		expect(getTarget().conditions).toEqual([{name: "Filth Fever", source: "PHB"}]);
+		expect(getTarget().namedModifiers).toHaveLength(2);
+		for (const [ix, modifier] of getTarget().namedModifiers.entries()) {
+			expect(modifier).toMatchObject({
+				id: `${operationId}:${ix + 1}`,
+				disadvantage: true,
+				effectGroup: {kind: "disease", key: "disease:filth fever|phb", operationId},
+			});
+		}
+		const storedOperation = store._semanticOperations.get(operationId);
+		expect(storedOperation.arguments.modifiers.map(modifier => modifier.id)).toEqual([`${operationId}:1`, `${operationId}:2`]);
+		const appliedEvent = store._events.find(event => event.id === applied.json().eventIds[0]);
+		expect(appliedEvent.visibleAccountIds).toEqual(expect.arrayContaining([dm.account.id, target.session.account.id]));
+		expect(appliedEvent.visibleAccountIds).not.toContain(source.session.account.id);
+
+		const exactReplay = await postAction(dm, applyCommandId, getGroupOperation("effect_group.apply"));
+		expect(exactReplay.json()).toEqual(applied.json());
+		const duplicate = await postAction(coDm.session, crypto.randomUUID(), getGroupOperation("effect_group.apply"));
+		expect(duplicate.statusCode).toBe(201);
+		expect(duplicate.json().operation.changed).toBe(false);
+		expect(getTarget().namedModifiers).toHaveLength(2);
+		expect(getTarget().conditions).toHaveLength(1);
+
+		const revisionBeforeMemberEdits = store._characters.get(targetId).revision;
+		for (const operation of [
+			{kind: "named_modifier.update", version: 2, arguments: {modifierId: `${operationId}:1`, updates: {value: 3}}},
+			{kind: "named_modifier.remove", version: 2, arguments: {modifierId: `${operationId}:2`}},
+		]) {
+			const grouped = await postAction(dm, crypto.randomUUID(), operation);
+			expect(grouped.statusCode).toBe(403);
+			expect(grouped.json()).toMatchObject({error: "OPERATION_MODIFIER_GROUPED"});
+		}
+		const orphan = await postAction(dm, crypto.randomUUID(), {kind: "condition.remove", version: 1, arguments: {condition: {name: "Filth Fever", source: "PHB"}}});
+		expect(orphan.statusCode).toBe(409);
+		expect(orphan.json()).toMatchObject({error: "OPERATION_EFFECT_GROUP_LINKED"});
+		expect(store._characters.get(targetId).revision).toBe(revisionBeforeMemberEdits);
+		expect(getTarget().conditions).toHaveLength(1);
+
+		// A v1 marker added before the group is adopted rather than duplicated, and an unlinked marker still removes through v1.
+		const mindfire = {name: "Mindfire", source: "PHB"};
+		expect((await postAction(dm, crypto.randomUUID(), {kind: "condition.add", version: 1, arguments: {condition: mindfire}})).statusCode).toBe(201);
+		const adopted = await postAction(dm, crypto.randomUUID(), getGroupOperation("effect_group.apply", {kind: "disease", ref: mindfire}));
+		expect(adopted.statusCode).toBe(201);
+		expect(getTarget().conditions.filter(condition => condition.name === "Mindfire")).toHaveLength(1);
+		const seizure = {name: "Seizure", source: "PHB"};
+		expect((await postAction(dm, crypto.randomUUID(), {kind: "condition.add", version: 1, arguments: {condition: seizure}})).statusCode).toBe(201);
+		expect((await postAction(dm, crypto.randomUUID(), {kind: "condition.remove", version: 1, arguments: {condition: seizure}})).statusCode).toBe(201);
+
+		const realtime = new HubRealtime({store});
+		const pResyncAs = async ({session, membership, role, protocolVersion = "7"}) => {
+			const socket = new MemoryRealtimeSocket();
+			realtime.addConnection({
+				socket,
+				account: {id: session.account.id, displayName: session.account.displayName},
+				session: {id: getActiveMemorySessionId(session.account.id)},
+				membership: {id: membership.id, role},
+				campaignId: campaign.id,
+				protocolVersion,
+			});
+			socket.emit("message", Buffer.from(JSON.stringify({type: "resync", afterSequence: 0})));
+			for (let attempt = 0; attempt < 50 && !socket.sent.some(message => message.type === "resync") && !socket.closed.length; attempt++) {
+				await new Promise(resolve => setTimeout(resolve, 5));
+			}
+			const sent = [...socket.sent];
+			if (socket.readyState === 1) socket.close(1000, "test complete");
+			return {closed: socket.closed, text: JSON.stringify(sent)};
+		};
+		for (const session of [target.session, dm, coDm.session]) {
+			const response = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`, headers: readHeaders(session, "6")});
+			expect(response.statusCode).toBe(426);
+			const ownerTyped = await app.inject({method: "GET", url: `/api/characters/${targetId}`, headers: readHeaders(session, "6")});
+			expect(ownerTyped.statusCode).toBe(426);
+		}
+		const oldSocket = await pResyncAs({session: target.session, membership: {id: crypto.randomUUID()}, role: "player", protocolVersion: "6"});
+		expect(oldSocket.closed[0]?.reason).toBe("Protocol update required");
+		const ownerEvents = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`, headers: readHeaders(target.session, "7")});
+		expect(ownerEvents.body).toContain("effect_group.apply");
+		for (const protocolVersion of ["6", "7"]) {
+			const peerEvents = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/events?afterSequence=0`, headers: readHeaders(source.session, protocolVersion)});
+			expect(peerEvents.statusCode).toBe(200);
+			expect(peerEvents.body).not.toContain("effect_group.");
+			expect(peerEvents.body).not.toContain("Filth Fever");
+			const peerProjection = await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/character-projections`, headers: readHeaders(source.session, protocolVersion)});
+			expect(peerProjection.statusCode).toBe(200);
+			expect(peerProjection.body).not.toContain("effectGroup");
+		}
+		const peerSocket = await pResyncAs({session: source.session, membership: source.membership, role: "player"});
+		expect(peerSocket.text).not.toContain("effect_group.");
+		expect(peerSocket.text).not.toContain("Filth Fever");
+
+		const removeCommandId = crypto.randomUUID();
+		const removeOperation = getGroupOperation("effect_group.remove");
+		const removed = await postAction(coDm.session, removeCommandId, removeOperation);
+		expect(removed.statusCode).toBe(201);
+		expect(getTarget().conditions.map(condition => condition.name)).toEqual(["Mindfire"]);
+		expect(getTarget().namedModifiers.every(modifier => modifier.effectGroup.key === "disease:mindfire|phb")).toBe(true);
+		const removedAgain = await postAction(dm, crypto.randomUUID(), removeOperation);
+		expect(removedAgain.statusCode).toBe(201);
+		expect(removedAgain.json().operation.changed).toBe(false);
+
+		await store.pChangeMemberRole({
+			accountId: dm.account.id,
+			campaignId: campaign.id,
+			membershipId: coDm.membership.id,
+			role: "player",
+			idempotencyKey: `effect-demote-${crypto.randomUUID()}`,
+		});
+		const eventCountBeforeRetry = store._events.length;
+		const deniedRetry = await postAction(coDm.session, removeCommandId, removeOperation);
+		expect(deniedRetry.statusCode).toBe(403);
+		expect(deniedRetry.json()).toEqual({error: "OPERATION_FORBIDDEN"});
+		expect(store._events).toHaveLength(eventCountBeforeRetry);
+	});
+
 	it("shapes named-modifier exact retries and event replay by current role after demotion, re-promotion, and owner removal", async () => {
 		const {campaign, dm, coDm, source, target, characters} = await setup();
 		const privateNote = "Co-DM private modifier note";

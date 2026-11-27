@@ -1,3 +1,4 @@
+import {isProtocol7OperationEvent} from "../../js/hub/hub-semantic-operations.js";
 import {canViewEvent} from "./projections.js";
 
 function sendJson (socket, message) {
@@ -30,9 +31,7 @@ export function requiresHubProtocol6Event (event) {
 }
 
 export function requiresHubProtocol7Event (event) {
-	return event?.type === "character.operation.applied"
-		&& event.payload?.operation?.version === 2
-		&& event.payload.operation.kind?.startsWith("named_modifier.");
+	return isProtocol7OperationEvent(event);
 }
 
 function isMessageRateLimitExceeded ({connection, isReplayContinuation = false}) {

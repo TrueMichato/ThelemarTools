@@ -73,6 +73,18 @@ export function getPendingEffectPresentation ({
 export function getAppliedEffectNotice ({operation, changed = true, beforeData = null, afterData = null}) {
 	if (!operation?.operationId) return null;
 	const args = operation.arguments || {};
+	if (operation.version === 2 && ["effect_group.apply", "effect_group.remove"].includes(operation.kind)) {
+		const kind = args.group?.kind === "spell" ? "spell" : "disease";
+		const label = `${_getLabel(args.group?.ref?.name, "Campaign effect")} (${kind})`;
+		const isApply = operation.kind === "effect_group.apply";
+		if (changed === false) {
+			return {
+				id: operation.operationId,
+				message: `Campaign effect update applied; ${label} was ${isApply ? "already active" : "not active"}.`,
+			};
+		}
+		return {id: operation.operationId, message: `${label} ${isApply ? "applied" : "removed"} by the DM.`};
+	}
 	if (operation.version === 2) {
 		if (!["named_modifier.add", "named_modifier.update", "named_modifier.remove"].includes(operation.kind)) return null;
 		const modifierId = operation.kind === "named_modifier.add"

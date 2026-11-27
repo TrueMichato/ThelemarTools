@@ -828,7 +828,10 @@ exact-command replay, exposing v2 named-modifier events to peers, widening the c
 dropping the unknown-field rejection, editing a feature-backed modifier, and admitting v2 named modifiers on
 protocol 6. The existing fresh-write role control is pinned to its original call site because the replay recheck
 duplicates its guard text. The multi-target `protocol-5-admitted` control now targets the shared protocol-6/7
-predicate.
+predicate. The effect-group amendment adds seven controls: accepting client-authored group contents, removing
+only one linked member, allowing individual edits of a linked member, letting a version-1 marker removal orphan
+linked members, narrowing the protocol-7 predicate back to `named_modifier.*`, and skipping the DM/co-DM role
+on a fresh write or an exact-command replay of an effect group.
 
 Wave A3 server authority is covered by `HubMultiTargetOperations.test.js`,
 `HubMultiTargetOperationsPostgres.test.js`, migration/role/rollback suites, route/WebSocket protocol tests, and

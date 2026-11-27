@@ -1,6 +1,6 @@
 # ADR 0023: typed direct named-modifier operations
 
-Status: Accepted bounded product and storage contract; schema authored, not applied; predecessor compatibility and operator review pending
+Status: Accepted bounded product and storage contract, amended (unreleased) with curated effect groups; schema authored, not applied; predecessor compatibility and operator review pending
 - **Date:** 2026-10-15
 - **Owner:** Campaign Hub maintainers
 
@@ -48,6 +48,69 @@ change a frozen contract.
   without the capability or current protocol fails with an actionable update-required response and retains
   unrelated local work.
 
+## Curated effect groups (amendment, unreleased)
+
+This amendment keeps the same operation version 2, protocol 7, capability, and migration 0016 (amended in place
+before any application). It adds two more closed direct kinds, `effect_group.apply` and `effect_group.remove`,
+to `SEMANTIC_MODIFIER_OPERATION_KINDS`; the release helper and the protocol-7 fences read that one list.
+
+- **Server-built contents.** `js/hub/hub-effect-groups.js` holds a closed, versioned table
+  (`mechanicsVersion` `hub-effect-mechanics-v1`). A DM submits only `{group: {kind, ref: {name, source}},
+  mechanicsVersion}`. The shared normalizer expands the row into a disease marker and typed named modifiers
+  using the ordinary named-modifier normalizer, so a group can express nothing `named_modifier.add` cannot.
+  Member ids are `<operationId>:<n>` and each member carries `effectGroup {key, kind, operationId,
+  mechanicsVersion}`. A submission that includes `modifiers`, `marker`, `hpCurrentDelta`, `choice` or a `key`
+  different from the server expansion is rejected (`400` at the BFF schema, `OPERATION_INVALID` in the
+  normalizer). Stored rows are re-normalized and must stable-equal a fresh expansion, so a forged or stale row
+  fails closed. Unknown rows return `422 OPERATION_EFFECT_UNSUPPORTED`. The BFF schema admits only the server's
+  current mechanics version (`400` otherwise); the shared normalizer reports any other unknown version as
+  `409 OPERATION_MECHANICS_VERSION_MISMATCH`. Changing a row requires a new mechanics version, and older tables
+  must stay readable for replay.
+- **Diseases.** The table curates the six PHB diseases whose mechanical effects map to existing Sheet
+  consumers: Blinding Sickness, Filth Fever, Flesh Rot, Mindfire, Seizure, and Slimy Doom. Each becomes the
+  existing v1 disease marker (`conditions[]`) plus disadvantage modifiers on the matching checks/saves. Prose the
+  Sheet cannot compute (blindness, vulnerability, confusion, stun-on-damage, Str/Dex attack disadvantage) stays
+  in each member's note for the table to adjudicate.
+- **Apply.** The marker and every member are added in one canonical write or not at all. Applying a group whose
+  key already has members is an accepted no-op (`changed:false`; as for every direct operation the ordering
+  revision/watermark still advances). An existing v1 marker for the same disease is adopted rather than
+  duplicated. A member id collision with different data aborts the whole apply with
+  `409 OPERATION_MODIFIER_ID_CONFLICT`.
+- **Remove.** `effect_group.remove {group, mechanicsVersion}` removes every linked member and the marker
+  atomically. Members the owner already removed locally are tolerated; removing an absent group is a no-op.
+- **Member immutability.** `named_modifier.update` and `named_modifier.remove` on a member with `effectGroup`
+  return `403 OPERATION_MODIFIER_GROUPED`; the DM uses `effect_group.remove`.
+- **Version-1 orphan decision.** A v1 `condition.remove` of a disease marker that still has linked members is
+  **rejected** with `409 OPERATION_EFFECT_GROUP_LINKED` ("remove the curated effect instead"). We chose
+  rejection over atomic removal through the v1 kind because the v1 catalog is frozen and visible to protocol-6
+  clients: letting a v1 operation silently mutate `namedModifiers` would change its accepted meaning and would
+  produce a protocol-6-readable event with v2-only effects. Linked state can only exist after a v2 operation, so
+  no pre-amendment v1 history changes meaning. A disease marker without linked members still removes through v1
+  exactly as before. The DM UI pre-checks the projection and routes the DM to "Remove curated effect".
+- **Fences and privacy.** One shared predicate (`isProtocol7OperationKind`/`isProtocol7OperationEvent`) replaces
+  the former `named_modifier.*` prefix checks in the BFF admission gate, history/document reads, WebSocket
+  delivery, Memory and PostgreSQL event redaction, and the PostgreSQL protocol-7 history query. The applied event
+  keeps the existing explicit owner/DM/actor recipients; ordinary peers receive no event, and the peer
+  projection exposes no `effectGroup`, member ids or modifier contents. The disease marker remains an ordinary
+  condition and is shared exactly as any v1 condition already is. The owner receives an operation notice naming
+  the disease. Exact-command replay re-checks the current DM/co-DM role before returning the original outcome.
+- **Sheet.** `CharacterSheetState` persists `effectGroup` on named modifiers, sanitizes it on load, and drops
+  malformed provenance rather than trusting it. Saves without the field load unchanged.
+- **Constraint.** Migration 0016 admits the two kinds only at version 2, direct-only. `effect_group.apply`
+  requires `group`, `mechanicsVersion` and 1–6 `modifiers` whose `effectGroup.operationId` equals the row id,
+  whose key equals the group key, and whose ids are prefixed by the row id; disease rows require
+  `marker = group.ref`. Curated-table membership itself is enforced by the shared normalizer, not SQL.
+
+### Not in this slice
+
+- Exhaustion-based diseases (Cackle Fever, Sewer Plague) and DMG Sight Rot; they return `422` until exhaustion
+  and healing-item semantics are typed.
+- Player-cast peer or multi-target templates for any effect group (design Slice B), which would collide with the
+  Group-1 lane on `PRODUCTION_TEMPLATES` and the peer-targeting UI.
+- Bardic Inspiration (the Sheet has no recipient-held die), Heroism per-turn temporary HP, Inspiring Leader as a
+  peer action, a caster-ends-concentration operation, native-buff deduplication, and a Sheet badge/collapse UI
+  for grouped modifiers.
+
 ## Protocol and read compatibility
 
 The capability is `character.named_modifier_actions.v2`; v2 submissions require Hub protocol 7. Protocol 6
@@ -82,7 +145,7 @@ previousAppCompatible approval, migration-role review, and rollback/operator app
 ## Schema and compatibility
 
 Migration `0016_named_modifier_semantic_operations.sql` replaces the v1-only semantic-operation version check
-with a constraint that admits v1 unchanged or only valid applied direct named-modifier v2 rows. It does not edit
+with a constraint that admits v1 unchanged or only valid applied direct named-modifier and effect-group v2 rows. It does not edit
 an applied migration, relabel v2 records as v1, or change peer/multi-target records. The migration is additive
 at the schema-contract level but is marked `previousAppCompatible: false`: no exact predecessor binary/history
 readback or runtime-role compatibility evidence has established rollback safety for persisted v2 rows.
@@ -102,5 +165,5 @@ parity. Memory-store tests do not establish PostgreSQL constraint behavior; disp
 old/new protocol compatibility, multi-user browser convergence, mutation coverage, and operational review
 remain separate verification gates.
 
-This ADR approves only the named-modifier vertical. It does not complete the broader typed-DM programme or
+This ADR approves only the named-modifier vertical and its curated, DM-direct effect groups. It does not complete the broader typed-DM programme or
 authorize applying the migration.

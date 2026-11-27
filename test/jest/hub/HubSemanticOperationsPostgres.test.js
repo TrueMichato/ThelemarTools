@@ -2493,6 +2493,161 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 		});
 	});
 
+	test("applies server-built effect groups atomically with linked-member fences, constraint, and replay authority", async () => {
+		campaign = (await store.pCreateCampaign({
+			accountId: dm.id,
+			name: `Effect group PostgreSQL ${crypto.randomUUID()}`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		coDmMembership = await pJoinCampaign({account: coDm, role: "co_dm"});
+		await pJoinCampaign({account: targetOwner});
+		await pJoinCampaign({account: sourceOwner, campaignId: campaign.id});
+		const directTarget = (await store.pCreateCharacter({
+			accountId: targetOwner.id,
+			campaignId: campaign.id,
+			data: {...getCharacterData({name: "Effect group target"}), conditions: []},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const makeInput = ({actor, session, commandId = crypto.randomUUID(), operation}) => ({
+			accountId: actor.id,
+			sessionId: session.id,
+			campaignId: campaign.id,
+			commandId,
+			targetCharacterId: directTarget.id,
+			operation,
+			idempotencyKey: getIdempotency(commandId, {commandId, targetCharacterId: directTarget.id, operation}),
+		});
+		const filthFever = {kind: "disease", ref: {name: "Filth Fever", source: "PHB"}};
+		const getGroupOperation = (kind, group = filthFever) => ({
+			kind,
+			version: 2,
+			arguments: {group, mechanicsVersion: "hub-effect-mechanics-v1"},
+		});
+		const readTarget = async () => (await pool.query(`SELECT data, revision FROM hub.characters WHERE id = $1`, [directTarget.id])).rows[0];
+
+		await expect(store.pCreateStructuredAction(makeInput({actor: targetOwner, session: targetSession, operation: getGroupOperation("effect_group.apply")})))
+			.rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
+		await expect(store.pCreateStructuredAction(makeInput({
+			actor: dm,
+			session: dmSession,
+			operation: {...getGroupOperation("effect_group.apply"), arguments: {...getGroupOperation("effect_group.apply").arguments, modifiers: []}},
+		}))).rejects.toMatchObject({code: "OPERATION_INVALID"});
+
+		const applyInput = makeInput({actor: dm, session: dmSession, operation: getGroupOperation("effect_group.apply")});
+		const [applied, replay] = await Promise.all([
+			store.pCreateStructuredAction(applyInput),
+			store.pCreateStructuredAction(applyInput),
+		]);
+		expect(replay).toEqual(applied);
+		const operationId = applied.operation.operationId;
+		const afterApply = await readTarget();
+		expect(afterApply.data.conditions).toEqual([{name: "Filth Fever", source: "PHB"}]);
+		expect(afterApply.data.namedModifiers.map(modifier => modifier.id)).toEqual([`${operationId}:1`, `${operationId}:2`]);
+		expect(afterApply.data.namedModifiers.every(modifier => modifier.effectGroup?.key === "disease:filth fever|phb")).toBe(true);
+		const storedRow = (await pool.query(`SELECT version, kind, arguments FROM hub.semantic_operations WHERE id = $1`, [operationId])).rows[0];
+		expect(storedRow).toMatchObject({version: 2, kind: "effect_group.apply"});
+		expect(storedRow.arguments.modifiers).toHaveLength(2);
+		// Re-normalizing the stored jsonb (whose key order PostgreSQL rewrites) must still equal the server-built contents.
+		await expect(store.pCreateStructuredAction(applyInput)).resolves.toEqual(applied);
+
+		const duplicate = await store.pCreateStructuredAction(makeInput({actor: coDm, session: coDmSession, operation: getGroupOperation("effect_group.apply")}));
+		expect(duplicate.operation.changed).toBe(false);
+		const revisionBeforeFences = (await readTarget()).revision;
+		await expect(store.pCreateStructuredAction(makeInput({
+			actor: dm,
+			session: dmSession,
+			operation: {kind: "named_modifier.remove", version: 2, arguments: {modifierId: `${operationId}:1`}},
+		}))).rejects.toMatchObject({code: "OPERATION_MODIFIER_GROUPED", status: 403});
+		await expect(store.pCreateStructuredAction(makeInput({
+			actor: dm,
+			session: dmSession,
+			operation: {kind: "named_modifier.update", version: 2, arguments: {modifierId: `${operationId}:2`, updates: {value: 2}}},
+		}))).rejects.toMatchObject({code: "OPERATION_MODIFIER_GROUPED", status: 403});
+		await expect(store.pCreateStructuredAction(makeInput({
+			actor: dm,
+			session: dmSession,
+			operation: {kind: "condition.remove", version: 1, arguments: {condition: {name: "Filth Fever", source: "PHB"}}},
+		}))).rejects.toMatchObject({code: "OPERATION_EFFECT_GROUP_LINKED", status: 409});
+		expect((await readTarget()).revision).toBe(revisionBeforeFences);
+
+		for (const accountId of [targetOwner.id, dm.id]) {
+			await expect(store.pGetCharacter({accountId, characterId: directTarget.id, protocolVersion: "6"}))
+				.rejects.toMatchObject({code: "PROTOCOL_UPDATE_REQUIRED", status: 426});
+		}
+		const peerEvents = await store.pListVisibleEventPage({accountId: sourceOwner.id, campaignId: campaign.id, afterSequence: 0});
+		const peerProjection = await store.pListCampaignCharacterProjections({accountId: sourceOwner.id, campaignId: campaign.id, protocolVersion: "6"});
+		expect(JSON.stringify(peerEvents)).not.toContain("effect_group.");
+		expect(JSON.stringify(peerEvents)).not.toContain("Filth Fever");
+		// The marker projects like any v1 condition under the existing peer-profile policy; linked contents never do.
+		expect(JSON.stringify(peerProjection)).not.toContain("effectGroup");
+		expect(JSON.stringify(peerProjection)).not.toContain(operationId);
+		const ownerEvents = await store.pListVisibleEventPage({accountId: targetOwner.id, campaignId: campaign.id, afterSequence: 0});
+		const appliedEvent = ownerEvents.events.find(event => event.id === applied.eventIds[0]);
+		expect(appliedEvent?.payload?.operation?.kind).toBe("effect_group.apply");
+		await expect(store.redactEventForViewer({event: appliedEvent, accountId: sourceOwner.id, role: "player"})).resolves.toBeNull();
+
+		const badGroupId = crypto.randomUUID();
+		const getApplyRow = (id, overrides = {}) => JSON.stringify({
+			group: {kind: "disease", ref: {name: "Filth Fever", source: "PHB"}, key: "disease:filth fever|phb"},
+			mechanicsVersion: "hub-effect-mechanics-v1",
+			marker: {name: "Filth Fever", source: "PHB"},
+			modifiers: [{id: `${id}:1`, name: "Filth Fever", type: "check:str", value: 0, note: "", enabled: true, disadvantage: true, effectGroup: {kind: "disease", key: "disease:filth fever|phb", operationId: id}}],
+			...overrides,
+		});
+		const insertApplyRow = (id, args) => pool.query(`
+			INSERT INTO hub.semantic_operations (
+				id, campaign_id, target_character_id, status, version, kind, arguments,
+				resulting_character_revision
+			) VALUES ($1, $2, $3, 'applied', $4, 'effect_group.apply', $5::jsonb, 710001)
+		`, [id, campaign.id, directTarget.id, args.version || 2, args.json]);
+		const validRowId = crypto.randomUUID();
+		await insertApplyRow(validRowId, {json: getApplyRow(validRowId)});
+		for (const [label, overrides, version] of [
+			["v1 effect group", {}, 1],
+			["foreign member operation", {modifiers: [{id: "other:1", effectGroup: {kind: "disease", key: "disease:filth fever|phb", operationId: "other"}}]}],
+			["empty members", {modifiers: []}],
+			["unknown group kind", {group: {kind: "curse", ref: {name: "Filth Fever", source: "PHB"}, key: "curse:filth fever|phb"}}],
+			["mismatched key", {group: {kind: "disease", ref: {name: "Filth Fever", source: "PHB"}, key: "disease:mindfire|phb"}}],
+			["missing disease marker", {marker: undefined}],
+			["unknown argument", {extra: true}],
+			["out-of-range cast level", {choice: {castLevel: 10}}],
+		]) {
+			const id = crypto.randomUUID();
+			const json = getApplyRow(id, overrides);
+			const error = await insertApplyRow(id, {json, version}).then(() => null, caught => caught);
+			expect({label, code: error?.code}).toEqual({label, code: "23514"});
+		}
+		await expect(pool.query(`
+			INSERT INTO hub.semantic_operations (
+				id, campaign_id, target_character_id, status, version, kind, arguments,
+				resulting_character_revision
+			) VALUES ($1, $2, $3, 'applied', 2, 'effect_group.remove', $4::jsonb, 710002)
+		`, [badGroupId, campaign.id, directTarget.id, JSON.stringify({group: filthFever, mechanicsVersion: "hub-effect-mechanics-v1"})]))
+			.rejects.toMatchObject({code: "23514"});
+
+		const removeInput = makeInput({actor: coDm, session: coDmSession, operation: getGroupOperation("effect_group.remove")});
+		const removed = await store.pCreateStructuredAction(removeInput);
+		expect(removed.operation.status).toBe("applied");
+		const afterRemove = await readTarget();
+		expect(afterRemove.data.conditions).toEqual([]);
+		expect(afterRemove.data.namedModifiers).toEqual([]);
+		await store.pChangeMemberRole({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			membershipId: coDmMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pCreateStructuredAction(removeInput)).rejects.toMatchObject({code: "OPERATION_FORBIDDEN"});
+		await store.pArchiveCampaign({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+	});
+
 	test("holds named-modifier fanout authority through a concurrent co-DM demotion", async () => {
 		await pWithNamedModifierRealtimeFixture("Named modifier role race", {}, async ({fixture, scope}) =>
 			pAssertNamedModifierPublicationSerializesWith(fixture, ({campaign: targetCampaign, membership}) =>
