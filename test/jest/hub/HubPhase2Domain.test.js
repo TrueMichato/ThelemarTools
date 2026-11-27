@@ -107,11 +107,13 @@ describe("Phase 2 campaign context and DM workspace", () => {
 			payload: {brewDocs},
 		});
 		expect(brew.statusCode).toBe(201);
-		await app.inject({
+		const activated = await app.inject({
 			method: "POST",
 			url: `/api/campaigns/${campaign.id}/brew-versions/${brew.json().brewBundle.id}/activate`,
 			headers: headers(dm),
+			payload: {expectedActiveBrewBundleVersionId: null},
 		});
+		expect(activated.statusCode).toBe(200);
 		const rules = await app.inject({
 			method: "POST",
 			url: `/api/campaigns/${campaign.id}/rules-versions`,

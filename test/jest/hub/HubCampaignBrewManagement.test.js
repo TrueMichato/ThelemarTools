@@ -32,10 +32,20 @@ async function pPublish (store, {accountId, campaignId, brewDocs, isActivate = t
 			accountId,
 			campaignId,
 			brewBundleId: brewBundle.id,
+			expectedActiveBrewBundleVersionId: store._campaigns.get(campaignId).activeBrewBundleVersionId || null,
 			idempotencyKey: {key: crypto.randomUUID(), requestHash: crypto.randomUUID()},
 		});
 	}
 	return brewBundle;
+}
+
+async function pGetError (promise) {
+	try {
+		await promise;
+		return null;
+	} catch (error) {
+		return {code: error?.code || null, status: error?.status ?? null, details: error?.details ?? null};
+	}
 }
 
 describe("Campaign brew source summary", () => {
@@ -176,8 +186,178 @@ describe("Memory campaign brew management", () => {
 		await expect(pCreate("after-removal")).rejects.toEqual(expect.objectContaining({code: "CONTENT_POLICY_VIOLATION"}));
 		expect(store._characters.get(admitted.id).data.race).toEqual({name: "CMP Folk", source: "CMP"});
 
-		await store.pActivateBrewBundleVersion({accountId: dm.id, campaignId: campaign.id, brewBundleId: first.id, idempotencyKey: {key: "reactivate", requestHash: "hash"}});
+		await store.pActivateBrewBundleVersion({accountId: dm.id, campaignId: campaign.id, brewBundleId: first.id, expectedActiveBrewBundleVersionId: null, idempotencyKey: {key: "reactivate", requestHash: "hash"}});
 		expect((await pCreate("after-reactivation")).character.data.race.source).toBe("CMP");
+	});
+
+	describe("stale-safe activation and authority before replay", () => {
+		let coDm;
+
+		const pCreateVersion = (accountId, source, key = crypto.randomUUID()) => {
+			const brewDocs = getBrewDocs(source);
+			return store.pCreateBrewBundleVersion({
+				accountId,
+				campaignId: campaign.id,
+				contentHash: getCampaignBrewHash(brewDocs),
+				content: brewDocs,
+				manifest: validateCampaignBrewBundle(brewDocs),
+				idempotencyKey: {key, requestHash: `hash:${key}`},
+			}).then(result => result.brewBundle);
+		};
+		const pActivate = (accountId, brewBundleId, expectedActiveBrewBundleVersionId, key = crypto.randomUUID()) => store.pActivateBrewBundleVersion({
+			accountId,
+			campaignId: campaign.id,
+			brewBundleId,
+			expectedActiveBrewBundleVersionId,
+			idempotencyKey: {key, requestHash: `hash:${key}`},
+		});
+		const getActiveId = () => store._campaigns.get(campaign.id).activeBrewBundleVersionId || null;
+		const getSideEffects = () => ({
+			active: getActiveId(),
+			events: store._events.length,
+			audit: store._audit.length,
+			receipts: store._commandReceipts.size,
+		});
+		const pGetMembershipId = async account => (await store.pListMembers({accountId: dm.id, campaignId: campaign.id}))
+			.find(member => member.accountId === account.id).id;
+		const pSetRole = async (account, role) => store.pChangeMemberRole({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			membershipId: await pGetMembershipId(account),
+			role,
+			idempotencyKey: crypto.randomUUID(),
+		});
+
+		beforeEach(async () => {
+			coDm = await store.pUpsertOAuthAccount({provider: "test", providerSubject: crypto.randomUUID(), displayName: "Co-DM"});
+			await pJoin(coDm, "co_dm");
+		});
+
+		it("activates only when the caller's expected active version is current, with no side effects when stale", async () => {
+			const first = await pCreateVersion(dm.id, "CMP");
+			const second = await pCreateVersion(dm.id, "NEXT");
+
+			expect(await pActivate(dm.id, first.id, null)).toEqual({brewBundle: expect.objectContaining({id: first.id, version: 1})});
+			expect(getActiveId()).toBe(first.id);
+
+			const before = getSideEffects();
+			expect(await pGetError(pActivate(dm.id, second.id, null))).toEqual({code: "BREW_VERSION_STALE", status: 409, details: {activeBrewBundleVersionId: first.id}});
+			expect(await pGetError(pActivate(dm.id, second.id, crypto.randomUUID()))).toEqual({code: "BREW_VERSION_STALE", status: 409, details: {activeBrewBundleVersionId: first.id}});
+			expect(await pGetError(pActivate(dm.id, second.id, undefined))).toEqual({code: "BREW_VERSION_STALE", status: 409, details: {activeBrewBundleVersionId: first.id}});
+			expect(getSideEffects()).toEqual(before);
+
+			await store.pDeactivateBrewBundle({accountId: dm.id, campaignId: campaign.id, expectedBrewBundleVersionId: first.id, idempotencyKey: {key: "remove", requestHash: "hash"}});
+			expect(await pGetError(pActivate(dm.id, second.id, first.id))).toEqual({code: "BREW_VERSION_STALE", status: 409, details: {activeBrewBundleVersionId: null}});
+			expect(await pActivate(dm.id, second.id, null)).toEqual({brewBundle: expect.objectContaining({id: second.id})});
+			expect(getActiveId()).toBe(second.id);
+		});
+
+		it("keeps a co-DM's newer activation when a DM publishes from an older view", async () => {
+			const base = await pPublish(store, {accountId: dm.id, campaignId: campaign.id, brewDocs: getBrewDocs("CMP")});
+			// Both managers loaded the campaign while `base` was active.
+			const coDmVersion = await pCreateVersion(coDm.id, "COD");
+			await pActivate(coDm.id, coDmVersion.id, base.id);
+			const dmVersion = await pCreateVersion(dm.id, "DMV");
+			const before = getSideEffects();
+
+			expect(await pGetError(pActivate(dm.id, dmVersion.id, base.id))).toEqual({code: "BREW_VERSION_STALE", status: 409, details: {activeBrewBundleVersionId: coDmVersion.id}});
+			expect(getSideEffects()).toEqual(before);
+			const listing = await store.pListBrewBundleVersions({accountId: dm.id, campaignId: campaign.id});
+			expect(listing.activeBrewBundleVersionId).toBe(coDmVersion.id);
+			expect(listing.versions.find(version => version.id === dmVersion.id)).toEqual(expect.objectContaining({isActive: false}));
+		});
+
+		it("lets exactly one of two interleaved activations from the same view commit", async () => {
+			const base = await pPublish(store, {accountId: dm.id, campaignId: campaign.id, brewDocs: getBrewDocs("CMP")});
+			const dmVersion = await pCreateVersion(dm.id, "DMV");
+			const coDmVersion = await pCreateVersion(coDm.id, "COD");
+			const before = getSideEffects();
+
+			const outcomes = await Promise.allSettled([
+				pActivate(dm.id, dmVersion.id, base.id),
+				pActivate(coDm.id, coDmVersion.id, base.id),
+			]);
+			const fulfilled = outcomes.filter(outcome => outcome.status === "fulfilled");
+			expect(fulfilled).toHaveLength(1);
+			const winnerId = fulfilled[0].value.brewBundle.id;
+			expect(outcomes.find(outcome => outcome.status === "rejected").reason).toEqual(expect.objectContaining({
+				code: "BREW_VERSION_STALE",
+				status: 409,
+				details: {activeBrewBundleVersionId: winnerId},
+			}));
+			expect(getSideEffects()).toEqual({...before, active: winnerId, events: before.events + 1, audit: before.audit + 1, receipts: before.receipts + 1});
+		});
+
+		it("replays an exact activation retry with its original outcome after the active version moved", async () => {
+			const base = await pPublish(store, {accountId: dm.id, campaignId: campaign.id, brewDocs: getBrewDocs("CMP")});
+			const next = await pCreateVersion(dm.id, "NEXT");
+			const original = await pActivate(dm.id, next.id, base.id, "activate-next");
+			await pActivate(coDm.id, base.id, next.id);
+			const before = getSideEffects();
+
+			expect(await pActivate(dm.id, next.id, base.id, "activate-next")).toEqual(original);
+			expect(getSideEffects()).toEqual(before);
+			expect(getActiveId()).toBe(base.id);
+		});
+
+		it("re-checks current DM authority before replaying stored create, activate, and remove results", async () => {
+			const base = await pPublish(store, {accountId: dm.id, campaignId: campaign.id, brewDocs: getBrewDocs("CMP")});
+			const created = await pCreateVersion(coDm.id, "COD", "co-create");
+			const activated = await pActivate(coDm.id, created.id, base.id, "co-activate");
+			const removed = await store.pDeactivateBrewBundle({accountId: coDm.id, campaignId: campaign.id, expectedBrewBundleVersionId: created.id, idempotencyKey: {key: "co-remove", requestHash: "hash:co-remove"}});
+			const replayAll = () => Promise.all([
+				pGetError(pCreateVersion(coDm.id, "COD", "co-create")),
+				pGetError(pActivate(coDm.id, created.id, base.id, "co-activate")),
+				pGetError(store.pDeactivateBrewBundle({accountId: coDm.id, campaignId: campaign.id, expectedBrewBundleVersionId: created.id, idempotencyKey: {key: "co-remove", requestHash: "hash:co-remove"}})),
+			]);
+			const freshAll = () => Promise.all([
+				pGetError(pCreateVersion(coDm.id, "FRESH")),
+				pGetError(pActivate(coDm.id, created.id, null)),
+				pGetError(store.pDeactivateBrewBundle({accountId: coDm.id, campaignId: campaign.id, expectedBrewBundleVersionId: created.id, idempotencyKey: {key: crypto.randomUUID(), requestHash: "hash"}})),
+			]);
+			const forbidden = {code: "FORBIDDEN", status: 403, details: null};
+			const notFound = {code: "CAMPAIGN_NOT_FOUND", status: 404, details: null};
+
+			await pSetRole(coDm, "player");
+			const before = getSideEffects();
+			expect(await replayAll()).toEqual([forbidden, forbidden, forbidden]);
+			expect(await freshAll()).toEqual([forbidden, forbidden, forbidden]);
+			expect(getSideEffects()).toEqual(before);
+
+			// The stored outcomes are still the historical results once authority returns.
+			await pSetRole(coDm, "co_dm");
+			expect(await pCreateVersion(coDm.id, "COD", "co-create")).toEqual(created);
+			expect(await pActivate(coDm.id, created.id, base.id, "co-activate")).toEqual(activated);
+			expect(await store.pDeactivateBrewBundle({accountId: coDm.id, campaignId: campaign.id, expectedBrewBundleVersionId: created.id, idempotencyKey: {key: "co-remove", requestHash: "hash:co-remove"}})).toEqual(removed);
+
+			await store.pRemoveMember({accountId: dm.id, campaignId: campaign.id, membershipId: await pGetMembershipId(coDm), idempotencyKey: crypto.randomUUID()});
+			const afterRemoval = getSideEffects();
+			expect(await replayAll()).toEqual([notFound, notFound, notFound]);
+			expect(await freshAll()).toEqual([notFound, notFound, notFound]);
+			expect(getSideEffects()).toEqual(afterRemoval);
+		});
+
+		it("re-checks authority after asynchronous validation before replaying a resumed receipt", async () => {
+			const base = await pPublish(store, {accountId: dm.id, campaignId: campaign.id, brewDocs: getBrewDocs("CMP")});
+			const next = await pCreateVersion(coDm.id, "NEXT");
+			const membershipId = await pGetMembershipId(coDm);
+			const pGetCatalog = store._pGetCampaignContentCatalog.bind(store);
+			let releaseFirst;
+			const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+			let calls = 0;
+			store._pGetCampaignContentCatalog = async (...args) => {
+				if (++calls === 1) await firstGate;
+				return pGetCatalog(...args);
+			};
+
+			const pending = pActivate(coDm.id, next.id, base.id, "co-resumed");
+			// While the first attempt awaits validation, a duplicate attempt commits and the co-DM is then demoted.
+			const committed = await pActivate(coDm.id, next.id, base.id, "co-resumed");
+			expect(committed.brewBundle.id).toBe(next.id);
+			await store.pChangeMemberRole({accountId: dm.id, campaignId: campaign.id, membershipId, role: "spectator", idempotencyKey: crypto.randomUUID()});
+			releaseFirst();
+			expect(await pGetError(pending)).toEqual({code: "FORBIDDEN", status: 403, details: null});
+		});
 	});
 });
 
@@ -242,7 +422,7 @@ describe("Campaign brew management routes", () => {
 		const outsider = await pSignIn(IDENTITIES.outsider);
 		const created = await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions`, headers: headers(dm), payload: {brewDocs: getBrewDocs("CMP")}});
 		const brewBundle = created.json().brewBundle;
-		await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions/${brewBundle.id}/activate`, headers: headers(dm)});
+		await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions/${brewBundle.id}/activate`, headers: headers(dm), payload: {expectedActiveBrewBundleVersionId: null}});
 		return {dm, player, outsider, campaign, brewBundle};
 	}
 
@@ -289,5 +469,34 @@ describe("Campaign brew management routes", () => {
 		const stale = await app.inject({method: "POST", url, headers: headers(dm), payload});
 		expect([stale.statusCode, stale.json()]).toEqual([409, {error: "BREW_VERSION_STALE", details: {activeBrewBundleVersionId: null}}]);
 		expect((await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/context`, headers: {cookie: player.cookie}})).json().context.brewBundle).toBeNull();
+	});
+
+	it("requires a valid expected active version to activate and rejects stale activations", async () => {
+		const {dm, player, campaign, brewBundle} = await pSetup();
+		expect(store._campaigns.get(campaign.id).activeBrewBundleVersionId).toBe(brewBundle.id);
+		const next = (await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/brew-versions`, headers: headers(dm), payload: {brewDocs: getBrewDocs("NEXT")}})).json().brewBundle;
+		const url = `/api/campaigns/${campaign.id}/brew-versions/${next.id}/activate`;
+		const eventsBefore = store._events.length;
+
+		for (const payload of [undefined, {}, {expectedActiveBrewBundleVersionId: "not-a-uuid"}, {expectedActiveBrewBundleVersionId: 7}]) {
+			const invalid = await app.inject({method: "POST", url, headers: headers(dm), payload});
+			expect([invalid.statusCode, invalid.json()]).toEqual([400, {error: "INVALID_REQUEST"}]);
+		}
+		const forbidden = await app.inject({method: "POST", url, headers: headers(player), payload: {expectedActiveBrewBundleVersionId: brewBundle.id}});
+		expect([forbidden.statusCode, forbidden.json()]).toEqual([403, {error: "FORBIDDEN"}]);
+		for (const expectedActiveBrewBundleVersionId of [null, crypto.randomUUID()]) {
+			const stale = await app.inject({method: "POST", url, headers: headers(dm), payload: {expectedActiveBrewBundleVersionId}});
+			expect([stale.statusCode, stale.json()]).toEqual([409, {error: "BREW_VERSION_STALE", details: {activeBrewBundleVersionId: brewBundle.id}}]);
+		}
+		expect(store._campaigns.get(campaign.id).activeBrewBundleVersionId).toBe(brewBundle.id);
+		expect(store._events.length).toBe(eventsBefore);
+
+		const dmHeaders = headers(dm);
+		const activated = await app.inject({method: "POST", url, headers: dmHeaders, payload: {expectedActiveBrewBundleVersionId: brewBundle.id}});
+		expect([activated.statusCode, activated.json().brewBundle.id]).toEqual([200, next.id]);
+		expect(store._campaigns.get(campaign.id).activeBrewBundleVersionId).toBe(next.id);
+		expect((await app.inject({method: "POST", url, headers: dmHeaders, payload: {expectedActiveBrewBundleVersionId: brewBundle.id}})).json()).toEqual(activated.json());
+		const reused = await app.inject({method: "POST", url, headers: dmHeaders, payload: {expectedActiveBrewBundleVersionId: null}});
+		expect([reused.statusCode, reused.json()]).toEqual([409, {error: "IDEMPOTENCY_KEY_REUSED"}]);
 	});
 });
