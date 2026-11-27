@@ -1,6 +1,7 @@
 # Runbook: deploy and promote
 
-> **Status:** Oracle one-command release and live induced-failure drill verified for r7
+> **Status:** Oracle one-command release and live induced-failure drill verified for r7; current deployed
+> release `hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` (2026-11-27)
 > **Owner:** Campaign Hub operator
 
 ## Preconditions
@@ -39,9 +40,14 @@ Tagging does not authorize a shared-host dry run or promotion.
 
 ## A7 release-engine maintenance transition
 
-This is the only tag-policy exception to the ordinary reviewed-head rule. It exists because the deployed r11f
+This is the only tag-policy exception to the ordinary reviewed-head rule. It exists because the then-deployed r11f
 engine executes its own in-memory release helper; checking out a candidate does not make the candidate engine
 execute the first transition.
+
+> **Historical transition.** The D -> E -> M identities are recorded by annotated tags
+> `hub-maintenance-2026-10-30` (E at `aef1090ea871eb46cdf550db3944ca5305c07fce`) and
+> `hub-staging-2026-10-30-r12` (M at `3867e67049ca204898788a09c833bba96011ef2b`). Later releases such as
+> `hub-staging-2026-11-27-r13` are ordinary reviewed-head promotions and do not use this exception.
 
 Let **D** be deployed r11f at `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, **A** the existing A7 line beginning
 at `5b6c1a7dff2ae96ff23c82b491c0189979d07487`, **E** a narrowly reviewed engine-maintenance commit, and **M**

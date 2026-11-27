@@ -26,7 +26,7 @@ Runbooks are executable operational procedures. Each final runbook must contain:
 - [Oracle host operations, backups, monitoring, and restore drill](oracle-operations.md)
 - [Deploy and promote](deploy-promote.md)
 - [Application/database rollback](rollback.md)
-- [Encrypted backup and restore drill](backup-restore.md)
+- [Encrypted backup and restore drill](backup-restore.md) — starts with the [next (r13) restore-drill operator procedure](backup-restore.md#next-drill-r13-isolated-restore-drill--step-by-step-operator-procedure)
 - [Database outage](database-outage.md)
 - [Stuck/failed outbox](outbox-failure.md)
 - [Secret rotation](secret-rotation.md)

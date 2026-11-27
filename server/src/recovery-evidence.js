@@ -1,3 +1,9 @@
+import {
+	getRestoreDrillTarget,
+	LEGACY_RESTORE_DRILL_TARGET,
+	resolveRestoreDrillTarget,
+} from "./restore-drill-targets.js";
+
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const SOURCE_SHA_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/;
@@ -28,10 +34,7 @@ const SAFE_RESTORE_FAILURE_CODES = new Set([
 	"FINALIZATION_FAILED",
 	"OTHER_SAFE_FAILURE",
 ]);
-const R11F_RELEASE_SOURCE_SHA = "4578c8671a7b05066fb9a19411cb8a31cdd753ef";
-const R11F_BFF_IMAGE_ID = "sha256:7dc84ccefba2d58f6f0dc8fc3a47551d0ba8bcd75f847b9742a90cb769aac231";
-const R11F_STATIC_IMAGE_ID = "sha256:6318106691636a821735b0b025478846d4fdce1827e5078ea4566dee6fdc3254";
-export const R11F_MIGRATION_LEDGER_SHA256 = "336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747";
+export const R11F_MIGRATION_LEDGER_SHA256 = getRestoreDrillTarget(LEGACY_RESTORE_DRILL_TARGET).migrationLedgerSha256;
 
 function getTimestamp (value, label) {
 	const timestamp = Date.parse(value);
@@ -43,18 +46,30 @@ function assert (condition, message) {
 	if (!condition) throw new Error(message);
 }
 
-function validateSnapshot ({snapshot, phase, startedAt, minimumCapturedAt, maximumCapturedAt, migrationLedgerSha256}) {
+function getMigrationRange (target) {
+	return `0001-${target.requiredMigrationVersion}`;
+}
+
+// Evidence without a releaseTag predates the registry and was always pinned to r11f.
+export function getRestoreEvidenceTarget (evidence, {registry} = {}) {
+	const releaseTag = evidence.releaseTag === undefined ? LEGACY_RESTORE_DRILL_TARGET : evidence.releaseTag;
+	return resolveRestoreDrillTarget(releaseTag, registry ? {registry} : undefined);
+}
+
+function validateSnapshot ({snapshot, phase, target, startedAt, minimumCapturedAt, maximumCapturedAt, migrationLedgerSha256}) {
 	assert(snapshot && typeof snapshot === "object" && !Array.isArray(snapshot), `${phase} restore snapshot is required.`);
 	assert(snapshot.phase === phase && snapshot.status === "ready", `${phase} restore snapshot is invalid.`);
-	assert(snapshot.protocolVersion === 5, `${phase} restore snapshot is not protocol 5.`);
+	assert(
+		snapshot.releaseTag === undefined || snapshot.releaseTag === target.releaseTag,
+		`${phase} restore snapshot was captured for a different restore drill target.`,
+	);
+	assert(snapshot.protocolVersion === target.protocolVersion, `${phase} restore snapshot is not protocol ${target.protocolVersion}.`);
 	const capturedAt = getTimestamp(snapshot.capturedAt, `${phase} snapshot capturedAt`);
 	assert(capturedAt >= startedAt && capturedAt >= minimumCapturedAt, `${phase} restore snapshot was captured out of order.`);
 	assert(capturedAt <= maximumCapturedAt, `${phase} restore snapshot was captured after finalization.`);
 	assert(
-		JSON.stringify(snapshot.appliedMigrationVersions) === JSON.stringify(
-			Array.from({length: 9}, (_, index) => `000${index + 1}`),
-		),
-		`${phase} restore snapshot is not exactly at migrations 0001-0009.`,
+		JSON.stringify(snapshot.appliedMigrationVersions) === JSON.stringify(target.appliedMigrationVersions),
+		`${phase} restore snapshot is not exactly at migrations ${getMigrationRange(target)}.`,
 	);
 	assert(Array.isArray(snapshot.pendingMigrationVersions) && snapshot.pendingMigrationVersions.length === 0, `${phase} restore snapshot has pending migrations.`);
 	assert(snapshot.migrationLedgerSha256 === migrationLedgerSha256, `${phase} migration ledger does not match the source baseline.`);
@@ -77,11 +92,13 @@ function validateSnapshot ({snapshot, phase, startedAt, minimumCapturedAt, maxim
 	return {capturedAt, counts};
 }
 
-export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
+export function validateCompletedRestoreDrill ({evidence, now = Date.now(), registry}) {
 	assert(evidence && typeof evidence === "object" && !Array.isArray(evidence), "Restore evidence must be an object.");
 	assert(evidence.schemaVersion === 1, "Unsupported restore evidence schema.");
 	assert(typeof evidence.drillId === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/.test(evidence.drillId), "Restore drill ID is invalid.");
 	assert(typeof evidence.operator === "string" && evidence.operator.trim() && evidence.operator.length <= 100, "Restore operator is required.");
+	const target = getRestoreEvidenceTarget(evidence, {registry});
+	const label = target.label;
 
 	const startedAt = getTimestamp(evidence.startedAt, "startedAt");
 	const archiveCreatedAt = getTimestamp(evidence.archiveCreatedAt, "archiveCreatedAt");
@@ -132,20 +149,24 @@ export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
 	assert(SOURCE_SHA_PATTERN.test(evidence.releaseSourceSha), "Release source SHA is invalid.");
 	assert(SOURCE_SHA_PATTERN.test(evidence.testHarnessSourceSha), "Test harness source SHA is invalid.");
 	assert(SOURCE_SHA_PATTERN.test(evidence.evidenceFinalizerSourceSha), "Evidence finalizer source SHA is invalid.");
-	assert(evidence.releaseSourceSha === R11F_RELEASE_SOURCE_SHA, "Restore validation is not pinned to exact r11f source.");
+	assert(evidence.releaseSourceSha === target.releaseSourceSha, `Restore validation is not pinned to exact ${label} source.`);
 	assert(evidence.releaseSourceSha === evidence.testHarnessSourceSha, "Test harness does not match the released source.");
-	assert(Number.isInteger(evidence.protocolVersion) && evidence.protocolVersion === 5, "Restore validation must use the exact r11f protocol.");
-	assert(evidence.requiredMigrationVersion === "0009", "Restore validation must use the complete r11f migration set.");
 	assert(
-		JSON.stringify(evidence.appliedMigrationVersions) === JSON.stringify(
-			Array.from({length: 9}, (_, index) => `000${index + 1}`),
-		),
-		"Restore migration ledger is not exactly r11f migrations 0001-0009.",
+		Number.isInteger(evidence.protocolVersion) && evidence.protocolVersion === target.protocolVersion,
+		`Restore validation must use the exact ${label} protocol.`,
+	);
+	assert(
+		evidence.requiredMigrationVersion === target.requiredMigrationVersion,
+		`Restore validation must use the complete ${label} migration set.`,
+	);
+	assert(
+		JSON.stringify(evidence.appliedMigrationVersions) === JSON.stringify(target.appliedMigrationVersions),
+		`Restore migration ledger is not exactly ${label} migrations ${getMigrationRange(target)}.`,
 	);
 	assert(Array.isArray(evidence.pendingMigrationVersions) && evidence.pendingMigrationVersions.length === 0, "Restore target has pending migrations.");
 	assert(
-		evidence.migrationLedgerSha256 === R11F_MIGRATION_LEDGER_SHA256,
-		"Migration ledger filenames/checksums do not match the exact r11f source.",
+		evidence.migrationLedgerSha256 === target.migrationLedgerSha256,
+		`Migration ledger filenames/checksums do not match the exact ${label} source.`,
 	);
 
 	const images = evidence.images;
@@ -153,8 +174,8 @@ export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
 	for (const name of ["bff", "static", "testHarness", "edge", "recoveryOperations"]) {
 		assert(IMAGE_ID_PATTERN.test(images[name]), `Exact ${name} image ID is invalid.`);
 	}
-	assert(images.bff === R11F_BFF_IMAGE_ID, "Restore validation is not using the exact r11f BFF image.");
-	assert(images.static === R11F_STATIC_IMAGE_ID, "Restore validation is not using the exact r11f static image.");
+	assert(images.bff === target.bffImageId, `Restore validation is not using the exact ${label} BFF image.`);
+	assert(images.static === target.staticImageId, `Restore validation is not using the exact ${label} static image.`);
 	assert(evidence.evidenceFinalizerImageId === images.recoveryOperations, "Evidence finalizer image does not match the reviewed recovery driver.");
 	assert(evidence.evidenceFinalizerSourceSha === evidence.recoveryOperationsSourceSha, "Evidence finalizer source does not match the reviewed recovery driver.");
 	assert(images.bffSourceSha === evidence.releaseSourceSha, "BFF image source does not match the release.");
@@ -170,6 +191,7 @@ export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
 	const baseline = validateSnapshot({
 		snapshot: evidence.preFixtureBaseline,
 		phase: "before",
+		target,
 		startedAt,
 		minimumCapturedAt: restoreCompletedAt,
 		maximumCapturedAt: fixtureStartedAt,
@@ -180,6 +202,7 @@ export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
 	const after = validateSnapshot({
 		snapshot: evidence.postFixtureSnapshot,
 		phase: "after",
+		target,
 		startedAt,
 		minimumCapturedAt: exactReleaseReturnedAt,
 		maximumCapturedAt: cleanupCompletedAt,
@@ -220,6 +243,7 @@ export function validateCompletedRestoreDrill ({evidence, now = Date.now()}) {
 		cleanupCompletedAt: new Date(cleanupCompletedAt).toISOString(),
 		archiveFilename: evidence.archiveFilename,
 		archiveSha256: evidence.archiveSha256,
+		releaseTag: target.releaseTag,
 		releaseSourceSha: evidence.releaseSourceSha,
 		evidenceFinalizerSourceSha: evidence.evidenceFinalizerSourceSha,
 		evidenceFinalizerImageId: evidence.evidenceFinalizerImageId,

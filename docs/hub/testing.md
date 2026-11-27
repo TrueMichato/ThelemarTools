@@ -1,7 +1,7 @@
 # Campaign Hub testing guide
 
 > **Status:** Current automated and real-stack coverage plus managed-staging gates
-> **Last updated:** 2026-10-17
+> **Last updated:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 ## Test layers
@@ -380,7 +380,25 @@ Detailed redacted evidence remains private, mode 0600.
 Another physical game day is waived for r11f, not reported as a measured PASS or private-launch GO.
 The held Wave A stack, draft #289, remaining design decisions and campaign-enrollment limits are unchanged.
 
+### R13 deployment record — 2026-11-27
+
+Annotated `hub-staging-2026-11-27-r13` has tag object `e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc` and peels
+to `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, a descendant of `hub-staging-2026-10-30-r12`
+(`3867e67049ca204898788a09c833bba96011ef2b`). It was promoted to Oracle at 2026-11-27 06:19Z through
+`deploy/hub/release.sh`, which recorded status succeeded. The release keeps realtime protocol 6 and the
+migration ledger through `0014`, adding the 2026-11-26 play-test fixes and an apt/PAM Hub BFF image security
+patch. Exact-source CI run IDs, image identities and independent post-release check details for r13 are not
+recorded in this repository; keep them in the private release evidence.
+
+Multi-target operations remain enrolled only for campaign `0c149cf8…` (since 2026-11-04). The latest isolated
+restore drill is dated 2026-11-02, so the next is due by 2026-12-07. No r13 physical game day is recorded; an
+open play-test report says Mass Healing Word regains no HP and Lay on Hands may still be broken (see the
+[backlog](game-day-backlog.md#current-boundary)).
+
 ### M14 non-image local qualification — 2026-10-17
+
+> **Historical record.** This qualification predates the r12 tag and the r13 deployment; its live-observation
+> and freshness statements are dated 2026-10-17.
 
 This is local source/test evidence for the selected protocol-6/schema-0014 first delivery, not release,
 image, database, or operational qualification. The source lineage is D
@@ -714,7 +732,8 @@ audit, domain-event, outbox, semantic-command, or receipt evidence.
 
 ## Remaining V1 target-environment coverage
 
-Annotated release `hub-staging-2026-09-10-r7` is deployed. Its real-host release, manual operations,
+Annotated release `hub-staging-2026-09-10-r7` was the deployed release for this V1-G1 proof (the current
+deployment is [r13](#r13-deployment-record--2026-11-27)). Its real-host release, manual operations,
 Healthchecks.io signals, encrypted off-machine backup, authenticated isolated restore, continuous RPO/RTO,
 exact-r6 rollback, exact-r7 return, and exact cleanup passed on 2026-09-12. Genuine scheduled maintenance and
 backup executions then passed on 2026-09-13 with one succeeded operational row each, verified

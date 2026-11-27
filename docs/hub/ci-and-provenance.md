@@ -92,7 +92,8 @@ step rather than being silently ignored.
 Never promote from an untrusted pull request artifact. Staging promotion requires an approved branch/run and
 records source SHA/tag, applicable archive hash or image id, SBOMs, migration version, test run, operator, and
 time. Annotated release `hub-staging-2026-09-10-r7` at
-`77d955c053dcdfe949235620db93f7eba477af34` is the deployed baseline. The automated promotion path is proven;
+`77d955c053dcdfe949235620db93f7eba477af34` first proved the automated promotion path; the current deployed
+release is `hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`. The path is proven;
 expansion remains disabled until the explicit V1 go decision.
 
 ## Local commands

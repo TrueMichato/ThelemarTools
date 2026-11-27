@@ -1,8 +1,215 @@
 # Runbook: encrypted backup and restore drill
 
 > **Status:** Current portable procedure
-> **Last drilled:** 2026-09-12 on Oracle with release r7
+> **Last drilled:** 2026-11-02 (r11f archive; next due by 2026-12-07)
 > **Owner:** Campaign Hub operator
+
+## Next drill: r13 isolated restore drill — step-by-step operator procedure
+
+**What is a restore drill, and why do it?** It proves that the newest encrypted nightly backup decrypts and
+restores into a throwaway, isolated PostgreSQL 17 database, and that the exact deployed release (r13,
+`hub-staging-2026-11-27-r13`) and the previous release (r12) work against it. Production is never touched.
+`deploy/hub/monitor-host.sh` (also run by `release.sh`) fails when `hub_last_restore_drill_age_seconds`
+exceeds 3024000 (35 days). The last credited drill is 2026-11-02, so this drill must be **finalized by
+2026-12-07**. No r14 release is required.
+
+**Time budget.** `preflight` starts T0 and the RTO clock. Everything through finalization must finish within
+4 hours of T0, and the clock never restarts. `preflight` refuses 01:00–03:30 UTC; leave
+`DRILL_ALLOW_TIMER_WINDOW` unset. The newest nightly archive must be at most 24 hours old. Background:
+[Define the clocks](#define-the-clocks-before-touching-the-archive).
+
+**Who.** *Developer* works on a Mac in the repository. *Operator* works as `ubuntu` on the Oracle host and
+on their Mac for Playwright. *Human approval* means explicit sign-off for that exact action and does not
+carry over to later actions.
+
+**Needs explicit human approval:** creating the drill checkout and building the recovery-driver image on the
+host; starting the drill (`preflight` and `import` onward); `cleanup`, because it deletes drill resources;
+and the production `restore_drill` row write (`finalize-restore-drill.mjs --record-operational`). Never pass
+`DRILL_ALLOW_TIMER_WINDOW=1`. Never type an image ID into an environment variable to get past a pin check.
+
+**On any failure:** the script prints `STOP: …` and exits 1. Stop and do not improvise or retry around it.
+Run `./restore-drill.sh status`, then run `./restore-drill.sh cleanup` (approved) for the same drill id, and
+report the STOP text. `preflight` refuses to start a new drill while one is unfinished, so you never lose the
+drill id.
+
+### Go/no-go: do not run `preflight` while any ⛔ below is open
+
+- ⛔ **Blocker A — r13 image pins.** `server/src/restore-drill-targets.json` has `null` r13
+  `bffImageId`/`staticImageId`. `target`, `preflight`, the baseline and the finalizer all stop until steps
+  1–2 land the pins.
+- ⛔ **Blocker B — recovery-driver provenance has no checked-in producer.** The baseline and finalizer run
+  from a never-deployed operations image built from the pin commit (`server/ops.Dockerfile`). Its manifest
+  and evidence are checked by `release-helper.py recovery-driver-provenance`. No script, runbook or test
+  writes that mode-0600 manifest (`type: never-deployed-recovery-driver`,
+  `deploymentStatus: never-deployed`, `source.sha/treeSha`, `build.dockerfileSha256/packageLockSha256`,
+  `image.id`, `qualification.type: reviewed-isolated-driver`, `qualification.evidenceSha256`) or its
+  matching evidence file. `qualify-recovery-fallback.mjs` writes the different A7 `isolated-exact-binary`
+  pair for `recovery-manifest`, not this one. A developer must land and review a producer, or a written,
+  reviewed procedure. Do not hand-write either file.
+- ⛔ **Blocker C — no producer for the finalizer's evidence JSON.** `finalize-restore-drill.mjs` requires
+  the schemaVersion-1 evidence validated by `server/src/recovery-evidence.js`. That evidence includes:
+  - `drillId`, `operator`, `releaseTag` and `startedAt`;
+  - the timestamps `restoreCompletedAt`, `fixtureStartedAt`, `workflowsCompletedAt`,
+    `testServicesStoppedAt`, `exactReleaseReturnedAt` and `cleanupCompletedAt`;
+  - exact `images.*` and source SHAs;
+  - `preFixtureBaseline`/`postFixtureSnapshot`;
+  - all 12 `checks`.
+
+  The `hub-rto-<UTC>.json` that `cleanup` writes has a different shape and says
+  `operationalFreshnessRecorded: false`. Nothing checked in assembles the finalizer file. A developer must
+  provide a reviewed assembler first.
+- ⛔ **Blocker D — no checked-in baseline hook.** `restore-drill-baseline.mjs before` must run after
+  `validate` and before `harness`, which mints test sessions. `after` must run after `rollback` returns to
+  exact r13 and before `cleanup`. Both need the restored DB (`hub-restore-db-<drill-id>` on the internal
+  network `hub-restore-<drill-id>`) and a mode-0600 env file holding only its `DATABASE_URL`. That
+  credential lives only in the script's private `secrets.env`, and the script never runs the baseline or
+  writes that env file. A developer must provide a reviewed way to do this.
+- ⚠️ **Conditional — r12 rollback images.** The r12 `previousRelease` image IDs are `null` too. Without a
+  reviewed pin, `preflight` accepts only release.sh's preserved-image record in the r13 `state.tsv`. If
+  `preflight` prints `WARN … the rollback leg will stop and report`, stop: run `cleanup` and report.
+
+### Prerequisites checklist
+
+- [ ] Blockers A–D closed by reviewed commits. The pin commit must contain this branch's registry commits.
+- [ ] r13 is still the running release, and `release.sh` recorded it as succeeded with `dry_run=false`.
+- [ ] Newest `.hub-backups/hub-YYYYMMDDTHHMMSSZ.dump.enc` is ≤24 h old, mode 0600, owned by `ubuntu`.
+- [ ] `.env.hub` is mode 0600 and contains `HUB_BACKUP_ENCRYPTION_KEY`, `HUB_METRICS_TOKEN` and
+      `HUB_PUBLIC_DOMAIN`.
+- [ ] Host: ports 8443 and 55439 free, disk <85%. Mac: port 8443 free. A 4-hour slot outside 01:00–03:30 UTC.
+
+### Steps
+
+1. **Capture the r13 image IDs** (operator, host, read-only). Run the commands in
+   [Capture the r13 image IDs (read-only)](#capture-the-r13-image-ids-read-only). Send the developer the two
+   IDs, plus the r12 `previous_*` rows if present. *STOP* if any acceptance condition listed there fails. Do
+   not pick an image yourself.
+2. **Pin them** (developer, Mac). Land a reviewed commit that sets r13 `bffImageId`/`staticImageId` in
+   `server/src/restore-drill-targets.json`, and optionally the r12 pair. Update the tests that assert r13
+   fails closed (`HubRestoreDrillScript.test.js`, `HubRecoveryEvidence.test.js`) in the same commit. Then
+   run:
+   ```bash
+   npm run test:unit -- test/jest/hub/HubRestoreDrillScript.test.js test/jest/hub/HubRecoveryEvidence.test.js
+   ./deploy/hub/restore-drill.sh target
+   ```
+   *Success:* the last line is `every pin the drill and finalizer require is reviewed`.
+3. **Prepare the recovery driver** (developer + operator, host, approved). ⛔ Blocked by B, C and D: follow
+   the reviewed procedure that closes them. The result must be:
+   - a clean checkout of the pin commit on the host, separate from `/home/ubuntu/ThelemarTools`;
+   - the driver operations image built from it, with label `org.opencontainers.image.revision` equal to the
+     pin SHA and `org.opencontainers.image.source` equal to `https://github.com/TrueMichato/ThelemarTools`;
+   - a mode-0600 manifest and evidence file that pass:
+   ```bash
+   python3 "$recovery_driver_root/deploy/hub/release-helper.py" recovery-driver-provenance \
+     --manifest "$driver_manifest" --evidence "$driver_evidence" \
+     --git-root "$recovery_driver_root" >"$driver_binding"
+   ```
+   The paths are the ones in
+   [Prepare exact-version application inputs](#prepare-exact-version-application-inputs-before-t0). That
+   section's r11f constants do not apply to r13. *STOP* on any `release helper failed:` output.
+4. **Check the target on the host** (operator, host, read-only). From the drill checkout:
+   ```bash
+   cd <drill-checkout>/deploy/hub
+   ./restore-drill.sh target
+   ```
+   *Success:* `every pin the drill and finalizer require is reviewed`.
+5. **Preflight — T0** (operator, host, approved). Set the SSH target first; `preflight` saves it into the
+   commands it prints later.
+   ```bash
+   export DRILL_SSH_TARGET=ubuntu@<oracle-host>
+   ./restore-drill.sh preflight
+   ```
+   This step only reads release state, images, archive, disk and memory, then creates
+   `~/.local/state/thelemar-hub/restore-drill/<drill-id>/`. *Success:* `drill id <drill-id> … Next: … import`,
+   with no `WARN … rollback leg will stop`. Note T0 as printed.
+6. **Import, then validate** (operator, host). `import` restores the archive into an isolated PostgreSQL 17.6
+   with the r13 operations image. Nothing writes to production. `validate` checks:
+   - the `0001`–`0014` ledger and that no migrations are pending;
+   - grants and constraints;
+   - exact r13 BFF/static readiness as `hub_runtime`;
+   - that test auth is off.
+   ```bash
+   ./restore-drill.sh import      # success: "next: … validate"
+   ./restore-drill.sh validate    # success: "next: … harness"
+   ```
+7. **Baseline `before`** (operator, host). ⛔ Blocked by D. Use the reviewed step to run
+   `node server/scripts/restore-drill-baseline.mjs before --target hub-staging-2026-11-27-r13` in the driver
+   image on network `hub-restore-<drill-id>`. Save its stdout mode 0600. *STOP* on any fixture collision: a
+   collision is a finding. Never delete or rename archived identities.
+8. **Harness, then Playwright on the Mac** (operator). `harness` builds the test-only BFF from the exact r13
+   BFF and `server/test.Dockerfile`. Run it on the host:
+   ```bash
+   ./restore-drill.sh harness
+   ```
+   On success it prints this block, quoted here from the script's source. On screen the variables are
+   already filled in, so copy the commands from your terminal, not from this page:
+   ```text
+   Next, on the operator's Mac (never on Oracle), from a CLEAN checkout of $DRILL_SOURCE_SHA:
+     1) once:      npm ci && npx playwright install chromium
+     2) terminal A: ssh -N -L $DRILL_ORIGIN_PORT:127.0.0.1:$DRILL_EDGE_PORT $DRILL_SSH_TARGET
+     3) terminal B: export HUB_TEST_AUTH_SECRET="\$(ssh $DRILL_SSH_TARGET cat $DIR/test-auth.secret)"
+                   HUB_E2E_ORIGIN=$ORIGIN npx playwright test --config playwright.hub.config.ts \\
+                     test/e2e/hub/private-v1.spec.ts \\
+                     test/e2e/hub/private-v1-character-campaigns.spec.ts \\
+                     test/e2e/hub/character-sheet-party-inventory.spec.ts
+                   unset HUB_TEST_AUTH_SECRET
+     4) on Oracle: $0 playwright-passed     (or: $0 playwright-failed)
+   Mac port $DRILL_ORIGIN_PORT must be free: the app origin is $ORIGIN.
+   ```
+   For r13 with the defaults:
+   - `$DRILL_SOURCE_SHA` is `f5ea711ab1a6645090e6bb431e785ce95d1475f5`;
+   - both ports are `8443`, so `$ORIGIN` is `https://localhost:8443`;
+   - `$0` is `./restore-drill.sh`.
+
+   On screen, `\$(` and `\\` appear as `$(` and `\`. If every spec passes, run `playwright-passed`; success
+   is `next: … rollback`. If any spec fails, run `playwright-failed`; the drill has then failed, so go to
+   step 11.
+9. **Rollback rehearsal** (operator, host). This step writes probe data and reads it with the preserved r12
+   BFF/static. It confirms the schema stays at `0014`, then returns to the exact r13 images.
+   ```bash
+   ./restore-drill.sh rollback    # success: "next: … cleanup"
+   ```
+   `mw-expose`/`mw-close` do **not** apply to r13: they are refused for a `0014` archive. Skip them.
+10. **Baseline `after`** (operator, host). ⛔ Blocked by D. Run the same reviewed step as step 7 with
+    `after`, now, before cleanup.
+11. **Cleanup** (operator, host, approved). This removes only resources labelled
+    `thelemar.hub.drill=<drill-id>`. It confirms production containers are unchanged, wipes temporary
+    credentials and cookies, and writes private RTO evidence.
+    ```bash
+    ./restore-drill.sh cleanup
+    ```
+    *Success:* `no drill containers, networks, volumes or images remain`, `production containers unchanged`,
+    and `result: passed; RPO …s; continuous RTO …s`. This does **not** credit the drill.
+12. **Finalize, private** (operator, host, inside 4 h of T0). ⛔ Blocked by C (the evidence file). With the
+    evidence assembled (mode 0600), run the command in
+    [Prove the restored service](#prove-the-restored-service), using the driver image:
+    ```bash
+    docker run --rm --user "$(id -u):$(id -g)" --network none \
+      --mount "type=bind,src=${evidence_file},dst=/evidence.json,readonly" \
+      "$recovery_operations_image" \
+      node server/scripts/finalize-restore-drill.mjs /evidence.json --private-only >"$private_summary"
+    chmod 600 "$private_summary"
+    ```
+13. **Record freshness** (operator, host, **separately approved production write**). Follow the
+    `--record-operational COMPLETE /private-summary.json` paragraph in
+    [Prove the restored service](#prove-the-restored-service). Use the driver image and an env file holding
+    only `HUB_OPERATIONS_DATABASE_URL`, on the production operations network. If it fails or times out,
+    retry only with the same summary.
+14. **Verify** (operator, host, read-only).
+    ```bash
+    ./restore-drill.sh monitor
+    ```
+    *Success:* `hub_last_restore_drill_age_seconds=<n> (monitor limit 3024000 = 35 days)` and `monitor
+    command succeeded`. `<n>` must be roughly the hours since step 13. Until 2026-12-07 the old 2026-11-02
+    row also passes the limit, so a small age is the real proof.
+
+**Evidence retention.** The following stay on the host, mode 0600, and are never committed or pasted:
+- `~/.local/state/thelemar-hub/recovery-evidence/hub-rto-<UTC>.json`
+- the drill directory `~/.local/state/thelemar-hub/restore-drill/<drill-id>/` (phases, logs, vars)
+- baseline snapshots, the finalizer evidence and the private summary
+
+Documentation records only the drill date, archive filename, RPO/RTO, and evidence filenames with their
+SHA-256 values. After crediting, a developer updates the "Last drilled" headers here and in
+[Oracle operations](oracle-operations.md).
 
 ## Backup
 
@@ -34,6 +241,76 @@ Store the encryption key separately from backup archives.
 
 ## Restore drill
 
+`deploy/hub/restore-drill.sh` scripts the isolated phases of this drill on the Oracle host (target, preflight,
+import, validate, harness, rollback, optional migration-window exposure, cleanup). It labels and removes only its
+own drill resources and writes private RTO evidence. It never writes the production `restore_drill` row: freshness
+is still recorded only through the finalizer path under [Prove the restored service](#prove-the-restored-service).
+
+### Restore drill targets
+
+Every exact identity a drill is checked against lives in one reviewed registry,
+`server/src/restore-drill-targets.json`: per release tag, the source SHA, protocol, required/applied migrations,
+migration-ledger SHA-256, BFF/static image IDs, and the previous release used for the rollback leg. The
+operator script, `restore-drill-baseline.mjs`, and `finalize-restore-drill.mjs` all select a target explicitly
+(`RESTORE_DRILL_TARGET=<release-tag>` for the script and baseline, or the baseline's `--target <release-tag>`;
+`releaseTag` in the evidence for the finalizer) and stop on an unknown tag. Evidence without `releaseTag` is the historical r11f record and is
+validated against the r11f entry exactly as before.
+
+The default target is `hub-staging-2026-11-27-r13` (`f5ea711ab1a6645090e6bb431e785ce95d1475f5`, protocol 6,
+migrations `0001`-`0014`; ledger SHA-256 pinned from the migration files and re-derived by a unit test). Its
+BFF/static image IDs exist only on the Oracle host, so the registry leaves them `null` and every consumer fails
+closed: `./restore-drill.sh target`, `preflight`, the baseline, and the finalizer stop with
+`Restore drill target hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin; capture it read-only (see
+backup-restore.md) and land a reviewed commit.` Never type an image ID into an environment variable to get
+past this: an environment value may only restate a reviewed pin.
+
+#### Capture the r13 image IDs (read-only)
+
+On the Oracle host, as `ubuntu`. These commands only read release state and Docker metadata:
+
+```bash
+release_dir="$(ls -d "$HOME"/.local/state/thelemar-hub/releases/*-hub-staging-2026-11-27-r13-*)"
+# exactly one directory; its state must say status=succeeded, dry_run=false
+awk -F '\t' '$1 ~ /^(status|dry_run|requested_tag|target_sha|candidate_image_[23]|deployed_(bff|static)_image_id)$/ ||
+  $1 ~ /^previous_(sha|tag|image_[23]_id|image_[23]_preservation_ref|images_preserved)$/' "$release_dir/state.tsv"
+# the running Hub services must be on the same images
+for svc in bff static; do
+  docker ps --filter label=com.docker.compose.project=thelemartools-hub \
+    --filter "label=com.docker.compose.service=$svc" --format '{{.ID}}' | xargs docker inspect --format '{{.Image}}'
+done
+docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' \
+  "<candidate_image_2 from state.tsv>"
+```
+
+Accept the values only if: `status=succeeded`, `dry_run=false`, `requested_tag=hub-staging-2026-11-27-r13`,
+`target_sha=f5ea711ab1a6645090e6bb431e785ce95d1475f5`; `candidate_image_2` equals `deployed_bff_image_id` and the
+running `bff` image; `candidate_image_3` equals `deployed_static_image_id` and the running `static` image; and the
+BFF revision label is exactly `f5ea711ab1a6645090e6bb431e785ce95d1475f5` (the static image carries no revision
+label). Anything else is a stop: report it, do not choose an image. The `previous_*` rows identify the preserved
+r12 (`3867e67049ca204898788a09c833bba96011ef2b`) images that the rollback leg uses; they may also be pinned in
+the same reviewed commit as the r12 `previousRelease` entry, otherwise the script accepts only that
+release.sh preserved-image record (preserved refs resolving to the recorded IDs, BFF label = r12 SHA) and the
+rollback leg stops if it is absent.
+
+Land the two IDs (and optionally the r12 pair) as a reviewed commit to `restore-drill-targets.json`, then check
+`./restore-drill.sh target` from that clean checkout prints `every pin the drill and finalizer require is
+reviewed`.
+
+#### Where the pins must be present before T0
+
+- `restore-drill.sh` reads the registry next to it, so run it from a clean checkout of the reviewed pin commit
+  (the r13 release tree predates the script and the registry).
+- `restore-drill-baseline.mjs` and `finalize-restore-drill.mjs` do not run from the deployed release. They run
+  from the never-deployed recovery-driver operations image described under
+  [Prepare exact-version application inputs](#prepare-exact-version-application-inputs-before-t0), and the
+  finalizer requires `evidenceFinalizerSourceSha` and `evidenceFinalizerImageId` to equal that image's source
+  SHA and ID. The r13 release's own operations image predates the registry and cannot baseline or finalize an
+  r13 drill. No new Hub release is needed, but before T0 build the recovery-driver image from the reviewed
+  pin commit (or a reviewed descendant) and give it a fresh mode-0600 never-deployed manifest with reviewed
+  driver qualification evidence. Otherwise the drill cannot be finalized inside its four-hour RTO.
+- `mw-expose`/`mw-close` measure the `0010`-`0014` migration window on a `0009` copy. They refuse every target
+  that restores a later archive, including r13.
+
 ### Define the clocks before touching the archive
 
 - **RPO** measures data age: `drill T0 - selected backup timestamp`. It must be at most 24 hours.
@@ -44,9 +321,9 @@ Store the encryption key separately from backup archives.
 
 `server/scripts/restore-encrypted.mjs` is an **archive-import-only** helper. It does not write operational
 evidence and its successful exit is not a successful restore drill. Use the reviewed recovery-driver
-operations image that contains the import-only helper and finalizer; use the exact r11f BFF/static images and
-matching r11f test harness for application validation. These are distinct source/image identities and must be
-recorded separately.
+operations image that contains the import-only helper and finalizer; use the target release's exact BFF/static
+images and matching test harness for application validation. These are distinct source/image identities and must
+be recorded separately.
 
 Do not reset the RTO clock after a failed attempt. Record each safe failure in the private evidence file as
 `{ "phase": "<phase>", "code": "<allowed code>", "at": "<ISO timestamp>" }` under `safeFailures`; use an
@@ -58,6 +335,13 @@ empty array when there were none; at most 100 records are accepted. Phases are `
 `EXACT_RELEASE_RETURN_FAILED`, `CLEANUP_FAILED`, `FINALIZATION_FAILED`, and `OTHER_SAFE_FAILURE`.
 Never include raw error text, credentials, IDs, or restored content. Finalization preserves this bounded list
 in the private summary and optional operational evidence details.
+
+### Historical: exact r11f drill (2026-11-02)
+
+The subsections from here through [Prove the restored service](#prove-the-restored-service) record the procedure
+used for the exact r11f drill credited on 2026-11-02 (`hub-staging-2026-10-12-r11f`, protocol 5, migrations
+`0001`-`0009`). They are kept for the record and remain valid only for that registry target. For r13, take every identity from the registry entry above, not
+from the r11f constants below.
 
 ### Prepare exact-version application inputs before T0
 

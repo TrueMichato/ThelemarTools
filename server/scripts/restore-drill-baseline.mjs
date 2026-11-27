@@ -1,14 +1,29 @@
 import crypto from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {getPgEnv} from "./pg-env.mjs";
-import {R11F_MIGRATION_LEDGER_SHA256} from "../src/recovery-evidence.js";
+import {
+	DEFAULT_RESTORE_DRILL_TARGET,
+	RESTORE_DRILL_TARGET_ENV,
+	resolveRestoreDrillTarget,
+} from "../src/restore-drill-targets.js";
+
+const USAGE = `Usage: node server/scripts/restore-drill-baseline.mjs <before|after> [--target <release-tag>]`;
+const args = process.argv.slice(2);
+const phase = args[0];
+if (!["before", "after"].includes(phase) || !(args.length === 1 || (args.length === 3 && args[1] === "--target"))) {
+	throw new Error(USAGE);
+}
+const cliTarget = args.length === 3 ? args[2] : undefined;
+const envTarget = process.env[RESTORE_DRILL_TARGET_ENV] || undefined;
+if (cliTarget !== undefined && envTarget !== undefined && cliTarget !== envTarget) {
+	throw new Error(`--target and ${RESTORE_DRILL_TARGET_ENV} name different restore drill targets.`);
+}
+// Fail closed before touching the database: unknown targets and unreviewed pins never produce a baseline.
+const target = resolveRestoreDrillTarget(cliTarget ?? envTarget ?? DEFAULT_RESTORE_DRILL_TARGET);
+const label = target.label;
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error(`DATABASE_URL is required.`);
-const phase = process.argv[2];
-if (!["before", "after"].includes(phase)) {
-	throw new Error(`Usage: node server/scripts/restore-drill-baseline.mjs <before|after>`);
-}
 
 const query = `
 	WITH migration_rows AS (
@@ -84,29 +99,29 @@ try {
 	throw new Error(`Restore baseline query returned invalid output.`);
 }
 
-const expectedVersions = Array.from({length: 9}, (_, index) => `000${index + 1}`);
 const versions = Array.isArray(snapshot.migrations) ? snapshot.migrations.map(row => row.version) : [];
-if (JSON.stringify(versions) !== JSON.stringify(expectedVersions)) {
-	throw new Error(`Restore target is not exactly at r11f migrations 0001-0009.`);
+if (JSON.stringify(versions) !== JSON.stringify(target.appliedMigrationVersions)) {
+	throw new Error(`Restore target is not exactly at ${label} migrations 0001-${target.requiredMigrationVersion}.`);
 }
 if (Number(snapshot.unvalidatedConstraintCount) !== 0) {
 	throw new Error(`Restore target has unvalidated constraints.`);
 }
 if (phase === "before" && snapshot.fixtureCollision === true) {
-	throw new Error(`Restore target collides with fixed r11f test fixtures.`);
+	throw new Error(`Restore target collides with fixed ${label} test fixtures.`);
 }
 
 const migrationLedgerSha256 = crypto.createHash("sha256")
 	.update(JSON.stringify(snapshot.migrations))
 	.digest("hex");
-if (migrationLedgerSha256 !== R11F_MIGRATION_LEDGER_SHA256) {
-	throw new Error(`Restore target migration filenames/checksums do not match the exact r11f source.`);
+if (migrationLedgerSha256 !== target.migrationLedgerSha256) {
+	throw new Error(`Restore target migration filenames/checksums do not match the exact ${label} source.`);
 }
 process.stdout.write(`${JSON.stringify({
 	phase,
 	status: "ready",
+	releaseTag: target.releaseTag,
 	capturedAt: new Date().toISOString(),
-	protocolVersion: 5,
+	protocolVersion: target.protocolVersion,
 	appliedMigrationVersions: versions,
 	pendingMigrationVersions: [],
 	migrationLedgerSha256,

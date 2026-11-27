@@ -154,6 +154,92 @@ Migration 0014's transactional indexes require a measured isolated build/lock/wr
 operator-approved maintenance window with evidence-based abort/escalation limits before promotion. Do not
 guess a live lock or statement timeout, modify the immutable migration, or run a down migration.
 
+#### Measuring the 0010-0014 window on an isolated copy
+
+`npm run hub:migration-window:measure -- --isolated-copy --label <label> --output <mode-0600 path>` applies the
+pending 0010-0014 migrations through the real migration runner, then the real role grants, to the database in
+`HUB_MIGRATION_WINDOW_DATABASE_URL`. The target must be:
+
+- a separately restored owner-role copy at the source-derived 0001-0009 ledger;
+- idle (no other client backends), with the runtime, backup and operations roles already provisioned;
+- on loopback or an isolated drill alias (`hub-restore-db[-<id>]` or `hub-mw-<name>`).
+
+It refuses the Compose `db` host, the Hub public domain, any host or database name containing `prod`, other
+private or public hosts, and host-override query parameters. A refusal exits 2 and a failure exits 1.
+
+While the migrations run, a monitor connection samples the migration backend's relation locks and
+`pg_stat_progress_create_index`. A per-table probe pair repeatedly takes `ROW EXCLUSIVE` (write) and
+`ACCESS SHARE` (read) table locks without touching rows. The JSON records:
+
+- aggregate row counts and table/index/TOAST sizes before and after;
+- each migration's transaction, SQL and commit time;
+- lock modes and hold bounds per relation, and per-index build bounds;
+- probe write/read latency per phase;
+- verification of the ledger, constraints, index validity and grants;
+- derived planning inputs: `escalateAfterMs = max(2·T·f, T·f + 2 s)`, `abortAfterMs = max(3·T·f, T·f + 5 s)`,
+  and the live-lock wait budget left under the 10 s BFF query timeout.
+
+`T` is the measured transaction time and `f` is the `--hardware-factor` against production. The window is the sum
+of `abortAfterMs` across migrations, plus the grant abort, plus operator overhead from release evidence.
+
+The output contains no row IDs, row content, URLs or credentials. These numbers are inputs to a human-approved
+window; they are not timeouts to configure. Migration 0011 also takes `ACCESS EXCLUSIVE` on `semantic_operations`,
+`semantic_operation_commands` and `campaigns` (blocking reads), and write-blocking locks on its FK-referenced tables.
+The window must cover it, not only 0014.
+
+For local rehearsal only, `npm run hub:migration-window:seed-synthetic -- --synthetic-disposable --operations <n>`
+seeds a loopback, empty, migrated-to-0009 database with synthetic rows.
+
+For a drill that restores a 0009 archive (the historical r11f target), `deploy/hub/restore-drill.sh mw-expose`
+publishes the validated 0009 drill copy on
+`127.0.0.1:${MW_DB_PORT:-55439}` only, for a measurement run through an SSH tunnel. `mw-close passed|failed`
+removes that drill database and its network and confirms the port is closed before `cleanup`. Both phases refuse
+any target that restores a later archive (r13 restores `0014`).
+
+#### Producing B's qualification evidence
+
+`server/scripts/qualify-recovery-fallback.mjs` produces the manifest and evidence. Run it from a checkout of the
+candidate M whose runtime paths are clean. It needs Docker and touches no host, archive, or production key.
+
+1. `build-images --source-sha <B>` builds B's BFF, static and operations images from `git archive`, with the
+   revision/source labels that `validate_recovery_fallback` checks. The ordinary release build does not add
+   those labels to the static image, so a static image built by `release.sh` cannot pass that check.
+2. `resolve-configuration --env-file <.env.hub> --out <five-field.json>` resolves the five fingerprinted,
+   non-secret fields the way `compose_current config` does: a field that is unset or empty takes its
+   `${VAR:-default}` from `compose.hub.yml`. It assumes the operator's shell does not export those variables.
+   A resolved Compose config (`docker compose … config --format json`) can be passed to `run` directly instead.
+3. `run --source-sha <B> --candidate-sha <M> --bff-image … --static-image … --operations-image …
+   --configuration <five-field.json> --out <dir>` starts an isolated Postgres, and M migrates it. The run has
+   two configurations:
+   - **Superset**: the exact configuration plus one synthetic campaign in both campaign lists. M writes under
+     it. The synthetic campaign gets every singular and multi-target workflow, including the six-target Mass
+     Healing Word lifecycle and pending operations. M also creates campaigns with every real ID in the exact
+     configuration and writes singular history and a pending Lay on Hands in one real-ID peer campaign. B's
+     exact BFF then starts under the superset. It passes the recovery preflight, then recovers, replays and
+     finishes the synthetic campaign's workflows, then passes the postflight.
+   - **Exact**: B's BFF restarts under the exact configuration, which the manifest binds. The preflight and
+     postflight must be `compatible` over the full history, including the multi-target rows. In the real-ID
+     peer campaign, B replays M's Healing Word and Lay on Hands 11/100 commands over HTTP, takes over the
+     pending Lay on Hands, and runs the Healing Word/Lay on Hands 1/11/100 matrix and the privacy checks.
+     The synthetic campaign is now unenrolled, so a pending finish there must fail closed with no effect, and
+     a pending cancel must still cancel. If an exact campaign is in both lists, B also finishes a pending
+     operation there and runs the six-target matrix.
+
+   The run also serves the static image and takes an encrypted backup with the operations image. It writes
+   the mode-0600 `qualification-run.json`. Its `phases` record which fingerprint each phase ran under, and its
+   `configurationBinding` is always the exact one. The run stops with `STOP:` if the exact
+   `HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS` is empty. Without `--configuration`, it uses a fixture with one peer
+   campaign and no multi-target campaigns. The host's `revalidate` rejects that fixture's fingerprint.
+4. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
+   <dir>` binds the run to B's annotated tag. It writes `qualified-fallback.json` and
+   `qualified-fallback-evidence.json` (mode 0600), then checks them with `release-helper.py recovery-manifest`.
+   Re-running finalize for a new tag does not re-qualify the images.
+
+The manifest binds exact image IDs. Transfer the qualified images themselves to the host with `docker save` /
+`docker load`, which preserves IDs and labels; do not rebuild them there. Place both files in
+`~/.local/state/thelemar-hub/recovery/`. The tag must also be pushed, because `validate_recovery_fallback`
+resolves it against origin.
+
 ### 2026-09-12 exact-release evidence
 
 Release r7 evidence identified predecessor `hub-staging-2026-09-08-r6` at

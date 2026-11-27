@@ -1,7 +1,7 @@
 # Campaign Hub staging plan
 
-> **Status:** r11f deployed; Campaign A-only targeting unchanged; physical retest waived; private launch **NO-GO**
-> **Last reviewed:** 2026-10-12
+> **Status:** r13 deployed (protocol 6, schema `0014`); multi-target operations enrolled for one campaign; r13 physical retest open; private launch **NO-GO**
+> **Last reviewed:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 The [prioritized game-day backlog](game-day-backlog.md) records the 2026-09-28 r10 findings, focused
@@ -26,6 +26,16 @@ the new encrypted prerelease backup matches the trusted second machine. No migra
 enrollment changed. The decision owner waived another physical game day for this bounded release,
 not the historical evidence gaps, private-launch decision or held gameplay scope.
 
+The protocol-6/schema-0014 gameplay release M was later tagged `hub-staging-2026-10-30-r12` at
+`3867e67049ca204898788a09c833bba96011ef2b`. Annotated `hub-staging-2026-11-27-r13` (tag object
+`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` was then promoted
+on 2026-11-27 at 06:19Z by `deploy/hub/release.sh` with status succeeded. R13 adds the 2026-11-26 play-test
+fixes (healing spells/TGTT Paladin Lay on Hands, create-in-campaign onboarding, Campaign content panel,
+brew-versions routes and Sheet refresh churn) and an apt/PAM image security patch, with no protocol or
+migration change. Multi-target operations are enrolled only for campaign `0c149cf8…`, since 2026-11-04.
+A play-test report that Mass Healing Word regains no HP, and that Lay on Hands may still be broken, is an
+open r13 finding.
+
 ## Objectives
 
 Staging must prove the provider-portable contract with real HTTPS, GitHub OAuth, PostgreSQL, WebSockets,
@@ -38,10 +48,13 @@ environment and must not use copied production characters.
 - The host is Hub-only. Foundry was intentionally decommissioned and port 30000 is not a release prerequisite.
 - Caddy terminates public HTTPS and keeps the static site, API, OAuth, and WebSocket routes on one origin.
 - GitHub OAuth, PostgreSQL, campaign creation, and the basic deployment smoke checks pass.
-- The independently verified deployed source is annotated `hub-staging-2026-10-12-r11f` at
-  `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, with protocol 5, `character.roll_history.v1`
-  and migrations `0001`-`0009`. Existing Campaign A-only targeting is unchanged; Phase 6G is complete.
-  Recheck live identity/capability before the next scenario or promotion.
+- The deployed source is annotated `hub-staging-2026-11-27-r13` at
+  `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted 2026-11-27 by `deploy/hub/release.sh` (status
+  succeeded), with protocol 6 and migrations through `0014`. Multi-target operations are enrolled only for
+  campaign `0c149cf8…`. Phase 6G is complete. Recheck live identity/capability before the next scenario or
+  promotion.
+- The latest isolated restore drill is dated 2026-11-02. Because the restore-drill age limit is 35 days, the
+  next drill is due by 2026-12-07; releases and monitoring fail closed after that.
 - Hash-matched systemd units, manual maintenance/backup, five-minute Healthchecks.io monitoring, off-machine
   backup, authenticated isolated restore, continuous RPO/RTO, exact-r6 rollback, exact-r7 return, and cleanup
   passed on 2026-09-12.
@@ -53,8 +66,8 @@ environment and must not use copied production characters.
 - The staging-baseline repair, lightweight Hub boot, Character Sheet-native campaign linking, role-aware
   campaign operation page, and human-readable interaction controls are deployed and pass Oracle smoke checks.
 - The [living roadmap](roadmap.md) retains an explicit private-launch decision before pilot expansion.
-  R11f's physical [game-day](runbooks/private-game-day.md) retest is waived for engineering continuation,
-  without relabeling historical gaps as PASS or lifting gameplay holds.
+  R11f's physical [game-day](runbooks/private-game-day.md) retest was waived for engineering continuation,
+  without relabeling historical gaps as PASS or lifting gameplay holds; an r13 physical retest remains open.
 
 ## Environment requirements
 

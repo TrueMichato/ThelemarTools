@@ -1,0 +1,1236 @@
+#!/usr/bin/env bash
+# Campaign Hub isolated restore drill (Oracle host operator script).
+#
+# Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
+# reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
+# hub-staging-2026-11-27-r13). It never writes production data: the `restore_drill` freshness row is
+# recorded only by finalize-restore-drill.mjs (backup-restore.md).
+#
+# Run as `ubuntu` on the Oracle host, one phase at a time, from a clean reviewed checkout of this script:
+#
+#   ./restore-drill.sh target             read-only: print the reviewed target pins; STOP if any pin is unreviewed
+#   ./restore-drill.sh preflight          read-only: target pins, release state, images, network, disk/memory,
+#                                         newest archive; starts T0
+#   ./restore-drill.sh import             isolated network + PG 17.6 + validation restore (no evidence URL)
+#   ./restore-drill.sh validate           ledger, constraints, counts, operator/0009+ invariants, released
+#                                         migrate + grant images, auth-rollback preflight, exact target
+#                                         BFF/static ready as hub_runtime with test auth off
+#   ./restore-drill.sh harness            test BFF from server/test.Dockerfile on the exact target BFF; prints
+#                                         the Mac ssh -L + Playwright commands
+#   (Mac) run the three Playwright specs through the tunnel
+#   ./restore-drill.sh playwright-passed  record that the Mac Playwright run passed (or: playwright-failed)
+#   ./restore-drill.sh rollback           preserved previous-release BFF/static authenticated reads, then back to
+#                                         the exact target; STOPs if the previous images are not exactly known
+#   ./restore-drill.sh mw-expose          OPTIONAL, 0009-archive targets only (refused otherwise): expose the
+#                                         0009 copy on 127.0.0.1 for the 0010-0014 migration-window measurement
+#   (Mac) run the migration-window measure tool through the tunnel
+#   ./restore-drill.sh mw-close passed    OPTIONAL, 0009-archive targets only: remove the exposure (or: failed)
+#   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write private
+#                                         RTO evidence (not finalizer evidence; writes no production row)
+#   (separately approved) record freshness with finalize-restore-drill.mjs per backup-restore.md
+#   ./restore-drill.sh monitor            read-only: restore-drill age metric + monitor service
+#   ./restore-drill.sh status             show the current drill and phase results
+#
+# Rules: never prints secrets; never touches production containers, networks, volumes, timers, or the
+# instance; never writes to the production database (`record` refuses). Every drill resource carries the label
+# thelemar.hub.drill=<drill-id> and a name containing the drill id. A failed phase leaves resources in
+# place for inspection; finish with `cleanup` (the evidence then says "failed"). Do not restart the RTO
+# clock after a failure: keep the same drill id (preflight reuses an unfinished drill).
+#
+# Target pins (source SHA, protocol, migration, ledger hash, BFF/static and previous-release image IDs) come
+# only from the reviewed registry or, for previous-release images the registry leaves unpinned, from the
+# preserved-image record release.sh wrote for the target. An environment value may restate a pin but never
+# replace or invent one. Select another reviewed target with RESTORE_DRILL_TARGET=<release-tag>. Host
+# paths/names below can be overridden through the environment (local rehearsal); `preflight` freezes them.
+set -euo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
+
+cfg_defaults () {
+	HUB_ROOT="${HUB_ROOT:-/home/ubuntu/ThelemarTools}"
+	HUB_ENV_FILE="${HUB_ENV_FILE:-$HUB_ROOT/.env.hub}"
+	BACKUP_DIR="${BACKUP_DIR:-$HUB_ROOT/.hub-backups}"
+	STATE_ROOT="${STATE_ROOT:-$HOME/.local/state/thelemar-hub}"
+	RESTORE_DRILL_TARGET="${RESTORE_DRILL_TARGET:-}"
+	RESTORE_DRILL_TARGETS_FILE="${RESTORE_DRILL_TARGETS_FILE:-$SCRIPT_DIR/../../server/src/restore-drill-targets.json}"
+	# Target identity is resolved from the registry at `preflight`; a non-empty value here must equal it.
+	RELEASE_ID="${RELEASE_ID:-}"
+	RELEASE_STATE="${RELEASE_STATE:-}"
+	EVIDENCE_DIR="${EVIDENCE_DIR:-$STATE_ROOT/recovery-evidence}"
+	COMPOSE_PROJECT="${COMPOSE_PROJECT:-thelemartools-hub}"
+	DRILL_SOURCE_SHA="${DRILL_SOURCE_SHA:-}"
+	EXPECTED_BFF_ID="${EXPECTED_BFF_ID:-}"
+	EXPECTED_STATIC_ID="${EXPECTED_STATIC_ID:-}"
+	PRIOR_BFF_ID="${PRIOR_BFF_ID:-}"
+	PRIOR_STATIC_ID="${PRIOR_STATIC_ID:-}"
+	PRIOR_SHA="${PRIOR_SHA:-}"
+	EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-}"
+	PROTOCOL_VERSION="${PROTOCOL_VERSION:-}"
+	DRILL_EDGE_PORT="${DRILL_EDGE_PORT:-8443}"
+	DRILL_ORIGIN_PORT="${DRILL_ORIGIN_PORT:-$DRILL_EDGE_PORT}"
+	MW_DB_PORT="${MW_DB_PORT:-55439}"
+	MW_MAC_PORT="${MW_MAC_PORT:-$MW_DB_PORT}"
+	EDGE_IMAGE="${EDGE_IMAGE:-caddy:2.8.4-alpine}"
+	PG_IMAGE="${PG_IMAGE:-}"
+	PG_VERSION_PREFIX="${PG_VERSION_PREFIX:-17.6}"
+	EXPECTED_ARCHIVE_OWNER="${EXPECTED_ARCHIVE_OWNER:-$(id -u)}"
+	MAX_RPO_SECONDS="${MAX_RPO_SECONDS:-86400}"
+	MAX_RTO_SECONDS="${MAX_RTO_SECONDS:-14400}"
+	DRILL_SSH_TARGET="${DRILL_SSH_TARGET:-ubuntu@<oracle-host>}"
+	DRILL_ALLOW_TIMER_WINDOW="${DRILL_ALLOW_TIMER_WINDOW:-0}"
+	MONITOR_METRICS_URL="${MONITOR_METRICS_URL:-}"
+	MONITOR_CMD="${MONITOR_CMD-sudo systemctl start thelemar-hub-monitor.service && journalctl -u thelemar-hub-monitor.service -n 15 --no-pager -o cat}"
+	ROLLBACK_AUTH_PROVIDERS="${ROLLBACK_AUTH_PROVIDERS:-}"
+}
+cfg_defaults
+DRILL_ROOT="${DRILL_ROOT:-$STATE_ROOT/restore-drill}"
+LABEL_KEY=thelemar.hub.drill
+
+# ---------------------------------------------------------------------------------------------- helpers
+log () { printf '[drill %s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+ok () { printf '  ok   %s\n' "$*"; }
+warn () { printf '  WARN %s\n' "$*" >&2; }
+die () { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
+need () { command -v "$1" >/dev/null 2>&1 || die "required command '$1' is not installed"; }
+now_epoch () { date -u +%s; }
+iso_now () { date -u +%Y-%m-%dT%H:%M:%SZ; }
+file_mode () { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+file_uid () { stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"; }
+file_size () { stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1"; }
+file_mtime () { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1"; }
+sha256_of () { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
+rand_hex () { openssl rand -hex "$1"; }
+uuid () { python3 -c 'import uuid; print(uuid.uuid4())'; }
+
+# Read one key from a dotenv file without printing it. Exit 3 when absent.
+env_get () {
+	python3 - "$1" "$2" <<'PY'
+import re, sys
+path, key = sys.argv[1], sys.argv[2]
+value = None
+with open(path, encoding="utf-8") as handle:
+	for raw in handle:
+		line = raw.strip()
+		if not line or line.startswith("#"):
+			continue
+		if line.startswith("export "):
+			line = line[7:].lstrip()
+		if "=" not in line:
+			continue
+		name, rest = line.split("=", 1)
+		if name.strip() != key:
+			continue
+		rest = rest.strip()
+		if len(rest) >= 2 and rest[0] == rest[-1] and rest[0] in "\"'":
+			rest = rest[1:-1]
+		else:
+			rest = re.sub(r"\s+#.*$", "", rest)
+		value = rest
+if value is None:
+	sys.exit(3)
+sys.stdout.write(value)
+PY
+}
+prod_env () { env_get "$HUB_ENV_FILE" "$1" 2>/dev/null || printf '%s' "${2:-}"; }
+
+json_get () { python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+	d = d[int(k)] if isinstance(d, list) else d.get(k) if isinstance(d, dict) else None
+	if d is None: break
+print("" if d is None else (json.dumps(d) if isinstance(d,(dict,list)) else d))' "$1" "$2"; }
+
+state_tsv () { awk -F '\t' -v k="$1" '$1 == k {print $2}' "$RELEASE_STATE"; }
+image_id () { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
+image_rev () { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null; }
+
+# ------------------------------------------------------------------------------- reviewed drill target
+# Reads one target from the reviewed registry (server/src/restore-drill-targets.json; the Node validator in
+# restore-drill-targets.js is authoritative, this re-checks the fields the script uses). Prints one
+# '|'-separated record; an unpinned (null) value prints as an empty field. Exit 3: unusable registry; 4: unknown.
+read_target_record () {
+	python3 - "$RESTORE_DRILL_TARGETS_FILE" "$RESTORE_DRILL_TARGET" <<'PY'
+import hashlib, json, re, sys
+path, wanted = sys.argv[1], sys.argv[2]
+try:
+	raw = open(path, "rb").read()
+	reg = json.loads(raw)
+except (OSError, ValueError) as error:
+	print(f"cannot read the restore drill target registry {path}: {error}", file=sys.stderr)
+	sys.exit(3)
+sha = re.compile(r"^[0-9a-f]{40}$")
+image = re.compile(r"^sha256:[0-9a-f]{64}$")
+def bad(message):
+	print(f"restore drill target registry {path} is invalid: {message}", file=sys.stderr)
+	sys.exit(3)
+if not isinstance(reg, dict) or reg.get("schemaVersion") != 1 or not isinstance(reg.get("targets"), list):
+	bad("expected schemaVersion 1 with a targets list")
+tag = wanted or reg.get("defaultTarget")
+if not isinstance(tag, str) or not tag:
+	bad("no defaultTarget")
+matches = [t for t in reg["targets"] if isinstance(t, dict) and t.get("releaseTag") == tag]
+if len(matches) != 1:
+	print(f'Unknown restore drill target "{tag}"; it must be a reviewed entry in server/src/restore-drill-targets.json.', file=sys.stderr)
+	sys.exit(4)
+t = matches[0]
+prev = t.get("previousRelease")
+if not isinstance(prev, dict):
+	bad(f"{tag} has no previousRelease")
+def pin(obj, key, pattern):
+	value = obj.get(key)
+	if value is None:
+		return ""
+	if not isinstance(value, str) or not pattern.fullmatch(value):
+		bad(f"{tag} {key} is malformed")
+	return value
+if not isinstance(t.get("protocolVersion"), int) or not re.fullmatch(r"\d{4}", str(t.get("requiredMigrationVersion"))):
+	bad(f"{tag} protocolVersion/requiredMigrationVersion is malformed")
+fields = [
+	tag, str(t.get("label") or tag), pin(t, "releaseSourceSha", sha), str(t["protocolVersion"]),
+	t["requiredMigrationVersion"], pin(t, "migrationLedgerSha256", re.compile(r"^[0-9a-f]{64}$")),
+	pin(t, "bffImageId", image), pin(t, "staticImageId", image),
+	str(prev.get("releaseTag") or ""), str(prev.get("label") or prev.get("releaseTag") or ""),
+	pin(prev, "releaseSourceSha", sha), pin(prev, "bffImageId", image), pin(prev, "staticImageId", image),
+	hashlib.sha256(raw).hexdigest(),
+]
+if not fields[2] or not fields[10]:
+	bad(f"{tag} has no reviewed release/previous-release source SHA")
+if any("|" in f for f in fields):
+	bad(f"{tag} contains '|'")
+print("|".join(fields))
+PY
+}
+
+# Sets T_* from the registry and stops on an unknown target or unusable registry (never on a null pin).
+resolve_target () {
+	[ -f "$RESTORE_DRILL_TARGETS_FILE" ] \
+		|| die "restore drill target registry $RESTORE_DRILL_TARGETS_FILE is missing; run this script from a clean reviewed checkout"
+	local record
+	record="$(read_target_record)" || die "no usable reviewed restore drill target (see the message above)"
+	IFS='|' read -r T_TAG T_LABEL T_SHA T_PROTOCOL T_MIGRATION T_LEDGER T_BFF T_STATIC \
+		T_PRIOR_TAG T_PRIOR_LABEL T_PRIOR_SHA T_PRIOR_BFF T_PRIOR_STATIC T_REGISTRY_SHA256 <<<"$record"
+}
+
+# A missing reviewed pin is a hard stop: these values are host-only and must land in a reviewed commit.
+require_target_pins () {
+	[ -n "$T_BFF" ] || die "Restore drill target $T_TAG has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
+	[ -n "$T_STATIC" ] || die "Restore drill target $T_TAG has no reviewed static image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
+	[ -n "$T_LEDGER" ] || die "Restore drill target $T_TAG has no reviewed migration ledger hash; recompute it from the released migration files and land a reviewed commit."
+}
+
+# An environment value may restate a reviewed pin; any difference stops the drill instead of replacing it.
+check_override () {
+	local name="$1" pinned="$2" given="$3"
+	[ -z "$given" ] || [ "$given" = "$pinned" ] \
+		|| die "$name='$given' differs from the reviewed $T_TAG value '$pinned'; remove the override"
+}
+
+# The release.sh evidence directory for the target: exactly one succeeded, non-dry-run release of the tag.
+find_release_dir () {
+	local d matches=()
+	for d in "$STATE_ROOT/releases/"*"-$T_TAG-"*; do
+		[ -f "$d/state.tsv" ] || continue
+		[ "$(awk -F '\t' '$1 == "status" {print $2}' "$d/state.tsv")" = "succeeded" ] || continue
+		[ "$(awk -F '\t' '$1 == "dry_run" {print $2}' "$d/state.tsv")" = "false" ] || continue
+		matches+=("$d")
+	done
+	[ "${#matches[@]}" = 1 ] \
+		|| die "expected exactly one succeeded release.sh state for $T_TAG under $STATE_ROOT/releases (found ${#matches[@]}); set RELEASE_ID explicitly"
+	basename "${matches[0]}"
+}
+
+phase_target () {
+	need python3
+	resolve_target
+	log "restore drill target $T_TAG ($T_LABEL) from $RESTORE_DRILL_TARGETS_FILE (sha256 $T_REGISTRY_SHA256)"
+	ok "source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION"
+	ok "migration ledger sha256 ${T_LEDGER:-<unpinned>}"
+	ok "BFF image ${T_BFF:-<unpinned>}; static image ${T_STATIC:-<unpinned>}"
+	ok "previous release $T_PRIOR_TAG ($T_PRIOR_SHA): BFF ${T_PRIOR_BFF:-<from release.sh preserved-image record>}, static ${T_PRIOR_STATIC:-<from release.sh preserved-image record>}"
+	require_target_pins
+	ok "every pin the drill and finalizer require is reviewed"
+}
+
+# The migration-window measurement migrates a 0009 copy through 0010-0014; any other archive has nothing to measure.
+require_mw_archive () {
+	local migration tag
+	if [ -n "$(current_id)" ]; then
+		load_drill; migration="$EXPECTED_MIGRATION"; tag="${RESTORE_DRILL_TARGET:-the current drill}"
+	else
+		resolve_target; migration="$T_MIGRATION"; tag="$T_TAG"
+	fi
+	[ "$migration" = "0009" ] \
+		|| die "$1 is only for a 0009 archive (the 0010-0014 migration-window measurement); $tag restores a $migration archive. Skip it and continue with '$0 cleanup'."
+}
+
+# -------------------------------------------------------------------------------------- drill state
+current_id () { [ -f "$DRILL_ROOT/current" ] && cat "$DRILL_ROOT/current" || true; }
+load_drill () {
+	DRILL_ID="$(current_id)"
+	[ -n "$DRILL_ID" ] || die "no active drill; run '$0 preflight' first"
+	DIR="$DRILL_ROOT/$DRILL_ID"
+	[ -f "$DIR/vars" ] || die "drill state $DIR/vars is missing"
+	# shellcheck disable=SC1091
+	. "$DIR/vars"
+	# Drills started before the target registry recorded no labels; they are cosmetic only.
+	RELEASE_LABEL="${RELEASE_LABEL:-release}"; PRIOR_LABEL="${PRIOR_LABEL:-previous release}"
+	names
+}
+names () {
+	NET="hub-restore-$DRILL_ID"
+	EDGE_NET="hub-restore-$DRILL_ID-edge"
+	MW_NET="hub-restore-$DRILL_ID-mw"
+	PG_VOL="hub-restore-pg-$DRILL_ID"
+	ARCHIVE_VOL="hub-restore-archive-$DRILL_ID"
+	DB_CT="hub-restore-db-$DRILL_ID"
+	RUNNER_CT="hub-restore-runner-$DRILL_ID"
+	BFF_CT="hub-restore-bff-$DRILL_ID"
+	STATIC_CT="hub-restore-static-$DRILL_ID"
+	EDGE_CT="hub-restore-edge-$DRILL_ID"
+	TEST_IMAGE="hub-restore-testbff:$DRILL_ID"
+	DRILL_ENV="$DRILL_ROOT/$DRILL_ID.env"
+	SECRETS="${DIR:-}/secrets.env"
+	LABEL="$LABEL_KEY=$DRILL_ID"
+	ORIGIN="https://localhost:$DRILL_ORIGIN_PORT"
+}
+save_var () { printf '%s=%q\n' "$1" "$2" >>"$DIR/vars"; }
+mark () { printf '%s=%s %s\n' "$1" "$2" "$(now_epoch)" >>"$DIR/phases"; log "phase $1 -> $2"; }
+phase_status () { [ -f "$DIR/phases" ] && awk -v p="$1" '$1 ~ "^"p"=" {split($1, a, "="); s = a[2]} END {print s}' "$DIR/phases" || true; }
+require_phase () {
+	local got; got="$(phase_status "$1")"
+	[ "$got" = "$2" ] || die "phase '$1' must be '$2' first (currently '${got:-not run}')"
+}
+secret () { env_get "$SECRETS" "$1"; }
+write_env () { local f="$1"; shift; : >"$f"; chmod 600 "$f"; printf '%s\n' "$@" >>"$f"; }
+wipe () { for f in "$@"; do [ -e "$f" ] || continue; if command -v shred >/dev/null 2>&1; then shred -u "$f"; else rm -f "$f"; fi; done; }
+
+psql_db () { docker exec -i "${PSQL_CT:-$DB_CT}" psql -X -v ON_ERROR_STOP=1 -U hub_owner -d hub -tA "$@"; }
+
+wait_pg () {
+	local ct="$1" i
+	for i in $(seq 1 90); do
+		if docker exec "$ct" pg_isready -q -h 127.0.0.1 -U hub_owner -d hub 2>/dev/null; then return 0; fi
+		[ "$(docker inspect --format '{{.State.Running}}' "$ct" 2>/dev/null)" = "true" ] || break
+		sleep 2
+	done
+	docker logs --tail 30 "$ct" >&2 || true
+	die "PostgreSQL in $ct did not become ready"
+}
+
+# Empty PostgreSQL target on the internal drill network, with D's init-roles (drill passwords).
+start_pg () {
+	local ct="$1" vol="$2" envf="$DIR/pg.env"
+	docker volume create --label "$LABEL" "$vol" >/dev/null
+	write_env "$envf" \
+		"POSTGRES_USER=hub_owner" "POSTGRES_DB=hub" \
+		"POSTGRES_PASSWORD=$(secret OWNER_PW)" \
+		"HUB_RUNTIME_DB_PASSWORD=$(secret RUNTIME_PW)" \
+		"HUB_BACKUP_DB_PASSWORD=$(secret BACKUP_PW)" \
+		"HUB_OPERATIONS_DB_PASSWORD=$(secret OPERATIONS_PW)"
+	docker create --name "$ct" --label "$LABEL" --network "$NET" \
+		--cpus 1 --memory 768m --pull never \
+		--env-file "$envf" \
+		--mount "type=volume,src=$vol,dst=/var/lib/postgresql/data" \
+		"$PG_IMAGE" >/dev/null
+	wipe "$envf"
+	# The entrypoint runs init scripts as postgres; the extracted copy is 0600 under umask 077.
+	chmod 0644 "$DIR/src/deploy/hub/init-roles.sh"
+	docker cp "$DIR/src/deploy/hub/init-roles.sh" "$ct:/docker-entrypoint-initdb.d/10-init-roles.sh" >/dev/null
+	docker start "$ct" >/dev/null
+	wait_pg "$ct"
+}
+
+# Stage the encrypted archive into a drill-only volume owned by the ops image's postgres user.
+stage_archive () {
+	docker volume create --label "$LABEL" "$ARCHIVE_VOL" >/dev/null
+	local inside
+	inside="$(docker run --rm -i --label "$LABEL" --user 0 --network none --cpus 0.5 --memory 512m --pull never \
+		--mount "type=volume,src=$ARCHIVE_VOL,dst=/secure" --entrypoint sh "$OPS_IMAGE" -ec \
+		"cat > '/secure/$ARCHIVE_NAME'; chown postgres:postgres '/secure/$ARCHIVE_NAME'; chmod 0400 '/secure/$ARCHIVE_NAME'; sha256sum '/secure/$ARCHIVE_NAME' | cut -d' ' -f1" \
+		<"$ARCHIVE_PATH")"
+	[ "$inside" = "$ARCHIVE_SHA" ] || die "staged archive hash mismatch ($inside)"
+	ok "staged encrypted copy in $ARCHIVE_VOL (sha256 verified, 0400 postgres)"
+}
+verify_staged () {
+	local inside
+	inside="$(docker run --rm --label "$LABEL" --network none --cpus 0.5 --memory 512m --pull never \
+		--mount "type=volume,src=$ARCHIVE_VOL,dst=/secure,readonly" --entrypoint sh "$OPS_IMAGE" -ec \
+		"sha256sum '/secure/$ARCHIVE_NAME' | cut -d' ' -f1")"
+	[ "$inside" = "$ARCHIVE_SHA" ] || die "staged archive hash changed ($inside)"
+}
+verify_source_immutable () {
+	[ "$(sha256_of "$ARCHIVE_PATH")" = "$ARCHIVE_SHA" ] || die "source archive SHA-256 changed"
+	[ "$(file_mtime "$ARCHIVE_PATH")" = "$ARCHIVE_MTIME" ] || die "source archive mtime changed"
+	[ "$(file_mode "$ARCHIVE_PATH")" = "600" ] || die "source archive mode changed"
+	ok "source archive unchanged (sha256, mtime, mode 0600)"
+}
+
+# ------------------------------------------------------------------------------ isolated application
+edge_curl () { curl -sS -k --max-time 30 --resolve "localhost:$DRILL_EDGE_PORT:127.0.0.1" "$@"; }
+edge_url () { printf 'https://localhost:%s%s' "$DRILL_EDGE_PORT" "$1"; }
+
+start_edge () {
+	docker network inspect "$EDGE_NET" >/dev/null 2>&1 \
+		|| docker network create --label "$LABEL" "$EDGE_NET" >/dev/null
+	docker rm -f "$EDGE_CT" >/dev/null 2>&1 || true
+	docker create --name "$EDGE_CT" --label "$LABEL" --network "$EDGE_NET" \
+		-p "127.0.0.1:$DRILL_EDGE_PORT:8443" --cpus 0.25 --memory 128m --pull never \
+		--tmpfs /data --tmpfs /config "$EDGE_IMAGE" >/dev/null
+	chmod 0644 "$DIR/src/deploy/hub/Caddyfile"
+	docker cp "$DIR/src/deploy/hub/Caddyfile" "$EDGE_CT:/etc/caddy/Caddyfile" >/dev/null
+	docker network connect "$NET" "$EDGE_CT"
+	docker start "$EDGE_CT" >/dev/null
+	local binding
+	binding="$(docker port "$EDGE_CT" 8443/tcp)"
+	[ "$binding" = "127.0.0.1:$DRILL_EDGE_PORT" ] || die "edge publish is '$binding', expected loopback only"
+	EDGE_IP="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$EDGE_CT")"
+	[ -n "$EDGE_IP" ] || die "could not read edge IP on $NET"
+	ok "edge $EDGE_CT published on 127.0.0.1:$DRILL_EDGE_PORT only (proxy IP $EDGE_IP)"
+}
+
+# Production-shaped BFF environment: drill-only secrets/DB, production auth/admission configuration.
+write_bff_env () {
+	local f="$1" admission="$2"
+	write_env "$f" \
+		"HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
+		"HUB_COOKIE_SECRET=$(secret COOKIE_SECRET)" "HUB_CSRF_SECRET=$(secret CSRF_SECRET)" \
+		"HUB_INVITE_TOKEN_SECRET=$(secret INVITE_SECRET)" "HUB_METRICS_TOKEN=$(secret METRICS_TOKEN)" \
+		"HUB_LOG_LEVEL=info" \
+		"HUB_AUTH_PROVIDERS=$(prod_env HUB_AUTH_PROVIDERS github)" \
+		"HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS=$(prod_env HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS)" \
+		"HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS=$(prod_env HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS github)" \
+		"HUB_INVITE_ACCOUNT_ADMISSION_ENABLED=$admission" \
+		"HUB_ACCOUNT_ENTITLEMENTS_ENABLED=$(prod_env HUB_ACCOUNT_ENTITLEMENTS_ENABLED false)" \
+		"HUB_ACCOUNT_IDENTITY_LINKING_ENABLED=$(prod_env HUB_ACCOUNT_IDENTITY_LINKING_ENABLED false)" \
+		"HUB_OPERATOR_ACCOUNT_IDS=$(prod_env HUB_OPERATOR_ACCOUNT_IDS)" \
+		"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=$(prod_env HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS)" \
+		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
+		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" \
+		"GITHUB_CLIENT_ID=$(prod_env GITHUB_CLIENT_ID)" "GITHUB_CLIENT_SECRET=$(prod_env GITHUB_CLIENT_SECRET)" \
+		"DISCORD_CLIENT_ID=$(prod_env DISCORD_CLIENT_ID)" "DISCORD_CLIENT_SECRET=$(prod_env DISCORD_CLIENT_SECRET)" \
+		"GOOGLE_CLIENT_ID=$(prod_env GOOGLE_CLIENT_ID)" "GOOGLE_CLIENT_SECRET=$(prod_env GOOGLE_CLIENT_SECRET)" \
+		"HUB_ALLOWED_OAUTH_SUBJECTS=$(prod_env HUB_ALLOWED_OAUTH_SUBJECTS)"
+}
+
+start_bff () {
+	local image="$1" envf="$2"
+	docker rm -f "$BFF_CT" >/dev/null 2>&1 || true
+	docker run -d --name "$BFF_CT" --label "$LABEL" --network "$NET" --network-alias bff \
+		--read-only --tmpfs /tmp --cpus 1 --memory 768m --pull never \
+		--env-file "$envf" "$image" >/dev/null
+}
+start_static () {
+	docker rm -f "$STATIC_CT" >/dev/null 2>&1 || true
+	docker run -d --name "$STATIC_CT" --label "$LABEL" --network "$NET" --network-alias static \
+		--cpus 0.25 --memory 128m --pull never "$1" >/dev/null
+}
+wait_ready () {
+	local i code
+	for i in $(seq 1 60); do
+		code="$(edge_curl -o /dev/null -w '%{http_code}' "$(edge_url /api/ready)" 2>/dev/null || true)"
+		[ "$code" = "200" ] && { ok "$1 ready through the loopback edge"; return 0; }
+		if [ "$(docker inspect --format '{{.State.Running}}' "$BFF_CT" 2>/dev/null)" != "true" ]; then break; fi
+		sleep 2
+	done
+	docker logs --tail 40 "$BFF_CT" >"$DIR/logs/bff-not-ready-$(now_epoch).log" 2>&1 || true
+	die "$1 did not become ready (logs: $DIR/logs/)"
+}
+assert_test_auth_off () {
+	local code
+	code="$(edge_curl -o /dev/null -w '%{http_code}' -X POST -H "Origin: $ORIGIN" \
+		-H 'content-type: application/json' --data '{"providerSubject":"x","displayName":"x"}' \
+		"$(edge_url /auth/__test/session)")"
+	[ "$code" = "404" ] || die "test-auth route returned $code on a production image (expected 404)"
+	ok "test authentication is off (POST /auth/__test/session -> 404)"
+}
+assert_static () {
+	local code
+	code="$(edge_curl -o /dev/null -w '%{http_code}' "$(edge_url /)")"
+	[ "$code" = "200" ] || die "static site returned $code"
+	ok "static site served (GET / -> 200)"
+}
+
+# --------------------------------------------------------------------------- authenticated API probes
+# api METHOD PATH JAR OUT [JSON-BODY] -> prints the HTTP status. Secrets travel only in 0600 header files.
+api () {
+	local method="$1" path="$2" jar="$3" out="$4" body="${5:-}"
+	local args=(-o "$out" -w '%{http_code}' -X "$method" -H "Origin: $ORIGIN" -H "x-hub-protocol-version: $PROTOCOL_VERSION"
+		-b "$jar" -c "$jar")
+	if [ "$method" != "GET" ]; then
+		args+=(-H @"$jar.csrf" -H "idempotency-key: $(uuid)" -H 'content-type: application/json' --data "${body:-"{}"}")
+	fi
+	edge_curl "${args[@]}" "$(edge_url "$path")"
+}
+expect () { # expect LABEL GOT WANTED...
+	local label="$1" got="$2"; shift 2
+	local w; for w in "$@"; do [ "$got" = "$w" ] && { ok "$label -> $got"; return 0; }; done
+	die "$label returned HTTP $got (expected $*)"
+}
+mint_session () { # mint_session JAR SUBJECT NAME  (test BFF only)
+	local jar="$1" out="$DIR/tmp/mint.json" code
+	: >"$jar"
+	code="$(edge_curl -o "$out" -w '%{http_code}' -c "$jar" -X POST -H "Origin: $ORIGIN" \
+		-H @"$DIR/test-auth.header" -H 'content-type: application/json' \
+		--data "{\"providerSubject\":\"$2\",\"displayName\":\"$3\"}" "$(edge_url /auth/__test/session)")"
+	case "$code" in 2??) ;; *) die "test session mint returned HTTP $code" ;; esac
+	printf 'x-csrf-token: %s\n' "$(json_get "$out" csrfToken)" >"$jar.csrf"
+	wipe "$out"
+}
+# Authenticated reads used before, during and after the rollback rehearsal.
+probe_reads () {
+	local tag="$1" out="$DIR/tmp/read.json" code
+	code="$(api GET /api/session "$DIR/jar-a" "$out")"; expect "[$tag] owner session" "$code" 200
+	[ "$(json_get "$out" signedIn)" != "False" ] && [ -n "$(json_get "$out" account.id)" ] \
+		|| die "[$tag] owner session is not signed in"
+	code="$(api GET /api/campaigns "$DIR/jar-a" "$out")"; expect "[$tag] campaign list" "$code" 200
+	grep -q "$PROBE_CAMPAIGN" "$out" || die "[$tag] probe campaign missing from list"
+	code="$(api GET "/api/campaigns/$PROBE_CAMPAIGN" "$DIR/jar-a" "$out")"; expect "[$tag] campaign read" "$code" 200
+	code="$(api GET "/api/characters/$PROBE_CHARACTER" "$DIR/jar-a" "$out")"; expect "[$tag] character read" "$code" 200
+	code="$(api GET "/api/campaigns/$PROBE_CAMPAIGN/party-inventory" "$DIR/jar-a" "$out")"
+	expect "[$tag] party inventory read" "$code" 200
+	code="$(api GET "/api/campaigns/$PROBE_CAMPAIGN" "$DIR/jar-b" "$out")"
+	expect "[$tag] other user denied campaign" "$code" 403 404
+	code="$(api GET "/api/characters/$PROBE_CHARACTER" "$DIR/jar-b" "$out")"
+	expect "[$tag] other user denied character" "$code" 403 404
+	wipe "$out"
+}
+
+# =========================================================================================== phases
+phase_preflight () {
+	need docker; need git; need openssl; need python3; need curl; need awk
+	# Reviewed target pins (registry) first: an unknown target or unreviewed pin stops before any host read.
+	resolve_target
+	require_target_pins
+	check_override DRILL_SOURCE_SHA "$T_SHA" "$DRILL_SOURCE_SHA"
+	check_override EXPECTED_BFF_ID "$T_BFF" "$EXPECTED_BFF_ID"
+	check_override EXPECTED_STATIC_ID "$T_STATIC" "$EXPECTED_STATIC_ID"
+	check_override EXPECTED_MIGRATION "$T_MIGRATION" "$EXPECTED_MIGRATION"
+	check_override PROTOCOL_VERSION "$T_PROTOCOL" "$PROTOCOL_VERSION"
+	check_override PRIOR_SHA "$T_PRIOR_SHA" "$PRIOR_SHA"
+	DRILL_SOURCE_SHA="$T_SHA"; EXPECTED_BFF_ID="$T_BFF"; EXPECTED_STATIC_ID="$T_STATIC"
+	EXPECTED_MIGRATION="$T_MIGRATION"; PROTOCOL_VERSION="$T_PROTOCOL"; PRIOR_SHA="$T_PRIOR_SHA"
+	RESTORE_DRILL_TARGET="$T_TAG"; RELEASE_LABEL="$T_LABEL"; PRIOR_LABEL="$T_PRIOR_LABEL"
+	ok "target $T_TAG ($T_LABEL): source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION (registry sha256 $T_REGISTRY_SHA256)"
+	local existing; existing="$(current_id)"
+	if [ -n "$existing" ] && [ -f "$DRILL_ROOT/$existing/phases" ] \
+		&& ! grep -q '^cleanup=' "$DRILL_ROOT/$existing/phases"; then
+		die "drill $existing is still in progress (RTO clock running). Continue it, or run '$0 cleanup'."
+	fi
+	local t0; t0="$(now_epoch)"
+	log "preflight (read-only). T0=$(date -u -r "$t0" +%FT%TZ 2>/dev/null || date -u -d "@$t0" +%FT%TZ)"
+
+	# Clock window: stay clear of the 01:15 maintenance and 02:15 backup timers.
+	local hm; hm="$(date -u +%H%M)"
+	if [ "$hm" -ge 0100 ] && [ "$hm" -lt 0330 ] && [ "$DRILL_ALLOW_TIMER_WINDOW" != "1" ]; then
+		die "it is $(date -u +%H:%M)Z, inside the 01:00-03:30 UTC maintenance/backup window; run later"
+	fi
+	ok "outside the 01:00-03:30 UTC timer window"
+
+	# Files and secrets (presence only; values are never printed).
+	[ -f "$HUB_ENV_FILE" ] || die "missing $HUB_ENV_FILE"
+	[ "$(file_mode "$HUB_ENV_FILE")" = "600" ] || die "$HUB_ENV_FILE must be mode 0600"
+	local k
+	for k in HUB_BACKUP_ENCRYPTION_KEY HUB_METRICS_TOKEN; do
+		env_get "$HUB_ENV_FILE" "$k" >/dev/null || die "$k is not set in $HUB_ENV_FILE"
+	done
+	[ -n "$MONITOR_METRICS_URL" ] || env_get "$HUB_ENV_FILE" HUB_PUBLIC_DOMAIN >/dev/null \
+		|| die "HUB_PUBLIC_DOMAIN is not set in $HUB_ENV_FILE"
+	ok "$HUB_ENV_FILE is 0600 with the backup key and metrics token"
+	# Non-secret rollout fields (for the fallback qualification). Only these exact keys are read.
+	for k in HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS HUB_AUTH_PROVIDERS \
+		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS; do
+		printf '  env  %s=%s\n' "$k" "$(env_get "$HUB_ENV_FILE" "$k" 2>/dev/null || printf '<unset>')"
+	done
+	[ -n "$RELEASE_ID" ] || RELEASE_ID="$(find_release_dir)"
+	case "$RELEASE_ID" in *"-$T_TAG-"*) ;; *) die "RELEASE_ID $RELEASE_ID is not a release of $T_TAG" ;; esac
+	RELEASE_STATE="${RELEASE_STATE:-$STATE_ROOT/releases/$RELEASE_ID/state.tsv}"
+	[ -f "$RELEASE_STATE" ] || die "missing release state $RELEASE_STATE"
+	[ "$(file_mode "$RELEASE_STATE")" = "600" ] || die "$RELEASE_STATE must be mode 0600"
+	[ "$(state_tsv status)" = "succeeded" ] || die "release state $RELEASE_STATE is not a succeeded release"
+	[ "$(state_tsv dry_run)" = "false" ] || die "release state $RELEASE_STATE is a dry run"
+	[ "$(state_tsv requested_tag)" = "$T_TAG" ] || die "release state $RELEASE_STATE is for '$(state_tsv requested_tag)', not $T_TAG"
+	git -C "$HUB_ROOT" cat-file -e "$DRILL_SOURCE_SHA^{commit}" 2>/dev/null \
+		|| die "commit $DRILL_SOURCE_SHA is not present in $HUB_ROOT (git fetch origin first)"
+	ok "release state $RELEASE_ID and source commit $DRILL_SOURCE_SHA present"
+
+	# Exact released images from state.tsv (never from mutable compose references).
+	local target_sha; target_sha="$(state_tsv target_sha)"
+	[ "$target_sha" = "$DRILL_SOURCE_SHA" ] || die "state.tsv target_sha '$target_sha' != $DRILL_SOURCE_SHA"
+	local i id ids=()
+	for i in 0 1 2 3 4; do
+		id="$(state_tsv "candidate_image_$i")"
+		[ -n "$id" ] || die "state.tsv has no candidate_image_$i"
+		[ "$(image_id "$id")" = "$id" ] || die "released image candidate_image_$i ($id) is not on this host"
+		if [ "$i" != 3 ]; then
+			[ "$(image_rev "$id")" = "$target_sha" ] || die "candidate_image_$i revision label != $target_sha"
+		fi
+		ids+=("$id")
+	done
+	[ "${ids[2]}" = "$EXPECTED_BFF_ID" ] || die "state.tsv BFF ${ids[2]} != reviewed $RELEASE_LABEL pin $EXPECTED_BFF_ID"
+	[ "${ids[3]}" = "$EXPECTED_STATIC_ID" ] || die "state.tsv static ${ids[3]} != reviewed $RELEASE_LABEL pin $EXPECTED_STATIC_ID"
+	local deployed
+	deployed="$(state_tsv deployed_bff_image_id)"
+	[ "$deployed" = "$EXPECTED_BFF_ID" ] || die "state.tsv deployed_bff_image_id '$deployed' != reviewed $RELEASE_LABEL pin"
+	deployed="$(state_tsv deployed_static_image_id)"
+	[ "$deployed" = "$EXPECTED_STATIC_ID" ] || die "state.tsv deployed_static_image_id '$deployed' != reviewed $RELEASE_LABEL pin"
+	ok "released $RELEASE_LABEL images present: migrate, grant-roles, BFF, static, operations (labels = $target_sha)"
+
+	# Preserved previous application (rollback leg). Unknown or missing images block only that leg.
+	local prior_ok=yes prior_source=registry p2 p3 psha
+	p2="$(state_tsv previous_image_2_id)"; p3="$(state_tsv previous_image_3_id)"; psha="$(state_tsv previous_sha)"
+	if [ -n "$T_PRIOR_BFF" ] && [ -n "$T_PRIOR_STATIC" ]; then
+		check_override PRIOR_BFF_ID "$T_PRIOR_BFF" "$PRIOR_BFF_ID"
+		check_override PRIOR_STATIC_ID "$T_PRIOR_STATIC" "$PRIOR_STATIC_ID"
+		PRIOR_BFF_ID="$T_PRIOR_BFF"; PRIOR_STATIC_ID="$T_PRIOR_STATIC"
+		if [ -n "$p2$p3" ] && { [ "$p2" != "$PRIOR_BFF_ID" ] || [ "$p3" != "$PRIOR_STATIC_ID" ]; }; then
+			warn "state.tsv previous_image_2/3 differ from the reviewed $PRIOR_LABEL IDs; using the reviewed $PRIOR_LABEL IDs"
+		fi
+	else
+		# No reviewed pin: accept only release.sh's own preserved-image record for exactly this previous release.
+		[ -z "$PRIOR_BFF_ID$PRIOR_STATIC_ID" ] \
+			|| die "PRIOR_BFF_ID/PRIOR_STATIC_ID cannot supply unreviewed $PRIOR_LABEL image IDs; unset them"
+		prior_source=release-state
+		local r2 r3
+		r2="$(state_tsv previous_image_2_preservation_ref)"; r3="$(state_tsv previous_image_3_preservation_ref)"
+		if [ "$psha" = "$PRIOR_SHA" ] && [ "$(state_tsv previous_images_preserved)" = "true" ] \
+			&& [ -n "$p2" ] && [ -n "$p3" ] && [ "$(image_id "$r2")" = "$p2" ] && [ "$(image_id "$r3")" = "$p3" ]; then
+			PRIOR_BFF_ID="$p2"; PRIOR_STATIC_ID="$p3"
+			ok "previous $PRIOR_LABEL images from the release.sh preserved-image record ($r2, $r3)"
+		else
+			prior_ok=no
+			warn "no exact $PRIOR_LABEL images: the registry has no pin and state.tsv does not record preserved images of previous_sha $PRIOR_SHA (got '$psha'); the rollback leg will stop and report"
+		fi
+	fi
+	if [ "$prior_ok" = yes ]; then
+		if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
+			prior_ok=no
+			warn "preserved $PRIOR_LABEL BFF/static images are NOT on this host; the rollback leg will stop and report"
+		elif [ "$(image_rev "$PRIOR_BFF_ID")" != "$PRIOR_SHA" ]; then
+			die "preserved prior BFF revision label != $PRIOR_SHA"
+		else
+			ok "preserved prior $PRIOR_LABEL BFF/static present (BFF label $PRIOR_SHA)"
+		fi
+	fi
+
+	# Production DB container and private network (discovered, never hard-coded).
+	local dbs; dbs="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+		--filter label=com.docker.compose.service=db --format '{{.ID}}')"
+	[ "$(printf '%s\n' "$dbs" | grep -c .)" = "1" ] || die "expected exactly one running production db container in $COMPOSE_PROJECT"
+	local prod_db="$dbs" nets prod_net="${PROD_NETWORK:-}"
+	nets="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$prod_db")"
+	if [ -z "$prod_net" ]; then
+		if [ "$(printf '%s\n' $nets | grep -c .)" = "1" ]; then prod_net="$(printf '%s' "$nets" | tr -d ' ')"
+		else prod_net="$(printf '%s\n' $nets | grep -E '_hub-private$' || true)"; fi
+	fi
+	printf '%s\n' $nets | grep -qx "$prod_net" || die "could not determine the production private network (found: $nets)"
+	docker inspect --format "{{json (index .NetworkSettings.Networks \"$prod_net\").Aliases}}" "$prod_db" | grep -q '"db"' \
+		|| die "production db container has no 'db' alias on $prod_net"
+	local pg_image="${PG_IMAGE:-$(docker inspect --format '{{.Image}}' "$prod_db")}" pg_ver
+	pg_ver="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$pg_image" | awk -F= '$1=="PG_VERSION"{print $2}')"
+	case "$pg_ver" in "$PG_VERSION_PREFIX"*) ;; *) die "drill PostgreSQL image version '$pg_ver' is not $PG_VERSION_PREFIX" ;; esac
+	[ -n "$(image_id "$EDGE_IMAGE")" ] || die "edge image $EDGE_IMAGE is not on this host"
+	ok "production db $(docker inspect --format '{{.Name}}' "$prod_db") on network $prod_net; drill PG $pg_ver"
+
+	# Ports, leftovers, host headroom against the monitor thresholds.
+	local port
+	for port in "$DRILL_EDGE_PORT" "$MW_DB_PORT"; do
+		if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "127.0.0.1:$port is already in use"; fi
+	done
+	ok "loopback ports $DRILL_EDGE_PORT (edge) and $MW_DB_PORT (optional 0009-archive measurement) are free"
+	local left; left="$(docker ps -a --filter "label=$LABEL_KEY" --format '{{.Names}}' | tr '\n' ' ')"
+	[ -z "$left" ] || warn "containers from an earlier drill exist: $left"
+	local disk; disk="$(df -P / | awk 'NR==2 {gsub("%", "", $5); print $5}')"
+	[ "$disk" -lt 85 ] || die "root filesystem is ${disk}% used (monitor stops at 85%)"
+	ok "root filesystem ${disk}% used (< 85%)"
+	if [ -r /proc/meminfo ]; then
+		local total avail
+		total="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"; avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+		[ $((avail * 100 / total)) -ge 10 ] || die "available memory is below 10%"
+		# Drill caps: DB 768M + BFF 768M + static/edge 256M + runner 512M = 2304 MiB.
+		[ $(((avail - 2304 * 1024) * 100 / total)) -ge 10 ] \
+			|| die "available memory minus the 2.3 GiB drill caps would fall below the monitor's 10%"
+		ok "available memory $((avail / 1024)) MiB of $((total / 1024)) MiB leaves >= 10% after drill caps"
+	else
+		warn "no /proc/meminfo (not Linux); memory headroom check skipped"
+	fi
+
+	# Newest nightly archive (RPO <= 24 h at T0). Pre-release archives are excluded.
+	local sel
+	sel="$(python3 - "$BACKUP_DIR" <<'PY'
+import os, re, sys, calendar, time
+d = sys.argv[1]
+c = [f for f in os.listdir(d) if re.fullmatch(r"hub-\d{8}T\d{6}Z\.dump\.enc", f)]
+if not c:
+	sys.exit(4)
+f = max(c, key=lambda n: os.stat(os.path.join(d, n)).st_mtime)
+print(f, calendar.timegm(time.strptime(f[4:20], "%Y%m%dT%H%M%SZ")))
+PY
+)" || die "no nightly archive (hub-YYYYMMDDTHHMMSSZ.dump.enc) in $BACKUP_DIR"
+	local archive_name="${sel% *}" archive_ts="${sel#* }"
+	local archive_path="$BACKUP_DIR/$archive_name"
+	local rpo=$((t0 - archive_ts))
+	[ "$rpo" -le "$MAX_RPO_SECONDS" ] || die "newest nightly $archive_name is ${rpo}s old (RPO limit ${MAX_RPO_SECONDS}s)"
+	[ "$(file_mode "$archive_path")" = "600" ] || die "$archive_name is not mode 0600"
+	[ "$(file_uid "$archive_path")" = "$EXPECTED_ARCHIVE_OWNER" ] || die "$archive_name is not owned by uid $EXPECTED_ARCHIVE_OWNER"
+	[ "$(head -c 7 "$archive_path")" = "HUBENC1" ] || die "$archive_name has no HUBENC1 header"
+	local archive_size archive_sha archive_mtime
+	archive_size="$(file_size "$archive_path")"; archive_sha="$(sha256_of "$archive_path")"; archive_mtime="$(file_mtime "$archive_path")"
+	ok "archive $archive_name: ${archive_size} bytes, 0600, uid $EXPECTED_ARCHIVE_OWNER, HUBENC1, RPO ${rpo}s"
+	ok "archive sha256 $archive_sha"
+
+	# Create the drill state (local to this user; nothing in production changes).
+	DRILL_ID="$(date -u -r "$t0" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d "@$t0" +%Y%m%dT%H%M%SZ)-$(rand_hex 3)"
+	mkdir -p "$DRILL_ROOT"; chmod 700 "$DRILL_ROOT"
+	DIR="$DRILL_ROOT/$DRILL_ID"
+	mkdir -m 700 "$DIR" "$DIR/logs" "$DIR/tmp" "$DIR/src"
+	: >"$DIR/vars"
+	for k in HUB_ROOT HUB_ENV_FILE BACKUP_DIR STATE_ROOT RELEASE_ID RELEASE_STATE EVIDENCE_DIR COMPOSE_PROJECT \
+		RESTORE_DRILL_TARGET RESTORE_DRILL_TARGETS_FILE RELEASE_LABEL PRIOR_LABEL \
+		DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID PRIOR_BFF_ID PRIOR_STATIC_ID PRIOR_SHA \
+		EXPECTED_MIGRATION PROTOCOL_VERSION DRILL_EDGE_PORT DRILL_ORIGIN_PORT MW_DB_PORT MW_MAC_PORT \
+		EDGE_IMAGE MAX_RPO_SECONDS MAX_RTO_SECONDS DRILL_SSH_TARGET MONITOR_METRICS_URL MONITOR_CMD \
+		ROLLBACK_AUTH_PROVIDERS; do
+		save_var "$k" "${!k}"
+	done
+	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"
+	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
+	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
+	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
+	save_var PROD_DB "$prod_db"; save_var PROD_NETWORK "$prod_net"
+	save_var MIGRATE_IMAGE "${ids[0]}"; save_var GRANT_IMAGE "${ids[1]}"; save_var BFF_IMAGE "${ids[2]}"
+	save_var STATIC_IMAGE "${ids[3]}"; save_var OPS_IMAGE "${ids[4]}"; save_var PRIOR_PRESENT "$prior_ok"
+	save_var ARCHIVE_NAME "$archive_name"; save_var ARCHIVE_PATH "$archive_path"; save_var ARCHIVE_TS "$archive_ts"
+	save_var ARCHIVE_SIZE "$archive_size"; save_var ARCHIVE_SHA "$archive_sha"; save_var ARCHIVE_MTIME "$archive_mtime"
+	git -C "$HUB_ROOT" archive "$DRILL_SOURCE_SHA" deploy/hub/init-roles.sh deploy/hub/Caddyfile \
+		server/test.Dockerfile test/e2e/hub/test-server.mjs | tar -x -C "$DIR/src"
+	docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" -q \
+		| xargs docker inspect --format '{{.Id}} {{.Name}} {{.RestartCount}} {{.State.Status}} {{.State.StartedAt}}' \
+		| sort >"$DIR/prod-snapshot.txt"
+	ok "production snapshot: $(wc -l <"$DIR/prod-snapshot.txt" | tr -d ' ') containers recorded (IDs + restart counts)"
+	printf '%s\n' "$DRILL_ID" >"$DRILL_ROOT/current"
+	mark preflight ok
+	log "drill id $DRILL_ID (state: $DIR). Next: $0 import"
+}
+
+phase_import () {
+	load_drill; require_phase preflight ok
+	[ -z "$(phase_status import)" ] || die "import already ran for drill $DRILL_ID; continue with validate or run cleanup"
+	log "import: isolated network, empty PostgreSQL $PG_VER, validation restore WITHOUT the evidence URL"
+	docker network create --internal --label "$LABEL" "$NET" >/dev/null
+	ok "internal network $NET (no external route)"
+
+	write_env "$SECRETS" \
+		"OWNER_PW=$(rand_hex 24)" "RUNTIME_PW=$(rand_hex 24)" "BACKUP_PW=$(rand_hex 24)" "OPERATIONS_PW=$(rand_hex 24)" \
+		"COOKIE_SECRET=$(rand_hex 32)" "CSRF_SECRET=$(rand_hex 32)" "INVITE_SECRET=$(rand_hex 32)" \
+		"METRICS_TOKEN=$(rand_hex 32)" "TEST_AUTH_SECRET=$(rand_hex 32)"
+	ok "drill-only credentials generated ($SECRETS, 0600)"
+
+	start_pg "$DB_CT" "$PG_VOL"
+	ok "empty PostgreSQL $DB_CT (1 CPU / 768 MiB) on $NET with D init-roles"
+	stage_archive
+
+	# Runbook drill env. Deliberately NO HUB_OPERATIONS_DATABASE_URL: this import must not write evidence.
+	write_env "$DRILL_ENV" \
+		"DATABASE_URL=postgresql://hub_owner:$(secret OWNER_PW)@$DB_CT:5432/hub" \
+		"HUB_BACKUP_ENCRYPTION_KEY=$(env_get "$HUB_ENV_FILE" HUB_BACKUP_ENCRYPTION_KEY)"
+	[ "$(file_mode "$DRILL_ENV")" = "600" ] || die "$DRILL_ENV is not 0600"
+	! docker container inspect "$RUNNER_CT" >/dev/null 2>&1 || die "$RUNNER_CT already exists"
+	docker create --name "$RUNNER_CT" --label "$LABEL" --network "$NET" \
+		--cpus 0.5 --memory 512m --pull never \
+		--env-file "$DRILL_ENV" --env HUB_RESTORE_CONFIRM=RESTORE \
+		--mount "type=volume,src=$ARCHIVE_VOL,dst=/secure,readonly" \
+		"$OPS_IMAGE" node server/scripts/restore-encrypted.mjs "/secure/$ARCHIVE_NAME" >/dev/null
+	local t_start; t_start="$(now_epoch)"
+	docker start --attach "$RUNNER_CT" >"$DIR/logs/import.log" 2>&1 || true
+	local rc; rc="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER_CT")"
+	save_var IMPORT_SECONDS "$(( $(now_epoch) - t_start ))"
+	# pg_restore --single-transaction commits, then either an r11f-era importer's evidence recording refuses
+	# (no URL) -> exit != 0, or a current archive-import-only importer reports completedDrill:false -> exit 0.
+	if grep -q 'pg_restore exited' "$DIR/logs/import.log"; then die "pg_restore failed (see $DIR/logs/import.log)"; fi
+	if grep -q 'HUB_OPERATIONS_DATABASE_URL is required' "$DIR/logs/import.log"; then
+		[ "$rc" != "0" ] || die "runner exited 0 after an evidence refusal; stop and investigate"
+		ok "runner exit $rc with the expected 'HUB_OPERATIONS_DATABASE_URL is required' after a committed restore"
+	elif [ "$rc" = "0" ] && grep -q '"phase": "archive-import-only"' "$DIR/logs/import.log" \
+		&& grep -q '"completedDrill": false' "$DIR/logs/import.log"; then
+		ok "runner exit 0 with archive-import-only output (completedDrill: false; never credited as a drill)"
+	else
+		die "runner exited $rc without the expected post-restore output (see $DIR/logs/import.log)"
+	fi
+	[ "$(psql_db -c "SELECT to_regclass('hub.schema_migrations') IS NOT NULL")" = "t" ] \
+		|| die "restored database has no migration ledger"
+	ok "restored database has hub.schema_migrations (import judged by database checks, not exit code)"
+	docker rm "$RUNNER_CT" >/dev/null
+	mark import ok
+	log "next: $0 validate"
+}
+
+phase_validate () {
+	load_drill; require_phase import ok
+	log "validate: archive, ledger, constraints, counts, invariants, released jobs, exact $RELEASE_LABEL readiness"
+	verify_source_immutable
+	verify_staged
+	ok "archive $ARCHIVE_NAME sha256 $ARCHIVE_SHA, 0600, uid $EXPECTED_ARCHIVE_OWNER, HUBENC1"
+
+	# Migration ledger: exactly 0001..EXPECTED_MIGRATION.
+	local want got
+	want="$(seq -f '%04g' 1 "$((10#$EXPECTED_MIGRATION))" | paste -sd, -)"
+	got="$(psql_db -c "SELECT string_agg(version, ',' ORDER BY version) FROM hub.schema_migrations")"
+	[ "$got" = "$want" ] || die "ledger is '$got', expected '$want'"
+	ok "migration ledger 0001..$EXPECTED_MIGRATION"
+
+	# Exact released migrate image: plan shows nothing pending; apply verifies checksums and applies nothing.
+	local owner_url jobenv="$DIR/job.env"
+	owner_url="postgresql://hub_owner:$(secret OWNER_PW)@$DB_CT:5432/hub"
+	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false"
+	local op
+	for op in plan apply; do
+		docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
+			--env-file "$jobenv" "$MIGRATE_IMAGE" node server/scripts/migrate.mjs "$op" \
+			>"$DIR/logs/migrate-$op.json" 2>"$DIR/logs/migrate-$op.err" \
+			|| die "released migrate image '$op' failed (see $DIR/logs/migrate-$op.err)"
+		[ "$(json_get "$DIR/logs/migrate-$op.json" pending)" = "[]" ] || die "migrate $op reports pending migrations"
+	done
+	[ "$(json_get "$DIR/logs/migrate-apply.json" appliedNow)" = "[]" ] || die "migrate apply applied something"
+	ok "released migrate image: checksums verified, no pending migration, nothing applied"
+
+	# Exact released grant-role image (restores are --no-privileges).
+	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false" \
+		"HUB_RUNTIME_DB_ROLE=hub_runtime" "HUB_RUNTIME_DB_PASSWORD=$(secret RUNTIME_PW)" \
+		"HUB_BACKUP_DB_ROLE=hub_backup" "HUB_BACKUP_DB_PASSWORD=$(secret BACKUP_PW)" \
+		"HUB_OPERATIONS_DB_ROLE=hub_operations" "HUB_OPERATIONS_DB_PASSWORD=$(secret OPERATIONS_PW)"
+	docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
+		--env-file "$jobenv" "$GRANT_IMAGE" node server/scripts/grant-roles.mjs \
+		>"$DIR/logs/grant-roles.log" 2>&1 || die "released grant-roles image failed (see $DIR/logs/grant-roles.log)"
+	ok "released grant-roles image completed"
+
+	# Auth-provider rollback preflight (count only), before any drill test account exists.
+	local providers="${ROLLBACK_AUTH_PROVIDERS:-$(prod_env HUB_AUTH_PROVIDERS github)}"
+	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false" \
+		"HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=$providers" "HUB_ALLOWED_OAUTH_SUBJECTS=$(prod_env HUB_ALLOWED_OAUTH_SUBJECTS)"
+	local arc=0
+	docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
+		--env-file "$jobenv" "$BFF_IMAGE" node server/scripts/check-auth-provider-rollback.mjs \
+		>"$DIR/logs/auth-rollback.json" 2>"$DIR/logs/auth-rollback.err" || arc=$?
+	wipe "$jobenv"
+	[ "$arc" = 0 ] || [ "$arc" = 2 ] || die "auth rollback preflight failed (see $DIR/logs/auth-rollback.err)"
+	local blocked; blocked="$(json_get "$DIR/logs/auth-rollback.json" blockedAccounts)"
+	save_var AUTH_ROLLBACK_BLOCKED "$blocked"
+	if [ "$blocked" = "0" ]; then ok "auth rollback preflight to providers [$providers]: 0 blocked accounts"
+	else warn "auth rollback preflight: $blocked accounts would be blocked by a rollback to [$providers] (recorded)"; fi
+
+	# Constraints and aggregate counts only (no row contents leave the database).
+	local unvalidated
+	unvalidated="$(psql_db -c "SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'hub' AND NOT c.convalidated")"
+	[ "$unvalidated" = "0" ] || die "$unvalidated hub constraints are NOT VALID"
+	psql_db -F ' ' -c "SELECT contype, count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'hub' GROUP BY 1 ORDER BY 1" >"$DIR/constraints.txt"
+	grep -q '^f ' "$DIR/constraints.txt" || die "no foreign-key constraints in schema hub"
+	ok "all hub constraints validated ($(tr '\n' ' ' <"$DIR/constraints.txt"| sed 's/ $//'); c=check f=fk p=pk t=trigger u=unique)"
+	psql_db -F ' ' -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM hub.%I', table_name), false, true, '')))[1]::text::bigint FROM information_schema.tables WHERE table_schema = 'hub' AND table_type = 'BASE TABLE' ORDER BY 1" >"$DIR/counts.txt"
+	ok "row counts per table (aggregate only):"
+	sed 's/^/         /' "$DIR/counts.txt"
+	local t
+	for t in accounts account_entitlements campaigns characters; do
+		grep -q "^$t " "$DIR/counts.txt" || die "table hub.$t missing from the restored schema"
+	done
+
+	local operators
+	operators="$(psql_db -c "SELECT count(DISTINCT e.account_id) FROM hub.account_entitlements e JOIN hub.accounts a ON a.id = e.account_id WHERE e.entitlement_name = 'platform:operate' AND e.revoked_at IS NULL AND a.status = 'active'")"
+	[ "$operators" -ge 1 ] || die "no active platform operator in the restored database"
+	ok "$operators active platform operator(s)"
+	local bad_source missing
+	bad_source="$(psql_db -c "SELECT count(*) FROM hub.account_entitlements WHERE source = 'campaign_owner_backfill' AND entitlement_name <> 'campaign:create'")"
+	[ "$bad_source" = "0" ] || die "0009 invariant: $bad_source backfill rows are not campaign:create"
+	missing="$(psql_db -c "SELECT count(DISTINCT c.owner_account_id) FROM hub.campaigns c JOIN hub.accounts a ON a.id = c.owner_account_id WHERE a.status <> 'deleted' AND c.status IN ('active', 'archived', 'deleting') AND NOT EXISTS (SELECT 1 FROM hub.account_entitlements e WHERE e.account_id = c.owner_account_id AND e.entitlement_name = 'campaign:create')")"
+	if [ "$missing" != "0" ]; then
+		[ "$(prod_env HUB_ACCOUNT_ENTITLEMENTS_ENABLED false)" = "true" ] \
+			&& die "0009 invariant: $missing non-deleted campaign owners lack campaign:create"
+		warn "0009: $missing non-deleted campaign owners lack campaign:create (entitlements not enforced)"
+	fi
+	ok "0009 creator-backfill invariants hold (backfill rows are campaign:create; owners without one: $missing)"
+	save_var COUNT_OPERATORS "$operators"; save_var COUNT_OWNERS_MISSING_CREATE "$missing"
+
+	# Exact target production BFF + static behind a loopback-only edge, as hub_runtime, test auth off.
+	start_static "$STATIC_IMAGE"
+	start_edge; save_var EDGE_IP "$EDGE_IP"
+	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)"
+	start_bff "$BFF_IMAGE" "$DIR/bff.env"
+	wait_ready "exact $RELEASE_LABEL BFF"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
+	local runtime_conns
+	runtime_conns="$(psql_db -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'hub_runtime' AND datname = 'hub'")"
+	[ "$runtime_conns" -ge 1 ] || die "BFF is ready but has no hub_runtime connection"
+	ok "BFF connected as hub_runtime ($runtime_conns connection(s))"
+	assert_test_auth_off
+	assert_static
+	mark validate ok
+	log "next: $0 harness"
+}
+
+phase_harness () {
+	load_drill; require_phase validate ok
+	log "harness: server/test.Dockerfile on the exact $RELEASE_LABEL BFF image, loopback-only edge"
+	local ctx="$DIR/tmp/testbuild" base_tag="hub-restore-bffbase:$DRILL_ID"
+	rm -rf "$ctx"; mkdir -p "$ctx/server" "$ctx/test/e2e/hub"
+	cp "$DIR/src/server/test.Dockerfile" "$ctx/server/test.Dockerfile"
+	cp "$DIR/src/test/e2e/hub/test-server.mjs" "$ctx/test/e2e/hub/test-server.mjs"
+	docker tag "$BFF_IMAGE" "$base_tag"
+	docker build -q --label "$LABEL" --build-arg "HUB_TEST_BASE_IMAGE=$base_tag" \
+		-f "$ctx/server/test.Dockerfile" -t "$TEST_IMAGE" "$ctx" >"$DIR/logs/testbff-build.log" 2>&1 \
+		|| die "test image build failed (see $DIR/logs/testbff-build.log)"
+	untag_base
+	rm -rf "$ctx"
+	# The test image must be the exact target BFF plus the test-server layer.
+	python3 - "$(docker image inspect --format '{{json .RootFS.Layers}}' "$BFF_IMAGE")" \
+		"$(docker image inspect --format '{{json .RootFS.Layers}}' "$TEST_IMAGE")" <<'PY' || die "test image is not built on the exact $RELEASE_LABEL BFF layers"
+import json, sys
+base, test = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+sys.exit(0 if test[:len(base)] == base and len(test) > len(base) else 1)
+PY
+	ok "test image $TEST_IMAGE = exact $RELEASE_LABEL BFF layers + test-server.mjs"
+
+	write_env "$DIR/testbff.env" \
+		"HUB_TEST_AUTH_ENABLED=true" "HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
+		"HUB_COOKIE_SECRET=$(secret COOKIE_SECRET)" "HUB_CSRF_SECRET=$(secret CSRF_SECRET)" \
+		"HUB_TEST_AUTH_SECRET=$(secret TEST_AUTH_SECRET)" "HUB_INVITE_TOKEN_SECRET=$(secret INVITE_SECRET)" \
+		"HUB_METRICS_TOKEN=$(secret METRICS_TOKEN)" "HUB_LOG_LEVEL=info" \
+		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
+		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" "HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=*"
+	start_bff "$TEST_IMAGE" "$DIR/testbff.env"
+	wait_ready "test BFF"
+	printf 'x-hub-test-auth: %s\n' "$(secret TEST_AUTH_SECRET)" >"$DIR/test-auth.header"
+	secret TEST_AUTH_SECRET >"$DIR/test-auth.secret"
+	chmod 600 "$DIR/test-auth.header" "$DIR/test-auth.secret"
+	mint_session "$DIR/jar-probe" "drill-probe-$DRILL_ID" "Drill Probe"
+	ok "test authentication works on the test image only"
+	wipe "$DIR/jar-probe" "$DIR/jar-probe.csrf"
+	mark harness ok
+	cat <<EOF
+
+Next, on the operator's Mac (never on Oracle), from a CLEAN checkout of $DRILL_SOURCE_SHA:
+  1) once:      npm ci && npx playwright install chromium
+  2) terminal A: ssh -N -L $DRILL_ORIGIN_PORT:127.0.0.1:$DRILL_EDGE_PORT $DRILL_SSH_TARGET
+  3) terminal B: export HUB_TEST_AUTH_SECRET="\$(ssh $DRILL_SSH_TARGET cat $DIR/test-auth.secret)"
+                HUB_E2E_ORIGIN=$ORIGIN npx playwright test --config playwright.hub.config.ts \\
+                  test/e2e/hub/private-v1.spec.ts \\
+                  test/e2e/hub/private-v1-character-campaigns.spec.ts \\
+                  test/e2e/hub/character-sheet-party-inventory.spec.ts
+                unset HUB_TEST_AUTH_SECRET
+  4) on Oracle: $0 playwright-passed     (or: $0 playwright-failed)
+Mac port $DRILL_ORIGIN_PORT must be free: the app origin is $ORIGIN.
+EOF
+}
+
+untag_base () {
+	local base_tag="hub-restore-bffbase:$DRILL_ID" tags
+	docker image inspect "$base_tag" >/dev/null 2>&1 || return 0
+	tags="$(docker image inspect --format '{{len .RepoTags}}' "$base_tag")"
+	if [ "$tags" -gt 1 ]; then docker rmi "$base_tag" >/dev/null
+	else warn "left temporary tag $base_tag on the released BFF image (its only tag; removing it could delete the image)"; fi
+}
+
+phase_playwright () {
+	load_drill; require_phase harness ok
+	mark playwright "$1"
+	[ "$1" = passed ] || die "Playwright failed: the drill has failed. Run '$0 cleanup' to finish and record the failure locally."
+	log "next: $0 rollback"
+}
+
+json_id () { python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for p in sys.argv[2:]:
+	v=d
+	for k in p.split("."):
+		v = v.get(k) if isinstance(v, dict) else None
+	if isinstance(v, str) and v:
+		print(v); sys.exit(0)
+sys.exit(1)' "$@"; }
+
+phase_rollback () {
+	load_drill; require_phase playwright passed
+	log "rollback rehearsal: preserved $PRIOR_LABEL application against the restored $EXPECTED_MIGRATION schema, then back to $RELEASE_LABEL"
+	if [ -z "$PRIOR_BFF_ID" ] || [ -z "$PRIOR_STATIC_ID" ]; then
+		mark rollback unknown-prior-images
+		die "the exact $PRIOR_LABEL BFF/static image IDs are unknown (no reviewed registry pin and no release.sh preserved-image record for $PRIOR_SHA). Do not substitute: report this to the coordinator."
+	fi
+	if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
+		mark rollback missing-prior-images
+		die "preserved $PRIOR_LABEL images are not on this host (BFF $PRIOR_BFF_ID, static $PRIOR_STATIC_ID). Do not substitute: report this to the coordinator."
+	fi
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$(image_id "$TEST_IMAGE")" ] || die "the test BFF from 'harness' is not running"
+
+	# Probe data written through the test harness, readable afterwards with the same signed sessions.
+	mint_session "$DIR/jar-a" "drill-owner-$DRILL_ID" "Drill Owner"
+	mint_session "$DIR/jar-b" "drill-other-$DRILL_ID" "Drill Other"
+	local out="$DIR/tmp/write.json" code
+	code="$(api POST /api/campaigns "$DIR/jar-a" "$out" "{\"name\":\"Restore drill $DRILL_ID\"}")"
+	expect "create probe campaign" "$code" 201
+	PROBE_CAMPAIGN="$(json_id "$out" campaign.id id)" || die "could not read the probe campaign id"
+	code="$(api POST /api/characters "$DIR/jar-a" "$out" \
+		"{\"clientImportId\":\"drill-$DRILL_ID\",\"schemaVersion\":1,\"campaignId\":\"$PROBE_CAMPAIGN\",\"data\":{\"name\":\"Drill Probe\"}}")"
+	expect "create probe character" "$code" 201
+	PROBE_CHARACTER="$(json_id "$out" projection.id character.id id)" || die "could not read the probe character id"
+	wipe "$out"
+	save_var PROBE_CAMPAIGN "$PROBE_CAMPAIGN"; save_var PROBE_CHARACTER "$PROBE_CHARACTER"
+	probe_reads "$RELEASE_LABEL test harness"
+
+	# Previous release: admission forced off (rollback.md), same drill secrets, same restored DB.
+	write_bff_env "$DIR/bff-prior.env" false
+	start_static "$PRIOR_STATIC_ID"
+	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
+	wait_ready "prior $PRIOR_LABEL BFF"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$PRIOR_BFF_ID" ] || die "drill BFF is not the exact $PRIOR_LABEL image"
+	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$PRIOR_STATIC_ID" ] || die "drill static is not the exact $PRIOR_LABEL image"
+	assert_test_auth_off
+	assert_static
+	probe_reads "$PRIOR_LABEL"
+	local ledger; ledger="$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")"
+	[ "$ledger" = "$EXPECTED_MIGRATION" ] || die "ledger moved to $ledger under $PRIOR_LABEL"
+	ok "$PRIOR_LABEL left the schema at $EXPECTED_MIGRATION"
+
+	# Back to the exact current release.
+	start_static "$STATIC_IMAGE"
+	start_bff "$BFF_IMAGE" "$DIR/bff.env"
+	wait_ready "exact $RELEASE_LABEL BFF (return)"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
+	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$STATIC_IMAGE" ] || die "drill static is not the exact $RELEASE_LABEL image"
+	assert_test_auth_off
+	assert_static
+	probe_reads "$RELEASE_LABEL"
+	wipe "$DIR/jar-a" "$DIR/jar-a.csrf" "$DIR/jar-b" "$DIR/jar-b.csrf" "$DIR/bff-prior.env"
+	mark rollback ok
+	if [ "$EXPECTED_MIGRATION" = "0009" ]; then log "next: $0 cleanup   (or first the optional 0010-0014 measurement: $0 mw-expose)"
+	else log "next: $0 cleanup"; fi
+}
+
+# ------------------------------------------------- optional 0010-0014 migration-window proof (0009 archive)
+phase_mw_expose () {
+	require_mw_archive mw-expose
+	load_drill; require_phase rollback ok
+	[ -z "$(phase_status mw-expose)" ] || die "mw-expose already ran"
+	[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the validation copy is gone"
+	log "mw-expose: stop the drill application, expose the 0009 validation copy on 127.0.0.1:$MW_DB_PORT only"
+	docker rm -f "$BFF_CT" "$STATIC_CT" "$EDGE_CT" >/dev/null 2>&1 || true
+	docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
+	ok "drill BFF, static and edge removed (the tool refuses while other clients are connected)"
+	[ "$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")" = "$EXPECTED_MIGRATION" ] \
+		|| die "validation copy is not at $EXPECTED_MIGRATION"
+	local role pw
+	for role in hub_runtime hub_backup hub_operations; do
+		if [ "$(psql_db -c "SELECT count(*) FROM pg_roles WHERE rolname = '$role'")" = "0" ]; then
+			case "$role" in hub_runtime) pw="$(secret RUNTIME_PW)" ;; hub_backup) pw="$(secret BACKUP_PW)" ;; *) pw="$(secret OPERATIONS_PW)" ;; esac
+			printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$pw" | psql_db -q >/dev/null
+			warn "created missing role $role on the validation copy"
+		fi
+	done
+	ok "validation copy at $EXPECTED_MIGRATION with roles hub_runtime, hub_backup, hub_operations"
+
+	# Recreate the DB container (same name + data volume) with a loopback-only publish on a drill bridge.
+	docker stop -t 30 "$DB_CT" >/dev/null && docker rm "$DB_CT" >/dev/null
+	docker network create --label "$LABEL" "$MW_NET" >/dev/null
+	local envf="$DIR/pg.env"
+	write_env "$envf" "POSTGRES_USER=hub_owner" "POSTGRES_DB=hub" "POSTGRES_PASSWORD=$(secret OWNER_PW)"
+	docker create --name "$DB_CT" --label "$LABEL" --network "$MW_NET" -p "127.0.0.1:$MW_DB_PORT:5432" \
+		--cpus 1 --memory 768m --pull never --env-file "$envf" \
+		--mount "type=volume,src=$PG_VOL,dst=/var/lib/postgresql/data" "$PG_IMAGE" >/dev/null
+	wipe "$envf"
+	docker network connect "$NET" "$DB_CT"
+	docker start "$DB_CT" >/dev/null
+	wait_pg "$DB_CT"
+	local binding; binding="$(docker port "$DB_CT" 5432/tcp)"
+	[ "$binding" = "127.0.0.1:$MW_DB_PORT" ] || { docker rm -f "$DB_CT" >/dev/null; die "DB publish was '$binding'; removed"; }
+	local others
+	others="$(psql_db -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()")"
+	[ "$others" = "0" ] || die "$others other client backends are connected"
+	ok "validation copy published on 127.0.0.1:$MW_DB_PORT only; no other client backends"
+	write_env "$DIR/mw.env" "HUB_DATABASE_SSL=false" \
+		"HUB_MIGRATION_WINDOW_DATABASE_URL=postgresql://hub_owner:$(secret OWNER_PW)@127.0.0.1:$MW_MAC_PORT/hub"
+	mark mw-expose ok
+	cat <<EOF
+
+On the operator's Mac, from a CLEAN reviewed checkout that contains hub:migration-window:measure
+(6cf4d902f0c9cdd73c18ab50a7d750b73cc38ec5 or a descendant; after npm ci):
+  terminal A: ssh -N -L $MW_MAC_PORT:127.0.0.1:$MW_DB_PORT $DRILL_SSH_TARGET
+  terminal B: umask 077
+              ssh $DRILL_SSH_TARGET cat $DIR/mw.env > ~/hub-mw-$DRILL_ID.env
+              set -a; . ~/hub-mw-$DRILL_ID.env; set +a
+              npm run hub:migration-window:measure -- --isolated-copy --label oracle-restored \\
+                --output ~/hub-mw-oracle-restored-$DRILL_ID.json --hardware-factor 1
+              rm -f ~/hub-mw-$DRILL_ID.env; unset HUB_MIGRATION_WINDOW_DATABASE_URL HUB_DATABASE_SSL
+Then on Oracle: $0 mw-close passed    (or: $0 mw-close failed)
+The tool migrates this disposable copy to 0014; 'cleanup' removes it.
+EOF
+}
+
+phase_mw_close () {
+	require_mw_archive mw-close
+	load_drill; require_phase mw-expose ok
+	case "${1:-}" in passed | failed) ;; *) die "usage: $0 mw-close passed|failed" ;; esac
+	docker rm -f "$DB_CT" >/dev/null 2>&1 || true
+	docker network rm "$MW_NET" >/dev/null 2>&1 || true
+	wipe "$DIR/mw.env"
+	docker network inspect "$MW_NET" >/dev/null 2>&1 && die "could not remove $MW_NET"
+	if (exec 3<>"/dev/tcp/127.0.0.1/$MW_DB_PORT") 2>/dev/null; then die "127.0.0.1:$MW_DB_PORT is still open"; fi
+	ok "measured copy, its loopback publish and $MW_NET removed"
+	mark mw-close "$1"
+	[ "$1" = passed ] || warn "0014 measurement failed; this does not change the restore drill result (reported separately)"
+	log "next: $0 cleanup"
+}
+
+# --------------------------------------------------------------------- no production write from here
+# The r11f importer wrote the freshness row when given HUB_OPERATIONS_DATABASE_URL and the production network.
+# The current contract forbids both: restore-encrypted.mjs is archive-import-only, and only
+# finalize-restore-drill.mjs (--private-only, then the separately approved --record-operational) may write
+# the `restore_drill` row that hub_last_restore_drill_age_seconds and monitor-host.sh read.
+phase_record () {
+	die "record is not supported: this script never connects an importer to production or writes the restore_drill row. Run '$0 cleanup' for private RTO evidence, then follow docs/hub/runbooks/backup-restore.md (restore-drill-baseline.mjs + finalize-restore-drill.mjs) for the separately approved freshness write."
+}
+
+# ------------------------------------------------------------------------------------------- cleanup
+phase_cleanup () {
+	load_drill
+	[ -z "$(phase_status cleanup)" ] || die "drill $DRILL_ID is already cleaned up"
+	log "cleanup: only resources labelled $LABEL"
+	local ids
+	ids="$(docker ps -aq --filter "label=$LABEL")"; [ -z "$ids" ] || docker rm -f $ids >/dev/null
+	ids="$(docker network ls -q --filter "label=$LABEL")"; [ -z "$ids" ] || docker network rm $ids >/dev/null
+	ids="$(docker volume ls -q --filter "label=$LABEL")"; [ -z "$ids" ] || docker volume rm $ids >/dev/null
+	docker image inspect "$TEST_IMAGE" >/dev/null 2>&1 && docker rmi "$TEST_IMAGE" >/dev/null
+	untag_base
+	local left
+	left="$(docker ps -aq --filter "label=$LABEL")$(docker network ls -q --filter "label=$LABEL")$(docker volume ls -q --filter "label=$LABEL")$(docker images -q --filter "label=$LABEL")"
+	local cleanup_ok=true
+	if [ -n "$left" ]; then cleanup_ok=false; warn "labelled drill resources remain"; else ok "no drill containers, networks, volumes or images remain"; fi
+
+	docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" -q \
+		| xargs docker inspect --format '{{.Id}} {{.Name}} {{.RestartCount}} {{.State.Status}} {{.State.StartedAt}}' \
+		| sort >"$DIR/prod-snapshot-after.txt"
+	local prod_ok=true
+	if cmp -s "$DIR/prod-snapshot.txt" "$DIR/prod-snapshot-after.txt"; then
+		ok "production containers unchanged (IDs, restart counts, status, start times)"
+	else
+		prod_ok=false; warn "production container snapshot changed during the drill:"; diff "$DIR/prod-snapshot.txt" "$DIR/prod-snapshot-after.txt" >&2 || true
+	fi
+	wipe "$SECRETS" "$DRILL_ENV" "$DIR"/*.env "$DIR/test-auth.header" "$DIR/test-auth.secret" "$DIR"/jar-*
+	rm -rf "$DIR/tmp" "$DIR/src"
+	ok "temporary credentials, env files and session cookies deleted"
+	if [ -n "$(find "$DIR" -maxdepth 1 \( -name '*.env' -o -name 'jar-*' -o -name 'test-auth*' \) -print)" ]; then
+		cleanup_ok=false; warn "credential files remain in $DIR"
+	fi
+
+	mark cleanup "$([ "$cleanup_ok" = true ] && echo ok || echo incomplete)"
+	mkdir -p "$EVIDENCE_DIR"; chmod 700 "$EVIDENCE_DIR"
+	local end ts evidence; end="$(now_epoch)"; ts="$(date -u +%Y%m%dT%H%M%SZ)"
+	evidence="$EVIDENCE_DIR/hub-rto-$ts.json"
+	python3 - "$DIR" "$evidence" "$end" "$cleanup_ok" "$prod_ok" <<'PY'
+import json, os, sys
+d, out, end, cleanup_ok, prod_ok = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "true", sys.argv[5] == "true"
+v = {}
+for line in open(os.path.join(d, "vars")):
+	k, _, val = line.rstrip("\n").partition("=")
+	v[k] = val.strip("'").replace("\\ ", " ")
+phases, times = {}, {}
+for line in open(os.path.join(d, "phases")):
+	key, ts = line.split()
+	name, _, status = key.partition("=")
+	phases[name] = status
+	times[name] = int(ts)
+counts = {}
+for line in open(os.path.join(d, "counts.txt")) if os.path.exists(os.path.join(d, "counts.txt")) else []:
+	name, _, count = line.strip().rpartition(" ")
+	if name:
+		counts[name] = int(count)
+t0 = int(v["T0"])
+rpo = t0 - int(v["ARCHIVE_TS"])
+rto = end - t0
+required = {"preflight": "ok", "import": "ok", "validate": "ok", "harness": "ok", "playwright": "passed",
+	"rollback": "ok", "cleanup": "ok"}
+passed = all(phases.get(k) == s for k, s in required.items()) and prod_ok and rpo <= int(v["MAX_RPO_SECONDS"]) \
+	and rto <= int(v["MAX_RTO_SECONDS"])
+mw = None
+if "mw-expose" in times:
+	mw = {"result": phases.get("mw-close", "not-closed"), "exposedSeconds": times.get("mw-close", end) - times["rollback"]}
+evidence = {
+	"drillId": v["DRILL_ID"], "result": "passed" if passed else "failed",
+	"release": v["RELEASE_ID"], "releaseTag": v.get("RESTORE_DRILL_TARGET"), "sourceCommit": v["DRILL_SOURCE_SHA"],
+	"targetRegistrySha256": v.get("TARGET_REGISTRY_SHA256"), "protocolVersion": v["PROTOCOL_VERSION"],
+	"images": {k: v[k] for k in ("MIGRATE_IMAGE", "GRANT_IMAGE", "BFF_IMAGE", "STATIC_IMAGE", "OPS_IMAGE")},
+	"priorImages": {"bff": v["PRIOR_BFF_ID"], "static": v["PRIOR_STATIC_ID"], "sourceCommit": v["PRIOR_SHA"],
+		"releaseTag": v.get("PRIOR_TAG"), "pinSource": v.get("PRIOR_PIN_SOURCE")},
+	"archive": {"name": v["ARCHIVE_NAME"], "bytes": int(v["ARCHIVE_SIZE"]), "sha256": v["ARCHIVE_SHA"], "mode": "0600"},
+	"postgres": v["PG_VER"], "schema": v["EXPECTED_MIGRATION"],
+	"t0": t0, "end": end, "rpoSeconds": rpo, "continuousRtoSeconds": rto,
+	"limits": {"rpoSeconds": int(v["MAX_RPO_SECONDS"]), "rtoSeconds": int(v["MAX_RTO_SECONDS"])},
+	"phases": phases, "phaseCompletedAt": times,
+	"counts": counts, "activePlatformOperators": int(v.get("COUNT_OPERATORS") or 0),
+	"campaignOwnersWithoutCreate": int(v.get("COUNT_OWNERS_MISSING_CREATE") or 0),
+	"authRollbackBlockedAccounts": v.get("AUTH_ROLLBACK_BLOCKED"),
+	"validationImportSeconds": int(v.get("IMPORT_SECONDS") or 0),
+	"migrationWindowMeasurement": mw,
+	"productionContainersUnchanged": prod_ok, "drillResourcesRemoved": cleanup_ok,
+	"operationalFreshnessRecorded": False,
+}
+fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as handle:
+	json.dump(evidence, handle, indent=2)
+	handle.write("\n")
+print(f"{evidence['result']} rpo={rpo}s rto={rto}s")
+PY
+	chmod 600 "$evidence"
+	log "evidence $evidence (0600) sha256 $(sha256_of "$evidence")"
+	log "result: $(json_get "$evidence" result); RPO $(json_get "$evidence" rpoSeconds)s; continuous RTO $(json_get "$evidence" continuousRtoSeconds)s"
+	log "next: $0 monitor"
+}
+
+# ------------------------------------------------------------------------------------------- monitor
+phase_monitor () {
+	load_drill
+	local url="${MONITOR_METRICS_URL:-https://$(env_get "$HUB_ENV_FILE" HUB_PUBLIC_DOMAIN)/api/metrics}"
+	local hdr out; hdr="$(mktemp)"; out="$(mktemp)"; chmod 600 "$hdr" "$out"
+	printf 'Authorization: Bearer %s\n' "$(env_get "$HUB_ENV_FILE" HUB_METRICS_TOKEN)" >"$hdr"
+	local code; code="$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H @"$hdr" "$url" || true)"
+	wipe "$hdr"
+	[ "$code" = "200" ] || { wipe "$out"; die "metrics returned HTTP $code"; }
+	local age; age="$(awk '$1 == "hub_last_restore_drill_age_seconds" {print $2}' "$out")"
+	wipe "$out"
+	[ -n "$age" ] || die "metrics have no hub_last_restore_drill_age_seconds"
+	python3 -c 'import sys; v=float(sys.argv[1]); sys.exit(0 if 0 <= v <= 3024000 else 1)' "$age" \
+		|| die "hub_last_restore_drill_age_seconds=$age (monitor requires 0..3024000)"
+	ok "hub_last_restore_drill_age_seconds=$age (monitor limit 3024000 = 35 days)"
+	if [ -n "$MONITOR_CMD" ]; then
+		log "running: $MONITOR_CMD"
+		bash -c "$MONITOR_CMD" || die "monitor command failed"
+		ok "monitor command succeeded"
+	fi
+	mark monitor ok
+}
+
+show_status () {
+	local id; id="$(current_id)"
+	[ -n "$id" ] || { echo "no drill"; return; }
+	echo "drill $id ($DRILL_ROOT/$id)"
+	[ -f "$DRILL_ROOT/$id/phases" ] && awk '{print "  " $1}' "$DRILL_ROOT/$id/phases"
+	docker ps -a --filter "label=$LABEL_KEY=$id" --format '  container {{.Names}} {{.Status}}'
+}
+
+main () {
+	case "${1:-}" in
+		target) phase_target ;;
+		preflight) phase_preflight ;;
+		import) phase_import ;;
+		validate) phase_validate ;;
+		harness) phase_harness ;;
+		playwright-passed) phase_playwright passed ;;
+		playwright-failed) phase_playwright failed ;;
+		rollback) phase_rollback ;;
+		mw-expose) phase_mw_expose ;;
+		mw-close) phase_mw_close "${2:-}" ;;
+		record) phase_record ;;
+		cleanup) phase_cleanup ;;
+		monitor) phase_monitor ;;
+		status) show_status ;;
+		*) sed -n '2,44p' "$0"; exit 2 ;;
+	esac
+}
+main "$@"

@@ -32,10 +32,9 @@ function copyRestrictiveScripts () {
 	fs.mkdirSync(srcDir, {recursive: true});
 	fs.copyFileSync(path.join(repoRoot, "server", "ops.Dockerfile"), path.join(serverDir, "ops.Dockerfile"));
 	fs.cpSync(path.join(repoRoot, "server", "scripts"), scriptsDir, {recursive: true});
-	fs.copyFileSync(
-		path.join(repoRoot, "server", "src", "recovery-evidence.js"),
-		path.join(srcDir, "recovery-evidence.js"),
-	);
+	for (const file of ["recovery-evidence.js", "restore-drill-targets.js", "restore-drill-targets.json"]) {
+		fs.copyFileSync(path.join(repoRoot, "server", "src", file), path.join(srcDir, file));
+	}
 
 	const makeRestrictive = filePath => {
 		const stat = fs.lstatSync(filePath);

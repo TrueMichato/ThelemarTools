@@ -2,13 +2,13 @@
 
 > **Status:** Current implementation reference
 > **Scope:** Repository implementation; deployed Oracle baseline identified separately
-> **Last verified:** 2026-10-12
+> **Last verified:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 This document describes what exists in the repository. It is not the delivery plan, and repository implementation
 must not be confused with target-environment promotion. Oracle runs annotated release
-`hub-staging-2026-10-12-r11f` at `4578c8671a7b05066fb9a19411cb8a31cdd753ef`; later repository changes are not
-deployed evidence until separately promoted. Start here when changing Hub behavior, then follow the linked
+`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` (protocol 6, migrations through
+`0014`), promoted 2026-11-27; later repository changes are not deployed evidence until separately promoted. Start here when changing Hub behavior, then follow the linked
 domain, protocol, security, operations, and
 [living roadmap](roadmap.md) references.
 
@@ -71,8 +71,9 @@ flowchart LR
 ```
 
 The repository contains a dedicated BFF OCI image and a PostgreSQL/migrator/role-grant/BFF/static/same-origin-
-edge Compose topology verified locally and deployed on Oracle. Phase 6G currently runs release
-`hub-staging-2026-09-10-r7` at `77d955c053dcdfe949235620db93f7eba477af34` in the private staging environment.
+edge Compose topology verified locally and deployed on Oracle. Phase 6G was proven with release
+`hub-staging-2026-09-10-r7` at `77d955c053dcdfe949235620db93f7eba477af34`; the private staging environment
+now runs `hub-staging-2026-11-27-r13` (see [Deployment status](#deployment-status)).
 
 ## Character persistence
 
@@ -319,7 +320,15 @@ limits, and WebSocket context; live ingress spoofing evidence is still required.
 
 ## Deployment status
 
-Phase 6G is complete for release `hub-staging-2026-09-10-r7` at
+Oracle currently runs annotated release `hub-staging-2026-11-27-r13` (tag object
+`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`, commit `f5ea711ab1a6645090e6bb431e785ce95d1475f5`), promoted
+2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded. It serves realtime protocol 6 with the
+migration ledger through `0014` and adds the 2026-11-26 play-test fixes plus an apt/PAM image security patch
+over `hub-staging-2026-10-30-r12`. Multi-target operations are enrolled only for campaign `0c149cf8…` (since
+2026-11-04). The latest isolated restore drill is dated 2026-11-02; the next is due by 2026-12-07. Private
+launch remains NO-GO; see the [living roadmap](roadmap.md#current-baseline).
+
+Phase 6G was completed for release `hub-staging-2026-09-10-r7` at
 `77d955c053dcdfe949235620db93f7eba477af34`. Its manual operations, off-machine backup, authenticated restore,
 RPO/RTO, exact-r6 rollback, exact-r7 return, and genuine scheduled maintenance/backup executions are proven.
 V1-G1 is complete. Before expanding the private invite cohort, execute V1-G2's
