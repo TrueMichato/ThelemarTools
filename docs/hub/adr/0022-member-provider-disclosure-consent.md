@@ -1,6 +1,6 @@
 # ADR 0022: member-consented provider-label disclosure
 
-Status: Accepted product/privacy boundary; source implementation in progress, verification pending
+Status: Accepted product/privacy boundary; source independently reviewed and locally integrated (merged onto the r13 line locally, 2026-11-27); migration 0015 proposed and unapplied; publication, compatibility and delivery pending
 - **Date:** 2026-10-15
 - **Owner:** Campaign Hub maintainers
 
@@ -47,9 +47,9 @@ disclosure must not turn campaign membership or the roster into a view of accoun
   public roster DTO remains unchanged for non-DM viewers. The new consumer must not treat an invalidation as
   authority; it always refetches.
 
-## API contract for implementation
+## API contract
 
-The planned self-scoped mutation is `PUT /api/campaigns/:campaignId/provider-label-consent` with the closed
+The self-scoped mutation is `PUT /api/campaigns/:campaignId/provider-label-consent` with the closed
 body `{ "enabled": boolean, "consentContext": "uuid" }`. It uses the normal authenticated session, exact
 Origin, CSRF, current protocol, schema, and actor/body-bound idempotency requirements. The acknowledgement
 contains no consent or identity data. The campaign context exposes the caller's current boolean preference and

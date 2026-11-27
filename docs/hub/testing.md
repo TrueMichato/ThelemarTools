@@ -189,6 +189,37 @@ workload then passed at its original budgets. Both disposable runs recorded name
 The counts overlap and are not a unique-test total. These are local source/integration results, not
 publication, remote CI, deployment, broader typed-DM completion, or real-provider/device/participant acceptance.
 
+### Provider-label privacy local integration — 2026-10-15
+
+The reviewed ADR 0022 source was normally committed as `800966d432f828aa62300534d951653975bdaa4d`
+and integrated with the disease subset as `82ed1e76b18fdbf4b8b3fe1ce92b55db4bfaf80e`, tree
+`cb93951ab46f4bb676a4ce2aaac7af83d6038ff4`. A separate clean worktree ran the sequential gates below
+with Node v24.12.0/npm 11.6.2 and `GH_TOKEN`/`GITHUB_TOKEN` omitted from child processes. Source,
+index and merge state remained unchanged after every phase.
+
+| Gate | Actual result and evidence boundary |
+|---|---|
+| First `npm run test:hub -- --runInBand` attempt | Stopped before Jest because its installed entry point was missing; no tests ran. The separately permitted single `npm ci --no-audit --no-fund` then passed with normal prepare/Husky lifecycle |
+| `npm run test:hub -- --runInBand` after setup | Worker-recorded 129 suites / 2,059 tests passed; 8 suites / 292 tests skipped, not PostgreSQL proof. The original complete output tempfile was reclaimed before custody; only its observed summary and explicit custody notice survive, not a raw transcript |
+| Checked-workflow affected-regression command, all 17 selectors together | 17 suites / 481 tests passed, zero skips; complete raw output preserved and hash-verified |
+| Unfiltered `npm run test:hub:e2e:stack` | Run `15504-c6a729fd`: all 10 pre-browser suites / 379 tests and all 77 browser cases passed, no reported skips; complete raw output preserved and hash-verified. The pre-browser count is the runner's mixed phase, not 379 provider-only or SQL-only checks |
+| Cleanup | Runner emitted named-project cleanup completion; owned containers, networks and images were checked absent. Volumes were not inspected, so this is not a zero-residual-volume claim |
+
+Earlier focused source evidence remains distinct: the real stale-generation guard mutant passed its
+379-check pre-browser phase but failed the browser's forbidden-label insertion assertion (expected 0,
+observed 1) after actual application-generation advancement. Restoring the exact original source passed
+the same focused stack. The later four lexical lint corrections retained whole-AST equivalence and exact
+guard-function bytes; that justified semantic reuse, not a test rerun. The clean integrated run above is
+the separate new-source result. Historical failed fixture samples remain failed/inconclusive, not sensitivity
+proof.
+
+Counts overlap and must not be added. Private raw evidence and the full-Hub custody limitation are retained
+outside Git. This is local integrated engineering evidence, not publication/CI, populated or prior-application
+migration compatibility, an old-binary check, release selection, deployment, provider enablement,
+real-account continuity, physical acceptance or private-launch GO. Schema 0015 remains unapplied on the
+deployed service (r13, schema `0014`, per the 2026-11-27 decision-owner record), and the actual operational
+release scope is not implicitly selected.
+
 ### Shared Sheet and production healing journeys
 
 The A4 journey uses the existing disposable real-PG harness, five synthetic account profiles (source, two target

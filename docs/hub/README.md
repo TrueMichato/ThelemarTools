@@ -4,12 +4,15 @@ The Campaign Hub is an optional online layer over the existing local-first 5etoo
 Signed-out character sheets, homebrew, and DM screens remain supported and do not use hub storage.
 
 > **Implementation:** R11f game-day corrections delivered; Wave A0-A6 reviewed, integrated and
-> published at `4d9a7220`; reliability and outer-sharing follow-up published at `339ddf24`.
-> Wave A live delivery remains pending; inventory Wave B has started with shared status/recovery wording.
-> **Deployment:** `hub-staging-2026-10-12-r11f` at
-> `4578c8671a7b05066fb9a19411cb8a31cdd753ef` passed independent Oracle runtime/static/recovery checks;
-> physical retest is waived for this release, not a new private-launch GO
-> **Last reviewed:** 2026-10-14
+> published at `4d9a7220`; reliability and outer-sharing follow-up published at `339ddf24`; the 2026-11-26
+> play-test fixes are delivered in r13. GD-FIND-010 disease markers and ADR 0022 provider-label consent
+> (migration `0015`, proposed and unapplied) are merged locally only, not published or deployed.
+> **Deployment (decision-owner record):** `hub-staging-2026-11-27-r13` at
+> `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, protocol 6, required schema `0014`, deployed 2026-11-27; Mass
+> Healing Word multi-target is enabled for one allowlisted campaign. No r13 host evidence record is held here.
+> The last independently verified release recorded here is `hub-staging-2026-10-12-r11f` at
+> `4578c8671a7b05066fb9a19411cb8a31cdd753ef`; its physical retest was waived, not a new private-launch GO
+> **Last reviewed:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
 ## Start here
@@ -34,6 +37,7 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 | WebSocket/event contract | [Realtime protocol](realtime-protocol.md) and [event catalog](event-catalog.md) |
 | Who may do what | [Permission matrix](permission-matrix.md) |
 | Security and limits | [Security model](security.md) and [performance budgets](performance.md) |
+| Interim owner curation and deferred independent entity | [Trust curation](trust-curation.md) |
 | Logs, metrics, SLOs, alerts | [Observability](observability.md) |
 | Local setup/backup/restore | [Operations](operations.md) |
 | Tests and release evidence | [Testing guide](testing.md) |
@@ -118,11 +122,11 @@ second character or apply the move twice. Local character JSON does not gain Hub
 - [ADR 0018: invite-gated first account access](adr/0018-invite-gated-first-access.md)
 - [ADR 0019: provider-neutral account entitlements and reauthentication](adr/0019-provider-neutral-account-entitlements.md)
 - [ADR 0020: consented multi-target semantic operations](adr/0020-consented-multi-target-operations.md) —
-  accepted; Wave A authority and Sheet workflow integrated/published, default-off and not deployed
+  accepted; Wave A authority and Sheet workflow deployed in r13, enabled only for Mass Healing Word in one allowlisted campaign
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implementation pending, existing approvals unchanged
 - [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
-  accepted product/privacy boundary; implementation pending, default off
+  accepted product/privacy boundary; implemented and merged locally (migration 0015 proposed, unapplied, not deployed), default off
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always
@@ -143,10 +147,11 @@ ADR 0020 defines the accepted protocol-6 model with at most eight fixed target l
 per-character owner consent, one exact source-selected subset, and one-cost atomic finalization. Published
 Wave A includes normalized migration 0011 after A2's migration 0010, recovery/lifecycle corrections 0012/0013,
 event-reference indexes 0014, protocol-6 routes/events, both stores, the A4 Sheet workflow and reviewed A5
-healing templates. The capability remains default-off. Publication does not change deployed r11f or enroll
-a campaign; A7 release, migration/rollback and enablement approvals remain separate.
+healing templates. These shipped in r13 (2026-11-27); the capability stays default-off except for Mass Healing
+Word in one allowlisted campaign, and every further campaign enrollment remains a separate approval.
 ADR 0022 accepts per-membership, default-off disclosure of fixed provider labels to current DMs/co-DMs only;
-its schema, API, projector, browser controls, and compatibility evidence remain implementation/release work.
+its schema (migration 0015), API, projector and browser controls are implemented and merged locally; publication,
+prior-application compatibility (`previousAppCompatible: false`) and release remain open.
 
 ## Local BFF setup
 
