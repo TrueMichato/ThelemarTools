@@ -37,16 +37,16 @@ drill id.
 - ⛔ **Blocker A — r13 image pins.** `server/src/restore-drill-targets.json` has `null` r13
   `bffImageId`/`staticImageId`. `target`, `preflight`, the baseline and the finalizer all stop until steps
   1–2 land the pins.
-- ⛔ **Blocker B — recovery-driver provenance has no checked-in producer.** The baseline and finalizer run
-  from a never-deployed operations image built from the pin commit (`server/ops.Dockerfile`). Its manifest
-  and evidence are checked by `release-helper.py recovery-driver-provenance`. No script, runbook or test
-  writes that mode-0600 manifest (`type: never-deployed-recovery-driver`,
-  `deploymentStatus: never-deployed`, `source.sha/treeSha`, `build.dockerfileSha256/packageLockSha256`,
-  `image.id`, `qualification.type: reviewed-isolated-driver`, `qualification.evidenceSha256`) or its
-  matching evidence file. `qualify-recovery-fallback.mjs` writes the different A7 `isolated-exact-binary`
-  pair for `recovery-manifest`, not this one. A developer must land and review a producer, or a written,
-  reviewed procedure. Do not hand-write either file.
-- ⛔ **Blocker C — no producer for the finalizer's evidence JSON.** `finalize-restore-drill.mjs` requires
+- ⛔ **Blocker B — recovery-driver provenance (producer landed; review and Docker rehearsal pending).** The
+  baseline and finalizer run from a never-deployed operations image built from the pin commit
+  (`server/ops.Dockerfile`). `deploy/hub/recovery-driver.sh build` is the checked-in producer: from the clean
+  pin-commit checkout it builds that image, proves it was never deployed, qualifies it in isolation, and writes
+  the mode-0600 manifest (`type: never-deployed-recovery-driver`) and evidence
+  (`qualification.type: reviewed-isolated-driver`) under `~/.local/state/thelemar-hub/recovery-driver/<sha>/`,
+  then binds them with `release-helper.py recovery-driver-provenance`. `recovery-driver.sh verify` re-checks
+  the binding; `preflight` requires it. `qualify-recovery-fallback.mjs` writes the different A7
+  `isolated-exact-binary` pair for `recovery-manifest`, not this one. Do not hand-write either file.
+- ⛔ **Blocker C — finalizer evidence JSON (assembler landed; review and Docker rehearsal pending).** `finalize-restore-drill.mjs` requires
   the schemaVersion-1 evidence validated by `server/src/recovery-evidence.js`. That evidence includes:
   - `drillId`, `operator`, `releaseTag` and `startedAt`;
   - the timestamps `restoreCompletedAt`, `fixtureStartedAt`, `workflowsCompletedAt`,
@@ -56,14 +56,16 @@ drill id.
   - all 12 `checks`.
 
   The `hub-rto-<UTC>.json` that `cleanup` writes has a different shape and says
-  `operationalFreshnessRecorded: false`. Nothing checked in assembles the finalizer file. A developer must
-  provide a reviewed assembler first.
-- ⛔ **Blocker D — no checked-in baseline hook.** `restore-drill-baseline.mjs before` must run after
-  `validate` and before `harness`, which mints test sessions. `after` must run after `rollback` returns to
-  exact r13 and before `cleanup`. Both need the restored DB (`hub-restore-db-<drill-id>` on the internal
-  network `hub-restore-<drill-id>`) and a mode-0600 env file holding only its `DATABASE_URL`. That
-  credential lives only in the script's private `secrets.env`, and the script never runs the baseline or
-  writes that env file. A developer must provide a reviewed way to do this.
+  `operationalFreshnessRecorded: false`. `./restore-drill.sh finalize` assembles the finalizer file with
+  `deploy/hub/assemble-restore-drill-evidence.py` from the drill state, both baselines, the registry and the
+  driver binding, then runs `--private-only` in the driver. `./restore-drill.sh safe-failure <phase> <code>`
+  records safe failures; `DRILL_OPERATOR` names the operator at `preflight`.
+- ⛔ **Blocker D — baseline hook (phases landed; review and Docker rehearsal pending).**
+  `restore-drill-baseline.mjs before` must run after `validate` and before `harness`, which mints test
+  sessions. `after` must run after `rollback` returns to exact r13 and before `cleanup`.
+  `./restore-drill.sh baseline-before` and `baseline-after` run it in the driver image on the internal
+  network `hub-restore-<drill-id>` against `hub-restore-db-<drill-id>`, with a mode-0600 env file holding
+  only that database's `DATABASE_URL` (wiped on every exit), and save the snapshot mode 0600.
 - ⚠️ **Conditional — r12 rollback images.** The r12 `previousRelease` image IDs are `null` too. Without a
   reviewed pin, `preflight` accepts only release.sh's preserved-image record in the r13 `state.tsv`. If
   `preflight` prints `WARN … the rollback leg will stop and report`, stop: run `cleanup` and report.
@@ -92,8 +94,8 @@ drill id.
    ./deploy/hub/restore-drill.sh target
    ```
    *Success:* the last line is `every pin the drill and finalizer require is reviewed`.
-3. **Prepare the recovery driver** (developer + operator, host, approved). ⛔ Blocked by B, C and D: follow
-   the reviewed procedure that closes them. The result must be:
+3. **Prepare the recovery driver** (developer + operator, host, approved). From the clean pin-commit
+   checkout run `./deploy/hub/recovery-driver.sh build` (Blocker B). The result must be:
    - a clean checkout of the pin commit on the host, separate from `/home/ubuntu/ThelemarTools`;
    - the driver operations image built from it, with label `org.opencontainers.image.revision` equal to the
      pin SHA and `org.opencontainers.image.source` equal to `https://github.com/TrueMichato/ThelemarTools`;
@@ -116,6 +118,7 @@ drill id.
    commands it prints later.
    ```bash
    export DRILL_SSH_TARGET=ubuntu@<oracle-host>
+   export DRILL_OPERATOR=<operator-name>   # recorded in the finalizer evidence; no secrets
    ./restore-drill.sh preflight
    ```
    This step only reads release state, images, archive, disk and memory, then creates
@@ -129,11 +132,11 @@ drill id.
    - that test auth is off.
    ```bash
    ./restore-drill.sh import      # success: "next: … validate"
-   ./restore-drill.sh validate    # success: "next: … harness"
+   ./restore-drill.sh validate    # success: "next: … baseline-before"
    ```
-7. **Baseline `before`** (operator, host). ⛔ Blocked by D. Use the reviewed step to run
+7. **Baseline `before`** (operator, host). Run `./restore-drill.sh baseline-before` (Blocker D). It runs
    `node server/scripts/restore-drill-baseline.mjs before --target hub-staging-2026-11-27-r13` in the driver
-   image on network `hub-restore-<drill-id>`. Save its stdout mode 0600. *STOP* on any fixture collision: a
+   image on network `hub-restore-<drill-id>` and saves its stdout mode 0600. *STOP* on any fixture collision: a
    collision is a finding. Never delete or rename archived identities.
 8. **Harness, then Playwright on the Mac** (operator). `harness` builds the test-only BFF from the exact r13
    BFF and `server/test.Dockerfile`. Run it on the host:
@@ -166,11 +169,11 @@ drill id.
 9. **Rollback rehearsal** (operator, host). This step writes probe data and reads it with the preserved r12
    BFF/static. It confirms the schema stays at `0014`, then returns to the exact r13 images.
    ```bash
-   ./restore-drill.sh rollback    # success: "next: … cleanup"
+   ./restore-drill.sh rollback    # success: "next: … baseline-after"
    ```
    `mw-expose`/`mw-close` do **not** apply to r13: they are refused for a `0014` archive. Skip them.
-10. **Baseline `after`** (operator, host). ⛔ Blocked by D. Run the same reviewed step as step 7 with
-    `after`, now, before cleanup.
+10. **Baseline `after`** (operator, host). Run `./restore-drill.sh baseline-after` now, before cleanup
+    (Blocker D).
 11. **Cleanup** (operator, host, approved). This removes only resources labelled
     `thelemar.hub.drill=<drill-id>`. It confirms production containers are unchanged, wipes temporary
     credentials and cookies, and writes private RTO evidence.
@@ -179,9 +182,8 @@ drill id.
     ```
     *Success:* `no drill containers, networks, volumes or images remain`, `production containers unchanged`,
     and `result: passed; RPO …s; continuous RTO …s`. This does **not** credit the drill.
-12. **Finalize, private** (operator, host, inside 4 h of T0). ⛔ Blocked by C (the evidence file). With the
-    evidence assembled (mode 0600), run the command in
-    [Prove the restored service](#prove-the-restored-service), using the driver image:
+12. **Finalize, private** (operator, host, inside 4 h of T0). Run `./restore-drill.sh finalize` (Blocker C).
+    It assembles the mode-0600 evidence and runs the equivalent of this command in the driver image:
     ```bash
     docker run --rm --user "$(id -u):$(id -g)" --network none \
       --mount "type=bind,src=${evidence_file},dst=/evidence.json,readonly" \
@@ -189,10 +191,10 @@ drill id.
       node server/scripts/finalize-restore-drill.mjs /evidence.json --private-only >"$private_summary"
     chmod 600 "$private_summary"
     ```
-13. **Record freshness** (operator, host, **separately approved production write**). Follow the
-    `--record-operational COMPLETE /private-summary.json` paragraph in
-    [Prove the restored service](#prove-the-restored-service). Use the driver image and an env file holding
-    only `HUB_OPERATIONS_DATABASE_URL`, on the production operations network. If it fails or times out,
+13. **Record freshness** (operator, host, **separately approved production write**). Run
+    `./record-restore-drill.sh <drill-id>` and type the `RECORD <drill-id> <evidenceSha256>` confirmation it
+    asks for. It runs `--record-operational COMPLETE /private-summary.json` in the driver image with an env
+    file holding only `HUB_OPERATIONS_DATABASE_URL`, on the production operations network. If it fails or times out,
     retry only with the same summary.
 14. **Verify** (operator, host, read-only).
     ```bash
