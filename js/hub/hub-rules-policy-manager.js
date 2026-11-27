@@ -1,10 +1,13 @@
 import {
+	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
+	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	CampaignRulesPolicyError,
 	createDefaultCampaignRulesPolicy,
 	diffCampaignRulesPolicies,
 	getCampaignRulesPolicySummary,
 	normalizeCampaignRulesPolicy,
+	withCampaignStashWithdrawalPolicy,
 } from "./hub-campaign-rules.js";
 
 const CATEGORY_ALL = "all";
@@ -54,6 +57,22 @@ function getPublicationDraft ({catalog, policy}) {
 	for (const selection of draft.rules || []) {
 		if (enforcedRuleIds.has(selection.id)) selection.mode = "enforced";
 	}
+	return getStashWithdrawalDraft({catalog, draft});
+}
+
+/**
+ * ADR 0021: the stash opt-in is offered only on the catalog the server advertises. An advertised catalog gets an
+ * explicit default-off selection; an unadvertised one never carries the opt-in forward into a new publication.
+ */
+function getStashWithdrawalDraft ({catalog, draft}) {
+	const isAdvertised = (catalog?.rules || []).some(definition => definition.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	if (isAdvertised) {
+		if (draft.rules?.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)) return draft;
+		return withCampaignStashWithdrawalPolicy(draft, {enabled: false});
+	}
+	if (!draft.rules?.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)) return draft;
+	draft.rules = draft.rules.filter(rule => rule.id !== CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	draft.catalogVersion = catalog?.catalogVersion ?? CAMPAIGN_RULES_CATALOG_VERSION;
 	return draft;
 }
 
