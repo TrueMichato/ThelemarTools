@@ -1,7 +1,9 @@
 # Spec format — the NPC build DSL
 
 A batch file exports `SPECS` (builds) and `LOADOUTS` (items), each keyed by NPC
-name. This doc covers `SPECS`; see `magic-items.md` for `LOADOUTS`.
+name. This doc covers `SPECS`; see `magic-items.md` for `LOADOUTS` — including
+Thelemar composition fields (`material`, `upgrades`, `gemstone`) that the spawn
+engine applies through the sheet APIs after each item add.
 
 ```js
 export const SPECS = {

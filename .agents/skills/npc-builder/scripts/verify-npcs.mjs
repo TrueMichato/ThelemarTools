@@ -97,6 +97,20 @@ async function main () {
 				const st = cs._state;
 				const sc = st._data.spellcasting || {};
 				const prep = (sc.spellsKnown || []).filter(s => s.prepared && s.level > 0);
+				const composition = (st.getItems?.() || []).filter(i => i.equipped).map(i => {
+					const mc = st.getMagicCapacityStatus?.(i.id);
+					return {
+						name: i.name,
+						material: i.material?.name || null,
+						role: i.material?.role || null,
+						resonance: i.material?.resonance?.name || null,
+						upgrades: (i.appliedUpgrades || []).map(u => u.name),
+						gem: (i.socketedGemstones || []).map(g => g.name),
+						dmg1: i.dmg1 || null,
+						ac: i.ac ?? i.bonusAc ?? null,
+						mc: mc ? `${mc.count}/${mc.capacityDisplay || mc.capacity}${mc.isOverloaded ? " OVER" : ""}${mc.isSuppressing ? " SUPPRESS" : ""}` : null,
+					};
+				}).filter(c => c.material || c.upgrades.length || c.gem.length);
 				return {
 					name: st.getName(),
 					ac: st.getArmorClass ? st.getArmorClass() : null,
@@ -111,6 +125,7 @@ async function main () {
 					cantrips: (sc.cantripsKnown || []).map(c => c.name),
 					acFormulas: (st._data.acFormulas || []).map(f => `${f.sourceName}:${f.base}${f.addDex ? "+DEX" : ""}`),
 					feats: (st._data.feats || []).map(f => f.name || f),
+					composition,
 				};
 			}, jsons[nm]);
 			const acOk = Number.isFinite(out.ac) && Number.isFinite(out.hp);
@@ -119,6 +134,15 @@ async function main () {
 			if (out.cantrips.length) console.error(`    cantrips: ${out.cantrips.join(", ")}`);
 			if (out.acFormulas.length) console.error(`    acFormulas: ${out.acFormulas.join(", ")}`);
 			if (out.feats.length) console.error(`    feats: ${out.feats.join(", ")}`);
+			for (const c of (out.composition || [])) {
+				const bits = [];
+				if (c.material) bits.push(`⚙${c.material}${c.role ? `(${c.role})` : ""}${c.resonance ? `/${c.resonance}` : ""}`);
+				if (c.upgrades.length) bits.push(`↑${c.upgrades.join(",")}`);
+				if (c.gem.length) bits.push(`◆${c.gem.join(",")}`);
+				if (c.dmg1) bits.push(`dmg:${c.dmg1}`);
+				if (c.mc) bits.push(`MC ${c.mc}`);
+				console.error(`    ${c.name}: ${bits.join(" ")}`);
+			}
 		}
 	} finally {
 		await browser.close();

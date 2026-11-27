@@ -51,6 +51,9 @@ exists for that theme — if everything you found is `DMG`/`XDMG`, widen the sea
 | `attune` | `true` to attune (counts against the 3-attunement budget — except Ioun stones, see below). |
 | `qty` | Stack size for consumables (default 1). |
 | `storedSpells` | For a `Ring of Spell Storing` (or any spell-storing item): an array of `{spell, level, saveDc, attackBonus, ability, casterName}` written into the item's structured reserve so the sheet can cast them. Keep summed `level`s ≤ capacity (5 for the ring). See the Ring of Spell Storing note below. |
+| `material` | Thelemar `itemMaterial` reference applied after add via `state.setItemMaterial`. `{name, source}` (or `P("Darkmetal","TGTT")`), plus optional `role`, `resonance`, `mcAdjust`, `choices`. See **Item composition** below. |
+| `upgrades` | Array of `{name, source}` (or `P("Balanced","TCAH")`) applied via the sheet's upgrade APIs. Mundane smithing by default; magical upgrades consume Magic Capacity. |
+| `gemstone` | One empowered gemstone power (`GS:*`, usually source `TGTT`) socketed into the item. Counts as one magical effect against Magic Capacity. |
 
 Why `candidates` is a list: the same item is often printed in several books with
 different source codes. Listing fallbacks means the entry still resolves if the
@@ -212,6 +215,97 @@ The enrichment step handles the fiddly cases so AC math doesn't break:
 
 Always run `verify-npcs.mjs` afterward and confirm AC/HP are finite — that's the
 canary for an item that didn't enrich correctly.
+
+## Item composition — materials, upgrades, gemstones
+
+Thelemar items are **made of something**, then smith-finished, then optionally socketed.
+Those three axes are stored as non-destructive references on the inventory item
+(`material`, `appliedUpgrades`, `socketedGemstones`) and projected at read time — the
+same way the character sheet's Material / Upgrade pickers work. A spawned NPC whose
+signature sword is a naked PHB longsword reads as unfinished in this campaign, in
+exactly the same way a loadout of only Cloak + Ring of Protection does.
+
+The spawn engine applies composition **immediately after each `_addItem`**, through the
+sheet APIs (`setItemMaterial` → `setMaterialRole` / `setDraconicResonance` /
+`setMagicCapacityAdjust` → `applyUpgradesToItem` / `socketGemstone`). That order is
+load-bearing: the damage-die ladder is **material first, then upgrade**. Applying after
+each add also stops two identical base items with different materials from stacking
+into one row.
+
+```js
+{candidates: [P("Longsword", "PHB"), P("Longsword", "XPHB")], equip: true, attune: false,
+  material: {name: "Darkmetal", source: "TGTT"},          // or P("Darkmetal", "TGTT")
+  upgrades: [P("Balanced", "TCAH"), P("Critical: Sharpened", "TCAH")],
+  gemstone: P("Journey", "TGTT"),
+}
+```
+
+Search before you pick — do not default every weapon to Darkmetal:
+
+```bash
+node <skill>/scripts/search-catalog.mjs materials --applies weapon --name dark
+node <skill>/scripts/search-catalog.mjs materials --applies armor --category metal
+node <skill>/scripts/search-catalog.mjs upgrades --type WU --magical no
+node <skill>/scripts/search-catalog.mjs upgrades --type AU
+node <skill>/scripts/search-catalog.mjs gemstones --name journey --json
+```
+
+Paste `{name, source}` from `--json`. Materials live under `TGTT`; most mundane
+weapon/armor upgrades live under `TCAH`; gemstone powers are `GS:*` under `TGTT`.
+
+### What each axis actually does
+
+- **Material** changes the item itself at read time: damage-die steps, armour AC
+  (`protection` sets base AC before Dex/shield), crit threshold, penetration, weight,
+  and a bag of structured effects (resistances, speed, silvered, focus, …). The base
+  `dmg1` / `ac` on the stored item is never rewritten. Deep rules:
+  `docs/charactersheet/21-item-materials.md`.
+- **Upgrades** are smithing and enchantment (`WU` / `WU:1-3` weapons, `AU` armor).
+  Most are mundane (Balanced, Brutal, Superior, Critical: Sharpened, Silvered, the
+  armor proofings) and do **not** fill Magic Capacity. Only upgrades authored
+  `isMagical: true` count — Enchanted / Magical / Arcane, plus TGTT Blessed / Mirrored
+  and every gemstone power.
+- **Gemstone** — one socket per item. Resolve the *power* (e.g. Journey, Tempest,
+  Warmage), not a raw gem. The engine sockets it as an empowered stone.
+
+### Magic Capacity — do not overload a loadout by accident
+
+MC is a budget on the **material**. Magical upgrades, the socketed gem, attached
+spells, resistances, ability grants, speed mods, curses, and sentience all count;
+the material's own intrinsic bonuses do not. `verify-npcs.mjs` and the spawn log
+print `MC n/cap` (and `OVERLOADED`) per composed item.
+
+- A Staff of Power / Robe of the Archmagi / other spell-loaded magic item already
+  spends most of a modest MC. Put a high-capacity material on it, or **no** material
+  — do not slap Darkmetal on a staff that already holds a dozen spells.
+- Jadoo is unlimited (`infinity`); Lead *suppresses* magic (`-infinity`). Ordinary
+  Glass can destroy the item on a fumble — a statement, not a default.
+- Mundane smithing is free. Prefer it on signature weapons: material + Balanced /
+  Sharpened / Superior, then a gem only if MC still has room.
+- If the spawn log says `OVERLOADED`, drop a magical upgrade or pick a higher-MC
+  material. Do not leave an overloaded item on an ordinary NPC.
+
+### Roles, resonance, and when to skip
+
+- **Condensates** (elemental materials) are role-scoped. On a weapon you must pick
+  `role: "strikingSurface"` or `role: "focus"` — the affinity only fires in that
+  role; instability always does. Armour/shields are `protectiveLayer`.
+- **Dragon Bone / Dragonhide / Dragon Scales / Dragon Teeth and Claws** carry a
+  draconic-resonance slot. For a named NPC, fill it:
+  `resonance: {name: "Ruinous Release", source: "TGTT"}` (search; Fear vs Safety is
+  a flavour choice — names like Ruinous Release / Waking Dread). Swapping the
+  material voids the resonance.
+- **Ioun Sand** turns the host into an Ioun matrix (doubles seated stones). Only
+  use it on an NPC who actually seats Ioun stones.
+- Skip composition on potions, scrolls, ammunition stacks, and most wondrous
+  jewelry — there is nothing to forge. Compose **weapons, armour, shields, and
+  foci**.
+- `custom:` items may already carry `material` / `appliedUpgrades` /
+  `socketedGemstones`; `_addItem` preserves them. Loadout fields then **override**
+  (material replace, upgrades add, gemstone socket). Don't double-specify.
+
+Vary materials across a party the same way you vary magic items. Two Darkmetal
+longswords in one batch is the new Cloak of Protection.
 
 ## Keep loadouts varied
 

@@ -12,7 +12,8 @@ description: >-
   bandits as actual level 8 fighters, not monster blocks", "a homebrew Daemonologist
   wizard I can import into the character sheet" — especially when they name
   class/subclass/level, a role (controller/tank/DPS/support/leader), signature magic
-  items, TGTT homebrew, or divine favor, or want an importable/exported character.
+  items, Thelemar item materials / upgrades / gemstones, TGTT homebrew, or divine favor,
+  or want an importable/exported character.
   Do NOT use it for tasks ABOUT the tooling rather than building a character: fixing
   or explaining character-sheet or spawn-engine code (charactersheet-*.js), authoring
   or validating spell/item/monster data or schemas, writing a bestiary monster stat
@@ -27,8 +28,9 @@ description: >-
 Create importable 5etools character-sheet JSON for strong, fully-optioned NPCs by
 authoring a **batch data file** and running it through the headless spawn engine
 in `scripts/spawn-npcs.mjs`. The engine loads homebrew, drives every picker on the
-real character sheet, resolves and enriches magic items, applies divine favor and
-grafts, and writes an export you can import straight into `charactersheet.html`.
+real character sheet, resolves and enriches magic items, applies Thelemar materials /
+upgrades / gemstones through the sheet APIs, applies divine favor and grafts, and
+writes an export you can import straight into `charactersheet.html`.
 
 The reason this beats hand-writing JSON: the character sheet recomputes AC, HP,
 spell slots, feature calculations, and homebrew interactions on import. Driving the
@@ -63,6 +65,9 @@ one relevant to the step you're on rather than loading everything up front.
 > node <skill>/scripts/search-catalog.mjs items  --name ioun --source MECIounStones
 > node <skill>/scripts/search-catalog.mjs feats  --source TGTT
 > node <skill>/scripts/search-catalog.mjs spells --source GrimHollowPG24 --level 3-5
+> node <skill>/scripts/search-catalog.mjs materials --applies weapon --name dark
+> node <skill>/scripts/search-catalog.mjs upgrades --type WU --magical no
+> node <skill>/scripts/search-catalog.mjs gemstones --name journey
 > ```
 
 
@@ -95,9 +100,13 @@ by name.
   every prompt kind to the bucket it reads, and explains the picklog-driven loop
   for eliminating "never matched an available option" warnings.
 - **Magic items**: read `references/magic-items.md` for the loadout entry shape,
-  source-preference order, attunement budget (and the Ioun-stone exception), and
-  how to mine the catalog with `search-catalog.mjs` so loadouts are varied and
-  homebrew-rich instead of copy-pasted official staples.
+  source-preference order, attunement budget (and the Ioun-stone exception),
+  Thelemar composition (`material` / `upgrades` / `gemstone` + Magic Capacity),
+  and how to mine the catalog with `search-catalog.mjs` so loadouts are varied and
+  homebrew-rich instead of copy-pasted official staples. A TGTT NPC's signature
+  weapon or armour should usually be *made of something* and smith-finished —
+  leaving those fields off is the same kind of lazy as handing everyone a Cloak
+  of Protection.
 - **Making the picks strong (and homebrew-first)**: read
   `references/strong-builds.md` for per-role ASI/feat/spell priorities and the
   discipline of searching the real feat/spell pool before settling on a choice.
@@ -137,9 +146,17 @@ node <skill>/scripts/verify-npcs.mjs --repo <repo-root> [--out <dir>] [--only Na
 ```
 
 This re-imports each export exactly as the UI does and prints derived AC / HP /
-ability scores / prepared count / feats. Confirm AC and HP are finite numbers (not
-`NaN`) and match expectations. This catches item-enrichment and AC-formula
-regressions that the spawn step alone won't.
+ability scores / prepared count / feats, plus a composition line per equipped
+item that has a material, upgrade, or gemstone (`⚙` / `↑` / `◆` and Magic
+Capacity). Confirm AC and HP are finite numbers (not `NaN`), the signature
+weapon actually shows its material, and nothing is `OVERLOADED`. This catches
+item-enrichment, AC-formula, and composition regressions that the spawn step
+alone won't.
+
+Also run `scripts/audit-exports.mjs` against the same `--out` dir. It does not
+need a browser. If some NPCs have no `.report.json` yet, it still structurally
+checks them; when those reports later appear, the same command picks up spawn
+warnings and flag gaps without a new checklist.
 
 ### 6. Save
 
@@ -156,7 +173,11 @@ Import button, and summarize each one's build + headline items.
   overrides, and the picklog-driven loop to drive warnings to zero. **Read this
   whenever a spawn reports warnings.**
 - `references/magic-items.md` — loadout format, source preference, attunement rules
-  (incl. Ioun-stone free-attune), homebrew item sources, keeping loadouts varied.
+  (incl. Ioun-stone free-attune), **item composition** (materials, upgrades,
+  gemstones, Magic Capacity), homebrew item sources, keeping loadouts varied.
+  Deep rules for the sheet's material engine live in
+  `docs/charactersheet/21-item-materials.md` — read that when a material's axes,
+  condensate role, draconic resonance, or MC budget is load-bearing.
 - `references/strong-builds.md` — how to make the picks strong: ASI/feat priorities,
   spell-selection philosophy, and per-role (controller/tank/DPS/support/leader)
   guidance.
@@ -164,13 +185,16 @@ Import button, and summarize each one's build + headline items.
 ## Scripts
 
 - `scripts/search-catalog.mjs` — **discovery: run this before choosing any item,
-  feat, or spell.** Boots the same page the spawner uses and enumerates the full
-  loaded catalog (`items` / `feats` / `spells`) with filters (`--name --source
-  --type --rarity --attune --level --school --prereq`), plus a by-source histogram
-  so homebrew breadth is visible. `--json` dumps exact `{name, source}` to paste
-  into a loadout/spec.
+  feat, spell, material, or upgrade.** Boots the same page the spawner uses and
+  enumerates the full loaded catalog (`items` / `feats` / `spells` / `materials` /
+  `upgrades` / `gemstones`) with filters (`--name --source --type --rarity --attune
+  --level --school --prereq --category --applies --magical`), plus a by-source
+  histogram so homebrew breadth is visible. `--json` dumps exact `{name, source}`
+  to paste into a loadout/spec.
 - `scripts/spawn-npcs.mjs` — the spawn engine (step 3).
 - `scripts/verify-npcs.mjs` — the re-import AC/HP verifier (step 5).
+- `scripts/audit-exports.mjs` — static sweep of `npc-exports/`. Always checks every sheet JSON (HP, levels, tomes left in the bag, leftover PHB starter gear). When a matching `.report.json` exists it also flags spawn warnings, report-vs-export level mismatches, and Horizon Walker flag gaps. Re-run whenever new reports appear — NPCs that lacked a report get the extra checks automatically. Does **not** flag over-attunement.
+- `scripts/export-all-brew.mjs` — converts every character-sheet JSON in `npc-exports/` into a combined 5etools brew package via `CharacterSheetNpcExporter.buildExportDocument()` (including companion statblocks, bundled items, and pass-through prebuilt brew monsters).
 
 ## Assets
 

@@ -105,6 +105,17 @@ command-style features, and items that project to allies.
 **Skirmisher / mobile** — Speed, disengage-for-free, and hit-and-run tools (Mobile,
 Alert). Reach and repositioning items; consumables for burst.
 
+## Signature gear is composed
+
+A TGTT NPC's main weapon, armour, or focus should usually carry a **material** and
+a couple of **mundane upgrades**, not just a magic-item name. That is this
+campaign's equivalent of picking a feat: leaving it blank is an autofill. Search
+`materials` / `upgrades` / `gemstones` the same way you search items, then set
+them on the loadout entry (see `magic-items.md`). Keep Magic Capacity in budget —
+a spell-loaded staff plus a low-MC material overloads and the spawn log will say
+so. Vary the material across the party; Darkmetal-on-everyone is the new Cloak of
+Protection.
+
 ## Sanity checks before you call it done
 
 - Primary stat at (or reaching) 20; secondary/CON not neglected.
@@ -119,4 +130,7 @@ Alert). Reach and repositioning items; consumables for burst.
 - Loadout is varied, role-appropriate, within the attunement budget (Ioun stones
   free), and complements the signature items — not a palette-swap of the last NPC.
   Across the batch, no two NPCs share an Ioun stone or the same signature feat set.
+- Signature weapons / armour / foci are composed (material + mundane upgrades, gem
+  only if Magic Capacity has room) and `verify-npcs.mjs` prints the ⚙/↑/◆ line
+  with no `OVERLOADED` MC badge. Two NPCs in the batch should not share a material.
 - `verify-npcs.mjs` shows finite AC/HP and the expected feats/scores.

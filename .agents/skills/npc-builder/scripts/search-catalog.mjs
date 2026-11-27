@@ -15,12 +15,17 @@
  * than recall gives you.
  *
  * Usage:
- *   node search-catalog.mjs items  [--name <sub>] [--source <a,b>] [--type <code>]
- *                                  [--rarity <sub>] [--attune yes|no] [--limit N]
- *   node search-catalog.mjs feats  [--name <sub>] [--source <a,b>] [--prereq <sub>]
- *                                  [--noprereq] [--limit N]
- *   node search-catalog.mjs spells [--name <sub>] [--source <a,b>] [--level 0-9]
- *                                  [--school <ltr|name>] [--limit N]
+ *   node search-catalog.mjs items      [--name <sub>] [--source <a,b>] [--type <code>]
+ *                                      [--rarity <sub>] [--attune yes|no] [--limit N]
+ *   node search-catalog.mjs feats      [--name <sub>] [--source <a,b>] [--prereq <sub>]
+ *                                      [--noprereq] [--limit N]
+ *   node search-catalog.mjs spells     [--name <sub>] [--source <a,b>] [--level 0-9]
+ *                                      [--school <ltr|name>] [--limit N]
+ *   node search-catalog.mjs materials  [--name <sub>] [--source <a,b>] [--category metal|wood|…]
+ *                                      [--applies weapon|armor|shield|other] [--limit N]
+ *   node search-catalog.mjs upgrades   [--name <sub>] [--source <a,b>] [--type WU|AU|GS]
+ *                                      [--magical yes|no] [--limit N]
+ *   node search-catalog.mjs gemstones  [--name <sub>] [--source <a,b>] [--rarity <sub>] [--limit N]
  *
  * Every result ends with a by-source histogram, so you can see at a glance how much
  * homebrew exists for what you searched (if it's all DMG/XDMG, widen the search).
@@ -34,6 +39,9 @@
  *   node search-catalog.mjs items --type SCF --attune yes            # arcane foci
  *   node search-catalog.mjs feats --source TGTT
  *   node search-catalog.mjs spells --source GrimHollowPG24 --level 3-5
+ *   node search-catalog.mjs materials --applies weapon --name dark
+ *   node search-catalog.mjs upgrades --type WU --magical no
+ *   node search-catalog.mjs gemstones --name journey --json
  */
 import {chromium} from "playwright";
 import {spawn} from "child_process";
@@ -65,6 +73,9 @@ const f = {
 	noprereq: flag("noprereq"),
 	level: arg("level"), // "3" | "3-5"
 	school: (arg("school") || "").toLowerCase(),
+	category: (arg("category") || "").toLowerCase(),
+	applies: (arg("applies") || "").toLowerCase(),
+	magical: arg("magical").toLowerCase(), // "yes" | "no" | ""
 };
 
 async function isServerUp () {
@@ -90,20 +101,38 @@ async function main () {
 
 		// Homebrew merges in asynchronously; wait until the item count stops growing
 		// (a generic "everything loaded" signal that needs no hardcoded names).
-		await page.waitForFunction(() => {
+		await page.waitForFunction((CAT) => {
 			const cs = globalThis.charSheet;
-			const n = (cs.getItems?.() || []).length;
+			const n = CAT === "feats" ? (cs.getFeats?.() || []).length
+				: CAT === "spells" ? (cs.getSpells?.() || []).length
+					: CAT === "materials" ? (cs.getItemMaterials?.() || []).length
+						: (CAT === "upgrades" || CAT === "gemstones") ? (cs.getItemUpgrades?.() || []).length
+							: (cs.getItems?.() || []).length;
 			globalThis.__lastN = globalThis.__lastN || {v: -1, stable: 0};
 			const s = globalThis.__lastN;
 			if (n > 0 && n === s.v) s.stable++; else { s.v = n; s.stable = 0; }
-			return n > 500 && s.stable >= 3;
-		}, null, {timeout: 180_000, polling: 1000});
+			const min = CAT === "materials" ? 20
+				: (CAT === "upgrades" || CAT === "gemstones") ? 20
+					: CAT === "feats" ? 50
+						: CAT === "spells" ? 100
+							: 500;
+			return n > min && s.stable >= 3;
+		}, CAT, {timeout: 180_000, polling: 1000});
 
 		const out = await page.evaluate(({CAT, f, LIMIT, AS_JSON}) => {
 			const cs = globalThis.charSheet;
-			const rows = CAT === "feats" ? (cs.getFeats() || [])
+			const isGs = (o) => {
+				const types = [].concat(o.upgradeType || []);
+				return types.some(t => String(t).toUpperCase().startsWith("GS"));
+			};
+			const isMagicalUpgrade = (o) => o.isMagical === true
+				|| (typeof globalThis.CharacterSheetUpgrades?.isUpgradeMagical === "function" && globalThis.CharacterSheetUpgrades.isUpgradeMagical(o));
+			let rows = CAT === "feats" ? (cs.getFeats() || [])
 				: CAT === "spells" ? (cs.getSpells() || [])
-					: (cs.getItems() || []);
+					: CAT === "materials" ? (cs.getItemMaterials() || [])
+						: CAT === "upgrades" ? (cs.getItemUpgrades() || [])
+							: CAT === "gemstones" ? (cs.getItemUpgrades() || []).filter(isGs)
+								: (cs.getItems() || []);
 
 			const srcLc = (o) => String(o.source || "").toLowerCase();
 			const nameLc = (o) => String(o.name || "").toLowerCase();
@@ -126,6 +155,22 @@ async function main () {
 					if (f.rarity && !String(o.rarity || "").toLowerCase().includes(f.rarity)) return false;
 					if (f.attune === "yes" && !reqAttune(o)) return false;
 					if (f.attune === "no" && reqAttune(o)) return false;
+				}
+				if (CAT === "materials") {
+					if (f.category && !String(o.materialCategory || "").toLowerCase().includes(f.category)) return false;
+					if (f.applies) {
+						const applies = (o.appliesTo || []).map(a => String(a).toLowerCase());
+						if (applies.length && !applies.includes(f.applies)) return false;
+					}
+				}
+				if (CAT === "upgrades" || CAT === "gemstones") {
+					if (f.type) {
+						const types = [].concat(o.upgradeType || []).map(t => String(t).toLowerCase());
+						if (!types.some(t => t === f.type || t.startsWith(`${f.type}:`) || t.includes(f.type))) return false;
+					}
+					if (f.rarity && !String(o.rarity || "").toLowerCase().includes(f.rarity)) return false;
+					if (f.magical === "yes" && !isMagicalUpgrade(o)) return false;
+					if (f.magical === "no" && isMagicalUpgrade(o)) return false;
 				}
 				if (CAT === "feats") {
 					if (f.prereq && !prereqStr(o).includes(f.prereq)) return false;
@@ -152,6 +197,17 @@ async function main () {
 				}
 				if (CAT === "spells") {
 					return `${o.name}|${o.source}  L${o.level} ${o.school || ""}`;
+				}
+				if (CAT === "materials") {
+					const applies = (o.appliesTo || []).join(",") || "any";
+					const mc = o.magicCapacity == null ? "—" : o.magicCapacity;
+					return `${o.name}|${o.source}  [${o.materialCategory || "?"}] dmg:${o.damage ?? "—"} prot:${o.protection ?? "—"} mc:${mc} applies:${applies}`;
+				}
+				if (CAT === "upgrades" || CAT === "gemstones") {
+					const types = [].concat(o.upgradeType || []).join(",") || "?";
+					const mag = isMagicalUpgrade(o) ? "magical" : "mundane";
+					const rar = o.rarity && o.rarity !== "none" ? ` ${o.rarity}` : "";
+					return `${o.name}|${o.source}  [${types}] ${mag}${rar}`;
 				}
 				const rar = o.rarity && o.rarity !== "none" ? o.rarity : "";
 				const at = (o.reqAttune != null && o.reqAttune !== false) ? "attune" : "";

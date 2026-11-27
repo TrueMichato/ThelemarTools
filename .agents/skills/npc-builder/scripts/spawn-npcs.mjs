@@ -3,6 +3,7 @@
 /**
  * NPC spawn engine — build importable 5etools character-sheet NPCs through the
  * REAL character sheet + its spawn engine, add named artifacts + magic items,
+ * apply Thelemar materials / upgrades / gemstones through the sheet APIs,
  * and write native `state.toJson()` files that re-import cleanly.
  *
  * This file is CONSTANT machinery. The per-batch character data (SPECS +
@@ -96,6 +97,7 @@ async function main () {
 			loadoutCandidateSets.push((entry.candidates || []).map(cd => cd.name));
 		}
 	}
+	const needsComposition = only.some(key => (LOADOUTS[key] || []).some(e => e.material || (e.upgrades && e.upgrades.length) || e.gemstone));
 
 	fs.mkdirSync(OUT_DIR, {recursive: true});
 	const server = await ensureServer();
@@ -110,7 +112,7 @@ async function main () {
 
 		// Wait until every subclass this batch references is registered AND every
 		// loadout entry has at least one resolvable catalog item.
-		await page.waitForFunction(({requiredSubclasses, loadoutCandidateSets}) => {
+		await page.waitForFunction(({requiredSubclasses, loadoutCandidateSets, needsComposition}) => {
 			const cs = globalThis.charSheet;
 			if (!cs?.getClasses || !cs.spawn) return false;
 			const classes = cs.getClasses();
@@ -122,8 +124,16 @@ async function main () {
 			if (!requiredSubclasses.every(hasSub)) return false;
 			const items = cs.getItems ? cs.getItems() : [];
 			const itemPresent = (nm) => items.some(i => i.name === nm);
-			return loadoutCandidateSets.every(set => !set.length || set.some(itemPresent));
-		}, {requiredSubclasses, loadoutCandidateSets}, {timeout: 180_000, polling: 1000});
+			if (!loadoutCandidateSets.every(set => !set.length || set.some(itemPresent))) return false;
+			// Composition catalogs load with the homebrew set. Wait for them only when this
+			// batch actually uses materials / upgrades / gemstones, so a typo still fails as
+			// NOT FOUND in the report instead of hanging the readiness wait.
+			if (needsComposition) {
+				if (!(cs.getItemMaterials?.() || []).length) return false;
+				if (!(cs.getItemUpgrades?.() || []).length) return false;
+			}
+			return true;
+		}, {requiredSubclasses, loadoutCandidateSets, needsComposition}, {timeout: 180_000, polling: 1000});
 		console.error("✓ homebrew loaded; required subclasses + items resolved.");
 
 		for (const key of only) {
@@ -299,6 +309,98 @@ async function main () {
 					};
 					const itemsAdded = [];
 					const invMod = cs._inventory;
+					const lc = s => String(s || "").toLowerCase();
+					const asRef = (ref) => {
+						if (!ref) return null;
+						if (typeof ref === "string") return {name: ref, source: null};
+						return {name: ref.name, source: ref.source || null, ...ref};
+					};
+					const resolveNamed = (list, ref) => {
+						const r = asRef(ref);
+						if (!r?.name) return null;
+						const bySrc = list.find(x => lc(x.name) === lc(r.name) && (!r.source || lc(x.source) === lc(r.source)));
+						if (bySrc) return bySrc;
+						return list.find(x => lc(x.name) === lc(r.name)) || null;
+					};
+					// Apply Thelemar composition through the same state APIs the sheet uses.
+					// Do this immediately after each add (not after the whole loadout) so two
+					// identical base items with different materials cannot stack first.
+					// Material is first on purpose: the die ladder is material-then-upgrade.
+					const applyItemComposition = (wrap, entry, displayName) => {
+						if (!wrap?.item || !wrap.id) return;
+						const itemId = wrap.id;
+						const matRef = asRef(entry.material);
+						if (matRef?.name) {
+							const mats = cs.getItemMaterials?.() || [];
+							const found = resolveNamed(mats, matRef);
+							if (!found) log.push(`MATERIAL NOT FOUND: ${matRef.name}|${matRef.source || ""}`);
+							else {
+								const ok = state.setItemMaterial(itemId, {name: found.name, source: found.source}, entry.material?.choices || null);
+								if (!ok) log.push(`material apply failed: ${found.name}`);
+								else {
+									const bits = [`material → ${displayName}: ${found.name}|${found.source}`];
+									const Materials = globalThis.CharacterSheetMaterials;
+									if (Materials?.isEligible && !Materials.isEligible(wrap.item, found)) {
+										bits.push("(ineligible for this item kind — projection may no-op)");
+									}
+									if (entry.material?.role) {
+										const roleOk = state.setMaterialRole?.(itemId, entry.material.role);
+										bits.push(roleOk ? `role=${entry.material.role}` : `role FAILED (${entry.material.role})`);
+									}
+									if (entry.material?.resonance) {
+										const resRef = asRef(entry.material.resonance);
+										const resOk = state.setDraconicResonance?.(itemId, {name: resRef.name, source: resRef.source || "TGTT"});
+										bits.push(resOk ? `resonance=${resRef.name}` : `resonance FAILED (${resRef.name})`);
+									}
+									if (entry.material?.mcAdjust) {
+										const mcOk = state.setMagicCapacityAdjust?.(itemId, entry.material.mcAdjust);
+										bits.push(mcOk ? `mcAdjust=${entry.material.mcAdjust}` : "mcAdjust FAILED");
+									}
+									log.push(bits.join(" "));
+								}
+							}
+						}
+						const upgradeRefs = entry.upgrades || [];
+						const catalog = cs.getItemUpgrades?.() || [];
+						const resolvedUpgrades = [];
+						for (const uref of upgradeRefs) {
+							const u = resolveNamed(catalog, uref);
+							if (!u) log.push(`UPGRADE NOT FOUND: ${typeof uref === "string" ? uref : `${uref.name}|${uref.source || ""}`}`);
+							else resolvedUpgrades.push(u);
+						}
+						let gemEntity = null;
+						if (entry.gemstone) {
+							gemEntity = resolveNamed(catalog, entry.gemstone);
+							if (!gemEntity) log.push(`GEMSTONE NOT FOUND: ${typeof entry.gemstone === "string" ? entry.gemstone : entry.gemstone.name}`);
+						}
+						if (resolvedUpgrades.length || gemEntity) {
+							const upgradesMod = cs._upgrades;
+							const Upgrades = globalThis.CharacterSheetUpgrades;
+							if (upgradesMod?.applyUpgradesToItem) {
+								const {appliedUpgrades, socketed} = upgradesMod.applyUpgradesToItem(itemId, {
+									upgrades: resolvedUpgrades,
+									gemstone: gemEntity,
+								});
+								if (resolvedUpgrades.length) log.push(`upgrades → ${displayName}: ${resolvedUpgrades.map(u => u.name).join(", ")} (${appliedUpgrades} applied)`);
+								if (gemEntity) log.push(`gemstone → ${displayName}: ${gemEntity.name}|${gemEntity.source}${socketed ? "" : " FAILED"}`);
+							} else {
+								for (const u of resolvedUpgrades) {
+									const res = state.applyItemUpgrade?.(itemId, u, 0);
+									if (!res?.success) log.push(`upgrade apply failed: ${u.name} (${res?.error || "unknown"})`);
+								}
+								if (gemEntity && Upgrades?.buildGemstoneData && state.socketGemstone) {
+									const res = state.socketGemstone(itemId, Upgrades.buildGemstoneData(gemEntity));
+									log.push(`gemstone → ${displayName}: ${gemEntity.name}|${gemEntity.source}${res?.success ? "" : ` FAILED (${res?.error || ""})`}`);
+								}
+							}
+						}
+						if (state.getMagicCapacityStatus && (matRef?.name || resolvedUpgrades.length || gemEntity)) {
+							const mc = state.getMagicCapacityStatus(itemId);
+							if (mc) {
+								log.push(`MC → ${displayName}: ${mc.count}/${mc.capacityDisplay || mc.capacity}${mc.isOverloaded ? ` OVERLOADED dc=${mc.dc}` : ""}${mc.isSuppressing ? " SUPPRESSING" : ""}`);
+							}
+						}
+					};
 					for (const entry of loadout) {
 						// `entry.custom` is a raw, hand-authored item object (e.g. a fused
 						// homebrew weapon that exists in no catalog). Use it verbatim and skip
@@ -313,37 +415,42 @@ async function main () {
 						// concatenate ("0+2") and getArmorClass return NaN.
 						if (invMod && typeof invMod._addItem === "function") {
 							invMod._addItem(it);
-							const w = state._data.inventory[state._data.inventory.length - 1];
-							if (w) {
-								w.equipped = !!entry.equip;
-								w.attuned = !!entry.attune;
-								w.quantity = entry.qty || 1;
-								// Pre-load a spell-storing item (e.g. Ring of Spell Storing) with a
-								// reserve of *castable* spells. `_addItem` hardcodes `storedSpells: []`
-								// and derives `maxSpellLevels` from the item name, so a real "Ring of
-								// Spell Storing" already reports a 5-level capacity on this wrapper —
-								// we only need to populate the reserve so the sheet's stored-spell UI
-								// (state.getStoredSpells/castStoredSpell) can list and cast them. A
-								// prose-only "currently holds …" description does nothing here; the
-								// structured array is the single source of truth. Entry shape:
-								// {spell, level, saveDc, attackBonus, ability, casterName}.
-								if (Array.isArray(entry.storedSpells) && entry.storedSpells.length) {
-									if (!w.item.maxSpellLevels) w.item.maxSpellLevels = entry.maxSpellLevels || 5;
-									w.item.storedSpells = entry.storedSpells.map(s => ({
-										spell: s.spell,
-										level: s.level ?? 1,
-										saveDc: s.saveDc ?? 13,
-										attackBonus: s.attackBonus ?? 5,
-										ability: s.ability || "int",
-										casterName: s.casterName || "",
-									}));
-									log.push(`stored spells → ${it.name}: ${entry.storedSpells.map(s => `${s.spell} (L${s.level})`).join(", ")}`);
-								}
-							}
 						} else {
 							state.addItem(it, entry.qty || 1, !!entry.equip, !!entry.attune);
 						}
-						itemsAdded.push(`${it.name}|${it.source}${entry.attune ? " (attuned)" : ""}${entry.equip ? " [equipped]" : ""}${entry.qty > 1 ? ` x${entry.qty}` : ""}`);
+						const w = state._data.inventory[state._data.inventory.length - 1];
+						if (w) {
+							w.equipped = !!entry.equip;
+							w.attuned = !!entry.attune;
+							w.quantity = entry.qty || 1;
+							// Pre-load a spell-storing item (e.g. Ring of Spell Storing) with a
+							// reserve of *castable* spells. `_addItem` hardcodes `storedSpells: []`
+							// and derives `maxSpellLevels` from the item name, so a real "Ring of
+							// Spell Storing" already reports a 5-level capacity on this wrapper —
+							// we only need to populate the reserve so the sheet's stored-spell UI
+							// (state.getStoredSpells/castStoredSpell) can list and cast them. A
+							// prose-only "currently holds …" description does nothing here; the
+							// structured array is the single source of truth. Entry shape:
+							// {spell, level, saveDc, attackBonus, ability, casterName}.
+							if (Array.isArray(entry.storedSpells) && entry.storedSpells.length) {
+								if (!w.item.maxSpellLevels) w.item.maxSpellLevels = entry.maxSpellLevels || 5;
+								w.item.storedSpells = entry.storedSpells.map(s => ({
+									spell: s.spell,
+									level: s.level ?? 1,
+									saveDc: s.saveDc ?? 13,
+									attackBonus: s.attackBonus ?? 5,
+									ability: s.ability || "int",
+									casterName: s.casterName || "",
+								}));
+								log.push(`stored spells → ${it.name}: ${entry.storedSpells.map(s => `${s.spell} (L${s.level})`).join(", ")}`);
+							}
+							applyItemComposition(w, entry, it.name);
+						}
+						const tag = [];
+						if (w?.item?.material?.name) tag.push(`⚙${w.item.material.name}`);
+						if (w?.item?.appliedUpgrades?.length) tag.push(`↑${w.item.appliedUpgrades.map(u => u.name).join(",")}`);
+						if (w?.item?.socketedGemstones?.length) tag.push(`◆${w.item.socketedGemstones.map(g => g.name).join(",")}`);
+						itemsAdded.push(`${it.name}|${it.source}${entry.attune ? " (attuned)" : ""}${entry.equip ? " [equipped]" : ""}${entry.qty > 1 ? ` x${entry.qty}` : ""}${tag.length ? ` [${tag.join(" ")}]` : ""}`);
 					}
 
 					// Recompute item-derived state (armor AC, AC bonuses, defenses, senses, and
@@ -587,6 +694,26 @@ async function main () {
 							}
 						}
 					} catch (e) { log.push(`graft failed: ${e.message}`); }
+
+					// EFA Battle Smith (and similar) leave a pending feature-companion
+					// setup after Quick Build. The spawn prompt layer cancels that modal;
+					// complete it here so the defender actually exists.
+					try {
+						const pending = state.getPendingFeatureCompanionSetups?.() || [];
+						for (const rec of pending) {
+							const toolState = rec.toolState || state.getFeatureCompanionSetupToolState?.(rec.ownerUid) || {};
+							const choices = {
+								nickname: spec.companion?.nickname || "Companion",
+								appearance: spec.companion?.appearance || "",
+								locomotion: spec.companion?.locomotion || "fourLegs",
+							};
+							if (toolState.status === "pending" && Array.isArray(toolState.options) && toolState.options.length) {
+								choices.tool = spec.companion?.tool || toolState.options[0];
+							}
+							const companion = state.completeFeatureCompanionSetup(rec.ownerUid, choices);
+							log.push(`companion: ${companion?.name || rec.ownerUid} (${choices.locomotion}${choices.tool ? `, ${choices.tool}` : ""})`);
+						}
+					} catch (e) { log.push(`companion setup failed: ${e.message}`); }
 
 					// Feature-regranted cantrip de-dup. Some cantrips a caster "chooses"
 					// are ALSO auto-granted by a feature on import (`_reconcileClassFeatures`

@@ -12,7 +12,8 @@
  * Field reference: ../references/spec-format.md  (the spec DSL, all buckets)
  *                  ../references/choice-buckets.md (which bucket each prompt reads
  *                    + how to make warnings go away by choosing correctly)
- *                  ../references/magic-items.md   (loadout format, attunement)
+ *                  ../references/magic-items.md   (loadout format, attunement,
+ *                    materials / upgrades / gemstones)
  *                  ../references/strong-builds.md (making the picks strong)
  *
  * The example below (Reggu, a L13 TGTT Sun Soul monk) is real and spawns clean
@@ -100,7 +101,18 @@ export const SPECS = {
 export const LOADOUTS = {
 	Reggu: [
 		// {candidates:[P(name, source?), …fallbacks], equip, attune, qty?}
-		{candidates: [P("Sun Staff", "BMT")], equip: true, attune: true},
+		{candidates: [P("Sun Staff", "BMT")], equip: true, attune: true,
+			// Composition is applied through the sheet APIs after add. Search first:
+			//   node <skill>/scripts/search-catalog.mjs materials --applies weapon
+			//   node <skill>/scripts/search-catalog.mjs upgrades --type WU --magical no
+			//   node <skill>/scripts/search-catalog.mjs gemstones --name journey
+			// material: P("Darkmetal", "TGTT"),
+			// upgrades: [P("Balanced", "TCAH")],
+			// gemstone: P("Journey", "TGTT"),
+			// Condensate weapons need an explicit role; dragon remains need a resonance:
+			// material: {name: "Smokestone", source: "TGTT", role: "strikingSurface"},
+			// material: {name: "Dragon Bone", source: "TGTT", resonance: {name: "Ruinous Release", source: "TGTT"}},
+		},
 		{candidates: [P("Bracers of Defense", "XDMG"), P("Bracers of Defense", "DMG")], equip: true, attune: true},
 		{candidates: [P("Eldritch Claw Tattoo", "TCE")], equip: true, attune: true},
 		{candidates: [P("Insignia of Claws", "HotDQ")], equip: true, attune: false},
