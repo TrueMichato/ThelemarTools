@@ -47,6 +47,10 @@ Startup order:
 - upgrade `perl-base` from the pinned base image to at least `5.36.0-7+deb12u4`, which
   fixes the HIGH/CRITICAL findings in the image scan; the build and CI independently
   reject older installed revisions without pinning the exact apt candidate;
+- upgrade `apt`/`libapt-pkg6.0` to at least `2.6.2` and the PAM packages (`libpam-modules`,
+  `libpam-modules-bin`, `libpam-runtime`, `libpam0g`) to at least `1.5.2-6+deb12u3`, which fix
+  the HIGH/CRITICAL findings in the image scan; the build and CI independently reject older
+  installed revisions of each binary package without pinning the exact apt candidate;
 - multi-stage deterministic production-only `npm ci`;
 - configurable `NPM_REGISTRY` build argument, public registry by default;
 - retry policy for transient registry failures;

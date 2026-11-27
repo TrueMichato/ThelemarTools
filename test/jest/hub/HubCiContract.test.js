@@ -332,10 +332,14 @@ describe("Hub CI and real-stack test contract", () => {
 		expect(workflow).toContain("upload-artifact: false");
 		expect(workflow).toContain("HUB_MIN_PCRE2_VERSION: 10.42-1+deb12u1");
 		expect(workflow).toContain("HUB_MIN_PERL_BASE_VERSION: 5.36.0-7+deb12u4");
+		expect(workflow).toContain("HUB_MIN_APT_VERSION: 2.6.2");
+		expect(workflow).toContain("HUB_MIN_PAM_VERSION: 1.5.2-6+deb12u3");
 		expect(workflow).toContain("dpkg-query");
 		expect(workflow).toContain("dpkg \"$HUB_BFF_IMAGE\" --compare-versions");
 		expect(workflow).toContain("libpcre2-8-0)");
 		expect(workflow).toContain("perl-base)");
+		expect(workflow).toContain("for pkg in apt libapt-pkg6.0; do verify_min_version \"$pkg\" \"$HUB_MIN_APT_VERSION\"; done");
+		expect(workflow).toContain("for pkg in libpam-modules libpam-modules-bin libpam-runtime libpam0g; do verify_min_version \"$pkg\" \"$HUB_MIN_PAM_VERSION\"; done");
 		expect(workflow).toContain("github.run_attempt");
 		expect(workflow).toContain("overwrite: true");
 		expect(provenanceWriter).toContain("packageLockSha256");
