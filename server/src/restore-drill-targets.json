@@ -1,0 +1,43 @@
+{
+	"schemaVersion": 1,
+	"defaultTarget": "hub-staging-2026-11-27-r13",
+	"legacyTarget": "hub-staging-2026-10-12-r11f",
+	"targets": [
+		{
+			"releaseTag": "hub-staging-2026-10-12-r11f",
+			"label": "r11f",
+			"releaseSourceSha": "4578c8671a7b05066fb9a19411cb8a31cdd753ef",
+			"protocolVersion": 5,
+			"requiredMigrationVersion": "0009",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"],
+			"migrationLedgerSha256": "336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747",
+			"bffImageId": "sha256:7dc84ccefba2d58f6f0dc8fc3a47551d0ba8bcd75f847b9742a90cb769aac231",
+			"staticImageId": "sha256:6318106691636a821735b0b025478846d4fdce1827e5078ea4566dee6fdc3254",
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-10-01-r11e",
+				"label": "r11e",
+				"releaseSourceSha": "cf9b09f1a8df99e47167528aa37aa2cdfe766e9f",
+				"bffImageId": "sha256:e91d37c867260701784228d415552958a6e7ccd33ba0fee4c7c0d2ba7d49793f",
+				"staticImageId": "sha256:eb4bbe99212a9da0aed77b34fb2062244308c516feff5bd8f7704c6643b51da8"
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-27-r13",
+			"label": "r13",
+			"releaseSourceSha": "f5ea711ab1a6645090e6bb431e785ce95d1475f5",
+			"protocolVersion": 6,
+			"requiredMigrationVersion": "0014",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
+			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
+			"bffImageId": null,
+			"staticImageId": null,
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-10-30-r12",
+				"label": "r12",
+				"releaseSourceSha": "3867e67049ca204898788a09c833bba96011ef2b",
+				"bffImageId": null,
+				"staticImageId": null
+			}
+		}
+	]
+}
