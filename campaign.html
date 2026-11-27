@@ -459,18 +459,18 @@
 							</section>
 							<section id="campaign-content-manage" class="hub-content-section ve-hidden" aria-labelledby="campaign-content-browser-title">
 								<h4 id="campaign-content-browser-title" class="hub-subheading">Add homebrew from my browser</h4>
-								<p class="hub-campaign-section__description">Choose homebrew saved in this browser, review it, then publish it as a new campaign homebrew version. Nothing is shared until you publish, and your personal homebrew is not changed.</p>
+								<p class="hub-campaign-section__description">Choose homebrew saved in this browser, review it, then publish it. Publishing adds it to the active campaign homebrew as a new version: everything already published stays, except an older copy of the same source, which is replaced. Nothing is shared until you publish, and your personal homebrew is not changed.</p>
 								<button id="campaign-content-browser-load" class="hub-button hub-button--secondary" type="button">Show my browser homebrew</button>
 								<ul id="campaign-content-browser-list" class="hub-content-candidates ve-hidden" aria-label="Homebrew saved in this browser"></ul>
 								<div id="campaign-content-browser-preview" class="hub-content-preview"></div>
-								<button id="campaign-content-browser-publish" class="hub-button" type="button" disabled>Publish selected homebrew</button>
+								<button id="campaign-content-browser-publish" class="hub-button" type="button" disabled>Add selected to campaign homebrew</button>
 								<p id="campaign-content-browser-status" class="hub-inline-status" role="status" aria-live="polite"></p>
 								<form id="campaign-brew-form" class="hub-form">
-									<h4 class="hub-subheading">Or upload a homebrew JSON file</h4>
-									<p class="hub-campaign-section__description">The uploaded file becomes the whole campaign homebrew as a new version.</p>
+									<h4 class="hub-subheading">Or replace campaign homebrew with a JSON file</h4>
+									<p id="campaign-brew-form-effect" class="hub-campaign-section__description">Uploading replaces the entire active campaign homebrew with this file as a new version. Documents not in the file are removed from the active campaign homebrew; earlier versions stay available to activate again.</p>
 									<label class="hub-label" for="campaign-brew-file">Homebrew JSON</label>
 									<input id="campaign-brew-file" class="hub-input" name="homebrew" type="file" accept=".json,application/json" required>
-									<button class="hub-button" type="submit" data-pending-label="Publishing...">Validate and publish</button>
+									<button class="hub-button" type="submit" data-pending-label="Publishing...">Validate and replace campaign homebrew</button>
 									<p id="campaign-brew-form-status" class="hub-inline-status" data-hub-form-status role="status" aria-live="polite"></p>
 								</form>
 							</section>

@@ -658,6 +658,11 @@ version history, Activate, Remove, JSON upload, and **Add homebrew from my brows
 personal browser homebrew only after the DM opens it, shows source names and entity counts, marks site-served
 and already-published sources, and publishes the DM's explicit selection through the existing create + activate
 routes, keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
+The two publish paths differ, and the panel states which one applies before the DM publishes: the browser picker
+**adds** the selection to the active campaign homebrew as the next version (only an older copy of a selected
+source is replaced; the preview names it), while **Validate and replace campaign homebrew** (JSON upload)
+**replaces** the entire active campaign homebrew with the uploaded file, so documents not in the file are no
+longer active. Earlier versions stay available to activate again in both cases.
 
 Schema-v2 policy publication rejects unknown/duplicate/unavailable rule ids, unsupported catalog/rule schema
 versions or modes, malformed parameters/notes, invalid dependencies, and stale active-version bases. The command

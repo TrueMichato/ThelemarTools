@@ -16,6 +16,7 @@ import {
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
+import {getCampaignBrewStatusText} from "./hub-brew-context.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
@@ -2892,9 +2893,7 @@ function renderCampaignContext (context) {
 	const brew = document.getElementById("campaign-brew-status");
 	const rules = document.getElementById("campaign-rules-status");
 	if (brew) {
-		brew.textContent = context.brewBundle
-			? `Version ${context.brewBundle.version} · ${context.brewBundle.manifest.documentCount} ${context.brewBundle.manifest.documentCount === 1 ? "document" : "documents"}`
-			: "Not published";
+		brew.textContent = getCampaignBrewStatusText(context);
 	}
 	if (rules) {
 		rules.textContent = context.rulesVersion
