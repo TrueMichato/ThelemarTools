@@ -11,16 +11,27 @@ They are never-deployed tooling, not a selected E release, a qualified operation
 execute a drill or write freshness evidence. The portable commands below do not constitute an admitted
 E-only method. In particular, legacy component finalization alone cannot establish whole-run completion.
 No actual modified-tool source commit, image, method/input/qualification fingerprint, or operational
-material is admitted by this integration. M/FULL-B, migration 0014, activation, physical acceptance, and
-private-launch holds remain unchanged; programme OPEN / private-launch NO-GO.
+material is admitted by this integration, which merged it as source only; it remains unqualified and
+never-deployed. M/FULL-B, activation, physical acceptance, and private-launch holds remain unchanged;
+programme OPEN / private-launch NO-GO.
 
-The application boundary remains exact D/r11f source
+This tooling describes no current deployment state. The only deployment state this section relies on is the
+2026-11-27 decision-owner record: annotated `hub-staging-2026-11-27-r13` at
+`f5ea711ab1a6645090e6bb431e785ce95d1475f5` is deployed with protocol 6 and required schema `0014`.
+Confirm the real deployed identity on the host before any operation.
+
+The tooling's pinned application boundary is the historical D/r11f source
 `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, protocol 5, required migration `0009`, and the BFF/static
-image pair specified below. Both baseline and legacy validation accept only the source-derived logical
+image pair specified below. That pin is intentional and is not the deployed r13 release. The baseline
+rejects any restore whose ledger is not exactly `0001`-`0009`, so it cannot admit an r13 (`0014`) restore.
+Both baseline and legacy validation accept only the source-derived logical
 `0001`-`0009` ledger digest
 `6149200af5c833099bf21bf240630e3722404c8bf15c2d5ed42af1fc156bbab6`.
 The inherited `336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747` expectation is
-incorrect, not an alternate accepted ledger. No migration or restored ledger row is repaired by this change.
+incorrect, not an alternate accepted ledger. It came from a 65-character typo in the 0009 test checksum
+(`7894877510e44…`; the real checksum is `789487751e44…`). `HubRecoveryEvidence` now recomputes the digest
+from the actual `server/migrations/0001`-`0009` files, so a reintroduced typo fails `test:unit`.
+No migration or restored ledger row is repaired by this change.
 
 | Source surface | Bounded responsibility |
 |---|---|

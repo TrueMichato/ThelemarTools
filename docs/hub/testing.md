@@ -529,7 +529,8 @@ physical-game-day or decision-owner work.
 ## Isolated E-only recovery source gates
 
 The dedicated `test/recovery/` surface covers never-deployed E-only recovery tooling, not M/FULL-B or
-operational acceptance. This repository candidate remains **uncommitted**. The private coupled source
+operational acceptance. It is merged as source only and remains unqualified and never-deployed; the
+merge selects no release and describes no deployment state. The private coupled source
 review and later corrected-30-path repository source review are distinct from execution evidence.
 The first separately approved repository gate stopped on the new temp regression, as recorded below;
 a later exact-v3 affected selection passed. The subsequent cleanup-flow/test and scoped lint preparation

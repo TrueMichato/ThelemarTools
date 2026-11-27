@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import {
 	validateCompletedRestoreDrill,
 	getRestoreDrillCompletionMetrics,
 } from "../../../server/src/recovery-evidence.js";
+import {getMigrationFiles} from "../../../server/src/migration-runner.js";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const restoreBaseline = path.join(repoRoot, "server/scripts/restore-drill-baseline.mjs");
@@ -395,6 +397,17 @@ syncBuiltinESMExports();
 }
 
 describe("Campaign Hub recovery evidence", () => {
+	it("pins the r11f ledger digest to the actual 0001-0009 migration files on disk", () => {
+		const diskRows = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")})
+			.slice(0, 9)
+			.map(({version, filename, checksum}) => ({version, filename, checksum}));
+		expect(diskRows.map(row => row.version)).toEqual(Array.from({length: 9}, (_, index) => `000${index + 1}`));
+		for (const row of R11F_MIGRATIONS) expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
+		expect(R11F_MIGRATIONS).toEqual(diskRows);
+		const diskLedgerSha256 = crypto.createHash("sha256").update(JSON.stringify(diskRows)).digest("hex");
+		expect(R11F_MIGRATION_LEDGER_SHA256).toBe(diskLedgerSha256);
+	});
+
 	it("accepts only the narrow exact-r11f new-synthetic restore claim", () => {
 		const evidence = getRestoreEvidence();
 		const result = validateCompletedRestoreDrill({
