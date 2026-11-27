@@ -1,5 +1,6 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {getCarryProfile, getCarryStatus} from "../../hub/hub-carry-contract.js";
+import {computeJumpDistances, formatJumpBreakdown} from "../../rules/rules-jumping.js";
 
 export class PartyTrackerCharacter {
 	constructor (data, settings) {
@@ -165,24 +166,20 @@ export class PartyTrackerCharacter {
 		return mod + (profLevel * this.getProficiencyBonus());
 	}
 
+	/**
+	 * Jump distances from the shared calculation (js/rules/rules-jumping.js) the Character Sheet
+	 * uses. The tracker knows no jump multiplier, Stalker's Prowess or gemstone standing jump, so
+	 * it matches the Sheet for a character without those. Thelemar Athletics is the bonus the
+	 * tracker displays (overrides and flat bonuses included).
+	 */
 	getJumpDistances () {
-		if (this._settings?.enableTgtt && this._settings?.thelemar_jumping) {
-			const athleticsMod = this.getSkillBonusRaw("athletics");
-			return {
-				longRunning: 8 + athleticsMod,
-				longStanding: Math.floor((8 + athleticsMod) / 2),
-				highRunning: Math.floor(2 + athleticsMod * 0.5),
-				highStanding: Math.floor((2 + athleticsMod * 0.5) / 2),
-			};
-		}
-		const str = this._data.abilities?.str ?? 10;
-		const strMod = this.getAbilityMod("str");
-		return {
-			longRunning: str,
-			longStanding: Math.floor(str / 2),
-			highRunning: 3 + strMod,
-			highStanding: Math.floor((3 + strMod) / 2),
-		};
+		const isThelemar = !!(this._settings?.enableTgtt && this._settings?.thelemar_jumping);
+		return computeJumpDistances({
+			isThelemar,
+			strScore: this._data.abilities?.str ?? 10,
+			strMod: this.getAbilityMod("str"),
+			athleticsMod: isThelemar ? this.getSkillBonus("athletics") : 0,
+		});
 	}
 
 	getCombatMethodDc () {
@@ -356,7 +353,7 @@ export class PartyTrackerCharacter {
 			${passiveLinguistics != null ? ee`<span class="dm-party__char-stat dm-party__char-tgtt-stat" title="Passive Linguistics" aria-label="Passive Linguistics ${passiveLinguistics}"><span aria-hidden="true">\u{1F5E3}</span> ${passiveLinguistics}</span>` : ""}
 			<span class="dm-party__char-stat ${carryClass}" title="${carryTitle}" aria-label="${carryTitle}"><span aria-hidden="true">\u{1F3CB}</span> ${carryText}</span>
 			${sightStr ? ee`<span class="dm-party__char-stat" title="Senses: ${senseEntries.join(", ")}" aria-label="Senses ${senseEntries.join(", ")}"><span aria-hidden="true">\u{1F440}</span> ${sightStr}</span>` : ""}
-			<span class="dm-party__char-stat" title="Long Jump ${jump.longRunning}/${jump.longStanding} ft · High Jump ${jump.highRunning}/${jump.highStanding} ft" aria-label="Long jump ${jump.longRunning} running, ${jump.longStanding} standing feet; high jump ${jump.highRunning} running, ${jump.highStanding} standing feet"><span aria-hidden="true">\u{27A1}</span> ${jump.longRunning}/${jump.longStanding} <span aria-hidden="true">\u{2B06}</span> ${jump.highRunning}/${jump.highStanding}</span>
+			<span class="dm-party__char-stat" title="${formatJumpBreakdown(jump, "long")}\n${formatJumpBreakdown(jump, "high")}" aria-label="Long jump ${jump.longRunning} running, ${jump.longStanding} standing feet; high jump ${jump.highRunning} running, ${jump.highStanding} standing feet"><span aria-hidden="true">\u{27A1}</span> ${jump.longRunning}/${jump.longStanding} <span aria-hidden="true">\u{2B06}</span> ${jump.highRunning}/${jump.highStanding}</span>
 			${exhaustion > 0 ? ee`<span class="dm-party__char-stat dm-party__char-stat--danger" title="Exhaustion Level ${exhaustion}" aria-label="Exhaustion level ${exhaustion}"><span aria-hidden="true">\u{1F4A4}</span> ${exhaustion}</span>` : ""}
 			${wrpCondPills}
 			${tgttInfo}
@@ -736,8 +733,8 @@ export class PartyTrackerCharacter {
 				${carryState.state === "unavailable" ? ee`<span class="ve-small ve-muted" title="This character's sheet has not published a current carry summary">Carry not synced</span>` : ee`<span class="ve-small ve-muted" title="Encumbrance level">${carryLevelLabel}</span>`}
 				<label class="ve-flex-v-center ve-gap-1" title="Creature size — scales carrying capacity (Tiny ×0.5, Large ×2, Huge ×4, Gargantuan ×8)" style="cursor: pointer;"><span class="ve-small">Size</span>${selSize}</label>
 				<label class="ve-flex-v-center ve-gap-1" title="Powerful Build — count as one size larger for carrying capacity (×2)" style="cursor: pointer;">${cbxPowerfulBuild}<span class="ve-small">Powerful Build</span></label>
-				<span title="Long Jump (running / standing)">\u{27A1} L.Jump: ${jump.longRunning}/${jump.longStanding} ft</span>
-				<span title="High Jump (running / standing)">\u{2B06} H.Jump: ${jump.highRunning}/${jump.highStanding} ft</span>
+				<span title="${formatJumpBreakdown(jump, "long")}">\u{27A1} L.Jump: ${jump.longRunning}/${jump.longStanding} ft</span>
+				<span title="${formatJumpBreakdown(jump, "high")}">\u{2B06} H.Jump: ${jump.highRunning}/${jump.highStanding} ft</span>
 			</div>
 
 			<div class="dm-party__section">

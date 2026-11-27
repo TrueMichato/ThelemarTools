@@ -861,6 +861,26 @@
 		border-bottom: 1px solid #eee;
 	}
 
+	.dm-party__settings-campaign-rule {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.dm-party__settings-campaign-rule[data-state="inert"] .ve-bold,
+	.dm-party__settings-campaign-rule[data-state="legacyUngated"] .ve-bold {
+		color: #b45309;
+	}
+
+	.dm-party__rules-notice {
+		padding: 4px 8px;
+		border: 1px solid #f0c36d;
+		border-radius: 4px;
+		background: #fff8e1;
+		color: #7a4f01;
+		font-size: 0.8rem;
+	}
+
 	.dm-party__settings-group {
 		display: flex;
 		flex-direction: column;
@@ -1074,6 +1094,17 @@
 
 		.dm-party__settings-group {
 			border-left-color: #9b8dca;
+		}
+
+		.dm-party__settings-campaign-rule[data-state="inert"] .ve-bold,
+		.dm-party__settings-campaign-rule[data-state="legacyUngated"] .ve-bold {
+			color: #f0b35a;
+		}
+
+		.dm-party__rules-notice {
+			border-color: #8a6d1f;
+			background: rgb(240 195 109 / 12%);
+			color: #f0d58c;
 		}
 
 		.dm-party__condition-btn {

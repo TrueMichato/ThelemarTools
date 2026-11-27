@@ -21,6 +21,41 @@ export const DEFAULT_CAMPAIGN_SETTINGS = Object.freeze({
 	thelemar_criticalRolls: true,
 });
 
+/** Settings which only take effect while the TGTT master toggle (`enableTgtt`) is on. */
+export const TGTT_SUBRULE_SETTING_KEYS = Object.freeze([
+	"thelemar_carryWeight",
+	"thelemar_encumbranceTiers",
+	"thelemar_jumping",
+	"thelemar_linguisticsBonus",
+	"thelemar_criticalRolls",
+]);
+
+export const EXHAUSTION_RULE_SYSTEMS = Object.freeze(["thelemar", "2024", "2014"]);
+
+/**
+ * Whether the TGTT master toggle is on. A missing master has historically meant different things:
+ * the Character Sheet treats it as on (`enableTgtt !== false`) and the Party Tracker as off (its
+ * workspace default is `et: false`). Callers state their default; campaign overlays always carry
+ * an explicit boolean, so both surfaces agree whenever a campaign is active.
+ */
+export function isTgttMasterEnabled (settings, {isMissingMasterOn = false} = {}) {
+	const value = settings?.enableTgtt;
+	if (value == null) return isMissingMasterOn;
+	return !!value;
+}
+
+/** Whether a TGTT subrule is in effect: its own toggle and the master toggle must both be on. */
+export function isTgttSubruleEffective (settings, settingKey, {isMissingMasterOn = false} = {}) {
+	if (!TGTT_SUBRULE_SETTING_KEYS.includes(settingKey)) return false;
+	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && !!settings?.[settingKey];
+}
+
+/** Map an exhaustion setting onto the catalog domain; the Party Tracker once saved 2014 as `standard`. */
+export function normalizeExhaustionRulesSetting (value) {
+	if (value === "standard") return "2014";
+	return EXHAUSTION_RULE_SYSTEMS.includes(value) ? value : null;
+}
+
 const CONTENT_RULE_IDS = Object.freeze([
 	CAMPAIGN_CONTENT_RULE_IDS.sources,
 	CAMPAIGN_CONTENT_RULE_IDS.species,

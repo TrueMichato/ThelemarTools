@@ -84,6 +84,7 @@
 	.dm-hub__status-pill--stale::before,
 	.dm-hub__status-pill--workspace-conflict::before,
 	.dm-hub__status-pill--workspace-error::before,
+	.dm-hub__status-pill--rules-unavailable::before,
 	.dm-hub__status-pill--blocked::before {
 		background: #dc2626;
 	}

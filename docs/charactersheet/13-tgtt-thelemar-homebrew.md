@@ -64,7 +64,7 @@ All Thelemar variant rules are implemented as toggleable settings:
 | **Carry Weight** | `thelemar_carryWeight` | passive Might × 10 instead of STR × 15 |
 | **Encumbrance Tiers** | `thelemar_encumbranceTiers` | **House extension.** TGTT publishes a carrying-capacity maximum but no encumbered / heavily-encumbered tiers, so these mirror the RAW proportions (⅓ and ⅔ of capacity). Off leaves only TGTT's stated consequence: exceeding your maximum. See [carry contract](../hub/carry-contract.md) |
 | **Linguistics Bonus** | `thelemar_linguisticsBonus` | +1 Linguistics per known language except Common |
-| **Jumping** | `thelemar_jumping` | Modified high/long jump formulas |
+| **Jumping** | `thelemar_jumping` | Long jump = 8 + Athletics, high jump = 2 + ½ Athletics (rounded down) instead of STR score / 3 + STR mod. One shared calculation in `js/rules/rules-jumping.js` (`computeJumpDistances`) serves the Sheet, PDF export and Party Tracker: bonuses → × jump multiplier → floor; high jump ≥ 0 ft; standing = half (or gemstone walking-speed override). Tooltips show the term-by-term breakdown |
 | **Critical Rolls** | `thelemar_criticalRolls` | Nat 1 auto-fails, nat 20 auto-succeeds (all checks) |
 | **ASI + Feat** | `thelemar_asiFeat` | At **character level 4** (not class level 4), the level-up grants BOTH an ASI and a feat. Fires exactly once per character, on the level-up that brings the total character level to 4 — regardless of which class is being leveled. |
 | **Item Utilization** | `thelemar_itemUtilization` | CON-based limits on consumable items |
@@ -89,6 +89,10 @@ settings: {
     thelemar_spellRarity: true,
 }
 ```
+
+The carry, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, which wraps the shared `isTgttSubruleEffective()` helper in `js/hub/hub-campaign-rules.js`. A missing master counts as on. A missing sub-toggle counts as off; older saves are not backfilled. Encumbrance tiers are opt-out, so only an explicit `false` turns them off.
+
+The settings modal reads these values through `getSheetRuleSettingsModel()` in `charactersheet-settings-model.js`. When a campaign rules overlay is installed, the governed controls are read-only, and a "Campaign rules" block shows each setting's effective value, its configured value when different, and the reason. Overlay values are never saved to the character.
 
 ### Exhaustion contract (Phase 1 doctrine)
 

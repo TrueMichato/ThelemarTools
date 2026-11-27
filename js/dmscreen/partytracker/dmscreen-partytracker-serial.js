@@ -1,3 +1,5 @@
+import {normalizeExhaustionRulesSetting} from "../../hub/hub-campaign-rules.js";
+
 export class PartyTrackerCharacterSerializer {
 	static serialize (char) {
 		return {
@@ -244,7 +246,8 @@ export class PartyTrackerCharacterSerializer {
 			thelemar_jumping: raw?.tj ?? true,
 			thelemar_linguisticsBonus: raw?.tlb ?? true,
 			thelemar_criticalRolls: raw?.tcr ?? true,
-			exhaustionRules: raw?.exr ?? "thelemar",
+			// Older workspaces saved the 2014 system as `standard`; read it as the catalog value.
+			exhaustionRules: normalizeExhaustionRulesSetting(raw?.exr) ?? "thelemar",
 		};
 	}
 }

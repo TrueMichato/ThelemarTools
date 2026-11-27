@@ -6,6 +6,7 @@
 import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
 import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
+import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
 import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
@@ -11838,7 +11839,7 @@ class CharacterSheetState {
 		});
 
 		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this._data.settings?.enableTgtt !== false && this._data.settings?.thelemar_linguisticsBonus) {
+		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
 			const languages = this._data.languages || [];
 			const languageBonus = languages.filter(lang => lang.toLowerCase() !== "common").length;
 			if (languageBonus) out.push({name: "Linguistics (languages known)", value: languageBonus});
@@ -11902,7 +11903,7 @@ class CharacterSheetState {
 		total += this.getSkillBonusFromStates(skill, this.getSkillAbility(skill));
 
 		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this._data.settings?.enableTgtt !== false && this._data.settings?.thelemar_linguisticsBonus) {
+		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
 			const languages = this._data.languages || [];
 			total += languages.filter(lang => lang.toLowerCase() !== "common").length;
 		}
@@ -36868,7 +36869,7 @@ class CharacterSheetState {
 	getCarryProfile () {
 		// Thelemar rules: passive Might × 10. Passive Might = 10 + Might modifier (+ passive
 		// bonuses); Might is a TGTT homebrew skill based on STR. Standard rules: STR × 15.
-		const isThelemar = this._data.settings?.enableTgtt !== false && !!this._data.settings?.thelemar_carryWeight;
+		const isThelemar = this.isTgttSubruleEffective("thelemar_carryWeight");
 
 		// The encumbrance tiers key off the STRENGTH SCORE even under the Thelemar capacity
 		// rule, because the PHB variant rule defines them that way and the Thelemar rule
@@ -37949,6 +37950,26 @@ class CharacterSheetState {
 
 	getSettings () {
 		return this._data.settings || {exhaustionRules: "2024", showAllOptFeatureVersions: false};
+	}
+
+	/** Setting keys the active campaign rules overlay governs; empty in local mode. */
+	getCampaignManagedSettingKeys () {
+		return Object.keys(this._campaignSettingsOverlay || {});
+	}
+
+	/**
+	 * Whether a Thelemar (TGTT) subrule applies, via the shared campaign-rules helper. A missing
+	 * master means on (older saves predate the flag). Encumbrance tiers stay opt-out on the
+	 * Sheet: a missing key means on, so only an explicit `false` turns them off.
+	 * @param {string} settingKey A `TGTT_SUBRULE_SETTING_KEYS` entry.
+	 * @returns {boolean}
+	 */
+	isTgttSubruleEffective (settingKey) {
+		const settings = this.getSettings();
+		if (settingKey === "thelemar_encumbranceTiers") {
+			return isTgttMasterEnabled(settings, {isMissingMasterOn: true}) && settings.thelemar_encumbranceTiers !== false;
+		}
+		return isTgttSubruleEffective(settings, settingKey, {isMissingMasterOn: true});
 	}
 
 	setSetting (key, value) {

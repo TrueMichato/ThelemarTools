@@ -5,6 +5,25 @@ import {getPartyCarryAggregate} from "../../hub/hub-carry-contract.js";
 import {PartyTrackerDcCalc} from "./dmscreen-partytracker-dccalc.js";
 import {PartyTrackerImporter} from "./dmscreen-partytracker-import.js";
 import {getCampaignSettingsOverlayFromRulesVersion} from "../../hub/hub-campaign-rule-evaluator.js";
+import {getCampaignRuleSettingExplanations} from "../../hub/hub-campaign-rule-explanation.js";
+import {normalizeExhaustionRulesSetting} from "../../hub/hub-campaign-rules.js";
+
+// Ordered for the select; the stored value is the catalog value (`2014`, not the old `standard`).
+const EXHAUSTION_RULE_OPTIONS = Object.freeze([
+	Object.freeze({value: "thelemar", label: "Thelemar"}),
+	Object.freeze({value: "2024", label: "2024"}),
+	Object.freeze({value: "2014", label: "Standard (2014)"}),
+]);
+
+const LOCAL_TGTT_SUBRULE_CONTROLS = Object.freeze([
+	["thelemar_carryWeight", "Carry Weight (Might-based)"],
+	["thelemar_encumbranceTiers", "Encumbrance Tiers (house rule)"],
+	["thelemar_jumping", "Jump Distances (Athletics-based)"],
+	["thelemar_linguisticsBonus", "Linguistics Bonus (+1/language)"],
+	["thelemar_criticalRolls", "Critical Rolls (Nat 1: \u22125, Nat 20: +5)"],
+]);
+
+const CAMPAIGN_RULES_UNAVAILABLE_MESSAGE = "Campaign rules unavailable \u2014 refresh or update this page. Calculations use this workspace's own settings until the campaign rules load.";
 
 export class PartyTracker extends DmScreenPanelAppBase {
 	constructor (...args) {
@@ -83,6 +102,17 @@ class PartyTrackerRoot {
 		return rules ? {...this._localSettings, ...rules} : this._localSettings;
 	}
 
+	/**
+	 * `applied` while a campaign overlay governs the rules, `unavailable` when the campaign has rules
+	 * this client cannot apply (fail closed: local settings are locked and the gap is shown), else `local`.
+	 */
+	getCampaignRulesState () {
+		if (this._hubCampaignStatus?.rules === "unavailable") return "unavailable";
+		const rulesVersion = this._board.getHubCampaignContext?.()?.rulesVersion;
+		if (!rulesVersion) return "local";
+		return getCampaignSettingsOverlayFromRulesVersion(rulesVersion) ? "applied" : "unavailable";
+	}
+
 	setHubCampaignContext () {
 		this._settings = this._getEffectiveSettings();
 		this._characters.forEach(character => character.settings = this._settings);
@@ -151,12 +181,16 @@ class PartyTrackerRoot {
 		/* ----- DC Calc ----- */
 		this._wrpDcCalc = ee`<div class="ve-flex-col ve-w-100 ve-no-shrink"></div>`;
 
+		const rulesNotice = this.getCampaignRulesNotice();
+		const eleRulesNotice = rulesNotice ? ee`<div class="dm-party__rules-notice" role="status">${rulesNotice}</div>` : null;
+
 		ee`<div class="ve-w-100 ve-h-100 ve-flex-col">
 			<div class="dm-party__toolbar">
 				<div class="ve-btn-group">${btnAdd}${btnImport}${btnDcCalc}</div>
 				${this._eleSummary}
 				<div class="ve-ml-auto">${btnSettings}</div>
 			</div>
+			${eleRulesNotice}
 			${iptFileImport}
 			${this._wrpChars}
 			${this._wrpDcCalc}
@@ -349,9 +383,10 @@ class PartyTrackerRoot {
 
 	setHubCampaignStatus (status, {isSkipRender = false} = {}) {
 		const wasHubCampaign = !!this._hubCampaignStatus;
+		const prevRulesState = this.getCampaignRulesState();
 		this._hubCampaignStatus = status || null;
 		if (isSkipRender || !this._wrpPanel) return;
-		if (wasHubCampaign !== !!this._hubCampaignStatus) {
+		if (wasHubCampaign !== !!this._hubCampaignStatus || prevRulesState !== this.getCampaignRulesState()) {
 			this.render(this._wrpPanel);
 			return;
 		}
@@ -520,14 +555,89 @@ class PartyTrackerRoot {
 		}, 0);
 	}
 
+	getCampaignRulesNotice () {
+		return this.getCampaignRulesState() === "unavailable" ? CAMPAIGN_RULES_UNAVAILABLE_MESSAGE : null;
+	}
+
+	static _getRuleValueLabel (settingKey, value) {
+		if (settingKey === "exhaustionRules") {
+			const normalized = normalizeExhaustionRulesSetting(value);
+			return EXHAUSTION_RULE_OPTIONS.find(option => option.value === normalized)?.label ?? String(value);
+		}
+		return value ? "On" : "Off";
+	}
+
+	/**
+	 * What the settings modal shows. Campaign-governed settings are read-only rows (effective value,
+	 * plus the configured value and reason when they differ); local controls are only editable when
+	 * no campaign rules are active.
+	 */
+	_getSettingsModalModel () {
+		const rulesState = this.getCampaignRulesState();
+		const model = {
+			rulesState,
+			title: rulesState === "local" ? "Party Tracker Settings" : "Campaign Rules",
+			note: rulesState === "applied" ? "These settings come from the active campaign and are not saved into this DM workspace." : null,
+			notice: this.getCampaignRulesNotice(),
+			campaignRules: [],
+			localControls: null,
+		};
+
+		if (rulesState === "applied") {
+			const explanations = getCampaignRuleSettingExplanations(this._board.getHubCampaignContext?.()?.rulesVersion);
+			model.campaignRules = (explanations?.settings || []).map(row => {
+				const effectiveLabel = PartyTrackerRoot._getRuleValueLabel(row.settingKey, row.effective);
+				const configuredLabel = PartyTrackerRoot._getRuleValueLabel(row.settingKey, row.configured);
+				return {
+					settingKey: row.settingKey,
+					label: row.label,
+					state: row.state,
+					effectiveLabel,
+					configuredLabel: configuredLabel === effectiveLabel ? null : configuredLabel,
+					reason: row.reason,
+				};
+			});
+			return model;
+		}
+
+		model.localControls = {
+			isDisabled: rulesState === "unavailable",
+			enableTgtt: !!this._settings.enableTgtt,
+			subrules: LOCAL_TGTT_SUBRULE_CONTROLS.map(([key, label]) => ({key, label, checked: !!this._settings[key]})),
+			exhaustion: {
+				value: normalizeExhaustionRulesSetting(this._settings.exhaustionRules),
+				options: EXHAUSTION_RULE_OPTIONS.map(option => ({...option})),
+			},
+		};
+		return model;
+	}
+
 	_buildSettingsModal () {
 		const wrp = ee`<div class="dm-party__settings dm-party__settings--floating" role="dialog" aria-modal="false" aria-label="Party Tracker Settings"></div>`;
-		const isCampaignManaged = this._board.getHubCampaignContext?.()?.rulesVersion?.ruleDecision?.status === "compliant";
+		const model = this._getSettingsModalModel();
 
-		ee`<div class="dm-party__settings-title">${isCampaignManaged ? "Campaign Rules" : "Party Tracker Settings"}</div>`.appendTo(wrp);
-		if (isCampaignManaged) {
-			ee`<div class="ve-muted ve-small ve-mb-2">These settings come from the active campaign and are not saved into this DM workspace.</div>`.appendTo(wrp);
+		ee`<div class="dm-party__settings-title">${model.title}</div>`.appendTo(wrp);
+		if (model.note) ee`<div class="ve-muted ve-small ve-mb-2">${model.note}</div>`.appendTo(wrp);
+		if (model.notice) ee`<div class="dm-party__rules-notice ve-mb-2" role="status">${model.notice}</div>`.appendTo(wrp);
+
+		for (const row of model.campaignRules) {
+			const eleConfigured = row.configuredLabel ? ee`<div class="ve-muted ve-small">Campaign setting: ${row.configuredLabel}</div>` : null;
+			const eleReason = row.reason ? ee`<div class="ve-muted ve-small">${row.reason}</div>` : null;
+			ee`<div class="dm-party__settings-campaign-rule" data-setting="${row.settingKey}" data-state="${row.state}">
+				<div class="dm-party__settings-row"><span>${row.label}</span><span class="ve-bold">${row.effectiveLabel}</span></div>
+				${eleConfigured}
+				${eleReason}
+			</div>`.appendTo(wrp);
 		}
+
+		if (model.localControls) this._renderLocalSettingsControls(wrp, model.localControls);
+
+		const doClose = () => wrp.remove();
+		return {menu: wrp, doClose};
+	}
+
+	_renderLocalSettingsControls (wrp, {isDisabled, subrules, exhaustion}) {
+		const attrDisabled = isDisabled ? "disabled" : "";
 
 		/* Sub-toggles container — rebuilt when TGTT toggled */
 		const wrpTgtt = ee`<div class="dm-party__settings-group"></div>`;
@@ -536,14 +646,8 @@ class PartyTrackerRoot {
 			wrpTgtt.empty();
 			if (!this._settings.enableTgtt) return;
 
-			for (const [key, label] of [
-				["thelemar_carryWeight", "Carry Weight (Might-based)"],
-				["thelemar_encumbranceTiers", "Encumbrance Tiers (house rule)"],
-				["thelemar_jumping", "Jump Distances (Athletics-based)"],
-				["thelemar_linguisticsBonus", "Linguistics Bonus (+1/language)"],
-				["thelemar_criticalRolls", "Critical Rolls (Nat 1: \u22125, Nat 20: +5)"],
-			]) {
-				const cbx = ee`<input type="checkbox" ${this._settings[key] ? "checked" : ""} ${isCampaignManaged ? "disabled" : ""} aria-label="${label}">`
+			for (const {key, label} of subrules) {
+				const cbx = ee`<input type="checkbox" ${this._settings[key] ? "checked" : ""} ${attrDisabled} aria-label="${label}">`
 					.onn("change", () => {
 						this._settings[key] = cbx.prop("checked");
 						this._refreshAll();
@@ -552,17 +656,15 @@ class PartyTrackerRoot {
 			}
 
 			/* Exhaustion rules */
-			const selExh = ee`<select class="ve-form-control ve-input-xs" style="width: 110px;" ${isCampaignManaged ? "disabled" : ""} aria-label="Exhaustion rule set">
-				<option value="thelemar" ${this._settings.exhaustionRules === "thelemar" ? "selected" : ""}>Thelemar</option>
-				<option value="2024" ${this._settings.exhaustionRules === "2024" ? "selected" : ""}>2024</option>
-				<option value="standard" ${this._settings.exhaustionRules === "standard" ? "selected" : ""}>Standard (2014)</option>
+			const selExh = ee`<select class="ve-form-control ve-input-xs" style="width: 110px;" ${attrDisabled} aria-label="Exhaustion rule set">
+				${exhaustion.options.map(({value, label}) => `<option value="${value}" ${exhaustion.value === value ? "selected" : ""}>${label}</option>`).join("")}
 			</select>`.onn("change", () => { this._settings.exhaustionRules = selExh.val(); this._refreshAll(); });
 
 			ee`<div class="dm-party__settings-row"><span>Exhaustion Rules</span>${selExh}</div>`.appendTo(wrpTgtt);
 		};
 
 		/* TGTT Master Toggle */
-		const cbxTgtt = ee`<input type="checkbox" ${this._settings.enableTgtt ? "checked" : ""} ${isCampaignManaged ? "disabled" : ""} aria-label="Enable Thelemar homebrew rules">`
+		const cbxTgtt = ee`<input type="checkbox" ${this._settings.enableTgtt ? "checked" : ""} ${attrDisabled} aria-label="Enable Thelemar homebrew rules">`
 			.onn("change", () => {
 				this._settings.enableTgtt = cbxTgtt.prop("checked");
 				renderTgttSubToggles();
@@ -572,9 +674,6 @@ class PartyTrackerRoot {
 
 		renderTgttSubToggles();
 		wrpTgtt.appendTo(wrp);
-
-		const doClose = () => wrp.remove();
-		return {menu: wrp, doClose};
 	}
 
 	_refreshAll () {

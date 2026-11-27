@@ -92,16 +92,20 @@ Override:   overrides.carryCapacity
 
 ### Jump Distances
 
+Shared with the Character Sheet + PDF: `getJumpDistances()` → `computeJumpDistances()` in `js/rules/rules-jumping.js`. Don't re-implement the formula locally.
+
 ```
 Standard:
-  longRunning  = STR score       longStanding  = floor(STR / 2)
-  highRunning  = 3 + strMod      highStanding  = floor((3 + strMod) / 2)
+  longRunning  = STR score       highRunning  = max(0, 3 + strMod)
 
-TGTT:
-  ath = getSkillBonusRaw("athletics")
-  longRunning  = 8 + ath         longStanding  = floor((8 + ath) / 2)
-  highRunning  = floor(2 + ath×0.5)  highStanding = floor((2 + ath×0.5) / 2)
+TGTT (enableTgtt && thelemar_jumping):
+  ath = getSkillBonus("athletics")   // displayed bonus incl. skill bonuses/overrides
+  longRunning  = 8 + ath         highRunning  = max(0, 2 + floor(ath / 2))
+
+Standing (both) = floor(clampedRunning / 2)
 ```
+
+Sheet-only inputs (jump multiplier, Stalker's Prowess, gemstone standing override) aren't known to the Party Tracker and are not passed. Tooltips use `formatJumpBreakdown(result, "long"|"high")`. Parity test: `test/jest/dmscreen/JumpingCrossSurfaceParity.test.js`.
 
 ### TGTT-Only
 

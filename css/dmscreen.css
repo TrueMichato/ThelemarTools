@@ -921,6 +921,7 @@
   .dm-hub__status-pill--stale::before,
   .dm-hub__status-pill--workspace-conflict::before,
   .dm-hub__status-pill--workspace-error::before,
+  .dm-hub__status-pill--rules-unavailable::before,
   .dm-hub__status-pill--blocked::before {
     background: #dc2626;
   }
@@ -1722,6 +1723,23 @@
     padding-bottom: 4px;
     border-bottom: 1px solid #eee;
   }
+  .dm-party__settings-campaign-rule {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .dm-party__settings-campaign-rule[data-state=inert] .ve-bold,
+  .dm-party__settings-campaign-rule[data-state=legacyUngated] .ve-bold {
+    color: #b45309;
+  }
+  .dm-party__rules-notice {
+    padding: 4px 8px;
+    border: 1px solid #f0c36d;
+    border-radius: 4px;
+    background: #fff8e1;
+    color: #7a4f01;
+    font-size: 0.8rem;
+  }
   .dm-party__settings-group {
     display: flex;
     flex-direction: column;
@@ -1888,6 +1906,15 @@
   }
   .ve-night-mode .dm-party__settings-group {
     border-left-color: #9b8dca;
+  }
+  .ve-night-mode .dm-party__settings-campaign-rule[data-state=inert] .ve-bold,
+  .ve-night-mode .dm-party__settings-campaign-rule[data-state=legacyUngated] .ve-bold {
+    color: #f0b35a;
+  }
+  .ve-night-mode .dm-party__rules-notice {
+    border-color: #8a6d1f;
+    background: rgba(240, 195, 109, 0.12);
+    color: #f0d58c;
   }
   .ve-night-mode .dm-party__condition-btn {
     border-color: rgba(255, 255, 255, 0.2);
