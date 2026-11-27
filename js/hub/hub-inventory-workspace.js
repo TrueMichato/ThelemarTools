@@ -178,7 +178,7 @@ export function createHubInventoryWorkspace ({root, campaign, accountId, documen
 			if (isTerminal || isReloadRequired || !isOnline) return;
 			const rows = renderHubActivityRows({
 				list: activity,
-				events: events.filter(event => event.type?.startsWith("transfer.") || event.type === "item.granted"),
+				events: events.filter(event => event.type?.startsWith("transfer.") || ["item.granted", "party_inventory.withdrawn"].includes(event.type)),
 				characters: activityCharacters,
 				members,
 				documentRef,
