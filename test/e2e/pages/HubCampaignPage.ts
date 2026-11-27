@@ -938,11 +938,12 @@ export class HubCampaignPage {
 		rulesVersionId = null,
 		inventory = null,
 		rollVisibility = "all_members",
+		resources = null,
 	}: {
 		campaignId: string;
 		name: string;
 		hpCurrent?: number;
-		features?: Array<{name: string; source: string}>;
+		features?: Array<{name: string; source: string} & Record<string, unknown>>;
 		className?: string;
 		classSource?: string;
 		classLevel?: number;
@@ -961,6 +962,7 @@ export class HubCampaignPage {
 		rulesVersionId?: string | null;
 		inventory?: Array<Record<string, unknown>> | null;
 		rollVisibility?: "all_members" | "actor_and_dm";
+		resources?: Array<Record<string, unknown>> | null;
 	}): Promise<any> {
 		const response = await this.page.request.post("/api/characters", {
 			headers: await this.getMutationHeaders(),
@@ -978,6 +980,7 @@ export class HubCampaignPage {
 					xp: 0,
 					hp: {current: hpCurrent, max: 12, temp: 0},
 					features,
+					...(resources ? {resources} : {}),
 					spellcasting: {
 						ability: "wis",
 						spellSlots,
@@ -2108,12 +2111,20 @@ export class HubCampaignPage {
 		return {featureId: feature.id, resourceId: resource.id};
 	}
 
-	async useProductionLayOnHands ({featureId, amount, targetName}: {featureId: string; amount: number; targetName: string}): Promise<void> {
+	async useProductionLayOnHands ({featureId, amount, targetName, surface = "features"}: {featureId: string; amount: number; targetName: string; surface?: "features" | "combat"}): Promise<void> {
 		await this.waitForSettledProductionTargeting("feature_use");
-		await this.page.locator('a[href="#charsheet-tab-features"]').click();
-		const feature = this.page.locator(`.charsheet__feature[data-feature-id="${featureId}"]`);
-		await expect(feature).toContainText("Lay on Hands");
-		await feature.locator(".charsheet__feature-use").click();
+		if (surface === "combat") {
+			await this.page.locator('a[href="#charsheet-tab-combat"]').click();
+			// Combat cards are keyed by the feature's name/source slug, not its id.
+			const use = this.page.locator('#charsheet-combat-actions .charsheet__combat-action-use[data-action-id="lay-on-hands-xphb"]');
+			await expect(use).toBeEnabled();
+			await use.click();
+		} else {
+			await this.page.locator('a[href="#charsheet-tab-features"]').click();
+			const feature = this.page.locator(`.charsheet__feature[data-feature-id="${featureId}"]`);
+			await expect(feature).toContainText("Lay on Hands");
+			await feature.locator(".charsheet__feature-use").click();
+		}
 		const amountDialog = this.page.getByRole("dialog", {name: "Lay on Hands: healing only", exact: true});
 		await expect(amountDialog).toBeVisible();
 		await expect(amountDialog.getByText("Choose HP to restore", {exact: false})).toBeVisible();
