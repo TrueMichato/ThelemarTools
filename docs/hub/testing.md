@@ -285,7 +285,8 @@ and a disposable stack; they do not authorize live inventory transfers.
 The competing-stash browser journey and Memory/PostgreSQL tests require one conserved winner, immediately
 terminal insufficient losers, no extra restoration for non-escrowed requests, one `source_insufficient`
 event/audit per loser, stale-request disappearance from the DM inbox, and a losing-player Sheet notice.
-They also cover concurrent approvals, direct DM stash debits, stash-backed awards, and preservation of
+They also cover concurrent approvals, direct DM stash debits, stash-backed awards, award-to-stash metadata
+and actor-only recovery evidence, and preservation of
 still-affordable requests. These source corrections are now delivered in r11f; the automated evidence
 does not replace physical acceptance, which is explicitly waived for this bounded correction release.
 
@@ -1010,6 +1011,10 @@ See [CI and provenance](ci-and-provenance.md) for job ownership, test-auth bound
   independently reserved whole stacks, stash conservation under contention, memory/PostgreSQL parity, carry
   invalidation, stable audit/event/projection ordering,
   privacy-safe preview states, normalized retry identity, legacy-summary Character Sheet rehydration, trusted
+  party-stash destination awards (including stack merge, metadata custody, no-character-event ordering, invalid
+  same-stash source, and atomic rollback),
+  explicit party-stash capability/version negotiation, old-protocol destination hiding, retained exact
+  uncertain drafts after compatibility rejection, and definitive fresh invalid-command handling,
   focus/weapon hydration across quantity-only authoritative changes, custom-item metadata preservation, raw
   patch-value rematerialization, and open-sheet authoritative reconciliation. A complete generated-artifact
   equality test prevents the browser

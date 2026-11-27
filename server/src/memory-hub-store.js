@@ -54,6 +54,7 @@ import {
 	assertCharacterCampaignContentMutation,
 	assertCampaignContentPolicyCatalog,
 	assertCampaignContentPolicyVersion,
+	assertCampaignItemCampaignContentAdmission,
 	assertNewCharacterCampaignContent,
 	pGetCampaignContentCatalog,
 	pGetCampaignContentEnforcement,
@@ -6472,23 +6473,27 @@ export class MemoryHubStore {
 		accountId,
 		campaignId,
 		source,
+		target,
 		targetCharacterIds,
 		quantity,
 		note = null,
 		rulesVersionId = null,
 		idempotencyKey,
 	}) {
-		const request = normalizeItemAwardRequest({source, targetCharacterIds, quantity, note});
+		const request = normalizeItemAwardRequest({source, target, targetCharacterIds, quantity, note});
 		const commandIdempotencyKey = getItemAwardIdempotencyKey({idempotencyKey, campaignId, request});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const prior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		let enforcement = await this._pGetCampaignContentEnforcement(campaignId);
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
-		if (resumedPrior) return resumedPrior;
+		if (resumedPrior) {
+			this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+			return resumedPrior;
+		}
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 
-		const getTargetCharacters = () => request.targetCharacterIds.map(characterId => {
+		const getTargetCharacters = () => (request.targetCharacterIds || []).map(characterId => {
 			const character = this._characters.get(characterId);
 			const ownerMembership = character
 				? this._memberships.get(`${campaignId}::${character.ownerAccountId}`)
@@ -6502,38 +6507,40 @@ export class MemoryHubStore {
 			return character;
 		});
 		let targetCharacters = getTargetCharacters();
+		const isPartyInventoryTarget = request.target?.kind === "party_inventory";
 
 		const totalQuantity = getItemAwardTotalQuantity({
 			quantity: request.quantity,
-			targetCount: targetCharacters.length,
+			targetCount: isPartyInventoryTarget ? 1 : targetCharacters.length,
 		});
 		let item;
 		let incomingEntry;
 		let resolvedSourceKind = request.source.kind;
 		let stagedPartyInventory = null;
 		let partyInventoryResponse = null;
+		let partyInventory = null;
 		if (request.source.kind === "party_inventory") {
-			const partyInventory = this._partyInventories.get(campaignId);
-			if (!partyInventory) {
+			const sourcePartyInventory = this._partyInventories.get(campaignId);
+			if (!sourcePartyInventory) {
 				throw new HubStoreError("ITEM_AWARD_SOURCE_NOT_FOUND", `Party inventory entry was not found.`, {status: 404});
 			}
-			const selected = partyInventory.inventory.find(entry => entry.id === request.source.entryId);
+			const selected = sourcePartyInventory.inventory.find(entry => entry.id === request.source.entryId);
 			if (!selected) {
 				throw new HubStoreError("ITEM_AWARD_SOURCE_NOT_FOUND", `Party inventory entry was not found.`, {status: 404});
 			}
 			item = getSafeItemSummary(selected.item);
 			const removed = removeTransferPayload({
-				container: partyInventory,
+				container: sourcePartyInventory,
 				payload: {items: [{entryId: selected.id, quantity: totalQuantity}]},
 			});
 			incomingEntry = removed.escrow.items[0];
 			stagedPartyInventory = {
-				...copy(partyInventory),
+				...copy(sourcePartyInventory),
 				inventory: removed.container.inventory,
 				currency: removed.container.currency,
-				revision: partyInventory.revision + 1,
+				revision: sourcePartyInventory.revision + 1,
 			};
-			partyInventoryResponse = {id: partyInventory.id, revision: stagedPartyInventory.revision};
+			partyInventoryResponse = {id: sourcePartyInventory.id, revision: stagedPartyInventory.revision};
 		} else {
 			item = request.source.item;
 			assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});
@@ -6560,18 +6567,34 @@ export class MemoryHubStore {
 			item = getSafeItemSummary(authoritativeItem);
 			const currentEnforcement = await this._pGetCampaignContentEnforcement(campaignId);
 			const replayed = this._getReceipt({accountId, idempotencyKey: commandIdempotencyKey});
-			if (replayed) return replayed;
+			if (replayed) {
+				this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+				return replayed;
+			}
 			this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 			if (currentEnforcement.activeBrewBundleVersionId !== enforcement.activeBrewBundleVersionId) {
 				throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this item was awarded.`, {status: 409});
 			}
 			assertCampaignContentPolicyVersion({...currentEnforcement, rulesVersionId});
+			if (isPartyInventoryTarget) {
+				assertCampaignItemCampaignContentAdmission({
+					contentPolicy: currentEnforcement.contentPolicy,
+					contentCatalog: currentEnforcement.contentCatalog,
+					item: authoritativeItem,
+					rulesVersionId,
+					activeRulesVersionId: currentEnforcement.activeRulesVersionId,
+				});
+			}
 			enforcement = currentEnforcement;
 			targetCharacters = getTargetCharacters();
 			incomingEntry = {item: authoritativeItem, quantity: request.quantity};
 		}
 		validateCloudValue(item, {label: "Awarded item"});
 		assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});
+		if (isPartyInventoryTarget) {
+			partyInventory = this._getPartyInventory(campaignId);
+			partyInventoryResponse = {id: partyInventory.id, revision: partyInventory.revision + 1};
+		}
 		const stagedCharacters = targetCharacters.map((character, index) => {
 			const added = addAwardedEntryToCharacter({
 				container: character.data,
@@ -6599,6 +6622,17 @@ export class MemoryHubStore {
 				rulesVersionId: enforcement.activeRulesVersionId,
 			});
 		}
+		if (isPartyInventoryTarget) {
+			const addedPartyInventory = addTransferPayload({
+				container: partyInventory,
+				escrow: {items: [{id: crypto.randomUUID(), item: copy(incomingEntry.item), quantity: request.quantity}]},
+			});
+			stagedPartyInventory = {
+				...addedPartyInventory,
+				revision: partyInventory.revision + 1,
+			};
+			partyInventoryResponse = {id: partyInventory.id, revision: stagedPartyInventory.revision};
+		}
 
 		const awardId = crypto.randomUUID();
 		for (const staged of stagedCharacters) {
@@ -6612,7 +6646,10 @@ export class MemoryHubStore {
 
 		const response = {
 			awardId,
-			source: {kind: request.source.kind, item: copy(item)},
+			source: {kind: resolvedSourceKind, item: copy(item)},
+			...(isPartyInventoryTarget
+				? {target: {kind: "party_inventory"}}
+				: {targetCharacterIds: request.targetCharacterIds}),
 			quantity: request.quantity,
 			note: request.note,
 			targets: stagedCharacters.map(({index, character, entry}) => ({
@@ -6634,8 +6671,9 @@ export class MemoryHubStore {
 				awardId,
 				sourceKind: resolvedSourceKind,
 				item,
-				targetCharacterIds: request.targetCharacterIds,
-				targetCount: request.targetCharacterIds.length,
+				targetKind: isPartyInventoryTarget ? "party_inventory" : "characters",
+				...(isPartyInventoryTarget ? {} : {targetCharacterIds: request.targetCharacterIds}),
+				targetCount: isPartyInventoryTarget ? 1 : (request.targetCharacterIds?.length || 0),
 				quantity: request.quantity,
 				totalQuantity,
 				note: request.note,
@@ -6673,12 +6711,33 @@ export class MemoryHubStore {
 				aggregateRevision: stagedPartyInventory.revision,
 				payload: {},
 			});
-			this._cancelInsufficientStashRequests({
+			if (isPartyInventoryTarget) this._appendEvent({
 				campaignId,
-				partyInventoryId: stagedPartyInventory.id,
-				container: stagedPartyInventory,
 				actorAccountId: accountId,
+				type: "item.award_committed",
+				aggregateType: "campaign",
+				aggregateId: campaignId,
+				aggregateRevision: stagedPartyInventory.revision,
+				visibility: "explicit_accounts",
+				visibleAccountIds: [accountId],
+				payload: {
+					actorCommandId: commandIdempotencyKey.key,
+					awardId,
+					sourceKind: resolvedSourceKind,
+					target: {kind: "party_inventory"},
+					item: copy(item),
+					quantity: request.quantity,
+					note: request.note,
+				},
 			});
+			if (request.source.kind === "party_inventory") {
+				this._cancelInsufficientStashRequests({
+					campaignId,
+					partyInventoryId: stagedPartyInventory.id,
+					container: stagedPartyInventory,
+					actorAccountId: accountId,
+				});
+			}
 		}
 		return this._setReceipt({accountId, idempotencyKey: commandIdempotencyKey, response});
 	}

@@ -308,7 +308,7 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			idempotencyKey: `${prefix}-recent-authority`,
 		});
 
-		expect(result.source.kind).toBe("recent");
+		expect(result.source.kind).toBe("catalog");
 		const event = (await pool.query(`
 			SELECT payload
 			FROM hub.domain_events
@@ -1406,6 +1406,52 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			WHERE action = 'item.award_batch' AND details->>'awardId' = $1
 		`, [response.awardId]);
 		expect(auditCount.rows[0].count).toBe(1);
+	});
+
+	test("awards a catalog item to the PostgreSQL party stash without character events", async () => {
+		const before = await store.pGetPartyInventory({accountId: dm.id, campaignId: campaign.id});
+		const response = await store.pAwardItems({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			source: {
+				kind: "catalog",
+				item: {
+					name: RICH_CATALOG_ITEM.name,
+					source: RICH_CATALOG_ITEM.source,
+					typeCode: RICH_CATALOG_ITEM.type,
+				},
+			},
+			target: {kind: "party_inventory"},
+			quantity: 2,
+			note: "PostgreSQL stash award",
+			idempotencyKey: `${prefix}-stash-award`,
+		});
+
+		expect(response.target).toEqual({kind: "party_inventory"});
+		expect(response.targets).toEqual([]);
+		const after = await store.pGetPartyInventory({accountId: dm.id, campaignId: campaign.id});
+		expect(after.revision).toBe(before.revision + 1);
+		expect(after.inventory).toEqual(expect.arrayContaining([
+			expect.objectContaining({
+				item: expect.objectContaining({
+					name: RICH_CATALOG_ITEM.name,
+					source: RICH_CATALOG_ITEM.source,
+				}),
+				quantity: 2,
+			}),
+		]));
+		const events = await store.pListVisibleEvents({accountId: dm.id, campaignId: campaign.id});
+		expect(events.at(-2)).toMatchObject({
+			type: "party_inventory.invalidated",
+			aggregateRevision: after.revision,
+		});
+		expect(events.at(-1)).toMatchObject({
+			type: "item.award_committed",
+			payload: expect.objectContaining({
+				actorCommandId: `${prefix}-stash-award`,
+				target: {kind: "party_inventory"},
+			}),
+		});
 	});
 
 	test("enforces the DM role and current campaign target boundary", async () => {

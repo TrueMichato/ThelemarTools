@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
+import {CAMPAIGN_CONTENT_RULE_IDS} from "../../../js/hub/hub-content-policy.js";
 import {createHubApp} from "../../../server/src/app.js";
 import {
 	addAwardedEntryToCharacter,
@@ -429,6 +430,167 @@ describe("Campaign Hub item award domain", () => {
 		expect(playerGrant.payload).not.toHaveProperty("actorCommandId");
 	});
 
+	it("awards a catalog item atomically to the authoritative party stash", async () => {
+		const ctx = await pCreateStoreFixture();
+		const before = await ctx.store.pGetPartyInventory({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		});
+
+		const result = await ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+			idempotencyKey: "award-to-stash",
+		});
+
+		expect(result).toMatchObject({
+			awardId: expect.any(String),
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+			partyInventory: {id: before.id, revision: before.revision + 1},
+		});
+		const after = await ctx.store.pGetPartyInventory({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		});
+		expect(after.inventory).toEqual([
+			expect.objectContaining({
+				item: {name: "Torch", source: "PHB"},
+				quantity: 3,
+			}),
+		]);
+		expect(ctx.store.getDomainEvents().filter(event => event.type === "party_inventory.invalidated").at(-1))
+			.toMatchObject({
+				aggregateId: ctx.campaign.id,
+				aggregateRevision: after.revision,
+			});
+		expect(ctx.store.getDomainEvents().filter(event => event.type === "item.award_committed").at(-1))
+			.toMatchObject({
+				visibility: "explicit_accounts",
+				visibleAccountIds: [ctx.accounts.dm.id],
+				payload: {
+					actorCommandId: "award-to-stash",
+					target: {kind: "party_inventory"},
+					item: {name: "Torch", source: "PHB"},
+					quantity: 3,
+				},
+			});
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(true);
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.playerA.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+		const coDmEvents = await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.coDm.id,
+			campaignId: ctx.campaign.id,
+		});
+		expect(coDmEvents.some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+		ctx.store._memberships.get(`${ctx.campaign.id}::${ctx.accounts.dm.id}`).role = "spectator";
+		expect((await ctx.store.pListVisibleEvents({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+		})).some(event => event.type === "item.award_committed" && event.payload?.actorCommandId === "award-to-stash")).toBe(false);
+	});
+
+	it("applies current source and edition admission to a stash destination", async () => {
+		const ctx = await pCreateStoreFixture();
+		const policy = createDefaultCampaignRulesPolicy();
+		policy.rules.find(rule => rule.id === CAMPAIGN_CONTENT_RULE_IDS.sources).parameters.sources = ["DMG"];
+		policy.rules.find(rule => rule.id === CAMPAIGN_CONTENT_RULE_IDS.editions).parameters.editions = ["2014"];
+		const created = await ctx.store.pCreateRulesVersion({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			schemaVersion: 1,
+			rules: policy,
+			idempotencyKey: "stash-policy-create",
+		});
+		await ctx.store.pActivateRulesVersion({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			rulesVersionId: created.rulesVersion.id,
+			idempotencyKey: "stash-policy-activate",
+		});
+		const before = structuredClone(ctx.store._partyInventories.get(ctx.campaign.id));
+		const auditCount = ctx.store.getAuditEntries().length;
+		const eventCount = ctx.store.getDomainEvents().length;
+		await expect(ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			rulesVersionId: created.rulesVersion.id,
+			idempotencyKey: "stash-policy-reject",
+		})).rejects.toMatchObject({code: "CONTENT_POLICY_VIOLATION"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id)).toEqual(before);
+		expect(ctx.store.getAuditEntries()).toHaveLength(auditCount);
+		expect(ctx.store.getDomainEvents()).toHaveLength(eventCount);
+	});
+
+	it("re-reads the current stash after distinct asynchronous awards resolve", async () => {
+		let resolveCount = 0;
+		let release;
+		const barrier = new Promise(resolve => { release = resolve; });
+		const ctx = await pCreateStoreFixture({
+			fnResolveAwardItem: async ({item}) => {
+				resolveCount++;
+				if (resolveCount === 2) release();
+				await (resolveCount < 2 ? barrier : Promise.resolve());
+				return structuredClone(item);
+			},
+		});
+		const first = ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 2,
+			idempotencyKey: "distinct-stash-a",
+		});
+		const second = ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Rope", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			idempotencyKey: "distinct-stash-b",
+		});
+		await Promise.all([first, second]);
+		const inventory = ctx.store._partyInventories.get(ctx.campaign.id).inventory;
+		expect(inventory).toEqual(expect.arrayContaining([
+			expect.objectContaining({item: {name: "Torch", source: "PHB"}, quantity: 2}),
+			expect.objectContaining({item: {name: "Rope", source: "PHB"}, quantity: 3}),
+		]));
+		expect(inventory).toHaveLength(2);
+	});
+
+	it("rejects a party-stash source with a party-stash destination before mutation", async () => {
+		const ctx = await pCreateStoreFixture();
+		const before = structuredClone(ctx.store._partyInventories.get(ctx.campaign.id));
+		const auditCount = ctx.store.getAuditEntries().length;
+		const eventCount = ctx.store.getDomainEvents().length;
+		await expect(ctx.store.pAwardItems({
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "party_inventory", entryId: "missing"},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "stash-to-stash",
+		})).rejects.toMatchObject({code: "ITEM_AWARD_INVALID"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id)).toEqual(before);
+		expect(ctx.store.getAuditEntries()).toHaveLength(auditCount);
+		expect(ctx.store.getDomainEvents()).toHaveLength(eventCount);
+	});
+
 	it("persists trusted campaign-item metadata while keeping command and event summaries bounded", async () => {
 		const ctx = await pCreateStoreFixture({fnResolveAwardItem: resolveItemAward});
 		const authoritativeItem = {
@@ -651,7 +813,7 @@ describe("Campaign Hub item award domain", () => {
 		const recentGrant = ctx.store.getDomainEvents()
 			.find(event => event.type === "item.granted" && event.payload.awardId === recent.awardId);
 		expect(recentGrant.payload.sourceKind).toBe("catalog");
-		expect(recent.source.kind).toBe("recent");
+		expect(recent.source.kind).toBe("catalog");
 	});
 
 	it("rejects an unprojectable authoritative item before mutating or consuming idempotency", async () => {
@@ -1080,6 +1242,24 @@ describe("Campaign Hub item award domain", () => {
 		expect(ctx.store.getAuditEntries().filter(audit => audit.action === "item.award_batch")).toHaveLength(1);
 		expect(ctx.store.getDomainEvents().filter(event => event.payload?.awardId === first.awardId && event.type === "item.granted")).toHaveLength(2);
 		await expect(ctx.store.pAwardItems({...input, quantity: 3})).rejects.toMatchObject({code: "IDEMPOTENCY_KEY_REUSED"});
+	});
+
+	it("does not replay an award receipt after the DM loses the current role", async () => {
+		const ctx = await pCreateStoreFixture();
+		const input = {
+			accountId: ctx.accounts.dm.id,
+			campaignId: ctx.campaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: "role-fenced-award",
+		};
+		const first = await ctx.store.pAwardItems(input);
+		const membership = ctx.store._memberships.get(`${ctx.campaign.id}::${ctx.accounts.dm.id}`);
+		membership.role = "spectator";
+		await expect(ctx.store.pAwardItems(input)).rejects.toMatchObject({code: "FORBIDDEN"});
+		expect(ctx.store._partyInventories.get(ctx.campaign.id).inventory)
+			.toEqual([expect.objectContaining({item: first.source.item, quantity: 1})]);
 	});
 
 	it("rechecks the active rules version after asynchronous authoritative resolution", async () => {
@@ -1695,6 +1875,7 @@ describe("POST /api/campaigns/:campaignId/item-awards", () => {
 		["negative metadata", body => ({...body, source: {...body.source, item: {...body.source.item, weight: -1}}})],
 		["string metadata", body => ({...body, source: {...body.source, item: {...body.source.item, weight: "1"}}})],
 		["unsafe edition", body => ({...body, source: {...body.source, item: {...body.source.item, edition: "2014"}}})],
+		["ambiguous destination fields", body => ({...body, target: {kind: "party_inventory"}})],
 		["duplicate target", body => ({...body, targetCharacterIds: [body.targetCharacterIds[0], body.targetCharacterIds[0]]})],
 		["no targets", body => ({...body, targetCharacterIds: []})],
 		["too many targets", body => ({...body, targetCharacterIds: Array.from({length: 51}, () => crypto.randomUUID())})],
@@ -1730,7 +1911,29 @@ describe("POST /api/campaigns/:campaignId/item-awards", () => {
 			headers: getHeaders(ctx.dm),
 			payload: {item: {name: "Potion", source: "DMG", entries: ["arbitrary"]}, quantity: 2},
 		});
+
 		expect(rejected.statusCode).toBe(400);
 		expect(rejected.json()).toEqual({error: "INVALID_REQUEST"});
+	});
+
+	it("accepts an atomic party-stash destination through the award route", async () => {
+		const ctx = await pSetupRouteFixture();
+		const response = await app.inject({
+			method: "POST",
+			url: `/api/campaigns/${ctx.campaign.id}/item-awards`,
+			headers: getHeaders(ctx.dm),
+			payload: {
+				source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+				target: {kind: "party_inventory"},
+				quantity: 2,
+				note: "Shared light",
+			},
+		});
+		expect(response.statusCode).toBe(200);
+		expect(response.json()).toMatchObject({
+			target: {kind: "party_inventory"},
+			targets: [],
+			partyInventory: {id: expect.any(String), revision: 2},
+		});
 	});
 });

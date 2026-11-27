@@ -184,6 +184,40 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		]));
 		await player.expectInsufficientTransferFeedback({campaignId, characterName: "Rowan"});
 
+		await player.gotoCampaign(campaignId);
+		await player.openCampaignWorkbench();
+		await spectator.gotoCampaign(campaignId);
+		await spectator.openCampaignWorkbench();
+		await dm.awardCatalogItemToPartyStash({
+			campaignId,
+			itemName: "Torch",
+			source: "PHB",
+			quantity: 4,
+			recoverLostResponse: true,
+		});
+		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
+			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(4);
+		await dm.awardCatalogItemToPartyStash({
+			campaignId,
+			itemName: "Torch",
+			source: "PHB",
+			quantity: 2,
+			expectedTotalQuantity: 6,
+		});
+		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
+			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(6);
+		await player.expectInventoryWorkspace({
+			role: "player",
+			itemName: "Torch",
+			quantity: 4,
+			ownedNames: ["Rowan", "Mira"],
+		});
+		await spectator.expectInventoryWorkspace({
+			role: "spectator",
+			itemName: "Torch",
+			quantity: 4,
+		});
+
 		await secondDevice.signInSynthetic({providerSubject: "player", displayName: "Rowan Vale", secret});
 		await secondDevice.gotoCampaign(campaignId);
 		await secondDevice.openCampaignWorkbench();

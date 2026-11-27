@@ -3,6 +3,14 @@ export const HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT = "campaign.active_context.v
 export const HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS = "account.entitlements.v1";
 export const HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING = "account.identity_linking.v1";
 export const HUB_CAPABILITY_CAMPAIGN_RULES_POLICY = "campaign.rules_policy.v1";
+export const HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH = "item_award.party_stash.v1";
+export const HUB_ITEM_AWARD_TARGETS_VERSION = 1;
+
+export function isPartyStashAwardTargetSupported ({capabilities = [], itemAwardTargets = null} = {}) {
+	return capabilities.includes(HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH)
+		&& itemAwardTargets?.version === HUB_ITEM_AWARD_TARGETS_VERSION
+		&& itemAwardTargets.kinds?.includes("party_inventory") === true;
+}
 
 export function hasHubCapability (session, capability) {
 	return !!session?.signedIn && Array.isArray(session.capabilities) && session.capabilities.includes(capability);
