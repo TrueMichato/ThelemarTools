@@ -1,4 +1,5 @@
-import {expect, test, type Browser, type BrowserContext} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {Browser, BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
 import {HubSheetChurnProbe, type HubSheetChurnCounts} from "../pages/HubSheetChurnProbe";

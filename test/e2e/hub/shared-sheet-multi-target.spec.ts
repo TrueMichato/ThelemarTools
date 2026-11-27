@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 const pClose = async (context: BrowserContext) => Promise.race([

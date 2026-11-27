@@ -1,4 +1,5 @@
 import {expect, type Locator, Page, Request, Route} from "@playwright/test";
+import {watchHubConsoleErrors} from "../hub/consoleErrorGate";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
 
@@ -64,6 +65,7 @@ export class HubCampaignPage {
 
 	constructor (page: Page) {
 		this.page = page;
+		watchHubConsoleErrors(page.context());
 	}
 
 	async signInSynthetic ({providerSubject, displayName, secret, grantCampaignCreate = true}: {
@@ -2724,13 +2726,11 @@ export class HubCampaignPage {
 		name: string;
 		campaignName?: string;
 	}): Promise<void> {
-		const pageErrors: string[] = [];
+		// Uncaught page errors and console errors are enforced by the shared Hub console-error gate.
 		const failedResponses: string[] = [];
-		const onPageError = (error: Error) => pageErrors.push(error.message);
 		const onResponse = (response: import("@playwright/test").Response) => {
 			if (response.status() >= 400) failedResponses.push(`${response.status()} ${response.url()}`);
 		};
-		this.page.on("pageerror", onPageError);
 		this.page.on("response", onResponse);
 		try {
 			await this.page.goto(`/dmscreen.html?hubCampaign=${encodeURIComponent(campaignId)}`);
@@ -2790,12 +2790,8 @@ export class HubCampaignPage {
 				(window as any).HUB_E2E_PARTY_TRACKER.setHubCharacterProjections((window as any).DM_SCREEN._hubCharacterProjections);
 			});
 			await expect(manualName).toHaveValue("Uncommitted manual draft");
-			const unexpectedPageErrors = pageErrors.filter(message =>
-				!/^Failed to register a ServiceWorker .* An SSL certificate error occurred when fetching the script\.$/.test(message),
-			);
-			expect({pageErrors: unexpectedPageErrors, failedResponses}).toEqual({pageErrors: [], failedResponses: []});
+			expect(failedResponses).toEqual([]);
 		} finally {
-			this.page.off("pageerror", onPageError);
 			this.page.off("response", onResponse);
 		}
 	}

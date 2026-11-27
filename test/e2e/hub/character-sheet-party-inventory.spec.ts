@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext, type Route} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {BrowserContext, Route} from "@playwright/test";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
 
 const RICH_RATIONS = {

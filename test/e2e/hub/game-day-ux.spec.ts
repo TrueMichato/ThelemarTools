@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext, type Request} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {BrowserContext, Request} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 const contextOptions = {

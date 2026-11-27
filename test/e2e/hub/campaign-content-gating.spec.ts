@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./fixtures";
 import {CharacterSheetPage} from "../pages/CharacterSheetPage";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 

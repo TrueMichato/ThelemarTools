@@ -1,4 +1,5 @@
-import { expect, test, type BrowserContext } from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import { HubCampaignPage } from "../pages/HubCampaignPage";
 
 const pClose = (context: BrowserContext) => Promise.race([context.close().catch((error) => console.warn("A5 synthetic browser context cleanup failed:", error.message)), new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
