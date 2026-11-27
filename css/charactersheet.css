@@ -572,6 +572,17 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	background: color-mix(in srgb, var(--cs-danger, #dc2626) 12%, transparent);
 }
 
+/* A multi-target cast the source must still apply: the heal and its cost wait on this card. */
+.charsheet__peer-action--actionable {
+	border-width: 2px;
+	border-color: var(--cs-accent, #3b82f6);
+	background: var(--cs-accent-bg, color-mix(in srgb, #3b82f6 14%, transparent));
+}
+
+.charsheet__peer-action-prompt {
+	font-size: var(--cs-text-base, 1rem);
+}
+
 .charsheet__peer-action-copy {
 	display: grid;
 	min-width: 0;

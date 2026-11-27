@@ -478,7 +478,9 @@ Metamagic and variant-component casts are not offered.
 
 Multi-target templates are `multiTargetOnly` with `allowTargetNoOp: true` (the MHW contract): one deterministic
 roll applies to every approved target. Dice healing is floored at 1 HP after the modifier (`Math.max(1, …)`, the
-Cure Wounds convention, not the Healing-Word-only dice-minimum A5 convention). Singular Heal and Restorations keep
+Cure Wounds convention, not the Healing-Word-only dice-minimum A5 convention). They inherit ADR 0020's early
+source close unchanged: the caster may finalize as soon as one leg is approved (still-pending legs expire), and the
+single slot is spent only when the caster applies the selected subset in the Sheet. Singular Heal and Restorations keep
 ADR 0016's private failed/unspent behaviour when the target would not change: Heal at full HP, or a Restoration
 whose condition the target does not have, is `failed` with `failureCode: "unavailable"`, no slot is spent and no
 document changes.
@@ -530,7 +532,7 @@ multi-target-only MHW templates.
 |---|---|---|---|
 | `POST /api/campaigns/:campaignId/multi-target-operations` | Active player and source owner | contract/command id, source character/entity/template/choice, active rules id, 1-8 ordered unique opaque target refs | Fixed candidate operation in `collecting_responses`; no cost/resource/revision mutation |
 | `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/invitations/:invitationId/respond` | Current pinned target owner for that invitation; DM/co-DM reject only | command id and `approve` or `reject` | One immutable terminal leg response; exact replay returns the same response/event ids |
-| `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/finalize` | Current source owner | command id and exact ordered unique selected invitation ids; empty list means cancel | Empty list cancels with no character mutation; non-empty approved/current subset commits one source cost and all selected legs atomically |
+| `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/finalize` | Current source owner | command id and exact ordered unique selected invitation ids; empty list means cancel | Allowed once collection closes or, earlier, once at least one leg is approved; an early call first expires still-pending legs and marks the parent ready in the same transaction (ADR 0020 early source close), otherwise `409 COLLECTION_NOT_READY` without evidence. Empty list cancels with no character mutation; non-empty approved/current subset commits one source cost and all selected legs atomically |
 | `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/cancel` | Current source owner or DM/co-DM | contract/command id | Cancels from either live collection state, terminalizes each live leg in proposal order, consumes no cost, and writes no character |
 | `GET /api/campaigns/:campaignId/multi-target-operations/inbox` | Current target participant or DM/co-DM | optional cursor, limit <=100, and `mode=pending|recovery` | Default `pending` preserves oldest-pending fairness. `recovery` returns pending first, then only the viewer's responded live/recent retained legs; the current pinned owner receives that own leg's opaque `targetRef`; target owners never receive co-target identity/count/decision |
 | `GET /api/campaigns/:campaignId/multi-target-operations/outgoing` | Current source participant or DM/co-DM | optional bounded cursor and limit <=100 | Source sees authorized labels, aggregate coarse status, and no per-target applicability result |

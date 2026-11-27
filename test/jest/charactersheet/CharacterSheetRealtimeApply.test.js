@@ -2103,6 +2103,28 @@ describe("Live campaign effects on an open Character Sheet", () => {
 		}
 	});
 
+	it.each([true, false])("routes a favourited Lay on Hands Use (campaign-targetable: %s) without a bare charge decrement in campaign play", async isHubHealing => {
+		const feature = {id: "loh", name: "Lay on Hands", source: "XPHB", uses: {current: 5, max: 5}};
+		const host = {
+			_peerTargeting: {isSupportedHealingFeature: jest.fn(({feature: candidate}) => isHubHealing && candidate === feature)},
+			_pUseFeatureAbility: jest.fn(async () => true),
+			_state: {useFeature: jest.fn(() => true)},
+			_saveCurrentCharacter: jest.fn(),
+			_renderFavouritesOverview: jest.fn(),
+			_features: {render: jest.fn()},
+		};
+		const button = CharacterSheetPage.prototype._buildFavouriteActionButton.call(host, {type: "feature", id: "feature:loh"}, feature);
+		button._handlers.click({stopPropagation () {}});
+		await pFlush();
+		if (isHubHealing) {
+			expect(host._pUseFeatureAbility).toHaveBeenCalledWith(feature);
+			expect(host._state.useFeature).not.toHaveBeenCalled();
+		} else {
+			expect(host._pUseFeatureAbility).not.toHaveBeenCalled();
+			expect(host._state.useFeature).toHaveBeenCalledWith("loh");
+		}
+	});
+
 	it("applies DM damage to the open sheet without a reload", async () => {
 		const {clients, host, hubEffects, state} = await pMakeHarness();
 		clients[0].emit("event", makeAppliedEvent({leg: "target"}));

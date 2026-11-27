@@ -443,6 +443,108 @@ describe("Shared sheet multi-target workflow", () => {
 		controller.destroy();
 	});
 
+	describe("caster finalization while another owner has not answered", () => {
+		const collecting = () => ({operation: {
+			operationId: "multi-1",
+			sourceCharacterId: "character-0",
+			status: "collecting_responses",
+			presentation: {effectLabel: "Mass Healing Word"},
+			capabilities: {canFinalize: true, canCancel: true},
+			targets: [
+				{invitationId: "inv-silent", status: "pending", presentation: {targetName: "Silent"}},
+				{invitationId: "inv-self", status: "approved_by_source", presentation: {targetName: "Caster"}},
+				{invitationId: "inv-peer", status: "approved", presentation: {targetName: "Peer"}},
+			],
+		}});
+		const findAll = (node, predicate, found = []) => {
+			if (predicate(node)) found.push(node);
+			for (const child of node?.children || []) findAll(child, predicate, found);
+			return found;
+		};
+		const getText = node => [node.textContent || "", ...[...(node?.children || [])].map(getText)].join(" ");
+
+		it("finalizes the approved subset when the server allows it before every owner answers", async () => {
+			const {controller, api} = makeSource({apiOverrides: {pGetMultiTargetOperation: jest.fn(async () => collecting())}});
+			await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
+			expect(controller._outgoing.get("multi-1").canFinalize).toBe(true);
+			expect(await controller.pFinalize({actionId: "multi-1"})).toBe(true);
+			expect(api.pFinalizeMultiTargetOperation).toHaveBeenCalledTimes(1);
+			expect(api.pFinalizeMultiTargetOperation.mock.calls[0][0].selectedInvitationIds).toEqual(["inv-self", "inv-peer"]);
+			controller.destroy();
+		});
+
+		it("selects a candidate who approves after the cast unless the caster deselected them", async () => {
+			const view = (peerStatus, selfStatus = "approved_by_source") => ({operation: {
+				...collecting().operation,
+				targets: [
+					{invitationId: "inv-silent", status: "pending", presentation: {targetName: "Silent"}},
+					{invitationId: "inv-self", status: selfStatus, presentation: {targetName: "Caster"}},
+					{invitationId: "inv-peer", status: peerStatus, presentation: {targetName: "Peer"}},
+				],
+			}});
+			let current = view("pending");
+			const {controller, api} = makeSource({apiOverrides: {
+				pGetMultiTargetOperation: jest.fn(async () => current),
+				pListMultiTargetOutgoing: jest.fn(async () => ({operations: [current.operation], nextCursor: null})),
+			}});
+			await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
+			await controller.pRefresh();
+			expect([...controller._outgoing.get("multi-1").selectedInvitationIds]).toEqual(["inv-self"]);
+			controller._outgoing.get("multi-1").selectedInvitationIds.delete("inv-self");
+			current = view("approved");
+			await controller.pRefresh();
+			// The late approval joins the default selection; the caster's explicit deselection is kept.
+			expect([...controller._outgoing.get("multi-1").selectedInvitationIds]).toEqual(["inv-peer"]);
+			expect(await controller.pFinalize({actionId: "multi-1"})).toBe(true);
+			expect(api.pFinalizeMultiTargetOperation.mock.calls[0][0].selectedInvitationIds).toEqual(["inv-peer"]);
+			controller.destroy();
+		});
+
+		it("renders a prominent recipient prompt that says what applying now does", async () => {
+			const {controller} = makeSource({apiOverrides: {pGetMultiTargetOperation: jest.fn(async () => collecting())}});
+			await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
+			const card = findAll(controller._root, node => node.tag === "article" && node.dataset?.hubActionId === "multi-1").at(-1);
+			expect(card._clazz.split(" ")).toContain("charsheet__peer-action--actionable");
+			const text = getText(card);
+			expect(text).toContain("Choose recipients, then apply Mass Healing Word");
+			expect(text).toContain("1 owner has not answered");
+			const apply = findAll(card, node => node.tag === "button" && node.dataset?.hubPeerFocusKey === "finalize:multi-1").at(-1);
+			expect(apply.textContent).toBe("Apply Mass Healing Word to 2 selected");
+			expect(apply.disabled).toBe(false);
+			controller.destroy();
+		});
+
+		it("explains instead of silently ignoring a finalize click during authority revalidation", async () => {
+			const {controller, api} = makeSource({apiOverrides: {
+				pGetMultiTargetOperation: jest.fn(async () => collecting()),
+				pListMultiTargetOutgoing: jest.fn(async () => ({operations: [collecting().operation], nextCursor: null})),
+			}});
+			await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
+			controller._isAuthorityRevalidating = true;
+			const refresh = jest.spyOn(controller, "pRefresh");
+			expect(await controller.pFinalize({actionId: "multi-1"})).toBe(false);
+			expect(api.pFinalizeMultiTargetOperation).not.toHaveBeenCalled();
+			expect(controller._outgoing.get("multi-1").error).toMatch(/refreshing/i);
+			expect(refresh).toHaveBeenCalled();
+			await pFlush();
+			// The reason survives the refresh that clears revalidation, and the caster can then apply.
+			expect(controller._isAuthorityRevalidating).toBe(false);
+			expect(controller._outgoing.get("multi-1").error).toMatch(/refreshing/i);
+			expect(await controller.pFinalize({actionId: "multi-1"})).toBe(true);
+			controller.destroy();
+		});
+
+		it("explains instead of silently ignoring finalize while a cancel command is unresolved", async () => {
+			const {controller, api} = makeSource({apiOverrides: {pGetMultiTargetOperation: jest.fn(async () => collecting())}});
+			await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
+			controller._outgoing.get("multi-1").command = {kind: "cancel", request: Object.freeze({operationId: "multi-1"})};
+			expect(await controller.pFinalize({actionId: "multi-1"})).toBe(false);
+			expect(api.pFinalizeMultiTargetOperation).not.toHaveBeenCalled();
+			expect(controller._outgoing.get("multi-1").error).toMatch(/cancel/i);
+			controller.destroy();
+		});
+	});
+
 	it("does not finalize from local readiness or an empty selected subset", async () => {
 		const {controller, api} = makeSource();
 		await controller.pMaybeProposeSpell({spell: {name: "Fixture"}, selectedSlot: {level: 1}});
@@ -554,13 +656,18 @@ describe("Shared sheet multi-target workflow", () => {
 			for (const child of node?.children || []) findAll(child, predicate, found);
 			return found;
 		};
-		const getFinalize = () => findAll(controller._root, node => node.textContent === "Finalize selected effects" && node.tag === "button").at(-1);
+		const getFinalize = () => findAll(controller._root, node => node.dataset?.hubPeerFocusKey === "finalize:multi-1" && node.tag === "button").at(-1);
 		api.pListMultiTargetOutgoing.mockResolvedValue({operations: [operation("collecting_responses")], nextCursor: null});
 		await controller.pRefresh();
 		api.pListMultiTargetOutgoing.mockResolvedValue({operations: [operation("awaiting_source_selection")], nextCursor: null});
 		await controller.pRefresh();
+		// A candidate who approved since the last view is selected by default; the caster can opt out.
+		expect(getFinalize().disabled).toBe(false);
+		const getCheckbox = () => findAll(controller._root, node => node.dataset?.hubInvitationId === "inv-twin").at(-1);
+		getCheckbox().checked = false;
+		getCheckbox()._handlers.change();
 		expect(getFinalize().disabled).toBe(true);
-		const checkbox = findAll(controller._root, node => node.dataset?.hubInvitationId === "inv-twin").at(-1);
+		const checkbox = getCheckbox();
 
 		await controller.pRefresh();
 		checkbox.checked = true;

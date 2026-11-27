@@ -2253,6 +2253,119 @@ describePostgres("Campaign Hub multi-target authority (real PostgreSQL)", () => 
 		});
 	});
 
+	test("lets the source finalize an approved subset while another owner never answers", async () => {
+		const ctx = await pFixture({targetCount: 2, sameTargetOwner: false});
+		const [silentTarget, acceptedTarget] = ctx.targets;
+		const [silentOwner, acceptedOwner] = ctx.targetOwners;
+		const proposed = await ctx.pPropose({
+			targetRefs: [silentTarget.targetRef, ctx.source.targetRef, acceptedTarget.targetRef],
+		});
+		const operationId = proposed.operation.operationId;
+		const [silent, self, accepted] = proposed.operation.targets;
+		expect(proposed.operation.status).toBe("collecting_responses");
+		expect(self.status).toBe("approved_by_source");
+		expect(proposed.operation.capabilities.canFinalize).toBe(true);
+		await ctx.pRespond({operationId, invitationId: accepted.invitationId, actor: acceptedOwner});
+		const ready = await store.pGetMultiTargetOperation({
+			accountId: ctx.sourceOwner.account.id,
+			campaignId: ctx.campaign.id,
+			operationId,
+		});
+		expect(ready.operation.status).toBe("collecting_responses");
+		expect(ready.operation.capabilities.canFinalize).toBe(true);
+
+		const commandId = crypto.randomUUID();
+		const finalized = await ctx.pFinalize({
+			operationId,
+			selectedInvitationIds: [self.invitationId, accepted.invitationId],
+			commandId,
+		});
+		expect(finalized.operation.status).toBe("applied");
+		const pReadCharacter = async id => (await pool.query(
+			`SELECT revision::integer AS revision, data FROM hub.characters WHERE id = $1`,
+			[id],
+		)).rows[0];
+		const sourceAfter = await pReadCharacter(ctx.source.id);
+		expect(sourceAfter.revision).toBe(2);
+		expect(sourceAfter.data.spellcasting.spellSlots["1"].current).toBe(0);
+		expect(sourceAfter.data.hp.current).toBe(14);
+		expect((await pReadCharacter(acceptedTarget.id)).data.hp.current).toBe(9);
+		expect(await pReadCharacter(silentTarget.id)).toMatchObject({revision: 1, data: {hp: {current: 5}}});
+
+		const events = await pool.query(`
+			SELECT event_type, payload
+			FROM hub.domain_events
+			WHERE id = ANY($1::uuid[])
+			ORDER BY sequence
+		`, [finalized.eventIds]);
+		expect(events.rows.map(event => [event.event_type, event.payload.status ?? null])).toEqual([
+			["character.multi_operation.target_responded", "expired"],
+			["character.multi_operation.ready", "awaiting_source_selection"],
+			["character.multi_operation.target_applied", null],
+			["character.multi_operation.target_applied", null],
+			["character.multi_operation.finalized", "applied"],
+			["character.projection.invalidated", null],
+		]);
+		expect(events.rows[0].payload.invitationId).toBe(silent.invitationId);
+		const persisted = await pool.query(`
+			SELECT operation.status, operation.ready_at IS NOT NULL AS has_ready_at,
+				operation.ready_at < operation.collection_closes_at AS ready_before_deadline,
+				array_agg(target.response_state || ':' || target.selection_state ORDER BY target.ordinal) AS legs,
+				(SELECT count(*)::integer FROM hub.semantic_operation_finalizations finalization
+					WHERE finalization.operation_id = operation.id) AS finalizations
+			FROM hub.semantic_operations operation
+			JOIN hub.semantic_operation_targets target ON target.operation_id = operation.id
+			WHERE operation.id = $1
+			GROUP BY operation.id
+		`, [operationId]);
+		expect(persisted.rows[0]).toEqual({
+			status: "applied",
+			has_ready_at: true,
+			ready_before_deadline: true,
+			legs: ["expired:unselected", "approved_by_source:applied", "approved:applied"],
+			finalizations: 1,
+		});
+
+		const late = await ctx.pRespond({operationId, invitationId: silent.invitationId, actor: silentOwner});
+		expect(late.invitation.status).toBe("expired");
+		const replay = await ctx.pFinalize({
+			operationId,
+			selectedInvitationIds: [self.invitationId, accepted.invitationId],
+			commandId,
+		});
+		expect(replay.eventIds).toEqual(finalized.eventIds);
+		expect((await pReadCharacter(ctx.source.id)).data.spellcasting.spellSlots["1"].current).toBe(0);
+	});
+
+	test("rejects early finalization without an approved candidate or with a pending selection", async () => {
+		const ctx = await pFixture({targetCount: 2, sameTargetOwner: false});
+		const proposed = await ctx.pPropose();
+		const operationId = proposed.operation.operationId;
+		const [approved, pending] = proposed.operation.targets;
+		expect(proposed.operation.capabilities.canFinalize).toBe(false);
+		const pCountEvidence = async () => (await pool.query(`
+			SELECT
+				(SELECT count(*)::integer FROM hub.domain_events WHERE aggregate_id = $1::uuid) AS events,
+				(SELECT status FROM hub.semantic_operations WHERE id = $1) AS status
+		`, [operationId])).rows[0];
+		const before = await pCountEvidence();
+		await expect(ctx.pFinalize({operationId, selectedInvitationIds: []}))
+			.rejects.toMatchObject({code: "COLLECTION_NOT_READY"});
+		expect(await pCountEvidence()).toEqual(before);
+
+		await ctx.pRespond({operationId, invitationId: approved.invitationId, actor: ctx.targetOwners[0]});
+		const afterApproval = await pCountEvidence();
+		await expect(ctx.pFinalize({operationId, selectedInvitationIds: [approved.invitationId, pending.invitationId]}))
+			.rejects.toMatchObject({code: "FINALIZATION_SELECTION_INVALID"});
+		expect(await pCountEvidence()).toEqual({...afterApproval, status: "collecting_responses"});
+		const lateApproval = await ctx.pRespond({
+			operationId,
+			invitationId: pending.invitationId,
+			actor: ctx.targetOwners[1],
+		});
+		expect(lateApproval.invitation.status).toBe("approved");
+	});
+
 	test("permanently fences a multi-target source cost after spend and restore", async () => {
 		const ctx = await pFixture({targetCount: 2});
 		const proposed = await ctx.pPropose();

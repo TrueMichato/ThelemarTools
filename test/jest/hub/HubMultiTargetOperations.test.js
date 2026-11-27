@@ -1356,6 +1356,128 @@ describe("Campaign Hub multi-target Memory authority", () => {
 		expect(ctx.store._semanticOperationCommands.get(commandId).eventIds).toEqual(finalized.eventIds);
 	});
 
+	it("lets the source finalize an approved subset while another owner never answers", async () => {
+		const ctx = await pFixture();
+		const proposed = await ctx.pPropose({
+			targetRefs: [ctx.otherTarget.targetRef, ctx.source.targetRef, ctx.targetA.targetRef],
+		});
+		const operationId = proposed.operation.operationId;
+		const [silent, self, accepted] = proposed.operation.targets;
+		expect(proposed.operation.status).toBe("collecting_responses");
+		expect(self.status).toBe("approved_by_source");
+		expect(proposed.operation.capabilities.canFinalize).toBe(true);
+		const responded = await ctx.pRespond({operationId, invitationId: accepted.invitationId});
+		expect(responded.operation.status).toBe("collecting_responses");
+		const ready = await ctx.store.pGetMultiTargetOperation({
+			accountId: ctx.sourceOwner.account.id,
+			campaignId: ctx.campaign.id,
+			operationId,
+		});
+		expect(ready.operation.capabilities.canFinalize).toBe(true);
+		const outgoing = await ctx.store.pListMultiTargetOutgoing({
+			accountId: ctx.sourceOwner.account.id,
+			campaignId: ctx.campaign.id,
+		});
+		expect(outgoing.operations.find(operation => operation.operationId === operationId).capabilities.canFinalize).toBe(true);
+
+		const sourceBefore = structuredClone(ctx.store._characters.get(ctx.source.id));
+		const targetABefore = structuredClone(ctx.store._characters.get(ctx.targetA.id));
+		const otherBefore = structuredClone(ctx.store._characters.get(ctx.otherTarget.id));
+		const commandId = crypto.randomUUID();
+		const finalized = await ctx.pFinalize({
+			operationId,
+			selectedInvitationIds: [self.invitationId, accepted.invitationId],
+			commandId,
+		});
+		expect(finalized.operation.status).toBe("applied");
+		const source = ctx.store._characters.get(ctx.source.id);
+		expect(source.data.spellcasting.spellSlots[1].current).toBe(0);
+		expect(source.revision).toBe(sourceBefore.revision + 1);
+		expect(source.data.hp.current).toBe(sourceBefore.data.hp.current + 4);
+		expect(ctx.store._characters.get(ctx.targetA.id).data.hp.current).toBe(targetABefore.data.hp.current + 4);
+		expect(ctx.store._characters.get(ctx.otherTarget.id)).toEqual(otherBefore);
+		const finalEvents = finalized.eventIds.map(id => ctx.store._events.find(event => event.id === id));
+		expect(finalEvents.map(event => [event.type, event.payload.status ?? null])).toEqual([
+			["character.multi_operation.target_responded", "expired"],
+			["character.multi_operation.ready", "awaiting_source_selection"],
+			["character.multi_operation.target_applied", null],
+			["character.multi_operation.target_applied", null],
+			["character.multi_operation.finalized", "applied"],
+			["character.projection.invalidated", null],
+		]);
+		expect(finalEvents[0].payload.invitationId).toBe(silent.invitationId);
+		// The caster is also a selected recipient, so the slot spend and its heal share one combined leg event.
+		expect(ctx.store._events.filter(event => event.payload?.operationId === operationId
+			&& (event.type === "character.multi_operation.source_cost_consumed"
+				|| event.payload?.leg === "combined"))).toHaveLength(1);
+		expect(ctx.store._semanticOperationCommands.get(commandId).eventIds).toEqual(finalized.eventIds);
+
+		const late = await ctx.pRespond({operationId, invitationId: silent.invitationId, actor: ctx.other});
+		expect(late.invitation.status).toBe("expired");
+		expect(ctx.store._characters.get(ctx.otherTarget.id)).toEqual(otherBefore);
+		const replay = await ctx.pFinalize({
+			operationId,
+			selectedInvitationIds: [self.invitationId, accepted.invitationId],
+			commandId,
+		});
+		expect(replay.eventIds).toEqual(finalized.eventIds);
+		expect(ctx.store._characters.get(ctx.source.id).data.spellcasting.spellSlots[1].current).toBe(0);
+	});
+
+	it("heals a caster-only cast immediately without waiting for collection", async () => {
+		const ctx = await pFixture();
+		const proposed = await ctx.pPropose({targetRefs: [ctx.source.targetRef]});
+		expect(proposed.operation.status).toBe("awaiting_source_selection");
+		expect(proposed.operation.capabilities.canFinalize).toBe(true);
+		const before = structuredClone(ctx.store._characters.get(ctx.source.id));
+		const finalized = await ctx.pFinalize({
+			operationId: proposed.operation.operationId,
+			selectedInvitationIds: [proposed.operation.targets[0].invitationId],
+		});
+		expect(finalized.operation.status).toBe("applied");
+		const source = ctx.store._characters.get(ctx.source.id);
+		expect(source.data.hp.current).toBe(before.data.hp.current + 4);
+		expect(source.data.spellcasting.spellSlots[1].current).toBe(0);
+		expect(source.revision).toBe(before.revision + 1);
+	});
+
+	it("keeps collection open without evidence when no candidate has approved yet", async () => {
+		const ctx = await pFixture();
+		const proposed = await ctx.pPropose();
+		const operationId = proposed.operation.operationId;
+		expect(proposed.operation.capabilities.canFinalize).toBe(false);
+		const before = {
+			events: ctx.store._events.length,
+			targets: structuredClone([...ctx.store._semanticOperationTargets.values()]),
+			finalizations: ctx.store._semanticOperationFinalizations.size,
+		};
+		await expect(ctx.pFinalize({operationId, selectedInvitationIds: []}))
+			.rejects.toMatchObject({code: "COLLECTION_NOT_READY", status: 409});
+		await expect(ctx.pFinalize({operationId, selectedInvitationIds: [proposed.operation.targets[0].invitationId]}))
+			.rejects.toMatchObject({code: "COLLECTION_NOT_READY", status: 409});
+		expect({
+			events: ctx.store._events.length,
+			targets: structuredClone([...ctx.store._semanticOperationTargets.values()]),
+			finalizations: ctx.store._semanticOperationFinalizations.size,
+		}).toEqual(before);
+		expect(ctx.store._semanticOperations.get(operationId).status).toBe("collecting_responses");
+	});
+
+	it("rejects an early pending selection without closing collection", async () => {
+		const ctx = await pFixture();
+		const proposed = await ctx.pPropose();
+		const operationId = proposed.operation.operationId;
+		const [approved, pending] = proposed.operation.targets;
+		await ctx.pRespond({operationId, invitationId: approved.invitationId});
+		const eventCount = ctx.store._events.length;
+		await expect(ctx.pFinalize({operationId, selectedInvitationIds: [approved.invitationId, pending.invitationId]}))
+			.rejects.toMatchObject({code: "FINALIZATION_SELECTION_INVALID"});
+		expect(ctx.store._events).toHaveLength(eventCount);
+		expect(ctx.store._semanticOperations.get(operationId).status).toBe("collecting_responses");
+		await expect(ctx.pRespond({operationId, invitationId: pending.invitationId}))
+			.resolves.toMatchObject({invitation: expect.objectContaining({status: "approved"})});
+	});
+
 	it("uses an exclusive oldest-pending cursor without starving later invitations", async () => {
 		const ctx = await pFixture();
 		await ctx.pPropose({

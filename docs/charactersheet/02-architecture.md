@@ -345,7 +345,13 @@ caps 6 / XPHB Prayer 5), Heal (singular HP only) and Lesser/Greater Restoration 
 lists only the representable conditions and shows unsupported options as text). `loadFromJson()` prunes condition
 active states whose condition a Hub `condition.remove` deleted. Range/sight, bonus-action/verbal eligibility and PHB undead/construct applicability are explicitly
 table-adjudicated, not inferred from consent/privacy. A reviewed descriptor freezes opaque candidates without local cost;
-fresh outgoing/detail drives per-character response status and source subset finalization. Source-owned candidates
+fresh outgoing/detail drives per-character response status and source subset finalization. As soon as the server
+advertises `canFinalize` (any approved leg, even while other owners are still silent) the source card becomes an
+actionable "Choose recipients, then apply …" prompt with an `Apply <effect> to N selected` button, says how many
+owners have not answered and that applying skips them, and the cast toast points the caster there. A candidate who
+approves after the cast joins the default selection unless the caster deselected it. A finalize click during
+authority revalidation or behind an unresolved cancel shows a reason (and refreshes) instead of silently doing
+nothing. Source-owned candidates
 are auto-approved only for this new workflow, not singular Cure Wounds or Healing Word. Account-wide incoming cards resolve exact
 owned identity through fresh `owner_truth.targetRef` equality and open the corresponding shared Sheet route before
 consent. HTTP receipts and realtime legs use only the existing repository delivery queue for adoption.

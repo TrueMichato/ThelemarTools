@@ -103,6 +103,7 @@ import {
 	getMultiTargetOperationsCampaignCapability,
 	getMultiTargetSourceAudience,
 	getMultiTargetTargetResult,
+	isMultiTargetFinalizable,
 	isMultiTargetLiveStatus,
 	isMultiTargetResponseTerminal,
 	projectMultiTargetStoredCommandResponse,
@@ -4885,7 +4886,7 @@ export class MemoryHubStore {
 		return eventIds;
 	}
 
-	_terminalizeElapsedMultiTarget ({operation}) {
+	_terminalizeElapsedMultiTarget ({operation, isCloseCollection = false}) {
 		const now = this._fnNow();
 		if (!isMultiTargetLiveStatus(operation.status)) return [];
 		if (new Date(operation.expiresAt) <= now) {
@@ -4893,7 +4894,7 @@ export class MemoryHubStore {
 		}
 		if (
 			operation.status === "collecting_responses"
-			&& new Date(operation.collectionClosesAt) <= now
+			&& (isCloseCollection || new Date(operation.collectionClosesAt) <= now)
 		) return this._expireMultiTargetOperation({operation});
 		return [];
 	}
@@ -5460,6 +5461,13 @@ export class MemoryHubStore {
 			|| operation.originActorAccountId !== accountId
 		) throw new HubStoreError("ACTION_NOT_FOUND", `Operation was not found.`, {status: 404});
 		const elapsedEventIds = this._terminalizeElapsedMultiTarget({operation});
+		if (
+			operation.status === "collecting_responses"
+			&& isMultiTargetFinalizable({status: operation.status, targets: this._getMultiTargetTargets(operationId)})
+		) {
+			// Finalizing early closes collection with the same expired-leg and readiness transitions as the deadline.
+			elapsedEventIds.push(...this._terminalizeElapsedMultiTarget({operation, isCloseCollection: true}));
+		}
 		if (operation.status !== "awaiting_source_selection") {
 			if (!isMultiTargetLiveStatus(operation.status)) {
 				const response = {
