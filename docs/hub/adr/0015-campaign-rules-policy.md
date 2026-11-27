@@ -18,8 +18,8 @@ create an independent context lifecycle.
 
 Historical rules documents use schema version 1. The Hub reads those versions through the compatibility
 adapter. New publications use schema version 2, whose three content rules embed content-policy version 1.
-`server/src/campaign-content.js` still normalizes the six established settings (`enableTgtt`,
-`exhaustionRules`, carry weight, jumping, linguistics, and critical rolls), and the Character Sheet projects
+`server/src/campaign-content.js` still normalizes the seven established settings (`enableTgtt`,
+`exhaustionRules`, carry weight, encumbrance tiers, jumping, linguistics, and critical rolls), and the Character Sheet projects
 those settings through `CharacterSheetState.setCampaignSettingsOverlay()`. The overlay is effective at runtime,
 cannot be changed by the character while active, and is removed by `toJson()`.
 
@@ -190,7 +190,9 @@ Rules compose in this order:
 4. `tgtt.enabled: false` disables TGTT mechanics and TGTT-only choice behavior even if `TGTT` is an allowed
    source. Allowing the source makes content available; it does not enable mechanics.
 5. TGTT subrules are inert while `tgtt.enabled` is false. Contradictory enforced combinations, such as
-   Thelemar exhaustion with TGTT disabled, fail policy activation through catalog `compatibility`.
+   Thelemar exhaustion with TGTT disabled, fail schema-v2 publication through catalog `compatibility`.
+   (Corrected 2026-11-27: this said "activation". Schema-v1 versions and rollback activation are not
+   compatibility-checked; see the D0 note below.)
 6. A character's personal `allowedSources` and priority-source settings may hide additional candidates, but
    can never widen campaign policy. Display preferences remain character-owned when no campaign rule maps to
    them.
@@ -388,7 +390,7 @@ discarded solely because a DM changed policy during the request.
 PostgreSQL admissions that also establish carry authority take the campaign write lock at their first policy read;
 they never upgrade a shared campaign-row lock after another concurrent admission has acquired the same lock.
 
-Rules schema version 1 remains readable. A one-way adapter maps its six keys to the stable TGTT catalog IDs for
+Rules schema version 1 remains readable. A one-way adapter maps its seven keys to the stable TGTT catalog IDs for
 projection/reporting. The adapter does not mutate historical `rules_versions` rows and does not claim source,
 species, or edition enforcement that schema version 1 never represented.
 
@@ -472,6 +474,26 @@ gates pass:
 
 The PR implementing a rule must name the gates it satisfies and link browser, server, migration, and surface
 tests. Documentation or a UI filter alone is never implementation evidence.
+
+## Rule-by-surface matrix (D0, 2026-11-27)
+
+The [campaign rule-by-surface authority matrix](../campaign-rule-surface-matrix.md) records, with citations,
+where each catalog rule is configured, calculated, mutated and rolled. It found these facts:
+
+- Only the three content rules plus carry weight and encumbrance tiers are checked on server writes.
+  `tgtt.enabled`, `rules.exhaustion.system`, `tgtt.jumping`, `tgtt.linguistics-bonus` and `tgtt.critical-rolls`
+  remain advisory. Their `characterWrite` surface is planned; their math runs only in the browser; and no roll is
+  server-authoritative.
+- The policy layer adds no formulas, as intended. However, the Party Tracker and the Character Sheet PDF each
+  still have their own copies of the jump, linguistics, exhaustion and critical-roll math, and these do not always
+  agree with `CharacterSheetState`. AG-08 is therefore not yet met for those surfaces.
+- Thelemar exhaustion is not made inert when `tgtt.enabled` is false. Schema-v1 and rollback paths can activate
+  that combination (point 5 above was corrected for this).
+- This ADR previously said "six" settings. There are seven, including encumbrance tiers; the text above is
+  corrected.
+
+Slices D1-D5 in the [game-day backlog](../game-day-backlog.md) address the findings. Until a slice ships with
+server and parity evidence, its rule stays advisory.
 
 ## Consequences
 
