@@ -29,7 +29,7 @@ test("XPHB Heal and Lesser Restoration use production consent, stored condition 
 			className: "Cleric",
 			classSource: "XPHB",
 			classLevel: 11,
-			spellSlots: { 2: { current: 2, max: 2 }, 6: { current: 1, max: 1 } },
+			spellSlots: { 2: { current: 3, max: 3 }, 6: { current: 1, max: 1 } },
 			spellsKnown: [
 				{ id: "lesser-restoration|XPHB", name: "Lesser Restoration", source: "XPHB", level: 2, prepared: true, sourceClass: "Cleric", sourceFeature: "Prepared Spells" },
 				{ id: "heal|XPHB", name: "Heal", source: "XPHB", level: 6, prepared: true, sourceClass: "Cleric", sourceFeature: "Prepared Spells" },
@@ -56,10 +56,10 @@ test("XPHB Heal and Lesser Restoration use production consent, stored condition 
 		await test.step("Propose XPHB Lesser Restoration ending Poisoned", () =>
 			caster.castSpellAtPeerTarget({ spellName: "Lesser Restoration", targetName: "Bryn", conditionName: "Poisoned", tableRules: ["as stored on the target's sheet"] }),
 		);
-		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(2);
+		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(3);
 		await owner.resolveIncomingPeerSpell({ spellName: "Lesser Restoration", decision: "Approve" });
 		await caster.expectOutgoingPeerSpellStatus({ spellName: "Lesser Restoration", targetName: "Bryn", status: "applied" });
-		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(1);
+		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(2);
 		expect((await owner.getCharacter(target.id)).data.conditions).toEqual([]);
 		await expect.poll(() => owner.page.evaluate(() => (window as any).charSheet?._state?.getConditions?.().map((condition: any) => condition.name ?? condition)), { timeout: 20_000 }).toEqual([]);
 
@@ -68,7 +68,7 @@ test("XPHB Heal and Lesser Restoration use production consent, stored condition 
 		);
 		await owner.resolveIncomingPeerSpell({ spellName: "Lesser Restoration", decision: "Approve" });
 		await caster.expectOutgoingPeerSpellStatus({ spellName: "Lesser Restoration", targetName: "Bryn", status: "failed" });
-		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(1);
+		expect((await caster.getCharacter(source.id)).data.spellcasting.spellSlots[2].current).toBe(2);
 		const targetAfter = (await owner.getCharacter(target.id)).data;
 		expect({ hp: targetAfter.hp.current, conditions: targetAfter.conditions }).toEqual({ hp: 12, conditions: [] });
 	} finally {
