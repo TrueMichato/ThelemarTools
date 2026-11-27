@@ -1800,12 +1800,10 @@ test("DM and co-DM named modifier actions reconcile the owner sheet and preserve
 			{timeout: 30_000},
 		).toBe(1);
 
+		// The aborted response above is the lost ACK. No offline blip here: after any `offline` event the campaign
+		// page is reload-required and withholds every form outcome until reloaded (see expectOfflineReconnectPosture).
 		await dm.page.locator("#campaign-action-modifier-note").fill("Newer unsent draft");
-		await dm.page.context().setOffline(true);
-		await expect(dm.page.locator("#campaign-connection-status")).toHaveText("Offline · shown data may be stale");
-		await expect.poll(() => dm.page.evaluate(() => navigator.onLine)).toBe(false);
-		await dm.page.context().setOffline(false);
-		await expect(dm.page.locator("#campaign-connection-status")).toHaveText("Live updates connected", {timeout: 30_000});
+		await expect(dm.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
 		await dm.submitPreparedNamedModifierAction({campaignId, action: "add"});
 		expect(submittedModifierRequests).toHaveLength(2);
 		expect(submittedModifierRequests[1]).toEqual(submittedModifierRequests[0]);

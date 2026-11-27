@@ -1,4 +1,5 @@
 import {expect, type Locator, type Page, type Request, type Route, type WebSocketRoute} from "@playwright/test";
+import {HUB_PROTOCOL_VERSION} from "../../../js/hub/hub-capabilities.js";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
 
@@ -1502,7 +1503,7 @@ export class HubCampaignPage {
 
 		const typeSelect = this.page.locator("#campaign-action-type");
 		const actionOption = typeSelect.locator(`option[value="${actionType}"]`);
-		await expect(actionOption).toHaveAttribute("hidden", null);
+		await expect(actionOption).not.toHaveAttribute("hidden");
 		await expect(actionOption).toBeEnabled();
 		await typeSelect.selectOption(actionType);
 		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
@@ -1587,7 +1588,7 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
 		const typeSelect = this.page.locator("#campaign-action-type");
 		const actionOption = typeSelect.locator(`option[value="${actionType}"]`);
-		await expect(actionOption).toHaveAttribute("hidden", null);
+		await expect(actionOption).not.toHaveAttribute("hidden");
 		await expect(actionOption).toBeEnabled();
 		await typeSelect.selectOption(actionType);
 		// Re-select after the type change so the target-dependent options (active effect groups) refresh for it.
@@ -2519,12 +2520,15 @@ export class HubCampaignPage {
 		await this.page.setViewportSize({width: 1280, height: 720});
 	}
 
-	/** The raw ADR 0011 authorization envelope for a character. */
+	/**
+	 * The raw ADR 0011 authorization envelope for a character, read at the current client protocol: ADR 0023
+	 * answers an older-protocol owner/DM read of a document with named-modifier v2 history with 426.
+	 */
 	async getCharacterProjection (characterId: string): Promise<any> {
 		const response = await this.page.request.get(`/api/characters/${encodeURIComponent(characterId)}`, {
-			headers: {"x-hub-protocol-version": "3"},
+			headers: {"x-hub-protocol-version": HUB_PROTOCOL_VERSION},
 		});
-		expect(response.ok()).toBe(true);
+		expect(response.ok(), `Character read failed with HTTP ${response.status()}: ${await response.text()}`).toBe(true);
 		return (await response.json()).projection;
 	}
 
