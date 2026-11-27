@@ -93,8 +93,10 @@ version, policy bytes, and migration files; no environment variable selects a pr
 profile is protocol 5, required migration 0009, the exact D policy, and exact D migration bytes 0001-0009.
 The current A7 engineering M profile is protocol 6, required migration 0014, files 0001-0014, and migration
 0011's schema-before-use policy with its irreversible usage-marker and marker-aware rollback checks.
-Unsupported or mismatched combinations fail closed. These are test-source profiles only: the M profile does
-not select M as the release target or establish an E commit.
+The M+0015 profile is the same protocol 6 tree with required migration 0015, files and policy keys 0001-0015,
+and migration 0015's provider-label consent expansion declared `previousAppCompatible: false` (ADR 0022).
+Unsupported or mismatched combinations fail closed. These are test-source profiles only: the M and M+0015
+profiles do not select a release target, approve migration 0015 or establish an E commit.
 The M-only marker checker, its npm command, and migration-0010-through-0014 rollback examples in `rollback.md`
 are for a later M/qualified-image context; they are not available in E's inherited D package.
 

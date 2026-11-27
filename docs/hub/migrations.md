@@ -170,8 +170,8 @@ rollback marker semantics. Migration 0013 replaces only the validator function; 
 Migration 0014 is an additive, previous-application-compatible index-only expansion. Predecessor applications
 retain the same read/write shapes and can leave the indexes in place on application rollback. It does not
 override migration 0011's schema-before-use restriction or permit pre-0011 rollback after first use.
-The disposable PostgreSQL stack applies 0001-0014, grants the
-runtime role, boots the production image against required version 0014, and runs semantic role/replay/
+The disposable PostgreSQL stack applies every checked-in migration (0001-0015 in the current source), grants the
+runtime role, boots the production image against the source's required version (0015), and runs semantic role/replay/
 source-cost atomicity/concurrency/expiry/lifecycle persistence checks.
 
 A2's immutable migration 0010 (`0010_source_cost_binding_identity.sql`) precedes ADR 0020's additive
