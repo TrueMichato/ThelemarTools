@@ -1,4 +1,5 @@
 import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
+import {getCampaignSettingsOverlayFromRulesVersion} from "../hub/hub-campaign-rule-evaluator.js";
 
 const DM_ROLES = new Set(["dm", "co_dm"]);
 const DEFAULT_STALE_AFTER_MS = 30_000;
@@ -76,6 +77,8 @@ export class DmScreenHubController {
 			linkedCharacterCount: 0,
 			lastSyncedAt: null,
 			message: null,
+			// `applied` | `local` | `unavailable` (campaign rules exist but this client cannot apply them).
+			rules: null,
 		};
 		this._render();
 	}
@@ -214,6 +217,7 @@ export class DmScreenHubController {
 		this._campaignContextRefreshGeneration++;
 		this._pendingCampaignContextRefresh = null;
 		this._isCampaignContextCleared = false;
+		this._state.rules = null;
 		this._board = null;
 	}
 
@@ -566,11 +570,19 @@ export class DmScreenHubController {
 					...(isRulesVersionPinned ? {rulesVersionId: expectedRulesVersionId} : {}),
 					...(isBrewBundleVersionPinned ? {brewBundleVersionId: expectedBrewBundleVersionId} : {}),
 				};
+				if (isRulesVersionMismatch) this._setRulesState("unavailable");
 				return false;
 			}
-			if (context?.rulesVersion?.ruleDecision?.blocking) {
+			// Fail closed like the Character Sheet: a blocked decision, or rules this client cannot turn
+			// into a closed overlay (newer envelope, missing decision), must not leave the Party Tracker
+			// silently computing with the DM's local settings.
+			if (
+				context?.rulesVersion?.ruleDecision?.blocking
+				|| (context?.rulesVersion && !getCampaignSettingsOverlayFromRulesVersion(context.rulesVersion))
+			) {
 				this._clearCampaignContext();
 				this._pendingCampaignContextRefresh = null;
+				this._setRulesState("unavailable");
 				return false;
 			}
 			if (this._campaign) {
@@ -580,6 +592,7 @@ export class DmScreenHubController {
 			this._board.setHubCampaignContext?.(context);
 			this._isCampaignContextCleared = false;
 			this._pendingCampaignContextRefresh = null;
+			this._setRulesState(context?.rulesVersion ? "applied" : "local");
 			return true;
 		} catch {
 			if (generation === this._campaignContextRefreshGeneration) {
@@ -589,10 +602,18 @@ export class DmScreenHubController {
 						...(isRulesVersionPinned ? {rulesVersionId: expectedRulesVersionId} : {}),
 						...(isBrewBundleVersionPinned ? {brewBundleVersionId: expectedBrewBundleVersionId} : {}),
 					};
+					this._setRulesState("unavailable");
 				}
 			}
 			return false;
 		}
+	}
+
+	_setRulesState (rules) {
+		if (this._state.rules === rules) return;
+		this._state.rules = rules;
+		this._publishBoardStatus();
+		this._render();
 	}
 
 	_clearCampaignContext () {
@@ -834,6 +855,12 @@ export class DmScreenHubController {
 			workspace.className = `dm-hub__status-pill dm-hub__status-pill--workspace-${this._state.workspace}`;
 			workspace.textContent = this._getWorkspaceText();
 			status.append(sync, workspace);
+			if (this._state.rules === "unavailable") {
+				const rules = this._document.createElement("span");
+				rules.className = "dm-hub__status-pill dm-hub__status-pill--rules-unavailable";
+				rules.textContent = "Campaign rules unavailable \u2014 refresh or update this page";
+				status.append(rules);
+			}
 		} else {
 			const access = this._document.createElement("span");
 			access.className = "dm-hub__status-pill dm-hub__status-pill--blocked";
