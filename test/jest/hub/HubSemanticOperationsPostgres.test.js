@@ -2769,6 +2769,99 @@ describePostgres("Campaign Hub semantic operations (real PostgreSQL)", () => {
 		});
 	});
 
+	test("publishes live protocol-7 operation events to the owner and DMs but never to a peer", async () => {
+		campaign = (await store.pCreateCampaign({
+			accountId: dm.id,
+			name: `Owner fanout PostgreSQL ${crypto.randomUUID()}`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		coDmMembership = await pJoinCampaign({account: coDm, role: "co_dm"});
+		const targetMembership = await pJoinCampaign({account: targetOwner});
+		const peerMembership = await pJoinCampaign({account: sourceOwner});
+		const ownedTarget = (await store.pCreateCharacter({
+			accountId: targetOwner.id,
+			campaignId: campaign.id,
+			data: {...getCharacterData({name: "Owner fanout target"}), ...DERIVED_HP_DATA, conditions: []},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const realtime = new HubRealtime({store});
+		const connect = ({account, session, membership, role}) => {
+			const socket = new RealtimeTestSocket();
+			realtime.addConnection({
+				socket,
+				account: {id: account.id, displayName: account.displayName},
+				session: {id: session.id},
+				membership: {id: membership.id, role},
+				campaignId: campaign.id,
+				protocolVersion: "7",
+			});
+			socket.sent.length = 0;
+			return socket;
+		};
+		const ownerSocket = connect({account: targetOwner, session: targetSession, membership: targetMembership, role: "player"});
+		const peerSocket = connect({account: sourceOwner, session: sourceSession, membership: peerMembership, role: "player"});
+		const coDmSocket = connect({account: coDm, session: coDmSession, membership: coDmMembership, role: "co_dm"});
+
+		try {
+			const eventIds = [];
+			for (const operation of [
+				{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Live ward", type: "ac", value: 1}}},
+				{kind: "effect_group.apply", version: 2, arguments: {group: {kind: "spell", ref: {name: "Shield of Faith", source: "XPHB"}}, mechanicsVersion: "hub-effect-mechanics-v1"}},
+				{kind: "hp.temp_grant", version: 2, arguments: {amount: 4}},
+			]) {
+				const commandId = crypto.randomUUID();
+				const applied = await store.pCreateStructuredAction({
+					accountId: dm.id,
+					sessionId: dmSession.id,
+					campaignId: campaign.id,
+					commandId,
+					targetCharacterId: ownedTarget.id,
+					operation,
+					idempotencyKey: getIdempotency(commandId, {commandId, targetCharacterId: ownedTarget.id, operation}),
+				});
+				eventIds.push(...applied.eventIds);
+			}
+			for (const eventId of eventIds) {
+				const row = (await pool.query(`SELECT * FROM hub.domain_events WHERE id = $1`, [eventId])).rows[0];
+				await realtime.pPublishEvent({
+					id: row.id,
+					campaignId: row.campaign_id,
+					sequence: Number(row.sequence),
+					type: row.event_type,
+					actorAccountId: row.actor_account_id,
+					aggregateType: row.aggregate_type,
+					aggregateId: row.aggregate_id,
+					aggregateRevision: row.aggregate_revision == null ? null : Number(row.aggregate_revision),
+					visibility: row.visibility,
+					visibleAccountIds: row.visible_account_ids,
+					payload: row.payload,
+					createdAt: row.created_at,
+				});
+			}
+
+			const getDelivered = socket => socket.sent
+				.filter(message => message.type === "event" && message.event.type === "character.operation.applied")
+				.map(message => message.event);
+			for (const socket of [ownerSocket, coDmSocket]) {
+				expect(socket.closed).toEqual([]);
+				expect(getDelivered(socket).map(event => event.payload.operation.kind)).toEqual(["named_modifier.add", "effect_group.apply", "hp.temp_grant"]);
+				expect(getDelivered(socket).every(event => event.visibleAccountIds === null)).toBe(true);
+			}
+			expect(peerSocket.closed).toEqual([]);
+			expect(getDelivered(peerSocket)).toEqual([]);
+			expect(JSON.stringify(peerSocket.sent)).not.toContain("Live ward");
+		} finally {
+			for (const socket of [ownerSocket, peerSocket, coDmSocket]) if (socket.readyState === 1) socket.close(1000, "test complete");
+			await store.pArchiveCampaign({
+				accountId: dm.id,
+				campaignId: campaign.id,
+				idempotencyKey: crypto.randomUUID(),
+			});
+		}
+	});
+
 	test("holds named-modifier fanout authority through a concurrent co-DM demotion", async () => {
 		await pWithNamedModifierRealtimeFixture("Named modifier role race", {}, async ({fixture, scope}) =>
 			pAssertNamedModifierPublicationSerializesWith(fixture, ({campaign: targetCampaign, membership}) =>

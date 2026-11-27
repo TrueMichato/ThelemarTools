@@ -1654,6 +1654,58 @@ describe("semantic character operations", () => {
 		expect(store._events).toHaveLength(eventCountBeforeRetry);
 	});
 
+	it("publishes live protocol-7 operation events to the owner and DMs but never to a peer", async () => {
+		const {campaign, dm, coDm, source, target, characters} = await setup({targetData: DERIVED_TARGET_DATA});
+		const targetId = characters.target.id;
+		const realtime = new HubRealtime({store});
+		const connect = ({session, membership, role}) => {
+			const socket = new MemoryRealtimeSocket();
+			realtime.addConnection({
+				socket,
+				account: {id: session.account.id, displayName: session.account.displayName},
+				session: {id: getActiveMemorySessionId(session.account.id)},
+				membership: {id: membership.id, role},
+				campaignId: campaign.id,
+				protocolVersion: "7",
+			});
+			socket.sent.length = 0;
+			return socket;
+		};
+		const ownerSocket = connect({session: target.session, membership: target.membership, role: "player"});
+		const peerSocket = connect({session: source.session, membership: source.membership, role: "player"});
+		const coDmSocket = connect({session: coDm.session, membership: coDm.membership, role: "co_dm"});
+
+		const eventIds = [];
+		for (const operation of [
+			{kind: "named_modifier.add", version: 2, arguments: {modifier: {name: "Live ward", type: "ac", value: 1}}},
+			{kind: "effect_group.apply", version: 2, arguments: {group: {kind: "spell", ref: {name: "Shield of Faith", source: "XPHB"}}, mechanicsVersion: "hub-effect-mechanics-v1"}},
+			{kind: "hp.temp_grant", version: 2, arguments: {amount: 4}},
+		]) {
+			const commandId = crypto.randomUUID();
+			const response = await app.inject({
+				method: "POST",
+				url: `/api/campaigns/${campaign.id}/actions`,
+				headers: semanticHeaders(dm, commandId, "7"),
+				payload: {commandId, targetCharacterId: targetId, operation},
+			});
+			expect(response.statusCode).toBe(201);
+			eventIds.push(...response.json().eventIds);
+		}
+		for (const eventId of eventIds) await realtime.pPublishEvent(store._events.find(event => event.id === eventId));
+
+		const getDelivered = socket => socket.sent
+			.filter(message => message.type === "event" && message.event.type === "character.operation.applied")
+			.map(message => message.event);
+		for (const socket of [ownerSocket, coDmSocket]) {
+			expect(socket.closed).toEqual([]);
+			expect(getDelivered(socket).map(event => event.payload.operation.kind)).toEqual(["named_modifier.add", "effect_group.apply", "hp.temp_grant"]);
+			expect(getDelivered(socket).every(event => event.visibleAccountIds === null)).toBe(true);
+		}
+		expect(peerSocket.closed).toEqual([]);
+		expect(getDelivered(peerSocket)).toEqual([]);
+		expect(JSON.stringify(peerSocket.sent)).not.toContain("Live ward");
+	});
+
 	it("shapes named-modifier exact retries and event replay by current role after demotion, re-promotion, and owner removal", async () => {
 		const {campaign, dm, coDm, source, target, characters} = await setup();
 		const privateNote = "Co-DM private modifier note";

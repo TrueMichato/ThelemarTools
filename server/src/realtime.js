@@ -253,7 +253,9 @@ export class HubRealtime {
 					sessionId: connection.sessionId,
 					fnPublish: ({role}) => {
 						connection.role = role;
-						if (!canViewEvent({event: viewerEvent, accountId: connection.accountId, role})) return;
+						// Recheck the stored audience with the fresh role; the viewer copy has
+						// `visibleAccountIds` stripped, which would drop the owner's own event.
+						if (!canViewEvent({event, accountId: connection.accountId, role})) return;
 						if (!["4", "5", "6", "7"].includes(connection.protocolVersion) && requiresHubProtocol4Event(viewerEvent)) {
 							connection.socket.close(1008, "Protocol update required");
 							return;
