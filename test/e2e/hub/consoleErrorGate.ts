@@ -53,63 +53,7 @@ export const SHARED_HUB_CONSOLE_ALLOWLIST: readonly HubSharedConsoleErrorAllowan
 		message: /^(?:Failed to register a ServiceWorker .* )?An SSL certificate error occurred when fetching the script\.$/,
 		reason: "Harness noise: the disposable stack serves a self-signed certificate, so Chromium refuses to fetch the site ServiceWorker script (reported by the browser and re-logged by Workbox). Production uses a trusted certificate.",
 	},
-	{
-		// TODO(campaign-overview.spec.ts): move to a local allowHubConsoleErrors opt-in once that spec imports ./fixtures.
-		spec: "campaign-overview.spec.ts",
-		title: "campaign overview remains role-aware across responsive day and night states",
-		kind: "console",
-		message: /^Failed to load resource: the server responded with a status of 404 \((?:Not Found)?\)$/,
-		url: /\/api\/campaigns\/[^/?#]+\//,
-		reason: "Archiving the campaign deliberately invalidates authorization-scoped campaign reads that are already in flight; the spec's own collector exempts these 404s.",
-	},
-	{
-		// TODO(campaign-overview.spec.ts): move to a local allowHubConsoleErrors opt-in once that spec imports ./fixtures.
-		spec: "campaign-overview.spec.ts",
-		title: "HTTP authorization loss conceals campaign data even when realtime cannot report it",
-		kind: "console",
-		message: /^Failed to load resource: the server responded with a status of 404 \((?:Not Found)?\)$/,
-		url: /\/api\/(?:campaigns\/[^/?#]+\/[a-z-]+|characters\?campaignId=[^&#]+)$/,
-		reason: "The DM removes the player while the player's realtime socket is blocked; the player's campaign reads then return the non-enumerating 404 that proves HTTP-side concealment.",
-	},
-	// TODO(campaign-overview.spec.ts): move the entries below to local allowHubConsoleErrors opt-ins once that spec
-	// imports ./fixtures. Each mirrors a route.fulfill provocation in the named test.
-	campaignOverviewEntry("DM inspection is read-only and condition actions use the canonical picker", hubResourceFailure({
-		status: 503,
-		url: /\/(?:js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?|data\/conditionsdiseases\.json|api\/characters\/[^/?#]+|api\/campaigns\/[^/?#]+\/actions)$/,
-		reason: "The test fails the first condition-module load, condition-data load, DM projection read, and pending-action refresh with synthetic 503s to prove each recovers.",
-	})),
-	campaignOverviewEntry("DM inspection is read-only and condition actions use the canonical picker", {
-		kind: "console",
-		message: /^Effect committed but pending-action refresh failed: HubApiError: temporary pending-action refresh failure\b/,
-		url: /\/js\/hub\/hub-page\.js$/,
-		reason: "hub-page.js logs the deliberately failed pending-action refresh after a committed effect; the form status already tells the user to Refresh.",
-	}),
-	campaignOverviewEntry("DM same-tab login ignores another account's failed owner recovery and stays live", hubResourceFailure({
-		status: 503,
-		url: /\/api\/characters\/[^/?#]+$/,
-		reason: "The test fails the owner's character PATCH with a synthetic 503 to create a durable owner recovery record.",
-	})),
-	campaignOverviewEntry("DM same-tab login ignores another account's failed owner recovery and stays live", {
-		kind: "console",
-		message: /^Save error: HubApiError: \[object Object\]/,
-		url: /\/js\/charactersheet\/charactersheet\.js$/,
-		reason: "charactersheet.js logs the deliberately failed save; the synthetic body uses an object-shaped error the real BFF never sends, hence [object Object].",
-	}),
-	campaignOverviewEntry("condition catalog module retries exhaust without request storms", hubResourceFailure({
-		status: 503,
-		url: /\/js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?$/,
-		reason: "The test fails every condition-module load with a synthetic 503 to prove retries stop at the budget.",
-	})),
-	campaignOverviewEntry("peer shared profiles render as visible native disclosures", hubResourceFailure({
-		status: 503,
-		url: /\/api\/campaigns\/[^/?#]+\/snapshot$/,
-		reason: "The test fails a snapshot refresh with a synthetic 503 to prove the stale-profile guard.",
-	})),
 ]);
-
-function campaignOverviewEntry (title: string, allowance: HubConsoleErrorAllowance): HubSharedConsoleErrorAllowance {
-	return {...allowance, spec: "campaign-overview.spec.ts", title};
-}
 
 const WILDCARD_PROBES = ["", "hub-console-error-gate::unrelated-wildcard-probe"];
 const HUB_GATE_TITLE = "Unexpected browser console errors. If an error is deliberately provoked, opt in locally with allowHubConsoleErrors({kind, message, url, reason}); otherwise fix the page";

@@ -762,8 +762,8 @@ the helper, so every caller is covered. Allowances are checked at teardown, so p
 matter. Every allowance needs a reason and is scoped to the test that registered it. Patterns that match an empty
 or arbitrary string (`/.*/`, `/.+/`, `/[\s\S]*/`) are rejected; scope `message` exactly and add `url`, ideally
 for the one endpoint provoked. `SHARED_HUB_CONSOLE_ALLOWLIST` in `test/e2e/hub/consoleErrorGate.ts` holds only
-harness noise (the self-signed-certificate ServiceWorker registration failure) and entries scoped to one spec and
-test title for specs that cannot yet opt in locally, each with a reason and a `TODO(<spec>)`.
+harness noise (the self-signed-certificate ServiceWorker registration failure). `HubE2eSpecContract.test.js`
+fails any spec under `test/e2e/hub/` that imports `test` or `expect` from `@playwright/test` instead of `./fixtures`.
 
 ## Test data rules
 
