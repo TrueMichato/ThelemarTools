@@ -146,7 +146,7 @@ targets each produce one target leg.
 ```mermaid
 stateDiagram-v2
   [*] --> collecting_responses: proposal + fixed target legs
-  collecting_responses --> awaiting_source_selection: every leg terminal or collection closes
+  collecting_responses --> awaiting_source_selection: every leg terminal, collection closes, or source finalizes after one approval
   collecting_responses --> cancelled: source-side lifecycle/cancel
   collecting_responses --> expired: operation TTL
   awaiting_source_selection --> applied: exact non-empty approved subset commits
@@ -175,6 +175,25 @@ evaluates elapsed pending legs inline, writes their `expired` responses in ordin
 all legs are terminal. A bounded maintenance sweep and bounded lazy sweep use the same parent-first transition.
 Response expiry does not consume cost or expire the whole operation.
 
+**Early source close (amendment, 2026-10).** `collection_closes_at` is the latest moment collection can stay open,
+not the earliest moment the source may act. While the parent is `collecting_responses` and at least one leg is
+`approved` or `approved_by_source`, the source owner may finalize immediately. Under the same parent lock, that
+finalization first closes collection with exactly the deadline transition: every still-pending leg becomes
+`expired` (null actor, ordinal order) and the parent moves to `awaiting_source_selection` with its `ready_at` and
+`character.multi_operation.ready` event; then ordinary selection validation and finalization run. Every effect
+of the early close is part of the finalization transaction, so a rejected selection (for example a submitted
+pending leg returning `FINALIZATION_SELECTION_INVALID`) rolls the close back and leaves collection open. With no
+approved leg the parent keeps collecting and finalization returns `COLLECTION_NOT_READY` without evidence.
+`capabilities.canFinalize` advertises the same predicate to the source. A later response to an early-closed
+invitation sees the ordinary `expired` outcome. No new state, event type, column, migration, or protocol is
+involved: the transitions are those the deadline sweep already writes and migration 0013's lifecycle validator
+already accepts.
+
+This exists because a single owner who never answers otherwise blocked every other approved recipient, including
+the caster's own source-owned leg, for the full collection window; in production the caster gave up and nothing
+was healed. Waiting remains the source's choice: an owner who answers before the source finalizes is still
+included.
+
 The live parent states are exactly `collecting_responses` and `awaiting_source_selection`.
 
 Maintenance processes at most 100 parents per run. Each short transaction selects exactly one due parent with
@@ -198,7 +217,8 @@ Source-owned legs do not create a separate response command. Source finalization
 source-owned leg and explicit decline for every deselected source-owned leg. This supersedes ADR 0012's separate
 self-target approval requirement only for this contract.
 
-Finalization is source-owner authority and is allowed only after collection closes and before operation expiry.
+Finalization is source-owner authority and is allowed after collection closes, or earlier once at least one leg is
+approved (which closes collection as described under *Early source close*), and before operation expiry.
 The body contains the exact ordered list of selected invitation ids. The selected set must be unique, belong to
 the immutable operation, be approved at lock time, and remain current/authorized. The server never silently
 drops a submitted leg. If any submitted leg is rejected, expired, revoked, declined, moved, archived,
@@ -297,6 +317,7 @@ candidate detection. It performs no `FOR UPDATE`, creates no schema, and is not 
 | Two responses for one invitation | First child-row lock commit | Exact retry replays; changed command returns stored terminal state/error | No latest-click overwrite |
 | Response vs collection expiry | First parent/child lock before DB deadline | Expiry wins after deadline; late response sees `expired` | Pending visible card is replaced from authority |
 | Finalize vs late response | Finalize expires pending legs inline then validates | Late response either won first or sees terminal leg | No inferred approval |
+| Early finalize while an owner is silent | Source finalize after one approval, under the parent lock | Silent leg becomes `expired`; a later response sees `expired`; a rejected selection rolls the close back | One ready event then the finalize outcome; one cost only on apply |
 | Target move/removal/archive | Parent-first lifecycle transaction | Leg becomes `revoked`; operation survives if approved legs remain | Hidden label removed; neutral unavailable ordinal remains |
 | Source lifecycle loss | Parent-first lifecycle transaction | Whole operation cancels | All private UI concealed before stale callback |
 | Source cost spent/restored | First bound-resource mutation trips ABA fence | Finalization terminally fails; restoration does not revive | No target legs/events |
@@ -641,3 +662,9 @@ pre-0011 target is blocked whenever the usage marker exists, regardless of curre
   `allowTargetNoOp=true` multi-target healing templates receive the exception.
 - **DM approval for another owner:** removes independent consent.
 - **Browser applicability checks:** stale private browser state is not authority.
+- **Auto-finalize when the last owner answers:** the source's explicit ordered selection is both its consent for
+  source-owned legs and the single cost event. Applying without that command would spend a slot the source never
+  confirmed at that moment and remove the chance to deselect, so the source still applies explicitly; the Sheet
+  makes that step prominent instead.
+- **Block the source until every owner answers or the window ends:** one silent owner withheld healing from every
+  consenting recipient for ten minutes (production r13); early source close replaces it.

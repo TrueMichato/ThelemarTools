@@ -44,7 +44,7 @@ visibility is not authorization.
 | Create protocol-6 multi-target proposal | No; use player-owned source authority | No; use player-owned source authority | Own active source and 1-8 active player-owned targets | No |
 | Approve multi-target invitation | No for another owner; own player leg only | No for another owner; own player leg only | Pinned target owner for that invitation only | No |
 | Reject/revoke multi-target invitation | Yes | Yes | Pinned target owner only | No |
-| Finalize exact multi-target subset | No for another source | No for another source | Original source owner only, after collection is terminal | No |
+| Finalize exact multi-target subset | No for another source | No for another source | Original source owner only, after collection is terminal or once any leg is approved (closes collection early) | No |
 | Cancel live multi-target collection | Yes | Yes | Original source owner only | No |
 | Read multi-target detail/inbox/outgoing | Bounded management projection | Bounded management projection | Own source collection or own target invitations only | No |
 | Grant XP or award one item batch to eligible campaign characters | Yes | Yes | No | No |

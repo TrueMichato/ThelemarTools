@@ -30,6 +30,11 @@ subset. During recoverable campaign-authority fencing, supported MHW remains blo
 metadata is absent; it must not silently become a local cast. PHB HW scales by one d4/slot, XPHB HW by two; PHB MHW starts at one d4 and XPHB at two, both adding only
 one d4 per slot above third.
 
+Casting MHW only sends requests: nothing heals and no slot is spent until the caster applies the selected subset
+from the "Your campaign requests" card. That card becomes actionable as soon as any recipient approves (including
+the caster's own character); applying then skips owners who have not answered (their invitations expire). The
+Sheet does not auto-apply — the explicit apply is the caster's consent and the single cost event.
+
 Current 60-foot range/distance, actual caster sight, bonus-action/verbal eligibility and PHB undead/construct
 applicability are **table-adjudicated, not server-enforced**. The picker and both consent/status workflows say so;
 sharing and consent do not prove game-rule eligibility. The separately authorized A5-only convention floors
