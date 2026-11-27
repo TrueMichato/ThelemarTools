@@ -1,4 +1,4 @@
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test} from "./fixtures";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 /**
@@ -25,20 +25,13 @@ test.describe("Campaign Hub campaign content management", () => {
 		if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	});
 
-	const watchErrors = (page: Page, pageErrors: string[]) => {
-		page.on("pageerror", error => pageErrors.push(error.message));
-	};
-
 	test("a DM publishes, removes, and re-activates campaign homebrew while players see it read-only and are sent to it on rejection", async ({browser}) => {
 		test.setTimeout(300_000);
 		const dmContext = await browser.newContext(contextOptions);
 		const playerContext = await browser.newContext(contextOptions);
-		const pageErrors: string[] = [];
 		try {
 			const dm = new HubCampaignPage(await dmContext.newPage());
 			const player = new HubCampaignPage(await playerContext.newPage());
-			watchErrors(dm.page, pageErrors);
-			watchErrors(player.page, pageErrors);
 			await dm.signInSynthetic({providerSubject: "content-panel-dm", displayName: "Content Panel DM", secret: secret!});
 			await player.signInSynthetic({providerSubject: "content-panel-player", displayName: "Content Panel Player", secret: secret!});
 			const campaignId = await dm.createCampaign("Lantern Road Content");
@@ -104,7 +97,6 @@ test.describe("Campaign Hub campaign content management", () => {
 				versions: ["Version 1 · Active"],
 			});
 			await player.createCharacter({campaignId, name: "Second Lantern Traveller", race: lanternRace});
-			expect(pageErrors).toEqual([]);
 		} finally {
 			await dmContext.close();
 			await playerContext.close();
@@ -114,10 +106,8 @@ test.describe("Campaign Hub campaign content management", () => {
 	test("a DM reviews browser homebrew and publishes only the selected sources, leaving personal homebrew unchanged", async ({browser}) => {
 		test.setTimeout(240_000);
 		const context = await browser.newContext(contextOptions);
-		const pageErrors: string[] = [];
 		try {
 			const dm = new HubCampaignPage(await context.newPage());
-			watchErrors(dm.page, pageErrors);
 			await dm.signInSynthetic({providerSubject: "content-picker-dm", displayName: "Content Picker DM", secret: secret!});
 			const campaignId = await dm.createCampaign("Ember Archive Content");
 			await dm.publishDefaultCampaignRulesViaApi(campaignId);
@@ -153,7 +143,6 @@ test.describe("Campaign Hub campaign content management", () => {
 			});
 			await dm.createCharacter({campaignId, name: "Ember Archivist", race: {name: EMBER.race, source: EMBER.source}});
 			expect(await dm.getBrowserHomebrew()).toEqual(browserBrew);
-			expect(pageErrors).toEqual([]);
 		} finally {
 			await context.close();
 		}

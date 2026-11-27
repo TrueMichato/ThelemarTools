@@ -734,6 +734,37 @@ proposals in two different campaigns for slot five under the seed-10 source-acco
 one committed winner, one stable `COLLECTION_LIMIT_REACHED` loser, no deadlock, and no loser parent, target-child,
 audit, domain-event, outbox, semantic-command, or receipt evidence.
 
+## Browser console-error gate
+
+Every Hub Playwright spec imports `test` and `expect` from `test/e2e/hub/fixtures.ts`, not from
+`@playwright/test` (type-only imports may stay). Its auto fixture watches every context and page the test opens
+— `browser.newContext()`, `browser.newPage()`, the built-in `context`/`page`, and popups — and fails the test at
+teardown on any uncaught page error (`pageerror`) or `console.error` message that is not allowed. The Hub page
+objects also watch their pages, so a spec still importing `@playwright/test` records a soft failure when a
+watched page closes.
+
+Fix the page rather than allowing an error. When a spec deliberately provokes one — typically Chromium's
+`Failed to load resource: the server responded with a status of 409 (Conflict)` console error for a 4xx/5xx it
+requested on purpose, or `Failed to load resource: net::ERR_INTERNET_DISCONNECTED` while offline — opt in locally
+inside that test. `hubResourceFailure` and `hubNetworkFailure` build those exact messages (including Chromium's
+empty HTTP/2 status text, `status of 409 ()`):
+
+```ts
+allowHubConsoleErrors(hubResourceFailure({
+	status: 409,
+	url: new RegExp(`/api/characters/${characterId}/lease$`),
+	reason: "The second device saves while the first holds the lease, so the BFF answers 409.",
+}));
+```
+
+A page-object helper that provokes the error itself (a synthetic 503, `setOffline`, a stale publish) opts in inside
+the helper, so every caller is covered. Allowances are checked at teardown, so placement within the test does not
+matter. Every allowance needs a reason and is scoped to the test that registered it. Patterns that match an empty
+or arbitrary string (`/.*/`, `/.+/`, `/[\s\S]*/`) are rejected; scope `message` exactly and add `url`, ideally
+for the one endpoint provoked. `SHARED_HUB_CONSOLE_ALLOWLIST` in `test/e2e/hub/consoleErrorGate.ts` holds only
+harness noise (the self-signed-certificate ServiceWorker registration failure) and entries scoped to one spec and
+test title for specs that cannot yet opt in locally, each with a reason and a `TODO(<spec>)`.
+
 ## Test data rules
 
 - Never use a real OAuth token, invite token, database URL, or private character in fixtures.

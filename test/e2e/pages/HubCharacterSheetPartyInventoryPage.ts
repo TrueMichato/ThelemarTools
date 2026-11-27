@@ -1,4 +1,5 @@
 import {expect, Page, Request, Route} from "@playwright/test";
+import {allowHubConsoleErrors, hubResourceFailure} from "../hub/consoleErrorGate";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {HubCampaignPage} from "./HubCampaignPage";
 
@@ -131,6 +132,11 @@ export class HubCharacterSheetPartyInventoryPage {
 				body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}}),
 			});
 		};
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: new RegExp(`/api/campaigns/${campaignId}/party-inventory$`),
+			reason: "openOwnedCharacterWithRetry fails party-stash reads with a synthetic 503 until the manual retry is admitted.",
+		}));
 		this.page.on("request", onRequest);
 		await this.page.route(matcher, handler);
 		try {

@@ -1,4 +1,5 @@
-import {expect, test, type Page} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import type {Page} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 const providers = [
@@ -15,6 +16,25 @@ async function getAccountSessions (page: Page) {
 		isCurrent: boolean;
 		revokedAt: string | null;
 	}>;
+}
+
+// Finding: the operator panel (js/hub/hub-page.js pInitOperatorPanel) always probes the roster and learns from the
+// 403 REAUTHENTICATION_REQUIRED that it must ask for reauthentication, because the session does not expose
+// reauthentication freshness. Avoiding the probe needs a server API change, so operator page loads opt in here.
+function allowOperatorRosterReauthenticationProbe (): void {
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 403,
+		url: /\/api\/operator\/accounts$/,
+		reason: "The operator panel probes the roster before reauthentication and renders the 403 REAUTHENTICATION_REQUIRED as a Reauthenticate prompt.",
+	}));
+}
+
+function allowStaleReauthenticationRejection (path: RegExp, action: string): void {
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 403,
+		url: path,
+		reason: `The test ${action} without fresh reauthentication on purpose; the BFF answers 403 REAUTHENTICATION_REQUIRED and the page prompts to reauthenticate.`,
+	}));
 }
 
 async function pPostCampaignWithRateBudget (page: Page, name: string) {
@@ -35,6 +55,11 @@ async function pPostCampaignWithRateBudget (page: Page, name: string) {
 	}, {name, idempotencyKey});
 	const first = await pPost();
 	if (first.status !== 429) return first;
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 429,
+		url: /\/api\/campaigns$/,
+		reason: "The suite creates many campaigns quickly; this helper absorbs the creation rate limit by waiting Retry-After and resubmitting.",
+	}));
 	const seconds = Number(first.retryAfter);
 	if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) {
 		throw new Error(`Campaign creation returned an invalid Retry-After value: ${first.retryAfter || "<missing>"}.`);
@@ -114,6 +139,7 @@ test("operator reauthentication grants and revokes campaign creation through the
 			grantCampaignCreate: false,
 		});
 
+		allowOperatorRosterReauthenticationProbe();
 		await page.goto("/hub.html");
 		await page.getByRole("link", {name: "Sign in with GitHub"}).click();
 		await page.waitForURL(/\/hub\.html$/);
@@ -158,6 +184,11 @@ test("operator reauthentication grants and revokes campaign creation through the
 		await targetRow.getByRole("button", {name: "Revoke creator"}).click();
 		await expect(targetRow.getByRole("button", {name: "Grant creator"})).toBeVisible();
 
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 403,
+			url: /\/api\/campaigns$/,
+			reason: "After the operator revokes creator access, the test posts a campaign on purpose to prove the BFF answers 403 CAMPAIGN_CREATE_NOT_ENTITLED.",
+		}));
 		const denied = await pPostCampaignWithRateBudget(targetPage, "Denied Campaign");
 		expect({status: denied.status, body: denied.body}).toEqual({
 			status: 403,
@@ -171,6 +202,7 @@ test("operator reauthentication grants and revokes campaign creation through the
 
 for (const provider of providers.filter(({slug}) => slug !== "google")) {
 	test(`${provider.label} sign-in uses the durable provider registry through the real stack`, async ({page}) => {
+		if (provider.slug === "github") allowOperatorRosterReauthenticationProbe();
 		const returnPath = `/hub.html?provider=${provider.slug}#auth-return`;
 		await page.goto(returnPath);
 		const link = page.getByRole("link", {name: `Sign in with ${provider.label}`});
@@ -211,6 +243,7 @@ for (const isUnavailable of [false, true]) {
 	test(`account actions wait for their handlers while device rendering is ${isUnavailable ? "unavailable" : "delayed"}`, async ({page}) => {
 		const hub = new HubCampaignPage(page);
 		const rendering = await hub.holdAccountSessionRendering({isUnavailable});
+		allowStaleReauthenticationRejection(/\/api\/account\/deletion\/request$/, "requests account deletion");
 		try {
 			await page.goto("/hub.html");
 			await page.getByRole("link", {name: "Sign in with Discord"}).click();
@@ -239,6 +272,7 @@ test("ordinary accounts reauthenticate before requesting deletion", async ({page
 
 	page.on("dialog", dialog => dialog.accept("DELETE"));
 	const sessionsBeforeReauthentication = await getAccountSessions(page);
+	allowStaleReauthenticationRejection(/\/api\/account\/deletion\/request$/, "requests account deletion");
 	await page.locator("#hub-request-deletion").click();
 	await expect(page.locator("#hub-account-reauth")).toBeVisible();
 	await page.getByRole("button", {name: "Reauthenticate with Discord"}).click();
@@ -264,6 +298,8 @@ test("links a new provider to the same account, signs in through it, then unlink
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	const linkedGoogleSubject = `google-linked-${Date.now()}`;
+	allowOperatorRosterReauthenticationProbe();
+	allowStaleReauthenticationRejection(/\/api\/account\/identities\/google\/link-intents$/, "starts linking Google");
 	await page.goto("/hub.html");
 	await page.getByRole("link", {name: "Sign in with GitHub"}).click();
 	await page.waitForURL(/\/hub\.html$/);
@@ -387,6 +423,11 @@ test("session expiry offers only currently available sign-in providers", async (
 				status: provider.slug === "github" ? "configuration_error" : "available",
 			})),
 		}),
+	}));
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 401,
+		url: new RegExp(`/api/campaigns/${campaignId}/invites$`),
+		reason: "The test answers the invite POST with a synthetic 401 AUTH_REQUIRED to simulate session expiry.",
 	}));
 	await page.route(`**/api/campaigns/${campaignId}/invites`, route => {
 		if (route.request().method() !== "POST") return route.continue();

@@ -1,4 +1,4 @@
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test} from "./fixtures";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 /**
@@ -18,19 +18,13 @@ test.describe("Campaign Hub character creation in the campaign", () => {
 		if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	});
 
-	const watchErrors = (page: Page, pageErrors: string[]) => {
-		page.on("pageerror", error => pageErrors.push(error.message));
-	};
-
 	test("a player creates a policy-compliant character in the campaign, keeps a labelled local backup, and the DM sees it", async ({browser}) => {
 		test.setTimeout(300_000);
 		const dmContext = await browser.newContext(contextOptions);
 		const playerContext = await browser.newContext(contextOptions);
-		const pageErrors: string[] = [];
 		try {
 			const dm = new HubCampaignPage(await dmContext.newPage());
 			const player = new HubCampaignPage(await playerContext.newPage());
-			watchErrors(player.page, pageErrors);
 			await dm.signInSynthetic({providerSubject: "create-in-campaign-dm", displayName: "Create In Campaign DM", secret: secret!});
 			await player.signInSynthetic({providerSubject: "create-in-campaign-player", displayName: "Ilsa Brightwater", secret: secret!});
 			const campaignName = "Lantern Road Onboarding";
@@ -68,7 +62,6 @@ test.describe("Campaign Hub character creation in the campaign", () => {
 			await player.openLocalCharacterCopyPicker();
 			await expect(player.page.locator("#campaign-upload-local-select option", {hasText: `Backup of ${name} (${campaignName})`}))
 				.toHaveCount(1);
-			expect(pageErrors).toEqual([]);
 		} finally {
 			await dmContext.close();
 			await playerContext.close();

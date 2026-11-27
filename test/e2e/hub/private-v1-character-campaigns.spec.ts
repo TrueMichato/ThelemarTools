@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 import {createCharacterViaWizard, PRESET_FIGHTER} from "../utils/characterBuilder";
 
@@ -46,11 +47,13 @@ test("Builder adopts the canonical cloud character through a failed roster refre
 			await route.continue();
 		});
 		const missingCharacterReads: string[] = [];
-		const browserErrors: string[] = [];
-		const failedApiResponses: string[] = [];
-		hub.page.on("console", message => {
-			if (message.type() === "error") browserErrors.push(message.text());
+		allowHubConsoleErrors({
+			kind: "console",
+			message: /^Failed to load resource: the server responded with a status of 503 \((?:Service Unavailable)?\)$/,
+			url: /\/api\/characters(?:\?[^/]*)?$/,
+			reason: "The spec fulfills the first roster refresh after create with a synthetic 503 to prove canonical adoption.",
 		});
+		const failedApiResponses: string[] = [];
 		hub.page.on("response", response => {
 			const url = new URL(response.url());
 			if (url.pathname.startsWith("/api/") && response.status() >= 400) {
@@ -79,23 +82,16 @@ test("Builder adopts the canonical cloud character through a failed roster refre
 				options: [...(select?.options || [])].map(option => ({value: option.value, text: option.textContent})),
 			};
 		});
-		const unexpectedBrowserErrors = browserErrors.filter(message =>
-			!/^Failed to register a ServiceWorker .* An SSL certificate error occurred when fetching the script\.$/.test(message),
-		).filter(message =>
-			message !== "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
-		);
 		const unexpectedFailedApiResponses = failedApiResponses.filter(response =>
 			response !== "503 GET /api/characters",
 		);
 		expect({
 			hubCampaignId: active.hubCampaignId,
 			repositoryCampaignId: active.repositoryCampaignId,
-			browserErrors: unexpectedBrowserErrors,
 			failedApiResponses: unexpectedFailedApiResponses,
 		}).toEqual({
 			hubCampaignId: campaignId,
 			repositoryCampaignId: campaignId,
-			browserErrors: [],
 			failedApiResponses: [],
 		});
 		expect(active.characterId).toMatch(/^[0-9a-f-]{36}$/);
@@ -258,6 +254,11 @@ test("stale move completion cannot detach the selected character and terminal de
 			};
 		});
 		const failedLoadPattern = new RegExp(`/api/characters/${selectedCharacter.id}(?:\\?|$)`);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: new RegExp(`/api/characters/${selectedCharacter.id}$`),
+			reason: "The spec fulfills the selected character load with a synthetic 503 to prove the sheet keeps the current character.",
+		}));
 		await player.page.route(failedLoadPattern, async route => {
 			await route.fulfill({
 				status: 503,
@@ -362,6 +363,11 @@ test("stale move completion cannot detach the selected character and terminal de
 			.toBe(selectedCharacter.id);
 		await player.page.evaluate(() => (globalThis as any).charSheet._detachHubRealtime());
 		await otherDevice.deleteCharacterViaApi(selectedCharacter.id);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 404,
+			url: new RegExp(`/api/characters/${selectedCharacter.id}$`),
+			reason: "Another device deletes the open character on purpose; the sheet's terminal delete/read then gets 404 CHARACTER_NOT_FOUND.",
+		}));
 		const deleteOutcome = await player.page.evaluate(async () => {
 			const sheet = (globalThis as any).charSheet;
 			const preCallCharacterId = sheet._currentCharacterId;
