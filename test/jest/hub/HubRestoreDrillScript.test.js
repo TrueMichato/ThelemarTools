@@ -8,7 +8,10 @@ const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const scriptPath = path.join(repoRoot, "deploy/hub/restore-drill.sh");
 const script = fs.readFileSync(scriptPath, "utf8");
 const lines = script.split("\n");
-const PHASES = ["preflight", "import", "validate", "harness", "playwright-passed", "rollback", "mw-expose", "mw-close", "cleanup", "monitor", "status"];
+const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, "server/src/restore-drill-targets.json"), "utf8"));
+const R13 = "hub-staging-2026-11-27-r13";
+const R11F = "hub-staging-2026-10-12-r11f";
+const PHASES = ["target", "preflight", "import", "validate", "harness", "playwright-passed", "rollback", "mw-expose", "mw-close", "cleanup", "monitor", "status"];
 
 // A body runs to the next function or section divider; heredocs inside a body may contain a bare `}`.
 function getFunctionBody (name) {
@@ -21,7 +24,7 @@ function getFunctionBody (name) {
 
 // Runs the script with a stub `docker` first on PATH and an empty HOME, so a regression that reaches Docker
 // or writes drill state is observable instead of touching the host.
-function runScript (args) {
+function runScript (args, extraEnv = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-script-"));
 	const binDir = path.join(dir, "bin");
 	const homeDir = path.join(dir, "home");
@@ -32,7 +35,7 @@ function runScript (args) {
 	try {
 		const result = spawnSync("bash", [scriptPath, ...args], {
 			encoding: "utf8",
-			env: {PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C"},
+			env: {PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C", ...extraEnv},
 		});
 		return {
 			...result,
@@ -140,5 +143,65 @@ describe("Campaign Hub restore-drill operator script", () => {
 			expect(hm).toBeGreaterThanOrEqual(from);
 			expect(hm).toBeLessThan(to);
 		}
+	});
+	it("defaults to the reviewed r13 registry target and fails closed while its image IDs are unpinned", () => {
+		expect(registry.defaultTarget).toBe(R13);
+		expect(runScript([]).stdout).toContain(R13);
+		for (const phase of ["target", "preflight"]) {
+			const result = runScript([phase]);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(`STOP: Restore drill target ${R13} has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.`);
+			expect(result.isDockerCalled).toBe(false);
+			expect(result.homeEntries).toEqual([]);
+		}
+		const target = runScript(["target"]);
+		expect(target.stdout).toContain("source f5ea711ab1a6645090e6bb431e785ce95d1475f5, protocol 6, migrations 0001..0014");
+	});
+
+	it("still resolves the fully pinned historical r11f target and rejects unknown or contradicting targets", () => {
+		const r11f = runScript(["target"], {RESTORE_DRILL_TARGET: R11F});
+		expect(r11f.status).toBe(0);
+		expect(r11f.stdout).toContain("every pin the drill and finalizer require is reviewed");
+		expect(r11f.isDockerCalled).toBe(false);
+
+		const unknown = runScript(["preflight"], {RESTORE_DRILL_TARGET: "hub-staging-2099-01-01-r99"});
+		expect(unknown.status).toBe(1);
+		expect(unknown.stderr).toContain(`Unknown restore drill target "hub-staging-2099-01-01-r99"`);
+		expect(unknown.isDockerCalled).toBe(false);
+		expect(unknown.homeEntries).toEqual([]);
+
+		const contradicted = runScript(["preflight"], {RESTORE_DRILL_TARGET: R11F, EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		expect(contradicted.status).toBe(1);
+		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
+		expect(contradicted.isDockerCalled).toBe(false);
+		expect(contradicted.homeEntries).toEqual([]);
+	});
+
+	it("takes every pin from the registry instead of hard-coding release identities", () => {
+		for (const target of registry.targets) {
+			const pins = [target.releaseSourceSha, target.migrationLedgerSha256, target.bffImageId, target.staticImageId,
+				target.previousRelease?.releaseSourceSha, target.previousRelease?.bffImageId, target.previousRelease?.staticImageId];
+			for (const pin of pins.filter(Boolean)) expect(script).not.toContain(pin.replace(/^sha256:/, ""));
+		}
+		expect(script).not.toMatch(/sha256:[0-9a-f]{64}/);
+	});
+
+	it("refuses the 0009-only migration-window phases for a later archive before touching Docker", () => {
+		for (const args of [["mw-expose"], ["mw-close", "passed"]]) {
+			const result = runScript(args);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(`is only for a 0009 archive (the 0010-0014 migration-window measurement); ${R13} restores a 0014 archive`);
+			expect(result.isDockerCalled).toBe(false);
+			expect(result.homeEntries).toEqual([]);
+		}
+		expect(getFunctionBody("phase_mw_expose")).toMatch(/^\s*require_mw_archive mw-expose\n/);
+		expect(getFunctionBody("phase_mw_close")).toMatch(/^\s*require_mw_archive mw-close\n/);
+	});
+
+	it("rolls back only to exactly known previous-release images", () => {
+		const rollback = getFunctionBody("phase_rollback");
+		expect(rollback).toContain("mark rollback unknown-prior-images");
+		expect(rollback).toContain("mark rollback missing-prior-images");
+		expect(getFunctionBody("phase_preflight")).toContain(`previous_images_preserved`);
 	});
 });

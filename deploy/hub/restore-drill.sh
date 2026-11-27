@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
 # Campaign Hub isolated restore drill (Oracle host operator script).
 #
-# Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5
-# as released in 4578c8671a7b05066fb9a19411cb8a31cdd753ef (r11f). It never writes production data: the
-# `restore_drill` freshness row is recorded only by finalize-restore-drill.mjs (backup-restore.md).
+# Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
+# reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
+# hub-staging-2026-11-27-r13). It never writes production data: the `restore_drill` freshness row is
+# recorded only by finalize-restore-drill.mjs (backup-restore.md).
 #
-# Run as `ubuntu` on the Oracle host, one phase at a time, from any directory:
+# Run as `ubuntu` on the Oracle host, one phase at a time, from a clean reviewed checkout of this script:
 #
-#   ./restore-drill.sh preflight          read-only: paths, images, network, disk/memory, newest archive; starts T0
+#   ./restore-drill.sh target             read-only: print the reviewed target pins; STOP if any pin is unreviewed
+#   ./restore-drill.sh preflight          read-only: target pins, release state, images, network, disk/memory,
+#                                         newest archive; starts T0
 #   ./restore-drill.sh import             isolated network + PG 17.6 + validation restore (no evidence URL)
-#   ./restore-drill.sh validate           ledger, constraints, counts, operator/0009 invariants, released
-#                                         migrate + grant images, auth-rollback preflight, exact r11f BFF/static
-#                                         ready as hub_runtime with test auth off
-#   ./restore-drill.sh harness            test BFF from server/test.Dockerfile on exact r11f BFF; prints the
-#                                         Mac ssh -L + Playwright commands
+#   ./restore-drill.sh validate           ledger, constraints, counts, operator/0009+ invariants, released
+#                                         migrate + grant images, auth-rollback preflight, exact target
+#                                         BFF/static ready as hub_runtime with test auth off
+#   ./restore-drill.sh harness            test BFF from server/test.Dockerfile on the exact target BFF; prints
+#                                         the Mac ssh -L + Playwright commands
 #   (Mac) run the three Playwright specs through the tunnel
 #   ./restore-drill.sh playwright-passed  record that the Mac Playwright run passed (or: playwright-failed)
-#   ./restore-drill.sh rollback           preserved r11e BFF/static authenticated reads, then back to exact r11f
-#   ./restore-drill.sh mw-expose          OPTIONAL: expose the 0009 copy on 127.0.0.1 for the 0014 measurement
+#   ./restore-drill.sh rollback           preserved previous-release BFF/static authenticated reads, then back to
+#                                         the exact target; STOPs if the previous images are not exactly known
+#   ./restore-drill.sh mw-expose          OPTIONAL, 0009-archive targets only (refused otherwise): expose the
+#                                         0009 copy on 127.0.0.1 for the 0010-0014 migration-window measurement
 #   (Mac) run the migration-window measure tool through the tunnel
-#   ./restore-drill.sh mw-close passed    OPTIONAL: remove the exposure (use `failed` if the tool failed)
+#   ./restore-drill.sh mw-close passed    OPTIONAL, 0009-archive targets only: remove the exposure (or: failed)
 #   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write private
 #                                         RTO evidence (not finalizer evidence; writes no production row)
 #   (separately approved) record freshness with finalize-restore-drill.mjs per backup-restore.md
@@ -32,30 +37,37 @@
 # place for inspection; finish with `cleanup` (the evidence then says "failed"). Do not restart the RTO
 # clock after a failure: keep the same drill id (preflight reuses an unfinished drill).
 #
-# Host defaults come from the runbooks. Every path/name below can be overridden through the environment
-# (used for the local rehearsal); overrides given at `preflight` are frozen into the drill state.
+# Target pins (source SHA, protocol, migration, ledger hash, BFF/static and previous-release image IDs) come
+# only from the reviewed registry or, for previous-release images the registry leaves unpinned, from the
+# preserved-image record release.sh wrote for the target. An environment value may restate a pin but never
+# replace or invent one. Select another reviewed target with RESTORE_DRILL_TARGET=<release-tag>. Host
+# paths/names below can be overridden through the environment (local rehearsal); `preflight` freezes them.
 set -euo pipefail
 umask 077
 
-readonly D_SHA_DEFAULT=4578c8671a7b05066fb9a19411cb8a31cdd753ef
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 cfg_defaults () {
 	HUB_ROOT="${HUB_ROOT:-/home/ubuntu/ThelemarTools}"
 	HUB_ENV_FILE="${HUB_ENV_FILE:-$HUB_ROOT/.env.hub}"
 	BACKUP_DIR="${BACKUP_DIR:-$HUB_ROOT/.hub-backups}"
 	STATE_ROOT="${STATE_ROOT:-$HOME/.local/state/thelemar-hub}"
-	RELEASE_ID="${RELEASE_ID:-20261012T104617Z-hub-staging-2026-10-12-r11f-2096971}"
-	RELEASE_STATE="${RELEASE_STATE:-$STATE_ROOT/releases/$RELEASE_ID/state.tsv}"
+	RESTORE_DRILL_TARGET="${RESTORE_DRILL_TARGET:-}"
+	RESTORE_DRILL_TARGETS_FILE="${RESTORE_DRILL_TARGETS_FILE:-$SCRIPT_DIR/../../server/src/restore-drill-targets.json}"
+	# Target identity is resolved from the registry at `preflight`; a non-empty value here must equal it.
+	RELEASE_ID="${RELEASE_ID:-}"
+	RELEASE_STATE="${RELEASE_STATE:-}"
 	EVIDENCE_DIR="${EVIDENCE_DIR:-$STATE_ROOT/recovery-evidence}"
 	COMPOSE_PROJECT="${COMPOSE_PROJECT:-thelemartools-hub}"
-	DRILL_SOURCE_SHA="${DRILL_SOURCE_SHA:-$D_SHA_DEFAULT}"
-	EXPECTED_BFF_ID="${EXPECTED_BFF_ID:-sha256:7dc84ccefba2d58f6f0dc8fc3a47551d0ba8bcd75f847b9742a90cb769aac231}"
-	EXPECTED_STATIC_ID="${EXPECTED_STATIC_ID:-sha256:6318106691636a821735b0b025478846d4fdce1827e5078ea4566dee6fdc3254}"
-	PRIOR_BFF_ID="${PRIOR_BFF_ID:-sha256:e91d37c867260701784228d415552958a6e7ccd33ba0fee4c7c0d2ba7d49793f}"
-	PRIOR_STATIC_ID="${PRIOR_STATIC_ID:-sha256:eb4bbe99212a9da0aed77b34fb2062244308c516feff5bd8f7704c6643b51da8}"
-	PRIOR_SHA="${PRIOR_SHA:-cf9b09f1a8df99e47167528aa37aa2cdfe766e9f}"
-	EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-0009}"
-	PROTOCOL_VERSION="${PROTOCOL_VERSION:-5}"
+	DRILL_SOURCE_SHA="${DRILL_SOURCE_SHA:-}"
+	EXPECTED_BFF_ID="${EXPECTED_BFF_ID:-}"
+	EXPECTED_STATIC_ID="${EXPECTED_STATIC_ID:-}"
+	PRIOR_BFF_ID="${PRIOR_BFF_ID:-}"
+	PRIOR_STATIC_ID="${PRIOR_STATIC_ID:-}"
+	PRIOR_SHA="${PRIOR_SHA:-}"
+	EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-}"
+	PROTOCOL_VERSION="${PROTOCOL_VERSION:-}"
 	DRILL_EDGE_PORT="${DRILL_EDGE_PORT:-8443}"
 	DRILL_ORIGIN_PORT="${DRILL_ORIGIN_PORT:-$DRILL_EDGE_PORT}"
 	MW_DB_PORT="${MW_DB_PORT:-55439}"
@@ -134,6 +146,125 @@ state_tsv () { awk -F '\t' -v k="$1" '$1 == k {print $2}' "$RELEASE_STATE"; }
 image_id () { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
 image_rev () { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null; }
 
+# ------------------------------------------------------------------------------- reviewed drill target
+# Reads one target from the reviewed registry (server/src/restore-drill-targets.json; the Node validator in
+# restore-drill-targets.js is authoritative, this re-checks the fields the script uses). Prints one
+# '|'-separated record; an unpinned (null) value prints as an empty field. Exit 3: unusable registry; 4: unknown.
+read_target_record () {
+	python3 - "$RESTORE_DRILL_TARGETS_FILE" "$RESTORE_DRILL_TARGET" <<'PY'
+import hashlib, json, re, sys
+path, wanted = sys.argv[1], sys.argv[2]
+try:
+	raw = open(path, "rb").read()
+	reg = json.loads(raw)
+except (OSError, ValueError) as error:
+	print(f"cannot read the restore drill target registry {path}: {error}", file=sys.stderr)
+	sys.exit(3)
+sha = re.compile(r"^[0-9a-f]{40}$")
+image = re.compile(r"^sha256:[0-9a-f]{64}$")
+def bad(message):
+	print(f"restore drill target registry {path} is invalid: {message}", file=sys.stderr)
+	sys.exit(3)
+if not isinstance(reg, dict) or reg.get("schemaVersion") != 1 or not isinstance(reg.get("targets"), list):
+	bad("expected schemaVersion 1 with a targets list")
+tag = wanted or reg.get("defaultTarget")
+if not isinstance(tag, str) or not tag:
+	bad("no defaultTarget")
+matches = [t for t in reg["targets"] if isinstance(t, dict) and t.get("releaseTag") == tag]
+if len(matches) != 1:
+	print(f'Unknown restore drill target "{tag}"; it must be a reviewed entry in server/src/restore-drill-targets.json.', file=sys.stderr)
+	sys.exit(4)
+t = matches[0]
+prev = t.get("previousRelease")
+if not isinstance(prev, dict):
+	bad(f"{tag} has no previousRelease")
+def pin(obj, key, pattern):
+	value = obj.get(key)
+	if value is None:
+		return ""
+	if not isinstance(value, str) or not pattern.fullmatch(value):
+		bad(f"{tag} {key} is malformed")
+	return value
+if not isinstance(t.get("protocolVersion"), int) or not re.fullmatch(r"\d{4}", str(t.get("requiredMigrationVersion"))):
+	bad(f"{tag} protocolVersion/requiredMigrationVersion is malformed")
+fields = [
+	tag, str(t.get("label") or tag), pin(t, "releaseSourceSha", sha), str(t["protocolVersion"]),
+	t["requiredMigrationVersion"], pin(t, "migrationLedgerSha256", re.compile(r"^[0-9a-f]{64}$")),
+	pin(t, "bffImageId", image), pin(t, "staticImageId", image),
+	str(prev.get("releaseTag") or ""), str(prev.get("label") or prev.get("releaseTag") or ""),
+	pin(prev, "releaseSourceSha", sha), pin(prev, "bffImageId", image), pin(prev, "staticImageId", image),
+	hashlib.sha256(raw).hexdigest(),
+]
+if not fields[2] or not fields[10]:
+	bad(f"{tag} has no reviewed release/previous-release source SHA")
+if any("|" in f for f in fields):
+	bad(f"{tag} contains '|'")
+print("|".join(fields))
+PY
+}
+
+# Sets T_* from the registry and stops on an unknown target or unusable registry (never on a null pin).
+resolve_target () {
+	[ -f "$RESTORE_DRILL_TARGETS_FILE" ] \
+		|| die "restore drill target registry $RESTORE_DRILL_TARGETS_FILE is missing; run this script from a clean reviewed checkout"
+	local record
+	record="$(read_target_record)" || die "no usable reviewed restore drill target (see the message above)"
+	IFS='|' read -r T_TAG T_LABEL T_SHA T_PROTOCOL T_MIGRATION T_LEDGER T_BFF T_STATIC \
+		T_PRIOR_TAG T_PRIOR_LABEL T_PRIOR_SHA T_PRIOR_BFF T_PRIOR_STATIC T_REGISTRY_SHA256 <<<"$record"
+}
+
+# A missing reviewed pin is a hard stop: these values are host-only and must land in a reviewed commit.
+require_target_pins () {
+	[ -n "$T_BFF" ] || die "Restore drill target $T_TAG has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
+	[ -n "$T_STATIC" ] || die "Restore drill target $T_TAG has no reviewed static image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
+	[ -n "$T_LEDGER" ] || die "Restore drill target $T_TAG has no reviewed migration ledger hash; recompute it from the released migration files and land a reviewed commit."
+}
+
+# An environment value may restate a reviewed pin; any difference stops the drill instead of replacing it.
+check_override () {
+	local name="$1" pinned="$2" given="$3"
+	[ -z "$given" ] || [ "$given" = "$pinned" ] \
+		|| die "$name='$given' differs from the reviewed $T_TAG value '$pinned'; remove the override"
+}
+
+# The release.sh evidence directory for the target: exactly one succeeded, non-dry-run release of the tag.
+find_release_dir () {
+	local d matches=()
+	for d in "$STATE_ROOT/releases/"*"-$T_TAG-"*; do
+		[ -f "$d/state.tsv" ] || continue
+		[ "$(awk -F '\t' '$1 == "status" {print $2}' "$d/state.tsv")" = "succeeded" ] || continue
+		[ "$(awk -F '\t' '$1 == "dry_run" {print $2}' "$d/state.tsv")" = "false" ] || continue
+		matches+=("$d")
+	done
+	[ "${#matches[@]}" = 1 ] \
+		|| die "expected exactly one succeeded release.sh state for $T_TAG under $STATE_ROOT/releases (found ${#matches[@]}); set RELEASE_ID explicitly"
+	basename "${matches[0]}"
+}
+
+phase_target () {
+	need python3
+	resolve_target
+	log "restore drill target $T_TAG ($T_LABEL) from $RESTORE_DRILL_TARGETS_FILE (sha256 $T_REGISTRY_SHA256)"
+	ok "source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION"
+	ok "migration ledger sha256 ${T_LEDGER:-<unpinned>}"
+	ok "BFF image ${T_BFF:-<unpinned>}; static image ${T_STATIC:-<unpinned>}"
+	ok "previous release $T_PRIOR_TAG ($T_PRIOR_SHA): BFF ${T_PRIOR_BFF:-<from release.sh preserved-image record>}, static ${T_PRIOR_STATIC:-<from release.sh preserved-image record>}"
+	require_target_pins
+	ok "every pin the drill and finalizer require is reviewed"
+}
+
+# The migration-window measurement migrates a 0009 copy through 0010-0014; any other archive has nothing to measure.
+require_mw_archive () {
+	local migration tag
+	if [ -n "$(current_id)" ]; then
+		load_drill; migration="$EXPECTED_MIGRATION"; tag="${RESTORE_DRILL_TARGET:-the current drill}"
+	else
+		resolve_target; migration="$T_MIGRATION"; tag="$T_TAG"
+	fi
+	[ "$migration" = "0009" ] \
+		|| die "$1 is only for a 0009 archive (the 0010-0014 migration-window measurement); $tag restores a $migration archive. Skip it and continue with '$0 cleanup'."
+}
+
 # -------------------------------------------------------------------------------------- drill state
 current_id () { [ -f "$DRILL_ROOT/current" ] && cat "$DRILL_ROOT/current" || true; }
 load_drill () {
@@ -143,6 +274,8 @@ load_drill () {
 	[ -f "$DIR/vars" ] || die "drill state $DIR/vars is missing"
 	# shellcheck disable=SC1091
 	. "$DIR/vars"
+	# Drills started before the target registry recorded no labels; they are cosmetic only.
+	RELEASE_LABEL="${RELEASE_LABEL:-release}"; PRIOR_LABEL="${PRIOR_LABEL:-previous release}"
 	names
 }
 names () {
@@ -367,6 +500,19 @@ probe_reads () {
 # =========================================================================================== phases
 phase_preflight () {
 	need docker; need git; need openssl; need python3; need curl; need awk
+	# Reviewed target pins (registry) first: an unknown target or unreviewed pin stops before any host read.
+	resolve_target
+	require_target_pins
+	check_override DRILL_SOURCE_SHA "$T_SHA" "$DRILL_SOURCE_SHA"
+	check_override EXPECTED_BFF_ID "$T_BFF" "$EXPECTED_BFF_ID"
+	check_override EXPECTED_STATIC_ID "$T_STATIC" "$EXPECTED_STATIC_ID"
+	check_override EXPECTED_MIGRATION "$T_MIGRATION" "$EXPECTED_MIGRATION"
+	check_override PROTOCOL_VERSION "$T_PROTOCOL" "$PROTOCOL_VERSION"
+	check_override PRIOR_SHA "$T_PRIOR_SHA" "$PRIOR_SHA"
+	DRILL_SOURCE_SHA="$T_SHA"; EXPECTED_BFF_ID="$T_BFF"; EXPECTED_STATIC_ID="$T_STATIC"
+	EXPECTED_MIGRATION="$T_MIGRATION"; PROTOCOL_VERSION="$T_PROTOCOL"; PRIOR_SHA="$T_PRIOR_SHA"
+	RESTORE_DRILL_TARGET="$T_TAG"; RELEASE_LABEL="$T_LABEL"; PRIOR_LABEL="$T_PRIOR_LABEL"
+	ok "target $T_TAG ($T_LABEL): source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION (registry sha256 $T_REGISTRY_SHA256)"
 	local existing; existing="$(current_id)"
 	if [ -n "$existing" ] && [ -f "$DRILL_ROOT/$existing/phases" ] \
 		&& ! grep -q '^cleanup=' "$DRILL_ROOT/$existing/phases"; then
@@ -397,11 +543,17 @@ phase_preflight () {
 		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS; do
 		printf '  env  %s=%s\n' "$k" "$(env_get "$HUB_ENV_FILE" "$k" 2>/dev/null || printf '<unset>')"
 	done
+	[ -n "$RELEASE_ID" ] || RELEASE_ID="$(find_release_dir)"
+	case "$RELEASE_ID" in *"-$T_TAG-"*) ;; *) die "RELEASE_ID $RELEASE_ID is not a release of $T_TAG" ;; esac
+	RELEASE_STATE="${RELEASE_STATE:-$STATE_ROOT/releases/$RELEASE_ID/state.tsv}"
 	[ -f "$RELEASE_STATE" ] || die "missing release state $RELEASE_STATE"
 	[ "$(file_mode "$RELEASE_STATE")" = "600" ] || die "$RELEASE_STATE must be mode 0600"
+	[ "$(state_tsv status)" = "succeeded" ] || die "release state $RELEASE_STATE is not a succeeded release"
+	[ "$(state_tsv dry_run)" = "false" ] || die "release state $RELEASE_STATE is a dry run"
+	[ "$(state_tsv requested_tag)" = "$T_TAG" ] || die "release state $RELEASE_STATE is for '$(state_tsv requested_tag)', not $T_TAG"
 	git -C "$HUB_ROOT" cat-file -e "$DRILL_SOURCE_SHA^{commit}" 2>/dev/null \
 		|| die "commit $DRILL_SOURCE_SHA is not present in $HUB_ROOT (git fetch origin first)"
-	ok "release state and source commit $DRILL_SOURCE_SHA present"
+	ok "release state $RELEASE_ID and source commit $DRILL_SOURCE_SHA present"
 
 	# Exact released images from state.tsv (never from mutable compose references).
 	local target_sha; target_sha="$(state_tsv target_sha)"
@@ -416,23 +568,50 @@ phase_preflight () {
 		fi
 		ids+=("$id")
 	done
-	[ "${ids[2]}" = "$EXPECTED_BFF_ID" ] || die "state.tsv BFF ${ids[2]} != expected $EXPECTED_BFF_ID"
-	[ "${ids[3]}" = "$EXPECTED_STATIC_ID" ] || die "state.tsv static ${ids[3]} != expected $EXPECTED_STATIC_ID"
-	ok "released images present: migrate, grant-roles, BFF, static, operations (labels = $target_sha)"
+	[ "${ids[2]}" = "$EXPECTED_BFF_ID" ] || die "state.tsv BFF ${ids[2]} != reviewed $RELEASE_LABEL pin $EXPECTED_BFF_ID"
+	[ "${ids[3]}" = "$EXPECTED_STATIC_ID" ] || die "state.tsv static ${ids[3]} != reviewed $RELEASE_LABEL pin $EXPECTED_STATIC_ID"
+	local deployed
+	deployed="$(state_tsv deployed_bff_image_id)"
+	[ "$deployed" = "$EXPECTED_BFF_ID" ] || die "state.tsv deployed_bff_image_id '$deployed' != reviewed $RELEASE_LABEL pin"
+	deployed="$(state_tsv deployed_static_image_id)"
+	[ "$deployed" = "$EXPECTED_STATIC_ID" ] || die "state.tsv deployed_static_image_id '$deployed' != reviewed $RELEASE_LABEL pin"
+	ok "released $RELEASE_LABEL images present: migrate, grant-roles, BFF, static, operations (labels = $target_sha)"
 
-	# Preserved prior application (rollback leg). Missing images block only that leg.
-	local prior_ok=yes
-	if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
-		prior_ok=no
-		warn "preserved r11e BFF/static images are NOT on this host; the rollback leg will stop and report"
-	elif [ "$(image_rev "$PRIOR_BFF_ID")" != "$PRIOR_SHA" ]; then
-		die "preserved prior BFF revision label != $PRIOR_SHA"
+	# Preserved previous application (rollback leg). Unknown or missing images block only that leg.
+	local prior_ok=yes prior_source=registry p2 p3 psha
+	p2="$(state_tsv previous_image_2_id)"; p3="$(state_tsv previous_image_3_id)"; psha="$(state_tsv previous_sha)"
+	if [ -n "$T_PRIOR_BFF" ] && [ -n "$T_PRIOR_STATIC" ]; then
+		check_override PRIOR_BFF_ID "$T_PRIOR_BFF" "$PRIOR_BFF_ID"
+		check_override PRIOR_STATIC_ID "$T_PRIOR_STATIC" "$PRIOR_STATIC_ID"
+		PRIOR_BFF_ID="$T_PRIOR_BFF"; PRIOR_STATIC_ID="$T_PRIOR_STATIC"
+		if [ -n "$p2$p3" ] && { [ "$p2" != "$PRIOR_BFF_ID" ] || [ "$p3" != "$PRIOR_STATIC_ID" ]; }; then
+			warn "state.tsv previous_image_2/3 differ from the reviewed $PRIOR_LABEL IDs; using the reviewed $PRIOR_LABEL IDs"
+		fi
 	else
-		ok "preserved prior r11e BFF/static present (BFF label $PRIOR_SHA)"
+		# No reviewed pin: accept only release.sh's own preserved-image record for exactly this previous release.
+		[ -z "$PRIOR_BFF_ID$PRIOR_STATIC_ID" ] \
+			|| die "PRIOR_BFF_ID/PRIOR_STATIC_ID cannot supply unreviewed $PRIOR_LABEL image IDs; unset them"
+		prior_source=release-state
+		local r2 r3
+		r2="$(state_tsv previous_image_2_preservation_ref)"; r3="$(state_tsv previous_image_3_preservation_ref)"
+		if [ "$psha" = "$PRIOR_SHA" ] && [ "$(state_tsv previous_images_preserved)" = "true" ] \
+			&& [ -n "$p2" ] && [ -n "$p3" ] && [ "$(image_id "$r2")" = "$p2" ] && [ "$(image_id "$r3")" = "$p3" ]; then
+			PRIOR_BFF_ID="$p2"; PRIOR_STATIC_ID="$p3"
+			ok "previous $PRIOR_LABEL images from the release.sh preserved-image record ($r2, $r3)"
+		else
+			prior_ok=no
+			warn "no exact $PRIOR_LABEL images: the registry has no pin and state.tsv does not record preserved images of previous_sha $PRIOR_SHA (got '$psha'); the rollback leg will stop and report"
+		fi
 	fi
-	local p2 p3; p2="$(state_tsv previous_image_2_id)"; p3="$(state_tsv previous_image_3_id)"
-	if [ -n "$p2$p3" ] && { [ "$p2" != "$PRIOR_BFF_ID" ] || [ "$p3" != "$PRIOR_STATIC_ID" ]; }; then
-		warn "state.tsv previous_image_2/3 differ from the expected r11e IDs; using the expected r11e IDs"
+	if [ "$prior_ok" = yes ]; then
+		if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
+			prior_ok=no
+			warn "preserved $PRIOR_LABEL BFF/static images are NOT on this host; the rollback leg will stop and report"
+		elif [ "$(image_rev "$PRIOR_BFF_ID")" != "$PRIOR_SHA" ]; then
+			die "preserved prior BFF revision label != $PRIOR_SHA"
+		else
+			ok "preserved prior $PRIOR_LABEL BFF/static present (BFF label $PRIOR_SHA)"
+		fi
 	fi
 
 	# Production DB container and private network (discovered, never hard-coded).
@@ -459,7 +638,7 @@ phase_preflight () {
 	for port in "$DRILL_EDGE_PORT" "$MW_DB_PORT"; do
 		if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "127.0.0.1:$port is already in use"; fi
 	done
-	ok "loopback ports $DRILL_EDGE_PORT (edge) and $MW_DB_PORT (optional 0014 measurement) are free"
+	ok "loopback ports $DRILL_EDGE_PORT (edge) and $MW_DB_PORT (optional 0009-archive measurement) are free"
 	local left; left="$(docker ps -a --filter "label=$LABEL_KEY" --format '{{.Names}}' | tr '\n' ' ')"
 	[ -z "$left" ] || warn "containers from an earlier drill exist: $left"
 	local disk; disk="$(df -P / | awk 'NR==2 {gsub("%", "", $5); print $5}')"
@@ -508,6 +687,7 @@ PY
 	mkdir -m 700 "$DIR" "$DIR/logs" "$DIR/tmp" "$DIR/src"
 	: >"$DIR/vars"
 	for k in HUB_ROOT HUB_ENV_FILE BACKUP_DIR STATE_ROOT RELEASE_ID RELEASE_STATE EVIDENCE_DIR COMPOSE_PROJECT \
+		RESTORE_DRILL_TARGET RESTORE_DRILL_TARGETS_FILE RELEASE_LABEL PRIOR_LABEL \
 		DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID PRIOR_BFF_ID PRIOR_STATIC_ID PRIOR_SHA \
 		EXPECTED_MIGRATION PROTOCOL_VERSION DRILL_EDGE_PORT DRILL_ORIGIN_PORT MW_DB_PORT MW_MAC_PORT \
 		EDGE_IMAGE MAX_RPO_SECONDS MAX_RTO_SECONDS DRILL_SSH_TARGET MONITOR_METRICS_URL MONITOR_CMD \
@@ -515,6 +695,8 @@ PY
 		save_var "$k" "${!k}"
 	done
 	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"
+	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
+	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
 	save_var PROD_DB "$prod_db"; save_var PROD_NETWORK "$prod_net"
 	save_var MIGRATE_IMAGE "${ids[0]}"; save_var GRANT_IMAGE "${ids[1]}"; save_var BFF_IMAGE "${ids[2]}"
@@ -564,7 +746,7 @@ phase_import () {
 	docker start --attach "$RUNNER_CT" >"$DIR/logs/import.log" 2>&1 || true
 	local rc; rc="$(docker inspect --format '{{.State.ExitCode}}' "$RUNNER_CT")"
 	save_var IMPORT_SECONDS "$(( $(now_epoch) - t_start ))"
-	# pg_restore --single-transaction commits, then either the r11f importer's evidence recording refuses
+	# pg_restore --single-transaction commits, then either an r11f-era importer's evidence recording refuses
 	# (no URL) -> exit != 0, or a current archive-import-only importer reports completedDrill:false -> exit 0.
 	if grep -q 'pg_restore exited' "$DIR/logs/import.log"; then die "pg_restore failed (see $DIR/logs/import.log)"; fi
 	if grep -q 'HUB_OPERATIONS_DATABASE_URL is required' "$DIR/logs/import.log"; then
@@ -586,7 +768,7 @@ phase_import () {
 
 phase_validate () {
 	load_drill; require_phase import ok
-	log "validate: archive, ledger, constraints, counts, invariants, released jobs, exact r11f readiness"
+	log "validate: archive, ledger, constraints, counts, invariants, released jobs, exact $RELEASE_LABEL readiness"
 	verify_source_immutable
 	verify_staged
 	ok "archive $ARCHIVE_NAME sha256 $ARCHIVE_SHA, 0600, uid $EXPECTED_ARCHIVE_OWNER, HUBENC1"
@@ -669,13 +851,13 @@ phase_validate () {
 	ok "0009 creator-backfill invariants hold (backfill rows are campaign:create; owners without one: $missing)"
 	save_var COUNT_OPERATORS "$operators"; save_var COUNT_OWNERS_MISSING_CREATE "$missing"
 
-	# Exact r11f production BFF + static behind a loopback-only edge, as hub_runtime, test auth off.
+	# Exact target production BFF + static behind a loopback-only edge, as hub_runtime, test auth off.
 	start_static "$STATIC_IMAGE"
 	start_edge; save_var EDGE_IP "$EDGE_IP"
 	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)"
 	start_bff "$BFF_IMAGE" "$DIR/bff.env"
-	wait_ready "exact r11f BFF"
-	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact r11f image"
+	wait_ready "exact $RELEASE_LABEL BFF"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
 	local runtime_conns
 	runtime_conns="$(psql_db -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'hub_runtime' AND datname = 'hub'")"
 	[ "$runtime_conns" -ge 1 ] || die "BFF is ready but has no hub_runtime connection"
@@ -688,7 +870,7 @@ phase_validate () {
 
 phase_harness () {
 	load_drill; require_phase validate ok
-	log "harness: server/test.Dockerfile on the exact r11f BFF image, loopback-only edge"
+	log "harness: server/test.Dockerfile on the exact $RELEASE_LABEL BFF image, loopback-only edge"
 	local ctx="$DIR/tmp/testbuild" base_tag="hub-restore-bffbase:$DRILL_ID"
 	rm -rf "$ctx"; mkdir -p "$ctx/server" "$ctx/test/e2e/hub"
 	cp "$DIR/src/server/test.Dockerfile" "$ctx/server/test.Dockerfile"
@@ -699,14 +881,14 @@ phase_harness () {
 		|| die "test image build failed (see $DIR/logs/testbff-build.log)"
 	untag_base
 	rm -rf "$ctx"
-	# The test image must be the exact r11f BFF plus the test-server layer.
+	# The test image must be the exact target BFF plus the test-server layer.
 	python3 - "$(docker image inspect --format '{{json .RootFS.Layers}}' "$BFF_IMAGE")" \
-		"$(docker image inspect --format '{{json .RootFS.Layers}}' "$TEST_IMAGE")" <<'PY' || die "test image is not built on the exact r11f BFF layers"
+		"$(docker image inspect --format '{{json .RootFS.Layers}}' "$TEST_IMAGE")" <<'PY' || die "test image is not built on the exact $RELEASE_LABEL BFF layers"
 import json, sys
 base, test = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 sys.exit(0 if test[:len(base)] == base and len(test) > len(base) else 1)
 PY
-	ok "test image $TEST_IMAGE = exact r11f BFF layers + test-server.mjs"
+	ok "test image $TEST_IMAGE = exact $RELEASE_LABEL BFF layers + test-server.mjs"
 
 	write_env "$DIR/testbff.env" \
 		"HUB_TEST_AUTH_ENABLED=true" "HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
@@ -767,10 +949,14 @@ sys.exit(1)' "$@"; }
 
 phase_rollback () {
 	load_drill; require_phase playwright passed
-	log "rollback rehearsal: preserved r11e application against the restored $EXPECTED_MIGRATION schema, then back to r11f"
+	log "rollback rehearsal: preserved $PRIOR_LABEL application against the restored $EXPECTED_MIGRATION schema, then back to $RELEASE_LABEL"
+	if [ -z "$PRIOR_BFF_ID" ] || [ -z "$PRIOR_STATIC_ID" ]; then
+		mark rollback unknown-prior-images
+		die "the exact $PRIOR_LABEL BFF/static image IDs are unknown (no reviewed registry pin and no release.sh preserved-image record for $PRIOR_SHA). Do not substitute: report this to the coordinator."
+	fi
 	if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
 		mark rollback missing-prior-images
-		die "preserved r11e images are not on this host (BFF $PRIOR_BFF_ID, static $PRIOR_STATIC_ID). Do not substitute: report this to the coordinator."
+		die "preserved $PRIOR_LABEL images are not on this host (BFF $PRIOR_BFF_ID, static $PRIOR_STATIC_ID). Do not substitute: report this to the coordinator."
 	fi
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$(image_id "$TEST_IMAGE")" ] || die "the test BFF from 'harness' is not running"
 
@@ -787,38 +973,40 @@ phase_rollback () {
 	PROBE_CHARACTER="$(json_id "$out" projection.id character.id id)" || die "could not read the probe character id"
 	wipe "$out"
 	save_var PROBE_CAMPAIGN "$PROBE_CAMPAIGN"; save_var PROBE_CHARACTER "$PROBE_CHARACTER"
-	probe_reads "r11f test harness"
+	probe_reads "$RELEASE_LABEL test harness"
 
-	# Prior r11e: admission forced off (rollback.md), same drill secrets, same restored DB.
+	# Previous release: admission forced off (rollback.md), same drill secrets, same restored DB.
 	write_bff_env "$DIR/bff-prior.env" false
 	start_static "$PRIOR_STATIC_ID"
 	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
-	wait_ready "prior r11e BFF"
-	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$PRIOR_BFF_ID" ] || die "drill BFF is not the exact r11e image"
-	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$PRIOR_STATIC_ID" ] || die "drill static is not the exact r11e image"
+	wait_ready "prior $PRIOR_LABEL BFF"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$PRIOR_BFF_ID" ] || die "drill BFF is not the exact $PRIOR_LABEL image"
+	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$PRIOR_STATIC_ID" ] || die "drill static is not the exact $PRIOR_LABEL image"
 	assert_test_auth_off
 	assert_static
-	probe_reads "r11e"
+	probe_reads "$PRIOR_LABEL"
 	local ledger; ledger="$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")"
-	[ "$ledger" = "$EXPECTED_MIGRATION" ] || die "ledger moved to $ledger under r11e"
-	ok "r11e left the schema at $EXPECTED_MIGRATION"
+	[ "$ledger" = "$EXPECTED_MIGRATION" ] || die "ledger moved to $ledger under $PRIOR_LABEL"
+	ok "$PRIOR_LABEL left the schema at $EXPECTED_MIGRATION"
 
 	# Back to the exact current release.
 	start_static "$STATIC_IMAGE"
 	start_bff "$BFF_IMAGE" "$DIR/bff.env"
-	wait_ready "exact r11f BFF (return)"
-	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact r11f image"
-	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$STATIC_IMAGE" ] || die "drill static is not the exact r11f image"
+	wait_ready "exact $RELEASE_LABEL BFF (return)"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
+	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$STATIC_IMAGE" ] || die "drill static is not the exact $RELEASE_LABEL image"
 	assert_test_auth_off
 	assert_static
-	probe_reads "r11f"
+	probe_reads "$RELEASE_LABEL"
 	wipe "$DIR/jar-a" "$DIR/jar-a.csrf" "$DIR/jar-b" "$DIR/jar-b.csrf" "$DIR/bff-prior.env"
 	mark rollback ok
-	log "next: $0 cleanup   (or first the optional 0014 measurement: $0 mw-expose)"
+	if [ "$EXPECTED_MIGRATION" = "0009" ]; then log "next: $0 cleanup   (or first the optional 0010-0014 measurement: $0 mw-expose)"
+	else log "next: $0 cleanup"; fi
 }
 
-# ----------------------------------------------------------------- optional 0014 migration-window proof
+# ------------------------------------------------- optional 0010-0014 migration-window proof (0009 archive)
 phase_mw_expose () {
+	require_mw_archive mw-expose
 	load_drill; require_phase rollback ok
 	[ -z "$(phase_status mw-expose)" ] || die "mw-expose already ran"
 	[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the validation copy is gone"
@@ -876,6 +1064,7 @@ EOF
 }
 
 phase_mw_close () {
+	require_mw_archive mw-close
 	load_drill; require_phase mw-expose ok
 	case "${1:-}" in passed | failed) ;; *) die "usage: $0 mw-close passed|failed" ;; esac
 	docker rm -f "$DB_CT" >/dev/null 2>&1 || true
@@ -964,9 +1153,11 @@ if "mw-expose" in times:
 	mw = {"result": phases.get("mw-close", "not-closed"), "exposedSeconds": times.get("mw-close", end) - times["rollback"]}
 evidence = {
 	"drillId": v["DRILL_ID"], "result": "passed" if passed else "failed",
-	"release": v["RELEASE_ID"], "sourceCommit": v["DRILL_SOURCE_SHA"],
+	"release": v["RELEASE_ID"], "releaseTag": v.get("RESTORE_DRILL_TARGET"), "sourceCommit": v["DRILL_SOURCE_SHA"],
+	"targetRegistrySha256": v.get("TARGET_REGISTRY_SHA256"), "protocolVersion": v["PROTOCOL_VERSION"],
 	"images": {k: v[k] for k in ("MIGRATE_IMAGE", "GRANT_IMAGE", "BFF_IMAGE", "STATIC_IMAGE", "OPS_IMAGE")},
-	"priorImages": {"bff": v["PRIOR_BFF_ID"], "static": v["PRIOR_STATIC_ID"], "sourceCommit": v["PRIOR_SHA"]},
+	"priorImages": {"bff": v["PRIOR_BFF_ID"], "static": v["PRIOR_STATIC_ID"], "sourceCommit": v["PRIOR_SHA"],
+		"releaseTag": v.get("PRIOR_TAG"), "pinSource": v.get("PRIOR_PIN_SOURCE")},
 	"archive": {"name": v["ARCHIVE_NAME"], "bytes": int(v["ARCHIVE_SIZE"]), "sha256": v["ARCHIVE_SHA"], "mode": "0600"},
 	"postgres": v["PG_VER"], "schema": v["EXPECTED_MIGRATION"],
 	"t0": t0, "end": end, "rpoSeconds": rpo, "continuousRtoSeconds": rto,
@@ -1025,6 +1216,7 @@ show_status () {
 
 main () {
 	case "${1:-}" in
+		target) phase_target ;;
 		preflight) phase_preflight ;;
 		import) phase_import ;;
 		validate) phase_validate ;;
@@ -1038,7 +1230,7 @@ main () {
 		cleanup) phase_cleanup ;;
 		monitor) phase_monitor ;;
 		status) show_status ;;
-		*) sed -n '2,33p' "$0"; exit 2 ;;
+		*) sed -n '2,44p' "$0"; exit 2 ;;
 	esac
 }
 main "$@"
