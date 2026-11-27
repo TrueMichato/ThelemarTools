@@ -4,36 +4,48 @@
 # Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
 # reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
 # hub-staging-2026-11-27-r13). It never writes production data: the `restore_drill` freshness row is
-# recorded only by finalize-restore-drill.mjs (backup-restore.md).
+# recorded only by the separately approved record-restore-drill.sh (finalize-restore-drill.mjs
+# --record-operational; backup-restore.md).
 #
-# Run as `ubuntu` on the Oracle host, one phase at a time, from a clean reviewed checkout of this script:
+# Run as `ubuntu` on the Oracle host, one phase at a time, from a clean checkout of the reviewed pin commit
+# carrying this script (it need not be a release):
 #
 #   ./restore-drill.sh target             read-only: print the reviewed target pins; STOP if any pin is unreviewed
-#   ./restore-drill.sh preflight          read-only: target pins, release state, images, network, disk/memory,
-#                                         newest archive; starts T0
+#   (separately approved, once per pin commit) ./recovery-driver.sh build   never-deployed recovery driver
+#   DRILL_OPERATOR=<name> ./restore-drill.sh preflight
+#                                         read-only: target pins, verified recovery driver, release state, images,
+#                                         network, disk/memory, newest archive; starts T0
 #   ./restore-drill.sh import             isolated network + PG 17.6 + validation restore (no evidence URL)
 #   ./restore-drill.sh validate           ledger, constraints, counts, operator/0009+ invariants, released
 #                                         migrate + grant images, auth-rollback preflight, exact target
 #                                         BFF/static ready as hub_runtime with test auth off
+#   ./restore-drill.sh baseline-before    pre-fixture snapshot (restore-drill-baseline.mjs in the recovery driver,
+#                                         as hub_backup on the drill network); STOPs on a fixture collision
 #   ./restore-drill.sh harness            test BFF from server/test.Dockerfile on the exact target BFF; prints
 #                                         the Mac ssh -L + Playwright commands
 #   (Mac) run the three Playwright specs through the tunnel
 #   ./restore-drill.sh playwright-passed  record that the Mac Playwright run passed (or: playwright-failed)
 #   ./restore-drill.sh rollback           preserved previous-release BFF/static authenticated reads, then back to
 #                                         the exact target; STOPs if the previous images are not exactly known
+#   ./restore-drill.sh baseline-after     post-fixture snapshot on the exact target (recovery driver)
 #   ./restore-drill.sh mw-expose          OPTIONAL, 0009-archive targets only (refused otherwise): expose the
 #                                         0009 copy on 127.0.0.1 for the 0010-0014 migration-window measurement
 #   (Mac) run the migration-window measure tool through the tunnel
 #   ./restore-drill.sh mw-close passed    OPTIONAL, 0009-archive targets only: remove the exposure (or: failed)
 #   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write private
 #                                         RTO evidence (not finalizer evidence; writes no production row)
-#   (separately approved) record freshness with finalize-restore-drill.mjs per backup-restore.md
+#   ./restore-drill.sh finalize           assemble the finalizer input (assemble-restore-drill-evidence.py) and run
+#                                         finalize-restore-drill.mjs --private-only in the recovery driver
+#                                         (--network none); within 4 h of T0; writes no production row
+#   ./restore-drill.sh safe-failure <phase> <code>
+#                                         record a safe failure (validated against recovery-evidence.js codes)
+#   (separately approved) ./record-restore-drill.sh <drill-id>   the only production restore_drill row write
 #   ./restore-drill.sh monitor            read-only: restore-drill age metric + monitor service
 #   ./restore-drill.sh status             show the current drill and phase results
 #
 # Rules: never prints secrets; never touches production containers, networks, volumes, timers, or the
-# instance; never writes to the production database (`record` refuses). Every drill resource carries the label
-# thelemar.hub.drill=<drill-id> and a name containing the drill id. A failed phase leaves resources in
+# instance; never writes to the production database (`record` refuses; see record-restore-drill.sh). Every
+# drill resource carries the label thelemar.hub.drill=<drill-id> and a name containing the drill id. A failed phase leaves resources in
 # place for inspection; finish with `cleanup` (the evidence then says "failed"). Do not restart the RTO
 # clock after a failure: keep the same drill id (preflight reuses an unfinished drill).
 #
@@ -103,6 +115,10 @@ file_mtime () { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1"; }
 sha256_of () { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 rand_hex () { openssl rand -hex "$1"; }
 uuid () { python3 -c 'import uuid; print(uuid.uuid4())'; }
+# UTC ISO-8601 with milliseconds (the finalizer's timestamp form): now, or the given epoch seconds.
+iso_ms () { python3 -c 'import datetime, sys, time
+t = float(sys.argv[1]) if sys.argv[1] else time.time()
+print(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))' "${1:-}"; }
 
 # Read one key from a dotenv file without printing it. Exit 3 when absent.
 env_get () {
@@ -307,6 +323,33 @@ write_env () { local f="$1"; shift; : >"$f"; chmod 600 "$f"; printf '%s\n' "$@" 
 wipe () { for f in "$@"; do [ -e "$f" ] || continue; if command -v shred >/dev/null 2>&1; then shred -u "$f"; else rm -f "$f"; fi; done; }
 
 psql_db () { docker exec -i "${PSQL_CT:-$DB_CT}" psql -X -v ON_ERROR_STOP=1 -U hub_owner -d hub -tA "$@"; }
+
+# Safe-failure vocabulary: exactly RESTORE_FAILURE_PHASES / SAFE_RESTORE_FAILURE_CODES in
+# server/src/recovery-evidence.js (a test keeps them identical).
+readonly SAFE_FAILURE_PHASES="archive restore baseline test-harness workflows exact-release-return cleanup finalization"
+readonly SAFE_FAILURE_CODES="ARCHIVE_SELECTION_FAILED ARCHIVE_HASH_MISMATCH DECRYPTION_FAILED RESTORE_FAILED MIGRATION_LEDGER_MISMATCH CONSTRAINT_VALIDATION_FAILED FIXTURE_COLLISION TEST_HARNESS_START_FAILED WORKFLOW_FAILED EXACT_RELEASE_RETURN_FAILED CLEANUP_FAILED FINALIZATION_FAILED OTHER_SAFE_FAILURE"
+record_safe_failure () { # record_safe_failure PHASE CODE  -> one {phase, code, at} line in $DIR/safe-failures
+	case " $SAFE_FAILURE_PHASES " in *" $1 "*) ;; *) die "unknown safe-failure phase '$1' (one of: $SAFE_FAILURE_PHASES)" ;; esac
+	case " $SAFE_FAILURE_CODES " in *" $2 "*) ;; *) die "unknown safe-failure code '$2' (one of: $SAFE_FAILURE_CODES)" ;; esac
+	printf '{"at":"%s","code":"%s","phase":"%s"}\n' "$(iso_ms)" "$2" "$1" >>"$DIR/safe-failures"
+	warn "safe failure recorded: $1 $2"
+}
+
+# The never-deployed recovery driver of this checkout, read only from its verified binding (recovery-driver.sh).
+verify_driver () {
+	local binding
+	binding="$(STATE_ROOT="$STATE_ROOT" HUB_ROOT="$HUB_ROOT" COMPOSE_PROJECT="$COMPOSE_PROJECT" \
+		"$SCRIPT_DIR/recovery-driver.sh" verify)" \
+		|| die "no verified never-deployed recovery driver for this checkout; build it (approved) with $SCRIPT_DIR/recovery-driver.sh build"
+	VERIFIED_DRIVER_IMAGE="${binding%%$'\t'*}"; VERIFIED_DRIVER_SHA="${binding#*$'\t'}"
+	[[ "$VERIFIED_DRIVER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] && [[ "$VERIFIED_DRIVER_SHA" =~ ^[0-9a-f]{40}$ ]] \
+		|| die "recovery-driver binding is malformed"
+}
+require_driver () { # the drill's driver (saved at preflight) must still verify, unchanged
+	verify_driver
+	[ "$VERIFIED_DRIVER_IMAGE" = "$RECOVERY_DRIVER_IMAGE" ] && [ "$VERIFIED_DRIVER_SHA" = "$RECOVERY_DRIVER_SHA" ] \
+		|| die "the verified recovery driver changed since preflight (saved $RECOVERY_DRIVER_SHA); do not mix drivers within one drill"
+}
 
 wait_pg () {
 	local ct="$1" i
@@ -513,6 +556,11 @@ phase_preflight () {
 	EXPECTED_MIGRATION="$T_MIGRATION"; PROTOCOL_VERSION="$T_PROTOCOL"; PRIOR_SHA="$T_PRIOR_SHA"
 	RESTORE_DRILL_TARGET="$T_TAG"; RELEASE_LABEL="$T_LABEL"; PRIOR_LABEL="$T_PRIOR_LABEL"
 	ok "target $T_TAG ($T_LABEL): source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION (registry sha256 $T_REGISTRY_SHA256)"
+	# The finalizer evidence names the operator; never a secret or contact detail beyond a name/handle.
+	[[ "${DRILL_OPERATOR:-}" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._@-]{0,99}$ ]] \
+		|| die "set DRILL_OPERATOR=<operator name or handle> (1-100 characters: letters, digits, space, . _ @ -)"
+	verify_driver
+	ok "recovery driver $VERIFIED_DRIVER_IMAGE (never deployed; source $VERIFIED_DRIVER_SHA) verified for baselines and finalization"
 	local existing; existing="$(current_id)"
 	if [ -n "$existing" ] && [ -f "$DRILL_ROOT/$existing/phases" ] \
 		&& ! grep -q '^cleanup=' "$DRILL_ROOT/$existing/phases"; then
@@ -694,7 +742,9 @@ PY
 		ROLLBACK_AUTH_PROVIDERS; do
 		save_var "$k" "${!k}"
 	done
-	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"
+	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"; save_var DRILL_OPERATOR "$DRILL_OPERATOR"
+	save_var STARTED_AT "$(iso_ms "$t0")"; save_var ARCHIVE_CREATED_AT "$(iso_ms "$archive_ts")"
+	save_var RECOVERY_DRIVER_IMAGE "$VERIFIED_DRIVER_IMAGE"; save_var RECOVERY_DRIVER_SHA "$VERIFIED_DRIVER_SHA"
 	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
 	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
@@ -761,6 +811,7 @@ phase_import () {
 	[ "$(psql_db -c "SELECT to_regclass('hub.schema_migrations') IS NOT NULL")" = "t" ] \
 		|| die "restored database has no migration ledger"
 	ok "restored database has hub.schema_migrations (import judged by database checks, not exit code)"
+	save_var RESTORE_COMPLETED_AT "$(iso_ms)"
 	docker rm "$RUNNER_CT" >/dev/null
 	mark import ok
 	log "next: $0 validate"
@@ -864,12 +915,14 @@ phase_validate () {
 	ok "BFF connected as hub_runtime ($runtime_conns connection(s))"
 	assert_test_auth_off
 	assert_static
+	save_var EDGE_IMAGE_ID "$(image_id "$EDGE_IMAGE")"
 	mark validate ok
-	log "next: $0 harness"
+	log "next: $0 baseline-before"
 }
 
 phase_harness () {
-	load_drill; require_phase validate ok
+	load_drill; require_phase validate ok; require_phase baseline-before ok
+	[ -z "$(phase_status harness)" ] || die "harness already ran for drill $DRILL_ID"
 	log "harness: server/test.Dockerfile on the exact $RELEASE_LABEL BFF image, loopback-only edge"
 	local ctx="$DIR/tmp/testbuild" base_tag="hub-restore-bffbase:$DRILL_ID"
 	rm -rf "$ctx"; mkdir -p "$ctx/server" "$ctx/test/e2e/hub"
@@ -889,6 +942,10 @@ base, test = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 sys.exit(0 if test[:len(base)] == base and len(test) > len(base) else 1)
 PY
 	ok "test image $TEST_IMAGE = exact $RELEASE_LABEL BFF layers + test-server.mjs"
+	# Built from the target's own test.Dockerfile/test-server.mjs (git archive of $DRILL_SOURCE_SHA) on its BFF.
+	local test_rev; test_rev="$(image_rev "$TEST_IMAGE")"
+	[ "$test_rev" = "$DRILL_SOURCE_SHA" ] || die "test image revision label '$test_rev' != $DRILL_SOURCE_SHA"
+	save_var TEST_IMAGE_ID "$(image_id "$TEST_IMAGE")"; save_var TEST_IMAGE_SOURCE_SHA "$test_rev"
 
 	write_env "$DIR/testbff.env" \
 		"HUB_TEST_AUTH_ENABLED=true" "HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
@@ -897,6 +954,7 @@ PY
 		"HUB_METRICS_TOKEN=$(secret METRICS_TOKEN)" "HUB_LOG_LEVEL=info" \
 		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
 		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" "HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=*"
+	save_var FIXTURE_STARTED_AT "$(iso_ms)"
 	start_bff "$TEST_IMAGE" "$DIR/testbff.env"
 	wait_ready "test BFF"
 	printf 'x-hub-test-auth: %s\n' "$(secret TEST_AUTH_SECRET)" >"$DIR/test-auth.header"
@@ -933,7 +991,11 @@ untag_base () {
 phase_playwright () {
 	load_drill; require_phase harness ok
 	mark playwright "$1"
-	[ "$1" = passed ] || die "Playwright failed: the drill has failed. Run '$0 cleanup' to finish and record the failure locally."
+	if [ "$1" != passed ]; then
+		record_safe_failure workflows WORKFLOW_FAILED
+		die "Playwright failed: the drill has failed. Run '$0 cleanup' to finish and record the failure locally."
+	fi
+	save_var PLAYWRIGHT_PASSED_AT "$(iso_ms)"
 	log "next: $0 rollback"
 }
 
@@ -974,6 +1036,13 @@ phase_rollback () {
 	wipe "$out"
 	save_var PROBE_CAMPAIGN "$PROBE_CAMPAIGN"; save_var PROBE_CHARACTER "$PROBE_CHARACTER"
 	probe_reads "$RELEASE_LABEL test harness"
+	# Last fixture write/read through the test harness: the workflows are complete. Then stop the test BFF
+	# explicitly (the test-auth image never serves again) before any other application starts.
+	save_var WORKFLOWS_COMPLETED_AT "$(iso_ms)"
+	docker rm -f "$BFF_CT" >/dev/null
+	! docker container inspect "$BFF_CT" >/dev/null 2>&1 || die "the test BFF $BFF_CT is still present"
+	save_var TEST_SERVICES_STOPPED_AT "$(iso_ms)"; save_var TEST_SERVICES_STOPPED true
+	ok "test BFF $BFF_CT stopped and removed"
 
 	# Previous release: admission forced off (rollback.md), same drill secrets, same restored DB.
 	write_bff_env "$DIR/bff-prior.env" false
@@ -998,16 +1067,83 @@ phase_rollback () {
 	assert_test_auth_off
 	assert_static
 	probe_reads "$RELEASE_LABEL"
+	save_var EXACT_RELEASE_RETURNED_AT "$(iso_ms)"
 	wipe "$DIR/jar-a" "$DIR/jar-a.csrf" "$DIR/jar-b" "$DIR/jar-b.csrf" "$DIR/bff-prior.env"
 	mark rollback ok
-	if [ "$EXPECTED_MIGRATION" = "0009" ]; then log "next: $0 cleanup   (or first the optional 0010-0014 measurement: $0 mw-expose)"
-	else log "next: $0 cleanup"; fi
+	if [ "$EXPECTED_MIGRATION" = "0009" ]; then log "next: $0 baseline-after   (then optionally the 0010-0014 measurement: $0 mw-expose)"
+	else log "next: $0 baseline-after"; fi
+}
+
+# ------------------------------------------------------------------------------------ baselines
+# restore-drill-baseline.mjs in the verified recovery driver against the isolated drill database only, as the
+# read-only hub_backup role: validate granted it SELECT on every hub table (database-roles.js), and pg_catalog
+# is readable by every role, so neither the owner nor the read/write runtime role is needed. The URL exists
+# only in a 0600 env file under $DIR that is wiped on every exit path and is never printed.
+# phase_baseline before|after
+phase_baseline () {
+	local which="$1" phase="baseline-$1"
+	load_drill
+	[ -z "$(phase_status "$phase")" ] || die "$phase already ran for drill $DRILL_ID (a snapshot is taken once)"
+	if [ "$which" = before ]; then
+		require_phase validate ok
+		[ -z "$(phase_status harness)" ] || die "the test harness already started: a pre-fixture baseline is no longer possible"
+	else
+		require_phase rollback ok
+		[ -z "$(phase_status mw-expose)" ] || die "the migration-window proof already replaced the exact $RELEASE_LABEL application"
+		[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the drill database is gone"
+	fi
+	require_driver
+	docker container inspect "$DB_CT" >/dev/null 2>&1 || die "drill database $DB_CT is not present"
+	local envf="$DIR/baseline.env" out="$DIR/$phase.json" logf="$DIR/logs/$phase.log"
+	[ ! -e "$out" ] || die "$out already exists"
+	mkdir -p "$DIR/logs"
+	trap 'wipe "$DIR/baseline.env"' EXIT
+	write_env "$envf" "DATABASE_URL=postgresql://hub_backup:$(secret BACKUP_PW)@$DB_CT:5432/hub?sslmode=disable"
+	local rc=0
+	docker run --rm --label "$LABEL" --network "$NET" --read-only --cpus 0.5 --memory 512m --pull never \
+		--env-file "$envf" "$RECOVERY_DRIVER_IMAGE" \
+		node server/scripts/restore-drill-baseline.mjs "$which" --target "$RESTORE_DRILL_TARGET" >"$out" 2>"$logf" || rc=$?
+	wipe "$envf"; trap - EXIT
+	chmod 600 "$out" "$logf"
+	if [ "$rc" = 0 ] && python3 - "$out" "$which" "$RESTORE_DRILL_TARGET" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+ok = s.get("status") == "ready" and s.get("phase") == sys.argv[2] and s.get("releaseTag") == sys.argv[3] \
+	and s.get("unvalidatedConstraintCount") == 0 and s.get("fixtureCollisionChecked") is (sys.argv[2] == "before") \
+	and (s.get("fixtureCollision") is False if sys.argv[2] == "before" else isinstance(s.get("fixtureCollision"), bool))
+sys.exit(0 if ok else 1)
+PY
+	then
+		mark "$phase" ok
+		ok "$phase snapshot $out (0600) captured $(json_get "$out" capturedAt), sha256 $(sha256_of "$out")"
+		if [ "$which" = before ]; then log "next: $0 harness"
+		else log "next: $0 cleanup"; fi
+		return
+	fi
+	local code=OTHER_SAFE_FAILURE
+	# Only the pre-fixture snapshot proves fixed-fixture absence; after rollback the drill's own fixtures exist.
+	if grep -q 'collides with fixed' "$logf" \
+		|| { [ "$which" = before ] && grep -q '"fixtureCollision":true' "$out"; }; then code=FIXTURE_COLLISION
+	elif grep -Eq 'is not exactly at|migration filenames/checksums' "$logf"; then code=MIGRATION_LEDGER_MISMATCH
+	elif grep -q 'unvalidated constraints' "$logf"; then code=CONSTRAINT_VALIDATION_FAILED
+	fi
+	record_safe_failure baseline "$code"
+	mark "$phase" failed
+	die "$phase is not ready ($code; private log $logf). STOP: do not continue the drill; run '$0 cleanup'."
+}
+
+# ------------------------------------------------------------------------- safe failures (operator)
+phase_safe_failure () {
+	[ "$#" = 2 ] || die "usage: $0 safe-failure <phase> <code>"
+	load_drill
+	[ -z "$(phase_status finalize)" ] || die "drill $DRILL_ID is already finalized"
+	record_safe_failure "$1" "$2"
 }
 
 # ------------------------------------------------- optional 0010-0014 migration-window proof (0009 archive)
 phase_mw_expose () {
 	require_mw_archive mw-expose
-	load_drill; require_phase rollback ok
+	load_drill; require_phase rollback ok; require_phase baseline-after ok
 	[ -z "$(phase_status mw-expose)" ] || die "mw-expose already ran"
 	[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the validation copy is gone"
 	log "mw-expose: stop the drill application, expose the 0009 validation copy on 127.0.0.1:$MW_DB_PORT only"
@@ -1084,13 +1220,15 @@ phase_mw_close () {
 # finalize-restore-drill.mjs (--private-only, then the separately approved --record-operational) may write
 # the `restore_drill` row that hub_last_restore_drill_age_seconds and monitor-host.sh read.
 phase_record () {
-	die "record is not supported: this script never connects an importer to production or writes the restore_drill row. Run '$0 cleanup' for private RTO evidence, then follow docs/hub/runbooks/backup-restore.md (restore-drill-baseline.mjs + finalize-restore-drill.mjs) for the separately approved freshness write."
+	die "record is not supported: this script never connects an importer to production or writes the restore_drill row. Run '$0 cleanup' and '$0 finalize' (private evidence), then the separately approved $SCRIPT_DIR/record-restore-drill.sh <drill-id> (finalize-restore-drill.mjs --record-operational) per docs/hub/runbooks/backup-restore.md."
 }
 
 # ------------------------------------------------------------------------------------------- cleanup
 phase_cleanup () {
 	load_drill
 	[ -z "$(phase_status cleanup)" ] || die "drill $DRILL_ID is already cleaned up"
+	[ "$(phase_status baseline-after)" = ok ] \
+		|| warn "baseline-after is not ok: cleanup still removes the drill resources, but this drill cannot be finalized or credited"
 	log "cleanup: only resources labelled $LABEL"
 	local ids
 	ids="$(docker ps -aq --filter "label=$LABEL")"; [ -z "$ids" ] || docker rm -f $ids >/dev/null
@@ -1115,9 +1253,14 @@ phase_cleanup () {
 	wipe "$SECRETS" "$DRILL_ENV" "$DIR"/*.env "$DIR/test-auth.header" "$DIR/test-auth.secret" "$DIR"/jar-*
 	rm -rf "$DIR/tmp" "$DIR/src"
 	ok "temporary credentials, env files and session cookies deleted"
-	if [ -n "$(find "$DIR" -maxdepth 1 \( -name '*.env' -o -name 'jar-*' -o -name 'test-auth*' \) -print)" ]; then
-		cleanup_ok=false; warn "credential files remain in $DIR"
+	local credentials_removed=true
+	if [ -n "$(find "$DIR" -maxdepth 1 \( -name '*.env' -o -name 'jar-*' -o -name 'test-auth*' \) -print)" ] \
+		|| [ -e "$SECRETS" ] || [ -e "$DRILL_ENV" ]; then
+		cleanup_ok=false; credentials_removed=false; warn "credential files remain in $DIR"
 	fi
+	save_var CLEANUP_COMPLETED_AT "$(iso_ms)"; save_var PROD_UNCHANGED "$prod_ok"
+	save_var CREDENTIALS_REMOVED "$credentials_removed"
+	[ "$cleanup_ok" = true ] || record_safe_failure cleanup CLEANUP_FAILED
 
 	mark cleanup "$([ "$cleanup_ok" = true ] && echo ok || echo incomplete)"
 	mkdir -p "$EVIDENCE_DIR"; chmod 700 "$EVIDENCE_DIR"
@@ -1180,7 +1323,59 @@ PY
 	chmod 600 "$evidence"
 	log "evidence $evidence (0600) sha256 $(sha256_of "$evidence")"
 	log "result: $(json_get "$evidence" result); RPO $(json_get "$evidence" rpoSeconds)s; continuous RTO $(json_get "$evidence" continuousRtoSeconds)s"
-	log "next: $0 monitor"
+	if [ "$(phase_status baseline-after)" = ok ] && [ "$cleanup_ok" = true ]; then log "next: $0 finalize   (within 4 h of T0)"
+	else warn "this drill is not creditable (baseline-after/cleanup not ok); do not finalize or record it"; fi
+}
+
+# ------------------------------------------------------------------------------------------ finalize
+# Assembles the exact finalizer input (assemble-restore-drill-evidence.py: pure, host python3, every check
+# mapped from a recorded phase) and runs finalize-restore-drill.mjs --private-only in the verified recovery
+# driver with no network. Writes no production row: that is the separately approved record-restore-drill.sh.
+phase_finalize () {
+	load_drill
+	[ -z "$(phase_status finalize)" ] || die "drill $DRILL_ID is already finalized"
+	require_phase baseline-before ok; require_phase baseline-after ok; require_phase cleanup ok
+	local elapsed=$(( $(now_epoch) - T0 ))
+	[ "$elapsed" -le "$MAX_RTO_SECONDS" ] \
+		|| die "finalization is ${elapsed}s after T0 (limit ${MAX_RTO_SECONDS}s): this drill cannot be credited"
+	require_driver
+	mkdir -p "$EVIDENCE_DIR" "$DIR/logs"; chmod 700 "$EVIDENCE_DIR"
+	local evidence="$EVIDENCE_DIR/hub-restore-drill-$DRILL_ID.json" summary="$EVIDENCE_DIR/hub-restore-drill-$DRILL_ID-summary.json"
+	[ ! -e "$evidence" ] && [ ! -e "$summary" ] || die "finalizer evidence for $DRILL_ID already exists"
+	python3 "$SCRIPT_DIR/assemble-restore-drill-evidence.py" --drill-dir "$DIR" \
+		--registry "$RESTORE_DRILL_TARGETS_FILE" --binding "$STATE_ROOT/recovery-driver/$RECOVERY_DRIVER_SHA/binding.tsv" \
+		--output "$evidence" \
+		|| { record_safe_failure finalization FINALIZATION_FAILED; die "finalizer input assembly failed (nothing finalized)"; }
+	ok "finalizer input $evidence (0600) sha256 $(sha256_of "$evidence")"
+	local tmp="$summary.partial" rc=0
+	( set -o noclobber; : >"$tmp" ) || die "$tmp already exists"
+	chmod 600 "$tmp"
+	docker run --rm --user "$(id -u):$(id -g)" --network none --read-only --pull never \
+		--mount "type=bind,src=$evidence,dst=/evidence.json,readonly" "$RECOVERY_DRIVER_IMAGE" \
+		node server/scripts/finalize-restore-drill.mjs /evidence.json --private-only >"$tmp" 2>"$DIR/logs/finalize.log" || rc=$?
+	chmod 600 "$DIR/logs/finalize.log"
+	if [ "$rc" != 0 ] || ! python3 - "$tmp" "$(sha256_of "$evidence")" "$DRILL_ID" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+sys.exit(0 if s.get("status") == "private-evidence-finalized" and s.get("evidenceSha256") == sys.argv[2]
+	and s.get("drillId") == sys.argv[3] else 1)
+PY
+	then
+		rm -f "$tmp"
+		record_safe_failure finalization FINALIZATION_FAILED
+		mark finalize failed
+		die "the finalizer rejected the evidence (private log $DIR/logs/finalize.log; it never echoes the input)"
+	fi
+	mv -n "$tmp" "$summary"; [ ! -e "$tmp" ] || die "could not move the summary into place"
+	mark finalize ok
+	python3 - "$summary" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+for key in ("status", "evidenceSha256", "operationalRunId", "completedAt", "rtoSeconds", "rpoSeconds"):
+	print(f"  {key}: {s[key]}")
+PY
+	log "private summary $summary (0600)"
+	log "next (separately approved production write): $SCRIPT_DIR/record-restore-drill.sh $DRILL_ID; then $0 monitor"
 }
 
 # ------------------------------------------------------------------------------------------- monitor
@@ -1224,13 +1419,17 @@ main () {
 		playwright-passed) phase_playwright passed ;;
 		playwright-failed) phase_playwright failed ;;
 		rollback) phase_rollback ;;
+		baseline-before) phase_baseline before ;;
+		baseline-after) phase_baseline after ;;
+		safe-failure) shift; phase_safe_failure "$@" ;;
+		finalize) phase_finalize ;;
 		mw-expose) phase_mw_expose ;;
 		mw-close) phase_mw_close "${2:-}" ;;
 		record) phase_record ;;
 		cleanup) phase_cleanup ;;
 		monitor) phase_monitor ;;
 		status) show_status ;;
-		*) sed -n '2,44p' "$0"; exit 2 ;;
+		*) awk 'NR > 1 && !/^#/ {exit} NR > 1' "$0"; exit 2 ;;
 	esac
 }
 main "$@"

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -351,6 +352,7 @@ function runBaseline ({phase = "before", collision = false, migrationVersions, c
 				: phase === "before" ? "baseline-before" : "baseline-after";
 		const diagnosticPreload = path.join(binDir, "fake-psql-diagnostics.mjs");
 		fs.writeFileSync(diagnosticPreload, `
+import crypto from "node:crypto";
 import fs from "node:fs";
 import childProcess from "node:child_process";
 import {syncBuiltinESMExports} from "node:module";
@@ -783,5 +785,192 @@ describe("Campaign Hub restore drill target registry", () => {
 		expect(load(raw => { raw.targets[1].bffImageId = "latest"; })).toThrow(/bffImageId/);
 		expect(load(raw => { raw.targets[1].extra = true; })).toThrow(/unexpected fields/);
 		expect(load(raw => { raw.targets.push({...raw.targets[1]}); })).toThrow(/duplicate target/);
+	});
+});
+
+// deploy/hub/assemble-restore-drill-evidence.py turns the drill's recorded state into the finalizer input. These
+// tests feed it the recorded form of the synthetic r13 evidence above and require the exact same object back.
+describe("Campaign Hub restore-drill finalizer-input assembler", () => {
+	const assembler = path.join(repoRoot, "deploy/hub/assemble-restore-drill-evidence.py");
+	const NOW = Date.parse("2026-10-15T10:30:00.000Z");
+	const TIMESTAMP_VARS = {
+		STARTED_AT: "startedAt",
+		ARCHIVE_CREATED_AT: "archiveCreatedAt",
+		RESTORE_COMPLETED_AT: "restoreCompletedAt",
+		FIXTURE_STARTED_AT: "fixtureStartedAt",
+		WORKFLOWS_COMPLETED_AT: "workflowsCompletedAt",
+		TEST_SERVICES_STOPPED_AT: "testServicesStoppedAt",
+		EXACT_RELEASE_RETURNED_AT: "exactReleaseReturnedAt",
+		CLEANUP_COMPLETED_AT: "cleanupCompletedAt",
+	};
+	const PASSED_PHASES = ["validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed", "rollback=ok", "baseline-after=ok", "cleanup=ok"];
+
+	function getPinnedRegistryText () {
+		const raw = JSON.parse(fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8"));
+		const r13 = raw.targets.find(target => target.releaseTag === R13_TAG);
+		r13.bffImageId = `sha256:${"1".repeat(64)}`;
+		r13.staticImageId = `sha256:${"2".repeat(64)}`;
+		return `${JSON.stringify(raw, null, "\t")}\n`;
+	}
+
+	function getDrillState (evidence = getR13Evidence()) {
+		const registryText = getPinnedRegistryText();
+		return {
+			registryText,
+			vars: {
+				DRILL_ID: evidence.drillId,
+				DRILL_OPERATOR: evidence.operator,
+				RESTORE_DRILL_TARGET: evidence.releaseTag,
+				...Object.fromEntries(Object.entries(TIMESTAMP_VARS).map(([key, field]) => [key, evidence[field]])),
+				ARCHIVE_NAME: evidence.archiveFilename,
+				ARCHIVE_SHA: evidence.archiveSha256,
+				DRILL_SOURCE_SHA: evidence.releaseSourceSha,
+				PROTOCOL_VERSION: evidence.protocolVersion,
+				EXPECTED_MIGRATION: evidence.requiredMigrationVersion,
+				EXPECTED_LEDGER_SHA256: evidence.migrationLedgerSha256,
+				BFF_IMAGE: evidence.images.bff,
+				STATIC_IMAGE: evidence.images.static,
+				TEST_IMAGE_ID: evidence.images.testHarness,
+				TEST_IMAGE_SOURCE_SHA: evidence.images.testHarnessSourceSha,
+				EDGE_IMAGE_ID: evidence.images.edge,
+				RECOVERY_DRIVER_IMAGE: evidence.images.recoveryOperations,
+				RECOVERY_DRIVER_SHA: evidence.recoveryOperationsSourceSha,
+				TARGET_REGISTRY_SHA256: crypto.createHash("sha256").update(registryText).digest("hex"),
+				TEST_SERVICES_STOPPED: "true",
+				PROD_UNCHANGED: "true",
+				CREDENTIALS_REMOVED: "true",
+			},
+			phases: [...PASSED_PHASES],
+			binding: {source_sha: evidence.recoveryOperationsSourceSha, image_id: evidence.images.recoveryOperations},
+			before: evidence.preFixtureBaseline,
+			after: evidence.postFixtureSnapshot,
+			safeFailures: [],
+		};
+	}
+
+	function runAssembler (state) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-assemble-"));
+		const drillDir = path.join(dir, "drill");
+		fs.mkdirSync(drillDir);
+		const write = (file, body) => fs.writeFileSync(file, body, {mode: 0o600});
+		write(path.join(drillDir, "vars"), Object.entries(state.vars).map(([key, value]) => `${key}=${value}\n`).join(""));
+		write(path.join(drillDir, "phases"), state.phases.map(phase => `${phase} 1792058400\n`).join(""));
+		if (state.before) write(path.join(drillDir, "baseline-before.json"), `${JSON.stringify(state.before)}\n`);
+		if (state.after) write(path.join(drillDir, "baseline-after.json"), `${JSON.stringify(state.after)}\n`);
+		if (state.safeFailures.length) write(path.join(drillDir, "safe-failures"), state.safeFailures.map(record => `${JSON.stringify(record)}\n`).join(""));
+		write(path.join(dir, "registry.json"), state.registryText);
+		write(path.join(dir, "binding.tsv"), Object.entries(state.binding).map(([key, value]) => `${key}\t${value}\n`).join(""));
+		const output = path.join(dir, "evidence.json");
+		try {
+			const result = spawnSync("python3", [assembler, "--drill-dir", drillDir, "--registry", path.join(dir, "registry.json"),
+				"--binding", path.join(dir, "binding.tsv"), "--output", output], {encoding: "utf8"});
+			const bytes = fs.existsSync(output) ? fs.readFileSync(output) : null;
+			return {
+				...result,
+				bytes,
+				evidence: bytes ? JSON.parse(bytes) : null,
+				mode: bytes ? fs.statSync(output).mode & 0o777 : null,
+			};
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	const validate = evidence => validateCompletedRestoreDrill({evidence, now: NOW, registry: getPinnedR13Registry()});
+
+	it("assembles exactly the validator's r13 evidence from the recorded drill state, privately", () => {
+		const result = runAssembler(getDrillState());
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(result.mode).toBe(0o600);
+		expect(result.evidence).toEqual(getR13Evidence());
+		expect(validate(result.evidence)).toMatchObject({drillId: "restore-r13-20261201", releaseTag: R13_TAG});
+		expect(JSON.parse(result.stdout)).toEqual({
+			evidenceSha256: crypto.createHash("sha256").update(result.bytes).digest("hex"),
+			checksNotPassed: [],
+			safeFailures: 0,
+		});
+	});
+
+	it("carries recorded safe failures and names the finalizer as the recovery driver", () => {
+		const state = getDrillState();
+		state.safeFailures = [{at: "2026-10-15T10:10:00.000Z", code: "WORKFLOW_FAILED", phase: "workflows"}];
+		const {evidence} = runAssembler(state);
+		expect(evidence.safeFailures).toEqual(state.safeFailures);
+		expect(evidence.evidenceFinalizerImageId).toBe(state.binding.image_id);
+		expect(evidence.images.recoveryOperations).toBe(state.binding.image_id);
+		expect(validate(evidence).safeFailures).toEqual(state.safeFailures);
+	});
+
+	it("marks a check false, and the validator refuses it, when its proving phase was not recorded as passing", () => {
+		const cases = [
+			["playwright=passed", "playwright=failed", ["authenticatedSession", "authorizationDenial", "campaignReadWrite", "characterReadWrite", "crossCharacterEffect", "inventoryInteraction"]],
+			["rollback=ok", "rollback=failed", ["authenticatedSession", "authorizationDenial", "campaignReadWrite", "characterReadWrite", "inventoryInteraction", "returnToExactRelease"]],
+			["validate=ok", "validate=failed", ["readiness", "structural"]],
+			["cleanup=ok", "cleanup=failed", ["cleanup", "testServicesStopped"]],
+		];
+		for (const [from, to, expected] of cases) {
+			const state = getDrillState();
+			state.phases = state.phases.map(phase => (phase === from ? to : phase));
+			const result = runAssembler(state);
+			expect(result.status).toBe(0);
+			expect({to, unmet: JSON.parse(result.stdout).checksNotPassed}).toEqual({to, unmet: expected});
+			expect(() => validate(result.evidence)).toThrow(/Required restore check did not pass|Restore validation did not use the exact release images/);
+		}
+		for (const flag of ["TEST_SERVICES_STOPPED", "PROD_UNCHANGED", "CREDENTIALS_REMOVED"]) {
+			const state = getDrillState();
+			state.vars[flag] = "false";
+			const result = runAssembler(state);
+			expect(JSON.parse(result.stdout).checksNotPassed).toHaveLength(1);
+			expect(() => validate(result.evidence)).toThrow(/Required restore check did not pass/);
+		}
+		const state = getDrillState();
+		state.vars.TEST_IMAGE_SOURCE_SHA = "b".repeat(40);
+		const harness = runAssembler(state);
+		expect(harness.evidence.authHarnessUnmodified).toBe(false);
+		expect(() => validate(harness.evidence)).toThrow(/Test harness does not match the released source/);
+	});
+
+	it("produces evidence the validator refuses when recorded timestamps or baselines are out of order", () => {
+		const reorder = getDrillState();
+		reorder.vars.TEST_SERVICES_STOPPED_AT = "2026-10-15T10:14:00.000Z";
+		expect(() => validate(runAssembler(reorder).evidence)).toThrow("Restore drill phase timestamps are not in order.");
+
+		const lateBaseline = getDrillState();
+		lateBaseline.before = {...lateBaseline.before, capturedAt: "2026-10-15T10:07:00.000Z"};
+		expect(() => validate(runAssembler(lateBaseline).evidence)).toThrow(/before restore snapshot was captured after finalization|Pre-fixture baseline was captured after test fixtures started/);
+
+		const earlyAfter = getDrillState();
+		earlyAfter.after = {...earlyAfter.after, capturedAt: "2026-10-15T10:20:00.000Z"};
+		expect(() => validate(runAssembler(earlyAfter).evidence)).toThrow("after restore snapshot was captured out of order.");
+	});
+
+	it("stops without writing on identity drift between the drill, registry, baselines and driver", () => {
+		const cases = [
+			[state => { state.binding.image_id = `sha256:${"f".repeat(64)}`; }, "the recovery-driver binding is not the driver this drill used"],
+			[state => { state.vars.RECOVERY_DRIVER_SHA = "f".repeat(40); }, "the recovery-driver binding is not the driver this drill used"],
+			[state => { state.registryText += " "; }, "the target registry differs from the one this drill's preflight resolved"],
+			[state => { state.vars.BFF_IMAGE = `sha256:${"3".repeat(64)}`; }, "drill BFF/static images are not the target's reviewed pins"],
+			[state => { state.before = {...state.before, migrationLedgerSha256: "0".repeat(64)}; }, "baseline-before does not match the target's protocol/migrations/ledger"],
+			[state => { state.after = {...state.after, appliedMigrationVersions: R13_MIGRATION_VERSIONS.slice(0, 13)}; }, "baseline-after does not match the target's protocol/migrations/ledger"],
+			[state => { state.after = undefined; }, "baseline-after.json is missing (run baseline-after)"],
+			[state => { state.before = {...state.before, extra: true}; }, "baseline-before.json is not a restore-drill-baseline.mjs snapshot"],
+			[state => { state.vars.DRILL_SOURCE_SHA = "b".repeat(40); }, "drill source SHA is not the target's release source"],
+			[state => { delete state.vars.DRILL_OPERATOR; }, "drill state has no DRILL_OPERATOR"],
+			[state => { state.safeFailures = [{phase: "workflows", code: "WORKFLOW_FAILED"}]; }, "safe-failures contains a malformed record"],
+			[state => {
+				state.registryText = fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8");
+				state.vars.TARGET_REGISTRY_SHA256 = crypto.createHash("sha256").update(state.registryText).digest("hex");
+			}, `restore drill target ${R13_TAG} has no reviewed bffImageId pin`],
+		];
+		for (const [mutate, message] of cases) {
+			const state = getDrillState();
+			mutate(state);
+			const result = runAssembler(state);
+			expect({message, stderr: result.stderr.trim()}).toEqual({message, stderr: `restore evidence assembly failed: ${message}`});
+			expect(result.status).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(result.bytes).toBeNull();
+		}
 	});
 });
