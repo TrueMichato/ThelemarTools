@@ -53,6 +53,7 @@ import {
 	assertCharacterCampaignContentMutation,
 	assertCampaignContentPolicyCatalog,
 	assertCampaignContentPolicyVersion,
+	assertCampaignItemCampaignContentAdmission,
 	assertNewCharacterCampaignContent,
 	pGetCampaignContentCatalog,
 	pGetCampaignContentEnforcement,
@@ -2546,6 +2547,12 @@ export class PostgresHubStore {
 	}
 
 	async _pLockCommand ({client, accountId, idempotencyKey}) {
+		const prior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+		return this._pResolveLockedCommandReceipt({client, prior});
+	}
+
+	/** Locks the actor/key receipt without disclosing a body mismatch, so callers can authorize first. */
+	async _pLockCommandReceipt ({client, accountId, idempotencyKey}) {
 		const normalized = this._normalizeIdempotencyKey(idempotencyKey);
 		await client.query(`
 			SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))
@@ -2560,10 +2567,19 @@ export class PostgresHubStore {
 			WHERE actor_account_id = $1 AND idempotency_key = $2
 			FOR UPDATE
 		`, [accountId, normalized.key]);
-		if (prior.rowCount && prior.rows[0].request_hash !== normalized.requestHash) {
+		if (!prior.rowCount) return null;
+		return {
+			response: prior.rows[0].response,
+			isRequestMismatch: prior.rows[0].request_hash !== normalized.requestHash,
+		};
+	}
+
+	async _pResolveLockedCommandReceipt ({client, prior}) {
+		if (!prior) return null;
+		if (prior.isRequestMismatch) {
 			throw new HubStoreError("IDEMPOTENCY_KEY_REUSED", `Idempotency key was reused with a different request.`, {status: 409});
 		}
-		return prior.rowCount ? this._pHydrateReceiptResponse({client, response: prior.rows[0].response}) : null;
+		return this._pHydrateReceiptResponse({client, response: prior.response});
 	}
 
 	async _pSaveReceipt ({client, accountId, idempotencyKey, commandType, response}) {
@@ -2847,12 +2863,12 @@ export class PostgresHubStore {
 		return {key, requestHash: crypto.createHash("sha256").update(key).digest("hex")};
 	}
 
-	async _pGetMembershipForUpdate ({client, accountId, campaignId, roles = null}) {
+	async _pGetMembershipForUpdate ({client, accountId, campaignId, roles = null, isRequireActiveCampaign = true}) {
 		await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
 		const result = await client.query(`
 			SELECT m.id, m.campaign_id, m.account_id, m.role, m.status
 			FROM hub.memberships m
-			JOIN hub.campaigns c ON c.id = m.campaign_id AND c.status = 'active'
+			JOIN hub.campaigns c ON c.id = m.campaign_id AND ${isRequireActiveCampaign ? "c.status = 'active'" : "c.status <> 'deleting'"}
 			WHERE m.campaign_id = $1 AND m.account_id = $2 AND m.status = 'active'
 			FOR UPDATE OF m
 		`, [campaignId, accountId]);
@@ -5029,6 +5045,7 @@ export class PostgresHubStore {
 			const scannedRows = result.rows.slice(0, rawLimit);
 			const visibleRows = scannedRows.filter(row => canViewEvent({
 				event: {
+					type: row.event_type,
 					visibility: row.visibility,
 					actorAccountId: row.actor_account_id,
 					visibleAccountIds: row.visible_account_ids,
@@ -9541,35 +9558,46 @@ export class PostgresHubStore {
 		accountId,
 		campaignId,
 		source,
+		target,
 		targetCharacterIds,
 		quantity,
 		note = null,
 		rulesVersionId = null,
 		idempotencyKey,
 	}) {
-		const request = normalizeItemAwardRequest({source, targetCharacterIds, quantity, note});
+		const request = normalizeItemAwardRequest({source, target, targetCharacterIds, quantity, note});
+		const isPartyInventoryTarget = request.target?.kind === "party_inventory";
 		const commandIdempotencyKey = getItemAwardIdempotencyKey({idempotencyKey, campaignId, request});
 		const totalQuantity = getItemAwardTotalQuantity({
 			quantity: request.quantity,
-			targetCount: request.targetCharacterIds.length,
+			targetCount: isPartyInventoryTarget ? 1 : (request.targetCharacterIds?.length || 0),
 		});
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey: commandIdempotencyKey});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey: commandIdempotencyKey});
+			// Exact retries keep their historical outcome after archive, but only under current DM authority;
+			// a changed body is disclosed only after that authority check, and new awards stay active-only.
+			await this._pGetMembershipForUpdate({
+				client,
+				accountId,
+				campaignId,
+				roles: ["dm", "co_dm"],
+				isRequireActiveCampaign: !lockedPrior,
+			});
+			const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 			if (prior) {
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
-			const partyParticipant = request.source.kind === "party_inventory"
+			const partyParticipant = request.source.kind === "party_inventory" || isPartyInventoryTarget
 				? (await client.query(`SELECT id FROM hub.party_inventories WHERE campaign_id = $1`, [campaignId])).rows[0]?.id
 				: null;
 			await this._pLockInventoryParticipants({
 				client,
-				ids: [...request.targetCharacterIds, partyParticipant],
+				ids: [...(request.targetCharacterIds || []), partyParticipant],
 			});
-			const targetResult = await client.query(`
+			const targetResult = request.targetCharacterIds ? await client.query(`
 				SELECT c.*
 				FROM hub.characters c
 				JOIN hub.memberships m
@@ -9580,21 +9608,23 @@ export class PostgresHubStore {
 					AND c.id = ANY($2::uuid[])
 					AND c.status = 'active'
 				FOR UPDATE OF c
-			`, [campaignId, request.targetCharacterIds]);
-			if (targetResult.rowCount !== request.targetCharacterIds.length) {
+			`, [campaignId, request.targetCharacterIds]) : {rowCount: 0, rows: []};
+			if (targetResult.rowCount !== (request.targetCharacterIds?.length || 0)) {
 				throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			}
 			const targetsById = new Map(targetResult.rows.map(row => [row.id, getCharacter(row)]));
-			const targetCharacters = request.targetCharacterIds.map(characterId => targetsById.get(characterId));
-			const enforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
+			const targetCharacters = (request.targetCharacterIds || []).map(characterId => targetsById.get(characterId));
+			let enforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
 
 			let item;
 			let incomingEntry;
 			let resolvedSourceKind = request.source.kind;
 			let party = null;
 			let stagedPartyContainer = null;
-			if (request.source.kind === "party_inventory") {
+			if (request.source.kind === "party_inventory" || isPartyInventoryTarget) {
 				party = await this._pGetOrCreatePartyInventory({client, campaignId});
+			}
+			if (request.source.kind === "party_inventory") {
 				const partyContainer = await this._pReadPartyContainer({client, party});
 				const selected = partyContainer.inventory.find(entry => entry.id === request.source.entryId);
 				if (!selected) {
@@ -9631,6 +9661,21 @@ export class PostgresHubStore {
 				resolvedSourceKind = resolution.sourceKind;
 				validateCloudValue(authoritativeItem, {label: "Awarded item"});
 				item = getSafeItemSummary(authoritativeItem);
+				const currentEnforcement = await this._pGetCampaignContentEnforcement({client, campaignId});
+				if (currentEnforcement.activeBrewBundleVersionId !== enforcement.activeBrewBundleVersionId) {
+					throw new HubStoreError("BREW_VERSION_STALE", `Campaign homebrew changed before this item was awarded.`, {status: 409});
+				}
+				assertCampaignContentPolicyVersion({...currentEnforcement, rulesVersionId});
+				if (isPartyInventoryTarget) {
+					assertCampaignItemCampaignContentAdmission({
+						contentPolicy: currentEnforcement.contentPolicy,
+						contentCatalog: currentEnforcement.contentCatalog,
+						item: authoritativeItem,
+						rulesVersionId,
+						activeRulesVersionId: currentEnforcement.activeRulesVersionId,
+					});
+				}
+				enforcement = currentEnforcement;
 				incomingEntry = {item: authoritativeItem, quantity: request.quantity};
 			}
 			validateCloudValue(item, {label: "Awarded item"});
@@ -9654,6 +9699,13 @@ export class PostgresHubStore {
 					rulesVersionId: enforcement.activeRulesVersionId,
 				});
 			}
+			if (isPartyInventoryTarget) {
+				const partyContainer = await this._pReadPartyContainer({client, party});
+				stagedPartyContainer = addTransferPayload({
+					container: partyContainer,
+					escrow: {items: [{id: crypto.randomUUID(), item: structuredClone(incomingEntry.item), quantity: request.quantity}]},
+				});
+			}
 
 			const updatedTargets = [];
 			for (const staged of stagedTargets) {
@@ -9674,7 +9726,10 @@ export class PostgresHubStore {
 			const awardId = crypto.randomUUID();
 			const response = {
 				awardId,
-				source: {kind: request.source.kind, item: structuredClone(item)},
+				source: {kind: resolvedSourceKind, item: structuredClone(item)},
+				...(isPartyInventoryTarget
+					? {target: {kind: "party_inventory"}}
+					: {targetCharacterIds: request.targetCharacterIds}),
 				quantity: request.quantity,
 				note: request.note,
 				targets: updatedTargets.map(({index, character, entry}) => ({
@@ -9697,8 +9752,9 @@ export class PostgresHubStore {
 					awardId,
 					sourceKind: resolvedSourceKind,
 					item,
-					targetCharacterIds: request.targetCharacterIds,
-					targetCount: request.targetCharacterIds.length,
+					targetKind: isPartyInventoryTarget ? "party_inventory" : "characters",
+					...(isPartyInventoryTarget ? {} : {targetCharacterIds: request.targetCharacterIds}),
+					targetCount: isPartyInventoryTarget ? 1 : (request.targetCharacterIds?.length || 0),
 					quantity: request.quantity,
 					totalQuantity,
 					note: request.note,
@@ -9738,13 +9794,37 @@ export class PostgresHubStore {
 					aggregateRevision: partyInventoryResponse.revision,
 					payload: {},
 				});
-				await this._pCancelInsufficientStashRequests({
-					client,
-					campaignId,
-					partyInventoryId: party.id,
-					container: stagedPartyContainer,
-					actorAccountId: accountId,
-				});
+				if (isPartyInventoryTarget) {
+					await this._pAppendEvent({
+						client,
+						campaignId,
+						actorAccountId: accountId,
+						type: "item.award_committed",
+						aggregateType: "campaign",
+						aggregateId: campaignId,
+						aggregateRevision: partyInventoryResponse.revision,
+						visibility: "explicit_accounts",
+						visibleAccountIds: [accountId],
+						payload: {
+							actorCommandId: commandIdempotencyKey.key,
+							awardId,
+							sourceKind: resolvedSourceKind,
+							target: {kind: "party_inventory"},
+							item: structuredClone(item),
+							quantity: request.quantity,
+							note: request.note,
+						},
+					});
+				}
+				if (request.source.kind === "party_inventory") {
+					await this._pCancelInsufficientStashRequests({
+						client,
+						campaignId,
+						partyInventoryId: party.id,
+						container: stagedPartyContainer,
+						actorAccountId: accountId,
+					});
+				}
 			}
 			await this._pSaveReceipt({
 				client,

@@ -769,7 +769,7 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("isMutationOutcomeUncertain");
 		expect(source).toContain("Retry previous award");
 		expect(source).toMatch(/isAwardRetryRequired = isMutationOutcomeUncertain\(error\)/);
-		expect(source).toMatch(/itemAward\.setPending\(isAwardRetryRequired, \{isRetry: isAwardRetryRequired\}\)/);
+		expect(source).toMatch(/if \(!isAwardCompletionDeferred\) itemAward\.setPending\(isAwardRetryRequired, \{isRetry: isAwardRetryRequired\}\)/);
 		expect(source).toMatch(/if \(isRetry\) submit\.disabled = false;\s+applyPendingControlState\(\)/);
 		expect(source).toMatch(/if \(!result\) return;\s+itemAward\.setPending\(true\);\s+clearAwardDraftState\(\)/);
 		expect(source).toMatch(/setTargets \(nextTargets\) \{\s+if \(isRetryPending\) return;/);
@@ -779,6 +779,9 @@ describe("campaign hub pages", () => {
 		expect(source).toMatch(/delete form\._hubProjectionControlRestores;\s+for \(const fnRestore of deferredControlRestores\) fnRestore\(\)/);
 		expect(source).toMatch(/const deferAwardCompletionUi = \(\{isApplySuccessUi = false\} = \{\}\) => \{[\s\S]*if \(isApplySuccessUi\) applyAwardSuccessUi\(\);[\s\S]*itemAward\.focusPrimary\(\)/);
 		expect(source).toMatch(/if \(!fnIsCurrent\(\)\) \{\s+deferAwardCompletionUi\(\{isApplySuccessUi: true\}\);\s+return;\s+\}\s+applyAwardSuccessUi\(\)/);
+		// A fenced-but-committed award is settled: its draft is released before the fence check, and the composer
+		// stays non-retry pending until deferred success UI applies, so no later award can replay its key.
+		expect(source).toMatch(/const deferAwardCompletionUi = \(\{isApplySuccessUi = false\} = \{\}\) => \{\s+if \(isApplySuccessUi\) isAwardCompletionDeferred = true;/);
 		expect(source).toContain("if (!fnIsCurrent() || refreshResult?.isFenced) {");
 		expect(source).toContain("deferAwardCompletionUi();");
 		expect(source).toContain(".sort(([idA], [idB]) => idA.localeCompare(idB))");

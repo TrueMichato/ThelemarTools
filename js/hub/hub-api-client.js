@@ -959,10 +959,10 @@ export class HubApiClient {
 		});
 	}
 
-	async pAwardItems ({campaignId, source, targetCharacterIds, quantity = 1, note = null, rulesVersionId = null, idempotencyKey}) {
+	async pAwardItems ({campaignId, source, target, targetCharacterIds, quantity = 1, note = null, rulesVersionId = null, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/item-awards`, {
 			method: "POST",
-			body: {source, targetCharacterIds, quantity, note, ...(rulesVersionId ? {rulesVersionId} : {})},
+			body: {source, ...(target ? {target} : {targetCharacterIds}), quantity, note, ...(rulesVersionId ? {rulesVersionId} : {})},
 			isMutation: true,
 			idempotencyKey,
 		});

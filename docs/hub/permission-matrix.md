@@ -47,7 +47,7 @@ visibility is not authorization.
 | Finalize exact multi-target subset | No for another source | No for another source | Original source owner only, after collection is terminal or once any leg is approved (closes collection early) | No |
 | Cancel live multi-target collection | Yes | Yes | Original source owner only | No |
 | Read multi-target detail/inbox/outgoing | Bounded management projection | Bounded management projection | Own source collection or own target invitations only | No |
-| Grant XP or award one item batch to eligible campaign characters | Yes | Yes | No | No |
+| Grant XP or award one item batch to eligible campaign characters or the authoritative party stash | Yes | Yes | No | No |
 | Read party inventory | Yes | Yes | Yes | Yes |
 | Move from party inventory | Yes | Yes | Request for own character only | No |
 | Transfer from character | Own character | Own character | Own character | No |

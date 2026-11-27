@@ -285,8 +285,18 @@ and a disposable stack; they do not authorize live inventory transfers.
 The competing-stash browser journey and Memory/PostgreSQL tests require one conserved winner, immediately
 terminal insufficient losers, no extra restoration for non-escrowed requests, one `source_insufficient`
 event/audit per loser, stale-request disappearance from the DM inbox, and a losing-player Sheet notice.
-They also cover concurrent approvals, direct DM stash debits, stash-backed awards, and preservation of
-still-affordable requests. These source corrections are now delivered in r11f; the automated evidence
+They also cover concurrent approvals, direct DM stash debits, stash-backed awards, award-to-stash metadata
+and actor-only recovery evidence, and preservation of
+still-affordable requests. PostgreSQL parity tests check that the owner DM and a peer co-DM never see another
+co-DM's `item.award_committed` through history or forward replay, that the actor loses it after demotion while
+the scanned marker advances, and that award retries are authority-first after demotion or removal. They also
+check that an exact retry replays after archive while a changed body, a new key, and a player all fail with no
+evidence change; Memory and HTTP route tests prove the same contract. `HubItemAwardSubmission.test.js` runs the
+shipped submit listener and proves that a success fenced by a newer projection generation releases the draft,
+defers success UI, and sends the next different award with a new key. `test-hub-item-award-mutations.mjs` (part
+of `test:hub:mutations`; its PostgreSQL mutants are required in the CI PostgreSQL job) kills mutants that remove
+the projector fence, drop PostgreSQL `event_type` projection, disclose receipt mismatch before authority, close
+or open archived retries, or leave a fenced success bound to its old draft. These source corrections are now delivered in r11f; the automated evidence
 does not replace physical acceptance, which is explicitly waived for this bounded correction release.
 
 The owner-history candidate's four-context journey uses two devices for one owner, a DM, and a peer.
@@ -1029,6 +1039,10 @@ See [CI and provenance](ci-and-provenance.md) for job ownership, test-auth bound
   independently reserved whole stacks, stash conservation under contention, memory/PostgreSQL parity, carry
   invalidation, stable audit/event/projection ordering,
   privacy-safe preview states, normalized retry identity, legacy-summary Character Sheet rehydration, trusted
+  party-stash destination awards (including stack merge, metadata custody, no-character-event ordering, invalid
+  same-stash source, and atomic rollback),
+  explicit party-stash capability/version negotiation, old-protocol destination hiding, retained exact
+  uncertain drafts after compatibility rejection, and definitive fresh invalid-command handling,
   focus/weapon hydration across quantity-only authoritative changes, custom-item metadata preservation, raw
   patch-value rematerialization, and open-sheet authoritative reconciliation. A complete generated-artifact
   equality test prevents the browser

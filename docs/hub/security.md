@@ -161,6 +161,15 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   reprojects the stored historical command outcome through the current audience/privacy mask without changing
   the receipt, command, event, or leg identities. Later workflow commands never replace the original outcome.
   Withdrawn authority receives not-found rather than a stale privileged response.
+- Party-stash award recovery uses a separate actor-only bounded event. It carries command correlation and the
+  resolved item summary needed to identify the committed command, but never the full authoritative inventory
+  document or recipient roster. A missing recovery event is treated as an unknown outcome; clients must not
+  mint a replacement command merely because the event search found no result, and exact receipt replay remains
+  subject to current DM/co-DM authorization after any receipt-lock wait.
+- Party-stash award controls are fail-closed on the additive `item_award.party_stash.v1` capability plus
+  `itemAwardTargets` version/kind metadata. A compatibility `400` while replaying a retained uncertain stash
+  command does not establish nonexecution; the exact body/key remain locked for recovery. Fresh invalid commands
+  still receive their normal definitive validation result.
 - PostgreSQL participant reads and replay projection acquire the seed-6 campaign advisory lock in shared mode
   before current membership and ascending character shares. Workflow/lifecycle writers use the exclusive form;
   privacy writes do not need it to append their campaign event. Readers hold no campaign row lock. This both
@@ -176,7 +185,16 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   5-live/source-account or 20-pending/target-owner caps and opposite owner discovery cannot deadlock.
 - WebSocket upgrades require same origin, session, active membership, and protocol version.
 - Event visibility is enforced server-side (`all_members`, `dm_only`, `actor_and_dm`,
-  `explicit_accounts`) before replay or broadcast.
+  `explicit_accounts`) before replay or broadcast. Bounded recovery facts such as
+  `item.award_committed` receive an additional event-type projector fence: only the
+  actor's current DM/co-DM membership may see them; they must not be implemented by
+  granting every current DM access. Every PostgreSQL path that projects stored rows (history, forward replay,
+  and live outbox publication) passes the stored `event_type` to the projector together with the visibility
+  columns, so the fence matches Memory. Hidden rows still advance the raw scanned sequence marker.
+- Item-award retries check current DM/co-DM membership before disclosing a stored outcome or a changed-body
+  `IDEMPOTENCY_KEY_REUSED`. PostgreSQL keeps receipt-first locking for serialization but defers that disclosure
+  until authority passes, so demoted and removed actors get the same bounded error in both stores. Archived
+  campaigns admit only exact retries of an existing receipt; deleting campaigns and new keys remain closed.
 - Campaign-owned semantic event linkage uses campaign-scoped foreign keys; historical operation references
   tolerate later character movement while creation/apply revalidate same-campaign truth.
 - Character Sheet realtime subscribes only after signed-session campaign activation and canonical character
