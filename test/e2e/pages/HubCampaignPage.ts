@@ -1378,7 +1378,7 @@ export class HubCampaignPage {
 
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-item-search").fill("Dagger");
-		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB"});
+		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB · catalog"});
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText("Dagger · PHB");
 		await this.selectItemAwardTargets([localCharacterName]);
