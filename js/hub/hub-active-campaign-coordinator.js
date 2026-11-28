@@ -84,6 +84,7 @@ export class HubActiveCampaignCoordinator {
 		this._pendingCampaignId = null;
 		this._staleCompletionCount = 0;
 		this._lastTeardownMarker = null;
+		this._lastFailure = null;
 		this._isDisposed = false;
 		this._isSuspended = false;
 		this._listeners = new Set();
@@ -99,6 +100,8 @@ export class HubActiveCampaignCoordinator {
 	get pendingCampaignId () { return this._pendingCampaignId; }
 	get staleCompletionCount () { return this._staleCompletionCount; }
 	get lastTeardownMarker () { return this._lastTeardownMarker; }
+	/** The last failure handled since `pResolve()` began, so a host can say why it has no context. */
+	get lastFailure () { return this._lastFailure; }
 	get campaignContext () { return this._campaignContext; }
 	get storedSelection () { return this._accountId ? this._store.readForAccount(this._accountId) : null; }
 	get session () { return this._session; }
@@ -258,6 +261,7 @@ export class HubActiveCampaignCoordinator {
 		const generation = this._nextGeneration();
 		const signal = this._abort.signal;
 		const startedAt = this._fnNow();
+		this._lastFailure = null;
 
 		try {
 			// A host that has already completed its session bootstrap seeds it here, so resolution
@@ -431,6 +435,7 @@ export class HubActiveCampaignCoordinator {
 	// #region failure classification
 
 	async _pHandleFailure ({error, trigger, startedAt, campaignId}) {
+		this._lastFailure = error || null;
 		const code = error?.code || "REQUEST_FAILED";
 		if (_isTransient(error)) {
 			// Transient failures prove nothing about access, so the preference is retained.

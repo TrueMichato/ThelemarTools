@@ -6,6 +6,8 @@ import {
 	HubTransferResolutionDrafts,
 	pResolveTransferFromDraft,
 } from "../../../js/hub/hub-api-client.js";
+// Namespace import so a missing lifecycle export fails its own tests instead of the whole file.
+import * as HubApiModule from "../../../js/hub/hub-api-client.js";
 
 function getResponse ({status = 200, body = {}} = {}) {
 	return {
@@ -862,5 +864,156 @@ describe("hub API client session-end fence", () => {
 			"fetch GET /api/account/identities",
 		]);
 		await expect(client.pCreateCampaign({name: "Still signed in", idempotencyKey: "key"})).resolves.toBeDefined();
+	});
+});
+
+describe("hub API client page teardown", () => {
+	const {HubPageLifecycle, isTransportFailure, reportUnlessPageTeardown} = HubApiModule;
+
+	function getLifecycle () {
+		const target = new EventTarget();
+		return {target, lifecycle: new HubPageLifecycle({target})};
+	}
+
+	function getClient (lifecycle, error = new TypeError("Failed to fetch")) {
+		return new HubApiClient({fnFetch: async () => { throw error; }, pageLifecycle: lifecycle});
+	}
+
+	async function pGetSessionError (client) {
+		try {
+			await client.pGetSession();
+		} catch (error) {
+			return error;
+		}
+		throw new Error("Expected the session read to fail");
+	}
+
+	function dispatchPageShow (target, {persisted}) {
+		const event = new Event("pageshow");
+		Object.defineProperty(event, "persisted", {value: persisted});
+		target.dispatchEvent(event);
+	}
+
+	it("marks a transport failure raised after pagehide as page teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("pagehide"));
+		const error = await pGetSessionError(getClient(lifecycle));
+		expect(error).toBeInstanceOf(HubApiError);
+		expect(error.code).toBe("NETWORK_UNAVAILABLE");
+		expect(error.isPageTeardown).toBe(true);
+	});
+
+	it("keeps a cancellation raised during an accepted beforeunload as REQUEST_ABORTED and teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		const abortError = new DOMException("The operation was aborted.", "AbortError");
+		const error = await pGetSessionError(getClient(lifecycle, abortError));
+		expect(error.code).toBe("REQUEST_ABORTED");
+		expect(error.isPageTeardown).toBe(true);
+	});
+
+	it("does not mark failures without a teardown signal, after a cancelled beforeunload, or after a bfcache restore", async () => {
+		const quiet = getLifecycle();
+		expect((await pGetSessionError(getClient(quiet.lifecycle))).isPageTeardown).toBe(false);
+
+		const cancelled = getLifecycle();
+		cancelled.target.addEventListener("beforeunload", event => event.preventDefault());
+		cancelled.target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		expect(cancelled.lifecycle.isTearingDown()).toBe(false);
+		expect((await pGetSessionError(getClient(cancelled.lifecycle))).isPageTeardown).toBe(false);
+
+		const restored = getLifecycle();
+		restored.target.dispatchEvent(new Event("pagehide"));
+		expect(restored.lifecycle.isTearingDown()).toBe(true);
+		dispatchPageShow(restored.target, {persisted: true});
+		expect(restored.lifecycle.isTearingDown()).toBe(false);
+		expect((await pGetSessionError(getClient(restored.lifecycle))).isPageTeardown).toBe(false);
+	});
+
+	it("expires an accepted beforeunload that never led to pagehide", () => {
+		const target = new EventTarget();
+		let now = 1_000;
+		const lifecycle = new HubPageLifecycle({target, fnNow: () => now, beforeUnloadWindowMs: 5_000});
+		target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		expect(lifecycle.isTearingDown()).toBe(true);
+		now += 5_001;
+		expect(lifecycle.isTearingDown()).toBe(false);
+	});
+
+	it("never marks a server rejection as page teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("pagehide"));
+		const client = new HubApiClient({
+			fnFetch: async () => getResponse({status: 500, body: {error: {code: "INTERNAL_ERROR"}}}),
+			pageLifecycle: lifecycle,
+		});
+		const error = await pGetSessionError(client);
+		expect(error.status).toBe(500);
+		expect(error.isPageTeardown).toBe(false);
+		expect(isTransportFailure(error)).toBe(false);
+	});
+
+	it("classifies transport failures through the cause chain", () => {
+		expect(isTransportFailure(new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0}))).toBe(true);
+		expect(isTransportFailure(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(true);
+		expect(isTransportFailure(new TypeError("Failed to fetch"))).toBe(true);
+		expect(isTransportFailure(new DOMException("aborted", "AbortError"))).toBe(true);
+		expect(isTransportFailure(new Error("Init failed", {cause: new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0})}))).toBe(true);
+		expect(isTransportFailure(new TypeError("Cannot read properties of undefined"))).toBe(false);
+		expect(isTransportFailure(new HubApiError({code: "AUTH_REQUIRED", status: 401}))).toBe(false);
+		expect(isTransportFailure(null)).toBe(false);
+	});
+
+	describe("reportUnlessPageTeardown", () => {
+		function getTimers () {
+			const pending = [];
+			return {
+				pending,
+				fnSetTimeout: (fn, ms) => { pending.push({fn, ms}); return pending.length; },
+				flush: () => pending.splice(0).forEach(({fn}) => fn()),
+			};
+		}
+
+		it("reports a non-transport error immediately", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new TypeError("Cannot read properties of undefined");
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			expect(reports).toEqual([error]);
+			expect(timers.pending).toEqual([]);
+		});
+
+		it("reports a transport failure once the page is still alive after the grace delay", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0});
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout, delayMs: 250});
+			expect(reports).toEqual([]);
+			expect(timers.pending.map(({ms}) => ms)).toEqual([250]);
+			timers.flush();
+			expect(reports).toEqual([error]);
+		});
+
+		it("drops a transport failure when the page starts tearing down before the grace delay ends", () => {
+			const {target, lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			reportUnlessPageTeardown(new TypeError("Failed to fetch"), e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			target.dispatchEvent(new Event("pagehide"));
+			timers.flush();
+			expect(reports).toEqual([]);
+		});
+
+		it("drops an error already flagged as page teardown without scheduling a report", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0, isPageTeardown: true});
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			expect(reports).toEqual([]);
+			expect(timers.pending).toEqual([]);
+		});
 	});
 });

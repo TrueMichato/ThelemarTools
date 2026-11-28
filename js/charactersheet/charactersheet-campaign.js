@@ -3,6 +3,7 @@ import {
 	HubApiClient,
 	HubApiError,
 	isMutationOutcomeUncertain,
+	reportUnlessPageTeardown,
 } from "../hub/hub-api-client.js";
 import {
 	getCampaignContentPanelHref,
@@ -217,10 +218,10 @@ export class CharacterSheetCampaign {
 		this._resetCharacterScopeState();
 		// The reset retires an in-flight load; restart it for the new scope rather than stay on "Checking…".
 		if (isLoadInterrupted) {
-			this._pRefresh().catch(error => {
+			this._pRefresh().catch(error => reportUnlessPageTeardown(error, () => {
 				// eslint-disable-next-line no-console
 				console.error("Failed to load campaign control:", error);
-			});
+			}));
 		}
 	}
 

@@ -1291,6 +1291,9 @@ export class HubCampaignPage {
 		await expect(toggle).toBeFocused();
 		await toggle.click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		// The cloud copy opens on a fresh sheet document whose init reads /api/session; hold that read until
+		// the next step navigates away so the navigation, not the server, ends it (see the helper).
+		const sheetSessionHold = await this._holdSheetSessionReadUntilNextNavigation();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		await this.page.waitForURL(url => url.searchParams.get("hubCampaign") === campaignId, {timeout: 30_000});
 		const characterId = new URL(this.page.url()).searchParams.get("id");
@@ -1307,7 +1310,78 @@ export class HubCampaignPage {
 			async () => (window as any).StorageUtil.pGet("charsheet-characters"),
 		);
 		expect(localCharacters).toContainEqual(expect.objectContaining({id: localId, name}));
+		await sheetSessionHold.waitUntilHeld();
 		return character;
+	}
+
+	/**
+	 * Hold the cloud-copy sheet document's `/api/session` read across the test's next navigation, so that
+	 * navigation cancels the sheet's own in-flight init request even on a fast runner. The sheet must treat
+	 * that as teardown, not log "Failed to initialize character sheet" (the strict console gate rejects it).
+	 * The document's first read (the shared site context, which the load handler awaits) is let through so
+	 * the hold lands on the sheet init's own repository session read — the request cancelled in the drill.
+	 * The hold is released — and the route removed — when the main frame commits a document other than the
+	 * held sheet, or after a bounded fallback so a run that never navigates away cannot deadlock.
+	 */
+	private async _holdSheetSessionReadUntilNextNavigation (): Promise<{waitUntilHeld: () => Promise<boolean>}> {
+		const routePattern = "**/api/session";
+		const isCloudCopySheet = (url: string) => {
+			try {
+				const parsed = new URL(url);
+				return parsed.pathname.endsWith("/charactersheet.html") && parsed.searchParams.has("hubCampaign");
+			} catch {
+				return false;
+			}
+		};
+		let isReleased = false;
+		let passedSheetReads = 0;
+		let releaseGate = () => {};
+		const gate = new Promise<void>(resolve => { releaseGate = resolve; });
+		let markHeld = () => {};
+		const held = new Promise<boolean>(resolve => { markHeld = () => resolve(true); });
+		let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+		const onRoute = async (route: Route) => {
+			const request = route.request();
+			let frameUrl = "";
+			try {
+				frameUrl = request.frame().url();
+			} catch {
+				// Worker requests have no frame; they are never held.
+			}
+			if (!isReleased && request.resourceType() === "fetch" && isCloudCopySheet(frameUrl)) {
+				// The first read is the shared site context's, which the sheet's load handler awaits before it
+				// starts its own init; holding it would stall the sheet before init. Hold the sheet's own reads.
+				if (passedSheetReads++ >= 1) {
+					markHeld();
+					await gate;
+				}
+			}
+			// The navigation normally cancelled the held request already; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		const release = () => {
+			if (isReleased) return;
+			isReleased = true;
+			clearTimeout(fallbackTimer);
+			this.page.off("framenavigated", onFrameNavigated);
+			releaseGate();
+			void this.page.unroute(routePattern, onRoute).catch(() => {});
+		};
+		const onFrameNavigated = (frame: ReturnType<Page["mainFrame"]>) => {
+			if (frame === this.page.mainFrame() && !isCloudCopySheet(frame.url())) release();
+		};
+		await this.page.route(routePattern, onRoute);
+		this.page.on("framenavigated", onFrameNavigated);
+		fallbackTimer = setTimeout(release, 120_000);
+		return {
+			// Bounded: a sheet that never issues the read is not held, and the copy step still completes.
+			waitUntilHeld: async () => {
+				let heldTimer: ReturnType<typeof setTimeout> | undefined;
+				const isHeld = await Promise.race([held, new Promise<boolean>(resolve => { heldTimer = setTimeout(() => resolve(false), 15_000); })]);
+				clearTimeout(heldTimer);
+				return isHeld;
+			},
+		};
 	}
 
 	async expectLocalCharacterCopyRejectedByContentPolicy ({
