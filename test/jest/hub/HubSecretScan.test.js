@@ -64,6 +64,47 @@ describe("Hub tracked-file secret scan", () => {
 		expect(findings.filter(it => it.includes(`hard-coded ${secretName}`))).toHaveLength(2);
 	});
 
+	it("allows JavaScript expressions that reference runtime-generated secrets", () => {
+		const findings = getPotentialSecretFindings({
+			file: "server/scripts/example-qualification.mjs",
+			content: [
+				"HUB_" + "COOKIE_SECRET: secrets.cookie,",
+				"HUB_" + "RUNTIME_DB_PASSWORD: secrets.runtime,",
+				"DATABASE_" + `URL: hostUrl("hub_runtime", secrets.runtime),`,
+				"DATABASE_" + "URL: netUrl('hub_runtime', secrets?.runtime),",
+			].join("\n"),
+		});
+		expect(findings).toEqual([]);
+	});
+
+	it("still flags quoted literals and credential-like call arguments in JavaScript", () => {
+		const secretName = "HUB_" + "COOKIE_SECRET";
+		const findings = getPotentialSecretFindings({
+			file: "server/scripts/example-qualification.mjs",
+			content: [
+				`${secretName}: "abc123real",`,
+				`${secretName}: 'abc123real',`,
+				`${secretName}: derive("abc123real"),`,
+				"DATABASE_" + `URL: hostUrl("postgresql://hub:real-password@db.internal/hub"),`,
+			].join("\n"),
+		});
+		expect(findings).toHaveLength(4);
+	});
+
+	it("still flags bare literals in shell, env and YAML files", () => {
+		const secretName = "HUB_" + "COOKIE_SECRET";
+		for (const file of ["deploy/hub/start.sh", "server/hub.env", "compose.hub.yml"]) {
+			const findings = getPotentialSecretFindings({
+				file,
+				content: [
+					`${secretName}=abc123`,
+					`${secretName}: secrets.cookie`,
+				].join("\n"),
+			});
+			expect(findings).toHaveLength(2);
+		}
+	});
+
 	it("rejects a tracked non-example environment file", () => {
 		expect(getPotentialSecretFindings({file: ".env.production", content: ""})).toEqual([
 			".env.production: tracked environment file",
