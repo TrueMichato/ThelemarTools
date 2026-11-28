@@ -194,6 +194,20 @@ explaining an unprepared-spell rejection, were released and deployed in r13; an 
 `31a9cf0b4` is integrated in the r14 integration candidate, not deployed: early source finalize once any leg is
 approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
 binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
+**Group 1 reviewed peer spells** (user-approved 2026-11-27; merged into the r15 integration candidate as one
+droppable merge, not deployed): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
+floor, XPHB Prayer without modifier), Heal (singular 70 HP +10 per slot level above 6) and Lesser/Greater
+Restoration (singular `condition.remove` of Blinded/Deafened/Paralyzed/Poisoned and Charmed/Petrified, one
+template id per condition, derived from the target's stored condition source at application). They reuse the
+existing kinds, protocol 6, migration 0014 and template registry versions. Not implemented and labelled in the
+UI: disease cure (PHB Lesser Restoration/Heal), Greater Restoration exhaustion/curse/ability-score/HP-maximum
+options and diamond-dust cost, Heal's condition endings, and XPHB Prayer's Short Rest benefits and
+once-per-Long-Rest limit. See [API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration).
+They need no new enrollment: any campaign already enrolled in the peer-source-cost (and, for the multi-target
+spells, multi-target) allowlist can use them as soon as a BFF containing them is deployed. Once any of their
+history rows exist, recovery to a qualified fallback without them fails closed (see [Operations](operations.md)).
+The DEC-TARGET-POLICY DM peer-targeting switch gates them exactly like Healing Word/Cure Wounds: Off withdraws
+the Sheet offer, refuses new proposals with `CAPABILITY_UNAVAILABLE` and fails pending requests without spending.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with

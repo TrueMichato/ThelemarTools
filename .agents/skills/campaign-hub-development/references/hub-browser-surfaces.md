@@ -22,7 +22,7 @@ else arrives through the module graph, which is deliberate and budgeted — see 
 | Active campaign context | `hub-active-campaign-store.js`, `-record.js`, `-channel.js`, `-coordinator.js`, `-switcher.js`, `hub-campaign-context.js`, `hub-site-context.js`, `hub-surface-defaults.js`, `hub-route-policy.js` |
 | Rules, content, carry | `hub-campaign-rules.js`, `hub-campaign-rule-evaluator.js`, `hub-campaign-rule-explanation.js` (client-only configured vs effective), `hub-rules-policy-manager.js`, `hub-content-policy.js`, `hub-carry-authority.js`, `hub-carry-contract.js`, `hub-brew-context.js` |
 | Inventory and awards | `hub-inventory-workspace.js`, `hub-inventory-contract.js`, `hub-inventory-equivalence.js`, `hub-item-award.js`, `hub-item-catalog.js`, `hub-source-costs.js` |
-| Semantic targeting | `hub-multi-target-operations.js`, `hub-healing-word-spells.js`, `hub-lay-on-hands.js`; shared Sheet source/incoming controllers |
+| Semantic targeting | `hub-multi-target-operations.js`, `hub-healing-word-spells.js`, `hub-reviewed-peer-spells.js`, `hub-lay-on-hands.js`; shared Sheet source/incoming controllers |
 | Presentation | `hub-activity-render.js`, `hub-event-presentation.js`, `hub-effect-presentation.js`, `hub-character-view.js`, `hub-condition-catalog.js`, `hub-semantic-hp.js` |
 | Cross-tab and local bridging | `hub-broadcast-sync.js`, `hub-local-character-adapter.js`, `hub-roll-log-adapter.js`, `hub-auth-providers.js` |
 

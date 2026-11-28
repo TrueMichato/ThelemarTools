@@ -268,6 +268,97 @@ describe("Character Sheet peer targeting", () => {
 		expect(api.pResolveStructuredAction).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["PHB", /does NOT end blindness, deafness or diseases/],
+		["XPHB", /does NOT end the Blinded, Deafened or Poisoned conditions/],
+	])("proposes %s Heal as a singular HP-only request whose unapplied condition endings are labelled", async (source, unapplied) => {
+		await pFlush();
+		const fnPickCondition = jest.fn();
+		controller._fnPickCondition = fnPickCondition;
+		const options = {spell: {name: "Heal", source, level: 6}, selectedSlot: {level: 7}};
+		expect(controller.isSupportedSpellCast(options)).toBe(true);
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: true});
+		expect(fnPickCondition).not.toHaveBeenCalled();
+		expect(fnPickTarget.mock.calls[0][0].tableRules).toMatch(unapplied);
+		expect(api.pCreatePeerAction).toHaveBeenCalledWith(expect.objectContaining({
+			sourceEntity: {type: "spell", uid: `heal|${source.toLowerCase()}`, version: source === "PHB" ? "phb-2014-v1" : "xphb-2024-v1"},
+			effectTemplateId: "spell.heal.heal",
+			choice: {castLevel: 7},
+			targetRef: "opaque-target",
+		}));
+		for (const unsupported of [
+			{...options, selectedSlot: {level: 5}},
+			{...options, selectedSlot: {level: 7, isPact: true}},
+			{...options, selectedSlot: {level: 9, isWizardCapstone: true}},
+			{...options, selectedSlot: {level: 7, isNoSlotResource: true}},
+			{...options, hasMetamagic: true},
+			{...options, hasVariantComponent: true},
+		]) expect(await controller.pMaybeProposeSpell(unsupported)).toEqual({handled: false});
+		expect(api.pCreatePeerAction).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["Lesser Restoration", "PHB", 2, ["Blinded", "Deafened", "Paralyzed", "Poisoned"], ["End one disease"], "Poisoned", "spell.lesser-restoration.end-poisoned"],
+		["Lesser Restoration", "XPHB", 2, ["Blinded", "Deafened", "Paralyzed", "Poisoned"], [], "Paralyzed", "spell.lesser-restoration.end-paralyzed"],
+		["Greater Restoration", "PHB", 5, ["Charmed", "Petrified"], expect.arrayContaining([expect.stringMatching(/exhaustion/i), expect.stringMatching(/curse/i)]), "Petrified", "spell.greater-restoration.end-petrified"],
+		["Greater Restoration", "XPHB", 5, ["Charmed", "Petrified"], expect.arrayContaining([expect.stringMatching(/hit point maximum/i)]), "Charmed", "spell.greater-restoration.end-charmed"],
+	])("asks which condition %s %s ends, sends only that condition's template, and lists unsupported options as text", async (name, source, level, conditionOptions, unsupportedOptions, condition, effectTemplateId) => {
+		await pFlush();
+		const fnPickCondition = jest.fn(async () => ({kind: "condition", condition}));
+		controller._fnPickCondition = fnPickCondition;
+		const spell = {name, source, level};
+		expect(await controller.pMaybeProposeSpell({spell, selectedSlot: {level: level + 1}})).toEqual({handled: true, proposed: true});
+		expect(fnPickCondition).toHaveBeenCalledTimes(1);
+		expect(fnPickCondition.mock.calls[0][0].descriptor).toMatchObject({requiresCondition: true, conditionOptions, unsupportedOptions});
+		expect(fnPickCondition.mock.calls[0][0].descriptor).not.toHaveProperty("condition");
+		expect(fnPickTarget.mock.calls[0][0].tableRules).toMatch(/removes the chosen condition as stored on the target's sheet/);
+		expect(api.pCreatePeerAction).toHaveBeenCalledWith(expect.objectContaining({
+			sourceEntity: {type: "spell", uid: `${name}|${source}`.toLowerCase(), version: source === "PHB" ? "phb-2014-v1" : "xphb-2024-v1"},
+			effectTemplateId,
+			choice: {castLevel: level + 1},
+			targetRef: "opaque-target",
+		}));
+		expect(api.pCreatePeerAction.mock.calls[0][0].choice).not.toHaveProperty("condition");
+		expect([...controller._drafts.keys()].every(key => key.endsWith(`|${condition}`))).toBe(true);
+	});
+
+	it("never resubmits a lost Restoration draft for a different condition on the same target", async () => {
+		await pFlush();
+		api.pCreatePeerAction.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+		controller._fnPickCondition = jest.fn()
+			.mockResolvedValueOnce({kind: "condition", condition: "Poisoned"})
+			.mockResolvedValueOnce({kind: "condition", condition: "Blinded"});
+		const options = {spell: {name: "Lesser Restoration", source: "XPHB", level: 2}, selectedSlot: {level: 2}};
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: false});
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: true});
+		expect(api.pCreatePeerAction.mock.calls.map(([request]) => request.effectTemplateId)).toEqual([
+			"spell.lesser-restoration.end-poisoned",
+			"spell.lesser-restoration.end-blinded",
+		]);
+	});
+
+	it("keeps a Restoration local or unsent for the condition picker's local, cancel and unsupported answers", async () => {
+		await pFlush();
+		const spell = {name: "Lesser Restoration", source: "PHB", level: 2};
+		const options = {spell, selectedSlot: {level: 2}};
+		controller._fnPickCondition = jest.fn()
+			.mockResolvedValueOnce({kind: "local"})
+			.mockResolvedValueOnce({kind: "cancel"})
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({kind: "condition", condition: "Disease"})
+			.mockResolvedValueOnce({kind: "condition", condition: "Charmed"});
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: false});
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: false});
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: false});
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: false});
+		expect(controller._loadError).toMatch(/cannot end that option through the campaign/);
+		expect(await controller.pMaybeProposeSpell(options)).toEqual({handled: true, proposed: false});
+		expect(fnPickTarget).not.toHaveBeenCalled();
+		expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+		expect(await controller.pMaybeProposeSpell({...options, hasMetamagic: true})).toEqual({handled: false});
+		expect(controller._fnPickCondition).toHaveBeenCalledTimes(5);
+	});
+
 	it("settles an awaited target picker when character-scope teardown wins modal creation", async () => {
 		const pGetShowOriginal = globalThis.CharacterSheetModal.pGetShow;
 		let modalOptions;

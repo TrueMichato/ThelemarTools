@@ -1078,6 +1078,7 @@ export class HubCampaignPage {
 		rulesVersionId = null,
 		inventory = null,
 		rollVisibility = "all_members",
+		conditions = [],
 		resources = null,
 	}: {
 		campaignId: string;
@@ -1102,6 +1103,7 @@ export class HubCampaignPage {
 		rulesVersionId?: string | null;
 		inventory?: Array<Record<string, unknown>> | null;
 		rollVisibility?: "all_members" | "actor_and_dm";
+		conditions?: Array<{name: string; source: string}>;
 		resources?: Array<Record<string, unknown>> | null;
 	}): Promise<any> {
 		const response = await this.page.request.post("/api/characters", {
@@ -1126,7 +1128,7 @@ export class HubCampaignPage {
 						spellSlots,
 						...(spellsKnown.length ? {spellsKnown, cantripsKnown: []} : {}),
 					},
-					conditions: [],
+					conditions,
 					settings: {hubRollVisibility: rollVisibility},
 					inventory: inventory || [{id: "rations", item: {name: "Rations", source: "PHB"}, quantity: 5}],
 					currency: {cp: 8, sp: 6, ep: 4, gp: 10, pp: 2},
@@ -2319,6 +2321,26 @@ export class HubCampaignPage {
 		return (await created.json()).operation;
 	}
 
+	async castProductionReviewedMultiTargetSpell ({spellName, maxTargets, targetRefs, tableRules}: {spellName: string; maxTargets: number; targetRefs: string[]; tableRules: string[]}): Promise<MultiTargetView> {
+		await this.waitForSettledProductionTargeting("multi");
+		await this.page.locator('a[href="#charsheet-tab-spells"]').click({timeout: 15_000});
+		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
+		await expect(spell).toBeVisible();
+		await spell.locator(".charsheet__spell-cast").click({timeout: 15_000});
+		const picker = this.page.locator(".charsheet__peer-target-picker");
+		await expect(picker).toBeVisible();
+		await expect(picker).toContainText(`Choose 1–${maxTargets}`);
+		await expect(picker).toContainText("No cost is reserved or spent");
+		for (const text of tableRules) await expect(picker).toContainText(text);
+		for (const targetRef of targetRefs) await picker.locator(`input[data-hub-target-ref="${targetRef}"]`).check({timeout: 15_000});
+		const response = this.page.waitForResponse(response => response.request().method() === "POST" && /\/multi-target-operations$/.test(new URL(response.url()).pathname));
+		await picker.getByRole("button", {name: "Send requests", exact: true}).click();
+		const created = await response;
+		expect(created.status(), await created.text()).toBe(201);
+		await expect(picker).toBeHidden();
+		return (await created.json()).operation;
+	}
+
 	async expectHealingTableBoundary ({operationId = null, incoming = false, phb = false}: {operationId?: string | null; incoming?: boolean; phb?: boolean} = {}): Promise<void> {
 		const root = this.page.locator(incoming ? "#charsheet-hub-effects" : "#charsheet-peer-targeting");
 		const card = operationId ? root.locator(`article[data-hub-action-id="${operationId}"]`) : root;
@@ -2534,18 +2556,32 @@ export class HubCampaignPage {
 		return (await response.json()).actions;
 	}
 
-	async castSpellAtPeerTarget ({spellName, targetName}: {spellName: string; targetName: string}): Promise<void> {
+	async castSpellAtPeerTarget ({spellName, targetName, conditionName = null, tableRules = null}: {
+		spellName: string;
+		targetName: string;
+		conditionName?: string | null;
+		tableRules?: string[] | null;
+	}): Promise<void> {
 		await this.waitForSettledProductionTargeting("spell_slot");
 		await this.page.locator('a[href="#charsheet-tab-spells"]').click();
 		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
 		await expect(spell).toBeVisible();
 		const castControl = spell.locator(".charsheet__spell-cast");
 		await castControl.click();
+		if (conditionName) {
+			const effectDialog = this.page.getByRole("dialog", {name: `${spellName} — Choose Effect`});
+			await expect(effectDialog).toBeVisible();
+			for (const text of tableRules || []) await expect(effectDialog).toContainText(text);
+			await effectDialog.getByRole("button", {name: `End ${conditionName} with ${spellName}`, exact: true}).click();
+			await expect(effectDialog).toBeHidden();
+		}
 		const picker = this.page.locator(".charsheet__peer-target-picker");
 		await expect(picker).toBeVisible();
 		const dialog = this.page.getByRole("dialog", {name: `Target ${spellName}`});
 		await expect(dialog).toHaveAttribute("aria-modal", "true");
-		if (spellName === "Cure Wounds") {
+		if (tableRules) {
+			for (const text of tableRules) await expect(picker).toContainText(text);
+		} else if (spellName === "Cure Wounds") {
 			await expect(picker).toContainText("within touch range");
 			await expect(picker).toContainText("Hidden hit points and applicability are checked privately");
 		} else {

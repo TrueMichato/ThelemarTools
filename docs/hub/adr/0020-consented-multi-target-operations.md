@@ -603,6 +603,7 @@ pre-0011 target is blocked whenever the usage marker exists, regardless of curre
 | **A3 — server state machine** | Migration 0011 after A2's migration 0010, protocol 6, capability/routes, both stores, events, lifecycle, privacy, expiry, and locks implemented default-off in the held draft | Seed-10 cross-campaign quota races, opposing-order deadlock tests, usage-marker persistence, fault injection, purge/bridge rollback |
 | **A4 — Character Sheet UX and reconciliation** | Proposal, invitation response, exact-subset finalization, per-leg recovery | Same-owner/two-target and source-as-target UX; dirty/in-flight/reconnect/access-loss coverage |
 | **A5 — Healing Word and Mass Healing Word templates** | First reviewed production templates | PHB/XPHB semantics and explicit `allowTargetNoOp=true` privacy evidence |
+| **Group 1 — Prayer of Healing and Mass Cure Wounds** (user-approved 2026-11-27; implementation note, not a contract change) | `spell.prayer-of-healing.heal` (PHB cap 6, XPHB cap 5, XPHB without modifier) and `spell.mass-cure-wounds.heal` (cap 6), d8 dice scaling, `allowTargetNoOp=true`, one shared roll, `max(1, …)` floor; same early source close and explicit caster apply as MHW | Same protocol 6, migration 0014, registry `multi-target-effects-v1`; XPHB Prayer's Short Rest benefits and once-per-Long-Rest limit are not implemented; see [API reference](../api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration) |
 
 ## Verification required before enablement
 

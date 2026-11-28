@@ -21,7 +21,14 @@ const CURE_WOUNDS = {name: "Cure Wounds", source: "PHB", level: 1, template: "sp
 const HEALING_WORD = {name: "Healing Word", source: "XPHB", level: 1, template: "spell.healing-word.heal", multi: false};
 const MASS_HEALING_WORD = {name: "Mass Healing Word", source: "PHB", level: 3, template: "spell.mass-healing-word.heal", multi: true};
 const LAY_ON_HANDS = {name: "Lay on Hands", source: "XPHB", level: 1, template: "ability.lay-on-hands.heal", multi: false, ability: true};
-const FAMILIES = [CURE_WOUNDS, HEALING_WORD, MASS_HEALING_WORD, LAY_ON_HANDS];
+// Group 1 reviewed peer spells ride the same template-agnostic peer-source-cost / multi-target gates.
+const GROUP1 = [
+	{name: "Prayer of Healing", source: "PHB", level: 2, template: "spell.prayer-of-healing.heal", multi: true},
+	{name: "Mass Cure Wounds", source: "XPHB", level: 5, template: "spell.mass-cure-wounds.heal", multi: true},
+	{name: "Heal", source: "XPHB", level: 6, template: "spell.heal.heal", multi: false},
+	{name: "Lesser Restoration", source: "XPHB", level: 2, template: "spell.lesser-restoration.end-poisoned", multi: false, targetCondition: {name: "Poisoned", source: "XPHB"}},
+];
+const FAMILIES = [CURE_WOUNDS, HEALING_WORD, MASS_HEALING_WORD, LAY_ON_HANDS, ...GROUP1];
 
 function getLayOnHandsData () {
 	const state = new globalThis.CharacterSheetState();
@@ -95,7 +102,7 @@ async function pFixture (store, definition, {initialRules = {}} = {}) {
 			classes: isSource ? [{name: "Cleric", source: definition.source, level: 7, spellcastingAbility: "wis"}] : [],
 			features: [],
 			inventory: [],
-			conditions: [],
+			conditions: !isSource && definition.targetCondition ? [structuredClone(definition.targetCondition)] : [],
 			hp: {current: hp, max: 100, effectiveMax: 100, temp: 0},
 			spellcasting: {
 				spellsKnown: isSource ? [{name: definition.name, source: definition.source, level: definition.level, sourceClass: "Cleric", prepared: true}] : [],

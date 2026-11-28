@@ -5595,6 +5595,7 @@ class CharacterSheetState {
 		if (!Array.isArray(this._data.activeStates)) {
 			this._data.activeStates = [];
 		}
+		this._pruneOrphanConditionStates();
 
 		// Ensure chosenSubfeatures array exists (legacy saves predate structured choices)
 		if (!Array.isArray(this._data.chosenSubfeatures)) {
@@ -37647,6 +37648,27 @@ class CharacterSheetState {
 		if (stateIndex !== -1) {
 			this._data.activeStates.splice(stateIndex, 1);
 		}
+	}
+
+	/**
+	 * Drop condition-derived active states whose condition is no longer stored. A condition removed outside
+	 * {@link removeCondition} — e.g. a Campaign Hub `condition.remove` applied to the raw document and then
+	 * adopted through {@link loadFromJson} — would otherwise leave its mechanical effects active. Matching mirrors
+	 * {@link _removeConditionEffects}.
+	 */
+	_pruneOrphanConditionStates () {
+		if (!Array.isArray(this._data.activeStates) || !this._data.activeStates.some(s => s?.isCondition)) return;
+		const stored = (Array.isArray(this._data.conditions) ? this._data.conditions : [])
+			.filter(c => c && (typeof c === "string" || typeof c === "object"))
+			.map(c => this._normalizeCondition(c))
+			.filter(c => typeof c.name === "string")
+			.map(c => ({nameKey: c.name.toLowerCase().replace(/\s+/g, "_"), sourceKey: String(c.source || "").toLowerCase()}));
+		this._data.activeStates = this._data.activeStates.filter(s => {
+			if (!s?.isCondition) return true;
+			const nameKey = String(s.conditionName || "").toLowerCase().replace(/\s+/g, "_");
+			const sourceKey = String(s.conditionSource || "").toLowerCase();
+			return stored.some(c => c.nameKey === nameKey && c.sourceKey === sourceKey);
+		});
 	}
 
 	/**

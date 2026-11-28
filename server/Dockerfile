@@ -77,6 +77,7 @@ COPY --chown=hub:hub js/hub/hub-lay-on-hands.js ./js/hub/hub-lay-on-hands.js
 COPY --chown=hub:hub js/hub/hub-inventory-contract.js ./js/hub/hub-inventory-contract.js
 COPY --chown=hub:hub js/hub/hub-inventory-equivalence.js ./js/hub/hub-inventory-equivalence.js
 COPY --chown=hub:hub js/hub/hub-multi-target-operations.js ./js/hub/hub-multi-target-operations.js
+COPY --chown=hub:hub js/hub/hub-reviewed-peer-spells.js ./js/hub/hub-reviewed-peer-spells.js
 COPY --chown=hub:hub js/hub/hub-roll-history.js ./js/hub/hub-roll-history.js
 COPY --chown=hub:hub js/hub/hub-semantic-hp.js ./js/hub/hub-semantic-hp.js
 COPY --chown=hub:hub js/hub/hub-semantic-operations.js ./js/hub/hub-semantic-operations.js

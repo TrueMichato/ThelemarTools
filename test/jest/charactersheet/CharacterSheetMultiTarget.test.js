@@ -168,6 +168,43 @@ describe("Shared sheet multi-target workflow", () => {
 		controller.destroy();
 	});
 
+	it.each([
+		["Prayer of Healing", "PHB", 2, 6, "spell.prayer-of-healing.heal", /undead or a construct.*spellcasting modifier/s],
+		["Prayer of Healing", "XPHB", 2, 5, "spell.prayer-of-healing.heal", /no spellcasting modifier.*does NOT grant the Short Rest benefits.*once-per-Long-Rest limit/s],
+		["Mass Cure Wounds", "PHB", 5, 6, "spell.mass-cure-wounds.heal", /3d8 \+ your spellcasting modifier/],
+		["Mass Cure Wounds", "XPHB", 5, 6, "spell.mass-cure-wounds.heal", /5d8 \+ your spellcasting modifier/],
+	])("routes production %s %s with its own candidate cap, upcast slot and labelled table rules", async (name, source, level, maxTargets, effectTemplateId, rules) => {
+		const refs = Array.from({length: maxTargets + 1}, (_, index) => `ref-${index}`);
+		const {controller, api} = makeSource({
+			resolver: resolveReviewedMultiTargetSpell,
+			apiOverrides: {pListCampaignCharacterProjections: jest.fn(async () => ({
+				projections: refs.map((targetRef, index) => ({kind: "owner_truth", targetRef, character: {id: `character-${index}`, data: {name: "Twin"}}})),
+				roster: refs.map((targetRef, index) => ({characterId: `character-${index}`, targetRef})),
+			}))},
+		});
+		const pick = jest.fn(async () => ({kind: "targets", targetRefs: refs.slice(0, maxTargets)}));
+		controller._fnPickTargets = pick;
+		const options = {spell: {name, source, level}, selectedSlot: {level: level + 1}};
+		expect(await controller.pMaybeProposeSpell(options)).toMatchObject({handled: true, proposed: true, isMulti: true});
+		expect(pick).toHaveBeenCalledWith(expect.objectContaining({maxTargets, tableRules: expect.stringMatching(rules)}));
+		expect(api.pCreateMultiTargetOperation).toHaveBeenCalledWith(expect.objectContaining({
+			sourceEntity: {type: "spell", uid: `${name}|${source}`.toLowerCase(), version: source === "PHB" ? "phb-2014-v1" : "xphb-2024-v1"},
+			effectTemplateId,
+			choice: {castLevel: level + 1},
+			targetRefs: refs.slice(0, maxTargets),
+		}));
+		pick.mockResolvedValueOnce({kind: "targets", targetRefs: refs});
+		expect(await controller.pMaybeProposeSpell(options)).toMatchObject({handled: true, proposed: false});
+		expect(api.pCreateMultiTargetOperation).toHaveBeenCalledTimes(1);
+		for (const unsupported of [
+			{...options, selectedSlot: {level: level - 1}},
+			{...options, selectedSlot: {level, isPact: true}},
+			{...options, hasMetamagic: true},
+			{...options, hasVariantComponent: true},
+		]) expect(resolveReviewedMultiTargetSpell(unsupported)).toBeNull();
+		controller.destroy();
+	});
+
 	it.each(["PHB", "XPHB"])("explains instead of sending a %s Mass Healing Word the campaign cannot use from the sheet's own spell record", async source => {
 		const spellRecord = overrides => ({name: "Mass Healing Word", source, level: 3, prepared: false, alwaysPrepared: false, sourceClass: "Cleric", sourceFeature: "Cleric", ...overrides});
 		const cases = [

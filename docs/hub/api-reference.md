@@ -463,6 +463,63 @@ Only explicitly opted-in multi-target MHW retains applied/revisionless target no
 cost. Source status never identifies full HP or another hidden applicability reason. No new cost kind,
 API, migration, capability default or live enrollment is introduced.
 
+### Group 1 reviewed peer spells (Prayer of Healing, Mass Cure Wounds, Heal, Lesser/Greater Restoration)
+
+User-approved Group 1 adds PHB and XPHB templates for five more spells with no new operation kind, protocol,
+migration, capability, cost kind or choice key. Each template carries exactly one existing semantic operation
+(`hp.heal` or `condition.remove`), so only the part of a spell that one such operation represents faithfully is
+applied; everything else is named in bounded `presentation.tableRules` on the source picker and target approval card
+and listed below as **not implemented**. The shared definitions live in `js/hub/hub-reviewed-peer-spells.js`
+(imported by the registry, the multi-target resolver and the Character Sheet). All use the A5 reviewed identity
+rules: exact `name|source` UID with `phb-2014-v1` / `xphb-2024-v1`, a usable class-owned known/prepared record, no
+brew provenance, one standard slot with `castLevel` from the spell level through 9; pact, no-slot, Wizard capstone,
+Metamagic and variant-component casts are not offered.
+
+| Spell | Source | Template id(s) | Route | Applied effect at slot level L | Cap |
+|---|---|---|---|---|---|
+| Prayer of Healing | PHB | `spell.prayer-of-healing.heal` | multi-target | (L)d8 + casting modifier (2d8 at 2nd) | 6 |
+| Prayer of Healing | XPHB | `spell.prayer-of-healing.heal` | multi-target | (L)d8, **no** modifier (2d8 at 2) | 5 |
+| Mass Cure Wounds | PHB | `spell.mass-cure-wounds.heal` | multi-target | (L-2)d8 + casting modifier (3d8 at 5th) | 6 |
+| Mass Cure Wounds | XPHB | `spell.mass-cure-wounds.heal` | multi-target | (L)d8 + casting modifier (5d8 at 5) | 6 |
+| Heal | PHB, XPHB | `spell.heal.heal` | singular | 70 + 10 × (L-6) HP | 1 |
+| Lesser Restoration | PHB, XPHB | `spell.lesser-restoration.end-{blinded,deafened,paralyzed,poisoned}` | singular | remove that condition | 1 |
+| Greater Restoration | PHB, XPHB | `spell.greater-restoration.end-{charmed,petrified}` | singular | remove that condition | 1 |
+
+Multi-target templates are `multiTargetOnly` with `allowTargetNoOp: true` (the MHW contract): one deterministic
+roll applies to every approved target. Dice healing is floored at 1 HP after the modifier (`Math.max(1, …)`, the
+Cure Wounds convention, not the Healing-Word-only dice-minimum A5 convention). They inherit ADR 0020's early
+source close unchanged: the caster may finalize as soon as one leg is approved (still-pending legs expire), and the
+single slot is spent only when the caster applies the selected subset in the Sheet. Singular Heal and Restorations keep
+ADR 0016's private failed/unspent behaviour when the target would not change: Heal at full HP, or a Restoration
+whose condition the target does not have, is `failed` with `failureCode: "unavailable"`, no slot is spent and no
+document changes.
+
+The HTTP choice schema accepts only `amount`/`castLevel`, so each Restoration condition is its own template id;
+the choice stays `{castLevel}`. The derived `condition.remove` is produced at authoritative application from the
+template's canonical condition name (`data/conditionsdiseases.json` casing) and the **source of the matching
+condition already stored on the target** (PHB, XPHB, TGTT or another source; a bare legacy string is XPHB). An
+XPHB Lesser Restoration therefore removes a stored `Poisoned|PHB`. Pre-consent the caster sees only the fixed
+label (`Remove Poisoned`), never the operation arguments; after approval the caster learns the same applied /
+failed outcome every singular template already reveals. When the Character Sheet loads a document whose condition
+was removed this way, it also clears that condition's orphaned active-state effects.
+
+**Not implemented (table/owner work, labelled in the UI):**
+
+- PHB Lesser Restoration and PHB Heal disease cure (no disease state or operation kind).
+- Greater Restoration: reducing Exhaustion, ending a curse (including cursed attunement), ending an ability score
+  reduction or a hit point maximum reduction (no faithful state or operation kind); the 100 GP diamond dust is not
+  deducted.
+- Heal's condition endings (PHB Blinded/Deafened; XPHB Blinded/Deafened/Poisoned) — one operation per leg, so only
+  the HP is applied; the owner removes those conditions on their own sheet.
+- XPHB Prayer of Healing's Short Rest benefits and its once-per-Long-Rest limit.
+- Range, sight, area, casting time (Prayer's 10 minutes; XPHB Lesser Restoration Bonus Action), "remains in range"
+  and PHB undead/construct exclusions are table-adjudicated; the server does not check them.
+
+Enablement: there is no per-template enrollment. Singular templates are usable in any campaign enrolled in
+`HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS`; Prayer of Healing and Mass Cure Wounds in any campaign also enrolled in
+`HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`. Deploying a BFF with these templates makes them immediately usable in
+already-enrolled campaigns.
+
 For direct DM/co-DM operations, a valid heal at maximum, duplicate condition add, absent condition remove, or
 full-slot restore succeeds with `operation.changed: false`. The command is still an exactly-once terminal
 operation and advances the character revision/watermark under the migration-0005 ordering contract, but the
