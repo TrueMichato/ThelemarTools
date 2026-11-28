@@ -861,7 +861,7 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 		});
 		const session = await store.pCreateSession({
 			accountId: account.id,
-			tokenHash: "b".repeat(64),
+			tokenHash: crypto.randomBytes(32).toString("hex"),
 			expiresAt: new Date(Date.now() + 60_000),
 		});
 		const lease = await store.pAcquireCharacterLease({
@@ -1219,6 +1219,7 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 			accountId: account.id,
 			campaignId: campaign.id,
 			brewBundleId: historicalId,
+			expectedActiveBrewBundleVersionId: null,
 			idempotencyKey: command("brew-validation-activate"),
 		})).rejects.toEqual(expect.objectContaining({code: "BREW_INVALID"}));
 		expect(await getSideEffects()).toEqual(before);

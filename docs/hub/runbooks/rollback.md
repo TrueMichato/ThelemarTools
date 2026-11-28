@@ -14,6 +14,12 @@ They are not available in E's inherited D
 package: E retains D's protocol 5, required migration 0009, exact migration policy, and migrations 0001-0009.
 Do not run the M-only checker examples from E or treat their presence in this runbook as an E dependency.
 
+Campaign rules policy switch: rollback never restores a previous `.env.hub`. A target older than r14, including
+the qualified fallback, runs with `HUB_CAMPAIGN_RULES_POLICY_ENABLED` off, and `release.sh` pins it off for the
+qualified fallback. You do not need to edit `.env.hub` first. Campaigns with an active schema-v2 policy then show
+"campaign rules unavailable" until a forward r14-or-later release. Recheck `/api/meta` afterwards. See
+[operations](../operations.md#campaign-rules-policy-switch).
+
 1. Stop promotion.
 2. Record incident/request/build versions.
 3. Run `npm run hub:check-auth-rollback` with the exact providers supported by the target image and, only when

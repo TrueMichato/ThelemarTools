@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 async function pCloseContext (context: BrowserContext): Promise<void> {
@@ -8,7 +9,27 @@ async function pCloseContext (context: BrowserContext): Promise<void> {
 	]);
 }
 
+// Both tests fence one device behind another's lease on purpose. The BFF refuses the fenced save's lease with
+// 409 CHARACTER_LEASE_CONFLICT, and the Character Sheet logs that handled refusal as "Save error:" before
+// rendering the "being edited on another device" state.
+function allowFencedDeviceSaveRefusal (): void {
+	allowHubConsoleErrors(
+		hubResourceFailure({
+			status: 409,
+			url: /\/api\/characters\/[^/?#]+\/lease$/,
+			reason: "A second device saves while the first device holds the lease, so the BFF answers 409 CHARACTER_LEASE_CONFLICT.",
+		}),
+		{
+			kind: "console",
+			message: /^Save error: Error: Character is being edited on another device\./,
+			url: /\/js\/charactersheet\/charactersheet\.js$/,
+			reason: "Finding: js/charactersheet/charactersheet.js logs the handled lease refusal with console.error before showing the conflict state.",
+		},
+	);
+}
+
 test("character edits and rolls update live while a second device is safely fenced", async ({browser}) => {
+	allowFencedDeviceSaveRefusal();
 	test.setTimeout(150_000);
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
@@ -112,6 +133,13 @@ test("character edits and rolls update live while a second device is safely fenc
 });
 
 test("an offline overlapping edit resolves explicitly and every authoritative projection converges", async ({browser}) => {
+	allowFencedDeviceSaveRefusal();
+	allowHubConsoleErrors({
+		kind: "console",
+		message: /^Save error: HubApiError: NETWORK_UNAVAILABLE/,
+		url: /\/js\/charactersheet\/charactersheet\.js$/,
+		reason: "Finding: the offline device's save fails with NETWORK_UNAVAILABLE on purpose, and js/charactersheet/charactersheet.js logs the handled failure with console.error.",
+	});
 	test.setTimeout(180_000);
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");

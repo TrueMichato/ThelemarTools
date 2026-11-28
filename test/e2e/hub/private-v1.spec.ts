@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 async function pCloseContext (context: BrowserContext): Promise<void> {
@@ -184,6 +185,40 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		]));
 		await player.expectInsufficientTransferFeedback({campaignId, characterName: "Rowan"});
 
+		await player.gotoCampaign(campaignId);
+		await player.openCampaignWorkbench();
+		await spectator.gotoCampaign(campaignId);
+		await spectator.openCampaignWorkbench();
+		await dm.awardCatalogItemToPartyStash({
+			campaignId,
+			itemName: "Torch",
+			source: "PHB",
+			quantity: 4,
+			recoverLostResponse: true,
+		});
+		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
+			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(4);
+		await dm.awardCatalogItemToPartyStash({
+			campaignId,
+			itemName: "Torch",
+			source: "PHB",
+			quantity: 2,
+			expectedTotalQuantity: 6,
+		});
+		await expect.poll(async () => (await dm.getPartyInventory(campaignId)).inventory
+			.find((entry: any) => entry.item?.name === "Torch")?.quantity).toBe(6);
+		await player.expectInventoryWorkspace({
+			role: "player",
+			itemName: "Torch",
+			quantity: 4,
+			ownedNames: ["Rowan", "Mira"],
+		});
+		await spectator.expectInventoryWorkspace({
+			role: "spectator",
+			itemName: "Torch",
+			quantity: 4,
+		});
+
 		await secondDevice.signInSynthetic({providerSubject: "player", displayName: "Rowan Vale", secret});
 		await secondDevice.gotoCampaign(campaignId);
 		await secondDevice.openCampaignWorkbench();
@@ -249,6 +284,11 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		}
 		await expect.poll(isTransferStarted, {timeout: 15_000}).toBe(true);
 		await expect(secondDevice.page.locator("#campaign-party-roster")).toContainText("Rowan");
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 401,
+			url: new RegExp(`/api/campaigns/${campaignId}/transfers$`),
+			reason: "The held second-device transfer is released only after its session is revoked, so the BFF answers 401 AUTH_REQUIRED.",
+		}));
 		await player.revokeOtherSession();
 		continueTransfer();
 		expect((await secondDevice.page.request.get("/api/campaigns")).status()).toBe(401);
@@ -256,6 +296,11 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 		await secondDevice.page.unroute(`**/api/campaigns/${campaignId}/transfers`);
 
 		await player.gotoCampaign(campaignId);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 404,
+			url: new RegExp(`/api/campaigns/${campaignId}(?:/[a-z-]+)?(?:\\?[^#]*)?$`),
+			reason: "After the DM removes Rowan, Rowan's open campaign page discovers the access loss through non-enumerating 404s: the stored active-campaign revalidation and whichever realtime refresh reads (transfers, actions, members, ...) were in flight when removal committed.",
+		}));
 		await dm.removeMember({campaignId, displayName: "Rowan Vale"});
 		await player.expectMembershipRevokedWhileOpen({characterName: "Rowan"});
 		expect((await player.page.request.get(`/api/campaigns/${campaignId}`)).status()).toBe(404);

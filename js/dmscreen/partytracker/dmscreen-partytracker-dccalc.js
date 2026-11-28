@@ -1,5 +1,6 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
+import {isTgttSubruleEffective} from "../../hub/hub-campaign-rules.js";
 
 export class PartyTrackerDcCalc {
 	constructor ({getCharacters, getSettings}) {
@@ -114,7 +115,7 @@ export class PartyTrackerDcCalc {
 			return;
 		}
 
-		const useTgttCrit = settings.enableTgtt && settings.thelemar_criticalRolls;
+		const useTgttCrit = isTgttSubruleEffective(settings, "thelemar_criticalRolls");
 
 		/* ----- Headers ----- */
 		if (this._checkType === "combatDc") {

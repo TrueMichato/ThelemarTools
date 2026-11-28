@@ -1951,10 +1951,10 @@ class CharacterSheetInventory {
 			|| this._page?._isHubContextRevalidationRequired;
 		if (!isUnavailable) {
 			if (this._page?.isCampaignContentMutationAllowed) {
-				if (this._page.isCampaignContentMutationAllowed({before, after})) return true;
+				if (this._page.isCampaignContentMutationAllowed({before, after, kind: "item"})) return true;
 			} else {
 				const getIdentity = item => `${String(item?.name || "").trim().toLowerCase()}|${String(item?.source || "").trim().toLowerCase()}`;
-				if (!this._page?._hubContext || (before && getIdentity(before) === getIdentity(after)) || this._page.isCampaignContentEntityAllowed?.(after)) return true;
+				if (!this._page?._hubContext || (before && getIdentity(before) === getIdentity(after)) || this._page.isCampaignContentEntityAllowed?.(after, {kind: "item"})) return true;
 			}
 		}
 		JqueryUtil.doToast({

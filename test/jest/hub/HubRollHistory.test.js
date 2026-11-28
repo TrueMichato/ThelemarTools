@@ -75,6 +75,7 @@ for (const [name, describeStore, isPostgres] of [
 			accountId: owner.id, campaignId: campaign.id, characterId: character.id, ...options,
 		});
 
+		// 835 sequential awaited inserts; on a loaded PostgreSQL host this exceeds Jest's 5 s default (measured 5.4-6.2 s).
 		it("returns the latest 200 own rolls, not DM rolls, another character, or campaign activity", async () => {
 			const own = [];
 			for (let index = 0; index < 205; index++) own.push((await log({total: index})).event.id);
@@ -91,7 +92,7 @@ for (const [name, describeStore, isPostgres] of [
 			const older = await history({beforeSequence: page.history.scannedBackThroughSequence});
 			expect(older.events.map(event => event.id)).toEqual(own.slice(0, 5));
 			expect(older.history.hasMore).toBe(false);
-		});
+		}, 30_000);
 
 		it("authorizes current ownership and membership, not DM inspection or a visible peer profile", async () => {
 			await log();

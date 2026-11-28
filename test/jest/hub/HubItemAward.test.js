@@ -4,14 +4,17 @@ import {
 	buildAwardPreview,
 	buildAwardSuccessEvent,
 	buildRecentAwardItems,
+	buildUnifiedAwardItems,
 	buildStashAwardItems,
 	createCatalogRenderFence,
 	createGenerationFencedCatalogLoader,
 	filterAwardItems,
 	getAwardCommandFingerprint,
 	getAwardItemSelectionKey,
+	getAwardRecoveryItem,
 	getOrStageAwardMutationDraft,
 	getAwardSourceRequest,
+	isPartyStashAwardCompatibilityError,
 	parseAwardMutationDraft,
 	resolveAwardItemSelection,
 	stageAwardMutationDraft,
@@ -121,6 +124,22 @@ describe("Hub item award presentation contract", () => {
 		expect(filterAwardItems({items, query: "mo"})).toEqual([{name: "Moon Blade", source: "TGTT"}]);
 	});
 
+	it("unifies catalog, recent, and campaign-item choices without retaining legacy ambiguous duplicates", () => {
+		expect(buildUnifiedAwardItems({
+			catalog: [
+				{name: "Campaign Harp", source: "TST", sourceKind: "campaign_item", weight: 2},
+				{name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1},
+			],
+			events: [
+				{sequence: 4, type: "item.granted", payload: {sourceKind: "recent", entry: {item: {name: "Torch", source: "PHB", weight: 9}}}},
+				{sequence: 3, type: "item.granted", payload: {sourceKind: "catalog", entry: {item: {name: "Torch", source: "PHB", weight: 1}}}},
+			],
+		})).toEqual([
+			{name: "Campaign Harp", source: "TST", sourceKind: "campaign_item", weight: 2},
+			{name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1},
+		]);
+	});
+
 	it("resolves a selected catalog option by stable identity across a projection refresh", () => {
 		const longsword = {name: "Longsword", source: "PHB", sourceKind: "catalog", weight: 3};
 		const selectionKey = getAwardItemSelectionKey(longsword);
@@ -226,6 +245,27 @@ describe("Hub item award presentation contract", () => {
 		expect(getAwardCommandFingerprint(reordered)).not.toBe(getAwardCommandFingerprint(first));
 	});
 
+	it("builds a party-stash destination and rejects a same-stash source", () => {
+		const selectedItem = {name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1};
+		const submission = buildAwardSubmission({
+			selectedItem,
+			targetKind: "party_inventory",
+			quantity: "3",
+			note: "  Shared light  ",
+		});
+		expect(submission).toEqual({
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB", weight: 1}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: "Shared light",
+		});
+		expect(() => buildAwardSubmission({
+			selectedItem: {...selectedItem, sourceKind: "party_inventory", entryId: "stash-entry"},
+			targetKind: "party_inventory",
+			quantity: 1,
+		})).toThrow(/catalog or campaign item/i);
+	});
+
 	it("replays the exact staged award request across projection reorder or removal", () => {
 		const selectedItem = {name: "Torch", source: "PHB", sourceKind: "catalog", weight: 1};
 		const targets = [
@@ -278,6 +318,7 @@ describe("Hub item award presentation contract", () => {
 			fnNow: () => 1_000,
 			replayWindowMs: 23_000,
 		});
+
 		const fnGetSubmission = jest.fn(() => {
 			throw new Error("The refreshed form no longer has a selected item.");
 		});
@@ -303,6 +344,46 @@ describe("Hub item award presentation contract", () => {
 			idempotencyKey: originalIdempotencyKey,
 		});
 		expect(result.idempotencyKey).toBe(originalIdempotencyKey);
+	});
+
+	it("reconstructs the locked recovery presentation from the exact stash-destination draft", () => {
+		const request = {
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB", page: 5, weight: 1}},
+			target: {kind: "party_inventory"},
+			quantity: 7,
+			note: "Shared light",
+		};
+		expect(getAwardRecoveryItem(request)).toEqual({
+			name: "Torch",
+			source: "PHB",
+			page: 5,
+			weight: 1,
+			sourceKind: "catalog",
+		});
+	});
+
+	it("retains a party-stash retry after a compatibility rejection but keeps fresh invalid commands definitive", () => {
+		const request = {target: {kind: "party_inventory"}};
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request,
+			isRetry: true,
+		})).toBe(true);
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 426},
+			request,
+			isRetry: true,
+		})).toBe(true);
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request,
+			isRetry: false,
+		})).toBe(false);
+		expect(isPartyStashAwardCompatibilityError({
+			error: {status: 400},
+			request: {target: {kind: "characters", characterIds: ["a"]}},
+			isRetry: true,
+		})).toBe(false);
 	});
 
 	it("persists and validates the exact award command through its conservative replay deadline", () => {

@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import pg from "pg";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
@@ -645,6 +646,11 @@ test.describe("device-scoped active campaign context", () => {
 			await player.openCharacterSheet({campaignId, characterId: character.id, name: "Private Revoked Hero"});
 
 			await player.suspendForBfcache();
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 404,
+				url: new RegExp(`/api/campaigns/${campaignId}$`),
+				reason: "The DM removes the player while the sheet sits in BFCache; on resume the campaign read returns the non-enumerating 404 that triggers concealment.",
+			}));
 			await dm.removeMember({campaignId, displayName: "Revoked Player"});
 			await player.expectPrivateCharacterOpen("Private Revoked Hero");
 			await player.resumeFromBfcache();
@@ -684,6 +690,11 @@ test.describe("device-scoped active campaign context", () => {
 			await sheet.startDeferredCharacterConflictSave();
 			await board.startDeferredDmWorkspaceConflictSave();
 
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 404,
+				url: new RegExp(`/api/campaigns/${campaignId}(?:/dm-workspace)?$`),
+				reason: "The owner removes the collaborator mid-save; the collaborator's campaign and DM-workspace reads return the non-enumerating 404 that triggers concealment.",
+			}));
 			await owner.removeMember({campaignId, displayName: "Conflict Collaborator"});
 			await Promise.all([
 				sheet.revalidatePrivateSurfaceCampaignAccess(),

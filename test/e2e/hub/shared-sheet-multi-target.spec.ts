@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 const pClose = async (context: BrowserContext) => Promise.race([
@@ -89,14 +90,19 @@ test("shared sheet collects per-character consent, finalizes one subset, and rec
 		const expiryInvitation = (await owner.getMultiTargetInbox(campaignId)).find(invitation => invitation.operationId === expiring.operationId);
 		if (!expiryInvitation) throw new Error("Expiry invitation is missing.");
 		await owner.resolveMultiTargetInvitation({operationId: expiring.operationId, invitationId: expiryInvitation.invitationId, decision: "Approve"});
+		// Production regression: one approval is enough to apply while another owner stays silent.
 		await expect.poll(async () => {
 			await source.refreshMultiTargetRequests();
-			return (await source.getMultiTargetDetail({campaignId, operationId: expiring.operationId})).status;
-		}, {timeout: 65_000, intervals: [1_000]}).toBe("awaiting_source_selection");
+			return (await source.getMultiTargetDetail({campaignId, operationId: expiring.operationId})).capabilities?.canFinalize;
+		}, {timeout: 15_000, intervals: [500]}).toBe(true);
+		expect((await source.getMultiTargetDetail({campaignId, operationId: expiring.operationId})).status).toBe("collecting_responses");
 		await source.finalizeMultiTargetSubset({operationId: expiring.operationId, invitationIds: [expiryInvitation.invitationId]});
 		expect((await source.getCharacter(sourceCharacter.id)).data.spellcasting.spellSlots[1].current).toBe(0);
 		expect((await owner.getCharacter(twin1.id)).data.hp.current).toBe(11);
 		await owner.expectCharacterSheetHp(11);
+		const expiredView = await source.getMultiTargetDetail({campaignId, operationId: expiring.operationId});
+		expect(expiredView.targets.filter(target => target.invitationId !== expiryInvitation.invitationId).map(target => target.status)).toEqual(["expired"]);
+		expect((await secondOwner.getCharacter(peerCharacter.id)).data.hp.current).toBe(7);
 		await dm.removeMember({campaignId, displayName: "Twins owner"});
 		await owner.expectPrivateCharacterConcealed();
 	} finally {

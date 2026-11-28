@@ -16,7 +16,7 @@
 | `aggregateType` / `aggregateId` | Entity affected |
 | `aggregateRevision` | Canonical revision when applicable |
 | `visibility` | all_members/dm_only/actor_and_dm/explicit_accounts |
-| `visibleAccountIds` | Required only for explicit_accounts |
+| `visibleAccountIds` | Required only for explicit_accounts; `item.award_committed` is additionally fenced to its actor's current DM/co-DM membership by the event projector |
 | `correlationId` | Reserved; not consistently populated in V1 |
 | `payload` | Minimal client payload; never assume it is a full aggregate. Character-related events may include bounded `characterNameSnapshot`, `targetCharacterNameSnapshot`, or endpoint snapshot objects with `{version: 1, displayName}`. |
 | `createdAt` | Database timestamp |
@@ -56,7 +56,8 @@
 | `roll.logged` | character or campaign | caller-selected all_members/dm_only/actor_and_dm | formula, total, context, detail, actor-only actorCommandId on new events | Cooperative evidence, not cryptographic roll authority. Activity presentation prefers bounded `detail.title` and selectively renders safe breakdown/result/advantage/critical/spell/ability/target fields. The undeployed owner-history candidate reads bounded own-event projections; other viewers never receive command correlation. Legacy events remain readable without it. |
 | `xp.granted` | character | explicit DM+owner | amount, reason, resulting XP | DM/co-DM also included by visibility policy; activity and the recipient notice render the bounded reason when present |
 | `item.granted` | character | explicit DM actor+owner | `{awardId,index,targetCount,sourceKind,note,entry}` | One deterministic per-target fact; `sourceKind` is the resolved `catalog`/`campaign_item` authority for catalog-like grants (`party_inventory` for stash grants; legacy records may omit it), and `entry.item` is a bounded privacy-safe summary rather than the complete authoritative inventory item. Followed by that target's projection invalidation; activity and the recipient notice render the bounded note as the award reason |
-| `party_inventory.invalidated` | campaign | all_members | empty | Metadata-only shared-stash refresh signal |
+| `party_inventory.invalidated` | campaign | all_members | empty | Metadata-only shared-stash refresh signal after a stash debit, transfer, or atomic DM award-to-stash; the award audit/receipt remain the traceability authority |
+| `item.award_committed` | campaign | explicit actor account | `{actorCommandId,awardId,sourceKind,target:{kind:"party_inventory"},item,quantity,note}` | Actor-only bounded recovery fact for a committed award-to-stash. Peer DMs/co-DMs never see it, and its actor loses it after demotion; Memory and PostgreSQL apply this event-type fence on live, forward-replay, and history paths while the raw scanned marker still advances. It is not a public inventory payload; absence after the replay window is unknown, not a noncommit verdict. Current DM/co-DM authorization still gates replay/recovery. |
 | `transfer.proposed` | transfer | explicit requester+target owner; DMs see explicit events by role | source/target kinds; each non-DM sees only owned character endpoint ids | Player requested party inventory for an owned character; no asset was reserved or removed |
 | `transfer.reserved` | transfer | explicit actor+target owner | source/target kinds; each non-DM sees only owned character endpoint ids | Escrow content and counterpart identities are not broadcast |
 | `transfer.committed` | transfer | explicit actor+target owner | privacy-reduced source/target endpoints | Destination write complete; direct-authority proposals emit this without a preceding `transfer.reserved`, and affected owners refetch authoritative state |
@@ -81,7 +82,7 @@ Character Sheet workflow.
 | `character.multi_operation.proposed` | source owner + DM/co-DM | operation id, response/finalization deadlines, candidate count, safe source/effect summary; never the complete private target set |
 | `character.multi_operation.target_requested` | target owner + source owner + DM/co-DM | viewer-projected operation/invitation data; current pinned target owner may receive that own leg's opaque target ref, source sees only a current authorized/neutral label and coarse status |
 | `character.multi_operation.target_responded` | target owner + source owner + DM/co-DM | viewer-projected approved/rejected/expired/revoked state; no rationale, hidden target truth, or co-target identity/decision |
-| `character.multi_operation.ready` | source owner + DM/co-DM | operation id and coarse candidate statuses after every response is terminal |
+| `character.multi_operation.ready` | source owner + DM/co-DM | operation id and coarse candidate statuses after every response is terminal, whether by response, deadline, or an early source finalize that expires still-pending legs first (those `expired` responses precede it in the finalize receipt) |
 | `character.multi_operation.source_cost_consumed` | source owner + DM/co-DM | operation id, deterministic `operationId/source` operation-leg key, closed source cost, resulting source revision; first mutation event unless self-target is combined |
 | `character.multi_operation.target_applied` | target owner + source owner + DM/co-DM | viewer-projected target/combined result; changed flag/revision and character aggregate envelope are visible only to that target owner and DM/co-DM. Source projection rewrites the envelope to `semantic_operation`/operation id/null revision and removes canonical target id, changed, and result revision; target events follow immutable proposal order |
 | `character.multi_operation.finalized` | source owner + DM/co-DM | operation id, selected-count, terminal result, source/combined event identity, and no target roster or per-leg changed flags |
@@ -206,8 +207,12 @@ Current audit actions include:
 - `membership.role_changed`, `membership.removed`, `membership.left`;
 - `character.created`, `character.reactivated`, `character.cloned`, `character.moved`,
   `character.archived`, `spell.used`;
-- `brew.created`, `brew.activated`, `brew.deactivated`;
-- `rules.created`, `rules.activated`;
+- `brew.created`, `brew.activated`, `brew.deactivated`, all with target type `brew_bundle_version` (the
+  `brew.activated`/`brew.deactivated` domain events use the same aggregate type and a `{version}` payload in
+  both stores). PostgreSQL `brew.activated` rows written before this alignment carry the legacy target/aggregate
+  type `brew_version`; audit and event rows are append-only and are not rewritten, so readers of historical
+  rows must accept either name;
+- `rules.created`, `rules.activated` (target type `rules_version`);
 - `dm_workspace.created`, `dm_workspace.updated`;
 - `character.operation.proposed`, `.applied`, `.rejected`, `.cancelled`, `.expired`;
 - `xp.granted`, compatibility `item.granted`, atomic `item.award_batch`;

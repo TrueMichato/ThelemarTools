@@ -459,6 +459,65 @@ for (const backend of ["memory", "postgres"]) {
 			expect(source.data.resources.find(resource => resource.featureRef?.uid === "lay on hands|xphb").current).toBe(1);
 		});
 
+		it("Lay on Hands from a TGTT Paladin L1 save with the legacy name-only pool spends once only after the Sheet's load repair is saved", async () => {
+			// Production shape: a TGTT Paladin saved before host support carries the XPHB feature
+			// without a link and the builder-minted name-only pool {id, name, current, max, recharge}.
+			const data = acquiredLayOnHandsData();
+			data.classes[0].source = "TGTT";
+			const linked = data.resources.find(resource => resource.featureRef?.uid === "lay on hands|xphb");
+			const feature = data.features.find(entry => entry.id === linked.featureId);
+			delete feature.resourceId;
+			delete feature.uses;
+			const legacyPool = {id: crypto.randomUUID(), name: "Lay on Hands", current: 5, max: 5, recharge: "long"};
+			data.resources = [...data.resources.filter(resource => resource !== linked), legacyPool];
+			const ctx = await pFixture(store, layOnHands, {sourceData: data});
+			const [peer] = ctx.targets;
+
+			const unrepaired = await ctx.pRead(ctx.sourceOwner);
+			await expect(ctx.pPropose()).rejects.toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE"});
+			expect(await ctx.pRead(ctx.sourceOwner)).toEqual(unrepaired);
+
+			const loaded = new globalThis.CharacterSheetState();
+			// The Sheet receives the document as JSON over HTTP; this also keeps the store's Node-realm arrays
+			// away from the VM-realm `instanceof Array` copy.
+			loaded.loadFromJson(JSON.parse(JSON.stringify(unrepaired.data)));
+			expect(loaded.consumeLayOnHandsBindingRepair()).toBe(true);
+			const repaired = loaded.toJson();
+			await ctx.pPatchSource([{op: "replace", path: "/resources", value: repaired.resources}, {op: "replace", path: "/features", value: repaired.features}]);
+			const pPool = () => ctx.pRead(ctx.sourceOwner).then(source => source.data.resources.find(resource => resource.id === legacyPool.id));
+			expect(await pPool()).toMatchObject({current: 5, max: 5, featureRef: {uid: "lay on hands|xphb"}});
+
+			const declined = await ctx.pPropose({target: peer});
+			expect((await ctx.pRespond({operationId: declined.operation.operationId, decision: "reject"})).operation.status).not.toBe("applied");
+			expect((await pPool()).current).toBe(5);
+			expect((await ctx.pRead(ctx.ownerA, peer)).data.hp.current).toBe(5);
+
+			const commandId = crypto.randomUUID();
+			const proposed = await ctx.pPropose({commandId, target: peer});
+			expect((await ctx.pPropose({commandId, target: peer})).operation.operationId).toBe(proposed.operation.operationId);
+			expect((await pPool()).current).toBe(5);
+			const accept = {operationId: proposed.operation.operationId, commandId: crypto.randomUUID()};
+			const [first, second] = await Promise.all([ctx.pRespond(accept), ctx.pRespond(accept)]);
+			expect(first.operation.status).toBe("applied");
+			expect(second.eventIds).toEqual(first.eventIds);
+			expect((await ctx.pRespond(accept)).eventIds).toEqual(first.eventIds);
+			expect((await ctx.pRead(ctx.ownerA, peer)).data.hp.current).toBe(9);
+			const afterPeer = await ctx.pRead(ctx.sourceOwner);
+			expect(afterPeer.data.resources.find(resource => resource.id === legacyPool.id)).toMatchObject({current: 1, max: 5});
+			expect(afterPeer.data.features.find(entry => entry.id === feature.id).uses).toMatchObject({current: 1, max: 5});
+
+			const reloaded = new globalThis.CharacterSheetState();
+			reloaded.loadFromJson(JSON.parse(JSON.stringify(afterPeer.data)));
+			expect(reloaded.consumeLayOnHandsBindingRepair()).toBe(false);
+			expect(reloaded._ensureXphbLayOnHandsResource().resource).toMatchObject({id: legacyPool.id, current: 1});
+
+			const self = await ctx.pPropose({target: ctx.source, amount: 1});
+			expect((await ctx.pRespond({operationId: self.operation.operationId, actor: ctx.sourceOwner})).operation.status).toBe("applied");
+			const afterSelf = await ctx.pRead(ctx.sourceOwner);
+			expect(afterSelf.data.hp.current).toBe(11);
+			expect(afterSelf.data.resources.find(resource => resource.id === legacyPool.id).current).toBe(0);
+		});
+
 		it.each(cases)("$name $source applies one pinned roll, one slot, exact retries and concurrent resolution", async definition => {
 			const ctx = await pFixture(store, definition);
 			const commandId = crypto.randomUUID();

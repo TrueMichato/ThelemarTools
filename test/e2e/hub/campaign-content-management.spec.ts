@@ -1,4 +1,4 @@
-import {expect, test, type Page} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
 /**
@@ -25,20 +25,13 @@ test.describe("Campaign Hub campaign content management", () => {
 		if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	});
 
-	const watchErrors = (page: Page, pageErrors: string[]) => {
-		page.on("pageerror", error => pageErrors.push(error.message));
-	};
-
 	test("a DM publishes, removes, and re-activates campaign homebrew while players see it read-only and are sent to it on rejection", async ({browser}) => {
 		test.setTimeout(300_000);
 		const dmContext = await browser.newContext(contextOptions);
 		const playerContext = await browser.newContext(contextOptions);
-		const pageErrors: string[] = [];
 		try {
 			const dm = new HubCampaignPage(await dmContext.newPage());
 			const player = new HubCampaignPage(await playerContext.newPage());
-			watchErrors(dm.page, pageErrors);
-			watchErrors(player.page, pageErrors);
 			await dm.signInSynthetic({providerSubject: "content-panel-dm", displayName: "Content Panel DM", secret: secret!});
 			await player.signInSynthetic({providerSubject: "content-panel-player", displayName: "Content Panel Player", secret: secret!});
 			const campaignId = await dm.createCampaign("Lantern Road Content");
@@ -48,23 +41,23 @@ test.describe("Campaign Hub campaign content management", () => {
 
 			await dm.openCampaignContent(campaignId);
 			await dm.expectCampaignContentBrew({
-				status: "None · official books and site homebrew only",
+				status: "No campaign homebrew · official books and site homebrew only",
 				sources: [],
 				versions: [],
 			});
 			await expect(dm.page.locator("#campaign-content-rules-list")).toContainText("Every available source");
 			await dm.uploadCampaignBrewFile({filename: "lantern-road.json", body: getBrewBody(LANTERN)});
 			await dm.expectCampaignContentBrew({
-				status: "Version 1 · 1 source",
+				status: "Campaign homebrew active: 1 document (version 1)",
 				sources: ["Lantern Road Folios (LRF) · 2 entries"],
 				versions: ["Version 1 · Active"],
 			});
-			await expect(dm.page.locator("#campaign-brew-status")).toHaveText("Version 1 · 1 document");
+			await expect(dm.page.locator("#campaign-brew-status")).toHaveText("Campaign homebrew active: 1 document (version 1)");
 
 			await player.openCampaignContent(campaignId);
 			await player.expectCampaignContentReadOnly();
 			await player.expectCampaignContentBrew({
-				status: "Version 1 · 1 source",
+				status: "Campaign homebrew active: 1 document (version 1)",
 				sources: ["Lantern Road Folios (LRF) · 2 entries"],
 				versions: ["Version 1 · Active"],
 			});
@@ -72,14 +65,14 @@ test.describe("Campaign Hub campaign content management", () => {
 
 			await dm.removeCampaignHomebrew();
 			await dm.expectCampaignContentBrew({
-				status: "None · official books and site homebrew only",
+				status: "No campaign homebrew · official books and site homebrew only",
 				sources: [],
 				versions: ["Version 1"],
 			});
 			await expect(dm.page.locator("#campaign-content-remove")).toBeHidden();
 			// The player's open panel follows the removal through realtime, without a reload.
 			await expect(player.page.locator("#campaign-content-brew-status"))
-				.toHaveText("None · official books and site homebrew only", {timeout: 30_000});
+				.toHaveText("No campaign homebrew · official books and site homebrew only", {timeout: 30_000});
 			await expect(player.page.locator("#campaign-content-versions li")).toHaveText(["No campaign homebrew has been published."]);
 
 			const kept = await player.getCharacter(admitted.id);
@@ -99,25 +92,78 @@ test.describe("Campaign Hub campaign content management", () => {
 			await dm.openCampaignContent(campaignId);
 			await dm.activateCampaignBrewVersion(1);
 			await dm.expectCampaignContentBrew({
-				status: "Version 1 · 1 source",
+				status: "Campaign homebrew active: 1 document (version 1)",
 				sources: ["Lantern Road Folios (LRF) · 2 entries"],
 				versions: ["Version 1 · Active"],
 			});
 			await player.createCharacter({campaignId, name: "Second Lantern Traveller", race: lanternRace});
-			expect(pageErrors).toEqual([]);
 		} finally {
 			await dmContext.close();
 			await playerContext.close();
 		}
 	});
 
+	test("a co-DM's upload never silently replaces campaign homebrew another DM changed meanwhile", async ({browser}) => {
+		test.setTimeout(240_000);
+		const dmContext = await browser.newContext(contextOptions);
+		const coDmContext = await browser.newContext(contextOptions);
+		try {
+			const dm = new HubCampaignPage(await dmContext.newPage());
+			const coDm = new HubCampaignPage(await coDmContext.newPage());
+			await dm.signInSynthetic({providerSubject: "content-race-dm", displayName: "Content Race DM", secret: secret!});
+			await coDm.signInSynthetic({providerSubject: "content-race-co-dm", displayName: "Content Race Co-DM", secret: secret!});
+			const campaignId = await dm.createCampaign("Lantern Road Race");
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 409,
+				url: new RegExp(`/api/campaigns/${campaignId}/brew-versions/[^/?#]+/activate$`),
+				reason: "The DM removes campaign homebrew while the co-DM's upload is between create and activate, so the stale-fenced activate is refused with 409 BREW_VERSION_STALE.",
+			}));
+			await dm.publishDefaultCampaignRulesViaApi(campaignId);
+			await coDm.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId, "co_dm"));
+
+			await dm.openCampaignContent(campaignId);
+			await dm.uploadCampaignBrewFile({filename: "lantern-road.json", body: getBrewBody(LANTERN)});
+			await coDm.openCampaignContent(campaignId);
+			await coDm.expectCampaignContentBrew({
+				status: "Campaign homebrew active: 1 document (version 1)",
+				sources: ["Lantern Road Folios (LRF) · 2 entries"],
+				versions: ["Version 1 · Active"],
+			});
+
+			// The DM removes campaign homebrew after the co-DM composed the replacement against version 1.
+			const lanternId = await dm.getActiveCampaignBrewVersionIdViaApi(campaignId);
+			await coDm.uploadCampaignBrewFileRacingActivation({
+				filename: "ember-archive.json",
+				body: getBrewBody(EMBER),
+				fnChangeBeforeActivate: () => dm.removeCampaignHomebrewViaApi({campaignId, expectedBrewBundleVersionId: lanternId!}),
+				expectedText: "Someone else changed campaign homebrew while you were working. Your homebrew was saved as version 2 but not activated.",
+			});
+			// The DM's removal stands; the co-DM's upload is kept in history, inactive, and the view is current.
+			await coDm.expectCampaignContentBrew({
+				status: "No campaign homebrew · official books and site homebrew only",
+				sources: [],
+				versions: ["Version 2", "Version 1"],
+			});
+			expect(await dm.getActiveCampaignBrewVersionIdViaApi(campaignId)).toBeNull();
+
+			// After reviewing the current state, the co-DM deliberately activates the saved version.
+			await coDm.activateCampaignBrewVersion(2);
+			await coDm.expectCampaignContentBrew({
+				status: "Campaign homebrew active: 1 document (version 2)",
+				sources: ["Ember Archive (EMBA) · 2 entries"],
+				versions: ["Version 2 · Active", "Version 1"],
+			});
+		} finally {
+			await dmContext.close();
+			await coDmContext.close();
+		}
+	});
+
 	test("a DM reviews browser homebrew and publishes only the selected sources, leaving personal homebrew unchanged", async ({browser}) => {
 		test.setTimeout(240_000);
 		const context = await browser.newContext(contextOptions);
-		const pageErrors: string[] = [];
 		try {
 			const dm = new HubCampaignPage(await context.newPage());
-			watchErrors(dm.page, pageErrors);
 			await dm.signInSynthetic({providerSubject: "content-picker-dm", displayName: "Content Picker DM", secret: secret!});
 			const campaignId = await dm.createCampaign("Ember Archive Content");
 			await dm.publishDefaultCampaignRulesViaApi(campaignId);
@@ -147,13 +193,12 @@ test.describe("Campaign Hub campaign content management", () => {
 			});
 			await expect(dm.page.locator("[data-brew-candidate='Site Served Brew'] input[type='checkbox']")).toBeDisabled();
 			await dm.expectCampaignContentBrew({
-				status: "Version 2 · 2 sources",
+				status: "Campaign homebrew active: 2 documents (version 2)",
 				sources: ["Ember Archive (EMBA) · 2 entries", "Lantern Road Folios (LRF) · 2 entries"],
 				versions: ["Version 2 · Active", "Version 1"],
 			});
 			await dm.createCharacter({campaignId, name: "Ember Archivist", race: {name: EMBER.race, source: EMBER.source}});
 			expect(await dm.getBrowserHomebrew()).toEqual(browserBrew);
-			expect(pageErrors).toEqual([]);
 		} finally {
 			await context.close();
 		}

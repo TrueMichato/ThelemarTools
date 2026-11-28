@@ -18,7 +18,11 @@ routes, and the Character Sheet refresh-churn fix — plus an apt/PAM security p
 Enabled capability is separate from deployment: multi-target operations (ADR 0020; HW/MHW/LoH healing
 workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other campaigns remain default-off.
 An r13 play-test report says Mass Healing Word can be chosen and cast but regains no HP, and Lay on Hands may
-still be broken. That finding is **open** against r13 and is not fixed by this release. The latest isolated
+still be broken. That finding (GD-FIND-016) is **open** against deployed r13. Its fix lane (`31a9cf0b4`) is
+merged into the untagged, undeployed **r14 integration candidate**: the source may finalize a multi-target
+operation once one leg is approved, the Sheet's Apply step is prominent, and the favourites Lay on Hands **Use**
+goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)); physical retest remains
+open. The latest isolated
 restore drill is dated 2026-11-02; the next is due by 2026-12-07 under the 35-day restore-drill limit.
 Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
 
@@ -173,8 +177,11 @@ exactly that untouched shape (sole Paladin, sole feature, keys `{id,current,name
 showed TGTT Paladins (which reference the verbatim XPHB feature) could never bind; `isReviewedLayOnHandsHostClass`
 now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2014) Lay on Hands, which also cures
 disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
-explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report says
-Mass Healing Word still regains no HP and Lay on Hands may still be broken.
+explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report
+(GD-FIND-016) says Mass Healing Word still regains no HP and Lay on Hands may still be broken. Its fix lane
+`31a9cf0b4` is integrated in the r14 integration candidate, not deployed: early source finalize once any leg is
+approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
+binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with
@@ -526,6 +533,13 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   metadata, a bounded note, advisory privacy-shaped carry previews, carry invalidation, deterministic audit/event
   ordering, stash conservation, and live Character Sheet reconciliation are implemented without changing local
   sheets.
+- B3 award-to-party-stash destination (lane `196394db7`, integrated in the r14 integration candidate; not tagged
+  or deployed): an award may instead target the authoritative campaign party inventory, merging one stack
+  atomically with the same receipt/idempotency contract, source/edition content admission, metadata-only
+  `party_inventory.invalidated` and an actor-only `item.award_committed` recovery fact. The browser offers it
+  only when `/api/meta` and `/api/session` advertise `item_award.party_stash.v1` with `itemAwardTargets`
+  version 1 ([ADR 0017](adr/0017-atomic-dm-item-awards.md)). ADR 0021 self-service withdrawals and the broader
+  B4 completion gate remain pending.
 - Owned cloud Character Sheets expose the server-authoritative party stash as a separate inventory section,
   including privacy-safe direct-pass destinations, escrow-backed partial transfers, reconnect/event refresh,
   repository-safe character reconciliation, accessible stateful controls, and reusable eligibility/weight

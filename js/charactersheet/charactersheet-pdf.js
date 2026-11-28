@@ -14,6 +14,8 @@
  * TGTT/Thelemar sections render conditionally when relevant data is present.
  */
 
+import {computeJumpDistances, getCharacterSheetJumpInputs} from "../rules/rules-jumping.js";
+
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const ABILITY_LABELS = {str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma"};
 const ABILITY_ABBR = {str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA"};
@@ -1647,21 +1649,10 @@ ${body}
 	}
 
 	_getJumpString () {
-		const settings = this._state.getSettings?.() || {};
-		const jumpMult = this._state.getJumpMultiplierFromStates?.() ?? 1;
-		let longJump, highJump;
-
-		if (settings.enableTgtt !== false && settings.thelemar_jumping) {
-			const athleticsMod = this._state.getSkillMod("athletics");
-			longJump = Math.floor((8 + athleticsMod) * jumpMult);
-			highJump = Math.max(0, Math.floor((2 + athleticsMod * 0.5) * jumpMult));
-		} else {
-			const strScore = this._state.getAbilityScore("str");
-			const strMod = this._state.getAbilityMod("str");
-			longJump = Math.floor(strScore * jumpMult);
-			highJump = Math.max(0, Math.floor((3 + strMod) * jumpMult));
-		}
-		return `Long Jump ${longJump} ft. \u00B7 High Jump ${highJump} ft.`;
+		// Same calculation and inputs as the Sheet's Physical panel (js/rules/rules-jumping.js).
+		const isThelemar = this._state.isTgttSubruleEffective("thelemar_jumping");
+		const jump = computeJumpDistances(getCharacterSheetJumpInputs(this._state, {isThelemar}));
+		return `Long Jump ${jump.longRunning} ft. \u00B7 High Jump ${jump.highRunning} ft.`;
 	}
 
 	/**

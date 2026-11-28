@@ -31,7 +31,13 @@ import {
 	getPublicCampaignRulesCatalog,
 } from "../../js/hub/hub-campaign-rules.js";
 import {HubOutboxDispatcher, HubRealtime} from "./realtime.js";
-import {getSafeRequestId, HubMetrics} from "./observability.js";
+import {
+	getSafeRejectionErrorCode,
+	getSafeRejectionLog,
+	getSafeRequestId,
+	HubMetrics,
+	isRejectedMutationResponse,
+} from "./observability.js";
 import {getClientIpHeader, getRequestClientIp} from "./client-ip.js";
 import {SAFE_ITEM_SUMMARY_FIELDS} from "./hub-actions.js";
 import {PEER_SOURCE_COSTS_PROTOCOL_VERSION} from "../../js/hub/hub-source-costs.js";
@@ -51,7 +57,11 @@ import {
 	getPublicExternalIdentity,
 	normalizeIdentityRetentionRequiredProviders,
 } from "./account-identities.js";
-import {HUB_PROTOCOL_VERSION} from "../../js/hub/hub-capabilities.js";
+import {
+	HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
+	HUB_ITEM_AWARD_TARGETS_VERSION,
+	HUB_PROTOCOL_VERSION,
+} from "../../js/hub/hub-capabilities.js";
 import crypto from "node:crypto";
 
 const {normalizeIP} = rateLimit;
@@ -334,7 +344,11 @@ export async function createHubApp ({
 		})),
 	});
 	app.decorateRequest("hubClientIp", null);
+	app.decorateRequest("hubRejectedErrorCode", null);
 	app.addHook("onSend", async (request, reply, payload) => {
+		if (isRejectedMutationResponse({method: request.method, statusCode: reply.statusCode})) {
+			request.hubRejectedErrorCode = getSafeRejectionErrorCode(payload);
+		}
 		reply.header("x-request-id", request.id);
 		reply.header("x-content-type-options", "nosniff");
 		reply.header("x-frame-options", "DENY");
@@ -350,12 +364,18 @@ export async function createHubApp ({
 		request.hubClientIp = getRequestClientIp({request, clientIpHeader: config.clientIpHeader});
 	});
 	app.addHook("onResponse", async (request, reply) => {
+		const route = request.routeOptions?.url || "unknown";
 		metrics.observeRequest({
 			method: request.method,
-			route: request.routeOptions?.url || "unknown",
+			route,
 			statusCode: reply.statusCode,
 			durationMs: performance.now() - request.hubRequestStartedAt,
 		});
+		if (request.hubRejectedErrorCode && isRejectedMutationResponse({method: request.method, statusCode: reply.statusCode})) {
+			request.log.info({
+				hubRejection: getSafeRejectionLog({method: request.method, route, statusCode: reply.statusCode, errorCode: request.hubRejectedErrorCode}),
+			}, "Hub mutation rejected");
+		}
 	});
 
 	app.decorateRequest("hubAuth", null);
@@ -543,9 +563,15 @@ export async function createHubApp ({
 	const rejectUnknownAwardFields = async (request, reply) => {
 		const body = request.body;
 		if (
-			!hasOnlyKeys(body, new Set(["source", "targetCharacterIds", "quantity", "note", "rulesVersionId"]))
-			|| !Array.isArray(body.targetCharacterIds)
-			|| body.targetCharacterIds.some(id => typeof id !== "string")
+			!hasOnlyKeys(body, new Set(["source", "target", "targetCharacterIds", "quantity", "note", "rulesVersionId"]))
+			|| (body.targetCharacterIds === undefined && body.target === undefined)
+			|| (body.targetCharacterIds !== undefined && body.target !== undefined)
+			|| (body.targetCharacterIds !== undefined && !Array.isArray(body.targetCharacterIds))
+			|| (body.targetCharacterIds?.some(id => typeof id !== "string"))
+			|| (body.target !== undefined && !hasOnlyKeys(body.target, new Set(["kind", "characterIds"])))
+			|| (body.target?.kind === "characters" && (!Array.isArray(body.target.characterIds) || body.target.characterIds.some(id => typeof id !== "string")))
+			|| (body.target?.kind === "party_inventory" && Object.hasOwn(body.target, "characterIds"))
+			|| (body.target !== undefined && !["characters", "party_inventory"].includes(body.target.kind))
 			|| !Number.isSafeInteger(body.quantity)
 			|| (body.note !== undefined && body.note !== null && typeof body.note !== "string")
 		) {
@@ -755,9 +781,11 @@ export async function createHubApp ({
 
 	app.get("/api/meta", async () => ({
 		protocolVersion: HUB_PROTOCOL_VERSION,
+		itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters", "party_inventory"]},
 		appVersion: process.env.npm_package_version || null,
 		capabilities: [
 			HUB_CAPABILITY_ROLL_HISTORY,
+			HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 			AUTH_PROVIDER_REGISTRY_CAPABILITY,
 			ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 			...(config.isInviteAccountAdmissionEnabled ? [INVITE_ADMISSION_CAPABILITY] : []),
@@ -1233,10 +1261,12 @@ export async function createHubApp ({
 			csrfToken: getCsrfToken({csrfSecret: config.csrfSecret, sessionId: auth.session.id}),
 			capabilities: [
 				HUB_CAPABILITY_ROLL_HISTORY,
+				HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 				ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY,
 				...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 				...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
 			],
+			itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters", "party_inventory"]},
 		};
 	});
 
@@ -2314,8 +2344,12 @@ export async function createHubApp ({
 			},
 			body: {
 				type: "object",
-				required: ["source", "targetCharacterIds", "quantity"],
+				required: ["source", "quantity"],
 				additionalProperties: false,
+				anyOf: [
+					{required: ["targetCharacterIds"]},
+					{required: ["target"]},
+				],
 				properties: {
 					source: {
 						oneOf: [
@@ -2346,6 +2380,33 @@ export async function createHubApp ({
 						uniqueItems: true,
 						items: {type: "string", format: "uuid"},
 					},
+					target: {
+						oneOf: [
+							{
+								type: "object",
+								required: ["kind", "characterIds"],
+								additionalProperties: false,
+								properties: {
+									kind: {type: "string", const: "characters"},
+									characterIds: {
+										type: "array",
+										minItems: 1,
+										maxItems: 50,
+										uniqueItems: true,
+										items: {type: "string", format: "uuid"},
+									},
+								},
+							},
+							{
+								type: "object",
+								required: ["kind"],
+								additionalProperties: false,
+								properties: {
+									kind: {type: "string", const: "party_inventory"},
+								},
+							},
+						],
+					},
 					quantity: {type: "integer", minimum: 1, maximum: 100000},
 					note: {type: ["string", "null"], maxLength: 500},
 					rulesVersionId: {type: ["string", "null"], format: "uuid"},
@@ -2356,6 +2417,7 @@ export async function createHubApp ({
 		accountId: request.hubAuth.account.id,
 		campaignId: request.params.campaignId,
 		source: request.body.source,
+		target: request.body.target,
 		targetCharacterIds: request.body.targetCharacterIds,
 		quantity: request.body.quantity,
 		note: request.body.note ?? null,
@@ -2605,11 +2667,21 @@ export async function createHubApp ({
 					versionId: {type: "string", format: "uuid"},
 				},
 			},
+			// Required, fail-closed precondition: `null` means "I expect no active campaign homebrew".
+			body: {
+				type: "object",
+				required: ["expectedActiveBrewBundleVersionId"],
+				additionalProperties: false,
+				properties: {
+					expectedActiveBrewBundleVersionId: {anyOf: [{type: "string", format: "uuid"}, {type: "null"}]},
+				},
+			},
 		},
 	}, async request => store.pActivateBrewBundleVersion({
 		accountId: request.hubAuth.account.id,
 		campaignId: request.params.campaignId,
 		brewBundleId: request.params.versionId,
+		expectedActiveBrewBundleVersionId: request.body.expectedActiveBrewBundleVersionId,
 		idempotencyKey: getIdempotencyKey(request),
 	}));
 

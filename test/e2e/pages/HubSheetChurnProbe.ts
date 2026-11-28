@@ -1,4 +1,5 @@
 import {expect, Page, Request} from "@playwright/test";
+import {watchHubConsoleErrors} from "../hub/consoleErrorGate";
 
 /**
  * Campaign reads a Character Sheet (or campaign page) may issue. Each one is a full HTTP refetch, so a quiet
@@ -92,6 +93,7 @@ export class HubSheetChurnProbe {
 
 	constructor (page: Page) {
 		this.page = page;
+		watchHubConsoleErrors(page.context());
 		page.on("request", (request: Request) => {
 			const pathname = new URL(request.url()).pathname;
 			if (request.method() === "PATCH" && /^\/api\/characters\/[^/]+$/.test(pathname)) {

@@ -18,8 +18,8 @@ create an independent context lifecycle.
 
 Historical rules documents use schema version 1. The Hub reads those versions through the compatibility
 adapter. New publications use schema version 2, whose three content rules embed content-policy version 1.
-`server/src/campaign-content.js` still normalizes the six established settings (`enableTgtt`,
-`exhaustionRules`, carry weight, jumping, linguistics, and critical rolls), and the Character Sheet projects
+`server/src/campaign-content.js` still normalizes the seven established settings (`enableTgtt`,
+`exhaustionRules`, carry weight, encumbrance tiers, jumping, linguistics, and critical rolls), and the Character Sheet projects
 those settings through `CharacterSheetState.setCampaignSettingsOverlay()`. The overlay is effective at runtime,
 cannot be changed by the character while active, and is removed by `toJson()`.
 
@@ -190,7 +190,9 @@ Rules compose in this order:
 4. `tgtt.enabled: false` disables TGTT mechanics and TGTT-only choice behavior even if `TGTT` is an allowed
    source. Allowing the source makes content available; it does not enable mechanics.
 5. TGTT subrules are inert while `tgtt.enabled` is false. Contradictory enforced combinations, such as
-   Thelemar exhaustion with TGTT disabled, fail policy activation through catalog `compatibility`.
+   Thelemar exhaustion with TGTT disabled, fail schema-v2 publication through catalog `compatibility`.
+   (Corrected 2026-11-27: this said "activation". Schema-v1 versions and rollback activation are not
+   compatibility-checked; see the D0 note below.)
 6. A character's personal `allowedSources` and priority-source settings may hide additional candidates, but
    can never widen campaign policy. Display preferences remain character-owned when no campaign rule maps to
    them.
@@ -372,6 +374,13 @@ against the new catalog, existing characters are grandfathered, and no character
 text names the campaign page's **Campaign content** panel and differs by role (players ask their DM; DMs add it
 there). No schema change was required.
 
+Amended 2026-11 (stale-safe brew activation): `POST .../brew-versions/:versionId/activate` now requires
+`expectedActiveBrewBundleVersionId` (`uuid | null`) and returns `409 BREW_VERSION_STALE` with
+`details.activeBrewBundleVersionId` when it does not match, so a co-DM's concurrent publish or activation cannot be
+silently replaced. Both browser publish paths fence activation on the version the DM composed against; creating a
+version stays unconditional. An omitted precondition fails closed (`400`). Create, activate, and remove re-check
+current DM/co-DM authority before replaying a stored receipt. Protocol 6, no capability, no migration.
+
 ### Version pinning and migration
 
 Every campaign page pins the complete active tuple:
@@ -388,7 +397,7 @@ discarded solely because a DM changed policy during the request.
 PostgreSQL admissions that also establish carry authority take the campaign write lock at their first policy read;
 they never upgrade a shared campaign-row lock after another concurrent admission has acquired the same lock.
 
-Rules schema version 1 remains readable. A one-way adapter maps its six keys to the stable TGTT catalog IDs for
+Rules schema version 1 remains readable. A one-way adapter maps its seven keys to the stable TGTT catalog IDs for
 projection/reporting. The adapter does not mutate historical `rules_versions` rows and does not claim source,
 species, or edition enforcement that schema version 1 never represented.
 
@@ -472,6 +481,63 @@ gates pass:
 
 The PR implementing a rule must name the gates it satisfies and link browser, server, migration, and surface
 tests. Documentation or a UI filter alone is never implementation evidence.
+
+## Rule-by-surface matrix (D0, 2026-11-27)
+
+The [campaign rule-by-surface authority matrix](../campaign-rule-surface-matrix.md) records, with citations,
+where each catalog rule is configured, calculated, mutated and rolled. It found these facts:
+
+- Only the three content rules plus carry weight and encumbrance tiers are checked on server writes.
+  `tgtt.enabled`, `rules.exhaustion.system`, `tgtt.jumping`, `tgtt.linguistics-bonus` and `tgtt.critical-rolls`
+  remain advisory. Their `characterWrite` surface is planned; their math runs only in the browser; and no roll is
+  server-authoritative.
+- The policy layer adds no formulas, as intended. However, the Party Tracker and the Character Sheet PDF each
+  still have their own copies of the jump, linguistics, exhaustion and critical-roll math, and these do not always
+  agree with `CharacterSheetState`. AG-08 is therefore not yet met for those surfaces.
+- Thelemar exhaustion is not made inert when `tgtt.enabled` is false. Schema-v1 and rollback paths can activate
+  that combination (point 5 above was corrected for this).
+- This ADR previously said "six" settings. There are seven, including encumbrance tiers; the text above is
+  corrected.
+
+Slices D1-D5 in the [game-day backlog](../game-day-backlog.md) address the findings. Until a slice ships with
+server and parity evidence, its rule stays advisory.
+
+## D1 note: configured vs effective values (2026-11-27)
+
+This note records decisions only. The accepted contract above is unchanged.
+
+- **Legacy ungated exhaustion is preserved.** A schema-v1 (legacy) rules version may store `enableTgtt: false`
+  with `exhaustionRules: "thelemar"`. Rollback may also activate one. Such a version keeps Thelemar exhaustion
+  effective.
+  - Forcing a different exhaustion system for existing legacy policies would silently change live play. Schema-v1
+    overlays are the only campaign rules reachable in production while `HUB_CAMPAIGN_RULES_POLICY_ENABLED` is unset.
+  - Instead, the browser explanation layer labels the value `legacyUngated` and tells the DM to republish the
+    rules to choose explicitly.
+  - Strict schema-v2 publication still rejects the combination.
+  - Exhaustion semantics are D4's scope.
+- **Closed compatibility is kept.** D1 adds no `ruleDecision`, `rulesVersion` or setting key and keeps
+  `CAMPAIGN_RULE_EVALUATOR_VERSION` at `"1"`. Configured-vs-effective explanations are a client-only pure function
+  of the existing envelope (`js/hub/hub-campaign-rule-explanation.js`). The server does not import it.
+- **One fail-closed reaction.** When a rules version exists but no overlay can be built, the DM Screen now clears
+  the campaign context and reports "campaign rules unavailable", as the Character Sheet already did. It no longer
+  falls back silently to local settings.
+- **Any installed overlay governs.** Any installed overlay makes the governed Party Tracker settings read-only. This
+  includes a schema-v1 version without a decision.
+
+The [matrix D1 status](../campaign-rule-surface-matrix.md#d1-status) lists finding-by-finding outcomes.
+
+## r14 note: production switch (2026-11-28)
+
+This note records a deployment change only. The accepted contract above, including the D1 note, is unchanged.
+
+- Through r13, `compose.hub.yml` did not pass `HUB_CAMPAIGN_RULES_POLICY_ENABLED` to the BFF. The D1 note's
+  "while `HUB_CAMPAIGN_RULES_POLICY_ENABLED` is unset" described that production configuration.
+- Starting with r14, `compose.hub.yml` passes it with a default of `false`, so a deploy alone leaves it off.
+  Enabling it in production is a separate, approved operator step in the host's `.env.hub`, described in
+  [operations](../operations.md#campaign-rules-policy-switch). This ADR does not record that production has it
+  enabled. Verify the enabled state on the host.
+- `deploy/hub/release.sh` refuses an ambient value in the invoking shell. It pins the switch off when it starts
+  the qualified recovery fallback, because that fallback was qualified with the switch off.
 
 ## Consequences
 

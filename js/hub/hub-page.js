@@ -16,17 +16,20 @@ import {
 } from "./hub-api-client.js";
 import {HubActiveCampaignCoordinator} from "./hub-active-campaign-coordinator.js";
 import {HubActiveCampaignSwitcher} from "./hub-active-campaign-switcher.js";
+import {getCampaignBrewStaleText, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from "./hub-brew-context.js";
 import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	isPartyStashAwardTargetSupported,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
 import {
 	bindHubLiveRefreshRetry,
 	concealProjectionFormControl,
 	createCampaignAuthorityChangeHandler,
+	createHubCampaignContextRefreshRequest,
 	HubRealtimeClient,
 	isRealtimeEventCoveredByBaseline,
 } from "./hub-realtime-client.js";
@@ -53,12 +56,15 @@ import {
 	buildAwardPreview,
 	buildAwardSuccessEvent,
 	buildRecentAwardItems,
+	buildUnifiedAwardItems,
 	buildStashAwardItems,
 	createCatalogRenderFence,
 	createGenerationFencedCatalogLoader,
 	filterAwardItems,
 	getAwardItemSelectionKey,
+	getAwardRecoveryItem,
 	getOrStageAwardMutationDraft,
+	isPartyStashAwardCompatibilityError,
 	parseAwardMutationDraft,
 	resolveAwardItemSelection,
 } from "./hub-item-award.js";
@@ -101,7 +107,7 @@ async function pFindAwardEventByCommandId ({campaignId, actorCommandId}) {
 			limit: 200,
 		});
 		const match = page.events.find(event =>
-			event.type === "item.granted"
+			["item.granted", "item.award_committed"].includes(event.type)
 			&& event.payload?.actorCommandId === actorCommandId);
 		if (match) return match;
 		if (!page.history?.hasMore) return null;
@@ -317,7 +323,7 @@ function getErrorMessage (error) {
 		case "BREW_URL_FORBIDDEN":
 			return "That homebrew file is not safe or valid for campaign sharing. Your current campaign homebrew is unchanged.";
 		case "BREW_DEPENDENCY_MISSING": return "That homebrew is missing content it depends on. Add the required source documents and publish again.";
-		case "BREW_VERSION_STALE": return "Campaign homebrew changed elsewhere, so nothing was changed. The latest versions are shown; review them and try again.";
+		case "BREW_VERSION_STALE": return getCampaignBrewStaleText(error);
 		case "BREW_NOT_FOUND": return "That campaign homebrew version is no longer available. The latest versions are shown; nothing was changed.";
 		case "TRANSFER_INSUFFICIENT": return "The source no longer has enough of that item or currency. Nothing was moved. Reload the latest balances and try again.";
 		case "TRANSFER_ITEM_LINKED": return "That item is currently linked to character equipment or another feature, so it cannot be transferred safely.";
@@ -700,7 +706,13 @@ function setTransferProposalControls ({form, proposalRequest, characters, partyI
 	}
 }
 
-async function pInitItemAwardComposer ({context, partyInventory, targetCharacters, events = []}) {
+async function pInitItemAwardComposer ({
+	context,
+	partyInventory,
+	targetCharacters,
+	events = [],
+	isPartyStashSupported = false,
+}) {
 	const form = document.getElementById("campaign-item-form");
 	const tabs = [...document.querySelectorAll("[data-item-award-source]")];
 	const sourceKind = document.getElementById("campaign-item-source-kind");
@@ -720,6 +732,11 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const previewSummary = document.getElementById("campaign-item-preview-summary");
 	const previewList = document.getElementById("campaign-item-preview-list");
 	const previewWarning = document.getElementById("campaign-item-preview-warning");
+	const targetControls = form ? [...form.querySelectorAll("input[name='itemAwardTarget']")] : [];
+	const partyStashTargetControl = targetControls.find(control => control.value === "party_inventory");
+	partyStashTargetControl?.closest("label")?.toggleAttribute("hidden", !isPartyStashSupported);
+	if (partyStashTargetControl) partyStashTargetControl.hidden = !isPartyStashSupported;
+	const targetsFieldset = targetsRoot?.closest("fieldset");
 	const submit = form?.querySelector("button[type='submit']");
 	if (!form || !sourceKind || !search || !results || !targetsRoot || !quantity || !note || !submit) {
 		return {
@@ -730,6 +747,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			setEvents () {},
 			setPartyInventory () {},
 			setPending () {},
+			setRecoveryDraft () {},
 			setTargets () {},
 		};
 	}
@@ -746,6 +764,9 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	let currentTargets = targetCharacters;
 	let currentEvents = events;
 	let visibleItems = [];
+	let activeSourceKind = "catalog";
+	let targetKind = "characters";
+	let isRecoveredUnsupportedPartyStash = false;
 	let isTargetSelectionInitialized = false;
 	const catalogRenderFence = createCatalogRenderFence({
 		getCatalogGeneration: () => catalogLoader.getGeneration(),
@@ -781,11 +802,11 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 
 	const getSourceItems = () => {
 		const catalog = catalogLoader.getCatalog();
-		switch (sourceKind.value) {
+		switch (activeSourceKind) {
 			case "recent": return buildRecentAwardItems(currentEvents);
 			case "campaign_item": return (catalog || []).filter(item => item.sourceKind === "campaign_item");
 			case "party_inventory": return buildStashAwardItems(currentPartyInventory);
-			default: return (catalog || []).filter(item => item.sourceKind === "catalog");
+			default: return buildUnifiedAwardItems({catalog: catalog || [], events: currentEvents});
 		}
 	};
 
@@ -797,7 +818,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const getSelectedTargets = () => currentTargets.filter(target => selectedTargetIds.has(getProjectionId(target)));
 
 	const renderPreview = () => {
-		const selectedTargets = getSelectedTargets();
+		const selectedTargets = targetKind === "characters" ? getSelectedTargets() : [];
 		const perTargetQuantity = Number(quantity.value);
 		const preview = buildAwardPreview({
 			targets: selectedTargets,
@@ -815,17 +836,24 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			return item;
 		}));
 		const requiredFromStash = selectedItem?.sourceKind === "party_inventory"
-			? perTargetQuantity * selectedTargets.length
+			? perTargetQuantity * (targetKind === "party_inventory" ? 1 : selectedTargets.length)
 			: 0;
 		const isQuantityValid = Number.isSafeInteger(perTargetQuantity) && perTargetQuantity >= 1 && perTargetQuantity <= 100000;
 		const isStashInsufficient = requiredFromStash > (selectedItem?.availableQuantity || 0);
+		const isInvalidStashDestination = targetKind === "party_inventory" && selectedItem?.sourceKind === "party_inventory";
 		quantity.toggleAttribute("aria-invalid", !isQuantityValid || isStashInsufficient);
-		if (!selectedItem || !selectedTargets.length) {
-			previewSummary.textContent = "Choose an item and at least one recipient to preview this award.";
+		if (!selectedItem || (targetKind === "characters" && !selectedTargets.length)) {
+			previewSummary.textContent = targetKind === "party_inventory"
+				? "Choose an item to preview this award to the party stash."
+				: "Choose an item and at least one recipient to preview this award.";
 		} else {
-			previewSummary.textContent = `${perTargetQuantity || 0} × ${selectedItem.name} for ${selectedTargets.length} recipient${selectedTargets.length === 1 ? "" : "s"}.`;
+			previewSummary.textContent = targetKind === "party_inventory"
+				? `${perTargetQuantity || 0} × ${selectedItem.name} to the party stash.`
+				: `${perTargetQuantity || 0} × ${selectedItem.name} for ${selectedTargets.length} recipient${selectedTargets.length === 1 ? "" : "s"}.`;
 		}
-		if (isStashInsufficient) {
+		if (isInvalidStashDestination) {
+			previewWarning.textContent = "A party stash stack cannot be awarded back to the same party stash.";
+		} else if (isStashInsufficient) {
 			previewWarning.textContent = `The party stash has ${selectedItem.availableQuantity}; this award needs ${requiredFromStash}. Nothing will move unless the full batch is available.`;
 		} else if (preview.rows.some(row => row.state === "lower_bound")) {
 			previewWarning.textContent = "At least one carry total is a lower bound. The server will not block this advisory award.";
@@ -837,13 +865,16 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 				: "";
 		}
 		submit.disabled = !selectedItem
-			|| !selectedTargets.length
+			|| (targetKind === "characters" && !selectedTargets.length)
 			|| !isQuantityValid
 			|| isStashInsufficient
+			|| isInvalidStashDestination
 			|| preview.isPolicyBlocked;
 	};
 
 	const renderTargets = () => {
+		targetsFieldset?.toggleAttribute("data-party-inventory-target", targetKind === "party_inventory");
+		targetsRoot.hidden = targetKind === "party_inventory";
 		const availableIds = new Set(currentTargets.map(getProjectionId));
 		for (const id of [...selectedTargetIds]) {
 			if (!availableIds.has(id)) selectedTargetIds.delete(id);
@@ -875,9 +906,13 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			label.append(checkbox, text);
 			return label;
 		}));
-		targetsStatus.textContent = currentTargets.length
-			? `${selectedTargetIds.size} of ${currentTargets.length} eligible character${currentTargets.length === 1 ? "" : "s"} selected.`
-			: "No eligible campaign characters are available.";
+		targetsStatus.textContent = targetKind === "party_inventory"
+			? isRecoveredUnsupportedPartyStash
+				? "This saved award targets the party stash, but the current server does not advertise that destination. The original command remains locked and its outcome is unknown."
+				: "One authoritative party stash destination; no character recipient is selected."
+			: currentTargets.length
+				? `${selectedTargetIds.size} of ${currentTargets.length} eligible character${currentTargets.length === 1 ? "" : "s"} selected.`
+				: "No eligible campaign characters are available.";
 		renderPreview();
 		applyPendingControlState();
 	};
@@ -885,8 +920,8 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	const renderResults = async () => {
 		const isCurrentRender = catalogRenderFence.begin();
 		const previousSelectionKey = results.value;
-		const isCatalogSource = ["catalog", "campaign_item"].includes(sourceKind.value);
-		if (isCatalogSource && (sourceKind.value === "campaign_item" || search.value.trim().length >= 2)) {
+		const isCatalogSource = ["catalog", "campaign_item"].includes(activeSourceKind);
+		if (isCatalogSource && (activeSourceKind === "campaign_item" || search.value.trim().length >= 2)) {
 			try {
 				await pEnsureCatalog();
 			} catch (error) {
@@ -901,13 +936,19 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		visibleItems = filterAwardItems({
 			items: getSourceItems(),
 			query: search.value,
-			isQueryRequired: sourceKind.value === "catalog",
+			isQueryRequired: activeSourceKind === "catalog",
 		});
 		results.replaceChildren(...visibleItems.map(item => {
 			const option = document.createElement("option");
 			option.value = getAwardItemSelectionKey(item);
 			const amount = item.sourceKind === "party_inventory" ? ` · ${item.availableQuantity} available` : "";
-			option.textContent = `${item.name} — ${item.source}${amount}`;
+			const sourceLabel = {
+				catalog: "catalog",
+				recent: "recent",
+				campaign_item: "campaign",
+				party_inventory: "party stash",
+			}[item.sourceKind] || "item";
+			option.textContent = `${item.name} — ${item.source} · ${sourceLabel}${amount}`;
 			option._hubAwardItem = item;
 			return option;
 		}));
@@ -915,10 +956,10 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			results.value = previousSelectionKey;
 		}
 		useSelection.disabled = !visibleItems.length;
-		if (sourceKind.value === "catalog" && search.value.trim().length < 2) {
-			resultsStatus.textContent = "Type at least 2 characters to load and search the catalog.";
+		if (activeSourceKind === "catalog" && search.value.trim().length < 2) {
+			resultsStatus.textContent = "Type at least 2 characters to load and search all trusted item sources.";
 		} else if (!visibleItems.length) {
-			resultsStatus.textContent = `No ${tabs.find(tab => tab.dataset.itemAwardSource === sourceKind.value)?.textContent.toLowerCase() || ""} items match this search.`;
+			resultsStatus.textContent = `No ${tabs.find(tab => tab.dataset.itemAwardSource === activeSourceKind)?.textContent.toLowerCase() || ""} items match this search.`;
 		} else {
 			resultsStatus.textContent = `${visibleItems.length}${visibleItems.length === 100 ? "+" : ""} matching item${visibleItems.length === 1 ? "" : "s"}.`;
 		}
@@ -940,12 +981,14 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		});
 		if (!item) return;
 		selectedItem = item;
+		sourceKind.value = item.sourceKind;
 		selectionKey.value = getAwardItemSelectionKey(item);
 		selectionSummary.textContent = `Selected: ${item.name} · ${item.source}${item.sourceKind === "party_inventory" ? ` · ${item.availableQuantity} in the party stash` : ""}`;
 		renderPreview();
 	};
 
 	const setSource = async (nextSource, {isFocusSearch = true} = {}) => {
+		activeSourceKind = nextSource;
 		sourceKind.value = nextSource;
 		clearSelection();
 		search.value = "";
@@ -957,7 +1000,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		const activeTab = tabs.find(tab => tab.dataset.itemAwardSource === nextSource);
 		panel?.setAttribute("aria-labelledby", activeTab?.id || "");
 		const labels = {
-			catalog: ["Search the item catalog", "Type at least 2 characters"],
+			catalog: ["Search catalog, recent awards, or campaign items", "Type at least 2 characters"],
 			recent: ["Search recent awards", "Search by item name or source"],
 			campaign_item: ["Search campaign items", "Search published campaign items"],
 			party_inventory: ["Search the party stash", "Search shared item stacks"],
@@ -993,6 +1036,12 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 	useSelection.addEventListener("click", applySelection);
 	quantity.addEventListener("input", renderPreview);
 	note.addEventListener("input", () => noteCount.textContent = `${note.value.length} / 500 characters`);
+	for (const control of targetControls) {
+		control.addEventListener("change", () => {
+			targetKind = control.value;
+			renderTargets();
+		});
+	}
 	renderTargets();
 	await setSource("catalog", {isFocusSearch: false});
 
@@ -1005,6 +1054,7 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 				selectedItem,
 				targets: currentTargets,
 				selectedTargetIds,
+				targetKind,
 				quantity: quantity.value,
 				note: note.value,
 			});
@@ -1021,10 +1071,28 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 			void renderResults();
 			renderPreview();
 		},
+		setRecoveryDraft (draft) {
+			const request = draft?.request;
+			isRecoveredUnsupportedPartyStash = request?.target?.kind === "party_inventory" && !isPartyStashSupported;
+			const recoveredItem = getAwardRecoveryItem(request);
+			if (recoveredItem) {
+				selectedItem = recoveredItem;
+				sourceKind.value = recoveredItem.sourceKind;
+				selectionKey.value = getAwardItemSelectionKey(recoveredItem);
+				selectionSummary.textContent = `Selected: ${recoveredItem.name} · ${recoveredItem.source}`;
+			}
+			if (Number.isSafeInteger(request?.quantity)) quantity.value = `${request.quantity}`;
+			note.value = request?.note || "";
+			noteCount.textContent = `${note.value.length} / 500 characters`;
+			targetKind = request?.target?.kind === "party_inventory" ? "party_inventory" : "characters";
+			for (const control of targetControls) control.checked = control.value === targetKind;
+			renderTargets();
+			renderPreview();
+		},
 		setCampaignBrewContent (content) {
 			if (isRetryPending) return;
 			catalogLoader.setCampaignBrewContent(content);
-			if (["catalog", "campaign_item"].includes(sourceKind.value)) {
+			if (["catalog", "campaign_item"].includes(activeSourceKind)) {
 				if (sourceKind.value === "campaign_item" || selectedItem?.sourceKind === "campaign_item") clearSelection();
 				void renderResults();
 			}
@@ -1032,12 +1100,12 @@ async function pInitItemAwardComposer ({context, partyInventory, targetCharacter
 		setEvents (nextEvents) {
 			if (isRetryPending) return;
 			currentEvents = nextEvents;
-			if (sourceKind.value === "recent") void renderResults();
+			if (activeSourceKind === "recent" || activeSourceKind === "catalog") void renderResults();
 		},
 		setPartyInventory (nextPartyInventory) {
 			if (isRetryPending) return;
 			currentPartyInventory = nextPartyInventory;
-			if (sourceKind.value === "party_inventory") {
+			if (activeSourceKind === "party_inventory") {
 				const refreshedSelection = selectedItem?.sourceKind === "party_inventory"
 					? buildStashAwardItems(currentPartyInventory).find(item => item.entryId === selectedItem.entryId)
 					: null;
@@ -2006,7 +2074,6 @@ async function pInitHubIndex ({session}) {
 	// context or brew fetch) and cleared if the campaign was archived or access was lost.
 	// eslint-disable-next-line no-console
 	await activeCampaign.pResolve({trigger: "startup", session});
-	await pRenderActiveCampaignSwitcher();
 	const accountAction = new URLSearchParams(window.location.search).get("accountAction");
 	document.getElementById("hub-cancel-deletion")?.addEventListener("click", async event => {
 		const button = event.currentTarget;
@@ -2046,6 +2113,9 @@ async function pInitHubIndex ({session}) {
 		}
 		return;
 	}
+	// A deletion-pending account is refused every campaign read (423), so only an active account gets the
+	// campaign switcher and its roster request.
+	await pRenderActiveCampaignSwitcher();
 	setHidden(document.getElementById("hub-account-active"), false);
 	setHidden(document.getElementById("hub-account-deletion-pending"), true);
 	const [campaigns, characters] = await Promise.all([
@@ -2488,7 +2558,7 @@ async function pInitCampaign ({session}) {
 	let authorityBaselineSequence = snapshot.lastSequence || 0;
 	let isRefreshing = false;
 	let isRefreshQueued = false;
-	let isCampaignContextRefreshQueued = false;
+	const campaignContextRefresh = createHubCampaignContextRefreshRequest();
 	// Events and cursor gaps queue their own refresh; a failed one is retried on resync ticks instead.
 	const liveRefreshRetry = bindHubLiveRefreshRetry({
 		realtime,
@@ -2501,14 +2571,14 @@ async function pInitCampaign ({session}) {
 			isRefreshQueued = true;
 			return;
 		}
-		const isRefreshCampaignContext = isCampaignContextRefreshQueued;
 		const refreshProjectionGeneration = projectionAuthorizationGeneration;
 		const fnIsProjectionCurrent = () => (
 			!isCampaignReloadRequired
 			&& projectionAuthorizationGeneration === refreshProjectionGeneration
 		);
 		let isProjectionRefreshSuccessful = false;
-		isCampaignContextRefreshQueued = false;
+		// Settled in `finally`: an early return or failure keeps the context refetch requested for the next run.
+		const campaignContextRefreshClaim = campaignContextRefresh.claim();
 		isRefreshing = true;
 		try {
 			const pMembersNxt = api.pListMembers({campaignId});
@@ -2634,7 +2704,7 @@ async function pInitCampaign ({session}) {
 				isLoading: isActivityAuthorizationFenced,
 				isAuthorizationFenced: isActivityAuthorizationFenced,
 			});
-			if (isRefreshCampaignContext) {
+			if (campaignContextRefreshClaim.isRequested) {
 				const contextNxt = await api.pGetCampaignContext({campaignId});
 				if (!fnIsProjectionCurrent()) {
 					concealProjectionFormControls();
@@ -2715,6 +2785,7 @@ async function pInitCampaign ({session}) {
 			renderError(error);
 		} finally {
 			isRefreshing = false;
+			campaignContextRefreshClaim.settle({isApplied: isProjectionRefreshSuccessful});
 			if (isRefreshQueued) {
 				isRefreshQueued = false;
 				void pRefreshLiveViews();
@@ -2725,7 +2796,7 @@ async function pInitCampaign ({session}) {
 	};
 	const queueLiveRefresh = ({isCampaignContextRefresh = false} = {}) => {
 		if (isCampaignReloadRequired) return;
-		if (isCampaignContextRefresh) isCampaignContextRefreshQueued = true;
+		if (isCampaignContextRefresh) campaignContextRefresh.request();
 		if (refreshTimer != null) window.clearTimeout(refreshTimer);
 		refreshTimer = window.setTimeout(() => {
 			refreshTimer = null;
@@ -2890,9 +2961,7 @@ function renderCampaignContext (context) {
 	const brew = document.getElementById("campaign-brew-status");
 	const rules = document.getElementById("campaign-rules-status");
 	if (brew) {
-		brew.textContent = context.brewBundle
-			? `Version ${context.brewBundle.version} · ${context.brewBundle.manifest.documentCount} ${context.brewBundle.manifest.documentCount === 1 ? "document" : "documents"}`
-			: "Not published";
+		brew.textContent = getCampaignBrewStatusText(context);
 	}
 	if (rules) {
 		rules.textContent = context.rulesVersion
@@ -3807,7 +3876,13 @@ async function pInitCampaignForms ({
 	const dmScreenLink = document.getElementById("campaign-open-dm-screen");
 	if (dmScreenLink) dmScreenLink.href = `dmscreen.html?hubCampaign=${encodeURIComponent(campaignId)}`;
 	let partyInventory = null;
-	const itemAward = await pInitItemAwardComposer({context, partyInventory, targetCharacters, events});
+	const itemAward = await pInitItemAwardComposer({
+		context,
+		partyInventory,
+		targetCharacters,
+		events,
+		isPartyStashSupported: isPartyStashAwardTargetSupported(session),
+	});
 	const itemAwardForm = document.getElementById("campaign-item-form");
 	const itemAwardDraftStorageKey = getAwardDraftStorageKey({
 		accountId: session.account.id,
@@ -3832,6 +3907,7 @@ async function pInitCampaignForms ({
 		itemAwardForm._hubMutationKey = restoredAwardDraft.idempotencyKey;
 		itemAwardForm._hubMutationFingerprint = restoredAwardDraft.fingerprint;
 		itemAward.setPending(true, {isRetry: true});
+		itemAward.setRecoveryDraft(restoredAwardDraft);
 		setFormStatus({
 			formId: "campaign-item-form",
 			message: "The previous award outcome is unknown. Retry before the recovery deadline, or reconcile it from campaign history afterward.",
@@ -4414,9 +4490,12 @@ async function pInitCampaignForms ({
 		setFormStatus({formId});
 		renderError(null);
 		let isAwardComplete = false;
+		let isAwardCompletionDeferred = false;
 		let isAwardRetryRequired = false;
+		let isAwardRetry = false;
+		let awardSubmission = null;
 		try {
-			const isAwardRetry = !!form._hubAwardMutationDraft;
+			isAwardRetry = !!form._hubAwardMutationDraft;
 			const awardDraft = getOrStageAwardMutationDraft({
 				draft: form._hubAwardMutationDraft,
 				fnGetSubmission: () => itemAward.getSubmission(),
@@ -4434,6 +4513,17 @@ async function pInitCampaignForms ({
 			if (Date.now() >= awardDraft.replayUntil) {
 				isAwardRetryRequired = true;
 				itemAward.setPending(true, {isRetry: true});
+				if (
+					awardDraft.request?.target?.kind === "party_inventory"
+					&& !isPartyStashAwardTargetSupported(session)
+				) {
+					setFormStatus({
+						formId,
+						message: "This server does not currently support party-stash awards. The original command remains locked; reconcile it on a compatible server.",
+						isError: true,
+					});
+					return;
+				}
 				let committedEvent;
 				try {
 					committedEvent = await pFindAwardEventByCommandId({
@@ -4448,21 +4538,23 @@ async function pInitCampaignForms ({
 					});
 					return;
 				}
-				clearAwardDraftState();
-				isAwardRetryRequired = false;
-				itemAward.setPending(false);
 				if (!committedEvent) {
 					setFormStatus({
 						formId,
-						message: "No committed award was found after the safe retry window. Review current inventories, then submit again to create a new command.",
+						message: "The award outcome is still unknown after the safe retry window. The original command remains locked; reconcile campaign history before retrying.",
+						isError: true,
 					});
 					return;
 				}
+				if (!fnIsCurrent()) return;
+				clearAwardDraftState();
+				isAwardRetryRequired = false;
+				itemAward.setPending(false);
 				itemAward.onSuccess({
 					awardId: committedEvent.payload.awardId,
 					source: {
 						kind: committedEvent.payload.sourceKind,
-						item: committedEvent.payload.entry?.item,
+						item: committedEvent.payload.entry?.item || committedEvent.payload.item,
 					},
 					targets: [],
 				});
@@ -4477,6 +4569,7 @@ async function pInitCampaignForms ({
 				return;
 			}
 			const submission = awardDraft.request;
+			awardSubmission = submission;
 			let result;
 			await pRunFormMutation({
 				form,
@@ -4498,10 +4591,13 @@ async function pInitCampaignForms ({
 				itemAward.onSuccess(result);
 				setFormStatus({
 					formId,
-					message: `${submission.quantity} × ${result.source.item.name} awarded to ${result.targets.length} character${result.targets.length === 1 ? "" : "s"}.`,
+					message: result.target?.kind === "party_inventory"
+						? `${submission.quantity} × ${result.source.item.name} awarded to the party stash.`
+						: `${submission.quantity} × ${result.source.item.name} awarded to ${result.targets.length} character${result.targets.length === 1 ? "" : "s"}.`,
 				});
 			};
 			const deferAwardCompletionUi = ({isApplySuccessUi = false} = {}) => {
+				if (isApplySuccessUi) isAwardCompletionDeferred = true;
 				deferMutationUi({
 					form,
 					fnApply: () => {
@@ -4511,6 +4607,9 @@ async function pInitCampaignForms ({
 					},
 				});
 			};
+			// A confirmed commit is settled even when its reply lost the projection fence: the draft is already
+			// released above, and the composer stays non-retry pending until success UI applies on the current
+			// generation, so the next award can never replay this command or be reset mid-edit.
 			if (!fnIsCurrent()) {
 				deferAwardCompletionUi({isApplySuccessUi: true});
 				return;
@@ -4536,20 +4635,27 @@ async function pInitCampaignForms ({
 				});
 			}
 		} catch (error) {
-			isAwardRetryRequired = isMutationOutcomeUncertain(error);
+			const isUnsupportedPartyStashRetry = isPartyStashAwardCompatibilityError({
+				error,
+				request: awardSubmission,
+				isRetry: isAwardRetry,
+			});
+			isAwardRetryRequired = isMutationOutcomeUncertain(error) || isUnsupportedPartyStashRetry;
 			if (!isAwardRetryRequired) {
 				clearAwardDraftState();
 				form._hubMutationKey = null;
 				form._hubMutationFingerprint = null;
 			}
 			if (!fnIsCurrent()) return;
-			const message = isAwardRetryRequired
-				? "The award outcome could not be confirmed. The original item and recipients are locked; retry the previous award to reconcile it safely."
-				: error instanceof HubApiError ? getErrorMessage(error) : error.message;
+			const message = isUnsupportedPartyStashRetry
+				? "The current server does not advertise party-stash awards. The earlier attempt remains unknown; keep the original command locked until it is reconciled on a compatible server."
+				: isAwardRetryRequired
+					? "The award outcome could not be confirmed. The original item and recipients are locked; retry the previous award to reconcile it safely."
+					: error instanceof HubApiError ? getErrorMessage(error) : error.message;
 			setFormStatus({formId, message, isError: true});
 			if (error instanceof HubApiError) renderError(error);
 		} finally {
-			itemAward.setPending(isAwardRetryRequired, {isRetry: isAwardRetryRequired});
+			if (!isAwardCompletionDeferred) itemAward.setPending(isAwardRetryRequired, {isRetry: isAwardRetryRequired});
 			if (isAwardComplete) itemAward.focusPrimary();
 		}
 	});
@@ -4817,9 +4923,11 @@ async function pInitCampaignForms ({
 			setFormStatus({formId: "campaign-brew-form", message: "Choose a homebrew JSON file before publishing.", isError: true});
 			return;
 		}
+		// An upload replaces the campaign homebrew the DM is looking at, so activation is fenced on that version.
+		const expectedActiveBrewBundleVersionId = currentContext?.brewBundle?.id || null;
 		try {
 			await pRunFormMutation({form: event.currentTarget,
-				fingerprint: getFormFingerprint(event.currentTarget),
+				fingerprint: JSON.stringify([getFormFingerprint(event.currentTarget), expectedActiveBrewBundleVersionId]),
 				fnMutate: async idempotencyKey => {
 					const parsed = JSON.parse(await file.text());
 					const brewDocs = Array.isArray(parsed)
@@ -4827,15 +4935,12 @@ async function pInitCampaignForms ({
 						: parsed.head && parsed.body
 							? [parsed]
 							: [{head: {filename: file.name}, body: parsed}];
-					const created = await api.pCreateBrewBundleVersion({
+					await pPublishCampaignBrewVersion({
+						api,
 						campaignId,
 						brewDocs,
+						expectedActiveBrewBundleVersionId,
 						idempotencyKey,
-					});
-					await api.pActivateBrewBundleVersion({
-						campaignId,
-						versionId: created.brewBundle.id,
-						idempotencyKey: `${idempotencyKey}:activate`,
 					});
 					const contextNxt = await api.pGetCampaignContext({campaignId});
 					renderCampaignContext(contextNxt);
@@ -4843,6 +4948,15 @@ async function pInitCampaignForms ({
 					setFormStatus({formId: "campaign-brew-form", message: "Campaign homebrew published."});
 				}});
 		} catch (error) {
+			if (error?.code === "BREW_VERSION_STALE") {
+				try {
+					const contextNxt = await api.pGetCampaignContext({campaignId});
+					renderCampaignContext(contextNxt);
+					await pRefreshContextBoundControls({context: contextNxt});
+				} catch {
+					// Realtime also refreshes the campaign context; the stale message still tells the DM to reload.
+				}
+			}
 			const message = error instanceof SyntaxError ? "The selected file is not valid JSON." : getErrorMessage(error);
 			setFormStatus({formId: "campaign-brew-form", message, isError: true});
 			renderError(error instanceof SyntaxError ? message : error);

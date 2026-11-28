@@ -1,7 +1,7 @@
 # Campaign rule enforcement
 
 > **Status:** Current merged PR #241/#242 enforcement boundary
-> **Last verified:** 2026-09-05
+> **Last verified:** 2026-11-27 (rule-by-surface detail: [Campaign rule-by-surface authority matrix](campaign-rule-surface-matrix.md))
 
 Campaign policy has two shared interpretation boundaries:
 
@@ -25,20 +25,56 @@ Campaign policy has two shared interpretation boundaries:
 These evaluators perform no fetch, DOM, storage, or character mutation. Their callers own context loading,
 presentation, transaction locking, and canonical writes.
 
-Schema-v2 evaluation requires protocol 4 and `campaign.rules_policy.v1`; schema-v1 remains readable through the
+Schema-v2 evaluation requires a protocol accepted by `isCampaignRuleProtocolVersion` (4, 5 or 6) and
+`campaign.rules_policy.v1`; schema-v1 remains readable through the
 legacy adapter. Unknown schemas, catalogs, rules, rule versions, surfaces, capabilities, protocols, contradictions,
-and stale policy pins block without applying a partial overlay. No active rules version means explicit local mode,
-which returns personal settings unchanged.
+and stale policy pins block without applying a partial overlay. Contradictions are checked only for schema v2; a
+schema-v1 version can still combine Thelemar exhaustion with TGTT off (matrix D0-F1). No active rules version means
+explicit local mode, which returns personal settings unchanged.
+
+**Production configuration.** The schema-v2 policy surface is gated by `HUB_CAMPAIGN_RULES_POLICY_ENABLED`, which
+the BFF reads at startup and treats as on only for the exact value `true` (`server/src/index.js:87`). With it off,
+the server neither advertises `campaign.rules_policy.v1` (`server/src/app.js:792`) nor registers the schema-v2
+policy routes (`:2764`), and only schema-v1 legacy rules versions can be created and activated. Through r13 the
+Compose file did not pass the switch, and the coordinator verified on the live host that it was unset. Starting
+with r14, `compose.hub.yml` passes it with a default of `false`. Production enablement is a separate, approved
+operator step in `.env.hub` ([operations](operations.md#campaign-rules-policy-switch)). Verify the enabled state
+on the host; do not infer it from the deployed release.
+
+The "Enforced" rows below describe implemented code. While the switch is off, none of them is reachable:
+
+- The carry fence runs only for schema-v2 versions (`server/src/campaign-rule-authority.js:33`).
+- Content rules exist only in schema v2.
+
+With the switch off, every live campaign rule is therefore a browser overlay and no rule is server-enforced. The
+[matrix](campaign-rule-surface-matrix.md#production-reachability) has the per-rule breakdown.
+
+**Configured vs effective values (D1).** The wire decision and rules-version envelopes are unchanged, so older
+clients keep validating the closed decision. On top of them:
+
+- `getCampaignRuleSettingExplanations` (`js/hub/hub-campaign-rule-explanation.js`) is a pure, client-only
+  function. It derives, for each governed setting:
+  - the configured value, from the stored policy or the v1 settings;
+  - the effective value, from the same overlay the surfaces apply;
+  - a state: `applied`; `inert`, for a TGTT subrule with the master off; or `legacyUngated`, for legacy v1 Thelemar
+    exhaustion while TGTT is off, which is preserved on purpose (ADR 0015, D1 note).
+- `isTgttSubruleEffective` and `normalizeExhaustionRulesSetting` in `hub-campaign-rules.js` are the shared gate
+  and exhaustion-value helpers.
+- The Party Tracker makes every governed control read-only whenever a campaign overlay is installed, and explains
+  configured vs effective values.
+- When a campaign has a rules version but no usable overlay, the DM Screen now fails closed and explicit ("campaign
+  rules unavailable — refresh or update this page"), like the Sheet. It no longer falls back silently to local
+  settings.
 
 | Rule | Product status | Effective surfaces |
 |---|---|---|
-| `tgtt.enabled` | Advisory | Character runtime, Builder, Level Up, Quick Build, Respec, content pickers, and DM projection |
-| `rules.exhaustion.system` | Advisory | Character runtime and DM projection |
-| `tgtt.carry-weight` | Enforced | Character runtime, DM projection, carry-authority writes |
-| `tgtt.encumbrance-tiers` | Enforced | Character runtime, DM projection, carry-authority writes |
-| `tgtt.jumping` | Advisory | Character runtime and DM projection |
-| `tgtt.linguistics-bonus` | Advisory | Character runtime and DM projection |
-| `tgtt.critical-rolls` | Advisory | Character runtime and DM projection |
+| `tgtt.enabled` | Advisory | Character runtime; Builder, Level Up, Quick Build, Respec, and content pickers (browser only); Party Tracker overlay. No server write check |
+| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay. Not gated by `tgtt.enabled`; legacy v1 `thelemar` with TGTT off is preserved and labelled `legacyUngated`. The server stores only a raw level |
+| `tgtt.carry-weight` | Enforced | Character runtime, server carry projection, carry-authority writes |
+| `tgtt.encumbrance-tiers` | Enforced | Character runtime, server carry projection, carry-authority writes |
+| `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server |
+| `tgtt.linguistics-bonus` | Advisory | Character runtime and Party Tracker overlay. The server-projected skill uses personal settings |
+| `tgtt.critical-rolls` | Advisory | Character roller and Party Tracker DC probabilities. Rolls stay client-side |
 | `content.sources.allowed` | Enforced | Candidate UI; create/import/clone/attach/move admission; direct character deltas; grants/awards; accepted transfers |
 | `content.species.allowed` | Enforced | Species/race candidates; whole-document admission; race/species replacement and removal deltas |
 | `content.editions.allowed` | Enforced | All governed candidate pools; whole-document admission; every newly introduced governed identity |
@@ -47,6 +83,11 @@ Character Sheet and Party Tracker layer the decision over personal settings in m
 personal values only. Teardown drops the decision and restores those values; realtime activation fetches and
 generation-fences a replacement context. The server uses the same evaluator for carry projection and rejects a
 schema-v2 carry write whose recorded rules-version identity is stale before changing canonical character data.
+
+Among the non-content settings, only carry weight and encumbrance tiers are checked on server writes. The others are
+browser-side calculations, and the Sheet, Party Tracker and PDF still hold separate copies of the jump, linguistics,
+exhaustion and critical-roll math. The [rule-by-surface matrix](campaign-rule-surface-matrix.md) lists each copy
+and the known inconsistencies (D0-F1 to D0-F15).
 
 The content-policy projection similarly remains transient: browser filtering explains allowed choices, while the
 server rechecks normalized identities inside the authoritative memory/PostgreSQL write boundary. Existing
@@ -73,6 +114,8 @@ document, leaving all raw character inputs intact until the destination sheet re
 | Evidence | Scope |
 |---|---|
 | `HubCampaignRuleEvaluator` | Closed decision fields, setting domains, catalog/schema identities, stable errors, and TGTT composition |
+| `HubCampaignRuleExplanation` | Shared TGTT gate helpers, configured vs effective rows, inert and legacy-ungated states, and no wire keys added |
+| `PartyTrackerCampaignRules` / `DmScreenHubController` | Read-only governed PT settings for any overlay, exhaustion `2014`/`standard` mapping, and fail-closed unavailable rules on the DM Screen |
 | `CharacterSheetHubTeardown` | Activation, rollback, failed replacement, reconnect recovery, stale ordering, and detached teardown |
 | `HubCampaignRuleAuthority` | Protocol/pin fences, no-partial memory writes, destination transition invalidation, and the shared create/patch basis matrix |
 | `HubRulesPolicyPostgres` | PostgreSQL transaction parity for missing, detached, stale, current, and protocol-mismatched bases, including clone/attach/move under active destination policy |

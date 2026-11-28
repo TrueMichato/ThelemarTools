@@ -29,9 +29,19 @@ Never log:
 - character/workspace/brew/request/response bodies;
 - backup encryption keys.
 
-`HUB_LOG_REDACT_PATHS` is applied by `server/src/index.js`. Fastify request ids accept only
+`HUB_LOG_REDACT_PATHS` is applied through `getHubLoggerOptions()` in `server/src/observability.js`, which
+`server/src/index.js` uses for the production logger. Fastify request ids accept only
 `[a-zA-Z0-9_.:-]` up to 100 characters; other values are replaced by UUIDs and every response returns
 `X-Request-Id`.
+
+Every rejected mutation (any method other than `GET`/`HEAD` answered with a 4xx status, whether the error was
+thrown to the central error handler or sent directly by a guard) emits exactly one `info` line,
+`"Hub mutation rejected"`, carrying only `hubRejection: {method, route, statusCode, errorCode}` plus the
+standard request id. `route` is the registered route template (for example `/api/characters/:characterId`),
+never the raw URL, ids, or query string; `errorCode` is the response's stable `error` code (for example
+`RULES_VERSION_STALE`, `CONTENT_POLICY_VIOLATION`, `POLICY_VERSION_STALE`, `IDEMPOTENCY_KEY_REUSED`) only when it
+matches `^[A-Z][A-Z0-9_]{0,63}$`, otherwise `UNRECOGNIZED`. Messages, `details`, and request/response bodies are
+never included. Use it to diagnose host-side 409s without enabling body logging.
 
 `HUB_CLIENT_IP_HEADER` is optional and accepts only `do-connecting-ip`. It is mutually exclusive with
 `HUB_TRUST_PROXY`. One validated provider address is used for the safe request log, HTTP rate-limit key, and

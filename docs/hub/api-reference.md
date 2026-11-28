@@ -76,7 +76,7 @@ Path/query keys ending in `Id` must be UUID-shaped. Invalid values fail as `INVA
 | Method/path | Access | Input | Result/behavior |
 |---|---|---|---|
 | `GET /api/health` | Public | none | `{ok:true}` or 503 `{ok:false,error:"DATABASE_UNAVAILABLE"}`; verifies DB, migration ledger, and required migration |
-| `GET /api/meta` | Public | none | protocol/package version, additive capabilities, and bounded provider availability; `campaign.rules_policy.v1` is present only when the new management surface is enabled |
+| `GET /api/meta` | Public | none | protocol/package version, additive capabilities, versioned `itemAwardTargets` support metadata, and bounded provider availability; `campaign.rules_policy.v1` is present only when the new management surface is enabled |
 | `POST /api/auth/invite-contexts` | Public, exact Origin, current protocol, 10/min | `{token,provider,returnTo}` | Validates a campaign invite and atomically creates one server-side context plus its bound OAuth transaction; returns `{authorizationUrl,retryToken}` and sets that transaction's signed correlation cookie |
 | `POST /api/auth/invite-contexts/retry` | Public, exact Origin, current protocol, 10/min | `{retryToken,provider,returnTo}` | After a consumed callback which did not commit admission, replaces the old context/transaction with a fresh same-provider pair and rotated opaque retry token |
 | `GET /auth/:provider/start` | Public, 10/min | concrete `github`, `discord`, or `google` route; query `returnTo?` | Creates a one-time durable transaction, sets signed correlation cookie, and redirects using the adapter's declared PKCE/nonce capabilities |
@@ -273,7 +273,7 @@ list or route through it.
 | `POST /api/campaigns/:campaignId/actions/:operationId/resolve` | Target owner, proposer, or DM/co-DM according to decision | `{contractVersion?,commandId,decision}` where decision is `accept`, `reject`, or `cancel` | Stable operation/lifecycle metadata; acceptance returns the applied target event identity, revision, and authorized watermarks |
 | `POST /api/campaigns/:campaignId/characters/:characterId/xp-grants` | DM/co-DM mutation | integer amount 1-1,000,000; reason <=500 | Updated character |
 | `POST /api/campaigns/:campaignId/characters/:characterId/item-grants` | DM/co-DM mutation | bounded safe item summary; quantity 1-100,000 | Compatibility route: updated character + stable entry |
-| `POST /api/campaigns/:campaignId/item-awards` | DM/co-DM mutation | source union; 1-50 ordered unique character UUIDs; quantity 1-100,000 each; note <=500 | One atomic award response in request target order |
+| `POST /api/campaigns/:campaignId/item-awards` | DM/co-DM mutation | source union; destination is either 1-50 ordered unique character UUIDs or `{kind:"party_inventory"}`; quantity 1-100,000; note <=500 | One atomic award response in character target order, or a party-inventory revision with no character targets |
 
 Every semantic command uses a UUID `commandId` equal to `Idempotency-Key`. Exact retries return the stored
 operation and event ids; any actor/body reuse returns `IDEMPOTENCY_KEY_REUSED`.
@@ -330,18 +330,27 @@ per-target grant/projection events, the optional stash invalidation, and the rec
 all. Exact retries replay the same ordered response without another debit or grant. Award responses and events
 contain only the bounded summary even though authoritative inventory retains the complete trusted item.
 Those returned/event/audit summaries are derived from the resolved authoritative item, so browser-supplied
-display metadata cannot disagree with the persisted object. Event and audit `sourceKind` identify the resolved
-authority; the response source continues to describe the normalized submitted command for retry identity.
+display metadata cannot disagree with the persisted object. Event, audit, and response `sourceKind` identify
+the resolved authority; retry identity remains the normalized command fingerprint and idempotency key.
 Before submission, the browser persists the exact award body, idempotency key, fingerprint, and 23-hour replay
 deadline in account/campaign-scoped session storage. After an outcome-uncertain failure or reload, it locks the
 item and recipient controls to that command and labels the only available submission action `Retry previous
 award`. Before the deadline it replays the exact command. Each committed `item.granted` event records the actor's
 command ID; that field is redacted from every other viewer. After the deadline, the browser never resubmits the
 expired key: it scans authoritative campaign history for that actor-only correlation. A match proves the atomic
-award committed and refreshes inventories; a complete scan with no match clears the old command but requires a
-new explicit submission; an incomplete or failed scan remains locked. The composer otherwise unlocks only after
+award committed and refreshes inventories; a complete scan with no match remains an unknown outcome and keeps
+the old command locked; an incomplete or failed scan remains locked. The composer otherwise unlocks only after
 a definitive failure or confirmed success, so it never presents editable award B while submission would replay
-retained award A.
+retained award A. A success response that arrives after the projection authorization generation advanced is
+still a confirmed success. The browser clears the draft and key immediately and keeps the composer
+pending (not retry) until the deferred success UI applies on the current generation.
+
+Retry authorization comes before disclosure. Every exact or changed-body retry first requires current DM/co-DM
+membership. A demoted actor receives `403 FORBIDDEN` and a removed actor `404 CAMPAIGN_NOT_FOUND` in both stores,
+before any stored outcome or `IDEMPOTENCY_KEY_REUSED` is revealed. Matching inventory transfers, multi-target
+operations, and XP awards, an exact retry of a committed award replays its stored response after the campaign
+is archived. A changed body returns `409 IDEMPOTENCY_KEY_REUSED`. A new key on an archived campaign returns
+`404 CAMPAIGN_NOT_FOUND` for every role and changes no inventory, receipt, audit, event, or outbox state.
 
 Direct DM/co-DM body:
 
@@ -475,7 +484,7 @@ multi-target-only MHW templates.
 |---|---|---|---|
 | `POST /api/campaigns/:campaignId/multi-target-operations` | Active player and source owner | contract/command id, source character/entity/template/choice, active rules id, 1-8 ordered unique opaque target refs | Fixed candidate operation in `collecting_responses`; no cost/resource/revision mutation |
 | `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/invitations/:invitationId/respond` | Current pinned target owner for that invitation; DM/co-DM reject only | command id and `approve` or `reject` | One immutable terminal leg response; exact replay returns the same response/event ids |
-| `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/finalize` | Current source owner | command id and exact ordered unique selected invitation ids; empty list means cancel | Empty list cancels with no character mutation; non-empty approved/current subset commits one source cost and all selected legs atomically |
+| `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/finalize` | Current source owner | command id and exact ordered unique selected invitation ids; empty list means cancel | Allowed once collection closes or, earlier, once at least one leg is approved; an early call first expires still-pending legs and marks the parent ready in the same transaction (ADR 0020 early source close), otherwise `409 COLLECTION_NOT_READY` without evidence. Empty list cancels with no character mutation; non-empty approved/current subset commits one source cost and all selected legs atomically |
 | `POST /api/campaigns/:campaignId/multi-target-operations/:operationId/cancel` | Current source owner or DM/co-DM | contract/command id | Cancels from either live collection state, terminalizes each live leg in proposal order, consumes no cost, and writes no character |
 | `GET /api/campaigns/:campaignId/multi-target-operations/inbox` | Current target participant or DM/co-DM | optional cursor, limit <=100, and `mode=pending|recovery` | Default `pending` preserves oldest-pending fairness. `recovery` returns pending first, then only the viewer's responded live/recent retained legs; the current pinned owner receives that own leg's opaque `targetRef`; target owners never receive co-target identity/count/decision |
 | `GET /api/campaigns/:campaignId/multi-target-operations/outgoing` | Current source participant or DM/co-DM | optional bounded cursor and limit <=100 | Source sees authorized labels, aggregate coarse status, and no per-target applicability result |
@@ -629,8 +638,8 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 
 | Method/path | Authorization | Input | Result |
 |---|---|---|---|
-| `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version |
-| `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
+| `POST /api/campaigns/:campaignId/brew-versions` | DM/co-DM mutation | 1-100 brew documents | 201 immutable content-addressed version; never changes the active pointer |
+| `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | `{expectedActiveBrewBundleVersionId: uuid \| null}` (required) | Campaign pointer + activation event; `409 BREW_VERSION_STALE` when the active pointer is not the expected one |
 | `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
 | `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
 | `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
@@ -652,12 +661,46 @@ replays the receipt. The immutable version is kept and can be activated again. N
 nullable `campaigns.active_brew_bundle_version_id` already represents "no campaign homebrew". Existing
 characters are not rewritten; later creates, imports, and deltas are evaluated against the remaining content.
 
+Activating campaign homebrew is fenced the same way. The body must carry `expectedActiveBrewBundleVersionId`: the
+id of the version the DM saw active, or `null` when the DM saw no campaign homebrew. The store compares it with the
+current pointer in the same critical section that writes the pointer (PostgreSQL: under the campaign lock and the
+`campaigns` row lock in the activating transaction, taken before catalog validation). A mismatch returns `409
+BREW_VERSION_STALE` with `details.activeBrewBundleVersionId` and changes nothing: no pointer change, audit,
+event, outbox row, or receipt. A concurrent co-DM publish or activation therefore cannot be silently replaced.
+Creating a version stays unconditional because it never changes what is active; the fence lives only on
+activation. Both browser publish paths (the picker, which adds to the active homebrew, and the JSON upload, which
+replaces it) capture the active version id from the view the DM composed against before creating, then send it on
+the follow-up activate. If that activation is stale, the created version stays in history, inactive, and the page
+says so. The Activate button sends the active id it is showing. On `BREW_VERSION_STALE` from any of the three, the
+browser shows "Someone else changed campaign homebrew while you were working ...", reloads the campaign context and
+version list, and asks the DM to review and retry. Request receipts are body-bound, so a retry under the same
+idempotency key must resend the same expected value; the browser keys commands by that value.
+
+Compatibility decision: the precondition is **required and fails closed**. Static assets and the BFF ship
+together and the protocol stays 6, with no capability and no migration. The only clients that can omit the field
+are browser tabs loaded before the deploy. They receive `400 INVALID_REQUEST` rather than an unconditional
+activation, because treating omission as "activate anyway" would keep the silent-overwrite bug for exactly those
+tabs. Reloading the page fixes it. Store-level callers that pass no expected value get `BREW_VERSION_STALE`.
+
+Create, activate, and remove re-check the caller's **current** DM/co-DM role before replaying any stored
+receipt, in both stores, matching the item-award and transfer replay contract. A former DM or co-DM who was
+demoted or removed and retries an earlier key receives the same bounded `403 FORBIDDEN` or `404
+CAMPAIGN_NOT_FOUND` as a fresh call, never the stored result. The role is checked again after asynchronous
+catalog validation and before any resumed receipt is replayed. A still-authorized exact retry returns the
+original historical outcome, even if the active pointer has moved since. Reusing a key with a different body is
+still `409 IDEMPOTENCY_KEY_REUSED`.
+
 The campaign page's **Campaign content** panel (`campaign.html#campaign-homebrew`) uses these routes. Every member
 sees what is always available, the active bundle by source, and what the rules allow; only the roles above see
 version history, Activate, Remove, JSON upload, and **Add homebrew from my browser**. The browser picker reads
 personal browser homebrew only after the DM opens it, shows source names and entity counts, marks site-served
 and already-published sources, and publishes the DM's explicit selection through the existing create + activate
-routes, keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
+routes (activation fenced on the active version the selection was merged into), keeping unrelated active documents. It never writes campaign brew into personal brew or character JSON.
+The two publish paths differ, and the panel states which one applies before the DM publishes: the browser picker
+**adds** the selection to the active campaign homebrew as the next version (only an older copy of a selected
+source is replaced; the preview names it), while **Validate and replace campaign homebrew** (JSON upload)
+**replaces** the entire active campaign homebrew with the uploaded file, so documents not in the file are no
+longer active. Earlier versions stay available to activate again in both cases.
 
 Schema-v2 policy publication rejects unknown/duplicate/unavailable rule ids, unsupported catalog/rule schema
 versions or modes, malformed parameters/notes, invalid dependencies, and stale active-version bases. The command

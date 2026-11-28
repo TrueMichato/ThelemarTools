@@ -285,8 +285,18 @@ and a disposable stack; they do not authorize live inventory transfers.
 The competing-stash browser journey and Memory/PostgreSQL tests require one conserved winner, immediately
 terminal insufficient losers, no extra restoration for non-escrowed requests, one `source_insufficient`
 event/audit per loser, stale-request disappearance from the DM inbox, and a losing-player Sheet notice.
-They also cover concurrent approvals, direct DM stash debits, stash-backed awards, and preservation of
-still-affordable requests. These source corrections are now delivered in r11f; the automated evidence
+They also cover concurrent approvals, direct DM stash debits, stash-backed awards, award-to-stash metadata
+and actor-only recovery evidence, and preservation of
+still-affordable requests. PostgreSQL parity tests check that the owner DM and a peer co-DM never see another
+co-DM's `item.award_committed` through history or forward replay, that the actor loses it after demotion while
+the scanned marker advances, and that award retries are authority-first after demotion or removal. They also
+check that an exact retry replays after archive while a changed body, a new key, and a player all fail with no
+evidence change; Memory and HTTP route tests prove the same contract. `HubItemAwardSubmission.test.js` runs the
+shipped submit listener and proves that a success fenced by a newer projection generation releases the draft,
+defers success UI, and sends the next different award with a new key. `test-hub-item-award-mutations.mjs` (part
+of `test:hub:mutations`; its PostgreSQL mutants are required in the CI PostgreSQL job) kills mutants that remove
+the projector fence, drop PostgreSQL `event_type` projection, disclose receipt mismatch before authority, close
+or open archived retries, or leave a fenced success bound to its old draft. These source corrections are now delivered in r11f; the automated evidence
 does not replace physical acceptance, which is explicitly waived for this bounded correction release.
 
 The owner-history candidate's four-context journey uses two devices for one owner, a DM, and a peer.
@@ -392,8 +402,10 @@ recorded in this repository; keep them in the private release evidence.
 
 Multi-target operations remain enrolled only for campaign `0c149cf8…` (since 2026-11-04). The latest isolated
 restore drill is dated 2026-11-02, so the next is due by 2026-12-07. No r13 physical game day is recorded; an
-open play-test report says Mass Healing Word regains no HP and Lay on Hands may still be broken (see the
-[backlog](game-day-backlog.md#current-boundary)).
+open play-test report (GD-FIND-016) says Mass Healing Word regains no HP and Lay on Hands may still be broken
+(see the [backlog](game-day-backlog.md#current-boundary)). Its fix lane `31a9cf0b4` (early source finalize once
+any leg is approved, a prominent Sheet Apply step, favourites Lay on Hands **Use** through Hub healing) is
+integrated in the r14 integration candidate, which is not tagged or deployed; physical retest remains open.
 
 ### M14 non-image local qualification — 2026-10-17
 
@@ -722,6 +734,37 @@ proposals in two different campaigns for slot five under the seed-10 source-acco
 one committed winner, one stable `COLLECTION_LIMIT_REACHED` loser, no deadlock, and no loser parent, target-child,
 audit, domain-event, outbox, semantic-command, or receipt evidence.
 
+## Browser console-error gate
+
+Every Hub Playwright spec imports `test` and `expect` from `test/e2e/hub/fixtures.ts`, not from
+`@playwright/test` (type-only imports may stay). Its auto fixture watches every context and page the test opens
+— `browser.newContext()`, `browser.newPage()`, the built-in `context`/`page`, and popups — and fails the test at
+teardown on any uncaught page error (`pageerror`) or `console.error` message that is not allowed. The Hub page
+objects also watch their pages, so a spec still importing `@playwright/test` records a soft failure when a
+watched page closes.
+
+Fix the page rather than allowing an error. When a spec deliberately provokes one — typically Chromium's
+`Failed to load resource: the server responded with a status of 409 (Conflict)` console error for a 4xx/5xx it
+requested on purpose, or `Failed to load resource: net::ERR_INTERNET_DISCONNECTED` while offline — opt in locally
+inside that test. `hubResourceFailure` and `hubNetworkFailure` build those exact messages (including Chromium's
+empty HTTP/2 status text, `status of 409 ()`):
+
+```ts
+allowHubConsoleErrors(hubResourceFailure({
+	status: 409,
+	url: new RegExp(`/api/characters/${characterId}/lease$`),
+	reason: "The second device saves while the first holds the lease, so the BFF answers 409.",
+}));
+```
+
+A page-object helper that provokes the error itself (a synthetic 503, `setOffline`, a stale publish) opts in inside
+the helper, so every caller is covered. Allowances are checked at teardown, so placement within the test does not
+matter. Every allowance needs a reason and is scoped to the test that registered it. Patterns that match an empty
+or arbitrary string (`/.*/`, `/.+/`, `/[\s\S]*/`) are rejected; scope `message` exactly and add `url`, ideally
+for the one endpoint provoked. `SHARED_HUB_CONSOLE_ALLOWLIST` in `test/e2e/hub/consoleErrorGate.ts` holds only
+harness noise (the self-signed-certificate ServiceWorker registration failure). `HubE2eSpecContract.test.js`
+fails any spec under `test/e2e/hub/` that imports `test` or `expect` from `@playwright/test` instead of `./fixtures`.
+
 ## Test data rules
 
 - Never use a real OAuth token, invite token, database URL, or private character in fixtures.
@@ -1029,6 +1072,10 @@ See [CI and provenance](ci-and-provenance.md) for job ownership, test-auth bound
   independently reserved whole stacks, stash conservation under contention, memory/PostgreSQL parity, carry
   invalidation, stable audit/event/projection ordering,
   privacy-safe preview states, normalized retry identity, legacy-summary Character Sheet rehydration, trusted
+  party-stash destination awards (including stack merge, metadata custody, no-character-event ordering, invalid
+  same-stash source, and atomic rollback),
+  explicit party-stash capability/version negotiation, old-protocol destination hiding, retained exact
+  uncertain drafts after compatibility rejection, and definitive fresh invalid-command handling,
   focus/weapon hydration across quantity-only authoritative changes, custom-item metadata preservation, raw
   patch-value rematerialization, and open-sheet authoritative reconciliation. A complete generated-artifact
   equality test prevents the browser

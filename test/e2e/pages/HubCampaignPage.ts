@@ -1,4 +1,5 @@
 import {expect, type Locator, Page, Request, Route} from "@playwright/test";
+import {allowHubConsoleErrors, hubNetworkFailure, hubResourceFailure, watchHubConsoleErrors} from "../hub/consoleErrorGate";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
 
@@ -17,6 +18,7 @@ type MultiTargetView = {
 	status: string;
 	sourceCharacterId?: string;
 	sourceResult?: Record<string, unknown>;
+	capabilities?: {canFinalize?: boolean; canCancel?: boolean};
 	targets: Array<{invitationId: string; status: string; targetRef?: string; result?: Record<string, unknown>}>;
 };
 
@@ -58,12 +60,35 @@ type MultiTargetSheetFixtureHost = Window & {charSheet?: {
 	};
 }};
 
+const HUB_API_URL = /^https?:\/\/[^/]+\/api\//;
+
+function escapeRegExp (text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getCampaignApiUrl (campaignId: string, suffix: string): RegExp {
+	return new RegExp(`/api/campaigns/${escapeRegExp(campaignId)}${suffix}$`);
+}
+
+function allowContentPolicyCopyRejection (): void {
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 409,
+		url: /\/api\/characters$/,
+		reason: "The cloud copy deliberately uses content the campaign policy rejects; the BFF answers 409 CONTENT_POLICY_VIOLATION.",
+	}));
+}
+
+function allowOfflineHubRequests (reason: string): void {
+	allowHubConsoleErrors(hubNetworkFailure({error: "ERR_INTERNET_DISCONNECTED", url: HUB_API_URL, reason}));
+}
+
 export class HubCampaignPage {
 	readonly page: Page;
 	readonly _characterLeases = new Map<string, {epoch: number; expiresAt: string}>();
 
 	constructor (page: Page) {
 		this.page = page;
+		watchHubConsoleErrors(page.context());
 	}
 
 	async signInSynthetic ({providerSubject, displayName, secret, grantCampaignCreate = true}: {
@@ -154,6 +179,13 @@ export class HubCampaignPage {
 			})();
 			return inFlight;
 		};
+		if (isUnavailable) {
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 503,
+				url: /\/api\/account\/sessions$/,
+				reason: "holdAccountSessionRendering({isUnavailable: true}) fulfills the device-session read with a synthetic 503.",
+			}));
+		}
 		await this.page.route("**/api/account/sessions", handler);
 		return {
 			blocked,
@@ -330,6 +362,7 @@ export class HubCampaignPage {
 		await this.gotoCampaign(campaignId);
 		const campaignName = await this.page.locator("#campaign-name").textContent();
 		try {
+			allowOfflineHubRequests("expectOfflineReconnectPosture takes the campaign page offline on purpose.");
 			await this.page.context().setOffline(true);
 			await expect(this.page.locator("#campaign-connection-status")).toHaveText("Offline · shown data may be stale");
 			await expect(this.page.locator("#hub-error")).toContainText("changes cannot be saved until the connection returns");
@@ -474,6 +507,11 @@ export class HubCampaignPage {
 			if (response.status() !== 429 || attempt === 1) {
 				throw new Error(`Campaign creation failed with HTTP ${response.status()}.`);
 			}
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 429,
+				url: /\/api\/campaigns$/,
+				reason: "The suite creates many campaigns quickly; createCampaign absorbs the server's creation rate limit by waiting Retry-After and resubmitting.",
+			}));
 			const retryAfterSeconds = Number(response.headers()["retry-after"]);
 			if (!Number.isInteger(retryAfterSeconds) || retryAfterSeconds < 1 || retryAfterSeconds > 60) {
 				throw new Error(`Campaign creation returned an invalid Retry-After value: ${response.headers()["retry-after"] || "<missing>"}.`);
@@ -534,12 +572,20 @@ export class HubCampaignPage {
 			has: this.page.locator(":scope > summary").filter({hasText: name}),
 		});
 		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
-			await disclosure.locator(":scope > summary").click();
+			await disclosure.scrollIntoViewIfNeeded();
+			await disclosure.locator(":scope > summary").click({force: true});
+			await expect(disclosure).toHaveAttribute("open", "");
 		}
 	}
 
-	private async openCampaignWorkbench (): Promise<void> {
-		await this.openCampaignDisclosure("Campaign actions");
+	async openCampaignWorkbench (): Promise<void> {
+		const disclosure = this.page.locator("#campaign-workbench");
+		if (!await disclosure.evaluate(element => (element as HTMLDetailsElement).open)) {
+			await disclosure.evaluate(element => {
+				(element.querySelector(":scope > summary") as HTMLElement).click();
+			});
+			await expect(disclosure).toHaveAttribute("open", "");
+		}
 	}
 
 	async createInvite (campaignId: string, role = "player"): Promise<string> {
@@ -603,6 +649,7 @@ export class HubCampaignPage {
 
 		await this.page.locator("[data-campaign-rule-control='tgtt.critical-rolls']").uncheck();
 		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Thelemar critical rolls");
+		allowOfflineHubRequests("expectRulesPolicySelectionJourney takes the rules editor offline on purpose.");
 		await this.page.context().setOffline(true);
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Offline");
 		await expect(this.page.locator("#campaign-rules-activate")).toBeDisabled();
@@ -625,6 +672,11 @@ export class HubCampaignPage {
 			data: {policy: externalPolicy, expectedActiveRulesVersionId: active.id},
 		});
 		expect(externalPublish.status()).toBe(201);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: getCampaignApiUrl(campaignId, "/rules-policy"),
+			reason: "expectRulesPolicySelectionJourney publishes an external rules version first, so activating the stale draft is refused with 409.",
+		}));
 
 		await this.page.locator("[data-campaign-rule-control='tgtt.critical-rolls']").uncheck();
 		await this.page.locator("#campaign-rules-activate").click();
@@ -687,6 +739,47 @@ export class HubCampaignPage {
 		});
 		await this.page.locator("#campaign-brew-form button[type='submit']").click();
 		await expect(this.page.locator("#campaign-brew-form-status")).toHaveText("Campaign homebrew published.", {timeout: 30_000});
+	}
+
+	/**
+	 * Upload a campaign homebrew file while another DM changes campaign homebrew between this page's create and
+	 * activate requests, then expect the stale-activation message. The race is forced at the network boundary so the
+	 * activation carries the active version this page composed against.
+	 */
+	async uploadCampaignBrewFileRacingActivation ({filename, body, fnChangeBeforeActivate, expectedText}: {
+		filename: string;
+		body: unknown;
+		fnChangeBeforeActivate: () => Promise<void>;
+		expectedText: string;
+	}): Promise<void> {
+		await this.page.route("**/api/campaigns/*/brew-versions/*/activate", async route => {
+			await fnChangeBeforeActivate();
+			await route.continue();
+		}, {times: 1});
+		await this.page.locator("#campaign-brew-file").setInputFiles({
+			name: filename,
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(body)),
+		});
+		await this.page.locator("#campaign-brew-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-brew-form-status")).toContainText(expectedText, {timeout: 30_000});
+	}
+
+	async getActiveCampaignBrewVersionIdViaApi (campaignId: string): Promise<string | null> {
+		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions`);
+		expect(response.ok()).toBe(true);
+		return (await response.json()).activeBrewBundleVersionId;
+	}
+
+	async removeCampaignHomebrewViaApi ({campaignId, expectedBrewBundleVersionId}: {
+		campaignId: string;
+		expectedBrewBundleVersionId: string;
+	}): Promise<void> {
+		const response = await this.page.request.post(`/api/campaigns/${encodeURIComponent(campaignId)}/brew-versions/deactivate`, {
+			headers: await this.getMutationHeaders(),
+			data: {expectedBrewBundleVersionId},
+		});
+		expect(response.ok()).toBe(true);
 	}
 
 	async expectCampaignContentBrew ({status, sources, versions}: {
@@ -791,6 +884,7 @@ export class HubCampaignPage {
 		});
 		await this.page.locator("#charsheet-campaign button[aria-controls='charsheet-campaign-panel']").click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		allowContentPolicyCopyRejection();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
 		for (const text of expectedText) await expect(rejection).toContainText(text, {timeout: 30_000});
@@ -937,11 +1031,12 @@ export class HubCampaignPage {
 		rulesVersionId = null,
 		inventory = null,
 		rollVisibility = "all_members",
+		resources = null,
 	}: {
 		campaignId: string;
 		name: string;
 		hpCurrent?: number;
-		features?: Array<{name: string; source: string}>;
+		features?: Array<{name: string; source: string} & Record<string, unknown>>;
 		className?: string;
 		classSource?: string;
 		classLevel?: number;
@@ -960,6 +1055,7 @@ export class HubCampaignPage {
 		rulesVersionId?: string | null;
 		inventory?: Array<Record<string, unknown>> | null;
 		rollVisibility?: "all_members" | "actor_and_dm";
+		resources?: Array<Record<string, unknown>> | null;
 	}): Promise<any> {
 		const response = await this.page.request.post("/api/characters", {
 			headers: await this.getMutationHeaders(),
@@ -977,6 +1073,7 @@ export class HubCampaignPage {
 					xp: 0,
 					hp: {current: hpCurrent, max: 12, temp: 0},
 					features,
+					...(resources ? {resources} : {}),
 					spellcasting: {
 						ability: "wis",
 						spellSlots,
@@ -1167,6 +1264,7 @@ export class HubCampaignPage {
 		await expect(toggle).toHaveText("Add to campaign");
 		await toggle.click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		allowContentPolicyCopyRejection();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		const rejection = this.page.locator("#charsheet-campaign [role='alert']");
 		await expect(rejection).toContainText("The campaign can't accept some of this character's content");
@@ -1366,7 +1464,7 @@ export class HubCampaignPage {
 
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-item-search").fill("Dagger");
-		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB"});
+		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB · catalog"});
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText("Dagger · PHB");
 		await this.selectItemAwardTargets([localCharacterName]);
@@ -1458,6 +1556,11 @@ export class HubCampaignPage {
 	}
 
 	async attemptPreparedCharacterMoveExpectingLeaseRefusal (): Promise<void> {
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: /\/api\/characters\/[^/?#]+\/move$/,
+			reason: "Another device holds the lease on purpose, so the BFF refuses the move with 409 CHARACTER_LEASE_CONFLICT.",
+		}));
 		const panel = this.page.locator("#charsheet-campaign-panel");
 		await panel.getByLabel("I understand that this moves the character instead of creating a copy.").check();
 		await panel.locator("button", {hasText: "Move character"}).click();
@@ -1934,6 +2037,7 @@ export class HubCampaignPage {
 	}
 
 	async rollInitiativeOfflineForHistory (): Promise<void> {
+		allowOfflineHubRequests("rollInitiativeOfflineForHistory rolls while offline on purpose.");
 		await this.page.context().setOffline(true);
 		await this.page.locator("#charsheet-box-initiative").click();
 		await expect(this.page.locator(".charsheet__roll-history-entry[data-roll-sync-state='unsynced']")).toHaveCount(1);
@@ -2107,12 +2211,20 @@ export class HubCampaignPage {
 		return {featureId: feature.id, resourceId: resource.id};
 	}
 
-	async useProductionLayOnHands ({featureId, amount, targetName}: {featureId: string; amount: number; targetName: string}): Promise<void> {
+	async useProductionLayOnHands ({featureId, amount, targetName, surface = "features"}: {featureId: string; amount: number; targetName: string; surface?: "features" | "combat"}): Promise<void> {
 		await this.waitForSettledProductionTargeting("feature_use");
-		await this.page.locator('a[href="#charsheet-tab-features"]').click();
-		const feature = this.page.locator(`.charsheet__feature[data-feature-id="${featureId}"]`);
-		await expect(feature).toContainText("Lay on Hands");
-		await feature.locator(".charsheet__feature-use").click();
+		if (surface === "combat") {
+			await this.page.locator('a[href="#charsheet-tab-combat"]').click();
+			// Combat cards are keyed by the feature's name/source slug, not its id.
+			const use = this.page.locator('#charsheet-combat-actions .charsheet__combat-action-use[data-action-id="lay-on-hands-xphb"]');
+			await expect(use).toBeEnabled();
+			await use.click();
+		} else {
+			await this.page.locator('a[href="#charsheet-tab-features"]').click();
+			const feature = this.page.locator(`.charsheet__feature[data-feature-id="${featureId}"]`);
+			await expect(feature).toContainText("Lay on Hands");
+			await feature.locator(".charsheet__feature-use").click();
+		}
 		const amountDialog = this.page.getByRole("dialog", {name: "Lay on Hands: healing only", exact: true});
 		await expect(amountDialog).toBeVisible();
 		await expect(amountDialog.getByText("Choose HP to restore", {exact: false})).toBeVisible();
@@ -2216,13 +2328,19 @@ export class HubCampaignPage {
 
 	async finalizeMultiTargetSubset ({operationId, invitationIds}: {operationId: string; invitationIds: string[]}): Promise<void> {
 		const card = this.page.locator(`#charsheet-peer-targeting article[data-hub-action-id="${operationId}"]`);
-		await expect(card).toContainText("awaiting source selection");
+		// Actionable as soon as one candidate approves, even while other owners are still collecting.
+		await expect(card).toHaveClass(/charsheet__peer-action--actionable/);
+		await expect(card).toContainText("Choose recipients, then apply");
 		for (const checkbox of await card.locator("input[data-hub-invitation-id]").all()) {
 			const id = await checkbox.getAttribute("data-hub-invitation-id");
 			await checkbox.setChecked(id != null && invitationIds.includes(id));
 		}
-		await card.getByRole("button", {name: "Finalize selected effects", exact: true}).click();
-		await expect(card).toContainText("applied");
+		const apply = card.locator(`button[data-hub-peer-focus-key="finalize:${operationId}"]`);
+		await expect(apply).toHaveText(new RegExp(`^Apply .+ to ${invitationIds.length} selected$`));
+		await apply.click();
+		// The pre-apply hint also says "applied", so wait for the operation state line itself.
+		await expect(card.locator(".charsheet__peer-action-state")).toHaveText(/^applied · source cost consumed$/);
+		await expect(card).not.toHaveClass(/charsheet__peer-action--actionable/);
 	}
 
 	async refreshMultiTargetRequests (): Promise<void> {
@@ -2658,6 +2776,7 @@ export class HubCampaignPage {
 			await this.openCharacterSheet({campaignId, characterId, name});
 		}
 		await this.waitForCharacterRealtimeLive();
+		allowOfflineHubRequests("editCharacterHpWhileOffline edits the sheet while offline on purpose.");
 		await this.page.context().setOffline(true);
 		await this.page.locator("#charsheet-ipt-hp-current").fill(`${hp}`);
 		await this.page.locator("#charsheet-ipt-hp-current").blur();
@@ -2724,13 +2843,11 @@ export class HubCampaignPage {
 		name: string;
 		campaignName?: string;
 	}): Promise<void> {
-		const pageErrors: string[] = [];
+		// Uncaught page errors and console errors are enforced by the shared Hub console-error gate.
 		const failedResponses: string[] = [];
-		const onPageError = (error: Error) => pageErrors.push(error.message);
 		const onResponse = (response: import("@playwright/test").Response) => {
 			if (response.status() >= 400) failedResponses.push(`${response.status()} ${response.url()}`);
 		};
-		this.page.on("pageerror", onPageError);
 		this.page.on("response", onResponse);
 		try {
 			await this.page.goto(`/dmscreen.html?hubCampaign=${encodeURIComponent(campaignId)}`);
@@ -2790,12 +2907,8 @@ export class HubCampaignPage {
 				(window as any).HUB_E2E_PARTY_TRACKER.setHubCharacterProjections((window as any).DM_SCREEN._hubCharacterProjections);
 			});
 			await expect(manualName).toHaveValue("Uncommitted manual draft");
-			const unexpectedPageErrors = pageErrors.filter(message =>
-				!/^Failed to register a ServiceWorker .* An SSL certificate error occurred when fetching the script\.$/.test(message),
-			);
-			expect({pageErrors: unexpectedPageErrors, failedResponses}).toEqual({pageErrors: [], failedResponses: []});
+			expect(failedResponses).toEqual([]);
 		} finally {
-			this.page.off("pageerror", onPageError);
 			this.page.off("response", onResponse);
 		}
 	}
@@ -2896,7 +3009,23 @@ export class HubCampaignPage {
 		await expect(catalogTab).toBeFocused();
 		const search = this.page.locator("#campaign-item-search");
 		await search.fill(itemName);
-		await this.page.locator("#campaign-item-results").selectOption({label: `${itemName} — ${source}`});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const matchingOptions = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`});
+		await expect(matchingOptions).toHaveCount(1);
+		let selected = false;
+		for (let attempt = 0; attempt < 3 && !selected; attempt++) {
+			const matchingOption = matchingOptions.first();
+			await expect(matchingOption).toBeAttached();
+			const optionValue = await matchingOption.getAttribute("value");
+			if (!optionValue) throw new Error(`No selectable award option was found for ${itemName} — ${source}.`);
+			try {
+				await itemResults.selectOption(optionValue, {timeout: 2_000});
+				selected = true;
+			} catch (error) {
+				if (attempt === 2) throw error;
+				await expect(itemResults.locator(`option[value="${optionValue.replaceAll("\"", "\\\"")}"]`)).toBeAttached();
+			}
+		}
 		await beforeUseSelection?.();
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText(`${itemName} · ${source}`);
@@ -2913,6 +3042,11 @@ export class HubCampaignPage {
 		const idempotencyKeys: string[] = [];
 		const requestBodies: string[] = [];
 		let attempt = 0;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/item-awards"),
+			reason: "awardCatalogItems commits the first award, then replaces its response with a synthetic 503 to prove recovery without resubmission.",
+		}));
 		await this.page.route(requestUrl, async route => {
 			idempotencyKeys.push(route.request().headers()["idempotency-key"]);
 			requestBodies.push(JSON.stringify(route.request().postDataJSON()));
@@ -2999,9 +3133,12 @@ export class HubCampaignPage {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-item-source-stash").click();
-		await this.page.locator("#campaign-item-results").selectOption({
-			label: `${itemName} — ${source} · ${quantity * characterNames.length} available`,
-		});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const matchingOption = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+		await expect(matchingOption).toBeAttached();
+		const optionValue = await matchingOption.getAttribute("value");
+		if (!optionValue) throw new Error(`No selectable stash award option was found for ${itemName} — ${source}.`);
+		await itemResults.selectOption(optionValue, {timeout: 15_000});
 		await this.page.locator("#campaign-item-use-selection").click();
 		await this.selectItemAwardTargets(characterNames);
 		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
@@ -3050,6 +3187,11 @@ export class HubCampaignPage {
 			await helper.openCampaignWorkbench();
 			const apiUrl = "**/api/**";
 			let intercepted = false;
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 426,
+				url: getCampaignApiUrl(campaignId, "/actions"),
+				reason: "expectProtocolUpgradeRecovery answers the action proposal with a synthetic 426 PROTOCOL_UPDATE_REQUIRED.",
+			}));
 			await page.route(apiUrl, async route => {
 				const request = route.request();
 				if (request.method() !== "POST" || !request.url().endsWith(`/api/campaigns/${campaignId}/actions`)) return route.continue();
@@ -3077,6 +3219,124 @@ export class HubCampaignPage {
 		}
 	}
 
+	async awardCatalogItemToPartyStash ({
+		campaignId,
+		itemName,
+		source,
+		quantity,
+		recoverLostResponse = false,
+		expectedTotalQuantity = quantity,
+	}: {
+		campaignId: string;
+		itemName: string;
+		source: string;
+		quantity: number;
+		recoverLostResponse?: boolean;
+		expectedTotalQuantity?: number;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-item-source-catalog").click();
+		const search = this.page.locator("#campaign-item-search");
+		await search.fill(itemName);
+		const itemResults = this.page.locator("#campaign-item-results");
+		const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+		await expect(option).toBeAttached();
+		await itemResults.selectOption(await option.getAttribute("value") || "");
+		await this.page.locator("#campaign-item-use-selection").click();
+		const partyStashTarget = this.page.locator("input[name='itemAwardTarget'][value='party_inventory']");
+		await expect(partyStashTarget).toBeVisible();
+		await expect(partyStashTarget).toBeEnabled();
+		await partyStashTarget.check();
+		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
+		await expect(this.page.locator("#campaign-item-preview-summary"))
+			.toHaveText(`${quantity} × ${itemName} to the party stash.`);
+
+		const requestBodies: any[] = [];
+		const idempotencyKeys: string[] = [];
+		const requestUrl = `**/api/campaigns/${campaignId}/item-awards`;
+		const routeHandler = async (route: Route) => {
+			idempotencyKeys.push(route.request().headers()["idempotency-key"]);
+			requestBodies.push(route.request().postDataJSON());
+			if (!recoverLostResponse) return route.continue();
+			await route.fetch();
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				body: JSON.stringify({error: "HUB_UNAVAILABLE"}),
+			});
+		};
+		await this.page.route(requestUrl, routeHandler);
+		try {
+			await this.page.locator("#campaign-item-form button[type='submit']").click();
+			if (!recoverLostResponse) {
+				await expect(this.page.locator("#campaign-item-form-status"))
+					.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
+			} else {
+				await expect(this.page.locator("#campaign-item-form-status")).toContainText("could not be confirmed");
+				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
+				await expect(this.page.locator("input[name='itemAwardTarget'][value='party_inventory']")).toBeChecked();
+				await expect(this.page.locator("#campaign-item-selection-summary")).toHaveText(`Selected: ${itemName} · ${source}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toHaveValue(`${quantity}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toBeDisabled();
+
+				await this.page.reload({waitUntil: "domcontentloaded"});
+				await this.openCampaignWorkbench();
+				await expect(this.page.locator("#campaign-item-form-status")).toContainText("previous award outcome is unknown");
+				await expect(this.page.locator("input[name='itemAwardTarget'][value='party_inventory']")).toBeChecked();
+				await expect(this.page.locator("#campaign-item-selection-summary")).toHaveText(`Selected: ${itemName} · ${source}`);
+				await expect(this.page.locator("#campaign-item-quantity")).toHaveValue(`${quantity}`);
+
+				await this.page.evaluate(() => {
+					const storageKey = Object.keys(sessionStorage).find(key => key.startsWith("hub-item-award-draft:"));
+					if (!storageKey) throw new Error("The item-award recovery draft was not persisted.");
+					const draft = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+					draft.replayUntil = 1;
+					sessionStorage.setItem(storageKey, JSON.stringify(draft));
+				});
+				await this.page.reload({waitUntil: "domcontentloaded"});
+				await this.openCampaignWorkbench();
+				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
+				await this.page.locator("#campaign-item-form button[type='submit']").click();
+				await expect(this.page.locator("#campaign-item-form-status"))
+					.toHaveText("The previously submitted award was already committed. Latest inventories are loaded.", {timeout: 15_000});
+				expect(idempotencyKeys).toHaveLength(1);
+				expect(requestBodies).toHaveLength(1);
+			}
+		} finally {
+			await this.page.unroute(requestUrl, routeHandler);
+		}
+		expect(requestBodies).toHaveLength(1);
+		expect(idempotencyKeys).toHaveLength(1);
+		expect(requestBodies[0]).toEqual(expect.objectContaining({
+			source: {
+				kind: "catalog",
+				item: expect.objectContaining({name: itemName, source}),
+			},
+			target: {kind: "party_inventory"},
+			quantity,
+		}));
+		const inventory = await this.getPartyInventory(campaignId);
+		const awardedEntry = inventory.inventory.find((entry: any) => entry.item?.name === itemName && entry.item?.source === source);
+		const expectedItem = {...requestBodies[0].source.item};
+		if (expectedItem.typeCode) {
+			expectedItem.type = expectedItem.typeCode;
+			delete expectedItem.typeCode;
+		}
+		expect(awardedEntry).toEqual(expect.objectContaining({
+			quantity: expectedTotalQuantity,
+			item: expect.objectContaining(expectedItem),
+		}));
+		expect(requestBodies).toEqual([expect.objectContaining({
+			source: {
+				kind: "catalog",
+				item: expect.objectContaining({name: itemName, source}),
+			},
+			target: {kind: "party_inventory"},
+			quantity,
+		})]);
+	}
+
 	async expectInsufficientSpellSlotSpend ({campaignId, characterName, level, amount}: {campaignId: string; characterName: string; level: number; amount: number}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
@@ -3084,6 +3344,11 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-action-type").selectOption("spell_slot_spend");
 		await this.page.locator("#campaign-action-slot-level").selectOption(`${level}`);
 		await this.page.locator("#campaign-action-slot-amount").fill(`${amount}`);
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 409,
+			url: getCampaignApiUrl(campaignId, "/actions"),
+			reason: "expectInsufficientSpellSlotSpend spends more slots than the character has, so the BFF refuses the action with 409.",
+		}));
 		await this.page.locator("#campaign-action-form button[type='submit']").click();
 		await expect(this.page.locator("#hub-error")).toContainText("no longer has enough of that resource");
 	}
@@ -3186,6 +3451,11 @@ export class HubCampaignPage {
 		const proposalPath = `/api/campaigns/${campaignId}/transfers`;
 		const resolutionPathPrefix = `${proposalPath}/`;
 		const proposalMatcher = `**${proposalPath}`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/transfers"),
+			reason: "submitAuthoritativeItemTransfer commits the first proposal, then replaces its response with a synthetic 503 to prove an exact retry.",
+		}));
 		const proposalBodies: string[] = [];
 		const proposalKeys: Array<string | undefined> = [];
 		let proposalAttempts = 0;
@@ -3317,6 +3587,11 @@ export class HubCampaignPage {
 
 		const transferMatcher = `**/api/campaigns/${campaignId}/transfers`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "This transfer-recovery helper fails party-stash refreshes with a synthetic 503 on purpose.",
+		}));
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
@@ -3394,6 +3669,11 @@ export class HubCampaignPage {
 
 		const transferMatcher = `**/api/campaigns/${campaignId}/transfers`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "This transfer-recovery helper fails party-stash refreshes with a synthetic 503 on purpose.",
+		}));
 		let transferRequestCount = 0;
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
@@ -3669,6 +3949,18 @@ export class HubCampaignPage {
 
 		const resolveMatcher = `**/api/campaigns/${campaignId}/transfers/*/resolve`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/party-inventory"),
+				reason: "This transfer-resolution helper fails the post-resolution party-stash refresh with a synthetic 503 on purpose.",
+			}),
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/transfers/[^/?#]+/resolve"),
+				reason: "This transfer-resolution helper may replace the committed resolution response with a synthetic 503 on purpose.",
+			}),
+		);
 		const idempotencyKeys: string[] = [];
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
@@ -3725,6 +4017,18 @@ export class HubCampaignPage {
 
 		const resolveMatcher = `**/api/campaigns/${campaignId}/transfers/*/resolve`;
 		const partyMatcher = `**/api/campaigns/${campaignId}/party-inventory`;
+		allowHubConsoleErrors(
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/party-inventory"),
+				reason: "This transfer-resolution helper fails the post-resolution party-stash refresh with a synthetic 503 on purpose.",
+			}),
+			hubResourceFailure({
+				status: 503,
+				url: getCampaignApiUrl(campaignId, "/transfers/[^/?#]+/resolve"),
+				reason: "This transfer-resolution helper may replace the committed resolution response with a synthetic 503 on purpose.",
+			}),
+		);
 		const idempotencyKeys: string[] = [];
 		const resolutionBodies: string[] = [];
 		let attempt = 0;
@@ -3935,6 +4239,11 @@ export class HubCampaignPage {
 			const path = new URL(request.url()).pathname;
 			if (request.method() !== "GET" && /\/(?:transfers|item-awards)(?:\/|$)/.test(path)) mutations.push(path);
 		};
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: getCampaignApiUrl(campaignId, "/party-inventory"),
+			reason: "expectInventoryWorkspaceInitialReadRetry fails the first stash read with a synthetic 503 on purpose.",
+		}));
 		const failRead = (route: Route) => shouldFail
 			? route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}})})
 			: route.continue();

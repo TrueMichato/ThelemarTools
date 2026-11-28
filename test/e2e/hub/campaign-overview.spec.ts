@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext, type Page, type TestInfo} from "@playwright/test";
+import type {BrowserContext, Page, TestInfo} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import {CharacterSheetPage} from "../pages/CharacterSheetPage";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
@@ -48,6 +49,19 @@ async function pCaptureOverview ({
 
 test("DM inspection is read-only and condition actions use the canonical picker", async ({browser}) => {
 	test.setTimeout(180_000);
+	allowHubConsoleErrors(
+		hubResourceFailure({
+			status: 503,
+			url: /\/(?:js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?|data\/conditionsdiseases\.json|api\/characters\/[^/?#]+|api\/campaigns\/[^/?#]+\/actions)$/,
+			reason: "The test fails the first condition-module load, condition-data load, DM projection read, and pending-action refresh with synthetic 503s to prove each recovers.",
+		}),
+		{
+			kind: "console",
+			message: /^Effect committed but pending-action refresh failed: HubApiError: temporary pending-action refresh failure\b/,
+			url: /\/js\/hub\/hub-page\.js$/,
+			reason: "hub-page.js logs the deliberately failed pending-action refresh after a committed effect; the form status already tells the user to Refresh.",
+		},
+	);
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -848,6 +862,19 @@ test("DM inspection is read-only and condition actions use the canonical picker"
 
 test("DM same-tab login ignores another account's failed owner recovery and stays live", async ({browser}) => {
 	test.setTimeout(180_000);
+	allowHubConsoleErrors(
+		hubResourceFailure({
+			status: 503,
+			url: /\/api\/characters\/[^/?#]+$/,
+			reason: "The test fails the owner's character PATCH with a synthetic 503 to create a durable owner recovery record.",
+		}),
+		{
+			kind: "console",
+			message: /^Save error: HubApiError: \[object Object\]/,
+			url: /\/js\/charactersheet\/charactersheet\.js$/,
+			reason: "charactersheet.js logs the deliberately failed save; the synthetic body uses an object-shaped error the real BFF never sends, hence [object Object].",
+		},
+	);
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -959,6 +986,11 @@ test("DM same-tab login ignores another account's failed owner recovery and stay
 
 test("condition catalog module retries exhaust without request storms", async ({browser}) => {
 	test.setTimeout(120_000);
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 503,
+		url: /\/js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?$/,
+		reason: "The test fails every condition-module load with a synthetic 503 to prove retries stop at the budget.",
+	}));
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -1018,6 +1050,11 @@ test("condition catalog module retries exhaust without request storms", async ({
 
 test("peer shared profiles render as visible native disclosures", async ({browser}) => {
 	test.setTimeout(120_000);
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 503,
+		url: /\/api\/campaigns\/[^/?#]+\/snapshot$/,
+		reason: "The test fails a snapshot refresh with a synthetic 503 to prove the stale-profile guard.",
+	}));
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -1421,6 +1458,12 @@ test("confirmed co-DM role loss conceals Campaign Overview after offline cursor 
 
 test("HTTP authorization loss conceals campaign data even when realtime cannot report it", async ({browser}) => {
 	test.setTimeout(180_000);
+	allowHubConsoleErrors({
+		kind: "console",
+		message: /^Failed to load resource: the server responded with a status of 404 \((?:Not Found)?\)$/,
+		url: /\/api\/(?:campaigns\/[^/?#]+\/[a-z-]+|characters\?campaignId=[^&#]+)$/,
+		reason: "The DM removes the player while the player's realtime socket is blocked; the player's campaign reads then return the non-enumerating 404 that proves HTTP-side concealment.",
+	});
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -1463,6 +1506,12 @@ test("HTTP authorization loss conceals campaign data even when realtime cannot r
 
 test("campaign overview remains role-aware across responsive day and night states", async ({browser}, testInfo) => {
 	test.setTimeout(180_000);
+	allowHubConsoleErrors({
+		kind: "console",
+		message: /^Failed to load resource: the server responded with a status of 404 \((?:Not Found)?\)$/,
+		url: /\/api\/campaigns\/[^/?#]+\//,
+		reason: "Archiving the campaign deliberately invalidates authorization-scoped campaign reads that are already in flight; the spec's own collector exempts these 404s.",
+	});
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 

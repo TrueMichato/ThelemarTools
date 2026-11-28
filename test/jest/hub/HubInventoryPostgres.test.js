@@ -308,7 +308,7 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			idempotencyKey: `${prefix}-recent-authority`,
 		});
 
-		expect(result.source.kind).toBe("recent");
+		expect(result.source.kind).toBe("catalog");
 		const event = (await pool.query(`
 			SELECT payload
 			FROM hub.domain_events
@@ -1406,6 +1406,221 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 			WHERE action = 'item.award_batch' AND details->>'awardId' = $1
 		`, [response.awardId]);
 		expect(auditCount.rows[0].count).toBe(1);
+	});
+
+	test("awards a catalog item to the PostgreSQL party stash without character events", async () => {
+		const before = await store.pGetPartyInventory({accountId: dm.id, campaignId: campaign.id});
+		const response = await store.pAwardItems({
+			accountId: dm.id,
+			campaignId: campaign.id,
+			source: {
+				kind: "catalog",
+				item: {
+					name: RICH_CATALOG_ITEM.name,
+					source: RICH_CATALOG_ITEM.source,
+					typeCode: RICH_CATALOG_ITEM.type,
+				},
+			},
+			target: {kind: "party_inventory"},
+			quantity: 2,
+			note: "PostgreSQL stash award",
+			idempotencyKey: `${prefix}-stash-award`,
+		});
+
+		expect(response.target).toEqual({kind: "party_inventory"});
+		expect(response.targets).toEqual([]);
+		const after = await store.pGetPartyInventory({accountId: dm.id, campaignId: campaign.id});
+		expect(after.revision).toBe(before.revision + 1);
+		expect(after.inventory).toEqual(expect.arrayContaining([
+			expect.objectContaining({
+				item: expect.objectContaining({
+					name: RICH_CATALOG_ITEM.name,
+					source: RICH_CATALOG_ITEM.source,
+				}),
+				quantity: 2,
+			}),
+		]));
+		const events = await store.pListVisibleEvents({accountId: dm.id, campaignId: campaign.id});
+		expect(events.at(-2)).toMatchObject({
+			type: "party_inventory.invalidated",
+			aggregateRevision: after.revision,
+		});
+		expect(events.at(-1)).toMatchObject({
+			type: "item.award_committed",
+			payload: expect.objectContaining({
+				actorCommandId: `${prefix}-stash-award`,
+				target: {kind: "party_inventory"},
+			}),
+		});
+	});
+
+	test("keeps award_committed actor-only for current DMs across history and forward replay", async () => {
+		const awardOwner = await pCreateAccount("Award Privacy Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award privacy`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const actor = await pCreateAccount("Award Privacy Actor Co-DM");
+		const peer = await pCreateAccount("Award Privacy Peer Co-DM");
+		const actorMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: actor});
+		const peerMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: peer});
+		for (const membershipId of [actorMembership.id, peerMembership.id]) {
+			await store.pChangeMemberRole({
+				accountId: awardOwner.id,
+				campaignId: awardCampaign.id,
+				membershipId,
+				role: "co_dm",
+				idempotencyKey: crypto.randomUUID(),
+			});
+		}
+		const idempotencyKey = `${prefix}-privacy-award`;
+		await store.pAwardItems({
+			accountId: actor.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: `${prefix} privacy token`, source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			note: "actor-only award note",
+			idempotencyKey,
+		});
+		const awardSequence = Number((await pool.query(`
+			SELECT sequence FROM hub.domain_events
+			WHERE campaign_id = $1 AND event_type = 'item.award_committed'
+		`, [awardCampaign.id])).rows[0].sequence);
+		const pReadBoth = async accountId => {
+			const replay = await store.pListVisibleEventPage({accountId, campaignId: awardCampaign.id, afterSequence: 0});
+			const history = await store.pListVisibleEventPage({
+				accountId,
+				campaignId: awardCampaign.id,
+				beforeSequence: Number.MAX_SAFE_INTEGER,
+			});
+			return {replay, history};
+		};
+		const hasAward = page => page.events.some(event => event.type === "item.award_committed");
+
+		const actorView = await pReadBoth(actor.id);
+		expect(hasAward(actorView.replay)).toBe(true);
+		expect(hasAward(actorView.history)).toBe(true);
+		for (const observerId of [awardOwner.id, peer.id]) {
+			const view = await pReadBoth(observerId);
+			expect(hasAward(view.replay)).toBe(false);
+			expect(hasAward(view.history)).toBe(false);
+			expect(view.replay.events.some(event => event.type === "party_inventory.invalidated")).toBe(true);
+			expect(view.replay.replay.scannedThroughSequence).toBeGreaterThanOrEqual(awardSequence);
+		}
+
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const demotedView = await pReadBoth(actor.id);
+		expect(hasAward(demotedView.replay)).toBe(false);
+		expect(hasAward(demotedView.history)).toBe(false);
+		expect(demotedView.replay.replay.scannedThroughSequence).toBeGreaterThanOrEqual(awardSequence);
+	});
+
+	test("checks current authority before disclosing an exact or changed-body award retry", async () => {
+		const awardOwner = await pCreateAccount("Award Authority Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award authority`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const actor = await pCreateAccount("Award Authority Co-DM");
+		const actorMembership = await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: actor});
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "co_dm",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const input = {
+			accountId: actor.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: `${prefix}-authority-first-award`,
+		};
+		await store.pAwardItems(input);
+		await store.pChangeMemberRole({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			role: "player",
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pAwardItems(input)).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		await store.pRemoveMember({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			membershipId: actorMembership.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		await expect(store.pAwardItems(input)).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+	});
+
+	test("replays an exact award retry after archive while keeping new awards closed", async () => {
+		const awardOwner = await pCreateAccount("Award Archive Owner");
+		const awardCampaign = (await store.pCreateCampaign({
+			accountId: awardOwner.id,
+			name: `${prefix} award archive`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const player = await pCreateAccount("Award Archive Player");
+		await pJoinSpecificCampaign({owner: awardOwner, targetCampaign: awardCampaign, account: player});
+		const character = (await store.pCreateCharacter({
+			accountId: player.id,
+			campaignId: awardCampaign.id,
+			data: {name: `${prefix} archive target`, inventory: [], currency: {}},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const input = {
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 1,
+			idempotencyKey: `${prefix}-archived-replay-award`,
+		};
+		const first = await store.pAwardItems(input);
+		await store.pArchiveCampaign({
+			accountId: awardOwner.id,
+			campaignId: awardCampaign.id,
+			idempotencyKey: crypto.randomUUID(),
+		});
+		const pReadEvidence = async () => (await pool.query(`
+			SELECT
+				(SELECT count(*)::integer FROM hub.domain_events WHERE campaign_id = $1) AS event_count,
+				(SELECT count(*)::integer FROM hub.audit_entries WHERE campaign_id = $1) AS audit_count,
+				(SELECT count(*)::integer FROM hub.command_receipts WHERE actor_account_id = $2) AS receipt_count,
+				(SELECT revision::integer FROM hub.party_inventories WHERE campaign_id = $1) AS party_revision,
+				(SELECT revision::integer FROM hub.characters WHERE id = $3) AS character_revision
+		`, [awardCampaign.id, awardOwner.id, character.id])).rows[0];
+		const before = await pReadEvidence();
+
+		await expect(store.pAwardItems(input)).resolves.toEqual(JSON.parse(JSON.stringify(first)));
+		await expect(store.pAwardItems({...input, quantity: 2})).rejects.toMatchObject({code: "IDEMPOTENCY_KEY_REUSED", status: 409});
+		await expect(store.pAwardItems({...input, idempotencyKey: `${prefix}-archived-new-award`}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({
+			...input,
+			target: undefined,
+			targetCharacterIds: [character.id],
+			idempotencyKey: `${prefix}-archived-new-character-award`,
+		})).rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		await expect(store.pAwardItems({...input, accountId: player.id}))
+			.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+		expect(await pReadEvidence()).toEqual(before);
 	});
 
 	test("enforces the DM role and current campaign target boundary", async () => {

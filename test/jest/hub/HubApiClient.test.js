@@ -733,4 +733,30 @@ describe("hub API client", () => {
 			}),
 		}));
 	});
+
+	it("sends the authoritative party-stash destination without character targets", async () => {
+		const calls = [];
+		const client = new HubApiClient({
+			fnFetch: async (path, opts = {}) => {
+				calls.push({path, opts});
+				if (path === "/api/session") return getResponse({body: {signedIn: true, csrfToken: "csrf-1"}});
+				return getResponse({body: {awardId: "award-stash", target: {kind: "party_inventory"}, targets: []}});
+			},
+		});
+		await client.pGetSession();
+		await client.pAwardItems({
+			campaignId: "campaign",
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			idempotencyKey: "award-stash-key",
+		});
+
+		expect(JSON.parse(calls[1].opts.body)).toEqual({
+			source: {kind: "catalog", item: {name: "Torch", source: "PHB"}},
+			target: {kind: "party_inventory"},
+			quantity: 3,
+			note: null,
+		});
+	});
 });

@@ -106,7 +106,9 @@ Order of the Lycan adds `hybridTransformationUses`, `hybridAttackBonus`,
 attack bonus is gated on the form. The speed is composed by
 `getStalkersProwessSpeedBonus()` alongside `getDarkAugmentationSpeedBonus()` —
 deliberately *not* routed through `getFeatureCalculations()`, which reads speeds
-back and would close an infinite loop. See `CS-BUG-122`.
+back and would close an infinite loop. See `CS-BUG-122`. The jump bonuses are fed
+to the shared jump calculation by `getCharacterSheetJumpInputs()` in
+`js/rules/rules-jumping.js`, so the Sheet and its PDF export both include them.
 
 **Conditional advantages are registry entries, not calculation flags.** Hunter's
 Bane, Grim Psychometry, Hardened Soul and Heightened Senses are declared in

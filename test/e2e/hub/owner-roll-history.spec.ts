@@ -1,4 +1,5 @@
-import {expect, test, type BrowserContext} from "@playwright/test";
+import {allowHubConsoleErrors, expect, hubNetworkFailure, test} from "./fixtures";
+import type {BrowserContext} from "@playwright/test";
 import pg from "pg";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
@@ -51,6 +52,11 @@ test("owner roll history survives reload and lost responses, converges across de
 		await device.openCharacterSheet({campaignId, characterId: character.id, name: "History Rowan"});
 		await device.openRollHistory();
 		await device.waitForCharacterRealtimeLive();
+		allowHubConsoleErrors(hubNetworkFailure({
+			error: "ERR_FAILED",
+			url: new RegExp(`/api/campaigns/${campaignId}/rolls$`),
+			reason: "The test aborts roll-log responses (after and before commit) to prove unconfirmed rolls are retained and retried exactly.",
+		}));
 		let dropResponse = true;
 		await owner.page.route(`**/api/campaigns/${campaignId}/rolls`, async route => {
 			if (!dropResponse) return route.continue();

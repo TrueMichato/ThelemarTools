@@ -2,6 +2,7 @@
 // homebrew bundle, and what the active rules allow) and, for a DM or co-DM, managing that homebrew. Loaded lazily
 // when the panel is opened, so it never joins the signed-out boot graph. Every change goes through the existing
 // authorized BFF routes; nothing here writes personal homebrew, local characters, or any browser storage.
+import {getCampaignBrewDocumentCount, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from "./hub-brew-context.js";
 import {getCampaignBrewSourceSummary} from "./hub-brew-summary.js";
 
 const _CAMPAIGN_CONTENT_EDITIONS = ["2014", "2024"];
@@ -39,11 +40,45 @@ export function getSiteBrewEntries (index) {
 	return [...byFilename.values()].sort((a, b) => _compareText(a.name, b.name));
 }
 
-export function getCampaignBrewStatusText (context) {
-	const brewBundle = context?.brewBundle;
-	if (!brewBundle) return "None · official books and site homebrew only";
-	const count = getCampaignBrewSourceSummary(brewBundle.content).length;
-	return `Version ${brewBundle.version} · ${count} ${count === 1 ? "source" : "sources"}`;
+export {getCampaignBrewStatusText};
+
+const _getDocumentCountText = count => `${count} ${count === 1 ? "document" : "documents"}`;
+
+/** The version number the next publish will get (one past the highest published), when the listing is known. */
+export function getNextBrewVersionNumber ({context, versions} = {}) {
+	if (!Array.isArray(versions)) return null;
+	const numbers = [...versions.map(version => version?.version), context?.brewBundle?.version].filter(Number.isSafeInteger);
+	return Math.max(0, ...numbers) + 1;
+}
+
+/**
+ * What publishing a browser-homebrew selection does, stated before the DM publishes. The browser picker ADDS to
+ * the active campaign homebrew: every document already published stays, apart from an older copy of a selected
+ * source, which the selection replaces.
+ */
+export function getBrewPublishEffectText ({context, versions, selectedCount}) {
+	const nextVersion = getNextBrewVersionNumber({context, versions});
+	const selection = `${selectedCount} selected ${selectedCount === 1 ? "homebrew" : "homebrews"}`;
+	const active = context?.brewBundle;
+	if (!active) {
+		return `Publishing creates ${nextVersion ? `campaign homebrew version ${nextVersion}` : "a new campaign homebrew version"} from the ${selection}. No campaign homebrew is active now, so nothing is removed.`;
+	}
+	return `Publishing adds the ${selection} to the active campaign homebrew (version ${active.version} → ${nextVersion ?? "a new version"}). Everything already published stays, except an older copy of a selected source, which is replaced.`;
+}
+
+/**
+ * What uploading a homebrew JSON file does, stated before the DM publishes. An upload REPLACES the whole active
+ * campaign homebrew: documents that are not in the file are no longer active.
+ */
+export function getBrewUploadEffectText ({context, versions}) {
+	const nextVersion = getNextBrewVersionNumber({context, versions});
+	const asVersion = nextVersion ? `as version ${nextVersion}` : "as a new version";
+	const active = context?.brewBundle;
+	if (!active) {
+		return `Uploading publishes this file as the campaign homebrew (${asVersion}). No campaign homebrew is active now, so nothing is removed.`;
+	}
+	const documentCount = getCampaignBrewDocumentCount(active);
+	return `Uploading replaces the entire active campaign homebrew (version ${active.version}, ${_getDocumentCountText(documentCount)}) with this file ${asVersion}. Documents not in the file are removed from the active campaign homebrew; version ${active.version} stays available to activate again.`;
 }
 
 function getJoinedList (values) {
@@ -231,6 +266,7 @@ export class HubCampaignContentPanel {
 		this._browserPreview = byId("campaign-content-browser-preview");
 		this._browserPublish = byId("campaign-content-browser-publish");
 		this._browserStatus = byId("campaign-content-browser-status");
+		this._uploadEffect = byId("campaign-brew-form-effect");
 
 		this._removeButton?.addEventListener("click", () => void this._pRemove());
 		this._browserLoad?.addEventListener("click", () => void this._pLoadBrowserCandidates());
@@ -260,6 +296,7 @@ export class HubCampaignContentPanel {
 		this._selectedIds.clear();
 		this._pendingCommand = null;
 		for (const element of [this._brewSources, this._versionsList, this._rulesList, this._browserList, this._browserPreview]) element?.replaceChildren();
+		if (this._uploadEffect) this._uploadEffect.textContent = "";
 		setHidden(this._manage, true);
 		setHidden(this._removeButton, true);
 		if (this._brewStatus) this._brewStatus.textContent = "";
@@ -289,6 +326,11 @@ export class HubCampaignContentPanel {
 			item.append(createElement("dt", {text: label}), createElement("dd", {text: value}));
 			return item;
 		}));
+		this._renderUploadEffect();
+	}
+
+	_renderUploadEffect () {
+		if (this._uploadEffect) this._uploadEffect.textContent = getBrewUploadEffectText({context: this._context, versions: this._versions?.versions});
 	}
 
 	async _pLoadSiteBrews () {
@@ -358,6 +400,8 @@ export class HubCampaignContentPanel {
 		if (!versions.length) {
 			this._versionsList?.append(createElement("li", {className: "hub-content-list__item", text: "No campaign homebrew has been published."}));
 		}
+		this._renderUploadEffect();
+		if (this._candidates) this._renderPreview();
 	}
 
 	_getCommandKey (fingerprint) {
@@ -404,11 +448,18 @@ export class HubCampaignContentPanel {
 	}
 
 	async _pActivate (version) {
+		// Fenced on the active version this DM is looking at; a concurrent change returns BREW_VERSION_STALE.
+		const expectedActiveBrewBundleVersionId = this._context?.brewBundle?.id || null;
 		await this._pRunCommand({
-			fingerprint: `activate:${version.id}`,
+			fingerprint: `activate:${version.id}:${expectedActiveBrewBundleVersionId ?? "none"}`,
 			statusElement: this._actionStatus,
 			pendingMessage: `Activating version ${version.version}...`,
-			fnMutate: idempotencyKey => this._api.pActivateBrewBundleVersion({campaignId: this._campaignId, versionId: version.id, idempotencyKey}),
+			fnMutate: idempotencyKey => this._api.pActivateBrewBundleVersion({
+				campaignId: this._campaignId,
+				versionId: version.id,
+				expectedActiveBrewBundleVersionId,
+				idempotencyKey,
+			}),
 			successMessage: `Version ${version.version} is now the campaign homebrew.`,
 		});
 	}
@@ -499,6 +550,11 @@ export class HubCampaignContentPanel {
 			this._browserPreview?.append(
 				createElement("p", {
 					className: "hub-campaign-section__description",
+					text: getBrewPublishEffectText({context: this._context, versions: this._versions?.versions, selectedCount: selected.length}),
+					attrs: {"data-brew-publish-effect": ""},
+				}),
+				createElement("p", {
+					className: "hub-campaign-section__description",
 					text: `The new campaign homebrew version will contain ${sources.length} ${sources.length === 1 ? "source" : "sources"}:`,
 				}),
 				(() => {
@@ -524,21 +580,20 @@ export class HubCampaignContentPanel {
 	async _pPublishSelected () {
 		const selected = this._getSelectedCandidates();
 		if (!selected.length || !this._canManage) return;
+		// The new version merges the active bundle the DM is looking at, so activation is fenced on exactly that version.
+		const expectedActiveBrewBundleVersionId = this._context?.brewBundle?.id || null;
 		const {brewDocs} = getBrewPublishDocs({activeDocs: this._context?.brewBundle?.content, candidates: selected});
-		const activeId = this._context?.brewBundle?.id || "none";
 		const isPublished = await this._pRunCommand({
-			fingerprint: `publish:${activeId}:${selected.map(candidate => candidate.id).sort().join(",")}`,
+			fingerprint: `publish:${expectedActiveBrewBundleVersionId ?? "none"}:${selected.map(candidate => candidate.id).sort().join(",")}`,
 			statusElement: this._browserStatus,
 			pendingMessage: "Validating and publishing...",
-			fnMutate: async idempotencyKey => {
-				const created = await this._api.pCreateBrewBundleVersion({campaignId: this._campaignId, brewDocs, idempotencyKey});
-				await this._api.pActivateBrewBundleVersion({
-					campaignId: this._campaignId,
-					versionId: created.brewBundle.id,
-					idempotencyKey: `${idempotencyKey}:activate`,
-				});
-				return created;
-			},
+			fnMutate: idempotencyKey => pPublishCampaignBrewVersion({
+				api: this._api,
+				campaignId: this._campaignId,
+				brewDocs,
+				expectedActiveBrewBundleVersionId,
+				idempotencyKey,
+			}),
 			successMessage: created => `Published as campaign homebrew version ${created.brewBundle.version}. Personal homebrew in this browser is unchanged.`,
 		});
 		if (isPublished && !this._isConcealed) {

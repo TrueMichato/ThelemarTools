@@ -100,12 +100,73 @@ describe("campaign DM Screen controller", () => {
 		}));
 	});
 
+	it("fails closed and reports unavailable rules instead of installing a context without a usable overlay", async () => {
+		const realtime = new Observable();
+		const contexts = [];
+		const events = [];
+		let next = {rulesVersion: {id: "rules-2", version: 2, schemaVersion: 2, catalogVersion: 1, rules: {}}, brewBundle: null};
+		const controller = new DmScreenHubController({
+			campaignId: "campaign-1",
+			api: {pGetCampaignContext: async () => {
+				if (next instanceof Error) throw next;
+				return next;
+			}},
+			document: null,
+			fnSetTimeout: () => 1,
+			fnClearTimeout: () => {},
+		});
+		controller.attach({
+			board: {
+				fireBoardEvent: event => events.push(event),
+				setHubCampaignContext: value => contexts.push(value),
+			},
+			repository: null,
+			realtime,
+		});
+
+		realtime.emit("event", {type: "rules.activated", aggregateId: "rules-2"});
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(contexts).toEqual([null]);
+		expect(controller.getState().rules).toBe("unavailable");
+		expect(events.at(-1)).toEqual(expect.objectContaining({
+			type: "hubCampaignStatus",
+			payload: expect.objectContaining({rules: "unavailable"}),
+		}));
+
+		const legacyContext = {rulesVersion: {id: "rules-3", version: 3, schemaVersion: 1, catalogVersion: 1, rules: {}}, brewBundle: null};
+		next = legacyContext;
+		realtime.emit("event", {type: "rules.activated", aggregateId: "rules-3"});
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(contexts).toEqual([null, legacyContext]);
+		expect(controller.getState().rules).toBe("applied");
+
+		const localContext = {rulesVersion: null, brewBundle: null};
+		next = localContext;
+		realtime.emit("event", {type: "rules.activated", aggregateId: null});
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(contexts).toEqual([null, legacyContext, null, localContext]);
+		expect(controller.getState().rules).toBe("local");
+
+		next = new Error("offline");
+		realtime.emit("event", {type: "rules.activated", aggregateId: "rules-4"});
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(contexts).toEqual([null, legacyContext, null, localContext, null]);
+		expect(controller.getState().rules).toBe("unavailable");
+
+		controller.detach();
+		expect(controller.getState().rules).toBeNull();
+	});
+
 	it("retries a failed rules-context refresh when realtime returns live", async () => {
 		const realtime = new Observable();
 		const contexts = [];
 		let contextFetchCount = 0;
 		const context = {
-			rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}},
+			rulesVersion: {id: "rules-2", rules: {}},
 			brewBundle: null,
 		};
 		const controller = new DmScreenHubController({
@@ -177,7 +238,7 @@ describe("campaign DM Screen controller", () => {
 		realtime.emit("event", {type: "rules.activated", aggregateId: "rules-2"});
 		expect(requests).toHaveLength(2);
 
-		const currentContext = {rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}}};
+		const currentContext = {rulesVersion: {id: "rules-2", rules: {}}};
 		requests[1].resolve(currentContext);
 		await Promise.resolve();
 		await Promise.resolve();
@@ -197,7 +258,7 @@ describe("campaign DM Screen controller", () => {
 		const realtime = new Observable();
 		const contexts = [];
 		const context = {
-			rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}},
+			rulesVersion: {id: "rules-2", rules: {}},
 			brewBundle: {id: "brew-2"},
 		};
 		let contextFetchCount = 0;
@@ -250,7 +311,7 @@ describe("campaign DM Screen controller", () => {
 		const realtime = new Observable();
 		const ownerCalls = [];
 		const context = {
-			rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}},
+			rulesVersion: {id: "rules-2", rules: {}},
 			brewBundle: {id: "brew-2"},
 		};
 		const controller = new DmScreenHubController({
@@ -296,7 +357,7 @@ describe("campaign DM Screen controller", () => {
 			fnClearTimeout: () => {},
 			pRefreshCampaignContext: async options => {
 				ownerCalls.push(options);
-				return {rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}}, brewBundle: null};
+				return {rulesVersion: {id: "rules-2", rules: {}}, brewBundle: null};
 			},
 		});
 		controller.attach({
@@ -316,7 +377,7 @@ describe("campaign DM Screen controller", () => {
 		const realtime = new Observable();
 		const contexts = [];
 		const context = {
-			rulesVersion: {id: "rules-1", ruleDecision: {blocking: false}},
+			rulesVersion: {id: "rules-1", rules: {}},
 			brewBundle: {id: "brew-2"},
 		};
 		const controller = new DmScreenHubController({
@@ -850,7 +911,7 @@ describe("party stash weight path", () => {
 					},
 					pGetCampaignContext: pGetCampaignContext || (async () => {
 						counts.context++;
-						return {rulesVersion: {id: "rules-1", ruleDecision: {blocking: false}}, brewBundle: null};
+						return {rulesVersion: {id: "rules-1", rules: {}}, brewBundle: null};
 					}),
 					pGetPartyInventory: async () => ({inventory: [], currency: {}}),
 				},
@@ -919,7 +980,7 @@ describe("party stash weight path", () => {
 				pGetCampaignContext: async () => {
 					attempts++;
 					if (attempts === 1) throw new Error("offline");
-					return {rulesVersion: {id: "rules-2", ruleDecision: {blocking: false}}, brewBundle: null};
+					return {rulesVersion: {id: "rules-2", rules: {}}, brewBundle: null};
 				},
 			});
 			realtime.emit("event", {type: "rules.activated", aggregateId: "rules-2"});

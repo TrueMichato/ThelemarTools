@@ -88,6 +88,15 @@ describe("campaign hub pages", () => {
 		for (const id of ["campaign-invite-list", "campaign-leave"]) expect(campaignHtml).toContain(`id="${id}"`);
 	});
 
+	it("does not list campaigns for a deletion-pending account, which the BFF refuses with 423", () => {
+		const source = read("js/hub/hub-page.js");
+		const indexInit = source.slice(source.indexOf("async function pInitHubIndex"));
+		const deletionPendingIx = indexInit.indexOf("if (session.account.status === \"deletion_requested\")");
+		const switcherIx = indexInit.indexOf("await pRenderActiveCampaignSwitcher();");
+		expect(deletionPendingIx).toBeGreaterThan(-1);
+		expect(switcherIx).toBeGreaterThan(deletionPendingIx);
+	});
+
 	it("keeps account mutation controls inactive until listeners are bound and restores callback focus afterward", () => {
 		const source = read("js/hub/hub-page.js");
 		const init = source.slice(source.indexOf("async function pInitHubIndex"), source.indexOf("async function pInitCampaign"));
@@ -201,6 +210,22 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("case \"BREW_VERSION_STALE\":");
 		expect(source).toContain("case \"BREW_NOT_FOUND\":");
 
+		// The side rail and the Campaign content panel describe campaign homebrew with one shared plain-language formatter.
+		const brewContext = read("js/hub/hub-brew-context.js");
+		expect(brewContext).toContain("export function getCampaignBrewStatusText (context)");
+		expect(brewContext).toContain("\"No campaign homebrew · official books and site homebrew only\"");
+		expect(source).toContain("import {getCampaignBrewStaleText, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from \"./hub-brew-context.js\";");
+		expect(source).toMatch(/function renderCampaignContext \(context\) \{[\s\S]*?brew\.textContent = getCampaignBrewStatusText\(context\);/);
+		expect(panel).toContain("import {getCampaignBrewDocumentCount, getCampaignBrewStatusText, pPublishCampaignBrewVersion} from \"./hub-brew-context.js\";");
+		expect(panel).toContain("this._brewStatus.textContent = getCampaignBrewStatusText(context)");
+		expect(panel).not.toMatch(/Version \$\{brewBundle\.version\} ·/);
+		// The browser picker adds to the active campaign homebrew; a JSON upload replaces it. Both say so before publishing.
+		expect(campaignHtml).toContain("Publishing adds it to the active campaign homebrew as a new version");
+		expect(campaignHtml).toContain(">Add selected to campaign homebrew</button>");
+		expect(campaignHtml).toMatch(/<p id="campaign-brew-form-effect"[^>]*>Uploading replaces the entire active campaign homebrew with this file/);
+		expect(campaignHtml).toContain(">Validate and replace campaign homebrew</button>");
+		expect(panel).toMatch(/_renderPreview \(\) \{[\s\S]*getBrewPublishEffectText\(\{context: this\._context, versions: this\._versions\?\.versions, selectedCount: selected\.length\}\)/);
+		expect(panel).toContain("this._uploadEffect.textContent = getBrewUploadEffectText({context: this._context, versions: this._versions?.versions})");
 		expect(panel).toContain("setHidden(this._manage, !this._canManage)");
 		expect(panel).toContain("import(\"./hub-local-character-adapter.js\")");
 		expect(panel).not.toContain("innerHTML");
@@ -753,7 +778,7 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("isMutationOutcomeUncertain");
 		expect(source).toContain("Retry previous award");
 		expect(source).toMatch(/isAwardRetryRequired = isMutationOutcomeUncertain\(error\)/);
-		expect(source).toMatch(/itemAward\.setPending\(isAwardRetryRequired, \{isRetry: isAwardRetryRequired\}\)/);
+		expect(source).toMatch(/if \(!isAwardCompletionDeferred\) itemAward\.setPending\(isAwardRetryRequired, \{isRetry: isAwardRetryRequired\}\)/);
 		expect(source).toMatch(/if \(isRetry\) submit\.disabled = false;\s+applyPendingControlState\(\)/);
 		expect(source).toMatch(/if \(!result\) return;\s+itemAward\.setPending\(true\);\s+clearAwardDraftState\(\)/);
 		expect(source).toMatch(/setTargets \(nextTargets\) \{\s+if \(isRetryPending\) return;/);
@@ -763,6 +788,9 @@ describe("campaign hub pages", () => {
 		expect(source).toMatch(/delete form\._hubProjectionControlRestores;\s+for \(const fnRestore of deferredControlRestores\) fnRestore\(\)/);
 		expect(source).toMatch(/const deferAwardCompletionUi = \(\{isApplySuccessUi = false\} = \{\}\) => \{[\s\S]*if \(isApplySuccessUi\) applyAwardSuccessUi\(\);[\s\S]*itemAward\.focusPrimary\(\)/);
 		expect(source).toMatch(/if \(!fnIsCurrent\(\)\) \{\s+deferAwardCompletionUi\(\{isApplySuccessUi: true\}\);\s+return;\s+\}\s+applyAwardSuccessUi\(\)/);
+		// A fenced-but-committed award is settled: its draft is released before the fence check, and the composer
+		// stays non-retry pending until deferred success UI applies, so no later award can replay its key.
+		expect(source).toMatch(/const deferAwardCompletionUi = \(\{isApplySuccessUi = false\} = \{\}\) => \{\s+if \(isApplySuccessUi\) isAwardCompletionDeferred = true;/);
 		expect(source).toContain("if (!fnIsCurrent() || refreshResult?.isFenced) {");
 		expect(source).toContain("deferAwardCompletionUi();");
 		expect(source).toContain(".sort(([idA], [idB]) => idA.localeCompare(idB))");
@@ -980,7 +1008,7 @@ describe("campaign hub pages", () => {
 	it("refetches authorization-scoped campaign context after a rules activation event", () => {
 		const source = read("js/hub/hub-page.js");
 		expect(source).toContain("event.type === \"rules.activated\"");
-		expect(source).toMatch(/isCampaignContextRefreshQueued[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
+		expect(source).toMatch(/campaignContextRefreshClaim\.isRequested[\s\S]*api\.pGetCampaignContext\(\{campaignId\}\)/);
 		expect(source).toContain("renderCampaignContext(context)");
 	});
 });

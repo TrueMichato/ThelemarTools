@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import {fileURLToPath} from "node:url";
 import {build} from "esbuild";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test} from "./fixtures";
+import type {Page} from "@playwright/test";
 
 declare global {
 	interface Window {

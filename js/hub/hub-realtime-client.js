@@ -437,6 +437,33 @@ export class HubRealtimeClient {
 }
 
 /**
+ * Coalesces "refetch the campaign context" requests across live refreshes. A refresh run claims the
+ * pending request when it starts (so a request made mid-run stays pending for the next run) and must
+ * settle the claim on every exit path: a run that returns early or fails puts the request back, so the
+ * next refresh still refetches the context instead of silently skipping it.
+ */
+export const createHubCampaignContextRefreshRequest = () => {
+	let isPending = false;
+	return {
+		request: () => { isPending = true; },
+		isPending: () => isPending,
+		claim: () => {
+			const isRequested = isPending;
+			let isSettled = false;
+			isPending = false;
+			return {
+				isRequested,
+				settle: ({isApplied = false} = {}) => {
+					if (isSettled) return;
+					isSettled = true;
+					if (isRequested && !isApplied) isPending = true;
+				},
+			};
+		},
+	};
+};
+
+/**
  * The realtime client's periodic resync is silent when nothing changed, so a live view whose refresh
  * failed cannot wait for the next cursor to heal it. While (and only while) a refresh has failed, each
  * completed resync queues one more attempt; `fnIsRetryAllowed` keeps it from stacking onto a refresh

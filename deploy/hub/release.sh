@@ -158,6 +158,18 @@ assert_no_multi_target_ambient_override () {
 	fi
 }
 
+assert_no_campaign_rules_policy_ambient_override () {
+	if [[ "${HUB_CAMPAIGN_RULES_POLICY_ENABLED+set}" == "set" ]]; then
+		fail "HUB_CAMPAIGN_RULES_POLICY_ENABLED must be configured only in .env.hub, not the invoking environment"
+	fi
+}
+
+# Fallback B was qualified with the rules-policy switch off, and pre-r14 Compose files never pass it through.
+# The control engine's Compose file does, so pin it off whenever the qualified fallback application is started.
+pin_qualified_fallback_rules_policy_off () {
+	export HUB_CAMPAIGN_RULES_POLICY_ENABLED=false
+}
+
 previous_application_is_pre_0011 () {
 	local version
 	if [[ "$SIMULATE" == "1" ]]; then
@@ -725,6 +737,7 @@ rollback_application () {
 	if [[ "$RECOVERY_ACTIVE_STATE" == "true" ]]; then
 		log "Restoring the active qualified fallback application from ${PREVIOUS_TAG} (${PREVIOUS_SHA}) while retaining release engine ${CONTROL_SHA}; the database is not changed."
 		restore_control_engine_checkout || return 1
+		pin_qualified_fallback_rules_policy_off
 	else
 		log "Rolling the application back to ${PREVIOUS_TAG} (${PREVIOUS_SHA}); the database is not changed."
 		git -C "$ROOT" checkout --detach "$rollback_checkout_sha" >/dev/null || return 1
@@ -1307,6 +1320,7 @@ recover_to_qualified_fallback () {
 		log "ERROR: recovery-mode state transition was rejected before fallback startup"
 		return 1
 	}
+	pin_qualified_fallback_rules_policy_off
 	BFF_QUIESCED="false"
 	RECOVERY_B_STARTED="true"
 	compose_release up -d --no-deps --pull never --force-recreate --wait bff static 2>/dev/null || {
@@ -1563,6 +1577,7 @@ phase_preflight () {
 		|| fail "production release lock must match the scheduled-job admission lock"
 	assert_no_peer_source_cost_ambient_override
 	assert_no_multi_target_ambient_override
+	assert_no_campaign_rules_policy_ambient_override
 	assert_no_account_entitlement_ambient_override
 	if [[ "$TEST_MODE" != "1" ]]; then
 		[[ "$ROOT" == "$EXPECTED_ROOT" ]] || fail "expected deployment root ${EXPECTED_ROOT}, got ${ROOT}"

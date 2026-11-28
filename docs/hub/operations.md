@@ -104,6 +104,68 @@ identity present in it, including accounts originally admitted through an invite
 use it for admission. Exit status 2 blocks rollback without exposing account or subject identifiers. Follow the
 [authentication provider registry runbook](runbooks/auth-provider-registry.md).
 
+### Campaign rules policy switch
+
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED` gates schema-v2 campaign rules policy: the `campaign.rules_policy.v1`
+capability in `/api/meta` and the `/api/campaigns/:campaignId/rules-policy` read, publish and activate routes.
+Starting with r14, `compose.hub.yml` passes it to the BFF with a default of `false`, so deploying r14 alone changes
+nothing. Whether it is on in production is host state. Verify it on the host; do not infer it from merged source,
+the deployed tag, or this document.
+
+To enable it, after explicit approval:
+
+1. On the Oracle host, edit the protected deployment environment file `/home/ubuntu/ThelemarTools/.env.hub`
+   (owner-only `0600`, outside Git) and add exactly this line:
+
+   ```text
+   HUB_CAMPAIGN_RULES_POLICY_ENABLED=true
+   ```
+
+   The BFF compares the value with exactly `true`. Unset, empty, `false`, `TRUE`, `1` or any other value means off.
+2. Do not set or export it in the invoking shell. `deploy/hub/release.sh` refuses an ambient
+   `HUB_CAMPAIGN_RULES_POLICY_ENABLED`, because Compose interpolation would let a shell value override the reviewed
+   `.env.hub`.
+3. Apply it through the normal [deploy and promote](runbooks/deploy-promote.md) procedure, which recreates the
+   BFF. The BFF reads the value only at startup. Use either the next immutable r14-or-later tag or, for a
+   configuration-only change to the currently deployed r14-or-later tag, the approved same-tag
+   `--allow-redeploy` path. Never use raw Compose.
+4. Verify that `/api/meta` lists `campaign.rules_policy.v1`. Record the release evidence's environment-file hash,
+   never the file contents.
+
+To disable it, remove that line from `.env.hub` or change it to `HUB_CAMPAIGN_RULES_POLICY_ENABLED=false`. Then use
+the same approved release or same-tag redeploy, and verify that `campaign.rules_policy.v1` is gone from `/api/meta`.
+
+Disabling the switch does not revert a campaign whose active rules version is schema v2:
+
+- The schema-v2 routes stop being registered.
+- Legacy rules activation refuses with `409 RULES_POLICY_REQUIRED` while the active version is schema v2. The DM
+  therefore cannot switch that campaign back to legacy rules until the switch is on again.
+- The Character Sheet and DM Screen fail closed for that campaign ("campaign rules unavailable — refresh or update
+  this page").
+- Server-side enforcement of the active schema-v2 version (the carry fence and content rules) continues, because
+  it does not depend on the switch.
+
+If those campaigns must stay usable with the switch off, a DM must activate an earlier schema-v1 rules version
+while the switch is still on, through the policy activation flow, before you disable it.
+
+Rollback interacts with the switch as follows. No schema change is involved: schema-v2 policy documents use the
+same schema and catalog versions in r13, fallback B and r14, and r14 adds no migration.
+
+- **Rollback to a release older than r14.** This includes the deployed r13 (`15027ab1`) and fallback B
+  (`hub-fallback-2026-10-30` → `2c03c17a`). Those releases' `compose.hub.yml` does not pass the switch, so the
+  rolled-back BFF runs with it off whatever `.env.hub` says. Schema-v2 campaigns then behave as described above
+  for a disabled switch until a forward r14-or-later release.
+- **Qualified fallback B.** Fallback B was qualified with the switch off and with schema-v1 rules only. Its server
+  reads, validates and enforces r14-written schema-v2 documents unchanged. The r14-or-later release engine's own
+  Compose file would otherwise pass the `.env.hub` value through. To prevent that, `release.sh` pins
+  `HUB_CAMPAIGN_RULES_POLICY_ENABLED=false` whenever it starts the qualified fallback or restores an active
+  fallback. You do not have to remove the line from `.env.hub` before a fallback-B recovery. Do not try to turn the
+  switch on while fallback B is serving traffic; that is an unqualified configuration.
+- **Rollback to an r14-or-later release.** That release's Compose file passes `.env.hub` through again.
+
+Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta` rather than
+assuming the switch state.
+
 ## Backup
 
 The Oracle deployment creates encrypted portable snapshots through the `backup` Compose profile. The
