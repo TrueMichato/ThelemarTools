@@ -98,6 +98,48 @@ function allowOfflineHubRequests (reason: string): void {
 	allowHubConsoleErrors(hubNetworkFailure({error: "ERR_INTERNET_DISCONNECTED", url: HUB_API_URL, reason}));
 }
 
+/**
+ * Signal for a route hold that forces a race. A hold that never lands would let the regression pass without
+ * the interleaving it exists to prove, so waiting for it fails loudly instead of returning silently.
+ */
+function createHoldSignal (description: string, timeoutMs: number): {markHeld: () => void; pWaitUntilHeld: () => Promise<void>} {
+	let markHeld = () => {};
+	const held = new Promise<void>(resolve => { markHeld = resolve; });
+	return {
+		markHeld,
+		pWaitUntilHeld: async () => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					held,
+					new Promise<never>((_resolve, reject) => {
+						timer = setTimeout(
+							() => reject(new Error(`${description} never held a request within ${timeoutMs}ms, so the race it forces was not exercised.`)),
+							timeoutMs,
+						);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		},
+	};
+}
+
+/** Resolve once the browser reports `request` finished (any HTTP status) or failed (e.g. cancelled). */
+function pWaitForRequestSettled (page: Page, request: Request): Promise<void> {
+	return new Promise(resolve => {
+		const onSettled = (settled: Request) => {
+			if (settled !== request) return;
+			page.off("requestfinished", onSettled);
+			page.off("requestfailed", onSettled);
+			resolve();
+		};
+		page.on("requestfinished", onSettled);
+		page.on("requestfailed", onSettled);
+	});
+}
+
 export class HubCampaignPage {
 	readonly page: Page;
 	readonly _characterLeases = new Map<string, {epoch: number; expiresAt: string}>();
@@ -1323,7 +1365,7 @@ export class HubCampaignPage {
 	 * The hold is released — and the route removed — when the main frame commits a document other than the
 	 * held sheet, or after a bounded fallback so a run that never navigates away cannot deadlock.
 	 */
-	private async _holdSheetSessionReadUntilNextNavigation (): Promise<{waitUntilHeld: () => Promise<boolean>}> {
+	private async _holdSheetSessionReadUntilNextNavigation (): Promise<{waitUntilHeld: () => Promise<void>}> {
 		const routePattern = "**/api/session";
 		const isCloudCopySheet = (url: string) => {
 			try {
@@ -1337,8 +1379,7 @@ export class HubCampaignPage {
 		let passedSheetReads = 0;
 		let releaseGate = () => {};
 		const gate = new Promise<void>(resolve => { releaseGate = resolve; });
-		let markHeld = () => {};
-		const held = new Promise<boolean>(resolve => { markHeld = () => resolve(true); });
+		const holdSignal = createHoldSignal("The cloud-copy sheet's /api/session hold", 15_000);
 		let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 		const onRoute = async (route: Route) => {
 			const request = route.request();
@@ -1352,7 +1393,7 @@ export class HubCampaignPage {
 				// The first read is the shared site context's, which the sheet's load handler awaits before it
 				// starts its own init; holding it would stall the sheet before init. Hold the sheet's own reads.
 				if (passedSheetReads++ >= 1) {
-					markHeld();
+					holdSignal.markHeld();
 					await gate;
 				}
 			}
@@ -1373,15 +1414,8 @@ export class HubCampaignPage {
 		await this.page.route(routePattern, onRoute);
 		this.page.on("framenavigated", onFrameNavigated);
 		fallbackTimer = setTimeout(release, 120_000);
-		return {
-			// Bounded: a sheet that never issues the read is not held, and the copy step still completes.
-			waitUntilHeld: async () => {
-				let heldTimer: ReturnType<typeof setTimeout> | undefined;
-				const isHeld = await Promise.race([held, new Promise<boolean>(resolve => { heldTimer = setTimeout(() => resolve(false), 15_000); })]);
-				clearTimeout(heldTimer);
-				return isHeld;
-			},
-		};
+		// Bounded and loud: a sheet that never issues the held read fails the step rather than skipping the race.
+		return {waitUntilHeld: holdSignal.pWaitUntilHeld};
 	}
 
 	async expectLocalCharacterCopyRejectedByContentPolicy ({
@@ -3090,54 +3124,84 @@ export class HubCampaignPage {
 	}
 
 	async signOutAndExpectLocalCharacter ({characterId, name}: {characterId: string; name: string}): Promise<void> {
-		// Hold the startup account-sessions read across the Sign out click so the race is forced even
-		// on a fast runner: the page must cancel it rather than let it reach the revoked session as a
-		// 401 (which Chrome logs to the console and the strict console gate rejects).
+		// Force the sign-out race deterministically, without latency: the page's startup account-sessions read
+		// is held in flight across the Sign out click and released only once the BFF has answered the logout
+		// (so the session is already revoked). The page's post-logout navigation is held until every released
+		// read has settled, so a read the page failed to cancel cannot be torn down by that navigation either:
+		// it reaches the revoked session as a 401, which Chrome logs and the strict console gate rejects. The
+		// page passes only by cancelling those reads itself before it revokes the session.
 		// The roster lists (/api/campaigns, /api/characters) are issued before the account reads and are
 		// awaited by them, so holding those up front would stop the account reads from ever starting.
 		// Instead, any roster list the page issues once the account read is held (a late refetch around
-		// sign-out) is held across the click as well.
+		// sign-out) is held and released the same way.
 		const accountPattern = "**/api/account/sessions";
 		const rosterPattern = /\/api\/(campaigns|characters)(\?[^/]*)?$/;
+		const navigationPattern = "**/hub.html";
+		const accountHold = createHoldSignal("The sign-out /api/account/sessions hold", 10_000);
 		let releaseHeld = () => {};
 		const heldGate = new Promise<void>(resolve => { releaseHeld = resolve; });
-		let markHeld = () => {};
-		const held = new Promise<boolean>(resolve => { markHeld = () => resolve(true); });
+		let releaseNavigation = () => {};
+		const navigationGate = new Promise<void>(resolve => { releaseNavigation = resolve; });
+		const heldReads: Promise<void>[] = [];
 		let isReleased = false;
 		let isRosterHoldArmed = false;
-		const onAccountRoute = async (route: Route) => {
-			if (!isReleased && route.request().resourceType() === "fetch") {
-				isRosterHoldArmed = true;
-				markHeld();
-				await heldGate;
-			}
+		const pHoldRead = async (route: Route) => {
+			heldReads.push(pWaitForRequestSettled(this.page, route.request()));
+			await heldGate;
 			// The page may already have cancelled the request; that is the expected outcome.
 			await route.continue().catch(() => {});
 		};
+		const onAccountRoute = async (route: Route) => {
+			if (!isReleased && route.request().resourceType() === "fetch") {
+				isRosterHoldArmed = true;
+				accountHold.markHeld();
+				return pHoldRead(route);
+			}
+			await route.continue().catch(() => {});
+		};
 		const onRosterRoute = async (route: Route) => {
-			if (isRosterHoldArmed && !isReleased && route.request().resourceType() === "fetch") await heldGate;
+			if (isRosterHoldArmed && !isReleased && route.request().resourceType() === "fetch") return pHoldRead(route);
+			await route.continue().catch(() => {});
+		};
+		const onNavigationRoute = async (route: Route) => {
+			const request = route.request();
+			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) await navigationGate;
 			await route.continue().catch(() => {});
 		};
 		await this.page.route(accountPattern, onAccountRoute);
 		await this.page.route(rosterPattern, onRosterRoute);
 		try {
 			await this.gotoHub();
-			// Bounded: if the page never issues the read, sign out without forcing the interleaving.
-			let heldTimer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([held, new Promise<boolean>(resolve => { heldTimer = setTimeout(() => resolve(false), 10_000); })]);
-			clearTimeout(heldTimer);
+			await accountHold.pWaitUntilHeld();
 			isRosterHoldArmed = true;
-			const logoutResponse = this.page.waitForResponse(response => new URL(response.url()).pathname === "/api/logout");
+			// Registered after the Hub has loaded, so only the post-logout navigation is held.
+			await this.page.route(navigationPattern, onNavigationRoute);
+			const logoutResponse = this.page.waitForResponse(response => response.request().method() === "POST"
+				&& new URL(response.url()).pathname === "/api/logout");
 			await this.page.locator("#hub-logout").click();
-			await logoutResponse;
+			expect((await logoutResponse).ok()).toBe(true);
 			isReleased = true;
 			releaseHeld();
+			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					Promise.all(heldReads),
+					new Promise<never>((_resolve, reject) => {
+						settleTimer = setTimeout(() => reject(new Error("A read held across sign-out never settled after its release.")), 15_000);
+					}),
+				]);
+			} finally {
+				clearTimeout(settleTimer);
+			}
+			releaseNavigation();
 			await expect(this.page.locator("#hub-signed-out")).toBeVisible();
 		} finally {
 			isReleased = true;
 			releaseHeld();
+			releaseNavigation();
 			await this.page.unroute(accountPattern, onAccountRoute);
 			await this.page.unroute(rosterPattern, onRosterRoute);
+			await this.page.unroute(navigationPattern, onNavigationRoute);
 		}
 		await this._gotoCharacterSheetAndWaitForName({
 			path: `/charactersheet.html?id=${encodeURIComponent(characterId)}`,
