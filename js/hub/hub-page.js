@@ -2550,6 +2550,7 @@ async function pInitCampaign ({session}) {
 		pRefreshContextBoundControls,
 		isConditionCatalogRetryNeeded,
 		flushDeferredMutationUi,
+		settleTransferBalanceConfirmation,
 	} = await pInitCampaignForms({
 		getInventoryTransferStatusMessage: inventoryContract.getInventoryTransferStatusMessage,
 		campaign,
@@ -2798,6 +2799,7 @@ async function pInitCampaign ({session}) {
 			}
 			liveRefreshRetry.markFailed();
 			renderError(error);
+			settleTransferBalanceConfirmation({isLoaded: false});
 		} finally {
 			isRefreshing = false;
 			campaignContextRefreshClaim.settle({isApplied: isProjectionRefreshSuccessful});
@@ -2807,6 +2809,7 @@ async function pInitCampaign ({session}) {
 			} else if (isProjectionRefreshSuccessful && refreshTimer == null) {
 				flushDeferredMutationUi();
 			}
+			if (isProjectionRefreshSuccessful) settleTransferBalanceConfirmation({isLoaded: true});
 		}
 	};
 	const queueLiveRefresh = ({isCampaignContextRefresh = false} = {}) => {
@@ -3718,9 +3721,11 @@ async function pInitCampaignForms ({
 	};
 	const deferredMutationUi = [];
 	const deferMutationUi = ({form, fnApply}) => {
-		if (typeof fnApply !== "function") return;
-		deferredMutationUi.push({form, fnApply});
+		if (typeof fnApply !== "function") return null;
+		const entry = {form, fnApply};
+		deferredMutationUi.push(entry);
 		requestProjectionRefresh();
+		return entry;
 	};
 	const flushDeferredMutationUi = () => {
 		const deferred = deferredMutationUi.splice(0);
@@ -3731,6 +3736,38 @@ async function pInitCampaignForms ({
 			}
 			entry.fnApply();
 		}
+	};
+	// A committed transfer whose own balance refresh lost the projection fence is confirmed by the
+	// live refresh that replaces it. If that refresh fails, recovery must stay transfer-scoped
+	// whichever refresh won, rather than leaving only the shared-supplies error.
+	let pendingTransferBalanceConfirmation = null;
+	const awaitTransferBalanceConfirmation = ({form, successMessage, deferredEntry = null}) => {
+		pendingTransferBalanceConfirmation = {form, successMessage, deferredEntry};
+		requestProjectionRefresh();
+	};
+	const settleTransferBalanceConfirmation = ({isLoaded}) => {
+		const confirmation = pendingTransferBalanceConfirmation;
+		if (!confirmation) return;
+		const deferredIndex = deferredMutationUi.indexOf(confirmation.deferredEntry);
+		if (isLoaded) {
+			// A queued success UI still owns the confirmation until it is flushed.
+			if (deferredIndex < 0) pendingTransferBalanceConfirmation = null;
+			return;
+		}
+		pendingTransferBalanceConfirmation = null;
+		// The failure replaces the queued success UI so a later flush cannot clobber a new draft.
+		if (deferredIndex >= 0) deferredMutationUi.splice(deferredIndex, 1);
+		const {form, successMessage} = confirmation;
+		for (const type of CURRENCY_TYPES) {
+			const input = document.getElementById(`campaign-transfer-${type}`);
+			if (input) input.value = "0";
+			if (form?._hubProjectionTransferDraft?.currency) form._hubProjectionTransferDraft.currency[type] = "0";
+		}
+		setTransferRefreshFailure({
+			form,
+			message: `${successMessage} The latest balances could not be loaded.`,
+			pRetry: refresh => pRefreshTransferState({...refresh, fnIsCurrent: captureProjectionAuthorization()}),
+		});
 	};
 	const inviteForm = document.getElementById("campaign-invite-form");
 	const inviteOutput = document.getElementById("campaign-invite-output");
@@ -4689,6 +4726,7 @@ async function pInitCampaignForms ({
 		const form = event.currentTarget;
 		const formId = "campaign-transfer-form";
 		setFormStatus({formId});
+		pendingTransferBalanceConfirmation = null;
 		try {
 			const result = await pRunFormMutation({form,
 				fingerprint: getFormFingerprint(form),
@@ -4863,12 +4901,20 @@ async function pInitCampaignForms ({
 				setFormStatus({formId, message: successMessage});
 			};
 			if (!fnIsCurrent()) {
-				deferMutationUi({form, fnApply: applyTransferSuccessUi});
+				const deferredEntry = deferMutationUi({
+					form,
+					fnApply: () => {
+						if (pendingTransferBalanceConfirmation?.deferredEntry === deferredEntry) pendingTransferBalanceConfirmation = null;
+						applyTransferSuccessUi();
+					},
+				});
+				awaitTransferBalanceConfirmation({form, successMessage, deferredEntry});
 				return;
 			}
 			applyTransferSuccessUi();
 			try {
-				await pRefreshTransferState({fnIsCurrent});
+				const refreshResult = await pRefreshTransferState({fnIsCurrent});
+				if (refreshResult?.isFenced) awaitTransferBalanceConfirmation({form, successMessage});
 			} catch {
 				setTransferRefreshFailure({
 					form,
@@ -5034,6 +5080,7 @@ async function pInitCampaignForms ({
 		refreshItemAwardControlState: () => itemAward.setTargets(targetCharacters),
 		pRefreshContextBoundControls,
 		flushDeferredMutationUi,
+		settleTransferBalanceConfirmation,
 		isConditionCatalogRetryNeeded: () => conditionCatalogState === "data_failed"
 			|| (
 				conditionCatalogState === "module_failed"
