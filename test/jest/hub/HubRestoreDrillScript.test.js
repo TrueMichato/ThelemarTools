@@ -225,25 +225,36 @@ describe("Campaign Hub restore-drill operator script", () => {
 			expect(hm).toBeLessThan(to);
 		}
 	});
-	it("defaults to the reviewed r14b registry target (r13 preserved) and fails closed while its image IDs are unpinned", () => {
+	it("defaults to the reviewed r14b registry target with its exact image pins and preserved r13 rollback images", () => {
 		expect(registry.defaultTarget).toBe(R14B);
 		expect(runScript([]).stdout).toContain(R14B);
+		const target = runScript(["target"]);
+		expect(target.status).toBe(0);
+		expect(target.stdout).toContain("source 4883bde0a79fa3afa72a386f9df0136d87643923, protocol 6, migrations 0001..0014");
+		expect(target.stdout).toContain("ok   BFF image sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940; static image sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3");
+		expect(target.stdout).toContain(`ok   previous release ${R13} (f5ea711ab1a6645090e6bb431e785ce95d1475f5): BFF sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794, static sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef`);
+		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
+		expect(target.isDockerCalled).toBe(false);
+		expect(target.homeEntries).toEqual([]);
+
+		// An environment value may only restate a reviewed pin, never replace it.
+		const contradicted = runScript(["preflight"], {EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		expect(contradicted.status).toBe(1);
+		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
+		expect(contradicted.isDockerCalled).toBe(false);
+		expect(contradicted.homeEntries).toEqual([]);
+	});
+
+	it("keeps the unpinned r13 target selectable but failing closed before any Docker or drill state", () => {
 		for (const phase of ["target", "preflight"]) {
-			const result = runScript([phase]);
+			const result = runScript([phase], {RESTORE_DRILL_TARGET: R13});
 			expect(result.status).toBe(1);
-			expect(result.stderr).toContain(`STOP: Restore drill target ${R14B} has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.`);
+			expect(result.stderr).toContain(`STOP: Restore drill target ${R13} has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.`);
 			expect(result.isDockerCalled).toBe(false);
 			expect(result.homeEntries).toEqual([]);
 		}
-		const target = runScript(["target"]);
-		expect(target.stdout).toContain("source 4883bde0a79fa3afa72a386f9df0136d87643923, protocol 6, migrations 0001..0014");
-		expect(target.stdout).toContain(`previous release ${R13} (f5ea711ab1a6645090e6bb431e785ce95d1475f5)`);
-		// r13 stays selectable for a drill while r13 is still the deployed release, and fails closed the same way.
 		const r13 = runScript(["target"], {RESTORE_DRILL_TARGET: R13});
-		expect(r13.status).toBe(1);
 		expect(r13.stdout).toContain("previous release hub-staging-2026-10-30-r12 (3867e67049ca204898788a09c833bba96011ef2b)");
-		expect(r13.stderr).toContain(`STOP: Restore drill target ${R13} has no reviewed BFF image ID pin`);
-		expect(r13.isDockerCalled).toBe(false);
 	});
 
 	it("still resolves the fully pinned historical r11f target and rejects unknown or contradicting targets", () => {

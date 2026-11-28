@@ -60,7 +60,7 @@ Two programs need code newer than r14b: the pre/post-fixture baseline and the pr
 
 | Earlier blocker | Now |
 |---|---|
-| A — r14b image pins are `null` in `server/src/restore-drill-targets.json` | Still needs you: an explicit operator step, steps 1–3 below. |
+| A — r14b image pins are `null` in `server/src/restore-drill-targets.json` | Resolved by steps 1–2: the read-only capture accepted the r14b and preserved r13 images, and the pin commit landed all four IDs. Push and the drill itself (step 3 onward) still need you. |
 | B — recovery-driver provenance | Resolved by `deploy/hub/recovery-driver.sh build` / `verify` (step 6). |
 | C — finalizer evidence JSON | Resolved by `./restore-drill.sh finalize` with `deploy/hub/assemble-restore-drill-evidence.py` (step 17). |
 | D — baseline hook | Resolved by `./restore-drill.sh baseline-before` / `baseline-after` (steps 11 and 15). |
@@ -1003,9 +1003,11 @@ validated against the r11f entry exactly as before.
 
 The default target is `hub-staging-2026-11-28-r14b` (`4883bde0a79fa3afa72a386f9df0136d87643923`, protocol 6,
 migrations `0001`-`0014`; ledger SHA-256 pinned from the migration files and re-derived by a unit test). Its
-BFF/static image IDs exist only on the Oracle host, so the registry leaves them `null` and every consumer fails
-closed: `./restore-drill.sh target`, `preflight`, the baseline, and the finalizer stop with
-`Restore drill target hub-staging-2026-11-28-r14b has no reviewed BFF image ID pin; capture it read-only (see
+BFF/static image IDs exist only on the Oracle host, so they were captured read-only (step 1) and landed in a
+reviewed pin commit (step 2), together with the r13 BFF/static images `release.sh` preserved for the rollback
+leg. A target whose image IDs are still `null` fails closed in every consumer: `./restore-drill.sh target`,
+`preflight`, the baseline, and the finalizer stop with
+`Restore drill target <release-tag> has no reviewed BFF image ID pin; capture it read-only (see
 backup-restore.md) and land a reviewed commit.` Never type an image ID into an environment variable to get
 past this: an environment value may only restate a reviewed pin.
 

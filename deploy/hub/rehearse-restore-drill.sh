@@ -10,7 +10,7 @@
 # and one platform operator, a release-shaped state.tsv, a real encrypted nightly from backup-encrypted.mjs, and
 # the release BFF serving /api/metrics, with HUB_CAMPAIGN_RULES_POLICY_ENABLED=true in env.hub so each leg's
 # /api/meta proves the drill runs r14b with the switch on and the r13 rollback leg with it off. A throwaway pin commit (a detached worktree of this checkout's HEAD plus
-# one registry target pinning those image IDs; never on a branch, never pushed) then runs, unchanged:
+# one registry target pinning those image IDs and the preserved r13 pair; never on a branch, never pushed) then runs, unchanged:
 #   recovery-driver.sh build + verify (real never-deployed driver image and provenance);
 #   restore-drill.sh preflight, import, validate, baseline-before, harness, rollback, baseline-after, cleanup,
 #   finalize, monitor (the only simulated step is `playwright-passed`: the Mac Playwright run is not executed);
@@ -234,15 +234,18 @@ OPS_ID="$(image_id "$PREFIX-ops:release")"
 PRIOR_BFF="$(image_id "$PREFIX-bff:prior")"; PRIOR_STATIC="$(image_id "$PREFIX-static:prior")"
 
 # --------------------------------------------------------------------------------- throwaway pin commit
-say "pin commit: registry target $TAG (r14b source, ledger and migrations; local image pins; prior r13)"
-python3 - "$SRC/server/src/restore-drill-targets.json" "$TAG" "$LABEL_NAME" "$R14B_TAG" "$BFF_ID" "$STATIC_ID" <<'PY'
+say "pin commit: registry target $TAG (r14b source, ledger and migrations; local image pins; local prior r13 pins)"
+python3 - "$SRC/server/src/restore-drill-targets.json" "$TAG" "$LABEL_NAME" "$R14B_TAG" "$BFF_ID" "$STATIC_ID" \
+	"$PRIOR_BFF" "$PRIOR_STATIC" <<'PY'
 import json, sys
-path, tag, label, base_tag, bff, static = sys.argv[1:]
+path, tag, label, base_tag, bff, static, prior_bff, prior_static = sys.argv[1:]
 with open(path, encoding="utf-8") as handle:
 	registry = json.load(handle)
 base = next(t for t in registry["targets"] if t["releaseTag"] == base_tag)
 target = json.loads(json.dumps(base))
 target.update({"releaseTag": tag, "label": label, "bffImageId": bff, "staticImageId": static})
+# The copied r13 pins name host-only images; pin the locally built preserved r13 pair instead.
+target["previousRelease"].update({"bffImageId": prior_bff, "staticImageId": prior_static})
 registry["targets"].append(target)
 with open(path, "w", encoding="utf-8") as handle:
 	handle.write(json.dumps(registry, indent="\t") + "\n")

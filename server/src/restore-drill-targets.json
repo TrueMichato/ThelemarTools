@@ -47,14 +47,14 @@
 			"requiredMigrationVersion": "0014",
 			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
 			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
-			"bffImageId": null,
-			"staticImageId": null,
+			"bffImageId": "sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940",
+			"staticImageId": "sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3",
 			"previousRelease": {
 				"releaseTag": "hub-staging-2026-11-27-r13",
 				"label": "r13",
 				"releaseSourceSha": "f5ea711ab1a6645090e6bb431e785ce95d1475f5",
-				"bffImageId": null,
-				"staticImageId": null
+				"bffImageId": "sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794",
+				"staticImageId": "sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef"
 			}
 		}
 	]
