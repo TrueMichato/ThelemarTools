@@ -1451,9 +1451,42 @@ function setFormAvailability ({formId, isAvailable, message}) {
 	if (!isAvailable) setFormStatus({formId, message});
 }
 
+const PROJECTION_REFRESH_SUBMIT_TITLE = "Campaign data is refreshing. You can submit again when it finishes.";
+const PROJECTION_REFRESH_STATUS = "Refreshing campaign data. You can submit again when it finishes.";
+
+// A concealed form's controls are disabled, and a click that lands on one does nothing, so mark the form and
+// explain the wait instead of leaving an unexplained, inert submit button.
+function setProjectionRefreshNotice ({form, isRefreshing}) {
+	const status = form.id ? document.getElementById(`${form.id}-status`) : null;
+	if (isRefreshing) {
+		form.setAttribute("data-hub-projection-refreshing", "true");
+		for (const button of form.querySelectorAll("button[type='submit']")) {
+			if (!("_hubProjectionTitle" in button)) button._hubProjectionTitle = button.getAttribute("title");
+			button.setAttribute("title", PROJECTION_REFRESH_SUBMIT_TITLE);
+		}
+		if (status && !status.textContent) {
+			status.textContent = PROJECTION_REFRESH_STATUS;
+			status.dataset.hubProjectionRefreshNotice = "true";
+		}
+		return;
+	}
+	form.removeAttribute("data-hub-projection-refreshing");
+	for (const button of form.querySelectorAll("button[type='submit']")) {
+		if (!("_hubProjectionTitle" in button)) continue;
+		if (button._hubProjectionTitle == null) button.removeAttribute("title");
+		else button.setAttribute("title", button._hubProjectionTitle);
+		delete button._hubProjectionTitle;
+	}
+	if (status?.dataset.hubProjectionRefreshNotice) {
+		if (status.textContent === PROJECTION_REFRESH_STATUS) status.textContent = "";
+		delete status.dataset.hubProjectionRefreshNotice;
+	}
+}
+
 function setProjectionFormControlsConcealed ({form, isConcealed}) {
 	if (!form) return;
 	if (isConcealed) {
+		setProjectionRefreshNotice({form, isRefreshing: true});
 		if (!form._hubProjectionControlStates) form._hubProjectionControlStates = new Map();
 		if (form.contains(document.activeElement)) form._hubProjectionFocusedControl = document.activeElement;
 		for (const control of form.querySelectorAll("button, input, select, textarea")) {
@@ -1466,6 +1499,7 @@ function setProjectionFormControlsConcealed ({form, isConcealed}) {
 		}
 		return;
 	}
+	setProjectionRefreshNotice({form, isRefreshing: false});
 	if (isCampaignReloadRequired) return;
 	const focusedControl = form._hubProjectionFocusedControl;
 	const deferredControlRestores = [...(form._hubProjectionControlRestores || [])];
@@ -4725,6 +4759,13 @@ async function pInitCampaignForms ({
 		const fnIsCurrent = captureProjectionAuthorization();
 		const form = event.currentTarget;
 		const formId = "campaign-transfer-form";
+		if (form._hubProjectionControlStates) {
+			// The concealed draft may be replaced when the refresh lands, so never send it.
+			setFormStatus({formId, message: PROJECTION_REFRESH_STATUS});
+			const status = document.getElementById(`${formId}-status`);
+			if (status) status.dataset.hubProjectionRefreshNotice = "true";
+			return;
+		}
 		setFormStatus({formId});
 		pendingTransferBalanceConfirmation = null;
 		try {

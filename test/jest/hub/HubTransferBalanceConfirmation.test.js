@@ -2,6 +2,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import {jest} from "@jest/globals";
 import {HubApiError} from "../../../js/hub/hub-api-client.js";
+import {concealProjectionFormControl} from "../../../js/hub/hub-realtime-client.js";
 
 const source = fs.readFileSync(new URL("../../../js/hub/hub-page.js", import.meta.url), "utf8");
 
@@ -136,6 +137,7 @@ function createTransferSubmission ({isFencedOnReply = false, isFencedOnRefresh =
 	vm.runInNewContext(
 		[
 			getSourceBetween("function setFormStatus (", "function setTransferProposalReplayExpired ("),
+			getSourceBetween("const PROJECTION_REFRESH_SUBMIT_TITLE = ", "function getCampaignTransferDraft ("),
 			getSourceBetween("async function pRunFormMutation (", "async function pInitCampaignForms ("),
 			getSourceBetween("\tconst captureProjectionAuthorization = () => {", "\tconst inviteForm = document.getElementById(\"campaign-invite-form\");"),
 			getSourceBetween(
@@ -189,9 +191,13 @@ describe("Campaign transfer balance confirmation across the projection fence", (
 
 	it("surfaces a committed transfer deferred behind the fence when the live refresh fails first", async () => {
 		const fixture = createTransferSubmission({isFencedOnReply: true});
-		// The fence captured the submitted amounts before the reply arrived.
-		fixture.form._hubProjectionTransferDraft = {currency: {cp: "0", sp: "0", ep: "0", gp: "2", pp: "0"}};
-		fixture.form._hubProjectionControlStates = new Map();
+		const fnPropose = fixture.context.api.pProposeTransfer.getMockImplementation();
+		fixture.context.api.pProposeTransfer.mockImplementationOnce(async request => {
+			// The fence lands while the request is in flight and captures the submitted amounts.
+			fixture.form._hubProjectionTransferDraft = {currency: {cp: "0", sp: "0", ep: "0", gp: "2", pp: "0"}};
+			fixture.form._hubProjectionControlStates = new Map();
+			return fnPropose(request);
+		});
 		await fixture.fnSubmit();
 		expect(fixture.status.textContent).toBe("");
 		expect(fixture.pRefreshTransferState).not.toHaveBeenCalled();
@@ -223,5 +229,83 @@ describe("Campaign transfer balance confirmation across the projection fence", (
 		fixture.context.settleTransferBalanceConfirmation({isLoaded: false});
 		expect(fixture.getRetry()).toBeUndefined();
 		expect(fixture.status.textContent).toBe(SUCCESS_MESSAGE);
+	});
+});
+
+function createConcealableForm ({status = ""} = {}) {
+	const createControl = (tagName, {disabled = false, type = null} = {}) => {
+		const attributes = new Map(type ? [["type", type]] : []);
+		return {
+			tagName,
+			disabled,
+			isConnected: true,
+			dataset: {},
+			getAttribute: name => attributes.get(name) ?? null,
+			setAttribute: (name, value) => attributes.set(name, `${value}`),
+			removeAttribute: name => attributes.delete(name),
+		};
+	};
+	const submit = createControl("button", {type: "submit"});
+	const quantity = createControl("input");
+	const locked = createControl("select", {disabled: true});
+	const statusElement = {textContent: status, dataset: {}};
+	const form = createControl("form");
+	Object.assign(form, {
+		id: "campaign-transfer-form",
+		contains: () => false,
+		querySelectorAll: selector => (selector === "button[type='submit']" ? [submit] : [submit, quantity, locked]),
+	});
+	const context = {
+		Map,
+		Set,
+		isCampaignReloadRequired: false,
+		concealProjectionFormControl,
+		document: {
+			activeElement: null,
+			body: {},
+			getElementById: id => (id === "campaign-transfer-form-status" ? statusElement : null),
+		},
+	};
+	vm.runInNewContext(
+		`${getSourceBetween("const PROJECTION_REFRESH_SUBMIT_TITLE = ", "function getCampaignTransferDraft (")}
+		globalThis.setProjectionFormControlsConcealed = setProjectionFormControlsConcealed;`,
+		context,
+	);
+	return {context, form, submit, quantity, locked, status: statusElement};
+}
+
+describe("Campaign transfer submit during a projection refresh", () => {
+	it("explains why a concealed form's submit is unavailable and clears it once the refresh lands", () => {
+		const fixture = createConcealableForm();
+		fixture.context.setProjectionFormControlsConcealed({form: fixture.form, isConcealed: true});
+		expect(fixture.submit.disabled).toBe(true);
+		expect(fixture.form.getAttribute("data-hub-projection-refreshing")).toBe("true");
+		expect(fixture.submit.getAttribute("title")).toMatch(/refreshing/i);
+		expect(fixture.status.textContent).toMatch(/Refreshing campaign data/);
+
+		fixture.context.setProjectionFormControlsConcealed({form: fixture.form, isConcealed: false});
+		expect(fixture.submit.disabled).toBe(false);
+		expect(fixture.quantity.disabled).toBe(false);
+		expect(fixture.locked.disabled).toBe(true);
+		expect(fixture.form.getAttribute("data-hub-projection-refreshing")).toBeNull();
+		expect(fixture.submit.getAttribute("title")).toBeNull();
+		expect(fixture.status.textContent).toBe("");
+	});
+
+	it("never replaces an outcome already shown in the form status", () => {
+		const fixture = createConcealableForm({status: SUCCESS_MESSAGE});
+		fixture.context.setProjectionFormControlsConcealed({form: fixture.form, isConcealed: true});
+		expect(fixture.form.getAttribute("data-hub-projection-refreshing")).toBe("true");
+		expect(fixture.status.textContent).toBe(SUCCESS_MESSAGE);
+		fixture.context.setProjectionFormControlsConcealed({form: fixture.form, isConcealed: false});
+		expect(fixture.status.textContent).toBe(SUCCESS_MESSAGE);
+	});
+
+	it("reports a submit that arrives while the form is concealed instead of sending the concealed draft", async () => {
+		const fixture = createTransferSubmission();
+		fixture.form._hubProjectionControlStates = new Map();
+		await fixture.fnSubmit();
+		expect(fixture.context.api.pProposeTransfer).not.toHaveBeenCalled();
+		expect(fixture.status.textContent).toMatch(/Refreshing campaign data/);
 	});
 });
