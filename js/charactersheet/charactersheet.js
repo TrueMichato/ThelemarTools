@@ -2048,6 +2048,7 @@ class CharacterSheetPage {
 					fnGetCharacterId: () => this._currentCharacterId,
 					fnIsOwner: () => !this.isCurrentCharacterReadOnly(),
 					fnGetRulesVersionId: () => this._hubContext?.rulesVersion?.id ?? null,
+					fnGetRulesVersion: () => this._hubContext?.rulesVersion ?? null,
 					fnGetCapability: () => this._hubCampaignContext?.context?.capabilities?.peerSourceCosts ?? null,
 					fnGetSpellcastingClasses: () => this._state.getClasses?.() ?? [],
 					fnGetMultiTargetCapability: () => this._hubCampaignContext?.context?.capabilities?.multiTargetOperations ?? null,

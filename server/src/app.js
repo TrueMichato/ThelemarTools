@@ -27,9 +27,8 @@ import {
 } from "./campaign-content.js";
 import {pGetCampaignContentCatalog} from "./campaign-content-policy.js";
 import {
-	CAMPAIGN_RULES_CATALOG_VERSION,
-	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
+	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	getPublicCampaignRulesCatalog,
 } from "../../js/hub/hub-campaign-rules.js";
 import {HubOutboxDispatcher, HubRealtime} from "./realtime.js";
@@ -2814,9 +2813,7 @@ export async function createHubApp ({
 			]);
 			return {
 				catalog: getPublicCampaignRulesCatalog({
-					catalogVersion: config.isPartyStashSelfServiceWithdrawEnabled
-						? CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION
-						: CAMPAIGN_RULES_CATALOG_VERSION,
+					isStashSelfServiceWithdrawalsAvailable: config.isPartyStashSelfServiceWithdrawEnabled,
 				}),
 				contentCatalog: await pGetCampaignContentCatalog({brewBundle: context.brewBundle}),
 				management,
@@ -2840,7 +2837,8 @@ export async function createHubApp ({
 			},
 		}, async (request, reply) => {
 			const policy = normalizeCampaignRulesPolicyForStorage(request.body.policy);
-			if (policy.catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION && !config.isPartyStashSelfServiceWithdrawEnabled) {
+			// Normalization never stores the approval-required default, so only an opt-in reaches this availability gate.
+			if (policy.rules.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID) && !config.isPartyStashSelfServiceWithdrawEnabled) {
 				throw new HubStoreError("RULES_CATALOG_UNSUPPORTED", `Self-service stash withdrawals are not supported by this Hub.`);
 			}
 			const result = await store.pCreateAndActivateRulesPolicy({

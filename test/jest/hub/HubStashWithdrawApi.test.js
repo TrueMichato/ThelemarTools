@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {createHubApp} from "../../../server/src/app.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {
+	CAMPAIGN_PEER_TARGETING_RULE_ID,
 	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	createDefaultCampaignRulesPolicy,
 	withCampaignStashWithdrawalPolicy,
@@ -116,7 +117,8 @@ describe("ADR 0021 stash withdrawal API surface", () => {
 		let dm = await pSignIn(IDENTITIES.dm);
 		const campaign = await pCreateCampaign(dm);
 		const catalogOff = (await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/rules-policy`, headers: {cookie: dm.cookie}})).json().catalog;
-		expect(catalogOff.catalogVersion).toBe(1);
+		// Unified catalog 2 is served regardless of the flag (peer targeting); only the stash rule is withheld.
+		expect(catalogOff.catalogVersion).toBe(2);
 		expect(catalogOff.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
 
 		const rejected = await publish({dm, campaign, policy: getOptedIn()});
@@ -144,6 +146,33 @@ describe("ADR 0021 stash withdrawal API surface", () => {
 		expect(context.rulesVersion.ruleDecision).toEqual(expect.objectContaining({status: "compliant", blocking: false}));
 		expect(getCampaignSettingsOverlayFromRulesVersion(context.rulesVersion)).not.toBeNull();
 		expect(getSelfServiceWithdrawPin({session: dm, context})).toBe(optedIn.json().rulesVersion.id);
+	});
+
+	it("gates only the stash rule on the flag: a peer-targeting catalog-2 policy publishes either way", async () => {
+		const getPeerOff = () => {
+			const policy = createDefaultCampaignRulesPolicy();
+			policy.catalogVersion = 2;
+			policy.rules.push({id: CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+			return policy;
+		};
+		await pCreateApp({isCampaignRulesPolicyEnabled: true});
+		const dm = await pSignIn(IDENTITIES.dm);
+		const campaign = await pCreateCampaign(dm);
+		const catalog = (await app.inject({method: "GET", url: `/api/campaigns/${campaign.id}/rules-policy`, headers: {cookie: dm.cookie}})).json().catalog;
+		expect(catalog.rules.map(rule => rule.id)).toContain(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		expect(catalog.categories.map(category => category.id)).not.toContain("inventory");
+
+		const rejected = await publish({dm, campaign, policy: withCampaignStashWithdrawalPolicy(getPeerOff(), {enabled: true})});
+		expect(rejected.statusCode).toBe(400);
+		expect(rejected.json().error).toBe("RULES_CATALOG_UNSUPPORTED");
+		expect(store._campaigns.get(campaign.id).activeRulesVersionId).toBeNull();
+
+		const peerOff = await publish({dm, campaign, policy: withCampaignStashWithdrawalPolicy(getPeerOff(), {enabled: false})});
+		expect(peerOff.statusCode).toBe(201);
+		expect(peerOff.json().rulesVersion.catalogVersion).toBe(2);
+		expect(peerOff.json().rulesVersion.policy.rules.map(rule => rule.id)).toContain(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		expect(peerOff.json().rulesVersion.policy.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		expect(peerOff.json().rulesVersion.policySummary.inventory).toEqual({selfServiceWithdrawals: false});
 	});
 
 	it("rejects the closed Withdraw intent at the schema boundary unless the capability is supported", async () => {

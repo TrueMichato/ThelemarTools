@@ -1158,3 +1158,95 @@ describe("Character Sheet peer targeting", () => {
 		});
 	});
 });
+
+describe("Character Sheet peer targeting under the DM campaign switch", () => {
+	const OFF_RULES_VERSION = {id: "rules-off", policySummary: {rules: [{id: "peer-targeting.enabled", title: "Peer targeting", value: "Off", supportLabel: "Enforced"}]}};
+	const PENDING = {
+		actionId: "operation-1",
+		status: "proposed",
+		presentation: {effectLabel: "Cure Wounds", targetName: "Bram", outcomeLabel: "Healing"},
+		sourceCostState: "pending",
+		canCancel: true,
+	};
+	let root;
+	let api;
+	let capability;
+	let multiCapability;
+	let rulesVersion;
+	let controller;
+
+	const getText = element => [element.textContent || "", ...(element._children || []).map(child => typeof child === "string" ? child : getText(child))].join(" ");
+
+	beforeEach(() => {
+		root = globalThis.e_({tag: "div"});
+		// The shared mock keeps children across `innerHTML = ""`; this panel rebuilds on every render.
+		Object.defineProperty(root, "innerHTML", {get () { return this._html; }, set (value) { this._html = value; this._children = []; }});
+		globalThis.window = {addEventListener: jest.fn(), removeEventListener: jest.fn()};
+		globalThis.document = {visibilityState: "visible", addEventListener: jest.fn(), removeEventListener: jest.fn()};
+		api = {
+			pListCampaignCharacterProjections: jest.fn(async () => makeProjectionResponse()),
+			pCreatePeerAction: jest.fn(),
+			pListCharacterOutgoingActions: jest.fn(async () => [PENDING]),
+			pListMultiTargetOutgoing: jest.fn(async () => ({operations: [], nextCursor: null})),
+			pResolveStructuredAction: jest.fn(async () => ({operation: {status: "cancelled"}})),
+		};
+		// The server already projects both families as disabled while the DM switch is Off.
+		capability = {...CAPABILITY, enabled: false, resourceKinds: ["spell_slot", "feature_use"]};
+		multiCapability = {enabled: false};
+		rulesVersion = OFF_RULES_VERSION;
+		controller = new CharacterSheetPeerTargeting({
+			campaignId: "campaign-1",
+			api,
+			root,
+			fnGetCharacterId: () => "source-character",
+			fnIsOwner: () => true,
+			fnGetRulesVersionId: () => rulesVersion.id,
+			fnGetRulesVersion: () => rulesVersion,
+			fnGetCapability: () => capability,
+			fnGetMultiTargetCapability: () => multiCapability,
+			fnCreateId: () => "command-1",
+			fnPickTarget: jest.fn(),
+		});
+		expect(controller.init()).toBe(true);
+	});
+
+	it("offers no new targeting, explains the DM switch, and keeps pending requests readable and cancellable", async () => {
+		expect(controller.activate({characterId: "source-character", membershipRole: "player"})).toBe(true);
+		await pFlush();
+
+		expect(root.hidden).toBe(false);
+		expect(getText(root)).toContain("The DM has turned off peer targeting for this campaign.");
+		expect(getText(root)).toContain("spend none of your resources");
+		expect(api.pListMultiTargetOutgoing).toHaveBeenCalled();
+		expect(controller._outgoing.get("operation-1")).toMatchObject({status: "proposed", sourceCostState: "pending"});
+
+		const cast = {spell: {name: "Cure Wounds", source: "PHB", level: 1}, selectedSlot: {level: 1}};
+		expect(controller.isSupportedSpellCast(cast)).toBe(false);
+		expect(await controller.pMaybeProposeSpell(cast)).toEqual({handled: false});
+		const feature = {name: "Lay on Hands", source: "XPHB", className: "Paladin", classSource: "XPHB", level: 1};
+		expect(controller.isSupportedHealingFeature({feature})).toBe(false);
+		expect(await controller.pMaybeProposeHealingFeature({feature, amount: 4})).toEqual({handled: false});
+		expect(api.pCreatePeerAction).not.toHaveBeenCalled();
+
+		expect(await controller.pCancel({actionId: "operation-1"})).toBe(true);
+		expect(controller._outgoing.get("operation-1")).toMatchObject({status: "cancelled", sourceCostState: "not_consumed"});
+	});
+
+	it("still stays inactive when only an operator gate disables targeting", () => {
+		rulesVersion = {id: "rules-on", policySummary: {rules: []}};
+		expect(controller.activate({characterId: "source-character", membershipRole: "player"})).toBe(false);
+		expect(getText(root)).not.toContain("The DM has turned off peer targeting");
+	});
+
+	it("drops the explanation once a re-enabled context installs an enabled capability", async () => {
+		expect(controller.activate({characterId: "source-character", membershipRole: "player"})).toBe(true);
+		await pFlush();
+		rulesVersion = {id: "rules-on", policySummary: {rules: []}};
+		capability = {...capability, enabled: true};
+		expect(controller.activate({characterId: "source-character", membershipRole: "player"})).toBe(true);
+		await pFlush();
+
+		expect(getText(root)).not.toContain("The DM has turned off peer targeting");
+		expect(controller.isSupportedSpellCast({spell: {name: "Cure Wounds", source: "PHB", level: 1}, selectedSlot: {level: 1}})).toBe(true);
+	});
+});

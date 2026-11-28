@@ -104,18 +104,20 @@ const MUTATIONS = [
 		pattern: MEM("shows every member the actor's display name"),
 	},
 	{
-		name: "policy-treats-disabled-selection-as-enabled",
+		// Unified catalog 2 drops every optional rule at its default during normalization, so a disabled stash
+		// selection never reaches the reader; the default-drop comparison is the guard that keeps it Off.
+		name: "policy-stores-default-optional-rule",
 		file: "js/hub/hub-campaign-rules.js",
-		from: "return {selfServiceWithdrawals: selection?.mode === \"enforced\" && selection.parameters.enabled === true};",
-		to: "return {selfServiceWithdrawals: selection?.mode === \"enforced\"};",
+		from: "&& JSON.stringify(parameters[definition.parameter.key]) === JSON.stringify(definition.parameter.default)",
+		to: "&& JSON.stringify(parameters[definition.parameter.key]) === undefined",
 		test: WITHDRAW_POLICY,
-		pattern: "treats missing, legacy, catalog-1, malformed and unknown-catalog policies as approval required",
+		pattern: "shares one catalog 2 with peer targeting",
 	},
 	{
 		name: "policy-opted-out-draft-changes-catalog-1-identity",
 		file: "js/hub/hub-campaign-rules.js",
-		from: "if (policy?.catalogVersion !== CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION) return policy;",
-		to: "if (true) return policy;",
+		from: "const OPTIONAL_RULE_IDS = new Set([CAMPAIGN_PEER_TARGETING_RULE_ID, CAMPAIGN_STASH_SELF_SERVICE_RULE_ID]);",
+		to: "const OPTIONAL_RULE_IDS = new Set([CAMPAIGN_PEER_TARGETING_RULE_ID]);",
 		test: WITHDRAW_POLICY,
 		pattern: "stores an opted-out catalog-2 draft as the unchanged catalog-1 identity",
 	},

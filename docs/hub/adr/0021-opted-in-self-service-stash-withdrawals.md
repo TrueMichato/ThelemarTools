@@ -128,18 +128,24 @@ Reserve a different available ADR if later critical-roll authority changes; 0021
 Implemented on branch `truemichato-hub-b3-awards-and-stash` without a database migration and without a
 protocol bump (protocol stays `6`). Nothing here is deployed, released or enabled for any campaign.
 
-- **Policy version path.** Rules-policy schema 2 gains inventory catalog version 2, which adds the single
-  `inventory.stash.self-service-withdrawals` rule (category `inventory`, default off, independent of
-  `tgtt.enabled`). The evaluator accepts catalogs `[1, 2]` explicitly; an unknown catalog still fails closed.
-  An opted-out draft canonicalizes back to catalog 1, so existing schema-1/catalog-1 identities, content and
-  carry behavior are unchanged and stored versions are never rewritten. Missing inventory policy means
-  approval required. The public context decision is evaluated against the catalog the policy body pins
-  (stored rows carry no catalog column).
+- **Policy version path.** Rules-policy schema 2 catalog 2 adds the `inventory.stash.self-service-withdrawals`
+  rule (category `inventory`, default off, independent of `tgtt.enabled`). In the r15 integration this is the
+  same unified catalog 2 that also defines DEC-TARGET-POLICY's `peer-targeting.enabled` (see the
+  [ADR 0015 amendment](0015-campaign-rules-policy.md#amendment-dm-peer-targeting-switch-dec-target-policy--catalog-2));
+  there is no catalog 3. Both catalog-2 rules are optional: a rule at its default is never stored, and a stored
+  policy is stamped catalog 2 only while it stores stash `enabled: true` and/or peer targeting `enabled: false`.
+  The evaluator accepts catalogs `[1, 2]` explicitly; an unknown catalog still fails closed. An opted-out draft
+  therefore normalizes back to catalog 1 (unless it also stores peer targeting Off), so existing
+  schema-1/catalog-1 identities, content and carry behavior are unchanged and stored versions are never
+  rewritten. Missing inventory policy means approval required. The public context decision is evaluated
+  against the catalog the policy body pins (stored rows carry no catalog column).
 - **Capability.** `party_stash.self_service_withdraw.v1` is advertised in `/api/meta` and the session only when
   `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` is set *and* the rules-policy capability is enabled. It is
   separate from the campaign's enabled state (`rulesVersion.policySummary.inventory.selfServiceWithdrawals`).
-  Without it, `GET .../rules-policy` serves catalog 1, publishing a catalog-2 opt-in returns
-  `RULES_CATALOG_UNSUPPORTED`, and any transfer `intent` returns `TRANSFER_INTENT_UNSUPPORTED`.
+  Without it, `GET .../rules-policy` still serves catalog 2 (for peer targeting) but omits the stash rule and its
+  `inventory` category, publishing a policy that stores the stash opt-in returns `RULES_CATALOG_UNSUPPORTED`
+  (an explicit default-off selection normalizes away and is accepted), and any transfer `intent` returns
+  `TRANSFER_INTENT_UNSUPPORTED`. Availability is a per-rule filter, not a different catalog number.
 - **Intent.** `POST .../transfers` accepts a closed optional `intent: "withdraw"` (any other value is a schema
   `400`). Intent and `rulesVersionId` are part of the actor/body-scoped idempotency body. A request without
   intent stays a `proposed` approval request even after opt-in; persisted requests are never reinterpreted.

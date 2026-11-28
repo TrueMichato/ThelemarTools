@@ -52,6 +52,7 @@ import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
 	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
+	isRulesVersionPeerTargetingEnabled,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
 } from "./campaign-content.js";
@@ -1734,6 +1735,14 @@ export class MemoryHubStore {
 		return copy(membership?.status === "active" ? membership : null);
 	}
 
+	/** DM/co-DM peer-targeting switch of the campaign's active rules version (absent setting means On). */
+	_isCampaignPeerTargetingPolicyEnabled (campaignId) {
+		const campaign = this._campaigns.get(campaignId);
+		return isRulesVersionPeerTargetingEnabled(campaign?.activeRulesVersionId
+			? this._rulesVersions.get(campaign.activeRulesVersionId)
+			: null);
+	}
+
 	_getMembership ({accountId, campaignId, roles = null, isRequireActiveCampaign = true}) {
 		const campaign = this._campaigns.get(campaignId);
 		if (!campaign || (isRequireActiveCampaign && campaign.status !== "active")) {
@@ -3040,12 +3049,14 @@ export class MemoryHubStore {
 				peerSourceCosts: getPeerSourceCostsCampaignCapability({
 					isEnabled: campaign.status === "active"
 						&& Boolean(rules)
-						&& this._isPeerSourceCostsEnabled(campaignId),
+						&& this._isPeerSourceCostsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled(rules),
 				}),
 				multiTargetOperations: getMultiTargetOperationsCampaignCapability({
 					isEnabled: campaign.status === "active"
 						&& Boolean(rules)
-						&& this._isMultiTargetOperationsEnabled(campaignId),
+						&& this._isMultiTargetOperationsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled(rules),
 				}),
 			},
 		};
@@ -4111,6 +4122,7 @@ export class MemoryHubStore {
 		if (isCostBearing && (
 			contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
 			|| !this._isPeerSourceCostsEnabled(campaignId)
+			|| !this._isCampaignPeerTargetingPolicyEnabled(campaignId)
 		)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
 		if (!isCostBearing && contractVersion != null) {
 			throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
@@ -4455,7 +4467,8 @@ export class MemoryHubStore {
 				if (!isPeerSourceCostsPinCurrent({
 					operation,
 					rulesPin: currentPin,
-					isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId),
+					isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId)
+						&& this._isCampaignPeerTargetingPolicyEnabled(campaignId),
 				})) privateFailureCode = "POLICY_VERSION_STALE";
 			}
 			if (!privateFailureCode && operation.sourceCostInvalidated) {
@@ -5084,7 +5097,7 @@ export class MemoryHubStore {
 		if (prior) return this._projectMultiTargetCommandResponse({response: prior, accountId, campaignId});
 		const membership = this._getMembership({accountId, campaignId, roles: ["player"]});
 		const campaign = this._campaigns.get(campaignId);
-		if (!this._isMultiTargetOperationsEnabled(campaignId)) {
+		if (!this._isMultiTargetOperationsEnabled(campaignId) || !this._isCampaignPeerTargetingPolicyEnabled(campaignId)) {
 			throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Multi-target operations are unavailable.`, {status: 409});
 		}
 		const source = this._getCharacterOrThrow(sourceCharacterId);
@@ -5628,6 +5641,7 @@ export class MemoryHubStore {
 				!privateFailureCode
 				&& (
 					!this._isMultiTargetOperationsEnabled(campaignId)
+					|| !this._isCampaignPeerTargetingPolicyEnabled(campaignId)
 					|| operation.templateRegistryVersion !== MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION
 					|| !isCanonicalEqual(operation.rulesPin, currentPin)
 				)

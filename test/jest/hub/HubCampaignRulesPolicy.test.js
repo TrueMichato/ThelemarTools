@@ -1,4 +1,5 @@
 import {
+	CAMPAIGN_PEER_TARGETING_RULE_ID,
 	CAMPAIGN_RULES_CATALOG,
 	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
@@ -9,7 +10,10 @@ import {
 	diffCampaignRulesPolicies,
 	getCampaignRulesPolicy,
 	getCampaignRulesPolicySummary,
+	isCampaignPeerTargetingEnabled,
+	isPublicRulesVersionPeerTargetingDisabled,
 	normalizeCampaignRulesPolicy,
+	normalizeLegacyCampaignSettings,
 	projectCampaignSettings,
 } from "../../../js/hub/hub-campaign-rules.js";
 
@@ -24,6 +28,7 @@ const STABLE_RULE_IDS = [
 	"tgtt.jumping",
 	"tgtt.linguistics-bonus",
 	"tgtt.critical-rolls",
+	"peer-targeting.enabled",
 ];
 
 function getPolicyWith (ruleId, value) {
@@ -36,7 +41,7 @@ function getPolicyWith (ruleId, value) {
 
 describe("Campaign rules policy catalog", () => {
 	it("defines one closed, versioned catalog with stable IDs and truthful lifecycle labels", () => {
-		expect(CAMPAIGN_RULES_CATALOG_VERSION).toBe(1);
+		expect(CAMPAIGN_RULES_CATALOG_VERSION).toBe(2);
 		expect(CAMPAIGN_RULES_POLICY_SCHEMA_VERSION).toBe(2);
 		expect(CAMPAIGN_RULES_CATALOG.map(rule => rule.id)).toEqual(STABLE_RULE_IDS);
 		expect(new Set(CAMPAIGN_RULES_CATALOG.map(rule => rule.id)).size).toBe(STABLE_RULE_IDS.length);
@@ -44,7 +49,7 @@ describe("Campaign rules policy catalog", () => {
 			expect(rule).toEqual(expect.objectContaining({
 				id: expect.any(String),
 				ruleSchemaVersion: 1,
-				category: expect.stringMatching(/^(content|core|thelemar)$/),
+				category: expect.stringMatching(/^(content|core|thelemar|play)$/),
 				applicability: expect.objectContaining({editions: expect.any(Array), scope: "campaign"}),
 				title: expect.any(String),
 				summary: expect.any(String),
@@ -243,5 +248,83 @@ describe("Campaign rules policy catalog", () => {
 		expect(normalizeCampaignRulesPolicy(policy).notes).toEqual(policy.notes);
 		policy.notes[0].explanation = "<script>alert(1)</script>";
 		expect(() => normalizeCampaignRulesPolicy(policy)).toThrow(CampaignRulesPolicyError);
+	});
+});
+
+describe("DM peer-targeting switch (catalog 2)", () => {
+	const OFF = {id: CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}};
+	const ON = {...OFF, parameters: {enabled: true}};
+
+	function getPolicyWithTargeting (selection, catalogVersion = 2) {
+		const policy = createDefaultCampaignRulesPolicy();
+		policy.catalogVersion = catalogVersion;
+		policy.rules.push(selection);
+		return policy;
+	}
+
+	it("keeps untouched policies byte-identical catalog 1 and treats the absent rule as On", () => {
+		const policy = createDefaultCampaignRulesPolicy();
+		expect(policy.catalogVersion).toBe(1);
+		expect(policy.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		expect(normalizeCampaignRulesPolicy(policy)).toEqual(policy);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: policy})).toBe(true);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {}})).toBe(true);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {...DEFAULT_CAMPAIGN_SETTINGS}})).toBe(true);
+	});
+
+	it("stores Off as catalog 2 and canonicalizes On back to the catalog-1 shape", () => {
+		const off = normalizeCampaignRulesPolicy(getPolicyWithTargeting(OFF));
+		expect(off.catalogVersion).toBe(2);
+		expect(off.rules).toContainEqual(OFF);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: off})).toBe(false);
+		const on = normalizeCampaignRulesPolicy(getPolicyWithTargeting(ON));
+		expect(on).toEqual(createDefaultCampaignRulesPolicy());
+		expect(normalizeCampaignRulesPolicy({...createDefaultCampaignRulesPolicy(), catalogVersion: 2}).catalogVersion).toBe(1);
+	});
+
+	it("rejects the rule under catalog 1, unknown catalogs, advisory mode, and non-boolean values", () => {
+		expect(() => normalizeCampaignRulesPolicy(getPolicyWithTargeting(OFF, 1))).toThrow(expect.objectContaining({code: "RULES_UNKNOWN"}));
+		expect(() => normalizeCampaignRulesPolicy(getPolicyWithTargeting(OFF, 3))).toThrow(expect.objectContaining({code: "RULES_CATALOG_UNSUPPORTED"}));
+		expect(() => normalizeCampaignRulesPolicy(getPolicyWithTargeting({...OFF, mode: "advisory"}))).toThrow(CampaignRulesPolicyError);
+		expect(() => normalizeCampaignRulesPolicy(getPolicyWithTargeting({...OFF, parameters: {enabled: "no"}}))).toThrow(CampaignRulesPolicyError);
+		expect(() => normalizeCampaignRulesPolicy(getPolicyWithTargeting({...OFF, parameters: {}}))).toThrow(CampaignRulesPolicyError);
+	});
+
+	it("accepts the optional schema-1 key only as a boolean and stores only Off", () => {
+		expect(normalizeLegacyCampaignSettings({peerTargeting: true})).toEqual(DEFAULT_CAMPAIGN_SETTINGS);
+		expect(normalizeLegacyCampaignSettings({peerTargeting: false})).toEqual({...DEFAULT_CAMPAIGN_SETTINGS, peerTargeting: false});
+		expect(() => normalizeLegacyCampaignSettings({peerTargeting: "off"})).toThrow(expect.objectContaining({code: "RULES_INVALID"}));
+		expect(() => normalizeLegacyCampaignSettings({peerTargetingX: false})).toThrow(expect.objectContaining({code: "RULES_INVALID"}));
+	});
+
+	it("adapts schema-1 Off to the same policy the manager publishes, without changing the projected settings", () => {
+		const adapted = adaptLegacyCampaignRules({peerTargeting: false});
+		expect(adapted).toEqual(normalizeCampaignRulesPolicy(getPolicyWithTargeting(OFF)));
+		expect(adaptLegacyCampaignRules({peerTargeting: true})).toEqual(createDefaultCampaignRulesPolicy());
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {peerTargeting: false}})).toBe(false);
+		expect(projectCampaignSettings({schemaVersion: 1, rules: {peerTargeting: false}})).toEqual(DEFAULT_CAMPAIGN_SETTINGS);
+		expect(projectCampaignSettings({schemaVersion: 2, rules: adapted})).toEqual(DEFAULT_CAMPAIGN_SETTINGS);
+	});
+
+	it("fails closed for unreadable policies", () => {
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {peerTargeting: "nope"}})).toBe(false);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: {...createDefaultCampaignRulesPolicy(), catalogVersion: 99}})).toBe(false);
+		expect(isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: null})).toBe(false);
+	});
+
+	it("summarizes and diffs the switch only when it is Off", () => {
+		const on = createDefaultCampaignRulesPolicy();
+		const off = normalizeCampaignRulesPolicy(getPolicyWithTargeting(OFF));
+		expect(getCampaignRulesPolicySummary(on).rules.map(rule => rule.id)).not.toContain(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		const summary = getCampaignRulesPolicySummary(off);
+		expect(summary.catalogVersion).toBe(2);
+		expect(summary.rules).toContainEqual({id: CAMPAIGN_PEER_TARGETING_RULE_ID, title: "Peer targeting", value: "Off", supportLabel: "Enforced"});
+		expect(isPublicRulesVersionPeerTargetingDisabled({policySummary: summary})).toBe(true);
+		expect(isPublicRulesVersionPeerTargetingDisabled({policySummary: getCampaignRulesPolicySummary(on)})).toBe(false);
+		expect(isPublicRulesVersionPeerTargetingDisabled(null)).toBe(false);
+		const diff = {ruleId: CAMPAIGN_PEER_TARGETING_RULE_ID, title: "Peer targeting"};
+		expect(diffCampaignRulesPolicies({before: on, after: off})).toEqual([{...diff, before: "On", after: "Off"}]);
+		expect(diffCampaignRulesPolicies({before: off, after: on})).toEqual([{...diff, before: "Off", after: "On"}]);
+		expect(diffCampaignRulesPolicies({before: off, after: off})).toEqual([]);
 	});
 });

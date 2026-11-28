@@ -2975,6 +2975,12 @@ function renderCampaignContext (context) {
 	renderCampaignPolicySummary({context});
 }
 
+/** The public rules projection carries the DM peer-targeting switch only as a policy-summary row, present while Off. */
+function isCampaignPeerTargetingOff (rulesVersion) {
+	return (rulesVersion?.policySummary?.rules || [])
+		.some(rule => rule?.id === "peer-targeting.enabled" && rule.value === "Off");
+}
+
 function renderCampaignPolicySummary ({context}) {
 	const list = document.getElementById("campaign-policy-summary-list");
 	const status = document.getElementById("campaign-policy-summary-status");
@@ -3729,6 +3735,7 @@ async function pInitCampaignForms ({
 		document.getElementById("campaign-rule-jumping").checked = !!activeRules.thelemar_jumping;
 		document.getElementById("campaign-rule-linguistics").checked = !!activeRules.thelemar_linguisticsBonus;
 		document.getElementById("campaign-rule-critical").checked = !!activeRules.thelemar_criticalRolls;
+		document.getElementById("campaign-rule-peer-targeting").checked = !isCampaignPeerTargetingOff(context.rulesVersion);
 	}
 	const rulesPolicyManagerPromise = isDm
 		? pInitCampaignRulesPolicySurface({
@@ -4984,6 +4991,8 @@ async function pInitCampaignForms ({
 						thelemar_linguisticsBonus: document.getElementById("campaign-rule-linguistics").checked,
 						thelemar_criticalRolls: document.getElementById("campaign-rule-critical").checked,
 					};
+					// Only Off is ever sent, so publishing with targeting On stays byte-identical for older servers.
+					if (!document.getElementById("campaign-rule-peer-targeting").checked) rules.peerTargeting = false;
 					const created = await api.pCreateRulesVersion({
 						campaignId,
 						rules,

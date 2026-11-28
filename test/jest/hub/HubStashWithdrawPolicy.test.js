@@ -1,7 +1,8 @@
 import {
 	CAMPAIGN_RULES_CATALOG,
-	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+	CAMPAIGN_RULES_LEGACY_CATALOG_VERSION,
+	CAMPAIGN_PEER_TARGETING_RULE_ID,
 	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	CampaignRulesPolicyError,
 	canonicalizeCampaignRulesPolicyCatalog,
@@ -10,6 +11,7 @@ import {
 	getCampaignRulesPolicySummary,
 	getCampaignStashWithdrawalPolicy,
 	getPublicCampaignRulesCatalog,
+	isCampaignPeerTargetingEnabled,
 	normalizeCampaignRulesPolicy,
 	withCampaignStashWithdrawalPolicy,
 } from "../../../js/hub/hub-campaign-rules.js";
@@ -38,7 +40,7 @@ function expectPolicyError (fn, code) {
 describe("ADR 0021 stash withdrawal campaign policy", () => {
 	it("keeps catalog-1 identities, defaults and summaries byte-for-byte unchanged", () => {
 		const policy = createDefaultCampaignRulesPolicy();
-		expect(CAMPAIGN_RULES_CATALOG_VERSION).toBe(1);
+		expect(CAMPAIGN_RULES_LEGACY_CATALOG_VERSION).toBe(1);
 		expect(policy.catalogVersion).toBe(1);
 		expect(policy.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
 		expect(CAMPAIGN_RULES_CATALOG.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
@@ -46,13 +48,14 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 		expect(normalized).toEqual(policy);
 		expect(normalized.catalogVersion).toBe(1);
 		expect(getCampaignRulesPolicySummary(policy)).not.toHaveProperty("inventory");
-		expect(getPublicCampaignRulesCatalog().catalogVersion).toBe(1);
+		// Unified catalog 2 (with peer targeting) is always offered; the stash rule only where the Hub supports it.
+		expect(getPublicCampaignRulesCatalog().catalogVersion).toBe(2);
 		expect(getPublicCampaignRulesCatalog().rules.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
 	});
 
 	it("adds the inventory rule only through the explicit compatible catalog-2 path", () => {
 		expect(CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION).toBe(2);
-		const catalog = getPublicCampaignRulesCatalog({catalogVersion: 2});
+		const catalog = getPublicCampaignRulesCatalog({isStashSelfServiceWithdrawalsAvailable: true});
 		expect(catalog.catalogVersion).toBe(2);
 		const definition = catalog.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
 		expect(definition).toEqual(expect.objectContaining({
@@ -71,6 +74,42 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: disabled})).toEqual({selfServiceWithdrawals: false});
 	});
 
+	it("shares one catalog 2 with peer targeting: either non-default rule stamps it and defaults are never stored", () => {
+		const peerOff = createDefaultCampaignRulesPolicy();
+		peerOff.catalogVersion = 2;
+		peerOff.rules.push({id: CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+		const read = policy => ({
+			stash: getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: policy}).selfServiceWithdrawals,
+			peer: isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: policy}),
+		});
+
+		const both = normalizeCampaignRulesPolicy(withCampaignStashWithdrawalPolicy(peerOff, {enabled: true}));
+		expect(both.catalogVersion).toBe(2);
+		expect(read(both)).toEqual({stash: true, peer: false});
+		const peerOnly = normalizeCampaignRulesPolicy(withCampaignStashWithdrawalPolicy(peerOff, {enabled: false}));
+		expect(peerOnly.catalogVersion).toBe(2);
+		expect(peerOnly.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		expect(read(peerOnly)).toEqual({stash: false, peer: false});
+		expect(getCampaignRulesPolicySummary(peerOnly).inventory).toEqual({selfServiceWithdrawals: false});
+		const stashOnly = normalizeCampaignRulesPolicy(getCatalogTwoPolicy(true));
+		expect(stashOnly.rules.map(rule => rule.id)).not.toContain(CAMPAIGN_PEER_TARGETING_RULE_ID);
+		expect(read(stashOnly)).toEqual({stash: true, peer: true});
+		expect(read(createDefaultCampaignRulesPolicy())).toEqual({stash: false, peer: true});
+
+		expect(diffCampaignRulesPolicies({before: both, after: peerOnly})).toEqual([
+			expect.objectContaining({ruleId: CAMPAIGN_STASH_SELF_SERVICE_RULE_ID, before: "On", after: "Off"}),
+		]);
+		expect(diffCampaignRulesPolicies({before: both, after: stashOnly})).toEqual([
+			expect.objectContaining({ruleId: CAMPAIGN_PEER_TARGETING_RULE_ID, before: "Off", after: "On"}),
+		]);
+		const explicitPeerOn = structuredClone(peerOff);
+		explicitPeerOn.rules = [
+			...explicitPeerOn.rules.filter(rule => rule.id !== CAMPAIGN_PEER_TARGETING_RULE_ID),
+			{id: CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: true}},
+		];
+		expect(canonicalizeCampaignRulesPolicyCatalog(explicitPeerOn)).toEqual(createDefaultCampaignRulesPolicy());
+	});
+
 	it("is independent of the TGTT master and never inherits its value", () => {
 		const policy = getCatalogTwoPolicy(true);
 		policy.rules.find(rule => rule.id === "tgtt.enabled").parameters.enabled = false;
@@ -84,7 +123,7 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 
 	it("treats missing, legacy, catalog-1, malformed and unknown-catalog policies as approval required", () => {
 		const catalogTwoMissing = {...createDefaultCampaignRulesPolicy(), catalogVersion: 2};
-		expect(normalizeCampaignRulesPolicy(catalogTwoMissing).catalogVersion).toBe(2);
+		expect(normalizeCampaignRulesPolicy(catalogTwoMissing).catalogVersion).toBe(1);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: catalogTwoMissing}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 2, rules: createDefaultCampaignRulesPolicy()}).selfServiceWithdrawals).toBe(false);
 		expect(getCampaignStashWithdrawalPolicy({schemaVersion: 1, rules: {enableTgtt: true}}).selfServiceWithdrawals).toBe(false);
@@ -96,7 +135,7 @@ describe("ADR 0021 stash withdrawal campaign policy", () => {
 
 	it("rejects the inventory rule in catalog 1 and every unknown catalog", () => {
 		const catalogOneWithInventory = {...getCatalogTwoPolicy(true), catalogVersion: 1};
-		expectPolicyError(() => normalizeCampaignRulesPolicy(catalogOneWithInventory), "RULES_INVALID");
+		expectPolicyError(() => normalizeCampaignRulesPolicy(catalogOneWithInventory), "RULES_UNKNOWN");
 		catalogOneWithInventory.rules = catalogOneWithInventory.rules.filter(rule => rule.id !== "content.sources.allowed");
 		expectPolicyError(() => normalizeCampaignRulesPolicy(catalogOneWithInventory), "RULES_UNKNOWN");
 		expectPolicyError(() => normalizeCampaignRulesPolicy({...getCatalogTwoPolicy(true), catalogVersion: 3}), "RULES_CATALOG_UNSUPPORTED");

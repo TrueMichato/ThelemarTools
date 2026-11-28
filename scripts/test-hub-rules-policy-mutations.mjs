@@ -331,6 +331,21 @@ async function probeExistingImportOwners ({pImportServer}) {
 	assert.ok(postgresExistingIx >= 0 && postgresExistingIx < postgresFenceIx);
 }
 
+function probePeerTargetingCatalogFence ({rules}) {
+	const policy = rules.createDefaultCampaignRulesPolicy();
+	assert.throws(() => rules.normalizeCampaignRulesPolicy({
+		...policy,
+		catalogVersion: 1,
+		rules: [...policy.rules, {id: rules.CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}}],
+	}), error => error?.code === "RULES_UNKNOWN");
+}
+
+function probePeerTargetingFailClosed ({rules}) {
+	assert.equal(rules.isCampaignPeerTargetingEnabled({schemaVersion: 2, rules: {schemaVersion: 2, catalogVersion: 99, rules: []}}), false);
+	assert.equal(rules.isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {peerTargeting: false}}), false);
+	assert.equal(rules.isCampaignPeerTargetingEnabled({schemaVersion: 1, rules: {}}), true);
+}
+
 async function probeEvaluatorFailClosed ({rules, evaluator}) {
 	const rulesVersion = {
 		id: "rules-current",
@@ -593,6 +608,36 @@ async function probeOptionalImport ({capabilities}) {
 }
 
 const MUTANTS = [
+	{
+		name: "peer-targeting-catalog-fence-disabled",
+		probe: probePeerTargetingCatalogFence,
+		mutations: {
+			"hub-campaign-rules.js": source => source.replace(
+				"if (!definition || (RULE_MIN_CATALOG_VERSION[selection.id] ?? CAMPAIGN_RULES_LEGACY_CATALOG_VERSION) > policy.catalogVersion) {",
+				"if (!definition) {",
+			),
+		},
+	},
+	{
+		name: "peer-targeting-unreadable-policy-fail-open",
+		probe: probePeerTargetingFailClosed,
+		mutations: {
+			"hub-campaign-rules.js": source => source.replace(
+				"\t} catch {\n\t\treturn false;\n\t}\n\treturn policy.rules.find(rule => rule.id === CAMPAIGN_PEER_TARGETING_RULE_ID)",
+				"\t} catch {\n\t\treturn true;\n\t}\n\treturn policy.rules.find(rule => rule.id === CAMPAIGN_PEER_TARGETING_RULE_ID)",
+			),
+		},
+	},
+	{
+		name: "peer-targeting-legacy-off-ignored",
+		probe: probePeerTargetingFailClosed,
+		mutations: {
+			"hub-campaign-rules.js": source => source.replace(
+				"if (settings[CAMPAIGN_PEER_TARGETING_LEGACY_KEY] === false) {",
+				"if (false) {",
+			),
+		},
+	},
 	{
 		name: "carry-material-settings-digest-disabled",
 		probe: probeCarrySettingsDigest,
