@@ -37,13 +37,15 @@ describe("Hub portable deployment contract", () => {
 		expect(dockerfile).toContain("ARG MIN_PERL_BASE_VERSION=5.36.0-7+deb12u4");
 		expect(dockerfile).toContain("ARG MIN_APT_VERSION=2.6.2");
 		expect(dockerfile).toContain("ARG MIN_PAM_VERSION=1.5.2-6+deb12u3");
-		expect(dockerfile).toContain("apt-get install --yes --no-install-recommends libpcre2-8-0 perl-base \\\n\t\tapt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g");
+		expect(dockerfile).toContain("ARG MIN_ZSTD_VERSION=1.5.4+dfsg2-5+deb12u1");
+		expect(dockerfile).toContain("apt-get install --yes --no-install-recommends libpcre2-8-0 perl-base \\\n\t\tapt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1");
 		expect(dockerfile).toContain("dpkg --compare-versions \"$actual_pcre2\" ge \"$MIN_PCRE2_VERSION\"");
 		expect(dockerfile).toContain("dpkg --compare-versions \"$actual_perl\" ge \"$MIN_PERL_BASE_VERSION\"");
 		expect(dockerfile).toContain("for pkg in apt libapt-pkg6.0; do");
 		expect(dockerfile).toContain("dpkg --compare-versions \"$actual\" ge \"$MIN_APT_VERSION\"");
 		expect(dockerfile).toContain("for pkg in libpam-modules libpam-modules-bin libpam-runtime libpam0g; do");
 		expect(dockerfile).toContain("dpkg --compare-versions \"$actual\" ge \"$MIN_PAM_VERSION\"");
+		expect(dockerfile).toContain("dpkg --compare-versions \"$actual_zstd\" ge \"$MIN_ZSTD_VERSION\"");
 		expect(dockerfile).not.toMatch(/libpcre2-8-0=10\.42-1\+deb12u\d+/);
 		expect(dockerfile).not.toMatch(/apt-get\s+(?:dist-)?upgrade/);
 		expect(dockerfile).toContain("USER 10001:10001");
