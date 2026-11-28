@@ -245,7 +245,7 @@ describe("Campaign Hub fallback qualification runner", () => {
 		});
 		const envText = [
 			"# comment",
-			"HUB_COOKIE_SECRET=not-projected",
+			"HUB_COOKIE_SECRET=not-projected-placeholder",
 			`export HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS="${CAMPAIGN_ID}"`,
 			"HUB_AUTH_PROVIDERS=github,google # inline",
 			"HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS=",
