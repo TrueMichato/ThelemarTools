@@ -4,14 +4,20 @@
 > **Last drilled:** 2026-11-02 (r11f archive; next due by 2026-12-07)
 > **Owner:** Campaign Hub operator
 
-## Next drill: r14 isolated restore drill — step-by-step operator procedure
+## Next drill: r14b isolated restore drill — step-by-step operator procedure
 
-> **Start here once r14 is deployed.** This procedure assumes `hub-staging-2026-11-27-r14`
-> (`33059ad4bf031d910f9e758fc16f8f2e8a116bac`) has been promoted with `release.sh` and is the running release,
-> so r13 is its preserved previous release. If r14 is not deployed yet, do not start: step 1 will not find an
-> r14 release record. Ask the developer. The registry keeps the `hub-staging-2026-11-27-r13` target (r12
+> **Start here once r14b is deployed.** This procedure assumes `hub-staging-2026-11-28-r14b`
+> (`4883bde0a79fa3afa72a386f9df0136d87643923`) has been promoted with `release.sh` and is the running release,
+> so r13 is its preserved previous release. If r14b is not deployed yet, do not start: step 1 will not find an
+> r14b release record. Ask the developer. The registry keeps the `hub-staging-2026-11-27-r13` target (r12
 > preserved) selectable with `RESTORE_DRILL_TARGET=hub-staging-2026-11-27-r13`, and its own procedure is in
 > this file's Git history, but it needs its own pins and review.
+>
+> **r14 is superseded: never pin it.** `hub-staging-2026-11-27-r14` (`33059ad4bf031d910f9e758fc16f8f2e8a116bac`)
+> was never deployed because its BFF image carried a HIGH CVE. r14b is r14 plus the `check-secrets.mjs` fix
+> (`566a5f36e`) and the `server/Dockerfile` `libzstd1` patch (`4883bde0a`): same protocol 6, same migrations
+> `0001`–`0014` and ledger, same `compose.hub.yml`. The registry has no r14 target, and an r14 release record or
+> image must never be captured, pinned or drilled.
 
 This section is written for someone who has never run a drill before. Each stage starts with a short
 explanation of what it does and why. Then come numbered steps, each with commands to copy and paste, the
@@ -22,8 +28,8 @@ output you should expect, what to do if a step fails, and what to send back to t
 **The idea.** A backup is only useful if it can be restored. Each night the Hub writes an encrypted database
 archive to `/home/ubuntu/ThelemarTools/.hub-backups/`. A restore drill takes the newest archive and decrypts
 it into a **throwaway, isolated** PostgreSQL 17 container on a private Docker network. It then runs the exact
-deployed application (r14) against that copy and proves real user workflows work. Next it proves the previous
-release (r13) can still read the data, which is the rollback leg, and returns to r14. Finally it deletes
+deployed application (r14b) against that copy and proves real user workflows work. Next it proves the previous
+release (r13) can still read the data, which is the rollback leg, and returns to r14b. Finally it deletes
 everything it created. The live database and the running Hub are never touched: the drill only *reads* the
 archive and *inspects* production containers to prove they did not change.
 
@@ -32,28 +38,29 @@ metric `hub_last_restore_drill_age_seconds` is above `3024000` (35 days). The la
 2026-11-02, so the credit expires about **2026-12-07**. After that, no release can ship until a drill is
 recorded.
 
-**What is being proved.** The target is the deployed release `hub-staging-2026-11-27-r14` at
-`33059ad4bf031d910f9e758fc16f8f2e8a116bac`, with protocol 6 and migrations `0001`–`0014`. r14 added no
-migrations, so its migration ledger is the same as r13's. The rollback leg uses the r13 images that `release.sh`
-preserved when it deployed r14 (`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`) and
-then returns to those exact r14 images.
+**What is being proved.** The target is the deployed release `hub-staging-2026-11-28-r14b` at
+`4883bde0a79fa3afa72a386f9df0136d87643923`, with protocol 6 and migrations `0001`–`0014`. r14b (like r14) added
+no migrations, so its migration ledger is the same as r13's. The rollback leg uses the r13 images that `release.sh`
+preserved when it deployed r14b (`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`) and
+then returns to those exact r14b images.
 
-**The campaign-rules-policy switch.** r14's `compose.hub.yml` passes `HUB_CAMPAIGN_RULES_POLICY_ENABLED` from
-`.env.hub` to the BFF (default `false`); r13's does not, so production r13, and `release.sh`'s rollback to it,
-always runs with the switch off. The drill copies this per leg: the r14 BFF runs with the `.env.hub` value, the
-r13 rollback BFF with `false`, and each leg checks `/api/meta` advertises `campaign.rules_policy.v1` exactly
-when its switch is on.
+**The campaign-rules-policy switch.** r14b's `compose.hub.yml` (unchanged from r14) passes
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED` from `.env.hub` to the BFF (default `false`); r13's does not, so production
+r13, and `release.sh`'s rollback to it, always runs with the switch off. The drill copies this per leg, keyed on
+whether each release's `compose.hub.yml` passes the variable through (not on a tag): the r14b BFF runs with the
+`.env.hub` value, the r13 rollback BFF with `false`, and each leg checks `/api/meta` advertises
+`campaign.rules_policy.v1` exactly when its switch is on.
 
 **No release is needed.** The drill tooling does not ship in a Hub release. It runs from a clean host checkout
-of one reviewed **pin commit**: the drill tooling plus the r14 image-ID pins, fetched from any pushed branch.
-Two programs need code newer than r14: the pre/post-fixture baseline and the private finalizer. Both run in a
+of one reviewed **pin commit**: the drill tooling plus the r14b image-ID pins, fetched from any pushed branch.
+Two programs need code newer than r14b: the pre/post-fixture baseline and the private finalizer. Both run in a
 **never-deployed recovery-driver image** that `recovery-driver.sh build` creates from that same checkout.
 
 **Earlier blockers, now resolved.** The previous version of this section listed four ⛔ blockers:
 
 | Earlier blocker | Now |
 |---|---|
-| A — r14 image pins are `null` in `server/src/restore-drill-targets.json` | Still needs you: an explicit operator step, steps 1–3 below. |
+| A — r14b image pins are `null` in `server/src/restore-drill-targets.json` | Still needs you: an explicit operator step, steps 1–3 below. |
 | B — recovery-driver provenance | Resolved by `deploy/hub/recovery-driver.sh build` / `verify` (step 6). |
 | C — finalizer evidence JSON | Resolved by `./restore-drill.sh finalize` with `deploy/hub/assemble-restore-drill-evidence.py` (step 17). |
 | D — baseline hook | Resolved by `./restore-drill.sh baseline-before` / `baseline-after` (steps 11 and 15). |
@@ -63,7 +70,7 @@ Two programs need code newer than r14: the pre/post-fixture baseline and the pri
 ```mermaid
 flowchart TD
   subgraph prep["Before drill day: no clock running"]
-    S1["1. Capture r14/r13 image IDs<br/>host, read-only"] --> S2["2. Pin commit<br/>developer, Mac"] --> S3["3. Push pin branch"]
+    S1["1. Capture r14b/r13 image IDs<br/>host, read-only"] --> S2["2. Pin commit<br/>developer, Mac"] --> S3["3. Push pin branch"]
     S3 --> S4["4. Mac Playwright checkout"]
     S3 --> S5["5. Host pin checkout"] --> S6["6. Build + verify recovery driver"] --> S7["7. target + readiness check"]
   end
@@ -87,7 +94,7 @@ The `restore-drill.sh` phases, in the exact order the script's dispatcher and us
 Two more script entry points come after these. First, `record-restore-drill.sh <drill-id>` (a separate
 script) writes the production row. Then `./restore-drill.sh monitor` checks the metric. `status` and
 `safe-failure <phase> <code>` can be used at any time. `mw-expose`/`mw-close` exist only for `0009` archives
-and are **refused for r14**: skip them.
+and are **refused for r14b**: skip them.
 
 ### Roles, authorization and absolute rules
 
@@ -131,7 +138,7 @@ Never:
 - **Tooling.** The pin commit must contain this branch's reviewed drill tooling: `restore-drill.sh`,
   `recovery-driver.sh`, `record-restore-drill.sh`, `assemble-restore-drill-evidence.py`, the baseline and
   finalizer scripts and the registry. Its local Docker rehearsal must have passed.
-- **Host.** r14 is the running release, recorded by `release.sh` as succeeded with `dry_run=false`.
+- **Host.** r14b is the running release, recorded by `release.sh` as succeeded with `dry_run=false`.
   `.env.hub` is mode 0600 and contains `HUB_BACKUP_ENCRYPTION_KEY`, `HUB_METRICS_TOKEN`, `HUB_PUBLIC_DOMAIN`
   and (for step 18) `HUB_OPERATIONS_DB_PASSWORD`. Ports 8443 and 55439 are free. Root disk is below 85%.
 - **Mac.** Port 8443 is free. Node/npm work. You can `ssh ubuntu@<oracle-host>`.
@@ -140,7 +147,7 @@ Never:
 
 ### Part 1 — before drill day (no clock running)
 
-#### Step 1 — ⛔ Operator step A: capture the r14 (and r13) image IDs · operator · host · 🟢 read-only
+#### Step 1 — ⛔ Operator step A: capture the r14b (and r13) image IDs · operator · host · 🟢 read-only
 
 *Why:* the drill must use exactly the images that are running now, and the repository cannot know their Docker
 IDs: they exist only on the host. You read them from three independent places and accept them only if all
@@ -157,8 +164,8 @@ release state and Docker metadata, and prints only image IDs, tags and commit SH
 
 ```bash
 bash <<'CAPTURE'
-TAG=hub-staging-2026-11-27-r14
-R14=33059ad4bf031d910f9e758fc16f8f2e8a116bac
+TAG=hub-staging-2026-11-28-r14b
+R14B=4883bde0a79fa3afa72a386f9df0136d87643923
 R13=f5ea711ab1a6645090e6bb431e785ce95d1475f5
 img_id () { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || echo "<not-on-host>"; }
 img_rev () { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null || echo "<not-on-host>"; }
@@ -186,41 +193,41 @@ for d in "$HOME"/.local/state/thelemar-hub/releases/*-"$TAG"-*; do
   echo "r13_bff_ref_resolves_to=$(img_id "$(v previous_image_2_preservation_ref)")"
   echo "r13_static_ref_resolves_to=$(img_id "$(v previous_image_3_preservation_ref)")"
   echo "r13_bff_revision_label=$(img_rev "$PB")"
-  r14=ACCEPT
-  [ "$(stat -c %a "$s")" = 600 ] || r14=REJECT
-  [ "$(v requested_tag)" = "$TAG" ] && [ "$(v target_sha)" = "$R14" ] || r14=REJECT
-  [[ "$B" =~ $hex ]] && [[ "$S" =~ $hex ]] || r14=REJECT
-  [ "$B" = "$(v deployed_bff_image_id)" ] && [ "$B" = "$RB" ] && [ "$(img_id "$B")" = "$B" ] || r14=REJECT
-  [ "$S" = "$(v deployed_static_image_id)" ] && [ "$S" = "$RS" ] && [ "$(img_id "$S")" = "$S" ] || r14=REJECT
-  [ "$(img_rev "$B")" = "$R14" ] || r14=REJECT
+  r14b=ACCEPT
+  [ "$(stat -c %a "$s")" = 600 ] || r14b=REJECT
+  [ "$(v requested_tag)" = "$TAG" ] && [ "$(v target_sha)" = "$R14B" ] || r14b=REJECT
+  [[ "$B" =~ $hex ]] && [[ "$S" =~ $hex ]] || r14b=REJECT
+  [ "$B" = "$(v deployed_bff_image_id)" ] && [ "$B" = "$RB" ] && [ "$(img_id "$B")" = "$B" ] || r14b=REJECT
+  [ "$S" = "$(v deployed_static_image_id)" ] && [ "$S" = "$RS" ] && [ "$(img_id "$S")" = "$S" ] || r14b=REJECT
+  [ "$(img_rev "$B")" = "$R14B" ] || r14b=REJECT
   r13=ACCEPT
   [ "$(v previous_sha)" = "$R13" ] && [ "$(v previous_images_preserved)" = true ] || r13=REJECT
   [[ "$PB" =~ $hex ]] && [[ "$PS" =~ $hex ]] || r13=REJECT
   [ "$(img_id "$(v previous_image_2_preservation_ref)")" = "$PB" ] && [ "$(img_id "$(v previous_image_3_preservation_ref)")" = "$PS" ] || r13=REJECT
   [ "$(img_rev "$PB")" = "$R13" ] || r13=REJECT
-  echo "VERDICT r14_pins=$r14 r13_rollback_images=$r13"
+  echo "VERDICT r14b_pins=$r14b r13_rollback_images=$r13"
 done
 echo "qualifying_release_dirs=$n (must be 1)"
 CAPTURE
 ```
 
-*Expected output.* One `== release_dir=…-hub-staging-2026-11-27-r14-…` block with these values:
+*Expected output.* One `== release_dir=…-hub-staging-2026-11-28-r14b-…` block with these values:
 
-- `state_mode=600`, `status=succeeded`, `dry_run=false`, `requested_tag=hub-staging-2026-11-27-r14`;
-- `target_sha=33059ad4bf031d910f9e758fc16f8f2e8a116bac`;
+- `state_mode=600`, `status=succeeded`, `dry_run=false`, `requested_tag=hub-staging-2026-11-28-r14b`;
+- `target_sha=4883bde0a79fa3afa72a386f9df0136d87643923`;
 - every image field is a `sha256:` followed by 64 hex characters.
 
 The last two lines must be:
 
 ```text
-VERDICT r14_pins=ACCEPT r13_rollback_images=ACCEPT
+VERDICT r14b_pins=ACCEPT r13_rollback_images=ACCEPT
 qualifying_release_dirs=1 (must be 1)
 ```
 
 The verdict is only a convenience. These are the rules it applies:
 
-- **r14 pins.** `candidate_image_2` = `deployed_bff_image_id` = `running_bff_image`. `candidate_image_3` =
-  `deployed_static_image_id` = `running_static_image`. `bff_revision_label` = the r14 SHA. The static image
+- **r14b pins.** `candidate_image_2` = `deployed_bff_image_id` = `running_bff_image`. `candidate_image_3` =
+  `deployed_static_image_id` = `running_static_image`. `bff_revision_label` = the r14b SHA. The static image
   carries no revision label, so only the BFF label is checked.
 - **r13 images.** `previous_sha` = the r13 SHA and `previous_images_preserved=true`. Both preservation refs
   resolve to `previous_image_2_id` / `previous_image_3_id`, and `r13_bff_revision_label` = the r13 SHA.
@@ -229,32 +236,32 @@ The verdict is only a convenience. These are the rules it applies:
 
 *If this fails:*
 
-- **`r14_pins=REJECT`, or `qualifying_release_dirs` ≠ 1.** STOP. Do not pick an image yourself. Send the
+- **`r14b_pins=REJECT`, or `qualifying_release_dirs` ≠ 1.** STOP. Do not pick an image yourself. Send the
   output; it means the running service and the release record disagree, which needs investigation first.
 - **`running_bff_image` shows two IDs, or is empty.** The Hub is not running exactly one BFF. STOP and send
   the output.
-- **`r13_rollback_images=REJECT`.** You can pin r14 and run steps 2–7, but the drill can **not** be credited:
+- **`r13_rollback_images=REJECT`.** You can pin r14b and run steps 2–7, but the drill can **not** be credited:
   `preflight` will only WARN, and the `rollback` phase will STOP. Send the output; the developer decides
   before any drill is started.
 - **`<not-on-host>` anywhere.** Treat it as a REJECT for that release.
 
 The same checks are explained in prose under
-[Capture the r14 image IDs (read-only)](#capture-the-r14-image-ids-read-only).
+[Capture the r14b image IDs (read-only)](#capture-the-r14b-image-ids-read-only).
 
 #### Step 2 — Land the pin commit · developer (or agent) · Mac · repository only
 
 *Why:* every consumer reads image IDs only from the reviewed registry: `restore-drill.sh`, the baseline and
-the finalizer. An unreviewed value can never get in. Until the r14 IDs are pinned, all of them STOP with
-`Restore drill target hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin; capture it read-only (see
+the finalizer. An unreviewed value can never get in. Until the r14b IDs are pinned, all of them STOP with
+`Restore drill target hub-staging-2026-11-28-r14b has no reviewed BFF image ID pin; capture it read-only (see
 backup-restore.md) and land a reviewed commit.`
 
-On a branch that contains the reviewed drill tooling, edit the `hub-staging-2026-11-27-r14` entry in
+On a branch that contains the reviewed drill tooling, edit the `hub-staging-2026-11-28-r14b` entry in
 `server/src/restore-drill-targets.json`. Change only these four fields, each set to the exact `sha256:…`
 value from step 1:
 
 ```jsonc
 {
-  "releaseTag": "hub-staging-2026-11-27-r14",
+  "releaseTag": "hub-staging-2026-11-28-r14b",
   // … releaseSourceSha, protocolVersion, migrations and ledger unchanged …
   "bffImageId": "<candidate_image_2 from step 1>",
   "staticImageId": "<candidate_image_3 from step 1>",
@@ -268,22 +275,22 @@ value from step 1:
 }
 ```
 
-The r14 pair is required. The r13 pair is optional but recommended when step 1 printed
+The r14b pair is required. The r13 pair is optional but recommended when step 1 printed
 `r13_rollback_images=ACCEPT`:
 
 - **Pinned:** `preflight` uses the reviewed r13 IDs. It still checks that they are on the host and carry the
   r13 label.
 - **Left `null`:** `preflight` falls back to the `release.sh` preserved-image record in `state.tsv`.
 
-The finalizer needs only the r14 pair.
+The finalizer needs only the r14b pair.
 
-In the same commit, update the tests that assert r14 fails closed while unpinned:
+In the same commit, update the tests that assert r14b fails closed while unpinned:
 
-- `test/jest/hub/HubRestoreDrillScript.test.js`: "defaults to the reviewed r14 registry target (r13
+- `test/jest/hub/HubRestoreDrillScript.test.js`: "defaults to the reviewed r14b registry target (r13
   preserved) and fails closed while its image IDs are unpinned";
-- `test/jest/hub/HubRecoveryEvidence.test.js`: the `getR14Evidence()` "no reviewed BFF image ID pin"
-  expectation, and the r14 `bffImageId: null` / `staticImageId: null` assertions in "defaults new drills to
-  r14 (r13 preserved), keeps r13 selectable and legacy evidence pinned to r11f".
+- `test/jest/hub/HubRecoveryEvidence.test.js`: the `getR14bEvidence()` "no reviewed BFF image ID pin"
+  expectation, and the r14b `bffImageId: null` / `staticImageId: null` assertions in "defaults new drills to
+  r14b (r13 preserved), keeps r13 selectable and legacy evidence pinned to r11f".
 
 Replace those assertions with assertions that the pinned target is accepted. Do not delete the fail-closed
 coverage: keep it for another unpinned or fixture target. Then run:
@@ -296,8 +303,8 @@ npm run test:hub
 *Expected:* the tests pass, and `target` prints:
 
 ```text
-[drill HH:MM:SSZ] restore drill target hub-staging-2026-11-27-r14 (r14) from …/server/src/restore-drill-targets.json (sha256 …)
-  ok   source 33059ad4bf031d910f9e758fc16f8f2e8a116bac, protocol 6, migrations 0001..0014
+[drill HH:MM:SSZ] restore drill target hub-staging-2026-11-28-r14b (r14b) from …/server/src/restore-drill-targets.json (sha256 …)
+  ok   source 4883bde0a79fa3afa72a386f9df0136d87643923, protocol 6, migrations 0001..0014
   ok   migration ledger sha256 a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618
   ok   BFF image sha256:…; static image sha256:…
   ok   previous release hub-staging-2026-11-27-r13 (f5ea711ab1a6645090e6bb431e785ce95d1475f5): BFF sha256:…, static sha256:…
@@ -316,7 +323,7 @@ lowercase hex characters. Fix the JSON. Never work around it with environment va
 from it.
 
 ```bash
-git push origin HEAD:<PIN_BRANCH>      # <PIN_BRANCH>: a new branch name, e.g. hub-restore-drill-r14-pins
+git push origin HEAD:<PIN_BRANCH>      # <PIN_BRANCH>: a new branch name, e.g. hub-restore-drill-r14b-pins
 git rev-parse HEAD                      # this is <PIN_SHA>
 ```
 
@@ -324,16 +331,16 @@ git rev-parse HEAD                      # this is <PIN_SHA>
 
 #### Step 4 — Prepare the Mac Playwright checkout · operator · Mac · 🟢
 
-*Why:* during the drill, your Mac runs the r14 browser tests against the drill copy through an SSH tunnel. The
-tests must come from a clean checkout of exactly r14, not of the pin commit. Installing them takes a while,
+*Why:* during the drill, your Mac runs the r14b browser tests against the drill copy through an SSH tunnel. The
+tests must come from a clean checkout of exactly r14b, not of the pin commit. Installing them takes a while,
 so do it now rather than with the clock running.
 
 ```bash
-git clone https://github.com/TrueMichato/ThelemarTools.git ~/thelemar-r14-playwright
-cd ~/thelemar-r14-playwright
-git checkout --detach 33059ad4bf031d910f9e758fc16f8f2e8a116bac
+git clone https://github.com/TrueMichato/ThelemarTools.git ~/thelemar-r14b-playwright
+cd ~/thelemar-r14b-playwright
+git checkout --detach 4883bde0a79fa3afa72a386f9df0136d87643923
 npm ci && npx playwright install chromium
-git rev-parse HEAD                                 # 33059ad4bf031d910f9e758fc16f8f2e8a116bac
+git rev-parse HEAD                                 # 4883bde0a79fa3afa72a386f9df0136d87643923
 git status --porcelain --untracked-files=all       # must print nothing
 ```
 
@@ -477,7 +484,7 @@ How to read the output:
 *before* creating anything:
 
 - the pins and the verified recovery driver;
-- the r14 release record and images;
+- the r14b release record and images;
 - the r13 preserved images;
 - the production database network;
 - PostgreSQL 17.6 and the caddy image;
@@ -500,7 +507,7 @@ export DRILL_OPERATOR="<your name or handle>"     # 1-100 chars: letters, digits
   within 4 h of it.
 - Then a series of `ok` lines, including:
   - `recovery driver sha256:… (never deployed; source <PIN_SHA>) verified …`;
-  - `released r14 images present …`;
+  - `released r14b images present …`;
   - `previous r13 images from the release.sh preserved-image record …` (only when r13 is not pinned in
     the registry);
   - `preserved prior r13 BFF/static present (BFF label f5ea711…)`;
@@ -508,7 +515,7 @@ export DRILL_OPERATOR="<your name or handle>"     # 1-100 chars: letters, digits
   - `archive sha256 …`.
 - Six `  env  KEY=value` lines for non-secret rollout settings: campaign ID lists, provider names and
   `HUB_CAMPAIGN_RULES_POLICY_ENABLED`.
-- `ok r14 BFF legs: HUB_CAMPAIGN_RULES_POLICY_ENABLED=<true|false> (as its compose.hub.yml runs it with …/.env.hub)`
+- `ok r14b BFF legs: HUB_CAMPAIGN_RULES_POLICY_ENABLED=<true|false> (as its compose.hub.yml runs it with …/.env.hub)`
   (`false` when `.env.hub` does not set it to exactly `true`) and
   `ok r13 rollback leg: HUB_CAMPAIGN_RULES_POLICY_ENABLED=false (as its compose.hub.yml runs it)`.
 - Last line: `[drill …] drill id <drill-id> (state: /home/ubuntu/.local/state/thelemar-hub/restore-drill/<drill-id>). Next: ./restore-drill.sh import`.
@@ -531,7 +538,7 @@ export DRILL_OPERATOR="<your name or handle>"     # 1-100 chars: letters, digits
 
 *Why:* this creates an **internal** Docker network `hub-restore-<drill-id>`, which has no route out. On it, it
 creates an empty PostgreSQL 17.6 container `hub-restore-db-<drill-id>` (1 CPU, 768 MiB) with drill-only
-credentials, then decrypts and restores the archive into it using the r14 operations image. Production is not
+credentials, then decrypts and restores the archive into it using the r14b operations image. Production is not
 involved.
 
 ```bash
@@ -558,15 +565,15 @@ Then go to cleanup (step 16).
 
 #### Step 10 — `validate` · operator · host · 🟠
 
-*Why:* this proves the restored copy is structurally sound and that the exact r14 application can serve it.
+*Why:* this proves the restored copy is structurally sound and that the exact r14b application can serve it.
 It checks:
 
 - the migration ledger is `0001`–`0014` with nothing pending;
 - every constraint is validated, and per-table row counts (aggregate numbers only);
 - platform operator and `0009` invariants hold;
 - the released migrate and grant jobs work;
-- the r14 BFF/static start ready, connected as `hub_runtime`, with test authentication **off**;
-- `/api/meta` advertises `campaign.rules_policy.v1` exactly as production r14 does (the `.env.hub` switch).
+- the r14b BFF/static start ready, connected as `hub_runtime`, with test authentication **off**;
+- `/api/meta` advertises `campaign.rules_policy.v1` exactly as production r14b does (the `.env.hub` switch).
 
 ```bash
 ./restore-drill.sh validate
@@ -604,8 +611,8 @@ restored identities to make it pass.
 
 *Why:* the browser tests need a way to sign in without real OAuth. `harness` does four things:
 
-- builds a test-only image `hub-restore-testbff:<drill-id>` that is the exact r14 BFF layers plus the test
-  server, and checks those layers and the r14 revision label;
+- builds a test-only image `hub-restore-testbff:<drill-id>` that is the exact r14b BFF layers plus the test
+  server, and checks those layers and the r14b revision label;
 - starts it with a random test-auth secret saved to `…/<drill-id>/test-auth.secret` (0600);
 - proves the test login works **only** on this test image;
 - prints the commands for your Mac.
@@ -614,9 +621,9 @@ restored identities to make it pass.
 ./restore-drill.sh harness
 ```
 
-*Expected:* `ok test image … = exact r14 BFF layers + test-server.mjs`, then `ok test authentication works on
+*Expected:* `ok test image … = exact r14b BFF layers + test-server.mjs`, then `ok test authentication works on
 the test image only`. Next comes a block starting `Next, on the operator's Mac (never on Oracle), from a CLEAN
-checkout of 33059ad4bf031d910f9e758fc16f8f2e8a116bac:`. Copy the commands **from your terminal**, not from
+checkout of 4883bde0a79fa3afa72a386f9df0136d87643923:`. Copy the commands **from your terminal**, not from
 this page: they contain your real drill directory and SSH target.
 
 *If this fails:* run `./restore-drill.sh safe-failure test-harness TEST_HARNESS_START_FAILED`, then go to
@@ -646,7 +653,7 @@ lsof -nP -iTCP:8443 -sTCP:LISTEN     # must print nothing
 ssh -N -L 8443:127.0.0.1:8443 ubuntu@<oracle-host>
 ```
 
-**Terminal B**, in `~/thelemar-r14-playwright`: paste the three lines printed by `harness`. With the
+**Terminal B**, in `~/thelemar-r14b-playwright`: paste the three lines printed by `harness`. With the
 defaults they look like this:
 
 ```bash
@@ -682,12 +689,12 @@ The secret goes straight into an environment variable and is never shown. Do not
 
 *Why:* this proves you could roll back to r13 after restoring this data. It works in four stages:
 
-1. Writes a probe campaign and character through the r14 test BFF, then reads them back.
+1. Writes a probe campaign and character through the r14b test BFF, then reads them back.
 2. Stops and removes the test BFF, so the test-auth image never serves again.
 3. Starts the **exact preserved r13** BFF/static with the campaign-rules-policy switch off, as production r13
    runs. It checks `/api/meta` does not advertise `campaign.rules_policy.v1`, reads the probe data as an
    authenticated user, and confirms the schema stayed at `0014`.
-4. Returns to the **exact r14** images.
+4. Returns to the **exact r14b** images.
 
 ```bash
 ./restore-drill.sh rollback
@@ -706,14 +713,14 @@ The secret goes straight into an environment variable and is never shown. Do not
   value: report it.
 - **`… advertises campaign.rules_policy.v1=…, but production runs it with …`.** A leg is not running as
   production would. Report it.
-- **Anything about returning to r14.** Run `./restore-drill.sh safe-failure exact-release-return
+- **Anything about returning to r14b.** Run `./restore-drill.sh safe-failure exact-release-return
   EXACT_RELEASE_RETURN_FAILED`.
 
 In both cases go to cleanup afterwards.
 
 #### Step 15 — `baseline-after` · operator · host · 🟠
 
-*Why:* this is the second snapshot, taken on the exact r14 application after all test writes. The finalizer
+*Why:* this is the second snapshot, taken on the exact r14b application after all test writes. The finalizer
 compares it with the first to prove the fixtures appeared only where expected and constraints stayed
 validated. It must run after `rollback` and **before** `cleanup`, because cleanup deletes the database.
 
@@ -921,7 +928,7 @@ attempt is a fresh `preflight` with a new T0.
 
 Stop, do not continue, and report if any of these happen:
 
-- step 1 shows anything but `VERDICT r14_pins=ACCEPT r13_rollback_images=ACCEPT` and
+- step 1 shows anything but `VERDICT r14b_pins=ACCEPT r13_rollback_images=ACCEPT` and
   `qualifying_release_dirs=1`;
 - any `STOP:` line, from any script;
 - `preflight` WARNs that the r13 rollback images are missing or unknown, or that earlier drill containers
@@ -994,25 +1001,29 @@ operator script, `restore-drill-baseline.mjs`, and `finalize-restore-drill.mjs` 
 `releaseTag` in the evidence for the finalizer) and stop on an unknown tag. Evidence without `releaseTag` is the historical r11f record and is
 validated against the r11f entry exactly as before.
 
-The default target is `hub-staging-2026-11-27-r14` (`33059ad4bf031d910f9e758fc16f8f2e8a116bac`, protocol 6,
+The default target is `hub-staging-2026-11-28-r14b` (`4883bde0a79fa3afa72a386f9df0136d87643923`, protocol 6,
 migrations `0001`-`0014`; ledger SHA-256 pinned from the migration files and re-derived by a unit test). Its
 BFF/static image IDs exist only on the Oracle host, so the registry leaves them `null` and every consumer fails
 closed: `./restore-drill.sh target`, `preflight`, the baseline, and the finalizer stop with
-`Restore drill target hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin; capture it read-only (see
+`Restore drill target hub-staging-2026-11-28-r14b has no reviewed BFF image ID pin; capture it read-only (see
 backup-restore.md) and land a reviewed commit.` Never type an image ID into an environment variable to get
 past this: an environment value may only restate a reviewed pin.
 
 The previous default, `hub-staging-2026-11-27-r13` (`f5ea711ab1a6645090e6bb431e785ce95d1475f5`, r12
 preserved, same ledger), stays in the registry, unpinned and failing closed in the same way. It is selectable
-with `RESTORE_DRILL_TARGET=hub-staging-2026-11-27-r13` only if r14 is not the running release on drill day.
+with `RESTORE_DRILL_TARGET=hub-staging-2026-11-27-r13` only if r14b is not the running release on drill day.
 That would need its own read-only capture and reviewed pin commit.
 
-#### Capture the r14 image IDs (read-only)
+`hub-staging-2026-11-27-r14` (`33059ad4bf031d910f9e758fc16f8f2e8a116bac`) is **not** a target: it was superseded by
+r14b before deployment (HIGH CVE in its BFF image), so the registry dropped it and every consumer stops with
+`Unknown restore drill target`. Never re-add or pin it.
+
+#### Capture the r14b image IDs (read-only)
 
 On the Oracle host, as `ubuntu`. These commands only read release state and Docker metadata:
 
 ```bash
-release_dir="$(ls -d "$HOME"/.local/state/thelemar-hub/releases/*-hub-staging-2026-11-27-r14-*)"
+release_dir="$(ls -d "$HOME"/.local/state/thelemar-hub/releases/*-hub-staging-2026-11-28-r14b-*)"
 # exactly one directory; its state must say status=succeeded, dry_run=false
 awk -F '\t' '$1 ~ /^(status|dry_run|requested_tag|target_sha|candidate_image_[23]|deployed_(bff|static)_image_id)$/ ||
   $1 ~ /^previous_(sha|tag|image_[23]_id|image_[23]_preservation_ref|images_preserved)$/' "$release_dir/state.tsv"
@@ -1025,10 +1036,10 @@ docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainer
   "<candidate_image_2 from state.tsv>"
 ```
 
-Accept the values only if: `status=succeeded`, `dry_run=false`, `requested_tag=hub-staging-2026-11-27-r14`,
-`target_sha=33059ad4bf031d910f9e758fc16f8f2e8a116bac`; `candidate_image_2` equals `deployed_bff_image_id` and the
+Accept the values only if: `status=succeeded`, `dry_run=false`, `requested_tag=hub-staging-2026-11-28-r14b`,
+`target_sha=4883bde0a79fa3afa72a386f9df0136d87643923`; `candidate_image_2` equals `deployed_bff_image_id` and the
 running `bff` image; `candidate_image_3` equals `deployed_static_image_id` and the running `static` image; and the
-BFF revision label is exactly `33059ad4bf031d910f9e758fc16f8f2e8a116bac` (the static image carries no revision
+BFF revision label is exactly `4883bde0a79fa3afa72a386f9df0136d87643923` (the static image carries no revision
 label). Anything else is a stop: report it, do not choose an image. The `previous_*` rows identify the preserved
 r13 (`f5ea711ab1a6645090e6bb431e785ce95d1475f5`) images that the rollback leg uses; they may also be pinned in
 the same reviewed commit as the r13 `previousRelease` entry, otherwise the script accepts only that
@@ -1042,17 +1053,17 @@ reviewed`.
 #### Where the pins must be present before T0
 
 - `restore-drill.sh` reads the registry next to it, so run it from a clean checkout of the reviewed pin commit
-  (the r14 release tree carries an older copy of both, whose registry has no r14 target).
+  (the r14b release tree carries an older copy of both, whose registry has no r14b target).
 - `restore-drill-baseline.mjs` and `finalize-restore-drill.mjs` do not run from the deployed release. They run
   from the never-deployed recovery-driver operations image described under
   [Prepare exact-version application inputs](#prepare-exact-version-application-inputs-before-t0), and the
   finalizer requires `evidenceFinalizerSourceSha` and `evidenceFinalizerImageId` to equal that image's source
-  SHA and ID. The r14 release's own operations image carries that older registry (no r14 target) and cannot
-  baseline or finalize an r14 drill. No new Hub release is needed, but before T0 build the recovery-driver
+  SHA and ID. The r14b release's own operations image carries that older registry (no r14b target) and cannot
+  baseline or finalize an r14b drill. No new Hub release is needed, but before T0 build the recovery-driver
   image from the reviewed pin commit (or a reviewed descendant) and give it a fresh mode-0600 never-deployed manifest with reviewed
   driver qualification evidence. Otherwise the drill cannot be finalized inside its four-hour RTO.
 - `mw-expose`/`mw-close` measure the `0010`-`0014` migration window on a `0009` copy. They refuse every target
-  that restores a later archive, including r14.
+  that restores a later archive, including r14b.
 
 ### Define the clocks before touching the archive
 
@@ -1083,7 +1094,7 @@ in the private summary and optional operational evidence details.
 
 The subsections from here through [Prove the restored service](#prove-the-restored-service) record the procedure
 used for the exact r11f drill credited on 2026-11-02 (`hub-staging-2026-10-12-r11f`, protocol 5, migrations
-`0001`-`0009`). They are kept for the record and remain valid only for that registry target. For r14 (and r13), take every identity from the registry entry above, not
+`0001`-`0009`). They are kept for the record and remain valid only for that registry target. For r14b (and r13), take every identity from the registry entry above, not
 from the r11f constants below.
 
 ### Prepare exact-version application inputs before T0
