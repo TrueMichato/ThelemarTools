@@ -148,8 +148,12 @@ Disabling the switch does not revert a campaign whose active rules version is sc
 If those campaigns must stay usable with the switch off, a DM must activate an earlier schema-v1 rules version
 while the switch is still on, through the policy activation flow, before you disable it.
 
-Rollback interacts with the switch as follows. No schema change is involved: schema-v2 policy documents use the
-same schema and catalog versions in r13, fallback B and r14, and r14 adds no migration.
+Rollback interacts with the switch as follows. No schema change is involved: r14 adds no migration, and
+catalog-1 schema-v2 policy documents are shared by r13, fallback B and r14. r15 adds catalog 2 (DM peer targeting
+Off, stash self-service withdrawals On) and the legacy schema-1 `peerTargeting` key. B and r14 reject both, so an
+active version of that kind makes its campaign unloadable there. Run the
+[pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)
+before rolling r15 back to either.
 
 - **Rollback to a release older than r14.** This includes the deployed r13 (`15027ab1`) and fallback B
   (`hub-fallback-2026-10-30` → `2c03c17a`). Those releases' `compose.hub.yml` does not pass the switch, so the

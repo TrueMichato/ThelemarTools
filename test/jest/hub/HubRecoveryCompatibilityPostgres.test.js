@@ -8,6 +8,13 @@ import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
 import {pGetRecoveryCompatibility} from "../../../server/scripts/check-recovery-compatibility.mjs";
+import {normalizeCampaignRules, normalizeCampaignRulesPolicyForStorage} from "../../../server/src/campaign-content.js";
+import {
+	CAMPAIGN_PEER_TARGETING_RULE_ID,
+	CAMPAIGN_RULES_CATALOG_VERSION,
+	createDefaultCampaignRulesPolicy,
+	withCampaignStashWithdrawalPolicy,
+} from "../../../js/hub/hub-campaign-rules.js";
 
 const describePostgres = process.env.HUB_TEST_POSTGRES_URL ? describe : describe.skip;
 const checkerScript = fileURLToPath(new URL("../../../server/scripts/check-recovery-compatibility.mjs", import.meta.url));
@@ -16,6 +23,33 @@ function getUnavailableDatabaseUrl (databaseUrl, databaseName) {
 	const unavailableDatabaseUrl = new URL(databaseUrl);
 	unavailableDatabaseUrl.pathname = `/hub_missing_${databaseName}`;
 	return unavailableDatabaseUrl;
+}
+
+// The scan is database-wide, and earlier suites sharing this database may leave campaigns on their own rules
+// policies. Inside the caller's transaction, only the given campaigns keep an active rules version.
+async function pIsolateRulesHistory (client, campaignIds) {
+	await client.query(
+		`UPDATE hub.campaigns SET active_rules_version_id = NULL WHERE NOT (id = ANY($1::uuid[]))`,
+		[campaignIds],
+	);
+}
+
+async function pInsertRulesVersion (client, {campaignId, rules, isActivate = false}) {
+	const inserted = await client.query(`
+		INSERT INTO hub.rules_versions (id, campaign_id, version, schema_version, rules)
+		VALUES (
+			gen_random_uuid(), $1,
+			COALESCE((SELECT max(version) + 1 FROM hub.rules_versions WHERE campaign_id = $1), 1),
+			$2, $3::jsonb
+		)
+		RETURNING id
+	`, [campaignId, rules.schemaVersion ?? 1, JSON.stringify(rules)]);
+	if (isActivate) {
+		await client.query(
+			`UPDATE hub.campaigns SET active_rules_version_id = $2 WHERE id = $1`,
+			[campaignId, inserted.rows[0].id],
+		);
+	}
 }
 
 function acquiredLayOnHandsData (level = 3) {
@@ -205,14 +239,6 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 			feature_uid: featureUid,
 		}))));
 
-		const compatible = await pGetRecoveryCompatibility(pool);
-		expect(compatible).toMatchObject({
-			target: "qualified-full-workflow-fallback",
-			compatible: true,
-			blockers: [],
-			diagnostics: {unsupportedSingularOperationCount: 0},
-		});
-
 		const sourceCost = (await pool.query(
 			`SELECT source_cost FROM hub.semantic_operations WHERE id = $1`,
 			[operationIds[0]],
@@ -220,6 +246,15 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 		const client = await pool.connect();
 		try {
 			await client.query("BEGIN");
+			await pIsolateRulesHistory(client, [campaign.id]);
+			const compatible = await pGetRecoveryCompatibility(client);
+			expect(compatible).toMatchObject({
+				target: "qualified-full-workflow-fallback",
+				compatible: true,
+				blockers: [],
+				diagnostics: {unsupportedSingularOperationCount: 0},
+			});
+
 			await client.query("SAVEPOINT unsupported_template");
 			const unsupported = await client.query(`
 				INSERT INTO hub.semantic_operations
@@ -353,6 +388,99 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 		expect(queryFailure.status).not.toBe(0);
 		expect(queryFailure.stdout).toBe("");
 		expect(queryFailure.stderr).toContain("RECOVERY_COMPATIBILITY_QUERY_FAILED");
+	});
+
+	it("blocks recovery on active catalog-2 or legacy peerTargeting rules and only warns on historical ones", async () => {
+		const pCreateRulesCampaign = async () => (await store.pCreateCampaign({
+			accountId: dm.id,
+			name: `Recovery rules ${crypto.randomUUID()}`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+		const untouched = await pCreateRulesCampaign();
+		const changed = await pCreateRulesCampaign();
+		const republished = await pCreateRulesCampaign();
+
+		// The exact documents r15's storage normalization writes for each switch position.
+		const peerOffPolicy = createDefaultCampaignRulesPolicy();
+		peerOffPolicy.catalogVersion = CAMPAIGN_RULES_CATALOG_VERSION;
+		peerOffPolicy.rules.push({id: CAMPAIGN_PEER_TARGETING_RULE_ID, ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+		const documents = {
+			catalogOne: normalizeCampaignRulesPolicyForStorage(createDefaultCampaignRulesPolicy()),
+			peerOff: normalizeCampaignRulesPolicyForStorage(peerOffPolicy),
+			stashOn: normalizeCampaignRulesPolicyForStorage(withCampaignStashWithdrawalPolicy(createDefaultCampaignRulesPolicy(), {enabled: true})),
+			legacy: normalizeCampaignRules({}),
+			legacyPeerOff: normalizeCampaignRules({peerTargeting: false}),
+		};
+		expect(documents.catalogOne.catalogVersion).toBe(1);
+		expect(documents.peerOff.catalogVersion).toBe(2);
+		expect(documents.stashOn.catalogVersion).toBe(2);
+		expect(documents.legacy).not.toHaveProperty("peerTargeting");
+		expect(documents.legacyPeerOff.peerTargeting).toBe(false);
+
+		const client = await pool.connect();
+		try {
+			await client.query("BEGIN");
+			await pIsolateRulesHistory(client, [campaign.id, untouched.id, changed.id, republished.id]);
+			const baseline = await pGetRecoveryCompatibility(client);
+			expect(baseline).toMatchObject({compatible: true, blockers: [], diagnostics: {unsupportedActiveRulesVersionCount: 0}});
+
+			await pInsertRulesVersion(client, {campaignId: untouched.id, rules: documents.legacy});
+			await pInsertRulesVersion(client, {campaignId: untouched.id, rules: documents.catalogOne, isActivate: true});
+			const clean = await pGetRecoveryCompatibility(client);
+			expect(clean).toMatchObject({
+				compatible: true,
+				blockers: [],
+				warnings: baseline.warnings,
+				diagnostics: {
+					rulesVersionCount: baseline.diagnostics.rulesVersionCount + 2,
+					unsupportedActiveRulesVersionCount: 0,
+					unsupportedHistoricalRulesVersionCount: baseline.diagnostics.unsupportedHistoricalRulesVersionCount,
+				},
+			});
+
+			for (const key of ["peerOff", "stashOn", "legacyPeerOff"]) {
+				await client.query("SAVEPOINT active_rules");
+				await pInsertRulesVersion(client, {campaignId: changed.id, rules: documents[key], isActivate: true});
+				const active = await pGetRecoveryCompatibility(client);
+				expect({key, result: active}).toMatchObject({
+					key,
+					result: {
+						compatible: false,
+						blockers: ["UNSUPPORTED_ACTIVE_RULES_POLICY"],
+						diagnostics: {
+							unsupportedActiveRulesVersionCount: 1,
+							unsupportedHistoricalRulesVersionCount: baseline.diagnostics.unsupportedHistoricalRulesVersionCount,
+						},
+					},
+				});
+				await client.query("ROLLBACK TO SAVEPOINT active_rules");
+				await client.query("RELEASE SAVEPOINT active_rules");
+			}
+
+			// The runbook remedy: the DM republishes a clean policy, leaving the catalog-2 versions as history only.
+			await pInsertRulesVersion(client, {campaignId: republished.id, rules: documents.peerOff, isActivate: true});
+			expect((await pGetRecoveryCompatibility(client)).compatible).toBe(false);
+			await pInsertRulesVersion(client, {campaignId: republished.id, rules: documents.stashOn, isActivate: true});
+			await pInsertRulesVersion(client, {campaignId: republished.id, rules: documents.legacyPeerOff, isActivate: true});
+			await pInsertRulesVersion(client, {campaignId: republished.id, rules: documents.catalogOne, isActivate: true});
+			const historical = await pGetRecoveryCompatibility(client);
+			expect(historical).toMatchObject({
+				compatible: true,
+				blockers: [],
+				warnings: ["UNSUPPORTED_HISTORICAL_RULES_POLICY"],
+				diagnostics: {
+					unsupportedActiveRulesVersionCount: 0,
+					unsupportedHistoricalRulesVersionCount: baseline.diagnostics.unsupportedHistoricalRulesVersionCount + 3,
+				},
+			});
+			expect(JSON.stringify(historical)).not.toContain(republished.id);
+			await client.query("ROLLBACK");
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
 	});
 });
 

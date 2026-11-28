@@ -130,24 +130,20 @@ campaigns keep their current behaviour. The switch needs no operator action, env
   - Turning the switch back On allows new proposals; failed work stays failed.
 - **Verifying.** A preflight `peer_source_cost_rollout=passed` proves only enrollment readiness. A campaign whose
   DM switch is Off still reports `enabled: false` in context; this is expected and is not a rollout failure.
-- **Rollback floor.** Fallback release `hub-fallback-2026-10-30` cannot read a rules version that stores
-  `peerTargeting: false` or `catalogVersion: 2`; it rejects them as `RULES_INVALID` / `RULES_CATALOG_UNSUPPORTED`
-  on context and rules-listing reads. Before an application rollback to that fallback, run the read-only check
-  below.
-  - Find affected campaigns:
-
-    ```sql
-    SELECT campaign_id, id, version FROM hub.rules_versions
-     WHERE rules ? 'peerTargeting' OR rules->>'catalogVersion' = '2';
-    ```
-
-  - For every affected campaign whose **active** version is Off, ask the DM to turn targeting back On (which
-    publishes a clean version), or roll forward instead.
-  - Catalog 2 is shared with ADR 0021: a version that opts in to self-service stash withdrawals is also stamped
-    `catalogVersion: 2` and matches the query. Such an active version needs the stash opt-in turned back Off
-    (and targeting On) before the rollback, for the same reason.
-  - Historical Off versions still break that campaign's rules-version listing on the fallback. Never edit or
-    delete `rules_versions` rows to work around this.
+- **Rollback floor.** Fallback B (`hub-fallback-2026-10-30`) and r14 (`hub-staging-2026-11-27-r14`) cannot read a
+  rules version that stores `peerTargeting: false` or `catalogVersion: 2`. They reject it as `RULES_INVALID` /
+  `RULES_CATALOG_UNSUPPORTED`. An **active** such version makes that campaign's context fail for every member.
+  - Catalog 2 is shared with ADR 0021, so a version that opts in to self-service stash withdrawals is affected in
+    the same way.
+  - Before any application rollback from r15 to either release, run the
+    [pre-rollback data-history fence](rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14). It
+    has the read-only queries, which also cover Group 1 history, and the decision rule.
+  - In short: for every affected campaign whose **active** version is affected, ask the DM to turn targeting back
+    On and the stash opt-in Off. That publishes a clean catalog-1 version. Otherwise roll forward.
+  - The automated recovery preflight blocks fallback B on such an active version.
+  - Historical-only versions do not block. They are inert on B, but on r14 with the rules-policy switch on they
+    break that campaign's rules-version listing.
+  - Never edit or delete `rules_versions` rows to work around this.
 
 ## Escalation
 
