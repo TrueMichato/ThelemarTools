@@ -3779,19 +3779,79 @@ export class HubCampaignPage {
 		await expect(this.page.locator("body")).not.toContainText(characterName);
 	}
 
+	/**
+	 * A live refresh conceals the transfer form while it reloads campaign data: every control is disabled and the
+	 * form is marked `data-hub-projection-refreshing`. A click that lands as a refresh begins hits a disabled
+	 * button and the browser ignores it, so submit only once the form is ready, then confirm the submit actually
+	 * started (the form went busy or a proposal left the page) before trusting it. Only a click that provably
+	 * started nothing is repeated, so a proposal is never sent twice.
+	 */
+	private async submitTransferFormWhenReady (campaignId: string): Promise<void> {
+		const form = this.page.locator("#campaign-transfer-form");
+		const submit = form.locator("button[type='submit']");
+		const proposalPath = `/api/campaigns/${campaignId}/transfers`;
+		let proposalCount = 0;
+		const observeProposal = (request: Request) => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === proposalPath) proposalCount++;
+		};
+		this.page.on("request", observeProposal);
+		try {
+			for (let attempt = 1; ; attempt++) {
+				await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
+				await expect(submit).toBeEnabled({timeout: 15_000});
+				if (proposalCount) return;
+				await submit.click();
+				const isStarted = await expect.poll(
+					async () => proposalCount > 0 || await form.getAttribute("aria-busy") === "true",
+					{timeout: 3_000, intervals: [50]},
+				).toBe(true).then(() => true, () => false);
+				if (isStarted) return;
+				expect(attempt, "The transfer submit never started; a projection refresh kept swallowing the click.").toBeLessThan(3);
+			}
+		} finally {
+			this.page.off("request", observeProposal);
+		}
+	}
+
 	async reserveItemAndCurrencyToParty ({
 		campaignId,
 		characterName,
 		itemName,
 		quantity,
 		currency,
+		isPostConnectRefreshHeld = false,
 	}: {
 		campaignId: string;
 		characterName: string;
 		itemName: string;
 		quantity: number;
 		currency: Partial<Record<"cp" | "sp" | "ep" | "gp" | "pp", number>>;
+		/**
+		 * Reproduce the drill race deterministically: hold the first realtime baseline until the form is filled,
+		 * then hold the post-connect live refresh's transfer read and click submit while that refresh conceals the
+		 * form. The click must be explained rather than silently dropped, and the draft must submit once it lands.
+		 */
+		isPostConnectRefreshHeld?: boolean;
 	}): Promise<void> {
+		const realtimeHold: {fnRelease: (() => void) | null} = {fnRelease: null};
+		if (isPostConnectRefreshHeld) {
+			let isConnectionHeld = true;
+			await this.page.routeWebSocket(/\/ws\/campaign\//, ws => {
+				const server = ws.connectToServer();
+				if (!isConnectionHeld) return;
+				isConnectionHeld = false;
+				let heldMessages: Array<string | Buffer> | null = [];
+				server.onMessage(message => {
+					if (heldMessages) heldMessages.push(message);
+					else ws.send(message);
+				});
+				realtimeHold.fnRelease = () => {
+					const messages = heldMessages || [];
+					heldMessages = null;
+					for (const message of messages) ws.send(message);
+				};
+			});
+		}
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-transfer-source").selectOption({label: characterName});
@@ -3805,8 +3865,66 @@ export class HubCampaignPage {
 		for (const [type, amount] of Object.entries(currency)) {
 			await this.page.locator(`#campaign-transfer-${type}`).fill(`${amount}`);
 		}
-		await this.page.locator("#campaign-transfer-form button[type='submit']").click();
+		if (isPostConnectRefreshHeld) await this.expectSubmitExplainedWhilePostConnectRefreshHeld({campaignId, realtimeHold, currency});
+		await this.submitTransferFormWhenReady(campaignId);
 		await expect(this.page.locator("#campaign-transfer-form-status")).toContainText("Transfer reserved.");
+	}
+
+	private async expectSubmitExplainedWhilePostConnectRefreshHeld ({
+		campaignId,
+		realtimeHold,
+		currency,
+	}: {
+		campaignId: string;
+		realtimeHold: {fnRelease: (() => void) | null};
+		currency: Partial<Record<"cp" | "sp" | "ep" | "gp" | "pp", number>>;
+	}): Promise<void> {
+		await expect.poll(() => !!realtimeHold.fnRelease, {
+			message: "The campaign realtime connection was never routed through the hold.",
+			timeout: 15_000,
+		}).toBe(true);
+		const form = this.page.locator("#campaign-transfer-form");
+		const submit = form.locator("button[type='submit']");
+		const status = this.page.locator("#campaign-transfer-form-status");
+		const transfersPath = `/api/campaigns/${campaignId}/transfers`;
+		const heldReads: Route[] = [];
+		let proposalCount = 0;
+		const holdTransferRead = (route: Route) => {
+			if (route.request().method() !== "GET") return route.fallback();
+			heldReads.push(route);
+		};
+		const observeProposal = (request: Request) => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === transfersPath) proposalCount++;
+		};
+		this.page.on("request", observeProposal);
+		await this.page.route(`**${transfersPath}`, holdTransferRead);
+		try {
+			// The first cursor after connecting queues a live refresh; it conceals the form once the party stash
+			// lands and then reads pending transfers, which is held here.
+			realtimeHold.fnRelease!();
+			await expect.poll(() => heldReads.length, {
+				message: "The post-connect live refresh never reached its pending-transfer read.",
+				timeout: 15_000,
+			}).toBeGreaterThan(0);
+			await expect(submit).toBeDisabled();
+			// The drill click landed on this concealed button. A browser ignores clicks on a disabled button, so the
+			// product must say why nothing happened instead of leaving an empty status.
+			await submit.click({force: true});
+			await expect(status, "A submit during the post-connect refresh was dropped with no explanation.")
+				.toHaveText(/Refreshing campaign data/);
+			await expect(form).toHaveAttribute("data-hub-projection-refreshing", "true");
+			await expect(submit).toHaveAttribute("title", /refreshing/i);
+			expect(proposalCount, "The concealed draft must not be sent while the refresh is held.").toBe(0);
+		} finally {
+			await this.page.unroute(`**${transfersPath}`, holdTransferRead);
+			await Promise.all(heldReads.map(route => route.continue().catch(() => undefined)));
+			this.page.off("request", observeProposal);
+		}
+		await expect(form).not.toHaveAttribute("data-hub-projection-refreshing");
+		await expect(status).toHaveText("");
+		for (const [type, amount] of Object.entries(currency)) {
+			await expect(this.page.locator(`#campaign-transfer-${type}`)).toHaveValue(`${amount}`);
+		}
 	}
 
 	async submitAuthoritativeItemTransfer ({
