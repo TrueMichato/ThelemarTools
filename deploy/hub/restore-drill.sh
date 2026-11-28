@@ -3,7 +3,7 @@
 #
 # Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
 # reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
-# hub-staging-2026-11-27-r14). It never writes production data: the `restore_drill` freshness row is
+# hub-staging-2026-11-28-r14b). It never writes production data: the `restore_drill` freshness row is
 # recorded only by the separately approved record-restore-drill.sh (finalize-restore-drill.mjs
 # --record-operational; backup-restore.md).
 #
@@ -152,9 +152,10 @@ PY
 prod_env () { env_get "$HUB_ENV_FILE" "$1" 2>/dev/null || printf '%s' "${2:-}"; }
 
 # HUB_CAMPAIGN_RULES_POLICY_ENABLED exactly as production runs the BFF of the release at commit $1: a
-# compose.hub.yml that passes it through (r14 and later) gives the BFF the .env.hub value (default false; only
-# exactly "true" enables), and one that does not (r13 and older, so also release.sh's rollback to them) leaves it
-# off even though those BFFs read it. Prints true|false; fails when that release's compose.hub.yml is unreadable.
+# compose.hub.yml that passes it through (r14 source and later, so r14b) gives the BFF the .env.hub value
+# (default false; only exactly "true" enables), and one that does not (r13 and older, so also release.sh's
+# rollback to them) leaves it off even though those BFFs read it. Prints true|false; fails when that release's
+# compose.hub.yml is unreadable.
 rules_policy_for () {
 	local compose
 	compose="$(git -C "$HUB_ROOT" show "$1:compose.hub.yml" 2>/dev/null)" || return 1

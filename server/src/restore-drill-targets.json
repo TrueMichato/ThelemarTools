@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"defaultTarget": "hub-staging-2026-11-27-r14",
+	"defaultTarget": "hub-staging-2026-11-28-r14b",
 	"legacyTarget": "hub-staging-2026-10-12-r11f",
 	"targets": [
 		{
@@ -40,9 +40,9 @@
 			}
 		},
 		{
-			"releaseTag": "hub-staging-2026-11-27-r14",
-			"label": "r14",
-			"releaseSourceSha": "33059ad4bf031d910f9e758fc16f8f2e8a116bac",
+			"releaseTag": "hub-staging-2026-11-28-r14b",
+			"label": "r14b",
+			"releaseSourceSha": "4883bde0a79fa3afa72a386f9df0136d87643923",
 			"protocolVersion": 6,
 			"requiredMigrationVersion": "0014",
 			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
