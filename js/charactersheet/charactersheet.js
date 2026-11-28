@@ -50,7 +50,7 @@ import {LocalCharacterRepository} from "../hub/hub-character-repository.js";
 import {getCampaignCreateLocalBackupData, getLocalCharacterDisplayName} from "../hub/hub-local-character-adapter.js";
 import {HubHttpCharacterRepository} from "../hub/hub-http-character-repository.js";
 import {HubActiveCampaignCoordinator} from "../hub/hub-active-campaign-coordinator.js";
-import {HubApiClient} from "../hub/hub-api-client.js";
+import {HubApiClient, reportUnlessPageTeardown} from "../hub/hub-api-client.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
 import {HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT, getSelfServiceWithdrawPin} from "../hub/hub-capabilities.js";
 import {HUB_CAPABILITY_ROLL_HISTORY} from "../hub/hub-roll-history.js";
@@ -1893,7 +1893,10 @@ class CharacterSheetPage {
 			// `pActivate()` did, rather than silently rendering the character without its campaign
 			// rules and brew.
 			if (this._hubCampaignId && !this._hubCampaignContext) {
-				throw new Error(`This campaign context could not be opened (${this._hubActiveCampaign.state}). Return to the Campaign Hub or reload.`);
+				throw new Error(
+					`This campaign context could not be opened (${this._hubActiveCampaign.state}). Return to the Campaign Hub or reload.`,
+					{cause: this._hubActiveCampaign.lastFailure || undefined},
+				);
 			}
 		}
 		if (this._hubCampaignId && this._hubCampaignContext) {
@@ -2104,10 +2107,10 @@ class CharacterSheetPage {
 		if (charId) {
 			if (!await this._pLoadCharacter(charId)) return;
 		}
-		this._campaign?.pInit().catch(error => {
+		this._campaign?.pInit().catch(error => reportUnlessPageTeardown(error, () => {
 			// eslint-disable-next-line no-console
 			console.error("Failed to load campaign control:", error);
-		});
+		}));
 
 		await this._pHandleSpawnUrl(urlParams);
 
@@ -24723,10 +24726,13 @@ window.addEventListener("load", async () => {
 
 		window.dispatchEvent(new Event("toolsLoaded"));
 	} catch (e) {
-		// eslint-disable-next-line no-console
-		console.error("Failed to initialize character sheet:", e);
-		document.querySelector("#charsheet-loading-overlay")?.remove();
-		JqueryUtil.doToast({type: "danger", content: `Failed to initialize: ${e.message}`});
+		// A request cancelled because this page is navigating away is not an initialization failure.
+		reportUnlessPageTeardown(e, () => {
+			// eslint-disable-next-line no-console
+			console.error("Failed to initialize character sheet:", e);
+			document.querySelector("#charsheet-loading-overlay")?.remove();
+			JqueryUtil.doToast({type: "danger", content: `Failed to initialize: ${e.message}`});
+		});
 	}
 });
 

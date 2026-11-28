@@ -8,6 +8,7 @@ import {
 	HubTransferProposalDrafts,
 	HubTransferRefreshQueue,
 	HubTransferResolutionDrafts,
+	hubSessionEndFence,
 	isMutationOutcomeUncertain,
 	isTransferOutcomeUncertain,
 	pResolveTransferFromDraft,
@@ -237,6 +238,14 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
+// Set while a Sign out is in progress: every client in the document is fenced, so the reads it cancels are expected.
+let isSigningOut = false;
+// The campaign view's live socket, suspended for the duration of a Sign out (see the logout handler).
+let campaignRealtime = null;
+
+function isSignOutCancellation (error) {
+	return isSigningOut && error instanceof HubApiError && error.code === "REQUEST_ABORTED";
+}
 const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 	"CONTENT_POLICY_VIOLATION",
 	"POLICY_VERSION_STALE",
@@ -381,6 +390,7 @@ function renderError (
 ) {
 	const wrp = document.getElementById("hub-error");
 	if (!wrp) return;
+	if (isSignOutCancellation(messageOrError)) return;
 	const error = messageOrError instanceof HubApiError ? messageOrError : null;
 	if (!isAuthorizationHandled && error && campaignAuthorizationErrorHandler?.(error)) return;
 	lastRenderedError = messageOrError;
@@ -2341,6 +2351,7 @@ async function pInitCampaign ({session}) {
 	let projectionAuthorizationGeneration = 0;
 	let projectionControlSelectionDraft = null;
 	const realtime = new HubRealtimeClient({campaignId, initialLastSequence: snapshot.lastSequence});
+	campaignRealtime = realtime;
 	let refreshTimer = null;
 	const invalidateActivityAuthorization = () => {
 		activityAuthorizationGeneration++;
@@ -4440,6 +4451,7 @@ async function pInitCampaignForms ({
 			} catch (refreshError) {
 				if (!fnIsCurrent()) return;
 				if (campaignAuthorizationErrorHandler?.(refreshError)) return;
+				if (isSignOutCancellation(refreshError)) return;
 				setFormStatus({
 					formId,
 					message: `${statusMessage} Pending requests could not be refreshed; use Refresh to retry the read.`,
@@ -5070,6 +5082,14 @@ async function pInit () {
 		sessionStorage.removeItem("hub-invite-retry");
 		setHidden(signedIn, false);
 		document.getElementById("hub-logout")?.addEventListener("click", async () => {
+			if (isSigningOut) return;
+			// Fence every client in the document first: startup and background reads still in flight
+			// would otherwise race the revocation and fail as 401s on a session being ended on purpose.
+			isSigningOut = true;
+			hubSessionEndFence.fence();
+			// The BFF closes this session's sockets on logout; a socket still open would report that as
+			// "session expired" (and a reconnect would be refused) on a sign-out the user asked for.
+			campaignRealtime?.suspend();
 			try {
 				// Clear the local selection first: a failed logout request must not leave campaign
 				// context active in this browser.
@@ -5077,6 +5097,9 @@ async function pInit () {
 				await api.pLogout();
 				window.location.assign("hub.html");
 			} catch (error) {
+				isSigningOut = false;
+				hubSessionEndFence.reopen();
+				campaignRealtime?.resume()?.catch(() => {});
 				renderError(error);
 			}
 		});
@@ -5088,6 +5111,7 @@ async function pInit () {
 		if (view === "campaign") await pInitCampaign({session});
 		else await pInitHubIndex({session});
 	} catch (error) {
+		if (isSignOutCancellation(error)) return;
 		setHidden(loading, true);
 		setCampaignConnectionStatus({
 			label: error instanceof HubApiError && error.code === "NETWORK_UNAVAILABLE"

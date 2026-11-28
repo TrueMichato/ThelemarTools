@@ -12,7 +12,7 @@ function getSourceBetween (start, end) {
 	return source.slice(startIndex, endIndex);
 }
 
-function createSubmission ({refreshError = null, changed = true, isRefreshCurrent = true} = {}) {
+function createSubmission ({refreshError = null, changed = true, isRefreshCurrent = true, isSigningOut = false} = {}) {
 	const fields = new Map([
 		["campaign-action-type", {value: "damage"}],
 		["campaign-action-target", {value: "character:synthetic-target"}],
@@ -37,6 +37,7 @@ function createSubmission ({refreshError = null, changed = true, isRefreshCurren
 		HubApiError,
 		document: {getElementById: id => fields.get(id)},
 		campaignAuthorizationErrorHandler: null,
+		isSignOutCancellation: error => isSigningOut && error instanceof HubApiError && error.code === "REQUEST_ABORTED",
 		isCampaignReloadRequired: false,
 		captureProjectionAuthorization: () => () => isCurrent,
 		setFormStatus: jest.fn(),
@@ -111,6 +112,17 @@ describe("Campaign DM effect post-commit refresh", () => {
 			message: "Effect applied. Pending requests could not be refreshed; use Refresh to retry the read.",
 		});
 		expect(fixture.context.console.error).toHaveBeenCalledWith("Effect committed but pending-action refresh failed:", error);
+	});
+
+	it("keeps a refresh cancelled by sign-out quiet", async () => {
+		const fixture = createSubmission({
+			refreshError: new HubApiError({code: "REQUEST_ABORTED", status: 0}),
+			isSigningOut: true,
+		});
+		await fixture.submit();
+		expect(fixture.context.renderError).not.toHaveBeenCalled();
+		expect(fixture.context.console.error).not.toHaveBeenCalled();
+		expect(fixture.context.setFormStatus).toHaveBeenLastCalledWith({formId: "campaign-action-form", message: "Effect applied."});
 	});
 
 	it("does not publish a stale refresh failure after another authorization fence wins", async () => {
