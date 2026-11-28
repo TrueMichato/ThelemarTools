@@ -30,6 +30,9 @@ test("Builder adopts the canonical cloud character through a failed roster refre
 		let failedRosterRefreshes = 0;
 		await hub.page.route(/\/api\/characters(?:\?.*)?$/, async route => {
 			if (route.request().method() === "POST") {
+				// Hold the create so the canonical id arrives well after Finish, as on a slow stack: the
+				// sheet keeps its temporary id and a placeholder selector until the create resolves.
+				await new Promise(resolve => setTimeout(resolve, 3_000));
 				const response = await route.fetch();
 				isCreateCommitted = response.ok();
 				await route.fulfill({response});
@@ -68,6 +71,14 @@ test("Builder adopts the canonical cloud character through a failed roster refre
 
 		const name = "Canonical Builder Hero";
 		await createCharacterViaWizard(hub.page, {...PRESET_FIGHTER, name}, {campaignId});
+
+		// The Finish save adopts the canonical id, then refreshes the roster (failed above) and campaign
+		// controls; this toast is raised only at the end of that refresh, right before the save settles.
+		await expect.poll(() => failedRosterRefreshes, {timeout: 30_000}).toBe(1);
+		await expect(hub.page.locator(".toast__wrp-content")
+			.getByText("Character saved, but some campaign controls could not refresh.")).toBeVisible({timeout: 15_000});
+		// The temporary id is never the selector value; only the adopted canonical id is.
+		await expect(hub.page.locator("#charsheet-sel-character")).toHaveValue(/^[0-9a-f-]{36}$/);
 
 		const active = await hub.page.evaluate(() => {
 			const sheet = (globalThis as any).charSheet;
