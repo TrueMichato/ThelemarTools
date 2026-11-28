@@ -34,14 +34,26 @@ const credentialAssignments = [
 	new RegExp(`(?:^|[{,])\\s*["'](${credentialNames.join("|")})["']\\s*:\\s*(".*?"|'.*?'|[^,}]+)`, "g"),
 ];
 
+const jsReference = String.raw`[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*`;
+const jsNameLiteral = String.raw`"[a-z]+(?:[_-][a-z]+)*"|'[a-z]+(?:[_-][a-z]+)*'`;
+const jsArgument = `(?:${jsReference}|${jsNameLiteral})`;
+const jsRuntimeExpression = new RegExp(`^${jsReference}(?:\\(\\s*(?:${jsArgument}(?:\\s*,\\s*${jsArgument})*)?\\s*\\))?$`);
+
+// In JS sources, `NAME: secrets.cookie` or `NAME: hostUrl("hub_runtime", secrets.runtime)` passes a runtime
+// value; only plain identifier/member/call expressions with lowercase name-like string arguments qualify.
+function isJsRuntimeExpression ({file, value}) {
+	return /\.(?:[cm]?js|ts)$/.test(file) && jsRuntimeExpression.test(value);
+}
+
 function isSafeCredentialAssignment ({file, rawValue}) {
-	const value = rawValue
+	const unquotedValue = rawValue
 		.replace(/\s+#.*$/, "")
 		.replace(/\s*\\\s*$/, "")
 		.replace(/[;,]\s*$/, "")
-		.trim()
-		.replace(/^(["'])(.*)\1$/, "$2");
+		.trim();
+	const value = unquotedValue.replace(/^(["'])(.*)\1$/, "$2");
 	if (!value) return true;
+	if (isJsRuntimeExpression({file, value: unquotedValue})) return true;
 	if (/\$\{|\$\(|\$[A-Z_]|process\.env|crypto\.randomBytes|^<.+>|^\.\.\.(?:\s|$)/i.test(value)) return true;
 	if (/^postgresql:\/\/.*(?:\.\.\.|127\.0\.0\.1)/.test(value)) return true;
 	if (/replace|example|placeholder|change-me|redacted/i.test(value)) return true;

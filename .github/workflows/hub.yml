@@ -90,6 +90,15 @@ jobs:
           for pkg in apt libapt-pkg6.0; do verify_min_version "$pkg" "$HUB_MIN_APT_VERSION"; done
           for pkg in libpam-modules libpam-modules-bin libpam-runtime libpam0g; do verify_min_version "$pkg" "$HUB_MIN_PAM_VERSION"; done
 
+      - name: Verify patched zstd runtime
+        env:
+          HUB_BFF_IMAGE: thelemartools-hub-bff:${{ github.sha }}
+          HUB_MIN_ZSTD_VERSION: 1.5.4+dfsg2-5+deb12u1
+        run: |
+          actual="$(docker run --rm --entrypoint dpkg-query "$HUB_BFF_IMAGE" -W -f='${Version}\n' libzstd1)"
+          docker run --rm --entrypoint dpkg "$HUB_BFF_IMAGE" --compare-versions "$actual" ge "$HUB_MIN_ZSTD_VERSION"
+          printf 'libzstd1 %s (minimum %s)\n' "$actual" "$HUB_MIN_ZSTD_VERSION"
+
       - name: Export immutable image artifact
         run: |
           docker save --output hub-bff-image.tar "thelemartools-hub-bff:${GITHUB_SHA}"

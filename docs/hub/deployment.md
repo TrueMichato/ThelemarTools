@@ -51,6 +51,9 @@ Startup order:
   `libpam-modules-bin`, `libpam-runtime`, `libpam0g`) to at least `1.5.2-6+deb12u3`, which fix
   the HIGH/CRITICAL findings in the image scan; the build and CI independently reject older
   installed revisions of each binary package without pinning the exact apt candidate;
+- upgrade `libzstd1` to at least `1.5.4+dfsg2-5+deb12u1`, which fixes the HIGH finding
+  (CVE-2026-124851) in the image scan; the build and CI independently reject older installed
+  revisions without pinning the exact apt candidate;
 - multi-stage deterministic production-only `npm ci`;
 - configurable `NPM_REGISTRY` build argument, public registry by default;
 - retry policy for transient registry failures;
