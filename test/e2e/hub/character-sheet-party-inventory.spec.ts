@@ -1,5 +1,5 @@
 import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
-import type {BrowserContext, Route} from "@playwright/test";
+import type {BrowserContext, Request, Route} from "@playwright/test";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
 
 const RICH_RATIONS = {
@@ -38,6 +38,20 @@ test("recipient accepts and rejects incoming transfers on the open Character She
 		await source.hub.signInSynthetic({providerSubject: "sheet-inbox-source", displayName: "Inbox Sender", secret});
 		await target.hub.signInSynthetic({providerSubject: "sheet-inbox-target", displayName: "Inbox Recipient", secret});
 		const campaignId = await dm.hub.createCampaign("Sheet Incoming Transfers E2E");
+		// Tracks Sender snapshot reads from before any could observe the policy write below.
+		const senderSnapshotPath = `/api/campaigns/${campaignId}/snapshot`;
+		const inFlightSenderSnapshots = new Set<Request>();
+		const heldSenderSnapshots = new Set<Request>();
+		const isSenderSnapshotRead = (request: Request) => request.method() === "GET" && new URL(request.url()).pathname === senderSnapshotPath;
+		const onSenderSnapshotStarted = (request: Request) => {
+			if (isSenderSnapshotRead(request)) inFlightSenderSnapshots.add(request);
+		};
+		const onSenderSnapshotSettled = (request: Request) => {
+			inFlightSenderSnapshots.delete(request);
+		};
+		source.page.on("request", onSenderSnapshotStarted);
+		source.page.on("requestfinished", onSenderSnapshotSettled);
+		source.page.on("requestfailed", onSenderSnapshotSettled);
 		await source.hub.redeemInviteTokenViaApi(await dm.hub.createInviteViaApi(campaignId));
 		await target.hub.redeemInviteTokenViaApi(await dm.hub.createInviteViaApi(campaignId));
 		const inventory = [{id: "rations", item: RICH_RATIONS, quantity: 5}];
@@ -48,57 +62,73 @@ test("recipient accepts and rejects incoming transfers on the open Character She
 
 		await source.shareCharacterItem({itemName: "Rations", quantity: 1, destination: "Recipient — Fighter 1"});
 		await target.expectIncomingTransfer({itemName: "Rations", senderName: "Sender"});
-		let releaseTransferRefresh = () => {};
-		const transferRefreshGate = new Promise<void>(resolve => releaseTransferRefresh = resolve);
-		let isTransferRefreshBlocked = false;
-		let isTransferRefreshContinued = false;
-		const transferListUrl = `**/api/campaigns/${campaignId}/transfers`;
-		await target.page.route(transferListUrl, async route => {
-			if (route.request().method() !== "GET" || isTransferRefreshBlocked) return route.continue();
-			isTransferRefreshBlocked = true;
-			await transferRefreshGate;
-			await route.continue();
-			isTransferRefreshContinued = true;
-		});
-		try {
-			const policy = await source.hub.getProjectionPolicy(sender.id);
-			await source.hub.setProjectionPolicy({
-				characterId: sender.id,
-				expectedProjectionRevision: policy.projectionRevision,
-				policy: {version: 1, preset: "private", overrides: {}},
-			});
-			await expect.poll(() => isTransferRefreshBlocked, {timeout: 15_000}).toBe(true);
-			await expect(target.page.locator("[data-charsheet-incoming-transfers]")).not.toContainText("Sender");
-		} finally {
-			releaseTransferRefresh();
-		}
-		await expect.poll(() => isTransferRefreshContinued, {timeout: 15_000}).toBe(true);
-		await target.page.unroute(transferListUrl);
-		await target.expectIncomingTransfer({itemName: "Rations", senderName: "A campaign character"});
-		// The Sender ignored its own policy write as an echo, so the Recipient's reject is the first foreign
-		// invalidation that observes the newer projection revision. Hold the Sender's party snapshot so the
-		// authority recheck stays pending even on a fast stack; Share must be disabled rather than swallow a click.
+		// The Sender's Share stays disabled only while its party refresh after a projection change is pending, and that
+		// window closes as soon as a Sender snapshot read observes the newer revision. A 10s cursor resync (or any other
+		// Sender refresh) between its own policy write and the Recipient's reject could absorb that revision, after which
+		// the reject's authorization recheck sees the view retained and never enters the pending state. Hold every Sender
+		// snapshot read from before the policy write through the reject so whichever path observes the change first, the
+		// cursor or the reject's foreign invalidation, the recheck stays pending; Share must be disabled rather than swallow
+		// a click.
 		let releaseSenderSnapshot = () => {};
 		const senderSnapshotGate = new Promise<void>(resolve => releaseSenderSnapshot = resolve);
-		let isSenderSnapshotBlocked = false;
+		let senderSnapshotsHeld = 0;
 		let isSenderSnapshotContinued = false;
-		const senderSnapshotUrl = `**/api/campaigns/${campaignId}/snapshot`;
-		await source.page.route(senderSnapshotUrl, async route => {
+		const senderSnapshotUrl = `**${senderSnapshotPath}`;
+		const holdSenderSnapshot = async (route: Route) => {
 			if (route.request().method() !== "GET") return route.continue();
-			isSenderSnapshotBlocked = true;
+			heldSenderSnapshots.add(route.request());
+			senderSnapshotsHeld++;
 			await senderSnapshotGate;
 			await route.continue().catch(() => undefined);
 			isSenderSnapshotContinued = true;
-		});
+		};
+		await source.page.route(senderSnapshotUrl, holdSenderSnapshot);
 		try {
+			// A read already in flight when the hold was installed could still land after the policy write.
+			await expect.poll(
+				() => [...inFlightSenderSnapshots].filter(request => !heldSenderSnapshots.has(request)).length,
+				{timeout: 15_000},
+			).toBe(0);
+			const senderSnapshotsHeldBeforePolicy = senderSnapshotsHeld;
+			let releaseTransferRefresh = () => {};
+			const transferRefreshGate = new Promise<void>(resolve => releaseTransferRefresh = resolve);
+			let isTransferRefreshBlocked = false;
+			let isTransferRefreshContinued = false;
+			const transferListUrl = `**/api/campaigns/${campaignId}/transfers`;
+			await target.page.route(transferListUrl, async route => {
+				if (route.request().method() !== "GET" || isTransferRefreshBlocked) return route.continue();
+				isTransferRefreshBlocked = true;
+				await transferRefreshGate;
+				await route.continue();
+				isTransferRefreshContinued = true;
+			});
+			try {
+				const policy = await source.hub.getProjectionPolicy(sender.id);
+				await source.hub.setProjectionPolicy({
+					characterId: sender.id,
+					expectedProjectionRevision: policy.projectionRevision,
+					policy: {version: 1, preset: "private", overrides: {}},
+				});
+				await expect.poll(() => isTransferRefreshBlocked, {timeout: 15_000}).toBe(true);
+				await expect(target.page.locator("[data-charsheet-incoming-transfers]")).not.toContainText("Sender");
+			} finally {
+				releaseTransferRefresh();
+			}
+			await expect.poll(() => isTransferRefreshContinued, {timeout: 15_000}).toBe(true);
+			await target.page.unroute(transferListUrl);
+			await target.expectIncomingTransfer({itemName: "Rations", senderName: "A campaign character"});
 			await target.resolveIncomingTransfer({decision: "Reject"});
-			await expect.poll(() => isSenderSnapshotBlocked, {timeout: 15_000}).toBe(true);
+			// The Sender's refresh after the projection change must be the one being held.
+			await expect.poll(() => senderSnapshotsHeld, {timeout: 15_000}).toBeGreaterThan(senderSnapshotsHeldBeforePolicy);
 			await source.expectShareAwaitingAuthority({itemName: "Rations"});
 		} finally {
 			releaseSenderSnapshot();
+			source.page.off("request", onSenderSnapshotStarted);
+			source.page.off("requestfinished", onSenderSnapshotSettled);
+			source.page.off("requestfailed", onSenderSnapshotSettled);
 		}
 		await expect.poll(() => isSenderSnapshotContinued, {timeout: 15_000}).toBe(true);
-		await source.page.unroute(senderSnapshotUrl);
+		await source.page.unroute(senderSnapshotUrl, holdSenderSnapshot);
 		await source.expectCharacterQuantity({characterId: sender.id, itemName: "Rations", quantity: 5});
 		await target.expectCharacterQuantity({characterId: recipient.id, itemName: "Rations", quantity: 5});
 

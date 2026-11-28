@@ -319,7 +319,10 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("if (sourceKind !== \"character\") return false;");
 		expect(source).toContain("getInventoryTransferStatusMessage: inventoryContract.getInventoryTransferStatusMessage");
 		expect(source).toContain(`import("./hub-inventory-contract.js")`);
-		expect(source).toMatch(/applyTransferSuccessUi\(\);\s+try \{\s+await pRefreshTransferState\(\{fnIsCurrent\}\);\s+\} catch \{\s+setTransferRefreshFailure\(/);
+		expect(source).toMatch(/applyTransferSuccessUi\(\);\s+try \{\s+const refreshResult = await pRefreshTransferState\(\{fnIsCurrent\}\);\s+if \(refreshResult\?\.isFenced\) awaitTransferBalanceConfirmation\(\{form, successMessage\}\);\s+\} catch \{\s+setTransferRefreshFailure\(/);
+		// Whichever refresh wins the fence, its failure keeps the committed transfer's recovery transfer-scoped.
+		expect(source).toMatch(/liveRefreshRetry\.markFailed\(\);\s+renderError\(error\);\s+settleTransferBalanceConfirmation\(\{isLoaded: false\}\);/);
+		expect(source).toContain("if (isProjectionRefreshSuccessful) settleTransferBalanceConfirmation({isLoaded: true});");
 		expect(source).not.toContain("Reload the campaign before sending another transfer.");
 		expect(source).not.toContain("event.currentTarget.querySelector(\"button[type='submit']\").disabled = true");
 	});

@@ -3960,6 +3960,37 @@ export class HubCampaignPage {
 		itemName: string;
 		quantity: number;
 	}): Promise<void> {
+		// A live refresh already in flight at submit could absorb the commit before its own
+		// invalidation fences the form, so submit only once campaign reads have been idle for longer
+		// than the live-refresh debounce.
+		const campaignReadPrefix = `/api/campaigns/${campaignId}/`;
+		const inFlightCampaignReads = new Set<Request>();
+		let lastCampaignReadAt = Date.now();
+		const isCampaignRead = (request: Request) => request.method() === "GET" && new URL(request.url()).pathname.startsWith(campaignReadPrefix);
+		const onCampaignReadStarted = (request: Request) => {
+			if (!isCampaignRead(request)) return;
+			inFlightCampaignReads.add(request);
+			lastCampaignReadAt = Date.now();
+		};
+		const onCampaignReadSettled = (request: Request) => {
+			if (!inFlightCampaignReads.delete(request)) return;
+			lastCampaignReadAt = Date.now();
+		};
+		const stopTrackingCampaignReads = () => {
+			this.page.off("request", onCampaignReadStarted);
+			this.page.off("requestfinished", onCampaignReadSettled);
+			this.page.off("requestfailed", onCampaignReadSettled);
+		};
+		this.page.on("request", onCampaignReadStarted);
+		this.page.on("requestfinished", onCampaignReadSettled);
+		this.page.on("requestfailed", onCampaignReadSettled);
+		const pWaitForCampaignReadsQuiescent = async () => {
+			await expect.poll(
+				() => inFlightCampaignReads.size === 0 && Date.now() - lastCampaignReadAt >= 600,
+				{timeout: 15_000, intervals: [100]},
+			).toBe(true);
+			stopTrackingCampaignReads();
+		};
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-transfer-source").selectOption({label: sourceName});
@@ -3978,6 +4009,8 @@ export class HubCampaignPage {
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
+		let isRealtimeRefreshFirst = false;
+		let realtimeRefreshHoldError: unknown = null;
 		const activeTransferRoutes = new Set<Promise<void>>();
 		const failRefresh = (route: Route) => {
 			if (!shouldFailRefresh) return route.continue();
@@ -3988,11 +4021,30 @@ export class HubCampaignPage {
 				body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}}),
 			});
 		};
+		// The committed transfer's own realtime invalidation fences the form and starts a live
+		// refresh that can finish before the POST reply arrives (seen at ~35ms RTT). Hold the reply
+		// until that fence has landed and a post-fence live refresh has failed, so the success always
+		// arrives behind the fence and recovery cannot depend on which refresh wins.
+		const pHoldReplyUntilRealtimeRefreshFails = async () => {
+			try {
+				await this.page.waitForFunction(
+					() => (document.getElementById("campaign-transfer-source") as HTMLSelectElement | null)?.options.length === 0,
+					undefined,
+					{polling: "raf", timeout: 15_000},
+				);
+				const failedRefreshCountAtFence = failedRefreshCount;
+				await expect.poll(() => failedRefreshCount, {timeout: 15_000}).toBeGreaterThan(failedRefreshCountAtFence);
+				isRealtimeRefreshFirst = true;
+			} catch (error) {
+				realtimeRefreshHoldError = error;
+			}
+		};
 		const observeTransfer = (route: Route) => {
 			const activeRoute = (async () => {
 				if (route.request().method() === "POST") await this.page.route(partyMatcher, failRefresh);
 				const response = await route.fetch();
 				if (route.request().method() === "POST" && response.ok()) {
+					await pHoldReplyUntilRealtimeRefreshFails();
 					transferPostCount++;
 				}
 				await route.fulfill({response});
@@ -4006,8 +4058,11 @@ export class HubCampaignPage {
 		};
 		await this.page.route(transferMatcher, observeTransfer);
 		try {
+			await pWaitForCampaignReadsQuiescent();
 			await this.page.locator("#campaign-transfer-form button[type='submit']").click();
 			await expect.poll(() => transferPostCount).toBe(1);
+			expect(realtimeRefreshHoldError, "the transfer reply must be held until a post-fence live refresh fails").toBeNull();
+			expect(isRealtimeRefreshFirst).toBe(true);
 			await expect.poll(() => failedRefreshCount).toBeGreaterThan(0);
 			const retry = this.page.getByRole("button", {name: "Retry latest balances", exact: true});
 			await expect(retry).toBeVisible();
@@ -4018,6 +4073,7 @@ export class HubCampaignPage {
 			await expect(this.page.locator("#campaign-transfer-form-status")).toHaveText("Latest balances loaded. You can send another transfer.");
 			await expect(this.page.locator("#campaign-transfer-form button[type='submit']")).toBeEnabled();
 		} finally {
+			stopTrackingCampaignReads();
 			await this.page.unroute(transferMatcher, observeTransfer).catch(() => undefined);
 			await Promise.allSettled([...activeTransferRoutes]);
 			await this.page.unroute(partyMatcher, failRefresh).catch(() => undefined);
