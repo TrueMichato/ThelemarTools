@@ -281,7 +281,9 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("if (!fnIsCurrentAtAdmission()) return {pendingTransferIds: [], isFenced: true}");
 		expect(workspace).toContain("getInventoryWeightSummary");
 		expect(workspace).toContain("renderHubActivityRows");
-		for (const forbidden of ["pGetCharacter", "pProposeTransfer", "pResolveTransfer", "pAwardItems", "innerHTML", "Withdraw"]) expect(workspace).not.toContain(forbidden);
+		for (const forbidden of ["pGetCharacter", "pProposeTransfer", "pResolveTransfer", "pAwardItems", "innerHTML"]) expect(workspace).not.toContain(forbidden);
+		// ADR 0021 guidance may mention withdrawals, but the workspace never renders a Withdraw control.
+		expect(workspace).not.toMatch(/["'`]Withdraw/);
 		expect(workspace).toContain("campaign.status === \"active\"");
 		expect(workspace).toContain("getProjectionOwnerAccountId(character) === accountId");
 		expect(workspace).toContain("[\"dm\", \"co_dm\"].includes(campaign.role)");

@@ -978,7 +978,7 @@ export class HubApiClient {
 		return (await this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/transfers`)).transfers;
 	}
 
-	async pProposeTransfer ({campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId, idempotencyKey}) {
+	async pProposeTransfer ({campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId, intent, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/transfers`, {
 			method: "POST",
 			body: {
@@ -988,6 +988,8 @@ export class HubApiClient {
 				targetId,
 				payload,
 				...(rulesVersionId === undefined ? {} : {rulesVersionId}),
+				// ADR 0021: only an explicit Withdraw sends an intent; Requests keep the legacy wire shape.
+				...(intent == null ? {} : {intent}),
 			},
 			isMutation: true,
 			idempotencyKey,

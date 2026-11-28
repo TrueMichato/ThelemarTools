@@ -488,6 +488,27 @@ describe("hub API client", () => {
 			payload: {items: [{entryId: "item-1", quantity: 1}], currency: {}},
 			rulesVersionId: "rules-1",
 		});
+
+		await client.pProposeTransfer({
+			campaignId: "campaign-1",
+			sourceKind: "party_inventory",
+			sourceId: "party-1",
+			targetKind: "character",
+			targetId: "target-1",
+			payload: {currency: {gp: 2}},
+			rulesVersionId: "rules-2",
+			intent: "withdraw",
+			idempotencyKey: "withdraw-1",
+		});
+		expect(JSON.parse(calls[2].opts.body)).toEqual({
+			sourceKind: "party_inventory",
+			sourceId: "party-1",
+			targetKind: "character",
+			targetId: "target-1",
+			payload: {currency: {gp: 2}},
+			rulesVersionId: "rules-2",
+			intent: "withdraw",
+		});
 	});
 
 	it("normalizes browser fetch failures without leaking browser-specific messages", async () => {

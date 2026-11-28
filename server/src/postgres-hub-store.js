@@ -40,6 +40,11 @@ import {
 	orderTransfersForLifecycleCancellation,
 	prepareTransferRequest,
 	removeTransferPayload,
+	STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+	TRANSFER_INTENT_WITHDRAW,
+	assertStashWithdrawAuthority,
+	getStashWithdrawActivityPayload,
+	getWithdrawalResultExpiredError,
 } from "./hub-actions.js";
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
@@ -9959,11 +9964,14 @@ export class PostgresHubStore {
 	async _pWritePartyContainer ({client, party, container}) {
 		await client.query(`UPDATE hub.party_inventories SET currency = $2::jsonb, revision = revision + 1, updated_at = now() WHERE id = $1`, [party.id, JSON.stringify(container.currency)]);
 		await client.query(`DELETE FROM hub.inventory_entries WHERE party_inventory_id = $1`, [party.id]);
-		for (const entry of container.inventory) {
+		// Every row is rewritten in one transaction, so now() alone would tie them all and the
+		// `ORDER BY created_at, id` read would fall back to random id order. Offsetting by the array
+		// position keeps the stash in the same order MemoryHubStore preserves.
+		for (const [position, entry] of container.inventory.entries()) {
 			await client.query(`
 				INSERT INTO hub.inventory_entries (
-					id, campaign_id, party_inventory_id, item_uid, quantity, metadata
-				) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+					id, campaign_id, party_inventory_id, item_uid, quantity, metadata, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6::jsonb, now() + $7::integer * interval '1 microsecond')
 			`, [
 				entry.id,
 				party.campaign_id,
@@ -9971,6 +9979,7 @@ export class PostgresHubStore {
 				`${entry.item?.name || "item"}|${entry.item?.source || ""}`,
 				entry.quantity,
 				JSON.stringify({entry: Object.fromEntries(Object.entries(entry).filter(([key]) => !["id", "quantity"].includes(key)))}),
+				position,
 			]);
 		}
 	}
@@ -10064,6 +10073,7 @@ export class PostgresHubStore {
 		const {
 			_actorCommandId: actorCommandId = null,
 			_sourceRevision: sourceRevision = null,
+			_intent: intent = null,
 			...payload
 		} = row.payload || {};
 		return {
@@ -10076,6 +10086,7 @@ export class PostgresHubStore {
 			targetKind: row.target_character_id ? "character" : "party_inventory",
 			targetId: row.target_character_id || row.target_party_inventory_id,
 			...(Number.isSafeInteger(sourceRevision) ? {_sourceRevision: sourceRevision} : {}),
+			...(intent === TRANSFER_INTENT_WITHDRAW ? {intent} : {}),
 			status: row.status,
 			payload,
 			createdAt: row.created_at,
@@ -10817,14 +10828,49 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, idempotencyKey}) {
+	/** Reads the campaign's active rules version under the campaign share lock (ADR 0021 policy pin). */
+	async _pGetActiveRulesVersionForShare ({client, campaignId}) {
+		const result = await client.query(`
+			SELECT c.active_rules_version_id, r.id, r.schema_version, r.rules
+			FROM hub.campaigns c
+			LEFT JOIN hub.rules_versions r ON r.id = c.active_rules_version_id
+			WHERE c.id = $1 AND c.status = 'active'
+			FOR SHARE OF c
+		`, [campaignId]);
+		if (!result.rowCount) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+		const row = result.rows[0];
+		return {
+			activeRulesVersionId: row.active_rules_version_id || null,
+			activeRulesVersion: row.id ? {id: row.id, schemaVersion: row.schema_version, rules: row.rules} : null,
+		};
+	}
+
+	/**
+	 * A withdrawal whose receipt expired already committed; recovery must read current state rather than
+	 * debit the stash a second time under the same command identity.
+	 */
+	async _pAssertWithdrawalReceiptNotExpired ({client, campaignId, accountId, actorCommandId}) {
+		const result = await client.query(`
+			SELECT 1
+			FROM hub.transfers
+			WHERE campaign_id = $1 AND actor_account_id = $2 AND payload->>'_actorCommandId' = $3
+			LIMIT 1
+		`, [campaignId, accountId, actorCommandId]);
+		if (result.rowCount) throw getWithdrawalResultExpiredError();
+	}
+
+	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, intent = null, idempotencyKey}) {
 		const actorCommandId = this._normalizeIdempotencyKey(idempotencyKey).key;
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Exact retries keep their historical outcome (including after archive) under current membership;
+				// a changed body is disclosed only after that authority check.
+				const priorMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId, membership: priorMembership});
 				await client.query("COMMIT");
 				return response;
 			}
@@ -10840,7 +10886,19 @@ export class PostgresHubStore {
 			}
 			if (sourceKind === "character" && source.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can transfer from this character.`, {status: 403});
 			const isDm = ["dm", "co_dm"].includes(membership.role);
-			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm;
+			const isWithdraw = intent == null
+				? false
+				: assertStashWithdrawAuthority({
+					intent,
+					role: membership.role,
+					accountId,
+					sourceKind,
+					targetKind,
+					targetOwnerAccountId: target.ownerAccountId,
+					rulesVersionId,
+					...await this._pGetActiveRulesVersionForShare({client, campaignId}),
+				});
+			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm && !isWithdraw;
 			if (
 				isPlayerStashRequest
 				&& (
@@ -10850,13 +10908,14 @@ export class PostgresHubStore {
 			) {
 				throw new HubStoreError("FORBIDDEN", `Players can only request party inventory for one of their own characters.`, {status: 403});
 			}
-			const isDirectAuthority = isDirectTransferAuthority({
+			const isDirectAuthority = isWithdraw || isDirectTransferAuthority({
 				role: membership.role,
 				accountId,
 				sourceKind,
 				targetKind,
 				targetOwnerAccountId: target.ownerAccountId,
 			});
+			if (isWithdraw) await this._pAssertWithdrawalReceiptNotExpired({client, campaignId, accountId, actorCommandId});
 			const prepared = isPlayerStashRequest
 				? prepareTransferRequest({container: source.container, payload})
 				: removeTransferPayload({container: source.container, payload});
@@ -10900,6 +10959,7 @@ export class PostgresHubStore {
 						: {escrow: prepared.escrow}),
 					_actorCommandId: actorCommandId,
 					_sourceRevision: source.sourceRevision,
+					...(isWithdraw ? {_intent: TRANSFER_INTENT_WITHDRAW} : {}),
 				}),
 			]);
 			const transfer = this._getTransfer(inserted.rows[0]);
@@ -10917,6 +10977,18 @@ export class PostgresHubStore {
 				visibleAccountIds: [...new Set([accountId, target.ownerAccountId].filter(Boolean))],
 				payload: {sourceKind, sourceId, targetKind, targetId},
 			});
+			if (isWithdraw) {
+				await this._pAppendEvent({
+					client,
+					campaignId,
+					actorAccountId: accountId,
+					type: STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+					aggregateType: "campaign",
+					aggregateId: campaignId,
+					visibility: "all_members",
+					payload: getStashWithdrawActivityPayload(prepared.escrow),
+				});
+			}
 			if (isDirectAuthority && sourceKind === "party_inventory") {
 				await this._pCancelInsufficientStashRequests({
 					client,
@@ -10949,16 +11021,22 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Authority first: a caller who has lost campaign access learns nothing about the receipt, including
+				// whether a changed body reused its key; an exact retry keeps its historical outcome otherwise.
+				const viewerMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const receipt = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: receipt, accountId, campaignId, membership: viewerMembership});
 				await client.query("COMMIT");
 				return response;
 			}
+			// Membership first: whether a transfer id exists or is still open is campaign state, not disclosed
+			// to a non-member, spectator, or caller on an archived campaign.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			const transferLookup = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved')`, [campaignId, transferId]);
 			if (!transferLookup.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 			const transferPre = this._getTransfer(transferLookup.rows[0]);
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			await this._pLockInventoryParticipants({client, ids: [transferPre.sourceId, transferPre.targetId]});
 			const transferResult = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved') FOR UPDATE`, [campaignId, transferId]);
 			if (!transferResult.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});

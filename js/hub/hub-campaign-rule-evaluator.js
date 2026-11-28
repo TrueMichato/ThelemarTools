@@ -1,7 +1,9 @@
 import {
+	CAMPAIGN_RULES_ALL_DEFINITIONS,
 	CAMPAIGN_RULES_CATALOG,
 	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
+	CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
 	CampaignRulesPolicyError,
 	TGTT_SUBRULE_SETTING_KEYS,
@@ -73,7 +75,7 @@ const _ERROR_CODES = new Set([
 	"RULES_PARAMETER_INVALID", "RULES_MODE_UNSUPPORTED", "RULES_COMBINATION_UNSUPPORTED",
 	"RULES_NOTE_INVALID", "RULE_SURFACE_UNSUPPORTED",
 ]);
-const _CATALOG_BY_ID = new Map(CAMPAIGN_RULES_CATALOG.map(rule => [rule.id, rule]));
+const _CATALOG_BY_ID = new Map(CAMPAIGN_RULES_ALL_DEFINITIONS.map(rule => [rule.id, rule]));
 
 /**
  * @typedef {{
@@ -120,7 +122,7 @@ function getPolicyIdentity (rulesVersion) {
 		|| !Number.isSafeInteger(rulesVersion.catalogVersion)
 		|| rulesVersion.catalogVersion < 1
 		|| (rulesVersion.schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION
-			&& rulesVersion.catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION)
+			&& !CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS.includes(rulesVersion.catalogVersion))
 	) return null;
 	return {
 		id: rulesVersion.id,
@@ -286,7 +288,7 @@ export function evaluateCampaignRules (input = {}) {
 	if (![1, CAMPAIGN_RULES_POLICY_SCHEMA_VERSION].includes(schemaVersion)) {
 		return blocked({surface, personalSettings, rulesVersion: normalizedRulesVersion, code: "RULES_SCHEMA_UNSUPPORTED"});
 	}
-	if (schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION && catalogVersion !== CAMPAIGN_RULES_CATALOG_VERSION) {
+	if (schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION && !CAMPAIGN_RULES_SUPPORTED_CATALOG_VERSIONS.includes(catalogVersion)) {
 		return blocked({surface, personalSettings, rulesVersion: normalizedRulesVersion, code: "RULES_CATALOG_UNSUPPORTED"});
 	}
 	if (schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION) {
@@ -310,6 +312,9 @@ export function evaluateCampaignRules (input = {}) {
 		if (!(error instanceof CampaignRulesPolicyError)) throw error;
 		return blocked({surface, personalSettings, rulesVersion, code: error.code});
 	}
+	if (schemaVersion === CAMPAIGN_RULES_POLICY_SCHEMA_VERSION && policy.catalogVersion !== catalogVersion) {
+		return blocked({surface, personalSettings, rulesVersion, code: "RULES_CATALOG_UNSUPPORTED"});
+	}
 
 	const effectiveSettings = {...personalSettings};
 	const appliedRules = [];
@@ -318,6 +323,8 @@ export function evaluateCampaignRules (input = {}) {
 		if (!definition || selection.ruleSchemaVersion !== definition.ruleSchemaVersion) {
 			return blocked({surface, personalSettings, rulesVersion, code: "RULES_SCHEMA_UNSUPPORTED", ruleId: selection.id});
 		}
+		// Inventory custody (ADR 0021) is enforced by the Hub transfer command, never by character surfaces.
+		if (definition.category === "inventory") continue;
 		const status = definition.implementationStatus[surface === "dmProjection" ? "characterOpen" : surface];
 		if (selection.mode === "enforced" && status !== "implemented") {
 			return blocked({surface, personalSettings, rulesVersion, code: "RULE_SURFACE_UNSUPPORTED", ruleId: selection.id});

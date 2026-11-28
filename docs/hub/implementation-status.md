@@ -48,6 +48,18 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It has not been
 published or deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
+**B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
+proof covers:
+- a seeded repeated-use conservation ledger with Memory/PostgreSQL outcome, state and audience parity;
+- real PostgreSQL N-way last-unit contention;
+- an uncertain-outcome recovery matrix (lost response, then nothing, an unrelated mutation, demotion,
+  removal or archive);
+- a two-user, second-device, no-reload real-stack journey.
+
+Three store bugs were fixed red-first with mutants: PostgreSQL stash order, the PostgreSQL
+resolve-existence oracle, and resolve key-reuse disclosure after removal in both stores. There is no
+migration, and the protocol stays `"6"`. Nothing is published, deployed or enabled, and physical acceptance
+is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`

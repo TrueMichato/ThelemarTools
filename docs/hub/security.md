@@ -166,6 +166,13 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   document or recipient roster. A missing recovery event is treated as an unknown outcome; clients must not
   mint a replacement command merely because the event search found no result, and exact receipt replay remains
   subject to current DM/co-DM authorization after any receipt-lock wait.
+- ADR 0021 self-service withdrawals (local, default off) are fail-closed on the separately advertised
+  `party_stash.self_service_withdraw.v1` capability, the campaign's current opted-in policy and an explicit
+  intent bound with the policy pin into the idempotency body. Authority is rechecked inside the store
+  transaction (Memory after its asynchronous content admission); membership is checked before any stored
+  receipt or body mismatch is disclosed. The table record `party_inventory.withdrawn` carries only item names
+  and quantities; the destination id, character identity, carry/HP and private metadata stay in the existing
+  audience-scoped transfer events.
 - Party-stash award controls are fail-closed on the additive `item_award.party_stash.v1` capability plus
   `itemAwardTargets` version/kind metadata. A compatibility `400` while replaying a retained uncertain stash
   command does not establish nonexecution; the exact body/key remain locked for recovery. Fresh invalid commands

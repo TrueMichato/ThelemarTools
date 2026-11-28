@@ -20,6 +20,8 @@
 | Integration seams | `CharacterSheetRealtime.test.js`, `CharacterSheetHubTeardown.test.js`, `CharacterSheetCampaign.test.js`, Character Sheet repository/rules/roll-history tests; `DmScreenHubController.test.js`; `HubPartyTrackerProjection.test.js` | Authenticated/canonical sheet subscription gates, target filtering, save-queue delivery, archive/move/demotion concealment, character-scoped sharing refresh, BFCache suspend/resume, fail-safe move recovery, existing page behavior, Campaign DM Screen access/recovery, live/manual Party Tracker separation, and local/Hub isolation |
 | Static UI/PWA contracts | `HubPageContract.test.js`, `HubRoutePolicy.test.js`, `HubPerformanceBudget.test.js` | Required states, boot order, navigation, service-worker and fixed limits |
 | B1/B2 inventory workspace/composer | `inventory-workspace-dom.spec.ts`, `inventory-workspace.spec.ts`, `CharacterSheetPartyInventory.test.js`, `CharacterSheetTransferCarryDelta.test.js`, existing inventory/recovery journeys | Role-adaptive entry points, safe stash text, raw draft/focus preservation, explicit denomination/intent validation, default approval custody, authoritative replacement, confirmed-vs-refresh-failed recovery, no hidden convenience reads and access-loss fences |
+| ADR 0021 self-service stash withdrawal (local, default off) | `HubStashWithdraw.test.js` (shared Memory/PostgreSQL `describe.each`), `HubStashWithdrawApi.test.js`, `HubStashWithdrawPolicy.test.js`, `HubRulesPolicyManager.test.js`, `HubInventoryWorkspace.test.js`, `CharacterSheetPartyInventory.test.js`, `scripts/test-hub-stash-withdraw-mutations.mjs`, `stash-self-service-withdraw.spec.ts` | Default off and catalog-1 identity preservation, separate capability, closed intent bound with the policy pin, legacy Request unchanged after opt-in, role/ownership/membership/lifecycle/stale-pin rejection, exact retry/body mismatch/lost response/expired recovery, last-unit and award/approval contention, mixed-payload rollback, policy disable across the async boundary, metadata round trip, table-activity privacy, live Sheet opt-in without reload, and 36 killed authority mutants (PostgreSQL mutants required in CI) |
+| B4 inventory acceptance (local) | `HubInventoryLedger.test.js` with `inventory-ledger-test-utils.js`, `HubInventoryContentionPostgres.test.js`, `HubInventoryRecovery.test.js`, `HubInventoryStoreParity.test.js`, `scripts/test-hub-stash-withdraw-mutations.mjs`, the B4 journey in `stash-self-service-withdraw.spec.ts` | Seeded repeated-use conservation ledger with Memory/PostgreSQL outcome, state and audience parity; real PostgreSQL N-way last-unit contention; lost-response recovery after nothing/unrelated mutation/demotion/removal/archive; two owners, a second device and a DM converging on contended last units without a reload ([evidence](#b4-inventory-acceptance-local-evidence)) |
 | Campaign Overview/authority | `HubPageContract.test.js`, `HubConditionCatalog.test.js`, `HubLifecycle*.test.js`, `HubRealtime.test.js`, `HubInventoryPostgres.test.js`, `campaign-overview.spec.ts` | Pinned session brief, role-specific launch, preserved workbench, canonical and current-condition pickers, brew refresh/retry, historical-role replay fencing, archived read-only parity/mutation closure, and transactional cursor consistency |
 | Database contract | `HubMigrationContract.test.js`, `HubSemanticOperationsPostgres.test.js`, local PostgreSQL drills | Schema clauses, runtime-role grants, source/target lock ordering, atomic cost/effect, replay, expiry, and restore |
 | Multi-target Wave A0/A3 contract | `HubMultiTargetOperationAdr.test.js`, `HubMultiTargetOperations*.test.js`, `test/fixtures/hub/adr-0020-multi-target-set-shaping.sql` | ADR completeness, normalized migration-0011 authority after A2's migration 0010, additive migration-0012 owner-recovery index, fixed-set/response/finalization/leg constraints, participant recovery, privacy, event sequence, hazards, fairness, and A1-A5 handoff |
@@ -299,6 +301,14 @@ the projector fence, drop PostgreSQL `event_type` projection, disclose receipt m
 or open archived retries, or leave a fenced success bound to its old draft. These source corrections are now delivered in r11f; the automated evidence
 does not replace physical acceptance, which is explicitly waived for this bounded correction release.
 
+ADR 0021 self-service stash withdrawals (local, capability default off, not deployed or enabled) are proven by
+`HubStashWithdraw.test.js`, one `describe.each` run against `MemoryHubStore` and, when `HUB_TEST_POSTGRES_URL` is
+set, real `hub_runtime` PostgreSQL. `test-hub-stash-withdraw-mutations.mjs` (part of `test:hub:mutations`; its
+PostgreSQL mutants are required in the CI PostgreSQL job) kills 36 mutants covering the policy pin, intent
+requirement, role/direction/ownership checks, post-async rechecks, the direct path and insufficient-stock terminalization, receipt-first ordering, the PostgreSQL policy share lock,
+expired-result fencing, activity privacy, and the catalog-pinned context decision. The real-stack
+`stash-self-service-withdraw.spec.ts` journey uses independent DM, withdrawing-player and observer contexts.
+
 The owner-history candidate's four-context journey uses two devices for one owner, a DM, and a peer.
 It logs actual Sheet rolls, loses committed POST responses with and without live socket confirmation,
 recovers across reload without another POST, and catches up after another device rolls while it is offline.
@@ -326,6 +336,95 @@ constraints or changing the Roll History read query. The actual runtime-role cat
 every existing semantic event foreign key has a valid, ready, eligible leading index. The original
 published-head CI failure was the synthetic-row DELETE during FK verification, not the history read
 (27.3ms/108131 bytes); browser tests were never reached. Local passes do not replace a new published-head gate.
+
+### B4 inventory acceptance local evidence
+
+B4 is **locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 awards and ADR 0021.
+It is not published, deployed or enabled, and physical acceptance is **not measured**. The GD-FIND-009
+physical contention/reconnect recheck remains a waiver, not a PASS. There is no migration, and the
+protocol stays `"6"`.
+
+- **Repeated use and conservation.** `HubInventoryLedger.test.js` runs seeded, deterministic scripts against
+  `MemoryHubStore` and, when `HUB_TEST_POSTGRES_URL` is set, real `hub_runtime` PostgreSQL in one campaign.
+  The default is three seeds × 80 steps. Each script mixes:
+  - player requests, deposits and gives;
+  - DM approve/reject, DM direct moves and cancellation;
+  - stash-backed and catalog awards;
+  - opted-in withdrawals and Sheet consumption;
+  - `source_insufficient` terminalization;
+  - exact retries, lost-response retries and changed-body key reuse.
+
+  After every step it asserts:
+  - per-identity item and per-denomination currency conservation across stash, characters and escrow, where
+    only catalog awards add units and only consumption removes them;
+  - no duplicate asset or entry id;
+  - identical receipt replays;
+  - Memory/PostgreSQL parity of outcome, state and each member's authorized event view.
+
+  A failure prints `HUB_B4_LEDGER_SEED` and the step. Set `HUB_B4_LEDGER_STEPS` for longer scripts; a local
+  sweep of 13 seeds × 250 steps passed on PostgreSQL.
+- **Contention.** `HubInventoryContentionPostgres.test.js` (PostgreSQL only) uses separate pool connections
+  and `Promise.all`. In each round, several withdrawals, a DM approval, a DM direct move and a stash-backed
+  award race for the last units, alongside an exact retry of one competitor. It asserts that only affordable winners commit, that losers receive
+  `TRANSFER_INSUFFICIENT` or `ITEM_AWARD_SOURCE_NOT_FOUND` or are terminalized as `source_insufficient`, and
+  that conservation holds after every round.
+  - The default is seed `0xB4C0DE` with 9 rounds. Winner order depends on PostgreSQL scheduling. Two local
+    runs tallied committed/lost/terminalized as 21/39/15 and 23/37/12.
+  - Seeds 1–6 at 30 rounds passed.
+  - The suite proves existing behavior. Removing withdrawal terminalization or all row locks fails it.
+    Removing any single row lock does not, because the campaign advisory lock already serializes every
+    competitor.
+- **Uncertain-outcome recovery.** `HubInventoryRecovery.test.js` has 76 tests across both stores. For each
+  operation (player request, withdrawal, give, accepting a reserved transfer, DM approval, cancellation,
+  DM direct move, stash award and catalog award), the response is lost after commit. The exact retry then runs after nothing, an unrelated mutation, demotion,
+  member removal or archive. Each cell asserts that the outcome is historical, that permission and
+  projection use current authority, and that there is no second debit, receipt, event or audit row. It also
+  checks the changed-body outcome and cross-store parity.
+  - Cells already covered elsewhere are cited, not duplicated:
+    - withdrawal after nothing, an unrelated mutation, removal or archive (`HubStashWithdraw.test.js`);
+    - catalog award after nothing, demotion, removal or archive (`HubItemAward*.test.js`).
+- **Two-user real stack.** The B4 journey in `stash-self-service-withdraw.spec.ts` has five participants: the
+  DM on the Hub workspace, two owners on their Sheets, and a still-open second device for one owner on the
+  Hub workspace. They contend for the last Rations over four rounds:
+  1. a DM approval retires a competing request;
+  2. a withdrawal retires a pending request;
+  3. two withdrawals are held so that both reach the server for the same units, and the loser sees the
+     stable insufficient-quantity error;
+  4. repeated single-unit withdrawals.
+
+  After every step, every surface (both Sheets' stash and character inventory, the DM inbox, and both Hub
+  workspaces) converges with zero document loads. The API then confirms that all 8 units are accounted for
+  and that exactly two requests were retired. Locally it passed 2/2 with the ADR 0021 journey and 4/4 under
+  `--repeat-each=4`. The real-stack PostgreSQL Jest phase passed 387/387.
+
+The work found three product bugs. Each was fixed red-first in the affected store(s) and is covered by
+mutants in `test-hub-stash-withdraw-mutations.mjs`:
+
+1. PostgreSQL rewrote party-stash rows with identical `created_at` values, so stash order was unstable.
+2. PostgreSQL resolution looked up a transfer before checking campaign membership, which created an
+   existence oracle.
+3. In both stores, a caller removed from the campaign who retried a resolution with a changed body
+   received `IDEMPOTENCY_KEY_REUSED` instead of `404 CAMPAIGN_NOT_FOUND`. Resolution now checks the receipt,
+   then current membership, then discloses.
+
+Commands:
+
+```bash
+npm run test:unit -- test/jest/hub/HubInventoryLedger.test.js test/jest/hub/HubInventoryRecovery.test.js test/jest/hub/HubInventoryStoreParity.test.js --no-coverage --forceExit
+HUB_TEST_POSTGRES_URL=postgresql://hub_runtime:hub-runtime@127.0.0.1:55437/hub HUB_DATABASE_SSL=false \
+  npm run test:unit -- test/jest/hub/HubInventoryLedger.test.js test/jest/hub/HubInventoryContentionPostgres.test.js \
+  test/jest/hub/HubInventoryRecovery.test.js test/jest/hub/HubInventoryStoreParity.test.js --runInBand --no-coverage --forceExit
+HUB_TEST_POSTGRES_URL=... HUB_DATABASE_SSL=false node scripts/test-hub-stash-withdraw-mutations.mjs
+PW_PORT=48111 npm run test:hub:e2e:stack -- test/e2e/hub/stash-self-service-withdraw.spec.ts
+```
+
+The PostgreSQL run passed 4 suites and 84 tests: ledger 3, contention 1, recovery 76, parity 4. The
+stash-withdraw mutation runner killed 36/36. At commit `a6531f41f`
+(code is identical in the docs commit), these final runs passed with exit 0:
+- `npm run test:hub`: 137 suites passed and 9 skipped; 2,217 tests passed and 301 skipped.
+- `npm run test:hub:mutations` with the PostgreSQL URL: every runner killed every mutant, with no
+  survivors. Active-context 7/7, rules policy 28/28, content policy 12/12, brew 5/5, entitlement 3/3,
+  identity 2/2, semantic operations 38/38, multi-target 32/32, item award 11/11 and stash withdraw 36/36.
 
 ### Source-candidate validation residual
 

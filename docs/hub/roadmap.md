@@ -439,7 +439,11 @@ published or deployed. [The exact-delta evidence](testing.md#b1b2-local-qualific
 retains the failed samples and subsequent clean run separately.
 
 Remaining T4 scope includes B3 award/stash extensions, [ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)
-self-service authority and the full B4 repeated-use/recovery acceptance gate. The workspace and composer
+self-service authority and the full B4 repeated-use/recovery acceptance gate. The B4 gate is now
+**locally proven** on branch `truemichato-hub-b3-awards-and-stash`. The proof covers a Memory/PostgreSQL
+conservation ledger, PostgreSQL contention, a recovery matrix and a two-user no-reload journey; see the
+[evidence](testing.md#b4-inventory-acceptance-local-evidence). It is not published, deployed or enabled,
+and physical acceptance is not measured. The workspace and composer
 do not complete policy/capacity UX for every future move or award, authorize a withdrawal, or establish
 physical acceptance. Existing campaign approval behavior stays unchanged.
 

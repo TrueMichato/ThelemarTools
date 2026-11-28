@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
+import {getCampaignStashWithdrawalPolicy} from "../../js/hub/hub-campaign-rules.js";
 import {getInventoryTransferEligibility} from "../../js/hub/hub-inventory-contract.js";
 import {getInventoryItemWithoutDeterministicAliases} from "../../js/hub/hub-inventory-equivalence.js";
 import {getHealedHp, resolveApplicableMaxHp} from "../../js/hub/hub-semantic-hp.js";
@@ -474,6 +475,82 @@ export function isDirectTransferAuthority ({
 		&& sourceKind === "character"
 		&& targetKind === "character"
 		&& targetOwnerAccountId === accountId;
+}
+
+export const TRANSFER_INTENT_WITHDRAW = "withdraw";
+export const STASH_WITHDRAW_ACTIVITY_EVENT_TYPE = "party_inventory.withdrawn";
+
+export function getWithdrawalResultExpiredError () {
+	return new HubStoreError("IDEMPOTENCY_RESULT_EXPIRED", `This withdrawal already completed, but its saved result expired. Refresh to see the current stash.`, {status: 409});
+}
+
+/**
+ * ADR 0021 authority for an explicit self-service stash withdrawal. Returns false when no intent was sent,
+ * so legacy and persisted requests keep their approval path; otherwise every predicate must hold against the
+ * caller's current, locked state or the command fails without effects.
+ */
+export function assertStashWithdrawAuthority ({
+	intent = null,
+	role,
+	accountId,
+	sourceKind,
+	targetKind,
+	targetOwnerAccountId,
+	rulesVersionId,
+	activeRulesVersionId,
+	activeRulesVersion,
+}) {
+	if (intent == null) return false;
+	if (intent !== TRANSFER_INTENT_WITHDRAW) {
+		throw new HubStoreError("TRANSFER_INTENT_INVALID", `Transfer intent is not supported.`, {status: 400});
+	}
+	if (role !== "player") {
+		throw new HubStoreError("FORBIDDEN", `Only players withdraw from the party stash.`, {status: 403});
+	}
+	if (sourceKind !== "party_inventory" || targetKind !== "character") {
+		throw new HubStoreError("TRANSFER_INTENT_INVALID", `A withdrawal moves party stash contents to one of your own characters.`, {status: 400});
+	}
+	if (targetOwnerAccountId !== accountId) {
+		throw new HubStoreError("FORBIDDEN", `Players can only withdraw party inventory to one of their own characters.`, {status: 403});
+	}
+	if (getCampaignStashWithdrawalPolicy(activeRulesVersion).selfServiceWithdrawals !== true) {
+		throw new HubStoreError("STASH_WITHDRAW_DISABLED", `Self-service withdrawals are not enabled for this campaign. Send a request instead.`, {status: 409});
+	}
+	if (!rulesVersionId || rulesVersionId !== activeRulesVersionId) {
+		throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this withdrawal.`, {
+			status: 409,
+			details: {activeRulesVersionId: activeRulesVersionId || null},
+		});
+	}
+	return true;
+}
+
+const MAX_STASH_ACTIVITY_NAME_LENGTH = 120;
+
+function getStashActivityItemName (entry) {
+	const name = typeof entry?.item?.name === "string" ? entry.item.name : "";
+	return name
+		.replace(/<[^>]*>/g, "")
+		// eslint-disable-next-line no-control-regex
+		.replace(/[\u0000-\u001f\u007f]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, MAX_STASH_ACTIVITY_NAME_LENGTH) || "Item";
+}
+
+/**
+ * The table-visible record of a withdrawal: only the stash contents that left and their quantities. The
+ * destination character, its owner metadata, and private entry fields never enter this shared payload.
+ */
+export function getStashWithdrawActivityPayload (escrow) {
+	const currency = normalizeCurrency(escrow?.currency);
+	return {
+		items: (escrow?.items || []).map(entry => ({
+			name: getStashActivityItemName(entry),
+			quantity: entry.quantity,
+		})),
+		currency: Object.fromEntries(CURRENCY_TYPES.filter(type => currency[type] > 0).map(type => [type, currency[type]])),
+	};
 }
 
 export function orderTransfersForLifecycleCancellation (transfers) {

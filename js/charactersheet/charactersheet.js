@@ -52,7 +52,7 @@ import {HubHttpCharacterRepository} from "../hub/hub-http-character-repository.j
 import {HubActiveCampaignCoordinator} from "../hub/hub-active-campaign-coordinator.js";
 import {HubApiClient} from "../hub/hub-api-client.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
-import {HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT} from "../hub/hub-capabilities.js";
+import {HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT, getSelfServiceWithdrawPin} from "../hub/hub-capabilities.js";
 import {HUB_CAPABILITY_ROLL_HISTORY} from "../hub/hub-roll-history.js";
 import {getCampaignSurfaceDefaultUrl} from "../hub/hub-surface-defaults.js";
 import {
@@ -1018,6 +1018,7 @@ class CharacterSheetPage {
 		this._isHubContextRevalidationRequired = false;
 		this._hubRulesRefreshBlocked = false;
 		this._hubRulesPendingVersionId = null;
+		this._partyInventory?.onCampaignPolicyChanged?.();
 		this._peerTargeting?.activate({
 			characterId: this._currentCharacterId,
 			membershipRole: context?.membership?.role,
@@ -1955,6 +1956,10 @@ class CharacterSheetPage {
 					},
 					fnSaveCharacter: () => this._saveCurrentCharacter({isInteractiveConflict: false}),
 					fnGetRulesVersionId: () => this._hubContext?.rulesVersion?.id ?? null,
+					fnGetSelfServiceWithdrawPin: () => getSelfServiceWithdrawPin({
+						session: this._hubActiveCampaign?.session,
+						context: this._hubContext,
+					}),
 					fnRefreshCampaignContext: () => this._pRefreshHubRules({isUseLatest: true}),
 					fnIsCurrentCharacter: ({characterId, generation}) => (
 						this._currentCharacterId === characterId

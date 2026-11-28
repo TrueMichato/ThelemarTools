@@ -22,6 +22,7 @@ import {
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	getSelfServiceWithdrawPin,
 	isPartyStashAwardTargetSupported,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
@@ -2315,6 +2316,7 @@ async function pInitCampaign ({session}) {
 		root: document.getElementById("campaign-inventory-workspace"),
 		campaign,
 		accountId: session.account.id,
+		fnIsSelfServiceWithdrawEnabled: () => !!getSelfServiceWithdrawPin({session, context}),
 		pRefresh: async () => {
 			if (campaign.status === "active") return pRefreshLiveViews();
 			const generation = projectionAuthorizationGeneration;
@@ -2494,6 +2496,7 @@ async function pInitCampaign ({session}) {
 			if (isCampaignReloadRequired || generation !== projectionAuthorizationGeneration) return;
 			context = contextNxt;
 			renderCampaignContext(contextNxt);
+			campaignInventoryWorkspace?.onCampaignPolicyChanged();
 			void pCampaignRulesPolicyManager?.then(manager => {
 				if (generation === projectionAuthorizationGeneration) manager?.replaceContext(contextNxt);
 			});
@@ -2713,6 +2716,7 @@ async function pInitCampaign ({session}) {
 				}
 				context = contextNxt;
 				renderCampaignContext(contextNxt);
+				campaignInventoryWorkspace?.onCampaignPolicyChanged();
 				void rulesPolicyManagerPromise.then(manager => {
 					if (fnIsProjectionCurrent()) manager?.replaceContext(contextNxt);
 				});

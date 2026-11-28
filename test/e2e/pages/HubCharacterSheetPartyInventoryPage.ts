@@ -341,6 +341,85 @@ export class HubCharacterSheetPartyInventoryPage {
 		await expect(this.root().locator("[data-party-inventory-live]")).toContainText("Request sent");
 	}
 
+	/** ADR 0021: Withdraw is offered beside Request only while the installed campaign policy opts in. */
+	async expectStashWithdrawOffered ({itemName, isOffered}: {itemName: string; isOffered: boolean}): Promise<void> {
+		const row = this.root().getByRole("listitem").filter({hasText: itemName});
+		await expect(row.getByRole("button", {name: `Request ${itemName} for this character`})).toBeVisible({timeout: 20_000});
+		const withdraw = row.getByRole("button", {name: `Withdraw ${itemName} to this character now without DM approval`});
+		if (isOffered) await expect(withdraw).toBeVisible({timeout: 20_000});
+		else await expect(withdraw).toHaveCount(0, {timeout: 20_000});
+	}
+
+	async withdrawStashItem ({itemName, quantity}: {itemName: string; quantity: number}): Promise<void> {
+		const row = this.root().getByRole("listitem").filter({hasText: itemName});
+		await row.getByRole("button", {name: `Withdraw ${itemName} to this character now without DM approval`}).click();
+		const composer = this.root().getByRole("form", {name: "Confirm inventory transfer"});
+		await composer.getByLabel("Quantity").fill(`${quantity}`);
+		await expect(composer).toContainText("the table sees who withdrew what");
+		await expect(composer).not.toContainText("A DM must approve");
+		await composer.getByRole("button", {name: "Withdraw now"}).click();
+		await expect(composer).toHaveCount(0);
+		await expect(this.root().locator("[data-party-inventory-live]")).toContainText("Transfer complete");
+	}
+
+	/**
+	 * Holds this Sheet's withdrawal in the browser until `whileHeld` (another table member's competing command) has
+	 * committed, so the server, not the composer's stale-quantity check, decides the contention on the last units.
+	 */
+	async withdrawStashItemLosingTo ({campaignId, itemName, quantity, whileHeld}: {
+		campaignId: string;
+		itemName: string;
+		quantity: number;
+		whileHeld: () => Promise<void>;
+	}): Promise<void> {
+		const row = this.root().getByRole("listitem").filter({hasText: itemName});
+		await row.getByRole("button", {name: `Withdraw ${itemName} to this character now without DM approval`}).click();
+		const composer = this.root().getByRole("form", {name: "Confirm inventory transfer"});
+		await composer.getByLabel("Quantity").fill(`${quantity}`);
+		const matcher = `**/api/campaigns/${campaignId}/transfers`;
+		let release: () => void = () => undefined;
+		const released = new Promise<void>(resolve => { release = resolve; });
+		let markHeld: () => void = () => undefined;
+		const held = new Promise<void>(resolve => { markHeld = resolve; });
+		const handler = async (route: Route) => {
+			if (route.request().method() !== "POST") return route.fallback();
+			markHeld();
+			await released;
+			await route.fallback();
+		};
+		await this.page.route(matcher, handler);
+		try {
+			await composer.getByRole("button", {name: "Withdraw now"}).click();
+			await held;
+			await whileHeld();
+		} finally {
+			release();
+		}
+		await expect(this.root().locator(".charsheet__party-inventory-error"))
+			.toContainText("The available quantity changed before the transfer completed. Nothing else was moved.", {timeout: 20_000});
+		await this.page.unroute(matcher, handler);
+		// The losing composer stays open with the stable error until the player dismisses it.
+		await composer.getByRole("button", {name: "Cancel"}).click();
+		await expect(composer).toHaveCount(0);
+	}
+
+	/** The competing-request retirement notice an owner sees when another transfer used the requested stock. */
+	async expectStashRequestRetired (): Promise<void> {
+		await expect(this.page.locator(".toast__wrp-content").getByText(/stash request is no longer available/).last())
+			.toBeVisible({timeout: 20_000});
+	}
+
+	/** Reads the open Sheet's rendered inventory rather than the server, proving the page adopted the change. */
+	async expectSheetCharacterQuantity ({itemName, quantity}: {itemName: string; quantity: number}): Promise<void> {
+		await expect.poll(() => this.page.locator("#charsheet-inventory-list .charsheet__item[data-item-id] .charsheet__item-name")
+			.evaluateAll((names, wanted) => names.reduce((total, name) => {
+				const text = (name.textContent || "").replace(/\s+/g, " ").trim();
+				if (text !== wanted && !text.startsWith(`${wanted} (`)) return total;
+				const match = /\(×(\d+)\)/.exec(text);
+				return total + (match ? Number(match[1]) : 1);
+			}, 0), itemName), {timeout: 20_000}).toBe(quantity);
+	}
+
 	async requestStashItemDuringProjectionRevalidation ({
 		campaignId,
 		itemName,

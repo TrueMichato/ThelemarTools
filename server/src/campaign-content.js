@@ -5,6 +5,7 @@ import {getCampaignBrewSourceSummary} from "../../js/hub/hub-brew-summary.js";
 import {
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
 	CampaignRulesPolicyError,
+	canonicalizeCampaignRulesPolicyCatalog,
 	DEFAULT_CAMPAIGN_SETTINGS,
 	getCampaignRulesPolicy,
 	getCampaignRulesPolicySummary,
@@ -203,7 +204,8 @@ export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = 
 				capabilities: [CAMPAIGN_RULES_POLICY_CAPABILITY],
 				personalSettings: {},
 				protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
-				rulesVersion: publicRulesVersion,
+				// Stored rows carry no catalog version; evaluate against the one the policy body pins.
+				rulesVersion: {...publicRulesVersion, catalogVersion: policy.catalogVersion},
 				surface: "characterOpen",
 			}),
 		};
@@ -215,7 +217,7 @@ export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = 
 
 export function normalizeCampaignRulesPolicyForStorage (policy) {
 	try {
-		return normalizeCampaignRulesPolicy(policy);
+		return canonicalizeCampaignRulesPolicyCatalog(normalizeCampaignRulesPolicy(policy));
 	} catch (error) {
 		if (!(error instanceof CampaignRulesPolicyError)) throw error;
 		throw new HubStoreError(error.code, error.message, {details: error.details});

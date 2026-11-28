@@ -1,9 +1,12 @@
 import {jest} from "@jest/globals";
 
 import {
+	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	adaptLegacyCampaignRules,
 	createDefaultCampaignRulesPolicy,
 	getPublicCampaignRulesCatalog,
+	withCampaignStashWithdrawalPolicy,
 } from "../../../js/hub/hub-campaign-rules.js";
 import {HubRulesPolicyManager} from "../../../js/hub/hub-rules-policy-manager.js";
 
@@ -54,6 +57,8 @@ function getElement (overrides = {}) {
 			this.textContent = "";
 		},
 		setAttribute: jest.fn(),
+		addEventListener (type, fn) { (this.listeners ||= {})[type] = fn; },
+		dispatch (type) { this.listeners?.[type]?.(); },
 		textContent: "",
 		...overrides,
 	};
@@ -185,6 +190,69 @@ describe("HubRulesPolicyManager historical preview", () => {
 
 		expect(output.children.map(child => child.textContent).join(" ")).toContain("Thelemar rules: On to Off");
 		expect(button.disabled).toBe(false);
+	});
+});
+
+describe("HubRulesPolicyManager stash withdrawal opt-in (ADR 0021)", () => {
+	let previousDocument;
+	beforeEach(() => previousDocument = globalThis.document);
+	afterEach(() => globalThis.document = previousDocument);
+
+	const getLoadedManager = ({catalogVersion, activePolicy}) => getManager({
+		_api: {
+			pGetRulesPolicyManagement: jest.fn().mockResolvedValue({
+				catalog: getPublicCampaignRulesCatalog({catalogVersion}),
+				contentCatalog: {sources: [], species: [], sourceEditions: {}},
+				management: {
+					activeRulesVersionId: "active",
+					versions: [{id: "active", schemaVersion: 2, policy: activePolicy}],
+				},
+			}),
+		},
+	});
+
+	it("offers an explicit off-by-default toggle only when the server advertises the inventory catalog", async () => {
+		const manager = getLoadedManager({
+			catalogVersion: CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+			activePolicy: createDefaultCampaignRulesPolicy(),
+		});
+		await expect(manager._pLoad()).resolves.toBe(true);
+		const selection = manager._draft.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		expect(manager._draft.catalogVersion).toBe(CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION);
+		expect(selection).toEqual(expect.objectContaining({mode: "enforced", parameters: {enabled: false}}));
+
+		const reviewList = getElement();
+		const activate = getElement({disabled: true});
+		const elements = {"campaign-rules-review-list": reviewList, "campaign-rules-activate": activate};
+		globalThis.document = {
+			createElement: () => getElement(),
+			createTextNode: text => ({textContent: text}),
+			getElementById: id => elements[id] || null,
+		};
+		manager._renderReview = HubRulesPolicyManager.prototype._renderReview;
+		manager._renderReview();
+		expect(reviewList.children).toHaveLength(0);
+		expect(activate.disabled).toBe(true);
+
+		const definition = manager._catalog.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		const row = manager._renderRule(definition);
+		const input = row.children[2].children[0].children[0];
+		expect(input.checked).toBe(false);
+		input.checked = true;
+		input.dispatch("change");
+		expect(reviewList.children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Self-service stash withdrawals Off to On"]);
+		expect(activate.disabled).toBe(false);
+	});
+
+	it("never carries an enabled opt-in into a draft when the server stops advertising the inventory catalog", async () => {
+		const manager = getLoadedManager({
+			catalogVersion: 1,
+			activePolicy: withCampaignStashWithdrawalPolicy(createDefaultCampaignRulesPolicy(), {enabled: true}),
+		});
+		await expect(manager._pLoad()).resolves.toBe(true);
+		expect(manager._draft.catalogVersion).toBe(1);
+		expect(manager._draft.rules.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)).toBe(false);
 	});
 });
 
