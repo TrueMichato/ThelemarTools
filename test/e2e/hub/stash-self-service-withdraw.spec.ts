@@ -1,5 +1,5 @@
 import type {BrowserContext} from "@playwright/test";
-import {expect, test} from "./fixtures";
+import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
 import {HubCharacterSheetPartyInventoryPage} from "../pages/HubCharacterSheetPartyInventoryPage";
 
 const RATIONS = {
@@ -176,6 +176,11 @@ test("B4: two owners, a second device and the DM converge on contended last unit
 			// The DM restocks; two withdrawals reach the server for the same last units and exactly one commits.
 			await dm.hub.moveInventoryWorkspaceItem({sourceName: "Guide", targetName: "Party inventory", itemName: "Rations", quantity: 2});
 			await expectEverySurface({stash: 2, ada: 1, bram: 2});
+			allowHubConsoleErrors(hubResourceFailure({
+				status: 409,
+				url: new RegExp(`/api/campaigns/${campaignId}/transfers$`),
+				reason: "The spec holds Bram's withdrawal until Ada's takes the same last units, so the losing withdrawal is a deliberate 409 TRANSFER_INSUFFICIENT.",
+			}));
 			await bram.withdrawStashItemLosingTo({
 				campaignId,
 				itemName: "Rations",
