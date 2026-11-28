@@ -292,6 +292,23 @@ isolated-restore instruction path is defense in depth for unexpected compatibili
 mutation, not a normal reachable release flow. It preserves the current database, backup, and evidence. Use
 [rollback.md](rollback.md) and [backup-restore.md](backup-restore.md).
 
+### r15 rollback fence: forward-fix once new history exists
+
+r15 is an untagged, undeployed release candidate (protocol 6, migrations through `0014`); see its
+[release notes](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed). The release
+script cannot see this fence, because r15, r14, r14b and fallback B share the same protocol and schema.
+
+- **Deploying r15 is reversible.** Until new history exists, rolling back to r14b or fallback B is safe.
+- **The point of no return** is the first time a DM turns peer targeting **Off**, or the first Group 1 spell
+  cast through the Hub. After that it is forward-fix only: B and r14b cannot load a campaign whose active rules
+  are peer targeting Off (HTTP 400), and after a Group 1 cast automated recovery keeps the Hub isolated.
+  Group 1 spells go live on deploy in already-enrolled campaigns, so this point can arrive soon after promotion.
+- **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
+  stash self-service withdrawals On, which is another point of no return.
+
+Before any rollback from r15, run the
+[pre-rollback data-history fence](rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
+
 ## Manual break glass
 
 Contract migrations are intentionally outside `release.sh`. First complete a successful expand release and

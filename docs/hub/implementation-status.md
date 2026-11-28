@@ -1,6 +1,6 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-11-27
+> **Last updated:** 2026-11-28
 > **Owner:** Campaign Hub maintainers
 
 ## Status
@@ -25,6 +25,43 @@ goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-find
 open. The latest isolated
 restore drill is dated 2026-11-02; the next is due by 2026-12-07 under the 35-day restore-drill limit.
 Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
+
+### Release candidate — r15 (not tagged, not deployed)
+
+r15 is an **unreleased** protocol-6 release candidate on branch `truemichato-hub-r15-integration`. It has no
+tag and is not deployed. It still serves realtime protocol 6, and its migration ledger still ends at `0014`.
+It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b`
+(`4883bde0a`). Over r14 it adds:
+
+- r14b's content: the libzstd1 image patch (CVE-2026-124851) and the secret-scan false-positive fix;
+- B3 party-stash self-service withdrawals ([ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)).
+  They are off by default behind `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` and the DM's rules setting;
+- the DM peer-targeting policy (rules key `peer-targeting.enabled`);
+- the unified rules catalog 2;
+- Group 1 reviewed peer spells: Prayer of Healing, Mass Cure Wounds, Heal, and Lesser/Greater Restoration
+  ([API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration)).
+  These need no new switch, so they go live on deploy in campaigns that are already enrolled.
+
+**Rollback decision: forward-fix only once new history exists.** Plainly:
+
+1. **Deploying r15 is reversible.** Deploying r15 by itself writes nothing that r14b or fallback B
+   (`hub-fallback-2026-10-30` → `2c03c17a`) cannot read. Rolling back to either is safe as long as no new
+   history exists.
+2. **The point of no return** is the first time either of these happens:
+   - a DM turns peer targeting **Off** (this stores a rules version older releases cannot read: catalog 2, or
+     a legacy version with a `peerTargeting` key);
+   - anyone casts a **Group 1 spell** through the Hub (this stores a Group 1 operation row, even if it stays
+     pending or fails).
+
+   After that, r15 is **forward-fix only**. B, r14 and r14b cannot load a campaign whose active rules version
+   is one of those (its campaign context returns HTTP 400). After a Group 1 cast, automated recovery keeps the
+   Hub isolated instead of starting B.
+3. **Keep the stash self-service flag off for r15.** Leave `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`
+   unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
+   catalog-2 rules version, which is another point of no return.
+
+Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)
+and the [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
 
 The remaining status below is dated source and qualification history; statements there that new gameplay is
 "not deployed" predate r12/r13.

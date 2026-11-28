@@ -26,7 +26,7 @@ the catalog-2 and legacy `peerTargeting` versions r15 can write, whatever the sw
 2. Record incident/request/build versions.
 3. Run `npm run hub:check-auth-rollback` with the exact providers supported by the target image and, only when
    that target still requires it, the optional legacy allowlist. Stop if it reports any blocked account.
-4. When rolling r15 or later back to fallback B or r14, run the
+4. When rolling r15 or later back to fallback B, r14 or r14b, run the
    [pre-rollback data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14) and follow its
    decision rule.
 5. Only for the later M/qualified-image profile, if schema 0011 is present, run the matching multi-target
@@ -112,9 +112,30 @@ deletion last; that is not normal rollback and is not defined here.
 ### Pre-rollback data-history fence (r15 to fallback B or r14)
 
 Fallback B (`hub-fallback-2026-10-30` → `2c03c17a`) and r14 (`hub-staging-2026-11-27-r14` → `33059ad4b`) share
-r15's protocol 6 and migration 0014, so no migration gate notices the data only r15 can write. Policy: once such
-data exists, fix forward; roll back only after this fence passes. It applies to automated recovery to B and to any
-manual application-only rollback from r15 (or later) to B or r14.
+r15's protocol 6 and migration 0014, so no migration gate notices the data only r15 can write. r14b
+(`hub-staging-2026-11-28-r14b` → `4883bde0a`) is r14 plus an image patch and a secret-scan fix; everything said
+here about r14 applies to r14b too. Policy: once such data exists, fix forward; roll back only after this fence
+passes. It applies to automated recovery to B and to any manual application-only rollback from r15 (or later) to
+B, r14 or r14b.
+
+**r15 release decision: forward-fix only once new history exists.** In plain terms:
+
+1. **Deploying r15 is reversible.** Deploying r15 by itself writes nothing B, r14 or r14b cannot read. Rolling
+   back to r14b or B is safe as long as no new history exists; this fence confirms that.
+2. **The point of no return** is the first time either of these happens:
+   - a DM turns peer targeting **Off**, which stores a rules version B, r14 and r14b cannot read;
+   - anyone casts a **Group 1 spell** through the Hub, which stores a Group 1 operation row in any status.
+     Group 1 spells go live on deploy in already-enrolled campaigns.
+
+   After that, it is **forward-fix only**. B and r14b cannot load the affected campaigns (rules-policy case:
+   HTTP 400 on the campaign context), and automated recovery stays isolated instead of starting B (Group 1
+   case). Decision rule 2 below describes a last-resort way to clear an active rules blocker; it is not a
+   rollback plan, because every affected DM must act while r15 is still serving.
+3. **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** If it is on and a DM turns
+   stash self-service withdrawals **On**, that also stores a catalog-2 rules version: another point of no
+   return.
+
+Release notes: [r15 release candidate](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed).
 
 - **Rules versions B and r14 cannot read.** These are schema-2 versions stamped `catalogVersion: 2`, which r15
   writes while a DM has peer targeting Off or stash self-service withdrawals On, and legacy schema-1 versions with
@@ -183,12 +204,13 @@ Decision rule:
 4. **Never** edit or delete `hub.rules_versions` or `hub.semantic_operations` rows, or repoint
    `active_rules_version_id`, to pass this fence.
 
-Interim operating rule, until a fallback that reads catalog 2 and Group 1 history is qualified:
+Interim operating rule, until a fallback that reads catalog 2 and Group 1 history is qualified (this is the
+r15 release decision above, restated as operator steps):
 - Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off, so no DM can opt a campaign into stash
   self-service, which would stamp catalog 2.
-- Ask DMs to leave peer targeting On.
-- Rollback to B or r14 is no longer available after either of these:
-  - a DM first turns peer targeting Off, until that campaign republishes a clean version;
+- Ask DMs to leave peer targeting On for as long as rollback should stay available.
+- Rollback to B, r14 or r14b is no longer available after either of these; from then on, fix forward:
+  - a DM first turns peer targeting Off;
   - a Group 1 spell is first used.
 
 ### A7 full-workflow recovery
