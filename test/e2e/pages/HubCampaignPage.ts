@@ -62,6 +62,22 @@ type MultiTargetSheetFixtureHost = Window & {charSheet?: {
 
 const HUB_API_URL = /^https?:\/\/[^/]+\/api\//;
 
+/** The catalog-2 rules the E2E Hub offers, in render order (test-server enables stash self-service withdrawals). */
+const E2E_CAMPAIGN_RULES_CATALOG_IDS = [
+	"content.sources.allowed",
+	"content.species.allowed",
+	"content.editions.allowed",
+	"tgtt.enabled",
+	"rules.exhaustion.system",
+	"tgtt.carry-weight",
+	"tgtt.encumbrance-tiers",
+	"tgtt.jumping",
+	"tgtt.linguistics-bonus",
+	"tgtt.critical-rolls",
+	"peer-targeting.enabled",
+	"inventory.stash.self-service-withdrawals",
+];
+
 function escapeRegExp (text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -607,12 +623,25 @@ export class HubCampaignPage {
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
 		await expect(this.page.locator("#campaign-rules-form")).toBeHidden();
-		// The E2E Hub advertises ADR 0021, so the catalog-2 stash opt-in is the eleventh (enforced) row.
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(11);
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(6);
+		// The editor renders exactly the served catalog-2 contract: catalog 1, the DEC-TARGET-POLICY peer-targeting
+		// switch (always offered), and ADR 0021's stash opt-in (offered because the E2E Hub enables self-service
+		// withdrawals). Pin the ids so a dropped, duplicated, or flag-leaked rule fails here.
+		const catalogResponse = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
+		expect(catalogResponse.ok(), await catalogResponse.text()).toBe(true);
+		const {catalog} = await catalogResponse.json();
+		expect(catalog.catalogVersion).toBe(2);
+		expect(catalog.rules.map((rule: any) => rule.id)).toEqual(E2E_CAMPAIGN_RULES_CATALOG_IDS);
+		const rows = this.page.locator("#campaign-rules-list .hub-rule-row");
+		await expect(rows).toHaveCount(E2E_CAMPAIGN_RULES_CATALOG_IDS.length);
+		expect(await rows.evaluateAll(elements => elements.map(element => element.getAttribute("data-rule-id"))))
+			.toEqual(E2E_CAMPAIGN_RULES_CATALOG_IDS);
+		const enforcedCount = catalog.rules.filter((rule: any) => rule.supportLabel === "Enforced").length;
+		const advisoryCount = catalog.rules.filter((rule: any) => rule.supportLabel === "Advisory").length;
+		expect([enforcedCount, advisoryCount]).toEqual([7, 5]);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(enforcedCount);
 		await expect(this.page.locator(".hub-rule-status--planned")).toHaveCount(0);
 		await expect(manager).toContainText("Enforced");
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--advisory")).toHaveCount(5);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--advisory")).toHaveCount(advisoryCount);
 
 		const search = this.page.locator("#campaign-rules-search");
 		await search.fill("jumping");
@@ -621,7 +650,7 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-empty")).toBeVisible();
 		await search.fill("");
 		await this.page.locator("#campaign-rules-support").selectOption("advisory");
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(5);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(advisoryCount);
 		await this.page.locator("#campaign-rules-support").selectOption("all");
 
 		const jumping = this.page.locator("[data-campaign-rule-control='tgtt.jumping']");
