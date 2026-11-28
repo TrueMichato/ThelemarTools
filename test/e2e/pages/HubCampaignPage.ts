@@ -1665,7 +1665,7 @@ export class HubCampaignPage {
 			request.method() === "POST"
 			&& new URL(request.url()).pathname === `/api/campaigns/${campaignId}/item-awards`,
 		);
-		await this.page.locator("#campaign-item-form button[type='submit']").click();
+		await this.submitProjectionFormWhenReady("campaign-item-form");
 		expect((await awardRequest).postDataJSON()).toEqual(expect.objectContaining({rulesVersionId}));
 		await expect(this.page.locator("#campaign-item-form-status")).toContainText("1 × Dagger awarded");
 	}
@@ -3525,7 +3525,7 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-item-use-selection").click();
 		await this.selectItemAwardTargets(characterNames);
 		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
-		await this.page.locator("#campaign-item-form button[type='submit']").click();
+		await this.submitProjectionFormWhenReady("campaign-item-form");
 		await expect(this.page.locator("#campaign-item-form-status"))
 			.toHaveText(
 				`${quantity} × ${itemName} awarded to ${characterNames.length} character${characterNames.length === 1 ? "" : "s"}.`,
@@ -3651,7 +3651,7 @@ export class HubCampaignPage {
 		};
 		await this.page.route(requestUrl, routeHandler);
 		try {
-			await this.page.locator("#campaign-item-form button[type='submit']").click();
+			await this.submitProjectionFormWhenReady("campaign-item-form");
 			if (!recoverLostResponse) {
 				await expect(this.page.locator("#campaign-item-form-status"))
 					.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
@@ -3680,7 +3680,7 @@ export class HubCampaignPage {
 				await this.page.reload({waitUntil: "domcontentloaded"});
 				await this.openCampaignWorkbench();
 				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
-				await this.page.locator("#campaign-item-form button[type='submit']").click();
+				await this.submitProjectionFormWhenReady("campaign-item-form");
 				await expect(this.page.locator("#campaign-item-form-status"))
 					.toHaveText("The previously submitted award was already committed. Latest inventories are loaded.", {timeout: 15_000});
 				expect(idempotencyKeys).toHaveLength(1);
@@ -3780,36 +3780,28 @@ export class HubCampaignPage {
 	}
 
 	/**
-	 * A live refresh conceals the transfer form while it reloads campaign data: every control is disabled and the
-	 * form is marked `data-hub-projection-refreshing`. A click that lands as a refresh begins hits a disabled
-	 * button and the browser ignores it, so submit only once the form is ready, then confirm the submit actually
-	 * started (the form went busy or a proposal left the page) before trusting it. Only a click that provably
-	 * started nothing is repeated, so a proposal is never sent twice.
+	 * A live refresh conceals the campaign forms while it reloads campaign data: every control is disabled and the
+	 * form is marked `data-hub-projection-refreshing`. Playwright's enabled check and its click are separate steps,
+	 * so a refresh that begins between them makes the click land on a disabled button, which the browser ignores.
+	 * Submit only once the form is ready, then confirm the form's submit event actually fired while it was not
+	 * concealed; only a click that provably submitted nothing is repeated, so a command is never sent twice.
 	 */
-	private async submitTransferFormWhenReady (campaignId: string): Promise<void> {
-		const form = this.page.locator("#campaign-transfer-form");
+	private async submitProjectionFormWhenReady (formId: string): Promise<void> {
+		type ObservedForm = HTMLFormElement & {_e2eIsSubmitAccepted?: boolean | null};
+		const form = this.page.locator(`#${formId}`);
 		const submit = form.locator("button[type='submit']");
-		const proposalPath = `/api/campaigns/${campaignId}/transfers`;
-		let proposalCount = 0;
-		const observeProposal = (request: Request) => {
-			if (request.method() === "POST" && new URL(request.url()).pathname === proposalPath) proposalCount++;
-		};
-		this.page.on("request", observeProposal);
-		try {
-			for (let attempt = 1; ; attempt++) {
-				await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
-				await expect(submit).toBeEnabled({timeout: 15_000});
-				if (proposalCount) return;
-				await submit.click();
-				const isStarted = await expect.poll(
-					async () => proposalCount > 0 || await form.getAttribute("aria-busy") === "true",
-					{timeout: 3_000, intervals: [50]},
-				).toBe(true).then(() => true, () => false);
-				if (isStarted) return;
-				expect(attempt, "The transfer submit never started; a projection refresh kept swallowing the click.").toBeLessThan(3);
-			}
-		} finally {
-			this.page.off("request", observeProposal);
+		for (let attempt = 1; ; attempt++) {
+			await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
+			await expect(submit).toBeEnabled({timeout: 15_000});
+			await form.evaluate((element: ObservedForm) => {
+				element._e2eIsSubmitAccepted = null;
+				element.addEventListener("submit", () => {
+					element._e2eIsSubmitAccepted = !element.hasAttribute("data-hub-projection-refreshing");
+				}, {once: true});
+			});
+			await submit.click();
+			if (await form.evaluate((element: ObservedForm) => element._e2eIsSubmitAccepted)) return;
+			expect(attempt, `#${formId} never submitted; a projection refresh kept swallowing the click.`).toBeLessThan(3);
 		}
 	}
 
@@ -3866,7 +3858,7 @@ export class HubCampaignPage {
 			await this.page.locator(`#campaign-transfer-${type}`).fill(`${amount}`);
 		}
 		if (isPostConnectRefreshHeld) await this.expectSubmitExplainedWhilePostConnectRefreshHeld({campaignId, realtimeHold, currency});
-		await this.submitTransferFormWhenReady(campaignId);
+		await this.submitProjectionFormWhenReady("campaign-transfer-form");
 		await expect(this.page.locator("#campaign-transfer-form-status")).toContainText("Transfer reserved.");
 	}
 
@@ -3888,9 +3880,10 @@ export class HubCampaignPage {
 		const status = this.page.locator("#campaign-transfer-form-status");
 		const transfersPath = `/api/campaigns/${campaignId}/transfers`;
 		const heldReads: Route[] = [];
+		let isHoldingReads = true;
 		let proposalCount = 0;
 		const holdTransferRead = (route: Route) => {
-			if (route.request().method() !== "GET") return route.fallback();
+			if (!isHoldingReads || route.request().method() !== "GET") return route.fallback();
 			heldReads.push(route);
 		};
 		const observeProposal = (request: Request) => {
@@ -3916,8 +3909,9 @@ export class HubCampaignPage {
 			await expect(submit).toHaveAttribute("title", /refreshing/i);
 			expect(proposalCount, "The concealed draft must not be sent while the refresh is held.").toBe(0);
 		} finally {
+			isHoldingReads = false;
+			await Promise.all(heldReads.map(route => route.continue()));
 			await this.page.unroute(`**${transfersPath}`, holdTransferRead);
-			await Promise.all(heldReads.map(route => route.continue().catch(() => undefined)));
 			this.page.off("request", observeProposal);
 		}
 		await expect(form).not.toHaveAttribute("data-hub-projection-refreshing");
