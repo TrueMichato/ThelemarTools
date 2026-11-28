@@ -1,4 +1,5 @@
-import { expect, test, type BrowserContext } from "@playwright/test";
+import type { BrowserContext } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { HubCampaignPage } from "../pages/HubCampaignPage";
 
 const pClose = (context: BrowserContext) => Promise.race([context.close().catch((error) => console.warn("Group 1 browser context cleanup failed:", error.message)), new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
