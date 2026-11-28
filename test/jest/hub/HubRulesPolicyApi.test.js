@@ -351,6 +351,36 @@ describe("Campaign rules policy API", () => {
 		expect(store._rulesVersions.size).toBe(1);
 	});
 
+	it("judges an exact replay by current authority before returning the stored receipt", async () => {
+		const dm = await pSignIn(IDENTITIES.dm);
+		const coDm = await pSignIn(IDENTITIES.player);
+		const campaign = await pCreateCampaign(dm);
+		await pJoin({dm, member: coDm, campaign, role: "co_dm"});
+		const policy = createDefaultCampaignRulesPolicy();
+		const first = await publishRequest({dm: coDm, campaign, policy, key: "co-dm-publish"});
+		expect(first.statusCode).toBe(201);
+		const ownerFirst = await publishRequest({dm, campaign, policy, expectedActiveRulesVersionId: first.json().rulesVersion.id, key: "owner-publish"});
+		expect(ownerFirst.statusCode).toBe(201);
+
+		const coDmMembership = [...store._memberships.values()].find(membership => membership.campaignId === campaign.id && membership.role === "co_dm");
+		coDmMembership.role = "player";
+		const demoted = await publishRequest({dm: coDm, campaign, policy, key: "co-dm-publish"});
+		expect(demoted.statusCode).toBe(403);
+		expect(demoted.json().error).toBe("FORBIDDEN");
+		expect(demoted.json().rulesVersion).toBeUndefined();
+
+		const archived = await app.inject({method: "POST", url: `/api/campaigns/${campaign.id}/archive`, headers: headers(dm)});
+		expect(archived.statusCode).toBe(200);
+		const evidenceBefore = {audit: store._audit.length, events: store._events.length, outbox: store._outbox.length, receipts: store._commandReceipts.size};
+		// The route's role guard reads membership only; the store must also refuse a replay on an archived campaign.
+		const replay = await publishRequest({dm, campaign, policy, expectedActiveRulesVersionId: first.json().rulesVersion.id, key: "owner-publish"});
+		const fresh = await publishRequest({dm, campaign, policy, expectedActiveRulesVersionId: ownerFirst.json().rulesVersion.id, key: "owner-fresh"});
+		expect([replay.statusCode, replay.json().error]).toEqual([404, "CAMPAIGN_NOT_FOUND"]);
+		expect([fresh.statusCode, fresh.json().error]).toEqual([404, "CAMPAIGN_NOT_FOUND"]);
+		expect(replay.json().rulesVersion).toBeUndefined();
+		expect({audit: store._audit.length, events: store._events.length, outbox: store._outbox.length, receipts: store._commandReceipts.size}).toEqual(evidenceBefore);
+	});
+
 	it("fences stale and concurrent bases without partial versions, audits, or outbox rows", async () => {
 		const dm = await pSignIn(IDENTITIES.dm);
 		const campaign = await pCreateCampaign(dm);

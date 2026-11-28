@@ -3215,9 +3215,10 @@ export class MemoryHubStore {
 	}
 
 	async pCreateRulesVersion ({accountId, campaignId, schemaVersion, rules, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const version = Math.max(0, ...[...this._rulesVersions.values()].filter(it => it.campaignId === campaignId).map(it => it.version)) + 1;
 		const rulesVersion = {
 			id: crypto.randomUUID(),
@@ -3238,9 +3239,10 @@ export class MemoryHubStore {
 	}
 
 	async pActivateRulesVersion ({accountId, campaignId, rulesVersionId, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const rulesVersion = this._rulesVersions.get(rulesVersionId);
 		if (!rulesVersion || rulesVersion.campaignId !== campaignId) throw new HubStoreError("RULES_NOT_FOUND", `Rules version was not found.`, {status: 404});
 		const activeRulesVersion = this._campaigns.get(campaignId).activeRulesVersionId
@@ -3284,9 +3286,10 @@ export class MemoryHubStore {
 		expectedActiveRulesVersionId,
 		idempotencyKey,
 	}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const campaign = this._campaigns.get(campaignId);
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this policy was activated.`, {
@@ -3303,9 +3306,9 @@ export class MemoryHubStore {
 			policy: normalizedPolicy,
 			contentCatalog: await this._pGetCampaignContentCatalog({brewBundle}),
 		});
-		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-		if (resumedPrior) return resumedPrior;
+		const hasResumedPrior = this._hasReceipt({accountId, idempotencyKey});
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasResumedPrior) return this._getReceipt({accountId, idempotencyKey});
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this policy was activated.`, {
 				status: 409,
@@ -3381,9 +3384,10 @@ export class MemoryHubStore {
 		expectedActiveRulesVersionId,
 		idempotencyKey,
 	}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const campaign = this._campaigns.get(campaignId);
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this rollback was activated.`, {

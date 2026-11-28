@@ -607,6 +607,120 @@ async function probeOptionalImport ({capabilities}) {
 	assert.equal(unavailable.error, chunkError);
 }
 
+/** Swaps two adjacent statements inside one named method, so a mutant edits only that real call site. */
+function swapAdjacentInMethod (source, methodSignature, first, second) {
+	const methodIx = source.indexOf(methodSignature);
+	if (methodIx < 0) return source;
+	const nextMethodIx = source.indexOf("\n\tasync ", methodIx + methodSignature.length);
+	const firstIx = source.indexOf(`${first}${second}`, methodIx);
+	if (firstIx < 0 || (nextMethodIx >= 0 && firstIx > nextMethodIx)) return source;
+	return `${source.slice(0, firstIx)}${second}${first}${source.slice(firstIx + first.length + second.length)}`;
+}
+
+const MEMORY_RULES_ROLE_CHECK = "\t\tthis._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n";
+const MEMORY_RULES_REPLAY = "\t\tif (hasPrior) return this._getReceipt({accountId, idempotencyKey});\n";
+const MEMORY_RULES_RESUMED_REPLAY = "\t\tif (hasResumedPrior) return this._getReceipt({accountId, idempotencyKey});\n";
+const POSTGRES_RULES_ROLE_CHECK = "\t\t\tawait this._pGetMembershipForUpdate({client, accountId, campaignId, roles: [\"dm\", \"co_dm\"]});\n";
+const POSTGRES_RULES_ROLE_CHECK_WITH_MEMBERSHIP = `\t\t\tconst membership = ${POSTGRES_RULES_ROLE_CHECK.trimStart()}`;
+const POSTGRES_PUBLISH_ROLE_CHECK = "\t\t\tconst membership = await this._pGetMembershipForUpdate({\n\t\t\t\tclient,\n\t\t\t\taccountId,\n\t\t\t\tcampaignId,\n\t\t\t\troles: [\"dm\", \"co_dm\"],\n\t\t\t});\n";
+const POSTGRES_RULES_REPLAY = "\t\t\tif (lockedPrior) {\n\t\t\t\tconst prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});\n\t\t\t\tawait client.query(\"COMMIT\");\n\t\t\t\treturn prior;\n\t\t\t}\n";
+const POSTGRES_SHARED_REPLAY = "\t\t\tif (lockedPrior) {\n\t\t\t\tconst prior = brewPrior || await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});\n\t\t\t\tawait client.query(\"COMMIT\");\n\t\t\t\treturn prior;\n\t\t\t}\n";
+
+function getRulesReplayCommands ({store, accountId, campaignId, rules, ids}) {
+	const changedPolicy = rules.createDefaultCampaignRulesPolicy();
+	changedPolicy.rules.find(rule => rule.id === "tgtt.jumping").parameters.enabled = false;
+	return {
+		legacyCreate: () => store.pCreateRulesVersion({accountId, campaignId, schemaVersion: 1, rules: {enableTgtt: false}, idempotencyKey: {key: "legacy-create", requestHash: "hash"}}),
+		legacyActivate: () => store.pActivateRulesVersion({accountId, campaignId, rulesVersionId: ids.legacy, idempotencyKey: {key: "legacy-activate", requestHash: "hash"}}),
+		publish: () => store.pCreateAndActivateRulesPolicy({accountId, campaignId, policy: rules.createDefaultCampaignRulesPolicy(), expectedActiveRulesVersionId: ids.legacy, idempotencyKey: {key: "publish", requestHash: "hash"}}),
+		republish: () => store.pCreateAndActivateRulesPolicy({accountId, campaignId, policy: changedPolicy, expectedActiveRulesVersionId: ids.published, idempotencyKey: {key: "republish", requestHash: "hash"}}),
+		rollback: () => store.pActivateRulesPolicyVersion({accountId, campaignId, rulesVersionId: ids.published, expectedActiveRulesVersionId: ids.republished, idempotencyKey: {key: "rollback", requestHash: "hash"}}),
+	};
+}
+
+function getMemoryRulesReplayRoleProbe (command) {
+	return async ({rules, pImportServer}) => {
+		const {MemoryHubStore} = await pImportServer("memory-hub-store.js");
+		const store = new MemoryHubStore();
+		const dm = await store.pUpsertOAuthAccount({provider: "test", providerSubject: "rules-replay", displayName: "Rules DM"});
+		const campaign = (await store.pCreateCampaign({accountId: dm.id, name: "Rules replay", idempotencyKey: "campaign"})).campaign;
+		const ids = {};
+		const commands = getRulesReplayCommands({store, accountId: dm.id, campaignId: campaign.id, rules, ids});
+		ids.legacy = (await commands.legacyCreate()).rulesVersion.id;
+		await commands.legacyActivate();
+		ids.published = (await commands.publish()).rulesVersion.id;
+		ids.republished = (await commands.republish()).rulesVersion.id;
+		await commands.rollback();
+		store._memberships.get(`${campaign.id}::${dm.id}`).role = "player";
+		await expectRejectionCode(commands[command](), "FORBIDDEN");
+	};
+}
+
+/** A concurrent same-key publish lands its receipt while the first request awaits its catalog, then the actor is demoted. */
+async function probeMemoryResumedPublishRole ({rules, pImportServer}) {
+	const {MemoryHubStore} = await pImportServer("memory-hub-store.js");
+	const store = new MemoryHubStore();
+	const dm = await store.pUpsertOAuthAccount({provider: "test", providerSubject: "rules-resume", displayName: "Rules DM"});
+	const campaign = (await store.pCreateCampaign({accountId: dm.id, name: "Rules resume", idempotencyKey: "campaign"})).campaign;
+	const pGetCatalog = store._pGetCampaignContentCatalog.bind(store);
+	let resolveReached;
+	let resolveGate;
+	const pReached = new Promise(resolve => resolveReached = resolve);
+	const pGate = new Promise(resolve => resolveGate = resolve);
+	let calls = 0;
+	store._pGetCampaignContentCatalog = async args => {
+		const catalog = await pGetCatalog(args);
+		if (++calls === 1) {
+			resolveReached();
+			await pGate;
+		}
+		return catalog;
+	};
+	const pPublish = () => store.pCreateAndActivateRulesPolicy({
+		accountId: dm.id,
+		campaignId: campaign.id,
+		policy: rules.createDefaultCampaignRulesPolicy(),
+		expectedActiveRulesVersionId: null,
+		idempotencyKey: {key: "publish", requestHash: "hash"},
+	});
+	const pFirst = pPublish();
+	await pReached;
+	await pPublish();
+	store._memberships.get(`${campaign.id}::${dm.id}`).role = "player";
+	resolveGate();
+	await expectRejectionCode(pFirst, "FORBIDDEN");
+}
+
+function getPostgresRulesReplayRoleProbe (command) {
+	return async ({rules, pImportServer}) => {
+		const {PostgresHubStore} = await pImportServer("postgres-hub-store.js");
+		const {HubStoreError} = await pImportServer("hub-store-error.js");
+		const sentinel = Object.assign(new Error("the replay passed its authority check"), {code: "POST_AUTHORITY_SENTINEL"});
+		const client = {
+			query: async query => {
+				const sql = typeof query === "string" ? query : query.text;
+				if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return {rows: [], rowCount: 0};
+				throw sentinel;
+			},
+			release: () => {},
+		};
+		const store = new PostgresHubStore({
+			pool: {
+				query: async () => ({rows: [], rowCount: 0}),
+				connect: async () => client,
+				on: () => {},
+			},
+		});
+		store._pLockCommandReceipt = async () => ({response: {rulesVersion: {id: "stored"}}, isRequestMismatch: false});
+		store._pGetMembershipForUpdate = async () => {
+			throw new HubStoreError("FORBIDDEN", "This campaign role cannot perform that action.", {status: 403});
+		};
+		const ids = {legacy: "legacy", published: "published", republished: "republished"};
+		const commands = getRulesReplayCommands({store, accountId: "account", campaignId: "campaign", rules, ids});
+		await expectRejectionCode(commands[command](), "FORBIDDEN");
+	};
+}
+
 const MUTANTS = [
 	{
 		name: "peer-targeting-catalog-fence-disabled",
@@ -916,6 +1030,69 @@ const MUTANTS = [
 				"return {status: \"unavailable\", module: null, error};",
 				"return {status: \"disabled\", module: null, error};",
 			),
+		},
+	},
+	{
+		name: "memory-rules-create-replays-before-role-check",
+		probe: getMemoryRulesReplayRoleProbe("legacyCreate"),
+		mutations: {
+			"server/src/memory-hub-store.js": source => swapAdjacentInMethod(source, "async pCreateRulesVersion (", MEMORY_RULES_ROLE_CHECK, MEMORY_RULES_REPLAY),
+		},
+	},
+	{
+		name: "memory-rules-legacy-activate-replays-before-role-check",
+		probe: getMemoryRulesReplayRoleProbe("legacyActivate"),
+		mutations: {
+			"server/src/memory-hub-store.js": source => swapAdjacentInMethod(source, "async pActivateRulesVersion (", MEMORY_RULES_ROLE_CHECK, MEMORY_RULES_REPLAY),
+		},
+	},
+	{
+		name: "memory-rules-publish-replays-before-role-check",
+		probe: getMemoryRulesReplayRoleProbe("publish"),
+		mutations: {
+			"server/src/memory-hub-store.js": source => swapAdjacentInMethod(source, "async pCreateAndActivateRulesPolicy (", MEMORY_RULES_ROLE_CHECK, MEMORY_RULES_REPLAY),
+		},
+	},
+	{
+		name: "memory-rules-publish-resumed-replay-before-role-check",
+		probe: probeMemoryResumedPublishRole,
+		mutations: {
+			"server/src/memory-hub-store.js": source => swapAdjacentInMethod(source, "async pCreateAndActivateRulesPolicy (", MEMORY_RULES_ROLE_CHECK, MEMORY_RULES_RESUMED_REPLAY),
+		},
+	},
+	{
+		name: "memory-rules-policy-activate-replays-before-role-check",
+		probe: getMemoryRulesReplayRoleProbe("rollback"),
+		mutations: {
+			"server/src/memory-hub-store.js": source => swapAdjacentInMethod(source, "async pActivateRulesPolicyVersion (", MEMORY_RULES_ROLE_CHECK, MEMORY_RULES_REPLAY),
+		},
+	},
+	{
+		name: "postgres-rules-create-replays-before-role-check",
+		probe: getPostgresRulesReplayRoleProbe("legacyCreate"),
+		mutations: {
+			"server/src/postgres-hub-store.js": source => swapAdjacentInMethod(source, "async pCreateRulesVersion (", POSTGRES_RULES_ROLE_CHECK_WITH_MEMBERSHIP, POSTGRES_RULES_REPLAY),
+		},
+	},
+	{
+		name: "postgres-rules-legacy-activate-replays-before-role-check",
+		probe: getPostgresRulesReplayRoleProbe("legacyActivate"),
+		mutations: {
+			"server/src/postgres-hub-store.js": source => swapAdjacentInMethod(source, "async _pActivateCampaignVersion (", POSTGRES_RULES_ROLE_CHECK, POSTGRES_SHARED_REPLAY),
+		},
+	},
+	{
+		name: "postgres-rules-publish-replays-before-role-check",
+		probe: getPostgresRulesReplayRoleProbe("publish"),
+		mutations: {
+			"server/src/postgres-hub-store.js": source => swapAdjacentInMethod(source, "async pCreateAndActivateRulesPolicy (", POSTGRES_PUBLISH_ROLE_CHECK, POSTGRES_RULES_REPLAY),
+		},
+	},
+	{
+		name: "postgres-rules-policy-activate-replays-before-role-check",
+		probe: getPostgresRulesReplayRoleProbe("rollback"),
+		mutations: {
+			"server/src/postgres-hub-store.js": source => swapAdjacentInMethod(source, "async pActivateRulesPolicyVersion (", POSTGRES_RULES_ROLE_CHECK, POSTGRES_RULES_REPLAY),
 		},
 	},
 ];

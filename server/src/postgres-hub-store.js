@@ -4394,12 +4394,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
 			const inserted = await client.query(`
 				INSERT INTO hub.rules_versions (
@@ -4499,17 +4501,19 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 			const membership = await this._pGetMembershipForUpdate({
 				client,
 				accountId,
 				campaignId,
 				roles: ["dm", "co_dm"],
 			});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				await client.query("COMMIT");
+				return prior;
+			}
 			const campaignResult = await client.query(`
 				SELECT c.active_rules_version_id, b.content AS brew_content
 				FROM hub.campaigns c
@@ -4636,12 +4640,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const campaignResult = await client.query(`
 				SELECT active_rules_version_id
 				FROM hub.campaigns
@@ -4734,14 +4740,13 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior && kind !== "brew") {
-				await client.query("COMMIT");
-				return prior;
-			}
-			// Brew: current authority is checked before any stored outcome is replayed.
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Brew keeps its key-reuse check first; rules also withholds a reused key until authority passes.
+			const brewPrior = kind === "brew" ? await this._pResolveLockedCommandReceipt({client, prior: lockedPrior}) : null;
+			// Current authority is checked before any stored outcome is replayed.
 			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
-			if (prior) {
+			if (lockedPrior) {
+				const prior = brewPrior || await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}

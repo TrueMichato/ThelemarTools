@@ -486,6 +486,200 @@ async function pRunScenario (store, label) {
 	};
 }
 
+async function pGetError (promise) {
+	try {
+		await promise;
+		return null;
+	} catch (error) {
+		return {code: error?.code || null, status: error?.status || null};
+	}
+}
+
+/**
+ * A co-DM records one receipt per rules mutation, then loses authority; an exact retry must be judged by
+ * current authority before the stored outcome (or a reused key) is disclosed.
+ */
+async function pRunReplayAuthorityScenario (store, label, pGetSideEffects) {
+	const pAccount = displayName => store.pUpsertOAuthAccount({provider: "test", providerSubject: `${label}-${displayName}-${crypto.randomUUID()}`, displayName});
+	const owner = await pAccount("Owner DM");
+	const coDm = await pAccount("Co-DM");
+	const campaign = (await store.pCreateCampaign({accountId: owner.id, name: `${label} rules replay`, idempotencyKey: command(`${label}:campaign`)})).campaign;
+	const tokenHash = crypto.randomBytes(32).toString("hex");
+	await store.pCreateInvite({
+		accountId: owner.id,
+		campaignId: campaign.id,
+		role: "co_dm",
+		tokenHash,
+		expiresAt: new Date(Date.now() + 60_000),
+		maxUses: 1,
+		idempotencyKey: command(`${label}:invite`),
+	});
+	await store.pRedeemInvite({accountId: coDm.id, tokenHash, idempotencyKey: command(`${label}:redeem`)});
+	const coDmMembershipId = (await store.pListMembers({accountId: owner.id, campaignId: campaign.id})).find(member => member.accountId === coDm.id).id;
+	const pSetCoDmRole = (role, suffix) => store.pChangeMemberRole({accountId: owner.id, campaignId: campaign.id, membershipId: coDmMembershipId, role, idempotencyKey: command(`${label}:role:${suffix}`)});
+
+	const initialPolicy = createDefaultCampaignRulesPolicy();
+	const changedPolicy = createDefaultCampaignRulesPolicy();
+	changedPolicy.rules.find(rule => rule.id === "tgtt.jumping").parameters.enabled = false;
+	// Each command keeps one key; `requestHash` distinguishes an exact retry from a changed body under that key.
+	const commands = {
+		legacyCreate: requestHash => store.pCreateRulesVersion({
+			accountId: coDm.id,
+			campaignId: campaign.id,
+			schemaVersion: 1,
+			rules: {enableTgtt: false},
+			idempotencyKey: command(`${label}:legacy:create`, requestHash),
+		}),
+		legacyActivate: (requestHash, ids) => store.pActivateRulesVersion({
+			accountId: coDm.id,
+			campaignId: campaign.id,
+			rulesVersionId: ids.legacy,
+			idempotencyKey: command(`${label}:legacy:activate`, requestHash),
+		}),
+		publish: (requestHash, ids) => store.pCreateAndActivateRulesPolicy({
+			accountId: coDm.id,
+			campaignId: campaign.id,
+			policy: initialPolicy,
+			expectedActiveRulesVersionId: ids.legacy,
+			idempotencyKey: command(`${label}:publish`, requestHash),
+		}),
+		rollback: (requestHash, ids) => store.pActivateRulesPolicyVersion({
+			accountId: coDm.id,
+			campaignId: campaign.id,
+			rulesVersionId: ids.published,
+			expectedActiveRulesVersionId: ids.ownerPublished,
+			idempotencyKey: command(`${label}:rollback`, requestHash),
+		}),
+	};
+	const exact = key => `hash:${label}:${{legacyCreate: "legacy:create", legacyActivate: "legacy:activate", publish: "publish", rollback: "rollback"}[key]}`;
+	const ids = {};
+	const originals = {};
+	originals.legacyCreate = await commands.legacyCreate(exact("legacyCreate"), ids);
+	ids.legacy = originals.legacyCreate.rulesVersion.id;
+	originals.legacyActivate = await commands.legacyActivate(exact("legacyActivate"), ids);
+	originals.publish = await commands.publish(exact("publish"), ids);
+	ids.published = originals.publish.rulesVersion.id;
+	const ownerPublished = await store.pCreateAndActivateRulesPolicy({
+		accountId: owner.id,
+		campaignId: campaign.id,
+		policy: changedPolicy,
+		expectedActiveRulesVersionId: ids.published,
+		idempotencyKey: command(`${label}:owner:publish`),
+	});
+	ids.ownerPublished = ownerPublished.rulesVersion.id;
+	originals.rollback = await commands.rollback(exact("rollback"), ids);
+	// Move the active version again so a replay can only return the historical outcome, not today's aggregate.
+	await store.pActivateRulesPolicyVersion({
+		accountId: owner.id,
+		campaignId: campaign.id,
+		rulesVersionId: ids.ownerPublished,
+		expectedActiveRulesVersionId: ids.published,
+		idempotencyKey: command(`${label}:owner:rollback`),
+	});
+
+	const names = Object.keys(commands);
+	const pReplayAll = () => Promise.all(names.map(name => commands[name](exact(name), ids)));
+	const pRefuseAll = async requestHashSuffix => {
+		const before = await pGetSideEffects({campaignId: campaign.id, accountIds: [coDm.id, owner.id]});
+		const errors = [];
+		for (const name of names) errors.push(await pGetError(commands[name](`${exact(name)}${requestHashSuffix}`, ids)));
+		const after = await pGetSideEffects({campaignId: campaign.id, accountIds: [coDm.id, owner.id]});
+		return {errors, isSideEffectFree: JSON.stringify(after) === JSON.stringify(before)};
+	};
+
+	const stillCoDm = await pReplayAll();
+	await pSetCoDmRole("player", "demote");
+	const demoted = await pRefuseAll("");
+	const demotedChangedBody = await pRefuseAll(":changed");
+	await pSetCoDmRole("co_dm", "restore");
+	const restored = await pReplayAll();
+	await store.pRemoveMember({accountId: owner.id, campaignId: campaign.id, membershipId: coDmMembershipId, idempotencyKey: command(`${label}:remove`)});
+	const removed = await pRefuseAll("");
+	const removedChangedBody = await pRefuseAll(":changed");
+
+	// A still-listed owner DM cannot replay on an archived campaign either; a fresh write gets the same 404.
+	await store.pArchiveCampaign({accountId: owner.id, campaignId: campaign.id, idempotencyKey: command(`${label}:archive`)});
+	const archivedBefore = await pGetSideEffects({campaignId: campaign.id, accountIds: [coDm.id, owner.id]});
+	const archivedOwnerReplay = await pGetError(store.pCreateAndActivateRulesPolicy({
+		accountId: owner.id,
+		campaignId: campaign.id,
+		policy: changedPolicy,
+		expectedActiveRulesVersionId: ids.published,
+		idempotencyKey: command(`${label}:owner:publish`),
+	}));
+	const archivedOwnerFresh = await pGetError(store.pCreateAndActivateRulesPolicy({
+		accountId: owner.id,
+		campaignId: campaign.id,
+		policy: changedPolicy,
+		expectedActiveRulesVersionId: ids.ownerPublished,
+		idempotencyKey: command(`${label}:owner:fresh`),
+	}));
+	const archivedAfter = await pGetSideEffects({campaignId: campaign.id, accountIds: [coDm.id, owner.id]});
+
+	return {
+		campaign,
+		originals: names.map(name => originals[name]),
+		results: {
+			stillCoDm,
+			demoted,
+			demotedChangedBody,
+			restored,
+			removed,
+			removedChangedBody,
+			archivedOwnerReplay,
+			archivedOwnerFresh,
+			isArchivedSideEffectFree: JSON.stringify(archivedAfter) === JSON.stringify(archivedBefore),
+		},
+	};
+}
+
+function getMemorySideEffects (store) {
+	return async ({campaignId, accountIds}) => ({
+		audit: store._audit.filter(entry => entry.campaignId === campaignId).length,
+		events: store._events.filter(event => event.campaignId === campaignId).length,
+		outbox: store._outbox.filter(entry => entry.campaignId === campaignId).length,
+		receipts: [...store._commandReceipts.keys()].filter(key => accountIds.some(accountId => key.startsWith(`${accountId}::`))).length,
+		rulesVersions: [...store._rulesVersions.values()].filter(version => version.campaignId === campaignId).length,
+		activeRulesVersionId: store._campaigns.get(campaignId).activeRulesVersionId || null,
+	});
+}
+
+function getPostgresSideEffects (pool) {
+	return async ({campaignId, accountIds}) => {
+		const result = await pool.query(`
+			SELECT
+				(SELECT count(*)::int FROM hub.audit_entries WHERE campaign_id = $1) AS audit,
+				(SELECT count(*)::int FROM hub.domain_events WHERE campaign_id = $1) AS events,
+				(SELECT count(*)::int FROM hub.outbox_entries WHERE campaign_id = $1) AS outbox,
+				(SELECT count(*)::int FROM hub.command_receipts WHERE actor_account_id = ANY($2::uuid[])) AS receipts,
+				(SELECT count(*)::int FROM hub.rules_versions WHERE campaign_id = $1) AS "rulesVersions",
+				(SELECT active_rules_version_id FROM hub.campaigns WHERE id = $1) AS "activeRulesVersionId"
+		`, [campaignId, accountIds]);
+		return result.rows[0];
+	};
+}
+
+function expectReplayAuthorityContract ({originals, results}) {
+	const forbidden = {code: "FORBIDDEN", status: 403};
+	const notFound = {code: "CAMPAIGN_NOT_FOUND", status: 404};
+	expect(results.stillCoDm).toEqual(originals);
+	expect(results.demoted).toEqual({errors: [forbidden, forbidden, forbidden, forbidden], isSideEffectFree: true});
+	expect(results.demotedChangedBody).toEqual({errors: [forbidden, forbidden, forbidden, forbidden], isSideEffectFree: true});
+	expect(results.restored).toEqual(originals);
+	expect(results.removed).toEqual({errors: [notFound, notFound, notFound, notFound], isSideEffectFree: true});
+	expect(results.removedChangedBody).toEqual({errors: [notFound, notFound, notFound, notFound], isSideEffectFree: true});
+	expect(results.archivedOwnerReplay).toEqual(notFound);
+	expect(results.archivedOwnerFresh).toEqual(notFound);
+	expect(results.isArchivedSideEffectFree).toBe(true);
+}
+
+describe("Campaign rules replay authority (memory)", () => {
+	it("re-checks current DM/co-DM authority before disclosing any stored rules receipt", async () => {
+		const store = new MemoryHubStore();
+		expectReplayAuthorityContract(await pRunReplayAuthorityScenario(store, "memory-replay-authority", getMemorySideEffects(store)));
+	});
+});
+
 function getMemoryEvidence (store, campaignId) {
 	return {
 		audit: store._audit
@@ -1267,5 +1461,16 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 		const afterPublish = await writer.pGetRulesPolicyManagement({accountId: account.id, campaignId: campaign.id});
 		expect(afterPublish.activeRulesVersionId).not.toBe(management.activeRulesVersionId);
 		expect(afterPublish.versions.some(version => version.id === afterPublish.activeRulesVersionId)).toBe(true);
+	});
+
+	it("matches memory current-authority checks before any stored rules receipt is disclosed", async () => {
+		const memoryStore = new MemoryHubStore();
+		const postgresStore = new PostgresHubStore({pool});
+		const memory = await pRunReplayAuthorityScenario(memoryStore, "memory-replay-authority", getMemorySideEffects(memoryStore));
+		const postgres = await pRunReplayAuthorityScenario(postgresStore, `postgres-replay-authority-${crypto.randomUUID()}`, getPostgresSideEffects(pool));
+		expectReplayAuthorityContract(postgres);
+		// Memory has always included `createdAt` on legacy activation results and PostgreSQL never has; compare without it.
+		const omitCreatedAt = value => JSON.parse(JSON.stringify(value, (key, child) => key === "createdAt" ? undefined : child));
+		expect(normalizeDynamicValues(omitCreatedAt(postgres.results))).toEqual(normalizeDynamicValues(omitCreatedAt(memory.results)));
 	});
 });

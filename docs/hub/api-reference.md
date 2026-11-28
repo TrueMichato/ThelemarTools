@@ -732,6 +732,16 @@ is idempotent and commits the version, pointer, private audit, ordered metadata-
 in one transaction. The campaign context keeps the legacy flat `rules` projection for old clients and adds only a
 bounded `policySummary`; the full policy and authored notes are returned only on the DM/co-DM management path.
 
+Every rules mutation (legacy create and activate, policy publish, and policy rollback activation) re-checks the
+caller's **current** active DM/co-DM membership, and that the campaign is still active, before it replays a
+stored receipt, in both stores; the route's role guard is not the only check. A demoted former DM or co-DM gets
+the same bounded `403 FORBIDDEN`, and a removed one or any caller of an archived campaign the same `404
+CAMPAIGN_NOT_FOUND`, as a fresh request, never the stored version or pointer. A different body under the same key
+is refused the same way before `409 IDEMPOTENCY_KEY_REUSED` can reveal that the key was used. Policy publish
+checks again after its asynchronous catalog read, before any resumed receipt is replayed. A still-authorized exact
+retry returns the original historical outcome even if the active version has moved since. Refusals write no
+audit, event, outbox row, or receipt.
+
 The new routes and management UI are off by default. Existing schema-v1 routes and versions remain readable
 regardless of the capability. The catalog labels source/species/edition rules **Enforced**: Character Sheet
 candidate surfaces filter them and authoritative campaign admissions/deltas recheck them under the active

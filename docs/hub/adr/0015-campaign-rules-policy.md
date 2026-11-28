@@ -381,6 +381,12 @@ silently replaced. Both browser publish paths fence activation on the version th
 version stays unconditional. An omitted precondition fails closed (`400`). Create, activate, and remove re-check
 current DM/co-DM authority before replaying a stored receipt. Protocol 6, no capability, no migration.
 
+Amended 2026-11 (rules replay authority): rules mutations follow the same contract. Legacy create and activate,
+policy publish, and policy rollback activation re-check current DM/co-DM membership and active campaign status
+before replaying a stored receipt (publish again before a resumed receipt), in both stores, so a demoted or removed
+former DM, or a caller of an archived campaign, receives the fresh request's bounded error rather than the stored
+outcome. A still-authorized exact retry keeps the original outcome. Protocol 6, no capability, no migration.
+
 ### Version pinning and migration
 
 Every campaign page pins the complete active tuple:
