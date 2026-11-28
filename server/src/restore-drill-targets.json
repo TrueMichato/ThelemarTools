@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"defaultTarget": "hub-staging-2026-11-27-r13",
+	"defaultTarget": "hub-staging-2026-11-27-r14",
 	"legacyTarget": "hub-staging-2026-10-12-r11f",
 	"targets": [
 		{
@@ -35,6 +35,24 @@
 				"releaseTag": "hub-staging-2026-10-30-r12",
 				"label": "r12",
 				"releaseSourceSha": "3867e67049ca204898788a09c833bba96011ef2b",
+				"bffImageId": null,
+				"staticImageId": null
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-27-r14",
+			"label": "r14",
+			"releaseSourceSha": "33059ad4bf031d910f9e758fc16f8f2e8a116bac",
+			"protocolVersion": 6,
+			"requiredMigrationVersion": "0014",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
+			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
+			"bffImageId": null,
+			"staticImageId": null,
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-11-27-r13",
+				"label": "r13",
+				"releaseSourceSha": "f5ea711ab1a6645090e6bb431e785ce95d1475f5",
 				"bffImageId": null,
 				"staticImageId": null
 			}

@@ -3,7 +3,7 @@
 #
 # Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
 # reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
-# hub-staging-2026-11-27-r13). It never writes production data: the `restore_drill` freshness row is
+# hub-staging-2026-11-27-r14). It never writes production data: the `restore_drill` freshness row is
 # recorded only by the separately approved record-restore-drill.sh (finalize-restore-drill.mjs
 # --record-operational; backup-restore.md).
 #
@@ -150,6 +150,21 @@ sys.stdout.write(value)
 PY
 }
 prod_env () { env_get "$HUB_ENV_FILE" "$1" 2>/dev/null || printf '%s' "${2:-}"; }
+
+# HUB_CAMPAIGN_RULES_POLICY_ENABLED exactly as production runs the BFF of the release at commit $1: a
+# compose.hub.yml that passes it through (r14 and later) gives the BFF the .env.hub value (default false; only
+# exactly "true" enables), and one that does not (r13 and older, so also release.sh's rollback to them) leaves it
+# off even though those BFFs read it. Prints true|false; fails when that release's compose.hub.yml is unreadable.
+rules_policy_for () {
+	local compose
+	compose="$(git -C "$HUB_ROOT" show "$1:compose.hub.yml" 2>/dev/null)" || return 1
+	if grep -Eq '^[[:space:]]+HUB_CAMPAIGN_RULES_POLICY_ENABLED:' <<<"$compose" \
+		&& [ "$(prod_env HUB_CAMPAIGN_RULES_POLICY_ENABLED false)" = "true" ]; then
+		printf true
+	else
+		printf false
+	fi
+}
 
 json_get () { python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
@@ -433,9 +448,14 @@ start_edge () {
 	ok "edge $EDGE_CT published on 127.0.0.1:$DRILL_EDGE_PORT only (proxy IP $EDGE_IP)"
 }
 
-# Production-shaped BFF environment: drill-only secrets/DB, production auth/admission configuration.
+# Production-shaped BFF environment: drill-only secrets/DB, production auth/admission configuration, and the
+# rules-policy switch preflight recorded for this leg's release (rules_policy_for).
 write_bff_env () {
-	local f="$1" admission="$2"
+	local f="$1" admission="$2" rules_policy="$3"
+	case "$rules_policy" in
+		true|false) ;;
+		*) die "no recorded HUB_CAMPAIGN_RULES_POLICY_ENABLED decision for this BFF ('$rules_policy'); start a new drill from preflight" ;;
+	esac
 	write_env "$f" \
 		"HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
 		"HUB_COOKIE_SECRET=$(secret COOKIE_SECRET)" "HUB_CSRF_SECRET=$(secret CSRF_SECRET)" \
@@ -449,6 +469,7 @@ write_bff_env () {
 		"HUB_ACCOUNT_IDENTITY_LINKING_ENABLED=$(prod_env HUB_ACCOUNT_IDENTITY_LINKING_ENABLED false)" \
 		"HUB_OPERATOR_ACCOUNT_IDS=$(prod_env HUB_OPERATOR_ACCOUNT_IDS)" \
 		"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=$(prod_env HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS)" \
+		"HUB_CAMPAIGN_RULES_POLICY_ENABLED=$rules_policy" \
 		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
 		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" \
 		"GITHUB_CLIENT_ID=$(prod_env GITHUB_CLIENT_ID)" "GITHUB_CLIENT_SECRET=$(prod_env GITHUB_CLIENT_SECRET)" \
@@ -487,6 +508,19 @@ assert_test_auth_off () {
 		"$(edge_url /auth/__test/session)")"
 	[ "$code" = "404" ] || die "test-auth route returned $code on a production image (expected 404)"
 	ok "test authentication is off (POST /auth/__test/session -> 404)"
+}
+# /api/meta advertises campaign.rules_policy.v1 exactly when the running BFF has the switch on (operations.md).
+assert_rules_policy () {
+	local leg="$1" want="$2" out="$DIR/tmp/meta.json" code got
+	code="$(edge_curl -o "$out" -w '%{http_code}' "$(edge_url /api/meta)")"
+	[ "$code" = "200" ] || die "$leg /api/meta returned $code"
+	got="$(python3 -c 'import json, sys
+caps = json.load(open(sys.argv[1])).get("capabilities") or []
+print("true" if "campaign.rules_policy.v1" in caps else "false")' "$out")" || die "$leg /api/meta is not JSON"
+	rm -f "$out"
+	[ "$got" = "$want" ] \
+		|| die "$leg advertises campaign.rules_policy.v1=$got, but production runs it with HUB_CAMPAIGN_RULES_POLICY_ENABLED=$want"
+	ok "$leg /api/meta: campaign.rules_policy.v1 $( [ "$want" = true ] && printf advertised || printf 'not advertised') (switch $want, as in production)"
 }
 assert_static () {
 	local code
@@ -588,7 +622,7 @@ phase_preflight () {
 	ok "$HUB_ENV_FILE is 0600 with the backup key and metrics token"
 	# Non-secret rollout fields (for the fallback qualification). Only these exact keys are read.
 	for k in HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS HUB_AUTH_PROVIDERS \
-		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS; do
+		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS HUB_CAMPAIGN_RULES_POLICY_ENABLED; do
 		printf '  env  %s=%s\n' "$k" "$(env_get "$HUB_ENV_FILE" "$k" 2>/dev/null || printf '<unset>')"
 	done
 	[ -n "$RELEASE_ID" ] || RELEASE_ID="$(find_release_dir)"
@@ -660,6 +694,16 @@ phase_preflight () {
 		else
 			ok "preserved prior $PRIOR_LABEL BFF/static present (BFF label $PRIOR_SHA)"
 		fi
+	fi
+	# Each BFF leg runs with the rules-policy switch its own release's Compose file would give it in production.
+	DRILL_RULES_POLICY="$(rules_policy_for "$DRILL_SOURCE_SHA")" \
+		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
+	ok "$RELEASE_LABEL BFF legs: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$DRILL_RULES_POLICY (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
+	if PRIOR_RULES_POLICY="$(rules_policy_for "$PRIOR_SHA")"; then
+		ok "$PRIOR_LABEL rollback leg: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$PRIOR_RULES_POLICY (as its compose.hub.yml runs it)"
+	else
+		PRIOR_RULES_POLICY=""
+		warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
 	fi
 
 	# Production DB container and private network (discovered, never hard-coded).
@@ -747,6 +791,7 @@ PY
 	save_var RECOVERY_DRIVER_IMAGE "$VERIFIED_DRIVER_IMAGE"; save_var RECOVERY_DRIVER_SHA "$VERIFIED_DRIVER_SHA"
 	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
 	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
+	save_var DRILL_RULES_POLICY "$DRILL_RULES_POLICY"; save_var PRIOR_RULES_POLICY "$PRIOR_RULES_POLICY"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
 	save_var PROD_DB "$prod_db"; save_var PROD_NETWORK "$prod_net"
 	save_var MIGRATE_IMAGE "${ids[0]}"; save_var GRANT_IMAGE "${ids[1]}"; save_var BFF_IMAGE "${ids[2]}"
@@ -905,7 +950,7 @@ phase_validate () {
 	# Exact target production BFF + static behind a loopback-only edge, as hub_runtime, test auth off.
 	start_static "$STATIC_IMAGE"
 	start_edge; save_var EDGE_IP "$EDGE_IP"
-	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)"
+	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)" "${DRILL_RULES_POLICY:-}"
 	start_bff "$BFF_IMAGE" "$DIR/bff.env"
 	wait_ready "exact $RELEASE_LABEL BFF"
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
@@ -914,6 +959,7 @@ phase_validate () {
 	[ "$runtime_conns" -ge 1 ] || die "BFF is ready but has no hub_runtime connection"
 	ok "BFF connected as hub_runtime ($runtime_conns connection(s))"
 	assert_test_auth_off
+	assert_rules_policy "exact $RELEASE_LABEL BFF" "$DRILL_RULES_POLICY"
 	assert_static
 	save_var EDGE_IMAGE_ID "$(image_id "$EDGE_IMAGE")"
 	mark validate ok
@@ -1020,6 +1066,11 @@ phase_rollback () {
 		mark rollback missing-prior-images
 		die "preserved $PRIOR_LABEL images are not on this host (BFF $PRIOR_BFF_ID, static $PRIOR_STATIC_ID). Do not substitute: report this to the coordinator."
 	fi
+	case "${PRIOR_RULES_POLICY:-}" in
+		true|false) ;;
+		*) mark rollback unknown-prior-rules-policy
+			die "preflight could not determine how production runs $PRIOR_LABEL's HUB_CAMPAIGN_RULES_POLICY_ENABLED (its compose.hub.yml was unreadable). Do not guess: report this to the coordinator." ;;
+	esac
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$(image_id "$TEST_IMAGE")" ] || die "the test BFF from 'harness' is not running"
 
 	# Probe data written through the test harness, readable afterwards with the same signed sessions.
@@ -1044,14 +1095,16 @@ phase_rollback () {
 	save_var TEST_SERVICES_STOPPED_AT "$(iso_ms)"; save_var TEST_SERVICES_STOPPED true
 	ok "test BFF $BFF_CT stopped and removed"
 
-	# Previous release: admission forced off (rollback.md), same drill secrets, same restored DB.
-	write_bff_env "$DIR/bff-prior.env" false
+	# Previous release: admission forced off (rollback.md), the rules-policy switch as its own Compose file runs it
+	# (off for r13 and older), same drill secrets, same restored DB.
+	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY"
 	start_static "$PRIOR_STATIC_ID"
 	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
 	wait_ready "prior $PRIOR_LABEL BFF"
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$PRIOR_BFF_ID" ] || die "drill BFF is not the exact $PRIOR_LABEL image"
 	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$PRIOR_STATIC_ID" ] || die "drill static is not the exact $PRIOR_LABEL image"
 	assert_test_auth_off
+	assert_rules_policy "prior $PRIOR_LABEL BFF" "$PRIOR_RULES_POLICY"
 	assert_static
 	probe_reads "$PRIOR_LABEL"
 	local ledger; ledger="$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")"
@@ -1065,6 +1118,7 @@ phase_rollback () {
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
 	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$STATIC_IMAGE" ] || die "drill static is not the exact $RELEASE_LABEL image"
 	assert_test_auth_off
+	assert_rules_policy "exact $RELEASE_LABEL BFF (return)" "$DRILL_RULES_POLICY"
 	assert_static
 	probe_reads "$RELEASE_LABEL"
 	save_var EXACT_RELEASE_RETURNED_AT "$(iso_ms)"

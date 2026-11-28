@@ -28,7 +28,10 @@ const restoreBaseline = path.join(repoRoot, "server/scripts/restore-drill-baseli
 const R11F_TAG = "hub-staging-2026-10-12-r11f";
 const R13_TAG = "hub-staging-2026-11-27-r13";
 const R13_SOURCE_SHA = "f5ea711ab1a6645090e6bb431e785ce95d1475f5";
-const R13_MIGRATION_VERSIONS = Array.from({length: 14}, (_, index) => String(index + 1).padStart(4, "0"));
+const R14_TAG = "hub-staging-2026-11-27-r14";
+const R14_SOURCE_SHA = "33059ad4bf031d910f9e758fc16f8f2e8a116bac";
+// r14 added no migrations: r13 and r14 both apply exactly 0001-0014 with the same ledger.
+const R14_MIGRATION_VERSIONS = Array.from({length: 14}, (_, index) => String(index + 1).padStart(4, "0"));
 const R11F_MIGRATIONS = [
 	["0001", "0001_hub_core.sql", "52a76455ec4a6ecc9706a5c18f9b2ea53f8c3621f89ac0b7b95186e097c833f2"],
 	["0002", "0002_lifecycle_administration.sql", "6e9c57cbe25767d0e1eee3f3e8844dd08f834fca642f4e6e21627aaec8435f47"],
@@ -167,46 +170,46 @@ function getRestoreEvidence () {
 	};
 }
 
-function getR13Evidence () {
+function getR14Evidence () {
 	const evidence = getRestoreEvidence();
-	const target = getRestoreDrillTarget(R13_TAG);
+	const target = getRestoreDrillTarget(R14_TAG);
 	const snapshot = baseline => ({
 		...baseline,
-		releaseTag: R13_TAG,
+		releaseTag: R14_TAG,
 		protocolVersion: 6,
-		appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+		appliedMigrationVersions: R14_MIGRATION_VERSIONS,
 		migrationLedgerSha256: target.migrationLedgerSha256,
 	});
 	return {
 		...evidence,
-		releaseTag: R13_TAG,
-		drillId: "restore-r13-20261201",
-		releaseSourceSha: R13_SOURCE_SHA,
-		testHarnessSourceSha: R13_SOURCE_SHA,
+		releaseTag: R14_TAG,
+		drillId: "restore-r14-20261201",
+		releaseSourceSha: R14_SOURCE_SHA,
+		testHarnessSourceSha: R14_SOURCE_SHA,
 		protocolVersion: 6,
 		requiredMigrationVersion: "0014",
-		appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+		appliedMigrationVersions: R14_MIGRATION_VERSIONS,
 		migrationLedgerSha256: target.migrationLedgerSha256,
 		images: {
 			...evidence.images,
-			// Synthetic placeholders: the real r13 image IDs are host-only and unpinned.
+			// Synthetic placeholders: the real r14 image IDs are host-only and unpinned.
 			bff: `sha256:${"1".repeat(64)}`,
 			static: `sha256:${"2".repeat(64)}`,
-			bffSourceSha: R13_SOURCE_SHA,
-			testHarnessSourceSha: R13_SOURCE_SHA,
+			bffSourceSha: R14_SOURCE_SHA,
+			testHarnessSourceSha: R14_SOURCE_SHA,
 		},
 		preFixtureBaseline: snapshot(evidence.preFixtureBaseline),
 		postFixtureSnapshot: snapshot(evidence.postFixtureSnapshot),
 	};
 }
 
-// A registry copy whose r13 image pins are filled with the synthetic placeholders above, to prove the r13
+// A registry copy whose r14 image pins are filled with the synthetic placeholders above, to prove the r14
 // validation path once a reviewed commit lands the real host-captured IDs.
-function getPinnedR13Registry () {
+function getPinnedR14Registry () {
 	const raw = JSON.parse(fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8"));
-	const r13 = raw.targets.find(target => target.releaseTag === R13_TAG);
-	r13.bffImageId = `sha256:${"1".repeat(64)}`;
-	r13.staticImageId = `sha256:${"2".repeat(64)}`;
+	const r14 = raw.targets.find(target => target.releaseTag === R14_TAG);
+	r14.bffImageId = `sha256:${"1".repeat(64)}`;
+	r14.staticImageId = `sha256:${"2".repeat(64)}`;
 	return parseRestoreDrillTargetRegistry(raw);
 }
 
@@ -676,41 +679,41 @@ describe("Campaign Hub recovery evidence", () => {
 		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: null}, now}))
 			.toThrow(/Unknown restore drill target null/);
 
-		const r13 = getR13Evidence();
-		expect(() => validateCompletedRestoreDrill({evidence: r13, now})).toThrow(
-			"Restore drill target hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.",
+		const r14 = getR14Evidence();
+		expect(() => validateCompletedRestoreDrill({evidence: r14, now})).toThrow(
+			"Restore drill target hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.",
 		);
-		const registry = getPinnedR13Registry();
-		expect(validateCompletedRestoreDrill({evidence: r13, now, registry})).toMatchObject({
-			releaseTag: R13_TAG,
+		const registry = getPinnedR14Registry();
+		expect(validateCompletedRestoreDrill({evidence: r14, now, registry})).toMatchObject({
+			releaseTag: R14_TAG,
 			protocolVersion: 6,
 			requiredMigrationVersion: "0014",
-			appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+			appliedMigrationVersions: R14_MIGRATION_VERSIONS,
 		});
-		// r11f evidence relabelled as r13 (and the reverse) never validates.
-		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: R13_TAG}, now, registry}))
-			.toThrow(/not pinned to exact r13 source/);
-		expect(() => validateCompletedRestoreDrill({evidence: {...r13, releaseTag: R11F_TAG}, now}))
+		// r11f evidence relabelled as r14 (and the reverse) never validates.
+		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: R14_TAG}, now, registry}))
+			.toThrow(/not pinned to exact r14 source/);
+		expect(() => validateCompletedRestoreDrill({evidence: {...r14, releaseTag: R11F_TAG}, now}))
 			.toThrow(/not pinned to exact r11f source/);
-		expect(() => validateCompletedRestoreDrill({evidence: {...r13, protocolVersion: 5}, now, registry}))
-			.toThrow(/exact r13 protocol/);
+		expect(() => validateCompletedRestoreDrill({evidence: {...r14, protocolVersion: 5}, now, registry}))
+			.toThrow(/exact r14 protocol/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, appliedMigrationVersions: R13_MIGRATION_VERSIONS.slice(0, 9)},
+			evidence: {...r14, appliedMigrationVersions: R14_MIGRATION_VERSIONS.slice(0, 9)},
 			now,
 			registry,
-		})).toThrow(/exactly r13 migrations 0001-0014/);
+		})).toThrow(/exactly r14 migrations 0001-0014/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, images: {...r13.images, static: `sha256:${"3".repeat(64)}`}},
+			evidence: {...r14, images: {...r14.images, static: `sha256:${"3".repeat(64)}`}},
 			now,
 			registry,
-		})).toThrow(/exact r13 static image/);
+		})).toThrow(/exact r14 static image/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, preFixtureBaseline: {...r13.preFixtureBaseline, releaseTag: R11F_TAG}},
+			evidence: {...r14, preFixtureBaseline: {...r14.preFixtureBaseline, releaseTag: R11F_TAG}},
 			now,
 			registry,
 		})).toThrow(/captured for a different restore drill target/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, postFixtureSnapshot: {...r13.postFixtureSnapshot, protocolVersion: 5}},
+			evidence: {...r14, postFixtureSnapshot: {...r14.postFixtureSnapshot, protocolVersion: 5}},
 			now,
 			registry,
 		})).toThrow(/after restore snapshot is not protocol 6/);
@@ -718,11 +721,12 @@ describe("Campaign Hub recovery evidence", () => {
 
 	it("refuses to capture a baseline for an unpinned or unknown target before querying the database", () => {
 		for (const [target, args, message] of [
-			[null, [], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
+			[null, [], /hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin/],
+			[R14_TAG, [], /hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin/],
+			[null, ["--target", R14_TAG], /hub-staging-2026-11-27-r14 has no reviewed BFF image ID pin/],
 			[R13_TAG, [], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
-			[null, ["--target", R13_TAG], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
 			["hub-staging-2099-01-01-r99", [], /Unknown restore drill target "hub-staging-2099-01-01-r99"/],
-			[R11F_TAG, ["--target", R13_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
+			[R11F_TAG, ["--target", R14_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
 			[null, ["--target"], /Usage: node server\/scripts\/restore-drill-baseline\.mjs/],
 		]) {
 			const result = spawnSync("node", [restoreBaseline, "before", ...args], {
@@ -742,16 +746,36 @@ describe("Campaign Hub recovery evidence", () => {
 });
 
 describe("Campaign Hub restore drill target registry", () => {
-	it("defaults new drills to r13 and keeps legacy evidence pinned to r11f", () => {
-		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R13_TAG);
+	it("defaults new drills to r14 (r13 preserved), keeps r13 selectable and legacy evidence pinned to r11f", () => {
+		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R14_TAG);
 		expect(LEGACY_RESTORE_DRILL_TARGET).toBe(R11F_TAG);
-		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG]);
+		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG, R14_TAG]);
 		expect(getRestoreDrillTarget(R11F_TAG).migrationLedgerSha256).toBe(R11F_MIGRATION_LEDGER_SHA256);
+		expect(getRestoreDrillTarget(R14_TAG)).toMatchObject({
+			label: "r14",
+			releaseSourceSha: R14_SOURCE_SHA,
+			protocolVersion: 6,
+			requiredMigrationVersion: "0014",
+			appliedMigrationVersions: R14_MIGRATION_VERSIONS,
+			bffImageId: null,
+			staticImageId: null,
+			previousRelease: {
+				releaseTag: R13_TAG,
+				label: "r13",
+				releaseSourceSha: R13_SOURCE_SHA,
+				bffImageId: null,
+				staticImageId: null,
+			},
+		});
+		// The r13 target stays selectable (RESTORE_DRILL_TARGET) for a drill run while r13 is still deployed;
+		// its pins stay unreviewed, so it fails closed exactly like r14.
 		expect(getRestoreDrillTarget(R13_TAG)).toMatchObject({
+			label: "r13",
 			releaseSourceSha: R13_SOURCE_SHA,
 			protocolVersion: 6,
 			requiredMigrationVersion: "0014",
-			appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+			appliedMigrationVersions: R14_MIGRATION_VERSIONS,
+			migrationLedgerSha256: getRestoreDrillTarget(R14_TAG).migrationLedgerSha256,
 			bffImageId: null,
 			staticImageId: null,
 			previousRelease: {
@@ -761,14 +785,14 @@ describe("Campaign Hub restore drill target registry", () => {
 				staticImageId: null,
 			},
 		});
-		expect(Object.isFrozen(getRestoreDrillTarget(R13_TAG).appliedMigrationVersions)).toBe(true);
-		expect(() => getRestoreDrillTarget("r13")).toThrow(/Unknown restore drill target "r13"/);
+		expect(Object.isFrozen(getRestoreDrillTarget(R14_TAG).appliedMigrationVersions)).toBe(true);
+		expect(() => getRestoreDrillTarget("r14")).toThrow(/Unknown restore drill target "r14"/);
 	});
 
-	it("pins the r13 migration ledger to the checked-in 0001-0014 migration files", () => {
+	it("pins the r14 migration ledger to the checked-in 0001-0014 migration files", () => {
 		const migrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")});
-		expect(migrations.map(migration => migration.version)).toEqual(R13_MIGRATION_VERSIONS);
-		expect(getMigrationLedgerSha256(migrations)).toBe(getRestoreDrillTarget(R13_TAG).migrationLedgerSha256);
+		expect(migrations.map(migration => migration.version)).toEqual(R14_MIGRATION_VERSIONS);
+		expect(getMigrationLedgerSha256(migrations)).toBe(getRestoreDrillTarget(R14_TAG).migrationLedgerSha256);
 		// The same derivation reproduces the source-derived 0001-0009 digest used by the migration window.
 		expect(getMigrationLedgerSha256(migrations.slice(0, 9))).toBe(SOURCE_0009_MIGRATION_LEDGER_SHA256);
 	});
@@ -789,7 +813,7 @@ describe("Campaign Hub restore drill target registry", () => {
 });
 
 // deploy/hub/assemble-restore-drill-evidence.py turns the drill's recorded state into the finalizer input. These
-// tests feed it the recorded form of the synthetic r13 evidence above and require the exact same object back.
+// tests feed it the recorded form of the synthetic r14 evidence above and require the exact same object back.
 describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 	const assembler = path.join(repoRoot, "deploy/hub/assemble-restore-drill-evidence.py");
 	const NOW = Date.parse("2026-10-15T10:30:00.000Z");
@@ -807,13 +831,13 @@ describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 
 	function getPinnedRegistryText () {
 		const raw = JSON.parse(fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8"));
-		const r13 = raw.targets.find(target => target.releaseTag === R13_TAG);
-		r13.bffImageId = `sha256:${"1".repeat(64)}`;
-		r13.staticImageId = `sha256:${"2".repeat(64)}`;
+		const r14 = raw.targets.find(target => target.releaseTag === R14_TAG);
+		r14.bffImageId = `sha256:${"1".repeat(64)}`;
+		r14.staticImageId = `sha256:${"2".repeat(64)}`;
 		return `${JSON.stringify(raw, null, "\t")}\n`;
 	}
 
-	function getDrillState (evidence = getR13Evidence()) {
+	function getDrillState (evidence = getR14Evidence()) {
 		const registryText = getPinnedRegistryText();
 		return {
 			registryText,
@@ -876,15 +900,15 @@ describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 		}
 	}
 
-	const validate = evidence => validateCompletedRestoreDrill({evidence, now: NOW, registry: getPinnedR13Registry()});
+	const validate = evidence => validateCompletedRestoreDrill({evidence, now: NOW, registry: getPinnedR14Registry()});
 
-	it("assembles exactly the validator's r13 evidence from the recorded drill state, privately", () => {
+	it("assembles exactly the validator's r14 evidence from the recorded drill state, privately", () => {
 		const result = runAssembler(getDrillState());
 		expect(result.stderr).toBe("");
 		expect(result.status).toBe(0);
 		expect(result.mode).toBe(0o600);
-		expect(result.evidence).toEqual(getR13Evidence());
-		expect(validate(result.evidence)).toMatchObject({drillId: "restore-r13-20261201", releaseTag: R13_TAG});
+		expect(result.evidence).toEqual(getR14Evidence());
+		expect(validate(result.evidence)).toMatchObject({drillId: "restore-r14-20261201", releaseTag: R14_TAG});
 		expect(JSON.parse(result.stdout)).toEqual({
 			evidenceSha256: crypto.createHash("sha256").update(result.bytes).digest("hex"),
 			checksNotPassed: [],
@@ -952,7 +976,7 @@ describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 			[state => { state.registryText += " "; }, "the target registry differs from the one this drill's preflight resolved"],
 			[state => { state.vars.BFF_IMAGE = `sha256:${"3".repeat(64)}`; }, "drill BFF/static images are not the target's reviewed pins"],
 			[state => { state.before = {...state.before, migrationLedgerSha256: "0".repeat(64)}; }, "baseline-before does not match the target's protocol/migrations/ledger"],
-			[state => { state.after = {...state.after, appliedMigrationVersions: R13_MIGRATION_VERSIONS.slice(0, 13)}; }, "baseline-after does not match the target's protocol/migrations/ledger"],
+			[state => { state.after = {...state.after, appliedMigrationVersions: R14_MIGRATION_VERSIONS.slice(0, 13)}; }, "baseline-after does not match the target's protocol/migrations/ledger"],
 			[state => { state.after = undefined; }, "baseline-after.json is missing (run baseline-after)"],
 			[state => { state.before = {...state.before, extra: true}; }, "baseline-before.json is not a restore-drill-baseline.mjs snapshot"],
 			[state => { state.vars.DRILL_SOURCE_SHA = "b".repeat(40); }, "drill source SHA is not the target's release source"],
@@ -961,7 +985,7 @@ describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 			[state => {
 				state.registryText = fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8");
 				state.vars.TARGET_REGISTRY_SHA256 = crypto.createHash("sha256").update(state.registryText).digest("hex");
-			}, `restore drill target ${R13_TAG} has no reviewed bffImageId pin`],
+			}, `restore drill target ${R14_TAG} has no reviewed bffImageId pin`],
 		];
 		for (const [mutate, message] of cases) {
 			const state = getDrillState();
