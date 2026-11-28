@@ -53,6 +53,32 @@ export class HubPageLifecycle {
 
 export const hubPageLifecycle = new HubPageLifecycle({target: typeof window === "undefined" ? null : window});
 
+/**
+ * The session a document is deliberately ending. Raising it cancels every in-flight request of every
+ * client sharing it and refuses new ones, so no part of the page — site context, repositories, switchers —
+ * keeps reading on a session the logout request is about to revoke (those reads would come back as 401s).
+ */
+export class HubSessionEndFence {
+	constructor () {
+		this._controller = new AbortController();
+	}
+
+	get signal () { return this._controller.signal; }
+	get isEnding () { return this._controller.signal.aborted; }
+
+	fence () {
+		if (!this._controller.signal.aborted) this._controller.abort();
+	}
+
+	/** Lift the fence after the session did not end (for example, a failed logout request). */
+	reopen () {
+		if (this._controller.signal.aborted) this._controller = new AbortController();
+	}
+}
+
+/** Shared by every client in this document unless a client is given its own fence. */
+export const hubSessionEndFence = new HubSessionEndFence();
+
 const _TRANSPORT_FAILURE_CODES = new Set(["NETWORK_UNAVAILABLE", "REQUEST_ABORTED"]);
 const _FETCH_FAILURE_MESSAGE = /failed to fetch|networkerror when attempting to fetch|network request failed|^load failed$/i;
 
@@ -382,10 +408,10 @@ export async function pResolveTransferAndRefresh ({pResolve, pRefresh}) {
 }
 
 export class HubApiClient {
-	constructor ({fnFetch = null, pageLifecycle = hubPageLifecycle} = {}) {
+	constructor ({fnFetch = null, pageLifecycle = hubPageLifecycle, sessionEndFence = hubSessionEndFence} = {}) {
 		this._fnFetch = fnFetch || globalThis.fetch.bind(globalThis);
 		this._csrfToken = null;
-		this._sessionFence = new AbortController();
+		this._sessionEndFence = sessionEndFence;
 		this._pageLifecycle = pageLifecycle;
 	}
 
@@ -412,21 +438,21 @@ export class HubApiClient {
 	}
 
 	get isSessionEnding () {
-		return this._sessionFence.signal.aborted;
+		return this._sessionEndFence.isEnding;
 	}
 
 	/**
-	 * Fence the session this client is about to end: cancel every in-flight request and refuse new
-	 * ones with `REQUEST_ABORTED`, so a page never keeps issuing authenticated reads that the
-	 * session-ending request would turn into 401s. Idempotent.
+	 * Fence the session this document is about to end: cancel every in-flight request of every client
+	 * sharing the fence and refuse new ones with `REQUEST_ABORTED`, so a page never keeps issuing
+	 * authenticated reads that the session-ending request would turn into 401s. Idempotent.
 	 */
 	fenceSessionEnd () {
-		if (!this._sessionFence.signal.aborted) this._sessionFence.abort();
+		this._sessionEndFence.fence();
 	}
 
 	/** Lift the fence after the session did not end (for example, a failed logout request). */
 	reopenSessionFence () {
-		if (this._sessionFence.signal.aborted) this._sessionFence = new AbortController();
+		this._sessionEndFence.reopen();
 	}
 
 	async _pRequest (path, {method = "GET", body = null, isMutation = false, idempotencyKey = null, signal = null, isSessionFenceExempt = false} = {}) {
@@ -437,7 +463,7 @@ export class HubApiClient {
 			headers["x-csrf-token"] = this._csrfToken;
 			headers["idempotency-key"] = idempotencyKey || crypto.randomUUID();
 		}
-		const fenceSignal = isSessionFenceExempt ? null : this._sessionFence.signal;
+		const fenceSignal = isSessionFenceExempt ? null : this._sessionEndFence.signal;
 		if (signal?.aborted || fenceSignal?.aborted) throw new HubApiError({code: "REQUEST_ABORTED", status: 0});
 		const {signal: requestSignal, dispose: disposeSignal} = HubApiClient._linkSignals([signal, fenceSignal]);
 		try {

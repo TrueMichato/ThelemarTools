@@ -3093,27 +3093,40 @@ export class HubCampaignPage {
 		// Hold the startup account-sessions read across the Sign out click so the race is forced even
 		// on a fast runner: the page must cancel it rather than let it reach the revoked session as a
 		// 401 (which Chrome logs to the console and the strict console gate rejects).
-		const routePattern = "**/api/account/sessions";
+		// The roster lists (/api/campaigns, /api/characters) are issued before the account reads and are
+		// awaited by them, so holding those up front would stop the account reads from ever starting.
+		// Instead, any roster list the page issues once the account read is held (a late refetch around
+		// sign-out) is held across the click as well.
+		const accountPattern = "**/api/account/sessions";
+		const rosterPattern = /\/api\/(campaigns|characters)(\?[^/]*)?$/;
 		let releaseHeld = () => {};
 		const heldGate = new Promise<void>(resolve => { releaseHeld = resolve; });
 		let markHeld = () => {};
 		const held = new Promise<boolean>(resolve => { markHeld = () => resolve(true); });
 		let isReleased = false;
-		const onRoute = async (route: Route) => {
+		let isRosterHoldArmed = false;
+		const onAccountRoute = async (route: Route) => {
 			if (!isReleased && route.request().resourceType() === "fetch") {
+				isRosterHoldArmed = true;
 				markHeld();
 				await heldGate;
 			}
 			// The page may already have cancelled the request; that is the expected outcome.
 			await route.continue().catch(() => {});
 		};
-		await this.page.route(routePattern, onRoute);
+		const onRosterRoute = async (route: Route) => {
+			if (isRosterHoldArmed && !isReleased && route.request().resourceType() === "fetch") await heldGate;
+			await route.continue().catch(() => {});
+		};
+		await this.page.route(accountPattern, onAccountRoute);
+		await this.page.route(rosterPattern, onRosterRoute);
 		try {
 			await this.gotoHub();
 			// Bounded: if the page never issues the read, sign out without forcing the interleaving.
 			let heldTimer: ReturnType<typeof setTimeout> | undefined;
 			await Promise.race([held, new Promise<boolean>(resolve => { heldTimer = setTimeout(() => resolve(false), 10_000); })]);
 			clearTimeout(heldTimer);
+			isRosterHoldArmed = true;
 			const logoutResponse = this.page.waitForResponse(response => new URL(response.url()).pathname === "/api/logout");
 			await this.page.locator("#hub-logout").click();
 			await logoutResponse;
@@ -3123,7 +3136,8 @@ export class HubCampaignPage {
 		} finally {
 			isReleased = true;
 			releaseHeld();
-			await this.page.unroute(routePattern, onRoute);
+			await this.page.unroute(accountPattern, onAccountRoute);
+			await this.page.unroute(rosterPattern, onRosterRoute);
 		}
 		await this._gotoCharacterSheetAndWaitForName({
 			path: `/charactersheet.html?id=${encodeURIComponent(characterId)}`,

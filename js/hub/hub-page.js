@@ -8,6 +8,7 @@ import {
 	HubTransferProposalDrafts,
 	HubTransferRefreshQueue,
 	HubTransferResolutionDrafts,
+	hubSessionEndFence,
 	isMutationOutcomeUncertain,
 	isTransferOutcomeUncertain,
 	pResolveTransferFromDraft,
@@ -237,8 +238,10 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
-// Set while a Sign out is in progress: the page's clients are fenced, so the reads they cancel are expected.
+// Set while a Sign out is in progress: every client in the document is fenced, so the reads it cancels are expected.
 let isSigningOut = false;
+// The campaign view's live socket, suspended for the duration of a Sign out (see the logout handler).
+let campaignRealtime = null;
 
 function isSignOutCancellation (error) {
 	return isSigningOut && error instanceof HubApiError && error.code === "REQUEST_ABORTED";
@@ -2348,6 +2351,7 @@ async function pInitCampaign ({session}) {
 	let projectionAuthorizationGeneration = 0;
 	let projectionControlSelectionDraft = null;
 	const realtime = new HubRealtimeClient({campaignId, initialLastSequence: snapshot.lastSequence});
+	campaignRealtime = realtime;
 	let refreshTimer = null;
 	const invalidateActivityAuthorization = () => {
 		activityAuthorizationGeneration++;
@@ -4447,6 +4451,7 @@ async function pInitCampaignForms ({
 			} catch (refreshError) {
 				if (!fnIsCurrent()) return;
 				if (campaignAuthorizationErrorHandler?.(refreshError)) return;
+				if (isSignOutCancellation(refreshError)) return;
 				setFormStatus({
 					formId,
 					message: `${statusMessage} Pending requests could not be refreshed; use Refresh to retry the read.`,
@@ -5078,11 +5083,13 @@ async function pInit () {
 		setHidden(signedIn, false);
 		document.getElementById("hub-logout")?.addEventListener("click", async () => {
 			if (isSigningOut) return;
-			// Fence both clients before anything else: startup and background reads still in flight
+			// Fence every client in the document first: startup and background reads still in flight
 			// would otherwise race the revocation and fail as 401s on a session being ended on purpose.
 			isSigningOut = true;
-			api.fenceSessionEnd();
-			activeCampaignApi.fenceSessionEnd();
+			hubSessionEndFence.fence();
+			// The BFF closes this session's sockets on logout; a socket still open would report that as
+			// "session expired" (and a reconnect would be refused) on a sign-out the user asked for.
+			campaignRealtime?.suspend();
 			try {
 				// Clear the local selection first: a failed logout request must not leave campaign
 				// context active in this browser.
@@ -5091,8 +5098,8 @@ async function pInit () {
 				window.location.assign("hub.html");
 			} catch (error) {
 				isSigningOut = false;
-				api.reopenSessionFence();
-				activeCampaignApi.reopenSessionFence();
+				hubSessionEndFence.reopen();
+				campaignRealtime?.resume()?.catch(() => {});
 				renderError(error);
 			}
 		});

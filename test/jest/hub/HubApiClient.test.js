@@ -9,6 +9,10 @@ import {
 // Namespace import so a missing lifecycle export fails its own tests instead of the whole file.
 import * as HubApiModule from "../../../js/hub/hub-api-client.js";
 
+// The sign-out fence is document-wide module state and a successful logout leaves it raised, so no
+// test may inherit another's sign-out.
+afterEach(() => { HubApiModule.hubSessionEndFence?.reopen(); });
+
 function getResponse ({status = 200, body = {}} = {}) {
 	return {
 		ok: status >= 200 && status < 300,
@@ -864,6 +868,49 @@ describe("hub API client session-end fence", () => {
 			"fetch GET /api/account/identities",
 		]);
 		await expect(client.pCreateCampaign({name: "Still signed in", idempotencyKey: "key"})).resolves.toBeDefined();
+	});
+
+	it("fences every client in the document, not only the one that signs out", async () => {
+		const {events, fnFetch} = createSessionFetch();
+		const signingOut = new HubApiClient({fnFetch});
+		// An independent client, like the site context's or a repository's default-constructed one.
+		const other = new HubApiClient({fnFetch});
+		await signingOut.pGetSession();
+		const otherOutcome = other.pListSessions().then(() => null, error => error);
+
+		await expect(signingOut.pLogout()).resolves.toEqual({ok: true});
+
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+		]);
+		expect(await otherOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED", status: 0}));
+		expect(other.isSessionEnding).toBe(true);
+		await expect(other.pListAccountIdentities()).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(events).toHaveLength(4);
+	});
+
+	it("reopens every client in the document when the logout request fails", async () => {
+		const {events, fnFetch} = createSessionFetch({logoutStatus: 503});
+		const signingOut = new HubApiClient({fnFetch});
+		const other = new HubApiClient({fnFetch});
+		await signingOut.pGetSession();
+		const otherOutcome = other.pListSessions().then(() => null, error => error);
+
+		await expect(signingOut.pLogout()).rejects.toEqual(expect.objectContaining({code: "SERVICE_UNAVAILABLE", status: 503}));
+
+		expect(await otherOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(other.isSessionEnding).toBe(false);
+		await expect(other.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+			"fetch GET /api/account/identities",
+		]);
 	});
 });
 
