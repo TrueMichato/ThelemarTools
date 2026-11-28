@@ -648,6 +648,18 @@ peer targeting; the stash rule (and its `inventory` category) is offered, and ac
 - Residual risk: historical Off rows remain, because rollback never edits rules rows.
 - Per the Rollback section, this release must be deployed and be the rollback floor before DMs use the switch.
 
+**Verification.**
+
+- `HubPeerTargetingPolicy.test.js` covers the store and route outcomes in Memory and PostgreSQL.
+- The real-stack `test/e2e/hub/peer-targeting-policy.spec.ts` uses independent DM, caster and target users, and
+  covers both the manager and the legacy schema-1 surface. It asserts:
+  - catalog-1 On and catalog-2 Off identities;
+  - open-Sheet withdrawal and restoration without a reload;
+  - 409 `CAPABILITY_UNAVAILABLE` with no spend;
+  - pending-request failure as `unavailable`/`not_consumed`;
+  - no revival after re-enabling.
+- See [testing](../testing.md).
+
 **Residual risks.**
 
 - A DM can reactivate an older On version by id. That is an intentional DM action and needs a fresh proposal.

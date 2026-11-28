@@ -526,7 +526,8 @@ export class HubCampaignPage {
 		return campaignId;
 	}
 
-	async publishDefaultCampaignRulesViaApi (campaignId: string): Promise<string> {
+	/** `extraRules` adds optional schema-1 keys, e.g. DEC-TARGET-POLICY's legacy `peerTargeting: false`. */
+	async publishDefaultCampaignRulesViaApi (campaignId: string, extraRules: Record<string, unknown> = {}): Promise<string> {
 		const created = await this.page.request.post(
 			`/api/campaigns/${encodeURIComponent(campaignId)}/rules-versions`,
 			{
@@ -540,6 +541,7 @@ export class HubCampaignPage {
 						thelemar_jumping: true,
 						thelemar_linguisticsBonus: true,
 						thelemar_criticalRolls: true,
+						...extraRules,
 					},
 				},
 			},
@@ -709,6 +711,36 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Self-service stash withdrawals");
 		await this.page.locator("#campaign-rules-activate").click();
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText(/Version \d+ is active/);
+	}
+
+	/** DEC-TARGET-POLICY: the DM turns campaign peer targeting On or Off through the rules editor and activates it. */
+	async setPeerTargeting ({campaignId, isEnabled}: {campaignId: string; isEnabled: boolean}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign rules");
+		await expect(this.page.locator("#campaign-rules-policy-manager")).toBeVisible();
+		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
+		const control = this.page.locator("[data-campaign-rule-control='peer-targeting.enabled']");
+		await expect(control).toBeVisible();
+		await control.setChecked(isEnabled);
+		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Peer targeting");
+		await this.page.locator("#campaign-rules-activate").click();
+		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText(/Version \d+ is active/);
+		// The public summary lists the switch only while it differs from its default (On).
+		const row = this.page.locator("#campaign-policy-summary-list .hub-policy-summary__item").filter({
+			has: this.page.locator("dt", {hasText: /^Peer targeting$/}),
+		});
+		if (isEnabled) await expect(row).toHaveCount(0);
+		else await expect(row.locator("dd")).toHaveText("Off · Enforced");
+	}
+
+	/** The DM/co-DM management view of the active rules version, including its stored policy catalog. */
+	async getActiveRulesPolicyVersion (campaignId: string): Promise<{id: string; schemaVersion: number; catalogVersion: number; policy: any}> {
+		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
+		expect(response.ok(), await response.text()).toBe(true);
+		const {management} = await response.json();
+		const active = management.versions.find((version: any) => version.id === management.activeRulesVersionId);
+		expect(active).toBeTruthy();
+		return active;
 	}
 
 	async expectCharacterCreateRejectedByContentPolicy ({campaignId, race}: {
@@ -2418,6 +2450,88 @@ export class HubCampaignPage {
 			}),
 			{timeout: 15_000},
 		).toEqual({hasCapability: false, phbSupported: false, xphbSupported: false});
+	}
+
+	/** DEC-TARGET-POLICY: the open Sheet offers peer targeting for a supported spell and shows no DM-Off note. */
+	async expectPeerSpellTargetingOffered ({spellName, source, level = 1}: {spellName: string; source: string; level?: number}): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(({name, source, level}) => {
+				const targeting = (window as any).charSheet?._peerTargeting;
+				return {
+					hasCapability: targeting?._hasCapability?.() === true,
+					supported: targeting?.isSupportedSpellCast?.({spell: {name, source, level}, selectedSlot: {level}}) === true,
+					isDmPolicyOff: targeting?._isDmPolicyOff?.() === true,
+				};
+			}, {name: spellName, source, level}),
+			{timeout: 20_000},
+		).toEqual({hasCapability: true, supported: true, isDmPolicyOff: false});
+		await expect(this.page.locator("#charsheet-peer-targeting .charsheet__peer-action-policy")).toHaveCount(0);
+	}
+
+	/** DEC-TARGET-POLICY: after the DM turns targeting Off, the open Sheet withdraws the offer and explains why. */
+	async expectPeerSpellTargetingWithdrawnByDm ({spellName, source, level = 1}: {spellName: string; source: string; level?: number}): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(({name, source, level}) => {
+				const targeting = (window as any).charSheet?._peerTargeting;
+				return {
+					hasCapability: targeting?._hasCapability?.() === true,
+					supported: targeting?.isSupportedSpellCast?.({spell: {name, source, level}, selectedSlot: {level}}) === true,
+					isDmPolicyOff: targeting?._isDmPolicyOff?.() === true,
+				};
+			}, {name: spellName, source, level}),
+			{timeout: 20_000},
+		).toEqual({hasCapability: false, supported: false, isDmPolicyOff: true});
+		const note = this.page.locator("#charsheet-peer-targeting .charsheet__peer-action-policy");
+		await expect(note).toBeVisible();
+		await expect(note).toHaveText("The DM has turned off peer targeting for this campaign. New requests to other characters are unavailable; pending requests will not apply and spend none of your resources.");
+	}
+
+	/** Propose a singular peer spell straight to the BFF with the caster's session, Origin, CSRF and protocol 6. */
+	async proposePeerSpellViaApi ({
+		campaignId,
+		sourceCharacterId,
+		sourceEntity,
+		effectTemplateId,
+		castLevel,
+		targetRef,
+		rulesVersionId,
+	}: {
+		campaignId: string;
+		sourceCharacterId: string;
+		sourceEntity: {type: "spell"; uid: string; version: string};
+		effectTemplateId: string;
+		castLevel: number;
+		targetRef: string;
+		rulesVersionId: string;
+	}): Promise<{status: number; body: any}> {
+		const commandId = crypto.randomUUID();
+		const response = await this.page.request.post(`/api/campaigns/${encodeURIComponent(campaignId)}/actions`, {
+			headers: {
+				...await this.getMutationHeaders(),
+				"x-hub-protocol-version": "6",
+				"idempotency-key": commandId,
+			},
+			data: {
+				contractVersion: 1,
+				commandId,
+				sourceCharacterId,
+				sourceEntity,
+				effectTemplateId,
+				choice: {castLevel},
+				targetRef,
+				rulesVersionId,
+			},
+		});
+		return {status: response.status(), body: await response.json()};
+	}
+
+	async getOutgoingPeerActions ({campaignId, characterId}: {campaignId: string; characterId: string}): Promise<any[]> {
+		const response = await this.page.request.get(
+			`/api/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/outgoing-actions`,
+			{headers: {"x-hub-protocol-version": "6"}},
+		);
+		expect(response.ok(), await response.text()).toBe(true);
+		return (await response.json()).actions;
 	}
 
 	async castSpellAtPeerTarget ({spellName, targetName}: {spellName: string; targetName: string}): Promise<void> {

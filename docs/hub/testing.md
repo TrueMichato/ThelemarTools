@@ -27,6 +27,7 @@
 | Multi-target Wave A0/A3 contract | `HubMultiTargetOperationAdr.test.js`, `HubMultiTargetOperations*.test.js`, `test/fixtures/hub/adr-0020-multi-target-set-shaping.sql` | ADR completeness, normalized migration-0011 authority after A2's migration 0010, additive migration-0012 owner-recovery index, fixed-set/response/finalization/leg constraints, participant recovery, privacy, event sequence, hazards, fairness, and A1-A5 handoff |
 | Held A4 shared Sheet consumer | `CharacterSheetMultiTarget.test.js`, `HubMultiTargetConsumer.test.js`, existing realtime/reconciler suites, `shared-sheet-multi-target.spec.ts` | Frozen lost-create/finalize commands, fresh authoritative readiness, exact duplicate-name owned consent, 1/8 candidates, source-owned deselection, all-track/durable no-op coverage, mixed-batch storage/adoption rollback, save/HTTP/event interleavings, immediate queued authority fencing, and real multi-owner consent/subset/expiry/access-loss |
 | Held A5 production healing | `HubHealingWordTemplates.test.js`, `HubHealingWordAuthority.test.js`, shared Sheet targeting tests, `healing-word-production.spec.ts` | Exact checked-in PHB/XPHB scaling at every standard slot level, singular/multi route separation, six/seven cap, known/prepared/source identity, independent owners/subsets, one slot, no-op privacy, exact concurrent retries, and current target authority fencing in both stores |
+| DEC-TARGET-POLICY DM peer-targeting switch (local, unreleased) | `HubPeerTargetingPolicy.test.js`, `peer-targeting-policy.spec.ts` | Catalog-1 default On, catalog-2 Off and absent-means-On identity; open Sheet withdraws and restores the Healing Word offer without a reload; Off refuses new proposals with `CAPABILITY_UNAVAILABLE` and no spend; a request pending from On fails at acceptance as `unavailable`/`not_consumed`; re-enabling never revives it; the legacy schema-1 `peerTargeting` key behaves the same |
 | Invite admission | `HubInviteAdmission.test.js`, `HubMultiProviderIdentityPostgres.test.js`, `HubAuthServer.test.js` | Existing sign-in, unknown denial, opaque context binding, atomic first access, existing-account join, replay/expiry/revoke/race/status/privacy behavior, dedicated-secret token retry, lock ordering, and rollback |
 | Account entitlements/reauthentication | entitlement and multi-provider suites | Provider/account/session binding, five-minute commit-time freshness, creator enforcement, operator hiding/idempotency/concurrency, last-operator lifecycle protection, migration backfill/reconciliation, export redaction, and memory/PostgreSQL parity |
 | Account identity lifecycle | `HubMultiProviderIdentity`, `HubAuthServer`, `HubApiClient`, provider operations/config, PostgreSQL parity, `test-hub-account-identity-mutations.mjs`, real-stack provider journey | Bounded own-identity listing, no account creation during link, cross-account conflict, transaction replay, display-name stability, commit-time freshness, provider disable, different-identity unlink, last/retention protection, concurrent/idempotent unlink, session/lease/socket rotation, fresh CSRF, purge/export/deletion-grace behavior |
@@ -197,6 +198,20 @@ The name edit deliberately survives a real Sheet render before blur, then must r
 This guards [CS-BUG-171](../charactersheet/known-bugs.md): a focused draft must not be overwritten before its
 `change` handler runs. The scoped unit guards also require canonical replacement after load/character/read-only
 boundaries and ensure renders do not save. No retry or timeout increase substitutes for that behavior.
+
+The DEC-TARGET-POLICY journeys in `peer-targeting-policy.spec.ts` use independent DM, caster-owner and
+target-owner browser contexts on the same stack. With production PHB Healing Word, the first journey proves the
+default (catalog 1, no stored rule) offers the peer target and creates a pending request. The DM then turns *Peer
+targeting* Off in the rules-policy manager (stored as schema 2/catalog 2 with `enabled: false`). The still-open
+caster Sheet withdraws the offer and shows the DM note through realtime and context refetch, **without a
+reload**. A direct proposal with the caster's session, Origin, CSRF and protocol 6 is refused with 409
+`CAPABILITY_UNAVAILABLE` and records nothing. The target owner's Sheet still shows the earlier request; approving
+it fails publicly as `unavailable`, with `not_consumed` and the slot and HP unchanged. `POLICY_VERSION_STALE`
+stays private. Turning On republishes catalog 1 with no stored rule, restores the offer, and leaves the failed
+request failed. Fresh API and picker requests then apply, spending one slot each. The second journey drives the
+always-on legacy `rules-versions` route with `peerTargeting: false` and then absent. In production, the legacy
+form submits to that route; on this stack the manager replaces the form. The journey proves the same withdrawal,
+refusal and restoration. Run `npm run test:hub:e2e:stack -- peer-targeting-policy`.
 
 The semantic-operation mutation runner retains the initial nine A5 actual-callsite controls: wrong MHW upcast
 scaling, eight-target acceptance, preparation bypass, singular MHW routing, an incorrect minimum-one floor or omitted dice floor,

@@ -189,7 +189,9 @@ identifiers, provider subjects, tokens, or private evidence into Git.
   - Protocol stays 6 and migration stays 0014.
   - Open before release:
     - review/merge;
-    - Hub E2E on the docker stack;
+    - Hub E2E on the docker stack: **added locally** as `test/e2e/hub/peer-targeting-policy.spec.ts`. It covers
+      default On, Off withdrawal and refusal, pending-request invalidation without spend, and restoration through
+      both the manager and legacy surfaces ([testing](testing.md)). It is not yet CI or release evidence;
     - accepting that the switch is unreadable after a rollback to `hub-fallback-2026-10-30` (see the
       [runbook mitigation](runbooks/peer-source-cost-rollout.md#dm-campaign-targeting-switch));
     - a physical DM/player check.
