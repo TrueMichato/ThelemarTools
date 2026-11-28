@@ -75,7 +75,30 @@ test("recipient accepts and rejects incoming transfers on the open Character She
 		await expect.poll(() => isTransferRefreshContinued, {timeout: 15_000}).toBe(true);
 		await target.page.unroute(transferListUrl);
 		await target.expectIncomingTransfer({itemName: "Rations", senderName: "A campaign character"});
-		await target.resolveIncomingTransfer({decision: "Reject"});
+		// The Sender ignored its own policy write as an echo, so the Recipient's reject is the first foreign
+		// invalidation that observes the newer projection revision. Hold the Sender's party snapshot so the
+		// authority recheck stays pending even on a fast stack; Share must be disabled rather than swallow a click.
+		let releaseSenderSnapshot = () => {};
+		const senderSnapshotGate = new Promise<void>(resolve => releaseSenderSnapshot = resolve);
+		let isSenderSnapshotBlocked = false;
+		let isSenderSnapshotContinued = false;
+		const senderSnapshotUrl = `**/api/campaigns/${campaignId}/snapshot`;
+		await source.page.route(senderSnapshotUrl, async route => {
+			if (route.request().method() !== "GET") return route.continue();
+			isSenderSnapshotBlocked = true;
+			await senderSnapshotGate;
+			await route.continue().catch(() => undefined);
+			isSenderSnapshotContinued = true;
+		});
+		try {
+			await target.resolveIncomingTransfer({decision: "Reject"});
+			await expect.poll(() => isSenderSnapshotBlocked, {timeout: 15_000}).toBe(true);
+			await source.expectShareAwaitingAuthority({itemName: "Rations"});
+		} finally {
+			releaseSenderSnapshot();
+		}
+		await expect.poll(() => isSenderSnapshotContinued, {timeout: 15_000}).toBe(true);
+		await source.page.unroute(senderSnapshotUrl);
 		await source.expectCharacterQuantity({characterId: sender.id, itemName: "Rations", quantity: 5});
 		await target.expectCharacterQuantity({characterId: recipient.id, itemName: "Rations", quantity: 5});
 

@@ -44,6 +44,7 @@ const ERROR_MESSAGES = {
 };
 const TRANSFER_REFRESH_REQUIRED_MESSAGE = "The latest character and party stash balances could not be loaded. Retry the refresh before sending another transfer.";
 const TRANSFER_AUTHORITY_RECHECK_MESSAGE = "Transfer acknowledged. Rechecking current campaign authority and balances; no new decision has been sent.";
+const SHARE_AUTHORITY_PENDING_TITLE = "Rechecking sharing permissions...";
 
 let fallbackTokenId = 0;
 
@@ -579,13 +580,22 @@ export class CharacterSheetPartyInventory {
 		return token;
 	}
 
-	_hasTransferAuthority () {
-		return !this._isAuthorityPending && (this._role === "player" || DM_ROLES.has(this._role));
+	_hasTransferRole () {
+		return this._role === "player" || DM_ROLES.has(this._role);
 	}
 
+	_hasTransferAuthority () {
+		return !this._isAuthorityPending && this._hasTransferRole();
+	}
+
+	/**
+	 * Item-row Share buttons live in the sheet's own inventory list, outside `_render()`. A role without
+	 * transfer authority removes them; a pending authority recheck keeps them in place but disabled, so a
+	 * click during the recheck waits for the button instead of being silently swallowed by `_beginDraft`.
+	 */
 	_decorateCharacterInventory () {
 		if (!this._active?.isOwner) return;
-		if (!this._hasTransferAuthority()) {
+		if (!this._hasTransferRole()) {
 			document.querySelectorAll("#charsheet-inventory-list .charsheet__item-party-move, #charsheet-inventory-list .charsheet__item-party-note")
 				.forEach(element => element.remove());
 			return;
@@ -615,11 +625,13 @@ export class CharacterSheetPartyInventory {
 				actions.append(button);
 			}
 			button.dataset.token = token;
-			button.disabled = maxQuantity < 1 || !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting;
+			button.disabled = maxQuantity < 1 || !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting
+				|| this._isAuthorityPending;
 			button.setAttribute("aria-label", maxQuantity
 				? `Share ${getEntryName(entry)} with the party`
 				: `${getEntryName(entry)} cannot be shared: ${blockers.join(", ")}`);
-			button.title = blockerText || `Move this stack to the party stash or pass it to another campaign character`;
+			button.title = blockerText
+				|| (this._isAuthorityPending ? SHARE_AUTHORITY_PENDING_TITLE : "Move this stack to the party stash or pass it to another campaign character");
 
 			const existingNote = row.querySelector(".charsheet__item-party-note");
 			if (!blockerText) existingNote?.remove();
@@ -902,6 +914,7 @@ export class CharacterSheetPartyInventory {
 		this._incomingTransfers = [];
 		this._incomingError = "Rechecking incoming transfer visibility...";
 		this._render();
+		if (this._root) this._decorateCharacterInventory();
 		this._scheduleRefresh({party: true});
 	}
 

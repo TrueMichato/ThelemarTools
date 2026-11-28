@@ -366,7 +366,9 @@ removed or changed target or a failed re-read closes the picker and conceals dra
 (`concealProjections()`) without suspending targeting, and a pick made meanwhile is held until the re-read
 settles. Party Inventory re-reads `/character-projections` and hides/rechecks only when an authorization key its
 view was built from (projection revision, visible name, roster target refs) is missing or the read fails; a party
-read superseded by the cue is re-read rather than reported as a failed refresh. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
+read superseded by the cue is re-read rather than reported as a failed refresh. While that recheck is pending, the
+inventory rows' Share buttons stay in place but are disabled with a "Rechecking sharing permissions..." title, so a
+click is never silently swallowed; they re-enable when the authoritative party read restores authority. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
 is ignored (see the refresh churn contract in `docs/hub/realtime-protocol.md`). Peer targeting and pending effects
 render only when their fingerprinted view changes, and refetch on window focus or tab restoration only while
 realtime is not live, after a failed load, or while a draft awaits reconciliation. The coordinator's

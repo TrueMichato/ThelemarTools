@@ -415,6 +415,50 @@ describe("Character Sheet party inventory", () => {
 					expect(controller._isAuthorityPending).toBe(false);
 				});
 
+				it("disables item Share buttons while authority is rechecked so a click is never silently swallowed", async () => {
+					// The owner's own sharing-policy write is an own echo, so the visible view keeps revision 1
+					// while the server has moved to revision 2; the next foreign invalidation then rechecks.
+					snapshot.characters[0].projectionRevision = 1;
+					await pEstablishView();
+					const row = document.createElement("div");
+					row.className = "charsheet__item";
+					row.dataset.itemId = "character-stack";
+					const actions = document.createElement("div");
+					actions.className = "charsheet__item-actions";
+					row.append(actions);
+					const queryAll = document.querySelectorAll;
+					document.querySelectorAll = selector => !selector.startsWith("#charsheet-inventory-list")
+						? queryAll(selector)
+						: selector.includes("[data-item-id]")
+							? [row]
+							: row.querySelectorAll(".charsheet__item-party-move, .charsheet__item-party-note");
+					controller._decorateCharacterInventory();
+					const button = row.querySelector(".charsheet__item-party-move");
+					const click = () => controller._onDocumentClick({target: {closest: () => button}});
+					expect(button.disabled).toBe(false);
+
+					snapshot.characters[0].projectionRevision = 2;
+					const heldSnapshot = makeDeferred();
+					api.pGetCampaignSnapshot.mockImplementationOnce(() => heldSnapshot.promise);
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 67});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(button.disabled).toBe(true);
+					expect(button.title).toBe("Rechecking sharing permissions...");
+					expect(button.getAttribute("aria-label")).toBe("Share Rations with the party");
+					expect(row.querySelector(".charsheet__item-party-move")).toBe(button);
+
+					heldSnapshot.resolve(structuredClone(snapshot));
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(button.disabled).toBe(false);
+					click();
+					expect(controller._draft).toMatchObject({kind: "character", entryId: "character-stack"});
+					expect(field("quantity")).not.toBeNull();
+				});
+
 				it("fails closed when the authorization read fails", async () => {
 					await pEstablishView();
 					api.pListCampaignCharacterProjections.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));

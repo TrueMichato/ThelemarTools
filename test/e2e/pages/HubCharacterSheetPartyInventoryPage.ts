@@ -261,6 +261,15 @@ export class HubCharacterSheetPartyInventoryPage {
 		await expect(share).toBeFocused();
 	}
 
+	async expectShareAwaitingAuthority ({itemName}: {itemName: string}): Promise<void> {
+		const itemRow = this.page.locator("#charsheet-inventory-list .charsheet__item", {
+			has: this.page.locator(".charsheet__item-name", {hasText: itemName}),
+		}).first();
+		const share = itemRow.getByRole("button", {name: `Share ${itemName} with the party`});
+		await expect(share, "Share must not accept clicks while sharing permissions are rechecked").toBeDisabled();
+		await expect(share).toHaveAttribute("title", "Rechecking sharing permissions...");
+	}
+
 	async expectIncomingTransfer ({itemName, senderName}: {itemName: string; senderName: string}): Promise<void> {
 		const notice = this.page.locator("[data-charsheet-incoming-transfers]");
 		await expect(notice).toBeVisible({timeout: 20_000});
@@ -292,6 +301,7 @@ export class HubCharacterSheetPartyInventoryPage {
 		}).first();
 		await itemRow.getByRole("button", {name: `Share ${itemName} with the party`}).click();
 		const composer = this.root().getByRole("form", {name: "Confirm inventory transfer"});
+		await expect(composer, `Sharing ${itemName} must open the transfer composer`).toBeVisible();
 		await composer.getByLabel("Quantity").fill(`${quantity}`);
 		await composer.getByLabel("Destination").selectOption({label: destination});
 		await expect(composer.locator(".charsheet__party-inventory-confirmation")).toContainText(`${quantity} × ${itemName}`);
