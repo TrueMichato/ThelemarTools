@@ -306,13 +306,46 @@ export class HubApiClient {
 	constructor ({fnFetch = null} = {}) {
 		this._fnFetch = fnFetch || globalThis.fetch.bind(globalThis);
 		this._csrfToken = null;
+		this._sessionFence = new AbortController();
 	}
 
 	static _isAbort (error, signal) {
 		return signal?.aborted || error?.name === "AbortError" || error?.code === 20;
 	}
 
-	async _pRequest (path, {method = "GET", body = null, isMutation = false, idempotencyKey = null, signal = null} = {}) {
+	/** Combine cancellation sources into one fetch signal; `dispose` detaches manual listeners. */
+	static _linkSignals (signals) {
+		const live = signals.filter(Boolean);
+		if (live.length <= 1) return {signal: live[0] || null, dispose: () => {}};
+		if (typeof AbortSignal.any === "function") return {signal: AbortSignal.any(live), dispose: () => {}};
+		const controller = new AbortController();
+		const onAbort = () => controller.abort();
+		live.forEach(signal => signal.addEventListener("abort", onAbort, {once: true}));
+		return {
+			signal: controller.signal,
+			dispose: () => live.forEach(signal => signal.removeEventListener("abort", onAbort)),
+		};
+	}
+
+	get isSessionEnding () {
+		return this._sessionFence.signal.aborted;
+	}
+
+	/**
+	 * Fence the session this client is about to end: cancel every in-flight request and refuse new
+	 * ones with `REQUEST_ABORTED`, so a page never keeps issuing authenticated reads that the
+	 * session-ending request would turn into 401s. Idempotent.
+	 */
+	fenceSessionEnd () {
+		if (!this._sessionFence.signal.aborted) this._sessionFence.abort();
+	}
+
+	/** Lift the fence after the session did not end (for example, a failed logout request). */
+	reopenSessionFence () {
+		if (this._sessionFence.signal.aborted) this._sessionFence = new AbortController();
+	}
+
+	async _pRequest (path, {method = "GET", body = null, isMutation = false, idempotencyKey = null, signal = null, isSessionFenceExempt = false} = {}) {
 		const headers = {accept: "application/json", "x-hub-protocol-version": HUB_PROTOCOL_VERSION};
 		if (body != null) headers["content-type"] = "application/json";
 		if (isMutation) {
@@ -320,7 +353,17 @@ export class HubApiClient {
 			headers["x-csrf-token"] = this._csrfToken;
 			headers["idempotency-key"] = idempotencyKey || crypto.randomUUID();
 		}
-		if (signal?.aborted) throw new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		const fenceSignal = isSessionFenceExempt ? null : this._sessionFence.signal;
+		if (signal?.aborted || fenceSignal?.aborted) throw new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		const {signal: requestSignal, dispose: disposeSignal} = HubApiClient._linkSignals([signal, fenceSignal]);
+		try {
+			return await this._pSendRequest(path, {method, headers, body, signal: requestSignal});
+		} finally {
+			disposeSignal();
+		}
+	}
+
+	async _pSendRequest (path, {method, headers, body, signal}) {
 		let response;
 		try {
 			response = await this._fnFetch(path, {
@@ -1010,7 +1053,15 @@ export class HubApiClient {
 	}
 
 	async pLogout () {
-		const out = await this._pRequest("/api/logout", {method: "POST", isMutation: true});
+		// Fence first: reads still in flight would otherwise race the revocation and surface as 401s.
+		this.fenceSessionEnd();
+		let out;
+		try {
+			out = await this._pRequest("/api/logout", {method: "POST", isMutation: true, isSessionFenceExempt: true});
+		} catch (error) {
+			this.reopenSessionFence();
+			throw error;
+		}
 		this._csrfToken = null;
 		return out;
 	}

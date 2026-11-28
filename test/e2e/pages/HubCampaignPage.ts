@@ -3016,9 +3016,41 @@ export class HubCampaignPage {
 	}
 
 	async signOutAndExpectLocalCharacter ({characterId, name}: {characterId: string; name: string}): Promise<void> {
-		await this.gotoHub();
-		await this.page.locator("#hub-logout").click();
-		await expect(this.page.locator("#hub-signed-out")).toBeVisible();
+		// Hold the startup account-sessions read across the Sign out click so the race is forced even
+		// on a fast runner: the page must cancel it rather than let it reach the revoked session as a
+		// 401 (which Chrome logs to the console and the strict console gate rejects).
+		const routePattern = "**/api/account/sessions";
+		let releaseHeld = () => {};
+		const heldGate = new Promise<void>(resolve => { releaseHeld = resolve; });
+		let markHeld = () => {};
+		const held = new Promise<boolean>(resolve => { markHeld = () => resolve(true); });
+		let isReleased = false;
+		const onRoute = async (route: Route) => {
+			if (!isReleased && route.request().resourceType() === "fetch") {
+				markHeld();
+				await heldGate;
+			}
+			// The page may already have cancelled the request; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		await this.page.route(routePattern, onRoute);
+		try {
+			await this.gotoHub();
+			// Bounded: if the page never issues the read, sign out without forcing the interleaving.
+			let heldTimer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([held, new Promise<boolean>(resolve => { heldTimer = setTimeout(() => resolve(false), 10_000); })]);
+			clearTimeout(heldTimer);
+			const logoutResponse = this.page.waitForResponse(response => new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			await logoutResponse;
+			isReleased = true;
+			releaseHeld();
+			await expect(this.page.locator("#hub-signed-out")).toBeVisible();
+		} finally {
+			isReleased = true;
+			releaseHeld();
+			await this.page.unroute(routePattern, onRoute);
+		}
 		await this._gotoCharacterSheetAndWaitForName({
 			path: `/charactersheet.html?id=${encodeURIComponent(characterId)}`,
 			name,

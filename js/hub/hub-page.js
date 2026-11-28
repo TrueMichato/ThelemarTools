@@ -237,6 +237,12 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
+// Set while a Sign out is in progress: the page's clients are fenced, so the reads they cancel are expected.
+let isSigningOut = false;
+
+function isSignOutCancellation (error) {
+	return isSigningOut && error instanceof HubApiError && error.code === "REQUEST_ABORTED";
+}
 const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 	"CONTENT_POLICY_VIOLATION",
 	"POLICY_VERSION_STALE",
@@ -381,6 +387,7 @@ function renderError (
 ) {
 	const wrp = document.getElementById("hub-error");
 	if (!wrp) return;
+	if (isSignOutCancellation(messageOrError)) return;
 	const error = messageOrError instanceof HubApiError ? messageOrError : null;
 	if (!isAuthorizationHandled && error && campaignAuthorizationErrorHandler?.(error)) return;
 	lastRenderedError = messageOrError;
@@ -5070,6 +5077,12 @@ async function pInit () {
 		sessionStorage.removeItem("hub-invite-retry");
 		setHidden(signedIn, false);
 		document.getElementById("hub-logout")?.addEventListener("click", async () => {
+			if (isSigningOut) return;
+			// Fence both clients before anything else: startup and background reads still in flight
+			// would otherwise race the revocation and fail as 401s on a session being ended on purpose.
+			isSigningOut = true;
+			api.fenceSessionEnd();
+			activeCampaignApi.fenceSessionEnd();
 			try {
 				// Clear the local selection first: a failed logout request must not leave campaign
 				// context active in this browser.
@@ -5077,6 +5090,9 @@ async function pInit () {
 				await api.pLogout();
 				window.location.assign("hub.html");
 			} catch (error) {
+				isSigningOut = false;
+				api.reopenSessionFence();
+				activeCampaignApi.reopenSessionFence();
 				renderError(error);
 			}
 		});
@@ -5088,6 +5104,7 @@ async function pInit () {
 		if (view === "campaign") await pInitCampaign({session});
 		else await pInitHubIndex({session});
 	} catch (error) {
+		if (isSignOutCancellation(error)) return;
 		setHidden(loading, true);
 		setCampaignConnectionStatus({
 			label: error instanceof HubApiError && error.code === "NETWORK_UNAVAILABLE"

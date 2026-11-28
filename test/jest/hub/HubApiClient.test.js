@@ -781,3 +781,86 @@ describe("hub API client", () => {
 		});
 	});
 });
+
+describe("hub API client session-end fence", () => {
+	function createSessionFetch ({logoutStatus = 200} = {}) {
+		const events = [];
+		const fnFetch = (path, opts = {}) => {
+			const method = opts.method || "GET";
+			events.push(`fetch ${method} ${path}`);
+			if (path === "/api/session") return Promise.resolve(getResponse({body: {signedIn: true, csrfToken: "csrf-1"}}));
+			if (path === "/api/logout") {
+				return Promise.resolve(getResponse({status: logoutStatus, body: logoutStatus === 200 ? {ok: true} : {error: "SERVICE_UNAVAILABLE"}}));
+			}
+			if (path === "/api/account/identities") return Promise.resolve(getResponse({body: {identities: []}}));
+			if (path === "/api/campaigns") return Promise.resolve(getResponse({status: 201, body: {campaign: {id: "c1"}}}));
+			// Account sessions stay in flight until cancelled, like a read the BFF has not answered yet.
+			return new Promise((resolve, reject) => {
+				opts.signal?.addEventListener("abort", () => {
+					events.push(`abort ${path}`);
+					reject(new DOMException("The operation was aborted.", "AbortError"));
+				}, {once: true});
+			});
+		};
+		return {events, fnFetch};
+	}
+
+	const originalAny = AbortSignal.any;
+	afterEach(() => { AbortSignal.any = originalAny; });
+
+	it.each([
+		["native AbortSignal.any", true],
+		["manual signal linking", false],
+	])("cancels in-flight reads before the logout request leaves and refuses new ones (%s)", async (_label, hasAny) => {
+		if (!hasAny) AbortSignal.any = undefined;
+		const {events, fnFetch} = createSessionFetch();
+		const client = new HubApiClient({fnFetch});
+		await client.pGetSession();
+		const pSessions = client.pListSessions();
+		const sessionsOutcome = pSessions.then(() => null, error => error);
+
+		await expect(client.pLogout()).resolves.toEqual({ok: true});
+
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+		]);
+		expect(await sessionsOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED", status: 0}));
+		await expect(client.pListAccountIdentities()).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(events).toHaveLength(4);
+	});
+
+	it("keeps caller cancellation independent of the session fence", async () => {
+		AbortSignal.any = undefined;
+		const {events, fnFetch} = createSessionFetch();
+		const client = new HubApiClient({fnFetch});
+		const caller = new AbortController();
+		const pRead = client._pRequest("/api/account/sessions", {signal: caller.signal});
+		caller.abort();
+		await expect(pRead).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		await expect(client.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch GET /api/account/identities",
+		]);
+	});
+
+	it("reopens the fence when the logout request fails so the signed-in page keeps working", async () => {
+		const {events, fnFetch} = createSessionFetch({logoutStatus: 503});
+		const client = new HubApiClient({fnFetch});
+		await client.pGetSession();
+
+		await expect(client.pLogout()).rejects.toEqual(expect.objectContaining({code: "SERVICE_UNAVAILABLE", status: 503}));
+
+		await expect(client.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch POST /api/logout",
+			"fetch GET /api/account/identities",
+		]);
+		await expect(client.pCreateCampaign({name: "Still signed in", idempotencyKey: "key"})).resolves.toBeDefined();
+	});
+});
