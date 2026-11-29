@@ -155,7 +155,7 @@ active version of that kind makes its campaign unloadable there. Run the
 [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)
 before rolling r15 back to either.
 
-- **Rollback to a release older than r14.** This includes the deployed r13 (`15027ab1`) and fallback B
+- **Rollback to a release older than r14.** This includes r13 (`f5ea711ab`) and fallback B
   (`hub-fallback-2026-10-30` → `2c03c17a`). Those releases' `compose.hub.yml` does not pass the switch, so the
   rolled-back BFF runs with it off whatever `.env.hub` says. Schema-v2 campaigns then behave as described above
   for a disabled switch until a forward r14-or-later release.
@@ -281,7 +281,8 @@ After restore:
 The 2026-09-12 Oracle drill met the documented objectives: RPO 3,865 seconds and continuous RTO 6,772 seconds,
 with exact-r7 authenticated workflows, exact-r6 compatibility on schema `0007`, exact-r7 return, and complete
 disposable cleanup. Repeat at least every 35 days and after a material recovery-path change. The latest recorded
-isolated restore drill is dated 2026-11-29, so the next is due by 2027-01-03; `deploy/hub/monitor-host.sh`, and
+isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO 40,824 s), so the
+next is due by 2027-01-03; `deploy/hub/monitor-host.sh`, and
 therefore `release.sh`, fails once restore-drill age exceeds 35 days.
 
 ## Retention and quotas

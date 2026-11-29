@@ -1,19 +1,22 @@
 # Runbook: Oracle host operations for the Campaign Hub
 
-> **Status:** r13 deployed (2026-11-27); V1-G1 operations complete
+> **Status:** r15.2 deployed (2026-11-29); V1-G1 operations complete
 > **Last drilled:** isolated restore 2026-11-29 (next due by 2027-01-03); V1-G1 operations 2026-09-13
-> **Last reviewed:** 2026-11-27
+> **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub operator
 
 This procedure adds scheduled maintenance, encrypted backups, off-machine copies, and five-minute health
 checks without stopping or resizing the Oracle instance. The host is now dedicated to the Campaign Hub after
 Foundry was intentionally decommissioned.
 
-The current deployment is annotated tag `hub-staging-2026-11-27-r13` (tag object
-`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted
-2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded (protocol 6, migrations through `0014`).
-The latest isolated restore drill is dated 2026-11-29; `monitor-host.sh` (also run by `release.sh`) fails when
-restore-drill age exceeds 35 days, so schedule the next drill before 2027-01-03.
+The current deployment is annotated tag `hub-staging-2026-11-29-r15.2` (tag object
+`19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006` (protocol 6,
+migrations through `0014`), with `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61`
+preserved as its previous release, as recorded by the credited restore drill below. The earlier r13
+(`f5ea711ab`) was promoted 2026-11-27 06:19Z; r14 and r15.1 were tagged but never deployed.
+The latest isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO
+40,824 s); `monitor-host.sh` (also run by `release.sh`) fails when restore-drill age exceeds 35 days, so schedule
+the next drill before 2027-01-03, or earlier after a material recovery-path change such as a new migration.
 
 Historically, genuine-provenance `hub-staging-2026-09-29-r11b` at
 `a8a70f5f3faeb31bf0f1f2c0d36091723fb3b167` passed post-release host, image, static/service-worker,

@@ -19,7 +19,7 @@ stack at a public HTTPS address, at $0/month recurring cost.
 
 This runbook produced the original private **staging** environment, first qualified with annotated release
 `hub-staging-2026-09-10-r7` at `77d955c053dcdfe949235620db93f7eba477af34`. Oracle now runs
-`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`. Do not expand it to a real
+`hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006`. Do not expand it to a real
 private campaign until V1-G2's physical game-day/go-no-go in the [living roadmap](../roadmap.md) has passed.
 V1-G1 completed on 2026-09-13. Later repository changes are not deployed until an operator deliberately
 promotes a verified release.

@@ -9,7 +9,7 @@
 > **Historical snapshot:** The no-push/no-PR and Phase 6G-pending statements below were accurate at capture.
 > They are intentionally preserved. Current status lives in the [living roadmap](roadmap.md): Phase 6G is complete,
 > PRs #242/#243 are merged through `b8d31d3416b934cc9275b859b5932db050005351`, and Oracle now runs
-> `hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`.
+> `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006`.
 
 ## Why this document exists
 

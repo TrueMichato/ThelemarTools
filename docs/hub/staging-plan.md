@@ -1,7 +1,7 @@
 # Campaign Hub staging plan
 
-> **Status:** r13 deployed (protocol 6, schema `0014`); multi-target operations enrolled for one campaign; r13 physical retest open; private launch **NO-GO**
-> **Last reviewed:** 2026-11-27
+> **Status:** r15.2 deployed (protocol 6, schema `0014`); multi-target operations enrolled for one campaign; physical retest of the r13-onward healing fixes open; private launch **NO-GO**
+> **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 
 The [prioritized game-day backlog](game-day-backlog.md) records the 2026-09-28 r10 findings, focused
@@ -33,8 +33,18 @@ on 2026-11-27 at 06:19Z by `deploy/hub/release.sh` with status succeeded. R13 ad
 fixes (healing spells/TGTT Paladin Lay on Hands, create-in-campaign onboarding, Campaign content panel,
 brew-versions routes and Sheet refresh churn) and an apt/PAM image security patch, with no protocol or
 migration change. Multi-target operations are enrolled only for campaign `0c149cf8…`, since 2026-11-04.
-A play-test report that Mass Healing Word regains no HP, and that Lay on Hands may still be broken, is an
-open r13 finding.
+A play-test report that Mass Healing Word regains no HP, and that Lay on Hands may still be broken, was an r13
+finding (GD-FIND-016).
+
+Annotated `hub-staging-2026-11-27-r14` was tagged but never deployed (a HIGH libzstd1 CVE in its BFF image);
+`hub-staging-2026-11-28-r14b` carried r14 plus the image patch and the GD-FIND-016 healing fix lane.
+`hub-staging-2026-11-28-r15` (`0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) added party-stash B3 self-service
+(capability default off) and B4, the peer-targeting policy with unified rules catalog 2, Group 1 peer spells and
+a rules-replay authority fix. `hub-staging-2026-11-29-r15.1` was tagged but never deployed.
+`hub-staging-2026-11-29-r15.2` (tag object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at
+`d60b1a9a03d71c47306c06934e8e9d501ea92006` carries r15.1's browser fixes, a finalize deadlock fix and E2E/test
+flake fixes, with no protocol or migration change; the credited 2026-11-29 restore drill records it as deployed
+with r15 preserved as the previous release. The GD-FIND-016 fixes have no physical retest yet.
 
 ## Objectives
 
@@ -48,13 +58,14 @@ environment and must not use copied production characters.
 - The host is Hub-only. Foundry was intentionally decommissioned and port 30000 is not a release prerequisite.
 - Caddy terminates public HTTPS and keeps the static site, API, OAuth, and WebSocket routes on one origin.
 - GitHub OAuth, PostgreSQL, campaign creation, and the basic deployment smoke checks pass.
-- The deployed source is annotated `hub-staging-2026-11-27-r13` at
-  `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted 2026-11-27 by `deploy/hub/release.sh` (status
-  succeeded), with protocol 6 and migrations through `0014`. Multi-target operations are enrolled only for
+- The deployed source is annotated `hub-staging-2026-11-29-r15.2` at
+  `d60b1a9a03d71c47306c06934e8e9d501ea92006` (previous release `hub-staging-2026-11-28-r15`, per the credited
+  2026-11-29 restore drill), with protocol 6 and migrations through `0014`. Multi-target operations are enrolled only for
   campaign `0c149cf8…`. Phase 6G is complete. Recheck live identity/capability before the next scenario or
   promotion.
-- The latest isolated restore drill is dated 2026-11-29. Because the restore-drill age limit is 35 days, the
-  next drill is due by 2027-01-03; releases and monitoring fail closed after that.
+- The latest isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO
+  40,824 s). Because the restore-drill age limit is 35 days, the next drill is due by 2027-01-03 (earlier after
+  a material recovery-path change such as a new migration); releases and monitoring fail closed after that.
 - Hash-matched systemd units, manual maintenance/backup, five-minute Healthchecks.io monitoring, off-machine
   backup, authenticated isolated restore, continuous RPO/RTO, exact-r6 rollback, exact-r7 return, and cleanup
   passed on 2026-09-12.
@@ -67,7 +78,7 @@ environment and must not use copied production characters.
   campaign operation page, and human-readable interaction controls are deployed and pass Oracle smoke checks.
 - The [living roadmap](roadmap.md) retains an explicit private-launch decision before pilot expansion.
   R11f's physical [game-day](runbooks/private-game-day.md) retest was waived for engineering continuation,
-  without relabeling historical gaps as PASS or lifting gameplay holds; an r13 physical retest remains open.
+  without relabeling historical gaps as PASS or lifting gameplay holds; a physical retest of the r13-onward healing fixes remains open.
 
 ## Environment requirements
 

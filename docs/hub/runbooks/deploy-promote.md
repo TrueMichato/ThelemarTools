@@ -1,7 +1,8 @@
 # Runbook: deploy and promote
 
 > **Status:** Oracle one-command release and live induced-failure drill verified for r7; current deployed
-> release `hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` (2026-11-27)
+> release `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` (2026-11-29, per the
+> credited restore drill)
 > **Owner:** Campaign Hub operator
 
 ## Preconditions
@@ -47,7 +48,7 @@ execute the first transition.
 > **Historical transition.** The D -> E -> M identities are recorded by annotated tags
 > `hub-maintenance-2026-10-30` (E at `aef1090ea871eb46cdf550db3944ca5305c07fce`) and
 > `hub-staging-2026-10-30-r12` (M at `3867e67049ca204898788a09c833bba96011ef2b`). Later releases such as
-> `hub-staging-2026-11-27-r13` are ordinary reviewed-head promotions and do not use this exception.
+> `hub-staging-2026-11-27-r13` through `hub-staging-2026-11-29-r15.2` are ordinary reviewed-head promotions and do not use this exception.
 
 Let **D** be deployed r11f at `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, **A** the existing A7 line beginning
 at `5b6c1a7dff2ae96ff23c82b491c0189979d07487`, **E** a narrowly reviewed engine-maintenance commit, and **M**
@@ -294,8 +295,8 @@ mutation, not a normal reachable release flow. It preserves the current database
 
 ### r15 rollback fence: forward-fix once new history exists
 
-r15 is an untagged, undeployed release candidate (protocol 6, migrations through `0014`); see its
-[release notes](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed). The release
+r15 is tagged `hub-staging-2026-11-28-r15` (protocol 6, migrations through `0014`) and is carried by the deployed
+r15.2; see its [release notes](../implementation-status.md#r15-release-notes-deployed-as-r152). The release
 script cannot see this fence, because r15, r14, r14b and fallback B share the same protocol and schema.
 
 - **Deploying r15 is reversible.** Until new history exists, rolling back to r14b or fallback B is safe.
@@ -305,7 +306,7 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
   Group 1 spells go live on deploy in already-enrolled campaigns, so this point can arrive soon after promotion.
 - **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
   stash self-service withdrawals On, which is another point of no return. r15's and r15.2's `compose.hub.yml`
-  does not pass it through, so it is off there whatever `.env.hub` says. r16 is the first release that passes it
+  does not pass it through, so it is off there whatever `.env.hub` says. r16 (in preparation, not yet tagged) is the first release that passes it
   (default `false`). Enabling it after an r16-or-later deployment is a separate approved decision; follow
   [operations](../operations.md#party-stash-self-service-withdraw-switch).
 

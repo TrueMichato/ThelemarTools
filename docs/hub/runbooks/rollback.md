@@ -142,7 +142,7 @@ B, r14 or r14b.
    return. (r15's and r15.2's `compose.hub.yml` does not pass it through, so only r16 and later can turn it on;
    see [operations](../operations.md#party-stash-self-service-withdraw-switch).)
 
-Release notes: [r15 release candidate](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed).
+Release notes: [r15 release notes](../implementation-status.md#r15-release-notes-deployed-as-r152).
 
 - **Rules versions B and r14 cannot read.** These are schema-2 versions stamped `catalogVersion: 2`, which r15
   writes while a DM has peer targeting Off or stash self-service withdrawals On, and legacy schema-1 versions with
