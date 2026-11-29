@@ -3584,39 +3584,73 @@ describePostgres("Campaign Hub multi-target authority (real PostgreSQL)", () => 
 		["higher", true],
 		["lower", false],
 	])("event replay share-locks multi-target characters in id order so it cannot deadlock finalize (%s id proposed first)", async (_label, isHigherFirst) => {
-		const ctx = await pFixture({targetCount: 1});
-		// Pick two targets whose heap order is the reverse of their id order, so a join that scans characters
-		// share-locks the higher id before the lower one.
-		const candidates = [...ctx.targets];
+		let ctx;
 		let highTarget;
 		let lowTarget;
-		for (let attempt = 0; !highTarget && attempt < 32; ++attempt) {
-			candidates.push(await pCharacter({
-				actor: ctx.targetOwners[0],
-				campaign: ctx.campaign,
-				name: `Target ${candidates.length}`,
-			}));
-			const heapOrder = (await pool.query(`
-				SELECT id FROM hub.characters WHERE id = ANY($1::uuid[]) ORDER BY ctid
-			`, [candidates.map(candidate => candidate.id)])).rows.map(row => row.id);
-			const heapIndex = heapOrder.indexOf(candidates.at(-1).id);
-			const earlierId = heapOrder.slice(0, heapIndex).find(id => id > candidates.at(-1).id);
-			if (earlierId) {
-				highTarget = candidates.find(candidate => candidate.id === earlierId);
-				lowTarget = candidates.at(-1);
-			}
-		}
-		expect(highTarget && lowTarget).toBeTruthy();
-		// Depending on the join plan, an unordered reader follows heap order or either direction of proposal order.
-		const proposed = await ctx.pPropose({
-			targetRefs: isHigherFirst
-				? [highTarget.targetRef, lowTarget.targetRef]
-				: [lowTarget.targetRef, highTarget.targetRef],
+		let earlierProposal;
+		let proposed;
+		let arrangement;
+		let isArranged = false;
+		// An unordered reader drives the join from character heap order, target heap order, invitation_id order, or
+		// operation heap order (hash probe). Arrange for each to reach the higher id first, whichever way the finalized
+		// operation orders its targets: an earlier higher-only operation leads both heaps, and fresh campaigns are
+		// retried until the random invitation ids agree.
+		const getExpectedArrangement = () => ({
+			by_character_heap: highTarget.id,
+			by_target_heap: highTarget.id,
+			by_invitation_id: highTarget.id,
+			by_operation_heap: earlierProposal.operation.operationId,
 		});
-		const invitationIds = proposed.operation.targets.map(target => target.invitationId);
-		for (const invitationId of invitationIds) {
-			await ctx.pRespond({operationId: proposed.operation.operationId, invitationId});
+		for (let arrangementAttempt = 0; !isArranged && arrangementAttempt < 8; ++arrangementAttempt) {
+			ctx = await pFixture({targetCount: 1});
+			// Pick two targets whose heap order is the reverse of their id order.
+			const candidates = [...ctx.targets];
+			highTarget = undefined;
+			lowTarget = undefined;
+			for (let attempt = 0; !highTarget && attempt < 32; ++attempt) {
+				candidates.push(await pCharacter({
+					actor: ctx.targetOwners[0],
+					campaign: ctx.campaign,
+					name: `Target ${candidates.length}`,
+				}));
+				const heapOrder = (await pool.query(`
+					SELECT id FROM hub.characters WHERE id = ANY($1::uuid[]) ORDER BY ctid
+				`, [candidates.map(candidate => candidate.id)])).rows.map(row => row.id);
+				const heapIndex = heapOrder.indexOf(candidates.at(-1).id);
+				const earlierId = heapOrder.slice(0, heapIndex).find(id => id > candidates.at(-1).id);
+				if (earlierId) {
+					highTarget = candidates.find(candidate => candidate.id === earlierId);
+					lowTarget = candidates.at(-1);
+				}
+			}
+			expect(highTarget && lowTarget).toBeTruthy();
+			earlierProposal = await ctx.pPropose({targetRefs: [highTarget.targetRef]});
+			proposed = await ctx.pPropose({
+				targetRefs: isHigherFirst
+					? [highTarget.targetRef, lowTarget.targetRef]
+					: [lowTarget.targetRef, highTarget.targetRef],
+			});
+			for (const target of proposed.operation.targets) {
+				await ctx.pRespond({operationId: proposed.operation.operationId, invitationId: target.invitationId});
+			}
+			arrangement = (await pool.query(`
+				SELECT
+					(SELECT id FROM hub.characters
+						WHERE id = ANY($2::uuid[]) ORDER BY ctid LIMIT 1) AS by_character_heap,
+					(SELECT target_character_id FROM hub.semantic_operation_targets
+						WHERE operation_id = ANY($1::uuid[]) ORDER BY ctid LIMIT 1) AS by_target_heap,
+					(SELECT target_character_id FROM hub.semantic_operation_targets
+						WHERE operation_id = ANY($1::uuid[]) ORDER BY invitation_id LIMIT 1) AS by_invitation_id,
+					(SELECT id FROM hub.semantic_operations
+						WHERE id = ANY($1::uuid[]) ORDER BY ctid LIMIT 1) AS by_operation_heap
+			`, [
+				[earlierProposal.operation.operationId, proposed.operation.operationId],
+				[highTarget.id, lowTarget.id],
+			])).rows[0];
+			isArranged = Object.entries(getExpectedArrangement()).every(([key, value]) => arrangement[key] === value);
 		}
+		expect(arrangement).toEqual(getExpectedArrangement());
+		const invitationIds = proposed.operation.targets.map(target => target.invitationId);
 
 		// A share lock on the higher-id target parks finalize after it holds the lower-id target FOR UPDATE,
 		// while still admitting the reader's compatible share lock on the higher-id row.
@@ -3650,7 +3684,8 @@ describePostgres("Campaign Hub multi-target authority (real PostgreSQL)", () => 
 		expect(replayOutcome.error).toBeUndefined();
 		expect(finalizeOutcome.value.operation.status).toBe("applied");
 		expect(replayOutcome.value.events
-			.filter(event => event.type === "character.multi_operation.target_requested")
+			.filter(event => event.type === "character.multi_operation.target_requested"
+				&& event.payload.operationId === proposed.operation.operationId)
 			.map(event => event.payload.invitationId)
 			.sort()).toEqual([...invitationIds].sort());
 	});
