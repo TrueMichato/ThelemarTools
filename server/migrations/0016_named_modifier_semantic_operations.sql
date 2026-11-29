@@ -1,6 +1,9 @@
 -- ADR 0023: allow only the closed v2 direct named-modifier operation family, including the server-expanded
 -- curated disease and spell effect groups (`effect_group.apply` / `effect_group.remove`) and the DM-direct
--- temporary hit-point grant (`hp.temp_grant`, an integer from 1 through 200).
+-- temporary hit-point grant (`hp.temp_grant`, an integer from 1 through 200), plus the r18 DM-direct counter pack
+-- (`hp.temp_set`, `inspiration.set`, `exhaustion.adjust`, `resource.spend` / `resource.restore`,
+-- `pact_slot.spend` / `pact_slot.restore`, `hit_dice.spend` / `hit_dice.restore` and `death_save.set`), each frozen
+-- to its exact argument shape. Spending hit dice is a counter change only and never heals.
 -- Protocol-v1 semantic and peer-operation rows remain unchanged.
 
 ALTER TABLE hub.semantic_operations
@@ -11,7 +14,10 @@ ALTER TABLE hub.semantic_operations
 				version = 1
 				AND kind NOT IN (
 					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
-					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant'
+					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant',
+					'hp.temp_set', 'inspiration.set', 'exhaustion.adjust',
+					'resource.spend', 'resource.restore', 'pact_slot.spend', 'pact_slot.restore',
+					'hit_dice.spend', 'hit_dice.restore', 'death_save.set'
 				)
 			)
 			OR (
@@ -19,7 +25,10 @@ ALTER TABLE hub.semantic_operations
 				AND status = 'applied'
 				AND kind IN (
 					'named_modifier.add', 'named_modifier.update', 'named_modifier.remove',
-					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant'
+					'effect_group.apply', 'effect_group.remove', 'hp.temp_grant',
+					'hp.temp_set', 'inspiration.set', 'exhaustion.adjust',
+					'resource.spend', 'resource.restore', 'pact_slot.spend', 'pact_slot.restore',
+					'hit_dice.spend', 'hit_dice.restore', 'death_save.set'
 				)
 				AND source_character_id IS NULL
 				AND target_ref IS NULL
@@ -438,6 +447,87 @@ ALTER TABLE hub.semantic_operations
 						AND arguments - ARRAY['amount']::text[] = '{}'::jsonb
 						AND jsonb_typeof(arguments->'amount') = 'number'
 						AND (arguments->>'amount') ~ '^(?:[1-9][0-9]?|1[0-9][0-9]|200)$'
+					WHEN 'hp.temp_set' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'amount'
+						AND arguments - ARRAY['amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:0|[1-9][0-9]?|1[0-9][0-9]|200)$'
+					WHEN 'inspiration.set' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'value'
+						AND arguments - ARRAY['value']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'value') = 'boolean'
+					WHEN 'exhaustion.adjust' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'delta'
+						AND arguments - ARRAY['delta']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'delta') = 'number'
+						AND (arguments->>'delta') ~ '^-?(?:[1-9]|10)$'
+					WHEN 'resource.spend' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['binding', 'amount']::text[]
+						AND arguments - ARRAY['binding', 'amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'binding') = 'object'
+						AND (arguments->'binding') ?& ARRAY['kind', 'id']::text[]
+						AND (arguments->'binding') - ARRAY['kind', 'id']::text[] = '{}'::jsonb
+						AND arguments->'binding'->>'kind' IN ('feature_use', 'item_charge')
+						AND jsonb_typeof(arguments->'binding'->'id') = 'string'
+						AND char_length(arguments->'binding'->>'id') BETWEEN 1 AND 200
+						AND arguments->'binding'->>'id' = btrim(arguments->'binding'->>'id')
+						AND arguments->'binding'->>'id' !~ '[[:cntrl:]]'
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:[1-9][0-9]?|100)$'
+					WHEN 'resource.restore' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['binding', 'amount']::text[]
+						AND arguments - ARRAY['binding', 'amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'binding') = 'object'
+						AND (arguments->'binding') ?& ARRAY['kind', 'id']::text[]
+						AND (arguments->'binding') - ARRAY['kind', 'id']::text[] = '{}'::jsonb
+						AND arguments->'binding'->>'kind' IN ('feature_use', 'item_charge')
+						AND jsonb_typeof(arguments->'binding'->'id') = 'string'
+						AND char_length(arguments->'binding'->>'id') BETWEEN 1 AND 200
+						AND arguments->'binding'->>'id' = btrim(arguments->'binding'->>'id')
+						AND arguments->'binding'->>'id' !~ '[[:cntrl:]]'
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:[1-9][0-9]?|100)$'
+					WHEN 'pact_slot.spend' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'amount'
+						AND arguments - ARRAY['amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^[1-4]$'
+					WHEN 'pact_slot.restore' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ? 'amount'
+						AND arguments - ARRAY['amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^[1-4]$'
+					WHEN 'hit_dice.spend' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['die', 'amount']::text[]
+						AND arguments - ARRAY['die', 'amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'die') = 'string'
+						AND arguments->>'die' IN ('d6', 'd8', 'd10', 'd12')
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:[1-9]|1[0-9]|20)$'
+					WHEN 'hit_dice.restore' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['die', 'amount']::text[]
+						AND arguments - ARRAY['die', 'amount']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'die') = 'string'
+						AND arguments->>'die' IN ('d6', 'd8', 'd10', 'd12')
+						AND jsonb_typeof(arguments->'amount') = 'number'
+						AND (arguments->>'amount') ~ '^(?:[1-9]|1[0-9]|20)$'
+					WHEN 'death_save.set' THEN
+						jsonb_typeof(arguments) = 'object'
+						AND arguments ?& ARRAY['successes', 'failures']::text[]
+						AND arguments - ARRAY['successes', 'failures']::text[] = '{}'::jsonb
+						AND jsonb_typeof(arguments->'successes') = 'number'
+						AND (arguments->>'successes') ~ '^[0-3]$'
+						AND jsonb_typeof(arguments->'failures') = 'number'
+						AND (arguments->>'failures') ~ '^[0-3]$'
 					ELSE false
 				END
 			)

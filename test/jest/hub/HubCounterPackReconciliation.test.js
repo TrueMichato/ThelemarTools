@@ -23,7 +23,8 @@ const makeData = (overrides = {}) => ({
 		spellSlots: {1: {current: 2, max: 2}},
 		pactSlots: {current: 1, max: 2, level: 3},
 	},
-	resources: [{id: "res-1", name: "Ki", current: 2, max: 4}],
+	resources: [{id: "res-1", name: "Ki", current: 2, max: 4, featureId: "feat-ki"}],
+	features: [{id: "feat-ki", name: "Ki", uses: {current: 2, max: 4}}],
 	inventory: [{id: "inv-1", item: {name: "Wand", source: "DMG", charges: 7, chargesCurrent: 3}, quantity: 1}],
 	...overrides,
 });
@@ -79,10 +80,10 @@ const deliver = ({base, local, kind, args}) => {
 describe("protocol-7 Sheet rebase of counter-pack operations onto unsaved local edits", () => {
 	it.each([
 		["hp.temp_set", {amount: 4}, {hp: {current: 10, max: 20, temp: 9}}, data => data.hp.temp, 4, 4],
-		["inspiration.set", {value: true}, {inspiration: false, name: "Local"}, data => data.inspiration, true, true],
+		["inspiration.set", {value: true}, {inspiration: false}, data => data.inspiration, true, true],
 		["exhaustion.adjust", {delta: 1}, {exhaustion: 1}, data => data.exhaustion, 1, 2],
 		["exhaustion.adjust", {delta: -2}, {exhaustion: 1}, data => data.exhaustion, 0, 0],
-		["resource.spend", {binding: {kind: "feature_use", id: "res-1"}, amount: 1}, {resources: [{id: "res-1", name: "Ki", current: 3, max: 4}]}, data => data.resources[0].current, 1, 2],
+		["resource.spend", {binding: {kind: "feature_use", id: "res-1"}, amount: 1}, {resources: [{id: "res-1", name: "Ki", current: 3, max: 4, featureId: "feat-ki"}], features: [{id: "feat-ki", name: "Ki", uses: {current: 3, max: 4}}]}, data => [data.resources[0].current, data.features[0].uses.current], [1, 1], [2, 2]],
 		["resource.restore", {binding: {kind: "item_charge", id: "inv-1"}, amount: 2}, {inventory: [{id: "inv-1", item: {name: "Wand", source: "DMG", charges: 7, chargesCurrent: 1}, quantity: 1}]}, data => data.inventory[0].item.chargesCurrent, 5, 3],
 		["pact_slot.spend", {amount: 1}, {spellcasting: {spellSlots: {1: {current: 2, max: 2}}, pactSlots: {current: 2, max: 2, level: 3}}}, data => data.spellcasting.pactSlots.current, 0, 1],
 		["pact_slot.restore", {amount: 1}, {spellcasting: {spellSlots: {1: {current: 2, max: 2}}, pactSlots: {current: 0, max: 2, level: 3}}}, data => data.spellcasting.pactSlots.current, 2, 1],
@@ -111,7 +112,7 @@ describe("protocol-7 Sheet rebase of counter-pack operations onto unsaved local 
 	});
 
 	it.each([
-		["resource.spend", {binding: {kind: "feature_use", id: "res-1"}, amount: 2}, {resources: [{id: "res-1", name: "Ki", current: 1, max: 4}]}],
+		["resource.spend", {binding: {kind: "feature_use", id: "res-1"}, amount: 2}, {resources: [{id: "res-1", name: "Ki", current: 1, max: 4, featureId: "feat-ki"}], features: [{id: "feat-ki", name: "Ki", uses: {current: 1, max: 4}}]}],
 		["pact_slot.spend", {amount: 1}, {spellcasting: {spellSlots: {1: {current: 2, max: 2}}, pactSlots: {current: 0, max: 2, level: 3}}}],
 		["hit_dice.spend", {die: "d8", amount: 2}, {hitDice: {d8: {current: 1, max: 3}}}],
 		["exhaustion.adjust", {delta: 1}, {exhaustion: "two"}],

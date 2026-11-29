@@ -42,7 +42,7 @@ function makeCounterData (overrides = {}) {
 		spellcasting: {
 			spellSlots: {1: {current: 2, max: 2}},
 			pactSlots: {current: 1, max: 2, level: 3},
-			innateSpells: [{id: "innate-1", name: "Misty Step", uses: {current: 2, max: 3}}],
+			innateSpells: [{id: "innate-1", name: "Misty Step", source: "PHB", uses: {current: 2, max: 3}}],
 		},
 		resources: [{id: "res-1", name: "Channel Divinity", current: 2, max: 3, featureId: "feat-1", linkedInnateSpellId: "innate-1"}],
 		features: [{id: "feat-1", name: "Channel Divinity", source: "PHB", uses: {current: 2, max: 3}}],
@@ -231,7 +231,7 @@ describe("counter-pack appliers", () => {
 		]}), {kind: "feature_use", id: "res-1"}],
 		["an ambiguous inventory entry", makeCounterData({inventory: [
 			{id: "inv-1", item: {name: "Wand", source: "DMG", charges: 7}, quantity: 1},
-			{id: "INV-1 ", item: {name: "Wand", source: "DMG", charges: 7}, quantity: 1},
+			{id: " inv-1 ", item: {name: "Wand", source: "DMG", charges: 7}, quantity: 1},
 		]}), {kind: "item_charge", id: "inv-1"}],
 		["a stale feature mirror", makeCounterData({features: [{id: "feat-1", name: "Channel Divinity", uses: {current: 1, max: 3}}]}), {kind: "feature_use", id: "res-1"}],
 		["an uncharged item", makeCounterData({inventory: [{id: "inv-1", item: {name: "Rope", source: "PHB"}, quantity: 1}]}), {kind: "item_charge", id: "inv-1"}],
@@ -465,7 +465,7 @@ describe("counter-pack BFF admission", () => {
 			const commandId = crypto.randomUUID();
 			const response = await harness.pPost(actor, operation, {commandId});
 			expect([operation.kind, response.statusCode]).toEqual([operation.kind, 201]);
-			expect(response.json().operation).toMatchObject({kind: operation.kind, version: 2, status: "applied", resultingCharacterRevision: revision + 1});
+			expect(response.json().operation).toMatchObject({version: 2, status: "applied", resultingCharacterRevision: revision + 1, operation: {kind: operation.kind}});
 			expect(response.json().operation).not.toHaveProperty("changed");
 			expect(harness.getTarget().revision).toBe(revision + 1);
 			fnAssert(harness.getTarget().data);
@@ -534,7 +534,7 @@ describe("counter-pack BFF admission", () => {
 			requestHash: "direct-store",
 			idempotencyKey: {key: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", requestHash: "direct-store"},
 		});
-		expect(created.operation).toMatchObject({kind: "exhaustion.adjust", version: 2, status: "applied"});
+		expect(created.operation).toMatchObject({version: 2, status: "applied", operation: {kind: "exhaustion.adjust", arguments: {delta: 1}}});
 		expect(harness.getTarget().data.exhaustion).toBe(1);
 	});
 });
