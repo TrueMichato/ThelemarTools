@@ -262,6 +262,57 @@ describe("Campaign Hub multi-target Memory authority", () => {
 		}).toEqual(before);
 	});
 
+	it.each([
+		["disabled capability", false],
+		["enabled capability", true],
+	])("rejects a non-member or non-player proposer before target discovery and capability (%s)", async (_label, isEnabled) => {
+		const ctx = await pFixture();
+		ctx.store._isMultiTargetOperationsEnabled = () => isEnabled;
+		const outsiderAccount = await ctx.store.pUpsertOAuthAccount({
+			provider: "github",
+			providerSubject: `outsider-${crypto.randomUUID()}`,
+			displayName: "Outsider",
+		});
+		const outsider = {
+			account: outsiderAccount,
+			session: await ctx.store.pCreateSession({
+				accountId: outsiderAccount.id,
+				tokenHash: crypto.createHash("sha256").update(crypto.randomUUID()).digest("hex"),
+				expiresAt: new Date("2026-09-22T10:00:00.000Z"),
+			}),
+		};
+		const pProposeAs = ({actor, targetRefs}) => {
+			const commandId = crypto.randomUUID();
+			const request = {
+				contractVersion: 1,
+				commandId,
+				sourceCharacterId: ctx.source.id,
+				sourceEntity: SOURCE_ENTITY,
+				effectTemplateId: EFFECT_TEMPLATE_ID,
+				choice: {amount: 4},
+				targetRefs,
+				rulesVersionId: crypto.randomUUID(),
+			};
+			return ctx.store.pCreateMultiTargetOperation({
+				accountId: actor.account.id,
+				sessionId: actor.session.id,
+				campaignId: ctx.campaign.id,
+				...request,
+				protocolVersion: "6",
+				idempotencyKey: getIdempotency(commandId, request),
+			});
+		};
+		const eventCount = ctx.store._events.length;
+		for (const targetRefs of [[ctx.targetA.targetRef], [crypto.randomUUID()]]) {
+			await expect(pProposeAs({actor: outsider, targetRefs}))
+				.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+			await expect(pProposeAs({actor: ctx.dm, targetRefs}))
+				.rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		}
+		expect(ctx.store._semanticOperations.size).toBe(0);
+		expect(ctx.store._events).toHaveLength(eventCount);
+	});
+
 	it("enforces protocol-6 route schemas and serves proposal, response, finalization, and reads", async () => {
 		const ctx = await pFixture();
 		const app = await createHubApp({

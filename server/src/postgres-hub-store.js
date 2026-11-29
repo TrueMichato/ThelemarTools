@@ -242,6 +242,15 @@ function getMembership (row) {
 	};
 }
 
+function assertStructuredActionCreateRole ({role, isDirect, isCostBearing}) {
+	if (isDirect) {
+		if (!["dm", "co_dm"].includes(role)) throw new HubStoreError("OPERATION_FORBIDDEN", `Generic semantic operations require a DM role.`, {status: 403});
+		return;
+	}
+	if (isCostBearing && role !== "player") throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
+	if (!isCostBearing && role === "spectator") throw new HubStoreError("OPERATION_FORBIDDEN", `Spectators cannot create peer proposals.`, {status: 403});
+}
+
 function getCharacter (row) {
 	return {
 		id: row.id,
@@ -3068,8 +3077,13 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Token recovery is a replay disclosure, so it requires the manager role the actor holds now.
+				await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
+				await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
+				await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				const token = await client.query(`
 					SELECT encode(token_hash, 'hex') AS token_hash
 					FROM hub.invites
@@ -3122,14 +3136,17 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
+			await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
+			// Current authority precedes replay: a demoted or removed manager cannot recover the stored receipt. As for
+			// item awards, an exact retry keeps its historical outcome after archive while new commands stay active-only.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !lockedPrior});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
-			await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const result = await client.query(`
 				UPDATE hub.invites
 				SET revoked_at = COALESCE(revoked_at, now())
@@ -3165,8 +3182,20 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// The invite's authority was spent by the original redemption; a replay is only an answer for
+				// someone who is still an active member of the campaign it joined. As in Memory, the body
+				// mismatch is resolved first because the receipt itself names that campaign.
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const priorCampaignId = prior?.membership?.campaignId;
+				if (!priorCampaignId) throw new HubStoreError("INVITE_INVALID", `Invite is invalid or expired.`, {status: 404});
+				try {
+					await this._pGetMembershipForUpdate({client, accountId, campaignId: priorCampaignId, isRequireActiveCampaign: false});
+				} catch (error) {
+					if (error instanceof HubStoreError) throw new HubStoreError("INVITE_INVALID", `Invite is invalid or expired.`, {status: 404});
+					throw error;
+				}
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -3542,12 +3571,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current campaign authority precedes replay, as on the fresh path.
+			if (campaignId) await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: !lockedPrior});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			if (campaignId) await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 3))`, [accountId, clientImportId]);
 			let existing = await client.query(`
 				SELECT * FROM hub.characters
@@ -3781,12 +3812,16 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			const campaignLookup = await client.query(`SELECT campaign_id FROM hub.characters WHERE id = $1 AND status = 'active'`, [characterId]);
+			if (lockedPrior) {
+				// Ownership is immutable, but a campaign seat is current authority and must still admit the replay.
+				const currentCampaignId = campaignLookup.rows[0]?.campaign_id;
+				if (currentCampaignId) await this._pGetMembershipForUpdate({client, accountId, campaignId: currentCampaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			const campaignLookup = await client.query(`SELECT campaign_id FROM hub.characters WHERE id = $1 AND status = 'active'`, [characterId]);
 			if (!campaignLookup.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			const expectedCampaignId = campaignLookup.rows[0].campaign_id;
 			if (expectedCampaignId) await this._pGetMembershipForUpdate({client, accountId, campaignId: expectedCampaignId, roles: ["dm", "co_dm", "player"]});
@@ -3928,8 +3963,11 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Current destination authority precedes replay, as on the fresh path.
+				await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -3946,6 +3984,7 @@ export class PostgresHubStore {
 					actorAccountId: accountId,
 					characterIds: [characterId],
 				});
+				await this._pLockLifecycleCharacters({client, campaignId: sourceCampaignLookup.rows[0].campaign_id, characterIds: [characterId]});
 			}
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 2))`, [characterId]);
 			const characterResult = await client.query(`
@@ -4092,6 +4131,7 @@ export class PostgresHubStore {
 					actorAccountId: accountId,
 					characterIds: [characterId],
 				});
+				await this._pLockLifecycleCharacters({client, campaignId: campaignLookup.rows[0].campaign_id, characterIds: [characterId]});
 			}
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 2))`, [characterId]);
 			const existing = await client.query(`SELECT * FROM hub.characters WHERE id = $1 AND owner_account_id = $2 AND status = 'active' FOR UPDATE`, [characterId, accountId]);
@@ -4944,12 +4984,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority precedes replay: a demoted or removed manager cannot recover the stored receipt.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !lockedPrior});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const workspaceResult = await client.query(`
 				SELECT * FROM hub.dm_workspaces
 				WHERE id = $1 AND campaign_id = $2 AND owner_membership_id = $3
@@ -5563,12 +5605,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority precedes replay, as on the fresh path.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: !lockedPrior});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			if (characterId) {
 				const character = await client.query(`SELECT owner_account_id FROM hub.characters WHERE campaign_id = $1 AND id = $2 AND status = 'active'`, [campaignId, characterId]);
 				if (!character.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
@@ -6358,6 +6402,14 @@ export class PostgresHubStore {
 			const prior = await this._pLockSemanticCommand({client, accountId, commandId, idempotencyKey});
 			await this._pAssertSemanticSession({client, accountId, sessionId});
 			if (prior) {
+				// Current authority precedes replay: an exact retry keeps its historical outcome (also after
+				// archive) only while the actor still holds the seat and role this command shape requires.
+				const currentMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				assertStructuredActionCreateRole({
+					role: currentMembership.role,
+					isDirect: Boolean(submittedOperation),
+					isCostBearing: !submittedOperation && this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId}),
+				});
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -6747,6 +6799,22 @@ export class PostgresHubStore {
 				});
 				await client.query("COMMIT");
 				return response;
+			}
+
+			// Membership precedes discovery and the capability gate, as in Memory, so a non-member learns nothing about
+			// target refs or capability enrollment. Unlocked to keep the lock order below; the locked recheck stays
+			// authoritative.
+			const proposerMembership = await client.query(`
+				SELECT m.role
+				FROM hub.memberships m
+				JOIN hub.campaigns c ON c.id = m.campaign_id AND c.status = 'active'
+				WHERE m.campaign_id = $1 AND m.account_id = $2 AND m.status = 'active'
+			`, [args.campaignId, args.accountId]);
+			if (!proposerMembership.rowCount) {
+				throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			}
+			if (proposerMembership.rows[0].role !== "player") {
+				throw new HubStoreError("FORBIDDEN", `This campaign role cannot perform that action.`, {status: 403});
 			}
 
 			const discovery = await client.query(`
@@ -9029,6 +9097,34 @@ export class PostgresHubStore {
 		}
 	}
 
+	async _pAssertStructuredActionResolveReplayAuthority ({client, accountId, campaignId, actionId, decision}) {
+		const notFound = () => new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
+		await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
+		const discovery = await client.query(`
+			SELECT
+				so.origin_actor_account_id,
+				so.target_owner_account_id_at_proposal,
+				target.owner_account_id AS current_target_owner_account_id
+			FROM hub.semantic_operations so
+			JOIN hub.campaigns campaign ON campaign.id = so.campaign_id AND campaign.status <> 'deleting'
+			LEFT JOIN hub.characters target ON target.id = so.target_character_id
+			WHERE so.campaign_id = $1 AND so.id = $2 AND so.target_set_version IS NULL
+		`, [campaignId, actionId]);
+		if (!discovery.rowCount) throw notFound();
+		const discovered = discovery.rows[0];
+		const membership = (await this._pLockSemanticMemberships({client, campaignId, accountIds: [accountId]})).get(accountId);
+		if (!membership || membership.status !== "active" || !["dm", "co_dm", "player"].includes(membership.role)) throw notFound();
+		const isDm = ["dm", "co_dm"].includes(membership.role);
+		const isTargetOwner = (discovered.target_owner_account_id_at_proposal ?? discovered.current_target_owner_account_id) === accountId;
+		const isProposer = discovered.origin_actor_account_id === accountId;
+		if (!isDm && !isTargetOwner && !isProposer) throw notFound();
+		if (decision === "accept" && (!isTargetOwner || membership.role !== "player")) {
+			throw new HubStoreError("OPERATION_FORBIDDEN", `Only an active player target owner may approve.`, {status: 403});
+		}
+		if (decision === "reject" && !isTargetOwner && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot reject this proposal.`, {status: 403});
+		if (decision === "cancel" && !isProposer && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot cancel this proposal.`, {status: 403});
+	}
+
 	async pResolveStructuredAction ({
 		accountId,
 		sessionId,
@@ -9046,6 +9142,9 @@ export class PostgresHubStore {
 			const prior = await this._pLockSemanticCommand({client, accountId, commandId, idempotencyKey});
 			await this._pAssertSemanticSession({client, accountId, sessionId});
 			if (prior) {
+				// Current seat, operation party, and decision authority precede replay; an exact retry keeps its
+				// historical outcome (also after archive) only while the actor could still send this decision.
+				await this._pAssertStructuredActionResolveReplayAuthority({client, accountId, campaignId, actionId, decision});
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -9974,12 +10073,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority precedes replay: a demoted or removed manager cannot recover the stored receipt.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !lockedPrior});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 2))`, [characterId]);
 			const characterResult = await client.query(`SELECT * FROM hub.characters WHERE campaign_id = $1 AND id = $2 AND status = 'active' FOR UPDATE`, [campaignId, characterId]);
 			if (!characterResult.rowCount) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
@@ -10183,9 +10284,42 @@ export class PostgresHubStore {
 		};
 	}
 
+	/**
+	 * Lifecycle cancellation restores reserved escrow into other characters, so before locking any character it
+	 * takes the participant advisory locks and then the row locks of every character it will write — the lifecycle
+	 * characters plus the character sources of the reserved transfers it cancels — in id order, as transfer
+	 * propose/resolve do. Locking its own characters first inverts an id-ordered multi-character locker such as event
+	 * replay, which holds no campaign lock (SQLSTATE 40P01). With `affectedAccountId` the set mirrors
+	 * `_pCancelTransfersForLifecycle`, otherwise `_pCancelIncomingForCharacter`. The set is re-read under the locks
+	 * until it is covered; with the campaign lock held by every caller the second read normally finds nothing new.
+	 */
+	async _pLockLifecycleCharacters ({client, campaignId, characterIds, affectedAccountId = null}) {
+		const lockedIds = new Set();
+		for (;;) {
+			const sources = await client.query(`
+				SELECT DISTINCT source_character_id
+				FROM hub.transfers
+				WHERE campaign_id = $1 AND status = 'reserved' AND source_character_id IS NOT NULL
+					AND (
+						target_character_id = ANY($2::uuid[])
+						OR ($3::uuid IS NOT NULL AND (actor_account_id = $3 OR source_character_id = ANY($2::uuid[])))
+					)
+			`, [campaignId, characterIds, affectedAccountId]);
+			const pendingIds = [...new Set([...characterIds, ...sources.rows.map(row => row.source_character_id)])]
+				.filter(id => !lockedIds.has(id))
+				.sort();
+			if (!pendingIds.length) return;
+			await this._pLockInventoryParticipants({client, ids: pendingIds});
+			await this._pLockCharactersForUpdate({client, campaignId, characterIds: pendingIds});
+			for (const id of pendingIds) lockedIds.add(id);
+		}
+	}
+
 	async _pCancelIncomingForCharacter ({client, campaignId, characterId, actorAccountId}) {
 		await client.query(`UPDATE hub.pending_actions SET status = 'cancelled', updated_at = now() WHERE campaign_id = $1 AND target_character_id = $2 AND status = 'proposed'`, [campaignId, characterId]);
-		const transfers = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND target_character_id = $2 AND status IN ('proposed', 'reserved') FOR UPDATE`, [campaignId, characterId]);
+		// ORDER BY id matches the id-ordered lifecycle siblings; restore order below is unchanged. Callers in a campaign
+		// have already locked reserved character sources with the target in id order (`_pLockLifecycleCharacters`).
+		const transfers = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND target_character_id = $2 AND status IN ('proposed', 'reserved') ORDER BY id FOR UPDATE`, [campaignId, characterId]);
 		for (const row of this._getTransferRowsForLifecycleCancellation(transfers.rows)) {
 			await this._pCancelTransferForLifecycle({
 				client,
@@ -10673,9 +10807,7 @@ export class PostgresHubStore {
 			affectedAccountId: membership.accountId,
 			characterIds,
 		});
-		for (const characterId of characterIds) {
-			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 2))`, [characterId]);
-		}
+		await this._pLockLifecycleCharacters({client, campaignId, characterIds, affectedAccountId: membership.accountId});
 
 		await this._pCancelTransfersForLifecycle({
 			client,
@@ -10782,15 +10914,22 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
+			// An exact retry keeps its historical outcome after archive; new commands stay active-only.
+			const campaign = (await client.query(`
+				SELECT * FROM hub.campaigns
+				WHERE id = $1 AND (status = 'active' OR ($2 AND status <> 'deleting'))
+				FOR UPDATE
+			`, [campaignId, Boolean(lockedPrior)])).rows[0];
+			if (!campaign) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			// Current ownership precedes replay: a former owner cannot recover the stored receipt.
+			if (campaign.owner_account_id !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can change roles.`, {status: 403});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
-			const campaign = (await client.query(`SELECT * FROM hub.campaigns WHERE id = $1 AND status = 'active' FOR UPDATE`, [campaignId])).rows[0];
-			if (!campaign) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
-			if (campaign.owner_account_id !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can change roles.`, {status: 403});
 			const target = (await client.query(`SELECT * FROM hub.memberships WHERE id = $1 AND campaign_id = $2 FOR UPDATE`, [membershipId, campaignId])).rows[0];
 			if (!target || target.status !== "active") throw new HubStoreError("MEMBERSHIP_NOT_FOUND", `Membership was not found.`, {status: 404});
 			if (target.account_id === campaign.owner_account_id) throw new HubStoreError("MEMBERSHIP_OWNER_PROTECTED", `Campaign owner role cannot be changed.`, {status: 409});
@@ -10837,14 +10976,24 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
+			// An exact retry keeps its historical outcome after archive; new commands stay active-only.
+			const campaign = (await client.query(`
+				SELECT * FROM hub.campaigns
+				WHERE id = $1 AND (status = 'active' OR ($2 AND status <> 'deleting'))
+				FOR UPDATE
+			`, [campaignId, Boolean(lockedPrior)])).rows[0];
+			if (!campaign) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			if (lockedPrior) {
+				// Current manager authority precedes replay, with Memory's 404/403 split for an unseated/demoted actor.
+				await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
-			const campaign = (await client.query(`SELECT * FROM hub.campaigns WHERE id = $1 AND status = 'active' FOR UPDATE`, [campaignId])).rows[0];
-			if (!campaign) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+			// Same split as Memory and the replay path: unseated actor 404, seated actor without a manager role 403.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const targetDiscovery = (await client.query(`
 				SELECT account_id
 				FROM hub.memberships
@@ -10888,6 +11037,8 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
+			// Deliberately replay-first: the command removes the actor's own seat, and the actor-bound receipt
+			// discloses only that actor's own historical departure.
 			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
 			if (prior) {
 				await client.query("COMMIT");
@@ -11902,15 +12053,17 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
 			const campaignResult = await client.query(`SELECT * FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
 			const campaign = campaignResult.rows[0];
+			// Ownership precedes replay; the replay itself may see the campaign it archived.
 			if (!campaign || campaign.owner_account_id !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can archive it.`, {status: 403});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				await client.query("COMMIT");
+				return prior;
+			}
 			if (campaign.status !== "active") throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 			const reserved = await client.query(`SELECT 1 FROM hub.transfers WHERE campaign_id = $1 AND status = 'reserved' LIMIT 1 FOR UPDATE`, [campaignId]);
 			if (reserved.rowCount) throw new HubStoreError("CAMPAIGN_BUSY", `Resolve reserved transfers before archiving.`, {status: 409});
@@ -11951,14 +12104,23 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 6))`, [campaignId]);
 			const campaignResult = await client.query(`SELECT * FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
 			const campaign = campaignResult.rows[0];
+			if (lockedPrior) {
+				// The transfer removed the actor's ownership itself, so its replay is admitted for a former owner who is
+				// still an active member; anyone else receives the fresh non-owner denial.
+				const membership = campaign
+					? (await client.query(`SELECT status FROM hub.memberships WHERE campaign_id = $1 AND account_id = $2 FOR UPDATE`, [campaignId, accountId])).rows[0]
+					: null;
+				if (!campaign || (campaign.owner_account_id !== accountId && membership?.status !== "active")) {
+					throw new HubStoreError("FORBIDDEN", `Only the campaign owner can transfer ownership.`, {status: 403});
+				}
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				await client.query("COMMIT");
+				return prior;
+			}
 			if (!campaign || campaign.owner_account_id !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can transfer ownership.`, {status: 403});
 			const target = await this._pGetMembershipForUpdate({client, accountId: targetAccountId, campaignId, roles: ["dm", "co_dm"]});
 			const current = await this._pGetMembershipForUpdate({client, accountId, campaignId});
