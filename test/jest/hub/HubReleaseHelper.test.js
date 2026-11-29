@@ -5,7 +5,9 @@ import path from "node:path";
 import {spawn, spawnSync} from "node:child_process";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {
+	COUNTER_PACK_OPERATION_KINDS,
 	NAMED_MODIFIER_OPERATION_KINDS,
+	NAMED_MODIFIER_V2_OPERATION_KINDS,
 	makeConfigurationBinding,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
@@ -869,6 +871,66 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		});
 		expect(matching.stderr).toBe("");
 		expect(matching.status).toBe(0);
+	});
+
+	describe("with the planned counter-pack kind superset", () => {
+		const supersetKinds = [...NAMED_MODIFIER_V2_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS];
+		const supersetFallback = {
+			fallbackKinds: supersetKinds,
+			contract: makeProtocol7RecoveryContract({operationKinds: supersetKinds}),
+		};
+
+		it("accepts a candidate whose kinds are the same superset or any narrower subset, in any order", () => {
+			for (const candidateKinds of [
+				supersetKinds,
+				NAMED_MODIFIER_V2_OPERATION_KINDS,
+				[...COUNTER_PACK_OPERATION_KINDS].reverse(),
+				[...supersetKinds].reverse(),
+			]) {
+				const result = runProtocol7Manifest({...supersetFallback, candidateKinds});
+				expect({candidateKinds, stderr: result.stderr, status: result.status}).toEqual({candidateKinds, stderr: "", status: 0});
+			}
+		});
+
+		it("rejects a candidate that adds any kind after the fallback was frozen", () => {
+			for (const candidateKinds of [
+				[...supersetKinds, "spell_slot.restore_all"],
+				["concentration.set", ...NAMED_MODIFIER_V2_OPERATION_KINDS],
+			]) {
+				const result = runProtocol7Manifest({...supersetFallback, candidateKinds});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/cannot read every named-modifier kind/i);
+			}
+
+			// A fallback frozen before the counter pack merged cannot cover a candidate that carries it.
+			const preCounterPack = runProtocol7Manifest({
+				fallbackKinds: NAMED_MODIFIER_V2_OPERATION_KINDS,
+				contract: makeProtocol7RecoveryContract({operationKinds: NAMED_MODIFIER_V2_OPERATION_KINDS}),
+				candidateKinds: supersetKinds,
+			});
+			expect(preCounterPack.status).not.toBe(0);
+			expect(preCounterPack.stderr).toMatch(/cannot read every named-modifier kind/i);
+		});
+
+		it("rejects a qualified kind list that is reordered, partial, or extended relative to the fallback source", () => {
+			const swapped = [...supersetKinds];
+			[swapped[6], swapped[7]] = [swapped[7], swapped[6]];
+			for (const operationKinds of [
+				[...supersetKinds].reverse(),
+				swapped,
+				NAMED_MODIFIER_V2_OPERATION_KINDS,
+				supersetKinds.slice(0, -1),
+				[...supersetKinds, "spell_slot.restore_all"],
+			]) {
+				const result = runProtocol7Manifest({
+					...supersetFallback,
+					contract: makeProtocol7RecoveryContract({operationKinds}),
+					candidateKinds: NAMED_MODIFIER_V2_OPERATION_KINDS,
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/does not declare the qualified named-modifier kinds/i);
+			}
+		});
 	});
 
 	it("rejects protocol-7 fallback sources with missing, open, or pre-0016 declarations", () => {

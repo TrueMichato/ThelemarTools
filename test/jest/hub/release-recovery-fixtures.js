@@ -16,6 +16,30 @@ export const NAMED_MODIFIER_OPERATION_KINDS = Object.freeze([
 	"named_modifier.remove",
 ]);
 
+/** The six v2 kinds migration 0016 admits, in `SEMANTIC_MODIFIER_OPERATION_KINDS` source order. */
+export const NAMED_MODIFIER_V2_OPERATION_KINDS = Object.freeze([
+	"named_modifier.add",
+	"named_modifier.update",
+	"named_modifier.remove",
+	"effect_group.apply",
+	"effect_group.remove",
+	"hp.temp_grant",
+]);
+
+/** Planned counter-pack kinds; a flat list so that lane can append without restructuring these fixtures. */
+export const COUNTER_PACK_OPERATION_KINDS = Object.freeze([
+	"hp.temp_set",
+	"inspiration.set",
+	"exhaustion.adjust",
+	"resource.spend",
+	"resource.restore",
+	"pact_slot.spend",
+	"pact_slot.restore",
+	"hit_dice.spend",
+	"hit_dice.restore",
+	"death_save.set",
+]);
+
 export function makeRecoveryContract () {
 	return {
 		peerTemplateRegistryVersions: ["peer-effects-v1"],
