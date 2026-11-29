@@ -206,7 +206,7 @@ const COUNTER_KIND_ROWS = {
 	}),
 	"exhaustion.adjust": getCounterRow({
 		label: "exhaustion-adjust",
-		// Kept within 0..5 so it holds under the 2024 cap and the future shared exhaustion clamp alike.
+		// Kept within 0..5 so it holds under every effective cap of the shared clamp (js/rules/rules-exhaustion.js).
 		seed: {exhaustion: 1},
 		actions: [["raise", "exhaustion.adjust", {delta: 1}]],
 		expected: {exhaustion: 2},
