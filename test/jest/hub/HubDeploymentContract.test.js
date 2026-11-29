@@ -200,6 +200,9 @@ describe("Hub portable deployment contract", () => {
 		expect(compose).toContain("HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: $" + "{HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS:-}");
 		expect(compose).toContain("HUB_CAMPAIGN_RULES_POLICY_ENABLED: $" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED:-false}");
 		expect(compose).toContain("HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: $" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED:-false}");
+		// r18 never qualified character.dm_typed_actions.v1, so .env.hub cannot reach the BFF; r19 enables it.
+		expect(compose).toMatch(/^ {6}HUB_DM_TYPED_ACTIONS_ENABLED: "false"$/m);
+		expect(compose).not.toContain("$" + "{HUB_DM_TYPED_ACTIONS_ENABLED");
 		expect(compose).toContain("HUB_ALLOWED_OAUTH_SUBJECTS: $" + "{HUB_ALLOWED_OAUTH_SUBJECTS:-}");
 		expect(compose).toContain("subnet: $" + "{HUB_PRIVATE_SUBNET:-172.30.0.0/24}");
 		expect(compose).toContain("$" + "{HUB_EDGE_PORT:-8443}:8443");
