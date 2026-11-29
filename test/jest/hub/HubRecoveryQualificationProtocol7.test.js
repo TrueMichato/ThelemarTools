@@ -5,7 +5,10 @@ import {spawnSync} from "node:child_process";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {
 	COUNTER_PACK_OPERATION_KINDS,
+	FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH,
 	NAMED_MODIFIER_V2_OPERATION_KINDS,
+	getEffectTemplateIds,
+	makeFallbackCSourceTemplateContracts,
 	makeRecoveryContract,
 	writeRecoverySourceDeclarations,
 } from "./release-recovery-fixtures.js";
@@ -19,6 +22,17 @@ const NAMED_MODIFIER_WORKFLOWS = ["namedModifierV2History", "namedModifierExactR
 const RULES_POLICY_WORKFLOWS = ["activeCatalog2Context", "historicalCatalog2Read", "stashWithdrawReplay", "peerTargetingOffEnforced"];
 /** Every version-2 kind the real source declares, in source order: the named-modifier kinds, then the counter pack. */
 const ALL_OPERATION_KINDS = Object.freeze([...NAMED_MODIFIER_V2_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS]);
+const DESCRIPTOR_V2_KEYS = ["descriptorVersion", "sourceTemplateContracts", "namedModifierOperationKinds", "rulesCatalogVersions", "legacyPeerTargetingKey"];
+
+/** The fallback template-contract declaration this checkout carries, parsed as the release helper reads it. */
+function getRealTemplateDeclaration () {
+	return JSON.parse(fs.readFileSync(path.join(repoRoot, FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH), "utf8"));
+}
+
+function getRealTemplateContracts () {
+	const {sourceTemplateContracts, effectTemplateIds} = getRealTemplateDeclaration();
+	return {sourceTemplateContracts, effectTemplateIds};
+}
 
 function runGit (args, cwd) {
 	const result = spawnSync("git", args, {cwd, encoding: "utf8", env: getIsolatedGitEnv(process.env)});
@@ -44,14 +58,31 @@ function semanticSource (body) {
 	].join("\n");
 }
 
-/** Commits a protocol-7 fallback (declared kinds + the real catalog-2 rules module) and a candidate on top. */
-function makeProtocol7FixtureRepo (dir, {fallbackKinds = NAMED_MODIFIER_V2_OPERATION_KINDS, candidateKinds = NAMED_MODIFIER_V2_OPERATION_KINDS, isWithRulesModule = true} = {}) {
+/**
+ * Commits a protocol-7 fallback (declared kinds, the real catalog-2 rules module and the real template-contract
+ * declaration, each copied from this checkout) and a candidate on top. `campaignRules` / `templateContracts` override
+ * the copied text; `isWithRulesModule: false` / `isWithTemplateContracts: false` leave the file out of the fallback.
+ */
+function makeProtocol7FixtureRepo (dir, {
+	fallbackKinds = NAMED_MODIFIER_V2_OPERATION_KINDS,
+	candidateKinds = NAMED_MODIFIER_V2_OPERATION_KINDS,
+	isWithRulesModule = true,
+	isWithTemplateContracts = true,
+	campaignRules,
+	templateContracts,
+} = {}) {
 	runGit(["init"], dir);
 	runGit(["config", "user.name", "Qualification Test"], dir);
 	runGit(["config", "user.email", "qualification@example.invalid"], dir);
-	writeRecoverySourceDeclarations(dir, {protocol: "7", migration: "0016", operationKinds: fallbackKinds});
-	if (isWithRulesModule) fs.copyFileSync(path.join(repoRoot, "js/hub/hub-campaign-rules.js"), path.join(dir, "js/hub/hub-campaign-rules.js"));
-	runGit(["add", "."], dir);
+	// writeRecoverySourceDeclarations writes both protocol-7 source files itself unless given null for one.
+	writeRecoverySourceDeclarations(dir, {
+		protocol: "7",
+		migration: "0016",
+		operationKinds: fallbackKinds,
+		campaignRules: isWithRulesModule ? campaignRules : null,
+		templateContracts: isWithTemplateContracts ? templateContracts : null,
+	});
+	runGit(["add", "--all"], dir);
 	runGit(["commit", "-m", "protocol-7 fallback fixture"], dir);
 	const sourceSha = runGit(["rev-parse", "HEAD"], dir);
 	const sourceTreeSha = runGit(["rev-parse", "HEAD^{tree}"], dir);
@@ -186,18 +217,126 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 		expect(preflight.operationKinds).toEqual([...NAMED_MODIFIER_V2_OPERATION_KINDS]);
 		expect(preflight.rulesCatalog).toEqual({catalogVersions: [1, 2], catalog2Rules: CATALOG_2_RULES, legacyPeerTargetingKey: true});
 		expect(normalizeRecoveryFallbackDescriptor(preflight.fallbackDescriptor)).toEqual({
-			descriptorVersion: 1,
+			descriptorVersion: 2,
+			sourceTemplateContracts: getRealTemplateDeclaration().sourceTemplateContracts,
 			namedModifierOperationKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS],
 			rulesCatalogVersions: [1, 2],
 			legacyPeerTargetingKey: true,
 		});
 	});
 
+	it("copies the fallback's template-contract declaration verbatim into the contract and a v2 descriptor", () => {
+		const declaration = getRealTemplateDeclaration();
+		expect(declaration.sourceTemplateContracts).toHaveLength(26);
+		expect(declaration.effectTemplateIds).toHaveLength(13);
+		expect(declaration.sourceTemplateContracts).toEqual(makeFallbackCSourceTemplateContracts());
+		expect(declaration.effectTemplateIds).toEqual(getEffectTemplateIds(makeFallbackCSourceTemplateContracts()));
+
+		const preflight = harness.getProtocol7Preflight({sourceSha: runGit(["rev-parse", "HEAD"], repoRoot), cwd: repoRoot});
+		expect(preflight.templateContracts).toEqual({sourceTemplateContracts: declaration.sourceTemplateContracts, effectTemplateIds: declaration.effectTemplateIds});
+		const fields = p7.getProtocol7RunFields({
+			baseContract: harness.getQualificationContract(),
+			baseWorkflows: {},
+			preflight,
+			legResults: [makeLegResult(false, {kinds: ALL_OPERATION_KINDS}), makeLegResult(true, {kinds: ALL_OPERATION_KINDS})],
+			exactConfigurationSha256: "0".repeat(64),
+		});
+		expect(fields.contract.sourceTemplateContracts).toEqual(declaration.sourceTemplateContracts);
+		expect(fields.contract.effectTemplateIds).toEqual(declaration.effectTemplateIds);
+		// The emitted contract and descriptor are copies: mutating them cannot alias the other or the preflight.
+		fields.contract.sourceTemplateContracts[0].effectTemplateId = "spell.mutated.heal";
+		expect(preflight.fallbackDescriptor.sourceTemplateContracts[0].effectTemplateId).toBe("spell.cure-wounds.heal");
+		expect(preflight.templateContracts.sourceTemplateContracts[0].effectTemplateId).toBe("spell.cure-wounds.heal");
+
+		const descriptor = preflight.fallbackDescriptor;
+		expect(Object.keys(descriptor)).toEqual(DESCRIPTOR_V2_KEYS);
+		expect(descriptor).toEqual({
+			descriptorVersion: 2,
+			sourceTemplateContracts: declaration.sourceTemplateContracts,
+			namedModifierOperationKinds: [...ALL_OPERATION_KINDS],
+			rulesCatalogVersions: [1, 2],
+			legacyPeerTargetingKey: true,
+		});
+		// The fallback's recovery checker accepts it as given: no normalization to B's eight templates.
+		expect(normalizeRecoveryFallbackDescriptor(JSON.parse(JSON.stringify(descriptor)))).toEqual(descriptor);
+		expect(fields.protocol7.fallbackDescriptor).toEqual(descriptor);
+	});
+
+	it("derives the descriptor's legacyPeerTargetingKey from the fallback's exact legacy-key declaration", () => {
+		const realRules = fs.readFileSync(path.join(repoRoot, "js/hub/hub-campaign-rules.js"), "utf8");
+		const legacyDeclaration = "export const CAMPAIGN_PEER_TARGETING_LEGACY_KEY = \"peerTargeting\";";
+		expect(realRules).toContain(legacyDeclaration);
+		const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-qualification-p7-legacy-"));
+		try {
+			for (const [label, campaignRules] of [
+				["renamed", realRules.replace(legacyDeclaration, "export const CAMPAIGN_PEER_TARGETING_LEGACY_KEY = \"peerTargetingV0\";")],
+				["undeclared", realRules.replace(legacyDeclaration, "")],
+			]) {
+				const repo = fs.mkdtempSync(path.join(legacyDir, `${label}-`));
+				const {sourceSha} = makeProtocol7FixtureRepo(repo, {campaignRules});
+				const preflight = harness.getProtocol7Preflight({sourceSha, cwd: repo});
+				expect(preflight.rulesCatalog.legacyPeerTargetingKey).toBe(false);
+				expect(preflight.fallbackDescriptor.legacyPeerTargetingKey).toBe(false);
+			}
+		} finally {
+			fs.rmSync(legacyDir, {recursive: true, force: true});
+		}
+		expect(harness.getProtocol7Preflight({sourceSha: fixture.sourceSha, cwd: dir}).fallbackDescriptor.legacyPeerTargetingKey).toBe(true);
+	});
+
+	it("fails closed before any Docker work when the fallback's template-contract declaration is missing or malformed", () => {
+		const pathPattern = /server\/src\/recovery-fallback-template-contracts\.json/;
+		const declaration = getRealTemplateDeclaration();
+		const templatesDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-qualification-p7-templates-"));
+		try {
+			const preflightFor = (label, options) => {
+				const repo = fs.mkdtempSync(path.join(templatesDir, `${label}-`));
+				const {sourceSha} = makeProtocol7FixtureRepo(repo, options);
+				return () => harness.getProtocol7Preflight({sourceSha, cwd: repo});
+			};
+			expect(preflightFor("missing", {isWithTemplateContracts: false})).toThrow(pathPattern);
+			expect(preflightFor("unparseable", {templateContracts: "{\"sourceTemplateContracts\": ["})).toThrow(pathPattern);
+			expect(preflightFor("not-object", {templateContracts: "[]"})).toThrow(pathPattern);
+			expect(preflightFor("empty-contracts", {templateContracts: {...declaration, sourceTemplateContracts: []}})).toThrow(pathPattern);
+			expect(preflightFor("no-contracts", {templateContracts: {contractVersion: 1, effectTemplateIds: declaration.effectTemplateIds}})).toThrow(pathPattern);
+			expect(preflightFor("empty-effects", {templateContracts: {...declaration, effectTemplateIds: []}})).toThrow(pathPattern);
+			expect(preflightFor("object-effects", {templateContracts: {...declaration, effectTemplateIds: {}}})).toThrow(pathPattern);
+		} finally {
+			fs.rmSync(templatesDir, {recursive: true, force: true});
+		}
+	});
+
+	it("fails closed instead of emitting a protocol-7 leg whose checkCount is not a positive integer", () => {
+		const preflight = harness.getProtocol7Preflight({sourceSha: fixture.sourceSha, cwd: dir});
+		const build = legResults => () => p7.getProtocol7RunFields({
+			baseContract: harness.getQualificationContract(),
+			baseWorkflows: {},
+			preflight,
+			legResults,
+			exactConfigurationSha256: "0".repeat(64),
+		});
+		expect(build([makeLegResult(false), makeLegResult(true, {checkCount: 1})])).not.toThrow();
+		const withoutCheckCount = makeLegResult(true);
+		delete withoutCheckCount.checkCount;
+		for (const legs of [
+			[makeLegResult(false, {checkCount: 0}), makeLegResult(true)],
+			[makeLegResult(false), withoutCheckCount],
+			[makeLegResult(false), makeLegResult(true, {checkCount: -3})],
+			[makeLegResult(false), makeLegResult(true, {checkCount: 1.5})],
+			[makeLegResult(false), makeLegResult(true, {checkCount: "40"})],
+			[makeLegResult(false), makeLegResult(true, {checkCount: true})],
+		]) {
+			expect(build(legs)).toThrow(/checkCount/);
+			expect(() => p7.getProtocol7Observations(legs)).toThrow(/p7-stash-o(ff|n).*checkCount/);
+		}
+	});
+
 	it("builds namedModifierHistory and rulesPolicyHistory only from passed observations", () => {
 		const kinds = [...NAMED_MODIFIER_V2_OPERATION_KINDS].reverse();
 		const rulesCatalog = {catalogVersions: [1, 2], catalog2Rules: CATALOG_2_RULES, legacyPeerTargetingKey: true};
 		const observations = p7.getProtocol7Observations([makeLegResult(false, {kinds}), makeLegResult(true, {kinds})]);
-		const contract = p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: kinds, rulesCatalog, observations});
+		const templateContracts = getRealTemplateContracts();
+		const contract = p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: kinds, rulesCatalog, templateContracts, observations});
 		expect(contract.namedModifierHistory).toEqual({
 			capability: "character.named_modifier_actions.v2",
 			operationVersion: 2,
@@ -215,18 +354,23 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 		});
 		const {namedModifierHistory, rulesPolicyHistory, ...rest} = contract;
 		expect(namedModifierHistory && rulesPolicyHistory).toBeTruthy();
+		// Apart from the two protocol-7 blocks, only the declared templates and the protocol-7 workflows differ from B's.
+		expect(Object.keys(rest)).toEqual(Object.keys(harness.getQualificationContract()));
 		expect({...rest, workflows: Object.fromEntries(Object.entries(rest.workflows).filter(([key]) => !NAMED_MODIFIER_WORKFLOWS.includes(key)))})
-			.toEqual(harness.getQualificationContract());
+			.toEqual({...harness.getQualificationContract(), ...templateContracts});
 
 		const notObserved = p7.getProtocol7Observations([
 			makeLegResult(false),
 			makeLegResult(true, {workflows: {...makeLegResult(true).workflows, namedModifierExactReplay: false}}),
 		]);
-		expect(() => p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS], rulesCatalog, observations: notObserved}))
+		expect(() => p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS], rulesCatalog, templateContracts, observations: notObserved}))
 			.toThrow(/namedModifierExactReplay/);
 		const unverifiedKind = p7.getProtocol7Observations([makeLegResult(false), makeLegResult(true, {kinds: NAMED_MODIFIER_V2_OPERATION_KINDS.slice(0, 5)})]);
-		expect(() => p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS], rulesCatalog, observations: unverifiedKind}))
+		expect(() => p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS], rulesCatalog, templateContracts, observations: unverifiedKind}))
 			.toThrow(/"hp\.temp_grant" was not verified/);
+		// A protocol-7 contract never falls back to B's hard-coded templates.
+		expect(() => p7.getProtocol7Contract({baseContract: harness.getQualificationContract(), operationKinds: kinds, rulesCatalog, observations}))
+			.toThrow(/template-contract/);
 	});
 
 	it("cannot emit rulesPolicyHistory without the catalog-2 fixture or with a missing switch state", () => {
@@ -313,6 +457,9 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 		const manifest = JSON.parse(fs.readFileSync(result.manifestPath, "utf8"));
 		expect(manifest.source.protocolVersion).toBe("7");
 		expect(manifest.contract.namedModifierHistory.operationKinds).toEqual([...NAMED_MODIFIER_V2_OPERATION_KINDS]);
+		expect(manifest.contract.sourceTemplateContracts).toEqual(getRealTemplateDeclaration().sourceTemplateContracts);
+		expect(manifest.contract.effectTemplateIds).toEqual(getRealTemplateDeclaration().effectTemplateIds);
+		for (const phase of protocol7.phases) expect(phase.checkCount).toBe(40);
 		// release-helper.py does not validate rulesPolicyHistory yet (lane P, plan G4); until it does, this
 		// assertion is what pins the emitted block to the plan's contract shape.
 		expect(manifest.contract.rulesPolicyHistory).toEqual({
@@ -333,6 +480,9 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 		expect(() => harness.getFinalArtifacts({...base, runRecord: withoutRulesHistory})).toThrow(/rulesPolicyHistory/);
 		const failedPrivacy = {...runRecord, workflows: {...runRecord.workflows, namedModifierPrivacy: false}};
 		expect(() => harness.getFinalArtifacts({...base, runRecord: failedPrivacy})).toThrow(/every workflow/);
+		const zeroLeg = {...runRecord, phases: runRecord.phases.map(phase => phase.name === "fallback-p7-stash-on" ? {...phase, checkCount: 0} : phase)};
+		expect(() => harness.getFinalArtifacts({...base, runRecord: zeroLeg})).toThrow(/fallback-p7-stash-on.*checkCount/);
+		expect(() => harness.getFinalArtifacts({...base, runRecord: {...runRecord, checkCount: 0}})).toThrow(/checkCount/);
 	});
 
 	it("keeps the protocol-6 contract free of protocol-7 blocks", () => {
