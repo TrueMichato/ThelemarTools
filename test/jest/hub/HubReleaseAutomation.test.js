@@ -267,6 +267,11 @@ function runSimulation ({
 	quiesceFail = false,
 	quiesceMode,
 	holdSeconds,
+	targetSha,
+	recoverySchemaCompatibleThrough,
+	recoveryTag,
+	extraArgs = [],
+	extraEnv = {},
 	lockFile = path.join(dir, "release.lock"),
 }) {
 	const evidenceDir = path.join(dir, "evidence");
@@ -298,8 +303,14 @@ function runSimulation ({
 		...(failPhase ? {HUB_RELEASE_TEST_FAIL_PHASE: failPhase} : {}),
 		...(failStep ? {HUB_RELEASE_TEST_FAIL_STEP: failStep} : {}),
 		...(holdSeconds ? {HUB_RELEASE_TEST_HOLD_LOCK_SECONDS: `${holdSeconds}`} : {}),
+		...(targetSha == null ? {} : {HUB_RELEASE_TEST_TARGET_SHA: targetSha}),
+		...(recoverySchemaCompatibleThrough == null
+			? {}
+			: {HUB_RELEASE_TEST_RECOVERY_SCHEMA_COMPATIBLE_THROUGH: recoverySchemaCompatibleThrough}),
+		...(recoveryTag == null ? {} : {HUB_RELEASE_TEST_RECOVERY_TAG: recoveryTag}),
+		...extraEnv,
 	};
-	const result = spawnSync("bash", [releaseScript, "--yes", "hub-test-2026-09-01"], {
+	const result = spawnSync("bash", [releaseScript, "--yes", ...extraArgs, "hub-test-2026-09-01"], {
 		env: getIsolatedGitEnv(env),
 		encoding: "utf8",
 	});
@@ -313,6 +324,103 @@ function runSimulation ({
 			? JSON.parse(fs.readFileSync(path.join(releaseDir, "evidence.json"), "utf8"))
 			: null,
 	};
+}
+
+const FORWARD_FIX_CANDIDATE_SHA = "c".repeat(40);
+
+/** Sources release.sh and runs only the forward-fix migration gate against explicit fallback-gate state. */
+function runForwardFixGate ({
+	ack = FORWARD_FIX_CANDIDATE_SHA,
+	targetSha = FORWARD_FIX_CANDIDATE_SHA,
+	incompatible = "0015,0016",
+	pending = "0015,0016",
+	recoveryRequired = "true",
+	gatePassed = "true",
+	candidateProtocol = "7",
+	fallbackProtocol = "7",
+	schemaCompatibleThrough = "0016",
+	fallbackTag = "hub-fallback-c",
+} = {}) {
+	const dir = makeTempDir();
+	try {
+		const statePath = path.join(dir, "state.tsv");
+		fs.writeFileSync(statePath, "rollback_compatible\tfalse\n");
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			`STATE_FILE=${JSON.stringify(statePath)}`,
+			`TARGET_SHA=${JSON.stringify(targetSha)}`,
+			`FORWARD_FIX_ACK=${JSON.stringify(ack)}`,
+			"ROLLBACK_COMPATIBLE=false",
+			`RECOVERY_REQUIRED=${JSON.stringify(recoveryRequired)}`,
+			`RECOVERY_FALLBACK_GATE_PASSED=${JSON.stringify(gatePassed)}`,
+			`RECOVERY_CANDIDATE_PROTOCOL=${JSON.stringify(candidateProtocol)}`,
+			`RECOVERY_B_PROTOCOL_VERSION=${JSON.stringify(fallbackProtocol)}`,
+			`RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH=${JSON.stringify(schemaCompatibleThrough)}`,
+			`RECOVERY_B_TAG_NAME=${JSON.stringify(fallbackTag)}`,
+			`admit_forward_fix_migrations ${JSON.stringify(incompatible)} ${JSON.stringify(pending)}`,
+			"printf 'admitted rollback=%s accepted=%s\\n' \"$ROLLBACK_COMPATIBLE\" \"$FORWARD_FIX_ACCEPTED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		return {...result, state: fs.readFileSync(statePath, "utf8")};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+/**
+ * Sources release.sh and runs the real migration-plan phase: only image builds and the migrate container are
+ * stubbed, so the real helper reads the checked-in migration policy and feeds the forward-fix gate.
+ */
+function runRealMigrationPlan ({pendingVersions, ack = "", gatePassed = "true"}) {
+	const dir = makeTempDir();
+	try {
+		const statePath = path.join(dir, "state.tsv");
+		const envFile = path.join(dir, ".env.hub");
+		fs.writeFileSync(statePath, "");
+		fs.writeFileSync(envFile, "");
+		const plan = JSON.stringify({pending: pendingVersions.map(version => ({version, filename: `${version}_test.sql`, action: "apply"}))});
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			`ROOT=${JSON.stringify(repoRoot)}`,
+			`RELEASE_DIR=${JSON.stringify(dir)}`,
+			`STATE_FILE=${JSON.stringify(statePath)}`,
+			`ENV_FILE=${JSON.stringify(envFile)}`,
+			"TAG=hub-test-forward-fix",
+			`TARGET_SHA=${JSON.stringify(FORWARD_FIX_CANDIDATE_SHA)}`,
+			`FORWARD_FIX_ACK=${JSON.stringify(ack)}`,
+			"RECOVERY_REQUIRED=true",
+			`RECOVERY_FALLBACK_GATE_PASSED=${JSON.stringify(gatePassed)}`,
+			"RECOVERY_CANDIDATE_PROTOCOL=7",
+			"RECOVERY_B_PROTOCOL_VERSION=7",
+			"RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH=0016",
+			"RECOVERY_B_TAG_NAME=hub-fallback-c",
+			"compose_current () { :; }",
+			"capture_candidate_images () { :; }",
+			`compose_release () { printf '%s\n' ${JSON.stringify(plan)}; }`,
+			"phase_migration_plan",
+			"printf 'planned rollback=%s accepted=%s\n' \"$ROLLBACK_COMPATIBLE\" \"$FORWARD_FIX_ACCEPTED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		return {...result, state: fs.readFileSync(statePath, "utf8")};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+/** Sources release.sh and runs the real approval phase with only origin/checkout lookups stubbed. */
+function runApprovalPhase ({forwardFixAccepted, confirmation}) {
+	return spawnSync("bash", ["-c", [
+		`source ${JSON.stringify(releaseScript)}`,
+		"TAG=hub-test-forward-fix",
+		`TARGET_SHA=${JSON.stringify(FORWARD_FIX_CANDIDATE_SHA)}`,
+		`TAG_OBJECT=${"d".repeat(40)}`,
+		`FORWARD_FIX_ACCEPTED=${JSON.stringify(forwardFixAccepted)}`,
+		"RECOVERY_B_TAG_NAME=hub-fallback-c",
+		"ROLLBACK_COMPATIBLE=false",
+		"resolve_remote_tag () { printf '%s\\t%s\\n' \"$TAG_OBJECT\" \"$TARGET_SHA\"; }",
+		"git () { printf '%s\\n' \"$TARGET_SHA\"; }",
+		"assert_clean_root () { :; }",
+		"phase_approval",
+		"printf 'approved\\n'",
+	].join("\n")], {encoding: "utf8", input: `${confirmation}\n`, env: getIsolatedGitEnv()});
 }
 
 async function waitForFile (filePath, timeoutMs = 5000) {
@@ -1177,9 +1285,285 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.trace).toContain("failure:migration-plan");
 			expect(result.trace).not.toContain("deploy");
 			expect(result.evidence.rollback_compatible).toBe("false");
+			expect(result.stderr).toMatch(/do not permit the previous application.*--accept-forward-fix=<full candidate commit SHA>/);
+			expect(result.evidence).not.toHaveProperty("forward_fix_accepted");
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});
 		}
+	});
+
+	describe("forward-fix migration gate", () => {
+		const forwardFixSimulation = (dir, overrides = {}) => runSimulation({
+			dir,
+			rollbackCompatible: false,
+			plannedMigrations: "0015,0016",
+			recoveryRequired: true,
+			recoveryQualified: true,
+			targetProtocol: "7",
+			targetSha: FORWARD_FIX_CANDIDATE_SHA,
+			recoverySchemaCompatibleThrough: "0016",
+			recoveryTag: "hub-fallback-c",
+			extraArgs: [`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA}`],
+			...overrides,
+		});
+
+		it("admits previous-app-incompatible migrations only with a qualified protocol-7 fallback and the exact candidate acknowledgement", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir);
+				expect(result.stderr).not.toMatch(/ERROR/);
+				expect(result.status).toBe(0);
+				expect(result.trace).toContain("deploy");
+				expect(result.evidence).toMatchObject({
+					status: "simulated",
+					rollback_compatible: "false",
+					forward_fix_accepted: "true",
+					forward_fix_candidate_sha: FORWARD_FIX_CANDIDATE_SHA,
+					forward_fix_fallback_tag: "hub-fallback-c",
+					forward_fix_migrations: "0015,0016",
+				});
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it.each([
+			["a different candidate SHA", `--accept-forward-fix=${"e".repeat(40)}`, /does not name the candidate commit/],
+			["an abbreviated SHA", `--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA.slice(0, 12)}`, /full 40- or 64-hex candidate commit SHA/],
+			["an uppercase SHA", `--accept-forward-fix=${"C".repeat(40)}`, /full 40- or 64-hex candidate commit SHA/],
+		])("refuses forward-fix with %s before deploy", (_label, flag, message) => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {extraArgs: [flag]});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(message);
+				expect(result.trace).toContain("failure:migration-plan");
+				expect(result.trace).not.toContain("deploy");
+				expect(result.evidence).not.toHaveProperty("forward_fix_accepted");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("refuses forward-fix without the acknowledgement even when a qualified fallback exists", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {extraArgs: []});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/--accept-forward-fix=<full candidate commit SHA>/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("refuses a forward-fix acknowledgement from the ambient environment", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {
+					extraArgs: [],
+					extraEnv: {HUB_RELEASE_ACCEPT_FORWARD_FIX: FORWARD_FIX_CANDIDATE_SHA, FORWARD_FIX_ACK: FORWARD_FIX_CANDIDATE_SHA},
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/HUB_RELEASE_ACCEPT_FORWARD_FIX must not come from the invoking environment/);
+				expect(result.trace).toContain("failure:preflight");
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+
+			const inherited = runForwardFixGate({ack: ""});
+			expect(inherited.status).not.toBe(0);
+
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
+			expect(preflight).toContain("assert_no_forward_fix_ambient_acknowledgement");
+			const globals = source.slice(0, source.indexOf("usage ()"));
+			expect(globals).toMatch(/^FORWARD_FIX_ACK=""$/m);
+		});
+
+		it("refuses a qualified fallback whose schemaCompatibleThrough is below a pending migration", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {recoverySchemaCompatibleThrough: "0015"});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/schemaCompatibleThrough 0015 is below pending migration 0016/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+			const unknown = runForwardFixGate({schemaCompatibleThrough: ""});
+			expect(unknown.status).not.toBe(0);
+			expect(unknown.stderr).toMatch(/schemaCompatibleThrough cannot be verified/);
+			const malformed = runForwardFixGate({schemaCompatibleThrough: "16"});
+			expect(malformed.status).not.toBe(0);
+			expect(malformed.stderr).toMatch(/schemaCompatibleThrough cannot be verified/);
+			const compatiblePending = runForwardFixGate({incompatible: "0016", pending: "0015,0016,0017"});
+			expect(compatiblePending.status).not.toBe(0);
+			expect(compatiblePending.stderr).toMatch(/below pending migration 0017/);
+		});
+
+		it("refuses a qualified fallback whose protocol differs from the candidate", () => {
+			const result = runForwardFixGate({fallbackProtocol: "6"});
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(/fallback protocol 6 does not equal the candidate protocol 7/);
+			expect(result.stdout).not.toContain("admitted");
+			const unverified = runForwardFixGate({candidateProtocol: "", fallbackProtocol: ""});
+			expect(unverified.status).not.toBe(0);
+		});
+
+		it("refuses forward-fix unless the fallback gate passed in this run", () => {
+			for (const overrides of [{recoveryRequired: "false"}, {gatePassed: "false"}]) {
+				const result = runForwardFixGate(overrides);
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/qualified recovery fallback that passed the fallback gate in this run/);
+			}
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {recoveryRequired: false, recoveryQualified: false});
+				expect(result.status).not.toBe(0);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("admits at the gate without making the previous application rollback-compatible", () => {
+			const result = runForwardFixGate();
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain("admitted rollback=false accepted=true");
+			expect(result.state).toContain("rollback_compatible\tfalse\n");
+			expect(result.state).toContain("forward_fix_accepted\ttrue\n");
+			expect(result.state).toContain("forward_fix_fallback_tag\thub-fallback-c\n");
+			expect(result.state).toContain("forward_fix_migrations\t0015,0016\n");
+		});
+
+		it("refuses an acknowledgement when no pending migration needs forward-fix", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {rollbackCompatible: true, plannedMigrations: "0004"});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/no pending migration requires forward-fix/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("feeds the real migration plan's previous-app-incompatible list to the forward-fix gate", () => {
+			const refused = runRealMigrationPlan({pendingVersions: ["0015", "0016"]});
+			expect(refused.status).not.toBe(0);
+			expect(refused.stderr).toMatch(/pending migration\(s\) 0015,0016 do not permit the previous application/);
+			expect(refused.state).toContain("rollback_compatible\tfalse");
+			expect(refused.state).not.toContain("forward_fix_accepted");
+
+			const admitted = runRealMigrationPlan({pendingVersions: ["0015", "0016"], ack: FORWARD_FIX_CANDIDATE_SHA});
+			expect(admitted.status).toBe(0);
+			expect(admitted.stdout).toContain("planned rollback=false accepted=true");
+			expect(admitted.state).toContain("migration_pending\t0015,0016");
+			expect(admitted.state).toContain("forward_fix_migrations\t0015,0016");
+			expect(admitted.state).toContain("forward_fix_fallback_tag\thub-fallback-c");
+
+			const ungated = runRealMigrationPlan({pendingVersions: ["0015", "0016"], ack: FORWARD_FIX_CANDIDATE_SHA, gatePassed: "false"});
+			expect(ungated.status).not.toBe(0);
+			expect(ungated.stderr).toMatch(/passed the fallback gate in this run/);
+
+			const compatible = runRealMigrationPlan({pendingVersions: ["0014"]});
+			expect(compatible.status).toBe(0);
+			expect(compatible.stdout).toContain("planned rollback=true accepted=false");
+			const needless = runRealMigrationPlan({pendingVersions: ["0014"], ack: FORWARD_FIX_CANDIDATE_SHA});
+			expect(needless.status).not.toBe(0);
+			expect(needless.stderr).toMatch(/no pending migration requires forward-fix/);
+		});
+
+		it("parses only one explicit --accept-forward-fix=<sha> flag", () => {
+			const parse = args => spawnSync("bash", ["-c", [
+				`source ${JSON.stringify(releaseScript)}`,
+				`parse_arguments ${args}`,
+				"printf 'ack=%s\\n' \"$FORWARD_FIX_ACK\"",
+			].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+			expect(parse(`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} hub-test`).stdout).toBe(`ack=${FORWARD_FIX_CANDIDATE_SHA}\n`);
+			const repeated = parse(`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} --accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} hub-test`);
+			expect(repeated.status).not.toBe(0);
+			expect(repeated.stdout).not.toContain("ack=");
+			expect(repeated.stderr).toMatch(/only once/);
+			const empty = parse("--accept-forward-fix= hub-test");
+			expect(empty.status).not.toBe(0);
+			expect(empty.stdout).not.toContain("ack=");
+			expect(empty.stderr).toMatch(/requires =<full candidate commit SHA>/);
+			const bare = parse("--accept-forward-fix hub-test");
+			expect(bare.status).not.toBe(0);
+			expect(bare.stdout).not.toContain("ack=");
+			expect(bare.stderr).toMatch(/unknown option: --accept-forward-fix/);
+		});
+
+		it("requires the distinct forward-fix confirmation phrase once forward-fix is accepted", () => {
+			const plain = `RELEASE hub-test-forward-fix ${FORWARD_FIX_CANDIDATE_SHA}`;
+			const forwardFix = `${plain} FORWARD-FIX`;
+			const refused = runApprovalPhase({forwardFixAccepted: "true", confirmation: plain});
+			expect(refused.status).not.toBe(0);
+			expect(refused.stderr).toContain(`Type exactly "${forwardFix}"`);
+			expect(refused.stdout).not.toContain("approved");
+			const accepted = runApprovalPhase({forwardFixAccepted: "true", confirmation: forwardFix});
+			expect(accepted.status).toBe(0);
+			expect(accepted.stdout).toContain("approved");
+			expect(accepted.stdout).toMatch(/Forward-fix release: .*hub-fallback-c/);
+			const ordinary = runApprovalPhase({forwardFixAccepted: "false", confirmation: forwardFix});
+			expect(ordinary.status).not.toBe(0);
+			expect(runApprovalPhase({forwardFixAccepted: "false", confirmation: plain}).status).toBe(0);
+		});
+
+		it("routes a failure after forward-fix migrations to the qualified fallback, never the previous application", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {failPhase: "verify", recoveryCompatible: true});
+				expect(result.status).not.toBe(0);
+				const migrated = result.trace.indexOf("schema-migrated");
+				const quiesce = result.trace.indexOf("rollback-quiesce");
+				const fallback = result.trace.indexOf("rollback-qualified-fallback");
+				expect(migrated).toBeGreaterThanOrEqual(0);
+				expect(quiesce).toBeGreaterThan(migrated);
+				expect(fallback).toBeGreaterThan(quiesce);
+				expect(result.trace).not.toContain("\nrollback\n");
+				expect(result.evidence).toMatchObject({
+					forward_fix_accepted: "true",
+					rollback_compatible: "false",
+					rollback_result: "qualified-full-workflow-fallback",
+				});
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("admits forward-fix against the real protocol-7 fallback binding", () => {
+			const admitted = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"FORWARD_FIX_ACK=\"$TARGET_SHA\"",
+					"admit_forward_fix_migrations 0015,0016 0015,0016",
+					"printf 'forward-fix-admitted\\n'",
+				],
+			});
+			expect(admitted.stderr).toBe("");
+			expect(admitted.stdout).toContain("forward-fix-admitted");
+			expect(admitted.state).toContain("recovery_fallback_schema_compatible_through\t0016\n");
+			expect(admitted.state).toContain("forward_fix_fallback_tag\thub-fallback-gate\n");
+
+			const beyond = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"FORWARD_FIX_ACK=\"$TARGET_SHA\"",
+					"admit_forward_fix_migrations 0017 0016,0017",
+					"printf 'forward-fix-admitted\\n'",
+				],
+			});
+			expect(beyond.status).not.toBe(0);
+			expect(beyond.stdout).not.toContain("forward-fix-admitted");
+		});
 	});
 
 	it("evaluates real expand and contract migration policy fail-closed", () => {
@@ -1203,8 +1587,40 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(expand.status).toBe(0);
 			expect(JSON.parse(fs.readFileSync(output, "utf8"))).toMatchObject({
 				pendingVersions: ["0004"],
+				previousAppIncompatibleVersions: [],
 				rollbackCompatible: true,
 			});
+
+			fs.writeFileSync(plan, JSON.stringify({
+				pending: [
+					{version: "0014", filename: "0014_expand.sql", action: "apply"},
+					{version: "0015", filename: "0015_expand.sql", action: "apply"},
+					{version: "0016", filename: "0016_expand.sql", action: "apply"},
+				],
+			}));
+			fs.writeFileSync(policy, JSON.stringify({
+				migrations: {
+					"0014": {phase: "expand", previousAppCompatible: true},
+					"0015": {phase: "expand", previousAppCompatible: false},
+					"0016": {phase: "expand"},
+				},
+			}));
+			const forwardFix = runReleaseHelper([
+				"migration",
+				"--plan", plan,
+				"--policy", policy,
+				"--output", output,
+			]);
+			expect(forwardFix.status).toBe(0);
+			expect(JSON.parse(fs.readFileSync(output, "utf8"))).toMatchObject({
+				pendingVersions: ["0014", "0015", "0016"],
+				previousAppIncompatibleVersions: ["0015", "0016"],
+				rollbackCompatible: false,
+			});
+
+			fs.writeFileSync(plan, JSON.stringify({
+				pending: [{version: "0004", filename: "0004_expand.sql", action: "apply"}],
+			}));
 
 			fs.writeFileSync(policy, JSON.stringify({
 				migrations: {"0004": {phase: "contract", previousAppCompatible: false}},

@@ -279,6 +279,9 @@ def command_migration(args: argparse.Namespace) -> int:
 	result = {
 		"pending": summary,
 		"pendingVersions": [item["version"] for item in summary],
+		"previousAppIncompatibleVersions": [
+			item["version"] for item in summary if item["previousAppCompatible"] is not True
+		],
 		"rollbackCompatible": rollback_compatible,
 	}
 	Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

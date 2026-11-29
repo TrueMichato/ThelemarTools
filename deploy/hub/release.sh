@@ -46,6 +46,10 @@ SCHEMA_HAS_MIGRATION_0011="false"
 BFF_QUIESCED="false"
 QUIESCE_CALL_COUNT=0
 RECOVERY_REQUIRED="false"
+RECOVERY_FALLBACK_GATE_PASSED="false"
+RECOVERY_CANDIDATE_PROTOCOL=""
+FORWARD_FIX_ACK=""
+FORWARD_FIX_ACCEPTED="false"
 RECOVERY_ACTIVE_STATE="false"
 RECOVERY_B_STARTED="false"
 RECOVERY_B_SOURCE_SHA=""
@@ -99,6 +103,11 @@ Options:
   --yes                 Skip the final typed operator confirmation.
   --repair-backup-ids   Set only HUB_BACKUP_UID/GID in .env.hub to the detected host IDs.
   --allow-redeploy      Permit explicitly rebuilding the tag already deployed.
+  --accept-forward-fix=<full-candidate-sha>
+                        Acknowledge pending migrations that the previous application cannot run against.
+                        Admitted only with a qualified recovery fallback whose protocol equals the
+                        candidate's and whose schemaCompatibleThrough covers every pending migration;
+                        failure recovery is then that fallback, never the previous application.
   --help                Show this help.
 EOF
 }
@@ -161,6 +170,14 @@ assert_no_multi_target_ambient_override () {
 assert_no_campaign_rules_policy_ambient_override () {
 	if [[ "${HUB_CAMPAIGN_RULES_POLICY_ENABLED+set}" == "set" ]]; then
 		fail "HUB_CAMPAIGN_RULES_POLICY_ENABLED must be configured only in .env.hub, not the invoking environment"
+	fi
+}
+
+# The forward-fix acknowledgement is a deliberate, reviewed command-line decision bound to one candidate commit.
+# An exported or inherited value could silently pre-accept every later release, so it is refused outright.
+assert_no_forward_fix_ambient_acknowledgement () {
+	if [[ "${HUB_RELEASE_ACCEPT_FORWARD_FIX+set}" == "set" ]]; then
+		fail "HUB_RELEASE_ACCEPT_FORWARD_FIX must not come from the invoking environment; pass --accept-forward-fix=<full candidate commit SHA> on the reviewed command line"
 	fi
 }
 
@@ -1131,8 +1148,13 @@ validate_recovery_fallback () {
 				|| fail "simulated protocol-${simulated_protocol} release lacks an independently qualified full-workflow fallback"
 			[[ "${HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL:-$simulated_protocol}" == "$simulated_protocol" ]] \
 				|| fail "simulated protocol-${simulated_protocol} release has only a fallback qualified for another protocol"
+			RECOVERY_CANDIDATE_PROTOCOL="$simulated_protocol"
+			RECOVERY_B_PROTOCOL_VERSION="${HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL:-$simulated_protocol}"
+			RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH="${HUB_RELEASE_TEST_RECOVERY_SCHEMA_COMPATIBLE_THROUGH:-}"
+			RECOVERY_B_TAG_NAME="${HUB_RELEASE_TEST_RECOVERY_TAG:-hub-simulated-qualified-fallback}"
 			record recovery_fallback_required true
 			record recovery_fallback_qualification_sha256 simulated
+			RECOVERY_FALLBACK_GATE_PASSED="true"
 		fi
 		return 0
 	fi
@@ -1156,6 +1178,7 @@ validate_recovery_fallback () {
 		return 1
 	}
 	RECOVERY_REQUIRED="true"
+	RECOVERY_CANDIDATE_PROTOCOL="$target_protocol"
 
 	local recovery_dir="${HOME}/.local/state/thelemar-hub/recovery"
 	local manifest="${recovery_dir}/qualified-fallback.json"
@@ -1210,8 +1233,70 @@ validate_recovery_fallback () {
 	record recovery_fallback_static_image_id "$RECOVERY_B_STATIC_IMAGE_ID"
 	record recovery_fallback_operations_image_id "$RECOVERY_B_OPERATIONS_IMAGE_ID"
 	record recovery_fallback_configuration_sha256 "$RECOVERY_B_CONFIGURATION_SHA256"
+	record recovery_fallback_schema_compatible_through "$RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH"
 	record recovery_fallback_manifest_sha256 "$RECOVERY_B_MANIFEST_SHA256"
 	record recovery_fallback_qualification_sha256 "$RECOVERY_B_QUALIFICATION_SHA256"
+	RECOVERY_FALLBACK_GATE_PASSED="true"
+}
+
+# Admits pending migrations the previous application cannot run against (previousAppCompatible:false) only as an
+# acknowledged forward-fix release: the qualified fallback must already have passed this run's gate, match the
+# candidate protocol, declare schemaCompatibleThrough at or beyond every pending migration, and the operator must
+# name the full candidate commit on the command line. Rollback compatibility stays false, so any failure after
+# migrate recovers to that qualified fallback and never restarts the previous application.
+admit_forward_fix_migrations () {
+	local incompatible="$1"
+	local pending="$2"
+	if [[ -z "$incompatible" || "$incompatible" == "none" ]]; then
+		if [[ -n "$FORWARD_FIX_ACK" ]]; then
+			fail "--accept-forward-fix was supplied, but no pending migration requires forward-fix recovery"
+			return 1
+		fi
+		return 0
+	fi
+	if [[ -z "$FORWARD_FIX_ACK" ]]; then
+		fail "pending migration(s) ${incompatible} do not permit the previous application; a forward-fix release requires --accept-forward-fix=<full candidate commit SHA> and a qualified recovery fallback, otherwise split the release before deploying"
+		return 1
+	fi
+	if [[ ! "$FORWARD_FIX_ACK" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+		fail "forward-fix acknowledgement must be the full 40- or 64-hex candidate commit SHA"
+		return 1
+	fi
+	if [[ "$FORWARD_FIX_ACK" != "$TARGET_SHA" ]]; then
+		fail "forward-fix acknowledgement does not name the candidate commit ${TARGET_SHA:-<unknown>}"
+		return 1
+	fi
+	if [[ "$RECOVERY_REQUIRED" != "true" || "$RECOVERY_FALLBACK_GATE_PASSED" != "true" ]]; then
+		fail "forward-fix migrations require a qualified recovery fallback that passed the fallback gate in this run"
+		return 1
+	fi
+	if [[ ! "$RECOVERY_CANDIDATE_PROTOCOL" =~ ^[0-9]+$ \
+		|| "$RECOVERY_B_PROTOCOL_VERSION" != "$RECOVERY_CANDIDATE_PROTOCOL" ]]; then
+		fail "qualified fallback protocol ${RECOVERY_B_PROTOCOL_VERSION:-<unknown>} does not equal the candidate protocol ${RECOVERY_CANDIDATE_PROTOCOL:-<unknown>}"
+		return 1
+	fi
+	if [[ ! "$RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH" =~ ^[0-9]{4}$ ]]; then
+		fail "qualified fallback schemaCompatibleThrough cannot be verified"
+		return 1
+	fi
+	local version
+	for version in ${pending//,/ } ${incompatible//,/ }; do
+		if [[ ! "$version" =~ ^[0-9]{4}$ ]]; then
+			fail "pending migration version ${version} cannot be verified"
+			return 1
+		fi
+		if [[ "$version" > "$RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH" ]]; then
+			fail "qualified fallback schemaCompatibleThrough ${RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH} is below pending migration ${version}"
+			return 1
+		fi
+	done
+	ROLLBACK_COMPATIBLE="false"
+	replace_record rollback_compatible false
+	FORWARD_FIX_ACCEPTED="true"
+	record forward_fix_accepted true
+	record forward_fix_candidate_sha "$TARGET_SHA"
+	record forward_fix_fallback_tag "$RECOVERY_B_TAG_NAME"
+	record forward_fix_migrations "$incompatible"
 }
 
 revalidate_recovery_fallback_binding () {
@@ -1642,6 +1727,7 @@ phase_preflight () {
 	assert_no_campaign_rules_policy_ambient_override
 	assert_no_party_stash_self_service_withdraw_ambient_override
 	assert_no_account_entitlement_ambient_override
+	assert_no_forward_fix_ambient_acknowledgement
 	if [[ "$TEST_MODE" != "1" ]]; then
 		[[ "$ROOT" == "$EXPECTED_ROOT" ]] || fail "expected deployment root ${EXPECTED_ROOT}, got ${ROOT}"
 	fi
@@ -1857,9 +1943,13 @@ phase_migration_plan () {
 	replace_record rollback_compatible "$ROLLBACK_COMPATIBLE"
 	log "Migration plan:"
 	"$HELPER" redact --env-file "$ENV_FILE" <"$summary"
-	if [[ "$ROLLBACK_COMPATIBLE" != "true" ]]; then
-		fail "pending expand migration does not permit the previous application; split the release before deploying"
+	local incompatible
+	incompatible="$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["previousAppIncompatibleVersions"]) or "none")' "$summary")"
+	if [[ "$ROLLBACK_COMPATIBLE" != "true" && "$incompatible" == "none" ]]; then
+		fail "migration plan reports rollback incompatibility without naming the incompatible migrations"
+		return 1
 	fi
+	admit_forward_fix_migrations "$incompatible" "$pending"
 }
 
 phase_approval () {
@@ -1880,10 +1970,14 @@ phase_approval () {
 	log "Candidate: ${TAG} (${TARGET_SHA})"
 	log "Annotated tag: ${TAG_IDENTITY}"
 	log "Rollback: ${PREVIOUS_TAG} (${PREVIOUS_SHA}); schema compatible: ${ROLLBACK_COMPATIBLE}"
+	local expected="RELEASE ${TAG} ${TARGET_SHA}"
+	if [[ "$FORWARD_FIX_ACCEPTED" == "true" ]]; then
+		log "Forward-fix release: after migrate, failure recovery is the qualified fallback ${RECOVERY_B_TAG_NAME}; the previous application cannot be restarted against this schema."
+		expected="${expected} FORWARD-FIX"
+	fi
 	if [[ "$ASSUME_YES" == "true" ]]; then
 		return 0
 	fi
-	local expected="RELEASE ${TAG} ${TARGET_SHA}"
 	local confirmation
 	printf 'Type exactly "%s" to mutate production traffic: ' "$expected" >&2
 	IFS= read -r confirmation
@@ -2017,6 +2111,8 @@ run_phase () {
 			sleep "$HUB_RELEASE_TEST_HOLD_LOCK_SECONDS"
 		fi
 		if [[ "$CURRENT_PHASE" == "preflight" ]]; then
+			assert_no_forward_fix_ambient_acknowledgement
+			TARGET_SHA="${HUB_RELEASE_TEST_TARGET_SHA:-}"
 			validate_recovery_fallback
 		fi
 		if [[ "$CURRENT_PHASE" == "migration-plan" ]]; then
@@ -2024,7 +2120,11 @@ run_phase () {
 			PLANNED_MIGRATIONS="${HUB_RELEASE_TEST_PLANNED_MIGRATIONS:-0004}"
 			replace_record rollback_compatible "$ROLLBACK_COMPATIBLE"
 			replace_record migration_pending "$PLANNED_MIGRATIONS"
-			[[ "$ROLLBACK_COMPATIBLE" == "true" ]] || fail "simulated incompatible migration"
+			local simulated_incompatible="none"
+			if [[ "$ROLLBACK_COMPATIBLE" != "true" ]]; then
+				simulated_incompatible="${HUB_RELEASE_TEST_INCOMPATIBLE_MIGRATIONS:-$PLANNED_MIGRATIONS}"
+			fi
+			admit_forward_fix_migrations "$simulated_incompatible" "$PLANNED_MIGRATIONS"
 		fi
 		if [[ "$CURRENT_PHASE" == "deploy" ]]; then
 			ROLLBACK_COMPATIBLE="${HUB_RELEASE_TEST_DEPLOY_ROLLBACK_COMPATIBLE:-$ROLLBACK_COMPATIBLE}"
@@ -2071,6 +2171,11 @@ parse_arguments () {
 			--yes) ASSUME_YES="true" ;;
 			--repair-backup-ids) REPAIR_BACKUP_IDS="true" ;;
 			--allow-redeploy) ALLOW_REDEPLOY="true" ;;
+			--accept-forward-fix=*)
+				[[ -z "$FORWARD_FIX_ACK" ]] || { fail "--accept-forward-fix may be supplied only once"; exit 2; }
+				FORWARD_FIX_ACK="${1#--accept-forward-fix=}"
+				[[ -n "$FORWARD_FIX_ACK" ]] || { fail "--accept-forward-fix requires =<full candidate commit SHA>"; exit 2; }
+				;;
 			--help)
 				usage
 				exit 0
