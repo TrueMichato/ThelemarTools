@@ -9,8 +9,8 @@ export const HANDOFF_SCHEMA_VERSION = 2;
 export const QUALIFICATION_APP_ORIGIN = "https://hub-qualification.invalid";
 
 const SESSION_COOKIE = "__Host-hub_session";
-const ENTITY_VERSION = {phb: "phb-2014-v1", xphb: "xphb-2024-v1"};
-const SPELL = {
+export const ENTITY_VERSION = {phb: "phb-2014-v1", xphb: "xphb-2024-v1"};
+export const SPELL = {
 	cw: {name: "Cure Wounds", template: "spell.cure-wounds.heal", level: 1},
 	hw: {name: "Healing Word", template: "spell.healing-word.heal", level: 1},
 	mhw: {name: "Mass Healing Word", template: "spell.mass-healing-word.heal", level: 3},
@@ -44,7 +44,7 @@ function getDataHash (value) {
 	return getSha256Hex(JSON.stringify(value));
 }
 
-class Recorder {
+export class Recorder {
 	constructor (log = () => {}) {
 		this.checks = [];
 		this._log = log;
@@ -64,7 +64,7 @@ class Recorder {
 	}
 }
 
-async function pExpectStoreError (promise) {
+export async function pExpectStoreError (promise) {
 	try {
 		await promise;
 		return null;
@@ -76,7 +76,7 @@ async function pExpectStoreError (promise) {
 
 /* ------------------------------------------------ Fixtures ----------------------------------------------- */
 
-async function pCreateActor (store, label) {
+export async function pCreateActor (store, label) {
 	const account = await store.pUpsertOAuthAccount({provider: "github", providerSubject: `qualification-${label}-${crypto.randomUUID()}`, displayName: `Qualification ${label}`});
 	const sessionToken = crypto.randomBytes(32).toString("base64url");
 	const session = await store.pCreateSession({accountId: account.id, tokenHash: getSha256Hex(sessionToken), expiresAt: new Date(Date.now() + 7 * 86_400_000)});
@@ -118,7 +118,7 @@ async function pJoin (store, dm, actor, campaign) {
 	await store.pRedeemInvite({accountId: actor.accountId, tokenHash, idempotencyKey: crypto.randomUUID()});
 }
 
-function getBaseCharacterData (name, hp) {
+export function getBaseCharacterData (name, hp) {
 	return {
 		name,
 		abilities: {str: 10, dex: 10, con: 10, int: 10, wis: 16, cha: 10},
@@ -132,7 +132,7 @@ function getBaseCharacterData (name, hp) {
 	};
 }
 
-function getSpellSourceData (name, spellKey, source) {
+export function getSpellSourceData (name, spellKey, source) {
 	const spell = SPELL[spellKey];
 	const data = getBaseCharacterData(name, 10);
 	data.classes = [{name: "Cleric", source: source.toUpperCase(), level: 7, spellcastingAbility: "wis"}];
@@ -157,7 +157,7 @@ export function getLayOnHandsPool (character, featureUid) {
 	return {resourceId: resource?.id ?? null, current: resource?.current ?? null, max: resource?.max ?? null, featureUsesCurrent: feature?.uses?.current ?? null};
 }
 
-class Scenario {
+export class Scenario {
 	constructor ({store}) {
 		this.store = store;
 		this.actors = {};
@@ -258,7 +258,7 @@ class Scenario {
 
 /* ----------------------------------------------- HTTP client --------------------------------------------- */
 
-class HttpActorClient {
+export class HttpActorClient {
 	constructor ({pRequest, sign, cookieSecret, origin}) {
 		this._pRequest = pRequest;
 		this._sign = sign;
@@ -520,8 +520,8 @@ function createFallbackContext ({store, queryable, pRequest, sign, cookieSecret,
 	return ctx;
 }
 
-async function pCheckCompatibility (ctx, pGetRecoveryCompatibility, queryable, id) {
-	const compatibility = await pGetRecoveryCompatibility(queryable);
+async function pCheckCompatibility (ctx, pGetRecoveryCompatibility, queryable, id, fallbackDescriptor) {
+	const compatibility = await pGetRecoveryCompatibility(queryable, fallbackDescriptor ? {fallbackDescriptor} : undefined);
 	ctx.recorder.equal("multiTargetLifecycle", id, {compatible: compatibility.compatible, blockers: compatibility.blockers}, {compatible: true, blockers: []});
 	ctx.recorder.check("multiTargetLifecycle", `${id}:0011-usage-marker`, compatibility.diagnostics?.multiTarget?.usageMarkerPresent === true);
 	ctx.recorder.check("sourceTemplateMatrix", `${id}:singular-history`, compatibility.diagnostics?.singularOperationCount >= 22, {count: compatibility.diagnostics?.singularOperationCount});
@@ -799,13 +799,13 @@ async function pCheckEnrollmentGates (ctx, campaignKey, {singular, multiTarget})
  *             replay of all history, and the synthetic campaign's pending operations, which must
  *             cancel normally and fail closed on finish now that it is unenrolled.
  */
-export async function pRunFallbackQualification ({store, queryable, pRequest, sign, cookieSecret, handoff, pGetRecoveryCompatibility, phase, log = () => {}}) {
+export async function pRunFallbackQualification ({store, queryable, pRequest, sign, cookieSecret, handoff, pGetRecoveryCompatibility, phase, fallbackDescriptor = null, log = () => {}}) {
 	if (handoff?.schemaVersion !== HANDOFF_SCHEMA_VERSION) throw new QualificationFailure("Unsupported qualification handoff.");
 	if (!FALLBACK_PHASES.includes(phase)) throw new QualificationFailure(`Unknown fallback qualification phase ${phase}.`);
 	const ctx = createFallbackContext({store, queryable, pRequest, sign, cookieSecret, handoff, log});
 	const peerLabels = Object.values(handoff.characters).filter(character => character.campaignId === handoff.campaigns.peer.id).map(character => character.label);
 
-	const compatibilityBefore = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-before");
+	const compatibilityBefore = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-before", fallbackDescriptor);
 	if (phase === "superset") {
 		checkReadBack(ctx, await ctx.pSnapshotAll(), Object.keys(handoff.snapshots));
 		await pCheckHttpReplays(ctx, "workflow");
@@ -838,7 +838,7 @@ export async function pRunFallbackQualification ({store, queryable, pRequest, si
 		if (!handoff.isPeerCampaignMultiTarget) await pCheckEnrollmentGates(ctx, "peer", {singular: false, multiTarget: true});
 		await pCheckEnrollmentGates(ctx, "control", {singular: true, multiTarget: true});
 	}
-	const compatibilityAfter = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-after");
+	const compatibilityAfter = await pCheckCompatibility(ctx, pGetRecoveryCompatibility, queryable, "recovery-compatibility-after", fallbackDescriptor);
 
 	const checks = ctx.recorder.checks.map(check => ({phase, ...check}));
 	const workflows = Object.fromEntries(WORKFLOW_KEYS.map(key => {

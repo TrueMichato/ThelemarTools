@@ -204,7 +204,8 @@ admits `0015`/`0016` only as an operator-acknowledged
 [forward-fix release](runbooks/deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
 bound to that fallback, and derives the fallback's switches from its
 [qualified switch states](runbooks/deploy-promote.md#qualified-fallback-switches) (source and simulate tests
-only). The protocol-7 qualification harness and the r18 restore-drill entry are still pending.
+only). The protocol-7 qualification harness (all sixteen `0016` kinds) and the r18 counter pack below have landed
+on this line; the r18 restore-drill entry (DRILL-REPIN after the r18 deploy) is still pending.
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
