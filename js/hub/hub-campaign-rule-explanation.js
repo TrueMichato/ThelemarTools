@@ -1,6 +1,7 @@
 import {getCampaignSettingsOverlayFromRulesVersion} from "./hub-campaign-rule-evaluator.js";
 import {
 	TGTT_SUBRULE_SETTING_KEYS,
+	isTgttMasterEnabled,
 	normalizeExhaustionRulesSetting,
 	projectCampaignSettings,
 } from "./hub-campaign-rules.js";
@@ -36,7 +37,7 @@ function getConfiguredSettings (rulesVersion, overlay) {
 }
 
 function getRowState ({settingKey, configured, effective, effectiveSettings}) {
-	if (effectiveSettings.enableTgtt !== false) return {state: "applied", reason: null};
+	if (isTgttMasterEnabled(effectiveSettings, {isMissingMasterOn: true})) return {state: "applied", reason: null};
 	if (TGTT_SUBRULE_SETTING_KEYS.includes(settingKey) && configured === true && effective === false) {
 		return {state: "inert", reason: CAMPAIGN_RULE_INERT_REASON};
 	}

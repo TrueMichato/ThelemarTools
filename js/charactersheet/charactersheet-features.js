@@ -4,6 +4,7 @@
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
 
@@ -2531,7 +2532,7 @@ class CharacterSheetFeatures {
 		if (featOptSpecs?.length) {
 			const settings = this._state.getSettings() || {};
 			const showAll = settings.showAllOptFeatureVersions || false;
-			const enableTgtt = !!settings.enableTgtt;
+			const enableTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 			const rawOptFeatures = this._page.filterByAllowedSources?.(this._page.getOptionalFeatures?.() || []) || [];
 			const dedupedOptFeatures = CharacterSheetClassUtils.deduplicateOptFeaturesByEdition(rawOptFeatures, {showAll});
 			const allOptFeatures = CharacterSheetClassUtils.filterOptFeaturesForTgttMetamagic(dedupedOptFeatures, {enableTgtt});
@@ -2833,7 +2834,7 @@ class CharacterSheetFeatures {
 	/** Subsystem is visible only for TGTT characters with a loaded god catalog. */
 	_isDivineFavorEnabled () {
 		const settings = this._state.getSettings?.() || {};
-		if (!settings.enableTgtt) return false;
+		if (!isTgttMasterEnabled(settings, {isMissingMasterOn: true})) return false;
 		const catalog = this._state.getDivineFavorCatalog?.() || [];
 		return catalog.length > 0;
 	}

@@ -1,3 +1,5 @@
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
+
 // Project globals — typed via globalThis cast for TypeScript checkJs
 const {Parser, Renderer, MiscUtil, UrlUtil, SourceUtil} = /** @type {*} */ (globalThis);
 
@@ -8166,7 +8168,7 @@ class CharacterSheetClassUtils {
 				const allOptFeaturesRaw = ctx.page.filterByAllowedSources(ctx.page.getOptionalFeatures?.() || []);
 				const settings = ctx.state.getSettings?.() || {};
 				const showAll = !!settings.showAllOptFeatureVersions;
-				const enableTgtt = !!settings.enableTgtt;
+				const enableTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 				const dedupedOptFeatures = CharacterSheetClassUtils.deduplicateOptFeaturesByEdition(allOptFeaturesRaw, {showAll});
 				const allOptFeatures = CharacterSheetClassUtils.filterOptFeaturesForTgttMetamagic(dedupedOptFeatures, {enableTgtt});
 				const alreadyKnown = (ctx.state.getFeatures?.() || []).filter((/** @type {*} */ f) => f.featureType === "Optional Feature");

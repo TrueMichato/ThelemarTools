@@ -21866,7 +21866,7 @@ class CharacterSheetPage {
 			const spellRarityChecked = modalInner.querySelector("#settings-thelemar-spell-rarity").checked;
 			const exhaustionRules = modalInner.querySelector("#settings-exhaustion-rules").value;
 			const exhaustionIsThelemar = exhaustionRules === "thelemar";
-			const tgttEnabled = (/** @type {*} */ (this._state.getSettings()))?.enableTgtt !== false;
+			const tgttEnabled = this._state.isTgttMasterEnabled();
 			modalInner.querySelector("#settings-thelemar-all").checked = tgttEnabled && carryChecked && encumbranceTiersChecked && jumpingChecked && lingChecked && critsChecked && asiFeatChecked && itemUtilChecked && spellRarityChecked && exhaustionIsThelemar;
 		};
 

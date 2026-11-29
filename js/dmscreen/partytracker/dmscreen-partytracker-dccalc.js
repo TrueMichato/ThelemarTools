@@ -1,5 +1,6 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
+import {isTgttMasterEnabled} from "../../hub/hub-campaign-rules.js";
 import {CRIT_ROLL_CLASS, getCritAdjustment, isCriticalRollsRuleEffective, resolveKeptFace} from "../../rules/rules-critical-rolls.js";
 
 export class PartyTrackerDcCalc {
@@ -26,7 +27,7 @@ export class PartyTrackerDcCalc {
 		const selCheckType = ee`<select class="ve-form-control ve-input-xs" style="width: 90px;" aria-label="Check type">
 			<option value="skill" selected>Skill</option>
 			<option value="save">Save</option>
-			${this._getSettings().enableTgtt ? `<option value="combatDc">Vs Combat DC</option>` : ""}
+			${isTgttMasterEnabled(this._getSettings(), {isMissingMasterOn: true}) ? `<option value="combatDc">Vs Combat DC</option>` : ""}
 		</select>`.onn("change", () => { this._checkType = selCheckType.val(); this._renderSkillSelector(); this._renderResults(); });
 
 		this._wrpSkillSelector = ee`<div class="ve-flex-v-center"></div>`;
@@ -77,7 +78,7 @@ export class PartyTrackerDcCalc {
 		const options = [];
 		if (this._checkType === "skill") {
 			const skills = [...PartyTrackerCharacterSerializer.STANDARD_SKILLS];
-			if (this._getSettings().enableTgtt) skills.push(...PartyTrackerCharacterSerializer.TGTT_SKILLS);
+			if (isTgttMasterEnabled(this._getSettings(), {isMissingMasterOn: true})) skills.push(...PartyTrackerCharacterSerializer.TGTT_SKILLS);
 			for (const skill of skills) {
 				const display = PartyTrackerCharacterSerializer.SKILL_DISPLAY_NAMES[skill];
 				const ability = PartyTrackerCharacterSerializer.SKILL_TO_ABILITY[skill]?.toUpperCase();

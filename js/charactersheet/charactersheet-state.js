@@ -6070,9 +6070,8 @@ class CharacterSheetState {
 	 */
 	_migrateNaturalWeaponFinesse () {
 		if (!Array.isArray(this._data.attacks) || !this._data.attacks.length) return;
-		// Respect the master TGTT toggle: only `false` opts out (undefined defaults ON,
-		// matching the addFeature-time guard `getSettings()?.enableTgtt !== false`).
-		if (this.getSettings()?.enableTgtt === false) return;
+		// Respect the master TGTT toggle: a missing master counts as on (D0-F4).
+		if (!this.isTgttMasterEnabled()) return;
 
 		for (const attack of this._data.attacks) {
 			if (attack?.isNaturalWeapon === true && attack.abilityMod === "str") {
@@ -27915,7 +27914,7 @@ class CharacterSheetState {
 		// (Daemonologist Wizards use the same EI entities as Warlocks).
 		if (this.getClassLevel("Warlock") > 0 || this.getDaemonologistClass()) {
 			this._applyWarlockInvocationEffects(calculations, {
-				tgttEnabled: !!this._data?.settings?.enableTgtt,
+				tgttEnabled: this.isTgttMasterEnabled(),
 			});
 		}
 
@@ -35053,7 +35052,7 @@ class CharacterSheetState {
 	}
 
 	_isGemstoneHostActive (host, descriptor) {
-		if (this._data.settings?.enableTgtt === false || !host?.equipped) return false;
+		if (!this.isTgttMasterEnabled() || !host?.equipped) return false;
 		if (host.item?.requiresAttunement && !host.attuned) return false;
 		if (descriptor?.requiresAttunement && !host.attuned) return false;
 		return true;
@@ -35621,7 +35620,7 @@ class CharacterSheetState {
 	getIounBondPolicy (itemData) {
 		const text = CharacterSheetState._getItemTextForAttunementExemption(itemData);
 		const isIntrinsicBond = /\bioun bond\b/i.test(text);
-		const isTgttExtension = this.getSettings()?.enableTgtt === true
+		const isTgttExtension = this.isTgttMasterEnabled()
 			&& CharacterSheetState.isIounStone(itemData);
 		return {
 			usesBond: isIntrinsicBond || isTgttExtension,
@@ -35714,7 +35713,7 @@ class CharacterSheetState {
 	 */
 	isAttunementExempt (itemData) {
 		if (!itemData) return false;
-		const cacheKey = this.getSettings()?.enableTgtt === true ? "tgtt" : "raw";
+		const cacheKey = this.isTgttMasterEnabled() ? "tgtt" : "raw";
 		const cached = itemData.__attunementExemptByRuleset;
 		if (cached && Object.prototype.hasOwnProperty.call(cached, cacheKey)) return cached[cacheKey];
 
@@ -36872,9 +36871,9 @@ class CharacterSheetState {
 			// The Thelemar house tiers are opt-out: TGTT publishes no tiers, so a table that
 			// wants only the rules-as-written consequence turns them off and keeps just the
 			// over-capacity warning.
-			thresholdRuleId = this._data.settings?.thelemar_encumbranceTiers === false
-				? "capacity-only"
-				: "thelemar-proportional";
+			thresholdRuleId = this.isTgttSubruleEffective("thelemar_encumbranceTiers")
+				? "thelemar-proportional"
+				: "capacity-only";
 		} else thresholdRuleId = "phb-variant";
 
 		let carryMultiplier = this._data.customModifiers.carryCapacityMultiplier || 1;
@@ -37982,18 +37981,23 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Whether a Thelemar (TGTT) subrule applies, via the shared campaign-rules helper. A missing
-	 * master means on (older saves predate the flag). Encumbrance tiers stay opt-out on the
-	 * Sheet: a missing key means on, so only an explicit `false` turns them off.
+	 * Whether the Thelemar (TGTT) master toggle is on, via the shared campaign-rules helper. A
+	 * missing master means on (older saves predate the flag), as on every surface (D0-F4).
+	 * @returns {boolean}
+	 */
+	isTgttMasterEnabled () {
+		return isTgttMasterEnabled(this.getSettings(), {isMissingMasterOn: true});
+	}
+
+	/**
+	 * Whether a Thelemar (TGTT) subrule applies, via the shared campaign-rules helper: the master
+	 * must be on (missing = on) and the sub-rule's own toggle, a missing key taking its
+	 * `TGTT_SUBRULE_MISSING_DEFAULTS` entry (encumbrance tiers opt-out, the rest opt-in).
 	 * @param {string} settingKey A `TGTT_SUBRULE_SETTING_KEYS` entry.
 	 * @returns {boolean}
 	 */
 	isTgttSubruleEffective (settingKey) {
-		const settings = this.getSettings();
-		if (settingKey === "thelemar_encumbranceTiers") {
-			return isTgttMasterEnabled(settings, {isMissingMasterOn: true}) && settings.thelemar_encumbranceTiers !== false;
-		}
-		return isTgttSubruleEffective(settings, settingKey, {isMissingMasterOn: true});
+		return isTgttSubruleEffective(this.getSettings(), settingKey, {isMissingMasterOn: true});
 	}
 
 	setSetting (key, value) {
@@ -44483,7 +44487,7 @@ class CharacterSheetState {
 				// override here where getSettings() is available. Only override the untouched
 				// "str" default — explicit con/dex/spellcasting (or an already-detected finesse)
 				// stay as parsed. combat.js resolves "finesse" -> max(str, dex).
-				if (naturalWeapon.abilityMod === "str" && this.getSettings()?.enableTgtt !== false) {
+				if (naturalWeapon.abilityMod === "str" && this.isTgttMasterEnabled()) {
 					naturalWeapon.abilityMod = "finesse";
 				}
 				// Check if attack already exists

@@ -1583,7 +1583,7 @@ class CharacterSheetInventory {
 		// Empowerment info for base gems (TGTT) — read-only preview since item isn't in inventory yet
 		const itemType = item.type?.split("|")[0];
 		if (itemType === "$G" && !item._isEmpoweredGemstone) {
-			const isTgtt = this._page._state?._data?.settings?.enableTgtt;
+			const isTgtt = !!this._page._state?.isTgttMasterEnabled?.();
 			if (isTgtt && this._page._upgrades) {
 				const gemPowers = this._page._upgrades.getGemstoneUpgrades()
 					.filter(g => g.gemName && g.gemName.toLowerCase() === item.name.toLowerCase());
@@ -5514,7 +5514,7 @@ class CharacterSheetInventory {
 		// Empowerment section for base gems in inventory (TGTT) — show available powers inline
 		const itemType = (itemData || item).type?.split("|")[0];
 		if ((itemType === "$G" || itemType === "gemstone") && !item._isEmpoweredGemstone) {
-			const isTgtt = this._page._state?._data?.settings?.enableTgtt;
+			const isTgtt = !!this._page._state?.isTgttMasterEnabled?.();
 			if (isTgtt && this._page._upgrades) {
 				const gemPowers = this._page._upgrades.getGemstoneUpgrades()
 					.filter(g => g.gemName && g.gemName.toLowerCase() === item.name.toLowerCase());

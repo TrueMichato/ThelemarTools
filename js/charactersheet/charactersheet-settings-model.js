@@ -1,5 +1,5 @@
 import {getCampaignRuleSettingExplanations} from "../hub/hub-campaign-rule-explanation.js";
-import {normalizeExhaustionRulesSetting} from "../hub/hub-campaign-rules.js";
+import {getTgttSubruleSetting, isTgttMasterEnabled, normalizeExhaustionRulesSetting} from "../hub/hub-campaign-rules.js";
 import {getEffectiveExhaustionSystem} from "../rules/rules-exhaustion.js";
 
 const EXHAUSTION_RULE_LABELS = Object.freeze({
@@ -18,9 +18,10 @@ function getRuleValueLabel (settingKey, value) {
 }
 
 /**
- * Read model for the Sheet settings modal's rule controls. Values mirror what the Sheet's gates
- * read: a missing sub-toggle is off (gates use truthiness), while a missing master or encumbrance
- * tiers key is on (both are opt-out on the Sheet). When a campaign overlay governs a setting,
+ * Read model for the Sheet's rule controls (settings modal and play-mode drawer). Values come from
+ * the shared TGTT gate helpers, so they mirror what every surface plays: a missing master is on,
+ * and a missing sub-toggle takes its `TGTT_SUBRULE_MISSING_DEFAULTS` entry (encumbrance tiers on,
+ * the rest off). Sub-toggles show their configured value, not the master-gated effective value. When a campaign overlay governs a setting,
  * the control is marked managed and `campaignRules` explains the effective value, the configured
  * value when they differ, and why. Pure: never writes to `settings`.
  *
@@ -33,13 +34,13 @@ export function getSheetRuleSettingsModel ({settings, rulesVersion = null, manag
 	const s = settings || {};
 	const managed = new Set(managedSettingKeys);
 	const values = {
-		enableTgtt: s.enableTgtt !== false,
+		enableTgtt: isTgttMasterEnabled(s, {isMissingMasterOn: true}),
 		exhaustionRules: getEffectiveExhaustionSystem(s),
-		thelemar_carryWeight: !!s.thelemar_carryWeight,
-		thelemar_encumbranceTiers: s.thelemar_encumbranceTiers !== false,
-		thelemar_jumping: !!s.thelemar_jumping,
-		thelemar_linguisticsBonus: !!s.thelemar_linguisticsBonus,
-		thelemar_criticalRolls: !!s.thelemar_criticalRolls,
+		thelemar_carryWeight: getTgttSubruleSetting(s, "thelemar_carryWeight"),
+		thelemar_encumbranceTiers: getTgttSubruleSetting(s, "thelemar_encumbranceTiers"),
+		thelemar_jumping: getTgttSubruleSetting(s, "thelemar_jumping"),
+		thelemar_linguisticsBonus: getTgttSubruleSetting(s, "thelemar_linguisticsBonus"),
+		thelemar_criticalRolls: getTgttSubruleSetting(s, "thelemar_criticalRolls"),
 	};
 	const controls = Object.fromEntries(Object.entries(values)
 		.map(([key, value]) => [key, {value, isManaged: managed.has(key)}]));

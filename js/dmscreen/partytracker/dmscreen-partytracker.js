@@ -6,7 +6,7 @@ import {PartyTrackerDcCalc} from "./dmscreen-partytracker-dccalc.js";
 import {PartyTrackerImporter} from "./dmscreen-partytracker-import.js";
 import {getCampaignSettingsOverlayFromRulesVersion} from "../../hub/hub-campaign-rule-evaluator.js";
 import {getCampaignRuleSettingExplanations} from "../../hub/hub-campaign-rule-explanation.js";
-import {normalizeExhaustionRulesSetting} from "../../hub/hub-campaign-rules.js";
+import {getTgttSubruleSetting, isTgttMasterEnabled, normalizeExhaustionRulesSetting} from "../../hub/hub-campaign-rules.js";
 
 // Ordered for the select; the stored value is the catalog value (`2014`, not the old `standard`).
 const EXHAUSTION_RULE_OPTIONS = Object.freeze([
@@ -123,7 +123,7 @@ class PartyTrackerRoot {
 		eleParent.empty();
 
 		const settings = this._settings;
-		const enableTgtt = () => settings.enableTgtt;
+		const enableTgtt = () => isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 
 		/* ----- Header ----- */
 		const isHubCampaign = !!this._hubCampaignStatus;
@@ -283,7 +283,7 @@ class PartyTrackerRoot {
 				this._board.fireBoardEvent({type: "partyTrackerUpdate"});
 			},
 			onRemove: null,
-			enableTgtt: () => this._settings.enableTgtt,
+			enableTgtt: () => isTgttMasterEnabled(this._settings, {isMissingMasterOn: true}),
 			isReadOnly,
 		});
 		if (isReadOnly) {
@@ -602,8 +602,8 @@ class PartyTrackerRoot {
 
 		model.localControls = {
 			isDisabled: rulesState === "unavailable",
-			enableTgtt: !!this._settings.enableTgtt,
-			subrules: LOCAL_TGTT_SUBRULE_CONTROLS.map(([key, label]) => ({key, label, checked: !!this._settings[key]})),
+			enableTgtt: isTgttMasterEnabled(this._settings, {isMissingMasterOn: true}),
+			subrules: LOCAL_TGTT_SUBRULE_CONTROLS.map(([key, label]) => ({key, label, checked: getTgttSubruleSetting(this._settings, key)})),
 			exhaustion: {
 				value: normalizeExhaustionRulesSetting(this._settings.exhaustionRules),
 				options: EXHAUSTION_RULE_OPTIONS.map(option => ({...option})),
@@ -644,10 +644,10 @@ class PartyTrackerRoot {
 
 		const renderTgttSubToggles = () => {
 			wrpTgtt.empty();
-			if (!this._settings.enableTgtt) return;
+			if (!isTgttMasterEnabled(this._settings, {isMissingMasterOn: true})) return;
 
 			for (const {key, label} of subrules) {
-				const cbx = ee`<input type="checkbox" ${this._settings[key] ? "checked" : ""} ${attrDisabled} aria-label="${label}">`
+				const cbx = ee`<input type="checkbox" ${getTgttSubruleSetting(this._settings, key) ? "checked" : ""} ${attrDisabled} aria-label="${label}">`
 					.onn("change", () => {
 						this._settings[key] = cbx.prop("checked");
 						this._refreshAll();
@@ -664,7 +664,7 @@ class PartyTrackerRoot {
 		};
 
 		/* TGTT Master Toggle */
-		const cbxTgtt = ee`<input type="checkbox" ${this._settings.enableTgtt ? "checked" : ""} ${attrDisabled} aria-label="Enable Thelemar homebrew rules">`
+		const cbxTgtt = ee`<input type="checkbox" ${isTgttMasterEnabled(this._settings, {isMissingMasterOn: true}) ? "checked" : ""} ${attrDisabled} aria-label="Enable Thelemar homebrew rules">`
 			.onn("change", () => {
 				this._settings.enableTgtt = cbxTgtt.prop("checked");
 				renderTgttSubToggles();

@@ -5,6 +5,7 @@
 
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CharacterSheetPowerPicker} from "./charactersheet-power-picker.js";
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
 
 // Project globals — destructured from globalThis so the TypeScript checkJs
 // language service has typed names to reference. Zero runtime impact.
@@ -2945,7 +2946,7 @@ class CharacterSheetLevelUp {
 		const allOptFeaturesRaw = this._page.filterByAllowedSources(this._page.getOptionalFeatures() || []);
 		const settingsObj = this._state.getSettings() || {};
 		const showAllSetting = settingsObj.showAllOptFeatureVersions || false;
-		const enableTgtt = !!settingsObj.enableTgtt;
+		const enableTgtt = isTgttMasterEnabled(settingsObj, {isMissingMasterOn: true});
 		const classSource = classData?.source || null;
 		let showAll = showAllSetting;
 		let allOptFeatures = CharacterSheetClassUtils.filterOptFeaturesForTgttMetamagic(
@@ -5382,7 +5383,7 @@ class CharacterSheetLevelUp {
 		const sourceFilteredClasses = this._page.filterByAllowedSources(this._page.getClasses());
 		const classes = CharacterSheetClassUtils.dedupeClassesBySourcePreference(sourceFilteredClasses, {
 			existingClasses: currentClasses,
-			enableTgtt: !!settings.enableTgtt,
+			enableTgtt: isTgttMasterEnabled(settings, {isMissingMasterOn: true}),
 		});
 
 		// Filter out classes character already has

@@ -52,10 +52,24 @@ export const TGTT_SUBRULE_SETTING_KEYS = Object.freeze([
 export const EXHAUSTION_RULE_SYSTEMS = Object.freeze(["thelemar", "2024", "2014"]);
 
 /**
- * Whether the TGTT master toggle is on. A missing master has historically meant different things:
- * the Character Sheet treats it as on (`enableTgtt !== false`) and the Party Tracker as off (its
- * workspace default is `et: false`). Callers state their default; campaign overlays always carry
- * an explicit boolean, so both surfaces agree whenever a campaign is active.
+ * What a settings object that LACKS a TGTT sub-rule key plays as (D0-F4). This is the gate default,
+ * not the new-object default: new campaigns (`DEFAULT_CAMPAIGN_SETTINGS`), new characters and new
+ * Party Tracker workspaces all write every key explicitly. Encumbrance tiers are opt-out (a missing
+ * key means on); the other sub-rules are opt-in (a missing key means off). These are the values the
+ * Character Sheet — the authority the server projection runs — has always played.
+ */
+export const TGTT_SUBRULE_MISSING_DEFAULTS = Object.freeze({
+	thelemar_carryWeight: false,
+	thelemar_encumbranceTiers: true,
+	thelemar_jumping: false,
+	thelemar_linguisticsBonus: false,
+	thelemar_criticalRolls: false,
+});
+
+/**
+ * Whether the TGTT master toggle is on. Every gate passes `isMissingMasterOn: true`: a missing master
+ * (`enableTgtt` undefined/null) counts as on everywhere (D0-F4). The parameter default stays `false`
+ * so the decision is visible at each call site; campaign overlays always carry an explicit boolean.
  */
 export function isTgttMasterEnabled (settings, {isMissingMasterOn = false} = {}) {
 	const value = settings?.enableTgtt;
@@ -63,10 +77,22 @@ export function isTgttMasterEnabled (settings, {isMissingMasterOn = false} = {})
 	return !!value;
 }
 
-/** Whether a TGTT subrule is in effect: its own toggle and the master toggle must both be on. */
+/**
+ * A sub-rule's configured value, ignoring the master: the stored value, or its
+ * `TGTT_SUBRULE_MISSING_DEFAULTS` entry when the key is missing. Settings editors show this.
+ * @returns {boolean} `false` for a key that is not a TGTT sub-rule.
+ */
+export function getTgttSubruleSetting (settings, settingKey) {
+	if (!TGTT_SUBRULE_SETTING_KEYS.includes(settingKey)) return false;
+	const value = settings?.[settingKey];
+	if (value == null) return TGTT_SUBRULE_MISSING_DEFAULTS[settingKey];
+	return !!value;
+}
+
+/** Whether a TGTT subrule is in effect: its own (defaulted) toggle and the master toggle must both be on. */
 export function isTgttSubruleEffective (settings, settingKey, {isMissingMasterOn = false} = {}) {
 	if (!TGTT_SUBRULE_SETTING_KEYS.includes(settingKey)) return false;
-	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && !!settings?.[settingKey];
+	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && getTgttSubruleSetting(settings, settingKey);
 }
 
 /**

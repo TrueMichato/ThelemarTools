@@ -1,4 +1,5 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
+import {getTgttSubruleSetting, isTgttMasterEnabled, isTgttSubruleEffective} from "../../hub/hub-campaign-rules.js";
 import {getCarryProfile, getCarryStatus} from "../../hub/hub-carry-contract.js";
 import {computeJumpDistances, formatJumpBreakdown} from "../../rules/rules-jumping.js";
 import {countLinguisticsLanguages, isLinguisticsRuleEffective} from "../../rules/rules-linguistics.js";
@@ -105,12 +106,12 @@ export class PartyTrackerCharacter {
 	 * @returns {object} A frozen carry profile.
 	 */
 	getCarryProfile () {
-		const isThelemar = !!(this._settings?.enableTgtt && this._settings?.thelemar_carryWeight);
+		const isThelemar = isTgttSubruleEffective(this._settings, "thelemar_carryWeight", {isMissingMasterOn: true});
 		const strengthScore = this._data.abilities?.str ?? 10;
 		return getCarryProfile({
 			rule: isThelemar ? "thelemar" : "standard",
 			thresholdRuleId: isThelemar
-				? (this._settings?.thelemar_encumbranceTiers === false ? "capacity-only" : "thelemar-proportional")
+				? (getTgttSubruleSetting(this._settings, "thelemar_encumbranceTiers") ? "thelemar-proportional" : "capacity-only")
 				: "phb-variant",
 			sourceValue: isThelemar ? this.getPassiveScore("might") : strengthScore,
 			// The PHB variant tiers key off the Strength SCORE even under the Thelemar
@@ -189,7 +190,7 @@ export class PartyTrackerCharacter {
 	 * tracker displays (overrides and flat bonuses included).
 	 */
 	getJumpDistances () {
-		const isThelemar = !!(this._settings?.enableTgtt && this._settings?.thelemar_jumping);
+		const isThelemar = isTgttSubruleEffective(this._settings, "thelemar_jumping", {isMissingMasterOn: true});
 		return computeJumpDistances({
 			isThelemar,
 			strScore: this._data.abilities?.str ?? 10,
@@ -199,7 +200,7 @@ export class PartyTrackerCharacter {
 	}
 
 	getCombatMethodDc () {
-		if (!this._settings?.enableTgtt) return null;
+		if (!isTgttMasterEnabled(this._settings, {isMissingMasterOn: true})) return null;
 		if (this._data.overrides?.combatMethodDc != null) return this._data.overrides.combatMethodDc;
 		const strMod = this.getAbilityMod("str");
 		const dexMod = this.getAbilityMod("dex");
@@ -207,7 +208,7 @@ export class PartyTrackerCharacter {
 	}
 
 	getStaminaMax () {
-		if (!this._settings?.enableTgtt) return 0;
+		if (!isTgttMasterEnabled(this._settings, {isMissingMasterOn: true})) return 0;
 		return 2 * this.getProficiencyBonus();
 	}
 
@@ -1060,7 +1061,7 @@ export class PartyTrackerCharacter {
 		if (!ents?.length) return null;
 		if (ents.length === 1) return ents[0];
 
-		const useTgtt = this._settings?.enableTgtt;
+		const useTgtt = isTgttMasterEnabled(this._settings, {isMissingMasterOn: true});
 		let best = ents[0];
 		let bestPri = -1;
 		for (const ent of ents) {
