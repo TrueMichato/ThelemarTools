@@ -58,7 +58,9 @@ It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated 
    Hub isolated instead of starting B.
 3. **Keep the stash self-service flag off for r15.** Leave `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`
    unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
-   catalog-2 rules version, which is another point of no return.
+   catalog-2 rules version, which is another point of no return. r15's `compose.hub.yml` does not pass the flag
+   through, so it stays off in r15 and r15.2 whatever `.env.hub` says. r16 passes it through (default `false`);
+   see [operations](operations.md#party-stash-self-service-withdraw-switch).
 
 Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)
 and the [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).

@@ -304,7 +304,10 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
   are peer targeting Off (HTTP 400), and after a Group 1 cast automated recovery keeps the Hub isolated.
   Group 1 spells go live on deploy in already-enrolled campaigns, so this point can arrive soon after promotion.
 - **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
-  stash self-service withdrawals On, which is another point of no return.
+  stash self-service withdrawals On, which is another point of no return. r15's and r15.2's `compose.hub.yml`
+  does not pass it through, so it is off there whatever `.env.hub` says. r16 is the first release that passes it
+  (default `false`). Enabling it after an r16-or-later deployment is a separate approved decision; follow
+  [operations](../operations.md#party-stash-self-service-withdraw-switch).
 
 Before any rollback from r15, run the
 [pre-rollback data-history fence](rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
