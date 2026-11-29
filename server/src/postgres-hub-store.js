@@ -2915,6 +2915,44 @@ export class PostgresHubStore {
 		}
 	}
 
+	// Multi-character writers row-lock characters in id order, so a reader that row-locks several characters must
+	// too: locking them in join, plan, or page order inverts that order and can deadlock (SQLSTATE 40P01).
+	async _pLockCharactersForShare ({client, characterIds}) {
+		const ids = [...new Set(characterIds.filter(Boolean))];
+		if (!ids.length) return new Map();
+		const result = await client.query(`
+			SELECT id, to_jsonb(character.*) AS current_character
+			FROM hub.characters character
+			WHERE id = ANY($1::uuid[])
+			ORDER BY id
+			FOR SHARE
+		`, [ids]);
+		return new Map(result.rows.map(row => [row.id, row.current_character]));
+	}
+
+	// Each operation's targets lock in id order, but a page of operations does not; lock the whole page up front.
+	async _pLockMultiTargetCharactersForShare ({client, operationIds}) {
+		if (!operationIds.length) return;
+		const result = await client.query(`
+			SELECT DISTINCT target_character_id
+			FROM hub.semantic_operation_targets
+			WHERE operation_id = ANY($1::uuid[])
+		`, [operationIds]);
+		await this._pLockCharactersForShare({client, characterIds: result.rows.map(row => row.target_character_id)});
+	}
+
+	async _pLockCharactersForUpdate ({client, campaignId, characterIds}) {
+		const ids = [...new Set(characterIds.filter(Boolean))];
+		if (!ids.length) return;
+		await client.query(`
+			SELECT id
+			FROM hub.characters
+			WHERE campaign_id = $1 AND id = ANY($2::uuid[])
+			ORDER BY id
+			FOR UPDATE
+		`, [campaignId, ids]);
+	}
+
 	async _pAppendEvent ({client, eventId = crypto.randomUUID(), campaignId, actorAccountId, type, aggregateType, aggregateId, aggregateRevision = null, visibility = "all_members", visibleAccountIds = null, payload = {}}) {
 		const sequenceResult = await client.query(`
 			UPDATE hub.campaigns
@@ -5114,8 +5152,17 @@ export class PostgresHubStore {
 				.filter(row => row.event_type?.startsWith("character.multi_operation."))
 				.map(row => row.payload?.invitationId)
 				.filter(Boolean))];
-			const multiTargetOwners = invitationIds.length
-				? (await client.query(`
+			let multiTargetOwners = [];
+			if (invitationIds.length) {
+				// This read holds no campaign lock, so it share-locks the target characters in id order before the
+				// join; the join's later snapshot then reads the locked current state.
+				const targetCharacterIds = (await client.query(`
+					SELECT DISTINCT target_character_id
+					FROM hub.semantic_operation_targets
+					WHERE invitation_id = ANY($1::uuid[])
+				`, [invitationIds])).rows.map(row => row.target_character_id);
+				await this._pLockCharactersForShare({client, characterIds: targetCharacterIds});
+				multiTargetOwners = (await client.query(`
 					SELECT
 						target.*,
 						target.target_owner_account_id_at_proposal,
@@ -5128,9 +5175,8 @@ export class PostgresHubStore {
 					JOIN hub.semantic_operations operation ON operation.id = target.operation_id
 					JOIN hub.characters character ON character.id = target.target_character_id
 					WHERE target.invitation_id = ANY($1::uuid[])
-					FOR SHARE OF character
-				`, [invitationIds])).rows
-				: [];
+				`, [invitationIds])).rows;
+			}
 			const multiTargetViewerContextByInvitationId = new Map(multiTargetOwners.map(row => [
 				row.invitation_id,
 				{
@@ -8270,7 +8316,6 @@ export class PostgresHubStore {
 					)
 				ORDER BY target.collection_closes_at, target.operation_id, target.target_character_id
 				LIMIT $7
-				FOR SHARE OF character
 			`, [
 					campaignId,
 					["dm", "co_dm"].includes(membership.role),
@@ -8368,7 +8413,6 @@ export class PostgresHubStore {
 					target.operation_id,
 					target.target_character_id
 				LIMIT $9
-				FOR SHARE OF character
 			`, [
 					campaignId,
 					["dm", "co_dm"].includes(membership.role),
@@ -8380,7 +8424,15 @@ export class PostgresHubStore {
 					after?.[3] || null,
 					pageLimit + 1,
 				]);
-			const rows = result.rows.slice(0, pageLimit);
+			// The page is ordered by deadline or recency, so lock its characters separately in id order.
+			const currentCharactersById = await this._pLockCharactersForShare({
+				client,
+				characterIds: result.rows.slice(0, pageLimit).map(row => row.target_character_id),
+			});
+			const rows = result.rows.slice(0, pageLimit).map(row => ({
+				...row,
+				current_character: currentCharactersById.get(row.target_character_id) ?? null,
+			}));
 			const response = {
 				invitations: rows.map(row => {
 					const target = {
@@ -8494,6 +8546,7 @@ export class PostgresHubStore {
 				pageLimit + 1,
 			]);
 			const rows = result.rows.slice(0, pageLimit);
+			await this._pLockMultiTargetCharactersForShare({client, operationIds: rows.map(row => row.id)});
 			const operations = [];
 			for (const row of rows) {
 				const operation = this._getSemanticOperation(row);
@@ -9665,6 +9718,7 @@ export class PostgresHubStore {
 				WHERE c.campaign_id = $1
 					AND c.id = ANY($2::uuid[])
 					AND c.status = 'active'
+				ORDER BY c.id
 				FOR UPDATE OF c
 			`, [campaignId, request.targetCharacterIds]) : {rowCount: 0, rows: []};
 			if (targetResult.rowCount !== (request.targetCharacterIds?.length || 0)) {
@@ -10914,6 +10968,11 @@ export class PostgresHubStore {
 				throw new HubStoreError("TRANSFER_TARGET_INVALID", `Choose a different transfer destination.`, {status: 400});
 			}
 			await this._pLockInventoryParticipants({client, ids: [sourceId, targetId]});
+			await this._pLockCharactersForUpdate({
+				client,
+				campaignId,
+				characterIds: [sourceKind === "character" && sourceId, targetKind === "character" && targetId],
+			});
 			const source = await this._pGetTransferContainer({client, campaignId, kind: sourceKind, id: sourceId, actorAccountId: accountId});
 			const target = await this._pGetTransferContainer({client, campaignId, kind: targetKind, id: targetId, actorAccountId: accountId});
 			if (targetKind === "character") {
@@ -11076,6 +11135,14 @@ export class PostgresHubStore {
 			const transferResult = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved') FOR UPDATE`, [campaignId, transferId]);
 			if (!transferResult.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 			const transfer = this._getTransfer(transferResult.rows[0]);
+			await this._pLockCharactersForUpdate({
+				client,
+				campaignId,
+				characterIds: [
+					transfer.sourceKind === "character" && transfer.sourceId,
+					transfer.targetKind === "character" && transfer.targetId,
+				],
+			});
 			const target = await this._pGetTransferContainer({client, campaignId, kind: transfer.targetKind, id: transfer.targetId, actorAccountId: accountId});
 			const isActorCancelling = decision === "reject" && transfer.actorAccountId === accountId;
 			const isDm = ["dm", "co_dm"].includes(membership.role);
@@ -11794,6 +11861,7 @@ export class PostgresHubStore {
 						)
 					ORDER BY operation.created_at, operation.id
 				`, [accountId]);
+				await this._pLockMultiTargetCharactersForShare({client, operationIds: parentResult.rows.map(row => row.id)});
 				const records = [];
 				for (const row of parentResult.rows) {
 					const operation = this._getSemanticOperation(row);
