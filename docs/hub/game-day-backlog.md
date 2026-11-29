@@ -50,7 +50,8 @@ identifiers, provider subjects, tokens, or private evidence into Git.
   provider-label consent (ADR 0022, migration `0015`) were first merged onto the r13 line on a local branch
   (2026-11-27) and are now merged onto the r18 integration line over the r15.2 base. Migration `0015` is
   proposed, unapplied, unpublished and undeployed, with `previousAppCompatible: false`; the work targets r18
-  (protocol 7, with migration `0016` to follow).
+  (protocol 7). ADR 0023 named-modifier operations and migration `0016` are now merged on that line too,
+  likewise unapplied and undeployed.
 - **R11b physical retest:** browser service worker matched r11b; initial owner and DM campaign views agreed
   on the same character ID and revision, and the Local copy was clearly separate. Campaign -> Local ->
   **Return to campaign character** reached the same canonical ID but advanced its revision with no user edit.

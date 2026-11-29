@@ -151,7 +151,10 @@ deployed ledger is `0001`-`0014` (protocol 6); migration `0015` is proposed, una
 with `previousAppCompatible: false`.
 The disease-marker and provider-label consent work (with the source-only witnessed E recovery tooling) is now
 also merged onto the r18 integration line over the r15.2 base (protocol 6, ledger `0001`-`0014`); it remains
-untagged and undeployed and targets r18 (protocol 7, with migration `0016` to follow).
+untagged and undeployed and targets r18. ADR 0023 typed named-modifier operations (protocol 7,
+`character.named_modifier_actions.v2`, migration `0016`, disease/spell effect groups and `hp.temp_grant`) are
+now merged onto the same r18 integration line; `0016` is likewise proposed, unapplied and undeployed, and a
+qualified protocol-7/`0016` fallback is still required before release.
 No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
 Prior-application/schema compatibility and operator evidence remain separate gates.
 
