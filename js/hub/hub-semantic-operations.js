@@ -734,6 +734,15 @@ export function getExhaustionCapForSettings (settings) {
 	return normalizeExhaustionRulesSetting(settings?.exhaustionRules ?? "2024") === "thelemar" ? 10 : 6;
 }
 
+// Single seam for exhaustion.adjust; swap for the shared rules-authority clamp helper at integration.
+export function adjustExhaustionForSettings (settings, current, delta) {
+	const cap = getExhaustionCapForSettings(settings);
+	if (!Number.isInteger(current) || current < 0 || current > cap) {
+		throw new HubStoreError("OPERATION_STATE_INVALID", `Exhaustion state is unavailable.`, {status: 409});
+	}
+	return Math.min(cap, Math.max(0, current + delta));
+}
+
 function getCounterPool (pool, label) {
 	const current = pool?.current;
 	const max = pool?.max;
@@ -807,12 +816,8 @@ export function applySemanticOperationWithResult ({data, operation}) {
 			if (out.inspiration !== normalized.arguments.value) out.inspiration = normalized.arguments.value;
 			break;
 		case "exhaustion.adjust": {
-			const cap = getExhaustionCapForSettings(out.settings);
 			const current = out.exhaustion ?? 0;
-			if (!Number.isInteger(current) || current < 0 || current > cap) {
-				throw new HubStoreError("OPERATION_STATE_INVALID", `Exhaustion state is unavailable.`, {status: 409});
-			}
-			const next = Math.min(cap, Math.max(0, current + normalized.arguments.delta));
+			const next = adjustExhaustionForSettings(out.settings, current, normalized.arguments.delta);
 			if (next !== current) out.exhaustion = next;
 			break;
 		}

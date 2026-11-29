@@ -596,8 +596,8 @@ const MUTATIONS = [
 	{
 		name: "counter-exhaustion-clamp-removed",
 		file: "js/hub/hub-semantic-operations.js",
-		from: "const next = Math.min(cap, Math.max(0, current + normalized.arguments.delta));",
-		to: "const next = current + normalized.arguments.delta;",
+		from: "return Math.min(cap, Math.max(0, current + delta));",
+		to: "return current + delta;",
 		test: "test/jest/hub/HubCounterPackOperations.test.js",
 		pattern: "adjusts exhaustion within",
 	},

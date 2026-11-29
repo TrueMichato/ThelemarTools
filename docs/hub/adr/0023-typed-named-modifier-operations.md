@@ -196,7 +196,9 @@ normalizer on the raw body, so schema coercion cannot turn `"true"` or `"5"` int
 value to the 2014/2024 cap. Thelemar gives 10; anything else, including the Sheet's `"2024"` default, gives 6.
 This mirrors the Sheet's `getMaxExhaustion`. The campaign rules overlay is not persisted into the document, so a
 campaign whose Thelemar exhaustion rule exists only in the overlay gets cap 6 on the server and cap 10 on the
-overlaid Sheet. The D4-EXHAUSTION lane owns that rule-gate alignment; this slice does not change it.
+overlaid Sheet. The D4-EXHAUSTION lane owns that rule-gate alignment; this slice does not change it. The
+applier validates and clamps through one call, `adjustExhaustionForSettings(settings, current, delta)`, so the
+shared rules-authority cap/clamp helper (Wave D) can replace it at integration without touching the applier.
 
 ## Protocol and read compatibility
 
