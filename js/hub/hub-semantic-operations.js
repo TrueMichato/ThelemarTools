@@ -2,7 +2,7 @@ import {HubStoreError} from "./hub-store-error.js";
 import {getHealedHp, resolveApplicableMaxHp} from "./hub-semantic-hp.js";
 import {stripCarryAuthority} from "./hub-carry-authority.js";
 import {expandEffectGroup, getStableEffectJson, resolveEffectGroup} from "./hub-effect-groups.js";
-import {normalizeExhaustionRulesSetting} from "./hub-campaign-rules.js";
+import {clampExhaustionLevel} from "../rules/rules-exhaustion.js";
 import {normalizeCounterResourceBinding, resolveCounterResource, setCounterResourceCurrent} from "./hub-source-costs.js";
 
 // The pure, versioned semantic-operation catalog from ADR 0012. Shared verbatim between the Hub server
@@ -726,21 +726,16 @@ function getApplicableMaxHp (hp) {
 }
 
 /**
- * The exhaustion cap the document's own rules setting allows: Thelemar 10, otherwise 6 (2014/2024 and the Sheet's
- * "2024" default). Mirrors the Sheet's `getMaxExhaustion`. Only document settings are read; the campaign rules
- * overlay is not persisted into the document, so a campaign-level Thelemar choice is not visible here.
+ * exhaustion.adjust through the shared exhaustion rules (`js/rules/rules-exhaustion.js`): the cap is the effective
+ * system's death level, so Thelemar gives 10 only while the TGTT master is on (a missing master counts as on) and
+ * anything else gives 6. A stored level above the cap reads as the cap, exactly as every other surface reads it.
+ * State that is not a non-negative integer fails closed.
  */
-export function getExhaustionCapForSettings (settings) {
-	return normalizeExhaustionRulesSetting(settings?.exhaustionRules ?? "2024") === "thelemar" ? 10 : 6;
-}
-
-// Single seam for exhaustion.adjust; swap for the shared rules-authority clamp helper at integration.
 export function adjustExhaustionForSettings (settings, current, delta) {
-	const cap = getExhaustionCapForSettings(settings);
 	if (!Number.isInteger(current) || current < 0) {
 		throw new HubStoreError("OPERATION_STATE_INVALID", `Exhaustion state is unavailable.`, {status: 409});
 	}
-	return Math.min(cap, Math.max(0, Math.min(cap, current) + delta));
+	return clampExhaustionLevel(clampExhaustionLevel(current, settings) + delta, settings);
 }
 
 function getCounterPool (pool, label) {

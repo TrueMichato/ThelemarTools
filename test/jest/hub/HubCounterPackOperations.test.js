@@ -204,6 +204,15 @@ describe("counter-pack appliers", () => {
 		expect(apply(makeCounterData({exhaustion: 8}), "exhaustion.adjust", {delta: 1})).toMatchObject({changed: true, data: {exhaustion: 6}});
 	});
 
+	it("caps Thelemar exhaustion at 6 when the TGTT master is explicitly off", () => {
+		const adjust = (settings, exhaustion, delta) => apply(makeCounterData({exhaustion, settings}), "exhaustion.adjust", {delta}).data.exhaustion;
+		expect(adjust({exhaustionRules: "thelemar", enableTgtt: false}, 5, 3)).toBe(6);
+		expect(adjust({exhaustionRules: "thelemar", enableTgtt: false}, 9, -1)).toBe(5);
+		// A missing master counts as on, an explicit one is honoured.
+		expect(adjust({exhaustionRules: "thelemar"}, 5, 3)).toBe(8);
+		expect(adjust({exhaustionRules: "thelemar", enableTgtt: true}, 5, 10)).toBe(10);
+	});
+
 	it("accepts a Thelemar level above the 2024 cap", () => {
 		expect(apply(makeCounterData({exhaustion: 9, settings: {exhaustionRules: "thelemar"}}), "exhaustion.adjust", {delta: -1}).data.exhaustion).toBe(8);
 	});
