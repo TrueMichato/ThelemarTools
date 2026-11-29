@@ -66,6 +66,7 @@ import {
 	pGetCampaignContentEnforcement,
 } from "./campaign-content-policy.js";
 import {
+	assertCampaignRuleGovernedWriteFence,
 	assertCampaignRuleWriteFence,
 	prepareCampaignTransitionData,
 } from "./campaign-rule-authority.js";
@@ -2810,6 +2811,7 @@ export class MemoryHubStore {
 			? this._rulesVersions.get(campaign.activeRulesVersionId)
 			: null;
 		if (data?.carry) assertCampaignRuleWriteFence({rulesVersion, data, protocolVersion});
+		assertCampaignRuleGovernedWriteFence({rulesVersion, before: character.data, after: data, rulesVersionId, protocolVersion});
 		validateCloudCharacterData(data);
 		if (enforcement) {
 			assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});

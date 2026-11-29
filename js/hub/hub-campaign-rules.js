@@ -160,7 +160,7 @@ const SURFACES_TGTT_ADVISORY = Object.freeze({
 	quickBuild: "planned",
 	respec: "planned",
 	contentFilter: "planned",
-	characterWrite: "planned",
+	characterWrite: "implemented",
 	hubAdmin: "implemented",
 });
 
@@ -171,7 +171,7 @@ const SURFACES_TGTT_MASTER = Object.freeze({
 	quickBuild: "implemented",
 	respec: "implemented",
 	contentFilter: "implemented",
-	characterWrite: "planned",
+	characterWrite: "implemented",
 	hubAdmin: "implemented",
 });
 
@@ -303,7 +303,7 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		applicability: {editions: ["2014", "2024"], scope: "campaign"},
 		title: "Exhaustion system",
 		summary: "Choose the exhaustion model shown by campaign character tools.",
-		details: "This setting projects to the existing Character Sheet exhaustion setting. It does not validate character writes on the server.",
+		details: "This setting projects to the existing Character Sheet exhaustion setting. Campaign character writes that change it or the exhaustion level must name the active policy identity; the server does not range-check the level, which every surface clamps to this system's maximum.",
 		lifecycle: "implemented_advisory",
 		supportLabel: "Advisory",
 		isSelectable: true,
@@ -389,7 +389,7 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		applicability: {editions: ["2014", "2024"], scope: "campaign"},
 		title: "Linguistics bonus",
 		summary: "Use the established Thelemar Linguistics bonus setting.",
-		details: "The Character Sheet already reads this setting, and Hub peer projections derive Linguistics under the campaign value. Server-side character enforcement is not included.",
+		details: "The Character Sheet already reads this setting, and Hub peer projections derive Linguistics under the campaign value. Campaign character writes that change it, languages, or the rule-created Linguistics skill must name the active policy identity.",
 		lifecycle: "implemented_advisory",
 		supportLabel: "Advisory",
 		isSelectable: true,

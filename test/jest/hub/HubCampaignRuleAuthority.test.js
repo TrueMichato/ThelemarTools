@@ -7,7 +7,7 @@ import {
 	assertCampaignRuleWriteFence,
 	prepareCampaignTransitionData,
 } from "../../../server/src/campaign-rule-authority.js";
-import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
+import {CAMPAIGN_RULES_CATALOG, createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {getPublicCampaignRulesVersion} from "../../../server/src/campaign-content.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {
@@ -471,6 +471,12 @@ describe("campaign rule governed character-write fence (D0-F9)", () => {
 			},
 		});
 		expect(summary).toEqual(EXPECTED_GOVERNED_WRITE_FENCE_SUMMARY);
+	});
+
+	it("labels the character-write surface implemented for every rule whose setting the fence governs", () => {
+		const fenced = ["tgtt.enabled", "rules.exhaustion.system", "tgtt.jumping", "tgtt.linguistics-bonus", "tgtt.critical-rolls"];
+		expect(CAMPAIGN_RULES_CATALOG.filter(rule => fenced.includes(rule.id)).map(rule => [rule.id, rule.implementationStatus.characterWrite]))
+			.toEqual(fenced.map(id => [id, "implemented"]));
 	});
 
 	it("uses the same governed fence in memory and PostgreSQL patch transactions", () => {
