@@ -191,17 +191,33 @@ workflows and boundary cases, pinned campaign configuration, exact tag/tree/imag
   fixed eight contracts and four effect ids;
 - the contract carries `rulesPolicyHistory` with exactly `catalogVersions` (equal, in order, to the source's
   `SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS`), `catalog2Rules` (the source's catalog-2 rule ids in
-  `RULE_MIN_CATALOG_VERSION` order), boolean `legacyPeerTargetingKey` (`true` only when the source declares the
-  legacy `peerTargeting` key), `workflows` with `activeCatalog2Context`, `historicalCatalog2Read`,
-  `stashWithdrawReplay` and `peerTargetingOffEnforced` all `true`, and `switchStatesQualified` with sorted,
-  duplicate-free boolean lists `rulesPolicy` and `stashSelfServiceWithdraw`. The stash list must contain `false`
-  (`[false]` or `[false, true]`), because the fallback must be startable with self-service withdrawals off.
+  `RULE_MIN_CATALOG_VERSION` order), boolean `legacyPeerTargetingKey` (exactly `true` when the source declares
+  `CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting"` and exactly `false` when it does not — either mismatch is
+  refused), `workflows` with exactly `activeCatalog2Context`, `historicalCatalog2Read`, `stashWithdrawReplay` and
+  `peerTargetingOffEnforced`, each literally `true`, and `switchStatesQualified` equal to exactly
+  `{"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}`. Any other value — a stash list of only
+  `[false]`, a rules list containing `false`, a missing or extra switch — is refused: C must be qualified with the
+  rules policy on and the stash switch both off and on. Extra or missing keys are refused at every level;
+- the qualification evidence's `qualificationRun.phases` contains exactly one `fallback-p7-stash-off` and exactly
+  one `fallback-p7-stash-on` phase. Each must have `runs: "fallback"`, `configurationProfile: "exact"`,
+  `configurationSha256` equal to the manifest's bound `configurationBinding.sha256` (itself checked against
+  `--configuration-sha256` / `--compose-config`), `switches` of exactly
+  `{"rulesPolicy": true, "stashSelfServiceWithdraw": false}` or `{… true}` respectively, `workflows` with exactly
+  the four named-modifier and four rules-policy workflow keys above, each literally `true`, and a positive integer
+  `checkCount`. A missing, duplicated, mis-switched, failed or differently fingerprinted leg is refused. Other
+  phases and extra keys inside a leg phase are the runner's own record and are not checked. Protocol 6 requires no
+  leg phases.
 
 The history preflight (`server/scripts/check-recovery-compatibility.mjs`) blocks any row the fallback cannot
 read. During recovery `release.sh` feeds it the descriptor that `release-helper.py recovery-descriptor` derives
 from the bound, revalidated manifest: B's default for a protocol-6 fallback, and the qualified kinds, template
-contracts and rules catalogs for a protocol-7 fallback. If that descriptor cannot be produced, recovery is
-refused and the Hub stays isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
+contracts and rules catalogs for a protocol-7 fallback. The checker runs in exactly one place,
+`recover_to_qualified_fallback` (called only from post-cutover failure handling); release preflight and
+`rollback_application` validate the manifest and switch state but never classify history. `release.sh` passes the
+descriptor file's exact bytes as `--fallback-descriptor` and records their digest as
+`recovery_fallback_descriptor_sha256`, so the evidence digest is the digest of the argument the checker received.
+If that descriptor cannot be produced or is empty, recovery is refused before the checker runs and the Hub stays
+isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
 An active fallback's qualified switch states are reported by `release-helper.py recovery-state` (and
 `recovery-manifest`) as `qualified_switches` (read from the bound manifest's
 `rulesPolicyHistory.switchStatesQualified` for protocol 7; `{"rulesPolicy":[false],"stashSelfServiceWithdraw":[false]}`
@@ -226,11 +242,14 @@ for either switch is already refused in preflight, so nothing comes from the inv
 |---|---|---|---|---|
 | B, or any protocol-6 manifest | any | any | `false` / `false` | `default-off` |
 | Protocol 7 with a missing, unparsable or malformed `qualified_switches` (non-boolean state, missing key, extra key) | any | any | `false` / `false` | `default-off` |
-| C, `rulesPolicy` contains `true` | exactly `true` | not `true` | `true` / `false` | `contract` |
-| C, `rulesPolicy` contains `true`, `stashSelfServiceWithdraw` `[false, true]` | exactly `true` | exactly `true` | `true` / `true` | `contract` |
-| C, `rulesPolicy` contains `true`, `stashSelfServiceWithdraw` `[false]` | exactly `true` | exactly `true` | `true` / `false` | `contract` |
+| C (`rulesPolicy` `[true]`, `stashSelfServiceWithdraw` `[false, true]`) | exactly `true` | not `true` | `true` / `false` | `contract` |
+| C (`rulesPolicy` `[true]`, `stashSelfServiceWithdraw` `[false, true]`) | exactly `true` | exactly `true` | `true` / `true` | `contract` |
 | C, any | not `true` (unset, empty, `false`, `TRUE`, `1`) | any | `false` / `false` | `contract` |
-| C, `rulesPolicy` `[false]` | any | any | `false` / `false` | `contract` |
+
+`recovery-manifest` and `recovery-descriptor` accept only the exact C switch states above, so the bound manifest
+always records C as qualified with both. `apply_qualified_fallback_switches` nevertheless keeps its general rule
+for any well-formed record (a defensive record listing only `false` for a switch keeps that switch off), and
+anything malformed falls back to `default-off`.
 
 A switch is on only when `.env.hub` says exactly `true` **and** the fallback was qualified with it on; the stash
 switch additionally requires the derived rules switch to be on, as the BFF does. The environment alone never
@@ -294,8 +313,9 @@ not yet implemented in this repository.
    *Pending: the G2 harness.*
 3. Freeze **fallback C** as the r18 feature tree and create its annotated `hub-fallback-…` tag (operator).
 4. Run the qualification for C against the r18 candidate with rules policy on and the stash switch both off
-   **and** on (`switchStatesQualified.stashSelfServiceWithdraw: [false, true]`), including the catalog-2 fixture
-   and Group 1 history; finalize the manifest and evidence (see
+   **and** on (`switchStatesQualified.stashSelfServiceWithdraw: [false, true]`, with one recorded
+   `fallback-p7-stash-off` and one `fallback-p7-stash-on` phase under the exact configuration fingerprint),
+   including the catalog-2 fixture and Group 1 history; finalize the manifest and evidence (see
    [Producing C's qualification evidence](./rollback.md#producing-cs-protocol-7-qualification-evidence)).
 5. Transfer C's exact images (`docker save` / `docker load`) and the mode-0600 manifest and evidence to
    `~/.local/state/thelemar-hub/recovery/` (operator).

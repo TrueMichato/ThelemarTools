@@ -155,8 +155,10 @@ fallback from the bound manifest (`qualified_switches`) and `.env.hub`; the full
 
 - **B (protocol 6), or a protocol-7 manifest without a valid switch block:** always both off
   (`recovery_fallback_switch_source=default-off`), whatever `.env.hub` says.
-- **C (protocol 7):** each switch is on only when `.env.hub` holds exactly `true` and `true` is in that switch's
-  `switchStatesQualified` list; the stash switch additionally requires the derived rules switch on
+- **C (protocol 7):** a bound C manifest always records exactly
+  `switchStatesQualified: {"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}` (any other value is
+  refused when the manifest is bound). Each switch is on only when `.env.hub` holds exactly `true` and `true` is in
+  that switch's qualified list; the stash switch additionally requires the derived rules switch on
   (`recovery_fallback_switch_source=contract`). The environment alone never turns a switch on.
 
 Evidence records `recovery_fallback_rules_policy` and `recovery_fallback_stash_withdraw`. A plain
@@ -249,6 +251,8 @@ A protocol-7 fallback C is described with
   are valid. Catalog 3 or later is unknown to the preflight, so a descriptor naming it is refused and a rules
   version stamped with it is always unsupported (active blocks, historical warns).
 - `legacyPeerTargetingKey`: `true` when C reads the legacy schema-1 `peerTargeting` key (current sources do).
+  The manifest flag must equal whether C's source declares `CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting"`;
+  `true` without the declaration and `false` with it are both refused.
 
 A version-1 descriptor (the four keys without `sourceTemplateContracts`) is still accepted and always means B's
 eight contracts; version 1 with contracts, or any other version, is refused. An unknown or missing key, a contract
@@ -260,9 +264,16 @@ stdout, which `release.sh` classifies as `recovery-preflight-failed`.
 **The descriptor is bound from the qualified manifest.** Before the automated recovery preflight, `release.sh`
 runs `release-helper.py recovery-descriptor` against the private `qualified-fallback.json` with the manifest
 digest this release already bound. The helper fully revalidates the manifest (the same checks as
-`recovery-manifest`) against those exact bytes and emits the descriptor; `release.sh` records its digest as
-`recovery_fallback_descriptor_sha256` and passes it as `--fallback-descriptor`. Nothing comes from the
-environment:
+`recovery-manifest`, including C's required qualification leg phases) against those exact bytes and emits the
+descriptor; `release.sh` reads the descriptor file byte-for-byte, records its digest as
+`recovery_fallback_descriptor_sha256` and passes exactly those bytes as `--fallback-descriptor`, so the recorded
+digest is the digest of the argument the checker received. Nothing comes from the environment.
+
+This is the only history classification in `release.sh`: the checker runs only in `recover_to_qualified_fallback`,
+whose only caller is post-cutover failure handling (`handle_failure` after traffic moved, with recovery required
+and the BFF quiesced). Release preflight runs `recovery-manifest` / `recovery-state` and `rollback_application`
+restores an already running fallback; neither invokes the checker. Every checker invocation therefore receives
+the bound descriptor:
 
 - a protocol-6 (B) manifest yields B's default descriptor above, so B recovery is unchanged;
 - a protocol-7 (C) manifest yields its `sourceTemplateContracts`, `namedModifierHistory.operationKinds` as
@@ -272,7 +283,8 @@ environment:
   `SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS` / `RULE_MIN_CATALOG_VERSION` in `js/hub/hub-campaign-rules.js`), so
   a qualified C covers Group 1 and catalog-2 history exactly as far as its source declares.
 
-If the manifest changed after binding, or no longer validates, recovery is refused before the checker runs
+If the manifest changed after binding, no longer validates, or yields an empty descriptor, recovery is refused
+before the checker runs
 (`recovery_fallback_result recovery-preflight-failed`) and the BFF stays quiesced. It deliberately does not fall
 back to B's default: that would misjudge C's history and start a fallback whose coverage is unproven. Do not pass
 a hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven
@@ -509,13 +521,19 @@ The steps are B's, with these differences:
   otherwise).
 - **Contract fields.** Besides B's, the contract carries `namedModifierHistory`, the source-declared
   `sourceTemplateContracts` and `effectTemplateIds` (B's eight contracts, then Group 1), and `rulesPolicyHistory`
-  with `catalogVersions`, `catalog2Rules`, `legacyPeerTargetingKey`, four `true` workflows and
-  `switchStatesQualified`. The exact shapes are listed under
+  with `catalogVersions`, `catalog2Rules`, `legacyPeerTargetingKey` (equal to whether C's source declares the
+  legacy `peerTargeting` key), four `true` workflows and `switchStatesQualified`. The exact shapes are listed under
   [Protocol-7 qualified fallback](./deploy-promote.md#protocol-7-qualified-fallback-adr-0023); the helper
   compares each against C's own source declarations.
 - **Switch legs.** The run must exercise rules policy on and the stash switch both off and on, so C records
-  `switchStatesQualified: {"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}`, plus the
-  catalog-2 fixture and Group 1 history. List only states the isolated run actually exercised.
+  exactly `switchStatesQualified: {"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}`, plus the
+  catalog-2 fixture and Group 1 history. A run that exercised only one stash state cannot qualify C.
+- **Leg phases.** The evidence's `qualificationRun.phases` must contain exactly one `fallback-p7-stash-off` and
+  one `fallback-p7-stash-on` phase, each with `runs: "fallback"`, `configurationProfile: "exact"`,
+  `configurationSha256` equal to the manifest's `configurationBinding.sha256`, `switches`
+  `{"rulesPolicy": true, "stashSelfServiceWithdraw": false}` / `{… true}`, all eight named-modifier and
+  rules-policy workflows literally `true`, and a positive integer `checkCount`. The full rule is under
+  [Protocol-7 qualified fallback](./deploy-promote.md#protocol-7-qualified-fallback-adr-0023).
 - **Check.** `release-helper.py recovery-manifest` and `recovery-descriptor` must both pass on the finalized
   files; the descriptor is what the history preflight will use during recovery.
 

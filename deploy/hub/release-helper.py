@@ -158,6 +158,14 @@ RULES_POLICY_RECOVERY_WORKFLOWS = frozenset({
 	"peerTargetingOffEnforced",
 })
 QUALIFIED_SWITCH_KEYS = frozenset({"rulesPolicy", "stashSelfServiceWithdraw"})
+# Fallback C is qualified with the rules policy on and the stash self-service switch both off and on — nothing
+# narrower. Each stash state is a separately recorded qualification leg (PROTOCOL_7_LEG_PHASES).
+PROTOCOL_7_QUALIFIED_SWITCHES = {"rulesPolicy": [True], "stashSelfServiceWithdraw": [False, True]}
+PROTOCOL_7_LEG_PHASES = {
+	"fallback-p7-stash-off": {"rulesPolicy": True, "stashSelfServiceWithdraw": False},
+	"fallback-p7-stash-on": {"rulesPolicy": True, "stashSelfServiceWithdraw": True},
+}
+PROTOCOL_7_LEG_WORKFLOWS = frozenset(NAMED_MODIFIER_RECOVERY_WORKFLOWS) | RULES_POLICY_RECOVERY_WORKFLOWS
 # Fallback B is qualified only with both switches off (release.sh pins them off when it starts B).
 PROTOCOL_6_QUALIFIED_SWITCHES = {"rulesPolicy": [False], "stashSelfServiceWithdraw": [False]}
 RECOVERY_FALLBACK_DESCRIPTOR_VERSION = 2
@@ -476,15 +484,6 @@ def get_campaign_rules_declarations(root: Path, source_sha: str) -> tuple[list[i
 	return versions, catalog_2_rules, resolve_literal("CAMPAIGN_PEER_TARGETING_LEGACY_KEY", r'"([^"\\]*)"')
 
 
-def is_sorted_boolean_set(value: object) -> bool:
-	return (
-		isinstance(value, list)
-		and bool(value)
-		and all(type(item) is bool for item in value)
-		and value == sorted(set(value))
-	)
-
-
 def validate_rules_policy_history(root: Path, source_sha: str, contract: dict[str, object]) -> dict[str, list[bool]]:
 	"""Validates fallback C's catalog-2 rules-policy qualification and returns its qualified switch states."""
 	history = contract.get("rulesPolicyHistory")
@@ -500,14 +499,7 @@ def validate_rules_policy_history(root: Path, source_sha: str, contract: dict[st
 	if type(history["legacyPeerTargetingKey"]) is not bool:
 		raise ValueError("protocol-7 rules-policy history is invalid")
 	switches = history["switchStatesQualified"]
-	if (
-		not isinstance(switches, dict)
-		or set(switches) != QUALIFIED_SWITCH_KEYS
-		or not is_sorted_boolean_set(switches["rulesPolicy"])
-		or not is_sorted_boolean_set(switches["stashSelfServiceWithdraw"])
-		# The fallback must always be startable with stash self-service withdrawals off.
-		or switches["stashSelfServiceWithdraw"][0] is not False
-	):
+	if not isinstance(switches, dict) or canonical_json(switches) != canonical_json(PROTOCOL_7_QUALIFIED_SWITCHES):
 		raise ValueError("protocol-7 qualified switch states are invalid")
 	versions, catalog_2_rules, legacy_key = get_campaign_rules_declarations(root, source_sha)
 	catalog_versions = history["catalogVersions"]
@@ -519,7 +511,9 @@ def validate_rules_policy_history(root: Path, source_sha: str, contract: dict[st
 		raise ValueError("protocol-7 rules-policy catalog versions do not match the fallback source")
 	if canonical_json(history["catalog2Rules"]) != canonical_json(catalog_2_rules):
 		raise ValueError("protocol-7 rules-policy catalog-2 rules do not match the fallback source")
-	if history["legacyPeerTargetingKey"] and legacy_key != CAMPAIGN_PEER_TARGETING_LEGACY_KEY:
+	# The flag records whether the source declares the legacy key, in both directions: a source that declares it can
+	# meet stored legacy peer-targeting settings, so a manifest claiming it cannot is as wrong as the reverse.
+	if history["legacyPeerTargetingKey"] != (legacy_key == CAMPAIGN_PEER_TARGETING_LEGACY_KEY):
 		raise ValueError("protocol-7 legacy peer-targeting key does not match the fallback source")
 	return {key: list(switches[key]) for key in sorted(QUALIFIED_SWITCH_KEYS)}
 
@@ -627,6 +621,38 @@ def command_recovery_image_references(args: argparse.Namespace) -> int:
 	for reference in get_resolved_image_references(args.compose_config):
 		sys.stdout.write(reference + "\n")
 	return 0
+
+
+def validate_protocol_7_leg_phases(evidence: dict[str, object], configuration_sha256: str) -> None:
+	"""
+	Requires the run record of each fallback C leg: exactly one phase per stash state, run against the fallback
+	image under the exact configuration this manifest binds, with every protocol-7 workflow passed. Other phases
+	and extra per-phase observations are the runner's own record and are not part of this contract.
+	"""
+	invalid = "protocol-7 qualification evidence lacks the exact fallback leg phases"
+	run = evidence.get("qualificationRun")
+	phases = run.get("phases") if isinstance(run, dict) else None
+	if not isinstance(phases, list) or any(not isinstance(phase, dict) for phase in phases):
+		raise ValueError(invalid)
+	for name, switches in PROTOCOL_7_LEG_PHASES.items():
+		matches = [phase for phase in phases if phase.get("name") == name]
+		if len(matches) != 1:
+			raise ValueError(invalid)
+		phase = matches[0]
+		workflows = phase.get("workflows")
+		check_count = phase.get("checkCount")
+		if (
+			phase.get("runs") != "fallback"
+			or phase.get("configurationProfile") != "exact"
+			or phase.get("configurationSha256") != configuration_sha256
+			or canonical_json(phase.get("switches")) != canonical_json(switches)
+			or not isinstance(workflows, dict)
+			or set(workflows) != PROTOCOL_7_LEG_WORKFLOWS
+			or any(value is not True for value in workflows.values())
+			or type(check_count) is not int
+			or check_count <= 0
+		):
+			raise ValueError(invalid)
 
 
 def validate_recovery_manifest(args: argparse.Namespace) -> tuple[list[tuple[str, str]], dict[str, object], str]:
@@ -822,6 +848,8 @@ def validate_recovery_manifest(args: argparse.Namespace) -> tuple[list[tuple[str
 		or evidence.get("configurationBinding") != configuration_binding
 	):
 		raise ValueError("recovery qualification evidence does not bind the manifest")
+	if args.protocol == "7":
+		validate_protocol_7_leg_phases(evidence, configuration_sha256)
 
 	records = [
 		("source_sha", source_sha),

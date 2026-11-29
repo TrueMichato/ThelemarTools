@@ -1427,15 +1427,19 @@ recover_to_qualified_fallback () {
 				return 1
 			}
 		local descriptor="${RELEASE_DIR}/recovery-fallback-descriptor.json"
-		write_recovery_fallback_descriptor "$descriptor" || {
+		local descriptor_json=""
+		# Read the descriptor byte-for-byte ($(<file) would strip its newline) so the recorded digest is the digest of
+		# the exact argument the checker receives.
+		if ! write_recovery_fallback_descriptor "$descriptor" \
+			|| { IFS= read -r -d '' descriptor_json <"$descriptor" || true; [[ -z "$descriptor_json" ]]; }; then
 			log "ERROR: the bound qualified fallback manifest no longer yields a recovery descriptor"
 			replace_record recovery_fallback_result recovery-preflight-failed
 			return 1
-		}
+		fi
 		record recovery_fallback_descriptor_sha256 "$(sha256_file "$descriptor")"
 		trace "rollback-recovery-check"
 		compose_release run --rm --no-deps bff node server/scripts/check-recovery-compatibility.mjs \
-			--fallback-descriptor "$(<"$descriptor")" \
+			--fallback-descriptor "$descriptor_json" \
 			>"$preflight" 2>"${RELEASE_DIR}/recovery-fallback-preflight.stderr"
 		preflight_status="$?"
 		classification="$(classify_recovery_preflight "$preflight" "$preflight_status")"

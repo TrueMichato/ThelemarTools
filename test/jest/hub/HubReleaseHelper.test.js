@@ -13,6 +13,7 @@ import {
 	getEffectTemplateIds,
 	makeConfigurationBinding,
 	makeFallbackCSourceTemplateContracts,
+	makeProtocol7QualificationRun,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
 	makeRulesPolicyHistory,
@@ -845,6 +846,7 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		command = "recovery-manifest",
 		getManifestSha256 = sha256 => sha256,
 		tamperManifest,
+		getQualificationRun,
 	} = {}) {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-protocol7-"));
 		try {
@@ -875,6 +877,7 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 				schemaCompatibleThrough: candidateMigration,
 				contract,
 				configurationBinding,
+				...(getQualificationRun ? {qualificationRun: getQualificationRun(configurationBinding.sha256)} : {}),
 			});
 			const manifestSha256 = crypto.createHash("sha256").update(fs.readFileSync(manifestPath)).digest("hex");
 			tamperManifest?.(manifestPath);
@@ -906,8 +909,9 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		const stashOffOnly = runProtocol7Manifest({
 			contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({rulesPolicy: [false, true], stashSelfServiceWithdraw: [false]})}),
 		});
-		expect(stashOffOnly.status).toBe(0);
-		expect(stashOffOnly.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[false,true],\"stashSelfServiceWithdraw\":[false]}\n");
+		expect(stashOffOnly.status).not.toBe(0);
+		expect(stashOffOnly.stderr).toMatch(/qualified switch states are invalid/i);
+		expect(stashOffOnly.stdout).toBe("");
 	});
 
 	it("never lets a protocol-6 qualification stand in for a protocol-7 candidate", () => {
@@ -1056,18 +1060,44 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		const groupOneContracts = makeFallbackCSourceTemplateContracts();
 		const baselineContracts = makeRecoveryContract().sourceTemplateContracts;
 
-		it("binds fallback C qualified with the stash self-service switch off only or both off and on", () => {
-			for (const stashSelfServiceWithdraw of [[false], [false, true]]) {
-				const result = runProtocol7Manifest({
-					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw})}),
-				});
-				expect({stashSelfServiceWithdraw, stderr: result.stderr, status: result.status}).toEqual({stashSelfServiceWithdraw, stderr: "", status: 0});
-			}
-			const legacyKeyAbsent = runProtocol7Manifest({
-				contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({legacyPeerTargetingKey: false})}),
+		const campaignRulesWithoutLegacyKey = () => fs.readFileSync(path.join(repoRoot, CAMPAIGN_RULES_SOURCE_PATH), "utf8")
+			.replace(/^export const CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting";\n/m, "");
+
+		it("binds fallback C only when it qualified the stash self-service switch both off and on", () => {
+			const both = runProtocol7Manifest({
+				contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false, true]})}),
 			});
-			expect(legacyKeyAbsent.stderr).toBe("");
-			expect(legacyKeyAbsent.status).toBe(0);
+			expect(both.stderr).toBe("");
+			expect(both.status).toBe(0);
+			const stashOffOnly = runProtocol7Manifest({
+				contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false]})}),
+			});
+			expect(stashOffOnly.status).not.toBe(0);
+			expect(stashOffOnly.stderr).toMatch(/qualified switch states are invalid/i);
+		});
+
+		it("requires the legacy peer-targeting flag to equal whether the fallback source declares the legacy key", () => {
+			const campaignRules = campaignRulesWithoutLegacyKey();
+			expect(campaignRules).not.toContain("CAMPAIGN_PEER_TARGETING_LEGACY_KEY = ");
+			for (const [legacyPeerTargetingKey, fallbackDeclarations, isAccepted] of [
+				[true, {}, true],
+				[false, {}, false],
+				[false, {campaignRules}, true],
+				[true, {campaignRules}, false],
+			]) {
+				const result = runProtocol7Manifest({
+					fallbackDeclarations,
+					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({legacyPeerTargetingKey})}),
+				});
+				const declared = !fallbackDeclarations.campaignRules;
+				if (isAccepted) {
+					expect({legacyPeerTargetingKey, declared, stderr: result.stderr, status: result.status})
+						.toEqual({legacyPeerTargetingKey, declared, stderr: "", status: 0});
+				} else {
+					expect({legacyPeerTargetingKey, declared, status: result.status}).not.toEqual({legacyPeerTargetingKey, declared, status: 0});
+					expect(result.stderr).toMatch(/legacy peer-targeting key does not match the fallback source/i);
+				}
+			}
 		});
 
 		it("rejects a protocol-7 qualification with missing or partial rules-policy history", () => {
@@ -1125,25 +1155,116 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 			}
 		});
 
-		it("rejects a stash switch-state qualification that omits the switch-off state or is not a sorted boolean set", () => {
-			for (const stashSelfServiceWithdraw of [[true], [], [true, false], [false, false], [0, 1], ["false"], [false, true, true]]) {
+		it("accepts exactly rulesPolicy [true] and stashSelfServiceWithdraw [false, true] as protocol-7 switch states", () => {
+			for (const stashSelfServiceWithdraw of [[false], [true], [], [true, false], [false, false], [0, 1], ["false"], [false, true, true]]) {
 				const result = runProtocol7Manifest({
 					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw})}),
 				});
 				expect({stashSelfServiceWithdraw, status: result.status}).not.toEqual({stashSelfServiceWithdraw, status: 0});
 				expect(result.stderr).toMatch(/qualified switch states are invalid/i);
 			}
-			for (const rulesPolicy of [[], [1], [true, true], [true, false], ["true"]]) {
+			for (const rulesPolicy of [[false], [false, true], [], [1], [true, true], [true, false], ["true"]]) {
 				const result = runProtocol7Manifest({
 					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({rulesPolicy})}),
 				});
 				expect(result.status).not.toBe(0);
 				expect(result.stderr).toMatch(/qualified switch states are invalid/i);
 			}
-			const extraSwitch = withContract(contract => { contract.rulesPolicyHistory.switchStatesQualified.peerTargeting = [false]; });
-			const extra = runProtocol7Manifest({contract: extraSwitch});
-			expect(extra.status).not.toBe(0);
-			expect(extra.stderr).toMatch(/qualified switch states are invalid/i);
+			for (const contract of [
+				withContract(contract => { contract.rulesPolicyHistory.switchStatesQualified.peerTargeting = [false]; }),
+				withContract(contract => { delete contract.rulesPolicyHistory.switchStatesQualified.stashSelfServiceWithdraw; }),
+				withContract(contract => { contract.rulesPolicyHistory.switchStatesQualified = []; }),
+			]) {
+				const result = runProtocol7Manifest({contract});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/qualified switch states are invalid/i);
+			}
+		});
+
+		describe("required protocol-7 fallback leg evidence phases", () => {
+			const STASH_OFF = "fallback-p7-stash-off";
+			const STASH_ON = "fallback-p7-stash-on";
+			const withPhases = mutate => configurationSha256 => {
+				const run = makeProtocol7QualificationRun(configurationSha256);
+				mutate(run, configurationSha256);
+				return run;
+			};
+			const getPhase = (run, name) => run.phases.find(phase => phase.name === name);
+			const expectPhaseRejection = (getQualificationRun, label) => {
+				const result = runProtocol7Manifest({getQualificationRun});
+				expect({label, status: result.status}).not.toEqual({label, status: 0});
+				expect(result.stderr).toMatch(/protocol-7 qualification evidence lacks the exact fallback leg phases/i);
+			};
+
+			it("binds a protocol-7 run that recorded both fallback legs under the bound configuration", () => {
+				const result = runProtocol7Manifest({getQualificationRun: withPhases(() => {})});
+				expect(result.stderr).toBe("");
+				expect(result.status).toBe(0);
+				// Order of the phases and extra per-phase observations (recovery pre/postflight) are not contract.
+				const reordered = runProtocol7Manifest({getQualificationRun: withPhases(run => { run.phases.reverse(); })});
+				expect(reordered.stderr).toBe("");
+				expect(reordered.status).toBe(0);
+			});
+
+			it.each([
+				["no qualificationRun block", () => null],
+				["a qualificationRun that is not an object", () => []],
+				["no phases list", withPhases(run => { delete run.phases; })],
+				["phases that are not a list", withPhases(run => { run.phases = {}; })],
+				["a non-object phase", withPhases(run => { run.phases.push("fallback-p7-stash-on"); })],
+				["a missing stash-off leg", withPhases(run => { run.phases = run.phases.filter(phase => phase.name !== STASH_OFF); })],
+				["a missing stash-on leg", withPhases(run => { run.phases = run.phases.filter(phase => phase.name !== STASH_ON); })],
+				["a duplicated stash-off leg", withPhases(run => { run.phases.push({...getPhase(run, STASH_OFF)}); })],
+				["a duplicated stash-on leg", withPhases(run => { run.phases.push({...getPhase(run, STASH_ON)}); })],
+				["a leg that ran the candidate", withPhases(run => { getPhase(run, STASH_OFF).runs = "candidate"; })],
+				["a leg under the superset configuration profile", withPhases(run => { getPhase(run, STASH_ON).configurationProfile = "superset"; })],
+				["a leg bound to another configuration fingerprint", withPhases(run => { getPhase(run, STASH_ON).configurationSha256 = "d".repeat(64); })],
+				["a leg without a configuration fingerprint", withPhases(run => { delete getPhase(run, STASH_OFF).configurationSha256; })],
+				["a stash-off leg run with stash on", withPhases(run => { getPhase(run, STASH_OFF).switches.stashSelfServiceWithdraw = true; })],
+				["a stash-on leg run with stash off", withPhases(run => { getPhase(run, STASH_ON).switches.stashSelfServiceWithdraw = false; })],
+				["a leg run with rules policy off", withPhases(run => { getPhase(run, STASH_ON).switches.rulesPolicy = false; })],
+				["a leg with a truthy non-boolean switch", withPhases(run => { getPhase(run, STASH_ON).switches.stashSelfServiceWithdraw = "true"; })],
+				["a leg with an extra switch", withPhases(run => { getPhase(run, STASH_OFF).switches.peerTargeting = false; })],
+				["a leg without switches", withPhases(run => { delete getPhase(run, STASH_OFF).switches; })],
+				["a leg with a failed workflow", withPhases(run => { getPhase(run, STASH_ON).workflows.stashWithdrawReplay = false; })],
+				["a leg with a truthy non-boolean workflow", withPhases(run => { getPhase(run, STASH_OFF).workflows.namedModifierPrivacy = 1; })],
+				["a leg missing a workflow", withPhases(run => { delete getPhase(run, STASH_OFF).workflows.peerTargetingOffEnforced; })],
+				["a leg with an extra workflow", withPhases(run => { getPhase(run, STASH_ON).workflows.unreviewed = true; })],
+				["a leg with zero checks", withPhases(run => { getPhase(run, STASH_OFF).checkCount = 0; })],
+				["a leg with a negative check count", withPhases(run => { getPhase(run, STASH_OFF).checkCount = -3; })],
+				["a leg with a fractional check count", withPhases(run => { getPhase(run, STASH_ON).checkCount = 1.5; })],
+				["a leg with a boolean check count", withPhases(run => { getPhase(run, STASH_ON).checkCount = true; })],
+				["a leg with a string check count", withPhases(run => { getPhase(run, STASH_ON).checkCount = "12"; })],
+			])("rejects %s", (label, getQualificationRun) => {
+				expectPhaseRejection(getQualificationRun, label);
+			});
+
+			it("rejects legs bound to a fingerprint other than the one the manifest and release resolved", () => {
+				// Both legs agree with each other but not with configurationBinding.sha256.
+				expectPhaseRejection(() => makeProtocol7QualificationRun("e".repeat(64)), "both legs on another fingerprint");
+			});
+
+			it("requires none of the protocol-7 leg phases for a protocol-6 fallback", () => {
+				const result = runProtocol7Manifest({
+					fallbackProtocol: "6",
+					fallbackMigration: "0014",
+					candidateProtocol: "6",
+					candidateMigration: "0014",
+					contract: makeRecoveryContract(),
+				});
+				expect(result.stderr).toBe("");
+				expect(result.status).toBe(0);
+			});
+
+			it("revalidates the leg phases before emitting a checker descriptor", () => {
+				const result = runProtocol7Manifest({
+					command: "recovery-descriptor",
+					getQualificationRun: withPhases(run => { run.phases = run.phases.filter(phase => phase.name !== STASH_ON); }),
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stdout).toBe("");
+				expect(result.stderr).toMatch(/protocol-7 qualification evidence lacks the exact fallback leg phases/i);
+			});
 		});
 
 		it("requires every Group 1 source-template contract the fallback source declares, in declared order", () => {
@@ -1242,6 +1363,7 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 			const superset = runProtocol7Manifest({
 				command: "recovery-descriptor",
 				fallbackKinds: supersetKinds,
+				fallbackDeclarations: {campaignRules: campaignRulesWithoutLegacyKey()},
 				contract: makeProtocol7RecoveryContract({
 					operationKinds: supersetKinds,
 					rulesPolicyHistory: makeRulesPolicyHistory({legacyPeerTargetingKey: false}),

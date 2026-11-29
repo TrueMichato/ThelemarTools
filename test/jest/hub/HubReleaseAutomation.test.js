@@ -2229,6 +2229,114 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.state).toContain("recovery_fallback_result\trecovery-preflight-failed\n");
 			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
 		});
+
+		// A checker that classifies history only when handed the exact descriptor bytes whose digest the release
+		// recorded from the helper; anything else is the failure an unscoped or substituted descriptor would be.
+		const STRICT_CHECKER = [
+			"compose_release () {",
+			"  [[ \"$1\" == run ]] || return 97",
+			"  printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"",
+			"  if [[ $# -ne 8 || \"$7\" != --fallback-descriptor ]]; then printf 'strict-checker: no fallback descriptor\\n' >&2; return 1; fi",
+			"  printf '%s' \"$8\" >\"$RELEASE_DIR/checker-descriptor-argument\"",
+			"  local recorded",
+			"  recorded=\"$(awk -F '\\t' '$1 == \"recovery_fallback_descriptor_sha256\" { print $2 }' \"$STATE_FILE\")\"",
+			"  if [[ -z \"$recorded\" || \"$(sha256_file \"$RELEASE_DIR/checker-descriptor-argument\")\" != \"$recorded\" ]]; then",
+			"    printf 'strict-checker: descriptor digest differs from the recorded helper descriptor\\n' >&2; return 1",
+			"  fi",
+			"  printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'",
+			"}",
+			"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+		];
+		const PRINT_HELPER_DESCRIPTOR_DIGEST = "printf 'helper-descriptor-sha256=%s\\n' \"$(sha256_file \"$RELEASE_DIR/recovery-fallback-descriptor.json\")\"";
+		const RECOVERY_PATHS = {
+			"direct recovery": [
+				...STRICT_CHECKER,
+				"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				PRINT_HELPER_DESCRIPTOR_DIGEST,
+			],
+			// The only production caller: a post-cutover failure on a release whose candidate requires recovery.
+			"post-cutover failure handling": [
+				...STRICT_CHECKER,
+				"render_evidence () { :; }",
+				"quiesce_bff_writes () { printf 'unexpected-quiesce\\n'; return 1; }",
+				"TRAFFIC_MUTATED=true BFF_QUIESCED=true ROLLBACK_COMPATIBLE=false CURRENT_PHASE=verify",
+				"if ( handle_failure 1 ); then handled=0; else handled=$?; fi",
+				"printf 'handle-failure-exit=%s\\n' \"$handled\"",
+				PRINT_HELPER_DESCRIPTOR_DIGEST,
+			],
+		};
+
+		it.each([
+			["7", "0016", "direct recovery"],
+			["7", "0016", "post-cutover failure handling"],
+			["6", "0014", "direct recovery"],
+			["6", "0014", "post-cutover failure handling"],
+		])("hands a protocol-%s (schema %s) checker the exact recorded helper descriptor on %s", (protocol, migration, recoveryPath) => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: protocol,
+				candidateMigration: migration,
+				fallback: {contract: protocol === "7" ? makeProtocol7RecoveryContract() : makeRecoveryContract()},
+				afterGate: RECOVERY_PATHS[recoveryPath],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).not.toContain("unexpected-quiesce");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			if (recoveryPath !== "direct recovery") {
+				expect(result.stdout).toContain("handle-failure-exit=1\n");
+				expect(result.state).toContain("rollback_result\tforbidden-full-workflow-fallback\n");
+			}
+			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+			const recorded = result.state.match(/^recovery_fallback_descriptor_sha256\t([0-9a-f]{64})$/m)?.[1];
+			expect(recorded).toBeDefined();
+			expect(result.stdout).toContain(`helper-descriptor-sha256=${recorded}\n`);
+			const descriptorArgument = getDescriptor(result.checkerArgv);
+			expect(crypto.createHash("sha256").update(result.checkerArgv[7]).digest("hex")).toBe(recorded);
+			if (protocol === "7") expect(descriptorArgument).toMatchObject({descriptorVersion: 2, rulesCatalogVersions: [1, 2]});
+			else expect(descriptorArgument).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+		});
+
+		it("refuses recovery without running the checker when the helper yields an empty descriptor", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					...STRICT_CHECKER,
+					"write_recovery_fallback_descriptor () { : >\"$1\"; }",
+					"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			expect(result.checkerArgv).toBeNull();
+			expect(result.state).toContain("recovery_fallback_result\trecovery-preflight-failed\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+		});
+
+		it("routes every history-classification checker invocation through the bound descriptor", () => {
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const functionStarts = [...source.matchAll(/^([a-z_][a-z0-9_]*) \(\) \{$/gm)].map(match => ({name: match[1], index: match.index}));
+			const invocations = [...source.matchAll(/check-recovery-compatibility\.mjs/g)].map(match => {
+				const owner = functionStarts.filter(start => start.index < match.index).at(-1);
+				const body = source.slice(owner.index, match.index);
+				const command = source.slice(match.index, source.indexOf("\n", source.indexOf(">\"$preflight\"", match.index)));
+				return {
+					owner: owner.name,
+					writesDescriptor: body.includes("write_recovery_fallback_descriptor \"$descriptor\""),
+					passesDescriptor: /\s--fallback-descriptor "\$descriptor_json"\s/.test(command),
+				};
+			});
+			// A new checker path must be reviewed here, not silently fall back to B's default descriptor.
+			expect(invocations).toEqual([{owner: "recover_to_qualified_fallback", writesDescriptor: true, passesDescriptor: true}]);
+			const callers = functionStarts.filter(({index}, i) => {
+				const end = functionStarts[i + 1]?.index ?? source.length;
+				return /^\s+(?:if )?recover_to_qualified_fallback;/m.test(source.slice(index, end));
+			}).map(({name}) => name);
+			expect(callers).toEqual(["handle_failure"]);
+			const rollback = source.slice(source.indexOf("rollback_application ()"), source.indexOf("restore_control_engine_checkout ()"));
+			expect(rollback).not.toContain("check-recovery-compatibility.mjs");
+		});
 	});
 
 	describe("starts a qualified fallback only with the switch states its bound contract qualified", () => {
@@ -2269,9 +2377,10 @@ describe("Campaign Hub deliberate release automation", () => {
 
 		it.each([
 			["fallback C qualified with stash off and on, both enabled in .env.hub", {switches: C_BOTH}, "rules=true stash=true", "contract"],
-			["fallback C qualified with stash off only", {switches: C_STASH_OFF}, "rules=true stash=false", "contract"],
+			// recovery-manifest no longer binds these narrower protocol-7 qualifications; the switch logic stays defensive.
+			["a defensive binding qualified with stash off only", {switches: C_STASH_OFF}, "rules=true stash=false", "contract"],
 			["fallback C with stash enabled but rules policy disabled in .env.hub", {switches: C_BOTH, env: {...ENV_ON, HUB_CAMPAIGN_RULES_POLICY_ENABLED: "false"}}, "rules=false stash=false", "contract"],
-			["fallback C qualified with rules policy off only", {switches: "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false,true]}"}, "rules=false stash=false", "contract"],
+			["a defensive binding qualified with rules policy off only", {switches: "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false,true]}"}, "rules=false stash=false", "contract"],
 			["fallback C with switches absent from .env.hub", {switches: C_BOTH, env: {}}, "rules=false stash=false", "contract"],
 			["fallback C with non-canonical true spellings in .env.hub", {switches: C_BOTH, env: {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "TRUE", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "1"}}, "rules=false stash=false", "contract"],
 			["fallback C with the switches only in the ambient environment", {switches: C_BOTH, env: {}, ambient: ENV_ON}, "rules=false stash=false", "contract"],
@@ -2330,7 +2439,6 @@ describe("Campaign Hub deliberate release automation", () => {
 
 		it.each([
 			["recovers to catalog-2 fallback C qualified with stash off and on", makeProtocol7RecoveryContract(), "7", "0016", "rules=true stash=true", "contract"],
-			["recovers to catalog-2 fallback C qualified with stash off only", makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false]})}), "7", "0016", "rules=true stash=false", "contract"],
 			["recovers to fallback B", makeRecoveryContract(), "6", "0014", "rules=false stash=false", "default-off"],
 		])("%s with .env.hub enabling both switches", (_label, contract, protocol, migration, expected, source) => {
 			const result = runRecoveryFallbackGate({
@@ -2346,6 +2454,19 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
 			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
 			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+		});
+
+		it("refuses at the release gate a catalog-2 fallback C qualified with stash off only", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false]})})},
+				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"}),
+			});
+			expect(result.status).not.toBe(0);
+			expect(result.stdout).not.toContain("gate-passed");
+			expect(result.stdout).not.toContain("compose:up");
+			expect(result.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
 		});
 	});
 

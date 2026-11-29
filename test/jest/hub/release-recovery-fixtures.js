@@ -246,6 +246,44 @@ export function makeConfigurationBinding (sha256 = "c".repeat(64)) {
 	return {algorithm: "sha256", fields: [...RECOVERY_CONFIGURATION_FIELDS], sha256};
 }
 
+export const PROTOCOL_7_WORKFLOW_KEYS = Object.freeze([
+	"namedModifierV2History",
+	"namedModifierExactReplay",
+	"namedModifierPrivacy",
+	"protocol6ClientFence",
+	"activeCatalog2Context",
+	"historicalCatalog2Read",
+	"stashWithdrawReplay",
+	"peerTargetingOffEnforced",
+]);
+
+/** One protocol-7 fallback leg phase as the qualification runner records it in `qualificationRun.phases`. */
+export function makeProtocol7QualificationPhase (stashSelfServiceWithdraw, configurationSha256) {
+	return {
+		name: stashSelfServiceWithdraw ? "fallback-p7-stash-on" : "fallback-p7-stash-off",
+		runs: "fallback",
+		configurationProfile: "exact",
+		configurationSha256,
+		switches: {rulesPolicy: true, stashSelfServiceWithdraw},
+		workflows: Object.fromEntries(PROTOCOL_7_WORKFLOW_KEYS.map(key => [key, true])),
+		checkCount: 12,
+		recoveryPreflight: "compatible",
+		recoveryPostflight: "compatible",
+	};
+}
+
+/** The evidence `qualificationRun` block of a passed protocol-7 run: the shared phases plus both fallback legs. */
+export function makeProtocol7QualificationRun (configurationSha256, supersetConfigurationSha256 = "d".repeat(64)) {
+	return {
+		phases: [
+			{name: "candidate-writes", runs: "candidate", configurationProfile: "superset", configurationSha256: supersetConfigurationSha256},
+			{name: "fallback-exact", runs: "fallback", configurationProfile: "exact", configurationSha256, checkCount: 40},
+			makeProtocol7QualificationPhase(false, configurationSha256),
+			makeProtocol7QualificationPhase(true, configurationSha256),
+		],
+	};
+}
+
 /** Writes a mode-0600 qualified-fallback manifest and the exact evidence it hashes. */
 export function writeQualifiedFallback ({
 	manifestPath,
@@ -256,6 +294,8 @@ export function writeQualifiedFallback ({
 	schemaCompatibleThrough = migration,
 	contract,
 	configurationBinding = makeConfigurationBinding(),
+	// Protocol 7 defaults to a run that recorded both fallback legs; pass null to omit the block entirely.
+	qualificationRun = protocol === "7" ? makeProtocol7QualificationRun(configurationBinding.sha256) : null,
 	images = {
 		bff: `sha256:${"1".repeat(64)}`,
 		static: `sha256:${"2".repeat(64)}`,
@@ -275,6 +315,7 @@ export function writeQualifiedFallback ({
 		images,
 		contract,
 		configurationBinding,
+		...(qualificationRun == null ? {} : {qualificationRun}),
 	};
 	const evidenceBytes = Buffer.from(`${JSON.stringify(evidence)}\n`);
 	fs.mkdirSync(path.dirname(evidencePath), {recursive: true});
