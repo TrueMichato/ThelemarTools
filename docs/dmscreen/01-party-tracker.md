@@ -121,7 +121,7 @@ Settings are accessed via the gear icon button, which opens a positioned dropdow
 | Encumbrance Tiers | `thelemar_encumbranceTiers` | `true` | House extension: encumbered at ⅓ and heavily encumbered at ⅔ of capacity. TGTT itself defines no tiers |
 | Jump Distances | `thelemar_jumping` | `true` | Athletics-based jump instead of STR-based |
 | Linguistics Bonus | `thelemar_linguisticsBonus` | `true` | +1 per non-Common language to Linguistics |
-| Critical Rolls | `thelemar_criticalRolls` | `true` | Nat 1: −5 effective, Nat 20: +5 effective |
+| Critical Rolls | `thelemar_criticalRolls` | `true` | Kept Nat 1: −5 effective, Nat 20: +5 effective (shared `js/rules/rules-critical-rolls.js`, see [DC calculator](03-dc-calculator.md)). Like Linguistics, a missing `enableTgtt` counts as on, matching the Character Sheet; new workspaces write `enableTgtt: false` explicitly |
 | Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10), `"2024"` (max 6), `"standard"` (2014, max 6) |
 
 TGTT sub-toggles are only visible when the master `enableTgtt` toggle is on. Changing any setting triggers `_refreshAll()` which re-renders the entire panel.
@@ -167,7 +167,7 @@ Each character's collapsed row shows, left to right:
 | 👁 Passive Perception | 10 + skill bonus + passive bonus |
 | 🔍 Passive Investigation | Same formula |
 | 💡 Passive Insight | Same formula |
-| 🗣 Passive Linguistics | TGTT only — 10 + linguistics bonus + passive bonus |
+| 🗣 Passive Linguistics | TGTT only — 10 + linguistics bonus + passive bonus; Hub-linked rows use the owner's projected modifier, or show "—" when skills are not shared |
 | 🏋 Carry | `currentWeight/carryCapacity` with warn/danger colors |
 | 👀 Senses | Non-zero senses (DV, BS, TS, TrS) |
 | ➡⬆ Jump | Long (running/standing) and High (running/standing) |

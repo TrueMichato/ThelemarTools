@@ -974,6 +974,21 @@ describe("party stash weight path", () => {
 			expect(counts.projections - before).toBe(3);
 		});
 
+		it.each([
+			{type: "rules.activated", aggregateId: "rules-2"},
+			{type: "brew.activated", aggregateId: "brew-2"},
+			{type: "brew.deactivated", aggregateId: null},
+		])("refetches projections after $type, which changes derived values without a character write", async event => {
+			const {realtime, counts, pRunTimers} = makeChurnController();
+			await pRunTimers();
+			const before = counts.projections;
+
+			realtime.emit("event", event);
+			await pRunTimers();
+
+			expect(counts.projections - before).toBe(1);
+		});
+
 		it("retries a failed context refresh on a no-change resync tick", async () => {
 			let attempts = 0;
 			const {realtime} = makeChurnController({

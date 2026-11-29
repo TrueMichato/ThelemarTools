@@ -46,7 +46,7 @@ consumers.
 
 ## Reuse the page object before writing anything
 
-`HubCampaignPage` is nearly five thousand lines and exposes well over two hundred public methods covering
+`HubCampaignPage` is over six thousand lines and exposes well over two hundred public methods covering
 sign-in, campaigns, invites, membership and provider-label consent, characters, sharing policy, projections,
 realtime, peer and multi-target operations, production healing, conditions, roll history, transfers, stash, the
 inventory workspace, awards, conflicts, lifecycle, campaign content, and campaign context. Almost every flow you need already exists.

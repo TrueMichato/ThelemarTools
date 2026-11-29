@@ -159,14 +159,19 @@ function getItemName (entry) {
 /**
  * Convert a canonical character document into the fixed, type-validated catalog.
  * Every value here is safe to share *if policy allows it*; policy is applied separately.
+ *
+ * `expectedBasis` and `campaignSettingsOverlay` together are the read-time campaign context
+ * from `getCharacterProjectionContext` (carry-basis.js). The overlay makes derived statistics
+ * follow the campaign's active rules rather than the owner's personal settings, so a rules
+ * activation alone changes them — exactly as it changes the carry basis.
  */
-export function buildCharacterViewModel (characterData, {expectedBasis = undefined} = {}) {
+export function buildCharacterViewModel (characterData, {expectedBasis = undefined, campaignSettingsOverlay = null} = {}) {
 	const data = characterData && typeof characterData === "object" && !Array.isArray(characterData)
 		? characterData
 		: {};
 
 	// Derived statistics come from the authority the player reads, not from a port of it.
-	const derived = getDerivedStats({characterData: data, abilityKeys: ABILITY_KEYS, skillKeys: SKILL_KEYS});
+	const derived = getDerivedStats({characterData: data, abilityKeys: ABILITY_KEYS, skillKeys: SKILL_KEYS, campaignSettingsOverlay});
 	const abilities = derived?.abilities || Object.fromEntries(ABILITY_KEYS.map(ability => [ability, 10]));
 
 	const identity = {name: toLabel(data.name) || "Unnamed Character"};
@@ -588,7 +593,7 @@ export function applyProjectionPolicy ({viewModel, policy}) {
  * Fails closed — a policy that cannot be validated yields an empty `data`, which is
  * indistinguishable from the `private` preset, so a corrupt policy is not enumerable.
  */
-export function computePeerProfile ({character, expectedBasis} = {}) {
+export function computePeerProfile ({character, expectedBasis, campaignSettingsOverlay = null} = {}) {
 	const projectionRevision = Number(character.projectionRevision) || 1;
 	const envelope = {
 		kind: "peer_profile",
@@ -603,7 +608,7 @@ export function computePeerProfile ({character, expectedBasis} = {}) {
 	} catch {
 		return {...envelope, data: {}};
 	}
-	const data = applyProjectionPolicy({viewModel: buildCharacterViewModel(character.data, {expectedBasis}), policy});
+	const data = applyProjectionPolicy({viewModel: buildCharacterViewModel(character.data, {expectedBasis, campaignSettingsOverlay}), policy});
 	return {
 		...envelope,
 		...(data.identity && character.targetRef ? {targetRef: character.targetRef} : {}),
@@ -658,9 +663,11 @@ export function getPolicyNotAvailableError () {
  * @param {?object} expectedBasis The live carry basis. Required for the preview to match what
  *   a peer actually reads: without it `resolveCarryAuthority` fails closed, and the owner is
  *   shown a preview missing the very carry they just chose to share while peers see it.
+ * @param {?object} campaignSettingsOverlay The live campaign rules overlay, for the same reason:
+ *   the preview's derived statistics must follow the campaign's rules as a peer read does.
  */
-export function getPolicyManagementResponse (character, {expectedBasis} = {}) {
-	const preview = computePeerProfile({character, expectedBasis});
+export function getPolicyManagementResponse (character, {expectedBasis, campaignSettingsOverlay = null} = {}) {
+	const preview = computePeerProfile({character, expectedBasis, campaignSettingsOverlay});
 	try {
 		return {
 			policy: validateProjectionPolicy(character.projectionPolicy),
@@ -799,8 +806,14 @@ export function getDmCarrySummary ({character, expectedBasis}) {
 	return Object.keys(out).length ? out : undefined;
 }
 
-export function projectCharacterForRequester ({character, authorizationClass, fnCopy = structuredClone, expectedBasis}) {
-	if (authorizationClass === "peer") return computePeerProfile({character, expectedBasis});
+export function projectCharacterForRequester ({
+	character,
+	authorizationClass,
+	fnCopy = structuredClone,
+	expectedBasis,
+	campaignSettingsOverlay = null,
+}) {
+	if (authorizationClass === "peer") return computePeerProfile({character, expectedBasis, campaignSettingsOverlay});
 
 	const isPolicyValid = isValidProjectionPolicy(character.projectionPolicy);
 	// The canonical document is returned without its embedded policy: the owner receives
@@ -832,6 +845,6 @@ export function projectCharacterForRequester ({character, authorizationClass, fn
 		// Policy-independent: a DM's view of carry must not depend on what the owner chose to
 		// share with peers.
 		carrySummary: getDmCarrySummary({character, expectedBasis}),
-		peerPreview: computePeerProfile({character, expectedBasis}),
+		peerPreview: computePeerProfile({character, expectedBasis, campaignSettingsOverlay}),
 	};
 }

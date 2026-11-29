@@ -29,6 +29,7 @@ export class PartyTrackerCharacterSerializer {
 			cnd: char.conditions?.map(c => ({n: c.name, s: c.source})),
 			dis: char.diseases?.map(d => ({n: d.name, s: d.source})),
 			ctr: char.counters,
+			lgs: char.linguisticsShared === false ? false : undefined,
 		};
 	}
 
@@ -96,6 +97,9 @@ export class PartyTrackerCharacterSerializer {
 			conditions: (raw.cnd || []).map(c => typeof c === "string" ? {name: c, source: null} : {name: c.n || c.name || "", source: c.s || c.source || null}),
 			diseases: (raw.dis || []).map(d => typeof d === "string" ? {name: d, source: null} : {name: d.n || d.name || "", source: d.s || d.source || null}),
 			counters: raw.ctr?.map(c => ({name: c.name || "", current: c.current ?? 0, max: c.max ?? 0})) || [],
+			// False only for a Hub-linked peer row whose owner shares no skills: its Linguistics
+			// is unknown, not derivable (the projection never carries the language list).
+			linguisticsShared: raw.lgs !== false,
 		};
 	}
 

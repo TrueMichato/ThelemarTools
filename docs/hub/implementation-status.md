@@ -1,37 +1,76 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-11-28
+> **Last updated:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 
 ## Status
 
-### Current deployment — r13 (2026-11-27)
+### Current deployment — r15.2 (2026-11-29)
 
-Oracle runs annotated release `hub-staging-2026-11-27-r13` (tag object
-`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted
-2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded. It serves realtime protocol 6 with the
-migration ledger through `0014`. Over `hub-staging-2026-10-30-r12` (`3867e67049ca204898788a09c833bba96011ef2b`,
-the protocol-6/schema-0014 M gameplay release) it adds the 2026-11-26 play-test fixes — healing spells and TGTT
-Paladin Lay on Hands, character onboarding (create-in-campaign), the Campaign content panel and brew-versions
-routes, and the Character Sheet refresh-churn fix — plus an apt/PAM security patch to the Hub BFF image.
+Oracle runs annotated release `hub-staging-2026-11-29-r15.2` (tag object
+`19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with
+`hub-staging-2026-11-28-r15` (`0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) as its preserved previous release, as
+recorded by the credited 2026-11-29 restore drill. It serves realtime protocol 6 with the migration ledger
+through `0014`; no later migration exists on this line. r15.2 is r15 plus the r15.1 browser fixes (sign-out
+fence and bfcache/failed-logout recovery, navigation-teardown error suppression, transfer-authority and balance
+recovery), the multi-target finalize deadlock fix (character locks taken in id order on event replay) and E2E/test
+flake fixes. Its tag-scoped Campaign Hub validation run
+[46262053718](https://github.com/TrueMichato/ThelemarTools/actions/runs/46262053718) passed all four jobs.
+See the [r15 release notes](#r15-release-notes-deployed-as-r152) for the r15 content and its rollback fence.
+
+Release history since r13, all protocol 6 with no migration after `0014`:
+
+- `hub-staging-2026-11-27-r13` (`f5ea711ab`) — deployed 2026-11-27; now historical (see below).
+- `hub-staging-2026-11-27-r14` (`33059ad4b`) — tagged, **never deployed**: superseded by r14b because of a HIGH
+  libzstd1 CVE in its BFF image.
+- `hub-staging-2026-11-28-r14b` (`4883bde0a`) — r14 plus the libzstd1 CVE-2026-124851 image patch and a
+  secret-scan false-positive fix; deployed with r13 preserved. Its restore drill `20261128T192634Z-27c72d`
+  failed only in its Playwright step and was never credited.
+- `hub-staging-2026-11-28-r15` (`0978db254`) — deployed; preserved as r15.2's previous release.
+- `hub-staging-2026-11-29-r15.1` (`c2911260e`) — tagged, **never deployed**: superseded by r15.2.
+- `hub-staging-2026-11-29-r15.2` (`d60b1a9a0`) — current.
 
 Enabled capability is separate from deployment: multi-target operations (ADR 0020; HW/MHW/LoH healing
 workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other campaigns remain default-off.
-An r13 play-test report says Mass Healing Word can be chosen and cast but regains no HP, and Lay on Hands may
-still be broken. That finding (GD-FIND-016) is **open** against deployed r13. Its fix lane (`31a9cf0b4`) is
-merged into the untagged, undeployed **r14 integration candidate**: the source may finalize a multi-target
-operation once one leg is approved, the Sheet's Apply step is prominent, and the favourites Lay on Hands **Use**
-goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)); physical retest remains
-open. The latest isolated
-restore drill is dated 2026-11-29; the next is due by 2027-01-03 under the 35-day restore-drill limit.
-Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
+Party-stash self-service withdrawals are off: neither r15's nor r15.2's `compose.hub.yml` passes
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through. Verify any other switch, such as the campaign
+rules-policy switch, on the host (`/api/meta`), not from this record.
 
-### Release candidate — r15 (not tagged, not deployed)
+GD-FIND-016 (an r13 play-test report that Mass Healing Word could be cast but regained no HP, and that Lay on
+Hands might still be broken): its fix lane (`31a9cf0b4`) shipped in r14b and is in deployed r15.2. The source
+may finalize a multi-target operation once one leg is approved, the Sheet's Apply step is prominent, and the
+favourites Lay on Hands **Use** goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)).
+Physical retest remains open, so the finding is not physically closed.
 
-r15 is an **unreleased** protocol-6 release candidate on branch `truemichato-hub-r15-integration`. It has no
-tag and is not deployed. It still serves realtime protocol 6, and its migration ledger still ends at `0014`.
-It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b`
-(`4883bde0a`). Over r14 it adds:
+The latest credited isolated restore drill is `20261129T134005Z-838f35` (r15.2 with prior r15; RTO 321 s,
+RPO 40,824 s; acknowledged 2026-11-29 14:04Z). The next is due by 2027-01-03 under the 35-day restore-drill
+limit, and earlier after a material recovery-path change such as a new migration. Physical retest and the
+private-launch GO/NO-GO (currently NO-GO) remain open.
+
+**In preparation (r16, on branch; not tagged or deployed):** protocol 6, no migration. It passes
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through `compose.hub.yml` (default `false`; see
+[operations](operations.md#party-stash-self-service-withdraw-switch)) and makes the restore drill check rollback
+authentication without the legacy OAuth-subject allowlist by default.
+
+### r13 deployment (historical, 2026-11-27)
+
+Annotated release `hub-staging-2026-11-27-r13` (tag object
+`e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` was promoted
+2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded and was later replaced by r14b. It served
+realtime protocol 6 with the migration ledger through `0014`. Over `hub-staging-2026-10-30-r12`
+(`3867e67049ca204898788a09c833bba96011ef2b`, the protocol-6/schema-0014 M gameplay release) it added the
+2026-11-26 play-test fixes — healing spells and TGTT Paladin Lay on Hands, character onboarding
+(create-in-campaign), the Campaign content panel and brew-versions routes, and the Character Sheet
+refresh-churn fix — plus an apt/PAM security patch to the Hub BFF image. Statements below that call r13
+"deployed" are dated to that period.
+
+### r15 release notes (deployed as r15.2)
+
+r15 was tagged as annotated `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61` and
+deployed; its content is carried by the deployed r15.2 (see [Current deployment](#current-deployment--r152-2026-11-29)).
+It serves realtime protocol 6, and its migration ledger still ends at `0014`. It builds on annotated
+`hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b` (`4883bde0a`). Over r14
+it adds:
 
 - r14b's content: the libzstd1 image patch (CVE-2026-124851) and the secret-scan false-positive fix;
 - B3 party-stash self-service withdrawals ([ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)).
@@ -41,6 +80,8 @@ It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated 
 - Group 1 reviewed peer spells: Prayer of Healing, Mass Cure Wounds, Heal, and Lesser/Greater Restoration
   ([API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration)).
   These need no new switch, so they go live on deploy in campaigns that are already enrolled.
+- the B4 inventory acceptance work (Memory/PostgreSQL conservation and contention, uncertain-outcome recovery);
+- the fix that re-checks rules authority before replaying a stored rules-mutation receipt.
 
 **Rollback decision: forward-fix only once new history exists.** Plainly:
 
@@ -58,13 +99,17 @@ It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated 
    Hub isolated instead of starting B.
 3. **Keep the stash self-service flag off for r15.** Leave `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`
    unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
-   catalog-2 rules version, which is another point of no return.
+   catalog-2 rules version, which is another point of no return. r15's `compose.hub.yml` does not pass the flag
+   through, so it stays off in r15 and r15.2 whatever `.env.hub` says. r16 (in preparation, not tagged) passes it
+   through (default `false`);
+   see [operations](operations.md#party-stash-self-service-withdraw-switch).
 
 Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)
 and the [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
 
 The remaining status below is dated source and qualification history; statements there that new gameplay is
-"not deployed" predate r12/r13.
+"not deployed", or only "integrated in" an r14/r15 integration candidate, predate the release that later shipped
+it (see the release history above).
 
 Wave A0-A6 implementation, independent review, chosen-branch integration and publication completed at
 `4d9a722075e74a5f48ac1500f4f1cb756ad4bf21`. All four exact-source jobs passed in
@@ -76,8 +121,8 @@ recovery and event-sequence barrier before casting. It changes no product author
 
 The sharing follow-up composes draft #289's outer disclosure with r11f's nested controls,
 preserving drafts, focus, both entry paths and saved peer projections. Combined independent review passed;
-the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of deployed r13
-(`f5ea711ab`, 2026-11-27) and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
+the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of r13
+(`f5ea711ab`, 2026-11-27) and of the deployed r15.2, and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
 selection and failing exit statuses after an observed open-handle pre-commit hang.
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
@@ -85,7 +130,7 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
 `5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
 [CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
-It is an ancestor of deployed r13 (`f5ea711ab`, 2026-11-27). B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+It is an ancestor of r13 (`f5ea711ab`, 2026-11-27) and of the deployed r15.2. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 **B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
 proof covers:
@@ -97,14 +142,14 @@ proof covers:
 
 Three store bugs were fixed red-first with mutants: PostgreSQL stash order, the PostgreSQL
 resolve-existence oracle, and resolve key-reuse disclosure after removal in both stores. There is no
-migration, and the protocol stays `"6"`. Nothing is published, deployed or enabled, and physical acceptance
-is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
+migration, and the protocol stays `"6"`. At this record nothing was published, deployed or enabled; B4 later
+shipped in r15 and is carried by the deployed r15.2. Physical acceptance is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
 preserves that exact character/load-scoped draft; its real acquisition regression and complete local stack
 pass without retry. Exact-published-head verification remains separate from this local evidence.
-As of 2026-11-27 (decision-owner record) the deployed r13 line carries protocol 6 and requires schema `0014`, so
+As of 2026-11-27 (decision-owner record) the then-deployed r13 line carries protocol 6 and requires schema `0014`, so
 migrations 0010-0014 are applied on the live service; multi-target operation is enabled only for Mass Healing Word
 in one named campaign (`0c149cf8…`) through the exact-UUID allowlist. Other campaign enrollment remains a
 separate, per-campaign decision.
@@ -269,11 +314,11 @@ now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2
 disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
 explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report
 (GD-FIND-016) says Mass Healing Word still regains no HP and Lay on Hands may still be broken. Its fix lane
-`31a9cf0b4` is integrated in the r14 integration candidate, not deployed: early source finalize once any leg is
+`31a9cf0b4` shipped in r14b and is in the deployed r15.2: early source finalize once any leg is
 approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
 binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
 **Group 1 reviewed peer spells** (user-approved 2026-11-27; merged into the r15 integration candidate as one
-droppable merge, not deployed): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
+droppable merge, shipped in r15 and carried by the deployed r15.2): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
 floor, XPHB Prayer without modifier), Heal (singular 70 HP +10 per slot level above 6) and Lesser/Greater
 Restoration (singular `condition.remove` of Blinded/Deafened/Paralyzed/Poisoned and Charmed/Petrified, one
 template id per condition, derived from the target's stored condition source at application). They reuse the
@@ -297,9 +342,9 @@ acceptance privately fails without spending or changing either canonical documen
 applied/revisionless target no-ops. A5 and the A6 composition review are complete and published.
 Deployment, enrollment, enablement and live migration approvals remain separate.
 
-The current private invite-only release is `hub-staging-2026-11-27-r13` (see
-[Current deployment](#current-deployment--r13-2026-11-27)) on the reused, Hub-only Oracle Always Free ARM
-instance. Before r12/r13, the last independently verified release was `hub-staging-2026-10-12-r11f` at
+The current private invite-only release is `hub-staging-2026-11-29-r15.2` (see
+[Current deployment](#current-deployment--r152-2026-11-29)) on the reused, Hub-only Oracle Always Free ARM
+instance. Before r12, the last independently verified release was `hub-staging-2026-10-12-r11f` at
 `4578c8671a7b05066fb9a19411cb8a31cdd753ef`. Foundry was intentionally decommissioned and is not a release prerequisite. The same-origin HTTPS,
 PostgreSQL, static site, BFF, API, WebSocket, and served service-worker checks passed r11f post-release
 verification. Phase 6G deployment and V1-G1 host-operations evidence are complete. The 2026-09-28 r10
@@ -575,7 +620,7 @@ than registry digest, because the free tier is ARM while CI runners are x86 (ADR
 The guarded `do-connecting-ip` adapter and 25-second WebSocket heartbeat are implemented and pass the full
 real-stack gate; the adapter stays disabled on Oracle, where Caddy is the sole ingress. At the time of this
 record, release `hub-staging-2026-10-01-r11e` at `cf9b09f1a8df99e47167528aa37aa2cdfe766e9f` was the last
-verified Oracle source identity; the current deployment is r13. Genuine daily timer and recovery evidence remain recorded; the approved
+verified Oracle source identity; the current deployment is r15.2. Genuine daily timer and recovery evidence remain recorded; the approved
 Campaign A-only same-tag configuration redeploy passed independent rollout checks and its release-time
 encrypted off-machine backup matched Oracle. A bounded later host check passed after the participant-reported
 physical canary; the next scenario requires a fresh backup comparison. Tested physical paths do not
@@ -637,13 +682,13 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   metadata, a bounded note, advisory privacy-shaped carry previews, carry invalidation, deterministic audit/event
   ordering, stash conservation, and live Character Sheet reconciliation are implemented without changing local
   sheets.
-- B3 award-to-party-stash destination (lane `196394db7`, integrated in the r14 integration candidate; not tagged
-  or deployed): an award may instead target the authoritative campaign party inventory, merging one stack
+- B3 award-to-party-stash destination (lane `196394db7`, shipped in r14b and carried by the deployed r15.2): an award may instead target the authoritative campaign party inventory, merging one stack
   atomically with the same receipt/idempotency contract, source/edition content admission, metadata-only
   `party_inventory.invalidated` and an actor-only `item.award_committed` recovery fact. The browser offers it
   only when `/api/meta` and `/api/session` advertise `item_award.party_stash.v1` with `itemAwardTargets`
-  version 1 ([ADR 0017](adr/0017-atomic-dm-item-awards.md)). ADR 0021 self-service withdrawals and the broader
-  B4 completion gate remain pending.
+  version 1 ([ADR 0017](adr/0017-atomic-dm-item-awards.md)). ADR 0021 self-service withdrawals and the B4
+  gate shipped later in r15 (self-service default off and not passed through by r15/r15.2 Compose); broader
+  unified party/DM inventory UX remains pending.
 - Owned cloud Character Sheets expose the server-authoritative party stash as a separate inventory section,
   including privacy-safe direct-pass destinations, escrow-backed partial transfers, reconnect/event refresh,
   repository-safe character reconciliation, accessible stateful controls, and reusable eligibility/weight

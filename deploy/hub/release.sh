@@ -170,6 +170,18 @@ pin_qualified_fallback_rules_policy_off () {
 	export HUB_CAMPAIGN_RULES_POLICY_ENABLED=false
 }
 
+assert_no_party_stash_self_service_withdraw_ambient_override () {
+	if [[ "${HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED+set}" == "set" ]]; then
+		fail "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED must be configured only in .env.hub, not the invoking environment"
+	fi
+}
+
+# Fallback B predates ADR 0021 self-service withdrawals and was qualified without them; the control engine's Compose
+# file passes this switch through, so pin it off whenever the qualified fallback application is started.
+pin_qualified_fallback_stash_withdraw_off () {
+	export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false
+}
+
 previous_application_is_pre_0011 () {
 	local version
 	if [[ "$SIMULATE" == "1" ]]; then
@@ -739,6 +751,7 @@ rollback_application () {
 		log "Restoring the active qualified fallback application from ${PREVIOUS_TAG} (${PREVIOUS_SHA}) while retaining release engine ${CONTROL_SHA}; the database is not changed."
 		restore_control_engine_checkout || return 1
 		pin_qualified_fallback_rules_policy_off
+		pin_qualified_fallback_stash_withdraw_off
 	else
 		log "Rolling the application back to ${PREVIOUS_TAG} (${PREVIOUS_SHA}); the database is not changed."
 		git -C "$ROOT" checkout --detach "$rollback_checkout_sha" >/dev/null || return 1
@@ -1369,6 +1382,7 @@ recover_to_qualified_fallback () {
 		return 1
 	}
 	pin_qualified_fallback_rules_policy_off
+	pin_qualified_fallback_stash_withdraw_off
 	BFF_QUIESCED="false"
 	RECOVERY_B_STARTED="true"
 	compose_release up -d --no-deps --pull never --force-recreate --wait bff static 2>/dev/null || {
@@ -1626,6 +1640,7 @@ phase_preflight () {
 	assert_no_peer_source_cost_ambient_override
 	assert_no_multi_target_ambient_override
 	assert_no_campaign_rules_policy_ambient_override
+	assert_no_party_stash_self_service_withdraw_ambient_override
 	assert_no_account_entitlement_ambient_override
 	if [[ "$TEST_MODE" != "1" ]]; then
 		[[ "$ROOT" == "$EXPECTED_ROOT" ]] || fail "expected deployment root ${EXPECTED_ROOT}, got ${ROOT}"

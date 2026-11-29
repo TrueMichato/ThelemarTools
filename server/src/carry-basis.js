@@ -3,8 +3,75 @@ import {
 	createCampaignCarryBasis,
 	createDetachedCarryBasis,
 } from "../../js/hub/hub-carry-authority.js";
-import {CAMPAIGN_RULE_PROTOCOL_VERSION} from "../../js/hub/hub-campaign-rule-evaluator.js";
+import {
+	CAMPAIGN_RULE_PROTOCOL_VERSION,
+	getCampaignSettingsOverlay,
+} from "../../js/hub/hub-campaign-rule-evaluator.js";
 import {getAuthoritativeCampaignRuleDecision} from "./campaign-rule-authority.js";
+
+/**
+ * Everything a read-time projection of a stored character needs from the campaign around it:
+ * the carry basis its summary must match, and the campaign settings overlay its derived
+ * statistics (skills, saves, AC, ...) must be computed under.
+ *
+ * Both come from ONE rules decision, so a projection cannot show a carry summary trusted
+ * under the campaign's rules beside a TGTT-gated skill (Linguistics) computed under the
+ * owner's personal settings. The overlay is the decision's effective settings — the values
+ * `CharacterSheetState.setCampaignSettingsOverlay()` writes over the stored settings — so the
+ * state the projector derives from reports exactly the settings the carry digest hashes.
+ *
+ * `campaignSettingsOverlay` is null for a detached character and for a campaign with no
+ * active rules version: the owner's own settings are already the effective ones there.
+ *
+ * Fails closed. A rules version the server cannot evaluate (unsupported schema/catalog, an
+ * unknown or invalid rule) makes `getAuthoritativeCampaignRuleDecision` throw, so no
+ * projection is ever derived from personal settings in its place. This mirrors the Character
+ * Sheet and DM Screen, which treat a blocking decision as "rules unavailable" rather than
+ * falling back to personal settings.
+ *
+ * @param {{character: object, campaign: ?object, rulesVersion: ?object, brewBundle: ?object}} params
+ * @returns {{expectedBasis: object, campaignSettingsOverlay: ?object}}
+ */
+export function getCharacterProjectionContext ({character, campaign = null, rulesVersion = null, brewBundle = null} = {}) {
+	const settings = character?.data?.settings;
+	const ownSettings = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
+
+	// A character with no campaign has no overlay and no brew bundle, so its own settings are
+	// already the effective ones. This is an explicit variant rather than a campaign basis
+	// full of nulls, so "belongs to no campaign" can never be mistaken for "campaign whose
+	// context we failed to resolve".
+	if (!character?.campaignId) {
+		return {
+			expectedBasis: createDetachedCarryBasis({settingsDigest: computeCarrySettingsDigest(ownSettings)}),
+			campaignSettingsOverlay: null,
+		};
+	}
+
+	const decision = getAuthoritativeCampaignRuleDecision({
+		rulesVersion,
+		personalSettings: ownSettings,
+		// This is an internal server projection, not an unversioned client write. It still
+		// names the exact protocol contract used to evaluate the active policy.
+		protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
+		surface: "characterOpen",
+	});
+	const effectiveSettings = {...ownSettings, ...decision.effectiveSettings};
+
+	return {
+		expectedBasis: createCampaignCarryBasis({
+			// A campaign with no active rules version or no brew bundle yields null here, which
+			// is a real observed state rather than a placeholder: if a DM activates one later,
+			// the recorded null stops matching and every summary authored before it correctly
+			// falls out of trust until its owner's sheet saves again.
+			rulesVersionId: rulesVersion?.id ?? campaign?.activeRulesVersionId ?? null,
+			brewBundleHash: brewBundle?.contentHash ?? null,
+			settingsDigest: computeCarrySettingsDigest(effectiveSettings),
+		}),
+		// Null for an inactive decision (no active rules version); the evaluator only yields an
+		// overlay for a closed, compliant, non-blocking decision.
+		campaignSettingsOverlay: getCampaignSettingsOverlay(decision),
+	};
+}
 
 /**
  * The basis a character's carry summary must match in order to be trusted right now.
@@ -23,39 +90,11 @@ import {getAuthoritativeCampaignRuleDecision} from "./campaign-rule-authority.js
  * over the character's own settings and `getSettings()` returns the result, while
  * `toJson()` restores the character's originals — so the stored document holds the
  * character's settings and the overlay must be re-applied here to reach the same digest.
+ * See {@link getCharacterProjectionContext}, which also yields that overlay for derived stats.
  *
  * @param {{character: object, campaign: ?object, rulesVersion: ?object, brewBundle: ?object}} params
  * @returns {object} A basis suitable for `resolveCarryAuthority`.
  */
-export function getExpectedCarryBasis ({character, campaign = null, rulesVersion = null, brewBundle = null} = {}) {
-	const settings = character?.data?.settings;
-	const ownSettings = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
-
-	// A character with no campaign has no overlay and no brew bundle, so its own settings are
-	// already the effective ones. This is an explicit variant rather than a campaign basis
-	// full of nulls, so "belongs to no campaign" can never be mistaken for "campaign whose
-	// context we failed to resolve".
-	if (!character?.campaignId) {
-		return createDetachedCarryBasis({settingsDigest: computeCarrySettingsDigest(ownSettings)});
-	}
-
-	const decision = getAuthoritativeCampaignRuleDecision({
-		rulesVersion,
-		personalSettings: ownSettings,
-		// This is an internal server projection, not an unversioned client write. It still
-		// names the exact protocol contract used to evaluate the active policy.
-		protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
-		surface: "characterOpen",
-	});
-	const effectiveSettings = {...ownSettings, ...decision.effectiveSettings};
-
-	return createCampaignCarryBasis({
-		// A campaign with no active rules version or no brew bundle yields null here, which
-		// is a real observed state rather than a placeholder: if a DM activates one later,
-		// the recorded null stops matching and every summary authored before it correctly
-		// falls out of trust until its owner's sheet saves again.
-		rulesVersionId: rulesVersion?.id ?? campaign?.activeRulesVersionId ?? null,
-		brewBundleHash: brewBundle?.contentHash ?? null,
-		settingsDigest: computeCarrySettingsDigest(effectiveSettings),
-	});
+export function getExpectedCarryBasis (params = {}) {
+	return getCharacterProjectionContext(params).expectedBasis;
 }

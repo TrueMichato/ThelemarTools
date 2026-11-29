@@ -472,6 +472,26 @@ describe("Hub account entitlement routes and reauthentication", () => {
 		return {started, callback, session: {cookie, ...refreshed}};
 	}
 
+	it("reports reauthentication freshness on the session so the page can skip doomed sensitive reads", async () => {
+		const signedIn = await pSignIn();
+		expect(signedIn.isRecentlyReauthenticated).toBe(false);
+
+		const {session: fresh} = await pReauthenticate(signedIn);
+		expect(fresh.isRecentlyReauthenticated).toBe(true);
+
+		const storedSession = [...store._sessions.values()].find(session => !session.revokedAt);
+		storedSession.recentReauthenticatedAt = new Date(Date.now() - 6 * 60 * 1000).toISOString();
+		const stale = await app.inject({method: "GET", url: "/api/session", headers: {cookie: fresh.cookie}});
+		expect(stale.json().isRecentlyReauthenticated).toBe(false);
+		const refused = await app.inject({
+			method: "GET",
+			url: "/api/operator/accounts",
+			headers: {cookie: fresh.cookie, "x-hub-protocol-version": "6"},
+		});
+		expect(refused.statusCode).toBe(403);
+		expect(refused.json().error).toBe("REAUTHENTICATION_REQUIRED");
+	});
+
 	it("rotates the current session and rejects wrong-account and mismatched-session callbacks", async () => {
 		const signedIn = await pSignIn();
 		const oldSessionId = [...store._sessions.values()].find(session => !session.revokedAt).id;

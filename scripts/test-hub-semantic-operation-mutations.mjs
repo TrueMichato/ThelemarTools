@@ -330,8 +330,8 @@ const MUTATIONS = [
 	{
 		name: "named-modifier-replay-skips-current-role",
 		file: "server/src/memory-hub-store.js",
-		from: "if (submittedOperation) {\n\t\t\t\tif (![\"dm\", \"co_dm\"].includes(membership.role)) {",
-		to: "if (submittedOperation) {\n\t\t\t\tif (false) {",
+		from: "\t\tif (submittedOperation) {\n\t\t\tif (![\"dm\", \"co_dm\"].includes(membership.role)) {",
+		to: "\t\tif (submittedOperation) {\n\t\t\tif (!prior && ![\"dm\", \"co_dm\"].includes(membership.role)) {",
 		test: "test/jest/hub/HubSemanticOperations.test.js",
 		pattern: "shapes named-modifier exact retries",
 	},
@@ -572,8 +572,8 @@ const MUTATIONS = [
 	{
 		name: "effect-group-replay-skips-current-role",
 		file: "server/src/memory-hub-store.js",
-		from: "if (prior) {\n\t\t\tif (submittedOperation) {\n\t\t\t\tif (![\"dm\", \"co_dm\"].includes(membership.role)) {",
-		to: "if (prior) {\n\t\t\tif (submittedOperation) {\n\t\t\t\tif (false) {",
+		from: "\t\tconst membership = this._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\", \"spectator\"], isRequireActiveCampaign: !prior});",
+		to: "\t\tif (prior) return prior;\n\t\tconst membership = this._getMembership({accountId, campaignId, roles: [\"dm\", \"co_dm\", \"player\", \"spectator\"], isRequireActiveCampaign: !prior});",
 		test: "test/jest/hub/HubSemanticOperations.test.js",
 		pattern: "server-built disease effect groups",
 	},

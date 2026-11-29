@@ -40,8 +40,8 @@ server (`server/src/`).
 | `tgtt.carry-weight` | Yes | Sheet; BFF via `CharacterSheetState` for the carry projection; PT shows the server summary for linked characters | Yes (carry basis fence) | None | Enforced |
 | `tgtt.encumbrance-tiers` | Yes | Same as carry | Yes (carry basis fence) | None | Enforced |
 | `tgtt.jumping` | Yes | Sheet, PDF, PT (three separate formulas); not on BFF | No | None | Advisory |
-| `tgtt.linguistics-bonus` | Yes | Sheet, PT (separate formulas); BFF projection uses personal settings | No | Client skill roll | Advisory |
-| `tgtt.critical-rolls` | Yes | Sheet roller, PT DC calculator (separate) | No | Client RNG only | Advisory |
+| `tgtt.linguistics-bonus` | Yes | Sheet, PT (separate formulas); BFF projection uses the campaign overlay (D3) | No | Client skill roll | Advisory |
+| `tgtt.critical-rolls` | Yes | Sheet roller, PT DC calculator (shared `js/rules/rules-critical-rolls.js`) | No | Client RNG only | Advisory |
 | `content.sources.allowed` | Yes (v2 only) | Shared content policy | Yes | n/a | Enforced |
 | `content.species.allowed` | Yes (v2 only) | Shared content policy | Yes | n/a | Enforced |
 | `content.editions.allowed` | Yes (v2 only) | Shared content policy | Yes | n/a | Enforced |
@@ -143,12 +143,14 @@ outside the capability block.
 
 | Code | Gate expression | Missing `enableTgtt` means |
 |---|---|---|
-| Sheet jump (`charactersheet.js:7719`), linguistics (`charactersheet-state.js:11841`, `:11905`), crit (`charactersheet.js:17934`), PDF jump (`charactersheet-pdf.js:1654`) | `enableTgtt !== false && sub` | TGTT on (and `loadFromJson` backfills `true`; `CharacterSheetR44bEnableTgttDefault`) |
-| PT linguistics (`dmscreen-partytracker-character.js:42`), jump (`:169`), carry (`:91-97`), crit (`dmscreen-partytracker-dccalc.js:117`) | `enableTgtt && sub` (truthy) | TGTT off (workspace default `false`) |
+| Sheet jump (`charactersheet.js:7719`), linguistics (`charactersheet-state.js:11841`, `:11905`), crit (`charactersheet.js` `_getCritAdjustment`, shared `rules-critical-rolls.js`), PDF jump (`charactersheet-pdf.js:1654`) | `enableTgtt !== false && sub` | TGTT on (and `loadFromJson` backfills `true`; `CharacterSheetR44bEnableTgttDefault`) |
+| PT linguistics (`dmscreen-partytracker-character.js` `getSkillBonus`, shared `isLinguisticsRuleEffective`), crit (`dmscreen-partytracker-dccalc.js` `_renderResults` → `_calcFaceByFace`, shared `isCriticalRollsRuleEffective`) | `isTgttSubruleEffective(settings, sub, {isMissingMasterOn: true})` | TGTT on, as on the Sheet. New and older saved PT workspaces still load `enableTgtt: false` explicitly (`deserializeSettings`), so a vanilla DM is unaffected |
+| PT jump (`:169`), carry (`:91-97`) | `enableTgtt && sub` (truthy) | TGTT off (workspace default `false`) |
 | Sheet and PT exhaustion (`charactersheet-state.js:37896-38035`; `dmscreen-partytracker-character.js:201-228`) | **None** | Exhaustion system is applied whatever the master switch is |
 
-With a campaign overlay both surfaces see an explicit boolean, so the first two rows agree. The third row is a
-real gap: see D0-F1.
+With a campaign overlay both surfaces see an explicit boolean, so the first three rows agree. Without one, the
+Sheet and the PT also agree on Linguistics (D3) and critical rolls (missing master = on on every surface). The
+fourth row is a real gap: see D0-F1.
 
 ## Per-rule detail
 
@@ -238,19 +240,32 @@ real gap: see D0-F1.
   - The Sheet adds 1 per known language other than Common (`charactersheet-state.js:11841`, `:11905`).
   - The PT adds the same count (`dmscreen-partytracker-character.js:42`, `:66-70`), but peer rows have no
     language list (`dmscreen-partytracker-import.js:84`, `lng: []` at `:106`).
-  - The BFF derived skills load the character without an overlay (`server/src/character-derived-stats.js:74-86`).
-    The projected Linguistics skill therefore follows the character's personal setting, not the campaign.
+  - D0 finding (fixed in D3): the BFF derived skills loaded the character without an overlay, so the projected
+    Linguistics skill followed the character's personal setting. Since D3, `getCharacterProjectionContext()`
+    (`server/src/carry-basis.js`) resolves the campaign overlay once per read, from the same rule decision as the
+    carry basis, and `getDerivedStats()` installs it with `setCampaignSettingsOverlay()`. Projected skills (and
+    every other derived statistic) therefore follow the campaign's active rules version, in both stores
+    (`HubProjectionRulesOverlay`). This is a read-time projection only; there is still no write fence.
 - **Mutated:** language picks are ordinary character writes and are not rule-checked.
 - **Rolled:** client skill rolls only.
 
 ### `tgtt.critical-rolls` — Advisory
 
 - **Configured:** catalog `:297`.
-- **Calculated:**
-  - The Sheet `_rollD20` adds −5 on a natural 1 and +5 on a natural 20 for every non-attack d20 roll
-    (`charactersheet.js:17934`), using browser randomness.
-  - The PT DC calculator computes the same rule face by face for probability only
-    (`dmscreen-partytracker-dccalc.js:117`, `:313-351`).
+- **Calculated:** one shared transformer, `js/rules/rules-critical-rolls.js` (D5, ADR 0024 tier 1):
+  - The Sheet `_rollD20` (with a `rollClass`) adds −5 to a kept natural 1 and +5 to a kept natural 20 for every
+    governed (non-attack, non-death-save) d20, using browser randomness. Concentration checks (Sheet modal and Play
+    Mode, including the Focused Spell reroll), end-of-state saves, the scroll Arcana check (`_useScroll`), the zero-HP
+    intervention save (`applyZeroHpIntervention`) and the gem empowerment check (`_showCraftingRollModal`; the gem's
+    own nat-20 / nat-1 outcome is kept), and companion saves, skill checks and initiative (`_showCompanionStatBlock`,
+    `_rollCompanionSkillCheck`, `_rollCompanionInitiative`) use the same transformer. Fortune interventions, including Gambler Extra
+    Luck, recompute the ±5 from the new natural face.
+  - The PT DC calculator (`_calcFaceByFace`) computes the same rule face by face for probability only.
+  - Gate: a missing `enableTgtt` counts as on on both surfaces, as for Linguistics; the PT uses the shared
+    `isCriticalRollsRuleEffective(settings)`. New PT workspaces still write `enableTgtt: false` explicitly.
+  - Attacks (auto-hit / auto-miss only, including `executeSpellCast` and both companion attack rolls), death saves (5e nat-1 / nat-20) and table rolls
+    (a d20 used as a table or threshold roll, not a d20 test: staff last-charge destruction, variant Wild Magic surge)
+    are excluded classes with no ±5, each tagged at its call site.
 - **Mutated:** none.
 - **Rolled:** never on the server. Roll History stores the client's formula, total and breakdown
   (`js/hub/hub-roll-history.js:7-31`; `server/src/memory-hub-store.js:3710-3731`, event `roll.logged`) with no rule
@@ -333,7 +348,7 @@ D1 adds:
 | D0-F5 | Low-Medium | Exhaustion defaults disagree: new Sheet character `thelemar`; `getSettings`/`getExhaustionRules`/`setSetting`/controller `2024`; PDF `classic`; PT `thelemar`. | `charactersheet-state.js:5360`, `:37950`, `:37958`, `:37978`; `charactersheet.js:17888`; `charactersheet-pdf.js:233`; `dmscreen-partytracker-character.js:204` | D1, D4 |
 | D0-F6 | High | Jump math lives in three divergent places (Sheet, PDF, PT). They differ in the Athletics source (full skill mod vs mod + proficiency), Stalker's Prowess, the state multiplier, the floor order, zero clamping, and the gemstone standing jump. The server has no jump computation. | Jumping table above | D2 |
 | D0-F7 | Medium | Linguistics is computed twice (Sheet and PT). PT peer rows have no languages. The BFF-projected Linguistics skill ignores the campaign overlay and follows personal settings. | `charactersheet-state.js:11841`, `:11905`; `dmscreen-partytracker-character.js:42`, `:66-70`; `dmscreen-partytracker-import.js:106`; `character-derived-stats.js:74-86` | D3, D1 |
-| D0-F8 | Medium | Critical rolls are computed twice (Sheet roller, PT probability). All rolls use browser randomness, and Roll History records client totals without server authority. The JT has its own unrelated nat-20/1 classification. | `charactersheet.js:17934`; `dmscreen-partytracker-dccalc.js:117`, `:313-351`; `hub-roll-history.js:7-31`; `dmscreen-journeytracker-consts.js:556-568` | D5 |
+| D0-F8 | Medium | Critical rolls are computed twice (Sheet roller, PT probability). All rolls use browser randomness, and Roll History records client totals without server authority. The JT has its own unrelated nat-20/1 classification. | `charactersheet.js:17934`; `dmscreen-partytracker-dccalc.js:117`, `:313-351`; `hub-roll-history.js:7-31`; `dmscreen-journeytracker-consts.js:556-568` (pre-D5 refs) | D5 — **Resolved**, see Status after D1 |
 | D0-F9 | High (truthfulness) | Only carry writes are rule-fenced. `characterWrite` is planned for every advisory rule. Exhaustion level, language and settings writes are never checked against the campaign rule. | `campaign-rule-authority.js:33-45`; `memory-hub-store.js:2600`, `:2768`; `postgres-hub-store.js:3508`, `:3763`; `hub-campaign-rules.js:65-85` | D1, D3, D4 |
 | D0-F10 | Medium | Projected exhaustion is raw: 0-10 for any system, string labels allowed, and no speed effect in the projection. | `character-projection.js:45`, `:296-297`, `:468-470` | D4 |
 | D0-F11 | Medium | 2014 exhaustion tiers (disadvantage, halved speed, zero speed) are not modeled. Speed halving is display-only and not in `getSpeed`. | `charactersheet-state.js:38010-38019`; `charactersheet.js:7697-7706` | D4 |
@@ -358,13 +373,14 @@ D1 builds a configured-vs-effective substrate without changing the wire contract
 |---|---|---|
 | D0-F1 | **Preserved and made explicit** (decision recorded in ADR 0015) | Legacy schema-v1 rules with TGTT off and `thelemar` exhaustion still apply Thelemar exhaustion in production. The explanation marks the exhaustion row `legacyUngated` with a "republish to choose explicitly" reason. The PT settings modal shows it. Strict schema-v2 publication still rejects the combination. Changing effective exhaustion semantics is left to D4. |
 | D0-F3 | **Fixed** | The PT exhaustion select uses catalog values (`thelemar`, `2024`, `2014`, labelled "Standard (2014)"). Saved workspaces with legacy `standard` load as `2014` (`deserializeSettings`). Calculations treat both values identically, so behavior is unchanged. A campaign `2014` now displays correctly. |
-| D0-F4 | **Fixed** (campaign case in D1; Sheet adoption completes it) | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it with `isMissingMasterOn: false`, keeping the local PT default of TGTT off. The Sheet uses it with `isMissingMasterOn: true` through `CharacterSheetState.isTgttSubruleEffective()`. That covers the jump display and the PDF jump line, the Linguistics bonus and reading speed, the critical-roll bonus, and the carry rule. Boolean and missing values behave exactly as before. A non-boolean falsy master (`0`, `""`), which no writer produces, now reads as off, matching the Sheet's other truthy master checks. Encumbrance tiers stay opt-out on the Sheet: a missing key is on, and only an explicit `false` turns them off. The Sheet settings modal reads sub-toggles through `getSheetRuleSettingsModel()` (`charactersheet-settings-model.js`). A missing sub-toggle shows as off because that is what the gates apply. Older saves have no backfill, and opening the modal writes nothing. With a campaign overlay installed, the governed controls are read-only, and a "Campaign rules" block lists each setting's effective value, its configured value when different, and the reason. Overlay values are still never saved to character JSON. Local, non-campaign defaults are unchanged and documented on the helper. The play-mode settings drawer still reads sub-toggles directly and is not campaign-aware. |
+| D0-F4 | **Fixed** (campaign case in D1; Sheet adoption completes it) | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it with `isMissingMasterOn: false`, keeping the local PT default of TGTT off, except for Linguistics (D3) and critical rolls (D5 reconciliation), whose shared rule gates count a missing master as on as the Sheet does; new PT workspaces still write `enableTgtt: false` explicitly. The Sheet uses it with `isMissingMasterOn: true` through `CharacterSheetState.isTgttSubruleEffective()`. That covers the jump display and the PDF jump line, the Linguistics bonus and reading speed, the critical-roll bonus, and the carry rule. Boolean and missing values behave exactly as before. A non-boolean falsy master (`0`, `""`), which no writer produces, now reads as off, matching the Sheet's other truthy master checks. Encumbrance tiers stay opt-out on the Sheet: a missing key is on, and only an explicit `false` turns them off. The Sheet settings modal reads sub-toggles through `getSheetRuleSettingsModel()` (`charactersheet-settings-model.js`). A missing sub-toggle shows as off because that is what the gates apply. Older saves have no backfill, and opening the modal writes nothing. With a campaign overlay installed, the governed controls are read-only, and a "Campaign rules" block lists each setting's effective value, its configured value when different, and the reason. Overlay values are still never saved to character JSON. Local, non-campaign defaults are unchanged and documented on the helper. The play-mode settings drawer still reads sub-toggles directly and is not campaign-aware. |
 | D0-F5 | Open | Defaults still differ outside campaigns (D4). |
-| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. |
+| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. (D3 later made the BFF-projected Linguistics follow the campaign overlay; see the rule section above.) |
 | D0-F12 | **Fixed (DM Screen fails closed and explicit)** | See [Protocol and compatibility paths](#protocol-and-compatibility-paths). No wire keys were added and the evaluator version is unchanged. |
 | D0-F13 | **Fixed** | Any installed overlay (schema v1 without a decision included) makes the governed PT controls read-only. The modal lists each campaign setting with its effective value, the configured value when it differs, and the reason. |
 | D0-F15 | Partly addressed | PT and explanation tests added. Cross-surface value parity remains for D2-D4. |
 | D0-F6 | **Resolved (D2)** | D0-F6 resolved (D2, `dbb09ed12`, `55936b353`): `js/rules/rules-jumping.js` → `computeJumpDistances()` is the single standard/Thelemar jump formula (bonuses → × multiplier → floor; high ≥ 0; standing = half of clamped or override), with `formatJumpBreakdown()` tooltips on Sheet and Party Tracker. Sheet and PDF share `getCharacterSheetJumpInputs()`, so the PDF now matches the Sheet. The Party Tracker passes STR plus displayed Athletics (no multiplier/Prowess/gemstone) and now clamps high jump like the Sheet. Parity is proven by `test/jest/dmscreen/JumpingCrossSurfaceParity.test.js`; the server has no jump computation. The Sheet and PDF gate is `CharacterSheetState.isTgttSubruleEffective("thelemar_jumping")`; the PT gate stays the truthy `enableTgtt && thelemar_jumping`, which gives the same results as the helper with a missing master meaning off. |
+| D0-F8 | **Resolved (D5)** | D0-F8 resolved (D5): `js/rules/rules-critical-rolls.js` owns the roll-class taxonomy, `resolveKeptFace()`, `getCritAdjustment()` (an unknown class throws) and `formatCritBreakdown()`, with the canonical order mode → kept face → ±5 (governed classes only) → minimum-roll / fortune → modifiers and exhaustion. The Sheet `_rollD20`, its breakdown helpers, the fortune recompute and the former bypass paths (concentration modal, Combat tab "Conc. Save" button and its Focused Spell reroll, Play Mode concentration and Focused Spell reroll, end-of-state saves, scroll Arcana check, zero-HP intervention save, gem empowerment check, companion saves, skill checks and initiative) all use it, as does the PT `_calcFaceByFace`. Attacks (including both companion attack rolls), death saves and table/threshold rolls are tagged excluded classes. Parity is proven by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (brute force over every die pair, mode, modifier and DC). Roll authority is deferred: ADR 0024 accepts tier 1 only, so crits stay Advisory with browser dice and Roll History is unchanged. The Journey Tracker nat-20/nat-1 classification is a different mechanic and is unaffected. Gates stay at the call sites and agree: a missing TGTT master counts as on on every surface, as for Linguistics (D3). The Sheet uses `isTgttSubruleEffective("thelemar_criticalRolls")` and the PT DC calculator the shared `isCriticalRollsRuleEffective()`; new PT workspaces still write `enableTgtt: false` explicitly, so a vanilla DM is unaffected. |
 
 Overlays stay temporary. Campaign values are never written to PT serialized settings, Board state, personal
 settings or character JSON. Only `_localSettings` is serialized, and the controller keeps rules state in memory.
@@ -377,4 +393,4 @@ settings or character JSON. Only `_localSettings` is serialized, and the control
 - **D2:** one standard and Thelemar jump calculation with a breakdown, used by the Sheet, PDF and PT (F6).
 - **D3:** one linguistics calculation and projection (F7).
 - **D4:** exhaustion authority with explicit d20, DC and speed semantics per system (F1-F3, F5, F10, F11).
-- **D5:** the critical-roll contract (F8).
+- **D5:** the critical-roll contract (F8) — resolved; see ADR 0024.

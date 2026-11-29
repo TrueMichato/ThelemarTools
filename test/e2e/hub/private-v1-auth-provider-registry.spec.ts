@@ -18,17 +18,6 @@ async function getAccountSessions (page: Page) {
 	}>;
 }
 
-// Finding: the operator panel (js/hub/hub-page.js pInitOperatorPanel) always probes the roster and learns from the
-// 403 REAUTHENTICATION_REQUIRED that it must ask for reauthentication, because the session does not expose
-// reauthentication freshness. Avoiding the probe needs a server API change, so operator page loads opt in here.
-function allowOperatorRosterReauthenticationProbe (): void {
-	allowHubConsoleErrors(hubResourceFailure({
-		status: 403,
-		url: /\/api\/operator\/accounts$/,
-		reason: "The operator panel probes the roster before reauthentication and renders the 403 REAUTHENTICATION_REQUIRED as a Reauthenticate prompt.",
-	}));
-}
-
 function allowStaleReauthenticationRejection (path: RegExp, action: string): void {
 	allowHubConsoleErrors(hubResourceFailure({
 		status: 403,
@@ -139,7 +128,6 @@ test("operator reauthentication grants and revokes campaign creation through the
 			grantCampaignCreate: false,
 		});
 
-		allowOperatorRosterReauthenticationProbe();
 		await page.goto("/hub.html");
 		await page.getByRole("link", {name: "Sign in with GitHub"}).click();
 		await page.waitForURL(/\/hub\.html$/);
@@ -202,7 +190,6 @@ test("operator reauthentication grants and revokes campaign creation through the
 
 for (const provider of providers.filter(({slug}) => slug !== "google")) {
 	test(`${provider.label} sign-in uses the durable provider registry through the real stack`, async ({page}) => {
-		if (provider.slug === "github") allowOperatorRosterReauthenticationProbe();
 		const returnPath = `/hub.html?provider=${provider.slug}#auth-return`;
 		await page.goto(returnPath);
 		const link = page.getByRole("link", {name: `Sign in with ${provider.label}`});
@@ -298,7 +285,6 @@ test("links a new provider to the same account, signs in through it, then unlink
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 	const linkedGoogleSubject = `google-linked-${Date.now()}`;
-	allowOperatorRosterReauthenticationProbe();
 	allowStaleReauthenticationRejection(/\/api\/account\/identities\/google\/link-intents$/, "starts linking Google");
 	await page.goto("/hub.html");
 	await page.getByRole("link", {name: "Sign in with GitHub"}).click();

@@ -135,7 +135,12 @@ disadvantage: pNormal²
 ### Probability (TGTT Critical Rolls)
 
 Face-by-face: Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. No 5%/95% clamp.
-Advantage: iterate 400 pairs, take max face. Disadvantage: take min face.
+Advantage: iterate 400 pairs, take max face. Disadvantage: take min face. The ±5 follows the kept face.
+`_calcFaceByFace` delegates to `js/rules/rules-critical-rolls.js` (`resolveKeptFace` / `getCritAdjustment`,
+class `skill` or `save`) — the same transformer the Sheet's `_rollD20` uses. Never re-inline the ±5; parity is
+pinned by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (ADR 0024). The gate is the shared
+`isCriticalRollsRuleEffective(settings)`: a missing `enableTgtt` counts as on, as on the Sheet (the workspace
+default still writes `et: false`).
 
 ### Group Check DP
 
@@ -152,7 +157,7 @@ pAllPass = dp[N], pAllFail = dp[0]
 
 **Standard 18**: athletics(STR) acrobatics(DEX) sleightOfHand(DEX) stealth(DEX) arcana(INT) history(INT) investigation(INT) nature(INT) religion(INT) animalHandling(WIS) insight(WIS) medicine(WIS) perception(WIS) survival(WIS) deception(CHA) intimidation(CHA) performance(CHA) persuasion(CHA)
 
-**TGTT 7**: cooking(WIS) culture(INT) endurance(CON) engineering(INT) harvesting(WIS) linguistics(INT) might(STR)
+**TGTT 7**: cooking(WIS) culture(INT) endurance(CON) engineering(INT) harvesting(WIS) linguistics(WIS) might(STR)
 
 ## Combat Traditions (17)
 

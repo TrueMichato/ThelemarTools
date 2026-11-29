@@ -52,6 +52,28 @@ audience/privacy shaping. Later responses, selection, finalization, cancellation
 historical outcome. Withdrawn authority receives not-found, matching detail. Replay neither mutates the receipt
 nor creates a new command.
 
+Every role-, seat-, or owner-gated receipt-backed command checks the caller's **current** authority before an
+exact retry returns its stored receipt or a changed body reveals `IDEMPOTENCY_KEY_REUSED`, in both stores with
+the same status/code. This covers invite create/revoke/redeem, member role change/removal, DM workspace writes,
+campaign archive and ownership transfer, XP/item grants, character create/patch/clone/move (the seat of the
+campaign concerned), roll logging, and structured-action create/resolve, alongside the existing transfer, brew,
+rules, and multi-target replay checks. Invite redemption is the one ordering exception: its receipt names the
+joined campaign, so a changed body is resolved first and the replay then requires the redeemer's still-active
+membership there. A removed actor receives the fresh path's `404` (`CAMPAIGN_NOT_FOUND`; `INVITE_INVALID` for
+redemption; `ACTION_NOT_FOUND` for resolution) and a demoted actor the fresh path's role denial (`403 FORBIDDEN`
+or `403 OPERATION_FORBIDDEN`; a cost-bearing peer proposal returns `404 SOURCE_OR_TARGET_UNAVAILABLE`).
+
+A still-authorized exact retry keeps its historical outcome after the campaign is archived, while new keys there
+stay closed. The PostgreSQL seat predicates (`_pGetMembershipForUpdate`, plus the role-change/removal campaign
+lookup) admit `archived` but not the reserved `deleting` status (`status <> 'deleting'`); the owner-gated
+campaign archive/ownership-transfer replays read the campaign row without a status filter. No current path sets
+`deleting`, and Memory has no such state. Deliberately self-scoped replays keep their pinned outcome without the
+current-authority gate: leave campaign (`pLeaveCampaign`), archive character (`pArchiveCharacter`), revoke one or
+all other sessions (`pRevokeAccountSession`, `pRevokeOtherSessions`), set projection policy
+(`pSetProjectionPolicy`), and an ownership-transfer replay by the former owner while they remain an active member
+(after removal: `403 FORBIDDEN`). Evidence: `HubReplayAuthorityOrder.test.js` (Memory, plus PostgreSQL when
+`HUB_TEST_POSTGRES_URL` is set).
+
 ### Responses
 
 - JSON unless redirect/download/204 semantics state otherwise.
@@ -81,7 +103,7 @@ Path/query keys ending in `Id` must be UUID-shaped. Invalid values fail as `INVA
 | `POST /api/auth/invite-contexts/retry` | Public, exact Origin, protocol 6 or 7, 10/min | `{retryToken,provider,returnTo}` | After a consumed callback which did not commit admission, replaces the old context/transaction with a fresh same-provider pair and rotated opaque retry token |
 | `GET /auth/:provider/start` | Public, 10/min | concrete `github`, `discord`, or `google` route; query `returnTo?` | Creates a one-time durable transaction, sets signed correlation cookie, and redirects using the adapter's declared PKCE/nonce capabilities |
 | `GET /auth/:provider/callback` | OAuth correlation cookie, 20/min | concrete route; query `code`, `state` | Atomically consumes exact provider/operation/redirect-bound state and validates immutable subject. Existing identities sign in normally; reauthentication rotates the initiating session; link attaches only to the initiating account. A bound invite context atomically signs in and joins the campaign; an unknown sign-in identity additionally requires the default-off `auth.invite_admission.v1` rollout capability |
-| `GET /api/session` | Public | session cookie optional | `{signedIn:false}` or account + CSRF token |
+| `GET /api/session` | Public | session cookie optional | `{signedIn:false}` or account + CSRF token; `isRecentlyReauthenticated` is an advisory UI hint (operations still enforce freshness) |
 | `POST /api/logout` | Mutation security | none | Revokes current session, closes its sockets, clears cookie |
 | `GET /api/account/export` | Authenticated | none | Download containing owned account/external-identity/session-provenance/membership/campaign/character/audit data; never provider tokens/OAuth transactions |
 | `GET /api/account/sessions` | Authenticated active account | none | Own sessions with current/revoked/activity metadata |
@@ -633,6 +655,13 @@ multi-target-only MHW templates.
 | `GET /api/campaigns/:campaignId/multi-target-operations/inbox` | Current target participant or DM/co-DM | optional cursor, limit <=100, and `mode=pending|recovery` | Default `pending` preserves oldest-pending fairness. `recovery` returns pending first, then only the viewer's responded live/recent retained legs; the current pinned owner receives that own leg's opaque `targetRef`; target owners never receive co-target identity/count/decision |
 | `GET /api/campaigns/:campaignId/multi-target-operations/outgoing` | Current source participant or DM/co-DM | optional bounded cursor and limit <=100 | Source sees authorized labels, aggregate coarse status, and no per-target applicability result |
 | `GET /api/campaigns/:campaignId/multi-target-operations/:operationId` | Current participant or DM/co-DM | operation id | Viewer-shaped detail; unrelated users receive `ACTION_NOT_FOUND` |
+
+A fresh create checks, in this order in both stores, active membership in an active campaign
+(`404 CAMPAIGN_NOT_FOUND`), the player role (`403 FORBIDDEN`), and only then the capability and peer-targeting
+gate (`409 CAPABILITY_UNAVAILABLE`) before any target-ref discovery, so a non-member or non-player learns nothing
+about enrollment or target refs and leaves no operation or event (`HubMultiTargetOperations` and
+`HubMultiTargetOperationsPostgres`, "rejects a non-member or non-player proposer before target discovery and
+capability").
 
 The infrastructure ceiling remains `maxTargets: 8`; a template may impose a smaller ceiling. A5 MHW strictly
 enforces six in both picker and registry, with minimum slot 3 and one standard slot for the whole selected subset.

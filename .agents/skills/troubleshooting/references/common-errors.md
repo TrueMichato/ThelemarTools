@@ -133,14 +133,9 @@ this._data.newField = this._data.newField ?? defaultValue;
 
 **Symptom**: PHB 2014 Blade Ward incorrectly marked as concentration, or XPHB 2024 version not marked.
 
-**Root Cause**: Blade Ward (PHB 2014) is NOT concentration. Blade Ward (XPHB 2024) IS concentration. Migration must match **both name AND source**.
+**Root Cause**: Concentration/ritual differ by edition (Blade Ward, True Strike, Searing Smite, Spiritual Weapon…). A former hardcoded name list in `_migrateSpells` ignored source and overwrote correct values.
 
-**Fix**: Always check name + source when migrating spell properties:
-```javascript
-if (spell.name === "Blade Ward" && spell.source === "XPHB") {
-    spell.concentration = true;
-}
-```
+**Fix**: Never set spell flags by name. Derive them from the catalog entry matching **name AND source** (`_resolveFullSpellData` → `CharacterSheetClassUtils.spellIsConcentration`/`spellIsRitual`), as `_enrichStoredSpellEntry` does; leave homebrew/unmatched entries untouched.
 
 ### B5. Double-Counting Modifiers
 
@@ -666,6 +661,14 @@ if (cls.source === "TGTT" && featureName === "Combat Methods") { ... }
 **Root Cause**: The metamagic option pool was filtered by `featureType === "MM"` only, with no source gate. XPHB metamagic optfeatures qualify by type.
 
 **Fix**: When the class is `Sorcerer` from source `TGTT`, restrict the picker to optfeatures with `source: "TGTT"` (or the explicit Thelemar allowlist). Mirror the gating pattern used elsewhere for TGTT homebrew (see I1).
+
+### I7. A d20 Path Skips the TGTT Critical Rolls ±5
+
+**Symptom**: With TGTT Critical Rolls on, a natural 20 / natural 1 on some check or save shows no `+ 5 [Nat 20]` / `- 5 [Nat 1]`, while the same save rolled from another button does (historically: concentration checks — the Sheet modal, the Combat tab "Conc. Save" button and Play Mode, each with its Focused Spell reroll — end-of-state saves, the scroll Arcana check, the zero-HP intervention save, the gem empowerment check, and companion saves, skill checks and initiative).
+
+**Root Cause**: The path rolls its own die (`RollerUtil.randomise(20)`, `this._page.rollDice(1, 20)`, Play Mode `_rollD20()`, `Math.random`, `Renderer.dice.parseRandomise2("1d20")`) instead of going through the shared transformer, or re-implements the `=== 20 ? 5 : …` arithmetic.
+
+**Fix**: Route it through `js/rules/rules-critical-rolls.js` with a `rollClass`: use `_rollD20({rollClass})`, or for paths with their own advantage logic call `resolveKeptFace` → `getCritAdjustment({keptFace, rollClass, isRuleActive})` (Sheet: `this._getCritAdjustment(face, rollClass)`) and render with `formatCritBreakdown()`. Attacks and death saves must pass `attack` / `deathSave`, and a d20 used as a random table/threshold roll (not a d20 test) is `table` — all excluded, no ±5, with a call-site comment naming the class and reason. Keep the gate at the call site. Add a case to `test/jest/charactersheet/CharacterSheetCriticalRollsBypass.test.js` (ADR 0024).
 
 ---
 

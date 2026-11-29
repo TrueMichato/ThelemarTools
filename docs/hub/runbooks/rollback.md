@@ -22,6 +22,12 @@ qualified fallback. You do not need to edit `.env.hub` first. Campaigns with an 
 the catalog-2 and legacy `peerTargeting` versions r15 can write, whatever the switch says; see the
 [data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
 
+Party-stash self-service withdraw switch: likewise, rollback never restores a previous `.env.hub`. A target older
+than r16, including the qualified fallback, runs with `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` off, and
+`release.sh` pins it off for the qualified fallback. Recheck `/api/meta` afterwards. Turning it off never undoes a
+campaign's catalog-2 opt-in, so the data-history fence still applies. See
+[operations](../operations.md#party-stash-self-service-withdraw-switch).
+
 1. Stop promotion.
 2. Record incident/request/build versions.
 3. Run `npm run hub:check-auth-rollback` with the exact providers supported by the target image and, only when
@@ -145,9 +151,10 @@ B, r14 or r14b.
    rollback plan, because every affected DM must act while r15 is still serving.
 3. **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** If it is on and a DM turns
    stash self-service withdrawals **On**, that also stores a catalog-2 rules version: another point of no
-   return.
+   return. (r15's and r15.2's `compose.hub.yml` does not pass it through, so only r16 and later can turn it on;
+   see [operations](../operations.md#party-stash-self-service-withdraw-switch).)
 
-Release notes: [r15 release candidate](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed).
+Release notes: [r15 release notes](../implementation-status.md#r15-release-notes-deployed-as-r152).
 
 - **Rules versions B and r14 cannot read.** These are schema-2 versions stamped `catalogVersion: 2`, which r15
   writes while a DM has peer targeting Off or stash self-service withdrawals On, and legacy schema-1 versions with

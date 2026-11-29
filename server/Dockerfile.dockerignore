@@ -36,3 +36,6 @@ server/**/.env*
 !js/charactersheet
 !js/charactersheet/charactersheet-state.js
 !js/charactersheet/charactersheet-class-utils.js
+!js/rules
+!js/rules/rules-critical-rolls.js
+!js/rules/rules-linguistics.js

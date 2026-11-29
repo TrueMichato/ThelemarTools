@@ -103,14 +103,16 @@ at `8f181712453e048f62abe53b14200886fa965c21`. Since then V1-G1 host-operations 
 and returned **NO-GO** with twenty findings, followed by a remediation wave. Whether the gate has since been
 re-run, and what is deployed today, must come from the host and `docs/hub/roadmap.md`, not from this paragraph.
 
-Latest decision-owner record (2026-11-27, not host evidence held in the repository): annotated
-`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` is deployed with protocol 6 and
-required schema `0014`, and Mass Healing Word multi-target operation is enabled for one campaign through the
-exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist. Migration `0015` (ADR 0022 provider-label
-consent) exists only on a local branch: proposed, unapplied, unpublished and undeployed, with
-`previousAppCompatible: false`, so the deployed r13 application must not be run against schema 0015. The
-GD-FIND-010 disease-marker subset is likewise merged locally and not deployed. The recorded private-launch
-verdict remains NO-GO.
+Latest repository record (the credited 2026-11-29 restore drill `20261129T134005Z-838f35`, not live host
+evidence): annotated `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` is deployed
+with protocol 6 and migrations `0001`–`0014`, and `hub-staging-2026-11-28-r15` at
+`0978db25405fc26512ec5b785cd6a5bd5e5a5e61` is its preserved previous release. `hub-staging-2026-11-29-r15.1` was
+tagged but never deployed. Mass Healing Word multi-target operation is enabled for one campaign through the
+exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist. The r18 integration line additionally carries
+migration `0015` (ADR 0022 provider-label consent) and `0016` (ADR 0023 named modifiers) with protocol 7; both are
+merged on that line only — unpublished, unapplied and undeployed — and `0015` is `previousAppCompatible: false`, so
+a deployed protocol-6 application must not be run against schema `0015` or later. The GD-FIND-010 disease-marker
+subset is likewise merged on r18 and not deployed. The recorded private-launch verdict remains NO-GO.
 
 Beware two staleness traps that have misled agents here: a local branch can lag its remote tip by an entire wave
 of merged work, and a working tree can lag its own branch ref so that files present in the branch are missing

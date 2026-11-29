@@ -817,6 +817,38 @@ describe("Campaign Hub deliberate release automation", () => {
 			.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
 	});
 
+	it("rejects an ambient party-stash self-service withdraw switch before Compose can override .env.hub", () => {
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false",
+			"assert_no_party_stash_self_service_withdraw_ambient_override",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toMatch(/HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED must be configured only in \.env\.hub/);
+
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
+		expect(preflight).toContain("assert_no_party_stash_self_service_withdraw_ambient_override");
+	});
+
+	it("starts the qualified fallback with the party-stash self-service withdraw switch pinned off", () => {
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"));
+		expect(recovery.indexOf("pin_qualified_fallback_stash_withdraw_off"))
+			.toBeGreaterThan(-1);
+		expect(recovery.indexOf("pin_qualified_fallback_stash_withdraw_off"))
+			.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true",
+			"pin_qualified_fallback_stash_withdraw_off",
+			"printf '%s' \"$HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("false");
+	});
+
 	it.each([
 		"HUB_ACCOUNT_ENTITLEMENTS_ENABLED",
 		"HUB_ACCOUNT_IDENTITY_LINKING_ENABLED",
@@ -2256,9 +2288,9 @@ describe("Campaign Hub deliberate release automation", () => {
 	});
 
 	it.each([
-		["restores an active qualified fallback", "true", "rules=false"],
-		["rolls back to a previous release", "false", "rules=unset"],
-	])("%s with the campaign rules-policy switch only pinned for the fallback", (_label, activeState, expected) => {
+		["restores an active qualified fallback", "true", "rules=false stash=false"],
+		["rolls back to a previous release", "false", "rules=unset stash=unset"],
+	])("%s with the campaign rules-policy and stash withdraw switches only pinned for the fallback", (_label, activeState, expected) => {
 		const result = runImagePreservationScenario({
 			body: [
 				"preserve_candidate_image_tags",
@@ -2270,10 +2302,10 @@ describe("Campaign Hub deliberate release automation", () => {
 				"PREVIOUS_TAG=hub-previous",
 				`RECOVERY_ACTIVE_STATE=${activeState}`,
 				"TRACE_FILE=",
-				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED",
+				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
 				"git () { [[ \"$*\" == \"-C $ROOT checkout --detach $PREVIOUS_SHA\" ]]; }",
 				"restore_control_engine_checkout () { SOURCE_CHECKED_OUT=false; }",
-				"compose_current () { printf 'compose:%s rules=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\"; }",
+				"compose_current () { printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"; }",
 				"export_monitor_environment () { :; }",
 				"wait_for_public_ready () { :; }",
 				"rollback_application",

@@ -95,6 +95,9 @@ cfg_defaults () {
 	MONITOR_METRICS_URL="${MONITOR_METRICS_URL:-}"
 	MONITOR_CMD="${MONITOR_CMD-sudo systemctl start thelemar-hub-monitor.service && journalctl -u thelemar-hub-monitor.service -n 15 --no-pager -o cat}"
 	ROLLBACK_AUTH_PROVIDERS="${ROLLBACK_AUTH_PROVIDERS:-}"
+	# OAuth subjects (sensitive): only for a pre-r9 rollback target that enforces the legacy allowlist. Frozen at
+	# preflight into a private env file, never into vars, logs or evidence (see freeze_rollback_auth_override).
+	ROLLBACK_AUTH_ALLOWED_SUBJECTS="${ROLLBACK_AUTH_ALLOWED_SUBJECTS:-}"
 }
 cfg_defaults
 DRILL_ROOT="${DRILL_ROOT:-$STATE_ROOT/restore-drill}"
@@ -161,6 +164,21 @@ rules_policy_for () {
 	compose="$(git -C "$HUB_ROOT" show "$1:compose.hub.yml" 2>/dev/null)" || return 1
 	if grep -Eq '^[[:space:]]+HUB_CAMPAIGN_RULES_POLICY_ENABLED:' <<<"$compose" \
 		&& [ "$(prod_env HUB_CAMPAIGN_RULES_POLICY_ENABLED false)" = "true" ]; then
+		printf true
+	else
+		printf false
+	fi
+}
+
+# HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED (ADR 0021) the same way: a compose.hub.yml that passes it through
+# (r16 source and later) gives the BFF the .env.hub value (default false; only exactly "true" enables), and one
+# that does not (r15.2 and older, so also a rollback to them) leaves it off even though r15 and r15.2 BFFs read it.
+# Prints true|false; fails when that release's compose.hub.yml is unreadable.
+stash_withdraw_for () {
+	local compose
+	compose="$(git -C "$HUB_ROOT" show "$1:compose.hub.yml" 2>/dev/null)" || return 1
+	if grep -Eq '^[[:space:]]+HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED:' <<<"$compose" \
+		&& [ "$(prod_env HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED false)" = "true" ]; then
 		printf true
 	else
 		printf false
@@ -338,6 +356,21 @@ secret () { env_get "$SECRETS" "$1"; }
 write_env () { local f="$1"; shift; : >"$f"; chmod 600 "$f"; printf '%s\n' "$@" >>"$f"; }
 wipe () { for f in "$@"; do [ -e "$f" ] || continue; if command -v shred >/dev/null 2>&1; then shred -u "$f"; else rm -f "$f"; fi; done; }
 
+# The auth rollback preflight never reads production's HUB_ALLOWED_OAUTH_SUBJECTS: no reviewed rollback target
+# since r9 enforces it. An operator rolling back to a pre-r9 target supplies its allowlist explicitly; the value is
+# kept in a private, cleanup-wiped env file and only whether it was set is recorded.
+freeze_rollback_auth_override () {
+	if [ -z "${ROLLBACK_AUTH_ALLOWED_SUBJECTS:-}" ]; then
+		save_var ROLLBACK_AUTH_ALLOWLIST_OVERRIDE false
+		ok "rollback auth preflight: no OAuth subject allowlist (no ROLLBACK_AUTH_ALLOWED_SUBJECTS override)"
+		return 0
+	fi
+	case "$ROLLBACK_AUTH_ALLOWED_SUBJECTS" in *$'\n'*|*$'\r'*) die "ROLLBACK_AUTH_ALLOWED_SUBJECTS must be a single line" ;; esac
+	write_env "$DIR/rollback-auth.env" "HUB_ALLOWED_OAUTH_SUBJECTS=$ROLLBACK_AUTH_ALLOWED_SUBJECTS"
+	save_var ROLLBACK_AUTH_ALLOWLIST_OVERRIDE true
+	ok "rollback auth preflight: ROLLBACK_AUTH_ALLOWED_SUBJECTS override set (value not printed; private 0600 file)"
+}
+
 psql_db () { docker exec -i "${PSQL_CT:-$DB_CT}" psql -X -v ON_ERROR_STOP=1 -U hub_owner -d hub -tA "$@"; }
 
 # Safe-failure vocabulary: exactly RESTORE_FAILURE_PHASES / SAFE_RESTORE_FAILURE_CODES in
@@ -450,12 +483,17 @@ start_edge () {
 }
 
 # Production-shaped BFF environment: drill-only secrets/DB, production auth/admission configuration, and the
-# rules-policy switch preflight recorded for this leg's release (rules_policy_for).
+# rules-policy and self-service stash withdraw switches preflight recorded for this leg's release
+# (rules_policy_for, stash_withdraw_for).
 write_bff_env () {
-	local f="$1" admission="$2" rules_policy="$3"
+	local f="$1" admission="$2" rules_policy="$3" stash_withdraw="$4"
 	case "$rules_policy" in
 		true|false) ;;
 		*) die "no recorded HUB_CAMPAIGN_RULES_POLICY_ENABLED decision for this BFF ('$rules_policy'); start a new drill from preflight" ;;
+	esac
+	case "$stash_withdraw" in
+		true|false) ;;
+		*) die "no recorded HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED decision for this BFF ('$stash_withdraw'); start a new drill from preflight" ;;
 	esac
 	write_env "$f" \
 		"HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
@@ -471,6 +509,7 @@ write_bff_env () {
 		"HUB_OPERATOR_ACCOUNT_IDS=$(prod_env HUB_OPERATOR_ACCOUNT_IDS)" \
 		"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=$(prod_env HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS)" \
 		"HUB_CAMPAIGN_RULES_POLICY_ENABLED=$rules_policy" \
+		"HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$stash_withdraw" \
 		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
 		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" \
 		"GITHUB_CLIENT_ID=$(prod_env GITHUB_CLIENT_ID)" "GITHUB_CLIENT_SECRET=$(prod_env GITHUB_CLIENT_SECRET)" \
@@ -522,6 +561,21 @@ print("true" if "campaign.rules_policy.v1" in caps else "false")' "$out")" || di
 	[ "$got" = "$want" ] \
 		|| die "$leg advertises campaign.rules_policy.v1=$got, but production runs it with HUB_CAMPAIGN_RULES_POLICY_ENABLED=$want"
 	ok "$leg /api/meta: campaign.rules_policy.v1 $( [ "$want" = true ] && printf advertised || printf 'not advertised') (switch $want, as in production)"
+}
+# /api/meta advertises party_stash.self_service_withdraw.v1 exactly when the running BFF has both the stash switch
+# and the rules-policy switch on (ADR 0021; operations.md). Releases without the feature never advertise it.
+assert_stash_withdraw () {
+	local leg="$1" want_stash="$2" want_rules="$3" out="$DIR/tmp/meta.json" code got want=false
+	[ "$want_stash" = true ] && [ "$want_rules" = true ] && want=true
+	code="$(edge_curl -o "$out" -w '%{http_code}' "$(edge_url /api/meta)")"
+	[ "$code" = "200" ] || die "$leg /api/meta returned $code"
+	got="$(python3 -c 'import json, sys
+caps = json.load(open(sys.argv[1])).get("capabilities") or []
+print("true" if "party_stash.self_service_withdraw.v1" in caps else "false")' "$out")" || die "$leg /api/meta is not JSON"
+	rm -f "$out"
+	[ "$got" = "$want" ] \
+		|| die "$leg advertises party_stash.self_service_withdraw.v1=$got, but production runs it with HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$want_stash and HUB_CAMPAIGN_RULES_POLICY_ENABLED=$want_rules"
+	ok "$leg /api/meta: party_stash.self_service_withdraw.v1 $( [ "$want" = true ] && printf advertised || printf 'not advertised') (stash switch $want_stash, rules switch $want_rules, as in production)"
 }
 assert_static () {
 	local code
@@ -623,7 +677,8 @@ phase_preflight () {
 	ok "$HUB_ENV_FILE is 0600 with the backup key and metrics token"
 	# Non-secret rollout fields (for the fallback qualification). Only these exact keys are read.
 	for k in HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS HUB_AUTH_PROVIDERS \
-		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS HUB_CAMPAIGN_RULES_POLICY_ENABLED; do
+		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS HUB_CAMPAIGN_RULES_POLICY_ENABLED \
+		HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED; do
 		printf '  env  %s=%s\n' "$k" "$(env_get "$HUB_ENV_FILE" "$k" 2>/dev/null || printf '<unset>')"
 	done
 	[ -n "$RELEASE_ID" ] || RELEASE_ID="$(find_release_dir)"
@@ -704,6 +759,16 @@ phase_preflight () {
 		ok "$PRIOR_LABEL rollback leg: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$PRIOR_RULES_POLICY (as its compose.hub.yml runs it)"
 	else
 		PRIOR_RULES_POLICY=""
+		warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
+	fi
+	# Likewise the self-service stash withdraw switch (ADR 0021).
+	DRILL_STASH_WITHDRAW="$(stash_withdraw_for "$DRILL_SOURCE_SHA")" \
+		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
+	ok "$RELEASE_LABEL BFF legs: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$DRILL_STASH_WITHDRAW (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
+	if PRIOR_STASH_WITHDRAW="$(stash_withdraw_for "$PRIOR_SHA")"; then
+		ok "$PRIOR_LABEL rollback leg: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$PRIOR_STASH_WITHDRAW (as its compose.hub.yml runs it)"
+	else
+		PRIOR_STASH_WITHDRAW=""
 		warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
 	fi
 
@@ -787,12 +852,14 @@ PY
 		ROLLBACK_AUTH_PROVIDERS; do
 		save_var "$k" "${!k}"
 	done
+	freeze_rollback_auth_override
 	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"; save_var DRILL_OPERATOR "$DRILL_OPERATOR"
 	save_var STARTED_AT "$(iso_ms "$t0")"; save_var ARCHIVE_CREATED_AT "$(iso_ms "$archive_ts")"
 	save_var RECOVERY_DRIVER_IMAGE "$VERIFIED_DRIVER_IMAGE"; save_var RECOVERY_DRIVER_SHA "$VERIFIED_DRIVER_SHA"
 	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
 	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
 	save_var DRILL_RULES_POLICY "$DRILL_RULES_POLICY"; save_var PRIOR_RULES_POLICY "$PRIOR_RULES_POLICY"
+	save_var DRILL_STASH_WITHDRAW "$DRILL_STASH_WITHDRAW"; save_var PRIOR_STASH_WITHDRAW "$PRIOR_STASH_WITHDRAW"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
 	save_var PROD_DB "$prod_db"; save_var PROD_NETWORK "$prod_net"
 	save_var MIGRATE_IMAGE "${ids[0]}"; save_var GRANT_IMAGE "${ids[1]}"; save_var BFF_IMAGE "${ids[2]}"
@@ -903,9 +970,17 @@ phase_validate () {
 	ok "released grant-roles image completed"
 
 	# Auth-provider rollback preflight (count only), before any drill test account exists.
+	# Production's legacy HUB_ALLOWED_OAUTH_SUBJECTS is deliberately not passed; only the preflight-frozen override is.
 	local providers="${ROLLBACK_AUTH_PROVIDERS:-$(prod_env HUB_AUTH_PROVIDERS github)}"
+	local auth_override="$DIR/rollback-auth.env" allowlist_note="with no OAuth subject allowlist"
 	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false" \
-		"HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=$providers" "HUB_ALLOWED_OAUTH_SUBJECTS=$(prod_env HUB_ALLOWED_OAUTH_SUBJECTS)"
+		"HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=$providers"
+	if [ "${ROLLBACK_AUTH_ALLOWLIST_OVERRIDE:-false}" = true ]; then
+		[ -f "$auth_override" ] || { wipe "$jobenv"; die "the ROLLBACK_AUTH_ALLOWED_SUBJECTS override frozen at preflight is missing"; }
+		printf 'HUB_ALLOWED_OAUTH_SUBJECTS=%s\n' "$(env_get "$auth_override" HUB_ALLOWED_OAUTH_SUBJECTS)" >>"$jobenv"
+		allowlist_note="with the operator's ROLLBACK_AUTH_ALLOWED_SUBJECTS override"
+	fi
+	wipe "$auth_override"
 	local arc=0
 	docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
 		--env-file "$jobenv" "$BFF_IMAGE" node server/scripts/check-auth-provider-rollback.mjs \
@@ -914,8 +989,8 @@ phase_validate () {
 	[ "$arc" = 0 ] || [ "$arc" = 2 ] || die "auth rollback preflight failed (see $DIR/logs/auth-rollback.err)"
 	local blocked; blocked="$(json_get "$DIR/logs/auth-rollback.json" blockedAccounts)"
 	save_var AUTH_ROLLBACK_BLOCKED "$blocked"
-	if [ "$blocked" = "0" ]; then ok "auth rollback preflight to providers [$providers]: 0 blocked accounts"
-	else warn "auth rollback preflight: $blocked accounts would be blocked by a rollback to [$providers] (recorded)"; fi
+	if [ "$blocked" = "0" ]; then ok "auth rollback preflight to providers [$providers] $allowlist_note: 0 blocked accounts"
+	else warn "auth rollback preflight: $blocked accounts would be blocked by a rollback to [$providers] $allowlist_note (recorded)"; fi
 
 	# Constraints and aggregate counts only (no row contents leave the database).
 	local unvalidated
@@ -951,7 +1026,8 @@ phase_validate () {
 	# Exact target production BFF + static behind a loopback-only edge, as hub_runtime, test auth off.
 	start_static "$STATIC_IMAGE"
 	start_edge; save_var EDGE_IP "$EDGE_IP"
-	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)" "${DRILL_RULES_POLICY:-}"
+	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)" "${DRILL_RULES_POLICY:-}" \
+		"${DRILL_STASH_WITHDRAW:-}"
 	start_bff "$BFF_IMAGE" "$DIR/bff.env"
 	wait_ready "exact $RELEASE_LABEL BFF"
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
@@ -961,6 +1037,7 @@ phase_validate () {
 	ok "BFF connected as hub_runtime ($runtime_conns connection(s))"
 	assert_test_auth_off
 	assert_rules_policy "exact $RELEASE_LABEL BFF" "$DRILL_RULES_POLICY"
+	assert_stash_withdraw "exact $RELEASE_LABEL BFF" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"
 	assert_static
 	save_var EDGE_IMAGE_ID "$(image_id "$EDGE_IMAGE")"
 	mark validate ok
@@ -1072,6 +1149,11 @@ phase_rollback () {
 		*) mark rollback unknown-prior-rules-policy
 			die "preflight could not determine how production runs $PRIOR_LABEL's HUB_CAMPAIGN_RULES_POLICY_ENABLED (its compose.hub.yml was unreadable). Do not guess: report this to the coordinator." ;;
 	esac
+	case "${PRIOR_STASH_WITHDRAW:-}" in
+		true|false) ;;
+		*) mark rollback unknown-prior-stash-withdraw
+			die "preflight could not determine how production runs $PRIOR_LABEL's HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED (its compose.hub.yml was unreadable). Do not guess: report this to the coordinator." ;;
+	esac
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$(image_id "$TEST_IMAGE")" ] || die "the test BFF from 'harness' is not running"
 
 	# Probe data written through the test harness, readable afterwards with the same signed sessions.
@@ -1097,8 +1179,9 @@ phase_rollback () {
 	ok "test BFF $BFF_CT stopped and removed"
 
 	# Previous release: admission forced off (rollback.md), the rules-policy switch as its own Compose file runs it
-	# (the .env.hub value for r14 and later, so r15; off for r13 and older), same drill secrets, same restored DB.
-	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY"
+	# (the .env.hub value for r14 and later, so r15; off for r13 and older), the self-service stash withdraw switch
+	# likewise (the .env.hub value for r16 and later; off for r15.2 and older), same drill secrets, same restored DB.
+	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"
 	start_static "$PRIOR_STATIC_ID"
 	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
 	wait_ready "prior $PRIOR_LABEL BFF"
@@ -1106,6 +1189,7 @@ phase_rollback () {
 	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$PRIOR_STATIC_ID" ] || die "drill static is not the exact $PRIOR_LABEL image"
 	assert_test_auth_off
 	assert_rules_policy "prior $PRIOR_LABEL BFF" "$PRIOR_RULES_POLICY"
+	assert_stash_withdraw "prior $PRIOR_LABEL BFF" "$PRIOR_STASH_WITHDRAW" "$PRIOR_RULES_POLICY"
 	assert_static
 	probe_reads "$PRIOR_LABEL"
 	local ledger; ledger="$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")"
@@ -1120,6 +1204,7 @@ phase_rollback () {
 	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$STATIC_IMAGE" ] || die "drill static is not the exact $RELEASE_LABEL image"
 	assert_test_auth_off
 	assert_rules_policy "exact $RELEASE_LABEL BFF (return)" "$DRILL_RULES_POLICY"
+	assert_stash_withdraw "exact $RELEASE_LABEL BFF (return)" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"
 	assert_static
 	probe_reads "$RELEASE_LABEL"
 	save_var EXACT_RELEASE_RETURNED_AT "$(iso_ms)"
@@ -1364,6 +1449,7 @@ evidence = {
 	"counts": counts, "activePlatformOperators": int(v.get("COUNT_OPERATORS") or 0),
 	"campaignOwnersWithoutCreate": int(v.get("COUNT_OWNERS_MISSING_CREATE") or 0),
 	"authRollbackBlockedAccounts": v.get("AUTH_ROLLBACK_BLOCKED"),
+	"authRollbackAllowlistOverride": v.get("ROLLBACK_AUTH_ALLOWLIST_OVERRIDE") == "true",
 	"validationImportSeconds": int(v.get("IMPORT_SECONDS") or 0),
 	"migrationWindowMeasurement": mw,
 	"productionContainersUnchanged": prod_ok, "drillResourcesRemoved": cleanup_ok,

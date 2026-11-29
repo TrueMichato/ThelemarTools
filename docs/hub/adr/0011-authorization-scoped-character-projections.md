@@ -144,6 +144,15 @@ persisted and do emit invalidations, so they could be projected; they are exclud
 because a peer looking up a character wants what it is rather than what it is doing this round. Implementations
 must read these values from the authoritative sheet calculation rather than reimplementing it.
 
+For a campaign character, that calculation runs under the campaign's effective rules overlay, resolved at read
+time from the active rules version (`getCharacterProjectionContext()` in `server/src/carry-basis.js`). It is the
+same rule decision the carry basis uses, so carry and skills cannot be derived under different settings. The
+owner's personal settings apply only to a detached character or a campaign with no active rules version. A rules
+version the server cannot evaluate fails the read closed rather than falling back to personal settings. The
+overlay is never written to the character document. Because activating a rules version can change derived
+values without a character write, consumers refetch projections on `rules.activated` and `brew.*` events (the
+DM Screen does; see `DmScreenHubController`).
+
 Policy writes validate the preset, every override, and every replacement value before commit. Invalid input
 returns a stable validation error and does not change the last valid policy. If persisted policy cannot be
 validated, peer projection fails closed: peers receive no data fields, owner/DM management receives

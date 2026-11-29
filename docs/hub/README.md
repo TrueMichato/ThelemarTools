@@ -5,16 +5,16 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 
 > **Implementation:** Wave A protocol-6/schema-0014 gameplay and the 2026-11-26 play-test fixes are
 > released; inventory Wave B has started with shared status/recovery wording.
-> **Deployment:** annotated `hub-staging-2026-11-27-r13` (tag object
-> `e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`,
-> promoted to Oracle 2026-11-27 06:19Z by `deploy/hub/release.sh` (status succeeded); protocol 6,
-> migrations through `0014`. Multi-target operations are enrolled for one campaign (`0c149cf8…`) only;
+> **Deployment:** annotated `hub-staging-2026-11-29-r15.2` (tag object
+> `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with
+> `hub-staging-2026-11-28-r15` preserved as its previous release, per the credited 2026-11-29 restore drill;
+> protocol 6, migrations through `0014`. Multi-target operations are enrolled for one campaign (`0c149cf8…`) only;
 > private launch remains **NO-GO**. See [current deployment](roadmap.md#current-baseline).
 > **Integration branch (not deployed):** GD-FIND-010 disease markers, ADR 0022 provider-label consent
 > (migration `0015`, `previousAppCompatible: false`) and the source-only witnessed E recovery tooling are merged
-> on the r18 integration line only; they are not tagged, released or deployed and target r18 (protocol 7, with
-> migration `0016` to follow).
-> **Last reviewed:** 2026-11-27
+> on the r18 integration line only, together with ADR 0023 named modifiers (protocol 7, migration `0016`); they
+> are not tagged, released or deployed.
+> **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 
 ## Start here
@@ -125,7 +125,7 @@ second character or apply the move twice. Local character JSON does not gain Hub
 - [ADR 0018: invite-gated first account access](adr/0018-invite-gated-first-access.md)
 - [ADR 0019: provider-neutral account entitlements and reauthentication](adr/0019-provider-neutral-account-entitlements.md)
 - [ADR 0020: consented multi-target semantic operations](adr/0020-consented-multi-target-operations.md) —
-  accepted; Wave A authority and Sheet workflow deployed (r12, carried by r13), default-off and enrolled only for
+  accepted; Wave A authority and Sheet workflow deployed (r12, carried by r15.2), default-off and enrolled only for
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implementation pending, existing approvals unchanged
@@ -134,6 +134,8 @@ second character or apply the move twice. Local character JSON does not gain Hub
 - [ADR 0023: typed direct named-modifier operations](adr/0023-typed-named-modifier-operations.md) —
   accepted bounded contract; merged on the r18 integration line (protocol 7, migration 0016 authored but unapplied,
   not deployed); predecessor-compatibility/fallback qualification and operator review pending
+- [ADR 0024: critical-roll authority model](adr/0024-critical-roll-authority.md) — tier 1 (shared TGTT crit
+  calculation, Advisory) accepted and implemented in r17; server roll evidence and authoritative dice not planned
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always
@@ -156,7 +158,7 @@ Wave A includes normalized migration 0011 after A2's migration 0010, recovery/li
 event-reference indexes 0014, protocol-6 routes/events, both stores, the A4 Sheet workflow and reviewed A5
 healing templates. The capability remains default-off except for explicit exact-campaign enrollment.
 Publication alone did not change the then-deployed r11f or enroll a campaign. The gameplay was later tagged as
-`hub-staging-2026-10-30-r12` and is carried by deployed r13; since 2026-11-04 only campaign `0c149cf8…` is
+`hub-staging-2026-10-30-r12` and is carried by r13 and the deployed r15.2; since 2026-11-04 only campaign `0c149cf8…` is
 enrolled through `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`.
 ADR 0022 accepts per-membership, default-off disclosure of fixed provider labels to current DMs/co-DMs only;
 its schema (migration 0015), API, projector and browser controls are implemented and merged on the r18

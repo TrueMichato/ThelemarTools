@@ -568,6 +568,19 @@ Detailed redacted evidence remains private, mode 0600.
 Another physical game day is waived for r11f, not reported as a measured PASS or private-launch GO.
 The held Wave A stack, draft #289, remaining design decisions and campaign-enrollment limits are unchanged.
 
+### R15.2 deployment record — 2026-11-29
+
+Annotated `hub-staging-2026-11-29-r15.2` has tag object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9` and peels to
+`d60b1a9a03d71c47306c06934e8e9d501ea92006`. The credited isolated restore drill `20261129T134005Z-838f35`
+(2026-11-29 14:04Z, RTO 321 s, RPO 40,824 s) records it as the deployed release with `hub-staging-2026-11-28-r15`
+(`0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) as the preserved previous release; see the
+[restore drill record](runbooks/backup-restore.md). It keeps realtime protocol 6 and the migration ledger through
+`0014`. The Campaign Hub validation workflow (run `46262053718`) passed all four jobs on the exact tag commit.
+`hub-staging-2026-11-27-r14` and `hub-staging-2026-11-29-r15.1` were tagged but never deployed. Image identities
+and post-release check details are not recorded in this repository; keep them in the private release evidence.
+No physical game day has been recorded since r13; the GD-FIND-016 healing fix (shipped in r14b) still needs a
+physical retest.
+
 ### R13 deployment record — 2026-11-27
 
 Annotated `hub-staging-2026-11-27-r13` has tag object `e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc` and peels
@@ -582,8 +595,9 @@ Multi-target operations remain enrolled only for campaign `0c149cf8…` (since 2
 restore drill is dated 2026-11-29, so the next is due by 2027-01-03. No r13 physical game day is recorded; an
 open play-test report (GD-FIND-016) says Mass Healing Word regains no HP and Lay on Hands may still be broken
 (see the [backlog](game-day-backlog.md#current-boundary)). Its fix lane `31a9cf0b4` (early source finalize once
-any leg is approved, a prominent Sheet Apply step, favourites Lay on Hands **Use** through Hub healing) is
-integrated in the r14 integration candidate, which is not tagged or deployed; physical retest remains open.
+any leg is approved, a prominent Sheet Apply step, favourites Lay on Hands **Use** through Hub healing) was then
+integrated only in the r14 integration candidate; it later shipped in r14b and is in the deployed r15.2 (see the
+record above). Physical retest remains open.
 
 ### M14 non-image local qualification — 2026-10-17
 

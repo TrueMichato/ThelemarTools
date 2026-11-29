@@ -123,7 +123,7 @@ function createSubmission ({
 		showSignedOutAfterSessionExpiry: jest.fn(conceal),
 		stopCampaignLiveUpdates: jest.fn(),
 		renderError: jest.fn(),
-		console: {error: jest.fn()},
+		console: {error: jest.fn(), warn: jest.fn()},
 	};
 	// Execute the shipped listener and its real authorization dispatcher, not a duplicated handler.
 	vm.runInNewContext(
@@ -275,7 +275,21 @@ describe("Campaign DM effect post-commit refresh", () => {
 			formId: "campaign-action-form",
 			message: "Effect applied. Pending requests could not be refreshed; use Refresh to retry the read.",
 		});
+		expect(fixture.context.console.warn).toHaveBeenCalledWith("Effect committed but pending-action refresh failed:", error);
+		expect(fixture.context.console.error).not.toHaveBeenCalled();
+	});
+
+	it("keeps an unexpected non-Hub refresh failure as a console error", async () => {
+		const error = new TypeError("synthetic renderer failure");
+		const fixture = createSubmission({refreshError: error});
+		await fixture.submit();
+		expect(fixture.context.renderError).not.toHaveBeenCalled();
+		expect(fixture.context.setFormStatus).toHaveBeenLastCalledWith({
+			formId: "campaign-action-form",
+			message: "Effect applied. Pending requests could not be refreshed; use Refresh to retry the read.",
+		});
 		expect(fixture.context.console.error).toHaveBeenCalledWith("Effect committed but pending-action refresh failed:", error);
+		expect(fixture.context.console.warn).not.toHaveBeenCalled();
 	});
 
 	it("keeps a refresh cancelled by sign-out quiet", async () => {
