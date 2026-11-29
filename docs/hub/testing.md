@@ -1003,6 +1003,10 @@ See [CI and provenance](ci-and-provenance.md) for job ownership, test-auth bound
 - `test/e2e/hub/campaign-content-gating.spec.ts` drives the production-derived Character Sheet Builder,
   multiclass Level Up, import, direct API rejection, legacy warning/unrelated edit, immutable rollback,
   multi-tab convergence, and explicit local restoration against the real HTTPS/PostgreSQL stack.
+- `test/e2e/hub/sign-out-recovery.spec.ts` proves that hub.html and campaign.html reload into the signed-out view
+  when restored from the BFCache after Sign out (restore dispatched in place, because the harness's Chromium does
+  not cache these pages on a real Back), and that a failed logout that interrupted hub startup finishes loading
+  with the failure still shown.
 
 - V2-T0 release automation shipped in [PR #219](https://github.com/TrueMichato/ThelemarTools/pull/219):
   25 focused release/deployment/documentation contracts, shell/Bash/Python validation, and Compose rendering

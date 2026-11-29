@@ -79,6 +79,131 @@ export class HubSessionEndFence {
 /** Shared by every client in this document unless a client is given its own fence. */
 export const hubSessionEndFence = new HubSessionEndFence();
 
+/**
+ * A Hub page's Sign out, from the click to whatever the document becomes afterwards. Signing out
+ * raises the document-wide session-end fence; a successful logout navigates away and leaves the
+ * fence raised, a failed one lifts it again. Two states cannot be resumed in place:
+ *
+ * - A page restored from the back/forward cache after a sign-out began. Its fence is still raised and
+ *   its live updates suspended, so every revalidation would be cancelled (and suppressed as part of
+ *   the sign-out) while the frozen private data looked live. Such a page must reload.
+ * - A page whose startup was still running when sign-out began. The fence cancelled its startup reads,
+ *   and startup wires listeners and sockets as it goes, so it cannot simply run again. When logout then
+ *   fails the page reloads, carrying the failure message across the reload — unless the Hub could not
+ *   be reached at all, where reloading would replace the page with the browser's offline error; the
+ *   page then offers the reload instead.
+ */
+export class HubSignOutLifecycle {
+	static FAILURE_STORAGE_KEY = "hub-sign-out-failure";
+
+	constructor ({
+		fence = hubSessionEndFence,
+		storage = null,
+		fnReload = () => {},
+		fnNow = Date.now,
+		failureMessageTtlMs = 60_000,
+	} = {}) {
+		this._fence = fence;
+		this._storage = storage;
+		this._fnReload = fnReload;
+		this._fnNow = fnNow;
+		this._failureMessageTtlMs = failureMessageTtlMs;
+		this._isSigningOut = false;
+		this._hasStarted = false;
+		this._pendingStartups = 0;
+		this._isStartupIncomplete = false;
+	}
+
+	get isSigningOut () { return this._isSigningOut; }
+	/** Whether this document has ever begun a sign-out (successful, failed, or still in flight). */
+	get hasStarted () { return this._hasStarted; }
+	/** Whether a sign-out cut this document's startup short, so the page never finished loading. */
+	get isStartupIncomplete () { return this._isStartupIncomplete; }
+
+	/**
+	 * A request this document's own sign-out cancelled, which is expected and not a failure. Startup reads
+	 * it cancelled stay expected after a failed logout too: that page is being reloaded or offers a reload.
+	 */
+	isCancellation (error) {
+		return (this._isSigningOut || this._isStartupIncomplete)
+			&& error instanceof HubApiError
+			&& error.code === "REQUEST_ABORTED";
+	}
+
+	/** Track page startup, so a sign-out that interrupts it is known to have left the page incomplete. */
+	async pTrackStartup (pStartup) {
+		this._pendingStartups++;
+		try {
+			return await pStartup;
+		} finally {
+			this._pendingStartups--;
+		}
+	}
+
+	/** Begin signing out: fence every client in the document. Returns false for a sign-out already running. */
+	begin () {
+		if (this._isSigningOut) return false;
+		this._isSigningOut = true;
+		this._hasStarted = true;
+		if (this._pendingStartups > 0) this._isStartupIncomplete = true;
+		this._fence.fence();
+		return true;
+	}
+
+	/**
+	 * Logout failed, so the session did not end: lift the fence and say how the page recovers.
+	 * - `"resume"`: startup had finished; resume live work in place and show `message`.
+	 * - `"reload"`: startup was cut short; `message` is kept for the reloaded page and the page reloads.
+	 * - `"reload-required"`: startup was cut short but the Hub was unreachable; offer a reload instead.
+	 */
+	fail ({error, message = null} = {}) {
+		this._isSigningOut = false;
+		this._fence.reopen();
+		if (!this._isStartupIncomplete) return "resume";
+		if (isTransportFailure(error)) return "reload-required";
+		try {
+			if (message) this._storage?.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, JSON.stringify({message, at: this._fnNow()}));
+		} catch { /* Storage is best effort: the reload still completes the page. */ }
+		this._fnReload();
+		return "reload";
+	}
+
+	/** The failure message a reload after a failed sign-out carried across, read at most once. */
+	consumeFailureMessage () {
+		let stored = null;
+		try {
+			stored = this._storage?.getItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY);
+			this._storage?.removeItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY);
+		} catch {
+			return null;
+		}
+		if (!stored) return null;
+		try {
+			const {message, at} = JSON.parse(stored);
+			if (typeof message !== "string" || !message || typeof at !== "number") return null;
+			const age = this._fnNow() - at;
+			return age >= 0 && age <= this._failureMessageTtlMs ? message : null;
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * `pagehide` handler. A page entering the back/forward cache after a sign-out began must not keep
+	 * private data on screen, so `fnConceal` runs before the document is frozen.
+	 */
+	handlePageHide (event, {fnConceal = () => {}} = {}) {
+		if (event?.persisted && this._hasStarted) fnConceal();
+	}
+
+	/** `pageshow` handler. Returns true when the restored page is reloading, so nothing else should resume. */
+	handlePageShow (event) {
+		if (!event?.persisted || !this._hasStarted) return false;
+		this._fnReload();
+		return true;
+	}
+}
+
 const _TRANSPORT_FAILURE_CODES = new Set(["NETWORK_UNAVAILABLE", "REQUEST_ABORTED"]);
 const _FETCH_FAILURE_MESSAGE = /failed to fetch|networkerror when attempting to fetch|network request failed|^load failed$/i;
 

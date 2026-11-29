@@ -171,6 +171,12 @@ export class HubCampaignPage {
 		return session;
 	}
 
+	async isSignedIn (): Promise<boolean> {
+		const response = await this.page.request.get("/api/session");
+		expect(response.ok()).toBe(true);
+		return (await response.json()).signedIn === true;
+	}
+
 	async deleteCharacterViaApi (characterId: string): Promise<void> {
 		const response = await this.page.request.delete(`/api/characters/${characterId}`, {
 			headers: await this.getMutationHeaders(),
@@ -5270,6 +5276,121 @@ export class HubCampaignPage {
 			await this.page.unroute(routePattern, onRoute);
 		}
 		return recordAtRequest;
+	}
+
+	async expectSignedOutView (): Promise<void> {
+		await expect(this.page.locator("#hub-signed-out")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#hub-signed-in")).toBeHidden();
+	}
+
+	/**
+	 * Sign out successfully, but keep the page: the post-logout navigation is cancelled, so the still-open
+	 * signed-out document can be frozen into and restored from the back/forward cache deterministically
+	 * (with persisted `pagehide`/`pageshow`, exactly as the browser dispatches them).
+	 * Returns once the restore was dispatched, with whether private content was hidden while frozen.
+	 */
+	async signOutAndRestoreFromBfcacheInPlace (): Promise<{isConcealedWhileFrozen: boolean}> {
+		const navigationPattern = "**/hub.html";
+		let markNavigationCancelled = () => {};
+		const navigationCancelled = new Promise<void>(resolve => { markNavigationCancelled = resolve; });
+		const onNavigationRoute = async (route: Route) => {
+			const request = route.request();
+			if (!request.isNavigationRequest() || request.frame() !== this.page.mainFrame()) return route.continue().catch(() => {});
+			await route.abort("aborted");
+			markNavigationCancelled();
+		};
+		await this.page.route(navigationPattern, onNavigationRoute);
+		try {
+			const logoutResponse = this.page.waitForResponse(response =>
+				response.request().method() === "POST" && new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			expect((await logoutResponse).ok()).toBe(true);
+			await navigationCancelled;
+		} finally {
+			await this.page.unroute(navigationPattern, onNavigationRoute);
+		}
+		// The session really ended: nothing the restored page shows can be live private data.
+		expect(await this.isSignedIn()).toBe(false);
+		await this.page.evaluate(() => {
+			window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+		});
+		// A page frozen after Sign out must not keep private content on screen.
+		const isConcealedWhileFrozen = await this.page.locator("#hub-signed-in").isHidden();
+		await this.page.evaluate(() => {
+			(window as any).__hubSignOutBfcacheDocument = true;
+			window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+		});
+		return {isConcealedWhileFrozen};
+	}
+
+	/** The restored page reloaded itself (a fresh document) instead of resuming the stale one. */
+	async expectReloadedDocument (): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(() => (window as any).__hubSignOutBfcacheDocument === true).catch(() => true),
+			{timeout: 30_000},
+		).toBe(false);
+	}
+
+	/**
+	 * Click Sign out while the page's startup read matching `startupPath` is still in flight, and answer the
+	 * logout with a 503 (the session stays valid). The held startup read is released only after the logout
+	 * failed; later requests to it pass through, so a page that restarts can finish loading.
+	 */
+	async signOutFailingDuringStartup ({gotoPath, startupPath}: {gotoPath: string; startupPath: string}): Promise<void> {
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: /\/api\/logout$/,
+			reason: "signOutFailingDuringStartup fulfills the logout with a synthetic 503 to prove a failed Sign out that interrupted startup recovers the page.",
+		}));
+		const startupHold = createHoldSignal(`The startup ${startupPath} hold`, 30_000);
+		let releaseStartup = () => {};
+		const startupGate = new Promise<void>(resolve => { releaseStartup = resolve; });
+		let isHeld = false;
+		const isStartupRequest = (url: URL) => url.pathname === startupPath;
+		const onStartupRoute = async (route: Route) => {
+			if (isHeld || route.request().resourceType() !== "fetch" || route.request().method() !== "GET") return route.continue().catch(() => {});
+			isHeld = true;
+			startupHold.markHeld();
+			await startupGate;
+			// The page cancels the read when Sign out begins; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		const onLogoutRoute = (route: Route) => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "SERVICE_UNAVAILABLE"})});
+		await this.page.route(isStartupRequest, onStartupRoute);
+		await this.page.route("**/api/logout", onLogoutRoute);
+		try {
+			await this.page.goto(gotoPath);
+			await startupHold.pWaitUntilHeld();
+			await expect(this.page.locator("#hub-signed-in")).toBeVisible();
+			const logoutResponse = this.page.waitForResponse(response =>
+				response.request().method() === "POST" && new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			expect((await logoutResponse).status()).toBe(503);
+		} finally {
+			releaseStartup();
+			await this.page.unroute("**/api/logout", onLogoutRoute);
+		}
+		// The page restarts with the startup route still installed so a second hold cannot happen; drop it once
+		// the page has had the chance to request the read again.
+		await expect(this.page.locator("#hub-signed-in")).toBeVisible({timeout: 30_000});
+		await this.page.unroute(isStartupRequest, onStartupRoute);
+	}
+
+	async expectSignOutFailureShown (): Promise<void> {
+		await expect(this.page.locator("#hub-error")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#hub-error")).toContainText("The campaign service is temporarily unavailable");
+	}
+
+	async expectHubStartupComplete (): Promise<void> {
+		await expect(
+			this.page.locator("#hub-campaign-list .hub-campaign-row, #hub-campaign-empty:not(.ve-hidden)").first(),
+		).toBeVisible({timeout: 30_000});
+		await this.expectAccountActionsReady();
+	}
+
+	async expectCampaignStartupComplete (): Promise<void> {
+		await expect(this.page.locator("#campaign-content")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected", {timeout: 30_000});
 	}
 
 	/** Suspend the private page before an out-of-tab mutation, matching persisted pagehide order. */

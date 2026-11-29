@@ -875,6 +875,20 @@ describe("campaign hub pages", () => {
 		expect(source).toMatch(/const contextNxt = await api\.pGetCampaignContext\(\{campaignId\}\);\s*renderCampaignContext\(contextNxt\);\s*await pRefreshContextBoundControls\(\{context: contextNxt\}\)/);
 	});
 
+	it("reloads a page that sign-out left unresumable instead of showing it as live", () => {
+		const source = read("js/hub/hub-page.js");
+		// A back/forward cache restore after Sign out reloads before anything else resumes, and the frozen
+		// page hides its private content first.
+		expect(source).toMatch(/window\.addEventListener\("pageshow", event => \{\s*if \(hubSignOut\.handlePageShow\(event\)\) return;/);
+		expect(source).toMatch(/window\.addEventListener\("pagehide", event => \{\s*hubSignOut\.handlePageHide\(event, \{fnConceal: concealPrivateContentAfterSignOut\}\);/);
+		expect(source).toMatch(/function concealPrivateContentAfterSignOut \(\) \{[\s\S]*setHidden\(document\.getElementById\("hub-signed-in"\), true\);/);
+		// Startup is tracked, so a failed logout that interrupted it reloads (carrying its message) or offers a reload.
+		expect(source).toContain("await hubSignOut.pTrackStartup(view === \"campaign\" ? pInitCampaign({session}) : pInitHubIndex({session}));");
+		expect(source).toMatch(/if \(!hubSignOut\.begin\(\)\) return;[\s\S]*const recovery = hubSignOut\.fail\(\{error, message\}\);\s*if \(recovery === "reload"\) return;[\s\S]*recovery === "reload-required"[\s\S]*actionLabel: "Reload page"/);
+		expect(source).toMatch(/const signOutFailureMessage = hubSignOut\.consumeFailureMessage\(\);[\s\S]*setHidden\(signedIn, false\);\s*if \(signOutFailureMessage\) renderError\(signOutFailureMessage\);/);
+		expect(source).not.toContain("hubSessionEndFence");
+	});
+
 	it("preserves the complete hub URL through signed-out OAuth", () => {
 		expect(hubHtml).toContain("id=\"hub-sign-in\"");
 		const source = read("js/hub/hub-page.js");

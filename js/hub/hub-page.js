@@ -7,8 +7,8 @@ import {
 	HubApiError,
 	HubTransferProposalDrafts,
 	HubTransferRefreshQueue,
+	HubSignOutLifecycle,
 	HubTransferResolutionDrafts,
-	hubSessionEndFence,
 	isMutationOutcomeUncertain,
 	isTransferOutcomeUncertain,
 	pResolveTransferFromDraft,
@@ -71,6 +71,11 @@ import {
 	resolveAwardItemSelection,
 } from "./hub-item-award.js";
 const api = new HubApiClient();
+// Every client in the document shares the session-end fence this raises on Sign out.
+const hubSignOut = new HubSignOutLifecycle({
+	storage: globalThis.sessionStorage,
+	fnReload: () => window.location.reload(),
+});
 const transferProposalDrafts = new HubTransferProposalDrafts();
 const transferResolutionDrafts = new HubTransferResolutionDrafts();
 const pendingIdentityLinks = new Map();
@@ -221,6 +226,7 @@ async function pRenderActiveCampaignSwitcher () {
 }
 
 window.addEventListener("pagehide", event => {
+	hubSignOut.handlePageHide(event, {fnConceal: concealPrivateContentAfterSignOut});
 	if (event.persisted) activeCampaign.suspend();
 	else {
 		activeCampaignSwitcher?.dispose();
@@ -228,6 +234,7 @@ window.addEventListener("pagehide", event => {
 	}
 });
 window.addEventListener("pageshow", event => {
+	if (hubSignOut.handlePageShow(event)) return;
 	// eslint-disable-next-line no-console
 	if (event.persisted) activeCampaign.pResume().catch(err => console.warn("Failed to resume campaign selection:", err));
 });
@@ -238,13 +245,18 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
-// Set while a Sign out is in progress: every client in the document is fenced, so the reads it cancels are expected.
-let isSigningOut = false;
 // The campaign view's live socket, suspended for the duration of a Sign out (see the logout handler).
 let campaignRealtime = null;
 
 function isSignOutCancellation (error) {
-	return isSigningOut && error instanceof HubApiError && error.code === "REQUEST_ABORTED";
+	return hubSignOut.isCancellation(error);
+}
+
+// A page frozen into the back/forward cache after Sign out shows nothing private; on restore it reloads.
+function concealPrivateContentAfterSignOut () {
+	setHidden(document.getElementById("hub-signed-in"), true);
+	setHidden(document.getElementById("hub-error"), true);
+	setHidden(document.getElementById("hub-loading"), false);
 }
 const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 	"CONTENT_POLICY_VIOLATION",
@@ -5155,6 +5167,8 @@ async function pInit () {
 	const loading = document.getElementById("hub-loading");
 	try {
 		const session = await api.pGetSession();
+		// A failed Sign out that reloaded this page left its message here; it only applies while still signed in.
+		const signOutFailureMessage = hubSignOut.consumeFailureMessage();
 		setHidden(loading, true);
 		if (!session.signedIn) {
 			// A signed-out session writes a clear tombstone for the stored record's account, so no
@@ -5169,12 +5183,11 @@ async function pInit () {
 		if (_pendingInviteToken) sessionStorage.setItem("hub-pending-invite", _pendingInviteToken);
 		sessionStorage.removeItem("hub-invite-retry");
 		setHidden(signedIn, false);
+		if (signOutFailureMessage) renderError(signOutFailureMessage);
 		document.getElementById("hub-logout")?.addEventListener("click", async () => {
-			if (isSigningOut) return;
 			// Fence every client in the document first: startup and background reads still in flight
 			// would otherwise race the revocation and fail as 401s on a session being ended on purpose.
-			isSigningOut = true;
-			hubSessionEndFence.fence();
+			if (!hubSignOut.begin()) return;
 			// The BFF closes this session's sockets on logout; a socket still open would report that as
 			// "session expired" (and a reconnect would be refused) on a sign-out the user asked for.
 			campaignRealtime?.suspend();
@@ -5185,10 +5198,18 @@ async function pInit () {
 				await api.pLogout();
 				window.location.assign("hub.html");
 			} catch (error) {
-				isSigningOut = false;
-				hubSessionEndFence.reopen();
+				const message = getErrorMessage(error);
+				// Startup cut short by this sign-out cannot run again in place (it wires listeners and the
+				// live socket as it goes), so the page reloads and shows the failure there.
+				const recovery = hubSignOut.fail({error, message});
+				if (recovery === "reload") return;
 				campaignRealtime?.resume()?.catch(() => {});
-				renderError(error);
+				if (recovery === "reload-required") {
+					renderError(
+						"Sign out could not reach the Campaign Hub, so you are still signed in. This page did not finish loading; reload it once your connection returns.",
+						{actionLabel: "Reload page", fnAction: () => window.location.reload()},
+					);
+				} else renderError(error);
 			}
 		});
 		const view = document.body.dataset.hubView;
@@ -5196,8 +5217,7 @@ async function pInit () {
 			window.location.assign("hub.html");
 			return;
 		}
-		if (view === "campaign") await pInitCampaign({session});
-		else await pInitHubIndex({session});
+		await hubSignOut.pTrackStartup(view === "campaign" ? pInitCampaign({session}) : pInitHubIndex({session}));
 	} catch (error) {
 		if (isSignOutCancellation(error)) return;
 		setHidden(loading, true);

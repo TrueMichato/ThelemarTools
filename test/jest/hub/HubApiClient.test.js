@@ -914,6 +914,138 @@ describe("hub API client session-end fence", () => {
 	});
 });
 
+describe("hub sign-out lifecycle", () => {
+	const {HubSessionEndFence, HubSignOutLifecycle} = HubApiModule;
+
+	function createStorage () {
+		const items = new Map();
+		return {
+			items,
+			getItem: key => (items.has(key) ? items.get(key) : null),
+			setItem: (key, value) => items.set(key, String(value)),
+			removeItem: key => items.delete(key),
+		};
+	}
+
+	function createSignOut ({now = 1_000} = {}) {
+		const fence = new HubSessionEndFence();
+		const storage = createStorage();
+		const clock = {now};
+		const reloads = [];
+		const signOut = new HubSignOutLifecycle({
+			fence,
+			storage,
+			fnReload: () => reloads.push(clock.now),
+			fnNow: () => clock.now,
+		});
+		return {fence, storage, clock, reloads, signOut};
+	}
+
+	const pending = () => {
+		let resolve;
+		const promise = new Promise(res => { resolve = res; });
+		return {promise, resolve};
+	};
+	const serviceUnavailable = () => new HubApiError({code: "SERVICE_UNAVAILABLE", status: 503});
+
+	it("reloads a page restored from the back/forward cache after a successful sign-out", () => {
+		const {fence, reloads, signOut} = createSignOut();
+		expect(signOut.handlePageShow({persisted: true})).toBe(false);
+		expect(signOut.begin()).toBe(true);
+		// Logout succeeded and the page navigated away: the fence stays raised and the flag set.
+		expect(fence.isEnding).toBe(true);
+		const conceal = [];
+		signOut.handlePageHide({persisted: true}, {fnConceal: () => conceal.push("conceal")});
+		expect(conceal).toEqual(["conceal"]);
+
+		expect(signOut.handlePageShow({persisted: false})).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(signOut.handlePageShow({persisted: true})).toBe(true);
+		expect(reloads).toHaveLength(1);
+	});
+
+	it("leaves back/forward cache restores alone when this document never signed out", () => {
+		const {reloads, signOut} = createSignOut();
+		const conceal = [];
+		signOut.handlePageHide({persisted: true}, {fnConceal: () => conceal.push("conceal")});
+		expect(signOut.handlePageShow({persisted: true})).toBe(false);
+		expect(conceal).toEqual([]);
+		expect(reloads).toEqual([]);
+	});
+
+	it("suppresses only its own cancellations, and ignores a repeated click while signing out", () => {
+		const {signOut} = createSignOut();
+		const aborted = new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		expect(signOut.isCancellation(aborted)).toBe(false);
+		expect(signOut.begin()).toBe(true);
+		expect(signOut.begin()).toBe(false);
+		expect(signOut.isCancellation(aborted)).toBe(true);
+		expect(signOut.isCancellation(serviceUnavailable())).toBe(false);
+	});
+
+	it("resumes in place when logout fails after startup finished", async () => {
+		const {fence, reloads, storage, signOut} = createSignOut();
+		await signOut.pTrackStartup(Promise.resolve("ready"));
+		signOut.begin();
+
+		expect(signOut.fail({error: serviceUnavailable(), message: "Try again."})).toBe("resume");
+
+		expect(fence.isEnding).toBe(false);
+		expect(signOut.isSigningOut).toBe(false);
+		expect(signOut.isCancellation(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(storage.items.size).toBe(0);
+	});
+
+	it("reloads with the failure message when a failed logout had interrupted startup", async () => {
+		const {fence, reloads, signOut, clock} = createSignOut();
+		const startup = pending();
+		const tracked = signOut.pTrackStartup(startup.promise);
+		signOut.begin();
+		expect(signOut.isStartupIncomplete).toBe(true);
+		startup.resolve();
+		await tracked;
+
+		expect(signOut.fail({error: serviceUnavailable(), message: "The campaign service is temporarily unavailable."})).toBe("reload");
+
+		expect(fence.isEnding).toBe(false);
+		expect(reloads).toHaveLength(1);
+		// The reloaded document reads the message once.
+		clock.now += 2_000;
+		expect(signOut.consumeFailureMessage()).toBe("The campaign service is temporarily unavailable.");
+		expect(signOut.consumeFailureMessage()).toBeNull();
+	});
+
+	it("does not reload an incomplete page when logout could not reach the Hub", () => {
+		const {fence, reloads, storage, signOut} = createSignOut();
+		void signOut.pTrackStartup(pending().promise);
+		signOut.begin();
+
+		const offline = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0});
+		expect(signOut.fail({error: offline, message: "Offline."})).toBe("reload-required");
+
+		expect(fence.isEnding).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(storage.items.size).toBe(0);
+		// Startup reads the sign-out cancelled stay expected on the page that offers the reload.
+		expect(signOut.isCancellation(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(true);
+		// A later sign-out attempt still knows startup never finished.
+		signOut.begin();
+		expect(signOut.fail({error: serviceUnavailable(), message: "Unavailable."})).toBe("reload");
+		expect(reloads).toHaveLength(1);
+	});
+
+	it("drops a stale or malformed carried failure message", () => {
+		const {storage, signOut, clock} = createSignOut();
+		storage.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, JSON.stringify({message: "Old.", at: clock.now - 120_000}));
+		expect(signOut.consumeFailureMessage()).toBeNull();
+		expect(storage.items.size).toBe(0);
+		storage.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, "{not json");
+		expect(signOut.consumeFailureMessage()).toBeNull();
+		expect(storage.items.size).toBe(0);
+	});
+});
+
 describe("hub API client page teardown", () => {
 	const {HubPageLifecycle, isTransportFailure, reportUnlessPageTeardown} = HubApiModule;
 
