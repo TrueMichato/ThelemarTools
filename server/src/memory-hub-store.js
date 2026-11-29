@@ -95,6 +95,7 @@ import {
 	getPrivateAcceptanceFailureCode,
 	isCanonicalEqual,
 	isPeerSourceCostsPinCurrent,
+	projectStructuredActionStoredResponse,
 } from "./peer-source-cost-authority.js";
 import {
 	assertMultiTargetCandidateRefs,
@@ -4429,7 +4430,16 @@ export class MemoryHubStore {
 		}
 		if (decision === "reject" && !isTargetOwner && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot reject this proposal.`, {status: 403});
 		if (decision === "cancel" && !isProposer && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot cancel this proposal.`, {status: 403});
-		if (prior) return prior;
+		if (prior) {
+			// The outcome stays historical; presentation follows current authority. A resolved single-target
+			// operation is terminal and immutable, and the view is pinned to the stored status regardless.
+			const viewer = {accountId, role: membership.role, source, target};
+			return projectStructuredActionStoredResponse({
+				response: prior,
+				currentView: this._getSemanticOperationView({...operation, status: prior.operation?.status ?? operation.status}, viewer),
+				visibleWatermarkCharacterIds: new Set(this._getSemanticWatermarksForViewer({operation, ...viewer}).map(watermark => watermark.characterId)),
+			});
+		}
 		const commandType = decision;
 
 		if (operation.status !== "proposed") {

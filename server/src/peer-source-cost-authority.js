@@ -107,6 +107,47 @@ function getBoundedLabel (value, fallback, maxLength = 160) {
 	return normalized ? normalized.slice(0, maxLength) : fallback;
 }
 
+// Operation-view fields whose presence or value depends on who is looking rather than on the command outcome.
+const STRUCTURED_ACTION_VIEWER_FIELDS = [
+	"sourceResult",
+	"sourceEntity",
+	"effectTemplateId",
+	"choice",
+	"sourceRevisionObserved",
+	"targetRevisionObserved",
+	"rulesPin",
+	"capabilities",
+	"failureCode",
+];
+
+/**
+ * Re-shapes a stored single-target structured-action response for the replaying actor's current authority.
+ * Outcome identity (operation id, status, event ids, revisions, leg/applied identity, snapshots, presentation,
+ * top-level operation watermark) stays historical; viewer-dependent operation fields are taken from
+ * `currentView`, the store's ordinary operation view for the actor now. Watermarks only narrow to
+ * `visibleWatermarkCharacterIds`: a historical sequence that was never issued to this actor cannot be
+ * reconstructed, so a newly visible character's watermark comes from a fresh detail read instead.
+ */
+export function projectStructuredActionStoredResponse ({response, currentView, visibleWatermarkCharacterIds}) {
+	const projected = structuredClone(response);
+	const storedOperation = projected?.operation;
+	if (!storedOperation || !currentView) return projected;
+	const viewerFields = new Set(STRUCTURED_ACTION_VIEWER_FIELDS);
+	const operation = {};
+	for (const [field, value] of Object.entries(storedOperation)) {
+		if (!viewerFields.has(field)) operation[field] = value;
+		else if (currentView[field] !== undefined) operation[field] = structuredClone(currentView[field]);
+	}
+	for (const field of STRUCTURED_ACTION_VIEWER_FIELDS) {
+		if (!(field in operation) && currentView[field] !== undefined) operation[field] = structuredClone(currentView[field]);
+	}
+	projected.operation = operation;
+	if (Array.isArray(projected.watermarks)) {
+		projected.watermarks = projected.watermarks.filter(watermark => visibleWatermarkCharacterIds.has(watermark.characterId));
+	}
+	return projected;
+}
+
 export function getPeerSourceCostActionSummary (operation, {canCancel = operation.status === "proposed"} = {}) {
 	const outcomeLabel = getPendingEffectOutcomeLabel({
 		kind: operation.kind,
