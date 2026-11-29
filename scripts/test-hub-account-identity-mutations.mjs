@@ -17,7 +17,6 @@ async function loadStoreVariant ({name, mutate = files => files}) {
 	);
 	await fs.mkdir(path.join(root, "js"), {recursive: true});
 	await fs.cp(path.resolve("js/hub"), path.join(root, "js", "hub"), {recursive: true});
-	await fs.cp(path.resolve("js/rules"), path.join(root, "js", "rules"), {recursive: true});
 	for (const fileName of [
 		"parser.js",
 		"utils.js",
@@ -28,6 +27,8 @@ async function loadStoreVariant ({name, mutate = files => files}) {
 		await fs.mkdir(path.dirname(target), {recursive: true});
 		await fs.copyFile(path.resolve("js", fileName), target);
 	}
+	// charactersheet-state.js imports the shared rule helpers (Linguistics, Critical Rolls).
+	await fs.cp(path.resolve("js/rules"), path.join(root, "js", "rules"), {recursive: true});
 	await fs.symlink(path.resolve("node_modules"), path.join(root, "node_modules"), "dir");
 	await fs.writeFile(path.join(root, "package.json"), JSON.stringify({type: "module"}));
 	const storePath = path.join(sourceDir, "memory-hub-store.js");
