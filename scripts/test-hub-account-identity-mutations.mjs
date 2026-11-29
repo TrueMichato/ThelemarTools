@@ -17,6 +17,7 @@ async function loadStoreVariant ({name, mutate = files => files}) {
 	);
 	await fs.mkdir(path.join(root, "js"), {recursive: true});
 	await fs.cp(path.resolve("js/hub"), path.join(root, "js", "hub"), {recursive: true});
+	await fs.cp(path.resolve("js/rules"), path.join(root, "js", "rules"), {recursive: true});
 	for (const fileName of [
 		"parser.js",
 		"utils.js",

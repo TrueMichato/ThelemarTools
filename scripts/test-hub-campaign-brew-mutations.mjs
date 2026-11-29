@@ -19,6 +19,7 @@ async function loadVariant ({name, mutations = {}}) {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), `hub-brew-mutation-${name}-`));
 	await Promise.all([
 		fs.cp(path.resolve("js/hub"), path.join(root, "js/hub"), {recursive: true}),
+		fs.cp(path.resolve("js/rules"), path.join(root, "js/rules"), {recursive: true}),
 		fs.cp(path.resolve("server/src"), path.join(root, "server/src"), {recursive: true}),
 		fs.cp(path.resolve("server/data"), path.join(root, "server/data"), {recursive: true}),
 		fs.mkdir(path.join(root, "js/charactersheet"), {recursive: true}),
