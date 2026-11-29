@@ -737,10 +737,10 @@ export function getExhaustionCapForSettings (settings) {
 // Single seam for exhaustion.adjust; swap for the shared rules-authority clamp helper at integration.
 export function adjustExhaustionForSettings (settings, current, delta) {
 	const cap = getExhaustionCapForSettings(settings);
-	if (!Number.isInteger(current) || current < 0 || current > cap) {
+	if (!Number.isInteger(current) || current < 0) {
 		throw new HubStoreError("OPERATION_STATE_INVALID", `Exhaustion state is unavailable.`, {status: 409});
 	}
-	return Math.min(cap, Math.max(0, current + delta));
+	return Math.min(cap, Math.max(0, Math.min(cap, current) + delta));
 }
 
 function getCounterPool (pool, label) {

@@ -190,11 +190,18 @@ describe("counter-pack appliers", () => {
 		["a string label", "2"],
 		["a negative level", -1],
 		["a fraction", 1.5],
-		["an out-of-domain level", 11],
 		["an object", {level: 1}],
-		["a level above the 2024 cap", 7],
 	])("refuses exhaustion state that is %s", (_label, exhaustion) => {
 		expectCode(() => apply(makeCounterData({exhaustion}), "exhaustion.adjust", {delta: -1}), "OPERATION_STATE_INVALID");
+	});
+
+	it("reads a stored level above the effective cap as the cap before applying the delta", () => {
+		expect(apply(makeCounterData({exhaustion: 7}), "exhaustion.adjust", {delta: -1}).data.exhaustion).toBe(5);
+		expect(apply(makeCounterData({exhaustion: 11}), "exhaustion.adjust", {delta: -1}).data.exhaustion).toBe(5);
+		expect(apply(makeCounterData({exhaustion: 11, settings: {exhaustionRules: "thelemar"}}), "exhaustion.adjust", {delta: -1}).data.exhaustion).toBe(9);
+		expect(apply(makeCounterData({exhaustion: 9, settings: {exhaustionRules: "2024"}}), "exhaustion.adjust", {delta: -2}).data.exhaustion).toBe(4);
+		// An increase cannot go past the cap, so it settles the stored over-cap level onto the cap.
+		expect(apply(makeCounterData({exhaustion: 8}), "exhaustion.adjust", {delta: 1})).toMatchObject({changed: true, data: {exhaustion: 6}});
 	});
 
 	it("accepts a Thelemar level above the 2024 cap", () => {
