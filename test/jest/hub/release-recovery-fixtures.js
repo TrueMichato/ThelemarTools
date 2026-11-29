@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
 import {getReviewedPeerSpellConditionTemplateId, REVIEWED_PEER_SPELLS} from "../../../js/hub/hub-reviewed-peer-spells.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** Source declarations a protocol-7 fallback tree carries and the release helper reads by Git object. */
+export const CAMPAIGN_RULES_SOURCE_PATH = "js/hub/hub-campaign-rules.js";
+export const FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH = "server/src/recovery-fallback-template-contracts.json";
 
 export const RECOVERY_CONFIGURATION_FIELDS = Object.freeze([
 	"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS",
@@ -133,9 +140,46 @@ export function makeFallbackCSourceTemplateContracts () {
 	return [...makeRecoveryContract().sourceTemplateContracts, ...makeGroup1SourceTemplateContracts()];
 }
 
-/** The protocol-6 contract plus the ADR 0023 named-modifier v2 history proof a protocol-7 fallback must carry. */
-export function makeProtocol7RecoveryContract ({operationKinds = NAMED_MODIFIER_OPERATION_KINDS} = {}) {
+/** The ordered, de-duplicated effect template IDs a list of source-template contracts serves. */
+export function getEffectTemplateIds (contracts) {
+	return [...new Set(contracts.map(contract => contract.effectTemplateId))];
+}
+
+/** The catalog-1/2 rules-policy history proof fallback C carries (both stash switch states by default). */
+export function makeRulesPolicyHistory ({
+	catalogVersions = [1, 2],
+	catalog2Rules = ["peer-targeting.enabled", "inventory.stash.self-service-withdrawals"],
+	legacyPeerTargetingKey = true,
+	rulesPolicy = [true],
+	stashSelfServiceWithdraw = [false, true],
+} = {}) {
+	return {
+		catalogVersions: [...catalogVersions],
+		catalog2Rules: [...catalog2Rules],
+		legacyPeerTargetingKey,
+		workflows: {
+			activeCatalog2Context: true,
+			historicalCatalog2Read: true,
+			stashWithdrawReplay: true,
+			peerTargetingOffEnforced: true,
+		},
+		switchStatesQualified: {rulesPolicy: [...rulesPolicy], stashSelfServiceWithdraw: [...stashSelfServiceWithdraw]},
+	};
+}
+
+/**
+ * Fallback C's protocol-7 contract: B's workflows plus the ADR 0023 named-modifier v2 history proof, the Group 1
+ * source-template contracts, and the catalog-2 rules-policy history.
+ */
+export function makeProtocol7RecoveryContract ({
+	operationKinds = NAMED_MODIFIER_OPERATION_KINDS,
+	sourceTemplateContracts = makeFallbackCSourceTemplateContracts(),
+	rulesPolicyHistory = makeRulesPolicyHistory(),
+} = {}) {
 	const contract = makeRecoveryContract();
+	contract.sourceTemplateContracts = sourceTemplateContracts;
+	contract.effectTemplateIds = getEffectTemplateIds(sourceTemplateContracts);
+	contract.rulesPolicyHistory = rulesPolicyHistory;
 	contract.namedModifierHistory = {
 		capability: "character.named_modifier_actions.v2",
 		operationVersion: 2,
@@ -152,8 +196,17 @@ export function makeProtocol7RecoveryContract ({operationKinds = NAMED_MODIFIER_
 	return contract;
 }
 
-/** Writes the source declarations the release helper reads from a fallback or candidate commit. */
-export function writeRecoverySourceDeclarations (dir, {protocol, migration, operationKinds = NAMED_MODIFIER_OPERATION_KINDS}) {
+/**
+ * Writes the source declarations the release helper reads from a fallback or candidate commit. Protocol 7 also
+ * copies this checkout's real campaign-rules module and fallback template-contract declaration unless overridden.
+ */
+export function writeRecoverySourceDeclarations (dir, {
+	protocol,
+	migration,
+	operationKinds = NAMED_MODIFIER_OPERATION_KINDS,
+	campaignRules = fs.readFileSync(path.join(REPO_ROOT, CAMPAIGN_RULES_SOURCE_PATH), "utf8"),
+	templateContracts = fs.readFileSync(path.join(REPO_ROOT, FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH), "utf8"),
+}) {
 	fs.mkdirSync(path.join(dir, "js/hub"), {recursive: true});
 	fs.mkdirSync(path.join(dir, "server/src"), {recursive: true});
 	const capabilityLines = protocol === "7"
@@ -178,6 +231,14 @@ export function writeRecoverySourceDeclarations (dir, {protocol, migration, oper
 		].join("\n"));
 	} else if (fs.existsSync(semanticOperations)) {
 		fs.rmSync(semanticOperations);
+	}
+	for (const [file, content] of [
+		[CAMPAIGN_RULES_SOURCE_PATH, campaignRules],
+		[FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH, templateContracts == null || typeof templateContracts === "string" ? templateContracts : JSON.stringify(templateContracts)],
+	]) {
+		const target = path.join(dir, file);
+		if (protocol === "7" && content != null) fs.writeFileSync(target, content);
+		else if (fs.existsSync(target)) fs.rmSync(target);
 	}
 }
 

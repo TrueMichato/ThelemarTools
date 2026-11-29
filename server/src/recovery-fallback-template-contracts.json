@@ -1,0 +1,706 @@
+{
+	"contractVersion": 1,
+	"sourceTemplateContracts": [
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "cure wounds|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.cure-wounds.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 1,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "cure wounds|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.cure-wounds.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 1,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "healing word|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.healing-word.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 1,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "healing word|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.healing-word.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 1,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "mass healing word|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.mass-healing-word.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 3,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 6
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "mass healing word|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.mass-healing-word.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 3,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 6
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "ability",
+				"uid": "lay on hands|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "ability.lay-on-hands.heal",
+			"choice": {
+				"kind": "integerAmount",
+				"minimum": 1,
+				"maximum": 100
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "feature_use",
+					"resourceId": "exact-persisted-resource",
+					"featureRef": {
+						"uid": "lay on hands|xphb"
+					},
+					"amount": "choice.amount"
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "ability",
+				"uid": "lay on hands|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "ability.lay-on-hands.heal",
+			"choice": {
+				"kind": "integerAmount",
+				"minimum": 1,
+				"maximum": 100
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "feature_use",
+					"resourceId": "exact-persisted-resource",
+					"featureRef": {
+						"uid": "lay on hands|paladin|xphb|1"
+					},
+					"amount": "choice.amount"
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "prayer of healing|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.prayer-of-healing.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 6
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "prayer of healing|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.prayer-of-healing.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 5
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "mass cure wounds|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.mass-cure-wounds.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 6
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "mass cure wounds|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.mass-cure-wounds.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 6
+			},
+			"allowTargetNoOp": true
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "heal|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.heal.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 6,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "heal|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.heal.heal",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 6,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-blinded",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-deafened",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-paralyzed",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-poisoned",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-blinded",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-deafened",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-paralyzed",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "lesser restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.lesser-restoration.end-poisoned",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 2,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "greater restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.greater-restoration.end-charmed",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "greater restoration|phb",
+				"version": "phb-2014-v1"
+			},
+			"effectTemplateId": "spell.greater-restoration.end-petrified",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "greater restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.greater-restoration.end-charmed",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		},
+		{
+			"sourceEntity": {
+				"type": "spell",
+				"uid": "greater restoration|xphb",
+				"version": "xphb-2024-v1"
+			},
+			"effectTemplateId": "spell.greater-restoration.end-petrified",
+			"choice": {
+				"kind": "spellSlot",
+				"minimumLevel": 5,
+				"maximumLevel": 9
+			},
+			"sourceCost": {
+				"version": 1,
+				"component": {
+					"kind": "spell_slot",
+					"pool": "standard",
+					"level": "choice.castLevel",
+					"amount": 1
+				}
+			},
+			"targetCount": {
+				"minimum": 1,
+				"maximum": 1
+			}
+		}
+	],
+	"effectTemplateIds": [
+		"spell.cure-wounds.heal",
+		"spell.healing-word.heal",
+		"spell.mass-healing-word.heal",
+		"ability.lay-on-hands.heal",
+		"spell.prayer-of-healing.heal",
+		"spell.mass-cure-wounds.heal",
+		"spell.heal.heal",
+		"spell.lesser-restoration.end-blinded",
+		"spell.lesser-restoration.end-deafened",
+		"spell.lesser-restoration.end-paralyzed",
+		"spell.lesser-restoration.end-poisoned",
+		"spell.greater-restoration.end-charmed",
+		"spell.greater-restoration.end-petrified"
+	]
+}

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
+import {DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR} from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {
 	NAMED_MODIFIER_OPERATION_KINDS,
 	makeProtocol7RecoveryContract,
@@ -461,6 +462,7 @@ function runFallbackStartFailureInDir (dir, {quiesceFallback = false, failImageT
 		"  printf '%s\\n' '{\"name\":\"thelemartools-hub\",\"services\":{\"bff\":{\"build\":{\"context\":\".\"}},\"static\":{\"build\":{\"context\":\".\"}},\"backup\":{\"image\":\"thelemartools-hub-backup\",\"build\":null},\"maintenance\":{\"image\":\"thelemartools-hub-bff\"}}}'",
 		"}",
 		"revalidate_recovery_fallback_binding () { return 0; }",
+		"write_recovery_fallback_descriptor () { printf '{}\\n' >\"$1\"; }",
 		"export_monitor_environment () { return 0; }",
 		"wait_for_public_ready () { trace fallback-readiness-failed; return 1; }",
 		"compose_release () {",
@@ -533,6 +535,7 @@ function runRecoveryFallbackGate ({
 	candidateMigration,
 	candidateKinds = NAMED_MODIFIER_OPERATION_KINDS,
 	fallback,
+	afterGate = [],
 }) {
 	const dir = makeTempDir();
 	try {
@@ -598,11 +601,14 @@ function runRecoveryFallbackGate ({
 			"}",
 			"validate_recovery_fallback",
 			"printf 'gate-passed\\n'",
+			...afterGate,
 		].join("\n");
 		const result = spawnSync("bash", ["-c", script], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+		const checkerArgvPath = path.join(releaseDir, "checker-argv");
 		return {
 			...result,
 			state: fs.existsSync(statePath) ? fs.readFileSync(statePath, "utf8") : "",
+			checkerArgv: fs.existsSync(checkerArgvPath) ? fs.readFileSync(checkerArgvPath, "utf8").split("\0").slice(0, -1) : null,
 		};
 	} finally {
 		fs.rmSync(dir, {recursive: true, force: true});
@@ -1674,6 +1680,70 @@ describe("Campaign Hub deliberate release automation", () => {
 		});
 		expect(narrowerFallback.status).not.toBe(0);
 		expect(narrowerFallback.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
+	});
+
+	describe("feeds the checker the fallback descriptor bound by the qualified manifest", () => {
+		// The candidate checker runs in the candidate BFF image; only its Compose invocation is stubbed so the real
+		// helper, binding, and recovery routing decide what descriptor (if any) reaches it.
+		const recoverAfterGate = (...beforeRecovery) => [
+			"compose_release () { printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"; printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'; }",
+			"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+			...beforeRecovery,
+			"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+		];
+		const getDescriptor = argv => {
+			expect(argv.slice(0, 6)).toEqual(["run", "--rm", "--no-deps", "bff", "node", "server/scripts/check-recovery-compatibility.mjs"]);
+			expect(argv).toHaveLength(8);
+			expect(argv[6]).toBe("--fallback-descriptor");
+			return JSON.parse(argv[7]);
+		};
+
+		it("passes fallback C's protocol-7 descriptor from the bound manifest", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toEqual({
+				descriptorVersion: 2,
+				sourceTemplateContracts: makeProtocol7RecoveryContract().sourceTemplateContracts,
+				namedModifierOperationKinds: NAMED_MODIFIER_OPERATION_KINDS,
+				rulesCatalogVersions: [1, 2],
+				legacyPeerTargetingKey: true,
+			});
+			expect(result.state).toMatch(/^recovery_fallback_descriptor_sha256\t[0-9a-f]{64}$/m);
+			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+		});
+
+		it("passes fallback B's default descriptor for a protocol-6 fallback", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "6",
+				candidateMigration: "0014",
+				fallback: {contract: makeRecoveryContract()},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+		});
+
+		it("refuses recovery without running the checker when the bound manifest changed", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: recoverAfterGate("printf ' ' >>\"$HOME/.local/state/thelemar-hub/recovery/qualified-fallback.json\""),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			// Falling back to B's default could misjudge C's history, so the BFF stays quiesced instead.
+			expect(result.checkerArgv).toBeNull();
+			expect(result.state).toContain("recovery_fallback_result\trecovery-preflight-failed\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+		});
 	});
 
 	it("fails closed for protocols without a reviewed fallback contract", () => {

@@ -5,15 +5,24 @@ import path from "node:path";
 import {spawn, spawnSync} from "node:child_process";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {
+	CAMPAIGN_RULES_SOURCE_PATH,
 	COUNTER_PACK_OPERATION_KINDS,
+	FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH,
 	NAMED_MODIFIER_OPERATION_KINDS,
 	NAMED_MODIFIER_V2_OPERATION_KINDS,
+	getEffectTemplateIds,
 	makeConfigurationBinding,
+	makeFallbackCSourceTemplateContracts,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
+	makeRulesPolicyHistory,
 	writeQualifiedFallback,
 	writeRecoverySourceDeclarations,
 } from "./release-recovery-fixtures.js";
+import {
+	DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR,
+	normalizeRecoveryFallbackDescriptor,
+} from "../../../server/scripts/check-recovery-compatibility.mjs";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const releaseHelper = path.join(repoRoot, "deploy/hub/release-helper.py");
@@ -172,6 +181,94 @@ function runHelper (args, {input, env = process.env, ...options} = {}) {
 		env: getIsolatedGitEnv(env),
 		...(input == null ? {} : {input}),
 	});
+}
+
+/**
+ * Builds a deployed baseline, an annotated qualified fallback of the given protocol, a preserved control engine,
+ * and an A7 candidate merging both, then writes the active-fallback state that recovery-state validates.
+ */
+function makeActiveRecoveryStateFixture (dir, {protocol = "6", migration = "0014"} = {}) {
+	runGit(["init"], dir);
+	runGit(["config", "user.name", "Recovery Test"], dir);
+	runGit(["config", "user.email", "recovery@example.invalid"], dir);
+	fs.writeFileSync(path.join(dir, "README"), "deployed baseline\n");
+	runGit(["add", "."], dir);
+	runGit(["commit", "-m", "deployed baseline"], dir);
+	const deployedSha = runGit(["rev-parse", "HEAD"], dir);
+	runGit(["checkout", "-b", "fallback"], dir);
+	writeRecoverySourceDeclarations(dir, {protocol, migration});
+	runGit(["add", "."], dir);
+	runGit(["commit", "-m", "fallback application"], dir);
+	const sourceSha = runGit(["rev-parse", "HEAD"], dir);
+	const sourceTreeSha = runGit(["rev-parse", "HEAD^{tree}"], dir);
+	const sourceTagName = "hub-recovery-engine-20261015";
+	runGit(["tag", "-a", sourceTagName, "-m", "qualified fallback"], dir);
+	const sourceTagObjectSha = runGit(["rev-parse", `refs/tags/${sourceTagName}`], dir);
+	runGit(["checkout", "-b", "control", deployedSha], dir);
+	fs.mkdirSync(path.join(dir, "deploy/hub"), {recursive: true});
+	fs.writeFileSync(path.join(dir, "deploy/hub/release.sh"), "release engine source\n");
+	fs.writeFileSync(path.join(dir, "deploy/hub/release-helper.py"), "release helper source\n");
+	fs.writeFileSync(path.join(dir, "engine-marker"), "engine change\n");
+	runGit(["add", "engine-marker"], dir);
+	runGit(["add", "deploy"], dir);
+	runGit(["commit", "-m", "preserved release engine"], dir);
+	const controlSha = runGit(["rev-parse", "HEAD"], dir);
+	const controlTreeSha = runGit(["rev-parse", "HEAD^{tree}"], dir);
+	runGit(["merge", "--no-ff", "fallback", "-m", "normal A7 and engine merge"], dir);
+	const candidateSha = runGit(["rev-parse", "HEAD"], dir);
+	runGit(["checkout", "--detach", controlSha], dir);
+
+	const configResult = runHelper(["configuration-fingerprint", "--compose-config", "-"], {
+		input: `${JSON.stringify(getResolvedConfig())}\n`,
+	});
+	expect(configResult.status).toBe(0);
+	const configurationBinding = JSON.parse(configResult.stdout);
+	const statePath = path.join(dir, "active-fallback.tsv");
+	const state = {
+		status: "active",
+		source_sha: sourceSha,
+		source_tree_sha: sourceTreeSha,
+		source_tag_name: sourceTagName,
+		source_tag_object_sha: sourceTagObjectSha,
+		protocol_version: protocol,
+		required_migration_version: migration,
+		schema_compatible_through: migration,
+		bff_image_id: `sha256:${"1".repeat(64)}`,
+		static_image_id: `sha256:${"2".repeat(64)}`,
+		operations_image_id: `sha256:${"3".repeat(64)}`,
+		bff_image_ref: "hub-bff",
+		static_image_ref: "hub-static",
+		backup_image_ref: "hub-backup",
+		maintenance_image_ref: "hub-maintenance",
+		configuration_sha256: configurationBinding.sha256,
+		manifest_sha256: "4".repeat(64),
+		qualification_evidence_sha256: "5".repeat(64),
+		executing_engine_source_sha: controlSha,
+		executing_engine_tree_sha: controlTreeSha,
+		control_source_sha: controlSha,
+		control_tree_sha: controlTreeSha,
+		control_release_script_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, "deploy/hub/release.sh"))).digest("hex"),
+		control_helper_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, "deploy/hub/release-helper.py"))).digest("hex"),
+		control_migrate_image_id: `sha256:${"6".repeat(64)}`,
+		control_grant_roles_image_id: `sha256:${"7".repeat(64)}`,
+	};
+	const writeState = () => fs.writeFileSync(
+		statePath,
+		`${Object.entries(state).map(([key, value]) => `${key}\t${value}`).join("\n")}\n`,
+		{mode: 0o600},
+	);
+	writeState();
+	const args = [
+		"recovery-state",
+		"--state", statePath,
+		"--git-root", dir,
+		"--current-sha", controlSha,
+		"--candidate-sha", candidateSha,
+		"--candidate-protocol", protocol,
+		"--candidate-migration", migration,
+		"--configuration-sha256", configurationBinding.sha256,
+	];
+	return {state, statePath, writeState, args, sourceSha, controlSha, candidateSha};
 }
 
 describe("Campaign Hub release helper recovery binding", () => {
@@ -464,92 +561,12 @@ describe("Campaign Hub release helper recovery binding", () => {
 	it("binds the active fallback to the release engine that actually ran", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-state-"));
 		try {
-			runGit(["init"], dir);
-			runGit(["config", "user.name", "Recovery Test"], dir);
-			runGit(["config", "user.email", "recovery@example.invalid"], dir);
-			fs.writeFileSync(path.join(dir, "README"), "deployed baseline\n");
-			runGit(["add", "."], dir);
-			runGit(["commit", "-m", "deployed baseline"], dir);
-			const deployedSha = runGit(["rev-parse", "HEAD"], dir);
-			runGit(["checkout", "-b", "fallback"], dir);
-			for (const file of [
-				"js/hub/hub-capabilities.js",
-				"server/src/migration-version.js",
-			]) fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true});
-			fs.writeFileSync(path.join(dir, "js/hub/hub-capabilities.js"), "export const HUB_PROTOCOL_VERSION = \"6\";\n");
-			fs.writeFileSync(path.join(dir, "server/src/migration-version.js"), "export const HUB_REQUIRED_MIGRATION_VERSION = \"0014\";\n");
-			runGit(["add", "."], dir);
-			runGit(["commit", "-m", "fallback application"], dir);
-			const sourceSha = runGit(["rev-parse", "HEAD"], dir);
-			const sourceTreeSha = runGit(["rev-parse", "HEAD^{tree}"], dir);
-			const sourceTagName = "hub-recovery-engine-20261015";
-			runGit(["tag", "-a", sourceTagName, "-m", "qualified fallback"], dir);
-			const sourceTagObjectSha = runGit(["rev-parse", `refs/tags/${sourceTagName}`], dir);
-			runGit(["checkout", "-b", "control", deployedSha], dir);
-			fs.mkdirSync(path.join(dir, "deploy/hub"), {recursive: true});
-			fs.writeFileSync(path.join(dir, "deploy/hub/release.sh"), "release engine source\n");
-			fs.writeFileSync(path.join(dir, "deploy/hub/release-helper.py"), "release helper source\n");
-			fs.writeFileSync(path.join(dir, "engine-marker"), "engine change\n");
-			runGit(["add", "engine-marker"], dir);
-			runGit(["add", "deploy"], dir);
-			runGit(["commit", "-m", "preserved release engine"], dir);
-			const controlSha = runGit(["rev-parse", "HEAD"], dir);
-			const controlTreeSha = runGit(["rev-parse", "HEAD^{tree}"], dir);
-			runGit(["merge", "--no-ff", "fallback", "-m", "normal A7 and engine merge"], dir);
-			const candidateSha = runGit(["rev-parse", "HEAD"], dir);
-			runGit(["checkout", "--detach", controlSha], dir);
-
-			const configResult = runHelper(["configuration-fingerprint", "--compose-config", "-"], {
-				input: `${JSON.stringify(getResolvedConfig())}\n`,
-			});
-			expect(configResult.status).toBe(0);
-			const configurationBinding = JSON.parse(configResult.stdout);
-			const statePath = path.join(dir, "active-fallback.tsv");
-			const state = {
-				status: "active",
-				source_sha: sourceSha,
-				source_tree_sha: sourceTreeSha,
-				source_tag_name: sourceTagName,
-				source_tag_object_sha: sourceTagObjectSha,
-				protocol_version: "6",
-				required_migration_version: "0014",
-				schema_compatible_through: "0014",
-				bff_image_id: `sha256:${"1".repeat(64)}`,
-				static_image_id: `sha256:${"2".repeat(64)}`,
-				operations_image_id: `sha256:${"3".repeat(64)}`,
-				bff_image_ref: "hub-bff",
-				static_image_ref: "hub-static",
-				backup_image_ref: "hub-backup",
-				maintenance_image_ref: "hub-maintenance",
-				configuration_sha256: configurationBinding.sha256,
-				manifest_sha256: "4".repeat(64),
-				qualification_evidence_sha256: "5".repeat(64),
-				executing_engine_source_sha: controlSha,
-				executing_engine_tree_sha: controlTreeSha,
-				control_source_sha: controlSha,
-				control_tree_sha: controlTreeSha,
-				control_release_script_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, "deploy/hub/release.sh"))).digest("hex"),
-				control_helper_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, "deploy/hub/release-helper.py"))).digest("hex"),
-				control_migrate_image_id: `sha256:${"6".repeat(64)}`,
-				control_grant_roles_image_id: `sha256:${"7".repeat(64)}`,
-			};
-			const writeState = () => fs.writeFileSync(
-				statePath,
-				`${Object.entries(state).map(([key, value]) => `${key}\t${value}`).join("\n")}\n`,
-				{mode: 0o600},
-			);
-			writeState();
-			const args = [
-				"recovery-state",
-				"--state", statePath,
-				"--git-root", dir,
-				"--current-sha", controlSha,
-				"--candidate-sha", candidateSha,
-				"--candidate-protocol", "6",
-				"--candidate-migration", "0014",
-				"--configuration-sha256", configurationBinding.sha256,
-			];
-			expect(runHelper(args).status).toBe(0);
+			const {state, writeState, args, sourceSha, controlSha} = makeActiveRecoveryStateFixture(dir);
+			const bound = runHelper(args);
+			expect(bound.stderr).toBe("");
+			expect(bound.status).toBe(0);
+			// A protocol-6 fallback (B) is qualified only with both rules-policy and stash self-service switches off.
+			expect(bound.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}\n");
 
 			const candidateMissingFallbackArgs = [...args];
 			candidateMissingFallbackArgs[candidateMissingFallbackArgs.indexOf("--candidate-sha") + 1] = controlSha;
@@ -574,6 +591,64 @@ describe("Campaign Hub release helper recovery binding", () => {
 			const replacedEngine = runHelper(args);
 			expect(replacedEngine.status).not.toBe(0);
 			expect(replacedEngine.stderr).toMatch(/does not bind the executing release engine/i);
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	});
+});
+
+describe("Campaign Hub release helper protocol-7 active fallback switch states", () => {
+	function writeManifest (dir, state, rulesPolicyHistory = makeRulesPolicyHistory()) {
+		const manifestPath = path.join(dir, "qualified-fallback.json");
+		const contract = makeProtocol7RecoveryContract({rulesPolicyHistory});
+		const manifest = {
+			schemaVersion: 1,
+			source: {
+				sha: state.source_sha,
+				treeSha: state.source_tree_sha,
+				tagName: state.source_tag_name,
+				tagObjectSha: state.source_tag_object_sha,
+				protocolVersion: state.protocol_version,
+				requiredMigrationVersion: state.required_migration_version,
+			},
+			contract,
+		};
+		fs.writeFileSync(manifestPath, `${JSON.stringify(manifest)}\n`, {mode: 0o600});
+		state.manifest_sha256 = crypto.createHash("sha256").update(fs.readFileSync(manifestPath)).digest("hex");
+		return manifestPath;
+	}
+
+	it("reports fallback C's qualified switch states only from the manifest bound by the active state", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-state-p7-"));
+		try {
+			const {state, writeState, args} = makeActiveRecoveryStateFixture(dir, {protocol: "7", migration: "0016"});
+			const manifestPath = writeManifest(dir, state);
+			writeState();
+			const bound = runHelper([...args, "--manifest", manifestPath]);
+			expect(bound.stderr).toBe("");
+			expect(bound.status).toBe(0);
+			expect(bound.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}\n");
+
+			const unbound = runHelper(args);
+			expect(unbound.status).not.toBe(0);
+			expect(unbound.stderr).toMatch(/requires its bound qualified manifest/i);
+
+			fs.appendFileSync(manifestPath, " ");
+			const tampered = runHelper([...args, "--manifest", manifestPath]);
+			expect(tampered.status).not.toBe(0);
+			expect(tampered.stderr).toMatch(/does not match the active fallback manifest digest/i);
+
+			writeManifest(dir, state, makeRulesPolicyHistory({stashSelfServiceWithdraw: [true]}));
+			writeState();
+			const switchOnOnly = runHelper([...args, "--manifest", manifestPath]);
+			expect(switchOnOnly.status).not.toBe(0);
+			expect(switchOnOnly.stderr).toMatch(/qualified switch states are invalid/i);
+
+			writeManifest(dir, state, makeRulesPolicyHistory({catalogVersions: [1]}));
+			writeState();
+			const staleCatalog = runHelper([...args, "--manifest", manifestPath]);
+			expect(staleCatalog.status).not.toBe(0);
+			expect(staleCatalog.stderr).toMatch(/catalog versions do not match the fallback source/i);
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});
 		}
@@ -764,14 +839,18 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		candidateMigration = "0016",
 		candidateKinds = NAMED_MODIFIER_OPERATION_KINDS,
 		contract = makeProtocol7RecoveryContract(),
+		fallbackDeclarations = {},
 		mutateFallback,
+		command = "recovery-manifest",
+		getManifestSha256 = sha256 => sha256,
+		tamperManifest,
 	} = {}) {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-protocol7-"));
 		try {
 			runGit(["init"], dir);
 			runGit(["config", "user.name", "Recovery Test"], dir);
 			runGit(["config", "user.email", "recovery@example.invalid"], dir);
-			writeRecoverySourceDeclarations(dir, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallbackKinds});
+			writeRecoverySourceDeclarations(dir, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallbackKinds, ...fallbackDeclarations});
 			mutateFallback?.(dir);
 			runGit(["add", "-A"], dir);
 			runGit(["commit", "-m", "fallback source"], dir);
@@ -796,8 +875,11 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 				contract,
 				configurationBinding,
 			});
+			const manifestSha256 = crypto.createHash("sha256").update(fs.readFileSync(manifestPath)).digest("hex");
+			tamperManifest?.(manifestPath);
 			return runHelper([
-				"recovery-manifest",
+				command,
+				...(command === "recovery-descriptor" ? ["--manifest-sha256", getManifestSha256(manifestSha256)] : []),
 				"--manifest", manifestPath,
 				"--evidence", evidencePath,
 				"--git-root", dir,
@@ -955,6 +1037,235 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).toMatch(message);
 		}
+	});
+
+	describe("rules-policy history and Group 1 source-template contracts", () => {
+		const withContract = mutate => {
+			const contract = makeProtocol7RecoveryContract();
+			mutate(contract);
+			return contract;
+		};
+		const groupOneContracts = makeFallbackCSourceTemplateContracts();
+		const baselineContracts = makeRecoveryContract().sourceTemplateContracts;
+
+		it("binds fallback C qualified with the stash self-service switch off only or both off and on", () => {
+			for (const stashSelfServiceWithdraw of [[false], [false, true]]) {
+				const result = runProtocol7Manifest({
+					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw})}),
+				});
+				expect({stashSelfServiceWithdraw, stderr: result.stderr, status: result.status}).toEqual({stashSelfServiceWithdraw, stderr: "", status: 0});
+			}
+			const legacyKeyAbsent = runProtocol7Manifest({
+				contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({legacyPeerTargetingKey: false})}),
+			});
+			expect(legacyKeyAbsent.stderr).toBe("");
+			expect(legacyKeyAbsent.status).toBe(0);
+		});
+
+		it("rejects a protocol-7 qualification with missing or partial rules-policy history", () => {
+			for (const [contract, message] of [
+				[withContract(contract => { delete contract.rulesPolicyHistory; }), /lacks rules-policy history qualification/i],
+				[withContract(contract => { contract.rulesPolicyHistory = []; }), /lacks rules-policy history qualification/i],
+				...["catalogVersions", "catalog2Rules", "legacyPeerTargetingKey", "workflows", "switchStatesQualified"].map(key => [
+					withContract(contract => { delete contract.rulesPolicyHistory[key]; }),
+					/lacks rules-policy history qualification/i,
+				]),
+				[withContract(contract => { contract.rulesPolicyHistory.extra = true; }), /lacks rules-policy history qualification/i],
+				...["activeCatalog2Context", "historicalCatalog2Read", "stashWithdrawReplay", "peerTargetingOffEnforced"].flatMap(flag => [
+					[withContract(contract => { delete contract.rulesPolicyHistory.workflows[flag]; }), /rules-policy workflow qualification is incomplete/i],
+					[withContract(contract => { contract.rulesPolicyHistory.workflows[flag] = false; }), /rules-policy workflow qualification is incomplete/i],
+					[withContract(contract => { contract.rulesPolicyHistory.workflows[flag] = "true"; }), /rules-policy workflow qualification is incomplete/i],
+				]),
+				[withContract(contract => { contract.rulesPolicyHistory.workflows.extra = true; }), /rules-policy workflow qualification is incomplete/i],
+				[withContract(contract => { contract.rulesPolicyHistory.legacyPeerTargetingKey = "true"; }), /rules-policy history is invalid/i],
+			]) {
+				const result = runProtocol7Manifest({contract});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(message);
+			}
+		});
+
+		it("requires the qualified catalog versions and catalog-2 rules to equal the fallback source declarations in order", () => {
+			for (const [rulesPolicyHistory, message] of [
+				[makeRulesPolicyHistory({catalogVersions: [1]}), /catalog versions do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalogVersions: [2, 1]}), /catalog versions do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalogVersions: [1, 2, 3]}), /catalog versions do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalogVersions: [true, 2]}), /catalog versions do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalogVersions: ["1", "2"]}), /catalog versions do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalog2Rules: ["peer-targeting.enabled"]}), /catalog-2 rules do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalog2Rules: ["inventory.stash.self-service-withdrawals", "peer-targeting.enabled"]}), /catalog-2 rules do not match the fallback source/i],
+				[makeRulesPolicyHistory({catalog2Rules: ["peer-targeting.enabled", "inventory.stash.self-service-withdrawals", "inventory.extra"]}), /catalog-2 rules do not match the fallback source/i],
+			]) {
+				const result = runProtocol7Manifest({contract: makeProtocol7RecoveryContract({rulesPolicyHistory})});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(message);
+			}
+		});
+
+		it("reads the catalog declarations from the fallback source tree, not the candidate or the manifest", () => {
+			const campaignRules = fs.readFileSync(path.join(repoRoot, CAMPAIGN_RULES_SOURCE_PATH), "utf8");
+			for (const [declarations, message] of [
+				[{campaignRules: null}, /campaign rules declarations are missing or not closed/i],
+				[{campaignRules: campaignRules.replace(/SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS = Object\.freeze\(\[/, "SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS = Object.freeze([\n\t...EXTRA_VERSIONS,")}, /campaign rules declarations are missing or not closed/i],
+				[{campaignRules: campaignRules.replace(/\n\tCAMPAIGN_RULES_CATALOG_VERSION,\n\]\);/, "\n]);")}, /catalog versions do not match the fallback source/i],
+				[{campaignRules: campaignRules.replace(/\t\[CAMPAIGN_STASH_SELF_SERVICE_RULE_ID\]: CAMPAIGN_RULES_CATALOG_VERSION,\n/, "")}, /catalog-2 rules do not match the fallback source/i],
+				[{campaignRules: campaignRules.replace(/CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting";/, "CAMPAIGN_PEER_TARGETING_LEGACY_KEY = \"peerTargetingV0\";")}, /legacy peer-targeting key does not match the fallback source/i],
+			]) {
+				const result = runProtocol7Manifest({fallbackDeclarations: declarations});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(message);
+			}
+		});
+
+		it("rejects a stash switch-state qualification that omits the switch-off state or is not a sorted boolean set", () => {
+			for (const stashSelfServiceWithdraw of [[true], [], [true, false], [false, false], [0, 1], ["false"], [false, true, true]]) {
+				const result = runProtocol7Manifest({
+					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw})}),
+				});
+				expect({stashSelfServiceWithdraw, status: result.status}).not.toEqual({stashSelfServiceWithdraw, status: 0});
+				expect(result.stderr).toMatch(/qualified switch states are invalid/i);
+			}
+			for (const rulesPolicy of [[], [1], [true, true], [true, false], ["true"]]) {
+				const result = runProtocol7Manifest({
+					contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({rulesPolicy})}),
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/qualified switch states are invalid/i);
+			}
+			const extraSwitch = withContract(contract => { contract.rulesPolicyHistory.switchStatesQualified.peerTargeting = [false]; });
+			const extra = runProtocol7Manifest({contract: extraSwitch});
+			expect(extra.status).not.toBe(0);
+			expect(extra.stderr).toMatch(/qualified switch states are invalid/i);
+		});
+
+		it("requires every Group 1 source-template contract the fallback source declares, in declared order", () => {
+			const swapped = [...groupOneContracts];
+			[swapped[8], swapped[9]] = [swapped[9], swapped[8]];
+			for (const sourceTemplateContracts of [
+				baselineContracts,
+				groupOneContracts.slice(0, -1),
+				[...groupOneContracts.slice(0, 8), ...groupOneContracts.slice(9)],
+				swapped,
+				[...groupOneContracts, groupOneContracts[groupOneContracts.length - 1]],
+			]) {
+				const result = runProtocol7Manifest({contract: makeProtocol7RecoveryContract({sourceTemplateContracts})});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/source template contracts do not match the fallback source declaration/i);
+			}
+			for (const effectTemplateIds of [
+				getEffectTemplateIds(baselineContracts),
+				getEffectTemplateIds(groupOneContracts).slice(0, -1),
+				[...getEffectTemplateIds(groupOneContracts)].reverse(),
+			]) {
+				const contract = withContract(value => { value.effectTemplateIds = effectTemplateIds; });
+				const result = runProtocol7Manifest({contract});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/effect template IDs do not match the fallback source declaration/i);
+			}
+		});
+
+		it("rejects a fallback source whose template-contract declaration is missing, open, or inconsistent", () => {
+			const declaration = JSON.parse(fs.readFileSync(path.join(repoRoot, FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH), "utf8"));
+			for (const templateContracts of [
+				null,
+				"{not json",
+				{...declaration, extra: true},
+				{...declaration, contractVersion: 2},
+				{...declaration, effectTemplateIds: declaration.effectTemplateIds.slice(0, -1)},
+				{...declaration, sourceTemplateContracts: declaration.sourceTemplateContracts.slice(1)},
+				{...declaration, sourceTemplateContracts: "all"},
+			]) {
+				const result = runProtocol7Manifest({fallbackDeclarations: {templateContracts}});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/fallback template-contract declaration is missing or invalid/i);
+			}
+			// A source tree that declares fewer templates binds only a manifest that qualified exactly those.
+			const narrower = {
+				contractVersion: 1,
+				sourceTemplateContracts: groupOneContracts.slice(0, 10),
+				effectTemplateIds: getEffectTemplateIds(groupOneContracts.slice(0, 10)),
+			};
+			const narrowerResult = runProtocol7Manifest({
+				fallbackDeclarations: {templateContracts: narrower},
+				contract: makeProtocol7RecoveryContract({sourceTemplateContracts: groupOneContracts.slice(0, 10)}),
+			});
+			expect(narrowerResult.stderr).toBe("");
+			expect(narrowerResult.status).toBe(0);
+			const widerManifest = runProtocol7Manifest({fallbackDeclarations: {templateContracts: narrower}});
+			expect(widerManifest.status).not.toBe(0);
+			expect(widerManifest.stderr).toMatch(/source template contracts do not match the fallback source declaration/i);
+		});
+
+		it("keeps protocol 6 on the exact B template counts and needs no rules-policy history", () => {
+			const p6 = {fallbackProtocol: "6", fallbackMigration: "0014", candidateProtocol: "6", candidateMigration: "0014"};
+			const baseline = runProtocol7Manifest({...p6, contract: makeRecoveryContract()});
+			expect(baseline.stderr).toBe("");
+			expect(baseline.status).toBe(0);
+			for (const contract of [
+				makeProtocol7RecoveryContract(),
+				// Protocol 6 still binds exactly B's eight contracts; a Group 1 contract is not silently accepted.
+				(() => {
+					const value = makeRecoveryContract();
+					value.sourceTemplateContracts = groupOneContracts.slice(0, 9);
+					return value;
+				})(),
+			]) {
+				const result = runProtocol7Manifest({...p6, contract});
+				expect(result.status).not.toBe(0);
+			}
+		});
+
+		it("emits the checker descriptor only from a digest-bound manifest", () => {
+			const p7 = runProtocol7Manifest({command: "recovery-descriptor"});
+			expect(p7.stderr).toBe("");
+			expect(p7.status).toBe(0);
+			const p7Descriptor = JSON.parse(p7.stdout);
+			expect(p7Descriptor).toEqual({
+				descriptorVersion: 2,
+				sourceTemplateContracts: groupOneContracts,
+				namedModifierOperationKinds: NAMED_MODIFIER_OPERATION_KINDS,
+				rulesCatalogVersions: [1, 2],
+				legacyPeerTargetingKey: true,
+			});
+			expect(p7.stdout.trim().split("\n")).toHaveLength(1);
+			expect(normalizeRecoveryFallbackDescriptor(p7Descriptor)).toEqual(p7Descriptor);
+
+			const supersetKinds = [...NAMED_MODIFIER_V2_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS];
+			const superset = runProtocol7Manifest({
+				command: "recovery-descriptor",
+				fallbackKinds: supersetKinds,
+				contract: makeProtocol7RecoveryContract({
+					operationKinds: supersetKinds,
+					rulesPolicyHistory: makeRulesPolicyHistory({legacyPeerTargetingKey: false}),
+				}),
+			});
+			expect(superset.stderr).toBe("");
+			expect(JSON.parse(superset.stdout)).toMatchObject({namedModifierOperationKinds: supersetKinds, legacyPeerTargetingKey: false});
+
+			const p6 = runProtocol7Manifest({
+				command: "recovery-descriptor",
+				fallbackProtocol: "6",
+				fallbackMigration: "0014",
+				candidateProtocol: "6",
+				candidateMigration: "0014",
+				contract: makeRecoveryContract(),
+			});
+			expect(p6.stderr).toBe("");
+			expect(p6.status).toBe(0);
+			expect(JSON.parse(p6.stdout)).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+
+			for (const options of [
+				{getManifestSha256: () => "0".repeat(64)},
+				{getManifestSha256: () => ""},
+				{getManifestSha256: sha256 => sha256.toUpperCase()},
+				{tamperManifest: manifestPath => fs.appendFileSync(manifestPath, " ")},
+				{contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({catalogVersions: [1]})})},
+			]) {
+				const refused = runProtocol7Manifest({command: "recovery-descriptor", ...options});
+				expect(refused.status).not.toBe(0);
+				expect(refused.stdout).toBe("");
+			}
+		});
 	});
 
 	it("fails closed for candidate protocols without a reviewed fallback contract", () => {

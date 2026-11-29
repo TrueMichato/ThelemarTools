@@ -602,7 +602,8 @@ configure_previous_release_identity () {
 			--candidate-sha "$TARGET_SHA" \
 			--candidate-protocol "$target_protocol" \
 			--candidate-migration "$target_migration" \
-			--configuration-sha256 "$RECOVERY_B_CONFIGURATION_SHA256" >"$state_binding" \
+			--configuration-sha256 "$RECOVERY_B_CONFIGURATION_SHA256" \
+			--manifest "${HOME}/.local/state/thelemar-hub/recovery/qualified-fallback.json" >"$state_binding" \
 			|| fail "active qualified fallback state does not support this forward release"
 		RECOVERY_ACTIVE_STATE="true"
 		PREVIOUS_SHA="$(awk -F '\t' '$1 == "source_sha" {print $2}' "$state_binding")"
@@ -1242,6 +1243,28 @@ revalidate_recovery_fallback_binding () {
 	[[ "$candidate_protocol" == "$RECOVERY_B_PROTOCOL_VERSION" ]] || return 1
 }
 
+# The recovery checker must judge history against what this fallback was actually qualified to read. That
+# descriptor comes only from the manifest whose digest this release bound, fully revalidated now. There is no
+# default on failure: B's descriptor would misjudge fallback C's history, so the caller refuses recovery and
+# leaves the BFF quiesced instead.
+write_recovery_fallback_descriptor () {
+	local descriptor="$1"
+	local recovery_dir="${HOME}/.local/state/thelemar-hub/recovery"
+	local candidate_migration
+	candidate_migration="$(git -C "$ROOT" show "${TARGET_SHA}:server/src/migration-version.js" \
+		| sed -nE 's/.*HUB_REQUIRED_MIGRATION_VERSION = "([0-9]{4})".*/\1/p' | head -n 1)"
+	"$HELPER" recovery-descriptor \
+		--manifest-sha256 "$RECOVERY_B_MANIFEST_SHA256" \
+		--manifest "${recovery_dir}/qualified-fallback.json" \
+		--evidence "${recovery_dir}/qualified-fallback-evidence.json" \
+		--git-root "$ROOT" \
+		--candidate-sha "$TARGET_SHA" \
+		--protocol "$RECOVERY_B_PROTOCOL_VERSION" \
+		--source-migration "$RECOVERY_B_REQUIRED_MIGRATION_VERSION" \
+		--migration "$candidate_migration" \
+		--configuration-sha256 "$RECOVERY_B_CONFIGURATION_SHA256" >"$descriptor"
+}
+
 recover_to_qualified_fallback () {
 	local preflight="${RELEASE_DIR}/recovery-fallback-preflight.json"
 	local preflight_status classification
@@ -1262,8 +1285,16 @@ recover_to_qualified_fallback () {
 				log "ERROR: qualified fallback identity is incomplete"
 				return 1
 			}
+		local descriptor="${RELEASE_DIR}/recovery-fallback-descriptor.json"
+		write_recovery_fallback_descriptor "$descriptor" || {
+			log "ERROR: the bound qualified fallback manifest no longer yields a recovery descriptor"
+			replace_record recovery_fallback_result recovery-preflight-failed
+			return 1
+		}
+		record recovery_fallback_descriptor_sha256 "$(sha256_file "$descriptor")"
 		trace "rollback-recovery-check"
 		compose_release run --rm --no-deps bff node server/scripts/check-recovery-compatibility.mjs \
+			--fallback-descriptor "$(<"$descriptor")" \
 			>"$preflight" 2>"${RELEASE_DIR}/recovery-fallback-preflight.stderr"
 		preflight_status="$?"
 		classification="$(classify_recovery_preflight "$preflight" "$preflight_status")"

@@ -1,4 +1,5 @@
 import {spawnSync} from "node:child_process";
+import fs from "node:fs";
 import {fileURLToPath} from "node:url";
 import {
 	DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR,
@@ -7,8 +8,11 @@ import {
 	RecoveryFallbackDescriptorError,
 } from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {SEMANTIC_MODIFIER_OPERATION_KINDS} from "../../../js/hub/hub-semantic-operations.js";
+import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
 import {
 	COUNTER_PACK_OPERATION_KINDS,
+	FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH,
+	getEffectTemplateIds,
 	makeFallbackCSourceTemplateContracts,
 	makeRecoveryContract,
 } from "./release-recovery-fixtures.js";
@@ -192,6 +196,31 @@ describe("Campaign Hub recovery compatibility fallback descriptor", () => {
 				stdout: "",
 				stderr: "RECOVERY_COMPATIBILITY_QUERY_FAILED\n",
 			});
+		}
+	});
+});
+
+describe("Campaign Hub recovery fallback template-contract source declaration", () => {
+	const declaration = JSON.parse(fs.readFileSync(new URL(`../../../${FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH}`, import.meta.url), "utf8"));
+	const getKey = ({sourceEntity, effectTemplateId}) => [sourceEntity.type, sourceEntity.uid, sourceEntity.version, effectTemplateId].join("|");
+
+	it("is the closed, ordered list of B's contracts followed by Group 1's, with its effect template IDs", () => {
+		expect(Object.keys(declaration)).toEqual(["contractVersion", "sourceTemplateContracts", "effectTemplateIds"]);
+		expect(declaration.contractVersion).toBe(1);
+		expect(declaration.sourceTemplateContracts).toEqual(makeFallbackCSourceTemplateContracts());
+		expect(declaration.sourceTemplateContracts.slice(0, FALLBACK_B_CONTRACTS.length)).toEqual(FALLBACK_B_CONTRACTS);
+		expect(declaration.effectTemplateIds).toEqual(getEffectTemplateIds(declaration.sourceTemplateContracts));
+		expect(normalizeRecoveryFallbackDescriptor({...FALLBACK_C, sourceTemplateContracts: declaration.sourceTemplateContracts}).sourceTemplateContracts)
+			.toEqual(declaration.sourceTemplateContracts);
+	});
+
+	it("declares exactly the production semantic registry's templates and target-set maxima", () => {
+		const registry = createSemanticOperationRegistry();
+		expect(new Set(declaration.sourceTemplateContracts.map(getKey))).toEqual(new Set(registry._templates.keys()));
+		for (const contract of declaration.sourceTemplateContracts) {
+			const template = registry.getTemplate(contract);
+			expect({key: getKey(contract), maximum: contract.targetCount.maximum, allowTargetNoOp: contract.allowTargetNoOp === true})
+				.toEqual({key: getKey(contract), maximum: template.multiTarget?.maxTargets ?? 1, allowTargetNoOp: !!template.multiTarget});
 		}
 	});
 });

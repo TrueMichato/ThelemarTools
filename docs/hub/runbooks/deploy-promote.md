@@ -183,12 +183,27 @@ workflows and boundary cases, pinned campaign configuration, exact tag/tree/imag
 - every kind the candidate declares is in `operationKinds`. A candidate that adds a kind (for example a later
   targeted-effect kind) therefore requires a newly qualified protocol-7 fallback. A fallback may declare a
   superset (for example the six ADR 0023 kinds plus planned counter-pack kinds) as long as its source declares
-  that exact list in that order; a candidate declaring the same or fewer kinds is accepted.
+  that exact list in that order; a candidate declaring the same or fewer kinds is accepted;
+- `sourceTemplateContracts` and `effectTemplateIds` equal, in order, the closed declaration in the fallback
+  source's `server/src/recovery-fallback-template-contracts.json` (B's eight protocol-6 contracts first, then the
+  Group 1 contracts; effect ids are the contracts' unique ids in first-appearance order). Protocol 6 keeps the
+  fixed eight contracts and four effect ids;
+- the contract carries `rulesPolicyHistory` with exactly `catalogVersions` (equal, in order, to the source's
+  `SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS`), `catalog2Rules` (the source's catalog-2 rule ids in
+  `RULE_MIN_CATALOG_VERSION` order), boolean `legacyPeerTargetingKey` (`true` only when the source declares the
+  legacy `peerTargeting` key), `workflows` with `activeCatalog2Context`, `historicalCatalog2Read`,
+  `stashWithdrawReplay` and `peerTargetingOffEnforced` all `true`, and `switchStatesQualified` with sorted,
+  duplicate-free boolean lists `rulesPolicy` and `stashSelfServiceWithdraw`. The stash list must contain `false`
+  (`[false]` or `[false, true]`), because the fallback must be startable with self-service withdrawals off.
 
-The history preflight (`server/scripts/check-recovery-compatibility.mjs`) blocks any v2 row whose kind the
-fallback does not declare. It still runs with its default fallback-B descriptor, which declares no v2 kind, so
-until release automation feeds it the qualified fallback's kinds and rules catalogs, any persisted v2 row keeps
-automated recovery isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
+The history preflight (`server/scripts/check-recovery-compatibility.mjs`) blocks any row the fallback cannot
+read. During recovery `release.sh` feeds it the descriptor that `release-helper.py recovery-descriptor` derives
+from the bound, revalidated manifest: B's default for a protocol-6 fallback, and the qualified kinds, template
+contracts and rules catalogs for a protocol-7 fallback. If that descriptor cannot be produced, recovery is
+refused and the Hub stays isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
+An active fallback's qualified switch states are reported by `release-helper.py recovery-state` as
+`qualified_switches` (read from the bound manifest for protocol 7; both `false` for B). They are reported only:
+`release.sh` still pins both switches off when it starts or restores a qualified fallback.
 
 An active protocol-7 fallback is reused only by a protocol-7 next release; recovery state for a different
 protocol fails closed. Protocols without a reviewed fallback contract (8 and later) fail with “protocol N

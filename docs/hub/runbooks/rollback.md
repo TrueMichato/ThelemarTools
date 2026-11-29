@@ -213,12 +213,28 @@ eight contracts; version 1 with contracts, or any other version, is refused. An 
 that is not exactly one of the two closed shapes (spell slot of the cast level, or the chosen amount of an exact
 persisted feature resource), a duplicate contract, a malformed or duplicate kind, an unknown catalog, or any other
 argument is refused before the database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty
-stdout, which `release.sh` classifies as `recovery-preflight-failed`. **The descriptor is not yet bound to the
-qualification manifest**: no release step passes it, so automated recovery stays B-equivalent. A later
-release-helper change is expected to derive it from the manifest (`sourceTemplateContracts`,
-`namedModifierHistory.operationKinds` → `namedModifierOperationKinds`, and a manifest rules-policy history entry →
-`rulesCatalogVersions` and `legacyPeerTargetingKey`). Do not pass a hand-written descriptor to authorize a
-rollback; it describes only what an exact qualified fallback was proven to read.
+stdout, which `release.sh` classifies as `recovery-preflight-failed`.
+
+**The descriptor is bound from the qualified manifest.** Before the automated recovery preflight, `release.sh`
+runs `release-helper.py recovery-descriptor` against the private `qualified-fallback.json` with the manifest
+digest this release already bound. The helper fully revalidates the manifest (the same checks as
+`recovery-manifest`) against those exact bytes and emits the descriptor; `release.sh` records its digest as
+`recovery_fallback_descriptor_sha256` and passes it as `--fallback-descriptor`. Nothing comes from the
+environment:
+
+- a protocol-6 (B) manifest yields B's default descriptor above, so B recovery is unchanged;
+- a protocol-7 (C) manifest yields its `sourceTemplateContracts`, `namedModifierHistory.operationKinds` as
+  `namedModifierOperationKinds`, and `rulesPolicyHistory.catalogVersions` / `legacyPeerTargetingKey`. The helper
+  accepts those only when they equal the closed declarations in C's source tree
+  (`server/src/recovery-fallback-template-contracts.json`, `SEMANTIC_MODIFIER_OPERATION_KINDS`, and
+  `SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS` / `RULE_MIN_CATALOG_VERSION` in `js/hub/hub-campaign-rules.js`), so
+  a qualified C covers Group 1 and catalog-2 history exactly as far as its source declares.
+
+If the manifest changed after binding, or no longer validates, recovery is refused before the checker runs
+(`recovery_fallback_result recovery-preflight-failed`) and the BFF stays quiesced. It deliberately does not fall
+back to B's default: that would misjudge C's history and start a fallback whose coverage is unproven. Do not pass
+a hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven
+to read.
 
 **Manual rollback.** Nothing automated runs. Stop the BFF to quiesce writes, then run these read-only queries
 against the live database:
