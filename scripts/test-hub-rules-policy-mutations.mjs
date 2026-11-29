@@ -824,8 +824,8 @@ const MUTANTS = [
 		probe: probeCarrySettingsDigest,
 		mutations: {
 			"server/src/carry-basis.js": source => source.replace(
-				"const effectiveSettings = {...ownSettings, ...decision.effectiveSettings};",
-				"const effectiveSettings = decision.effectiveSettings;",
+				"return {ownSettings, decision, effectiveSettings: {...ownSettings, ...decision.effectiveSettings}};",
+				"return {ownSettings, decision, effectiveSettings: decision.effectiveSettings};",
 			),
 		},
 	},
