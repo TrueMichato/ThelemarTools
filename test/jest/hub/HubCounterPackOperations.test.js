@@ -191,6 +191,11 @@ describe("counter-pack appliers", () => {
 		["a negative level", -1],
 		["a fraction", 1.5],
 		["an object", {level: 1}],
+		["NaN", NaN],
+		["Infinity", Infinity],
+		["-Infinity", -Infinity],
+		["a boolean", true],
+		["an over-cap fraction", 7.5],
 	])("refuses exhaustion state that is %s", (_label, exhaustion) => {
 		expectCode(() => apply(makeCounterData({exhaustion}), "exhaustion.adjust", {delta: -1}), "OPERATION_STATE_INVALID");
 	});
