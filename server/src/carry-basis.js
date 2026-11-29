@@ -33,29 +33,18 @@ import {getAuthoritativeCampaignRuleDecision} from "./campaign-rule-authority.js
  * @returns {{expectedBasis: object, campaignSettingsOverlay: ?object}}
  */
 export function getCharacterProjectionContext ({character, campaign = null, rulesVersion = null, brewBundle = null} = {}) {
-	const settings = character?.data?.settings;
-	const ownSettings = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
+	const {ownSettings, decision, effectiveSettings} = getEffectiveSettingsDecision({character, rulesVersion});
 
 	// A character with no campaign has no overlay and no brew bundle, so its own settings are
 	// already the effective ones. This is an explicit variant rather than a campaign basis
 	// full of nulls, so "belongs to no campaign" can never be mistaken for "campaign whose
 	// context we failed to resolve".
-	if (!character?.campaignId) {
+	if (!decision) {
 		return {
 			expectedBasis: createDetachedCarryBasis({settingsDigest: computeCarrySettingsDigest(ownSettings)}),
 			campaignSettingsOverlay: null,
 		};
 	}
-
-	const decision = getAuthoritativeCampaignRuleDecision({
-		rulesVersion,
-		personalSettings: ownSettings,
-		// This is an internal server projection, not an unversioned client write. It still
-		// names the exact protocol contract used to evaluate the active policy.
-		protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
-		surface: "characterOpen",
-	});
-	const effectiveSettings = {...ownSettings, ...decision.effectiveSettings};
 
 	return {
 		expectedBasis: createCampaignCarryBasis({
@@ -71,6 +60,62 @@ export function getCharacterProjectionContext ({character, campaign = null, rule
 		// overlay for a closed, compliant, non-blocking decision.
 		campaignSettingsOverlay: getCampaignSettingsOverlay(decision),
 	};
+}
+
+function getEffectiveSettingsDecision ({character, rulesVersion = null}) {
+	const settings = character?.data?.settings;
+	const ownSettings = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
+	if (!character?.campaignId) return {ownSettings, decision: null, effectiveSettings: ownSettings};
+
+	const decision = getAuthoritativeCampaignRuleDecision({
+		rulesVersion,
+		personalSettings: ownSettings,
+		// This is an internal server evaluation, not an unversioned client write. It still
+		// names the exact protocol contract used to evaluate the active policy.
+		protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
+		surface: "characterOpen",
+	});
+	return {ownSettings, decision, effectiveSettings: {...ownSettings, ...decision.effectiveSettings}};
+}
+
+/**
+ * The settings a stored character is governed by right now: its own settings with the active
+ * campaign rules overlay written over them — the same effective settings the projection and
+ * carry digest use. A detached character's own settings are the effective ones.
+ *
+ * Fails closed exactly like `getCharacterProjectionContext`: a rules version the server cannot
+ * evaluate throws rather than falling back to personal settings.
+ *
+ * @param {{character: object, rulesVersion: ?object}} params
+ * @returns {object}
+ */
+export function getCharacterEffectiveSettings ({character, rulesVersion = null} = {}) {
+	return getEffectiveSettingsDecision({character, rulesVersion}).effectiveSettings;
+}
+
+const RULES_DEPENDENT_OPERATION_KINDS = new Set(["exhaustion.adjust"]);
+
+/**
+ * Whether applying the semantic operation reads a rules setting, so a store resolves the active
+ * rules version only for the kinds that need it.
+ * @param {{kind: string}} operation
+ * @returns {boolean}
+ */
+export function isRulesDependentSemanticOperation (operation) {
+	return RULES_DEPENDENT_OPERATION_KINDS.has(operation?.kind);
+}
+
+/**
+ * The effective settings a semantic operation must be applied under, or `undefined` when its
+ * kind reads no rules setting. Only rules-dependent kinds evaluate the campaign policy, so an
+ * unevaluable rules version fails those closed without newly refusing every other kind.
+ *
+ * @param {{operation: {kind: string}, character: object, rulesVersion: ?object}} params
+ * @returns {object|undefined}
+ */
+export function getSemanticOperationEffectiveSettings ({operation, character, rulesVersion = null}) {
+	if (!isRulesDependentSemanticOperation(operation)) return undefined;
+	return getCharacterEffectiveSettings({character, rulesVersion});
 }
 
 /**

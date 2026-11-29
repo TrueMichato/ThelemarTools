@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import pg from "pg";
 
+import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
 
@@ -91,6 +92,19 @@ class StoreDriver {
 			await this.store.pRedeemInvite({accountId: account.id, tokenHash, idempotencyKey: crypto.randomUUID()});
 		}
 		return this;
+	}
+
+	async pActivateRules ({system, isTgttEnabled}) {
+		const policy = createDefaultCampaignRulesPolicy();
+		policy.rules.find(rule => rule.id === "rules.exhaustion.system").parameters.system = system;
+		policy.rules.find(rule => rule.id === "tgtt.enabled").parameters.enabled = isTgttEnabled;
+		return (await this.store.pCreateAndActivateRulesPolicy({
+			accountId: this.dm.account.id,
+			campaignId: this.campaign.id,
+			policy,
+			expectedActiveRulesVersionId: null,
+			idempotencyKey: getIdempotency(crypto.randomUUID(), policy),
+		})).rulesVersion;
 	}
 
 	async pCreateTarget (data = makeCounterData()) {
@@ -227,8 +241,8 @@ describePostgres("Campaign Hub counter-pack operations: Memory/PostgreSQL parity
 		await pool?.end();
 	});
 
-	async function pRun (driver, kind, args) {
-		const target = await driver.pCreateTarget();
+	async function pRun (driver, kind, args, data = undefined) {
+		const target = await driver.pCreateTarget(data);
 		const before = await driver.pReadCharacter(target.id);
 		const commandId = crypto.randomUUID();
 		const operation = {kind, version: 2, arguments: args};
@@ -283,6 +297,23 @@ describePostgres("Campaign Hub counter-pack operations: Memory/PostgreSQL parity
 		expect(postgresResult.comparable.events[0]).toMatchObject({type: "character.operation.applied", visibility: "explicit_accounts"});
 		expect(postgresResult.comparable.events[0].visibleAccountIds).not.toContain("<peer>");
 		expect(postgresResult.comparable.outbox).toHaveLength(postgresResult.comparable.events.length);
+	});
+
+	test.each([
+		["raises the cap to Thelemar's 10 from the campaign overlay alone", {system: "thelemar", isTgttEnabled: true}, {}, 9],
+		["lowers a personal Thelemar cap to 6 when the campaign overlay turns TGTT off", {system: "2024", isTgttEnabled: false}, {settings: {exhaustionRules: "thelemar", enableTgtt: true}}, 6],
+	])("exhaustion.adjust %s, identically", async (_label, rules, overrides, expected) => {
+		const results = [];
+		for (const [label, store, driverPool] of [["memory", new MemoryHubStore(), null], ["postgres", new PostgresHubStore({pool}), pool]]) {
+			const driver = await new StoreDriver({label: `${label} overlay`, store, pool: driverPool}).pInit();
+			await driver.pActivateRules(rules);
+			results.push(await pRun(driver, "exhaustion.adjust", {delta: 4}, makeCounterData({exhaustion: 5, ...overrides})));
+		}
+		const [memoryResult, postgresResult] = results;
+		expect(memoryResult.after.exhaustion).toBe(expected);
+		expect(postgresResult.after.exhaustion).toBe(expected);
+		expect(postgresResult.after.settings).toEqual(overrides.settings);
+		expect(postgresResult.comparable).toEqual(memoryResult.comparable);
 	});
 
 	test.each(FAILURES)("refuses %s %j identically without any write", async (kind, args, expected) => {

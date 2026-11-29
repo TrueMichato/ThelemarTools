@@ -1,6 +1,7 @@
 import {createHubApp} from "../../../server/src/app.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {HUB_CAPABILITY_DM_TYPED_ACTIONS} from "../../../js/hub/hub-capabilities.js";
+import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {
 	applySemanticOperationWithResult,
 	isProtocol7OperationEvent,
@@ -216,6 +217,20 @@ describe("counter-pack appliers", () => {
 		// A missing master counts as on, an explicit one is honoured.
 		expect(adjust({exhaustionRules: "thelemar"}, 5, 3)).toBe(8);
 		expect(adjust({exhaustionRules: "thelemar", enableTgtt: true}, 5, 10)).toBe(10);
+	});
+
+	it("caps exhaustion by the effective settings it is given instead of the document's own", () => {
+		const adjust = (settings, effectiveSettings, exhaustion, delta) => applySemanticOperationWithResult({
+			data: makeCounterData({exhaustion, settings}),
+			operation: op("exhaustion.adjust", {delta}),
+			effectiveSettings,
+		}).data.exhaustion;
+		expect(adjust({exhaustionRules: "2024"}, {exhaustionRules: "thelemar", enableTgtt: true}, 5, 3)).toBe(8);
+		expect(adjust(undefined, {exhaustionRules: "thelemar", enableTgtt: true}, 9, -1)).toBe(8);
+		expect(adjust({exhaustionRules: "thelemar", enableTgtt: true}, {exhaustionRules: "2024", enableTgtt: false}, 5, 3)).toBe(6);
+		// Without effective settings the document's own settings are the effective ones.
+		expect(adjust({exhaustionRules: "thelemar"}, undefined, 5, 3)).toBe(8);
+		expect(adjust({exhaustionRules: "thelemar"}, null, 5, 3)).toBe(8);
 	});
 
 	it("accepts a Thelemar level above the 2024 cap", () => {
@@ -538,6 +553,51 @@ describe("counter-pack BFF admission", () => {
 		expect(Object.keys(harness.store._characters.get(sourceId).data).filter(key => key.startsWith("_hub"))).toEqual([]);
 		expect((await read("6")).statusCode).toBe(426);
 		expect((await read("7")).statusCode).toBe(200);
+	});
+
+	it("caps exhaustion.adjust by the campaign rules overlay, not only the character's own settings", async () => {
+		harness = await (await new Harness({isDmTypedActionsEnabled: true}).pInit()).pSetup();
+		const campaignId = harness.campaign.id;
+		const pActivate = async ({system, isTgttEnabled, expectedActiveRulesVersionId}) => {
+			const policy = createDefaultCampaignRulesPolicy();
+			policy.rules.find(rule => rule.id === "rules.exhaustion.system").parameters.system = system;
+			policy.rules.find(rule => rule.id === "tgtt.enabled").parameters.enabled = isTgttEnabled;
+			const key = crypto.randomUUID();
+			return (await harness.store.pCreateAndActivateRulesPolicy({
+				accountId: harness.dm.account.id,
+				campaignId,
+				policy,
+				expectedActiveRulesVersionId,
+				idempotencyKey: {key, requestHash: `hash:${key}`},
+			})).rulesVersion;
+		};
+		const key = crypto.randomUUID();
+		// Personal Thelemar settings: the overlay must lower this character's cap as well as raise the other's.
+		const thelemarOwn = (await harness.store.pCreateCharacter({
+			accountId: harness.source.session.account.id,
+			campaignId,
+			clientImportId: "counter-thelemar-own",
+			schemaVersion: 1,
+			data: makeCounterData({name: "thelemar-own", exhaustion: 5, settings: {exhaustionRules: "thelemar", enableTgtt: true}}),
+			idempotencyKey: {key, requestHash: `hash:${key}`},
+		})).character;
+		const pAdjust = async (targetCharacterId, delta) => {
+			const response = await harness.pPost(harness.dm, {kind: "exhaustion.adjust", version: 2, arguments: {delta}}, {targetCharacterId});
+			expect(response.statusCode).toBe(201);
+			return harness.store._characters.get(targetCharacterId).data.exhaustion;
+		};
+
+		// Thelemar set only by the campaign overlay: the target's own settings (none, i.e. 2024) cap at 6.
+		const thelemar = await pActivate({system: "thelemar", isTgttEnabled: true, expectedActiveRulesVersionId: null});
+		expect(harness.getTarget().data.settings).toBeUndefined();
+		expect(await pAdjust(harness.characters.target.id, 8)).toBe(8);
+		expect(await pAdjust(harness.characters.target.id, 5)).toBe(10);
+
+		// The campaign turns TGTT off: the personal Thelemar choice no longer applies.
+		await pActivate({system: "2024", isTgttEnabled: false, expectedActiveRulesVersionId: thelemar.id});
+		expect(await pAdjust(thelemarOwn.id, 3)).toBe(6);
+		expect(await pAdjust(harness.characters.target.id, -1)).toBe(5);
+		expect(harness.store._characters.get(thelemarOwn.id).data.settings).toEqual({exhaustionRules: "thelemar", enableTgtt: true});
 	});
 
 	it("stores counter operations when the store is called directly, regardless of the BFF flag", async () => {

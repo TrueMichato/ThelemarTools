@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
 import {hasNamedModifierProtocolV2, isProtocol7OperationEvent} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
-import {getCharacterProjectionContext} from "./carry-basis.js";
+import {getCharacterProjectionContext, getSemanticOperationEffectiveSettings} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
 import {HubStoreError} from "./hub-store-error.js";
 import {normalizeCharacterPatchActivity} from "./hub-spell-activity.js";
@@ -4259,7 +4259,13 @@ export class MemoryHubStore {
 				operationId,
 				targetCharacterId,
 			});
-			const {data, changed} = applySemanticOperationWithResult({data: target.data, operation: normalized});
+			const campaign = this._campaigns.get(campaignId);
+			const effectiveSettings = getSemanticOperationEffectiveSettings({
+				operation: normalized,
+				character: target,
+				rulesVersion: campaign?.activeRulesVersionId ? this._rulesVersions.get(campaign.activeRulesVersionId) : null,
+			});
+			const {data, changed} = applySemanticOperationWithResult({data: target.data, operation: normalized, effectiveSettings});
 			validateCloudCharacterData(data);
 			const semanticOperation = {
 				id: operationId,

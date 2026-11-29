@@ -3,7 +3,11 @@ import pg from "pg";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
 import {hasNamedModifierProtocolV2, isProtocol7OperationEvent, SEMANTIC_MODIFIER_OPERATION_KINDS} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
-import {getCharacterProjectionContext} from "./carry-basis.js";
+import {
+	getCharacterProjectionContext,
+	getSemanticOperationEffectiveSettings,
+	isRulesDependentSemanticOperation,
+} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
 import {HubStoreError} from "./hub-store-error.js";
 import {normalizeCharacterPatchActivity} from "./hub-spell-activity.js";
@@ -6883,7 +6887,14 @@ export class PostgresHubStore {
 					operationId,
 					targetCharacterId,
 				});
-				const {data, changed} = applySemanticOperationWithResult({data: target.data, operation: normalized});
+				const effectiveSettings = getSemanticOperationEffectiveSettings({
+					operation: normalized,
+					character: target,
+					rulesVersion: isRulesDependentSemanticOperation(normalized)
+						? (await this._pGetCarryBasisContext(campaignId, {client})).rulesVersion
+						: null,
+				});
+				const {data, changed} = applySemanticOperationWithResult({data: target.data, operation: normalized, effectiveSettings});
 				validateCloudCharacterData(data);
 				const updatedTarget = await client.query(`
 					UPDATE hub.characters

@@ -766,7 +766,15 @@ function withCounterResource (fn) {
 	}
 }
 
-export function applySemanticOperationWithResult ({data, operation}) {
+/**
+ * @param {object} params
+ * @param {object} params.data The stored character document.
+ * @param {object} params.operation
+ * @param {?object} [params.effectiveSettings] The settings the character is governed by — its own
+ * settings with the campaign rules overlay written over them. Omitted, the document's own settings
+ * are the effective ones (a detached character, or a client re-applying optimistically).
+ */
+export function applySemanticOperationWithResult ({data, operation, effectiveSettings = null}) {
 	const normalized = normalizeSemanticOperation(operation);
 	let out = structuredClone(data);
 	switch (normalized.kind) {
@@ -812,7 +820,7 @@ export function applySemanticOperationWithResult ({data, operation}) {
 			break;
 		case "exhaustion.adjust": {
 			const current = out.exhaustion ?? 0;
-			const next = adjustExhaustionForSettings(out.settings, current, normalized.arguments.delta);
+			const next = adjustExhaustionForSettings(effectiveSettings ?? out.settings, current, normalized.arguments.delta);
 			if (next !== current) out.exhaustion = next;
 			break;
 		}
@@ -939,6 +947,6 @@ export function applySemanticOperationWithResult ({data, operation}) {
 	return {data: out, changed: JSON.stringify(out) !== JSON.stringify(data)};
 }
 
-export function applySemanticOperation ({data, operation}) {
-	return applySemanticOperationWithResult({data, operation}).data;
+export function applySemanticOperation ({data, operation, effectiveSettings = null}) {
+	return applySemanticOperationWithResult({data, operation, effectiveSettings}).data;
 }

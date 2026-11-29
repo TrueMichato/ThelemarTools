@@ -604,10 +604,26 @@ const MUTATIONS = [
 	{
 		name: "counter-exhaustion-thelemar-cap-ignored",
 		file: "js/hub/hub-semantic-operations.js",
-		from: "adjustExhaustionForSettings(out.settings,",
+		from: "adjustExhaustionForSettings(effectiveSettings ?? out.settings,",
 		to: "adjustExhaustionForSettings(null,",
 		test: "test/jest/hub/HubCounterPackOperations.test.js",
 		pattern: "adjusts exhaustion within|Thelemar level above",
+	},
+	{
+		name: "counter-exhaustion-campaign-overlay-ignored",
+		file: "js/hub/hub-semantic-operations.js",
+		from: "adjustExhaustionForSettings(effectiveSettings ?? out.settings,",
+		to: "adjustExhaustionForSettings(out.settings,",
+		test: "test/jest/hub/HubCounterPackOperations.test.js",
+		pattern: "effective settings it is given|campaign rules overlay",
+	},
+	{
+		name: "counter-exhaustion-state-guard-removed",
+		file: "js/hub/hub-semantic-operations.js",
+		from: "if (!Number.isInteger(current) || current < 0) {",
+		to: "if (false) {",
+		test: "test/jest/hub/HubCounterPackOperations.test.js",
+		pattern: "refuses exhaustion state",
 	},
 	{
 		name: "counter-spend-insufficient-guard-removed",
