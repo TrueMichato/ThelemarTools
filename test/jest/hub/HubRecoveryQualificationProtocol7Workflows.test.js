@@ -11,10 +11,13 @@ import * as rules from "../../../js/hub/hub-campaign-rules.js";
 import {QUALIFICATION_APP_ORIGIN} from "../../../server/scripts/recovery-qualification/workflows.mjs";
 import {NAMED_MODIFIER_KIND_TABLE} from "../../../server/scripts/recovery-qualification/named-modifier-kinds.mjs";
 import {
+	FALLBACK_TEMPLATE_CONTRACTS_PATH,
 	PROTOCOL_7_LEGS,
 	PROTOCOL_7_WORKFLOW_KEYS,
+	getFallbackDescriptor,
 	getProtocol7RunFields,
 	parseCampaignRulesCatalog,
+	parseFallbackTemplateContracts,
 	parseSemanticModifierOperationKinds,
 } from "../../../server/scripts/recovery-qualification/p7-contract.mjs";
 import {
@@ -119,7 +122,9 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 			expect(getLegFlags(leg)).not.toHaveProperty("isDmTypedActionsEnabled");
 		}
 
-		const fallbackDescriptor = {descriptorVersion: 1, namedModifierOperationKinds: kinds, rulesCatalogVersions: rulesCatalog.catalogVersions, legacyPeerTargetingKey: rulesCatalog.legacyPeerTargetingKey};
+		const templateContracts = parseFallbackTemplateContracts(fs.readFileSync(path.join(REPO_ROOT, FALLBACK_TEMPLATE_CONTRACTS_PATH), "utf8"));
+		const fallbackDescriptor = getFallbackDescriptor({operationKinds: kinds, rulesCatalog, templateContracts});
+		expect(fallbackDescriptor.descriptorVersion).toBe(2);
 		const legResults = [];
 		for (const leg of PROTOCOL_7_LEGS) legResults.push(await pRunLeg({store, handoff, phase: leg.phase, flags: getLegFlags(leg), fallbackDescriptor}));
 
@@ -150,12 +155,16 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 		const fields = getProtocol7RunFields({
 			baseContract: {protocolVersion: "7"},
 			baseWorkflows: {},
-			preflight: {operationKinds: kinds, rulesCatalog, fallbackDescriptor},
+			preflight: {operationKinds: kinds, rulesCatalog, templateContracts, fallbackDescriptor},
 			legResults,
 			exactConfigurationSha256: "0".repeat(64),
 		});
 		expect(fields.contract.rulesPolicyHistory.switchStatesQualified).toEqual({rulesPolicy: [true], stashSelfServiceWithdraw: [false, true]});
 		expect(fields.contract.namedModifierHistory.operationKinds).toEqual([...ALL_OPERATION_KINDS]);
+		expect(fields.contract.sourceTemplateContracts).toEqual(templateContracts.sourceTemplateContracts);
+		expect(fields.contract.effectTemplateIds).toEqual(templateContracts.effectTemplateIds);
+		expect(fields.phases.map(leg => leg.checkCount)).toEqual(legResults.map(result => result.checks.length));
+		expect(fields.phases.every(leg => leg.checkCount > 0)).toBe(true);
 	}, 120_000);
 
 	it("fails a leg whose fallback BFF does not run the leg's stash switch state", async () => {

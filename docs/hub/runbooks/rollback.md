@@ -501,6 +501,11 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
      declared kind has no candidate writer or fallback reader in
      `server/scripts/recovery-qualification/named-modifier-kinds.mjs`. That table has rows for all 16 kinds:
      the named-modifier, effect-group and temporary-HP kinds, and the ten ADR 0023 counter-pack kinds.
+     The preflight also reads B's template-contract declaration from
+     `git show <B>:server/src/recovery-fallback-template-contracts.json`. It copies the declaration's
+     `sourceTemplateContracts` and `effectTemplateIds` verbatim, without rebuilding or sorting them. The run
+     stops, naming that path, if the file is missing, is not valid JSON, or does not declare both lists as
+     non-empty arrays.
    - **Protocol-7 writes.** In a separate campaign, M writes one history row per declared kind: named
      modifiers, the Filth Fever disease group, the Bless / Shield of Faith / Aid groups, temporary HP, and each
      counter kind against its own seeded pools. The resource rows use both a feature-use binding and an item-charge
@@ -511,7 +516,11 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
      - an active catalog-2 policy with peer targeting Off and self-service withdrawals on;
      - one self-service withdrawal and one approval-path transfer.
    - **Recovery checks.** The recovery preflight and postflight and the fallback driver receive B's fallback
-     descriptor (`--fallback-descriptor`) in every phase.
+     descriptor (`--fallback-descriptor`) in every phase. It is descriptor v2:
+     `{descriptorVersion: 2, sourceTemplateContracts, namedModifierOperationKinds, rulesCatalogVersions,
+     legacyPeerTargetingKey}`, in the key order that `release-helper.py recovery-descriptor` emits.
+     `legacyPeerTargetingKey` is true exactly when B's rules module declares
+     `CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting"`.
    - **Two extra exact-configuration legs.** After the exact phase, B's BFF restarts twice under the exact
      configuration with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`: first in `fallback-p7-stash-off` with
      `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false`, then in `fallback-p7-stash-on` with `=true`. Each
@@ -530,6 +539,8 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
      - store-enforced peer targeting Off.
 
    The run record then also contains:
+   - `contract.sourceTemplateContracts` and `contract.effectTemplateIds`, copied from B's declaration instead
+     of the protocol-6 contract's eight contracts and four effect templates;
    - `contract.namedModifierHistory`: the capability, operation version, protocol marker, and B's declared
      kinds in source order;
    - `contract.rulesPolicyHistory`: catalog versions, catalog-2 rule IDs, the legacy key, the four rules
@@ -539,8 +550,10 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
    - a `protocol7` block with the descriptor and per-leg observations.
 
    These fields are built only from the legs' passed observations. If either leg, the catalog-2 fixture, or
-   the withdrawal replay is missing, the run fails instead of writing a contract. `finalize` also refuses a
-   protocol-7 run without both legs bound to the exact fingerprint.
+   the withdrawal replay is missing, the run fails instead of writing a contract. Every passing phase must run
+   at least one check. A leg whose `checkCount` is not a positive integer fails the run; it is never recorded
+   as `0`. `finalize` refuses any run without a positive top-level `checkCount`. It also refuses a protocol-7
+   run unless both legs are bound to the exact fingerprint, each with a positive integer `checkCount`.
 4. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
    <dir>` binds the run to B's annotated tag. It writes `qualified-fallback.json` and
    `qualified-fallback-evidence.json` (mode 0600), then checks them with `release-helper.py recovery-manifest`.

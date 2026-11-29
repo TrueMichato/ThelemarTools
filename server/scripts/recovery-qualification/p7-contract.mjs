@@ -22,6 +22,8 @@ export const PROTOCOL_7_LEGS = Object.freeze(STASH_SWITCH_STATES.map(stashSelfSe
 	}),
 })));
 export const PROTOCOL_7_PHASE_NAMES = Object.freeze(PROTOCOL_7_LEGS.map(leg => leg.name));
+export const FALLBACK_TEMPLATE_CONTRACTS_PATH = "server/src/recovery-fallback-template-contracts.json";
+export const FALLBACK_DESCRIPTOR_VERSION = 2;
 
 const OPERATION_KIND = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 const KINDS_DECLARATION = /\bSEMANTIC_MODIFIER_OPERATION_KINDS\s*=\s*Object\.freeze\(\[([\s\S]*?)\]\)/g;
@@ -76,6 +78,32 @@ export function parseCampaignRulesCatalog (text) {
 	return {catalogVersions, catalog2Rules, legacyPeerTargetingKey: strings.CAMPAIGN_PEER_TARGETING_LEGACY_KEY === "peerTargeting"};
 }
 
+/**
+ * Parses the fallback's template-contract declaration (release-helper.py reads the same file) and returns its
+ * sourceTemplateContracts and effectTemplateIds verbatim: never rebuilt, sorted or de-duplicated here.
+ */
+export function parseFallbackTemplateContracts (text) {
+	let declaration;
+	try {
+		declaration = JSON.parse(String(text));
+	} catch (error) {
+		throw new Error(`${FALLBACK_TEMPLATE_CONTRACTS_PATH} is not valid JSON: ${error.message}`, {cause: error});
+	}
+	if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) throw new Error(`${FALLBACK_TEMPLATE_CONTRACTS_PATH} must be a JSON object.`);
+	for (const key of ["sourceTemplateContracts", "effectTemplateIds"]) {
+		if (!Array.isArray(declaration[key]) || !declaration[key].length) throw new Error(`${FALLBACK_TEMPLATE_CONTRACTS_PATH} must declare ${key} as a non-empty list.`);
+	}
+	return {sourceTemplateContracts: declaration.sourceTemplateContracts, effectTemplateIds: declaration.effectTemplateIds};
+}
+
+function getTemplateContractsCopy (templateContracts) {
+	const {sourceTemplateContracts, effectTemplateIds} = templateContracts || {};
+	if (!Array.isArray(sourceTemplateContracts) || !sourceTemplateContracts.length || !Array.isArray(effectTemplateIds) || !effectTemplateIds.length) {
+		throw new Error(`A protocol-7 contract needs the fallback's template-contract declaration (${FALLBACK_TEMPLATE_CONTRACTS_PATH}).`);
+	}
+	return structuredClone({sourceTemplateContracts, effectTemplateIds});
+}
+
 /** Every declared kind needs a candidate-side writer and a fallback-side reader before any Docker work. */
 export function assertKindTableCovers (kinds, table) {
 	for (const kind of kinds) {
@@ -95,14 +123,29 @@ export function getNamedModifierHistory (operationKinds) {
 	};
 }
 
-/** The descriptor check-recovery-compatibility.mjs --fallback-descriptor accepts for this fallback. */
-export function getFallbackDescriptor ({operationKinds, rulesCatalog}) {
+/**
+ * The v2 descriptor check-recovery-compatibility.mjs --fallback-descriptor accepts for this fallback, in the key
+ * order release-helper.py recovery-descriptor emits. legacyPeerTargetingKey is true exactly when the fallback's
+ * rules module declares CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting", as rulesPolicyHistory records it.
+ */
+export function getFallbackDescriptor ({operationKinds, rulesCatalog, templateContracts}) {
 	return {
-		descriptorVersion: 1,
+		descriptorVersion: FALLBACK_DESCRIPTOR_VERSION,
+		sourceTemplateContracts: getTemplateContractsCopy(templateContracts).sourceTemplateContracts,
 		namedModifierOperationKinds: [...operationKinds],
 		rulesCatalogVersions: [...rulesCatalog.catalogVersions],
 		legacyPeerTargetingKey: rulesCatalog.legacyPeerTargetingKey === true,
 	};
+}
+
+/** A passing leg ran at least one check; anything else is refused rather than recorded (never as 0). */
+function getLegCheckCount (result) {
+	if (!result || typeof result !== "object") throw new Error("A protocol-7 fallback leg result is missing; every leg must be observed passing.");
+	const checkCount = result.checkCount;
+	if (!Number.isInteger(checkCount) || checkCount < 1) {
+		throw new Error(`Fallback leg ${result.phase} reported checkCount ${JSON.stringify(checkCount ?? null)}; a passing protocol-7 leg must report a positive integer checkCount.`);
+	}
+	return checkCount;
 }
 
 /** Copies only the reported fields of each fallback leg so later builders cannot see anything else. */
@@ -121,7 +164,7 @@ export function getProtocol7Observations (legResults) {
 				kindsVerified: Array.isArray(result?.observations?.kindsVerified) ? [...result.observations.kindsVerified] : [],
 			},
 			workflows: Object.fromEntries(PROTOCOL_7_WORKFLOW_KEYS.map(key => [key, result?.workflows?.[key] === true])),
-			checkCount: Number.isInteger(result?.checkCount) ? result.checkCount : 0,
+			checkCount: getLegCheckCount(result),
 		})),
 	};
 }
@@ -157,7 +200,8 @@ export function getRulesPolicyHistory ({rulesCatalog, observations}) {
 	};
 }
 
-export function getProtocol7Contract ({baseContract, operationKinds, rulesCatalog, observations}) {
+export function getProtocol7Contract ({baseContract, operationKinds, rulesCatalog, templateContracts, observations}) {
+	const {sourceTemplateContracts, effectTemplateIds} = getTemplateContractsCopy(templateContracts);
 	const legs = observations?.legs || [];
 	assertWorkflowsPassed(legs, NAMED_MODIFIER_WORKFLOW_KEYS);
 	for (const kind of operationKinds) {
@@ -166,6 +210,8 @@ export function getProtocol7Contract ({baseContract, operationKinds, rulesCatalo
 	const rulesPolicyHistory = getRulesPolicyHistory({rulesCatalog, observations});
 	return {
 		...baseContract,
+		sourceTemplateContracts,
+		effectTemplateIds,
 		workflows: {...baseContract.workflows, ...Object.fromEntries(NAMED_MODIFIER_WORKFLOW_KEYS.map(key => [key, true]))},
 		namedModifierHistory: getNamedModifierHistory(operationKinds),
 		rulesPolicyHistory,
@@ -175,7 +221,13 @@ export function getProtocol7Contract ({baseContract, operationKinds, rulesCatalo
 /** The contract, combined workflows, phases and run-record block a protocol-7 run adds. */
 export function getProtocol7RunFields ({baseContract, baseWorkflows, preflight, legResults, exactConfigurationSha256}) {
 	const observations = getProtocol7Observations(legResults);
-	const contract = getProtocol7Contract({baseContract, operationKinds: preflight.operationKinds, rulesCatalog: preflight.rulesCatalog, observations});
+	const contract = getProtocol7Contract({
+		baseContract,
+		operationKinds: preflight.operationKinds,
+		rulesCatalog: preflight.rulesCatalog,
+		templateContracts: preflight.templateContracts,
+		observations,
+	});
 	const phases = PROTOCOL_7_LEGS.map(leg => {
 		const observed = observations.legs.find(it => it.phase === leg.phase);
 		if (!observed || JSON.stringify(observed.switches) !== JSON.stringify(leg.switches)) throw new Error(`Fallback leg ${leg.phase} was not observed under its switch states.`);
@@ -186,13 +238,13 @@ export function getProtocol7RunFields ({baseContract, baseWorkflows, preflight, 
 			configurationSha256: exactConfigurationSha256,
 			switches: {...leg.switches},
 			workflows: {...observed.workflows},
-			checkCount: observed.checkCount,
+			checkCount: getLegCheckCount(observed),
 		};
 	});
 	return {
 		contract,
 		workflows: {...baseWorkflows, ...Object.fromEntries(PROTOCOL_7_WORKFLOW_KEYS.map(key => [key, true]))},
 		phases,
-		protocol7: {fallbackDescriptor: preflight.fallbackDescriptor, legs: observations.legs},
+		protocol7: {fallbackDescriptor: structuredClone(preflight.fallbackDescriptor), legs: observations.legs},
 	};
 }

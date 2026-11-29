@@ -30,6 +30,7 @@ import {spawnSync} from "node:child_process";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {NAMED_MODIFIER_KIND_TABLE} from "./recovery-qualification/named-modifier-kinds.mjs";
 import {
+	FALLBACK_TEMPLATE_CONTRACTS_PATH,
 	PROTOCOL_7_LEGS,
 	PROTOCOL_7_PHASE_NAMES,
 	PROTOCOL_7_WORKFLOW_KEYS,
@@ -37,6 +38,7 @@ import {
 	getFallbackDescriptor,
 	getProtocol7RunFields,
 	parseCampaignRulesCatalog,
+	parseFallbackTemplateContracts,
 	parseSemanticModifierOperationKinds,
 } from "./recovery-qualification/p7-contract.mjs";
 
@@ -233,7 +235,9 @@ export function getConfigurationBinding (configuration) {
 /**
  * Protocol-7 preflight, run before any image or database work: the fallback's declared operation kinds
  * (closed literal list) must each have a candidate writer and a fallback reader, and its rules catalog must be
- * readable. Returns the kinds, catalog and the descriptor check-recovery-compatibility.mjs is given.
+ * readable, and its template-contract declaration (server/src/recovery-fallback-template-contracts.json) must
+ * exist with non-empty sourceTemplateContracts and effectTemplateIds. Returns the kinds, catalog, the verbatim
+ * template contracts and the v2 descriptor check-recovery-compatibility.mjs is given.
  */
 export function getProtocol7Preflight ({sourceSha, cwd = repoRoot}) {
 	const operationKinds = parseSemanticModifierOperationKinds(git(["show", `${sourceSha}:js/hub/hub-semantic-operations.js`], cwd));
@@ -244,13 +248,27 @@ export function getProtocol7Preflight ({sourceSha, cwd = repoRoot}) {
 	} catch (error) {
 		throw new Error(`Cannot read the fallback's js/hub/hub-campaign-rules.js at ${sourceSha}: ${error.message}`, {cause: error});
 	}
-	return {operationKinds, rulesCatalog, fallbackDescriptor: getFallbackDescriptor({operationKinds, rulesCatalog})};
+	let templateContracts;
+	try {
+		templateContracts = parseFallbackTemplateContracts(git(["show", `${sourceSha}:${FALLBACK_TEMPLATE_CONTRACTS_PATH}`], cwd));
+	} catch (error) {
+		throw new Error(`Cannot read the fallback's ${FALLBACK_TEMPLATE_CONTRACTS_PATH} at ${sourceSha}: ${error.message}`, {cause: error});
+	}
+	return {
+		operationKinds,
+		rulesCatalog,
+		templateContracts,
+		fallbackDescriptor: getFallbackDescriptor({operationKinds, rulesCatalog, templateContracts}),
+	};
 }
+
+const isPositiveCheckCount = value => Number.isInteger(value) && value > 0;
 
 function assertProtocol7RunRecord (runRecord) {
 	for (const name of PROTOCOL_7_PHASE_NAMES) {
 		const phase = (runRecord.phases || []).find(it => it.name === name);
 		if (phase?.configurationSha256 !== runRecord.configurationBinding?.sha256) throw new Error(`The run's protocol-7 phase ${name} is missing or not bound to the manifest's configuration fingerprint.`);
+		if (!isPositiveCheckCount(phase.checkCount)) throw new Error(`The run's protocol-7 phase ${name} must record a positive integer checkCount.`);
 	}
 	for (const key of ["namedModifierHistory", "rulesPolicyHistory"]) {
 		if (!runRecord.contract?.[key]) throw new Error(`A protocol-7 qualification run must carry contract.${key}.`);
@@ -261,6 +279,7 @@ function assertProtocol7RunRecord (runRecord) {
 export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 	if (runRecord?.schemaVersion !== RUN_SCHEMA_VERSION || runRecord.status !== "passed") throw new Error("Only a passed qualification run can be finalized.");
 	if (!WORKFLOW_KEYS.every(key => runRecord.workflows?.[key] === true)) throw new Error("Qualification run did not pass every workflow.");
+	if (!isPositiveCheckCount(runRecord.checkCount)) throw new Error("A passed qualification run must record a positive integer checkCount.");
 	if (!TAG_NAME.test(tagName || "")) throw new Error("--tag-name must be an immutable hub-* tag name.");
 	if (!FULL_SHA.test(tagObjectSha || "")) throw new Error("--tag-object-sha must be a full annotated tag object SHA.");
 	const {source, images, contract, configurationBinding} = runRecord;
@@ -612,6 +631,7 @@ async function pRun (options) {
 				throw Object.assign(new Error(`Fallback workflow qualification (${phase}) failed: ${result.error?.message || "unknown"}`), {failed});
 			}
 			if (result.phase !== phase) throw new Error(`Fallback driver reported phase ${result.phase}, expected ${phase}.`);
+			if (!isPositiveCheckCount(result.checkCount)) throw new Error(`Fallback driver reported checkCount ${JSON.stringify(result.checkCount ?? null)} for ${phase}; a passing phase must run at least one check.`);
 			(isProtocol7Leg ? protocol7LegResults : phaseResults)[phase] = result;
 			phaseStage.workflows = {checkCount: result.checkCount, failedChecks: result.checks.filter(check => !check.ok).length};
 
@@ -690,6 +710,7 @@ async function pRun (options) {
 	}
 
 	const checks = [...Object.values(phaseResults), ...Object.values(protocol7LegResults)].flatMap(result => result.checks);
+	if (!checks.length) throw new Error("The qualification run recorded no checks.");
 	const baseWorkflows = getCombinedWorkflows(phaseResults);
 	if (!WORKFLOW_KEYS.every(key => baseWorkflows[key])) throw new Error(`Combined workflows did not pass: ${JSON.stringify(baseWorkflows)}`);
 	// Throws (fails closed) unless both stash switch legs passed every protocol-7 observation.
