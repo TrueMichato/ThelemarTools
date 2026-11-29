@@ -114,7 +114,7 @@ describe("named modifier initiative minimum", () => {
 
 		await page._rollInitiative(null);
 
-		expect(rollD20).toHaveBeenCalledWith({event: null, stateAdvantage: false, stateDisadvantage: false});
+		expect(rollD20).toHaveBeenCalledWith({event: null, stateAdvantage: false, stateDisadvantage: false, rollClass: "initiative"});
 		expect(showDiceResult.mock.calls[0][1]).toBe(15 + state.getInitiative());
 		expect(showDiceResult.mock.calls[0][4]).toContain("Minimum 15 applied (rolled 8)");
 	});
