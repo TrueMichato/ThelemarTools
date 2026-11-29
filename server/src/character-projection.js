@@ -1,6 +1,7 @@
 import {HubStoreError} from "./hub-store-error.js";
 import {getDerivedStats} from "./character-derived-stats.js";
 import {resolveCarryAuthority} from "../../js/hub/hub-carry-authority.js";
+import {getExhaustionMaxLevel} from "../../js/rules/rules-exhaustion.js";
 import {
 	ABILITY_KEYS,
 	MOVEMENT_KEYS,
@@ -42,7 +43,10 @@ const MAX_AC = 99;
 const MAX_HP = 100_000;
 const MAX_SPEED = 9_999;
 const MAX_SENSE_RANGE = 9_999;
-const MAX_EXHAUSTION = 10;
+// A domain bound over every exhaustion system, not a per-character cap: the projection reports the
+// stored level and never re-caps it under the viewer's or campaign's rules.
+const MAX_EXHAUSTION = Math.max(...["2014", "2024", "thelemar"]
+	.map(exhaustionRules => getExhaustionMaxLevel({exhaustionRules, enableTgtt: true})));
 const MAX_QUANTITY = 1_000_000;
 const MAX_WEIGHT = 1_000_000;
 
