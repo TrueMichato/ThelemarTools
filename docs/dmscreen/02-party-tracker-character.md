@@ -115,7 +115,6 @@ getSkillBonus(skill)
   ability = SKILL_TO_ABILITY[skill]
   bonus = abilityMod + (proficiencyLevel × proficiencyBonus)
   if skill === "linguistics" && isLinguisticsRuleEffective(settings) → bonus += linguisticsBonus
-  bonus += exhaustionD20Penalty
   bonus += bonuses.skills[skill]
   return bonus
 ```
@@ -130,7 +129,6 @@ getSkillBonus(skill)
 getSaveBonus(ability)
   if overrides.saveBonuses[ability] != null → return override
   bonus = abilityMod + (hasProficiency ? proficiencyBonus : 0)
-  bonus += exhaustionD20Penalty
   bonus += bonuses.saves[ability]
   return bonus
 ```
@@ -195,23 +193,39 @@ getStaminaMax() = 2 × proficiencyBonus
 
 ## Exhaustion System
 
-Three exhaustion rule variants are supported, controlled by the `exhaustionRules` setting.
+Three exhaustion rule variants are supported, controlled by the `exhaustionRules` setting. All exhaustion math comes
+from the shared `js/rules/rules-exhaustion.js`, the same module the Character Sheet (and so the Hub projection) uses;
+`test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js` proves the surfaces agree.
+
+- **Values:** `thelemar`, `2024`, `2014`. Legacy `standard` (older workspaces) and `classic` read as `2014`; a
+  missing or unknown value reads as `2024`. New workspaces still write `thelemar`.
+- **TGTT gate:** Thelemar exhaustion is a TGTT rule. When the effective `enableTgtt` is off, a configured `thelemar`
+  plays as `2024` (`getEffectiveExhaustionSystem`). A missing master counts as on, as on the Sheet; new workspaces
+  write `enableTgtt: false`, so their default `thelemar` plays as 2024 until the DM turns TGTT on. With a campaign
+  overlay the campaign values decide, and the settings modal marks the row "inert".
 
 ### Exhaustion Penalties
 
 | Rule Set | Max Level | D20 Penalty (per level) | DC Penalty (per level) | Speed Penalty (per level) |
 |----------|-----------|------------------------|----------------------|--------------------------|
 | Thelemar | 10 | −1 | −1 | None |
-| 2024 | 6 | −1 | None | −5 ft |
-| Standard (2014) | 6 | None | None | None |
+| 2024 | 6 | −2 | None | −5 ft |
+| 2014 | 6 | None | None | None |
 
-**D20 Penalty** (`getExhaustionD20Penalty()`): Applies to skill checks and save bonuses. Thelemar and 2024 rules subtract the exhaustion level from all d20 rolls.
+The getters return signed values (≤ 0) computed from the level clamped to the current maximum.
+
+**D20 Penalty** (`getExhaustionD20Penalty()`): `−level` (Thelemar) or `−2 × level` (2024, the XPHB d20 Test rule).
+It is not folded into `getSkillBonus`/`getSaveBonus`; the DC calculator adds it to skill and save rows, as the Sheet
+applies it at roll time.
 
 **DC Penalty** (`getExhaustionDcPenalty()`): Only Thelemar — subtracts exhaustion level from Combat Method DC.
 
 **Speed Penalty** (`getExhaustionSpeedPenalty()`): Only 2024 — subtracts `5 × level` from speed.
 
-Note: The 2014 "Standard" exhaustion system uses discrete levels with specific effects (disadvantage at level 1, halved speed at level 2, etc.) that are too complex to model numerically, so no automatic penalties are applied.
+**Level input** (`setExhaustionLevel()`): clamps to `[0, getMaxExhaustion()]` through `clampExhaustionLevel`. A stored
+level above a lower cap (Thelemar 8, then TGTT off) is not rewritten; it reads as the cap until it is edited.
+
+Note: The 2014 exhaustion system uses discrete levels with specific effects (disadvantage at level 1, halved speed at level 2, etc.) that are too complex to model numerically, so no automatic penalties are applied.
 
 ## Static Data Maps
 

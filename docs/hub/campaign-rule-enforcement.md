@@ -56,8 +56,8 @@ clients keep validating the closed decision. On top of them:
   function. It derives, for each governed setting:
   - the configured value, from the stored policy or the v1 settings;
   - the effective value, from the same overlay the surfaces apply;
-  - a state: `applied`; `inert`, for a TGTT subrule with the master off; or `legacyUngated`, for legacy v1 Thelemar
-    exhaustion while TGTT is off, which is preserved on purpose (ADR 0015, D1 note).
+  - a state: `applied`, or `inert` for a TGTT subrule with the master off and for a configured Thelemar exhaustion
+    system with the master off, whose effective value is `2024` (D4; ADR 0015, D4 addendum).
 - `isTgttSubruleEffective` and `normalizeExhaustionRulesSetting` in `hub-campaign-rules.js` are the shared gate
   and exhaustion-value helpers.
 - The Party Tracker makes every governed control read-only whenever a campaign overlay is installed, and explains
@@ -69,7 +69,7 @@ clients keep validating the closed decision. On top of them:
 | Rule | Product status | Effective surfaces |
 |---|---|---|
 | `tgtt.enabled` | Advisory | Character runtime; Builder, Level Up, Quick Build, Respec, and content pickers (browser only); Party Tracker overlay. No server write check |
-| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay. Not gated by `tgtt.enabled`; legacy v1 `thelemar` with TGTT off is preserved and labelled `legacyUngated`. The server stores only a raw level |
+| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay, through the shared `js/rules/rules-exhaustion.js` (D4). `thelemar` is effective only while `tgtt.enabled` is on; otherwise 2024 applies and the explanation row is `inert`. The server stores only a raw level and does not fence level writes |
 | `tgtt.carry-weight` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.encumbrance-tiers` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server |

@@ -122,7 +122,7 @@ Settings are accessed via the gear icon button, which opens a positioned dropdow
 | Jump Distances | `thelemar_jumping` | `true` | Athletics-based jump instead of STR-based |
 | Linguistics Bonus | `thelemar_linguisticsBonus` | `true` | +1 per non-Common language to Linguistics |
 | Critical Rolls | `thelemar_criticalRolls` | `true` | Kept Nat 1: −5 effective, Nat 20: +5 effective (shared `js/rules/rules-critical-rolls.js`, see [DC calculator](03-dc-calculator.md)). Like Linguistics, a missing `enableTgtt` counts as on, matching the Character Sheet; new workspaces write `enableTgtt: false` explicitly |
-| Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10), `"2024"` (max 6), `"standard"` (2014, max 6) |
+| Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10), `"2024"` (max 6), `"2014"` (max 6; legacy `"standard"` reads as 2014). Shared `js/rules/rules-exhaustion.js`; `thelemar` applies only while `enableTgtt` is on, otherwise 2024 applies (so a new workspace, which writes `enableTgtt: false`, plays 2024) |
 
 TGTT sub-toggles are only visible when the master `enableTgtt` toggle is on. Changing any setting triggers `_refreshAll()` which re-renders the entire panel.
 

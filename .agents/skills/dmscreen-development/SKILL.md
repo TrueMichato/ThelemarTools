@@ -86,7 +86,7 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 
 - All TGTT logic lives in the Party Tracker, gated by `settings.enableTgtt`
 - Sub-toggles: `thelemar_carryWeight`, `thelemar_jumping`, `thelemar_linguisticsBonus`, `thelemar_criticalRolls`
-- Exhaustion rules: `"thelemar"` (max 10, d20 & DC penalty), `"2024"` (max 6, d20 & speed penalty), `"standard"` (max 6, no auto penalties)
+- Exhaustion rules come from the shared `js/rules/rules-exhaustion.js` (same as the Sheet): `"thelemar"` (max 10, −level d20 & −level DC; only while `enableTgtt` is on, else plays as 2024), `"2024"` (max 6, −2×level d20 & −5 ft×level speed), `"2014"` (max 6, no auto penalties; legacy `"standard"` reads as 2014). Missing/unknown → 2024. Parity: `test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js`.
 - Journey Tracker never checks TGTT — it uses raw ability/skill/tool data from Party Tracker
 
 ### 4. Adding a New Field

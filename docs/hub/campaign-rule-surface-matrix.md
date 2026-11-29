@@ -6,6 +6,9 @@
 > **D1 update (2026-11-27):** the [production reachability](#production-reachability) section and the
 > [D1 status](#d1-status) table were added. Line numbers in the body still refer to the D0 base. D1 changes
 > are described in the status table.
+> **D4 update:** exhaustion semantics moved to the shared `js/rules/rules-exhaustion.js`; see the D4 rows of the
+> status table and the D4 block of the [exhaustion section](#rulesexhaustionsystem--advisory). D0-F1, F2, F3 and
+> F5 are resolved; F9, F10 and F11 stay open.
 
 This record lists every entry in `CAMPAIGN_RULES_CATALOG` (`js/hub/hub-campaign-rules.js`). For each one it shows
 where the rule is configured, calculated, mutated and rolled, and what the Hub actually enforces. Line numbers are
@@ -36,7 +39,7 @@ server (`server/src/`).
 | Rule | Policy | Calculated on | Mutation checked by BFF | Rolled | Hub status |
 |---|---|---|---|---|---|
 | `tgtt.enabled` | Yes (schema v2; v1 via adapter) | Sheet, PT (as a gate) | No | Gate only | Advisory |
-| `rules.exhaustion.system` | Yes | Sheet, PT, PDF; BFF stores a raw level only | No | Client d20 penalty (Sheet) | Advisory |
+| `rules.exhaustion.system` | Yes | Sheet, PT, PDF (shared `js/rules/rules-exhaustion.js`, D4); BFF stores a raw level only | No | Client d20 penalty (Sheet roller, PT DC calculator) | Advisory |
 | `tgtt.carry-weight` | Yes | Sheet; BFF via `CharacterSheetState` for the carry projection; PT shows the server summary for linked characters | Yes (carry basis fence) | None | Enforced |
 | `tgtt.encumbrance-tiers` | Yes | Same as carry | Yes (carry basis fence) | None | Enforced |
 | `tgtt.jumping` | Yes | Sheet, PDF, PT (three separate formulas); not on BFF | No | None | Advisory |
@@ -78,7 +81,7 @@ The effects while the switch is off:
 | Rule | Implemented status | Reachable with the switch off |
 |---|---|---|
 | `tgtt.enabled` | Advisory | Advisory (legacy v1 overlay) |
-| `rules.exhaustion.system` | Advisory | Advisory (legacy v1 overlay; may be `thelemar` with TGTT off, see D0-F1) |
+| `rules.exhaustion.system` | Advisory | Advisory (legacy v1 overlay; a `thelemar` value with TGTT off is inert and plays as 2024 since D4, see D0-F1) |
 | `tgtt.carry-weight`, `tgtt.encumbrance-tiers` | Enforced (v2 fence) | **Advisory only**: no v2 version can be published, so the fence never runs |
 | `tgtt.jumping`, `tgtt.linguistics-bonus`, `tgtt.critical-rolls` | Advisory | Advisory (legacy v1 overlay) |
 | `content.*` | Enforced (v2 only) | **Unavailable**: no schema-v1 equivalent |
@@ -146,11 +149,11 @@ outside the capability block.
 | Sheet jump (`charactersheet.js:7719`), linguistics (`charactersheet-state.js:11841`, `:11905`), crit (`charactersheet.js` `_getCritAdjustment`, shared `rules-critical-rolls.js`), PDF jump (`charactersheet-pdf.js:1654`) | `enableTgtt !== false && sub` | TGTT on (and `loadFromJson` backfills `true`; `CharacterSheetR44bEnableTgttDefault`) |
 | PT linguistics (`dmscreen-partytracker-character.js` `getSkillBonus`, shared `isLinguisticsRuleEffective`), crit (`dmscreen-partytracker-dccalc.js` `_renderResults` → `_calcFaceByFace`, shared `isCriticalRollsRuleEffective`) | `isTgttSubruleEffective(settings, sub, {isMissingMasterOn: true})` | TGTT on, as on the Sheet. New and older saved PT workspaces still load `enableTgtt: false` explicitly (`deserializeSettings`), so a vanilla DM is unaffected |
 | PT jump (`:169`), carry (`:91-97`) | `enableTgtt && sub` (truthy) | TGTT off (workspace default `false`) |
-| Sheet and PT exhaustion (`charactersheet-state.js:37896-38035`; `dmscreen-partytracker-character.js:201-228`) | **None** | Exhaustion system is applied whatever the master switch is |
+| Sheet and PT exhaustion (D4: `getEffectiveExhaustionSystem`, shared `js/rules/rules-exhaustion.js`) | `isTgttMasterEnabled(settings, {isMissingMasterOn: true})`; with the master off a configured `thelemar` reads as `2024` | TGTT on, as on the Sheet. New PT workspaces write `enableTgtt: false` explicitly, so their default `thelemar` plays as 2024 |
 
 With a campaign overlay both surfaces see an explicit boolean, so the first three rows agree. Without one, the
-Sheet and the PT also agree on Linguistics (D3) and critical rolls (missing master = on on every surface). The
-fourth row is a real gap: see D0-F1.
+Sheet and the PT also agree on Linguistics (D3), critical rolls and exhaustion (D4): a missing master counts as on
+on every surface. Before D4 the fourth row had no gate (D0-F1).
 
 ## Per-rule detail
 
@@ -167,6 +170,39 @@ fourth row is a real gap: see D0-F1.
   `PartyTrackerCampaignRules` "uses the schema-v2 decision and makes TGTT subrules inert with the master off".
 
 ### `rules.exhaustion.system` — Advisory
+
+**Since D4.** `js/rules/rules-exhaustion.js` is the only definition. The Sheet state (so also the Hub projection,
+which runs it), the Sheet controller, PDF, play-mode and settings model, the PT character and DC calculator, and
+the explanation layer all read it. The settings argument is the already-overlaid settings object.
+
+| | `2014` | `2024` (XPHB) | `thelemar` (TGTT) |
+|---|---|---|---|
+| Effective when | always | always; also the fallback for `thelemar` with the master off, and for a missing or unknown value | TGTT master on (a missing master counts as on) |
+| Death level (`getExhaustionMaxLevel`) | 6 | 6 | 10 |
+| d20 Tests (`getExhaustionD20Penalty`) | 0 (tiers not modelled; D0-F11) | 2 × level | level |
+| Own save DCs (`getExhaustionDcPenalty`) | 0 | 0 | level |
+| Speed (`getExhaustionSpeedPenalty`) | 0 (halving is display-only; D0-F11) | 5 ft × level | 0 |
+
+- Penalties are non-negative magnitudes. The PT getters keep their signed form by negating them.
+- `clampExhaustionLevel(level, settings)` returns an integer in `[0, max]`; non-numeric input reads as 0.
+  Sheet `setExhaustion`/`addExhaustion` and the PT `setExhaustionLevel` (level input) use it. A stored level is
+  never rewritten when the cap drops (Thelemar 8, then TGTT off): it is read as the cap, so the creature counts as
+  dead until the level changes.
+- Vocabulary: `2014`, `2024`, `thelemar`. Legacy `standard` (old PT workspaces) and `classic` (old PDF default)
+  read as `2014` through `normalizeExhaustionRulesSetting`. A missing or unknown value reads as `2024`
+  (`DEFAULT_EXHAUSTION_SYSTEM`): Sheet saves without the key have always played 2024. New characters, new PT
+  workspaces and the catalog still write `thelemar` explicitly.
+- The PT DC calculator subtracts the d20 penalty from skill and save rolls, as the Sheet roller does. Projected
+  save and skill modifiers stay unadjusted (the Sheet applies exhaustion at roll time).
+- The explanation row for a configured `thelemar` with TGTT off is `inert`, with effective `2024`. The evaluator
+  output, `CAMPAIGN_RULE_EVALUATOR_VERSION` and the carry settings digest (which omits `exhaustionRules`) are
+  unchanged.
+- Parity: `test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js` checks every system value (including legacy,
+  missing and unknown) × master (on, off, missing) × level 0-12 across the module, the Sheet (personal and
+  overlay), the PT (character and DC calculator), the server projection's overlaid state and the explanation.
+  `test/jest/rules/RulesExhaustion.test.js` covers the module.
+
+The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
 
 - **Configured:** catalog `:196-227`, values `2014`/`2024`/`thelemar`. `thelemar` requires `tgtt.enabled = true`
   (`:217-226`), but that check runs only for strict schema-v2 publication (see D0-F1).
@@ -326,7 +362,8 @@ or bumps the evaluator version, an older browser sees a non-closed decision, and
 - `test/jest/DmScreenJourneyTracker.test.js`: Journey Tracker; no campaign rules.
 - `test/e2e/hub/private-v1*.spec.ts`: production-stack DM Screen journeys.
 
-No test covers PT jump, linguistics or exhaustion formulas, or compares them with the Sheet.
+No test covers PT jump, linguistics or exhaustion formulas, or compares them with the Sheet. (D2, D3 and D4 later
+added cross-surface parity tests; for exhaustion see `ExhaustionCrossSurfaceParity.test.js`.)
 
 D1 adds:
 
@@ -341,11 +378,11 @@ D1 adds:
 
 | ID | Severity | Finding | Evidence | Slice |
 |---|---|---|---|---|
-| D0-F1 | High | Thelemar exhaustion survives TGTT off. The evaluator force-off skips `exhaustionRules`, and neither the Sheet nor the PT exhaustion code checks `enableTgtt`. Schema-v1 create (legacy form or API) and the v1 adapter store and apply `thelemar` + TGTT off with no compatibility check. Rollback can also activate it. | `hub-campaign-rule-evaluator.js:333-341`; `charactersheet-state.js:37902-38035`; `dmscreen-partytracker-character.js:201-228`; `campaign-content.js:134-161`; `app.js:2655-2680`; `hub-page.js:4852-4890`; `hub-campaign-rules.js:574`; tests `HubRulesPolicyApi` "reads an existing schema-v1 false-TGTT/default-Thelemar version…", "accepts rollback to a compatibility-tolerant legacy policy…" | D1 (effective value), D4 (exhaustion semantics) |
-| D0-F2 | Medium | The 2024 d20 exhaustion penalty differs: the Sheet uses −2×level and the PT uses −level. The PT function has no callers, so the PT shows no d20 penalty at all. | `charactersheet-state.js:38013-38019`; `dmscreen-partytracker-character.js:201-207` | D4 |
-| D0-F3 | Medium | The PT exhaustion value `standard` is not a catalog value (`2014`). With a campaign value of `2014`, the disabled select matches no option. The select is hidden when TGTT is off, but its penalties still apply. The PT defaults to `thelemar` while its `enableTgtt` defaults to `false`. | `dmscreen-partytracker.js:537`, `:556-559`; `dmscreen-partytracker-serial.js:241-247` | D1, D4 |
+| D0-F1 | High | Thelemar exhaustion survives TGTT off. The evaluator force-off skips `exhaustionRules`, and neither the Sheet nor the PT exhaustion code checks `enableTgtt`. Schema-v1 create (legacy form or API) and the v1 adapter store and apply `thelemar` + TGTT off with no compatibility check. Rollback can also activate it. | `hub-campaign-rule-evaluator.js:333-341`; `charactersheet-state.js:37902-38035`; `dmscreen-partytracker-character.js:201-228`; `campaign-content.js:134-161`; `app.js:2655-2680`; `hub-page.js:4852-4890`; `hub-campaign-rules.js:574`; tests `HubRulesPolicyApi` "reads an existing schema-v1 false-TGTT/default-Thelemar version…", "accepts rollback to a compatibility-tolerant legacy policy…" | D1 (effective value), D4 (exhaustion semantics) — **Resolved (D4)**, see Status after D1 |
+| D0-F2 | Medium | The 2024 d20 exhaustion penalty differs: the Sheet uses −2×level and the PT uses −level. The PT function has no callers, so the PT shows no d20 penalty at all. | `charactersheet-state.js:38013-38019`; `dmscreen-partytracker-character.js:201-207` | D4 — **Resolved (D4)**, see Status after D1 |
+| D0-F3 | Medium | The PT exhaustion value `standard` is not a catalog value (`2014`). With a campaign value of `2014`, the disabled select matches no option. The select is hidden when TGTT is off, but its penalties still apply. The PT defaults to `thelemar` while its `enableTgtt` defaults to `false`. | `dmscreen-partytracker.js:537`, `:556-559`; `dmscreen-partytracker-serial.js:241-247` | D1, D4 — **Resolved (D4)**, see Status after D1 |
 | D0-F4 | Medium | Gate semantics differ. The Sheet uses `enableTgtt !== false`; the PT uses truthy `enableTgtt`. A missing key means on for the Sheet and off for the PT. The Sheet modal reads the carry, jumping, linguistics and crit subrules as `\|\| false` (missing means off), while new characters default them to `true`. | Gating table above; `charactersheet.js:21412-21416`; `charactersheet-state.js:5360-5378` | D1 |
-| D0-F5 | Low-Medium | Exhaustion defaults disagree: new Sheet character `thelemar`; `getSettings`/`getExhaustionRules`/`setSetting`/controller `2024`; PDF `classic`; PT `thelemar`. | `charactersheet-state.js:5360`, `:37950`, `:37958`, `:37978`; `charactersheet.js:17888`; `charactersheet-pdf.js:233`; `dmscreen-partytracker-character.js:204` | D1, D4 |
+| D0-F5 | Low-Medium | Exhaustion defaults disagree: new Sheet character `thelemar`; `getSettings`/`getExhaustionRules`/`setSetting`/controller `2024`; PDF `classic`; PT `thelemar`. | `charactersheet-state.js:5360`, `:37950`, `:37958`, `:37978`; `charactersheet.js:17888`; `charactersheet-pdf.js:233`; `dmscreen-partytracker-character.js:204` | D1, D4 — **Resolved (D4)**, see Status after D1 |
 | D0-F6 | High | Jump math lives in three divergent places (Sheet, PDF, PT). They differ in the Athletics source (full skill mod vs mod + proficiency), Stalker's Prowess, the state multiplier, the floor order, zero clamping, and the gemstone standing jump. The server has no jump computation. | Jumping table above | D2 |
 | D0-F7 | Medium | Linguistics is computed twice (Sheet and PT). PT peer rows have no languages. The BFF-projected Linguistics skill ignores the campaign overlay and follows personal settings. | `charactersheet-state.js:11841`, `:11905`; `dmscreen-partytracker-character.js:42`, `:66-70`; `dmscreen-partytracker-import.js:106`; `character-derived-stats.js:74-86` | D3, D1 |
 | D0-F8 | Medium | Critical rolls are computed twice (Sheet roller, PT probability). All rolls use browser randomness, and Roll History records client totals without server authority. The JT has its own unrelated nat-20/1 classification. | `charactersheet.js:17934`; `dmscreen-partytracker-dccalc.js:117`, `:313-351`; `hub-roll-history.js:7-31`; `dmscreen-journeytracker-consts.js:556-568` (pre-D5 refs) | D5 — **Resolved**, see Status after D1 |
@@ -371,15 +408,16 @@ D1 builds a configured-vs-effective substrate without changing the wire contract
 
 | Finding | Status after D1 | Notes |
 |---|---|---|
-| D0-F1 | **Preserved and made explicit** (decision recorded in ADR 0015) | Legacy schema-v1 rules with TGTT off and `thelemar` exhaustion still apply Thelemar exhaustion in production. The explanation marks the exhaustion row `legacyUngated` with a "republish to choose explicitly" reason. The PT settings modal shows it. Strict schema-v2 publication still rejects the combination. Changing effective exhaustion semantics is left to D4. |
+| D0-F1 | **Preserved and made explicit** (decision recorded in ADR 0015; superseded by D4) | Legacy schema-v1 rules with TGTT off and `thelemar` exhaustion still apply Thelemar exhaustion in production. The explanation marks the exhaustion row `legacyUngated` with a "republish to choose explicitly" reason. The PT settings modal shows it. Strict schema-v2 publication still rejects the combination. Changing effective exhaustion semantics is left to D4. |
 | D0-F3 | **Fixed** | The PT exhaustion select uses catalog values (`thelemar`, `2024`, `2014`, labelled "Standard (2014)"). Saved workspaces with legacy `standard` load as `2014` (`deserializeSettings`). Calculations treat both values identically, so behavior is unchanged. A campaign `2014` now displays correctly. |
 | D0-F4 | **Fixed** (campaign case in D1; Sheet adoption completes it) | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it with `isMissingMasterOn: false`, keeping the local PT default of TGTT off, except for Linguistics (D3) and critical rolls (D5 reconciliation), whose shared rule gates count a missing master as on as the Sheet does; new PT workspaces still write `enableTgtt: false` explicitly. The Sheet uses it with `isMissingMasterOn: true` through `CharacterSheetState.isTgttSubruleEffective()`. That covers the jump display and the PDF jump line, the Linguistics bonus and reading speed, the critical-roll bonus, and the carry rule. Boolean and missing values behave exactly as before. A non-boolean falsy master (`0`, `""`), which no writer produces, now reads as off, matching the Sheet's other truthy master checks. Encumbrance tiers stay opt-out on the Sheet: a missing key is on, and only an explicit `false` turns them off. The Sheet settings modal reads sub-toggles through `getSheetRuleSettingsModel()` (`charactersheet-settings-model.js`). A missing sub-toggle shows as off because that is what the gates apply. Older saves have no backfill, and opening the modal writes nothing. With a campaign overlay installed, the governed controls are read-only, and a "Campaign rules" block lists each setting's effective value, its configured value when different, and the reason. Overlay values are still never saved to character JSON. Local, non-campaign defaults are unchanged and documented on the helper. The play-mode settings drawer still reads sub-toggles directly and is not campaign-aware. |
-| D0-F5 | Open | Defaults still differ outside campaigns (D4). |
+| D0-F5 | Open after D1; **resolved (D4)** | See the D4 row below. |
 | D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. (D3 later made the BFF-projected Linguistics follow the campaign overlay; see the rule section above.) |
 | D0-F12 | **Fixed (DM Screen fails closed and explicit)** | See [Protocol and compatibility paths](#protocol-and-compatibility-paths). No wire keys were added and the evaluator version is unchanged. |
 | D0-F13 | **Fixed** | Any installed overlay (schema v1 without a decision included) makes the governed PT controls read-only. The modal lists each campaign setting with its effective value, the configured value when it differs, and the reason. |
 | D0-F15 | Partly addressed | PT and explanation tests added. Cross-surface value parity remains for D2-D4. |
 | D0-F6 | **Resolved (D2)** | D0-F6 resolved (D2, `dbb09ed12`, `55936b353`): `js/rules/rules-jumping.js` → `computeJumpDistances()` is the single standard/Thelemar jump formula (bonuses → × multiplier → floor; high ≥ 0; standing = half of clamped or override), with `formatJumpBreakdown()` tooltips on Sheet and Party Tracker. Sheet and PDF share `getCharacterSheetJumpInputs()`, so the PDF now matches the Sheet. The Party Tracker passes STR plus displayed Athletics (no multiplier/Prowess/gemstone) and now clamps high jump like the Sheet. Parity is proven by `test/jest/dmscreen/JumpingCrossSurfaceParity.test.js`; the server has no jump computation. The Sheet and PDF gate is `CharacterSheetState.isTgttSubruleEffective("thelemar_jumping")`; the PT gate stays the truthy `enableTgtt && thelemar_jumping`, which gives the same results as the helper with a missing master meaning off. |
+| D0-F1, D0-F2, D0-F3, D0-F5 | **Resolved (D4)** | `js/rules/rules-exhaustion.js` is the single exhaustion definition (see the [exhaustion section](#rulesexhaustionsystem--advisory)). F1: Thelemar exhaustion is a TGTT rule; with the master off (`isTgttMasterEnabled`, a missing master counts as on) a configured `thelemar` is inert and 2024 applies on the Sheet, the PT and the projection, and the explanation row reports `inert` with effective `2024`. This reverses the D1 "preserved" decision (ADR 0015, D4 addendum); the `legacyUngated` state is removed. The overlay and evaluator output still carry the configured `thelemar`, so no wire, version or digest change. F2: the PT 2024 d20 penalty is −2 × level, matching the Sheet and the XPHB text, and the PT DC calculator now applies it. F3: one vocabulary; `classic` joins `standard` as a legacy spelling of `2014`, and stored values are never rewritten. F5: a missing or unknown value reads as `2024` on every surface; new-object defaults stay `thelemar`. Levels clamp through `clampExhaustionLevel`. Parity: `ExhaustionCrossSurfaceParity.test.js`. Still open: F9 (no server fence on level writes), F10 (raw projected level), F11 (2014 tiers). |
 | D0-F8 | **Resolved (D5)** | D0-F8 resolved (D5): `js/rules/rules-critical-rolls.js` owns the roll-class taxonomy, `resolveKeptFace()`, `getCritAdjustment()` (an unknown class throws) and `formatCritBreakdown()`, with the canonical order mode → kept face → ±5 (governed classes only) → minimum-roll / fortune → modifiers and exhaustion. The Sheet `_rollD20`, its breakdown helpers, the fortune recompute and the former bypass paths (concentration modal, Combat tab "Conc. Save" button and its Focused Spell reroll, Play Mode concentration and Focused Spell reroll, end-of-state saves, scroll Arcana check, zero-HP intervention save, gem empowerment check, companion saves, skill checks and initiative) all use it, as does the PT `_calcFaceByFace`. Attacks (including both companion attack rolls), death saves and table/threshold rolls are tagged excluded classes. Parity is proven by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (brute force over every die pair, mode, modifier and DC). Roll authority is deferred: ADR 0024 accepts tier 1 only, so crits stay Advisory with browser dice and Roll History is unchanged. The Journey Tracker nat-20/nat-1 classification is a different mechanic and is unaffected. Gates stay at the call sites and agree: a missing TGTT master counts as on on every surface, as for Linguistics (D3). The Sheet uses `isTgttSubruleEffective("thelemar_criticalRolls")` and the PT DC calculator the shared `isCriticalRollsRuleEffective()`; new PT workspaces still write `enableTgtt: false` explicitly, so a vanilla DM is unaffected. |
 
 Overlays stay temporary. Campaign values are never written to PT serialized settings, Board state, personal
@@ -392,5 +430,6 @@ settings or character JSON. Only `_localSettings` is serialized, and the control
   envelope compatible, and uses the same fail-closed reaction everywhere (F1, F3-F5, F7, F9, F12, F13).
 - **D2:** one standard and Thelemar jump calculation with a breakdown, used by the Sheet, PDF and PT (F6).
 - **D3:** one linguistics calculation and projection (F7).
-- **D4:** exhaustion authority with explicit d20, DC and speed semantics per system (F1-F3, F5, F10, F11).
+- **D4:** exhaustion authority with explicit d20, DC and speed semantics per system (F1-F3, F5, F10, F11) —
+  F1-F3 and F5 resolved by `js/rules/rules-exhaustion.js`; F9-F11 remain open.
 - **D5:** the critical-roll contract (F8) — resolved; see ADR 0024.

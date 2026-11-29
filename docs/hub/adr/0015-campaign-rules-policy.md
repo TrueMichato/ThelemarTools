@@ -512,7 +512,7 @@ server and parity evidence, its rule stays advisory.
 
 This note records decisions only. The accepted contract above is unchanged.
 
-- **Legacy ungated exhaustion is preserved.** A schema-v1 (legacy) rules version may store `enableTgtt: false`
+- **Legacy ungated exhaustion is preserved** (reversed by the D4 addendum below). A schema-v1 (legacy) rules version may store `enableTgtt: false`
   with `exhaustionRules: "thelemar"`. Rollback may also activate one. Such a version keeps Thelemar exhaustion
   effective.
   - Forcing a different exhaustion system for existing legacy policies would silently change live play. Schema-v1
@@ -544,6 +544,32 @@ This note records a deployment change only. The accepted contract above, includi
   enabled. Verify the enabled state on the host.
 - `deploy/hub/release.sh` refuses an ambient value in the invoking shell. It pins the switch off when it starts
   the qualified recovery fallback, because that fallback was qualified with the switch off.
+
+## D4 addendum: Thelemar exhaustion follows the TGTT master (2026-11-29)
+
+This addendum reverses one D1 decision. The accepted policy contract, the closed envelope and the authority
+model are unchanged.
+
+- **Reversed: "Legacy ungated exhaustion is preserved."** Thelemar exhaustion is a TGTT rule. Whenever the effective
+  `enableTgtt` is off (campaign overlay or personal settings), a configured `thelemar` is inert and `2024` exhaustion
+  applies. A missing master counts as on, as for Linguistics (D3) and critical rolls (D5).
+  - The gate lives at the point of use, in the shared pure module `js/rules/rules-exhaustion.js`
+    (`getEffectiveExhaustionSystem`). The Character Sheet (and so the server projection, which runs it), the
+    Party Tracker and the explanation layer use it.
+  - The evaluator output, the overlay and the stored rules versions still carry the configured `thelemar`.
+    `CAMPAIGN_RULE_EVALUATOR_VERSION`, the wire keys, the protocol and the carry settings digest are unchanged, and
+    no data is migrated. Re-enabling TGTT restores Thelemar exhaustion.
+  - The explanation row reports `inert` with effective `2024` and says why. The `legacyUngated` state is removed.
+  - Why reverse: the D1 trade-off kept live play stable but left a campaign with TGTT off applying TGTT math, which
+    is the D0-F1 truthfulness gap. The Sheet already moved personal exhaustion to `2024` when a player turned the
+    master off, so the campaign path now matches what players already saw.
+- **Release note:** a schema-v1 campaign stored as `enableTgtt: false` + `exhaustionRules: "thelemar"` (or an
+  activated rollback to one) now plays 2024 exhaustion: −2 × level to d20 Tests, −5 ft × level Speed, death at 6,
+  no DC penalty. A character above level 6 counts as dead until the level is lowered; stored levels are not
+  rewritten.
+- Exhaustion stays **Advisory**: no server write checks the level or the system (D0-F9), the projection keeps a raw
+  level (D0-F10), and 2014 tiers are not modelled (D0-F11). See the
+  [matrix D1 status](../campaign-rule-surface-matrix.md#d1-status).
 
 ## Consequences
 

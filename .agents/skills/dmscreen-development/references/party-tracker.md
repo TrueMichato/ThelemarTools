@@ -63,8 +63,8 @@ getSkillBonus(skill):
   override → return
   base = abilityMod + (profLevel × profBonus)
   if linguistics + TGTT: += linguisticsBonus  (count of non-"common" languages)
-  += exhaustionD20Penalty
   += bonuses.skills[skill]
+  (exhaustion is not included; the DC calculator adds getExhaustionD20Penalty() to skill/save rows)
 ```
 
 ### Save Bonus
@@ -73,7 +73,7 @@ getSkillBonus(skill):
 getSaveBonus(ab):
   override → return
   base = abilityMod + (hasProficiency ? profBonus : 0)
-  += exhaustionD20Penalty + bonuses.saves[ab]
+  += bonuses.saves[ab]
 ```
 
 ### Passive
@@ -119,8 +119,14 @@ getStaminaMax()     = 2 × profBonus
 | Rule Set | Max | D20 Penalty | DC Penalty | Speed Penalty |
 |----------|-----|-------------|-----------|--------------|
 | thelemar | 10 | −level | −level | none |
-| 2024 | 6 | −level | none | −5×level ft |
-| standard | 6 | none | none | none |
+| 2024 | 6 | −2×level | none | −5×level ft |
+| 2014 | 6 | none | none | none |
+
+All values come from the shared `js/rules/rules-exhaustion.js` (`getEffectiveExhaustionSystem`, `getExhaustionMaxLevel`,
+`clampExhaustionLevel`, `getExhaustion{D20,Dc,Speed}Penalty`; module returns magnitudes, PT getters negate them).
+`thelemar` is effective only while `enableTgtt` is on (missing = on); otherwise 2024 applies. Legacy `standard`/`classic`
+read as `2014`; missing/unknown read as `2024`. `setExhaustionLevel()` clamps the level input; stored levels above a
+lowered cap are not rewritten. Parity: `test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js`.
 
 ## DC Calculator
 
