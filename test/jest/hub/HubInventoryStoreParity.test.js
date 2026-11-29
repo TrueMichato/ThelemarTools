@@ -17,12 +17,23 @@ const {Pool} = pg;
  * pinned here as focused cases.
  */
 const ABSENT_TRANSFER_ID = "00000000-0000-4000-8000-0000000000b4";
+const STASH_SEED = {rope: 4, potion: 3, torch: 2, dagger: 2};
 const STORES = [
 	["Memory", () => ({store: new MemoryHubStore({fnResolveAwardItem: fnResolveLedgerAwardItem}), pClose: async () => {}})],
 	...(process.env.HUB_TEST_POSTGRES_URL
 		? [["PostgreSQL", () => {
 			const pool = new Pool({connectionString: process.env.HUB_TEST_POSTGRES_URL});
-			return {store: new PostgresHubStore({pool, fnResolveAwardItem: fnResolveLedgerAwardItem}), pClose: () => pool.end()};
+			// Re-keys the stash rows so their ids sort in the reverse of `entryIds` (f..., e..., d..., ...).
+			const pReverseStashIdOrder = async ({partyInventoryId, entryIds}) => {
+				for (const [position, entryId] of entryIds.entries()) {
+					const result = await pool.query(
+						`UPDATE hub.inventory_entries SET id = $1 WHERE id = $2 AND party_inventory_id = $3`,
+						[`${(15 - position).toString(16)}${crypto.randomUUID().slice(1)}`, entryId, partyInventoryId],
+					);
+					if (result.rowCount !== 1) throw new Error(`Stash entry ${entryId} was not re-keyed.`);
+				}
+			};
+			return {store: new PostgresHubStore({pool, fnResolveAwardItem: fnResolveLedgerAwardItem}), pClose: () => pool.end(), pReverseStashIdOrder};
 		}]]
 		: []),
 ];
@@ -30,14 +41,15 @@ const STORES = [
 describe.each(STORES)("B4 inventory store parity (%s)", (name, fnCreate) => {
 	let store;
 	let pClose;
+	let pReverseStashIdOrder;
 	let world;
 
-	beforeAll(() => ({store, pClose} = fnCreate()));
+	beforeAll(() => ({store, pClose, pReverseStashIdOrder} = fnCreate()));
 	afterAll(async () => pClose());
 
 	beforeEach(async () => {
 		world = new LedgerWorld({store, prefix: `parity-${name}-${crypto.randomUUID()}`});
-		await world.pSetup({stashSeed: {rope: 4, potion: 3, torch: 2, dagger: 2}});
+		await world.pSetup({stashSeed: STASH_SEED});
 	});
 
 	const pWithdraw = (actor, character, itemKey, key) => world.store.pProposeTransfer({
@@ -58,6 +70,19 @@ describe.each(STORES)("B4 inventory store parity (%s)", (name, fnCreate) => {
 	};
 
 	test("the party stash keeps its entry order across every rewrite", async () => {
+		// Entry ids are server-minted random UUIDs and PostgreSQL breaks created_at ties by id, so with
+		// 4 entries the id order matched seed order 1/24 of the time and a rewrite that loses created_at
+		// order (mutant postgres-stash-rewrite-loses-entry-order) survived. Re-key the rows so the id
+		// tie-break always disagrees with seed order.
+		const getSeedOrderedEntryIds = () => Object.keys(STASH_SEED).map(itemKey => world.findEntryId({container: world.lastStash, itemKey}));
+		await pReadStashOrder();
+		if (pReverseStashIdOrder) {
+			await pReverseStashIdOrder({partyInventoryId: world.lastStash.id, entryIds: getSeedOrderedEntryIds()});
+			await pReadStashOrder();
+			const seedOrderedEntryIds = getSeedOrderedEntryIds();
+			expect([...seedOrderedEntryIds].sort()).toEqual([...seedOrderedEntryIds].reverse());
+		}
+
 		expect(await pReadStashOrder()).toEqual(["Silk Rope:4", "Potion of Healing:3", "Torch:2", "Dagger:2"]);
 		await pWithdraw("wren", "wren1", "potion", "order-1");
 		expect(await pReadStashOrder()).toEqual(["Silk Rope:4", "Potion of Healing:2", "Torch:2", "Dagger:2"]);
