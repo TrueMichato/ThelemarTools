@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import pg from "pg";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
-import {getExpectedCarryBasis} from "./carry-basis.js";
+import {getCharacterProjectionContext} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
 import {HubStoreError} from "./hub-store-error.js";
 import {normalizeCharacterPatchActivity} from "./hub-spell-activity.js";
@@ -3262,11 +3262,23 @@ export class PostgresHubStore {
 		const authorizationClass = character.ownerAccountId === accountId
 			? "owner"
 			: (["dm", "co_dm"].includes(row.requester_role) ? "dm" : "peer");
-		const expectedBasis = getExpectedCarryBasis({
+		return projectCharacterForRequester({
 			character,
-			...(await this._pGetCarryBasisContext(character.campaignId)),
+			authorizationClass,
+			...(await this._pGetProjectionContext(character)),
 		});
-		return projectCharacterForRequester({character, authorizationClass, expectedBasis});
+	}
+
+	/**
+	 * The campaign context that is live for this character right now: the carry basis its
+	 * summary must match and the rules overlay its derived statistics are computed under.
+	 * Shares one resolution with the campaign list (`_projectOne`) so a character cannot
+	 * appear fresh in one read and stale in the other.
+	 * @param {object} character
+	 * @returns {Promise<{expectedBasis: object, campaignSettingsOverlay: ?object}>}
+	 */
+	async _pGetProjectionContext (character) {
+		return getCharacterProjectionContext({character, ...(await this._pGetCarryBasisContext(character.campaignId))});
 	}
 
 	/**
@@ -3274,11 +3286,13 @@ export class PostgresHubStore {
 	 * stored carry summary still describes the world the character is in. Selects only the
 	 * identifying columns — never the brew `content`, which can be a megabyte.
 	 * @param {?string} campaignId
+	 * @param {{client?: object}} [opts] Read inside a caller's transaction, so a snapshot
+	 * resolves the rules from the same view as the characters it projects.
 	 * @returns {Promise<{campaign: ?object, rulesVersion: ?object, brewBundle: ?object}>}
 	 */
-	async _pGetCarryBasisContext (campaignId) {
+	async _pGetCarryBasisContext (campaignId, {client = this._pool} = {}) {
 		if (!campaignId) return {campaign: null, rulesVersion: null, brewBundle: null};
-		const result = await this._pool.query(`
+		const result = await client.query(`
 			SELECT
 				b.content_hash,
 				r.id AS rules_id,
@@ -3392,11 +3406,11 @@ export class PostgresHubStore {
 		const authorizationClass = character.ownerAccountId === accountId
 			? "owner"
 			: (["dm", "co_dm"].includes(membership.role) ? "dm" : "peer");
-		const expectedBasis = getExpectedCarryBasis({character, ...(basisContext || {})});
+		const projectionContext = getCharacterProjectionContext({character, ...(basisContext || {})});
 		try {
-			return projectCharacterForRequester({character, authorizationClass, expectedBasis});
+			return projectCharacterForRequester({character, authorizationClass, ...projectionContext});
 		} catch {
-			return computePeerProfile({character: {...character, projectionPolicy: null}, expectedBasis});
+			return computePeerProfile({character: {...character, projectionPolicy: null}, ...projectionContext});
 		}
 	}
 
@@ -3454,9 +3468,7 @@ export class PostgresHubStore {
 		// cannot be used to probe which character ids exist.
 		if (!result.rowCount) throw getPolicyNotAvailableError();
 		const owned = getCharacter(result.rows[0]);
-		return getPolicyManagementResponse(owned, {
-			expectedBasis: getExpectedCarryBasis({character: owned, ...(await this._pGetCarryBasisContext(owned.campaignId))}),
-		});
+		return getPolicyManagementResponse(owned, await this._pGetProjectionContext(owned));
 	}
 
 	async pSetProjectionPolicy ({accountId, characterId, policy, expectedProjectionRevision, idempotencyKey}) {
@@ -3474,9 +3486,7 @@ export class PostgresHubStore {
 			if (character.projectionRevision !== expectedProjectionRevision) {
 				throw new HubStoreError("PROJECTION_POLICY_CONFLICT", `Sharing settings changed on another device.`, {
 					status: 409,
-					details: getPolicyManagementResponse(character, {
-						expectedBasis: getExpectedCarryBasis({character, ...(await this._pGetCarryBasisContext(character.campaignId))}),
-					}),
+					details: getPolicyManagementResponse(character, await this._pGetProjectionContext(character)),
 				});
 			}
 			// Validate before any write so a rejected policy leaves the last valid one intact.
@@ -3514,9 +3524,7 @@ export class PostgresHubStore {
 				actorAccountId: accountId,
 				visibleAccountIds,
 			});
-			const response = getPolicyManagementResponse(characterNxt, {
-				expectedBasis: getExpectedCarryBasis({character: characterNxt, ...(await this._pGetCarryBasisContext(characterNxt.campaignId))}),
-			});
+			const response = getPolicyManagementResponse(characterNxt, await this._pGetProjectionContext(characterNxt));
 			await this._pSaveReceipt({client, accountId, idempotencyKey, commandType: "character.projection_policy.set", response});
 			await client.query("COMMIT");
 			return response;
@@ -5020,6 +5028,9 @@ export class PostgresHubStore {
 				ORDER BY lower(c.data->>'name'), c.id
 			`, [campaignId]);
 			const sequenceResult = await client.query(`SELECT COALESCE(max(sequence), 0) AS sequence FROM hub.domain_events WHERE campaign_id = $1`, [campaignId]);
+			// Resolved once for every character, as the campaign list does, so the snapshot
+			// projects under the live rules overlay and carry basis rather than none.
+			const basisContext = await this._pGetCarryBasisContext(campaignId, {client});
 			const campaign = campaignResult.rows[0];
 			const snapshot = {
 				campaign: {
@@ -5030,7 +5041,12 @@ export class PostgresHubStore {
 					createdAt: campaign.created_at,
 				},
 				membership,
-				characters: characterResult.rows.map(row => this._projectOne({accountId, membership, character: getCharacter(row)})),
+				characters: characterResult.rows.map(row => this._projectOne({
+					accountId,
+					membership,
+					character: getCharacter(row),
+					basisContext,
+				})),
 				roster: this._getCampaignRoster({membership, rows: characterResult.rows}),
 				lastSequence: Number(sequenceResult.rows[0].sequence),
 			};
