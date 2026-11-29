@@ -8,8 +8,10 @@
  * - the end-of-state save (`_pResolveStateEndSave`),
  * - the scroll Arcana check (`CharacterSheetInventory#_useScroll`),
  * - the zero-HP intervention save (`_pOfferZeroHpIntervention` → `applyZeroHpIntervention`),
- * - the gem empowerment check (`CharacterSheetUpgrades#_showCraftingRollModal`).
- * It also pins that a Gambler Extra Luck die recomputes the adjustment from the new natural face.
+ * - the gem empowerment check (`CharacterSheetUpgrades#_showCraftingRollModal`),
+ * - companion saves, skill checks and initiative (companion attacks stay excluded).
+ * It also pins that a Gambler Extra Luck die recomputes the adjustment from the new natural face,
+ * and that the Combat-tab Focused Spell reroll toast names the die it actually replaced.
  *
  * Each path is driven through its real method with only the dice and the DOM edges stubbed. The
  * Sheet gate treats a missing TGTT master as on (older saves predate the flag), matching `_rollD20`.
@@ -594,5 +596,158 @@ describe("Combat tab concentration save (#charsheet-combat-conc-save)", () => {
 		expect(type).toBe(expected >= 10 ? "success" : "danger");
 		expect(breakSpy).toHaveBeenCalledTimes(expected >= 10 ? 0 : 1);
 		expectCritText({scenario, face}, content);
+	});
+});
+
+/**
+ * Companion d20 tests roll their own die through `Renderer.dice.parseRandomise2("1d20")`:
+ * the stat-block save buttons (`_showCompanionStatBlock`), `_rollCompanionSkillCheck` and
+ * `_rollCompanionInitiative` are governed (save / skill / initiative); the two companion attack
+ * rolls (`_rollCompanionAttack`, `_showCompanionAttackOptions`) are excluded attacks.
+ */
+describe("Companion d20 rolls", () => {
+	const COMPANION = {
+		id: "companion-1",
+		name: "Wolf",
+		abilities: {str: 12, dex: 15, con: 12, int: 3, wis: 12, cha: 6},
+		actions: [{name: "Bite", entries: ["{@atk mw} Melee Weapon Attack: {@hit 4} to hit, reach 5 ft., one target. {@h}7 ({@damage 2d4 + 2}) piercing damage."]}],
+	};
+
+	let originalDice;
+	beforeEach(() => {
+		originalDice = globalThis.Renderer.dice;
+	});
+	afterEach(() => {
+		globalThis.Renderer.dice = originalDice;
+	});
+
+	const mockCompanionD20 = face => {
+		const faces = [face];
+		const fn = jest.fn(expr => {
+			if (expr !== "1d20" || !faces.length) throw new Error(`Unexpected roll "${expr}"`);
+			return faces.shift();
+		});
+		globalThis.Renderer.dice = {...(originalDice || {}), parseRandomise2: fn};
+		return fn;
+	};
+
+	const makeCompanionPage = scenario => {
+		const page = makePage();
+		scenario.apply(page._state);
+		page._renderCompanions = jest.fn();
+		return page;
+	};
+
+	const toastTotal = content => Number(/= <strong[^>]*>(-?\d+)<\/strong>/.exec(content)[1]);
+	const lastToastContent = () => {
+		const {content} = lastToast();
+		return typeof content === "string" ? content : content._html;
+	};
+
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("stat-block save — %s", async (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const page = makeCompanionPage(scenario);
+		const saveButtons = [];
+		const modalInner = {
+			innerHTML: "",
+			querySelectorAll: sel => {
+				if (sel !== ".btn-companion-save") return [];
+				const btn = {dataset: {ability: "dex", mod: `${face.bonus}`}, _handlers: {}};
+				btn.addEventListener = (evt, fn) => { btn._handlers[evt] = fn; };
+				saveButtons.push(btn);
+				return [btn];
+			},
+		};
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: modalInner, doClose: jest.fn()});
+		mockCompanionD20(face.faces[0]);
+
+		await page._showCompanionStatBlock(COMPANION);
+		saveButtons[0]._handlers.click({currentTarget: saveButtons[0]});
+
+		const content = lastToastContent();
+		expect(content).toContain("Wolf DEX Save");
+		expect(toastTotal(content)).toBe(expectedTotal(testCase));
+		expectCritText(testCase, content);
+	});
+
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("skill check — %s", (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const page = makeCompanionPage(scenario);
+		jest.spyOn(page._state, "getCompanionSkillMod").mockReturnValue(face.bonus);
+		mockCompanionD20(face.faces[0]);
+
+		page._rollCompanionSkillCheck(COMPANION, "stealth");
+
+		const content = lastToastContent();
+		expect(content).toContain("Wolf Stealth");
+		expect(toastTotal(content)).toBe(expectedTotal(testCase));
+		expectCritText(testCase, content);
+	});
+
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("initiative — %s", (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const page = makeCompanionPage(scenario);
+		jest.spyOn(page._state, "getCompanionInitiative").mockReturnValue(face.bonus);
+		mockCompanionD20(face.faces[0]);
+
+		page._rollCompanionInitiative(COMPANION);
+
+		const content = lastToastContent();
+		expect(content).toContain("Wolf Initiative");
+		expect(toastTotal(content)).toBe(expectedTotal(testCase));
+		expectCritText(testCase, content);
+	});
+
+	const ATTACK_CASES = SETTING_SCENARIOS.filter(scenario => scenario.isActive)
+		.flatMap(scenario => [20, 1].map(natural => ({scenario, natural})));
+	const attackCaseName = ({scenario, natural}) => `${scenario.name} — natural ${natural}`;
+
+	it.each(ATTACK_CASES.map(c => [attackCaseName(c), c]))("stat-block attack is never adjusted — %s", async (_name, {scenario, natural}) => {
+		const page = makeCompanionPage(scenario);
+		jest.spyOn(page._state, "updateCompanion").mockImplementation(() => {});
+		jest.spyOn(globalThis, "setTimeout").mockImplementation(() => 0);
+		mockCompanionD20(natural);
+
+		await page._rollCompanionAttack(COMPANION, "Bite");
+
+		const content = lastToastContent();
+		expect(toastTotal(content)).toBe(natural + 4);
+		expect(content).not.toContain("[Nat ");
+	});
+
+	it.each(ATTACK_CASES.map(c => [attackCaseName(c), c]))("attack picker roll is never adjusted — %s", async (_name, {scenario, natural}) => {
+		const page = makeCompanionPage(scenario);
+		jest.spyOn(globalThis.InputUiUtil, "pGetUserEnum").mockResolvedValue("Bite");
+		mockCompanionD20(natural);
+
+		await page._showCompanionAttackOptions(COMPANION);
+
+		const content = lastToastContent();
+		expect(content).toContain("Wolf Bite");
+		expect(toastTotal(content)).toBe(natural + 4);
+		expect(content).not.toContain("[Nat ");
+	});
+});
+
+describe("Combat tab concentration save — Focused Spell reroll label names the replaced die", () => {
+	it.each([
+		["advantage (2, 3): the first, lower die is replaced", [2, 3, 20]],
+		["advantage (3, 2): the second, lower die is replaced", [3, 2, 20]],
+		["advantage (4, 4): a tied die is replaced", [4, 4, 20]],
+	])("%s", async (_name, faces) => {
+		const state = new CharacterSheetState();
+		Object.assign(state._data.settings, {enableTgtt: true, thelemar_criticalRolls: false});
+		state.setConcentration("Bless", 1);
+		jest.spyOn(state, "makeConcentrationCheck").mockReturnValue({dc: 10, bonus: 0, advantage: true, sources: []});
+		jest.spyOn(state, "canUseFocusedConcentrationReroll").mockReturnValue(true);
+		jest.spyOn(state, "useFocusedConcentrationReroll").mockReturnValue(true);
+		const {pClickConcSave} = makeCombatConcSaveHarness(state, faces);
+
+		await pClickConcSave();
+
+		const {content} = lastToast();
+		expect(content).toContain("Focused Spell rerolled the lower concentration die.");
+		expect(content).not.toContain("higher concentration die");
+		expect(combatToastTotal(content)).toBe(20);
 	});
 });
