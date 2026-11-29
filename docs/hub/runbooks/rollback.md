@@ -407,12 +407,13 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
      `git show <B>:js/hub/hub-semantic-operations.js`. That must be one closed literal list with no duplicates.
      It also reads B's rules catalog from `js/hub/hub-campaign-rules.js`. The run stops, naming the kind, if a
      declared kind has no candidate writer or fallback reader in
-     `server/scripts/recovery-qualification/named-modifier-kinds.mjs`. Today that table has rows for the
-     named-modifier, effect-group and temporary-HP kinds only. A fallback that declares the counter-pack kinds
-     cannot be qualified until rows for them are added.
+     `server/scripts/recovery-qualification/named-modifier-kinds.mjs`. That table has rows for all 16 kinds:
+     the named-modifier, effect-group and temporary-HP kinds, and the ten ADR 0023 counter-pack kinds.
    - **Protocol-7 writes.** In a separate campaign, M writes one history row per declared kind: named
-     modifiers, the Filth Fever disease group, the Bless / Shield of Faith / Aid groups, and temporary HP. M
-     also writes the mandatory catalog-2 fixture:
+     modifiers, the Filth Fever disease group, the Bless / Shield of Faith / Aid groups, temporary HP, and each
+     counter kind against its own seeded pools. The resource rows use both a feature-use binding and an item-charge
+     binding. Only M's writer app turns on `isDmTypedActionsEnabled`; the fallback BFF never gets
+     `HUB_DM_TYPED_ACTIONS_ENABLED`. M also writes the mandatory catalog-2 fixture:
      - catalog-1 and extra catalog-2 history;
      - a legacy `peerTargeting` row if B declares that key;
      - an active catalog-2 policy with peer targeting Off and self-service withdrawals on;
@@ -423,8 +424,12 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
      configuration with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`: first in `fallback-p7-stash-off` with
      `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false`, then in `fallback-p7-stash-on` with `=true`. Each
      leg passes the recovery preflight and postflight. Each leg then checks:
-     - v2 history per kind;
-     - exact-command replay with the original outcome and events;
+     - v2 history per kind. For the counter kinds this includes the Sheet-visible counter values and each
+       action's applied event detail;
+     - exact-command replay with the original outcome and events. A counter kind is the exception while B does
+       not advertise `character.dm_typed_actions.v1`, which is the exact configuration. Its replay and
+       protocol-6 action attempts must then get the dark gate's `400 INVALID_REQUEST`, with no new events and
+       unchanged state;
      - privacy for the owner, a peer member and the DM;
      - the protocol-6 client fence;
      - the active catalog-2 context, and historical rules reads;

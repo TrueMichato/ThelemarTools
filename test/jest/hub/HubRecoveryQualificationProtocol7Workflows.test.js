@@ -172,8 +172,8 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 		// A table missing one counter row fails closed, naming the kind, on both sides before any request.
 		const withoutHitDiceRestore = Object.fromEntries(Object.entries(NAMED_MODIFIER_KIND_TABLE).filter(([kind]) => kind !== "hit_dice.restore"));
 		await expect(pRunLeg({store, handoff, phase: offLeg.phase, flags: getLegFlags(offLeg), fallbackDescriptor, kindTable: withoutHitDiceRestore}))
-			.rejects.toThrow('Operation kind "hit_dice.restore" has no candidate writer');
-		await expect(pWriteCandidate({kindTable: withoutHitDiceRestore})).rejects.toThrow('Operation kind "hit_dice.restore" has no candidate writer');
+			.rejects.toThrow("Operation kind \"hit_dice.restore\" has no candidate writer");
+		await expect(pWriteCandidate({kindTable: withoutHitDiceRestore})).rejects.toThrow("Operation kind \"hit_dice.restore\" has no candidate writer");
 	}, 120_000);
 
 	it("only writes protocol-7 history when the harness passes a complete protocol-7 writer environment", () => {

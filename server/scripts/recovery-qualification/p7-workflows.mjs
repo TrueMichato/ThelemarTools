@@ -17,6 +17,7 @@ import {
 	pExpectStoreError,
 } from "./workflows.mjs";
 import {NAMED_MODIFIER_PROTOCOL_MARKER, PROTOCOL_7_LEGS, PROTOCOL_7_WORKFLOW_KEYS, assertKindTableCovers} from "./p7-contract.mjs";
+import {DM_TYPED_ACTIONS_CAPABILITY} from "./named-modifier-kinds.mjs";
 
 export const PROTOCOL_7_HANDOFF_SCHEMA_VERSION = 1;
 const PROTOCOL_7 = "7";
@@ -50,7 +51,8 @@ export function getProtocol7Policies (rules) {
 	};
 }
 
-function getTargetData (name) {
+/** The owner-owned Fighter-1 target; `overrides` replaces whole top-level fields (counter pools, class, hp). */
+function getTargetData (name, overrides = {}) {
 	return {
 		name,
 		abilities: {str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10},
@@ -62,6 +64,7 @@ function getTargetData (name) {
 		namedModifiers: [],
 		currency: {gp: 0},
 		hp: {current: 5, max: 10, temp: 0},
+		...overrides,
 	};
 }
 
@@ -227,7 +230,7 @@ export async function pRunProtocol7HandoffWrites ({store, pRequest, sign, cookie
 	for (const kind of kinds) {
 		const actions = [];
 		const ctx = {
-			pCreateTarget: async label => (await pCreateCharacter(store, owner, campaignId, getTargetData(`Protocol-7 ${label}`))).id,
+			pCreateTarget: async (label, overrides = {}) => (await pCreateCharacter(store, owner, campaignId, getTargetData(`Protocol-7 ${label}`, overrides))).id,
 			pAction: async (label, targetId, actionKind, args) => {
 				const step = getActionStep({campaignId, targetId, kind: actionKind, args});
 				const response = await http.pSend(dm, step);
@@ -316,6 +319,7 @@ async function pCheckNamedModifierKinds (ctx) {
 				recorder.equal("namedModifierV2History", `${kind}:dm-read`, response.statusCode, 200);
 				return getCharacterData(response);
 			},
+			getEvent: eventId => getEvent(dmEvents, eventId),
 			equal: (id, actual, expected) => recorder.equal("namedModifierV2History", `${kind}.${id}`, actual, expected),
 			check: (id, ok, detail) => recorder.check("namedModifierV2History", `${kind}.${id}`, ok, detail),
 		}, record.written);
@@ -349,6 +353,15 @@ async function pCheckNamedModifierKinds (ctx) {
 	return kindsVerified;
 }
 
+// A row whose capability the fallback does not advertise (the production-dark typed-actions gate) admits no
+// request of that kind: the BFF refuses it as an unknown kind before any role, protocol or store check.
+const DARK_GATE_REFUSAL = Object.freeze({statusCode: 400, error: "INVALID_REQUEST"});
+
+function isActionDark (ctx, action) {
+	const capability = ctx.kindTable[action.kind]?.capability;
+	return typeof capability === "string" && !ctx.capabilities.includes(capability);
+}
+
 async function pCheckNamedModifierReplay (ctx) {
 	const {recorder, http, p7, actor} = ctx;
 	const dm = actor("p7-dm");
@@ -360,7 +373,11 @@ async function pCheckNamedModifierReplay (ctx) {
 	for (const kind of p7.kinds) {
 		for (const action of p7.kindRecords[kind].actions) {
 			const replay = await http.pSend(dm, action.step);
-			recorder.equal("namedModifierExactReplay", `${kind}.${action.label}:replay`, getActionOutcome(replay), action.expected);
+			if (isActionDark(ctx, action)) {
+				recorder.equal("namedModifierExactReplay", `${kind}.${action.label}:replay-refused-dark`, {statusCode: replay.statusCode, error: replay.body?.error}, DARK_GATE_REFUSAL);
+			} else {
+				recorder.equal("namedModifierExactReplay", `${kind}.${action.label}:replay`, getActionOutcome(replay), action.expected);
+			}
 		}
 	}
 	recorder.equal("namedModifierExactReplay", "replay:no-new-events", await ctx.pCountEvents(), eventsBefore);
@@ -378,15 +395,20 @@ async function pCheckProtocol6Fence (ctx) {
 	const eventsBefore = await ctx.pCountEvents();
 	for (const kind of p7.kinds) {
 		const [action] = p7.kindRecords[kind].actions.filter(it => it.kind === kind);
+		const isDark = isActionDark(ctx, action);
 		const replay = await http.pSend(dm, {...action.step, headers: {...action.step.headers, "x-hub-protocol-version": PROTOCOL_6}});
-		recorder.equal("protocol6ClientFence", `${kind}:action-refused`, {statusCode: replay.statusCode, error: replay.body?.error, protocolVersion: replay.body?.protocolVersion}, {...fenced, protocolVersion: PROTOCOL_7});
+		if (isDark) {
+			recorder.equal("protocol6ClientFence", `${kind}:action-refused-dark`, {statusCode: replay.statusCode, error: replay.body?.error}, DARK_GATE_REFUSAL);
+		} else {
+			recorder.equal("protocol6ClientFence", `${kind}:action-refused`, {statusCode: replay.statusCode, error: replay.body?.error, protocolVersion: replay.body?.protocolVersion}, {...fenced, protocolVersion: PROTOCOL_7});
+		}
 		const commandId = crypto.randomUUID();
 		const fresh = await http.pSend(dm, {
 			...action.step,
 			headers: {...action.step.headers, "x-hub-protocol-version": PROTOCOL_6, "idempotency-key": commandId},
 			payload: {...action.step.payload, commandId},
 		});
-		recorder.equal("protocol6ClientFence", `${kind}:fresh-action-refused`, {statusCode: fresh.statusCode, error: fresh.body?.error}, fenced);
+		recorder.equal("protocol6ClientFence", `${kind}:fresh-action-refused${isDark ? "-dark" : ""}`, {statusCode: fresh.statusCode, error: fresh.body?.error}, isDark ? DARK_GATE_REFUSAL : fenced);
 		const targetId = action.targetId;
 		for (const [label, viewer] of [["owner", owner], ["dm", dm]]) {
 			const read = await pReadCharacter(http, viewer, targetId, PROTOCOL_6);
@@ -596,10 +618,13 @@ export async function pRunProtocol7FallbackLeg ({store, enrolledStore, pCountEve
 		if (!found) throw new QualificationFailure(`Unknown protocol-7 qualification actor ${label}.`);
 		return found;
 	};
-	const ctx = {recorder, http, p7, kindTable, actor, store, enrolledStore, pCountEvents};
-
 	const meta = await pGetMeta(http);
 	recorder.equal("activeCatalog2Context", "meta:protocol", meta.protocolVersion, PROTOCOL_7);
+	// Counter-pack rows replay through the typed-actions gate the fallback advertises; the exact
+	// configuration runs it dark, so their replays and fences expect the gate's stable refusal.
+	const capabilities = Array.isArray(meta.capabilities) ? [...meta.capabilities] : [];
+	recorder.check("namedModifierExactReplay", "meta:dm-typed-actions", Array.isArray(meta.capabilities), {advertised: capabilities.includes(DM_TYPED_ACTIONS_CAPABILITY)});
+	const ctx = {recorder, http, p7, kindTable, actor, store, enrolledStore, pCountEvents, capabilities};
 	const compatibilityBefore = await pGetRecoveryCompatibility(queryable, {fallbackDescriptor});
 	recorder.equal("namedModifierV2History", "recovery-compatibility-before", {compatible: compatibilityBefore.compatible, blockers: compatibilityBefore.blockers}, {compatible: true, blockers: []});
 

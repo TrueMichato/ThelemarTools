@@ -96,6 +96,18 @@ async function pGetLayOnHandsData () {
 	return out;
 }
 
+/**
+ * The candidate app that writes protocol-7 history. Besides the rules-policy and self-service stash switches
+ * it lights the production-dark typed-actions gate (ADR 0023 counter pack) so the candidate can write every
+ * declared counter kind. Only this candidate writer runs it: the fallback legs keep B's exact configuration
+ * (PROTOCOL_7_LEGS env), and none of these flags is part of the configuration fingerprint.
+ */
+export const PROTOCOL_7_CANDIDATE_APP_FLAGS = Object.freeze({
+	isCampaignRulesPolicyEnabled: true,
+	isPartyStashSelfServiceWithdrawEnabled: true,
+	isDmTypedActionsEnabled: true,
+});
+
 export function getProtocol7WriterOptions (env) {
 	if (env.HUB_QUAL_PROTOCOL === undefined || env.HUB_QUAL_PROTOCOL === "6") return null;
 	if (env.HUB_QUAL_PROTOCOL !== "7") throw new Error(`Unsupported HUB_QUAL_PROTOCOL ${env.HUB_QUAL_PROTOCOL}.`);
@@ -145,10 +157,10 @@ async function pMain () {
 		multiTargetOperationsEnabled: multiTargetOperationsCampaignIds,
 	});
 	const app = await getHubApp(store, cookieSecret);
-	// Protocol-7 history is written through a separate candidate app with the rules-policy and
-	// self-service stash switches on, in its own campaign, so the protocol-6 history is unchanged.
+	// Protocol-7 history is written through a separate candidate app with the rules-policy, self-service
+	// stash and typed-actions switches on, in its own campaign, so the protocol-6 history is unchanged.
 	const protocol7App = protocol7Options
-		? await getHubApp(store, cookieSecret, {isCampaignRulesPolicyEnabled: true, isPartyStashSelfServiceWithdrawEnabled: true})
+		? await getHubApp(store, cookieSecret, {...PROTOCOL_7_CANDIDATE_APP_FLAGS})
 		: null;
 	try {
 		const handoff = await pRunHandoffWrites({store, pRequest: getInjectRequest(app), sign, cookieSecret, lohData, plan});
