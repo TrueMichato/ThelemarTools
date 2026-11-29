@@ -204,7 +204,7 @@ After restore:
 The 2026-09-12 Oracle drill met the documented objectives: RPO 3,865 seconds and continuous RTO 6,772 seconds,
 with exact-r7 authenticated workflows, exact-r6 compatibility on schema `0007`, exact-r7 return, and complete
 disposable cleanup. Repeat at least every 35 days and after a material recovery-path change. The latest recorded
-isolated restore drill is dated 2026-11-02, so the next is due by 2026-12-07; `deploy/hub/monitor-host.sh`, and
+isolated restore drill is dated 2026-11-29, so the next is due by 2027-01-03; `deploy/hub/monitor-host.sh`, and
 therefore `release.sh`, fails once restore-drill age exceeds 35 days.
 
 ## Retention and quotas

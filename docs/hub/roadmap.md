@@ -60,9 +60,9 @@ operations (ADR 0020) are enabled only for campaign `0c149cf8…`, enrolled thro
 `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` since 2026-11-04; other campaigns remain default-off. Private
 launch remains NO-GO. Draft PRs and later repository changes, including commits after `f5ea711a`, are not
 target-environment evidence until separately reviewed, merged, tagged, approved, and promoted.
-The latest recorded isolated restore drill is dated 2026-11-02. `deploy/hub/monitor-host.sh` fails when restore-drill
+The latest recorded isolated restore drill is dated 2026-11-29. `deploy/hub/monitor-host.sh` fails when restore-drill
 age exceeds 35 days and the [release preconditions](runbooks/deploy-promote.md#preconditions) require a drill
-within 35 days, so the operator must complete the next drill by 2026-12-07.
+within 35 days, so the operator must complete the next drill by 2027-01-03.
 
 ## Selected M14 first delivery — source-only status
 

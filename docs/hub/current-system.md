@@ -325,7 +325,7 @@ Oracle currently runs annotated release `hub-staging-2026-11-27-r13` (tag object
 2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded. It serves realtime protocol 6 with the
 migration ledger through `0014` and adds the 2026-11-26 play-test fixes plus an apt/PAM image security patch
 over `hub-staging-2026-10-30-r12`. Multi-target operations are enrolled only for campaign `0c149cf8…` (since
-2026-11-04). The latest isolated restore drill is dated 2026-11-02; the next is due by 2026-12-07. Private
+2026-11-04). The latest isolated restore drill is dated 2026-11-29; the next is due by 2027-01-03. Private
 launch remains NO-GO; see the [living roadmap](roadmap.md#current-baseline).
 
 Phase 6G was completed for release `hub-staging-2026-09-10-r7` at

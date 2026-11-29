@@ -1,7 +1,7 @@
 # Runbook: encrypted backup and restore drill
 
 > **Status:** Current portable procedure
-> **Last drilled:** 2026-11-02 (r11f archive; next due by 2026-12-07)
+> **Last drilled:** 2026-11-29 (drill 20261129T134005Z-838f35, r15.2 with prior r15; next due by 2027-01-03)
 > **Owner:** Campaign Hub operator
 
 ## Next drill: r15.2 isolated restore drill — step-by-step operator procedure
@@ -39,8 +39,8 @@ archive and *inspects* production containers to prove they did not change.
 
 **Why now.** Release preflight (`deploy/hub/monitor-host.sh`, also run by `release.sh`) refuses when the
 metric `hub_last_restore_drill_age_seconds` is above `3024000` (35 days). The last credited drill was
-2026-11-02, so the credit expires about **2026-12-07**. After that, no release can ship until a drill is
-recorded.
+2026-11-29 (`20261129T134005Z-838f35`, this r15.2 procedure), so the credit expires about **2027-01-03**. After
+that, no release can ship until a drill is recorded.
 
 **What is being proved.** The target is the deployed release `hub-staging-2026-11-29-r15.2` at
 `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with protocol 6 and migrations `0001`–`0014`. r15 and r15.2 (like
@@ -892,8 +892,8 @@ cd ~/hub-drill-pin/deploy/hub
 
 *Expected:* `ok hub_last_restore_drill_age_seconds=<n> (monitor limit 3024000 = 35 days)`, the monitor's log
 lines, then `ok monitor command succeeded`. `<n>` must be roughly "now minus `completedAt` from step 17",
-measured in minutes or hours. Until 2026-12-07 the old 2026-11-02 row also passes the limit, so **a small
-`<n>` is the real proof**.
+measured in minutes or hours. Until the previous credited row is 35 days old it also passes the limit, so **a
+small `<n>` is the real proof**.
 
 *If this fails:*
 
@@ -1479,6 +1479,22 @@ second run. A separate authorized readback may be used to resolve an uncertain a
 - redacted host evidence:
   `~/.local/state/thelemar-hub/recovery-evidence/hub-rto-20260912T102525Z.json`, mode `0600`, SHA-256
   `f5d20e6ac3b3af5c2613dcd93086e52fdc260ea2678dd5abc35b43f9421fad00`.
+
+### 2026-11-29 Oracle evidence (r15.2 drill)
+
+- drill: `20261129T134005Z-838f35`;
+- target: `hub-staging-2026-11-29-r15.2`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`, protocol 6,
+  migrations `0001`-`0014`; rollback leg: preserved `hub-staging-2026-11-28-r15`, commit
+  `0978db25405fc26512ec5b785cd6a5bd5e5a5e61`;
+- archive: `hub-20261129T021941Z.dump.enc`;
+- T0 `2026-11-29T13:40:05Z`; finalized (`completedAt`) `2026-11-29T13:45:25.017Z`; operational acknowledgement
+  recorded `2026-11-29T14:04:22Z`, operational run `ac8d7323-337e-4709-b00c-5a887213398f`;
+- authenticated validation: Playwright 9 passed, 0 failed, 0 flaky, run at exactly `d60b1a9a0`;
+  `checksNotPassed` empty; zero safe failures;
+- RPO: 40,824 seconds; RTO (`rtoSeconds`): 321 seconds;
+- evidence SHA-256 (`evidenceSha256`): `cb0e53361d04420b4a4e64b60733e2c505478c6d0906df8cc6cb4eb20cb798ee`;
+- post-record monitor: ok, `hub_last_restore_drill_age_seconds=1161` (limit 35 days); next drill due by
+  2027-01-03.
 
 ## Alerts
 
