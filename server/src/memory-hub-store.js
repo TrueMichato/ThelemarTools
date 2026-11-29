@@ -4028,15 +4028,27 @@ export class MemoryHubStore {
 	}) {
 		const prior = this._getSemanticCommand({accountId, commandId, idempotencyKey});
 		this._assertSemanticSession({accountId, sessionId});
-		if (prior) return prior;
-		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player", "spectator"]});
-		const operationId = crypto.randomUUID();
-		const now = this._fnNow();
-
+		// Current authority precedes replay: an exact retry keeps its historical outcome (also after archive)
+		// only while the actor still holds the seat and role this command shape requires.
+		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player", "spectator"], isRequireActiveCampaign: !prior});
+		const isCostBearing = !submittedOperation && this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
 		if (submittedOperation) {
 			if (!["dm", "co_dm"].includes(membership.role)) {
 				throw new HubStoreError("OPERATION_FORBIDDEN", `Generic semantic operations require a DM role.`, {status: 403});
 			}
+		} else {
+			if (isCostBearing && membership.role !== "player") {
+				throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
+			}
+			if (!isCostBearing && membership.role === "spectator") {
+				throw new HubStoreError("OPERATION_FORBIDDEN", `Spectators cannot create peer proposals.`, {status: 403});
+			}
+		}
+		if (prior) return prior;
+		const operationId = crypto.randomUUID();
+		const now = this._fnNow();
+
+		if (submittedOperation) {
 			const target = this._getCharacterOrThrow(targetCharacterId);
 			if (target.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			const normalized = normalizeSemanticOperation({
@@ -4117,13 +4129,6 @@ export class MemoryHubStore {
 			});
 		}
 
-		const isCostBearing = this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
-		if (isCostBearing && membership.role !== "player") {
-			throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
-		}
-		if (!isCostBearing && membership.role === "spectator") {
-			throw new HubStoreError("OPERATION_FORBIDDEN", `Spectators cannot create peer proposals.`, {status: 403});
-		}
 		const source = this._getCharacterOrThrow(sourceCharacterId);
 		if (source.ownerAccountId !== accountId || source.campaignId !== campaignId) {
 			throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
@@ -4391,17 +4396,19 @@ export class MemoryHubStore {
 	}) {
 		const prior = this._getSemanticCommand({accountId, commandId, idempotencyKey});
 		this._assertSemanticSession({accountId, sessionId});
-		if (prior) return prior;
 		if (!["accept", "reject", "cancel"].includes(decision)) {
 			throw new HubStoreError("INVALID_REQUEST", `The resolution decision is invalid.`, {status: 400});
 		}
+		// Current seat, operation party, and decision authority precede replay; an exact retry keeps its
+		// historical outcome (also after archive) only while the actor could still send this decision.
 		const membership = this._memberships.get(`${campaignId}::${accountId}`);
 		const campaign = this._campaigns.get(campaignId);
 		if (
 			!membership
 			|| membership.status !== "active"
 			|| !["dm", "co_dm", "player"].includes(membership.role)
-			|| campaign?.status !== "active"
+			|| !campaign
+			|| (!prior && campaign.status !== "active")
 		) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
 		const operation = this._semanticOperations.get(actionId);
 		if (!operation || operation.campaignId !== campaignId) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
@@ -4413,7 +4420,7 @@ export class MemoryHubStore {
 		const isTargetOwner = targetOwnerAccountId === accountId;
 		const isProposer = operation.originActorAccountId === accountId;
 		if (!isDm && !isProposer && !isTargetOwner) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
-		if (operation.sourceCost && (
+		if (!prior && operation.sourceCost && (
 			contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
 			|| !isPeerSourceCostsProtocolVersion(protocolVersion)
 		)) throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 4 or newer is required.`, {status: 426});
@@ -4422,6 +4429,7 @@ export class MemoryHubStore {
 		}
 		if (decision === "reject" && !isTargetOwner && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot reject this proposal.`, {status: 403});
 		if (decision === "cancel" && !isProposer && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot cancel this proposal.`, {status: 403});
+		if (prior) return prior;
 		const commandType = decision;
 
 		if (operation.status !== "proposed") {

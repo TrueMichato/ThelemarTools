@@ -2066,13 +2066,25 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 		}
 		expect(transfers.map(transfer => transfer.status)).toEqual(["reserved", "reserved"]);
 		// Give the transfers a heap order that is the reverse of their id order, so an unordered FOR UPDATE scan
-		// locks the higher id before the lower one.
-		const [lowId, highId] = [crypto.randomUUID(), crypto.randomUUID()].sort();
-		await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [transfers[0].id, highId]);
-		await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [transfers[1].id, lowId]);
-		expect((await pool.query(`
-			SELECT id FROM hub.transfers WHERE id = ANY($1::uuid[]) ORDER BY ctid
-		`, [[lowId, highId]])).rows.map(row => row.id)).toEqual([highId, lowId]);
+		// locks the higher id before the lower one. Free space left by earlier tests can place a new tuple version
+		// anywhere, so re-key until the physical order is the one this regression needs.
+		let currentIds = transfers.map(transfer => transfer.id);
+		let lowId;
+		let highId;
+		for (let attempt = 0; ; ++attempt) {
+			[lowId, highId] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+			const physicalIds = (await pool.query(`
+				SELECT id FROM hub.transfers WHERE id = ANY($1::uuid[]) ORDER BY ctid
+			`, [currentIds])).rows.map(row => row.id);
+			await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [physicalIds[0], highId]);
+			await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [physicalIds[1], lowId]);
+			currentIds = [highId, lowId];
+			const reorderedIds = (await pool.query(`
+				SELECT id FROM hub.transfers WHERE id = ANY($1::uuid[]) ORDER BY ctid
+			`, [currentIds])).rows.map(row => row.id);
+			if (reorderedIds[0] === highId && reorderedIds[1] === lowId) break;
+			if (attempt >= 20) expect(reorderedIds).toEqual([highId, lowId]);
+		}
 
 		// The blocker plays an id-ordered sibling (member removal, stash cancellation): it holds the lower id, and
 		// once the archive waits on it, requests the higher id. An unordered archive already holds that row.
@@ -2108,6 +2120,152 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 		for (const source of sources) {
 			expect((await pReadCharacter(sourceOwner.id, source.id)).data.currency.gp).toBe(5);
 		}
+	});
+
+	/**
+	 * Two joined players, each with one 5 gp character, ordered by character id. A lifecycle call on `high` that
+	 * cancels a reserved transfer from `low` restores escrow into `low`, so it row-locks both characters.
+	 */
+	async function pCreateLifecycleLockOrderPair (label) {
+		const characters = [];
+		for (const side of ["first", "second"]) {
+			const owner = await pCreateAccount(`Lifecycle Lock Order ${label} ${side}`);
+			await pJoinCampaign(owner);
+			const character = (await store.pCreateCharacter({
+				accountId: owner.id,
+				campaignId: campaign.id,
+				data: {name: `${prefix} lifecycle order ${label} ${side}`, inventory: [], currency: {gp: 5}},
+				schemaVersion: 1,
+				clientImportId: crypto.randomUUID(),
+				idempotencyKey: crypto.randomUUID(),
+			})).character;
+			characters.push({owner, character});
+		}
+		const [low, high] = characters.sort((left, right) => left.character.id.localeCompare(right.character.id));
+		return {low, high};
+	}
+
+	async function pReserveGold ({from, to}) {
+		const {transfer} = await store.pProposeTransfer({
+			accountId: from.owner.id,
+			campaignId: campaign.id,
+			sourceKind: "character",
+			sourceId: from.character.id,
+			targetKind: "character",
+			targetId: to.character.id,
+			payload: {currency: {gp: 2}},
+			idempotencyKey: crypto.randomUUID(),
+		});
+		expect(transfer.status).toBe("reserved");
+		return transfer;
+	}
+
+	/**
+	 * The blocker plays an id-ordered multi-character reader such as event replay's `_pLockCharactersForShare`, which
+	 * holds no campaign lock: it share-locks `firstId`, waits until the lifecycle call is blocked on it, then requests
+	 * `secondId`. A lifecycle call that row-locked `secondId` before `firstId` deadlocks with it (SQLSTATE 40P01).
+	 */
+	async function pRunAgainstIdOrderedReader ({firstId, secondId, fnLifecycle}) {
+		const blocker = await pool.connect();
+		try {
+			await blocker.query("BEGIN");
+			const blockerPid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+			await blocker.query(`SELECT id FROM hub.characters WHERE id = $1 FOR SHARE`, [firstId]);
+			const lifecyclePromise = fnLifecycle().then(value => ({value}), error => ({error}));
+			await pWaitForLockWaiter({blockerPid});
+			const blockerOutcome = await blocker.query(`SELECT id FROM hub.characters WHERE id = $1 FOR SHARE`, [secondId])
+				.then(value => ({value}), error => ({error}));
+			await blocker.query("ROLLBACK");
+			return {blockerOutcome, lifecycleOutcome: await lifecyclePromise};
+		} finally {
+			await blocker.query("ROLLBACK").catch(() => {});
+			blocker.release();
+		}
+	}
+
+	async function pReadGold (participant) {
+		return (await pool.query(`SELECT data FROM hub.characters WHERE id = $1`, [participant.character.id])).rows[0].data.currency.gp;
+	}
+
+	test("archiving a character with mutual reserved transfers locks both characters in id order", async () => {
+		const {low, high} = await pCreateLifecycleLockOrderPair("archive");
+		const transfers = [await pReserveGold({from: low, to: high}), await pReserveGold({from: high, to: low})];
+		const transferIds = transfers.map(transfer => transfer.id);
+
+		// Concurrent mutual archives serialize on the campaign lock; each restores the other's escrow, then refuses.
+		const concurrent = await Promise.all([low, high].map(participant => store.pArchiveCharacter({
+			accountId: participant.owner.id,
+			characterId: participant.character.id,
+			idempotencyKey: crypto.randomUUID(),
+		}).then(value => ({value}), error => ({error}))));
+		expect(concurrent.map(outcome => outcome.error?.code)).toEqual(["CHARACTER_BUSY", "CHARACTER_BUSY"]);
+
+		const {blockerOutcome, lifecycleOutcome} = await pRunAgainstIdOrderedReader({
+			firstId: low.character.id,
+			secondId: high.character.id,
+			fnLifecycle: () => store.pArchiveCharacter({
+				accountId: high.owner.id,
+				characterId: high.character.id,
+				idempotencyKey: crypto.randomUUID(),
+			}),
+		});
+		expect(blockerOutcome.error?.message).toBeUndefined();
+		expect(lifecycleOutcome.error?.code).toBe("CHARACTER_BUSY");
+		expect((await pool.query(`
+			SELECT status FROM hub.transfers WHERE id = ANY($1::uuid[])
+		`, [transferIds])).rows.map(row => row.status)).toEqual(["reserved", "reserved"]);
+		expect([await pReadGold(low), await pReadGold(high)]).toEqual([3, 3]);
+		expect((await pool.query(`
+			SELECT status FROM hub.characters WHERE id = ANY($1::uuid[])
+		`, [[low.character.id, high.character.id]])).rows.map(row => row.status)).toEqual(["active", "active"]);
+	});
+
+	test("moving a character out with a reserved incoming transfer locks the source before the mover in id order", async () => {
+		const {low, high} = await pCreateLifecycleLockOrderPair("move");
+		const transfer = await pReserveGold({from: low, to: high});
+		const destination = (await store.pCreateCampaign({
+			accountId: high.owner.id,
+			name: `${prefix} lifecycle order move destination`,
+			idempotencyKey: crypto.randomUUID(),
+		})).campaign;
+
+		const {blockerOutcome, lifecycleOutcome} = await pRunAgainstIdOrderedReader({
+			firstId: low.character.id,
+			secondId: high.character.id,
+			fnLifecycle: () => store.pMoveCharacter({
+				accountId: high.owner.id,
+				characterId: high.character.id,
+				campaignId: destination.id,
+				idempotencyKey: crypto.randomUUID(),
+			}),
+		});
+		expect(blockerOutcome.error?.message).toBeUndefined();
+		expect(lifecycleOutcome.error?.message).toBeUndefined();
+		expect(lifecycleOutcome.value.character.campaignId).toBe(destination.id);
+		expect((await pool.query(`SELECT status, payload->>'cancellationReason' AS reason FROM hub.transfers WHERE id = $1`, [transfer.id])).rows[0])
+			.toEqual({status: "cancelled", reason: "target_lifecycle_change"});
+		expect(await pReadGold(low)).toBe(5);
+	});
+
+	test("leaving a campaign with a reserved incoming transfer locks departing characters and sources in id order", async () => {
+		const {low, high} = await pCreateLifecycleLockOrderPair("leave");
+		const transfer = await pReserveGold({from: high, to: low});
+
+		const {blockerOutcome, lifecycleOutcome} = await pRunAgainstIdOrderedReader({
+			firstId: low.character.id,
+			secondId: high.character.id,
+			fnLifecycle: () => store.pLeaveCampaign({
+				accountId: low.owner.id,
+				campaignId: campaign.id,
+				idempotencyKey: crypto.randomUUID(),
+			}),
+		});
+		expect(blockerOutcome.error?.message).toBeUndefined();
+		expect(lifecycleOutcome.error?.message).toBeUndefined();
+		expect((await pool.query(`SELECT status, payload->>'cancellationReason' AS reason FROM hub.transfers WHERE id = $1`, [transfer.id])).rows[0])
+			.toEqual({status: "cancelled", reason: "membership_lifecycle"});
+		expect(await pReadGold(high)).toBe(5);
+		expect((await pool.query(`SELECT campaign_id FROM hub.characters WHERE id = $1`, [low.character.id])).rows[0].campaign_id).toBeNull();
 	});
 
 	test("serializes transfer and event-list authorization with concurrent role changes", async () => {

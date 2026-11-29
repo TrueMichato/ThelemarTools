@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import pg from "pg";
 
+import {HubStoreError} from "../../../server/src/hub-store-error.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
+import {createSemanticOperationRegistry} from "../../../server/src/semantic-operation-registry.js";
 
 const {Pool} = pg;
 
@@ -18,6 +20,41 @@ const VARIANTS = [
 
 // PostgreSQL replays a JSON receipt, so timestamps come back serialized; compare the wire shape.
 const getWire = value => JSON.parse(JSON.stringify(value));
+
+const PEER_SOURCE_ENTITY = {type: "ability", uid: "steadying word|phb", version: "tst-v1"};
+const PEER_EFFECT_TEMPLATE_ID = "ability.steadying-word.heal";
+
+// A no-cost peer template keeps proposal/resolution replays independent of the peer source-cost rollout.
+function getSemanticRegistry () {
+	return createSemanticOperationRegistry({
+		templates: [{
+			sourceEntity: PEER_SOURCE_ENTITY,
+			effectTemplateId: PEER_EFFECT_TEMPLATE_ID,
+			cost: "none",
+			display: {label: "Steadying Word"},
+			normalizeChoice: choice => {
+				if (!Number.isInteger(choice?.amount) || choice.amount < 1 || choice.amount > 10) {
+					throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
+				}
+				return {amount: choice.amount};
+			},
+			deriveOperation: ({choice}) => ({kind: "hp.heal", arguments: {amount: choice.amount}}),
+		}],
+	});
+}
+
+function getSemanticCharacterData ({name, features = []}) {
+	return {
+		name,
+		abilities: {str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10},
+		abilityBonuses: {str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0},
+		hp: {current: 5, max: 20, temp: 0},
+		classes: [],
+		features,
+		spellcasting: {spellsKnown: [], cantripsKnown: [], spellSlots: {}},
+		inventory: [],
+	};
+}
 
 async function pExpectError (promise, {code, status}) {
 	let error;
@@ -114,7 +151,7 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 	beforeAll(async () => {
 		if (isPostgres) {
 			pool = new Pool({connectionString: process.env.HUB_TEST_POSTGRES_URL, ssl: false, max: 8});
-			store = new PostgresHubStore({pool});
+			store = new PostgresHubStore({pool, semanticOperationRegistry: getSemanticRegistry()});
 			await store.pCheckHealth();
 		}
 	});
@@ -124,7 +161,7 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 	});
 
 	beforeEach(async () => {
-		if (!isPostgres) store = new MemoryHubStore();
+		if (!isPostgres) store = new MemoryHubStore({semanticOperationRegistry: getSemanticRegistry()});
 		ctx = {};
 		ctx.owner = await pCreateAccount("Owner");
 		ctx.coDm = await pCreateAccount("Co-DM");
@@ -137,6 +174,64 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 
 	const FORBIDDEN = {code: "FORBIDDEN", status: 403};
 	const NOT_FOUND = {code: "CAMPAIGN_NOT_FOUND", status: 404};
+	const OPERATION_FORBIDDEN = {code: "OPERATION_FORBIDDEN", status: 403};
+	const ACTION_NOT_FOUND = {code: "ACTION_NOT_FOUND", status: 404};
+
+	// Semantic commands bind the command id to the idempotency key and hash the full request body.
+	function getSemanticIdempotency (request) {
+		return {key: request.commandId, requestHash: crypto.createHash("sha256").update(JSON.stringify(request)).digest("hex")};
+	}
+
+	function getStructuredCreate (actor, request) {
+		const input = {commandId: crypto.randomUUID(), ...request};
+		return () => store.pCreateStructuredAction({
+			accountId: actor.id,
+			sessionId: actor.sessionId,
+			campaignId: ctx.campaign.id,
+			...input,
+			idempotencyKey: getSemanticIdempotency(input),
+		});
+	}
+
+	function getStructuredResolve (actor, {actionId, decision}) {
+		const request = {commandId: crypto.randomUUID(), operationId: actionId, decision};
+		return () => store.pResolveStructuredAction({
+			accountId: actor.id,
+			sessionId: actor.sessionId,
+			campaignId: ctx.campaign.id,
+			commandId: request.commandId,
+			actionId,
+			decision,
+			idempotencyKey: getSemanticIdempotency(request),
+		});
+	}
+
+	// ctx.player proposes a no-cost heal from their own character to a second player's character.
+	async function pCreateSemanticCharacter (account, data) {
+		return (await store.pCreateCharacter({
+			accountId: account.id,
+			campaignId: ctx.campaign.id,
+			data,
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: key("semantic-character"),
+		})).character;
+	}
+
+	async function pSetupPeerProposal () {
+		const targetOwner = ctx.outsider;
+		const targetMembership = await pJoin(targetOwner);
+		const source = await pCreateSemanticCharacter(ctx.player, getSemanticCharacterData({name: "Source", features: [{name: "Steadying Word", source: "PHB"}]}));
+		const target = await pCreateSemanticCharacter(targetOwner, getSemanticCharacterData({name: "Target"}));
+		const fnPropose = getStructuredCreate(ctx.player, {
+			sourceCharacterId: source.id,
+			sourceEntity: PEER_SOURCE_ENTITY,
+			effectTemplateId: PEER_EFFECT_TEMPLATE_ID,
+			choice: {amount: 3},
+			targetRef: target.targetRef,
+		});
+		return {targetOwner, targetMembership, source, target, fnPropose};
+	}
 
 	test("pCreateInvite does not recover the invite token for a demoted co-DM", async () => {
 		const tokenHash = crypto.randomBytes(32).toString("hex");
@@ -440,5 +535,100 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 			expect({method, replay: getOutcome(await store[method](input))}).toEqual({method, replay: getOutcome(originals[index])});
 		}
 		await pExpectError(store.pGrantXp({accountId: ctx.coDm.id, campaignId: ctx.campaign.id, characterId: character.id, amount: 10, idempotencyKey: key("archived-new-xp")}), NOT_FOUND);
+	});
+
+	test("pCreateStructuredAction direct-operation replay is denied to a demoted, then removed, co-DM", async () => {
+		const target = await pCreateSemanticCharacter(ctx.player, getSemanticCharacterData({name: "Target"}));
+		const fnCommand = getStructuredCreate(ctx.coDm, {
+			targetCharacterId: target.id,
+			operation: {kind: "hp.heal", version: 1, arguments: {amount: 2}},
+		});
+		const original = await pExpectReplayDeniedAfter({
+			fnCommand,
+			pRevoke: () => pChangeRole(ctx.coDmMembership, "player"),
+			denial: OPERATION_FORBIDDEN,
+		});
+		expect(original.operation).toMatchObject({status: "applied"});
+		await pRemove(ctx.coDmMembership);
+		await pExpectError(fnCommand(), NOT_FOUND);
+	});
+
+	test("pCreateStructuredAction peer-proposal replay is denied to a proposer demoted to spectator, then removed", async () => {
+		const {fnPropose} = await pSetupPeerProposal();
+		const original = await pExpectReplayDeniedAfter({
+			fnCommand: fnPropose,
+			pRevoke: () => pChangeRole(ctx.playerMembership, "spectator"),
+			denial: OPERATION_FORBIDDEN,
+		});
+		expect(original.operation).toMatchObject({status: "proposed"});
+		await pRemove(ctx.playerMembership);
+		await pExpectError(fnPropose(), NOT_FOUND);
+	});
+
+	test("pResolveStructuredAction reject replay is denied to a removed target owner", async () => {
+		const {targetOwner, targetMembership, fnPropose} = await pSetupPeerProposal();
+		const {operation} = await fnPropose();
+		const original = await pExpectReplayDeniedAfter({
+			fnCommand: getStructuredResolve(targetOwner, {actionId: operation.operationId, decision: "reject"}),
+			pRevoke: () => pRemove(targetMembership),
+			denial: ACTION_NOT_FOUND,
+		});
+		expect(original.operation).toMatchObject({operationId: operation.operationId, status: "rejected"});
+	});
+
+	test("pResolveStructuredAction accept replay is denied once the target owner no longer holds the player role", async () => {
+		const {targetOwner, targetMembership, fnPropose} = await pSetupPeerProposal();
+		const {operation} = await fnPropose();
+		const original = await pExpectReplayDeniedAfter({
+			fnCommand: getStructuredResolve(targetOwner, {actionId: operation.operationId, decision: "accept"}),
+			pRevoke: () => pChangeRole(targetMembership, "co_dm"),
+			denial: OPERATION_FORBIDDEN,
+		});
+		expect(original.operation).toMatchObject({operationId: operation.operationId, status: "applied"});
+	});
+
+	test("pResolveStructuredAction cancel replay is denied to a co-DM who lost the DM role", async () => {
+		const {fnPropose} = await pSetupPeerProposal();
+		const {operation} = await fnPropose();
+		const fnCommand = getStructuredResolve(ctx.coDm, {actionId: operation.operationId, decision: "cancel"});
+		const original = await pExpectReplayDeniedAfter({
+			fnCommand,
+			pRevoke: () => pChangeRole(ctx.coDmMembership, "player"),
+			denial: ACTION_NOT_FOUND,
+		});
+		expect(original.operation).toMatchObject({operationId: operation.operationId, status: "cancelled"});
+		await pRemove(ctx.coDmMembership);
+		await pExpectError(fnCommand(), ACTION_NOT_FOUND);
+	});
+
+	test("pResolveStructuredAction replay by a still-authorized proposer keeps the historical outcome", async () => {
+		const {fnPropose} = await pSetupPeerProposal();
+		const {operation} = await fnPropose();
+		const fnCommand = getStructuredResolve(ctx.player, {actionId: operation.operationId, decision: "cancel"});
+		const original = await fnCommand();
+		// Archive keeps still-seated actors' exact replays, as for every other campaign-scoped command.
+		await store.pArchiveCampaign({accountId: ctx.owner.id, campaignId: ctx.campaign.id, idempotencyKey: key("archive-semantic")});
+		expect(getWire(await fnCommand())).toEqual(getWire(original));
+	});
+
+	test("pRemoveMember fresh path uses the same 404/403 split for an unseated or demoted manager", async () => {
+		const bystander = await pJoin(ctx.outsider);
+		const fnRemove = () => store.pRemoveMember({
+			accountId: ctx.coDm.id,
+			campaignId: ctx.campaign.id,
+			membershipId: bystander.id,
+			idempotencyKey: key("fresh-remove"),
+		});
+		await pChangeRole(ctx.coDmMembership, "player");
+		await pExpectError(fnRemove(), FORBIDDEN);
+		await pRemove(ctx.coDmMembership);
+		await pExpectError(fnRemove(), NOT_FOUND);
+		const outsiderRemoval = store.pRemoveMember({
+			accountId: (await pCreateAccount("Stranger")).id,
+			campaignId: ctx.campaign.id,
+			membershipId: bystander.id,
+			idempotencyKey: key("stranger-remove"),
+		});
+		await pExpectError(outsiderRemoval, NOT_FOUND);
 	});
 });
