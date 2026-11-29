@@ -7,7 +7,9 @@ import path from "node:path";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR} from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {
+	COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS,
 	NAMED_MODIFIER_OPERATION_KINDS,
+	R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
 	makeRulesPolicyHistory,
@@ -660,7 +662,7 @@ function runRecoveryFallbackGate ({
 		git(["config", "user.email", "recovery-gate@example.invalid"]);
 		const fallbackProtocol = fallback?.protocol ?? candidateProtocol;
 		const fallbackMigration = fallback?.migration ?? candidateMigration;
-		writeRecoverySourceDeclarations(repo, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallback?.kinds});
+		writeRecoverySourceDeclarations(repo, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallback?.kinds, ...fallback?.declarations});
 		git(["add", "-A"]);
 		git(["commit", "-q", "-m", "qualified fallback source"]);
 		const source = {sha: git(["rev-parse", "HEAD"]), treeSha: git(["rev-parse", "HEAD^{tree}"]), tagName: "hub-fallback-gate"};
@@ -2180,6 +2182,25 @@ describe("Campaign Hub deliberate release automation", () => {
 			});
 			expect(result.state).toMatch(/^recovery_fallback_descriptor_sha256\t[0-9a-f]{64}$/m);
 			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+		});
+
+		it("passes all sixteen frozen r18 kinds, in source order, from a counter-pack-shaped fallback C", () => {
+			const kinds = R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS;
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				candidateKinds: kinds,
+				fallback: {
+					kinds,
+					declarations: {semanticDeclarationsAfterKinds: COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS},
+					contract: makeProtocol7RecoveryContract({operationKinds: kinds}),
+				},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stderr).not.toMatch(/named-modifier/i);
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv).namedModifierOperationKinds).toEqual([...kinds]);
 		});
 
 		it("isolates instead of starting fallback C when history falls outside C's descriptor", () => {

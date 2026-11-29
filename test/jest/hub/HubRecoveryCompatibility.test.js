@@ -12,6 +12,7 @@ import {createSemanticOperationRegistry} from "../../../server/src/semantic-oper
 import {
 	COUNTER_PACK_OPERATION_KINDS,
 	FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH,
+	R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS,
 	getEffectTemplateIds,
 	makeFallbackCSourceTemplateContracts,
 	makeRecoveryContract,
@@ -22,7 +23,7 @@ const FALLBACK_B_CONTRACTS = makeRecoveryContract().sourceTemplateContracts;
 const FALLBACK_C = {
 	descriptorVersion: 2,
 	sourceTemplateContracts: makeFallbackCSourceTemplateContracts(),
-	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
+	namedModifierOperationKinds: [...new Set([...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS])],
 	rulesCatalogVersions: [1, 2],
 	legacyPeerTargetingKey: true,
 };
@@ -74,6 +75,16 @@ describe("Campaign Hub recovery compatibility fallback descriptor", () => {
 		expect(normalized).toEqual(FALLBACK_C);
 		expect(normalized).not.toBe(FALLBACK_C);
 		expect(Object.isFrozen(normalized.sourceTemplateContracts[25].targetCount)).toBe(true);
+	});
+
+	it("accepts the frozen r18 sixteen-kind list, including the underscored kinds, and keeps its order", () => {
+		const normalized = normalizeRecoveryFallbackDescriptor({...FALLBACK_C, namedModifierOperationKinds: [...R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS]});
+		expect(normalized.namedModifierOperationKinds).toEqual([...R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS]);
+		expect(normalized.namedModifierOperationKinds).toContain("death_save.set");
+		expect(() => normalizeRecoveryFallbackDescriptor({
+			...FALLBACK_C,
+			namedModifierOperationKinds: [...R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS, "death_save.set"],
+		})).toThrow(RecoveryFallbackDescriptorError);
 	});
 
 	it("keeps a version-1 descriptor at fallback B's source templates", () => {
