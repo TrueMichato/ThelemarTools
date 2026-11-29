@@ -388,6 +388,37 @@ describe("campaign hub first migration contract", () => {
 		expect(namedModifierOperationsSql).not.toMatch(/\b(?:UPDATE|DELETE|INSERT INTO|GRANT|REVOKE)\b/);
 	});
 
+	it("freezes the r18 counter pack as exact v2 argument shapes in 0016", () => {
+		const counterKinds = [
+			"hp.temp_set",
+			"inspiration.set",
+			"exhaustion.adjust",
+			"resource.spend",
+			"resource.restore",
+			"pact_slot.spend",
+			"pact_slot.restore",
+			"hit_dice.spend",
+			"hit_dice.restore",
+			"death_save.set",
+		];
+		expect(SEMANTIC_MODIFIER_OPERATION_KINDS.slice(-counterKinds.length)).toEqual(counterKinds);
+		const getBranch = kind => {
+			const start = namedModifierOperationsSql.indexOf(`WHEN '${kind}' THEN`);
+			expect(start).toBeGreaterThan(-1);
+			const next = namedModifierOperationsSql.slice(start + 1).search(/WHEN '[a-z_]+\.[a-z_]+' THEN|ELSE false/);
+			return namedModifierOperationsSql.slice(start, start + 1 + next);
+		};
+		for (const kind of counterKinds) {
+			const branch = getBranch(kind);
+			expect(branch).toContain("jsonb_typeof(arguments) = 'object'");
+			expect(branch).toMatch(/AND arguments - ARRAY\[[^\]]+\]::text\[\] = '\{\}'::jsonb/);
+		}
+		expect(getBranch("hit_dice.spend")).toContain("'d6', 'd8', 'd10', 'd12'");
+		expect(getBranch("resource.spend")).toContain("'feature_use', 'item_charge'");
+		expect(getBranch("inspiration.set")).toContain("jsonb_typeof(arguments->'value') = 'boolean'");
+		expect(namedModifierOperationsSql).toContain("ADD CONSTRAINT semantic_operations_version_contract_check");
+	});
+
 	it("classifies every immutable migration for release rollback compatibility", () => {
 		expect(Object.keys(migrationPolicy.migrations).sort()).toEqual(migrationVersions);
 		expect(migrationPolicy.migrations["0007"]).toMatchObject({
