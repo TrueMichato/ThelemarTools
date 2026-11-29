@@ -384,9 +384,13 @@ governed; `attack` (legacy `isAttack: true`), `deathSave` and `table` (a d20
 used as a random table/threshold roll, e.g. staff last charge, variant Wild
 Magic surge) are excluded, each tagged with its reason at the call site. An
 unknown class throws. Paths that roll their own die (concentration modal, Play
-Mode `_rollConcentrationSave`, `_pResolveStateEndSave`) call the module directly
+Mode `_rollConcentrationSave`, `_pResolveStateEndSave`, companion stat-block
+saves in `_showCompanionStatBlock` (save), `_rollCompanionSkillCheck` (skill),
+`_rollCompanionInitiative` (initiative)) call the module directly
 via `_getCritAdjustment(keptFace, rollClass)` so they keep their own advantage
-logic without the conditional-modifier prompt. Non-page modules call
+logic without the conditional-modifier prompt. Companion attack rolls
+(`_rollCompanionAttack`, `_showCompanionAttackOptions`) are tagged `attack` and
+get no ±5. Non-page modules call
 `getCritAdjustment` with `state.isTgttSubruleEffective(...)`: the Combat tab
 "Conc. Save" button (`#charsheet-combat-conc-save`, concentration, first roll
 and its Focused Spell reroll), scroll Arcana check
