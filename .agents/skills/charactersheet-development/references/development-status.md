@@ -106,7 +106,7 @@ Three automatic migrations run during `loadFromJson()`:
 
 1. **`_migrateFeatures()`**: Infers `featureType` (Class/Race/Background) for old saves that didn't store it
 2. **`_migrateModifiers()`**: Re-parses feature text to extract `proficiencyBonus` flags for pre-parser saves
-3. **`_migrateSpells()`**: Fixes `concentration` boolean based on spell name+source. **Critical**: Blade Ward is concentration in XPHB but NOT in PHB 2014 — migration matches BOTH name AND source to avoid incorrect conversions
+3. **`_migrateSpells()`**: Re-derives `concentration`/`ritual` from the injected spell catalog (`_sweepEnrichStoredSpells`) on a trusted, edition-exact match — never from a name list (e.g. Searing Smite/Blade Ward differ between PHB and XPHB). Homebrew/unmatched entries, or any entry when no catalog is injected, keep their stored flags
 
 When adding new state fields, always provide defaults in the load path so old saves don't break.
 
