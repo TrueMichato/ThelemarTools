@@ -106,7 +106,7 @@ describe("ADR 0021 stash withdrawal API surface", () => {
 	])("advertises the capability separately from campaign opt-in only when the server supports it (%j)", async (config, isAdvertised) => {
 		await pCreateApp(config);
 		const meta = (await app.inject({method: "GET", url: "/api/meta"})).json();
-		expect(meta.protocolVersion).toBe("6");
+		expect(meta.protocolVersion).toBe("7");
 		expect(meta.capabilities.includes(HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW)).toBe(isAdvertised);
 		const session = await pSignIn(IDENTITIES.dm);
 		expect(session.capabilities.includes(HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW)).toBe(isAdvertised);
