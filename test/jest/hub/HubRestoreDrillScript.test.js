@@ -229,19 +229,24 @@ describe("Campaign Hub restore-drill operator script", () => {
 			expect(hm).toBeLessThan(to);
 		}
 	});
-	it("defaults to the reviewed r15.2 registry target (r15 preserved) and fails closed while its image IDs are unpinned", () => {
+	it("defaults to the reviewed r15.2 registry target with its exact image pins and preserved r15 rollback images", () => {
 		expect(registry.defaultTarget).toBe(R15_2);
 		expect(runScript([]).stdout).toContain(R15_2);
-		for (const phase of ["target", "preflight"]) {
-			const result = runScript([phase]);
-			expect(result.status).toBe(1);
-			expect(result.stderr).toContain(`STOP: Restore drill target ${R15_2} has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.`);
-			expect(result.isDockerCalled).toBe(false);
-			expect(result.homeEntries).toEqual([]);
-		}
 		const target = runScript(["target"]);
+		expect(target.status).toBe(0);
 		expect(target.stdout).toContain("source d60b1a9a03d71c47306c06934e8e9d501ea92006, protocol 6, migrations 0001..0014");
-		expect(target.stdout).toContain(`previous release ${R15} (0978db25405fc26512ec5b785cd6a5bd5e5a5e61)`);
+		expect(target.stdout).toContain("ok   BFF image sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7; static image sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad");
+		expect(target.stdout).toContain(`ok   previous release ${R15} (0978db25405fc26512ec5b785cd6a5bd5e5a5e61): BFF sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880, static sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2`);
+		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
+		expect(target.isDockerCalled).toBe(false);
+		expect(target.homeEntries).toEqual([]);
+
+		// An environment value may only restate a reviewed pin, never replace it.
+		const contradicted = runScript(["preflight"], {EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		expect(contradicted.status).toBe(1);
+		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
+		expect(contradicted.isDockerCalled).toBe(false);
+		expect(contradicted.homeEntries).toEqual([]);
 	});
 
 	it("keeps the pinned r14b target selectable with its exact image pins and preserved r13 rollback images", () => {
@@ -253,13 +258,6 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
 		expect(target.isDockerCalled).toBe(false);
 		expect(target.homeEntries).toEqual([]);
-
-		// An environment value may only restate a reviewed pin, never replace it.
-		const contradicted = runScript(["preflight"], {RESTORE_DRILL_TARGET: R14B, EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
-		expect(contradicted.status).toBe(1);
-		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
-		expect(contradicted.isDockerCalled).toBe(false);
-		expect(contradicted.homeEntries).toEqual([]);
 	});
 
 	it("never accepts the undeployed r15.1 or r14 tags as drill targets", () => {

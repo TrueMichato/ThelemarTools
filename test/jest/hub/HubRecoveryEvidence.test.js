@@ -34,6 +34,11 @@ const R15_TAG = "hub-staging-2026-11-28-r15";
 const R15_SOURCE_SHA = "0978db25405fc26512ec5b785cd6a5bd5e5a5e61";
 const R15_2_TAG = "hub-staging-2026-11-29-r15.2";
 const R15_2_SOURCE_SHA = "d60b1a9a03d71c47306c06934e8e9d501ea92006";
+// The reviewed host-captured r15.2 images and the r15 images release.sh preserved for its rollback.
+const R15_2_BFF_IMAGE_ID = "sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7";
+const R15_2_STATIC_IMAGE_ID = "sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad";
+const R15_BFF_IMAGE_ID = "sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880";
+const R15_STATIC_IMAGE_ID = "sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2";
 // The reviewed host-captured r14b images and the r13 images release.sh preserved for its rollback.
 const R14B_BFF_IMAGE_ID = "sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940";
 const R14B_STATIC_IMAGE_ID = "sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3";
@@ -709,10 +714,16 @@ describe("Campaign Hub recovery evidence", () => {
 			now,
 			registry: getPinnedDrillRegistry({bff: drill.images.bff, static: null}),
 		})).toThrow("Restore drill target hub-staging-2026-11-29-r15.2 has no reviewed static image ID pin");
-		// The reviewed r15.2 pins are not landed yet, so the reviewed registry refuses every r15.2 drill.
-		expect(() => validateCompletedRestoreDrill({evidence: drill, now})).toThrow(
-			"Restore drill target hub-staging-2026-11-29-r15.2 has no reviewed BFF image ID pin",
-		);
+		// The reviewed registry accepts only the exact host-captured r15.2 images.
+		expect(() => validateCompletedRestoreDrill({evidence: drill, now})).toThrow(/exact r15\.2 BFF image/);
+		expect(() => validateCompletedRestoreDrill({
+			evidence: {...drill, images: {...drill.images, bff: R15_2_BFF_IMAGE_ID}},
+			now,
+		})).toThrow(/exact r15\.2 static image/);
+		expect(validateCompletedRestoreDrill({
+			evidence: {...drill, images: {...drill.images, bff: R15_2_BFF_IMAGE_ID, static: R15_2_STATIC_IMAGE_ID}},
+			now,
+		}).releaseTag).toBe(R15_2_TAG);
 		// The reviewed registry accepts only the exact host-captured r14b images for an r14b drill.
 		const r14b = getDrillEvidence(R14B_TAG);
 		expect(() => validateCompletedRestoreDrill({evidence: r14b, now})).toThrow(/exact r14b BFF image/);
@@ -764,8 +775,6 @@ describe("Campaign Hub recovery evidence", () => {
 
 	it("refuses to capture a baseline for an unpinned or unknown target before querying the database", () => {
 		for (const [target, args, message] of [
-			[null, [], /hub-staging-2026-11-29-r15\.2 has no reviewed BFF image ID pin/],
-			[R15_2_TAG, [], /hub-staging-2026-11-29-r15\.2 has no reviewed BFF image ID pin/],
 			[R13_TAG, [], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
 			[null, ["--target", R13_TAG], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
 			[R15_2_TAG, ["--target", R13_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
@@ -791,8 +800,14 @@ describe("Campaign Hub recovery evidence", () => {
 		}
 	});
 
-	it("resolves the pinned r14b target for a baseline and only then queries the database", () => {
-		for (const [target, args] of [[R14B_TAG, []], [null, ["--target", R14B_TAG]]]) {
+	it("resolves the pinned r15.2 default and r14b targets for a baseline and only then queries the database", () => {
+		for (const [target, args] of [
+			[null, []],
+			[R15_2_TAG, []],
+			[null, ["--target", R15_2_TAG]],
+			[R14B_TAG, []],
+			[null, ["--target", R14B_TAG]],
+		]) {
 			const result = spawnSync("node", [restoreBaseline, "before", ...args], {
 				encoding: "utf8",
 				env: getBaselineEnv({
@@ -814,8 +829,7 @@ describe("Campaign Hub restore drill target registry", () => {
 		expect(LEGACY_RESTORE_DRILL_TARGET).toBe(R11F_TAG);
 		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG, R14B_TAG, R15_2_TAG]);
 		expect(getRestoreDrillTarget(R11F_TAG).migrationLedgerSha256).toBe(R11F_MIGRATION_LEDGER_SHA256);
-		// The r15.2 image IDs and the preserved r15 images are host-only facts not captured yet: every consumer
-		// fails closed on this target until a reviewed pin commit lands them.
+		// The reviewed host-captured r15.2 images and the r15 images release.sh preserved for its rollback.
 		expect(getRestoreDrillTarget(R15_2_TAG)).toMatchObject({
 			label: "r15.2",
 			releaseSourceSha: R15_2_SOURCE_SHA,
@@ -823,14 +837,14 @@ describe("Campaign Hub restore drill target registry", () => {
 			requiredMigrationVersion: "0014",
 			appliedMigrationVersions: MIGRATION_VERSIONS_0014,
 			migrationLedgerSha256: getRestoreDrillTarget(R14B_TAG).migrationLedgerSha256,
-			bffImageId: null,
-			staticImageId: null,
+			bffImageId: R15_2_BFF_IMAGE_ID,
+			staticImageId: R15_2_STATIC_IMAGE_ID,
 			previousRelease: {
 				releaseTag: R15_TAG,
 				label: "r15",
 				releaseSourceSha: R15_SOURCE_SHA,
-				bffImageId: null,
-				staticImageId: null,
+				bffImageId: R15_BFF_IMAGE_ID,
+				staticImageId: R15_STATIC_IMAGE_ID,
 			},
 		});
 		// The previous default r14b stays selectable with its reviewed pins.
@@ -1099,7 +1113,7 @@ describe("Campaign Hub restore-drill finalizer-input assembler", () => {
 			[state => {
 				state.registryText = fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8");
 				state.vars.TARGET_REGISTRY_SHA256 = crypto.createHash("sha256").update(state.registryText).digest("hex");
-			}, `restore drill target ${R15_2_TAG} has no reviewed bffImageId pin`],
+			}, "drill BFF/static images are not the target's reviewed pins"],
 		];
 		for (const [mutate, message] of cases) {
 			const state = getDrillState();

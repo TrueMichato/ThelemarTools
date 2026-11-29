@@ -245,7 +245,7 @@ with open(path, encoding="utf-8") as handle:
 base = next(t for t in registry["targets"] if t["releaseTag"] == base_tag)
 target = json.loads(json.dumps(base))
 target.update({"releaseTag": tag, "label": label, "bffImageId": bff, "staticImageId": static})
-# The copied r15 pins (once reviewed) name host-only images; pin the locally built preserved r15 pair instead.
+# The copied r15 pins name host-only images; pin the locally built preserved r15 pair instead.
 target["previousRelease"].update({"bffImageId": prior_bff, "staticImageId": prior_static})
 registry["targets"].append(target)
 with open(path, "w", encoding="utf-8") as handle:
