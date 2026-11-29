@@ -491,3 +491,107 @@ describe("Gambler Extra Luck recomputes the adjustment from the new natural face
 		expect(page._formatD20Breakdown(rollResult, 0)).toBe(breakdown);
 	});
 });
+
+/**
+ * The Combat tab "Conc. Save" button (`#charsheet-combat-conc-save`, wired in
+ * `CharacterSheetCombat#_initQuickStateButtons`) rolls its own concentration d20 and carries its
+ * own Focused Spell reroll; both are governed concentration rolls.
+ */
+function makeCombatConcSaveHarness (state, faces) {
+	const handlers = {};
+	const elMap = {};
+	const stubEl = id => ({
+		style: {},
+		_onclick: null,
+		get onclick () { return this._onclick; },
+		set onclick (fn) { this._onclick = fn; if (id) handlers[id] = fn; },
+		addEventListener: jest.fn(),
+		setAttribute: jest.fn(),
+		getAttribute: jest.fn(),
+		classList: {add: jest.fn(), remove: jest.fn(), toggle: jest.fn(), contains: jest.fn()},
+		querySelector: jest.fn(() => null),
+		querySelectorAll: jest.fn(() => []),
+		innerHTML: "",
+		firstChild: {attributes: []},
+	});
+	globalThis.document = {
+		getElementById: jest.fn(id => (elMap[id] ??= stubEl(id))),
+		createElement: jest.fn(() => stubEl()),
+	};
+	jest.spyOn(globalThis.InputUiUtil, "pGetUserString").mockResolvedValue("20");
+
+	const rolls = [...faces];
+	const combat = Object.create(globalThis.CharacterSheetCombat.prototype);
+	combat._state = state;
+	combat._page = {
+		rollDice: jest.fn(() => {
+			if (!rolls.length) throw new Error("Unexpected extra d20");
+			return rolls.shift();
+		}),
+		getHoverLink: jest.fn((_page, name) => name),
+		_renderActiveStates: jest.fn(),
+		_saveCurrentCharacter: jest.fn(),
+		_renderCharacter: jest.fn(),
+	};
+	combat.renderCombatStates = jest.fn();
+	combat._updateQuickButtonStates = jest.fn();
+	combat._initQuickStateButtons();
+	return {combat, pClickConcSave: () => handlers["charsheet-combat-conc-save"]()};
+}
+
+const lastToast = () => globalThis.JqueryUtil.doToast.mock.calls.at(-1)[0];
+const combatToastTotal = content => Number(/ = (-?\d+)\. /.exec(content)[1]);
+
+describe("Combat tab concentration save (#charsheet-combat-conc-save)", () => {
+	it.each(CASES.map(c => [caseName(c), c]))("%s", async (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const state = new CharacterSheetState();
+		scenario.apply(state);
+		state.setConcentration("Bless", 1);
+		jest.spyOn(state, "makeConcentrationCheck").mockReturnValue({dc: 10, bonus: face.bonus, advantage: face.advantage, sources: []});
+		jest.spyOn(state, "canUseFocusedConcentrationReroll").mockReturnValue(false);
+		const breakSpy = jest.spyOn(state, "breakConcentration");
+		const {pClickConcSave} = makeCombatConcSaveHarness(state, face.faces);
+
+		await pClickConcSave();
+
+		const {type, content} = lastToast();
+		const expected = expectedTotal(testCase);
+		expect(combatToastTotal(content)).toBe(expected);
+		expect(type).toBe(expected >= 10 ? "success" : "danger");
+		expect(breakSpy).toHaveBeenCalledTimes(expected >= 10 ? 0 : 1);
+		expectCritText(testCase, content);
+	});
+
+	/** First roll always fails DC 10; the Focused Spell reroll decides. */
+	const REROLL_CASES = [
+		{name: "single die rerolled into a natural 20", advantage: false, faces: [2, 20], bonus: -12, kept: 20, adjustment: 5},
+		{name: "single die rerolled into a natural 1", advantage: false, faces: [2, 1], bonus: 7, kept: 1, adjustment: -5},
+		{name: "advantage (2, 3): the lower die rerolls into a 20 and is kept", advantage: true, faces: [2, 3, 20], bonus: -12, kept: 20, adjustment: 5},
+		{name: "advantage (3, 2): a new 1 on the lower die is not kept", advantage: true, faces: [3, 2, 1], bonus: 0, kept: 3, adjustment: 0},
+		{name: "a non-crit reroll is untouched", advantage: false, faces: [2, 11], bonus: 0, kept: 11, adjustment: 0},
+	];
+	const REROLL_MATRIX = SETTING_SCENARIOS.flatMap(scenario => REROLL_CASES.map(face => ({scenario, face})));
+
+	it.each(REROLL_MATRIX.map(c => [`Focused Spell reroll — ${caseName(c)}`, c]))("%s", async (_name, {scenario, face}) => {
+		const state = new CharacterSheetState();
+		scenario.apply(state);
+		state.setConcentration("Bless", 1);
+		jest.spyOn(state, "makeConcentrationCheck").mockReturnValue({dc: 10, bonus: face.bonus, advantage: face.advantage, sources: []});
+		jest.spyOn(state, "canUseFocusedConcentrationReroll").mockReturnValue(true);
+		const rerollSpy = jest.spyOn(state, "useFocusedConcentrationReroll").mockReturnValue(true);
+		const breakSpy = jest.spyOn(state, "breakConcentration");
+		const {pClickConcSave} = makeCombatConcSaveHarness(state, face.faces);
+
+		await pClickConcSave();
+
+		const {type, content} = lastToast();
+		const expected = face.kept + face.bonus + (scenario.isActive ? face.adjustment : 0);
+		expect(rerollSpy).toHaveBeenCalledTimes(1);
+		expect(content).toContain("Focused Spell rerolled");
+		expect(combatToastTotal(content)).toBe(expected);
+		expect(type).toBe(expected >= 10 ? "success" : "danger");
+		expect(breakSpy).toHaveBeenCalledTimes(expected >= 10 ? 0 : 1);
+		expectCritText({scenario, face}, content);
+	});
+});
