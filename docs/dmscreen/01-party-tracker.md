@@ -121,7 +121,7 @@ Settings are accessed via the gear icon button, which opens a positioned dropdow
 | Encumbrance Tiers | `thelemar_encumbranceTiers` | `true` | House extension: encumbered at ⅓ and heavily encumbered at ⅔ of capacity. TGTT itself defines no tiers |
 | Jump Distances | `thelemar_jumping` | `true` | Athletics-based jump instead of STR-based |
 | Linguistics Bonus | `thelemar_linguisticsBonus` | `true` | +1 per non-Common language to Linguistics |
-| Critical Rolls | `thelemar_criticalRolls` | `true` | Nat 1: −5 effective, Nat 20: +5 effective |
+| Critical Rolls | `thelemar_criticalRolls` | `true` | Kept Nat 1: −5 effective, Nat 20: +5 effective (shared `js/rules/rules-critical-rolls.js`, see [DC calculator](03-dc-calculator.md)) |
 | Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10), `"2024"` (max 6), `"standard"` (2014, max 6) |
 
 TGTT sub-toggles are only visible when the master `enableTgtt` toggle is on. Changing any setting triggers `_refreshAll()` which re-renders the entire panel.

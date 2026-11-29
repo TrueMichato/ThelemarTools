@@ -73,7 +73,7 @@ Both clamped to [5%, 95%].
 
 ### TGTT Critical Roll Rules
 
-When `enableTgtt` and `thelemar_criticalRolls` are both enabled, probability is calculated face-by-face using `_calcFaceByFace(dc, bonus, mode)`:
+When `enableTgtt` and `thelemar_criticalRolls` are both enabled (`isTgttSubruleEffective(settings, "thelemar_criticalRolls")`), probability is calculated face-by-face using `_calcFaceByFace(dc, bonus, mode)`. It uses the shared transformer in `js/rules/rules-critical-rolls.js` (`resolveKeptFace` then `getCritAdjustment`, class `skill` or `save`), the same code the Character Sheet's `_rollD20` uses, so the percentages match what the sheet rolls; `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` proves it by brute force ([ADR 0024](../hub/adr/0024-critical-roll-authority.md)):
 
 | d20 Face | Effective Total |
 |----------|----------------|
@@ -81,7 +81,7 @@ When `enableTgtt` and `thelemar_criticalRolls` are both enabled, probability is 
 | Nat 20 | `20 + 5 + bonus = bonus + 25` |
 | Others | `face + bonus` |
 
-The function iterates all faces (or all 400 face pairs for advantage/disadvantage) and counts how many meet or exceed the DC, returning `successes / total`.
+The function iterates all faces (or all 400 face pairs for advantage/disadvantage, where the ±5 follows the kept face) and counts how many meet or exceed the DC, returning `successes / total`.
 
 **Key difference**: No 5%/95% floor/ceiling. Under TGTT rules, 0% and 100% are possible.
 

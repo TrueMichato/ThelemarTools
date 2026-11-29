@@ -135,7 +135,10 @@ disadvantage: pNormal²
 ### Probability (TGTT Critical Rolls)
 
 Face-by-face: Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. No 5%/95% clamp.
-Advantage: iterate 400 pairs, take max face. Disadvantage: take min face.
+Advantage: iterate 400 pairs, take max face. Disadvantage: take min face. The ±5 follows the kept face.
+`_calcFaceByFace` delegates to `js/rules/rules-critical-rolls.js` (`resolveKeptFace` / `getCritAdjustment`,
+class `skill` or `save`) — the same transformer the Sheet's `_rollD20` uses. Never re-inline the ±5; parity is
+pinned by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (ADR 0024).
 
 ### Group Check DP
 

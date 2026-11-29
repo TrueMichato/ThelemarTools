@@ -371,8 +371,22 @@ declarative `deathSave:advantage` named modifier). Separately,
 (18 for Champion) widen the natural-20-only "regain 1 HP and stabilize" rule
 to any roll `>= natRange` — PHB/pre-18 characters keep the strict
 natural-20-only behavior via the `natRange` default of `20`. Thelemar's
-generic crit-roll homebrew is suppressed on death-save rolls (`isAttack: true`)
-since death saves already hardcode their own nat-1/nat-20(+widened) cases.
+generic crit-roll homebrew is suppressed on death-save rolls
+(`rollClass: CRIT_ROLL_CLASS.deathSave`) since death saves already hardcode
+their own nat-1/nat-20(+widened) cases.
+
+### TGTT Critical Rolls (roll classes)
+
+`js/rules/rules-critical-rolls.js` is the single source of the TGTT ±5 (ADR 0024
+tier 1). `_rollD20({rollClass})` tags every d20: `abilityCheck`, `save`, `skill`,
+`tool`, `initiative`, `concentration`, `endOfStateSave`, `generic` (default) are
+governed; `attack` (legacy `isAttack: true`) and `deathSave` are excluded. An
+unknown class throws. Paths that roll their own die (concentration modal, Play
+Mode `_rollConcentrationSave`, `_pResolveStateEndSave`) call the module directly
+via `_getCritAdjustment(keptFace, rollClass)` so they keep their own advantage
+logic without the conditional-modifier prompt. Breakdown text always comes from
+`formatCritBreakdown()` (`" + 5 [Nat 20]"` / `" - 5 [Nat 1]"`). The Sheet gate is
+`state.isTgttSubruleEffective("thelemar_criticalRolls")` at the call site.
 
 
 
