@@ -10,6 +10,7 @@ import {
 	NAMED_MODIFIER_OPERATION_KINDS,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
+	makeRulesPolicyHistory,
 	writeQualifiedFallback,
 	writeRecoverySourceDeclarations,
 } from "./release-recovery-fixtures.js";
@@ -916,13 +917,19 @@ describe("Campaign Hub deliberate release automation", () => {
 		expect(preflight).toContain("assert_no_campaign_rules_policy_ambient_override");
 	});
 
-	it("starts the qualified fallback with the campaign rules-policy switch pinned off", () => {
+	it("pins the campaign rules-policy switch off for a fallback without a qualified switch contract", () => {
 		const source = fs.readFileSync(releaseScript, "utf8");
-		const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"));
-		expect(recovery.indexOf("pin_qualified_fallback_rules_policy_off"))
-			.toBeGreaterThan(-1);
-		expect(recovery.indexOf("pin_qualified_fallback_rules_policy_off"))
-			.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+		const decision = source.slice(source.indexOf("apply_qualified_fallback_switches ()"), source.indexOf("previous_application_is_pre_0011 ()"));
+		expect(decision).toContain("pin_qualified_fallback_rules_policy_off");
+
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_CAMPAIGN_RULES_POLICY_ENABLED=true",
+			"pin_qualified_fallback_rules_policy_off",
+			"printf '%s' \"$HUB_CAMPAIGN_RULES_POLICY_ENABLED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("false");
 	});
 
 	it("rejects an ambient party-stash self-service withdraw switch before Compose can override .env.hub", () => {
@@ -939,13 +946,10 @@ describe("Campaign Hub deliberate release automation", () => {
 		expect(preflight).toContain("assert_no_party_stash_self_service_withdraw_ambient_override");
 	});
 
-	it("starts the qualified fallback with the party-stash self-service withdraw switch pinned off", () => {
+	it("pins the party-stash self-service withdraw switch off for a fallback without a qualified switch contract", () => {
 		const source = fs.readFileSync(releaseScript, "utf8");
-		const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"));
-		expect(recovery.indexOf("pin_qualified_fallback_stash_withdraw_off"))
-			.toBeGreaterThan(-1);
-		expect(recovery.indexOf("pin_qualified_fallback_stash_withdraw_off"))
-			.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+		const decision = source.slice(source.indexOf("apply_qualified_fallback_switches ()"), source.indexOf("previous_application_is_pre_0011 ()"));
+		expect(decision).toContain("pin_qualified_fallback_stash_withdraw_off");
 
 		const result = spawnSync("bash", ["-c", [
 			`source ${JSON.stringify(releaseScript)}`,
@@ -2194,6 +2198,124 @@ describe("Campaign Hub deliberate release automation", () => {
 		});
 	});
 
+	describe("starts a qualified fallback only with the switch states its bound contract qualified", () => {
+		const P6_SWITCHES = "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}";
+		const C_BOTH = "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}";
+		const C_STASH_OFF = "{\"rulesPolicy\":[false,true],\"stashSelfServiceWithdraw\":[false]}";
+		const ENV_ON = {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"};
+
+		function runApplyFallbackSwitches ({protocol = "7", switches, env = ENV_ON, ambient = {}}) {
+			const dir = makeTempDir();
+			try {
+				const binding = path.join(dir, "binding.tsv");
+				const envFile = path.join(dir, ".env.hub");
+				const statePath = path.join(dir, "state.tsv");
+				fs.writeFileSync(binding, [
+					`source_sha\t${"a".repeat(40)}`,
+					...(protocol === null ? [] : [`protocol_version\t${protocol}`]),
+					...(switches === undefined ? [] : [`qualified_switches\t${switches}`]),
+					"",
+				].join("\n"));
+				fs.writeFileSync(envFile, Object.entries(env).map(([key, value]) => `${key}=${value}\n`).join(""), {mode: 0o600});
+				fs.writeFileSync(statePath, "");
+				const result = spawnSync("bash", ["-c", [
+					`source ${JSON.stringify(releaseScript)}`,
+					`HELPER=${JSON.stringify(helper)}`,
+					`ENV_FILE=${JSON.stringify(envFile)}`,
+					`STATE_FILE=${JSON.stringify(statePath)}`,
+					"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+					...Object.entries(ambient).map(([key, value]) => `export ${key}=${JSON.stringify(value)}`),
+					`apply_qualified_fallback_switches ${JSON.stringify(binding)}`,
+					"printf 'rules=%s stash=%s\\n' \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
+				].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+				return {...result, state: fs.readFileSync(statePath, "utf8")};
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		}
+
+		it.each([
+			["fallback C qualified with stash off and on, both enabled in .env.hub", {switches: C_BOTH}, "rules=true stash=true", "contract"],
+			["fallback C qualified with stash off only", {switches: C_STASH_OFF}, "rules=true stash=false", "contract"],
+			["fallback C with stash enabled but rules policy disabled in .env.hub", {switches: C_BOTH, env: {...ENV_ON, HUB_CAMPAIGN_RULES_POLICY_ENABLED: "false"}}, "rules=false stash=false", "contract"],
+			["fallback C qualified with rules policy off only", {switches: "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false,true]}"}, "rules=false stash=false", "contract"],
+			["fallback C with switches absent from .env.hub", {switches: C_BOTH, env: {}}, "rules=false stash=false", "contract"],
+			["fallback C with non-canonical true spellings in .env.hub", {switches: C_BOTH, env: {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "TRUE", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "1"}}, "rules=false stash=false", "contract"],
+			["fallback C with the switches only in the ambient environment", {switches: C_BOTH, env: {}, ambient: ENV_ON}, "rules=false stash=false", "contract"],
+			["fallback C whose qualified states are not booleans", {switches: "{\"rulesPolicy\":[1],\"stashSelfServiceWithdraw\":[\"true\"]}"}, "rules=false stash=false", "default-off"],
+			["fallback B even when .env.hub enables both", {protocol: "6", switches: P6_SWITCHES}, "rules=false stash=false", "default-off"],
+			["fallback B even if its binding claimed true", {protocol: "6", switches: C_BOTH}, "rules=false stash=false", "default-off"],
+			["a protocol-7 binding without a qualified-switches block", {switches: undefined}, "rules=false stash=false", "default-off"],
+			["an unparsable qualified-switches block", {switches: "{\"rulesPolicy\":[true]"}, "rules=false stash=false", "default-off"],
+			["a block missing the stash switch", {switches: "{\"rulesPolicy\":[true]}"}, "rules=false stash=false", "default-off"],
+			["a block missing the stash switch with rules policy disabled in .env.hub", {switches: "{\"rulesPolicy\":[true]}", env: {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "false"}}, "rules=false stash=false", "default-off"],
+			["a block with an unknown extra switch", {switches: "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true],\"other\":[true]}"}, "rules=false stash=false", "default-off"],
+			["a binding without a protocol", {protocol: null, switches: C_BOTH}, "rules=false stash=false", "default-off"],
+		])("%s", (_label, options, expected, source) => {
+			const result = runApplyFallbackSwitches(options);
+			expect(result.stderr).toBe("");
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain(`${expected}\n`);
+			const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+		});
+
+		it("decides from the binding before either fallback start path starts the BFF", () => {
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"), source.indexOf("handle_failure ()"));
+			expect(recovery).toContain(`apply_qualified_fallback_switches "\${RELEASE_DIR}/recovery-boundary-binding.tsv"`);
+			expect(recovery.indexOf("apply_qualified_fallback_switches")).toBeGreaterThan(recovery.indexOf("revalidate_recovery_fallback_binding"));
+			expect(recovery.indexOf("apply_qualified_fallback_switches"))
+				.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+			const rollback = source.slice(source.indexOf("rollback_application ()"), source.indexOf("restore_control_engine_checkout ()"));
+			expect(rollback).toContain(`apply_qualified_fallback_switches "\${RELEASE_DIR}/active-recovery-state.tsv"`);
+			expect(rollback.indexOf("apply_qualified_fallback_switches"))
+				.toBeLessThan(rollback.indexOf("compose_current up -d --no-deps --force-recreate --wait bff static"));
+			for (const path of [recovery, rollback]) {
+				expect(path).not.toContain("pin_qualified_fallback_rules_policy_off");
+				expect(path).not.toContain("pin_qualified_fallback_stash_withdraw_off");
+			}
+		});
+
+		const startFallbackAfterGate = env => [
+			`ENV_FILE="$RELEASE_DIR/.env.hub"`,
+			`printf '%s\\n' ${Object.entries(env).map(([key, value]) => `'${key}=${value}'`).join(" ")} >"$ENV_FILE"`,
+			"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+			"compose_release () {",
+			"  if [[ \"$1\" == run ]]; then printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'; return 0; fi",
+			"  printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
+			"  return 1",
+			"}",
+			"resolve_recovery_configuration_fingerprint () { printf '{\"sha256\":\"%s\"}\\n' \"$RECOVERY_B_CONFIGURATION_SHA256\"; }",
+			"resolve_recovery_image_references () { printf 'bff-ref\\nstatic-ref\\nbackup-ref\\nbff-ref\\n'; }",
+			"docker () { [[ \"$*\" == *'{{.Id}}'* ]] && printf '%s\\n' \"$" + "{!#}\"; }",
+			"write_recovery_mode () { :; }",
+			"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-stopped\\n'; fi",
+		];
+
+		it.each([
+			["recovers to catalog-2 fallback C qualified with stash off and on", makeProtocol7RecoveryContract(), "7", "0016", "rules=true stash=true", "contract"],
+			["recovers to catalog-2 fallback C qualified with stash off only", makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false]})}), "7", "0016", "rules=true stash=false", "contract"],
+			["recovers to fallback B", makeRecoveryContract(), "6", "0014", "rules=false stash=false", "default-off"],
+		])("%s with .env.hub enabling both switches", (_label, contract, protocol, migration, expected, source) => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: protocol,
+				candidateMigration: migration,
+				fallback: {contract},
+				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"}),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain(`compose:up -d --no-deps --pull never --force-recreate --wait bff static ${expected}\n`);
+			expect(result.stdout).toContain("recovery-stopped");
+			const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+		});
+	});
+
 	it("fails closed for protocols without a reviewed fallback contract", () => {
 		const result = runRecoveryFallbackGate({
 			candidateProtocol: "8",
@@ -2704,11 +2826,21 @@ describe("Campaign Hub deliberate release automation", () => {
 	});
 
 	it.each([
-		["restores an active qualified fallback", "true", "rules=false stash=false"],
-		["rolls back to a previous release", "false", "rules=unset stash=unset"],
-	])("%s with the campaign rules-policy and stash withdraw switches only pinned for the fallback", (_label, activeState, expected) => {
+		["restores an active qualified fallback B", "true", "6", "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}", "rules=false stash=false", "default-off"],
+		["restores an active catalog-2 fallback C qualified with stash off and on", "true", "7", "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}", "rules=true stash=true", "contract"],
+		["restores an active catalog-2 fallback C qualified with stash off only", "true", "7", "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false]}", "rules=true stash=false", "contract"],
+		["restores an active fallback C whose state lacks a qualified-switches block", "true", "7", null, "rules=false stash=false", "default-off"],
+		["rolls back to a previous release", "false", null, null, "rules=unset stash=unset", null],
+	])("%s with .env.hub enabling both switches and the switches decided only for the fallback", (_label, activeState, protocol, switches, expected, switchSource) => {
 		const result = runImagePreservationScenario({
 			body: [
+				"RELEASE_DIR=\"$(dirname \"$STATE_FILE\")\"",
+				"ENV_FILE=\"$RELEASE_DIR/.env.hub\"",
+				"printf 'HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\\n' >\"$ENV_FILE\"",
+				...(protocol === null ? [] : [
+					`printf 'source_sha\\t%s\\nprotocol_version\\t%s\\n' ${"a".repeat(40)} ${protocol} >"$RELEASE_DIR/active-recovery-state.tsv"`,
+					...(switches === null ? [] : [`printf 'qualified_switches\\t%s\\n' ${JSON.stringify(switches)} >>"$RELEASE_DIR/active-recovery-state.tsv"`]),
+				]),
 				"preserve_candidate_image_tags",
 				"test_set_image hub-migrate \"$CANDIDATE_MIGRATE\"",
 				"test_set_image hub-bff \"$CANDIDATE_BFF\"",
@@ -2731,6 +2863,14 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.status).toBe(0);
 			expect(result.stdout).toContain(`compose:up -d --no-deps --force-recreate --wait bff static ${expected}`);
 			expect(result.state).toContain("rollback_result\tsucceeded");
+			if (switchSource === null) {
+				expect(result.state).not.toContain("recovery_fallback_switch_source");
+			} else {
+				const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+				expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+				expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+				expect(result.state).toContain(`recovery_fallback_switch_source\t${switchSource}\n`);
+			}
 		} finally {
 			fs.rmSync(result.dir, {recursive: true, force: true});
 		}

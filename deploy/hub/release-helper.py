@@ -340,9 +340,10 @@ def validate_protocol_7_recovery_contract(
 	source_migration: str,
 	candidate_migration: str,
 	contract: dict[str, object],
-) -> None:
+) -> dict[str, list[bool]]:
 	"""A protocol-7 fallback must read every persisted v2 named-modifier row the candidate can write, every
-	template-backed semantic row its source declares, and the catalog-2 rules-policy history it was qualified for."""
+	template-backed semantic row its source declares, and the catalog-2 rules-policy history it was qualified for.
+	Returns the switch states the fallback was qualified with."""
 	if source_migration < PROTOCOL_7_MINIMUM_MIGRATION or candidate_migration < PROTOCOL_7_MINIMUM_MIGRATION:
 		raise ValueError("protocol-7 recovery requires a fallback and candidate at migration 0016 or later")
 	history = contract.get("namedModifierHistory")
@@ -368,7 +369,7 @@ def validate_protocol_7_recovery_contract(
 	if missing:
 		raise ValueError("protocol-7 fallback cannot read every named-modifier kind the candidate can persist")
 	validate_declared_source_templates(root, source_sha, contract)
-	validate_rules_policy_history(root, source_sha, contract)
+	return validate_rules_policy_history(root, source_sha, contract)
 
 
 def canonical_json(value: object) -> str:
@@ -768,8 +769,11 @@ def validate_recovery_manifest(args: argparse.Namespace) -> tuple[list[tuple[str
 		raise ValueError("recovery boundary, replay, or multi-target amount contract is incomplete")
 	if contract.get("configurationScope") != "current-exact-campaign-configuration":
 		raise ValueError("recovery configuration scope is not pinned")
+	qualified_switches = {key: list(value) for key, value in PROTOCOL_6_QUALIFIED_SWITCHES.items()}
 	if args.protocol == "7":
-		validate_protocol_7_recovery_contract(root, source_sha, args.candidate_sha, args.source_migration, args.migration, contract)
+		qualified_switches = validate_protocol_7_recovery_contract(
+			root, source_sha, args.candidate_sha, args.source_migration, args.migration, contract,
+		)
 	configuration_binding = manifest.get("configurationBinding")
 	if (
 		not isinstance(configuration_binding, dict)
@@ -833,6 +837,8 @@ def validate_recovery_manifest(args: argparse.Namespace) -> tuple[list[tuple[str
 		("schema_compatible_through", schema_compatible_through),
 		("manifest_sha256", manifest_sha256),
 		("qualification_evidence_sha256", evidence_sha),
+		# release.sh starts this fallback only with switch states it was qualified with (G9).
+		("qualified_switches", json.dumps(qualified_switches, separators=(",", ":"))),
 	]
 	return records, contract, manifest_sha256
 

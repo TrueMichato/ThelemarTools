@@ -182,7 +182,8 @@ assert_no_forward_fix_ambient_acknowledgement () {
 }
 
 # Fallback B was qualified with the rules-policy switch off, and pre-r14 Compose files never pass it through.
-# The control engine's Compose file does, so pin it off whenever the qualified fallback application is started.
+# The control engine's Compose file does, so apply_qualified_fallback_switches pins it off for B or any fallback
+# whose qualified switch contract is missing.
 pin_qualified_fallback_rules_policy_off () {
 	export HUB_CAMPAIGN_RULES_POLICY_ENABLED=false
 }
@@ -194,9 +195,52 @@ assert_no_party_stash_self_service_withdraw_ambient_override () {
 }
 
 # Fallback B predates ADR 0021 self-service withdrawals and was qualified without them; the control engine's Compose
-# file passes this switch through, so pin it off whenever the qualified fallback application is started.
+# file passes this switch through, so apply_qualified_fallback_switches pins it off for B or any fallback whose
+# qualified switch contract is missing.
 pin_qualified_fallback_stash_withdraw_off () {
 	export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false
+}
+
+# A fallback switch is on only when the operator enabled it in .env.hub (ambient overrides are refused in
+# preflight) AND the bound fallback was qualified with it on; stash self-service also requires the rules policy.
+# The binding is the helper's recovery-manifest or recovery-state output. Protocol 6 (fallback B) and a missing,
+# unparsable or malformed qualified_switches block start the fallback with both off; the environment alone never
+# turns a switch on.
+apply_qualified_fallback_switches () {
+	local binding="$1"
+	local protocol switches env_rules env_stash decision=""
+	protocol="$(awk -F '\t' '$1 == "protocol_version" {print $2; exit}' "$binding" 2>/dev/null || true)"
+	switches="$(awk -F '\t' '$1 == "qualified_switches" {print $2; exit}' "$binding" 2>/dev/null || true)"
+	env_rules="$(env_value HUB_CAMPAIGN_RULES_POLICY_ENABLED 2>/dev/null || true)"
+	env_stash="$(env_value HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED 2>/dev/null || true)"
+	if [[ "$protocol" == "7" && -n "$switches" ]]; then
+		decision="$(python3 - "$switches" "$env_rules" "$env_stash" 2>/dev/null <<'PY' || true
+import json
+import sys
+
+switches = json.loads(sys.argv[1])
+if not isinstance(switches, dict) or set(switches) != {"rulesPolicy", "stashSelfServiceWithdraw"}:
+	raise SystemExit(1)
+if any(not isinstance(states, list) or any(type(state) is not bool for state in states) for states in switches.values()):
+	raise SystemExit(1)
+rules = sys.argv[2] == "true" and any(state is True for state in switches["rulesPolicy"])
+stash = rules and sys.argv[3] == "true" and any(state is True for state in switches["stashSelfServiceWithdraw"])
+print(f"{str(rules).lower()} {str(stash).lower()}")
+PY
+)"
+	fi
+	if [[ "$decision" =~ ^(true|false)\ (true|false)$ ]]; then
+		export HUB_CAMPAIGN_RULES_POLICY_ENABLED="${BASH_REMATCH[1]}"
+		export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED="${BASH_REMATCH[2]}"
+		replace_record recovery_fallback_switch_source contract
+	else
+		pin_qualified_fallback_rules_policy_off
+		pin_qualified_fallback_stash_withdraw_off
+		replace_record recovery_fallback_switch_source default-off
+	fi
+	replace_record recovery_fallback_rules_policy "$HUB_CAMPAIGN_RULES_POLICY_ENABLED"
+	replace_record recovery_fallback_stash_withdraw "$HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED"
+	log "Qualified fallback switches: rules policy=${HUB_CAMPAIGN_RULES_POLICY_ENABLED}, stash self-service withdraw=${HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED}."
 }
 
 previous_application_is_pre_0011 () {
@@ -767,8 +811,7 @@ rollback_application () {
 	if [[ "$RECOVERY_ACTIVE_STATE" == "true" ]]; then
 		log "Restoring the active qualified fallback application from ${PREVIOUS_TAG} (${PREVIOUS_SHA}) while retaining release engine ${CONTROL_SHA}; the database is not changed."
 		restore_control_engine_checkout || return 1
-		pin_qualified_fallback_rules_policy_off
-		pin_qualified_fallback_stash_withdraw_off
+		apply_qualified_fallback_switches "${RELEASE_DIR}/active-recovery-state.tsv"
 	else
 		log "Rolling the application back to ${PREVIOUS_TAG} (${PREVIOUS_SHA}); the database is not changed."
 		git -C "$ROOT" checkout --detach "$rollback_checkout_sha" >/dev/null || return 1
@@ -1466,8 +1509,7 @@ recover_to_qualified_fallback () {
 		log "ERROR: recovery-mode state transition was rejected before fallback startup"
 		return 1
 	}
-	pin_qualified_fallback_rules_policy_off
-	pin_qualified_fallback_stash_withdraw_off
+	apply_qualified_fallback_switches "${RELEASE_DIR}/recovery-boundary-binding.tsv"
 	BFF_QUIESCED="false"
 	RECOVERY_B_STARTED="true"
 	compose_release up -d --no-deps --pull never --force-recreate --wait bff static 2>/dev/null || {

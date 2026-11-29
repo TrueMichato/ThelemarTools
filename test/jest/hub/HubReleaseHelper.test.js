@@ -355,6 +355,7 @@ describe("Campaign Hub release helper recovery binding", () => {
 			expect(result.stdout).toContain(`source_tag_object_sha\t${sourceTagObjectSha}`);
 			expect(result.stdout).toContain(`bff_image_id\t${images.bff}`);
 			expect(result.stdout).toContain(`configuration_sha256\t${configurationBinding.sha256}`);
+			expect(result.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}\n");
 
 			const fingerprintOnlyArgs = args
 				.filter((value, index) => value !== "--compose-config" && args[index - 1] !== "--compose-config")
@@ -900,6 +901,13 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("protocol_version\t7\n");
 		expect(result.stdout).toContain("required_migration_version\t0016\n");
+		expect(result.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}\n");
+
+		const stashOffOnly = runProtocol7Manifest({
+			contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({rulesPolicy: [false, true], stashSelfServiceWithdraw: [false]})}),
+		});
+		expect(stashOffOnly.status).toBe(0);
+		expect(stashOffOnly.stdout).toContain("qualified_switches\t{\"rulesPolicy\":[false,true],\"stashSelfServiceWithdraw\":[false]}\n");
 	});
 
 	it("never lets a protocol-6 qualification stand in for a protocol-7 candidate", () => {
