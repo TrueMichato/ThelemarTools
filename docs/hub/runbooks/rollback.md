@@ -171,7 +171,37 @@ Release notes: [r15 release candidate](../implementation-status.md#release-candi
 - Historical-only versions do not block. They appear as the warning `UNSUPPORTED_HISTORICAL_RULES_POLICY` and the
   count `unsupportedHistoricalRulesVersionCount`.
 - Group 1 rows block through the template-history blockers.
-- The output is aggregate counts only.
+- Any ADR 0023 v2 row (named-modifier, effect-group or temp-HP grant, migration 0016) is the blocker
+  `UNSUPPORTED_NAMED_MODIFIER_HISTORY` unless the fallback descriptor below declares its kind. B and r14 declare
+  none, so the default blocks on every such row; production has none until a 0016 release is deployed.
+- The output is aggregate counts only, plus the normalized fallback descriptor it judged against.
+
+**Fallback descriptor.** The preflight judges history against what the fallback can read. With no argument it
+uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today:
+
+```json
+{"descriptorVersion": 1, "namedModifierOperationKinds": [], "rulesCatalogVersions": [1], "legacyPeerTargetingKey": false}
+```
+
+A protocol-7 fallback C is described with
+`node server/scripts/check-recovery-compatibility.mjs --fallback-descriptor '<json>'`:
+
+- `namedModifierOperationKinds`: flat, duplicate-free list of the v2 kinds C reads. A v2 row of any other kind
+  (or any other non-1 operation version) blocks. A later operation family, such as the counter pack, appends its
+  kinds; a fallback that does not list them blocks on their rows.
+- `rulesCatalogVersions`: ascending list starting at 1 of the catalogs C reads. Only `[1]` (B) and `[1, 2]` (C)
+  are valid. Catalog 3 or later is unknown to the preflight, so a descriptor naming it is refused and a rules
+  version stamped with it is always unsupported (active blocks, historical warns).
+- `legacyPeerTargetingKey`: `true` when C reads the legacy schema-1 `peerTargeting` key (current sources do).
+
+An unknown key, a malformed or duplicate kind, an unknown catalog, or any other argument is refused before the
+database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty stdout, which `release.sh`
+classifies as `recovery-preflight-failed`. **The descriptor is not yet bound to the qualification manifest**: no
+release step passes it, so automated recovery stays B-equivalent. A later release-helper change is expected to
+derive it from the manifest (`namedModifierHistory.operationKinds` → `namedModifierOperationKinds`, and a
+manifest rules-policy history entry → `rulesCatalogVersions` and `legacyPeerTargetingKey`). Do not pass a
+hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven to
+read.
 
 **Manual rollback.** Nothing automated runs. Stop the BFF to quiesce writes, then run these read-only queries
 against the live database:

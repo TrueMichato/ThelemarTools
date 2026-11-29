@@ -181,7 +181,14 @@ workflows and boundary cases, pinned campaign configuration, exact tag/tree/imag
 - the fallback source tag declares that capability, version and marker, and its
   `SEMANTIC_MODIFIER_OPERATION_KINDS` closed literal list equals `operationKinds` exactly;
 - every kind the candidate declares is in `operationKinds`. A candidate that adds a kind (for example a later
-  targeted-effect kind) therefore requires a newly qualified protocol-7 fallback.
+  targeted-effect kind) therefore requires a newly qualified protocol-7 fallback. A fallback may declare a
+  superset (for example the six ADR 0023 kinds plus planned counter-pack kinds) as long as its source declares
+  that exact list in that order; a candidate declaring the same or fewer kinds is accepted.
+
+The history preflight (`server/scripts/check-recovery-compatibility.mjs`) blocks any v2 row whose kind the
+fallback does not declare. It still runs with its default fallback-B descriptor, which declares no v2 kind, so
+until release automation feeds it the qualified fallback's kinds and rules catalogs, any persisted v2 row keeps
+automated recovery isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
 
 An active protocol-7 fallback is reused only by a protocol-7 next release; recovery state for a different
 protocol fails closed. Protocols without a reviewed fallback contract (8 and later) fail with “protocol N

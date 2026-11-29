@@ -7,7 +7,12 @@ import "../charactersheet/setup.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
-import {pGetRecoveryCompatibility} from "../../../server/scripts/check-recovery-compatibility.mjs";
+import {
+	DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR,
+	pGetRecoveryCompatibility,
+} from "../../../server/scripts/check-recovery-compatibility.mjs";
+import {SEMANTIC_MODIFIER_OPERATION_KINDS} from "../../../js/hub/hub-semantic-operations.js";
+import {COUNTER_PACK_OPERATION_KINDS} from "./release-recovery-fixtures.js";
 import {normalizeCampaignRules, normalizeCampaignRulesPolicyForStorage} from "../../../server/src/campaign-content.js";
 import {
 	CAMPAIGN_PEER_TARGETING_RULE_ID,
@@ -17,6 +22,15 @@ import {
 } from "../../../js/hub/hub-campaign-rules.js";
 
 const describePostgres = process.env.HUB_TEST_POSTGRES_URL ? describe : describe.skip;
+
+// Fallback B (protocol 6) spelled out, and a protocol-7 fallback C that reads every v2 kind plus catalog 2.
+const FALLBACK_B = {descriptorVersion: 1, namedModifierOperationKinds: [], rulesCatalogVersions: [1], legacyPeerTargetingKey: false};
+const FALLBACK_C = {
+	descriptorVersion: 1,
+	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
+	rulesCatalogVersions: [1, 2],
+	legacyPeerTargetingKey: true,
+};
 const checkerScript = fileURLToPath(new URL("../../../server/scripts/check-recovery-compatibility.mjs", import.meta.url));
 
 function getUnavailableDatabaseUrl (databaseUrl, databaseName) {
@@ -438,6 +452,7 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 				},
 			});
 
+			const fallbackCBaseline = await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C});
 			for (const key of ["peerOff", "stashOn", "legacyPeerOff"]) {
 				await client.query("SAVEPOINT active_rules");
 				await pInsertRulesVersion(client, {campaignId: changed.id, rules: documents[key], isActivate: true});
@@ -453,8 +468,54 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 						},
 					},
 				});
+				// Spelling fallback B out changes nothing; the default is exactly B.
+				expect(await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_B})).toEqual(active);
+				// Fallback C reads catalog 2 (stash opt-in, peer targeting Off) and the legacy key.
+				const onFallbackC = await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C});
+				expect({key, result: onFallbackC}).toMatchObject({
+					key,
+					result: {
+						compatible: fallbackCBaseline.compatible,
+						blockers: fallbackCBaseline.blockers,
+						diagnostics: {
+							unsupportedActiveRulesVersionCount: 0,
+							unsupportedHistoricalRulesVersionCount: fallbackCBaseline.diagnostics.unsupportedHistoricalRulesVersionCount,
+						},
+					},
+				});
 				await client.query("ROLLBACK TO SAVEPOINT active_rules");
 				await client.query("RELEASE SAVEPOINT active_rules");
+			}
+
+			// The legacy key is a separate declaration: a catalog-2 reader that does not read it still blocks on it.
+			await client.query("SAVEPOINT legacy_key");
+			await pInsertRulesVersion(client, {campaignId: changed.id, rules: documents.legacyPeerOff, isActivate: true});
+			expect(await pGetRecoveryCompatibility(client, {fallbackDescriptor: {...FALLBACK_C, legacyPeerTargetingKey: false}}))
+				.toMatchObject({compatible: false, blockers: expect.arrayContaining(["UNSUPPORTED_ACTIVE_RULES_POLICY"])});
+			await client.query("ROLLBACK TO SAVEPOINT legacy_key");
+			await client.query("RELEASE SAVEPOINT legacy_key");
+
+			// Catalog 3 (and a non-numeric catalog) is unknown to every fallback: active blocks, historical warns.
+			for (const catalogVersion of [3, "2"]) {
+				await client.query("SAVEPOINT unknown_catalog");
+				await pInsertRulesVersion(client, {campaignId: changed.id, rules: {...documents.stashOn, catalogVersion}, isActivate: true});
+				for (const fallbackDescriptor of [undefined, FALLBACK_C]) {
+					expect({catalogVersion, result: await pGetRecoveryCompatibility(client, {fallbackDescriptor})}).toMatchObject({
+						catalogVersion,
+						result: {compatible: false, blockers: expect.arrayContaining(["UNSUPPORTED_ACTIVE_RULES_POLICY"])},
+					});
+				}
+				await pInsertRulesVersion(client, {campaignId: changed.id, rules: documents.catalogOne, isActivate: true});
+				expect(await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C})).toMatchObject({
+					compatible: fallbackCBaseline.compatible,
+					warnings: ["UNSUPPORTED_HISTORICAL_RULES_POLICY"],
+					diagnostics: {
+						unsupportedActiveRulesVersionCount: 0,
+						unsupportedHistoricalRulesVersionCount: fallbackCBaseline.diagnostics.unsupportedHistoricalRulesVersionCount + 1,
+					},
+				});
+				await client.query("ROLLBACK TO SAVEPOINT unknown_catalog");
+				await client.query("RELEASE SAVEPOINT unknown_catalog");
 			}
 
 			// The runbook remedy: the DM republishes a clean policy, leaving the catalog-2 versions as history only.
@@ -474,6 +535,94 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 				},
 			});
 			expect(JSON.stringify(historical)).not.toContain(republished.id);
+			// On fallback C that catalog-2 and legacy-key history is readable, so it is not even a warning.
+			expect(await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C})).toMatchObject({
+				compatible: true,
+				blockers: [],
+				diagnostics: {
+					unsupportedActiveRulesVersionCount: 0,
+					unsupportedHistoricalRulesVersionCount: fallbackCBaseline.diagnostics.unsupportedHistoricalRulesVersionCount,
+				},
+			});
+			await client.query("ROLLBACK");
+		} catch (error) {
+			await client.query("ROLLBACK");
+			throw error;
+		} finally {
+			client.release();
+		}
+	});
+	it("blocks named-modifier v2 history the fallback does not declare, and every v2 row without a descriptor", async () => {
+		const owner = await pCreateAccountWithSession("Recovery v2 Owner");
+		await pJoinCampaign(owner.account);
+		const target = await pCreateCharacter({
+			owner: owner.account,
+			name: "Recovery v2 Target",
+			data: {
+				name: "Recovery v2 Target",
+				abilities: {str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10},
+				abilityBonuses: {str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0},
+				hp: {current: 20, max: 20, temp: 0},
+				classes: [],
+				features: [],
+				spellcasting: {spellsKnown: [], cantripsKnown: [], spellSlots: {}},
+				inventory: [],
+			},
+		});
+		const pInsertV2 = async (client, kind, getArguments, revision) => {
+			const id = crypto.randomUUID();
+			await client.query(`
+				INSERT INTO hub.semantic_operations (
+					id, campaign_id, target_character_id, status, version, kind, arguments, resulting_character_revision
+				) VALUES ($1, $2, $3, 'applied', 2, $4, $5::jsonb, $6)
+			`, [id, campaign.id, target.id, kind, JSON.stringify(getArguments(id)), revision]);
+		};
+		const client = await pool.connect();
+		try {
+			await client.query("BEGIN");
+			await pIsolateRulesHistory(client, [campaign.id]);
+			const descriptors = {
+				default: undefined,
+				fallbackB: FALLBACK_B,
+				addOnly: {...FALLBACK_B, namedModifierOperationKinds: ["named_modifier.add"]},
+				fallbackC: FALLBACK_C,
+			};
+			const baseline = {};
+			for (const [name, fallbackDescriptor] of Object.entries(descriptors)) {
+				baseline[name] = await pGetRecoveryCompatibility(client, {fallbackDescriptor});
+			}
+			expect(baseline.default.diagnostics.fallbackDescriptor).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+
+			await pInsertV2(client, "named_modifier.add", id => ({modifier: {id, name: "Field blessing", type: "save:wis", value: 2, note: "", enabled: true}}), 910001);
+			await pInsertV2(client, "hp.temp_grant", () => ({amount: 7}), 910002);
+			const after = {};
+			for (const [name, fallbackDescriptor] of Object.entries(descriptors)) {
+				after[name] = await pGetRecoveryCompatibility(client, {fallbackDescriptor});
+				expect(after[name].diagnostics.namedModifierOperationCount).toBe(baseline[name].diagnostics.namedModifierOperationCount + 2);
+			}
+			// No descriptor is fallback B: it reads no v2 kind, so every v2 row blocks.
+			for (const name of ["default", "fallbackB"]) {
+				expect({name, result: after[name]}).toMatchObject({
+					name,
+					result: {
+						compatible: false,
+						blockers: expect.arrayContaining(["UNSUPPORTED_NAMED_MODIFIER_HISTORY"]),
+						diagnostics: {unsupportedNamedModifierOperationCount: baseline[name].diagnostics.unsupportedNamedModifierOperationCount + 2},
+					},
+				});
+			}
+			expect(after.addOnly).toMatchObject({
+				compatible: false,
+				blockers: expect.arrayContaining(["UNSUPPORTED_NAMED_MODIFIER_HISTORY"]),
+				diagnostics: {unsupportedNamedModifierOperationCount: baseline.addOnly.diagnostics.unsupportedNamedModifierOperationCount + 1},
+			});
+			// A fallback that declares every persisted kind is unaffected by that history.
+			expect(after.fallbackC).toMatchObject({
+				compatible: baseline.fallbackC.compatible,
+				blockers: baseline.fallbackC.blockers,
+				diagnostics: {unsupportedNamedModifierOperationCount: baseline.fallbackC.diagnostics.unsupportedNamedModifierOperationCount},
+			});
+			expect(after.fallbackC.blockers).not.toContain("UNSUPPORTED_NAMED_MODIFIER_HISTORY");
 			await client.query("ROLLBACK");
 		} catch (error) {
 			await client.query("ROLLBACK");
