@@ -12076,8 +12076,9 @@ class CharacterSheetCombat {
 
 			if (!success && this._state.canUseFocusedConcentrationReroll?.()) {
 				this._state.useFocusedConcentrationReroll?.();
+				// With advantage the reroll always replaces the lower die (the first one on a tie).
 				const rerolledDieLabel = hasAdvantage && finalRoll2 != null
-					? (finalRoll1 <= finalRoll2 ? "lower concentration die" : "higher concentration die")
+					? "lower concentration die"
 					: "concentration die";
 				const rerolledValue = this._page.rollDice(1, 20);
 

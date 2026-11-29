@@ -9737,11 +9737,12 @@ class CharacterSheetPage {
 			const ability = evt.currentTarget.dataset.ability;
 			const mod = parseInt(evt.currentTarget.dataset.mod);
 			const roll = Renderer.dice.parseRandomise2("1d20");
-			const total = roll + mod;
+			const critAdjustment = this._getCritAdjustment(roll, CRIT_ROLL_CLASS.save);
+			const total = roll + critAdjustment + mod;
 			const modStr = mod >= 0 ? `+${mod}` : mod;
 			JqueryUtil.doToast({
 				type: "info",
-				content: `🎲 ${companion.name} ${ability.toUpperCase()} Save: ${roll} ${modStr} = <strong>${total}</strong>`,
+				content: `🎲 ${companion.name} ${ability.toUpperCase()} Save: ${roll} ${modStr}${formatCritBreakdown(critAdjustment)} = <strong>${total}</strong>`,
 			});
 		}));
 
@@ -10124,25 +10125,27 @@ class CharacterSheetPage {
 	_rollCompanionSkillCheck (companion, skill) {
 		const mod = this._state.getCompanionSkillMod?.(companion.id, skill) || 0;
 		const roll = Renderer.dice.parseRandomise2("1d20");
-		const total = roll + mod;
+		const critAdjustment = this._getCritAdjustment(roll, CRIT_ROLL_CLASS.skill);
+		const total = roll + critAdjustment + mod;
 		const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
 		const skillName = skill.charAt(0).toUpperCase() + skill.slice(1);
 
 		JqueryUtil.doToast({
 			type: "info",
-			content: `🎲 ${companion.customName || companion.name} ${skillName}: ${roll} ${modStr} = <strong>${total}</strong>`,
+			content: `🎲 ${companion.customName || companion.name} ${skillName}: ${roll} ${modStr}${formatCritBreakdown(critAdjustment)} = <strong>${total}</strong>`,
 		});
 	}
 
 	_rollCompanionInitiative (companion) {
 		const mod = this._state.getCompanionInitiative?.(companion.id) || 0;
 		const roll = Renderer.dice.parseRandomise2("1d20");
-		const total = roll + mod;
+		const critAdjustment = this._getCritAdjustment(roll, CRIT_ROLL_CLASS.initiative);
+		const total = roll + critAdjustment + mod;
 		const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
 
 		JqueryUtil.doToast({
 			type: "info",
-			content: `🎲 ${companion.customName || companion.name} Initiative: ${roll} ${modStr} = <strong>${total}</strong>`,
+			content: `🎲 ${companion.customName || companion.name} Initiative: ${roll} ${modStr}${formatCritBreakdown(critAdjustment)} = <strong>${total}</strong>`,
 		});
 	}
 
@@ -10171,7 +10174,8 @@ class CharacterSheetPage {
 		const dcMatch = entry.match(/\{@dc\s*(\d+)\}/);
 		const saveDC = dcMatch ? parseInt(dcMatch[1]) : null;
 
-		// Roll attack
+		// Roll attack. Excluded crit-roll class (`CRIT_ROLL_CLASS.attack`, ADR 0024): a natural 20
+		// always hits and a natural 1 always misses, so TGTT Critical Rolls adds no ±5.
 		const attackRoll = Renderer.dice.parseRandomise2("1d20");
 		const attackTotal = attackRoll + attackBonus;
 		const bonusStr = attackBonus >= 0 ? `+${attackBonus}` : `${attackBonus}`;
@@ -10349,7 +10353,8 @@ class CharacterSheetPage {
 			}
 		}
 
-		// Roll attack
+		// Roll attack. Excluded crit-roll class (`CRIT_ROLL_CLASS.attack`, ADR 0024): a natural 20
+		// always hits and a natural 1 always misses, so TGTT Critical Rolls adds no ±5.
 		const roll = Renderer.dice.parseRandomise2("1d20");
 		const total = roll + attackBonus;
 		const modStr = attackBonus >= 0 ? `+${attackBonus}` : attackBonus;
