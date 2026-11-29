@@ -435,7 +435,8 @@ move, award and approval controls; players continue from owned Sheets and specta
 One Sheet composer handles Deposit, approval-required Request and Pass, including currency-only commands.
 Independent review and full local qualification are complete. Normal local commit
 `281b505b48a5405092cec26d823e31fad80c8de7` preserves the qualified candidate; it is not
-published or deployed. [The exact-delta evidence](testing.md#b1b2-local-qualification--2026-10-15)
+deployed. It was published in documentation descendant `5b6c1a7dff2ae96ff23c82b491c0189979d07487`,
+whose four exact-source CI jobs passed. [The exact-delta evidence](testing.md#b1b2-local-qualification--2026-10-15)
 retains the failed samples and subsequent clean run separately.
 
 Remaining T4 scope includes B3 award/stash extensions, [ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)
