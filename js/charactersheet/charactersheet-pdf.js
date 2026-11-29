@@ -345,10 +345,15 @@ class CharacterSheetPdf {
 			}
 		}
 
-		// Add user custom skills not already listed
+		// Add user custom skills not already listed; a rule-created row hidden while its rule is
+		// off (TGTT Linguistics) is skipped here and in the proficiency discovery below.
 		const customSkills = this._state.getCustomSkills?.() || [];
 		for (const cs of customSkills) {
 			const key = cs.name.toLowerCase().replace(/\s+/g, "");
+			if (this._state.isCustomSkillHidden?.(cs)) {
+				addedKeys.add(key);
+				continue;
+			}
 			if (!addedKeys.has(key)) {
 				allSkills.push({name: cs.name, ability: cs.ability || "int"});
 				addedKeys.add(key);

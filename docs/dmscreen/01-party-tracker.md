@@ -167,7 +167,7 @@ Each character's collapsed row shows, left to right:
 | 👁 Passive Perception | 10 + skill bonus + passive bonus |
 | 🔍 Passive Investigation | Same formula |
 | 💡 Passive Insight | Same formula |
-| 🗣 Passive Linguistics | TGTT only — 10 + linguistics bonus + passive bonus |
+| 🗣 Passive Linguistics | TGTT only — 10 + linguistics bonus + passive bonus; Hub-linked rows use the owner's projected modifier, or show "—" when skills are not shared |
 | 🏋 Carry | `currentWeight/carryCapacity` with warn/danger colors |
 | 👀 Senses | Non-zero senses (DV, BS, TS, TrS) |
 | ➡⬆ Jump | Long (running/standing) and High (running/standing) |

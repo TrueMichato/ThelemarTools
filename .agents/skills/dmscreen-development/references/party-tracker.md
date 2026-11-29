@@ -152,7 +152,7 @@ pAllPass = dp[N], pAllFail = dp[0]
 
 **Standard 18**: athletics(STR) acrobatics(DEX) sleightOfHand(DEX) stealth(DEX) arcana(INT) history(INT) investigation(INT) nature(INT) religion(INT) animalHandling(WIS) insight(WIS) medicine(WIS) perception(WIS) survival(WIS) deception(CHA) intimidation(CHA) performance(CHA) persuasion(CHA)
 
-**TGTT 7**: cooking(WIS) culture(INT) endurance(CON) engineering(INT) harvesting(WIS) linguistics(INT) might(STR)
+**TGTT 7**: cooking(WIS) culture(INT) endurance(CON) engineering(INT) harvesting(WIS) linguistics(WIS) might(STR)
 
 ## Combat Traditions (17)
 

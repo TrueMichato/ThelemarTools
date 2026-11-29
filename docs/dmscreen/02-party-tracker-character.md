@@ -114,13 +114,15 @@ getSkillBonus(skill)
   if overrides.skillBonuses[skill] != null → return override
   ability = SKILL_TO_ABILITY[skill]
   bonus = abilityMod + (proficiencyLevel × proficiencyBonus)
-  if skill === "linguistics" && TGTT enabled && linguisticsBonus → bonus += linguisticsBonus
+  if skill === "linguistics" && isLinguisticsRuleEffective(settings) → bonus += linguisticsBonus
   bonus += exhaustionD20Penalty
   bonus += bonuses.skills[skill]
   return bonus
 ```
 
-**Linguistics Bonus** (TGTT): +1 per non-Common language in the character's language list.
+**Linguistics Bonus** (TGTT): +1 per distinct non-Common language in the character's language list. The rule comes from the shared `js/rules/rules-linguistics.js`, the same module the Character Sheet uses, so a missing `enableTgtt` counts as on and duplicates count once. The workspace default for new DM workspaces is still `et: false`.
+
+**Hub-linked peer rows** never receive the language list, which stays private. When the owner shares skills, `mapPeerProfile` stores the projected `skills.linguistics.modifier` (campaign rules applied) as `overrides.skillBonuses.linguistics`. When the owner does not share skills, the row is flagged `linguisticsShared: false` (serialized as `lgs`), and Passive Linguistics and the read-only Linguistics skill show "—" ("not shared") instead of an invented 10 + WIS. Only Linguistics uses the projected modifier; the other skills still derive locally.
 
 ### Save Bonus
 
@@ -219,7 +221,7 @@ Note: The 2014 "Standard" exhaustion system uses discrete levels with specific e
 
 **Standard 18**: athletics (STR), acrobatics (DEX), sleightOfHand (DEX), stealth (DEX), arcana (INT), history (INT), investigation (INT), nature (INT), religion (INT), animalHandling (WIS), insight (WIS), medicine (WIS), perception (WIS), survival (WIS), deception (CHA), intimidation (CHA), performance (CHA), persuasion (CHA)
 
-**TGTT 7**: cooking (WIS), culture (INT), endurance (CON), engineering (INT), harvesting (WIS), linguistics (INT), might (STR)
+**TGTT 7**: cooking (WIS), culture (INT), endurance (CON), engineering (INT), harvesting (WIS), linguistics (WIS), might (STR)
 
 ### Combat Traditions (17)
 
