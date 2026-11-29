@@ -17,6 +17,8 @@ const SYNTHETIC_ID = "0b6c1f7e-1111-4a2b-9c3d-4e5f60718293";
 const CATALOG_2_RULES = ["peer-targeting.enabled", "inventory.stash.self-service-withdrawals"];
 const NAMED_MODIFIER_WORKFLOWS = ["namedModifierV2History", "namedModifierExactReplay", "namedModifierPrivacy", "protocol6ClientFence"];
 const RULES_POLICY_WORKFLOWS = ["activeCatalog2Context", "historicalCatalog2Read", "stashWithdrawReplay", "peerTargetingOffEnforced"];
+/** Every version-2 kind the real source declares, in source order: the named-modifier kinds, then the counter pack. */
+const ALL_OPERATION_KINDS = Object.freeze([...NAMED_MODIFIER_V2_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS]);
 
 function runGit (args, cwd) {
 	const result = spawnSync("git", args, {cwd, encoding: "utf8", env: getIsolatedGitEnv(process.env)});
@@ -109,7 +111,7 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 
 	it("parses the declared kinds with the release helper's closed-literal rule", () => {
 		const real = fs.readFileSync(path.join(repoRoot, "js/hub/hub-semantic-operations.js"), "utf8");
-		expect(p7.parseSemanticModifierOperationKinds(real)).toEqual([...NAMED_MODIFIER_V2_OPERATION_KINDS]);
+		expect(p7.parseSemanticModifierOperationKinds(real)).toEqual([...ALL_OPERATION_KINDS]);
 		const reversed = semanticSource(`export const SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([${[...NAMED_MODIFIER_V2_OPERATION_KINDS].reverse().map(kind => `"${kind}"`).join(", ")}]);`);
 		expect(p7.parseSemanticModifierOperationKinds(reversed)).toEqual([...NAMED_MODIFIER_V2_OPERATION_KINDS].reverse());
 
@@ -132,23 +134,48 @@ describe("Campaign Hub protocol-7 fallback qualification", () => {
 
 	it("covers every declared kind with one {write, read} row and fails closed naming an uncovered kind", () => {
 		const table = kindTable.NAMED_MODIFIER_KIND_TABLE;
-		for (const kind of NAMED_MODIFIER_V2_OPERATION_KINDS) {
+		expect(Object.keys(table)).toEqual([...ALL_OPERATION_KINDS]);
+		for (const kind of ALL_OPERATION_KINDS) {
 			expect(typeof table[kind]?.write).toBe("function");
 			expect(typeof table[kind]?.read).toBe("function");
 		}
-		expect(() => p7.assertKindTableCovers([...NAMED_MODIFIER_V2_OPERATION_KINDS], table)).not.toThrow();
-		const [firstCounterKind] = COUNTER_PACK_OPERATION_KINDS;
-		expect(() => p7.assertKindTableCovers([...NAMED_MODIFIER_V2_OPERATION_KINDS, firstCounterKind], table))
-			.toThrow(new RegExp(`"${firstCounterKind.replace(".", "\\.")}" has no candidate writer`));
+		expect(() => p7.assertKindTableCovers([...ALL_OPERATION_KINDS], table)).not.toThrow();
+		expect(() => p7.assertKindTableCovers([...ALL_OPERATION_KINDS, "hp.future_kind"], table))
+			.toThrow(/"hp\.future_kind" has no candidate writer/);
 		const readerless = {...table, "hp.temp_grant": {write: table["hp.temp_grant"].write}};
-		expect(() => p7.assertKindTableCovers([...NAMED_MODIFIER_V2_OPERATION_KINDS], readerless)).toThrow(/"hp\.temp_grant" has no fallback reader/);
+		expect(() => p7.assertKindTableCovers([...ALL_OPERATION_KINDS], readerless)).toThrow(/"hp\.temp_grant" has no fallback reader/);
+		// Dropping one counter row from a copy of the table fails closed naming exactly that kind.
+		const withoutHitDiceRestore = Object.fromEntries(Object.entries(table).filter(([kind]) => kind !== "hit_dice.restore"));
+		expect(() => p7.assertKindTableCovers([...ALL_OPERATION_KINDS], withoutHitDiceRestore)).toThrow(/"hit_dice\.restore" has no candidate writer/);
+		const counterReaderless = {...table, "death_save.set": {write: table["death_save.set"].write}};
+		expect(() => p7.assertKindTableCovers([...ALL_OPERATION_KINDS], counterReaderless)).toThrow(/"death_save\.set" has no fallback reader/);
+	});
+
+	it("emits every kind the real source tree declares, in source order, in namedModifierHistory", () => {
+		const preflight = harness.getProtocol7Preflight({sourceSha: runGit(["rev-parse", "HEAD"], repoRoot), cwd: repoRoot});
+		expect(preflight.operationKinds).toEqual([...ALL_OPERATION_KINDS]);
+		expect(preflight.fallbackDescriptor.namedModifierOperationKinds).toEqual([...ALL_OPERATION_KINDS]);
+		const fields = p7.getProtocol7RunFields({
+			baseContract: harness.getQualificationContract(),
+			baseWorkflows: {},
+			preflight,
+			legResults: [makeLegResult(false, {kinds: ALL_OPERATION_KINDS}), makeLegResult(true, {kinds: ALL_OPERATION_KINDS})],
+			exactConfigurationSha256: "0".repeat(64),
+		});
+		expect(fields.contract.namedModifierHistory.operationKinds).toEqual([...ALL_OPERATION_KINDS]);
+		const unverifiedCounter = [makeLegResult(false, {kinds: ALL_OPERATION_KINDS}), makeLegResult(true, {kinds: ALL_OPERATION_KINDS.filter(kind => kind !== "hit_dice.restore")})];
+		expect(() => p7.getProtocol7RunFields({baseContract: harness.getQualificationContract(), baseWorkflows: {}, preflight, legResults: unverifiedCounter, exactConfigurationSha256: "0".repeat(64)}))
+			.toThrow(/"hit_dice\.restore" was not verified/);
 	});
 
 	it("fails closed before any Docker work when the fallback declares a kind without a table row", () => {
 		const extraDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-recovery-qualification-p7-extra-"));
 		try {
-			const extra = makeProtocol7FixtureRepo(extraDir, {fallbackKinds: [...NAMED_MODIFIER_V2_OPERATION_KINDS, "hp.temp_set"]});
-			expect(() => harness.getProtocol7Preflight({sourceSha: extra.sourceSha, cwd: extraDir})).toThrow(/"hp\.temp_set" has no candidate writer/);
+			const extra = makeProtocol7FixtureRepo(extraDir, {fallbackKinds: [...ALL_OPERATION_KINDS, "hp.future_kind"]});
+			expect(() => harness.getProtocol7Preflight({sourceSha: extra.sourceSha, cwd: extraDir})).toThrow(/"hp\.future_kind" has no candidate writer/);
+			const counterDir = fs.mkdtempSync(path.join(extraDir, "counter-"));
+			const counter = makeProtocol7FixtureRepo(counterDir, {fallbackKinds: [...ALL_OPERATION_KINDS]});
+			expect(harness.getProtocol7Preflight({sourceSha: counter.sourceSha, cwd: counterDir}).operationKinds).toEqual([...ALL_OPERATION_KINDS]);
 			const rulesDir = fs.mkdtempSync(path.join(extraDir, "rulesless-"));
 			const rulesless = makeProtocol7FixtureRepo(rulesDir, {isWithRulesModule: false});
 			expect(() => harness.getProtocol7Preflight({sourceSha: rulesless.sourceSha, cwd: rulesDir})).toThrow(/hub-campaign-rules\.js/);

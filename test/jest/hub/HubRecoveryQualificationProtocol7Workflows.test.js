@@ -22,10 +22,13 @@ import {
 	pRunProtocol7FallbackLeg,
 	pRunProtocol7HandoffWrites,
 } from "../../../server/scripts/recovery-qualification/p7-workflows.mjs";
-import {getProtocol7WriterOptions} from "../../../server/scripts/recovery-qualification/m-writer.mjs";
+import {PROTOCOL_7_CANDIDATE_APP_FLAGS, getProtocol7WriterOptions} from "../../../server/scripts/recovery-qualification/m-writer.mjs";
+import {COUNTER_PACK_OPERATION_KINDS, NAMED_MODIFIER_V2_OPERATION_KINDS} from "./release-recovery-fixtures.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const COOKIE_SECRET = "c".repeat(32);
+const ALL_OPERATION_KINDS = Object.freeze([...NAMED_MODIFIER_V2_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS]);
+const DM_TYPED_ACTIONS_ENV = "HUB_DM_TYPED_ACTIONS_ENABLED";
 
 function getSource (relative) {
 	return fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
@@ -46,12 +49,13 @@ async function pCreateApp (store, flags) {
 	return {app, pRequest};
 }
 
-async function pWriteCandidate () {
+async function pWriteCandidate ({kindTable = NAMED_MODIFIER_KIND_TABLE} = {}) {
 	const kinds = parseSemanticModifierOperationKinds(getSource("js/hub/hub-semantic-operations.js"));
 	const rulesCatalog = parseCampaignRulesCatalog(getSource("js/hub/hub-campaign-rules.js"));
 	// Peer-source costs are enrolled everywhere so the peer-targeting enforcement check can reach the rule.
 	const store = new MemoryHubStore({peerSourceCostsEnabled: true});
-	const candidate = await pCreateApp(store, {isCampaignRulesPolicyEnabled: true, isPartyStashSelfServiceWithdrawEnabled: true});
+	// The candidate app runs the harness's own candidate flags (m-writer.mjs), including the dark typed-actions gate.
+	const candidate = await pCreateApp(store, PROTOCOL_7_CANDIDATE_APP_FLAGS);
 	try {
 		const protocol7 = await pRunProtocol7HandoffWrites({
 			store,
@@ -59,7 +63,7 @@ async function pWriteCandidate () {
 			sign,
 			cookieSecret: COOKIE_SECRET,
 			kinds,
-			kindTable: NAMED_MODIFIER_KIND_TABLE,
+			kindTable,
 			policies: getProtocol7Policies(rules),
 			legacyPeerTargetingKey: rulesCatalog.legacyPeerTargetingKey,
 		});
@@ -69,7 +73,7 @@ async function pWriteCandidate () {
 	}
 }
 
-async function pRunLeg ({store, handoff, phase, flags, fallbackDescriptor}) {
+async function pRunLeg ({store, handoff, phase, flags, fallbackDescriptor, kindTable = NAMED_MODIFIER_KIND_TABLE}) {
 	const fallback = await pCreateApp(store, flags);
 	try {
 		return await pRunProtocol7FallbackLeg({
@@ -81,7 +85,7 @@ async function pRunLeg ({store, handoff, phase, flags, fallbackDescriptor}) {
 			cookieSecret: COOKIE_SECRET,
 			handoff,
 			phase,
-			kindTable: NAMED_MODIFIER_KIND_TABLE,
+			kindTable,
 			pGetRecoveryCompatibility: async (queryable, options) => ({
 				compatible: options?.fallbackDescriptor === fallbackDescriptor,
 				blockers: options?.fallbackDescriptor === fallbackDescriptor ? [] : ["descriptor-not-forwarded"],
@@ -94,6 +98,10 @@ async function pRunLeg ({store, handoff, phase, flags, fallbackDescriptor}) {
 	}
 }
 
+const getCounterCheckIds = (result, suffix) => result.checks
+	.filter(check => COUNTER_PACK_OPERATION_KINDS.some(kind => check.id.startsWith(`${kind}.`) || check.id.startsWith(`${kind}:`)) && check.id.endsWith(suffix))
+	.map(check => check.id);
+
 const getLegFlags = leg => ({
 	isCampaignRulesPolicyEnabled: leg.env.HUB_CAMPAIGN_RULES_POLICY_ENABLED === "true",
 	isPartyStashSelfServiceWithdrawEnabled: leg.env.HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED === "true",
@@ -102,7 +110,14 @@ const getLegFlags = leg => ({
 describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 	it("writes the candidate history and passes both fallback stash switch legs", async () => {
 		const {kinds, rulesCatalog, store, handoff} = await pWriteCandidate();
+		expect(kinds).toEqual([...ALL_OPERATION_KINDS]);
 		expect(Object.keys(handoff.protocol7.kindRecords)).toEqual(kinds);
+		// The typed-actions gate is on for the candidate writer only; neither fallback leg's switch env carries it.
+		expect(PROTOCOL_7_CANDIDATE_APP_FLAGS.isDmTypedActionsEnabled).toBe(true);
+		for (const leg of PROTOCOL_7_LEGS) {
+			expect(leg.env).not.toHaveProperty(DM_TYPED_ACTIONS_ENV);
+			expect(getLegFlags(leg)).not.toHaveProperty("isDmTypedActionsEnabled");
+		}
 
 		const fallbackDescriptor = {descriptorVersion: 1, namedModifierOperationKinds: kinds, rulesCatalogVersions: rulesCatalog.catalogVersions, legacyPeerTargetingKey: rulesCatalog.legacyPeerTargetingKey};
 		const legResults = [];
@@ -112,8 +127,25 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 			expect(result.workflows).toEqual(Object.fromEntries(PROTOCOL_7_WORKFLOW_KEYS.map(key => [key, true])));
 			expect(result.observations).toEqual({catalog2Fixture: true, withdrawReplay: true, legacyPeerTargetingKey: true, kindsVerified: kinds});
 			expect(result.checks.every(check => check.ok)).toBe(true);
+			// Every counter kind is read back on the fallback with its Sheet-visible state and its event detail,
+			// and, because the fallback runs the typed-actions gate dark, its replays are refused unchanged.
+			for (const kind of COUNTER_PACK_OPERATION_KINDS) {
+				expect(result.checks.some(check => check.id.startsWith(`${kind}.`) && check.id.endsWith(":fallback-counters"))).toBe(true);
+				expect(result.checks.some(check => check.id.startsWith(`${kind}.`) && check.id.endsWith(":fallback-event"))).toBe(true);
+			}
+			expect(result.checks.find(check => check.id === "meta:dm-typed-actions")).toMatchObject({ok: true, detail: {advertised: false}});
+			expect(getCounterCheckIds(result, ":replay-refused-dark").length).toBeGreaterThanOrEqual(COUNTER_PACK_OPERATION_KINDS.length);
+			expect(getCounterCheckIds(result, ":replay")).toEqual([]);
 		}
 		expect(legResults.map(result => result.switches.stashSelfServiceWithdraw)).toEqual([false, true]);
+
+		// Control: the same fallback code with the gate lit replays every counter action with its original outcome.
+		const [offLeg] = PROTOCOL_7_LEGS;
+		const lit = await pRunLeg({store, handoff, phase: offLeg.phase, flags: {...getLegFlags(offLeg), isDmTypedActionsEnabled: true}, fallbackDescriptor});
+		expect(lit.observations.kindsVerified).toEqual(kinds);
+		expect(lit.checks.find(check => check.id === "meta:dm-typed-actions")).toMatchObject({ok: true, detail: {advertised: true}});
+		expect(getCounterCheckIds(lit, ":replay").length).toBeGreaterThanOrEqual(COUNTER_PACK_OPERATION_KINDS.length);
+		expect(getCounterCheckIds(lit, ":replay-refused-dark")).toEqual([]);
 
 		const fields = getProtocol7RunFields({
 			baseContract: {protocolVersion: "7"},
@@ -123,7 +155,7 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 			exactConfigurationSha256: "0".repeat(64),
 		});
 		expect(fields.contract.rulesPolicyHistory.switchStatesQualified).toEqual({rulesPolicy: [true], stashSelfServiceWithdraw: [false, true]});
-		expect(fields.contract.namedModifierHistory.operationKinds).toEqual(kinds);
+		expect(fields.contract.namedModifierHistory.operationKinds).toEqual([...ALL_OPERATION_KINDS]);
 	}, 120_000);
 
 	it("fails a leg whose fallback BFF does not run the leg's stash switch state", async () => {
@@ -136,6 +168,12 @@ describe("protocol-7 recovery qualification scenarios (in-process)", () => {
 			.rejects.toThrow("Qualification check failed");
 		await expect(pRunLeg({store, handoff, phase: offLeg.phase, flags: getLegFlags(offLeg), fallbackDescriptor: null}))
 			.rejects.toThrow("needs the fallback descriptor");
+
+		// A table missing one counter row fails closed, naming the kind, on both sides before any request.
+		const withoutHitDiceRestore = Object.fromEntries(Object.entries(NAMED_MODIFIER_KIND_TABLE).filter(([kind]) => kind !== "hit_dice.restore"));
+		await expect(pRunLeg({store, handoff, phase: offLeg.phase, flags: getLegFlags(offLeg), fallbackDescriptor, kindTable: withoutHitDiceRestore}))
+			.rejects.toThrow('Operation kind "hit_dice.restore" has no candidate writer');
+		await expect(pWriteCandidate({kindTable: withoutHitDiceRestore})).rejects.toThrow('Operation kind "hit_dice.restore" has no candidate writer');
 	}, 120_000);
 
 	it("only writes protocol-7 history when the harness passes a complete protocol-7 writer environment", () => {
