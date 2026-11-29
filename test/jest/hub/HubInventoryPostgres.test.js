@@ -2014,6 +2014,102 @@ describePostgres("Campaign Hub inventory transfers (real PostgreSQL)", () => {
 		}
 	});
 
+	async function pWaitForLockWaiter ({blockerPid, timeoutMs = 15_000}) {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			const result = await pool.query(`
+				SELECT pid
+				FROM pg_stat_activity
+				WHERE wait_event_type = 'Lock'
+					AND $1::integer = ANY(pg_blocking_pids(pid))
+			`, [blockerPid]);
+			if (result.rowCount) return result.rows[0].pid;
+			if (Date.now() > deadline) throw new Error(`No backend started waiting on pid ${blockerPid}.`);
+			await new Promise(resolve => setTimeout(resolve, 20));
+		}
+	}
+
+	test("locks incoming transfers in id order when archiving their target so it cannot deadlock an id-ordered sibling", async () => {
+		const lifecycleTargetOwner = await pCreateAccount("Inventory Incoming Lock Order Target");
+		await pJoinCampaign(lifecycleTargetOwner);
+		const sources = [];
+		for (const label of ["first", "second"]) {
+			sources.push((await store.pCreateCharacter({
+				accountId: sourceOwner.id,
+				campaignId: campaign.id,
+				data: {name: `${prefix} incoming order ${label} source`, inventory: [], currency: {gp: 5}},
+				schemaVersion: 1,
+				clientImportId: crypto.randomUUID(),
+				idempotencyKey: crypto.randomUUID(),
+			})).character);
+		}
+		const target = (await store.pCreateCharacter({
+			accountId: lifecycleTargetOwner.id,
+			campaignId: campaign.id,
+			data: {name: `${prefix} incoming order target`, inventory: [], currency: {}},
+			schemaVersion: 1,
+			clientImportId: crypto.randomUUID(),
+			idempotencyKey: crypto.randomUUID(),
+		})).character;
+		const transfers = [];
+		for (const source of sources) {
+			transfers.push((await store.pProposeTransfer({
+				accountId: sourceOwner.id,
+				campaignId: campaign.id,
+				sourceKind: "character",
+				sourceId: source.id,
+				targetKind: "character",
+				targetId: target.id,
+				payload: {currency: {gp: 2}},
+				idempotencyKey: crypto.randomUUID(),
+			})).transfer);
+		}
+		expect(transfers.map(transfer => transfer.status)).toEqual(["reserved", "reserved"]);
+		// Give the transfers a heap order that is the reverse of their id order, so an unordered FOR UPDATE scan
+		// locks the higher id before the lower one.
+		const [lowId, highId] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+		await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [transfers[0].id, highId]);
+		await pool.query(`UPDATE hub.transfers SET id = $2 WHERE id = $1`, [transfers[1].id, lowId]);
+		expect((await pool.query(`
+			SELECT id FROM hub.transfers WHERE id = ANY($1::uuid[]) ORDER BY ctid
+		`, [[lowId, highId]])).rows.map(row => row.id)).toEqual([highId, lowId]);
+
+		// The blocker plays an id-ordered sibling (member removal, stash cancellation): it holds the lower id, and
+		// once the archive waits on it, requests the higher id. An unordered archive already holds that row.
+		const blocker = await pool.connect();
+		let archiveOutcome;
+		let blockerOutcome;
+		try {
+			await blocker.query("BEGIN");
+			const blockerPid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+			await blocker.query(`SELECT id FROM hub.transfers WHERE id = $1 FOR UPDATE`, [lowId]);
+			const archivePromise = store.pArchiveCharacter({
+				accountId: lifecycleTargetOwner.id,
+				characterId: target.id,
+				idempotencyKey: crypto.randomUUID(),
+			}).then(value => ({value}), error => ({error}));
+			await pWaitForLockWaiter({blockerPid});
+			blockerOutcome = await blocker.query(`SELECT id FROM hub.transfers WHERE id = $1 FOR UPDATE`, [highId])
+				.then(value => ({value}), error => ({error}));
+			await blocker.query("ROLLBACK");
+			archiveOutcome = await archivePromise;
+		} finally {
+			await blocker.query("ROLLBACK").catch(() => {});
+			blocker.release();
+		}
+
+		expect(blockerOutcome.error?.message).toBeUndefined();
+		expect(archiveOutcome.error?.message).toBeUndefined();
+		expect(archiveOutcome.value).toEqual({ok: true});
+		expect((await pool.query(`SELECT status FROM hub.characters WHERE id = $1`, [target.id])).rows[0].status).toBe("archived");
+		expect((await pool.query(`
+			SELECT status FROM hub.transfers WHERE id = ANY($1::uuid[])
+		`, [[lowId, highId]])).rows.map(row => row.status)).toEqual(["cancelled", "cancelled"]);
+		for (const source of sources) {
+			expect((await pReadCharacter(sourceOwner.id, source.id)).data.currency.gp).toBe(5);
+		}
+	});
+
 	test("serializes transfer and event-list authorization with concurrent role changes", async () => {
 		const coDm = await pCreateAccount("Inventory Concurrent Co-DM");
 		const membership = await pJoinCampaign(coDm);

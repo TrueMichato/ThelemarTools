@@ -3564,6 +3564,53 @@ describePostgres("Campaign Hub multi-target authority (real PostgreSQL)", () => 
 		});
 	});
 
+	test.each([
+		["disabled capability", false],
+		["enabled capability", true],
+	])("rejects a non-member or non-player proposer before target discovery and capability like Memory (%s)", async (_label, isEnabled) => {
+		const ctx = await pFixture({targetCount: 1});
+		const outsider = await pActor("Multi PG Outsider");
+		const gatedStore = new PostgresHubStore({
+			pool,
+			semanticOperationRegistry: getRegistry(),
+			multiTargetOperationsEnabled: isEnabled,
+		});
+		const pProposeAs = ({actor, targetRefs}) => {
+			const commandId = crypto.randomUUID();
+			const request = {
+				contractVersion: 1,
+				commandId,
+				sourceCharacterId: ctx.source.id,
+				sourceEntity: SOURCE_ENTITY,
+				effectTemplateId: EFFECT_TEMPLATE_ID,
+				choice: {amount: 4},
+				targetRefs,
+				rulesVersionId: ctx.rulesVersion.id,
+			};
+			return gatedStore.pCreateMultiTargetOperation({
+				accountId: actor.account.id,
+				sessionId: actor.session.id,
+				campaignId: ctx.campaign.id,
+				...request,
+				protocolVersion: "6",
+				idempotencyKey: getIdempotency(commandId, request),
+			});
+		};
+		const pCountEvidence = async () => (await pool.query(`
+			SELECT
+				(SELECT count(*)::integer FROM hub.semantic_operations WHERE campaign_id = $1) AS operations,
+				(SELECT count(*)::integer FROM hub.domain_events WHERE campaign_id = $1) AS events
+		`, [ctx.campaign.id])).rows[0];
+		const before = await pCountEvidence();
+		for (const targetRefs of [[ctx.targets[0].targetRef], [crypto.randomUUID()]]) {
+			await expect(pProposeAs({actor: outsider, targetRefs}))
+				.rejects.toMatchObject({code: "CAMPAIGN_NOT_FOUND", status: 404});
+			await expect(pProposeAs({actor: ctx.dm, targetRefs}))
+				.rejects.toMatchObject({code: "FORBIDDEN", status: 403});
+		}
+		expect(await pCountEvidence()).toEqual(before);
+	});
+
 	async function pWaitForLockWaiter ({blockerPid, excludedPids = [], timeoutMs = 15_000}) {
 		const deadline = Date.now() + timeoutMs;
 		for (;;) {
