@@ -43,7 +43,7 @@ server (`server/src/`).
 | Rule | Policy | Calculated on | Mutation checked by BFF | Rolled | Hub status |
 |---|---|---|---|---|---|
 | `tgtt.enabled` | Yes (schema v2; v1 via adapter) | Sheet, PT (as a gate) | No | Gate only | Advisory |
-| `rules.exhaustion.system` | Yes | Sheet, PT, PDF (shared `js/rules/rules-exhaustion.js`, D4); BFF stores a raw level only | No | Client d20 penalty (Sheet roller, PT DC calculator) | Advisory |
+| `rules.exhaustion.system` | Yes | Sheet, PT, PDF (shared `js/rules/rules-exhaustion.js`, D4); BFF `exhaustion.adjust` clamps with it under the overlaid settings; the projection stores a raw level | No | Client d20 penalty (Sheet roller, PT DC calculator) | Advisory |
 | `tgtt.carry-weight` | Yes | Sheet; BFF via `CharacterSheetState` for the carry projection; PT shows the server summary for linked characters | Yes (carry basis fence) | None | Enforced |
 | `tgtt.encumbrance-tiers` | Yes | Same as carry | Yes (carry basis fence) | None | Enforced |
 | `tgtt.jumping` | Yes | Sheet, PDF, PT (three separate formulas); not on BFF | No | None | Advisory |
@@ -235,6 +235,11 @@ the explanation layer all read it. The settings argument is the already-overlaid
 - The explanation row for a configured `thelemar` with TGTT off is `inert`, with effective `2024`. The evaluator
   output, `CAMPAIGN_RULE_EVALUATOR_VERSION` and the carry settings digest (which omits `exhaustionRules`) are
   unchanged.
+- The BFF `exhaustion.adjust` counter (ADR 0023) clamps with `clampExhaustionLevel` under the character's
+  effective settings — its own settings with this overlay written over them (`getCharacterEffectiveSettings`,
+  `server/src/carry-basis.js`) — in both stores. A stored level above the cap is read as the cap; a stored level
+  that is not a non-negative integer is `409 OPERATION_STATE_INVALID`. Evidence: `HubCounterPackOperations` and
+  the Memory/PostgreSQL parity in `HubCounterPackOperationsPostgres`.
 - Parity: `test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js` checks every system value (including legacy,
   missing and unknown) × master (on, off, missing) × level 0-12 across the module, the Sheet (personal and
   overlay), the PT (character and DC calculator), the server projection's overlaid state and the explanation.

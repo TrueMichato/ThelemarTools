@@ -164,7 +164,7 @@ argument shape is exact (no extra keys, strict integers in the shared normalizer
 |---|---|---|
 | `hp.temp_set` | `{amount}` integer 0–200 | Sets temporary hit points to exactly `amount`; `0` clears them. Unlike `hp.temp_grant` there is no keep-larger rule. |
 | `inspiration.set` | `{value}` boolean | Sets `inspiration`. |
-| `exhaustion.adjust` | `{delta}` integer −10–10, not 0 | Adds `delta`, clamped to `[0, cap]`. Current exhaustion that is not an integer in `0..cap` is `409 OPERATION_STATE_INVALID`. |
+| `exhaustion.adjust` | `{delta}` integer −10–10, not 0 | Adds `delta` to the current level read as `min(current, cap)`, then clamps to `[0, cap]`. Current exhaustion that is not a non-negative integer is `409 OPERATION_STATE_INVALID`; a stored level above the cap is clamped, not refused. |
 | `resource.spend` / `resource.restore` | `{binding: {kind, id}, amount}`; `kind` is `feature_use` or `item_charge`, `id` 1–200 characters, `amount` integer 1–100 | Uses the source-cost binding identity: `feature_use` names a resource id and keeps the feature `uses` and linked innate-spell mirrors in step, and `item_charge` names an inventory entry id (`chargesCurrent ?? charges`). Spending more than is current is `409 RESOURCE_INSUFFICIENT`. A restore clamps to the maximum. A missing, ambiguous, stale-mirror or chargeless binding is one bounded `409 OPERATION_STATE_INVALID` ("The resource is unavailable."), which does not say which predicate failed. |
 | `pact_slot.spend` / `pact_slot.restore` | `{amount}` integer 1–4 | Operates on `spellcasting.pactSlots.current` with `spell_slot` semantics: an insufficient spend fails, and a restore clamps to the maximum. |
 | `hit_dice.spend` / `hit_dice.restore` | `{die}` `d6`/`d8`/`d10`/`d12`, `{amount}` integer 1–20 | Operates on `hitDice.<die>.current`; an insufficient spend fails, and a restore clamps. **Spending hit dice never heals.** It is a counter change only: hit points are untouched, and healing remains the player's own rest action. |
@@ -190,15 +190,26 @@ called directly, so r19 can ship the DM controls by enabling the option, with no
 The migration requirement stays 0016 and the protocol stays 7. While enabled, the BFF also re-runs the strict
 normalizer on the raw body, so schema coercion cannot turn `"true"` or `"5"` into an accepted value.
 
-**Exhaustion cap (depends on D4-EXHAUSTION).** The pure applier reads the cap from the document's own
-`settings.exhaustionRules` through `getExhaustionCapForSettings`. That function uses
-`normalizeExhaustionRulesSetting` from `hub-campaign-rules.js`, which maps `standard` to `2014` and an unknown
-value to the 2014/2024 cap. Thelemar gives 10; anything else, including the Sheet's `"2024"` default, gives 6.
-This mirrors the Sheet's `getMaxExhaustion`. The campaign rules overlay is not persisted into the document, so a
-campaign whose Thelemar exhaustion rule exists only in the overlay gets cap 6 on the server and cap 10 on the
-overlaid Sheet. The D4-EXHAUSTION lane owns that rule-gate alignment; this slice does not change it. The
-applier validates and clamps through one call, `adjustExhaustionForSettings(settings, current, delta)`, so the
-shared rules-authority cap/clamp helper (Wave D) can replace it at integration without touching the applier.
+**Exhaustion cap (D4-EXHAUSTION, integrated).** The applier validates and clamps through one call,
+`adjustExhaustionForSettings(settings, current, delta)`, which uses the shared `clampExhaustionLevel` from
+`js/rules/rules-exhaustion.js` — the same function the Sheet and Party Tracker use:
+
+- The settings are the character's *effective* settings: its own settings with the active campaign rules overlay
+  written over them, as `getCharacterEffectiveSettings` in `server/src/carry-basis.js` builds them for the
+  projection and carry digest. Both stores resolve them inside the direct-operation write (PostgreSQL in the same
+  transaction) and pass them as `applySemanticOperationWithResult({..., effectiveSettings})`. A Thelemar rule set
+  only in the campaign overlay therefore caps at 10 on the server, and a campaign with TGTT off caps a personal
+  Thelemar choice at 6. Without effective settings (a detached character, or the browser reconciler re-applying a
+  receipt) the document's own settings are used.
+- Thelemar gives 10 only while the TGTT master is on (a missing master counts as on); with the master explicitly
+  off it plays as 2024 and caps at 6. `2014`, `2024`, legacy `standard`/`classic`, a missing or an unknown value
+  cap at 6.
+- A stored level that is not a non-negative integer (fraction, `NaN`, `Infinity`, a negative, a non-number) is
+  `409 OPERATION_STATE_INVALID`. A stored level above the effective cap is read as the cap before `delta` is
+  applied — `clampExhaustionLevel(clampExhaustionLevel(current) + delta)` — so the change writes a level within
+  the cap. That includes a positive `delta` on a level already above the cap, which lowers it to the cap.
+- Only rules-dependent kinds (`exhaustion.adjust`) evaluate the campaign rules version, so a version the server
+  cannot evaluate fails those closed without refusing every other kind.
 
 ## Protocol and read compatibility
 
