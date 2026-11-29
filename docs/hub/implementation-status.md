@@ -76,8 +76,8 @@ recovery and event-sequence barrier before casting. It changes no product author
 
 The sharing follow-up composes draft #289's outer disclosure with r11f's nested controls,
 preserving drafts, focus, both entry paths and saved peer projections. Combined independent review passed;
-the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is not deployed and does not
-change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
+the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of deployed r13
+(`f5ea711ab`, 2026-11-27) and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
 selection and failing exit statuses after an observed open-handle pre-commit hang.
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
@@ -85,7 +85,7 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
 `5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
 [CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
-It is not deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+It is an ancestor of deployed r13 (`f5ea711ab`, 2026-11-27). B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 **B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
 proof covers:
@@ -104,8 +104,10 @@ Hands acquisition retry, not 58 clean first attempts. The retained failure led t
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
 preserves that exact character/load-scoped draft; its real acquisition regression and complete local stack
 pass without retry. Exact-published-head verification remains separate from this local evidence.
-New gameplay is not deployed or enabled: A7 must separately qualify
-migrations 0010-0014, the index-build window, rollback, exact release and campaign enrollment.
+As of 2026-11-27 (decision-owner record) the deployed r13 line carries protocol 6 and requires schema `0014`, so
+migrations 0010-0014 are applied on the live service; multi-target operation is enabled only for Mass Healing Word
+in one named campaign (`0c149cf8…`) through the exact-UUID allowlist. Other campaign enrollment remains a
+separate, per-campaign decision.
 
 The 2026-11-26 physical play-test fixes (healing, character onboarding with GD-FIND-004/011/015, and Sheet
 refresh churn) are merged together on integration branch `truemichato-hub-playtest-fixes-integration`, a
@@ -125,6 +127,9 @@ manual exact-source CI completed at the documentation descendant above. This is 
 deployment, capability enablement or physical acceptance.
 
 ### M14 first-delivery source and qualification — 2026-10-17
+
+> **Historical (2026-10-17).** The protocol-6/schema-0014 line described here has since been delivered; the
+> decision owner records r13 (`f5ea711ab`) as deployed on 2026-11-27.
 
 The decision owner selected the protocol-6/schema-0014 application plus A7/E release-engine work as the
 first delivery. The local chain is D `4578c8671a7b05066fb9a19411cb8a31cdd753ef` -> E base
@@ -200,8 +205,8 @@ coverage and demand. A fenced receipt retained after context installation also s
 recovery automatically in the same recoverable scope; pending evidence and its save block must clear before
 the next save. Canonical catch-up waits behind that recovery, and scheduled scopes coalesce without letting
 an old task suppress new authorized work. The exact A4 boundary independently passed review at
-`82984bcf1c4a12850cc5a5317446e4e5a6c43980`; its retained worktree is preserved. It is integrated and published,
-not deployed or enabled product.
+`82984bcf1c4a12850cc5a5317446e4e5a6c43980`; its retained worktree is preserved. It is integrated, published and deployed in r13 (2026-11-27); its capability
+is enabled only for the one allowlisted campaign.
 
 The reviewed **A5 workflow** adds PHB/XPHB Healing Word (one target, explicit singular consent) and Mass Healing
 Word (one to six fixed candidates, independent consent and one selected-subset finalization). One selected
