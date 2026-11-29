@@ -202,14 +202,113 @@ read. During recovery `release.sh` feeds it the descriptor that `release-helper.
 from the bound, revalidated manifest: B's default for a protocol-6 fallback, and the qualified kinds, template
 contracts and rules catalogs for a protocol-7 fallback. If that descriptor cannot be produced, recovery is
 refused and the Hub stays isolated (see [the data-history fence](./rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)).
-An active fallback's qualified switch states are reported by `release-helper.py recovery-state` as
-`qualified_switches` (read from the bound manifest for protocol 7; both `false` for B). They are reported only:
-`release.sh` still pins both switches off when it starts or restores a qualified fallback.
+An active fallback's qualified switch states are reported by `release-helper.py recovery-state` (and
+`recovery-manifest`) as `qualified_switches` (read from the bound manifest's
+`rulesPolicyHistory.switchStatesQualified` for protocol 7; `{"rulesPolicy":[false],"stashSelfServiceWithdraw":[false]}`
+for B). `release.sh` derives the switches it starts the fallback with from that record; see
+[Qualified fallback switches](#qualified-fallback-switches).
 
 An active protocol-7 fallback is reused only by a protocol-7 next release; recovery state for a different
 protocol fails closed. Protocols without a reviewed fallback contract (8 and later) fail with “protocol N
 requires a newly qualified full-workflow fallback”; extending the gate requires reviewing what that
 protocol's fallback must read.
+
+### Qualified fallback switches
+
+Whenever `release.sh` starts a qualified fallback (`recover_to_qualified_fallback`, after a failed cutover) or
+restores an active one (`rollback_application` while a fallback is the running baseline), it runs
+`apply_qualified_fallback_switches` before `compose up … bff static`. It exports
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED` and `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` for that Compose call from
+two inputs only: the bound fallback's `qualified_switches` and the reviewed `.env.hub` values. An ambient value
+for either switch is already refused in preflight, so nothing comes from the invoking shell.
+
+| Bound fallback | `.env.hub` rules | `.env.hub` stash | Started with (rules / stash) | `recovery_fallback_switch_source` |
+|---|---|---|---|---|
+| B, or any protocol-6 manifest | any | any | `false` / `false` | `default-off` |
+| Protocol 7 with a missing, unparsable or malformed `qualified_switches` (non-boolean state, missing key, extra key) | any | any | `false` / `false` | `default-off` |
+| C, `rulesPolicy` contains `true` | exactly `true` | not `true` | `true` / `false` | `contract` |
+| C, `rulesPolicy` contains `true`, `stashSelfServiceWithdraw` `[false, true]` | exactly `true` | exactly `true` | `true` / `true` | `contract` |
+| C, `rulesPolicy` contains `true`, `stashSelfServiceWithdraw` `[false]` | exactly `true` | exactly `true` | `true` / `false` | `contract` |
+| C, any | not `true` (unset, empty, `false`, `TRUE`, `1`) | any | `false` / `false` | `contract` |
+| C, `rulesPolicy` `[false]` | any | any | `false` / `false` | `contract` |
+
+A switch is on only when `.env.hub` says exactly `true` **and** the fallback was qualified with it on; the stash
+switch additionally requires the derived rules switch to be on, as the BFF does. The environment alone never
+turns a switch on. Evidence records `recovery_fallback_switch_source`, `recovery_fallback_rules_policy` and
+`recovery_fallback_stash_withdraw`. The plain previous-release application rollback (no qualified fallback
+involved) pins neither switch: that release's own `compose.hub.yml` decides, as before.
+
+### Forward-fix release: migrations the previous application cannot run against
+
+A pending migration whose policy declares `previousAppCompatible: false` (r18's `0015` and `0016`) makes
+application-only rollback impossible once it is applied. `release.sh` refuses such a release unless the operator
+explicitly accepts **forward-fix** recovery for that exact candidate:
+
+```bash
+./deploy/hub/release.sh --dry-run --accept-forward-fix=<full candidate commit SHA> <tag>
+./deploy/hub/release.sh --accept-forward-fix=<full candidate commit SHA> <tag>
+```
+
+The SHA is the tag's peeled commit (`git rev-parse '<tag>^{commit}'`), all 40 (or 64) lowercase hex digits. The
+migration-plan phase admits the release only when every one of these holds:
+
+- a qualified recovery fallback is required for the candidate and the fallback gate (`validate_recovery_fallback`,
+  which runs in preflight, before the migration plan) passed in this run;
+- the bound fallback manifest's protocol equals the candidate's protocol;
+- the manifest's `schemaCompatibleThrough` is at or above every pending migration;
+- the acknowledgement equals the candidate commit SHA.
+
+It is refused, before any backup, migration or service change, when:
+
+- the flag is missing (`… do not permit the previous application; a forward-fix release requires
+  --accept-forward-fix=<full candidate commit SHA> and a qualified recovery fallback, otherwise split the release`);
+- the value is abbreviated or not lowercase hex, or names another commit;
+- the flag is given twice or empty (argument error);
+- `HUB_RELEASE_ACCEPT_FORWARD_FIX` is set in the invoking environment, whatever its value (the acknowledgement is a
+  reviewed command-line decision, not ambient configuration);
+- no qualified fallback passed the gate, its protocol differs, or its `schemaCompatibleThrough` is below a pending
+  migration or cannot be verified;
+- the flag is given but no pending migration needs forward-fix.
+
+When admitted, the final typed confirmation changes to `RELEASE <tag> <sha> FORWARD-FIX`, and the plan prints
+that failure recovery is the qualified fallback. The operator types it; an agent never does. `--yes` skips the
+typed confirmation as before, so do not use it for a forward-fix release. Evidence records
+`forward_fix_accepted=true`, `forward_fix_candidate_sha`, `forward_fix_fallback_tag`, `forward_fix_migrations`
+(the pending `previousAppCompatible: false` list, which `release-helper.py migration --plan` reports as
+`previousAppIncompatibleVersions`), `recovery_fallback_schema_compatible_through`, and `rollback_compatible=false`.
+
+`rollback_compatible` stays `false`. A failure after migrate therefore never restarts the previous application:
+the BFF is quiesced and `recover_to_qualified_fallback` starts the bound fallback (after its history preflight),
+or the Hub stays isolated for an [isolated-restore database rollback](./rollback.md#database-restore-rollback).
+
+### r18 qualification and release order (fallback C)
+
+r18 ships migrations `0015` and `0016` with protocol 7; r16 and r17 ride inside r18 rather than shipping
+separately. The order below is mandatory; each step depends on the previous ones. Steps marked *pending* are
+not yet implemented in this repository.
+
+1. Merge the counter pack (its final closed `SEMANTIC_MODIFIER_OPERATION_KINDS` and final `0016` CHECK) and the
+   r16/r17 work into the r18 line. *Pending: counter pack.* The kind list is frozen from here on: any later kind
+   change invalidates C's qualification.
+2. Merge the protocol-7 qualification harness extension (catalog-2 and Group 1 fixtures, switch legs).
+   *Pending: the G2 harness.*
+3. Freeze **fallback C** as the r18 feature tree and create its annotated `hub-fallback-…` tag (operator).
+4. Run the qualification for C against the r18 candidate with rules policy on and the stash switch both off
+   **and** on (`switchStatesQualified.stashSelfServiceWithdraw: [false, true]`), including the catalog-2 fixture
+   and Group 1 history; finalize the manifest and evidence (see
+   [Producing C's qualification evidence](./rollback.md#producing-cs-protocol-7-qualification-evidence)).
+5. Transfer C's exact images (`docker save` / `docker load`) and the mode-0600 manifest and evidence to
+   `~/.local/state/thelemar-hub/recovery/` (operator).
+6. Run the read-only history preflight against production with C's descriptor to confirm C can read the
+   current history.
+7. DRILL-REPIN, completed before the window: the current restore-drill credit expires about 2027-01-03 and
+   release preflight refuses an expired one. Follow the [DRILL-REPIN procedure](./backup-restore.md#drill-repin-for-r18-migration-0016)
+   so a fresh credit covers the window and the weeks after it, and so `0016` on a restored copy has been validated
+   with the protocol-7 application, never a protocol-6 binary.
+8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
+   `--dry-run --accept-forward-fix=<sha>`, then the mutating release.
+9. The r18 candidate is C plus docs-only commits. Any code delta between C and the candidate needs a new review
+   for persisted-shape changes and, if one exists, a new qualification.
 
 ### Protocol-6 clients against a protocol-7 server
 
@@ -320,7 +419,10 @@ failure path, and never run Compose `down`, remove services, or delete volumes.
   invite admission before entitlement enforcement;
 - outbox starts aging;
 - a protocol-7 candidate without a qualified protocol-7 named-modifier-v2-aware fallback, or any candidate
-  protocol without a reviewed fallback contract.
+  protocol without a reviewed fallback contract;
+- a pending `previousAppCompatible: false` migration without an admitted
+  [forward-fix acknowledgement](#forward-fix-release-migrations-the-previous-application-cannot-run-against), or
+  any `HUB_RELEASE_ACCEPT_FORWARD_FIX` in the invoking environment.
 
 ## Configuration knobs
 
@@ -356,6 +458,9 @@ The following variables are test-only seams and must never be set in an operator
 | `HUB_RELEASE_TEST_FAIL_STEP` | Fails `grant-roles` or `pre-cutover-status` inside deploy |
 | `HUB_RELEASE_TEST_RECOVERY_REQUIRED` / `HUB_RELEASE_TEST_RECOVERY_QUALIFIED` | Simulates the full-workflow fallback requirement and its qualification |
 | `HUB_RELEASE_TEST_TARGET_PROTOCOL` / `HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL` | Simulates the candidate protocol (default 6) and the protocol the fallback was qualified for |
+| `HUB_RELEASE_TEST_TARGET_SHA` | Simulates the candidate commit SHA the forward-fix acknowledgement must equal |
+| `HUB_RELEASE_TEST_INCOMPATIBLE_MIGRATIONS` | Simulates the pending `previousAppCompatible: false` list (defaults to the planned set when `HUB_RELEASE_TEST_ROLLBACK_COMPATIBLE` is not `true`) |
+| `HUB_RELEASE_TEST_RECOVERY_SCHEMA_COMPATIBLE_THROUGH` / `HUB_RELEASE_TEST_RECOVERY_TAG` | Simulates the qualified fallback's `schemaCompatibleThrough` and tag name |
 
 Simulation is rejected unless both test mode and simulation are `1`; successful simulations emit
 `status=simulated`, never production success evidence.
@@ -373,7 +478,10 @@ a backup automatically. Once all previous mutable image tags are restored and ve
 temporary preservation tag is recorded for manual cleanup but does not prevent the previous BFF/static/edge
 services from being recreated and verified.
 
-Normal planning rejects schema-incompatible or contract migrations before apply/cutover. The BFF-stop and
+Normal planning rejects schema-incompatible or contract migrations before apply/cutover, unless the operator
+admitted an acknowledged [forward-fix release](#forward-fix-release-migrations-the-previous-application-cannot-run-against).
+For such a release (r18), a failure after migrate quiesces the BFF and recovers to the bound qualified fallback,
+or keeps the Hub isolated; it never restarts the previous application. Otherwise the BFF-stop and
 isolated-restore instruction path is defense in depth for unexpected compatibility drift after traffic
 mutation, not a normal reachable release flow. It preserves the current database, backup, and evidence. Use
 [rollback.md](rollback.md) and [backup-restore.md](backup-restore.md).
@@ -397,6 +505,10 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
 
 Before any rollback from r15, run the
 [pre-rollback data-history fence](rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
+
+From r18 (which carries r16 and r17), this point of no return still applies to B, r14 and r14b, but not to
+recovery to a qualified fallback C, whose descriptor reads catalog-2, legacy `peerTargeting` and Group 1 history;
+see [rollback.md](rollback.md#r18-recovery-decision-forward-fix-only).
 
 ## Manual break glass
 

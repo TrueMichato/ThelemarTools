@@ -542,8 +542,10 @@ This note records a deployment change only. The accepted contract above, includi
   Enabling it in production is a separate, approved operator step in the host's `.env.hub`, described in
   [operations](../operations.md#campaign-rules-policy-switch). This ADR does not record that production has it
   enabled. Verify the enabled state on the host.
-- `deploy/hub/release.sh` refuses an ambient value in the invoking shell. It pins the switch off when it starts
-  the qualified recovery fallback, because that fallback was qualified with the switch off.
+- `deploy/hub/release.sh` refuses an ambient value in the invoking shell. When it starts the qualified recovery
+  fallback it pins the switch off for fallback B, which was qualified with the switch off, and derives it for a
+  protocol-7 fallback from the states that fallback was qualified with (see
+  [qualified fallback switches](../runbooks/deploy-promote.md#qualified-fallback-switches)).
 
 ## Consequences
 

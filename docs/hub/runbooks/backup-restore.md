@@ -62,6 +62,11 @@ the same way, per leg. Neither r15.2's nor r15's `compose.hub.yml` passes it thr
 so both legs run it off whatever `.env.hub` says. Each leg checks `/api/meta` advertises
 `party_stash.self_service_withdraw.v1` only when both this switch and the rules-policy switch are on. See
 [operations](../operations.md#party-stash-self-service-withdraw-switch).
+Both legs are ordinary releases, so `stash_withdraw_for` in `restore-drill.sh` (Compose pass-through ∧ `.env.hub`)
+is the right rule for them. The drill has no qualified-fallback leg today. Any future fallback leg must instead
+use the contract-derived decision `release.sh` applies when it starts a qualified fallback (B always off; C on
+only when qualified with the switch on, `.env.hub` says exactly `true`, and, for the stash switch, the derived
+rules switch is on); see [rollback](rollback.md#qualified-fallback-switches-c-vs-b).
 
 **No release is needed.** The drill tooling does not ship in a Hub release. It runs from a clean host checkout
 of one reviewed **pin commit**: the drill tooling plus the r15.2 image-ID pins, fetched from any pushed branch.
@@ -1209,6 +1214,37 @@ reviewed`.
   driver qualification evidence. Otherwise the drill cannot be finalized inside its four-hour RTO.
 - `mw-expose`/`mw-close` measure the `0010`-`0014` migration window on a `0009` copy. They refuse every target
   that restores a later archive, including r15.2.
+
+### DRILL-REPIN for r18 (migration 0016)
+
+r18 applies migrations `0015` and `0016` (protocol 7) as a
+[forward-fix release](deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
+in a SCHEMA-WINDOW on or before **2026-12-27**. The current drill credit (`20261129T134005Z-838f35`) expires about
+**2027-01-03**, and release preflight refuses a drill older than 35 days. DRILL-REPIN must therefore be completed
+and credited **before 2026-12-27**, not after the release.
+
+What DRILL-REPIN must prove:
+
+1. **A fresh credit.** A credited isolated restore drill of the deployed release, using the procedure above, late
+   enough that its 35-day credit covers the window and the period until the first post-r18 drill.
+2. **`0016` validated with a protocol-7 application.** On the isolated restored copy only, migrations `0015` and
+   `0016` are applied by the r18 candidate's exact migration image, and the restored service is proved with the
+   protocol-7 candidate application (and fallback C's exact images where available): the named-modifier
+   operation-version constraint holds, v1 history is preserved, and persisted v2 history and
+   `_hubNamedModifierProtocolVersion: 2` documents are read only by protocol-7 binaries.
+3. **Never a protocol-6 binary against a `0015`+ copy.** No leg may point r15.2, r15, r14b, B or any other
+   protocol-6 image at a restored database at schema `0015` or later. After r18, a drill's rollback leg must be a
+   protocol-7 binary (the qualified fallback C, with the contract-derived switches), not the protocol-6 previous
+   release.
+
+Status (*pending*):
+
+- `restore-drill.sh` has no migrate-on-copy leg for `0015`/`0016` and no r18 target. Running that leg needs a
+  reviewed tooling change and explicit operator approval; do not improvise it with raw Compose or an ad hoc
+  migration command.
+- The r18 entry in `server/src/restore-drill-targets.json` (protocol 7, migrations `0001`-`0016`, the real ledger
+  SHA-256, its rollback leg) and the `defaultTarget` repin are added only after a real drill produced that
+  evidence. Never add a speculative entry or supply an image ID through the environment.
 
 ### Define the clocks before touching the archive
 

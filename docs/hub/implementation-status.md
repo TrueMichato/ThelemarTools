@@ -199,7 +199,12 @@ also merged onto the r18 integration line over the r15.2 base (protocol 6, ledge
 untagged and undeployed and targets r18. ADR 0023 typed named-modifier operations (protocol 7,
 `character.named_modifier_actions.v2`, migration `0016`, disease/spell effect groups and `hp.temp_grant`) are
 now merged onto the same r18 integration line; `0016` is likewise proposed, unapplied and undeployed, and a
-qualified protocol-7/`0016` fallback is still required before release.
+qualified protocol-7/`0016` fallback is still required before release. Release automation on that line now
+admits `0015`/`0016` only as an operator-acknowledged
+[forward-fix release](runbooks/deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
+bound to that fallback, and derives the fallback's switches from its
+[qualified switch states](runbooks/deploy-promote.md#qualified-fallback-switches) (source and simulate tests
+only). The protocol-7 qualification harness, the counter pack and the r18 restore-drill entry are still pending.
 No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
 Prior-application/schema compatibility and operator evidence remain separate gates.
 

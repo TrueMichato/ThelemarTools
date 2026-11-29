@@ -165,6 +165,10 @@ before rolling r15 back to either.
   `HUB_CAMPAIGN_RULES_POLICY_ENABLED=false` whenever it starts the qualified fallback or restores an active
   fallback. You do not have to remove the line from `.env.hub` before a fallback-B recovery. Do not try to turn the
   switch on while fallback B is serving traffic; that is an unqualified configuration.
+- **Qualified protocol-7 fallback C.** `release.sh` derives the switch from C's bound manifest instead of pinning
+  it: on only when `.env.hub` says exactly `true` and C's `switchStatesQualified.rulesPolicy` contains `true`.
+  The environment alone never turns it on, and B or a manifest without a valid switch block always gets off. See
+  [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
 - **Rollback to an r14-or-later release.** That release's Compose file passes `.env.hub` through again.
 
 Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta` rather than
@@ -241,6 +245,11 @@ Rollback and recovery:
 - **Qualified fallback B.** B predates ADR 0021 and does not read the variable. `release.sh` still pins
   `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false` (with the rules switch) whenever it starts the qualified
   fallback or restores an active fallback. You do not have to remove the line from `.env.hub` first.
+- **Qualified protocol-7 fallback C.** `release.sh` starts C with the switch on only when `.env.hub` says exactly
+  `true`, C's `switchStatesQualified.stashSelfServiceWithdraw` contains `true`, and the rules switch derived the
+  same way is on; otherwise off. Evidence records `recovery_fallback_rules_policy`,
+  `recovery_fallback_stash_withdraw` and `recovery_fallback_switch_source`. See
+  [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
 - **Restore drill.** Each drill leg runs with the value its own release's `compose.hub.yml` would give it in
   production. It checks that `/api/meta` advertises `party_stash.self_service_withdraw.v1` only when both
   switches are on.
