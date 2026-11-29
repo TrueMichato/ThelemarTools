@@ -161,7 +161,8 @@ Release notes: [r15 release candidate](../implementation-status.md#release-candi
   and `spell.greater-restoration.end-{charmed,petrified}`.
   - On B and r14, accepting a pending singular request returns 503, and finalizing a pending multi-target
     operation fails privately without spending.
-  - Neither B's manifest nor the recovery preflight covers them (see Group 1 below).
+  - Neither B's manifest nor the default recovery preflight covers them (see Group 1 below); only a fallback
+    descriptor that declares their contracts (fallback C) reads them.
 - **Stash self-service withdrawals.** Their transfers and events are tolerated by both, so no action is needed.
 
 **Automated recovery.** `recover_to_qualified_fallback` runs the recovery preflight
@@ -177,15 +178,28 @@ Release notes: [r15 release candidate](../implementation-status.md#release-candi
 - The output is aggregate counts only, plus the normalized fallback descriptor it judged against.
 
 **Fallback descriptor.** The preflight judges history against what the fallback can read. With no argument it
-uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today:
+uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today. Its normalized
+form (descriptor version 2) is:
 
 ```json
-{"descriptorVersion": 1, "namedModifierOperationKinds": [], "rulesCatalogVersions": [1], "legacyPeerTargetingKey": false}
+{"descriptorVersion": 2, "sourceTemplateContracts": [<fallback B's eight contracts>],
+ "namedModifierOperationKinds": [], "rulesCatalogVersions": [1], "legacyPeerTargetingKey": false}
 ```
 
 A protocol-7 fallback C is described with
-`node server/scripts/check-recovery-compatibility.mjs --fallback-descriptor '<json>'`:
+`node server/scripts/check-recovery-compatibility.mjs --fallback-descriptor '<json>'`, with exactly these keys:
 
+- `sourceTemplateContracts`: the closed source-template contracts the fallback serves, in the recovery manifest's
+  shape (`sourceEntity`, `effectTemplateId`, `choice`, `sourceCost`, `targetCount`, optional `allowTargetNoOp`).
+  A singular row (`target_set_version` null) is readable only when a contract with `targetCount.maximum` 1 matches
+  its template id, exact source entity, `peer-effects-v1` registry, choice range and exactly derived cost. A
+  target-set parent is readable only when a contract with a larger maximum matches it on the
+  `multi-target-effects-v1` registry, with `candidate_count` within that maximum and the same target no-op flag.
+  Anything else is the blocker `UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY` or
+  `UNSUPPORTED_MULTI_TARGET_SOURCE_HISTORY`. B's eight contracts (Cure Wounds and Healing Word singular, Mass
+  Healing Word for up to six, both Lay on Hands feature references) are the default; C adds the eighteen Group 1
+  contracts (Prayer of Healing and Mass Cure Wounds as target sets; Heal, Lesser and Greater Restoration singular),
+  so Group 1 history passes only on a fallback that declares it, and a partial declaration still blocks the rest.
 - `namedModifierOperationKinds`: flat, duplicate-free list of the v2 kinds C reads. A v2 row of any other kind
   (or any other non-1 operation version) blocks. A later operation family, such as the counter pack, appends its
   kinds; a fallback that does not list them blocks on their rows.
@@ -194,14 +208,17 @@ A protocol-7 fallback C is described with
   version stamped with it is always unsupported (active blocks, historical warns).
 - `legacyPeerTargetingKey`: `true` when C reads the legacy schema-1 `peerTargeting` key (current sources do).
 
-An unknown key, a malformed or duplicate kind, an unknown catalog, or any other argument is refused before the
-database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty stdout, which `release.sh`
-classifies as `recovery-preflight-failed`. **The descriptor is not yet bound to the qualification manifest**: no
-release step passes it, so automated recovery stays B-equivalent. A later release-helper change is expected to
-derive it from the manifest (`namedModifierHistory.operationKinds` → `namedModifierOperationKinds`, and a
-manifest rules-policy history entry → `rulesCatalogVersions` and `legacyPeerTargetingKey`). Do not pass a
-hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven to
-read.
+A version-1 descriptor (the four keys without `sourceTemplateContracts`) is still accepted and always means B's
+eight contracts; version 1 with contracts, or any other version, is refused. An unknown or missing key, a contract
+that is not exactly one of the two closed shapes (spell slot of the cast level, or the chosen amount of an exact
+persisted feature resource), a duplicate contract, a malformed or duplicate kind, an unknown catalog, or any other
+argument is refused before the database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty
+stdout, which `release.sh` classifies as `recovery-preflight-failed`. **The descriptor is not yet bound to the
+qualification manifest**: no release step passes it, so automated recovery stays B-equivalent. A later
+release-helper change is expected to derive it from the manifest (`sourceTemplateContracts`,
+`namedModifierHistory.operationKinds` → `namedModifierOperationKinds`, and a manifest rules-policy history entry →
+`rulesCatalogVersions` and `legacyPeerTargetingKey`). Do not pass a hand-written descriptor to authorize a
+rollback; it describes only what an exact qualified fallback was proven to read.
 
 **Manual rollback.** Nothing automated runs. Stop the BFF to quiesce writes, then run these read-only queries
 against the live database:

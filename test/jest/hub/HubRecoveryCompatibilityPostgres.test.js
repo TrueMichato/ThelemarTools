@@ -12,7 +12,11 @@ import {
 	pGetRecoveryCompatibility,
 } from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {SEMANTIC_MODIFIER_OPERATION_KINDS} from "../../../js/hub/hub-semantic-operations.js";
-import {COUNTER_PACK_OPERATION_KINDS} from "./release-recovery-fixtures.js";
+import {
+	COUNTER_PACK_OPERATION_KINDS,
+	makeFallbackCSourceTemplateContracts,
+	makeRecoveryContract,
+} from "./release-recovery-fixtures.js";
 import {normalizeCampaignRules, normalizeCampaignRulesPolicyForStorage} from "../../../server/src/campaign-content.js";
 import {
 	CAMPAIGN_PEER_TARGETING_RULE_ID,
@@ -23,14 +27,70 @@ import {
 
 const describePostgres = process.env.HUB_TEST_POSTGRES_URL ? describe : describe.skip;
 
-// Fallback B (protocol 6) spelled out, and a protocol-7 fallback C that reads every v2 kind plus catalog 2.
+// Fallback B (protocol 6) spelled out in both descriptor versions, and a protocol-7 fallback C that serves Group 1 and
+// reads every v2 kind plus catalog 2.
 const FALLBACK_B = {descriptorVersion: 1, namedModifierOperationKinds: [], rulesCatalogVersions: [1], legacyPeerTargetingKey: false};
+const FALLBACK_B_V2 = {...FALLBACK_B, descriptorVersion: 2, sourceTemplateContracts: makeRecoveryContract().sourceTemplateContracts};
 const FALLBACK_C = {
-	descriptorVersion: 1,
+	descriptorVersion: 2,
+	sourceTemplateContracts: makeFallbackCSourceTemplateContracts(),
 	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
 	rulesCatalogVersions: [1, 2],
 	legacyPeerTargetingKey: true,
 };
+
+/** FALLBACK_C without the contracts the predicate selects: a fallback that serves only part of Group 1. */
+function withoutContracts (predicate) {
+	return {...FALLBACK_C, sourceTemplateContracts: FALLBACK_C.sourceTemplateContracts.filter(contract => !predicate(contract))};
+}
+
+function getSpellSourceEntity (uid) {
+	return {type: "spell", uid, version: uid.endsWith("|phb") ? "phb-2014-v1" : "xphb-2024-v1"};
+}
+
+function getSpellSlotCost (castLevel) {
+	return {version: 1, components: [{kind: "spell_slot", pool: "standard", level: castLevel, amount: 1}]};
+}
+
+/**
+ * Inside the caller's savepoint, copies a persisted singular operation with `overrides`; `multiTarget` reshapes the copy
+ * into a collecting target-set parent (0011's deferred shape triggers never fire because the savepoint rolls back).
+ */
+async function pCloneOperation (client, operationId, overrides, {multiTarget = null} = {}) {
+	const reshape = multiTarget ? {
+		target_set_version: 1,
+		candidate_count: multiTarget.candidateCount,
+		allow_target_no_op: multiTarget.allowTargetNoOp ?? true,
+		status: "collecting_responses",
+		template_registry_version: "multi-target-effects-v1",
+		target_character_id: null,
+		target_ref: null,
+		target_owner_account_id_at_proposal: null,
+		target_revision_observed: null,
+		resulting_character_revision: null,
+		resulting_source_character_revision: null,
+		applied_event_id: null,
+		terminal_event_id: null,
+		source_cost_event_id: null,
+	} : {};
+	const inserted = await client.query(`
+		INSERT INTO hub.semantic_operations
+		SELECT (jsonb_populate_record(
+			NULL::hub.semantic_operations,
+			to_jsonb(operation)
+				|| jsonb_build_object('id', gen_random_uuid())
+				|| CASE WHEN $3::boolean THEN jsonb_build_object(
+					'collection_closes_at', operation.created_at + interval '1 minute',
+					'expires_at', operation.created_at + interval '2 minutes'
+				) ELSE '{}'::jsonb END
+				|| $2::jsonb
+		)).*
+		FROM hub.semantic_operations operation
+		WHERE operation.id = $1
+		RETURNING id
+	`, [operationId, JSON.stringify({...reshape, ...overrides}), Boolean(multiTarget)]);
+	expect(inserted.rowCount).toBe(1);
+}
 const checkerScript = fileURLToPath(new URL("../../../server/scripts/check-recovery-compatibility.mjs", import.meta.url));
 
 function getUnavailableDatabaseUrl (databaseUrl, databaseName) {
@@ -339,43 +399,120 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 			await client.query("ROLLBACK TO SAVEPOINT incomplete_cost");
 			await client.query("RELEASE SAVEPOINT incomplete_cost");
 
-			// Group 1 peer spells postdate the pinned qualified fallback, so their history must block recovery.
+			// Group 1 peer spells postdate fallback B, so their history blocks it; fallback C declares and serves them, and a
+			// fallback that declares only part of Group 1 still blocks the rest.
+			expect(await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C})).toMatchObject({compatible: true, blockers: []});
 			for (const [effectTemplateId, uid, castLevel] of [
 				["spell.heal.heal", "heal|xphb", 6],
 				["spell.lesser-restoration.end-poisoned", "lesser restoration|phb", 2],
+				["spell.greater-restoration.end-petrified", "greater restoration|xphb", 9],
 			]) {
 				await client.query("SAVEPOINT group1_template");
-				const group1 = await client.query(`
-					INSERT INTO hub.semantic_operations
-					SELECT (jsonb_populate_record(
-						NULL::hub.semantic_operations,
-						to_jsonb(operation) || jsonb_build_object(
-							'id', gen_random_uuid(),
-							'effect_template_id', $2::text,
-							'source_entity', $3::jsonb,
-							'choice', $4::jsonb,
-							'source_cost', $5::jsonb
-						)
-					)).*
-					FROM hub.semantic_operations operation
-					WHERE operation.id = $1
-					RETURNING id
-				`, [
-					operationIds[0],
-					effectTemplateId,
-					JSON.stringify({type: "spell", uid, version: uid.endsWith("|phb") ? "phb-2014-v1" : "xphb-2024-v1"}),
-					JSON.stringify({castLevel}),
-					JSON.stringify({version: 1, components: [{kind: "spell_slot", pool: "standard", level: castLevel, amount: 1}]}),
-				]);
-				expect(group1.rowCount).toBe(1);
-				const group1Result = await pGetRecoveryCompatibility(client);
-				expect(group1Result).toMatchObject({
-					compatible: false,
-					blockers: ["UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY"],
-					diagnostics: {unsupportedSingularOperationCount: 1},
+				await pCloneOperation(client, operationIds[0], {
+					effect_template_id: effectTemplateId,
+					source_entity: getSpellSourceEntity(uid),
+					choice: {castLevel},
+					source_cost: getSpellSlotCost(castLevel),
+				});
+				const blocked = {compatible: false, blockers: ["UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY"], diagnostics: {unsupportedSingularOperationCount: 1}};
+				const isRow = contract => contract.effectTemplateId === effectTemplateId && contract.sourceEntity.uid === uid;
+				expect({
+					default: await pGetRecoveryCompatibility(client),
+					fallbackB: await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_B}),
+					fallbackBV2: await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_B_V2}),
+					fallbackC: await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C}),
+					withoutThisTemplate: await pGetRecoveryCompatibility(client, {fallbackDescriptor: withoutContracts(isRow)}),
+					withOnlyTheOtherEdition: await pGetRecoveryCompatibility(client, {fallbackDescriptor: withoutContracts(contract =>
+						contract.effectTemplateId === effectTemplateId && contract.sourceEntity.uid !== uid)}),
+				}).toMatchObject({
+					default: blocked,
+					fallbackB: blocked,
+					fallbackBV2: blocked,
+					fallbackC: {compatible: true, blockers: [], diagnostics: {unsupportedSingularOperationCount: 0}},
+					withoutThisTemplate: blocked,
+					withOnlyTheOtherEdition: {compatible: true, blockers: [], diagnostics: {unsupportedSingularOperationCount: 0}},
 				});
 				await client.query("ROLLBACK TO SAVEPOINT group1_template");
 				await client.query("RELEASE SAVEPOINT group1_template");
+			}
+
+			// Fallback C still holds every Group 1 row to its declared contract.
+			for (const [label, effectTemplateId, uid, castLevel, overrides] of [
+				["a cast below the spell's level", "spell.heal.heal", "heal|phb", 5, {}],
+				["a cast above 9th level", "spell.heal.heal", "heal|phb", 10, {}],
+				["a mismatched slot level", "spell.heal.heal", "heal|phb", 6, {source_cost: getSpellSlotCost(7)}],
+				["an extra choice key", "spell.lesser-restoration.end-blinded", "lesser restoration|xphb", 2, {choice: {castLevel: 2, condition: "Blinded"}}],
+				["an unlisted condition template", "spell.lesser-restoration.end-charmed", "lesser restoration|xphb", 2, {}],
+				["another registry", "spell.heal.heal", "heal|phb", 6, {template_registry_version: "peer-effects-v2"}],
+				["a multi-target-only template", "spell.prayer-of-healing.heal", "prayer of healing|phb", 2, {}],
+			]) {
+				await client.query("SAVEPOINT group1_contract");
+				await pCloneOperation(client, operationIds[0], {
+					effect_template_id: effectTemplateId,
+					source_entity: getSpellSourceEntity(uid),
+					choice: {castLevel},
+					source_cost: getSpellSlotCost(castLevel),
+					...overrides,
+				});
+				expect({label, result: await pGetRecoveryCompatibility(client, {fallbackDescriptor: FALLBACK_C})}).toMatchObject({
+					label,
+					result: {compatible: false, blockers: ["UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY"], diagnostics: {unsupportedSingularOperationCount: 1}},
+				});
+				await client.query("ROLLBACK TO SAVEPOINT group1_contract");
+				await client.query("RELEASE SAVEPOINT group1_contract");
+			}
+
+			// Multi-target Group 1 (Prayer of Healing, Mass Cure Wounds) is judged by the target-set scan the same way, while
+			// fallback B's own Mass Healing Word stays readable under every descriptor.
+			const pGetMultiTargetResults = async () => {
+				const results = {};
+				for (const [name, fallbackDescriptor] of Object.entries({
+					default: undefined,
+					fallbackB: FALLBACK_B,
+					fallbackC: FALLBACK_C,
+					withoutMassCureWounds: withoutContracts(contract => contract.effectTemplateId === "spell.mass-cure-wounds.heal"),
+				})) {
+					const result = await pGetRecoveryCompatibility(client, {fallbackDescriptor});
+					results[name] = {
+						unsupported: result.diagnostics.unsupportedMultiTargetOperationCount,
+						blocked: result.blockers.includes("UNSUPPORTED_MULTI_TARGET_SOURCE_HISTORY"),
+					};
+				}
+				return results;
+			};
+			const multiTargetBaseline = await pGetMultiTargetResults();
+			expect(Object.values(multiTargetBaseline)).toEqual(Array(4).fill({unsupported: 0, blocked: false}));
+			for (const [label, effectTemplateId, uid, castLevel, multiTarget, overrides, expected] of [
+				["Mass Healing Word", "spell.mass-healing-word.heal", "mass healing word|xphb", 3, {candidateCount: 6}, {}, [false, false, false, false]],
+				["PHB Prayer of Healing for six", "spell.prayer-of-healing.heal", "prayer of healing|phb", 2, {candidateCount: 6}, {}, [true, true, false, false]],
+				["Mass Cure Wounds at 9th level", "spell.mass-cure-wounds.heal", "mass cure wounds|xphb", 9, {candidateCount: 1}, {}, [true, true, false, true]],
+				["XPHB Prayer of Healing for six", "spell.prayer-of-healing.heal", "prayer of healing|xphb", 2, {candidateCount: 6}, {}, [true, true, true, true]],
+				["Mass Cure Wounds at 4th level", "spell.mass-cure-wounds.heal", "mass cure wounds|phb", 4, {candidateCount: 2}, {}, [true, true, true, true]],
+				["Prayer of Healing without target no-op", "spell.prayer-of-healing.heal", "prayer of healing|phb", 2, {candidateCount: 2, allowTargetNoOp: false}, {}, [true, true, true, true]],
+				["singular Heal as a target set", "spell.heal.heal", "heal|phb", 6, {candidateCount: 1}, {}, [true, true, true, true]],
+				["Prayer of Healing on the singular registry", "spell.prayer-of-healing.heal", "prayer of healing|phb", 2, {candidateCount: 2}, {template_registry_version: "peer-effects-v1"}, [true, true, true, true]],
+			]) {
+				await client.query("SAVEPOINT group1_multi_target");
+				await pCloneOperation(client, operationIds[0], {
+					effect_template_id: effectTemplateId,
+					source_entity: getSpellSourceEntity(uid),
+					choice: {castLevel},
+					source_cost: getSpellSlotCost(castLevel),
+					...overrides,
+				}, {multiTarget});
+				const results = await pGetMultiTargetResults();
+				const [isDefaultBlocked, isFallbackBBlocked, isFallbackCBlocked, isPartialBlocked] = expected;
+				expect({label, results}).toEqual({
+					label,
+					results: {
+						default: {unsupported: Number(isDefaultBlocked), blocked: isDefaultBlocked},
+						fallbackB: {unsupported: Number(isFallbackBBlocked), blocked: isFallbackBBlocked},
+						fallbackC: {unsupported: Number(isFallbackCBlocked), blocked: isFallbackCBlocked},
+						withoutMassCureWounds: {unsupported: Number(isPartialBlocked), blocked: isPartialBlocked},
+					},
+				});
+				await client.query("ROLLBACK TO SAVEPOINT group1_multi_target");
+				await client.query("RELEASE SAVEPOINT group1_multi_target");
 			}
 			await client.query("ROLLBACK");
 		} catch (error) {
@@ -592,6 +729,8 @@ describePostgres("Campaign Hub recovery compatibility (real PostgreSQL)", () => 
 				baseline[name] = await pGetRecoveryCompatibility(client, {fallbackDescriptor});
 			}
 			expect(baseline.default.diagnostics.fallbackDescriptor).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+			expect(baseline.default.diagnostics.fallbackDescriptor).toEqual(FALLBACK_B_V2);
+			expect(baseline.fallbackB.diagnostics.fallbackDescriptor).toEqual(FALLBACK_B_V2);
 
 			await pInsertV2(client, "named_modifier.add", id => ({modifier: {id, name: "Field blessing", type: "save:wis", value: 2, note: "", enabled: true}}), 910001);
 			await pInsertV2(client, "hp.temp_grant", () => ({amount: 7}), 910002);

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {getReviewedPeerSpellConditionTemplateId, REVIEWED_PEER_SPELLS} from "../../../js/hub/hub-reviewed-peer-spells.js";
 
 export const RECOVERY_CONFIGURATION_FIELDS = Object.freeze([
 	"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS",
@@ -105,6 +106,31 @@ export function makeRecoveryContract () {
 		},
 		configurationScope: "current-exact-campaign-configuration",
 	};
+}
+
+/**
+ * The r15 Group 1 source-template contracts (Prayer of Healing, Mass Cure Wounds, Heal, Lesser and Greater Restoration),
+ * derived from the reviewed peer-spell definitions the registry is built from, in registry order.
+ */
+export function makeGroup1SourceTemplateContracts () {
+	return REVIEWED_PEER_SPELLS.flatMap(definition => {
+		const effectTemplateIds = definition.conditions
+			? definition.conditions.map(condition => getReviewedPeerSpellConditionTemplateId({definition, condition}))
+			: [definition.effectTemplateId];
+		return effectTemplateIds.map(effectTemplateId => ({
+			sourceEntity: {...definition.sourceEntity},
+			effectTemplateId,
+			choice: {kind: "spellSlot", minimumLevel: definition.level, maximumLevel: 9},
+			sourceCost: {version: 1, component: {kind: "spell_slot", pool: "standard", level: "choice.castLevel", amount: 1}},
+			targetCount: {minimum: 1, maximum: definition.maxTargets},
+			...(definition.maxTargets > 1 ? {allowTargetNoOp: true} : {}),
+		}));
+	});
+}
+
+/** Fallback B's contracts followed by Group 1's: what the frozen protocol-7 fallback C serves. */
+export function makeFallbackCSourceTemplateContracts () {
+	return [...makeRecoveryContract().sourceTemplateContracts, ...makeGroup1SourceTemplateContracts()];
 }
 
 /** The protocol-6 contract plus the ADR 0023 named-modifier v2 history proof a protocol-7 fallback must carry. */
