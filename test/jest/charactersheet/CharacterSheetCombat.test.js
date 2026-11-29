@@ -518,7 +518,7 @@ describe("Combat-tab attack exhaustion", () => {
 		combat._rollAttack("sword");
 
 		expect(captured).toHaveLength(1);
-		expect(rollD20Calls[0].isAttack).toBe(true);
+		expect(rollD20Calls[0].rollClass).toBe("attack");
 		expect(captured[0].modifier).toBe(6 - penalty);
 		expect(captured[0].total).toBe(16 - penalty);
 		if (penalty) expect(captured[0].subtitle).toContain(`- ${penalty} (exhaustion)`);

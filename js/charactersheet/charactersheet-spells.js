@@ -1,5 +1,6 @@
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
+import {CRIT_ROLL_CLASS} from "../rules/rules-critical-rolls.js";
 
 /**
  * sourceFeature values assigned to player-chosen spells by the Builder, LevelUp, and QuickBuild flows.
@@ -4129,7 +4130,7 @@ class CharacterSheetSpells {
 
 		if (!shouldReroll) return castMeta;
 
-		const rerollResult = this._page.rollD20({isAttack: true});
+		const rerollResult = this._page.rollD20({rollClass: CRIT_ROLL_CLASS.attack});
 		const rerolledRoll = rerollResult?.roll ?? attackRoll;
 
 		return {
@@ -4303,8 +4304,8 @@ class CharacterSheetSpells {
 				const aimedBonus = appliedMetamagic?.key === "aimed"
 					? this._rollMetamagicAimedBonus()
 					: null;
-				// Spell attacks are attacks, so use isAttack: true (no Thelemar crit bonus)
-				const rollResult = this._page.rollD20({isAttack: true});
+				// Spell attacks are attacks: no Thelemar crit bonus (ADR 0024 excluded class)
+				const rollResult = this._page.rollD20({rollClass: CRIT_ROLL_CLASS.attack});
 				const initialRoll = rollResult.roll;
 				const totalAttackBonus = attackBonus + (aimedBonus?.total || 0);
 				const seekingCastMeta = await this._pMaybeApplySeekingSpell({
@@ -8614,9 +8615,9 @@ class CharacterSheetSpells {
 			+ (this._state.getBonusFromStates?.("attack:spell") || 0);
 		const totalBonus = bonus + stateAttackBonus;
 
-		// Spell attacks ARE attacks: pass isAttack so any Nat1/Nat20 check/save rule
-		// does not leak into the breakdown.
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
+		// Spell attacks ARE attacks: the attack roll class keeps any Nat1/Nat20
+		// check/save rule out of the breakdown.
+		const rollResult = this._page.rollD20({event, mode: stateMode, rollClass: CRIT_ROLL_CLASS.attack});
 		const total = rollResult.roll + totalBonus;
 
 		const critRange = this._state.getCriticalRange?.("spell") || 20;

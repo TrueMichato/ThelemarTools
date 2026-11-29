@@ -39,6 +39,7 @@ import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 import {computeJumpDistances, formatJumpBreakdown, getCharacterSheetJumpInputs} from "../rules/rules-jumping.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
 import {getSheetRuleSettingsModel} from "./charactersheet-settings-model.js";
 import {
 	CharacterSheetCampaign,
@@ -15359,13 +15360,14 @@ class CharacterSheetPage {
 		const mod = this._state.getSaveMod(ability);
 		const exhaustionPenalty = this._getExhaustionPenalty?.() || 0;
 		const roll = typeof RollerUtil !== "undefined" ? RollerUtil.randomise(20) : Math.ceil(Math.random() * 20);
-		const total = roll + mod - exhaustionPenalty;
+		const critAdjustment = this._getCritAdjustment(roll, CRIT_ROLL_CLASS.endOfStateSave);
+		const total = roll + critAdjustment + mod - exhaustionPenalty;
 
 		const outcome = this._state.resolveStateEndSave(stateTypeId, {total});
 		if (!outcome) return;
 
 		const abilityFull = typeof Parser !== "undefined" ? Parser.attAbvToFull(ability) : ability.toUpperCase();
-		const breakdown = `d20 (${roll}) ${mod >= 0 ? "+" : "−"} ${Math.abs(mod)}${exhaustionPenalty ? ` − ${exhaustionPenalty} (exhaustion)` : ""} vs DC ${outcome.dc}`;
+		const breakdown = `d20 (${roll}) ${mod >= 0 ? "+" : "−"} ${Math.abs(mod)}${formatCritBreakdown(critAdjustment)}${exhaustionPenalty ? ` − ${exhaustionPenalty} (exhaustion)` : ""} vs DC ${outcome.dc}`;
 		const note = outcome.success
 			? `${endSave.label || "State"} ended — save succeeded.`
 			: `${endSave.label || "State"} ended — save FAILED${outcome.exhaustionGained ? `; gained ${outcome.exhaustionGained} level${outcome.exhaustionGained === 1 ? "" : "s"} of exhaustion (now ${this._state.getExhaustion()}).` : "."}`;
@@ -16404,17 +16406,19 @@ class CharacterSheetPage {
 
 				const roll1 = RollerUtil.randomise(20);
 				const roll2 = advantage ? RollerUtil.randomise(20) : null;
-				const effectiveRoll = advantage ? Math.max(roll1, roll2) : roll1;
-				const total = effectiveRoll + bonus;
+				const effectiveRoll = resolveKeptFace({mode: advantage ? "advantage" : "normal", roll1, roll2});
+				const critAdjustment = this._getCritAdjustment(effectiveRoll, CRIT_ROLL_CLASS.concentration);
+				const total = effectiveRoll + critAdjustment + bonus;
 				const success = total >= currentDc;
+				const critStr = formatCritBreakdown(critAdjustment);
 
 				// Show animated dice — adv shows both physical d20s.
 				await this.pAnimateD20({roll: effectiveRoll, roll1, roll2: roll2 ?? roll1, mode: advantage ? "advantage" : "normal"});
 				if (!isCurrentOwnerScope()) return;
 
 				const rollText = advantage
-					? `Rolls: ${roll1}, ${roll2} (took ${effectiveRoll}) + ${bonus} = <strong>${total}</strong> vs DC ${currentDc}`
-					: `Roll: ${roll1} + ${bonus} = <strong>${total}</strong> vs DC ${currentDc}`;
+					? `Rolls: ${roll1}, ${roll2} (took ${effectiveRoll}) + ${bonus}${critStr} = <strong>${total}</strong> vs DC ${currentDc}`
+					: `Roll: ${roll1} + ${bonus}${critStr} = <strong>${total}</strong> vs DC ${currentDc}`;
 
 				const resultClass = success ? "charsheet__concentration-success" : "charsheet__concentration-fail";
 				const resultText = success ? "Success! Concentration maintained." : "Failed! Concentration broken.";
@@ -16552,6 +16556,9 @@ class CharacterSheetPage {
 			return;
 		}
 
+		// Death saves are an excluded crit-roll class (`CRIT_ROLL_CLASS.deathSave`, ADR 0024):
+		// the raw face is used deliberately, so the TGTT ±5 never applies. The 5e rules below
+		// (nat 1 = two failures, nat 20 = regain 1 HP) are the death save's own crit mechanic.
 		const roll = RollerUtil.randomise(20);
 		let result = "";
 
@@ -17870,10 +17877,12 @@ class CharacterSheetPage {
 	 * @param {"advantage"|"disadvantage"|"normal"} [opts.mode] - Legacy: precomputed mode (event keys still override). Prefer stateAdvantage/stateDisadvantage for cancel-aware resolution.
 	 * @param {boolean} [opts.stateAdvantage] - Advantage from passive sources; combined with event keys via cancel-aware resolution.
 	 * @param {boolean} [opts.stateDisadvantage] - Disadvantage from passive sources; combined with event keys via cancel-aware resolution.
-	 * @param {boolean} [opts.isAttack=false] - Whether this is an attack roll (does not use Thelemar crit rules)
-	 * @returns {{roll: number, roll1, roll2, mode, thelemar_critBonus}} Roll result
+	 * @param {string} [opts.rollClass] - One of `CRIT_ROLL_CLASS` (js/rules/rules-critical-rolls.js); decides whether the
+	 *   TGTT Critical Rolls ±5 applies. Defaults to `generic`, or `attack` when `isAttack` is set.
+	 * @param {boolean} [opts.isAttack=false] - Legacy alias for `rollClass: "attack"`.
+	 * @returns {{roll: number, roll1, roll2, mode, rollClass, thelemar_critBonus}} Roll result
 	 */
-	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, isAttack = false} = {}) {
+	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, rollClass, isAttack = false} = {}) {
 		// Cancel-aware path: callers pass explicit state booleans so adv + disadv (from any
 		// combination of passive state and event keys) properly cancel to a normal roll.
 		if (stateAdvantage !== undefined || stateDisadvantage !== undefined) {
@@ -17891,23 +17900,20 @@ class CharacterSheetPage {
 		const roll1 = RollerUtil.randomise(20);
 		const roll2 = RollerUtil.randomise(20);
 
-		let roll;
-		if (mode === "advantage") {
-			roll = Math.max(roll1, roll2);
-		} else if (mode === "disadvantage") {
-			roll = Math.min(roll1, roll2);
-		} else {
-			roll = roll1;
-		}
+		rollClass = rollClass || (isAttack ? CRIT_ROLL_CLASS.attack : CRIT_ROLL_CLASS.generic);
+		const roll = resolveKeptFace({mode, roll1, roll2});
+		const thelemar_critBonus = this._getCritAdjustment(roll, rollClass);
 
-		// Thelemar critical rolls rule: Nat 1 = -5, Nat 20 = +5 for non-attack rolls
-		let thelemar_critBonus = 0;
-		if (!isAttack && this._state.isTgttSubruleEffective("thelemar_criticalRolls")) {
-			if (roll === 1) thelemar_critBonus = -5;
-			else if (roll === 20) thelemar_critBonus = 5;
-		}
+		return {roll, roll1, roll2, mode, rollClass, thelemar_critBonus};
+	}
 
-		return {roll, roll1, roll2, mode, thelemar_critBonus};
+	/** TGTT Critical Rolls ±5 for a kept natural face, under this sheet's rule gate. */
+	_getCritAdjustment (keptFace, rollClass) {
+		return getCritAdjustment({
+			keptFace,
+			rollClass,
+			isRuleActive: this._state.isTgttSubruleEffective("thelemar_criticalRolls"),
+		});
 	}
 
 	/**
@@ -17919,9 +17925,7 @@ class CharacterSheetPage {
 	 */
 	_formatD20Breakdown (rollResult, modifier, extraStr = "") {
 		const modStr = modifier >= 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`;
-		const thelemar_critStr = rollResult.thelemar_critBonus
-			? (rollResult.thelemar_critBonus > 0 ? ` + ${rollResult.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(rollResult.thelemar_critBonus)} [Nat 1]`)
-			: "";
+		const thelemar_critStr = formatCritBreakdown(rollResult.thelemar_critBonus);
 
 		if (rollResult.mode === "advantage") {
 			return `2d20kh (${rollResult.roll1}, ${rollResult.roll2}) → ${rollResult.roll} ${modStr}${thelemar_critStr}${extraStr}`;
@@ -18544,8 +18548,10 @@ class CharacterSheetPage {
 		rollResult.roll = result.naturalRoll;
 		if (hadThelemarCrits && previousNatural !== result.naturalRoll) {
 			// Recompute the Thelemar critical bonus for the NEW natural die rather than
-			// merely clearing it, so a 1 → 20 conversion earns the +5 it is now entitled to.
-			rollResult.thelemar_critBonus = result.naturalRoll === 20 ? 5 : result.naturalRoll === 1 ? -5 : 0;
+			// merely clearing it, so a 1 → 20 conversion earns the +5 it is now entitled to
+			// (under the same rule gate and roll class as the original roll — attacks never do).
+			const rollClass = rollResult.rollClass || (rollType === "attack" ? CRIT_ROLL_CLASS.attack : CRIT_ROLL_CLASS.generic);
+			rollResult.thelemar_critBonus = this._getCritAdjustment(result.naturalRoll, rollClass);
 		}
 		if (picked.kind === "advantage") rollResult.mode = "advantage";
 
@@ -18752,7 +18758,7 @@ class CharacterSheetPage {
 		const hasAdvantage = aggregated.advantage || hasAdvantageFromStates;
 		const hasDisadvantage = aggregated.disadvantage || hasDisadvantageFromStates;
 
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, rollClass: CRIT_ROLL_CLASS.abilityCheck});
 
 		// Effective adv/dis after combining state with event keys, for the title/label.
 		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
@@ -18872,9 +18878,7 @@ class CharacterSheetPage {
 	_formatD20BreakdownWithCustom (rollResult, baseMod, customBonus, extraStr = "", minimumApplied = null) {
 		const baseModStr = baseMod >= 0 ? `+ ${baseMod}` : `- ${Math.abs(baseMod)}`;
 		const customStr = customBonus !== 0 ? (customBonus > 0 ? ` + ${customBonus}` : ` - ${Math.abs(customBonus)}`) : "";
-		const thelemar_critStr = rollResult.thelemar_critBonus
-			? (rollResult.thelemar_critBonus > 0 ? ` + ${rollResult.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(rollResult.thelemar_critBonus)} [Nat 1]`)
-			: "";
+		const thelemar_critStr = formatCritBreakdown(rollResult.thelemar_critBonus);
 		const minStr = minimumApplied != null ? ` [min ${minimumApplied}]` : "";
 
 		if (rollResult.mode === "advantage") {
@@ -18890,9 +18894,7 @@ class CharacterSheetPage {
 	 */
 	_formatD20BreakdownWithMinimum (rollResult, modifier, extraStr = "", minimumApplied = null) {
 		const modStr = modifier >= 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`;
-		const thelemar_critStr = rollResult.thelemar_critBonus
-			? (rollResult.thelemar_critBonus > 0 ? ` + ${rollResult.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(rollResult.thelemar_critBonus)} [Nat 1]`)
-			: "";
+		const thelemar_critStr = formatCritBreakdown(rollResult.thelemar_critBonus);
 		const minStr = minimumApplied != null ? ` [min ${minimumApplied}]` : "";
 
 		if (rollResult.mode === "advantage") {
@@ -18946,7 +18948,7 @@ class CharacterSheetPage {
 		const hasAdvantage = advState?.advantage || aggregated.advantage || this._state.hasAdvantageFromStates(`save:${ability}`);
 		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || this._state.hasDisadvantageFromStates(`save:${ability}`);
 
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, rollClass: CRIT_ROLL_CLASS.save});
 
 		// Effective adv/dis after combining state with event keys, for the title/label.
 		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
@@ -19246,15 +19248,13 @@ class CharacterSheetPage {
 
 		const mod = this._state.getSaveMod(ability);
 		const bonus = this._state.getIndomitableRerollBonus?.() || 0;
-		const reroll = this._rollD20({});
+		const reroll = this._rollD20({rollClass: CRIT_ROLL_CLASS.save});
 		const newTotal = reroll.roll + mod + bonus - exhaustionPenalty + (reroll.thelemar_critBonus || 0);
 
 		const modStr = mod >= 0 ? `+ ${mod}` : `- ${Math.abs(mod)}`;
 		const bonusStr = bonus ? ` + ${bonus} (Fighter level)` : "";
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const thelemarStr = reroll.thelemar_critBonus
-			? (reroll.thelemar_critBonus > 0 ? ` + ${reroll.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(reroll.thelemar_critBonus)} [Nat 1]`)
-			: "";
+		const thelemarStr = formatCritBreakdown(reroll.thelemar_critBonus);
 		const left = this._state.getIndomitableRemaining();
 		const indomNote = `🛡️ Indomitable: rerolled d20 [${reroll.roll}]${bonus ? ` + ${bonus}` : ""} → save total ${newTotal} (${left} use${left === 1 ? "" : "s"} left)`;
 		const mergedNote = resultNote ? `${resultNote}\n${indomNote}` : indomNote;
@@ -19332,7 +19332,7 @@ class CharacterSheetPage {
 		const hasAdvantage = advState?.advantage || aggregated.advantage || checkAggregated.advantage;
 		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || checkAggregated.disadvantage;
 
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, rollClass: CRIT_ROLL_CLASS.skill});
 
 		// Effective adv/dis after combining state with event keys, for the title/label.
 		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
@@ -19598,7 +19598,7 @@ class CharacterSheetPage {
 		// only the numeric bonus reached the roll (Bug #4). getInitiativeRollMode() resolves the
 		// cancel-aware adv/dis state; event keys still combine via _rollD20.
 		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage, rollClass: CRIT_ROLL_CLASS.initiative});
 		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
@@ -19683,7 +19683,7 @@ class CharacterSheetPage {
 		const hasAdvantage = this._state.hasAdvantageFromStates(attackType) || aggregated.advantage;
 		const hasDisadvantage = this._state.hasDisadvantageFromStates(attackType) || aggregated.disadvantage;
 
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, isAttack: true});
+		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, rollClass: CRIT_ROLL_CLASS.attack});
 		// Only add the *opted-in conditional* numeric bonus on top of the
 		// canonical attack.attackBonus (which already folds in non-conditional
 		// modifiers via the existing attack-building pipeline). Avoids double-
@@ -19766,7 +19766,10 @@ class CharacterSheetPage {
 	 * @param {Object} opts - Roll options
 	 * @param {Event} [opts.event] - The triggering event (to detect modifier keys)
 	 * @param {"advantage"|"disadvantage"|"normal"} [opts.mode] - Force a specific mode
-	 * @returns {{roll: number, roll1: number, roll2: number, mode: string}} Roll result
+	 * @param {boolean} [opts.stateAdvantage]
+	 * @param {boolean} [opts.stateDisadvantage]
+	 * @param {string} [opts.rollClass] - `CRIT_ROLL_CLASS` value; decides whether the TGTT ±5 applies (default `generic`).
+	 * @returns {{roll: number, roll1: number, roll2: number, mode: string, rollClass: string, thelemar_critBonus: number}} Roll result
 	 */
 	rollD20 (opts) {
 		return this._rollD20(opts);
