@@ -96,7 +96,7 @@ git -C "$REPO" cat-file -e "$R15_2_SHA^{commit}" && git -C "$REPO" cat-file -e "
 # Nothing inherited may redirect the drill tooling at real paths or pre-supply pins.
 unset RELEASE_ID RELEASE_STATE EVIDENCE_DIR DRILL_ROOT DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID \
 	PRIOR_BFF_ID PRIOR_STATIC_ID PRIOR_SHA EXPECTED_MIGRATION PROTOCOL_VERSION PROD_NETWORK PG_IMAGE \
-	DRILL_ORIGIN_PORT MW_MAC_PORT ROLLBACK_AUTH_PROVIDERS RESTORE_DRILL_TARGETS_FILE
+	DRILL_ORIGIN_PORT MW_MAC_PORT ROLLBACK_AUTH_PROVIDERS ROLLBACK_AUTH_ALLOWED_SUBJECTS RESTORE_DRILL_TARGETS_FILE
 
 # --------------------------------------------------------------------------------------------- layout
 PREFIX="rehearsal-$(rand_hex 4)"

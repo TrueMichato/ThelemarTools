@@ -499,6 +499,145 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(rollback).toContain(`assert_stash_withdraw "exact $RELEASE_LABEL BFF (return)" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"`);
 		expect(rollback.indexOf("mark rollback unknown-prior-stash-withdraw")).toBeLessThan(rollback.indexOf("docker rm -f"));
 	});
+
+	// No reviewed rollback target since r9 enforces the legacy HUB_ALLOWED_OAUTH_SUBJECTS allowlist, which production
+	// .env.hub still carries; passing it made every drill count accounts outside it as "blocked". The allowlist now
+	// reaches the check only through the explicit, frozen ROLLBACK_AUTH_ALLOWED_SUBJECTS override for a pre-r9 target.
+	describe("auth-provider rollback preflight allowlist", () => {
+		const fn = name => `${name} () {\n${getFunctionBody(name)}`;
+		const oneLiner = name => new RegExp(`^${name} \\(\\) \\{.*\\}$`, "m").exec(script)[0];
+		const PROD_SUBJECTS = "github:prod-legacy-1,github:prod-legacy-2";
+		const OVERRIDE_SUBJECTS = "github:override-subject-9";
+
+		function runAuthCheck ({override = null, envOverride = null} = {}) {
+			const validate = getFunctionBody("phase_validate");
+			const start = validate.indexOf("\t# Auth-provider rollback preflight");
+			const end = validate.indexOf("\t# Constraints and aggregate counts");
+			expect(start).toBeGreaterThanOrEqual(0);
+			expect(end).toBeGreaterThan(start);
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-auth-rollback-"));
+			const binDir = path.join(dir, "bin");
+			const drillDir = path.join(dir, "drill");
+			fs.mkdirSync(binDir);
+			fs.mkdirSync(path.join(drillDir, "logs"), {recursive: true});
+			fs.writeFileSync(path.join(drillDir, "vars"), "");
+			const envFile = path.join(dir, "env.hub");
+			fs.writeFileSync(envFile, `HUB_AUTH_PROVIDERS=github,discord,google\nHUB_ALLOWED_OAUTH_SUBJECTS=${PROD_SUBJECTS}\n`, {mode: 0o600});
+			if (override != null) fs.writeFileSync(path.join(drillDir, "rollback-auth.env"), `HUB_ALLOWED_OAUTH_SUBJECTS=${override}\n`, {mode: 0o600});
+			const capture = path.join(dir, "captured.env");
+			// Fixture: the restored database holds five accounts that sign in through Discord/Google and are not on
+			// the legacy GitHub-subject allowlist, so only a non-empty allowlist blocks them.
+			fs.writeFileSync(path.join(binDir, "docker"), `#!/bin/bash
+prev=""
+for arg in "$@"; do [ "$prev" = "--env-file" ] && cp "$arg" "${capture}"; prev="$arg"; done
+if grep -q '^HUB_ALLOWED_OAUTH_SUBJECTS=.' "${capture}"; then echo '{"blockedAccounts":5}'; exit 2; fi
+echo '{"blockedAccounts":0}'
+`, {mode: 0o755});
+			const body = [
+				`die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }`,
+				`ok () { printf '  ok   %s\\n' "$*"; }`,
+				`warn () { printf '  WARN %s\\n' "$*" >&2; }`,
+				fn("env_get"), oneLiner("prod_env"), /^json_get \(\) \{[\s\S]*?"\$2"; \}$/m.exec(script)[0],
+				oneLiner("save_var"), oneLiner("write_env"), oneLiner("wipe"),
+				`check () {\n\tlocal owner_url="postgresql://hub_owner:pw@db:5432/hub" jobenv="$DIR/job.env"\n${validate.slice(start, end)}}`,
+				"check",
+			].join("\n");
+			try {
+				const result = spawnSync("bash", ["-c", `set -euo pipefail\n${body}`], {
+					encoding: "utf8",
+					env: {
+						PATH: `${binDir}:${process.env.PATH}`,
+						LANG: "C",
+						HUB_ENV_FILE: envFile,
+						DIR: drillDir,
+						LABEL: "thelemar.hub.drill=t",
+						NET: "hub-restore-t",
+						BFF_IMAGE: `sha256:${"b".repeat(64)}`,
+						...(override != null ? {ROLLBACK_AUTH_ALLOWLIST_OVERRIDE: "true"} : {ROLLBACK_AUTH_ALLOWLIST_OVERRIDE: "false"}),
+						...(envOverride != null ? {ROLLBACK_AUTH_ALLOWED_SUBJECTS: envOverride} : {}),
+					},
+				});
+				return {
+					...result,
+					capturedEnv: fs.existsSync(capture) ? fs.readFileSync(capture, "utf8") : "",
+					vars: fs.readFileSync(path.join(drillDir, "vars"), "utf8"),
+					logs: fs.readdirSync(path.join(drillDir, "logs")).map(name => fs.readFileSync(path.join(drillDir, "logs", name), "utf8")).join("\n"),
+					overrideFileLeft: fs.existsSync(path.join(drillDir, "rollback-auth.env")),
+				};
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		}
+
+		it("checks rollback auth without production's legacy allowlist by default: 0 blocked accounts", () => {
+			const result = runAuthCheck({envOverride: OVERRIDE_SUBJECTS});
+			expect(result.status).toBe(0);
+			expect(result.capturedEnv).toContain("HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=github,discord,google\n");
+			expect(result.capturedEnv).not.toMatch(/^HUB_ALLOWED_OAUTH_SUBJECTS=/m);
+			expect(result.capturedEnv).not.toContain(PROD_SUBJECTS);
+			// An unfrozen environment value is ignored: only the preflight-frozen override counts.
+			expect(result.capturedEnv).not.toContain(OVERRIDE_SUBJECTS);
+			expect(result.vars).toContain("AUTH_ROLLBACK_BLOCKED=0\n");
+			expect(result.stdout).toContain("auth rollback preflight to providers [github,discord,google] with no OAuth subject allowlist: 0 blocked accounts");
+			expect(result.stderr).not.toContain("would be blocked");
+		});
+
+		it("passes only the frozen ROLLBACK_AUTH_ALLOWED_SUBJECTS override, never echoes it, and wipes it after use", () => {
+			const result = runAuthCheck({override: OVERRIDE_SUBJECTS, envOverride: "github:unfrozen-drift"});
+			expect(result.status).toBe(0);
+			expect(result.capturedEnv).toContain(`HUB_ALLOWED_OAUTH_SUBJECTS=${OVERRIDE_SUBJECTS}\n`);
+			expect(result.capturedEnv).not.toContain(PROD_SUBJECTS);
+			expect(result.capturedEnv).not.toContain("unfrozen-drift");
+			expect(result.vars).toContain("AUTH_ROLLBACK_BLOCKED=5\n");
+			expect(result.stderr).toContain("5 accounts would be blocked by a rollback to [github,discord,google] with the operator's ROLLBACK_AUTH_ALLOWED_SUBJECTS override (recorded)");
+			for (const output of [result.stdout, result.stderr, result.vars, result.logs]) expect(output).not.toContain("override-subject-9");
+			expect(result.overrideFileLeft).toBe(false);
+		});
+
+		it("freezes the override at preflight into a private env file and records only whether it was set", () => {
+			const freeze = (value) => {
+				const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-auth-freeze-"));
+				try {
+					fs.writeFileSync(path.join(dir, "vars"), "");
+					const result = spawnSync("bash", ["-c", [
+						"set -euo pipefail", "umask 077",
+						`die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }`,
+						`ok () { printf '  ok   %s\\n' "$*"; }`,
+						oneLiner("save_var"), oneLiner("write_env"), fn("freeze_rollback_auth_override"),
+						"freeze_rollback_auth_override",
+					].join("\n")], {encoding: "utf8", env: {PATH: process.env.PATH, LANG: "C", DIR: dir, ...(value != null ? {ROLLBACK_AUTH_ALLOWED_SUBJECTS: value} : {})}});
+					const file = path.join(dir, "rollback-auth.env");
+					return {
+						...result,
+						vars: fs.readFileSync(path.join(dir, "vars"), "utf8"),
+						file: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null,
+						mode: fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : null,
+					};
+				} finally {
+					fs.rmSync(dir, {recursive: true, force: true});
+				}
+			};
+			const set = freeze(OVERRIDE_SUBJECTS);
+			expect(set.status).toBe(0);
+			expect(set.file).toBe(`HUB_ALLOWED_OAUTH_SUBJECTS=${OVERRIDE_SUBJECTS}\n`);
+			expect(set.mode).toBe(0o600);
+			expect(set.vars).toBe("ROLLBACK_AUTH_ALLOWLIST_OVERRIDE=true\n");
+			expect(`${set.stdout}${set.stderr}`).not.toContain("override-subject-9");
+			const unset = freeze(null);
+			expect(unset.status).toBe(0);
+			expect(unset.file).toBeNull();
+			expect(unset.vars).toBe("ROLLBACK_AUTH_ALLOWLIST_OVERRIDE=false\n");
+			const multiline = freeze("github:a\nHUB_TEST_AUTH_ENABLED=true");
+			expect(multiline.status).toBe(1);
+			expect(multiline.file).toBeNull();
+
+			const preflight = getFunctionBody("phase_preflight");
+			expect(preflight).toContain("\tfreeze_rollback_auth_override\n");
+			expect(preflight.indexOf("freeze_rollback_auth_override")).toBeGreaterThan(preflight.indexOf(": >\"$DIR/vars\""));
+			expect(/for k in HUB_ROOT [^;]*; do/.exec(preflight)[0]).not.toContain("ROLLBACK_AUTH_ALLOWED_SUBJECTS");
+			expect(getFunctionBody("phase_cleanup")).toContain(`"authRollbackAllowlistOverride": v.get("ROLLBACK_AUTH_ALLOWLIST_OVERRIDE") == "true"`);
+		});
+	});
 });
 
 describe("Campaign Hub restore-drill baselines, safe failures and finalization", () => {

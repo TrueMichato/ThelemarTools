@@ -538,6 +538,13 @@ export DRILL_OPERATOR="<your name or handle>"     # 1-100 chars: letters, digits
 - `ok r15.2 BFF legs: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false (…)` and
   `ok r15 rollback leg: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false (…)`. Both are `false` for this
   target even if `.env.hub` sets it to `true`, because neither release's `compose.hub.yml` passes it through.
+- `ok rollback auth preflight: no OAuth subject allowlist (no ROLLBACK_AUTH_ALLOWED_SUBJECTS override)`. The
+  drill never passes production's legacy `HUB_ALLOWED_OAUTH_SUBJECTS` (still in `.env.hub`) to the step 10 auth
+  rollback check: no reviewed rollback target since r9 enforces it. Only for a pre-r9 rollback target that does,
+  `export ROLLBACK_AUTH_ALLOWED_SUBJECTS=<that target's exact allowlist>` before `preflight`; the line then reads
+  `ok rollback auth preflight: ROLLBACK_AUTH_ALLOWED_SUBJECTS override set (value not printed; private 0600 file)`.
+  The subjects are sensitive: preflight keeps them in a private file that `validate` wipes after use, and only
+  whether the override was set is recorded. `unset ROLLBACK_AUTH_ALLOWED_SUBJECTS` afterwards.
 - Last line: `[drill …] drill id <drill-id> (state: /home/ubuntu/.local/state/thelemar-hub/restore-drill/<drill-id>). Next: ./restore-drill.sh import`.
 
 *If this fails:*
@@ -592,6 +599,8 @@ It checks:
 - every constraint is validated, and per-table row counts (aggregate numbers only);
 - platform operator and `0009` invariants hold;
 - the released migrate and grant jobs work;
+- the auth-provider rollback check, run with the providers production enables and, by default, no OAuth subject
+  allowlist;
 - the r15.2 BFF/static start ready, connected as `hub_runtime`, with test authentication **off**;
 - `/api/meta` advertises `campaign.rules_policy.v1` exactly as production r15.2 does (the `.env.hub` switch),
   and does not advertise `party_stash.self_service_withdraw.v1` (r15.2 runs that switch off).
@@ -600,7 +609,12 @@ It checks:
 ./restore-drill.sh validate
 ```
 
-*Expected:* many `ok` lines, ending with `next: ./restore-drill.sh baseline-before`.
+*Expected:* many `ok` lines, ending with `next: ./restore-drill.sh baseline-before`. They include
+`ok auth rollback preflight to providers [<providers>] with no OAuth subject allowlist: 0 blocked accounts`, and the
+RTO record later shows `"authRollbackBlockedAccounts": "0"` and `"authRollbackAllowlistOverride": false`. Drills
+before this change passed the legacy allowlist and so WARNed `5 accounts would be blocked by a rollback …`; that
+count described no real rollback target (every `hub-*` tag back to `hub-fallback-2026-10-30` supports Google).
+Any non-zero count now, without the override, is a real rollback blocker: send it.
 
 *If this fails:* record the matching safe failure, then go to cleanup:
 
@@ -978,6 +992,7 @@ values go into documentation. `$STATE` below is `~/.local/state/thelemar-hub`.
 |---|---|---|
 | `$STATE/recovery-driver/<PIN_SHA>/manifest.json`, `evidence.json`, `binding.tsv` | step 6 | 0600 |
 | `$STATE/restore-drill/<drill-id>/`: `vars`, `phases`, `safe-failures`, `prod-snapshot*.txt`, `logs/` | steps 8–17 | directory 0700 |
+| `$STATE/restore-drill/<drill-id>/rollback-auth.env` (only with the `ROLLBACK_AUTH_ALLOWED_SUBJECTS` override) | step 8; wiped by step 10 or cleanup | 0600 |
 | `$STATE/restore-drill/<drill-id>/test-auth.secret` | step 12; deleted by cleanup | 0600 |
 | `$STATE/restore-drill/<drill-id>/baseline-before.json`, `baseline-after.json` (+ `logs/baseline-*.log`) | steps 11 and 15 | 0600 |
 | `$STATE/recovery-evidence/hub-rto-<UTC>.json` (RTO record, *not* the finalizer input) | step 16 | 0600 |

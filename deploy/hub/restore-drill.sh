@@ -95,6 +95,9 @@ cfg_defaults () {
 	MONITOR_METRICS_URL="${MONITOR_METRICS_URL:-}"
 	MONITOR_CMD="${MONITOR_CMD-sudo systemctl start thelemar-hub-monitor.service && journalctl -u thelemar-hub-monitor.service -n 15 --no-pager -o cat}"
 	ROLLBACK_AUTH_PROVIDERS="${ROLLBACK_AUTH_PROVIDERS:-}"
+	# OAuth subjects (sensitive): only for a pre-r9 rollback target that enforces the legacy allowlist. Frozen at
+	# preflight into a private env file, never into vars, logs or evidence (see freeze_rollback_auth_override).
+	ROLLBACK_AUTH_ALLOWED_SUBJECTS="${ROLLBACK_AUTH_ALLOWED_SUBJECTS:-}"
 }
 cfg_defaults
 DRILL_ROOT="${DRILL_ROOT:-$STATE_ROOT/restore-drill}"
@@ -352,6 +355,21 @@ require_phase () {
 secret () { env_get "$SECRETS" "$1"; }
 write_env () { local f="$1"; shift; : >"$f"; chmod 600 "$f"; printf '%s\n' "$@" >>"$f"; }
 wipe () { for f in "$@"; do [ -e "$f" ] || continue; if command -v shred >/dev/null 2>&1; then shred -u "$f"; else rm -f "$f"; fi; done; }
+
+# The auth rollback preflight never reads production's HUB_ALLOWED_OAUTH_SUBJECTS: no reviewed rollback target
+# since r9 enforces it. An operator rolling back to a pre-r9 target supplies its allowlist explicitly; the value is
+# kept in a private, cleanup-wiped env file and only whether it was set is recorded.
+freeze_rollback_auth_override () {
+	if [ -z "${ROLLBACK_AUTH_ALLOWED_SUBJECTS:-}" ]; then
+		save_var ROLLBACK_AUTH_ALLOWLIST_OVERRIDE false
+		ok "rollback auth preflight: no OAuth subject allowlist (no ROLLBACK_AUTH_ALLOWED_SUBJECTS override)"
+		return 0
+	fi
+	case "$ROLLBACK_AUTH_ALLOWED_SUBJECTS" in *$'\n'*|*$'\r'*) die "ROLLBACK_AUTH_ALLOWED_SUBJECTS must be a single line" ;; esac
+	write_env "$DIR/rollback-auth.env" "HUB_ALLOWED_OAUTH_SUBJECTS=$ROLLBACK_AUTH_ALLOWED_SUBJECTS"
+	save_var ROLLBACK_AUTH_ALLOWLIST_OVERRIDE true
+	ok "rollback auth preflight: ROLLBACK_AUTH_ALLOWED_SUBJECTS override set (value not printed; private 0600 file)"
+}
 
 psql_db () { docker exec -i "${PSQL_CT:-$DB_CT}" psql -X -v ON_ERROR_STOP=1 -U hub_owner -d hub -tA "$@"; }
 
@@ -834,6 +852,7 @@ PY
 		ROLLBACK_AUTH_PROVIDERS; do
 		save_var "$k" "${!k}"
 	done
+	freeze_rollback_auth_override
 	save_var DRILL_ID "$DRILL_ID"; save_var T0 "$t0"; save_var DRILL_OPERATOR "$DRILL_OPERATOR"
 	save_var STARTED_AT "$(iso_ms "$t0")"; save_var ARCHIVE_CREATED_AT "$(iso_ms "$archive_ts")"
 	save_var RECOVERY_DRIVER_IMAGE "$VERIFIED_DRIVER_IMAGE"; save_var RECOVERY_DRIVER_SHA "$VERIFIED_DRIVER_SHA"
@@ -951,9 +970,17 @@ phase_validate () {
 	ok "released grant-roles image completed"
 
 	# Auth-provider rollback preflight (count only), before any drill test account exists.
+	# Production's legacy HUB_ALLOWED_OAUTH_SUBJECTS is deliberately not passed; only the preflight-frozen override is.
 	local providers="${ROLLBACK_AUTH_PROVIDERS:-$(prod_env HUB_AUTH_PROVIDERS github)}"
+	local auth_override="$DIR/rollback-auth.env" allowlist_note="with no OAuth subject allowlist"
 	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false" \
-		"HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=$providers" "HUB_ALLOWED_OAUTH_SUBJECTS=$(prod_env HUB_ALLOWED_OAUTH_SUBJECTS)"
+		"HUB_ROLLBACK_SUPPORTED_AUTH_PROVIDERS=$providers"
+	if [ "${ROLLBACK_AUTH_ALLOWLIST_OVERRIDE:-false}" = true ]; then
+		[ -f "$auth_override" ] || { wipe "$jobenv"; die "the ROLLBACK_AUTH_ALLOWED_SUBJECTS override frozen at preflight is missing"; }
+		printf 'HUB_ALLOWED_OAUTH_SUBJECTS=%s\n' "$(env_get "$auth_override" HUB_ALLOWED_OAUTH_SUBJECTS)" >>"$jobenv"
+		allowlist_note="with the operator's ROLLBACK_AUTH_ALLOWED_SUBJECTS override"
+	fi
+	wipe "$auth_override"
 	local arc=0
 	docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
 		--env-file "$jobenv" "$BFF_IMAGE" node server/scripts/check-auth-provider-rollback.mjs \
@@ -962,8 +989,8 @@ phase_validate () {
 	[ "$arc" = 0 ] || [ "$arc" = 2 ] || die "auth rollback preflight failed (see $DIR/logs/auth-rollback.err)"
 	local blocked; blocked="$(json_get "$DIR/logs/auth-rollback.json" blockedAccounts)"
 	save_var AUTH_ROLLBACK_BLOCKED "$blocked"
-	if [ "$blocked" = "0" ]; then ok "auth rollback preflight to providers [$providers]: 0 blocked accounts"
-	else warn "auth rollback preflight: $blocked accounts would be blocked by a rollback to [$providers] (recorded)"; fi
+	if [ "$blocked" = "0" ]; then ok "auth rollback preflight to providers [$providers] $allowlist_note: 0 blocked accounts"
+	else warn "auth rollback preflight: $blocked accounts would be blocked by a rollback to [$providers] $allowlist_note (recorded)"; fi
 
 	# Constraints and aggregate counts only (no row contents leave the database).
 	local unvalidated
@@ -1422,6 +1449,7 @@ evidence = {
 	"counts": counts, "activePlatformOperators": int(v.get("COUNT_OPERATORS") or 0),
 	"campaignOwnersWithoutCreate": int(v.get("COUNT_OWNERS_MISSING_CREATE") or 0),
 	"authRollbackBlockedAccounts": v.get("AUTH_ROLLBACK_BLOCKED"),
+	"authRollbackAllowlistOverride": v.get("ROLLBACK_AUTH_ALLOWLIST_OVERRIDE") == "true",
 	"validationImportSeconds": int(v.get("IMPORT_SECONDS") or 0),
 	"migrationWindowMeasurement": mw,
 	"productionContainersUnchanged": prod_ok, "drillResourcesRemoved": cleanup_ok,
