@@ -4,6 +4,31 @@ import { HubCampaignPage } from "../pages/HubCampaignPage";
 
 const pClose = (context: BrowserContext) => Promise.race([context.close().catch((error) => console.warn("A5 synthetic browser context cleanup failed:", error.message)), new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
 
+type SettledSaveSheetHost = Window & {charSheet?: {
+	_currentCharacterId?: string;
+	_state?: {toJson: () => object};
+	_characterRepository?: {
+		hasPendingWrites: () => boolean;
+		_canonicalIds: Map<string, string>;
+		_accepted: Map<string, {data: object}>;
+		_areCharacterCandidatesSemanticallyEqual: (left: object, right: object) => boolean;
+	};
+}};
+
+// The Combat-tab use autosaves the caster's sheet after the proposal is sent. Approval then spends the pool
+// server-side. If approval commits first, the autosave's PATCH meets an expected 409 REVISION_CONFLICT. The
+// repository silently rebases and retries it, but Chromium still logs the 409 as a console error. Waiting until
+// the sheet has nothing left to write fixes the order: any later save is a no-op that sends no PATCH.
+const waitForSheetSaveSettled = (participant: HubCampaignPage, characterId: string) =>
+	expect.poll(() => participant.page.evaluate((characterId) => {
+		const sheet = (window as SettledSaveSheetHost).charSheet;
+		const repository = sheet?._characterRepository;
+		if (!sheet?._state || !repository || sheet._currentCharacterId !== characterId || repository.hasPendingWrites()) return false;
+		if (document.querySelector("#charsheet-save-indicator")?.classList.contains("charsheet__save-indicator--saving")) return false;
+		const accepted = repository._accepted.get(repository._canonicalIds.get(characterId) || characterId)?.data;
+		return !!accepted && repository._areCharacterCandidatesSemanticallyEqual({...sheet._state.toJson(), id: characterId}, accepted);
+	}, characterId), {timeout: 15_000}).toBe(true);
+
 for (const sourceBook of ["PHB", "XPHB"]) {
 	test(`${sourceBook} production HW/MHW use shared consent, subset and reconnect on both Sheet entry paths`, async ({ browser }) => {
 		test.setTimeout(240_000);
@@ -217,6 +242,7 @@ test("TGTT Paladin L1 with a legacy name-only Lay on Hands pool heals another pl
 		await owner.openCharacterSheet({ campaignId, characterId: target.id, name: "Bryn" });
 		await owner.waitForCharacterRealtimeLive();
 		await caster.useProductionLayOnHands({ featureId, amount: 4, targetName: "Bryn", surface: "combat" });
+		await waitForSheetSaveSettled(caster, source.id);
 		expect((await pool()).current).toBe(5);
 		await owner.resolveIncomingPeerSpell({ spellName: "Lay on Hands", decision: "Approve" });
 		await caster.expectOutgoingPeerSpellStatus({ spellName: "Lay on Hands", targetName: "Bryn", status: "applied" });
