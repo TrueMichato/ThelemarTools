@@ -2593,7 +2593,11 @@ export class HubCampaignPage {
 	async openCharacterSheetFromCampaign ({campaignId, characterId, name}: {campaignId: string; characterId: string; name: string}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.page.locator(`a[href="charactersheet.html?id=${characterId}&hubCampaign=${campaignId}"]`).first().click();
-		await expect(this.page.locator("#charsheet-ipt-name")).toHaveValue(name);
+		await this.page.waitForURL(/\/charactersheet\.html\?/, {waitUntil: "commit"});
+		// A fresh context loads the sheet's static data before it reads the Hub character, which can take longer
+		// than the default expect timeout; wait for initialization like `_gotoCharacterSheetAndWaitForName`.
+		await waitForToolsLoaded(this.page);
+		await expect(this.page.locator("#charsheet-ipt-name")).toHaveValue(name, {timeout: 15_000});
 		await this.waitForCharacterRealtimeLive();
 	}
 
@@ -3625,21 +3629,32 @@ export class HubCampaignPage {
 	}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
-		await this.page.locator("#campaign-item-source-catalog").click();
+		const form = this.page.locator("#campaign-item-form");
 		const search = this.page.locator("#campaign-item-search");
-		await search.fill(itemName);
 		const itemResults = this.page.locator("#campaign-item-results");
-		const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
-		await expect(option).toBeAttached();
-		await itemResults.selectOption(await option.getAttribute("value") || "");
-		await this.page.locator("#campaign-item-use-selection").click();
 		const partyStashTarget = this.page.locator("input[name='itemAwardTarget'][value='party_inventory']");
-		await expect(partyStashTarget).toBeVisible();
-		await expect(partyStashTarget).toBeEnabled();
-		await partyStashTarget.check();
-		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
-		await expect(this.page.locator("#campaign-item-preview-summary"))
-			.toHaveText(`${quantity} × ${itemName} to the party stash.`);
+		// The first realtime cursor after connecting queues a live refresh that conceals (disables) every control
+		// of this form until it lands. Playwright's enabled check and its click are separate steps, so a refresh
+		// starting between them makes the click land on a disabled control, which the browser ignores ("Clicking
+		// the checkbox did not change its state"). Concealment keeps the draft, so composing is idempotent:
+		// redo it from a settled form until the whole draft is observed.
+		await expect(async () => {
+			await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
+			await this.page.locator("#campaign-item-source-catalog").click({timeout: 5_000});
+			await search.fill(itemName, {timeout: 5_000});
+			const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+			await expect(option).toBeAttached({timeout: 15_000});
+			await itemResults.selectOption(await option.getAttribute("value") || "", {timeout: 5_000});
+			await this.page.locator("#campaign-item-use-selection").click({timeout: 5_000});
+			await expect(partyStashTarget).toBeVisible({timeout: 5_000});
+			await partyStashTarget.check({timeout: 5_000});
+			await this.page.locator("#campaign-item-quantity").fill(`${quantity}`, {timeout: 5_000});
+			await expect(this.page.locator("#campaign-item-selection-summary"))
+				.toHaveText(`Selected: ${itemName} · ${source}`, {timeout: 1_000});
+			await expect(partyStashTarget).toBeChecked({timeout: 1_000});
+			await expect(this.page.locator("#campaign-item-preview-summary"))
+				.toHaveText(`${quantity} × ${itemName} to the party stash.`, {timeout: 1_000});
+		}).toPass({timeout: 45_000});
 
 		const requestBodies: any[] = [];
 		const idempotencyKeys: string[] = [];
