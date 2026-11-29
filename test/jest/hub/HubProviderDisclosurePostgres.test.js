@@ -128,6 +128,7 @@ async function pActivateLifecycleFixtureBrew ({store, owner, campaignId}) {
 		accountId: owner.id,
 		campaignId,
 		brewBundleId: created.brewBundle.id,
+		expectedActiveBrewBundleVersionId: null,
 		idempotencyKey: crypto.randomUUID(),
 	});
 	expect(activated.brewBundle).toMatchObject({id: created.brewBundle.id, contentHash});
