@@ -155,6 +155,10 @@ untagged and undeployed and targets r18. ADR 0023 typed named-modifier operation
 `character.named_modifier_actions.v2`, migration `0016`, disease/spell effect groups and `hp.temp_grant`) are
 now merged onto the same r18 integration line; `0016` is likewise proposed, unapplied and undeployed, and a
 qualified protocol-7/`0016` fallback is still required before release.
+The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
+`inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
+`hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
+advertised by default), and the DM UI is r19. Protocol stays 7 and the migration requirement stays `0016`.
 No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
 Prior-application/schema compatibility and operator evidence remain separate gates.
 

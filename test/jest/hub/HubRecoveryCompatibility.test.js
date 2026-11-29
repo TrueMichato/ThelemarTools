@@ -12,7 +12,7 @@ import {COUNTER_PACK_OPERATION_KINDS} from "./release-recovery-fixtures.js";
 const checkerScript = fileURLToPath(new URL("../../../server/scripts/check-recovery-compatibility.mjs", import.meta.url));
 const FALLBACK_C = {
 	descriptorVersion: 1,
-	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
+	namedModifierOperationKinds: [...new Set([...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS])],
 	rulesCatalogVersions: [1, 2],
 	legacyPeerTargetingKey: true,
 };

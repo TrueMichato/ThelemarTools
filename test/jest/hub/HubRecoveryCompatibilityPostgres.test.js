@@ -27,7 +27,7 @@ const describePostgres = process.env.HUB_TEST_POSTGRES_URL ? describe : describe
 const FALLBACK_B = {descriptorVersion: 1, namedModifierOperationKinds: [], rulesCatalogVersions: [1], legacyPeerTargetingKey: false};
 const FALLBACK_C = {
 	descriptorVersion: 1,
-	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
+	namedModifierOperationKinds: [...new Set([...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS])],
 	rulesCatalogVersions: [1, 2],
 	legacyPeerTargetingKey: true,
 };

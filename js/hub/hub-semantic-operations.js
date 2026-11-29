@@ -2,6 +2,8 @@ import {HubStoreError} from "./hub-store-error.js";
 import {getHealedHp, resolveApplicableMaxHp} from "./hub-semantic-hp.js";
 import {stripCarryAuthority} from "./hub-carry-authority.js";
 import {expandEffectGroup, getStableEffectJson, resolveEffectGroup} from "./hub-effect-groups.js";
+import {normalizeExhaustionRulesSetting} from "./hub-campaign-rules.js";
+import {normalizeCounterResourceBinding, resolveCounterResource, setCounterResourceCurrent} from "./hub-source-costs.js";
 
 // The pure, versioned semantic-operation catalog from ADR 0012. Shared verbatim between the Hub server
 // (`server/src/hub-actions.js` re-exports these) and the Character Sheet, so damage/heal/condition/spell-slot
@@ -24,8 +26,22 @@ export const SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([
 	"effect_group.apply",
 	"effect_group.remove",
 	"hp.temp_grant",
+	"hp.temp_set",
+	"inspiration.set",
+	"exhaustion.adjust",
+	"resource.spend",
+	"resource.restore",
+	"pact_slot.spend",
+	"pact_slot.restore",
+	"hit_dice.spend",
+	"hit_dice.restore",
+	"death_save.set",
 ]);
+// The r18 counter pack: DM-direct version-2 counter kinds whose BFF admission stays behind the dark
+// `character.dm_typed_actions.v1` capability until the DM controls ship. Always a suffix of the list above.
+export const SEMANTIC_COUNTER_OPERATION_KINDS = Object.freeze(SEMANTIC_MODIFIER_OPERATION_KINDS.slice(6));
 export const SEMANTIC_TEMP_HP_GRANT_MAX = 200;
+export const SEMANTIC_COUNTER_HIT_DICE = Object.freeze(["d6", "d8", "d10", "d12"]);
 export const SEMANTIC_MODIFIER_PROTOCOL_MARKER = "_hubNamedModifierProtocolVersion";
 
 export function hasNamedModifierProtocolV2 (data) {
@@ -500,6 +516,21 @@ function assertOperationArguments (value, allowedKeys) {
 	}
 }
 
+function getBoundedInteger (value, {min, max, label, isNonZero = false}) {
+	if (!Number.isInteger(value) || value < min || value > max || (isNonZero && value === 0)) {
+		throw new HubStoreError("OPERATION_INVALID", `${label} must be an integer from ${min} through ${max}${isNonZero ? `, other than 0` : ""}.`);
+	}
+	return value;
+}
+
+function normalizeCounterBinding (binding) {
+	try {
+		return normalizeCounterResourceBinding(binding);
+	} catch {
+		throw new HubStoreError("OPERATION_INVALID", `Resource binding is invalid.`);
+	}
+}
+
 export function normalizeSemanticOperation ({operationId = null, targetCharacterId, kind, version, arguments: rawArguments}) {
 	if (!isKnownSemanticOperationKind(kind)) {
 		throw new HubStoreError("OPERATION_INVALID", `Unsupported semantic operation.`);
@@ -595,6 +626,48 @@ export function normalizeSemanticOperation ({operationId = null, targetCharacter
 			args = {amount};
 			break;
 		}
+		case "hp.temp_set":
+			assertOperationArguments(rawArguments, ["amount"]);
+			args = {amount: getBoundedInteger(rawArguments.amount, {min: 0, max: SEMANTIC_TEMP_HP_GRANT_MAX, label: "Temporary hit points"})};
+			break;
+		case "inspiration.set":
+			assertOperationArguments(rawArguments, ["value"]);
+			if (typeof rawArguments.value !== "boolean") throw new HubStoreError("OPERATION_INVALID", `Inspiration must be true or false.`);
+			args = {value: rawArguments.value};
+			break;
+		case "exhaustion.adjust":
+			assertOperationArguments(rawArguments, ["delta"]);
+			args = {delta: getBoundedInteger(rawArguments.delta, {min: -10, max: 10, label: "Exhaustion change", isNonZero: true})};
+			break;
+		case "resource.spend":
+		case "resource.restore":
+			assertOperationArguments(rawArguments, ["binding", "amount"]);
+			args = {
+				binding: normalizeCounterBinding(rawArguments.binding),
+				amount: getBoundedInteger(rawArguments.amount, {min: 1, max: 100, label: "Resource amount"}),
+			};
+			break;
+		case "pact_slot.spend":
+		case "pact_slot.restore":
+			assertOperationArguments(rawArguments, ["amount"]);
+			args = {amount: getBoundedInteger(rawArguments.amount, {min: 1, max: 4, label: "Pact-slot amount"})};
+			break;
+		case "hit_dice.spend":
+		case "hit_dice.restore":
+			assertOperationArguments(rawArguments, ["die", "amount"]);
+			if (!SEMANTIC_COUNTER_HIT_DICE.includes(rawArguments.die)) throw new HubStoreError("OPERATION_INVALID", `Hit die is unsupported.`);
+			args = {
+				die: rawArguments.die,
+				amount: getBoundedInteger(rawArguments.amount, {min: 1, max: 20, label: "Hit-dice amount"}),
+			};
+			break;
+		case "death_save.set":
+			assertOperationArguments(rawArguments, ["successes", "failures"]);
+			args = {
+				successes: getBoundedInteger(rawArguments.successes, {min: 0, max: 3, label: "Death-save successes"}),
+				failures: getBoundedInteger(rawArguments.failures, {min: 0, max: 3, label: "Death-save failures"}),
+			};
+			break;
 		case "effect_group.remove": {
 			assertOperationArguments(rawArguments, ["group", "mechanicsVersion"]);
 			const {group} = resolveEffectGroup({group: rawArguments.group, mechanicsVersion: rawArguments.mechanicsVersion});
@@ -652,6 +725,52 @@ function getApplicableMaxHp (hp) {
 	return applicableMax;
 }
 
+/**
+ * The exhaustion cap the document's own rules setting allows: Thelemar 10, otherwise 6 (2014/2024 and the Sheet's
+ * "2024" default). Mirrors the Sheet's `getMaxExhaustion`. Only document settings are read; the campaign rules
+ * overlay is not persisted into the document, so a campaign-level Thelemar choice is not visible here.
+ */
+export function getExhaustionCapForSettings (settings) {
+	return normalizeExhaustionRulesSetting(settings?.exhaustionRules ?? "2024") === "thelemar" ? 10 : 6;
+}
+
+// Single seam for exhaustion.adjust; swap for the shared rules-authority clamp helper at integration.
+export function adjustExhaustionForSettings (settings, current, delta) {
+	const cap = getExhaustionCapForSettings(settings);
+	if (!Number.isInteger(current) || current < 0 || current > cap) {
+		throw new HubStoreError("OPERATION_STATE_INVALID", `Exhaustion state is unavailable.`, {status: 409});
+	}
+	return Math.min(cap, Math.max(0, current + delta));
+}
+
+function getCounterPool (pool, label) {
+	const current = pool?.current;
+	const max = pool?.max;
+	if (!Number.isSafeInteger(current) || !Number.isSafeInteger(max) || current < 0 || max < 0 || current > max) {
+		throw new HubStoreError("OPERATION_STATE_INVALID", `${label} state is unavailable.`, {status: 409});
+	}
+	return {current, max};
+}
+
+function getSpentOrRestored ({kind, current, max, amount, label}) {
+	if (kind.endsWith(".spend")) {
+		if (current < amount) throw new HubStoreError("RESOURCE_INSUFFICIENT", `Not enough ${label}.`, {status: 409});
+		return current - amount;
+	}
+	return Math.min(max, current + amount);
+}
+
+function withCounterResource (fn) {
+	try {
+		return fn();
+	} catch (error) {
+		if (error?.code === "SOURCE_COST_UNAVAILABLE" || error?.code === "SOURCE_COST_UNSUPPORTED") {
+			throw new HubStoreError("OPERATION_STATE_INVALID", `The resource is unavailable.`, {status: 409});
+		}
+		throw error;
+	}
+}
+
 export function applySemanticOperationWithResult ({data, operation}) {
 	const normalized = normalizeSemanticOperation(operation);
 	let out = structuredClone(data);
@@ -682,6 +801,60 @@ export function applySemanticOperationWithResult ({data, operation}) {
 			if (normalized.arguments.amount > hp.temp) {
 				hp.temp = normalized.arguments.amount;
 				out.hp = hp;
+			}
+			break;
+		}
+		case "hp.temp_set": {
+			const hp = getSemanticHp(out);
+			if (hp.temp !== normalized.arguments.amount) {
+				hp.temp = normalized.arguments.amount;
+				out.hp = hp;
+			}
+			break;
+		}
+		case "inspiration.set":
+			if (out.inspiration !== normalized.arguments.value) out.inspiration = normalized.arguments.value;
+			break;
+		case "exhaustion.adjust": {
+			const current = out.exhaustion ?? 0;
+			const next = adjustExhaustionForSettings(out.settings, current, normalized.arguments.delta);
+			if (next !== current) out.exhaustion = next;
+			break;
+		}
+		case "resource.spend":
+		case "resource.restore":
+			withCounterResource(() => {
+				const {binding, amount} = normalized.arguments;
+				const {current, max} = resolveCounterResource({data: out, binding});
+				const next = getSpentOrRestored({kind: normalized.kind, current, max, amount, label: "resource uses"});
+				if (next !== current) setCounterResourceCurrent({data: out, binding, current: next});
+			});
+			break;
+		case "pact_slot.spend":
+		case "pact_slot.restore": {
+			const slot = out.spellcasting?.pactSlots;
+			const {current, max} = getCounterPool(slot, "Pact-slot");
+			const next = getSpentOrRestored({kind: normalized.kind, current, max, amount: normalized.arguments.amount, label: "pact slots"});
+			if (next !== current) slot.current = next;
+			break;
+		}
+		case "hit_dice.spend":
+		case "hit_dice.restore": {
+			// A counter only: spending hit dice never heals. Healing remains the player's own rest action.
+			const pool = out.hitDice?.[normalized.arguments.die];
+			const {current, max} = getCounterPool(pool, "Hit-dice");
+			const next = getSpentOrRestored({kind: normalized.kind, current, max, amount: normalized.arguments.amount, label: "hit dice"});
+			if (next !== current) pool.current = next;
+			break;
+		}
+		case "death_save.set": {
+			const deathSaves = out.deathSaves;
+			if (deathSaves != null && (typeof deathSaves !== "object" || Array.isArray(deathSaves))) {
+				throw new HubStoreError("OPERATION_STATE_INVALID", `Death-save state is unavailable.`, {status: 409});
+			}
+			const {successes, failures} = normalized.arguments;
+			if (deathSaves?.successes !== successes || deathSaves?.failures !== failures) {
+				out.deathSaves = {...deathSaves, successes, failures};
 			}
 			break;
 		}
