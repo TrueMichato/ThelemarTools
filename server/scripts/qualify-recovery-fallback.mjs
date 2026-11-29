@@ -10,6 +10,12 @@
 //                 superset configuration (the exact configuration plus one synthetic campaign in both
 //                 lists), then the fallback's exact images take over that database: first under the
 //                 superset, then restarted under the EXACT configuration the manifest binds.
+//                 A protocol-7 fallback additionally gets protocol-7 history (one row per operation
+//                 kind the fallback declares, plus the catalog-2 rules/stash fixture) and two more
+//                 exact-configuration legs with the rules-policy switch on and the self-service stash
+//                 switch off, then on. Its operation kinds are checked against the qualification kind
+//                 table before any Docker work, and the contract carries namedModifierHistory and
+//                 rulesPolicyHistory built only from those legs' passed observations.
 //                 Writes <out>/qualification-run.json (mode 0600). No tag is needed.
 //   finalize      Binds a passed run to the fallback's annotated hub-* tag and writes mode-0600
 //                 qualified-fallback.json + qualified-fallback-evidence.json, then self-checks them
@@ -22,6 +28,17 @@ import os from "node:os";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath, pathToFileURL} from "node:url";
+import {NAMED_MODIFIER_KIND_TABLE} from "./recovery-qualification/named-modifier-kinds.mjs";
+import {
+	PROTOCOL_7_LEGS,
+	PROTOCOL_7_PHASE_NAMES,
+	PROTOCOL_7_WORKFLOW_KEYS,
+	assertKindTableCovers,
+	getFallbackDescriptor,
+	getProtocol7RunFields,
+	parseCampaignRulesCatalog,
+	parseSemanticModifierOperationKinds,
+} from "./recovery-qualification/p7-contract.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const releaseHelper = path.join(repoRoot, "deploy/hub/release-helper.py");
@@ -36,6 +53,8 @@ export const CONFIGURATION_FIELDS = [
 	"HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS",
 	"HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS",
 ];
+// Every module the staged fallback driver imports, plus the candidate writer; all are hashed into the run.
+const QUALIFICATION_MODULES = ["workflows.mjs", "m-writer.mjs", "b-driver.mjs", "named-modifier-kinds.mjs", "p7-contract.mjs", "p7-workflows.mjs"];
 const WORKFLOW_KEYS = ["healingWord", "layOnHands", "exactReplay", "resourceMirrors", "privacy", "multiTargetLifecycle", "sourceTemplateMatrix"];
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const IMAGE_ID = /^sha256:[0-9a-f]{64}$/;
@@ -211,6 +230,34 @@ export function getConfigurationBinding (configuration) {
 	return JSON.parse(result.stdout);
 }
 
+/**
+ * Protocol-7 preflight, run before any image or database work: the fallback's declared operation kinds
+ * (closed literal list) must each have a candidate writer and a fallback reader, and its rules catalog must be
+ * readable. Returns the kinds, catalog and the descriptor check-recovery-compatibility.mjs is given.
+ */
+export function getProtocol7Preflight ({sourceSha, cwd = repoRoot}) {
+	const operationKinds = parseSemanticModifierOperationKinds(git(["show", `${sourceSha}:js/hub/hub-semantic-operations.js`], cwd));
+	assertKindTableCovers(operationKinds, NAMED_MODIFIER_KIND_TABLE);
+	let rulesCatalog;
+	try {
+		rulesCatalog = parseCampaignRulesCatalog(git(["show", `${sourceSha}:js/hub/hub-campaign-rules.js`], cwd));
+	} catch (error) {
+		throw new Error(`Cannot read the fallback's js/hub/hub-campaign-rules.js at ${sourceSha}: ${error.message}`, {cause: error});
+	}
+	return {operationKinds, rulesCatalog, fallbackDescriptor: getFallbackDescriptor({operationKinds, rulesCatalog})};
+}
+
+function assertProtocol7RunRecord (runRecord) {
+	for (const name of PROTOCOL_7_PHASE_NAMES) {
+		const phase = (runRecord.phases || []).find(it => it.name === name);
+		if (phase?.configurationSha256 !== runRecord.configurationBinding?.sha256) throw new Error(`The run's protocol-7 phase ${name} is missing or not bound to the manifest's configuration fingerprint.`);
+	}
+	for (const key of ["namedModifierHistory", "rulesPolicyHistory"]) {
+		if (!runRecord.contract?.[key]) throw new Error(`A protocol-7 qualification run must carry contract.${key}.`);
+	}
+	if (!PROTOCOL_7_WORKFLOW_KEYS.every(key => runRecord.workflows?.[key] === true)) throw new Error("Qualification run did not pass every workflow.");
+}
+
 export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 	if (runRecord?.schemaVersion !== RUN_SCHEMA_VERSION || runRecord.status !== "passed") throw new Error("Only a passed qualification run can be finalized.");
 	if (!WORKFLOW_KEYS.every(key => runRecord.workflows?.[key] === true)) throw new Error("Qualification run did not pass every workflow.");
@@ -219,6 +266,7 @@ export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 	const {source, images, contract, configurationBinding} = runRecord;
 	const exactPhase = (runRecord.phases || []).find(phase => phase.name === "fallback-exact");
 	if (exactPhase?.configurationSha256 !== configurationBinding?.sha256) throw new Error("The run's exact-configuration phase is not bound to the manifest's configuration fingerprint.");
+	if (source?.protocolVersion === "7") assertProtocol7RunRecord(runRecord);
 	const evidence = {
 		status: "passed",
 		type: QUALIFICATION_TYPE,
@@ -246,6 +294,7 @@ export function getFinalArtifacts ({runRecord, tagName, tagObjectSha}) {
 			workflows: runRecord.workflows,
 			checkCount: runRecord.checkCount,
 			stages: runRecord.stages,
+			...(runRecord.protocol7 ? {protocol7: runRecord.protocol7} : {}),
 		},
 	};
 	const evidenceText = `${JSON.stringify(evidence, null, "\t")}\n`;
@@ -378,6 +427,9 @@ async function pRun (options) {
 	const source = {sha: sourceSha, treeSha: git(["rev-parse", "--verify", `${sourceSha}^{tree}`]), ...getSourceDeclarations(sourceSha)};
 	const candidate = {sha: candidateSha, ...getSourceDeclarations(candidateSha)};
 	if (source.protocolVersion !== candidate.protocolVersion) throw new Error("Fallback and candidate protocols differ.");
+	// Fails closed, before any image or database work, on an operation kind the harness cannot write or read.
+	const protocol7Preflight = source.protocolVersion === "7" ? getProtocol7Preflight({sourceSha}) : null;
+	if (protocol7Preflight) log(`protocol-7 fallback: operation kinds ${JSON.stringify(protocol7Preflight.operationKinds)}; rules catalogs ${JSON.stringify(protocol7Preflight.rulesCatalog.catalogVersions)}`);
 	if (source.requiredMigrationVersion > candidate.requiredMigrationVersion) {
 		throw new Error(`Fallback requires migration ${source.requiredMigrationVersion}, beyond the candidate schema ${candidate.requiredMigrationVersion}.`);
 	}
@@ -385,7 +437,7 @@ async function pRun (options) {
 		throw new Error("The host checkout's candidate runtime files differ from --candidate-sha; check out the candidate before running.");
 	}
 	const runnerCommit = git(["rev-parse", "HEAD"]);
-	const runnerFiles = Object.fromEntries(["qualify-recovery-fallback.mjs", "recovery-qualification/workflows.mjs", "recovery-qualification/m-writer.mjs", "recovery-qualification/b-driver.mjs"]
+	const runnerFiles = Object.fromEntries(["qualify-recovery-fallback.mjs", ...QUALIFICATION_MODULES.map(file => `recovery-qualification/${file}`)]
 		.map(rel => [rel, getSha256(fs.readFileSync(path.join(repoRoot, "server/scripts", rel)))]));
 
 	// Configuration: the five fingerprinted, non-secret fields only.
@@ -424,6 +476,7 @@ async function pRun (options) {
 	const stagingDir = path.join(workDir, "qualification");
 	const stages = {};
 	const phaseResults = {};
+	const protocol7LegResults = {};
 	const containerLogs = {};
 	try {
 		docker(["network", "create", "--label", `com.thelemar.hub-qualification=${runId}`, names.network]);
@@ -474,6 +527,11 @@ async function pRun (options) {
 			HUB_QUAL_SYNTHETIC_CAMPAIGN_ID: syntheticCampaignId,
 			HUB_QUAL_EXACT_PEER_SOURCE_COSTS_CAMPAIGN_IDS: exactLists.peer.join(","),
 			HUB_QUAL_EXACT_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS: exactLists.multi.join(","),
+			...(protocol7Preflight ? {
+				HUB_QUAL_PROTOCOL: "7",
+				HUB_QUAL_P7_KINDS: JSON.stringify(protocol7Preflight.operationKinds),
+				HUB_QUAL_P7_LEGACY_PEER_TARGETING_KEY: String(protocol7Preflight.rulesCatalog.legacyPeerTargetingKey),
+			} : {}),
 		}});
 		stages.candidateWrites = JSON.parse(writer.stdout.trim().split("\n").at(-1));
 		phases.push({name: "candidate-writes", runs: "candidate", configurationProfile: "superset", configurationSha256: supersetConfigurationBinding.sha256});
@@ -503,20 +561,27 @@ async function pRun (options) {
 			GOOGLE_CLIENT_SECRET: "qualification-placeholder",
 		});
 		const envArgs = env => Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+		// A protocol-7 fallback's checker is told the history its source declares it can read.
+		const recoveryCheckArgs = protocol7Preflight ? [`--fallback-descriptor=${JSON.stringify(protocol7Preflight.fallbackDescriptor)}`] : [];
+		const driverEnv = protocol7Preflight ? {HUB_QUAL_FALLBACK_DESCRIPTOR: JSON.stringify(protocol7Preflight.fallbackDescriptor)} : {};
 		const pRunRecoveryCheck = bffEnv => {
 			const result = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp", ...envArgs(bffEnv),
-				images.bff, "node", "server/scripts/check-recovery-compatibility.mjs"], {isAllowFailure: true});
+				images.bff, "node", "server/scripts/check-recovery-compatibility.mjs", ...recoveryCheckArgs], {isAllowFailure: true});
 			return {status: result.status, classification: classifyRecoveryPreflight(result.stdout, result.status), result: (() => { try { return JSON.parse(result.stdout.trim()); } catch { return null; } })()};
 		};
-		for (const file of ["workflows.mjs", "b-driver.mjs"]) fs.copyFileSync(path.join(qualificationDir, file), path.join(stagingDir, file));
+		for (const file of QUALIFICATION_MODULES.filter(file => file !== "m-writer.mjs")) fs.copyFileSync(path.join(qualificationDir, file), path.join(stagingDir, file));
 		for (const file of fs.readdirSync(stagingDir)) fs.chmodSync(path.join(stagingDir, file), 0o644);
 
 		const fallbackPhases = [
 			{phase: "superset", name: "fallback-superset", configurationProfile: "superset", phaseConfiguration: supersetConfiguration, binding: supersetConfigurationBinding},
 			{phase: "exact", name: "fallback-exact", configurationProfile: "exact", phaseConfiguration: configuration, binding: configurationBinding},
+			// Protocol-7 legs: the exact configuration with the BFF restarted under each leg's switch states.
+			...(protocol7Preflight ? PROTOCOL_7_LEGS.map(leg => ({
+				phase: leg.phase, name: leg.name, configurationProfile: "exact", phaseConfiguration: configuration, binding: configurationBinding, switchEnv: leg.env, isProtocol7Leg: true,
+			})) : []),
 		];
-		for (const {phase, name, configurationProfile: phaseProfile, phaseConfiguration, binding} of fallbackPhases) {
-			const bffEnv = getBffEnv(phaseConfiguration);
+		for (const {phase, name, configurationProfile: phaseProfile, phaseConfiguration, binding, switchEnv = {}, isProtocol7Leg = false} of fallbackPhases) {
+			const bffEnv = {...getBffEnv(phaseConfiguration), ...switchEnv};
 			docker(["rm", "-f", names.bff], {isAllowFailure: true});
 			docker(["run", "-d", "--name", names.bff, "--network", names.network, "--network-alias", "bff",
 				"--label", `com.thelemar.hub-qualification=${runId}`, "--read-only", "--tmpfs", "/tmp",
@@ -527,9 +592,9 @@ async function pRun (options) {
 				if (state !== "true") throw new Error(`fallback BFF exited: ${docker(["logs", names.bff], {isAllowFailure: true}).stderr.slice(-2000)}`);
 				return (await fetch(`http://127.0.0.1:${bffPort}/api/ready`)).ok;
 			});
-			const phaseStage = {configurationProfile: phaseProfile, configurationSha256: binding.sha256, bffStartup: {ready: true, readinessPath: "/api/ready"}};
+			const phaseStage = {configurationProfile: phaseProfile, configurationSha256: binding.sha256, ...(isProtocol7Leg ? {switchEnv: {...switchEnv}} : {}), bffStartup: {ready: true, readinessPath: "/api/ready"}};
 			stages[name] = phaseStage;
-			log(`fallback BFF ready under the ${phaseProfile} configuration ${binding.sha256}`);
+			log(`fallback BFF ready under the ${phaseProfile} configuration ${binding.sha256}${isProtocol7Leg ? ` with ${JSON.stringify(switchEnv)}` : ""}`);
 
 			// The release.sh recovery preflight, run exactly as recover_to_qualified_fallback runs it.
 			phaseStage.recoveryPreflight = pRunRecoveryCheck(bffEnv);
@@ -538,7 +603,7 @@ async function pRun (options) {
 			// Workflows run inside the fallback BFF image against the fallback BFF over HTTP.
 			const driver = docker(["run", "--rm", "--network", names.network, "--read-only", "--tmpfs", "/tmp",
 				"-v", `${stagingDir}:/qualification:ro`, "--entrypoint", "node",
-				...envArgs({...bffEnv, HUB_QUAL_BFF_URL: "http://bff:5052", HUB_QUAL_PHASE: phase}),
+				...envArgs({...bffEnv, ...driverEnv, HUB_QUAL_BFF_URL: "http://bff:5052", HUB_QUAL_PHASE: phase}),
 				images.bff, "/qualification/b-driver.mjs", "/qualification/handoff.json"], {isAllowFailure: true});
 			process.stderr.write(driver.stderr);
 			const result = JSON.parse(driver.stdout.trim().split("\n").at(-1));
@@ -547,11 +612,13 @@ async function pRun (options) {
 				throw Object.assign(new Error(`Fallback workflow qualification (${phase}) failed: ${result.error?.message || "unknown"}`), {failed});
 			}
 			if (result.phase !== phase) throw new Error(`Fallback driver reported phase ${result.phase}, expected ${phase}.`);
-			phaseResults[phase] = result;
+			(isProtocol7Leg ? protocol7LegResults : phaseResults)[phase] = result;
 			phaseStage.workflows = {checkCount: result.checkCount, failedChecks: result.checks.filter(check => !check.ok).length};
 
 			phaseStage.recoveryPostflight = pRunRecoveryCheck(bffEnv);
 			if (phaseStage.recoveryPostflight.classification !== "compatible") throw new Error(`Fallback recovery postflight (${phase}) classified ${phaseStage.recoveryPostflight.classification}.`);
+			// Protocol-7 leg phases are assembled from their observations by getProtocol7RunFields.
+			if (isProtocol7Leg) continue;
 			phases.push({
 				name,
 				runs: "fallback",
@@ -622,9 +689,25 @@ async function pRun (options) {
 		}
 	}
 
-	const checks = Object.values(phaseResults).flatMap(result => result.checks);
-	const workflows = getCombinedWorkflows(phaseResults);
-	if (!WORKFLOW_KEYS.every(key => workflows[key])) throw new Error(`Combined workflows did not pass: ${JSON.stringify(workflows)}`);
+	const checks = [...Object.values(phaseResults), ...Object.values(protocol7LegResults)].flatMap(result => result.checks);
+	const baseWorkflows = getCombinedWorkflows(phaseResults);
+	if (!WORKFLOW_KEYS.every(key => baseWorkflows[key])) throw new Error(`Combined workflows did not pass: ${JSON.stringify(baseWorkflows)}`);
+	// Throws (fails closed) unless both stash switch legs passed every protocol-7 observation.
+	const protocol7Fields = protocol7Preflight
+		? getProtocol7RunFields({
+			baseContract: getQualificationContract(),
+			baseWorkflows,
+			preflight: protocol7Preflight,
+			legResults: PROTOCOL_7_LEGS.map(leg => protocol7LegResults[leg.phase]),
+			exactConfigurationSha256: configurationBinding.sha256,
+		})
+		: null;
+	const workflows = protocol7Fields?.workflows || baseWorkflows;
+	const protocol7Phases = (protocol7Fields?.phases || []).map(phase => ({
+		...phase,
+		recoveryPreflight: stages[phase.name].recoveryPreflight.classification,
+		recoveryPostflight: stages[phase.name].recoveryPostflight.classification,
+	}));
 	const record = {
 		schemaVersion: RUN_SCHEMA_VERSION,
 		status: "passed",
@@ -638,22 +721,23 @@ async function pRun (options) {
 		schemaCompatibleThrough: candidate.requiredMigrationVersion,
 		images,
 		imageInspections,
-		contract: getQualificationContract(),
+		contract: protocol7Fields?.contract || getQualificationContract(),
 		configurationProfile,
 		configuration,
 		configurationBinding,
 		syntheticCampaignId,
 		supersetConfiguration,
 		supersetConfigurationBinding,
-		phases,
+		phases: [...phases, ...protocol7Phases],
 		workflows,
 		checkCount: checks.length,
 		checks,
-		compatibility: Object.fromEntries(Object.entries(phaseResults).map(([phase, result]) => [phase, result.compatibility])),
+		compatibility: Object.fromEntries([...Object.entries(phaseResults), ...Object.entries(protocol7LegResults)].map(([phase, result]) => [phase, result.compatibility])),
+		...(protocol7Fields ? {protocol7: protocol7Fields.protocol7} : {}),
 		stages,
 	};
 	writePrivateFile(runFile, record);
-	return {runFile, runSha256: getSha256(fs.readFileSync(runFile)), images, configurationBinding, supersetConfigurationBinding, phases: phases.map(({name, configurationProfile, configurationSha256, checkCount}) => ({name, configurationProfile, configurationSha256, checkCount})), workflows: record.workflows, checkCount: record.checkCount};
+	return {runFile, runSha256: getSha256(fs.readFileSync(runFile)), images, configurationBinding, supersetConfigurationBinding, phases: record.phases.map(({name, configurationProfile, configurationSha256, checkCount}) => ({name, configurationProfile, configurationSha256, checkCount})), workflows: record.workflows, checkCount: record.checkCount};
 }
 
 function pBuildImages ({sourceSha, tagSuffix, npmRegistry}) {
@@ -697,7 +781,9 @@ const USAGE = `Usage:
   qualify-recovery-fallback.mjs run --source-sha <B> --candidate-sha <M> --bff-image <id> --static-image <id> \\
       --operations-image <id> --out <dir> [--configuration <five-field.json>] [--postgres-image <ref>] [--keep]
   qualify-recovery-fallback.mjs finalize --run <dir>/qualification-run.json --tag-name <hub-*> \\
-      --tag-object-sha <sha> --out <dir> [--git-root <repo>] [--skip-helper-check]`;
+      --tag-object-sha <sha> --out <dir> [--git-root <repo>] [--skip-helper-check]
+A protocol-7 fallback (read from --source-sha) needs no extra flags: run adds the protocol-7 history and the
+fallback-p7-stash-off / fallback-p7-stash-on legs automatically.`;
 
 async function pMain () {
 	const options = parseArgs(process.argv.slice(2));
