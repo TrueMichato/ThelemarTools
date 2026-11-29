@@ -52,4 +52,32 @@ describe("Git hook Jest invocation", () => {
 		expect(jestInvocation).toBeDefined();
 		expect(jestInvocation[1]).toEqual(["run", "test:unit", "--", "--no-coverage", "--forceExit"]);
 	});
+
+	it.each([
+		["git's own list", {status: 0, stdout: "GIT_DIR\nGIT_INDEX_FILE\n"}],
+		["the fallback list when git cannot answer", {status: 1, stdout: ""}],
+	])("keeps the hook's GIT_DIR out of the pre-push gates using %s", async (_, localEnvVars) => {
+		const saved = {GIT_DIR: process.env.GIT_DIR, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE};
+		process.env.GIT_DIR = "/outer/.git/worktrees/pusher";
+		process.env.GIT_INDEX_FILE = "/outer/.git/worktrees/pusher/index";
+		spawnSync.mockImplementation((command, args) => {
+			if (command === "git" && args[0] === "rev-parse") return localEnvVars;
+			return {status: command === "git" && args.includes("add") ? 1 : 0, stderr: ""};
+		});
+		try {
+			await import("../../scripts/hooks/run-prepush.mjs");
+		} finally {
+			for (const [k, v] of Object.entries(saved)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
+		const gates = spawnSync.mock.calls.filter(([command]) => command === "npm");
+		expect(gates.length).toBeGreaterThan(0);
+		for (const [, , options] of gates) {
+			expect(options.env).not.toHaveProperty("GIT_DIR");
+			expect(options.env).not.toHaveProperty("GIT_INDEX_FILE");
+			expect(options.env.PATH).toBe(process.env.PATH);
+		}
+	});
 });
