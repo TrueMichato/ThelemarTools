@@ -1,0 +1,22 @@
+[
+  {"query":"write a hub e2e test where the DM awards an item and the player sees it arrive live without refreshing","should_trigger":true},
+  {"query":"our npm run test:hub:e2e:stack run is failing on transfer-refresh-recovery.spec.ts and I can't tell if it's the test or the product","should_trigger":true},
+  {"query":"i need a playwright journey with two signed-in users in the same campaign, one DM one player, to check that sharing settings actually hide HP from the peer","should_trigger":true},
+  {"query":"add coverage for the case where a player goes offline, edits HP on their phone, and the other device edits it too — they should converge after reconnect","should_trigger":true},
+  {"query":"how do I sign a second user in inside test/e2e/hub without going through the real github oauth flow?","should_trigger":true},
+  {"query":"HubCampaignPage is enormous, is there already a method for redeeming an invite or do I write one?","should_trigger":true},
+  {"query":"the campaign e2e spec can't find Cure Wounds in the cast menu but the peer targeting unit tests are all green","should_trigger":true},
+  {"query":"playwright.hub.config.ts vs playwright.config.ts — which one runs the campaign specs and why did my run collect zero tests?","should_trigger":true},
+  {"query":"extend the party stash Playwright coverage so a player taking an item twice in a row doesn't break after the first transfer","should_trigger":true},
+  {"query":"should the invalid-quantity rejection assertion go in the hub jest suite or the real-stack e2e suite?","should_trigger":true},
+  {"query":"write a comprehensive TGTT level 1-20 build spec for the new Gambler Rogue subclass with the full features matrix","should_trigger":false},
+  {"query":"the characterSpecFactory MEGA test is timing out on the level 12 leg for the bladesinger spec","should_trigger":false},
+  {"query":"add a weapon-mastery picker probe to the builder wizard page object for the character build suite","should_trigger":false},
+  {"query":"implement the server-side authority for DM item awards across app.js and both hub stores with parity tests","should_trigger":false},
+  {"query":"fix the projection privacy leak in server/src/character-projection.js where a peer can infer a hidden field","should_trigger":false},
+  {"query":"promote the current hub release to the Oracle host and capture the evidence record","should_trigger":false},
+  {"query":"what's the best general way to structure page objects in a Playwright project?","should_trigger":false},
+  {"query":"my jest test for HubHttpCharacterRepository recovery queue is failing, help me debug the assertion","should_trigger":false},
+  {"query":"set up playwright from scratch for a new nextjs marketing site with visual regression","should_trigger":false},
+  {"query":"add a new homebrew spell to data/spells and validate its tags","should_trigger":false}
+]

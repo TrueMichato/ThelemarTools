@@ -354,7 +354,7 @@ describe("Hub CI and real-stack test contract", () => {
 		expect(provenanceWriter).not.toMatch(/protocol: "\d+"/);
 		expect(provenanceWriter).not.toMatch(/migration: "\d+"/);
 		expect(HUB_PROTOCOL_VERSION).toBe("6");
-		expect(HUB_REQUIRED_MIGRATION_VERSION).toBe("0014");
+		expect(HUB_REQUIRED_MIGRATION_VERSION).toBe("0015");
 	});
 
 	it("isolates every E2E Compose run and records success evidence", () => {
@@ -392,6 +392,28 @@ describe("Hub CI and real-stack test contract", () => {
 		expect(workflow).toMatch(/Run disposable multi-context Hub E2E[\s\S]*timeout-minutes: 50/);
 		expect(workflow).toContain(`HUB_E2E_TIMEOUT_MS: "2700000"`);
 		expect(workflow).toContain(`HUB_E2E_CHILD_TIMEOUT_MS: "2700000"`);
+	});
+
+	it("selects the full provider disclosure PostgreSQL suite under the disposable runtime role", () => {
+		const invocation = /setActivePhase\("postgresql-parity"[\s\S]*?await run\("node", \[([\s\S]*?)\]\);/.exec(e2eRunner);
+		expect(invocation).toBeTruthy();
+		const suites = [...invocation[1].matchAll(/"(test\/jest\/hub\/[^"]+\.test\.js)"/g)]
+			.map(([, suite]) => suite);
+		expect(suites).toEqual([
+			"test/jest/hub/HubSourceCostAdapterAuthorityPostgres.test.js",
+			"test/jest/hub/HubHealingWordAuthority.test.js",
+			"test/jest/hub/HubMultiTargetOperationsPostgres.test.js",
+			"test/jest/hub/HubSemanticOperationsPostgres.test.js",
+			"test/jest/hub/HubInventoryPostgres.test.js",
+			"test/jest/hub/HubMultiProviderIdentityPostgres.test.js",
+			"test/jest/hub/HubProviderDisclosurePostgres.test.js",
+			"test/jest/hub/HubAccountEntitlementsPostgres.test.js",
+			"test/jest/hub/HubRulesPolicyPostgres.test.js",
+			"test/jest/hub/HubRollHistory.test.js",
+		]);
+		expect(invocation[1]).toContain("\"--runInBand\"");
+		expect(invocation[1]).toContain("\"--no-coverage\"");
+		expect(invocation[1]).toContain("\"--forceExit\"");
 	});
 
 	it("fails the CI contract if the real-stack job or runner child loses its timeout", () => {

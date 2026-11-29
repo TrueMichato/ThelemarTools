@@ -76,14 +76,16 @@ recovery and event-sequence barrier before casting. It changes no product author
 
 The sharing follow-up composes draft #289's outer disclosure with r11f's nested controls,
 preserving drafts, focus, both entry paths and saved peer projections. Combined independent review passed;
-the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is not deployed and does not
-change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
+the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of deployed r13
+(`f5ea711ab`, 2026-11-27) and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
 selection and failing exit statuses after an observed open-handle pre-commit hang.
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
 ledger and approval rules. Independent correctness review and complete local qualification are finished,
-including controlled acknowledgement/revalidation recovery. It has not been
-published or deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
+`5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
+[CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
+It is an ancestor of deployed r13 (`f5ea711ab`, 2026-11-27). B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 **B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
 proof covers:
@@ -102,8 +104,10 @@ Hands acquisition retry, not 58 clean first attempts. The retained failure led t
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
 preserves that exact character/load-scoped draft; its real acquisition regression and complete local stack
 pass without retry. Exact-published-head verification remains separate from this local evidence.
-New gameplay is not deployed or enabled: A7 must separately qualify
-migrations 0010-0014, the index-build window, rollback, exact release and campaign enrollment.
+As of 2026-11-27 (decision-owner record) the deployed r13 line carries protocol 6 and requires schema `0014`, so
+migrations 0010-0014 are applied on the live service; multi-target operation is enabled only for Mass Healing Word
+in one named campaign (`0c149cf8…`) through the exact-UUID allowlist. Other campaign enrollment remains a
+separate, per-campaign decision.
 
 The 2026-11-26 physical play-test fixes (healing, character onboarding with GD-FIND-004/011/015, and Sheet
 refresh churn) are merged together on integration branch `truemichato-hub-playtest-fixes-integration`, a
@@ -118,9 +122,43 @@ The final canonical stack passed its 372-check runtime-role phase and all 75 bro
 full Hub and affected Sheet seam evidence is recorded in [testing](testing.md#b1b2-local-qualification--2026-10-15).
 Earlier failed samples remain separate, and this is not remote CI or physical acceptance.
 The subsequent normal local commit preserves all 26 candidate files byte-for-byte and excludes the
-16 unrelated modified/untracked files. Its normal hooks passed; publication remains separately gated.
+16 unrelated modified/untracked files. Its normal hooks passed; the separately approved publication and
+manual exact-source CI completed at the documentation descendant above. This is not B3 qualification,
+deployment, capability enablement or physical acceptance.
+
+**GD-FIND-010 disease-marker subset, local only:** source commit
+`70678ad9399a05fea863fed4bf199670ab465b09` was normally integrated as
+`8e498cc2909f0e11ea9e8e689fe5f4479215dcce`. The existing condition picker now admits the actual site and
+campaign-brew `disease[]` arrays alongside conditions. These are source-qualified markers using the existing
+`condition.add/remove` contract, not new disease mechanics, status support, spellcasting or Lay on Hands
+disease removal. Parent review, a real-call-site negative control, focused runtime-role PostgreSQL/browser
+qualification and the integrated full Hub unit suite passed; see
+[local qualification](testing.md#disease-marker-local-qualification--2026-10-15).
+The seven qualified files remained byte-identical through normal source/integration hooks, with unrelated
+edits excluded. This subset is not published or deployed and does not close the broader selected typed-DM
+scope or its participant acceptance.
+
+**GD-FIND-002 provider-label consent, local only:** the independently reviewed
+[ADR 0022](adr/0022-member-provider-disclosure-consent.md) implementation was normally committed as
+`800966d432f828aa62300534d951653975bdaa4d` and merged with the disease subset as
+`82ed1e76b18fdbf4b8b3fe1ce92b55db4bfaf80e`. Consent is separate per campaign membership, hidden by
+default, and exposes linked provider labels only to the current DM/co-DM, never peers or provider credentials.
+Withdrawal, membership-lifetime reset, current-authority replay and stale-response concealment have bounded
+automated proof, including a real guard negative control and a fresh full integrated stack; see
+[qualification and its custody limitation](testing.md#provider-label-privacy-local-integration--2026-10-15).
+The integrated source requires schema 0015. The 2026-11-27 local merge carries it onto the r13 line, whose
+deployed ledger is `0001`-`0014` (protocol 6); migration `0015` is proposed, unapplied, unpublished and undeployed,
+with `previousAppCompatible: false`.
+The disease-marker and provider-label consent work (with the source-only witnessed E recovery tooling) is now
+also merged onto the r18 integration line over the r15.2 base (protocol 6, ledger `0001`-`0014`); it remains
+untagged and undeployed and targets r18 (protocol 7, with migration `0016` to follow).
+No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
+Prior-application/schema compatibility and operator evidence remain separate gates.
 
 ### M14 first-delivery source and qualification — 2026-10-17
+
+> **Historical (2026-10-17).** The protocol-6/schema-0014 line described here has since been delivered; the
+> decision owner records r13 (`f5ea711ab`) as deployed on 2026-11-27.
 
 The decision owner selected the protocol-6/schema-0014 application plus A7/E release-engine work as the
 first delivery. The local chain is D `4578c8671a7b05066fb9a19411cb8a31cdd753ef` -> E base
@@ -196,8 +234,8 @@ coverage and demand. A fenced receipt retained after context installation also s
 recovery automatically in the same recoverable scope; pending evidence and its save block must clear before
 the next save. Canonical catch-up waits behind that recovery, and scheduled scopes coalesce without letting
 an old task suppress new authorized work. The exact A4 boundary independently passed review at
-`82984bcf1c4a12850cc5a5317446e4e5a6c43980`; its retained worktree is preserved. It is integrated and published,
-not deployed or enabled product.
+`82984bcf1c4a12850cc5a5317446e4e5a6c43980`; its retained worktree is preserved. It is integrated, published and deployed in r13 (2026-11-27); its capability
+is enabled only for the one allowlisted campaign.
 
 The reviewed **A5 workflow** adds PHB/XPHB Healing Word (one target, explicit singular consent) and Mass Healing
 Word (one to six fixed candidates, independent consent and one selected-subset finalization). One selected

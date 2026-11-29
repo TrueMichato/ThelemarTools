@@ -8,9 +8,8 @@ export const MIGRATION_WINDOW_RESULT_SCHEMA = "hub-migration-window-measurement/
 export const MIGRATION_WINDOW_APPLICATION_PREFIX = "hub-mw-";
 export const BFF_QUERY_TIMEOUT_MS = 10_000;
 // Source-derived logical ledger digest of migrations 0001-0009 (the r11f/D
-// production schema). The `R11F_MIGRATION_LEDGER_SHA256` constant exported by
-// recovery-evidence.js at this source is an inherited incorrect value; the
-// recovery tooling branch replaces it with this digest.
+// production schema). It equals the corrected r11f pin in restore-drill-targets.json
+// (re-exported as `R11F_MIGRATION_LEDGER_SHA256` by recovery-evidence.js).
 export const SOURCE_0009_MIGRATION_LEDGER_SHA256 = "6149200af5c833099bf21bf240630e3722404c8bf15c2d5ed42af1fc156bbab6";
 export const BASELINE_MIGRATION_VERSION = "0009";
 

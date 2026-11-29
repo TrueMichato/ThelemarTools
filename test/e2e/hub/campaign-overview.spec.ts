@@ -860,6 +860,54 @@ test("DM inspection is read-only and condition actions use the canonical picker"
 	}
 });
 
+test("DM can add and remove a real disease marker through the condition lane", async ({browser}) => {
+	test.setTimeout(120_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+
+	const contextOptions = {
+		baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443",
+		ignoreHTTPSErrors: true,
+	};
+	const dmContext = await browser.newContext(contextOptions);
+	const playerContext = await browser.newContext(contextOptions);
+	try {
+		const dm = new HubCampaignPage(await dmContext.newPage());
+		const player = new HubCampaignPage(await playerContext.newPage());
+		await dm.signInSynthetic({providerSubject: "disease-roundtrip-dm", displayName: "Disease Roundtrip DM", secret});
+		await player.signInSynthetic({providerSubject: "disease-roundtrip-player", displayName: "Disease Roundtrip Player", secret});
+		const campaignId = await dm.createCampaign("Disease Marker Roundtrip");
+		await player.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const character = await player.createCharacter({campaignId, name: "Disease Rowan"});
+		const disease = {name: "Arcane Blight", source: "IDRotF"};
+
+		await dm.applyCondition({
+			campaignId,
+			characterName: character.name,
+			conditionName: disease.name,
+			source: disease.source,
+		});
+		await expect.poll(
+			async () => (await player.getCharacter(character.id)).data.conditions,
+			{timeout: 15_000},
+		).toContainEqual(disease);
+
+		await dm.removeCondition({
+			campaignId,
+			characterName: character.name,
+			conditionName: disease.name,
+			source: disease.source,
+		});
+		await dm.page.reload({waitUntil: "domcontentloaded"});
+		await expect.poll(
+			async () => (await player.getCharacter(character.id)).data.conditions,
+			{timeout: 15_000},
+		).not.toContainEqual(disease);
+	} finally {
+		await Promise.all([pCloseContext(dmContext), pCloseContext(playerContext)]);
+	}
+});
+
 test("DM same-tab login ignores another account's failed owner recovery and stays live", async ({browser}) => {
 	test.setTimeout(180_000);
 	allowHubConsoleErrors(
@@ -1027,7 +1075,7 @@ test("condition catalog module retries exhaust without request storms", async ({
 		expect(new Set(conditionModuleRequests).size).toBe(3);
 		await expect(dm.page.locator("#campaign-action-condition")).toBeDisabled();
 		await expect(dm.page.locator("#campaign-action-form-status"))
-			.toHaveText("Condition options are unavailable until this page is reloaded.");
+			.toHaveText("Condition and disease options are unavailable until this page is reloaded.");
 
 		let snapshotRefreshRequests = 0;
 		dm.page.on("request", request => {

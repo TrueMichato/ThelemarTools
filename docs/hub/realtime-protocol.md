@@ -158,6 +158,24 @@ Invalid JSON receives `INVALID_MESSAGE`. Handler failure receives `MESSAGE_FAILE
 
 Presence is ephemeral and not written to the event log.
 
+### Roster invalidation — source implemented; verification pending
+
+ADR 0022 permits a generic, unsequenced `roster.invalidated` control frame on the campaign socket. Current
+source emits this frame after consent or linked-identity changes. It has no
+payload beyond its fixed type, is not a domain event, is not persisted or replayed, and is sent only to
+currently authorized DM/co-DM connections. It is used after consent or linked-identity changes; it does not
+identify the actor, affected member, provider, consent state, identity count, or changed labels.
+
+The new browser consumer must synchronously conceal cached provider labels before refetching the current
+member-list projection. It fences delayed responses against a role, membership, campaign, or request-generation
+change. Socket reconnect and resynchronization both conceal labels and invalidate in-flight member reads; the
+client redisplays them only after a current authorized HTTP replacement is applied. Server fanout holds the
+current session, campaign, and membership authority boundary through the control-frame send, does not rewrite a
+connection role from a stale read, and closes affected observers when lookup or send fails after commit. A
+reconnect always obtains current authority through the existing HTTP read. The current realtime
+client generically emits unknown message types without treating them as events, so legacy clients without a
+listener safely ignore the additive control frame. Runtime delivery and race proof remain pending.
+
 ### Event
 
 ```json

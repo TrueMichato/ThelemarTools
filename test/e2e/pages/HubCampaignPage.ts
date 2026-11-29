@@ -1,4 +1,4 @@
-import {expect, type Locator, Page, Request, Route} from "@playwright/test";
+import {expect, type Locator, type Page, type Request, type Route, type WebSocketRoute} from "@playwright/test";
 import {allowHubConsoleErrors, hubNetworkFailure, hubResourceFailure, watchHubConsoleErrors} from "../hub/consoleErrorGate";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
@@ -10,6 +10,41 @@ type HubSession = {
 	reauthenticationProviders?: string[];
 	csrfToken: string;
 };
+
+type HubMemberProjection = {
+	displayName: string;
+	providerLabels?: string[];
+};
+
+type DeferredMemberProjection = {
+	captured: Promise<{status: number; body: string}>;
+	completed: Promise<void>;
+	release: () => void;
+	dispose: () => Promise<void>;
+};
+
+type HeldMemberProjectionResponses = {
+	waitForCapturedCount: (count: number) => Promise<number>;
+	release: () => void;
+	dispose: () => Promise<void>;
+};
+
+type ProviderLabelInsertionObserver = {
+	getInsertionCount: () => Promise<number>;
+	dispose: () => Promise<void>;
+};
+
+type RoutedCampaignRealtime = {
+	connected: Promise<void>;
+	disconnectAndPauseReconnects: () => Promise<void>;
+	resumeReconnects: () => Promise<void>;
+};
+
+const syntheticOAuthProviderLabels = {
+	github: "GitHub",
+	discord: "Discord",
+	google: "Google",
+} as const;
 
 type CampaignPrimaryAction = "dm" | "character" | "character-setup" | "character-choice" | "read-only";
 
@@ -161,6 +196,30 @@ export class HubCampaignPage {
 		});
 		expect(response.ok()).toBe(true);
 		return response.json();
+	}
+
+	async signInSyntheticOAuthProvider ({provider, providerSubject, secret, inviteToken}: {
+		provider: keyof typeof syntheticOAuthProviderLabels;
+		providerSubject: string;
+		secret: string;
+		inviteToken?: string;
+	}): Promise<void> {
+		const seeded = await this.page.request.post(`/auth/__test/${provider}/next-subject`, {
+			headers: {"x-hub-test-auth": secret},
+			data: {subject: providerSubject},
+		});
+		expect(seeded.ok(), await seeded.text()).toBe(true);
+		await this.page.goto(inviteToken
+			? `/hub.html?flow=first-access#invite=${encodeURIComponent(inviteToken)}`
+			: "/hub.html");
+		const signInName = `Sign in with ${syntheticOAuthProviderLabels[provider]}`;
+		if (inviteToken) {
+			await this.page.getByRole("group", {name: "Sign-in providers"}).getByRole("button", {name: signInName}).click();
+		} else {
+			await this.page.getByRole("link", {name: signInName}).click();
+		}
+		await this.page.waitForURL(/\/hub\.html(?:\?.*)?$/);
+		await expect(this.page.locator("#hub-signed-in")).toBeVisible();
 	}
 
 	async getSession (): Promise<HubSession> {
@@ -441,6 +500,29 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-connection-status")).toHaveText(/(?:Campaign data|Live updates) connected/);
 	}
 
+	async expectProviderLabelsConcealedAndRefetched ({
+		displayName,
+		labels,
+	}: {
+		displayName: string;
+		labels: string[];
+	}): Promise<void> {
+		const labelDisclosure = this._getMemberProviderLabelDisclosure(displayName);
+		try {
+			await this.page.context().setOffline(true);
+			await expect(labelDisclosure).toHaveCount(0);
+			await expect(this.page.locator("#campaign-connection-status")).toHaveText("Offline · shown data may be stale");
+		} finally {
+			await this.page.context().setOffline(false);
+		}
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Back online · reload to refresh");
+		const reload = this.page.locator("#hub-error").getByRole("button", {name: "Reload campaign"});
+		await expect(reload).toBeVisible();
+		await reload.click();
+		await expect(this.page.locator("#campaign-content")).toBeVisible();
+		await this.expectMemberProviderLabels({displayName, labels});
+	}
+
 	private async _expectCurrentHubSurfaceAccessible ({expectTouchTargets = false}: {expectTouchTargets?: boolean} = {}): Promise<void> {
 		const audit = await this.page.evaluate(expectTouchTargets_ => {
 			const isVisible = (element: HTMLElement) => {
@@ -633,6 +715,135 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-content")).toBeVisible({timeout: 30_000});
 	}
 
+	async holdMemberProjectionResponses ({campaignId}: {campaignId: string}): Promise<HeldMemberProjectionResponses> {
+		let releaseGate!: () => void;
+		const gate = new Promise<void>(resolve => { releaseGate = resolve; });
+		let capturedCount = 0;
+		const pending = new Set<Promise<void>>();
+		const membersPath = `**/api/campaigns/${encodeURIComponent(campaignId)}/members`;
+		const handleRoute = (route: Route): Promise<void> => {
+			const operation = (async () => {
+				const response = await route.fetch();
+				capturedCount++;
+				await gate;
+				await route.fulfill({response});
+			})();
+			pending.add(operation);
+			operation.then(
+				() => pending.delete(operation),
+				() => pending.delete(operation),
+			);
+			return operation;
+		};
+		await this.page.route(membersPath, handleRoute);
+		return {
+			waitForCapturedCount: async count => {
+				await expect.poll(() => capturedCount).toBeGreaterThanOrEqual(count);
+				return capturedCount;
+			},
+			release: () => releaseGate(),
+			dispose: async () => {
+				releaseGate();
+				await this.page.unroute(membersPath, handleRoute);
+				await Promise.all([...pending]);
+			},
+		};
+	}
+
+	async observeProviderLabelDisclosureInsertions (): Promise<ProviderLabelInsertionObserver> {
+		const observer = await this.page.evaluateHandle(() => {
+			let count = 0;
+			const containsDisclosure = (node: Node): boolean => {
+				if (!(node instanceof Element)) return false;
+				return node.matches("[data-provider-label-disclosure]")
+					|| !!node.querySelector("[data-provider-label-disclosure]");
+			};
+			const mutationObserver = new MutationObserver(records => {
+				for (const record of records) {
+					for (const node of record.addedNodes) {
+						if (containsDisclosure(node)) count++;
+					}
+				}
+			});
+			mutationObserver.observe(document.documentElement, {childList: true, subtree: true});
+			return {
+				getInsertionCount: () => count,
+				disconnect: () => mutationObserver.disconnect(),
+			};
+		});
+		return {
+			getInsertionCount: () => observer.evaluate(current => current.getInsertionCount()),
+			dispose: async () => {
+				await observer.evaluate(current => current.disconnect());
+				await observer.dispose();
+			},
+		};
+	}
+
+	async routeCampaignRealtime (): Promise<RoutedCampaignRealtime> {
+		let activeRoute: WebSocketRoute | null = null;
+		let pendingReconnect: WebSocketRoute | null = null;
+		let isReconnectPaused = false;
+		let resolveConnected!: () => void;
+		let resolvePausedReconnect!: () => void;
+		const connected = new Promise<void>(resolve => { resolveConnected = resolve; });
+		const pausedReconnect = new Promise<void>(resolve => { resolvePausedReconnect = resolve; });
+		const connect = (route: WebSocketRoute) => {
+			activeRoute = route;
+			route.connectToServer();
+			resolveConnected();
+		};
+		await this.page.routeWebSocket(/\/ws\/campaign\//, route => {
+			if (isReconnectPaused) {
+				pendingReconnect = route;
+				resolvePausedReconnect();
+				return;
+			}
+			connect(route);
+		});
+		return {
+			connected,
+			disconnectAndPauseReconnects: async () => {
+				isReconnectPaused = true;
+				if (!activeRoute) throw new Error("Campaign realtime socket was not connected.");
+				await activeRoute.close({code: 4001, reason: "Synthetic socket interruption"});
+				activeRoute = null;
+			},
+			resumeReconnects: async () => {
+				if (!pendingReconnect) await pausedReconnect;
+				isReconnectPaused = false;
+				if (!pendingReconnect) throw new Error("No campaign realtime reconnect is waiting.");
+				const route = pendingReconnect;
+				pendingReconnect = null;
+				connect(route);
+			},
+		};
+	}
+
+	async expectCampaignRealtimeLive (): Promise<void> {
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
+	}
+
+	async expectCampaignRealtimeReconnectingOnline (): Promise<void> {
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates reconnecting");
+		await this.expectBrowserOnline();
+	}
+
+	async expectBrowserOnline (): Promise<void> {
+		await expect.poll(() => this.page.evaluate(() => navigator.onLine)).toBe(true);
+	}
+
+	async getMemberProjectionApplicationGeneration (): Promise<number> {
+		return this.page.locator("#campaign-content").evaluate(element =>
+			Number((element as HTMLElement).dataset.memberProjectionApplication || 0),
+		);
+	}
+
+	async waitForMemberProjectionApplicationAfter (generation: number): Promise<number> {
+		await expect.poll(() => this.getMemberProjectionApplicationGeneration()).toBeGreaterThan(generation);
+		return this.getMemberProjectionApplicationGeneration();
+	}
+
 	private async openCampaignDisclosure (name: string): Promise<void> {
 		const disclosure = this.page.locator(".hub-disclosure").filter({
 			has: this.page.locator(":scope > summary").filter({hasText: name}),
@@ -642,6 +853,65 @@ export class HubCampaignPage {
 			await disclosure.locator(":scope > summary").click({force: true});
 			await expect(disclosure).toHaveAttribute("open", "");
 		}
+	}
+
+	async openPeopleAndInvitations (): Promise<void> {
+		await this.openCampaignDisclosure("People and invitations");
+		await expect(this.page.locator("#campaign-member-list")).toBeVisible();
+	}
+
+	async expectCampaignRole (role: string): Promise<void> {
+		await expect(this.page.locator("#campaign-role")).toHaveText(role);
+	}
+
+	async expectMemberProviderLabels ({displayName, labels}: {displayName: string; labels: string[]}): Promise<void> {
+		await this.openPeopleAndInvitations();
+		const disclosure = this._getMemberProviderLabelDisclosure(displayName);
+		if (!labels.length) {
+			await expect(disclosure).toHaveCount(0);
+			return;
+		}
+		await expect(disclosure).toHaveText(`Sign-in providers: ${labels.join(", ")}`);
+	}
+
+	async expectOwnProviderLabelConsent (enabled: boolean): Promise<void> {
+		await this.openPeopleAndInvitations();
+		const session = await this.getSession();
+		const checkbox = this._getCampaignMemberRow(session.account.displayName).locator(".hub-provider-consent__checkbox");
+		await expect(checkbox).toBeChecked({checked: enabled});
+	}
+
+	async setOwnProviderLabelConsent ({enabled}: {enabled: boolean}): Promise<void> {
+		await this.openPeopleAndInvitations();
+		const session = await this.getSession();
+		const checkbox = this._getCampaignMemberRow(session.account.displayName).locator(".hub-provider-consent__checkbox");
+		await expect(checkbox).toHaveCount(1);
+		if (enabled) await checkbox.check();
+		else await checkbox.uncheck();
+		await expect(checkbox).toBeEnabled();
+		await expect(checkbox).toBeChecked({checked: enabled});
+	}
+
+	async changeMemberRoleFromUi ({
+		displayName,
+		role,
+	}: {
+		displayName: string;
+		role: "co_dm" | "player" | "spectator";
+	}): Promise<void> {
+		await this.openPeopleAndInvitations();
+		const select = this._getCampaignMemberRow(displayName).locator("select");
+		await select.selectOption(role);
+		await expect(select).toBeEnabled();
+		await expect(select).toHaveValue(role);
+	}
+
+	private _getCampaignMemberRow (displayName: string): Locator {
+		return this.page.locator("#campaign-member-list .hub-data-row").filter({hasText: displayName});
+	}
+
+	private _getMemberProviderLabelDisclosure (displayName: string): Locator {
+		return this._getCampaignMemberRow(displayName).locator("[data-provider-label-disclosure]");
 	}
 
 	async openCampaignWorkbench (): Promise<void> {
@@ -1129,6 +1399,85 @@ export class HubCampaignPage {
 		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/members`);
 		expect(response.ok()).toBe(true);
 		return (await response.json()).members;
+	}
+
+	async getMemberProjectionForProtocol ({
+		campaignId,
+		protocolVersion,
+	}: {
+		campaignId: string;
+		protocolVersion: "5" | "6";
+	}): Promise<HubMemberProjection[]> {
+		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/members`, {
+			headers: {"x-hub-protocol-version": protocolVersion},
+		});
+		const body = await response.text();
+		expect(response.ok(), body).toBe(true);
+		const projection: {members: HubMemberProjection[]} = JSON.parse(body);
+		return projection.members;
+	}
+
+	async holdNextMemberProjectionResponse ({campaignId}: {campaignId: string}): Promise<DeferredMemberProjection> {
+		let resolveCaptured!: (result: {status: number; body: string}) => void;
+		let rejectCaptured!: (error: unknown) => void;
+		let resolveCompleted!: () => void;
+		let rejectCompleted!: (error: unknown) => void;
+		let releaseGate!: () => void;
+		let hasCaptured = false;
+		const captured = new Promise<{status: number; body: string}>((resolve, reject) => {
+			resolveCaptured = resolve;
+			rejectCaptured = reject;
+		});
+		const completed = new Promise<void>((resolve, reject) => {
+			resolveCompleted = resolve;
+			rejectCompleted = reject;
+		});
+		const pReleaseGate = new Promise<void>(resolve => {
+			releaseGate = resolve;
+		});
+		const membersPath = `**/api/campaigns/${encodeURIComponent(campaignId)}/members`;
+		const handleRoute = async (route: Route): Promise<void> => {
+			if (hasCaptured) {
+				await route.continue();
+				return;
+			}
+			hasCaptured = true;
+			try {
+				const response = await route.fetch();
+				const body = await response.text();
+				resolveCaptured({status: response.status(), body});
+				await pReleaseGate;
+				await route.fulfill({response, body});
+				resolveCompleted();
+			} catch (error) {
+				rejectCaptured(error);
+				rejectCompleted(error);
+				throw error;
+			}
+		};
+		await this.page.route(membersPath, handleRoute);
+		return {
+			captured,
+			completed,
+			release: releaseGate,
+			dispose: async () => {
+				releaseGate();
+				await this.page.unroute(membersPath, handleRoute);
+				if (hasCaptured) {
+					let timeout: ReturnType<typeof setTimeout> | undefined;
+					try {
+						await Promise.race([
+							completed,
+							new Promise<void>((_resolve, reject) => {
+								timeout = setTimeout(() => reject(new Error("Timed out completing the held member projection response.")), 5_000);
+							}),
+						]);
+					} finally {
+						if (timeout) clearTimeout(timeout);
+					}
+				}
+			},
+		};
 	}
 
 	async redeemInvite (inviteUrl: string, campaignName: string): Promise<void> {
@@ -3549,6 +3898,46 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-action-target").selectOption({label: characterName});
 		await this.page.locator("#campaign-action-type").selectOption("damage");
 		await this.page.locator("#campaign-action-value").fill(`${amount}`);
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
+	}
+
+	async applyCondition ({
+		campaignId,
+		characterName,
+		conditionName,
+		source,
+	}: {
+		campaignId: string;
+		characterName: string;
+		conditionName: string;
+		source: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: characterName});
+		await this.page.locator("#campaign-action-type").selectOption("condition_add");
+		await this.page.locator("#campaign-action-condition").selectOption({label: `${conditionName} (${source})`});
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
+	}
+
+	async removeCondition ({
+		campaignId,
+		characterName,
+		conditionName,
+		source,
+	}: {
+		campaignId: string;
+		characterName: string;
+		conditionName: string;
+		source: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: characterName});
+		await this.page.locator("#campaign-action-type").selectOption("condition_remove");
+		await this.page.locator("#campaign-action-condition").selectOption({label: `${conditionName} (${source})`});
 		await this.page.locator("#campaign-action-form button[type='submit']").click();
 		await expect(this.page.locator("#campaign-action-form-status")).toContainText("Effect applied.");
 	}

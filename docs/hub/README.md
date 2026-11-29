@@ -10,6 +10,10 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 > promoted to Oracle 2026-11-27 06:19Z by `deploy/hub/release.sh` (status succeeded); protocol 6,
 > migrations through `0014`. Multi-target operations are enrolled for one campaign (`0c149cf8…`) only;
 > private launch remains **NO-GO**. See [current deployment](roadmap.md#current-baseline).
+> **Integration branch (not deployed):** GD-FIND-010 disease markers, ADR 0022 provider-label consent
+> (migration `0015`, `previousAppCompatible: false`) and the source-only witnessed E recovery tooling are merged
+> on the r18 integration line only; they are not tagged, released or deployed and target r18 (protocol 7, with
+> migration `0016` to follow).
 > **Last reviewed:** 2026-11-27
 > **Owner:** Campaign Hub maintainers
 
@@ -36,6 +40,7 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 | WebSocket/event contract | [Realtime protocol](realtime-protocol.md) and [event catalog](event-catalog.md) |
 | Who may do what | [Permission matrix](permission-matrix.md) |
 | Security and limits | [Security model](security.md) and [performance budgets](performance.md) |
+| Interim owner curation and deferred independent entity | [Trust curation](trust-curation.md) |
 | Logs, metrics, SLOs, alerts | [Observability](observability.md) |
 | Local setup/backup/restore | [Operations](operations.md) |
 | Tests and release evidence | [Testing guide](testing.md) |
@@ -124,6 +129,8 @@ second character or apply the move twice. Local character JSON does not gain Hub
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implementation pending, existing approvals unchanged
+- [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
+  accepted product/privacy boundary; implemented and merged on the r18 integration line (migration 0015 proposed, unapplied, not deployed), default off
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always
@@ -148,6 +155,10 @@ healing templates. The capability remains default-off except for explicit exact-
 Publication alone did not change the then-deployed r11f or enroll a campaign. The gameplay was later tagged as
 `hub-staging-2026-10-30-r12` and is carried by deployed r13; since 2026-11-04 only campaign `0c149cf8…` is
 enrolled through `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`.
+ADR 0022 accepts per-membership, default-off disclosure of fixed provider labels to current DMs/co-DMs only;
+its schema (migration 0015), API, projector and browser controls are implemented and merged on the r18
+integration line, not deployed; publication, prior-application compatibility (`previousAppCompatible: false`)
+and release remain open.
 
 ## Local BFF setup
 

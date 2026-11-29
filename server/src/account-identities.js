@@ -88,3 +88,39 @@ export function getPublicExternalIdentity ({
 		unlinkBlockedReason: reason,
 	};
 }
+
+export function projectConsentedProviderLabels ({
+	enabled,
+	identities,
+	providerMetadata,
+}) {
+	if (typeof enabled !== "boolean") throw new TypeError(`Provider-label consent must be boolean.`);
+	if (!enabled) return null;
+	if (!Array.isArray(identities) || !Array.isArray(providerMetadata)) {
+		throw new TypeError(`Provider-label projection inputs are invalid.`);
+	}
+
+	const labelsByProvider = new Map();
+	for (const provider of providerMetadata) {
+		if (
+			!provider
+			|| typeof provider.slug !== "string"
+			|| !PROVIDER_RE.test(provider.slug)
+			|| typeof provider.label !== "string"
+			|| !provider.label.trim()
+		) {
+			throw new TypeError(`Provider-label registry metadata is invalid.`);
+		}
+		if (labelsByProvider.has(provider.slug)) throw new TypeError(`Provider-label registry metadata is ambiguous.`);
+		labelsByProvider.set(provider.slug, provider.label.trim());
+	}
+
+	const labels = new Set();
+	for (const identity of identities) {
+		if (typeof identity?.provider !== "string") throw new TypeError(`External identity metadata is invalid.`);
+		const label = labelsByProvider.get(identity.provider);
+		if (!label) throw new TypeError(`External identity provider is not registered.`);
+		labels.add(label);
+	}
+	return labels.size ? [...labels].sort() : null;
+}

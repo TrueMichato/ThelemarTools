@@ -49,6 +49,9 @@ function getReleaseTreeDescriptor (root = repoRoot) {
 		migration0014Sql: migrationFiles.includes("0014_semantic_event_reference_indexes.sql")
 			? fs.readFileSync(path.join(migrationDirectory, "0014_semantic_event_reference_indexes.sql"), "utf8")
 			: "",
+		migration0015Sql: migrationFiles.includes("0015_member_provider_disclosure_consent.sql")
+			? fs.readFileSync(path.join(migrationDirectory, "0015_member_provider_disclosure_consent.sql"), "utf8")
+			: "",
 		releaseSource: fs.readFileSync(path.join(root, "deploy/hub/release.sh"), "utf8"),
 	};
 }
@@ -63,28 +66,42 @@ function classifyReleaseTreeProfile (descriptor) {
 		&& JSON.stringify(descriptor.migrationHashes) === JSON.stringify(D_E_MIGRATION_HASHES)
 	) return "D/E";
 
-	const mMigrationVersions = Array.from({length: 14}, (_unused, index) => `${index + 1}`.padStart(4, "0"));
 	const mPolicyVersions = Object.keys(descriptor.migrationPolicy?.migrations || {}).sort();
-	const migration0011Policy = descriptor.migrationPolicy?.migrations?.["0011"];
-	const migration0014Policy = descriptor.migrationPolicy?.migrations?.["0014"];
+	const getContiguousVersions = length => Array.from({length}, (_unused, index) => `${index + 1}`.padStart(4, "0"));
+	const isProtocol6Tree = ({requiredMigrationVersion, length}) => {
+		const versions = getContiguousVersions(length);
+		const migration0011Policy = descriptor.migrationPolicy?.migrations?.["0011"];
+		const migration0014Policy = descriptor.migrationPolicy?.migrations?.["0014"];
+		return descriptor.protocolVersion === "6"
+			&& descriptor.requiredMigrationVersion === requiredMigrationVersion
+			&& JSON.stringify(descriptor.migrationVersions) === JSON.stringify(versions)
+			&& JSON.stringify(mPolicyVersions) === JSON.stringify(versions)
+			&& migration0011Policy?.phase === "expand"
+			&& migration0011Policy.previousAppCompatible === true
+			&& /schema-before-use only/i.test(migration0011Policy.notes || "")
+			&& /semantic_multi_target_usage/.test(migration0011Policy.notes || "")
+			&& /CREATE TABLE hub\.semantic_multi_target_usage\s*\(/.test(descriptor.migration0011Sql || "")
+			&& /Irreversible schema-use high-water marker\. Normal retention never updates or deletes this singleton\./.test(descriptor.migration0011Sql || "")
+			&& migration0014Policy?.phase === "expand"
+			&& migration0014Policy.previousAppCompatible === true
+			&& /partial campaign\/event lookup indexes/i.test(migration0014Policy.notes || "")
+			&& /CREATE INDEX semantic_operations_created_event_idx/.test(descriptor.migration0014Sql || "")
+			&& /rollback-marker-check/.test(descriptor.releaseSource)
+			&& /USAGE_MARKER_PRESENT/.test(descriptor.releaseSource);
+	};
+	if (isProtocol6Tree({requiredMigrationVersion: "0014", length: 14})) return "M";
+
+	// ADR 0022 adds 0015 on the same protocol: a distinct exact profile whose provider-label consent
+	// expansion is declared incompatible with the predecessor app, so it needs a maintenance window.
+	const migration0015Policy = descriptor.migrationPolicy?.migrations?.["0015"];
 	if (
-		descriptor.protocolVersion === "6"
-		&& descriptor.requiredMigrationVersion === "0014"
-		&& JSON.stringify(descriptor.migrationVersions) === JSON.stringify(mMigrationVersions)
-		&& JSON.stringify(mPolicyVersions) === JSON.stringify(mMigrationVersions)
-		&& migration0011Policy?.phase === "expand"
-		&& migration0011Policy.previousAppCompatible === true
-		&& /schema-before-use only/i.test(migration0011Policy.notes || "")
-		&& /semantic_multi_target_usage/.test(migration0011Policy.notes || "")
-		&& /CREATE TABLE hub\.semantic_multi_target_usage\s*\(/.test(descriptor.migration0011Sql || "")
-		&& /Irreversible schema-use high-water marker\. Normal retention never updates or deletes this singleton\./.test(descriptor.migration0011Sql || "")
-		&& migration0014Policy?.phase === "expand"
-		&& migration0014Policy.previousAppCompatible === true
-		&& /partial campaign\/event lookup indexes/i.test(migration0014Policy.notes || "")
-		&& /CREATE INDEX semantic_operations_created_event_idx/.test(descriptor.migration0014Sql || "")
-		&& /rollback-marker-check/.test(descriptor.releaseSource)
-		&& /USAGE_MARKER_PRESENT/.test(descriptor.releaseSource)
-	) return "M";
+		isProtocol6Tree({requiredMigrationVersion: "0015", length: 15})
+		&& migration0015Policy?.phase === "expand"
+		&& migration0015Policy.previousAppCompatible === false
+		&& /provider-label consent/i.test(migration0015Policy.notes || "")
+		&& /ADD COLUMN provider_labels_shared BOOLEAN NOT NULL DEFAULT FALSE/.test(descriptor.migration0015Sql || "")
+		&& /CREATE TRIGGER memberships_reset_provider_label_sharing_on_status_change/.test(descriptor.migration0015Sql || "")
+	) return "M+0015";
 
 	return null;
 }
@@ -1055,7 +1072,7 @@ describe("Campaign Hub deliberate release automation", () => {
 		}
 	});
 
-	it("recognizes only exact D/E and current M trees without environment-selected profiles", () => {
+	it("recognizes only exact D/E, M and M+0015 trees without environment-selected profiles", () => {
 		const dProfile = {
 			protocolVersion: "5",
 			requiredMigrationVersion: "0009",
@@ -1105,12 +1122,46 @@ describe("Campaign Hub deliberate release automation", () => {
 		delete mPolicyWithout0014["0014"];
 		expect(classifyReleaseTreeProfile({...mProfile, migrationPolicy: {migrations: mPolicyWithout0014}})).toBeNull();
 
+		const m0015Versions = [...mVersions, "0015"];
+		const m0015Profile = {
+			...mProfile,
+			requiredMigrationVersion: "0015",
+			migrationVersions: m0015Versions,
+			migrationPolicy: {
+				migrations: {
+					...mPolicy,
+					"0015": {
+						phase: "expand",
+						previousAppCompatible: false,
+						notes: "PROPOSED: additive per-membership provider-label consent with a false default.",
+					},
+				},
+			},
+			migration0015Sql: [
+				"ALTER TABLE hub.memberships",
+				"\tADD COLUMN provider_labels_shared BOOLEAN NOT NULL DEFAULT FALSE,",
+				"CREATE TRIGGER memberships_reset_provider_label_sharing_on_status_change",
+			].join("\n"),
+		};
+		expect(classifyReleaseTreeProfile(m0015Profile)).toBe("M+0015");
+		expect(classifyReleaseTreeProfile({...m0015Profile, requiredMigrationVersion: "0014"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...mProfile, requiredMigrationVersion: "0015"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, protocolVersion: "7"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, migration0015Sql: ""})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, migrationVersions: mVersions})).toBeNull();
+		expect(classifyReleaseTreeProfile({
+			...m0015Profile,
+			migrationPolicy: {migrations: {...m0015Profile.migrationPolicy.migrations, "0015": {...m0015Profile.migrationPolicy.migrations["0015"], previousAppCompatible: true}}},
+		})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, migrationPolicy: {migrations: mPolicy}})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, migration0011Sql: ""})).toBeNull();
+
 		const actual = getActualReleaseTreeProfile();
-		expect(["D/E", "M"]).toContain(actual.id);
+		expect(["D/E", "M", "M+0015"]).toContain(actual.id);
 		const overrideName = "HUB_RELEASE_TEST_TREE_PROFILE";
 		const hadOverride = Object.prototype.hasOwnProperty.call(process.env, overrideName);
 		const previousOverride = process.env[overrideName];
-		process.env[overrideName] = actual.id === "M" ? "D/E" : "M";
+		process.env[overrideName] = actual.id === "D/E" ? "M" : "D/E";
 		try {
 			expect(getActualReleaseTreeProfile().id).toBe(actual.id);
 		} finally {
@@ -1142,6 +1193,11 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(rollbackRunbook).toContain("hub:check-multi-target-rollback");
 			expect(rollbackRunbook).toContain("HUB_MULTI_TARGET_ROLLBACK_TARGET=pre-0011");
 			expect(rollbackRunbook).toContain("HUB_MULTI_TARGET_ROLLBACK_TARGET=bridge");
+			if (id === "M") expect(policy.migrations).not.toHaveProperty("0015");
+			else {
+				expect(descriptor.requiredMigrationVersion).toBe("0015");
+				expect(policy.migrations["0015"]).toMatchObject({phase: "expand", previousAppCompatible: false});
+			}
 		}
 	});
 

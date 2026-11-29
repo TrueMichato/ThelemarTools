@@ -61,7 +61,7 @@ const R11F_MIGRATIONS = [
 	["0006", "0006_multi_provider_identity.sql", "7a5a5018280bb1c264423f13f2fcaeb2bcf6c514ae76be43a867644819fb0fb5"],
 	["0007", "0007_peer_source_costs.sql", "d9136beb09bc774a6b9b0ce33edaedb130b0ea5d7101341cc9041f5382a1d266"],
 	["0008", "0008_invite_gated_first_access.sql", "83eaab54c6f34c84ad4672681c1ac017ec0e0dfc3a9cae1bb5d59a3c45ee3771"],
-	["0009", "0009_account_entitlements.sql", "7894877510e44a73efcc84d32eb0df95013add0b593ab15756e5952caee8c5128"],
+	["0009", "0009_account_entitlements.sql", "789487751e44a73efcc84d32eb0df95013add0b593ab15756e5952caee8c5128"],
 ].map(([version, filename, checksum]) => ({version, filename, checksum}));
 
 const FAKE_PSQL_DIAGNOSTIC_PREFIX = "HUB_TEST_FAKE_PSQL ";
@@ -357,6 +357,33 @@ function getBaselineEnv (env, target = R11F_TAG) {
 	return baselineEnv;
 }
 
+function getBaselineSnapshot ({migrations = R11F_MIGRATIONS, fixtureCollision = false, counts = {accounts: 2}} = {}) {
+	return {
+		serverVersion: "17.6",
+		serverVersionNum: "170006",
+		migrations,
+		migration0009AppliedAt: "2026-01-01T00:00:00.000000Z",
+		fixtureCollision,
+		constraints: {
+			allValidated: true,
+			unvalidatedCount: 0,
+			requiredFound: 6,
+			requiredValid: 6,
+			activeGrantIndexValid: true,
+		},
+		entitlements: {
+			invalidCount: 0,
+			activeCreateGrantCount: 0,
+			activePlatformOperatorCount: 1,
+			activeDuplicateCount: 0,
+			backfillInvalidCount: 0,
+			backfillRowCount: 0,
+		},
+		applicationSessionCount: 0,
+		counts,
+	};
+}
+
 function runBaseline ({phase = "before", collision = false, migrationVersions, counts = {accounts: 2}} = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-baseline-"));
 	try {
@@ -365,12 +392,11 @@ function runBaseline ({phase = "before", collision = false, migrationVersions, c
 		const migrations = migrationVersions
 			? migrationVersions.map(version => ({version, filename: `${version}_migration.sql`, checksum: "a".repeat(64)}))
 			: R11F_MIGRATIONS;
-		const snapshot = {
+		const snapshot = getBaselineSnapshot({
 			migrations,
 			fixtureCollision: collision,
-			unvalidatedConstraintCount: 0,
 			counts,
-		};
+		});
 		const fakePsql = writeFakePsql(binDir, snapshot);
 		const fixtureMode = fs.statSync(fakePsql).mode & 0o777;
 		const stage = collision
@@ -466,6 +492,17 @@ syncBuiltinESMExports();
 }
 
 describe("Campaign Hub recovery evidence", () => {
+	it("pins the r11f ledger digest to the actual 0001-0009 migration files on disk", () => {
+		const diskRows = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")})
+			.slice(0, 9)
+			.map(({version, filename, checksum}) => ({version, filename, checksum}));
+		expect(diskRows.map(row => row.version)).toEqual(Array.from({length: 9}, (_, index) => `000${index + 1}`));
+		for (const row of R11F_MIGRATIONS) expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
+		expect(R11F_MIGRATIONS).toEqual(diskRows);
+		const diskLedgerSha256 = crypto.createHash("sha256").update(JSON.stringify(diskRows)).digest("hex");
+		expect(R11F_MIGRATION_LEDGER_SHA256).toBe(diskLedgerSha256);
+	});
+
 	it("accepts only the narrow exact-r11f new-synthetic restore claim", () => {
 		const evidence = getRestoreEvidence();
 		const result = validateCompletedRestoreDrill({
@@ -619,6 +656,7 @@ describe("Campaign Hub recovery evidence", () => {
 			protocolVersion: 5,
 			appliedMigrationVersions: ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"],
 			pendingMigrationVersions: [],
+			migrationLedgerSha256: R11F_MIGRATION_LEDGER_SHA256,
 			fixtureCollisionChecked: true,
 			fixtureCollision: false,
 			structuralCounts: {accounts: 2, campaigns: 1},
@@ -647,12 +685,10 @@ describe("Campaign Hub recovery evidence", () => {
 			fs.mkdirSync(binDir);
 			const altered = R11F_MIGRATIONS.map(row => ({...row}));
 			altered[0].checksum = "a".repeat(64);
-			writeFakePsql(binDir, {
+			writeFakePsql(binDir, getBaselineSnapshot({
 				migrations: altered,
-				fixtureCollision: false,
-				unvalidatedConstraintCount: 0,
 				counts: {accounts: 1},
-			});
+			}));
 			const result = spawnSync("node", [restoreBaseline, "before"], {
 				encoding: "utf8",
 				env: getBaselineEnv({
@@ -916,8 +952,11 @@ describe("Campaign Hub restore drill target registry", () => {
 	});
 
 	it("pins the r15.2 (and r14b, r13) migration ledger to the checked-in 0001-0014 migration files", () => {
-		const migrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")});
+		const allMigrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")});
+		// Later, not-yet-deployed migrations (0015+) may follow on disk; the deployed pins cover only the 0001-0014 prefix.
+		const migrations = allMigrations.slice(0, MIGRATION_VERSIONS_0014.length);
 		expect(migrations.map(migration => migration.version)).toEqual(MIGRATION_VERSIONS_0014);
+		expect(getMigrationLedgerSha256(allMigrations)).not.toBe(getRestoreDrillTarget(R15_2_TAG).migrationLedgerSha256);
 		for (const tag of [R15_2_TAG, R14B_TAG, R13_TAG]) {
 			expect([tag, getMigrationLedgerSha256(migrations)]).toEqual([tag, getRestoreDrillTarget(tag).migrationLedgerSha256]);
 		}

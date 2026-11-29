@@ -1,6 +1,6 @@
 # Runbook: encrypted backup and restore drill
 
-> **Status:** Current portable procedure
+> **Status:** Current portable procedure; the E-only tooling section below is an unqualified source candidate
 > **Last drilled:** 2026-11-29 (drill 20261129T134005Z-838f35, r15.2 with prior r15; next due by 2027-01-03)
 > **Owner:** Campaign Hub operator
 
@@ -972,6 +972,93 @@ values go into documentation. `$STATE` below is `~/.local/state/thelemar-hub`.
 | `$STATE/recovery-evidence/hub-restore-drill-<drill-id>-summary.json` (private summary) | step 17 | 0600 |
 | `$STATE/recovery-evidence/hub-restore-drill-<drill-id>-acknowledgement.json` | step 18 | 0600 |
 
+## E-only recovery tooling: source candidate, not operational admission
+
+The reviewed recovery helpers and witnessed-recording modules are integrated here for source review only.
+They are never-deployed tooling, not a selected E release, a qualified operations image, or permission to
+execute a drill or write freshness evidence. The portable commands below do not constitute an admitted
+E-only method. In particular, legacy component finalization alone cannot establish whole-run completion.
+No actual modified-tool source commit, image, method/input/qualification fingerprint, or operational
+material is admitted by this integration, which merged it as source only; it remains unqualified and
+never-deployed. M/FULL-B, activation, physical acceptance, and private-launch holds remain unchanged;
+programme OPEN / private-launch NO-GO.
+
+This tooling describes no current deployment state and is merged on the r18 integration line as source only;
+it is not part of any tagged or deployed release. The current drill procedure above targets the protocol-6
+r15.2 release (ledger `0001`-`0014`). Confirm the real deployed identity on the host before any operation.
+
+The tooling's pinned application boundary is the historical D/r11f source
+`4578c8671a7b05066fb9a19411cb8a31cdd753ef`, protocol 5, required migration `0009`, and the BFF/static
+image pair specified below. That pin is intentional and is not any protocol-6 release (r13, r14b or r15.2).
+`original` admission and the exported baseline API the tooling imports reject any restore whose ledger is not
+exactly `0001`-`0009`, so they cannot admit a `0014` (or later) restore. The `before`/`after` CLI phases used by
+the drill procedure above instead select their target from `server/src/restore-drill-targets.json` (default
+r15.2); migration `0015` existing in source does not change any pinned historical ledger.
+Both baseline and legacy validation accept only the source-derived logical
+`0001`-`0009` ledger digest
+`6149200af5c833099bf21bf240630e3722404c8bf15c2d5ed42af1fc156bbab6`.
+The inherited `336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747` expectation is
+incorrect, not an alternate accepted ledger. It came from a 65-character typo in the 0009 test checksum
+(`7894877510e44…`; the real checksum is `789487751e44…`). `HubRecoveryEvidence` now recomputes the digest
+from the actual `server/migrations/0001`-`0009` files, so a reintroduced typo fails `test:unit`. The r11f
+entry in `server/src/restore-drill-targets.json` carries the same corrected digest; no drill could have passed
+against the inherited value, so this corrects a pin rather than rewriting recorded drill evidence.
+No migration or restored ledger row is repaired by this change.
+
+| Source surface | Bounded responsibility |
+|---|---|
+| `server/scripts/restore-drill-baseline.mjs` | Preserves legacy `before`/`after` output; adds `original` admission for untouched restored state before reconciliation, fixtures, repair, or application startup. Checks exact ledger, PG17 schema/index identity, entitlement consistency, an original active operator, no fixed-identity collision and no connected application role. |
+| `server/scripts/restore-drill-readback.mjs` | Exact-pair `r11e`/`current-d` readback using the same supplied owner/player/outsider sessions and pinned installed toolchain; bounded input, actual BFF database address/role checks, and explicit cleanup errors. Not a new session issuer or acquisition mechanism. |
+| `server/src/recovery-evidence.js` and unchanged `server/scripts/finalize-restore-drill.mjs` | Strict corrected ledger validation and existing legacy component output. The unchanged finalizer file can propagate honestly modified tool identities; its corrected dependency graph is not unchanged M3867. |
+| `server/scripts/e-witnessed-completion.mjs` | Pure `prepareWitnessedCompletion` and `validateWitnessedOperationalReadback` APIs; control/terminal/preparation schema 2, strict independent tool admission, original clocks and complete whole-record-v2 equality. Preparation is not recording. |
+| `server/scripts/e-witnessed-recording.mjs` and `recording-transport.mjs` | `recordWitnessedRun` API with independently acquired context, format-2 private journal, original UUID/payload binding, read-first retry and complete actual-row confirmation through the stock writer. No standalone acquisition CLI is supplied. |
+
+`control.admission.recoveryTools` requires exactly `evidenceFinalizerSourceSha`,
+`recoveryOperationsSourceSha`, and `recoveryOperationsImageId`. The two actual lowercase 40-hex source
+identities must agree; the exact image is `sha256:` plus 64 hex. Independent admission must bind them,
+the exact method/input/qualification fingerprint, and the complete source/tool/image/cap manifests outside
+the candidate bundle. Matching producer strings, a file digest, an old M label, or a truncated manifest hash
+cannot supply that admission. Stock `operations-evidence.mjs`, `pg-env.mjs`, and the finalizer file remain
+unchanged. The existing operations Dockerfile requests the scripts and shared validator at build time.
+The inherited Dockerfile-specific ignore omitted the validator; the source correction admits only its
+`server/src` parent and `server/src/recovery-evidence.js`, not all of `server/src`. The permission smoke now
+copies those same rules as `server/ops.Dockerfile.dockerignore` beside the actual `server/ops.Dockerfile`
+used in its temporary build context. These are unexecuted packaging-source corrections, not a successful
+normal-context build, qualified image or evidence that an existing deployed image lacks the validator.
+A real normal-context build and the permission smoke still require separate approval and qualification.
+
+The pending recorder cleanup refactor preserves its primary failure while independently attempting both
+owned descriptor closes. Any release/close failure refuses a successful terminal return and surfaces safe
+coded failures in the `AggregateError` cause of `OWNED_LOCK_RELEASE_FAILED`. Unresolved primary
+writer/custody errors retain an existing lock rather than stealing or recreating it; a failure after
+successful unlink still refuses success without pretending the lock remains. This new source/test delta
+is not covered by earlier unit results and requires retained review and separate execution approval.
+
+### Approved E-only timing term; actual method remains unadmitted
+
+The E-only endpoint decision is made: one continuous clock starts before archive selection/access and ends
+only after authenticated isolated restore, untouched original-state/operator/rights checks, exact D roles
+and authenticated fixture workflows, genuine preserved-r11e probes and exact D return, owned resource/
+temporary credential/session cleanup, legacy finalizer exit, complete output capture, and durable storage
+of **all required run evidence/output**. Whole-run completion is independently observed after those actions.
+Original backup RPO must be <=24 hours and the included continuous RTO <=4 hours, checked in milliseconds.
+
+Subsequent observer completion-receipt issuance/persistence, deterministic record preparation and later
+database acknowledgement are explicitly outside that four-hour interval. They are nevertheless mandatory
+before the refresh is accepted. A delayed or failed receipt/ACK can leave an under-four-hour recovery
+unaccepted. Preserve the SAME original run ID, whole completion timestamp/duration and original evidence;
+never reset a clock, substitute ACK-time freshness, reclassify required output, rerun finalization to get a
+replacement UUID, or upgrade an old summary, journal or component-only row into whole-run evidence.
+This endpoint choice does not admit an actual method, input, fingerprint, source/image, or operation.
+
+The chosen boundary relies on a trusted independent attestor/control plane, not native equivalence or
+hostile-writer proof. Actual authenticated acquisition, original trace/late-UUID custody, source-to-serving
+tool/image qualification, registry/filesystem/process assumptions, complete resource-graph caps, restored
+nine-migration database, paired actual-image/same-session workflows, drill cleanup, full-row SQL ACK and
+monitor/release-consumer admission remain required. Do not start a new verifier/controller/issuer framework
+to fill missing material. See [the dedicated recovery gates](../testing.md#isolated-e-only-recovery-source-gates)
+for narrowly attributed private qualification and separately authorized future repository commands.
+
 ## Backup
 
 Requirements:
@@ -1427,6 +1514,11 @@ exact-binary gate in [rollback](rollback.md).
 Do not use the fresh-stack launcher against the restored database; it creates, migrates, and cleans its own
 database. Do not alter the old test authentication harness or namespace its identities. If a fixed fixture
 already exists in the archive, stop before startup and record the collision; do not delete or rewrite it.
+
+### Legacy component finalization (not E whole-run acceptance)
+
+The following legacy component commands do not implement the E-only witnessed endpoint or whole-record
+admission above. A component-only operational row is insufficient for E freshness acceptance.
 
 After cleanup, use the independently reviewed never-deployed recovery-driver operations image to validate and
 finalize the mode-0600 evidence file:

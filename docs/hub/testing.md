@@ -22,7 +22,7 @@
 | B1/B2 inventory workspace/composer | `inventory-workspace-dom.spec.ts`, `inventory-workspace.spec.ts`, `CharacterSheetPartyInventory.test.js`, `CharacterSheetTransferCarryDelta.test.js`, existing inventory/recovery journeys | Role-adaptive entry points, safe stash text, raw draft/focus preservation, explicit denomination/intent validation, default approval custody, authoritative replacement, confirmed-vs-refresh-failed recovery, no hidden convenience reads and access-loss fences |
 | ADR 0021 self-service stash withdrawal (local, default off) | `HubStashWithdraw.test.js` (shared Memory/PostgreSQL `describe.each`), `HubStashWithdrawApi.test.js`, `HubStashWithdrawPolicy.test.js`, `HubRulesPolicyManager.test.js`, `HubInventoryWorkspace.test.js`, `CharacterSheetPartyInventory.test.js`, `scripts/test-hub-stash-withdraw-mutations.mjs`, `stash-self-service-withdraw.spec.ts` | Default off and catalog-1 identity preservation, separate capability, closed intent bound with the policy pin, legacy Request unchanged after opt-in, role/ownership/membership/lifecycle/stale-pin rejection, exact retry/body mismatch/lost response/expired recovery, last-unit and award/approval contention, mixed-payload rollback, policy disable across the async boundary, metadata round trip, table-activity privacy, live Sheet opt-in without reload, and 36 killed authority mutants (PostgreSQL mutants required in CI) |
 | B4 inventory acceptance (local) | `HubInventoryLedger.test.js` with `inventory-ledger-test-utils.js`, `HubInventoryContentionPostgres.test.js`, `HubInventoryRecovery.test.js`, `HubInventoryStoreParity.test.js`, `scripts/test-hub-stash-withdraw-mutations.mjs`, the B4 journey in `stash-self-service-withdraw.spec.ts` | Seeded repeated-use conservation ledger with Memory/PostgreSQL outcome, state and audience parity; real PostgreSQL N-way last-unit contention; lost-response recovery after nothing/unrelated mutation/demotion/removal/archive; two owners, a second device and a DM converging on contended last units without a reload ([evidence](#b4-inventory-acceptance-local-evidence)) |
-| Campaign Overview/authority | `HubPageContract.test.js`, `HubConditionCatalog.test.js`, `HubLifecycle*.test.js`, `HubRealtime.test.js`, `HubInventoryPostgres.test.js`, `campaign-overview.spec.ts` | Pinned session brief, role-specific launch, preserved workbench, canonical and current-condition pickers, brew refresh/retry, historical-role replay fencing, archived read-only parity/mutation closure, and transactional cursor consistency |
+| Campaign Overview/authority | `HubPageContract.test.js`, `HubConditionCatalog.test.js`, `HubLifecycle*.test.js`, `HubRealtime.test.js`, `HubInventoryPostgres.test.js`, `campaign-overview.spec.ts` | Pinned session brief, role-specific launch, preserved workbench, canonical condition/disease-marker and current-condition pickers, brew refresh/retry, historical-role replay fencing, archived read-only parity/mutation closure, and transactional cursor consistency |
 | Database contract | `HubMigrationContract.test.js`, `HubSemanticOperationsPostgres.test.js`, local PostgreSQL drills | Schema clauses, runtime-role grants, source/target lock ordering, atomic cost/effect, replay, expiry, and restore |
 | Multi-target Wave A0/A3 contract | `HubMultiTargetOperationAdr.test.js`, `HubMultiTargetOperations*.test.js`, `test/fixtures/hub/adr-0020-multi-target-set-shaping.sql` | ADR completeness, normalized migration-0011 authority after A2's migration 0010, additive migration-0012 owner-recovery index, fixed-set/response/finalization/leg constraints, participant recovery, privacy, event sequence, hazards, fairness, and A1-A5 handoff |
 | Held A4 shared Sheet consumer | `CharacterSheetMultiTarget.test.js`, `HubMultiTargetConsumer.test.js`, existing realtime/reconciler suites, `shared-sheet-multi-target.spec.ts` | Frozen lost-create/finalize commands, fresh authoritative readiness, exact duplicate-name owned consent, 1/8 candidates, source-owned deselection, all-track/durable no-op coverage, mixed-batch storage/adoption rollback, save/HTTP/event interleavings, immediate queued authority fencing, and real multi-owner consent/subset/expiry/access-loss |
@@ -161,8 +161,70 @@ The separately approved normal local commit `281b505b48a5405092cec26d823e31fad80
 subsequently recorded exactly those 26 candidate files, with all file hashes unchanged after hooks.
 Its parent is `25df6289ce2d08d090bfa5f664755202af6dd636`; all 16 unrelated modified/untracked files
 remained unchanged and outside the commit. Normal lint-staged and related-Jest hooks passed
-(19 suites/423 tests). That commit is not published and has no new remote-CI or release identity;
-the preceding full-stack measurements remain exact-candidate local evidence.
+(19 suites/423 tests). It was then published in documentation descendant
+`5b6c1a7dff2ae96ff23c82b491c0189979d07487`; mandatory pre-push lint/style/full Jest passed
+(715 suites/20,122 tests, with 8 suites/286 checks skipped). All four jobs passed in separately
+dispatched [exact-source CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
+The workflow has no push trigger; publication alone did not create that run. The preceding
+full-stack measurements remain exact-candidate local evidence, not a B3 or release claim.
+
+### Disease-marker local qualification — 2026-10-15
+
+The bounded GD-FIND-010 subset is source commit `70678ad9399a05fea863fed4bf199670ab465b09`, normally
+integrated as `8e498cc2909f0e11ea9e8e689fe5f4479215dcce`. All seven committed runtime/test/documentation
+files match the qualified bytes after both normal hooks; no unrelated edits were included.
+The existing picker admits every real site condition/disease row and top-level or wrapped campaign-brew
+condition/disease records, excludes status-only identities, and keeps the existing source-qualified
+`condition.add/remove` marker contract. It adds no disease progression, prose interpretation, or healing-template
+disease-removal authority.
+
+| Gate | Actual result and scope |
+|---|---|
+| Real catalog call-site negative control | Removing site `disease[]` admission caused three disease regressions to fail; the exact original helper was restored before qualification |
+| `npm run test:unit -- test/jest/hub/HubConditionCatalog.test.js test/jest/hub/HubPageContract.test.js --runInBand --no-coverage --forceExit` | 2 suites / 49 passed on restored source; covers real rows, source-qualified identities, collisions, malformed input, retired removals, and page contracts |
+| `npm run test:hub:e2e:stack -- test/e2e/hub/campaign-overview.spec.ts` | 9 runtime-role PostgreSQL suites / 372 passed and the complete focused browser workload / 11 passed, no skips or retries; distinct DM/player contexts exercise real disease selection, canonical marker add/remove, and reload |
+| `npm run test:hub -- --runInBand`, with `HUB_TEST_POSTGRES_URL` absent, at integrated `8e498cc2909f0e11ea9e8e689fe5f4479215dcce` | 122 suites / 2,024 passed; 7 suites / 285 optional PostgreSQL checks skipped, not counted as passes |
+| Normal source and integration commit hooks | ESLint and related Jest passed without bypass; all seven qualified file hashes remained unchanged |
+
+The earlier focused runtime sample passed the new disease journey and all 372 PostgreSQL checks but failed
+one existing retry-exhaustion assertion against intentionally changed condition/disease wording. That failed
+10/11 browser sample is retained separately. Only the stale exact string was corrected; the full focused
+workload then passed at its original budgets. Both disposable runs recorded named-project cleanup.
+The counts overlap and are not a unique-test total. These are local source/integration results, not
+publication, remote CI, deployment, broader typed-DM completion, or real-provider/device/participant acceptance.
+
+### Provider-label privacy local integration — 2026-10-15
+
+The reviewed ADR 0022 source was normally committed as `800966d432f828aa62300534d951653975bdaa4d`
+and integrated with the disease subset as `82ed1e76b18fdbf4b8b3fe1ce92b55db4bfaf80e`, tree
+`cb93951ab46f4bb676a4ce2aaac7af83d6038ff4`. A separate clean worktree ran the sequential gates below
+with Node v24.12.0/npm 11.6.2 and `GH_TOKEN`/`GITHUB_TOKEN` omitted from child processes. Source,
+index and merge state remained unchanged after every phase.
+
+| Gate | Actual result and evidence boundary |
+|---|---|
+| First `npm run test:hub -- --runInBand` attempt | Stopped before Jest because its installed entry point was missing; no tests ran. The separately permitted single `npm ci --no-audit --no-fund` then passed with normal prepare/Husky lifecycle |
+| `npm run test:hub -- --runInBand` after setup | Worker-recorded 129 suites / 2,059 tests passed; 8 suites / 292 tests skipped, not PostgreSQL proof. The original complete output tempfile was reclaimed before custody; only its observed summary and explicit custody notice survive, not a raw transcript |
+| Checked-workflow affected-regression command, all 17 selectors together | 17 suites / 481 tests passed, zero skips; complete raw output preserved and hash-verified |
+| Unfiltered `npm run test:hub:e2e:stack` | Run `15504-c6a729fd`: all 10 pre-browser suites / 379 tests and all 77 browser cases passed, no reported skips; complete raw output preserved and hash-verified. The pre-browser count is the runner's mixed phase, not 379 provider-only or SQL-only checks |
+| Cleanup | Runner emitted named-project cleanup completion; owned containers, networks and images were checked absent. Volumes were not inspected, so this is not a zero-residual-volume claim |
+
+Earlier focused source evidence remains distinct: the real stale-generation guard mutant passed its
+379-check pre-browser phase but failed the browser's forbidden-label insertion assertion (expected 0,
+observed 1) after actual application-generation advancement. Restoring the exact original source passed
+the same focused stack. The later four lexical lint corrections retained whole-AST equivalence and exact
+guard-function bytes; that justified semantic reuse, not a test rerun. The clean integrated run above is
+the separate new-source result. Historical failed fixture samples remain failed/inconclusive, not sensitivity
+proof.
+
+Counts overlap and must not be added. Private raw evidence and the full-Hub custody limitation are retained
+outside Git. This is local integrated engineering evidence, not publication/CI, populated or prior-application
+migration compatibility, an old-binary check, release selection, deployment, provider enablement,
+real-account continuity, physical acceptance or private-launch GO. Schema 0015 remains unapplied on the
+deployed service (r13, schema `0014`, per the 2026-11-27 decision-owner record), and the actual operational
+release scope is not implicitly selected.
+
+### Shared Sheet and production healing journeys
 
 The A4 journey uses the existing disposable real-PG harness, five synthetic account profiles (source, two target
 owners, unrelated player, DM), and two identically named characters for one owner. It starts capability-disabled,
@@ -608,6 +670,129 @@ remain separate open gates. Keep promotion preconditions separate from post-depl
 hands-on acceptance; neither is evidence before deployment. Private launch remains NO-GO, and the
 selected first delivery does not cancel later Brew, privacy-15, named-modifier-16, B3/B4, Wave D,
 physical-game-day or decision-owner work.
+
+## Isolated E-only recovery source gates
+
+The dedicated `test/recovery/` surface covers never-deployed E-only recovery tooling, not M/FULL-B or
+operational acceptance. It is merged as source only and remains unqualified and never-deployed; the
+merge selects no release and describes no deployment state. The private coupled source
+review and later corrected-30-path repository source review are distinct from execution evidence.
+The first separately approved repository gate stopped on the new temp regression, as recorded below;
+a later exact-v3 affected selection passed. The subsequent cleanup-flow/test and scoped lint preparation
+is a new working delta, not covered by those earlier results. Source-only/UNRUN labels remain historical
+labels, not a substitute for exact-operand gate records.
+
+The first actual-repository review of the 26-path freeze was **not full repository SOURCE-CLEAR**.
+Its finite follow-up corrects the existing `HubRecoveryEvidence` fake-psql snapshot to the PG17/nested
+schema contract and exact D0009 checksum, and canonicalizes only the witnessed fixture's newly owned
+temporary directory. The added symlink-temp-root regression drives the actual fixture and recording
+entrypoint, retaining rejection of a symlink-spelled operational registry. Historical private 201-test
+results do not qualify these new runner/fixture paths.
+The separately approved packaging-source follow-up narrowly admits the required validator in the
+Dockerfile-specific allowlist and copies that same ignore file beside the smoke's actual Dockerfile.
+`HubDeploymentContract` checks the exact allowlist and actual helper copy/build-context call sites.
+No packaging smoke, normal-context build or image qualification has run.
+
+The first actual repository gate used separately approved normal locked checkout-local installation,
+not borrowed dependencies. Its recorded tools were Node 24.12.0, npm 11.6.2 and local Jest 30.1.3.
+The existing RecoveryEvidence/DeploymentContract/DocumentationContract selector passed 3 suites/29 tests;
+the two explicit Node files passed 52 tests. Witnessed Jest passed 201 tests and failed the new temp
+regression before fixture construction: assigning Jest's `process.env.TMPDIR` did not alter the value
+returned by `os.tmpdir()` in that run. This is the observed provider/environment mismatch, not a claim
+about universal OS caching or a production custody failure. The failed run remains failed; no retry or
+planned packaging negative/restored gate followed. These results belong to the unchanged v2 operands,
+not the subsequent test correction or a complete repository gate PASS.
+
+The finite source correction spies only on the unit temp-provider call during actual fixture construction,
+returning the real owned symlink alias and requiring the fixture to use that provider once. The spy is
+restored before recording checks and again in `finally`; realpath, private registry custody, recording and
+filesystem behavior are not mocked. Real symlink-registry rejection before any DB I/O and canonical
+original-run confirmation assertions remain. The exact-v3 full witnessed selection subsequently passed
+202 tests and the documentation selector passed 7. Removing only the operative validator include rule
+caused the deployment source-contract assertion to fail; exact restoration passed all 18 cases. These
+are source-contract/unit results, not Docker ignore evaluation or a usable image. They do not prove
+that the host's actual TMPDIR changed.
+
+The normal runner-pinned pre-commit then stopped at ESLint `no-unsafe-finally` in recorder cleanup,
+before related Jest or any commit. Its normal lint-staged rollback preserved all reviewed contents and
+staged Git modes, but recreated the 30 working files as 0600 under an inherited 077 umask. The approved
+source preparation restores only those working-file modes to 0644 and leaves the original reviewed index
+untouched. Its recorder refactor defers the terminal result until lock cleanup and both descriptor-close
+attempts finish; cleanup failure cannot become success or erase a primary failure. Safe coded cleanup
+errors and any primary error are retained in an `AggregateError` cause on `OWNED_LOCK_RELEASE_FAILED`.
+New focused actual-entrypoint tests cover primary/cleanup combinations, confirmed-but-cleanup-failed
+results, early descriptor identity/stat failures and unresolved writer custody. They remain **unrun**.
+One scoped existing ESLint `--fix` preparation on the 15 staged JavaScript paths completed without lint
+errors and automatically formatted eight files. Its formatting/source bytes must be reviewed as a new
+delta, not described as byte-identical private inputs or automatically qualified by historical 52/202/28
+results. This is not a hook or commit retry, and the original staged index remains unchanged.
+
+| Separately authorized private evidence | Earned scope and limit |
+|---|---|
+| Initial helper gate: 37 tests, 22 passed / 15 failed | Source-inherited wrong ledger expectation masked later paths; this remains a failed sample, not 15 independently demonstrated defects or a relabeled pass. |
+| Corrected helper family: 52 passed; actual byte-cap mutant failed; restored 52 passed | Two explicit built-in Node files, source-derived nine-D raw-SQL ledger and injected-I/O seams; no actual restore, installed browser or BFF-serving qualification. |
+| Coupled witnessed family: 201 passed across two suites; actual tool-source guard mutant failed; restored 201 passed | Pure completion plus actual recording entrypoints with synthetic attestor/DB and disposable unit filesystem; no actual operational registry or power-loss proof. |
+| PG17.6 fixture family: 28 passed; actual invalid-index semantic mutant failed; restored 28 passed | Real cast/catalog, unchanged complete D0009 DDL over minimal prerequisites, constraint/index identity, legitimate revocation/transfer and pristine-profile S1 checks. Not a restored nine-migration DB or actual pg_stat_activity/BFF/browser/session proof. |
+
+Baseline/restored runs repeat the same cases; do not sum them into 104, 402 or 56 distinct tests. The PG
+semantic failure and repeated green outcomes were independently accepted from retained captured logs;
+exact transferred mutant/restoration byte provenance remains coordinator-attested, not independently
+byte-proven. No current-repository PASS, broad CI credit, actual tool source/image/fingerprint admission,
+method/recovery/release PASS or launch GO follows from those private results.
+
+After separate execution approval, use the explicit commands from the repository root:
+
+```bash
+# Directly coupled existing Hub compatibility and packaging source contracts
+npm run test:unit -- --runTestsByPath \
+  test/jest/hub/HubRecoveryEvidence.test.js \
+  test/jest/hub/HubDeploymentContract.test.js \
+  test/jest/hub/HubDocumentationContract.test.js \
+  --runInBand --no-coverage --forceExit
+
+# Built-in Node: exactly two ordinary unit files, never a discovery wildcard
+npm run test:hub:recovery:unit
+
+# Jest/ESM: exactly the two witnessed .mjs suites in the dedicated config
+npm run test:hub:recovery:witnessed
+
+# Built-in Node: separately admitted empty, exclusive disposable PG17 fixture only
+npm run test:hub:recovery:postgres
+```
+
+The last command is a mutating fixture test, **not an optional/skip-based check**. It requires
+`E_HELPER_PG_FIXTURE_CONFIRM=EMPTY_DISPOSABLE_SCHEMA_FIXTURE_ONLY`,
+`E_HELPER_PG_FIXTURE_URL` with scheme `postgresql:`, host exactly `127.0.0.1`, an explicit numeric port,
+database name `e_helper_source_test_` followed by 32 lowercase hex characters, and no query/fragment;
+plus `E_HELPER_PG_DEPENDENCY_ROOT`, an absolute separately admitted existing dependency root providing `pg`.
+Supply credentials only through the approved private environment, never printed or checked in. The named
+database must be newly allocated/exclusively owned and object-empty, with only system namespaces and an
+object-empty public schema; catalog checks are not independent isolation proof. Tests create/drop their
+own `hub`/`helper_other` schemas and public routine/enum sentinels. Failed cleanup makes the target uncertain:
+do not reuse it. Never use production, a restored campaign database or a shared development database.
+No provisioning, installation, Docker or cleanup launcher is added by these scripts.
+
+`test/recovery/jest.config.json` restricts discovery to the two named witnessed `.mjs` files, with no
+transform, a node environment and a 10-second per-test timeout. The command runs serially. The root Jest
+configuration remains JS-only; neither built-in Node units nor the PG suite are accidentally discovered by
+Jest. `npm run test:hub` and its CI selection remain unchanged; these are dedicated opt-in gates, not new
+broad-CI coverage. Future bounded qualification still needs its own approved outer time/capture limits and
+actual-call-site negative controls, not a pass inferred from file presence.
+
+The ordinary Jest commands require an admitted checkout-local Node/Jest/dependency installation; they
+do not fetch a runner or fall back to another checkout. The witnessed fixture requires a writable POSIX
+temporary root and canonicalizes the path of its own newly created directory before deriving registry
+paths. A symlink-spelled temporary root is supplied through a scoped unit-provider spy, not by assuming
+a host default or changing global runner environment. The regression restores the provider and removes
+only its own sentinel tree. Production registry paths must still satisfy the unchanged canonical-path and
+private-custody checks. Real packaging build/smoke gates remain separate, explicitly authorized actions;
+source-string contracts do not establish Docker ignore semantics or a usable operations image.
+
+Raw D SQL fixtures and the correct logical ledger fixture remain byte-identical to their reviewed inputs.
+No dependency, lockfile, migration, capability or protocol change accompanies this integration.
+The [E-only source contract and approved timing term](runbooks/backup-restore.md#e-only-recovery-tooling-source-candidate-not-operational-admission)
+describe remaining material and operational holds. Receipt/preparation/full-row ACK remain mandatory even
+though they follow the approved four-hour durable-evidence endpoint. Programme OPEN / private-launch NO-GO.
 
 ## Current commands
 

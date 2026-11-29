@@ -282,6 +282,7 @@ export async function createHubApp ({
 	if (!store) throw new TypeError(`store is required.`);
 	if (authProviderRegistry && oauthProvider) throw new TypeError(`Provide authProviderRegistry or oauthProvider, not both.`);
 	const providerRegistry = authProviderRegistry || getLegacyGitHubAuthProviderRegistry(oauthProvider);
+	const providerLabelMetadata = providerRegistry.getPublicMetadata().map(({slug, label}) => ({slug, label}));
 	const config = validateConfig(rawConfig);
 	const registeredProviderSlugs = new Set(providerRegistry.getPublicMetadata().map(provider => provider.slug));
 	if (config.identityRetentionRequiredProviders.some(provider => !registeredProviderSlugs.has(provider))) {
@@ -397,7 +398,7 @@ export async function createHubApp ({
 			}
 		}
 	});
-	realtime = realtimeOverride || new HubRealtime({store});
+	realtime = realtimeOverride || new HubRealtime({store, logger: app.log});
 	const outboxDispatcher = new HubOutboxDispatcher({store, realtime});
 	app.decorate("hubRealtime", realtime);
 	app.decorate("hubOutboxDispatcher", outboxDispatcher);
@@ -433,6 +434,23 @@ export async function createHubApp ({
 		if (!token) return null;
 		request.hubAuth = await store.pGetSessionByTokenHash({tokenHash: getSha256(token)});
 		return request.hubAuth;
+	};
+	const pNotifyProviderLabelRosterAfterCommit = async ({request, accountId, campaignId = null}) => {
+		try {
+			if (typeof accountId !== "string" || !accountId) {
+				throw new TypeError(`Provider-label fanout requires an account authority.`);
+			}
+			return await realtime.pInvalidateProviderLabelRosterForAccount({accountId, campaignId});
+		} catch (error) {
+			const closedConnectionCount = realtime.closeConnectionsForProviderLabelRefresh({campaignId});
+			request.log.error({
+				failure: "provider_label_roster_invalidation",
+				errorName: typeof error?.name === "string" ? error.name : "UnknownError",
+				errorCode: typeof error?.code === "string" ? error.code : "UNKNOWN",
+				closedConnectionCount,
+			}, "Provider-label notification failed after commit; live connections were closed for refresh.");
+			return {failedCount: 1};
+		}
 	};
 
 	const deletionPendingAllowedPaths = new Set([
@@ -646,6 +664,11 @@ export async function createHubApp ({
 	};
 	const rejectUnknownSemanticResolutionFields = async (request, reply) => {
 		if (!hasOnlyKeys(request.body, new Set(["contractVersion", "commandId", "decision"]))) {
+			return reply.code(400).send({error: "INVALID_REQUEST"});
+		}
+	};
+	const rejectUnknownProviderLabelConsentFields = async (request, reply) => {
+		if (!hasOnlyKeys(request.body, new Set(["enabled", "consentContext"]))) {
 			return reply.code(400).send({error: "INVALID_REQUEST"});
 		}
 	};
@@ -1135,6 +1158,10 @@ export async function createHubApp ({
 						maxAge: config.sessionTtlSeconds,
 					}));
 					metrics.observeAuth?.({provider: provider.slug, outcome: "link_recovered"});
+					await pNotifyProviderLabelRosterAfterCommit({
+						request,
+						accountId: recovered.session.accountId,
+					});
 					return reply.redirect(recovered.returnTo);
 				}
 				clearTransactionCookies();
@@ -1236,6 +1263,9 @@ export async function createHubApp ({
 				provider: provider.slug,
 				outcome: transaction.operation === "link" ? "linked" : "succeeded",
 			});
+			if (transaction.operation === "link" && priorAuth?.account.id) {
+				await pNotifyProviderLabelRosterAfterCommit({request, accountId: priorAuth.account.id});
+			}
 			return reply.redirect(transaction.returnTo);
 		});
 	}
@@ -1405,6 +1435,7 @@ export async function createHubApp ({
 				isSecure: config.isSecure,
 				maxAge: config.sessionTtlSeconds,
 			}));
+			await pNotifyProviderLabelRosterAfterCommit({request, accountId: request.hubAuth.account.id});
 			return {
 				ok: true,
 				unlinkedIdentityId: completed.unlinkedIdentityId,
@@ -1614,8 +1645,47 @@ export async function createHubApp ({
 		members: await store.pListMembers({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
+			providerMetadata: providerLabelMetadata,
+			isProviderLabelProjectionEnabled: request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION,
 		}),
 	}));
+
+	app.put("/api/campaigns/:campaignId/provider-label-consent", {
+		preHandler: [requireMutationSecurity, requireCurrentProtocolVersion],
+		preValidation: rejectUnknownProviderLabelConsentFields,
+		config: {rateLimit: {max: 10, timeWindow: "1 minute"}},
+		schema: {
+			params: {
+				type: "object",
+				required: ["campaignId"],
+				additionalProperties: false,
+				properties: {campaignId: {type: "string", format: "uuid"}},
+			},
+			body: {
+				type: "object",
+				required: ["enabled", "consentContext"],
+				additionalProperties: false,
+				properties: {
+					enabled: {type: "boolean"},
+					consentContext: {type: "string", format: "uuid"},
+				},
+			},
+		},
+	}, async request => {
+		const response = await store.pSetProviderLabelConsent({
+			accountId: request.hubAuth.account.id,
+			campaignId: request.params.campaignId,
+			enabled: request.body.enabled,
+			consentContext: request.body.consentContext,
+			idempotencyKey: getIdempotencyKey(request),
+		});
+		await pNotifyProviderLabelRosterAfterCommit({
+			request,
+			accountId: request.hubAuth.account.id,
+			campaignId: request.params.campaignId,
+		});
+		return response;
+	});
 
 	app.patch("/api/campaigns/:campaignId/members/:membershipId", {
 		preHandler: requireMutationSecurity,
@@ -1693,9 +1763,13 @@ export async function createHubApp ({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
 		});
+		const isCurrentProtocol = request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION;
 		return {
 			context: {
 				...context,
+				membership: isCurrentProtocol
+					? context.membership
+					: {role: context.membership.role},
 				contentCatalog: await pGetCampaignContentCatalog({brewBundle: context.brewBundle}),
 			},
 		};
@@ -1747,6 +1821,8 @@ export async function createHubApp ({
 		snapshot: await store.pGetCampaignSnapshot({
 			accountId: request.hubAuth.account.id,
 			campaignId: request.params.campaignId,
+			providerMetadata: providerLabelMetadata,
+			isProviderLabelProjectionEnabled: request.headers["x-hub-protocol-version"] === HUB_PROTOCOL_VERSION,
 		}),
 	}));
 

@@ -1266,6 +1266,27 @@
 	min-width: 120px;
 }
 
+.hub-provider-consent {
+	display: flex;
+	max-width: 32rem;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.hub-provider-consent__label {
+	display: inline-flex;
+	min-height: 44px;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+
+.hub-provider-consent__checkbox {
+	width: 18px;
+	height: 18px;
+	flex: none;
+}
+
 a.hub-data-row:hover {
 	color: var(--hub-primary);
 	text-decoration: none;

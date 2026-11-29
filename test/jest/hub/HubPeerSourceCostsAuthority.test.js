@@ -201,7 +201,11 @@ describe("peer source-cost memory authority", () => {
 			accountId: ctx.sourceOwner.account.id,
 			campaignId: ctx.campaign.id,
 		});
-		expect(context.membership).toEqual({role: "player"});
+		expect(context.membership).toEqual({
+			role: "player",
+			providerLabelsShared: false,
+			providerLabelsConsentContext: expect.any(String),
+		});
 		expect(context.rulesVersion).toBeNull();
 		expect(context.capabilities.peerSourceCosts.enabled).toBe(false);
 		expect(await ctx.store.pGetPeerSourceCostsCapability({

@@ -321,6 +321,7 @@ function getErrorMessage (error) {
 		case "IDENTITY_RETENTION_REQUIRED": return "Keep at least one required recovery sign-in method linked before removing this one.";
 		case "IDENTITY_ALREADY_LINKED": return "That sign-in identity is already linked to another Hub account.";
 		case "IDENTITY_NOT_FOUND": return "That sign-in method is no longer linked to this account.";
+		case "CONSENT_CONTEXT_STALE": return "Your campaign membership changed. Refresh the campaign before changing provider-label sharing.";
 		case "AUTH_PROVIDER_UNAVAILABLE": return "That sign-in provider is not currently available. No account changes were made.";
 		case "LAST_OPERATOR_PROTECTED": return "The last platform operator cannot lose operator access or delete their account.";
 		case "MEMBERSHIP_OWNER_PROTECTED": return "The campaign owner must transfer ownership or archive the campaign first.";
@@ -505,10 +506,15 @@ function setCampaignConnectionStatus ({label, state}) {
 	status.dataset.state = state;
 }
 
+function concealVisibleMemberProviderLabels () {
+	document.querySelectorAll("#campaign-member-list [data-provider-label-disclosure]").forEach(element => element.remove());
+}
+
 function initCampaignNetworkAwareness () {
 	if (document.body.dataset.hubView !== "campaign") return;
 	window.addEventListener("offline", () => {
 		isCampaignReloadRequired = true;
+		concealVisibleMemberProviderLabels();
 		campaignInventoryWorkspace?.setOnline(false);
 		setCampaignConnectionStatus({label: "Offline · shown data may be stale", state: "offline"});
 		renderError("You are offline. The campaign data already on screen is retained, but changes cannot be saved until the connection returns.");
@@ -2330,13 +2336,47 @@ async function pInitCampaign ({session}) {
 	]);
 	const events = eventPage.events;
 	let context = contextInitial;
-	const pRefreshMembers = async () => renderMemberList({
-		campaign,
-		campaignId,
-		members: await api.pListMembers({campaignId}),
-		session,
-		pRefresh: pRefreshMembers,
-	});
+	let memberProjectionGeneration = 0;
+	const stripMemberProviderLabels = member => {
+		const {providerLabels: _providerLabels, ...safeMember} = member;
+		return safeMember;
+	};
+	const membersWithoutProviderLabels = members.map(stripMemberProviderLabels);
+	let liveMembers = membersWithoutProviderLabels;
+	let memberProjectionApplicationGeneration = 0;
+	const markMemberProjectionApplication = () => {
+		const campaignContent = document.getElementById("campaign-content");
+		if (!campaignContent) return;
+		campaignContent.dataset.memberProjectionApplication = `${++memberProjectionApplicationGeneration}`;
+	};
+	const concealMemberProviderLabels = () => {
+		memberProjectionGeneration++;
+		liveMembers = liveMembers.map(stripMemberProviderLabels);
+		concealVisibleMemberProviderLabels();
+	};
+	const pRefreshMembers = async () => {
+		const generation = ++memberProjectionGeneration;
+		const [membersNxt, contextNxt] = await Promise.all([
+			api.pListMembers({campaignId}),
+			api.pGetCampaignContext({campaignId}),
+		]);
+		if (generation !== memberProjectionGeneration || isCampaignReloadRequired || !navigator.onLine) {
+			markMemberProjectionApplication();
+			return;
+		}
+		liveMembers = membersNxt;
+		context = contextNxt;
+		renderMemberList({
+			campaign,
+			campaignId,
+			members: membersNxt,
+			session,
+			context: contextNxt,
+			pRefresh: pRefreshMembers,
+			pConcealProviderLabels: concealMemberProviderLabels,
+		});
+		markMemberProjectionApplication();
+	};
 	const pRefreshInvites = async () => renderInviteList({
 		campaignId,
 		invites: await api.pListInvites({campaignId}),
@@ -2348,7 +2388,15 @@ async function pInitCampaign ({session}) {
 	campaignStatus.textContent = campaign.status === "active" ? "Active campaign" : "Archived";
 	campaignStatus.dataset.state = campaign.status;
 	document.getElementById("campaign-account").textContent = session.account.displayName;
-	renderMemberList({campaign, campaignId, members, session, pRefresh: pRefreshMembers});
+	renderMemberList({
+		campaign,
+		campaignId,
+		members: liveMembers,
+		session,
+		context,
+		pRefresh: pRefreshMembers,
+		pConcealProviderLabels: concealMemberProviderLabels,
+	});
 	if (["dm", "co_dm"].includes(campaign.role)) await pRefreshInvites();
 	renderCharacterList({
 		campaignId,
@@ -2386,10 +2434,9 @@ async function pInitCampaign ({session}) {
 			}
 		},
 	});
-	campaignInventoryWorkspace?.setActivity({events, characters: snapshot.characters, members});
+	campaignInventoryWorkspace?.setActivity({events, characters: snapshot.characters, members: membersWithoutProviderLabels});
 	let liveEvents = events;
 	let activityHistory = eventPage.history;
-	let liveMembers = members;
 	let liveCharacters = snapshot.characters;
 	let liveRoster = snapshot.roster || [];
 	let activityAuthorizationGeneration = 0;
@@ -2422,6 +2469,7 @@ async function pInitCampaign ({session}) {
 	};
 	const concealCampaignAuthorization = ({isLoading = false} = {}) => {
 		projectionAuthorizationGeneration++;
+		concealMemberProviderLabels();
 		campaignInventoryWorkspace?.conceal({isTerminal: true});
 		concealActivityAuthorization({isLoading});
 		liveRoster = [];
@@ -2440,6 +2488,7 @@ async function pInitCampaign ({session}) {
 	};
 	const concealCampaignProjectionAuthorization = () => {
 		projectionAuthorizationGeneration++;
+		concealMemberProviderLabels();
 		campaignInventoryWorkspace?.conceal();
 		concealActivityAuthorization({isLoading: true});
 		liveRoster = [];
@@ -2633,6 +2682,7 @@ async function pInitCampaign ({session}) {
 			return;
 		}
 		const refreshProjectionGeneration = projectionAuthorizationGeneration;
+		const refreshMemberProjectionGeneration = memberProjectionGeneration;
 		const fnIsProjectionCurrent = () => (
 			!isCampaignReloadRequired
 			&& projectionAuthorizationGeneration === refreshProjectionGeneration
@@ -2700,12 +2750,17 @@ async function pInitCampaign ({session}) {
 				isRefreshQueued = true;
 				return;
 			}
+			const isMemberProjectionCurrent = memberProjectionGeneration === refreshMemberProjectionGeneration;
+			const membersForRender = isMemberProjectionCurrent
+				? membersNxt
+				: membersNxt.map(stripMemberProviderLabels);
+			if (!isMemberProjectionCurrent) isRefreshQueued = true;
 			liveEvents = activityRefresh.events;
 			if (activityRefresh.isAuthorizationChanged) {
 				if (!isActivityAuthorizationFenced) invalidateActivityAuthorization();
 				activityHistory = activityRefresh.history;
 			}
-			liveMembers = membersNxt;
+			liveMembers = membersForRender;
 			// Replacement, not a merge: a field the owner has just stopped sharing must
 			// disappear rather than survive from the previous, broader projection.
 			liveCharacters = snapshotNxt.characters;
@@ -2718,11 +2773,21 @@ async function pInitCampaign ({session}) {
 				session,
 				isDm: ["dm", "co_dm"].includes(campaign.role),
 			});
+			renderMemberList({
+				campaign,
+				campaignId,
+				members: membersForRender,
+				session,
+				context,
+				pRefresh: pRefreshMembers,
+				pConcealProviderLabels: concealMemberProviderLabels,
+			});
+			markMemberProjectionApplication();
 			applyCampaignRoleLayout({campaign, characters: charactersNxt});
 			renderPartyRoster({
 				campaignId,
 				characters: liveCharacters,
-				members: membersNxt,
+				members: membersForRender,
 				session,
 				isDm: ["dm", "co_dm"].includes(campaign.role),
 				roster: liveRoster,
@@ -2760,7 +2825,7 @@ async function pInitCampaign ({session}) {
 			renderRecentActivity({
 				events: isActivityAuthorizationFenced ? [] : liveEvents,
 				characters: isActivityAuthorizationFenced ? [] : liveCharacters,
-				members: isActivityAuthorizationFenced ? [] : membersNxt,
+				members: isActivityAuthorizationFenced ? [] : membersForRender,
 				history: isActivityAuthorizationFenced ? null : activityHistory,
 				isLoading: isActivityAuthorizationFenced,
 				isAuthorizationFenced: isActivityAuthorizationFenced,
@@ -2886,6 +2951,7 @@ async function pInitCampaign ({session}) {
 			reloadForAuthorityChange();
 			return;
 		}
+		if (event.type.startsWith("membership.")) concealMemberProviderLabels();
 		const isProjectionInvalidation = event.type === "character.projection.invalidated";
 		const isProjectionInvalidationCoveredByBaseline = isProjectionInvalidation
 			&& isRealtimeEventCoveredByBaseline({
@@ -2936,12 +3002,25 @@ async function pInitCampaign ({session}) {
 		}
 		if (isCursorRefreshRequired) queueLiveRefresh();
 	});
+	realtime.on("roster.invalidated", () => {
+		concealMemberProviderLabels();
+		queueLiveRefresh();
+	});
+	let didRealtimeReachLive = false;
 	realtime.on("state", ({state, reason}) => {
 		if (state !== "live") isCursorRefreshPendingReconnect = true;
 		if (isCampaignReloadRequired) return;
-		if (state === "live") setCampaignConnectionStatus({label: "Live updates connected", state: "connected"});
-		else if (state === "reconnecting") setCampaignConnectionStatus({label: "Live updates reconnecting", state: "warning"});
-		else if (state === "access_lost") {
+		if (state === "live") {
+			setCampaignConnectionStatus({label: "Live updates connected", state: "connected"});
+			if (didRealtimeReachLive) queueLiveRefresh();
+			didRealtimeReachLive = true;
+		} else if (state === "reconnecting") {
+			concealMemberProviderLabels();
+			setCampaignConnectionStatus({label: "Live updates reconnecting", state: "warning"});
+		} else if (state === "syncing") {
+			concealMemberProviderLabels();
+			setCampaignConnectionStatus({label: "Live updates synchronizing", state: "warning"});
+		} else if (state === "access_lost") {
 			handleCampaignAuthorizationError(
 				/session|account deletion/i.test(reason || "")
 					? new HubApiError({code: "AUTH_REQUIRED", status: 401})
@@ -2956,6 +3035,10 @@ async function pInitCampaign ({session}) {
 	await realtime.pConnect().catch(() => {
 		if (!isCampaignReloadRequired) setCampaignConnectionStatus({label: "Live updates reconnecting", state: "warning"});
 	});
+	concealMemberProviderLabels();
+	if (realtime.getConnectionState().state === "live") {
+		await pRefreshMembers().catch(error => renderError(error));
+	}
 	if (realtime.getConnectionState().state !== "live") setCampaignConnectionStatus({label: "Campaign data connected", state: "connected"});
 	document.title = `${campaign.name} - Campaign Hub - ThelemarTools`;
 	setHidden(document.getElementById("campaign-loading"), true);
@@ -3099,7 +3182,7 @@ async function pInitCampaignRulesPolicySurface (options) {
 	}
 }
 
-function renderMemberList ({campaign, campaignId, members, session, pRefresh}) {
+function renderMemberList ({campaign, campaignId, members, session, context, pRefresh, pConcealProviderLabels}) {
 	const list = document.getElementById("campaign-member-list");
 	if (!list) return;
 	const summary = document.getElementById("campaign-member-summary");
@@ -3115,16 +3198,67 @@ function renderMemberList ({campaign, campaignId, members, session, pRefresh}) {
 		role.className = "hub-data-row__meta";
 		role.textContent = getRoleLabel(member.role);
 		main.append(name, role);
+		if (
+			["dm", "co_dm"].includes(campaign.role)
+			&& Array.isArray(member.providerLabels)
+			&& member.providerLabels.length
+		) {
+			const providerLabels = document.createElement("span");
+			providerLabels.className = "hub-data-row__meta hub-provider-labels";
+			providerLabels.dataset.providerLabelDisclosure = "true";
+			providerLabels.textContent = `Sign-in providers: ${member.providerLabels.join(", ")}`;
+			main.append(providerLabels);
+		}
 		row.append(main);
 		const isOwner = member.accountId === campaign.ownerAccountId;
+		const isOwnMember = member.accountId === session.account.id;
+		const canChangeProviderLabelConsent = (
+			campaign.status === "active"
+			&& isOwnMember
+			&& typeof context?.membership?.providerLabelsShared === "boolean"
+			&& typeof context?.membership?.providerLabelsConsentContext === "string"
+		);
 		const canChangeRole = campaign.status === "active" && session.account.id === campaign.ownerAccountId && !isOwner;
 		const canRemove = campaign.status === "active" && !isOwner && (
 			session.account.id === campaign.ownerAccountId
 			|| (campaign.role === "co_dm" && ["player", "spectator"].includes(member.role))
 		);
-		if (canChangeRole || canRemove) {
+		if (canChangeRole || canRemove || canChangeProviderLabelConsent) {
 			const controls = document.createElement("div");
 			controls.className = "hub-data-row__controls";
+			if (canChangeProviderLabelConsent) {
+				const consentControl = document.createElement("div");
+				consentControl.className = "hub-provider-consent";
+				const label = document.createElement("label");
+				label.className = "hub-provider-consent__label";
+				const checkbox = document.createElement("input");
+				checkbox.type = "checkbox";
+				checkbox.className = "hub-provider-consent__checkbox";
+				checkbox.checked = context.membership.providerLabelsShared;
+				checkbox.addEventListener("change", async () => {
+					const enabled = checkbox.checked;
+					checkbox.disabled = true;
+					pConcealProviderLabels();
+					try {
+						await api.pSetProviderLabelConsent({
+							campaignId,
+							enabled,
+							consentContext: context.membership.providerLabelsConsentContext,
+							idempotencyKey: crypto.randomUUID(),
+						});
+					} catch (error) {
+						renderError(error);
+					} finally {
+						if (!isCampaignReloadRequired) await pRefresh().catch(renderError);
+					}
+				});
+				label.append(checkbox, document.createTextNode(" Let campaign DMs and co-DMs see my sign-in provider labels"));
+				const explanation = document.createElement("span");
+				explanation.className = "hub-data-row__meta";
+				explanation.textContent = "Provider names only. Hidden by default; no account handles, email, identifiers, or sign-in details are shared.";
+				consentControl.append(label, explanation);
+				controls.append(consentControl);
+			}
 			if (canChangeRole) {
 				const select = document.createElement("select");
 				select.className = "hub-input";
@@ -4328,8 +4462,8 @@ async function pInitCampaignForms ({
 			const option = document.createElement("option");
 			option.value = "";
 			option.textContent = ["module_failed", "module_exhausted", "data_failed"].includes(conditionCatalogState)
-				? "Condition catalog unavailable"
-				: "Loading conditions...";
+				? "Condition/disease catalog unavailable"
+				: "Loading conditions and diseases...";
 			actionCondition.replaceChildren(option);
 			return;
 		}
@@ -4390,7 +4524,7 @@ async function pInitCampaignForms ({
 				pRefreshConditionOptions();
 				setFormStatus({
 					formId: "campaign-action-form",
-					message: "Condition options are unavailable until this page is reloaded.",
+					message: "Condition and disease options are unavailable until this page is reloaded.",
 					isError: true,
 				});
 				actionCondition.disabled = true;
@@ -4409,7 +4543,7 @@ async function pInitCampaignForms ({
 				setFormStatus({
 					formId: "campaign-action-form",
 					message: conditionCatalogState === "module_exhausted"
-						? "Condition options are unavailable until this page is reloaded."
+						? "Condition and disease options are unavailable until this page is reloaded."
 						: getErrorMessage(error),
 					isError: true,
 				});

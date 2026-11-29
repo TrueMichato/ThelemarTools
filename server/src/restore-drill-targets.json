@@ -10,7 +10,7 @@
 			"protocolVersion": 5,
 			"requiredMigrationVersion": "0009",
 			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"],
-			"migrationLedgerSha256": "336970aa629b4dbbdfe5bc001068d05a5a2b6e6fea8d5ba78c54bba1d0e3a747",
+			"migrationLedgerSha256": "6149200af5c833099bf21bf240630e3722404c8bf15c2d5ed42af1fc156bbab6",
 			"bffImageId": "sha256:7dc84ccefba2d58f6f0dc8fc3a47551d0ba8bcd75f847b9742a90cb769aac231",
 			"staticImageId": "sha256:6318106691636a821735b0b025478846d4fdce1827e5078ea4566dee6fdc3254",
 			"previousRelease": {

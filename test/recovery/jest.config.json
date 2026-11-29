@@ -1,0 +1,13 @@
+{
+	"rootDir": "../..",
+	"moduleFileExtensions": ["js", "mjs"],
+	"transform": {},
+	"testEnvironment": "node",
+	"testMatch": [
+		"<rootDir>/test/recovery/e-witnessed-completion.test.mjs",
+		"<rootDir>/test/recovery/e-witnessed-recording.test.mjs"
+	],
+	"testTimeout": 10000,
+	"cache": false,
+	"verbose": true
+}

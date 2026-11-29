@@ -34,6 +34,7 @@ const SAFE_RESTORE_FAILURE_CODES = new Set([
 	"FINALIZATION_FAILED",
 	"OTHER_SAFE_FAILURE",
 ]);
+// Derived from the reviewed registry so the exact D/r11f ledger (0001-0009 on disk) has one source of truth.
 export const R11F_MIGRATION_LEDGER_SHA256 = getRestoreDrillTarget(LEGACY_RESTORE_DRILL_TARGET).migrationLedgerSha256;
 
 function getTimestamp (value, label) {
