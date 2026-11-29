@@ -1,5 +1,5 @@
 import type {BrowserContext, Page, TestInfo} from "@playwright/test";
-import {allowHubConsoleErrors, expect, hubResourceFailure, test} from "./fixtures";
+import {allowHubConsoleErrors, expect, hubNetworkFailure, hubResourceFailure, test} from "./fixtures";
 import {CharacterSheetPage} from "../pages/CharacterSheetPage";
 import {HubCampaignPage} from "../pages/HubCampaignPage";
 
@@ -1691,6 +1691,11 @@ test("campaign overview remains role-aware across responsive day and night state
 
 test("DM and co-DM named modifier actions reconcile the owner sheet and preserve its next save", async ({browser}) => {
 	test.setTimeout(180_000);
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 409,
+		url: /\/api\/characters\/[^/?#]+$/,
+		reason: "The owner's queued rename is based on the deferred in-flight save, so it races the DM's named-modifier operation and receives the 409 revision conflict the repository refetches and rebases from.",
+	}));
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -1804,6 +1809,11 @@ test("DM and co-DM named modifier actions reconcile the owner sheet and preserve
 		let markFirstModifierCommitted!: () => void;
 		const firstModifierCommitted = new Promise<void>(resolve => { markFirstModifierCommitted = resolve; });
 		let firstModifierStatus = 0;
+		allowHubConsoleErrors(hubNetworkFailure({
+			error: "ERR_FAILED",
+			url: new RegExp(`/api/campaigns/${campaignId}/actions$`),
+			reason: "The test aborts the first committed named-modifier response to prove the lost-ACK outcome is unconfirmed and replayed with the exact key.",
+		}));
 		await dm.page.route(`**/api/campaigns/${campaignId}/actions`, async route => {
 			if (route.request().method() !== "POST") {
 				await route.continue();
