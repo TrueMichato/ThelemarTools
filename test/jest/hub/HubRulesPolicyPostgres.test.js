@@ -5,6 +5,10 @@ import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rul
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
 import {PostgresHubStore} from "../../../server/src/postgres-hub-store.js";
 import {getExpectedCarryBasis} from "../../../server/src/carry-basis.js";
+import {
+	EXPECTED_GOVERNED_WRITE_FENCE_SUMMARY,
+	pRunGovernedWriteFenceScenario,
+} from "./campaign-rule-governed-fence-test-utils.js";
 
 const {Pool} = pg;
 const describePostgres = process.env.HUB_TEST_POSTGRES_URL ? describe : describe.skip;
@@ -1204,6 +1208,47 @@ describePostgres("Campaign rules policy PostgreSQL parity", () => {
 			WHERE campaign_id = $1 AND event_type = 'character.projection.invalidated'
 		`, [campaign.id]);
 		expect(invalidationsAfterArchive.rows[0].count).toBe(invalidationsBeforeArchive.rows[0].count + 1);
+	});
+
+	it("matches memory for governed character-write fences, grandfathering, transitions and replay", async () => {
+		const postgresStore = new PostgresHubStore({pool});
+		const postgres = await pRunGovernedWriteFenceScenario(postgresStore, {
+			label: "postgres",
+			pGetEvidence: async ({accountId, campaignId, characterId}) => {
+				const [character, events, audit, receipts] = await Promise.all([
+					pool.query(`SELECT revision, data FROM hub.characters WHERE id = $1`, [characterId]),
+					pool.query(`SELECT count(*)::integer AS count FROM hub.domain_events WHERE campaign_id = $1`, [campaignId]),
+					pool.query(`SELECT count(*)::integer AS count FROM hub.audit_entries WHERE campaign_id = $1`, [campaignId]),
+					pool.query(`SELECT count(*)::integer AS count FROM hub.command_receipts WHERE actor_account_id = $1`, [accountId]),
+				]);
+				return {
+					revision: Number(character.rows[0].revision),
+					data: character.rows[0].data,
+					events: events.rows[0].count,
+					audit: audit.rows[0].count,
+					receipts: receipts.rows[0].count,
+				};
+			},
+			pForceActivateLegacy: async ({campaignId, rulesVersionId}) => {
+				await pool.query(`UPDATE hub.campaigns SET active_rules_version_id = $2 WHERE id = $1`, [campaignId, rulesVersionId]);
+			},
+		});
+		const memoryStore = new MemoryHubStore();
+		const memory = await pRunGovernedWriteFenceScenario(memoryStore, {
+			label: "memory",
+			pGetEvidence: async ({accountId, campaignId, characterId}) => ({
+				revision: memoryStore._characters.get(characterId).revision,
+				data: structuredClone(memoryStore._characters.get(characterId).data),
+				events: memoryStore._events.filter(event => event.campaignId === campaignId).length,
+				audit: memoryStore._audit.filter(entry => entry.campaignId === campaignId).length,
+				receipts: [...memoryStore._commandReceipts.keys()].filter(key => key.startsWith(`${accountId}::`)).length,
+			}),
+			pForceActivateLegacy: async ({campaignId, rulesVersionId}) => {
+				memoryStore._campaigns.get(campaignId).activeRulesVersionId = rulesVersionId;
+			},
+		});
+		expect(postgres).toEqual(EXPECTED_GOVERNED_WRITE_FENCE_SUMMARY);
+		expect(postgres).toEqual(memory);
 	});
 
 	it("serializes concurrent policy-fenced character creates without lock upgrades", async () => {

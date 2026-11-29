@@ -2,6 +2,7 @@ import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 
+import * as ruleAuthority from "../../../server/src/campaign-rule-authority.js";
 import {
 	assertCampaignRuleWriteFence,
 	prepareCampaignTransitionData,
@@ -9,6 +10,10 @@ import {
 import {createDefaultCampaignRulesPolicy} from "../../../js/hub/hub-campaign-rules.js";
 import {getPublicCampaignRulesVersion} from "../../../server/src/campaign-content.js";
 import {MemoryHubStore} from "../../../server/src/memory-hub-store.js";
+import {
+	EXPECTED_GOVERNED_WRITE_FENCE_SUMMARY,
+	pRunGovernedWriteFenceScenario,
+} from "./campaign-rule-governed-fence-test-utils.js";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -383,5 +388,95 @@ describe("campaign rule write authority", () => {
 			idempotencyKey: "existing-reactivate",
 		})).rejects.toEqual(expect.objectContaining({code: "POLICY_VERSION_STALE"}));
 		expect(store._characters.get(created.character.id).status).toBe("archived");
+	});
+});
+
+describe("campaign rule governed character-write fence (D0-F9)", () => {
+	const governed = {
+		exhaustion: 2,
+		languages: ["Common"],
+		settings: {enableTgtt: true, exhaustionRules: "2024"},
+		customSkills: [{name: "Linguistics", ability: "wis", autoSource: "tgtt-linguistics"}],
+	};
+	const fence = args => ruleAuthority.assertCampaignRuleGovernedWriteFence({
+		rulesVersion: rulesVersion(),
+		before: governed,
+		protocolVersion: "4",
+		...args,
+	});
+
+	it("reports each changed rule-governed field and nothing else", () => {
+		const after = structuredClone(governed);
+		after.name = "Renamed";
+		after.settings.theme = "dark";
+		after.customSkills.push({name: "Cartography", ability: "int"});
+		expect(ruleAuthority.getCampaignRuleGovernedChanges({before: governed, after})).toEqual([]);
+		after.exhaustion = 3;
+		after.languages.push("Elvish");
+		after.settings.thelemar_linguisticsBonus = false;
+		after.customSkills.shift();
+		expect(ruleAuthority.getCampaignRuleGovernedChanges({before: governed, after})).toEqual([
+			"exhaustion",
+			"languages",
+			"settings.thelemar_linguisticsBonus",
+			"customSkills[autoSource=tgtt-linguistics]",
+		]);
+	});
+
+	it("requires the active identity only when a governed field changes", () => {
+		expect(fence({after: {...governed, name: "Renamed"}})).toBeNull();
+		for (const rulesVersionId of [null, "rules-old"]) {
+			expect(() => fence({after: {...governed, exhaustion: 3}, rulesVersionId})).toThrow(expect.objectContaining({
+				code: "POLICY_VERSION_STALE",
+				status: 409,
+			}));
+		}
+		expect(fence({after: {...governed, exhaustion: 3}, rulesVersionId: "rules-current"})).toMatchObject({
+			policyIdentity: {id: "rules-current"},
+		});
+		expect(fence({after: {...governed, exhaustion: 3, ...characterData("rules-current")}})).toMatchObject({
+			policyIdentity: {id: "rules-current"},
+		});
+		expect(() => fence({after: {...governed, exhaustion: 3}, rulesVersionId: "rules-current", protocolVersion: "3"}))
+			.toThrow(expect.objectContaining({code: "RULES_PROTOCOL_UNSUPPORTED"}));
+	});
+
+	it("checks identity, not range: an over-cap level with the active identity is not rejected", () => {
+		expect(fence({after: {...governed, exhaustion: 12}, rulesVersionId: "rules-current"})).toMatchObject({
+			policyIdentity: {id: "rules-current"},
+		});
+	});
+
+	it("leaves legacy schema-v1 policies and personal characters unfenced", () => {
+		expect(fence({
+			rulesVersion: {...rulesVersion(), schemaVersion: 1, rules: {exhaustionRules: "2024"}},
+			after: {...governed, exhaustion: 9},
+		})).toBeNull();
+		expect(fence({rulesVersion: null, after: {...governed, exhaustion: 9}})).toBeNull();
+	});
+
+	it("fences memory patches before any write and keeps grandfathered, transition and replay paths live", async () => {
+		const store = new MemoryHubStore();
+		const summary = await pRunGovernedWriteFenceScenario(store, {
+			label: "memory",
+			pGetEvidence: async ({accountId, campaignId, characterId}) => ({
+				revision: store._characters.get(characterId).revision,
+				data: structuredClone(store._characters.get(characterId).data),
+				events: store._events.filter(event => event.campaignId === campaignId).length,
+				audit: store._audit.filter(entry => entry.campaignId === campaignId).length,
+				receipts: [...store._commandReceipts.keys()].filter(key => key.startsWith(`${accountId}::`)).length,
+			}),
+			pForceActivateLegacy: async ({campaignId, rulesVersionId}) => {
+				store._campaigns.get(campaignId).activeRulesVersionId = rulesVersionId;
+			},
+		});
+		expect(summary).toEqual(EXPECTED_GOVERNED_WRITE_FENCE_SUMMARY);
+	});
+
+	it("uses the same governed fence in memory and PostgreSQL patch transactions", () => {
+		for (const file of ["server/src/memory-hub-store.js", "server/src/postgres-hub-store.js"]) {
+			const source = readFileSync(resolve(REPO_ROOT, file), "utf8");
+			expect(source).toContain("assertCampaignRuleGovernedWriteFence({rulesVersion, before: character.data, after: data, rulesVersionId, protocolVersion});");
+		}
 	});
 });
