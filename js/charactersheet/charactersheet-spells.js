@@ -4083,6 +4083,8 @@ class CharacterSheetSpells {
 	_rollVariantWildMagicSurge (componentCount) {
 		// Threshold: 2 components = surge on 1-2, 3 = 1-4, etc. (2^(n-1) on d20)
 		const threshold = Math.min(20, Math.pow(2, componentCount - 1));
+		// Excluded crit-roll class (`CRIT_ROLL_CLASS.table`, ADR 0024): a d20 used as a surge
+		// threshold, not a d20 test, so TGTT Critical Rolls adds no ±5.
 		const roll = RollerUtil.randomise(20);
 		const surged = roll <= threshold;
 

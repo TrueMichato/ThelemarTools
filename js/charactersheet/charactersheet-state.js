@@ -7,6 +7,7 @@ import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
 import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
 import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
+import {CRIT_ROLL_CLASS, getCritAdjustment} from "../rules/rules-critical-rolls.js";
 import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
@@ -10812,12 +10813,14 @@ class CharacterSheetState {
 	 *
 	 * @param {string} id one of {@link ZERO_HP_INTERVENTIONS}' ids.
 	 * @param {object} [opts]
-	 * @param {number} [opts.roll] the raw d20 (the save modifier is added for you).
-	 * @param {number} [opts.total] a pre-computed save total, overriding `roll`.
+	 * @param {number} [opts.roll] the raw d20 (the save modifier and the TGTT Critical Rolls
+	 *   adjustment are added for you).
+	 * @param {number} [opts.total] a pre-computed save total, overriding `roll`. It is taken as
+	 *   final: a caller that rolls its own die must already have applied the crit adjustment.
 	 * @param {string|null} [opts.damageType] refine the damage type if it was unstated.
 	 * @param {boolean} [opts.isCritical] refine the critical flag if it was unstated.
-	 * @returns {object|null} `{applied, success, dc, roll, total, hp, usesRemaining}` or null
-	 *   when there is nothing to resolve / the feature does not apply.
+	 * @returns {object|null} `{applied, success, dc, roll, saveModifier, critAdjustment, total, hp, usesRemaining}`
+	 *   or null when there is nothing to resolve / the feature does not apply.
 	 */
 	applyZeroHpIntervention (id, {roll = null, total = null, damageType, isCritical} = {}) {
 		const pending = this._data._pendingZeroHpIntervention;
@@ -10838,7 +10841,16 @@ class CharacterSheetState {
 
 		let d20 = roll;
 		if (total == null && d20 == null) d20 = RollerUtil.randomise(20);
-		const saveTotal = total != null ? Math.floor(total) : (Math.floor(d20) + info.saveModifier);
+		// The intervention is a saving throw, so TGTT Critical Rolls governs it (ADR 0024).
+		// Rite Revival has no save; its die decides nothing.
+		const critAdjustment = total == null && def.saveAbility
+			? getCritAdjustment({
+				keptFace: Math.floor(d20),
+				rollClass: CRIT_ROLL_CLASS.save,
+				isRuleActive: this.isTgttSubruleEffective("thelemar_criticalRolls"),
+			})
+			: 0;
+		const saveTotal = total != null ? Math.floor(total) : (Math.floor(d20) + info.saveModifier + critAdjustment);
 		const success = def.saveAbility ? saveTotal >= info.dc : true;
 
 		if (success) {
@@ -10864,6 +10876,8 @@ class CharacterSheetState {
 			dc: info.dc,
 			saveAbility: def.saveAbility,
 			roll: d20,
+			saveModifier: info.saveModifier,
+			critAdjustment,
 			total: saveTotal,
 			hp: this._data.hp.current,
 			usesRemaining: this.getZeroHpInterventions({damage: 0}).find(i => i.id === id)?.usesRemaining ?? 0,
@@ -71214,6 +71228,8 @@ class CharacterSheetState {
 		// Handle attack roll
 		if (parsed.attack) {
 			const attackBonus = caster.getSpellAttackBonus();
+			// Excluded crit-roll class (`CRIT_ROLL_CLASS.attack`, ADR 0024): a natural 20 always
+			// hits and a natural 1 always misses, so TGTT Critical Rolls adds no ±5.
 			const roll = options.attackRoll || (Math.floor(Math.random() * 20) + 1);
 			result.attackResult = {
 				roll: roll,

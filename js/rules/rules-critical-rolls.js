@@ -2,7 +2,8 @@
  * The single definition of the TGTT (Thelemar) Critical Rolls rule for every surface.
  *
  * Rule: on a governed d20 roll, a kept natural 20 adds +5 to the total and a kept natural 1
- * subtracts 5. Attacks and death saves are excluded — they keep their own natural-roll rules.
+ * subtracts 5. Attacks and death saves are excluded — they keep their own natural-roll rules — and
+ * so are d20s used as a random table or threshold roll (`table`), which are not d20 tests.
  *
  * Before this module the adjustment was computed in several places that disagreed: the Character
  * Sheet's `_rollD20` (governed by an `isAttack` flag), a fortune-reroll recompute that ignored both
@@ -37,6 +38,7 @@ export const CRIT_ROLL_CLASS = Object.freeze({
 	generic: "generic",
 	attack: "attack",
 	deathSave: "deathSave",
+	table: "table",
 });
 
 /** Roll classes the ±5 applies to. */
@@ -55,6 +57,7 @@ export const GOVERNED_ROLL_CLASSES = Object.freeze([
 export const EXCLUDED_ROLL_CLASSES = Object.freeze({
 	[CRIT_ROLL_CLASS.attack]: "A natural 20 always hits and a natural 1 always misses; no ±5 is added.",
 	[CRIT_ROLL_CLASS.deathSave]: "5e death-save rules apply: a natural 1 counts as two failures and a natural 20 regains 1 hit point; no ±5 is added.",
+	[CRIT_ROLL_CLASS.table]: "d20 used as a random table/threshold roll, not a d20 test; no ±5 is added.",
 });
 
 export const CRIT_ADJUSTMENT = 5;

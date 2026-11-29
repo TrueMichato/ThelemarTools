@@ -407,10 +407,10 @@ describe("Zero-HP intervention save (_pOfferZeroHpIntervention → applyZeroHpIn
 	});
 
 	it.each([
-		["a supplied natural 20", 20, -12, -12 + 20 + 5, true],
-		["a supplied natural 1", 1, 12, 12 + 1 - 5, true],
-		["a supplied non-crit face", 9, 0, 9, false],
-	])("%s gets the adjustment too", (_name, roll, saveModifier, expected, isSuccess) => {
+		["a supplied natural 20", 20, -12, -12 + 20 + 5],
+		["a supplied natural 1", 1, 12, 12 + 1 - 5],
+		["a supplied non-crit face", 9, 0, 9],
+	])("%s gets the adjustment too", (_name, roll, saveModifier, expected) => {
 		const state = new CharacterSheetState();
 		Object.assign(state._data.settings, {enableTgtt: true, thelemar_criticalRolls: true});
 		armZeroHp(state, saveModifier);
@@ -418,7 +418,7 @@ describe("Zero-HP intervention save (_pOfferZeroHpIntervention → applyZeroHpIn
 
 		const result = state.applyZeroHpIntervention("strengthOfTheGrave", {roll});
 
-		expect(result).toMatchObject({applied: true, roll, total: expected, success: isSuccess});
+		expect(result).toMatchObject({applied: true, roll, total: expected, success: expected >= 10});
 	});
 });
 

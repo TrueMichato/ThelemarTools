@@ -4899,7 +4899,7 @@ export class CharacterSheetPlayMode {
 		return btn;
 	}
 
-	/** Simple d20 roll */
+	/** Simple d20 roll — a bare RNG face; callers apply TGTT Critical Rolls via js/rules/rules-critical-rolls.js. */
 	_rollD20 () {
 		return Math.floor(Math.random() * 20) + 1;
 	}

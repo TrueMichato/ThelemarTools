@@ -68,17 +68,27 @@ The matrix row for crits stays **Advisory**. Neither code nor docs may call crit
   The Sheet roller (`_rollD20` with a `rollClass`), the former bypass paths and the Party Tracker DC calculator all
   import it. The rule gate stays at the call sites; the module is pure.
 - **Governed classes:** ability checks, saving throws (including concentration checks and end-of-state saves), skill
-  and tool checks, initiative, and generic non-attack d20 rolls.
+  and tool checks, initiative, and generic non-attack d20 rolls. Governed d20 tests that roll outside `_rollD20`
+  apply the module themselves: the scroll Arcana check (`_useScroll`, skill), the zero-HP intervention save
+  (`applyZeroHpIntervention`, save; a caller-supplied `total` is taken as final) and the gem empowerment check
+  (`_showCraftingRollModal`, skill; the gem's own nat-20 success / nat-1 failure still decides those faces, the ±5
+  moves only the total). Gambler Extra Luck recomputes the adjustment from the new natural face, like every fortune
+  intervention.
 - **Excluded classes**, each tagged with its reason at the call site:
   - attack rolls: a natural 20 hits and a natural 1 misses, with no ±5;
-  - death saves: 5e rules (nat 1 = two failures, nat 20 = regain 1 HP), with no ±5.
+  - death saves: 5e rules (nat 1 = two failures, nat 20 = regain 1 HP), with no ±5;
+  - table rolls (`table`): a d20 used as a random table or threshold roll, not a d20 test, so no ±5. Call sites: the
+    staff last-charge destruction roll and the variant-component Wild Magic surge threshold.
+  - `CharacterSheetState.executeSpellCast` rolls a spell attack and is tagged `attack`. Play Mode's `_rollD20` is a
+    bare RNG helper; its callers apply the module.
 - **Unrelated mechanic.** The Journey Tracker's natural-20 / natural-1 risk classification (`classifySingleRoll`) is
   not governed by this rule and stays unchanged when the setting flips.
 - **Roll History.** No route, payload or event change. The existing breakdown text is the only record.
 - **Tests:** `test/jest/rules/RulesCriticalRolls.test.js` (mode × face × class × setting, master missing vs off,
   campaign overlay over the personal setting), `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js`
   (brute-force Sheet⇄Party Tracker parity, gate agreement, death-save / attack / Journey Tracker negative controls) and
-  `test/jest/charactersheet/CharacterSheetCriticalRollsBypass.test.js` (the former bypass paths).
+  `test/jest/charactersheet/CharacterSheetCriticalRollsBypass.test.js` (the former bypass paths, including the
+  scroll, zero-HP intervention, gem empowerment and Extra Luck paths).
 
 ### 3. What tier 2 would require (recorded, not planned)
 
@@ -110,7 +120,8 @@ worth the cost.
   - Roll totals remain client claims. A player can edit them, and the DM trusts them as at a physical table.
   - The former bypass paths were routed through the shared transformer, **not** through `_rollD20`, so they keep
     their own advantage logic and did **not** gain the conditional-modifier prompt. The only user-visible change is
-    the ±5 on concentration checks and end-of-state saves when TGTT Critical Rolls is on (release note).
+    the ±5 on concentration checks, end-of-state saves, scroll Arcana checks, zero-HP intervention saves and gem
+    empowerment checks when TGTT Critical Rolls is on (release note).
 - **Neutral:** Initiative stays governed but is still not logged to Roll History (a separate product decision).
 
 ## Alternatives considered
@@ -135,4 +146,8 @@ worth the cost.
 - `js/charactersheet/charactersheet-playmode.js`: `_rollConcentrationSave` (used by `_doConcentrationCheck` and the
   Focused Spell reroll).
 - `js/charactersheet/charactersheet-combat.js`: `_rollDeathSave` (`rollClass: deathSave`).
+- `js/charactersheet/charactersheet-inventory.js`: `_useScroll` (skill); staff last-charge roll (`table`).
+- `js/charactersheet/charactersheet-state.js`: `applyZeroHpIntervention` (save); `executeSpellCast` (`attack`).
+- `js/charactersheet/charactersheet-upgrades.js`: `_showCraftingRollModal` (skill).
+- `js/charactersheet/charactersheet-spells.js`: `_rollVariantWildMagicSurge` (`table`).
 - `js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`: `_calcFaceByFace`.

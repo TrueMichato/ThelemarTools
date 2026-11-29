@@ -16286,7 +16286,7 @@ class CharacterSheetPage {
 		this._rollHistory?.addRoll({
 			title: `${result.name} (${abv} save)`,
 			total: result.total,
-			breakdown: `d20 [${result.roll}] ${result.total - result.roll >= 0 ? "+" : ""}${result.total - result.roll} vs DC ${result.dc}`,
+			breakdown: `d20 [${result.roll}] ${result.saveModifier >= 0 ? "+" : ""}${result.saveModifier}${formatCritBreakdown(result.critAdjustment)} vs DC ${result.dc}`,
 		});
 		this._saveCurrentCharacter();
 		this._renderHp?.();
@@ -18553,7 +18553,13 @@ class CharacterSheetPage {
 			const rollClass = rollResult.rollClass || (rollType === "attack" ? CRIT_ROLL_CLASS.attack : CRIT_ROLL_CLASS.generic);
 			rollResult.thelemar_critBonus = this._getCritAdjustment(result.naturalRoll, rollClass);
 		}
-		if (picked.kind === "advantage") rollResult.mode = "advantage";
+		if (picked.kind === "advantage") {
+			// Extra Luck's second die replaces the normal roll's hidden unused die, so the
+			// breakdown shows the two dice actually compared.
+			rollResult.mode = "advantage";
+			rollResult.roll1 = previousNatural;
+			rollResult.roll2 = result.secondDie;
+		}
 
 		const noteParts = [];
 		if (picked.kind === "advantage") {
