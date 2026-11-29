@@ -1,7 +1,7 @@
 # Campaign Hub risk register
 
 > **Status:** Active
-> **Last reviewed:** 2026-11-27
+> **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 
 | ID | Risk | Trigger/evidence | Impact | Current mitigation | Detection | Next action |
@@ -27,6 +27,8 @@
 | R-19 | Reused instance is stopped and cannot be restarted | A stop releases the host allocation; the subsequent start is a fresh capacity request against an exhausted pool | Permanent loss of the only usable host; hub offline with no rebuild path | Never stop — reboot only. No shape resize and no boot-volume detach/attach. Test an out-of-band serial-console login, retain off-VM data backups, and defer changes that require a restorable boot-volume rollback | Runbook states the rule at the top of Part C-ALT and tags each operation with whether it requires a stop | Restore onto a new instance once capacity returns, or use the paid path |
 
 | R-20 | Release upgrade bricks the irreplaceable instance | Existing host is Ubuntu 22.04.4. No replacement/helper capacity exists; a restored boot volume cannot be used without a new instance or stopping this one. Serial console recovers many network/SSH failures but is not a rollback for every boot, filesystem, or package failure | Staging host lost with no same-day recovery; V1 pilot unavailable | **24.04 release upgrade deferred.** Fully patch supported 22.04, enable free Ubuntu Pro `esm-apps`, and install Docker from its supported Jammy repository. Test serial-console recovery independently. Prefer a fresh 24.04 rebuild when capacity exists | Ubuntu Pro status, package updates, reboot verification, serial-console drill, off-VM backup evidence | Re-evaluate before 22.04 standard maintenance ends in May 2027, and only when replacement/helper capacity exists or permanent host loss is explicitly accepted |
+| R-21 | Trust curation is owner-attested rather than independently curated | On 2026-10-27 the owner chose to act as interim curator and continue development, deferring an independent entity to an unspecified future point | Less separation between curation and human admission; no external-curation assurance | [Interim owner-curated policy](trust-curation.md), retained independent technical review, explicit evidence/admission boundaries; no automatic signature, execution or release clearance | Review the authority and evidence scope when admitting trust inputs; do not describe owner curation as independent | Find and appoint an independent entity at a future, currently unscheduled point; no date or release milestone has been selected, and the deferral does not block engineering |
+
 ## Review rule
 
 Review this register at every phase boundary, after any incident/security finding, and before go/no-go.

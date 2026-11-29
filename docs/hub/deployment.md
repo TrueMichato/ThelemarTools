@@ -135,6 +135,7 @@ resolution.
 | `HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS` | BFF | Operationally sensitive | Comma-separated exact campaign UUID rollout allowlist for protocol-4 peer source costs; blank disables it, and production rejects `*`, malformed IDs, duplicates, and more than 100 IDs |
 | `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` | BFF | Operationally sensitive | Default blank/off. Comma-separated exact campaign UUID enrollment for protocol-6 multi-target server authority; production rejects `*`, malformed IDs, duplicates, and more than 100 IDs, then requires migrations 0011-0013, normalized tables/index/validator, and active campaign rules preflight before startup |
 | `HUB_CAMPAIGN_RULES_POLICY_ENABLED` | BFF | No | Default `false`/off; only the exact value `true` advertises `campaign.rules_policy.v1` and registers the schema-v2 rules-policy routes. Set it only in the host `.env.hub` (`release.sh` refuses an invoking-environment value); see [operations](./operations.md#campaign-rules-policy-switch) for enable, disable and rollback constraints |
+| `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` | BFF | No | Default `false`/off; passed through from r16. Only the exact value `true`, together with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`, advertises `party_stash.self_service_withdraw.v1` (ADR 0021); each campaign's DM still opts in. Set it only in the host `.env.hub` (`release.sh` refuses an invoking-environment value and pins it off for the qualified fallback); see [operations](./operations.md#party-stash-self-service-withdraw-switch) for the rollback fence, enable and disable |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | BFF | Secret (client secret) | OAuth application |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | BFF | Secret (client secret) | Discord confidential OAuth application |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | BFF | Secret (client secret) | Google confidential web/OIDC application |
@@ -279,6 +280,6 @@ Phase 6F exports the already-scanned x86 production image as `hub-bff-image.tar`
 source/lockfile SHAs, versions, and SBOMs in `hub-ci-provenance.json`. The ARM Oracle path instead builds from
 the verified release tag as recorded by ADR 0008/0010; annotated release `hub-staging-2026-09-10-r7` at
 `77d955c053dcdfe949235620db93f7eba477af34` was the first baseline promoted this way, and
-`hub-staging-2026-11-27-r13` at `f5ea711ab1a6645090e6bb431e785ce95d1475f5` is currently deployed. The archive SHA-256 is not labeled as an
+`hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` is currently deployed. The archive SHA-256 is not labeled as an
 OCI digest. CI loads the x86 archive, derives the test-auth layer from it, and separately requires the
 unmodified image's production entry point to become healthy. See [CI and provenance](ci-and-provenance.md).

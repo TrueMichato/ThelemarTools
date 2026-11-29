@@ -1,5 +1,5 @@
 ---
-applyTo: "test/e2e/**/*.ts,docs/e2e/**/*.md"
+applyTo: "test/e2e/specs/**/*.ts,test/e2e/utils/**/*.ts,test/e2e/pages/**/*.ts,docs/e2e/**/*.md"
 description: "Instructions for authoring and maintaining the comprehensive Playwright character-build E2E suite (test/e2e/specs/tgtt-*.spec.ts). Enforces the required-checks standard, the spec-template + 10-step authoring checklist, the page-object boundary, and the infra-vs-product-bug discipline."
 ---
 
@@ -7,9 +7,20 @@ description: "Instructions for authoring and maintaining the comprehensive Playw
 
 ## When this applies
 
-Any change under `test/e2e/` — new TGTT character spec, factory
-extension, page-object method, helper utility, or a documentation
-update under `docs/e2e/`.
+The character-build suite: new TGTT character specs under
+`test/e2e/specs/`, factory extensions, page-object methods, helper
+utilities, and documentation under `docs/e2e/`.
+
+**This does not apply to Campaign Hub multi-user specs.**
+`test/e2e/hub/` is a separate suite with its own Playwright config
+(`playwright.hub.config.ts`), its own real-stack runner, and its own
+page objects.  It has no `characterSpecFactory`, no `featuresMatrix`,
+and none of the required checks below.  For those specs use the
+`campaign-hub-e2e` skill and `.github/instructions/hub.instructions.md`
+instead.  When you edit a shared page object under `test/e2e/pages/`,
+check which suite consumes it — `HubCampaignPage`,
+`HubCharacterSheetPartyInventoryPage` and `HubSheetChurnProbe` belong
+to the Hub suite.
 
 ## Use the dedicated skill
 

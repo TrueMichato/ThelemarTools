@@ -9,6 +9,71 @@ This file is about keeping a lane moving. For the contract rules that govern wha
 [Architecture and authority](./architecture-and-authority.md); for defect patterns see
 [Pitfalls and failure modes](./pitfalls-and-failure-modes.md).
 
+## Coordinator and bounded workers
+
+For an authorized multi-step program, prefer a coordinator with scoped workers over one ever-growing
+implementation thread. Each AI request can carry the accumulated context again; a similar call count does not
+mean a similar bill. Delegating only a final review leaves most of that cost in the coordinator.
+
+Keep scope/dependencies, user decisions, integration, critical review and operator guidance with the coordinator.
+Dispatch substantive, self-contained implementation, isolated reproductions and bounded test runs when the
+tools, model settings and workspace permissions allow. Do a small few-call task or one continuous trace
+directly. Do not manufacture parallelism by splitting one authority contract across disconnected route/store
+workers; keep parity owned coherently.
+
+### Model and workspace choice
+
+- Reuse an existing suitable lane before creating another. Check actual workspace isolation and shared-file
+  ownership; a new session alone does not isolate an in-place checkout.
+- Use the lowest-cost suitable model permitted by the user's configuration and tool rules. Verify the effective
+  selection: a child project may inherit the expensive coordinator model. A fresh same-model context can still
+  help, but is not a cheaper-model worker. If the runtime does not expose the effective model, disclose that
+  limit rather than inventing a price claim or launching repeated probes. Resolve missing model/workspace
+  authorization once for the program where possible, rather than silently inheriting the parent, creating an
+  unauthorized checkout or asking again for every mechanical task.
+- Mechanical edits and deterministic gate execution usually need less reasoning than policy design,
+  transaction/concurrency implementation or independent authority review. Escalate for demonstrated complexity
+  or a concrete blocked attempt; do not fan out duplicate attempts or compromise the contract to stay cheap.
+- Keep independent review genuinely independent and appropriately capable. Lower-cost implementation is not
+  permission to accept a worker's green summary as proof.
+
+### Compact dispatch and return
+
+Use a short standalone handoff, with only the relevant verbatim user requirement:
+
+```text
+Outcome: one bounded deliverable.
+Source: exact base/head or dirty-delta identity, workspace, reachable inputs and prerequisite refs.
+Ownership: files/surfaces owned, shared hotspots, exclusions and contract references.
+Permission: allowed edits/commands; separate commit/push/PR/live-operation boundaries.
+Proof: focused commands, required interleaving/negative control, unchanged budgets and log locations.
+Stop/return: stop at the deliverable or named blocker; return exact source/delta, changed files,
+commands/outcomes, failures/retries/skips/limits and unresolved decisions.
+```
+
+Do not copy the whole conversation, all skills or repeated historical plans into each worker. Keep one compact
+current checkpoint of source, permissions, dependencies, evidence and open decisions. Read the two mandatory
+Hub references and only the task-relevant additions; do not reload unchanged material merely for orientation.
+Store full logs and historical evidence in artifacts, and bring back concise failure-bearing excerpts with
+paths. Bounded output must still disclose missing inputs, fallbacks, retries, skips and limits.
+
+After delegation, do not redo the entire investigation in the coordinator. Review the actual critical
+diffs/contracts and evidence needed for acceptance; use the retained worker for a bounded follow-up.
+Keep one owner for heavy gates and serialize competing Jest/mutation/PostgreSQL/browser runs.
+
+### Reuse evidence, not assumptions
+
+Reuse inspected results for the exact frozen candidate and command they cover. After a change, refresh the
+affected proof, then run required integrated/publication gates at their defined boundary. Do not automatically
+rerun an unchanged full stack in both worker and coordinator. This never waives independent review, exact-head
+CI, required full workloads, physical acceptance or human release/enablement approvals.
+
+When comparing cost, take a bounded actual-usage snapshot: model, tokens including cached-input semantics,
+credits/cost and whether totals include embedded agents or child projects. Do not double-count cached input,
+compare parent-only with family totals, infer fixed-price calls or invent a delegation saving. Shell/CI wall
+time is not itself Copilot token consumption; the AI requests around it are. Avoid a repeated usage/history
+audit that costs more context than the decision needs.
+
 ## Shared hotspots
 
 Nearly every Hub feature has to touch the same handful of files, which is why independent lanes collide:
