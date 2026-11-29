@@ -49,6 +49,34 @@ const getPushedSha = () => {
 
 const git = (...args) => spawnSync("git", args, {cwd: REPO_ROOT, encoding: "utf8"});
 
+const FALLBACK_LOCAL_ENV_VARS = [
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+	"GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+	"GIT_COMMON_DIR",
+];
+
+/**
+ * The environment the gates run in: ours, minus git's repo-local variables.
+ *
+ * git exports GIT_DIR (and friends) to hooks, and when pushing from a linked worktree GIT_DIR is
+ * absolute. Inherited by the gates, it makes every `git -C <tmp> init/commit/rev-parse` in a test
+ * act on *this* repository instead of its fixture — 22 hub tests failed that way, and a leaked
+ * `git init --bare` flipped the shared repo's `core.bare` to true. Gates must find their repository
+ * from their cwd (the throwaway worktree), exactly as they would outside a hook.
+ */
+const getGateEnv = () => {
+	const r = git("rev-parse", "--local-env-vars");
+	const names = r.status === 0 && r.stdout?.trim()
+		? r.stdout.split("\n").map(s => s.trim()).filter(Boolean)
+		: FALLBACK_LOCAL_ENV_VARS;
+	const env = {...process.env};
+	for (const name of names) delete env[name];
+	return env;
+};
+
+const GATE_ENV = getGateEnv();
+
 /**
  * Local-only inputs the gates need, which are deliberately not in git.
  *
@@ -137,6 +165,7 @@ const run = (label, cmd, args, cwd = REPO_ROOT) => {
 	log(`▶ ${label}`);
 	const r = spawnSync(cmd, args, {
 		cwd,
+		env: GATE_ENV,
 		stdio: "inherit",
 		shell: process.platform === "win32",
 	});

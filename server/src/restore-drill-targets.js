@@ -17,6 +17,8 @@ const SOURCE_SHA_PATTERN = /^[0-9a-f]{40}$/;
 const IMAGE_ID_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const RELEASE_TAG_PATTERN = /^hub-[A-Za-z0-9._-]+$/;
 const MIGRATION_VERSION_PATTERN = /^\d{4}$/;
+// Release labels such as "r14b" or "r15.2": alphanumeric runs joined by single dots, at most 16 characters.
+const LABEL_PATTERN = /^(?=.{1,16}$)[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$/;
 
 function assertRegistry (condition, message) {
 	if (!condition) throw new Error(`Restore drill target registry is invalid: ${message}`);
@@ -46,7 +48,7 @@ function freezeTarget (target) {
 	], "target");
 	const tag = target.releaseTag;
 	assertRegistry(RELEASE_TAG_PATTERN.test(tag), "target releaseTag is invalid.");
-	assertRegistry(/^[A-Za-z0-9]{1,16}$/.test(target.label), `${tag} label is invalid.`);
+	assertRegistry(LABEL_PATTERN.test(target.label), `${tag} label is invalid.`);
 	assertRegistry(SOURCE_SHA_PATTERN.test(target.releaseSourceSha), `${tag} releaseSourceSha is invalid.`);
 	assertRegistry(Number.isInteger(target.protocolVersion) && target.protocolVersion > 0, `${tag} protocolVersion is invalid.`);
 	assertRegistry(MIGRATION_VERSION_PATTERN.test(target.requiredMigrationVersion), `${tag} requiredMigrationVersion is invalid.`);
@@ -67,7 +69,7 @@ function freezeTarget (target) {
 	const previous = target.previousRelease;
 	assertKeys(previous, ["releaseTag", "label", "releaseSourceSha", "bffImageId", "staticImageId"], `${tag} previousRelease`);
 	assertRegistry(RELEASE_TAG_PATTERN.test(previous.releaseTag), `${tag} previousRelease releaseTag is invalid.`);
-	assertRegistry(/^[A-Za-z0-9]{1,16}$/.test(previous.label), `${tag} previousRelease label is invalid.`);
+	assertRegistry(LABEL_PATTERN.test(previous.label), `${tag} previousRelease label is invalid.`);
 	assertRegistry(SOURCE_SHA_PATTERN.test(previous.releaseSourceSha), `${tag} previousRelease releaseSourceSha is invalid.`);
 	checkImagePin(previous.bffImageId, `${tag} previousRelease bffImageId`);
 	checkImagePin(previous.staticImageId, `${tag} previousRelease staticImageId`);

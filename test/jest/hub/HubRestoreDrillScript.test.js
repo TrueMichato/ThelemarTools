@@ -9,9 +9,20 @@ const scriptPath = path.join(repoRoot, "deploy/hub/restore-drill.sh");
 const script = fs.readFileSync(scriptPath, "utf8");
 const lines = script.split("\n");
 const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, "server/src/restore-drill-targets.json"), "utf8"));
+const R15_2 = "hub-staging-2026-11-29-r15.2";
+const R15_1 = "hub-staging-2026-11-29-r15.1";
+const R15 = "hub-staging-2026-11-28-r15";
+const R14B = "hub-staging-2026-11-28-r14b";
+const R14 = "hub-staging-2026-11-27-r14";
 const R13 = "hub-staging-2026-11-27-r13";
 const R11F = "hub-staging-2026-10-12-r11f";
-const PHASES = ["target", "preflight", "import", "validate", "harness", "playwright-passed", "rollback", "mw-expose", "mw-close", "cleanup", "monitor", "status"];
+const PHASES = ["target", "preflight", "import", "validate", "baseline-before", "harness", "playwright-passed", "rollback", "baseline-after", "mw-expose", "mw-close", "cleanup", "finalize", "safe-failure", "monitor", "status"];
+const recordScriptPath = path.join(repoRoot, "deploy/hub/record-restore-drill.sh");
+const recordScript = fs.readFileSync(recordScriptPath, "utf8");
+const DRILL_ID = "restore-r15-2-test";
+const DRIVER_IMAGE = `sha256:${"d".repeat(64)}`;
+const DRIVER_SHA = "c".repeat(40);
+const BACKUP_PW = "drill-backup-pw-5ecret";
 
 // A body runs to the next function or section divider; heredocs inside a body may contain a bare `}`.
 function getFunctionBody (name) {
@@ -45,6 +56,80 @@ function runScript (args, extraEnv = {}) {
 	} finally {
 		fs.rmSync(dir, {recursive: true, force: true});
 	}
+}
+
+// Runs one phase of a copy of the script against synthetic drill state. The copy sits beside a fake
+// recovery-driver.sh (printing `driverBinding`), so the driver check is exercised without Git or Docker; the stub
+// `docker` logs every call, answers `container inspect`, and for `run` copies any --env-file it is given and
+// prints `runStdout`.
+function runDrillPhase (args, {vars = {}, phases = [], secrets = {}, driverBinding = `${DRIVER_IMAGE}\t${DRIVER_SHA}`, runStdout = "", extraFiles = {}} = {}) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-phase-"));
+	const binDir = path.join(dir, "bin");
+	const homeDir = path.join(dir, "home");
+	const hubDir = path.join(dir, "deploy/hub");
+	const drillRoot = path.join(homeDir, ".local/state/thelemar-hub/restore-drill");
+	const drillDir = path.join(drillRoot, DRILL_ID);
+	const dockerLog = path.join(dir, "docker.log");
+	const envCapture = path.join(dir, "captured.env");
+	fs.mkdirSync(binDir);
+	fs.mkdirSync(hubDir, {recursive: true});
+	fs.mkdirSync(drillDir, {recursive: true});
+	fs.copyFileSync(scriptPath, path.join(hubDir, "restore-drill.sh"));
+	fs.writeFileSync(path.join(hubDir, "recovery-driver.sh"), `#!/bin/sh\nprintf '%s\\n' '${driverBinding}'\n`, {mode: 0o755});
+	fs.writeFileSync(path.join(dir, "run.out"), runStdout);
+	fs.writeFileSync(path.join(binDir, "docker"), `#!/bin/bash
+printf '%s\\n' "$*" >>"${dockerLog}"
+case "$1" in
+	container) exit 0 ;;
+	run)
+		prev=""
+		for arg in "$@"; do [ "$prev" = "--env-file" ] && cp "$arg" "${envCapture}"; prev="$arg"; done
+		cat "${path.join(dir, "run.out")}"; exit 0 ;;
+esac
+exit 1
+`, {mode: 0o755});
+	fs.writeFileSync(path.join(drillRoot, "current"), `${DRILL_ID}\n`);
+	const allVars = {DRILL_ID, RESTORE_DRILL_TARGET: R15_2, RECOVERY_DRIVER_IMAGE: DRIVER_IMAGE, RECOVERY_DRIVER_SHA: DRIVER_SHA, ...vars};
+	fs.writeFileSync(path.join(drillDir, "vars"), Object.entries(allVars).map(([key, value]) => `${key}=${value}\n`).join(""), {mode: 0o600});
+	fs.writeFileSync(path.join(drillDir, "phases"), phases.map(phase => `${phase} 1700000000\n`).join(""), {mode: 0o600});
+	fs.writeFileSync(path.join(drillDir, "secrets.env"), Object.entries(secrets).map(([key, value]) => `${key}=${value}\n`).join(""), {mode: 0o600});
+	for (const [name, body] of Object.entries(extraFiles)) fs.writeFileSync(path.join(drillDir, name), body, {mode: 0o600});
+	try {
+		const result = spawnSync("bash", [path.join(hubDir, "restore-drill.sh"), ...args], {
+			encoding: "utf8",
+			env: {PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C", RESTORE_DRILL_TARGETS_FILE: path.join(repoRoot, "server/src/restore-drill-targets.json")},
+		});
+		const read = name => (fs.existsSync(path.join(drillDir, name)) ? fs.readFileSync(path.join(drillDir, name), "utf8") : null);
+		return {
+			...result,
+			dockerCalls: fs.existsSync(dockerLog) ? fs.readFileSync(dockerLog, "utf8").trim().split("\n") : [],
+			capturedEnv: fs.existsSync(envCapture) ? fs.readFileSync(envCapture, "utf8") : null,
+			drillFiles: fs.readdirSync(drillDir),
+			phasesFile: read("phases"),
+			safeFailures: read("safe-failures"),
+			modes: Object.fromEntries(fs.readdirSync(drillDir).map(name => [name, fs.statSync(path.join(drillDir, name)).mode & 0o777])),
+		};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+function getSnapshot (phase, overrides = {}) {
+	return `${JSON.stringify({
+		phase,
+		status: "ready",
+		releaseTag: R15_2,
+		capturedAt: "2026-12-01T10:05:00.000Z",
+		protocolVersion: 6,
+		appliedMigrationVersions: [],
+		pendingMigrationVersions: [],
+		migrationLedgerSha256: "0".repeat(64),
+		fixtureCollisionChecked: phase === "before",
+		fixtureCollision: false,
+		unvalidatedConstraintCount: 0,
+		structuralCounts: {},
+		...overrides,
+	})}\n`;
 }
 
 describe("Campaign Hub restore-drill operator script", () => {
@@ -144,18 +229,57 @@ describe("Campaign Hub restore-drill operator script", () => {
 			expect(hm).toBeLessThan(to);
 		}
 	});
-	it("defaults to the reviewed r13 registry target and fails closed while its image IDs are unpinned", () => {
-		expect(registry.defaultTarget).toBe(R13);
-		expect(runScript([]).stdout).toContain(R13);
+	it("defaults to the reviewed r15.2 registry target with its exact image pins and preserved r15 rollback images", () => {
+		expect(registry.defaultTarget).toBe(R15_2);
+		expect(runScript([]).stdout).toContain(R15_2);
+		const target = runScript(["target"]);
+		expect(target.status).toBe(0);
+		expect(target.stdout).toContain("source d60b1a9a03d71c47306c06934e8e9d501ea92006, protocol 6, migrations 0001..0014");
+		expect(target.stdout).toContain("ok   BFF image sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7; static image sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad");
+		expect(target.stdout).toContain(`ok   previous release ${R15} (0978db25405fc26512ec5b785cd6a5bd5e5a5e61): BFF sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880, static sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2`);
+		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
+		expect(target.isDockerCalled).toBe(false);
+		expect(target.homeEntries).toEqual([]);
+
+		// An environment value may only restate a reviewed pin, never replace it.
+		const contradicted = runScript(["preflight"], {EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		expect(contradicted.status).toBe(1);
+		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
+		expect(contradicted.isDockerCalled).toBe(false);
+		expect(contradicted.homeEntries).toEqual([]);
+	});
+
+	it("keeps the pinned r14b target selectable with its exact image pins and preserved r13 rollback images", () => {
+		const target = runScript(["target"], {RESTORE_DRILL_TARGET: R14B});
+		expect(target.status).toBe(0);
+		expect(target.stdout).toContain("source 4883bde0a79fa3afa72a386f9df0136d87643923, protocol 6, migrations 0001..0014");
+		expect(target.stdout).toContain("ok   BFF image sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940; static image sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3");
+		expect(target.stdout).toContain(`ok   previous release ${R13} (f5ea711ab1a6645090e6bb431e785ce95d1475f5): BFF sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794, static sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef`);
+		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
+		expect(target.isDockerCalled).toBe(false);
+		expect(target.homeEntries).toEqual([]);
+	});
+
+	it("never accepts the undeployed r15.1 or r14 tags as drill targets", () => {
+		for (const tag of [R15_1, R14]) {
+			const result = runScript(["preflight"], {RESTORE_DRILL_TARGET: tag});
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(`Unknown restore drill target "${tag}"`);
+			expect(result.isDockerCalled).toBe(false);
+			expect(result.homeEntries).toEqual([]);
+		}
+	});
+
+	it("keeps the unpinned r13 target selectable but failing closed before any Docker or drill state", () => {
 		for (const phase of ["target", "preflight"]) {
-			const result = runScript([phase]);
+			const result = runScript([phase], {RESTORE_DRILL_TARGET: R13});
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain(`STOP: Restore drill target ${R13} has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.`);
 			expect(result.isDockerCalled).toBe(false);
 			expect(result.homeEntries).toEqual([]);
 		}
-		const target = runScript(["target"]);
-		expect(target.stdout).toContain("source f5ea711ab1a6645090e6bb431e785ce95d1475f5, protocol 6, migrations 0001..0014");
+		const r13 = runScript(["target"], {RESTORE_DRILL_TARGET: R13});
+		expect(r13.stdout).toContain("previous release hub-staging-2026-10-30-r12 (3867e67049ca204898788a09c833bba96011ef2b)");
 	});
 
 	it("still resolves the fully pinned historical r11f target and rejects unknown or contradicting targets", () => {
@@ -190,7 +314,7 @@ describe("Campaign Hub restore-drill operator script", () => {
 		for (const args of [["mw-expose"], ["mw-close", "passed"]]) {
 			const result = runScript(args);
 			expect(result.status).toBe(1);
-			expect(result.stderr).toContain(`is only for a 0009 archive (the 0010-0014 migration-window measurement); ${R13} restores a 0014 archive`);
+			expect(result.stderr).toContain(`is only for a 0009 archive (the 0010-0014 migration-window measurement); ${R15_2} restores a 0014 archive`);
 			expect(result.isDockerCalled).toBe(false);
 			expect(result.homeEntries).toEqual([]);
 		}
@@ -203,5 +327,272 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(rollback).toContain("mark rollback unknown-prior-images");
 		expect(rollback).toContain("mark rollback missing-prior-images");
 		expect(getFunctionBody("phase_preflight")).toContain(`previous_images_preserved`);
+	});
+
+	// The compose.hub.yml of r14 and later (r14b, r15, r15.2) passes HUB_CAMPAIGN_RULES_POLICY_ENABLED from .env.hub
+	// to the BFF, so for the r15.2 drill both the target leg and the r15 rollback leg follow .env.hub; r13's does not,
+	// so production r13 (and release.sh's rollback to it) runs with the switch off even though its BFF reads it. The
+	// two synthetic commits below keep both branches covered.
+	it("gives each BFF leg the campaign-rules-policy switch its own release's Compose file gives it in production", () => {
+		const compose = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
+		const passthrough = /^[ \t]+HUB_CAMPAIGN_RULES_POLICY_ENABLED: \$\{HUB_CAMPAIGN_RULES_POLICY_ENABLED:-false\}\n/m;
+		expect(compose).toMatch(passthrough);
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-rules-policy-"));
+		const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], {encoding: "utf8"});
+		const commit = body => {
+			fs.writeFileSync(path.join(dir, "compose.hub.yml"), body);
+			git("add", "compose.hub.yml");
+			git("commit", "-q", "-m", "c");
+			return git("rev-parse", "HEAD").stdout.trim();
+		};
+		try {
+			git("init", "-q");
+			const withSwitch = commit(compose);
+			const withoutSwitch = commit(compose.replace(passthrough, ""));
+			const prodEnv = /^prod_env \(\) \{.*\}$/m.exec(script)[0];
+			const fn = name => `${name} () {\n${getFunctionBody(name)}`;
+			const run = (sha, envBody) => {
+				const envFile = path.join(dir, "env.hub");
+				if (envBody == null) fs.rmSync(envFile, {force: true});
+				else fs.writeFileSync(envFile, envBody, {mode: 0o600});
+				return spawnSync("bash", ["-c", `set -euo pipefail\n${fn("env_get")}\n${prodEnv}\n${fn("rules_policy_for")}\nrules_policy_for "$1"`, "x", sha], {
+					encoding: "utf8",
+					env: {PATH: process.env.PATH, HUB_ROOT: dir, HUB_ENV_FILE: path.join(dir, "env.hub"), LANG: "C"},
+				});
+			};
+			for (const [sha, envBody, expected] of [
+				[withSwitch, "HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\n", "true"],
+				[withSwitch, "HUB_CAMPAIGN_RULES_POLICY_ENABLED=false\n", "false"],
+				[withSwitch, "HUB_CAMPAIGN_RULES_POLICY_ENABLED=TRUE\n", "false"],
+				[withSwitch, "HUB_AUTH_PROVIDERS=github\n", "false"],
+				[withSwitch, null, "false"],
+				[withoutSwitch, "HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\n", "false"],
+			]) {
+				const result = run(sha, envBody);
+				expect({sha, envBody, status: result.status, stdout: result.stdout}).toEqual({sha, envBody, status: 0, stdout: expected});
+			}
+			const missing = run("f".repeat(40), "HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\n");
+			expect(missing.status).not.toBe(0);
+			expect(missing.stdout).toBe("");
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+
+		const bffEnv = spawnSync("bash", ["-c", `die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }\nwrite_env () { echo WROTE; }\n${`write_bff_env () {\n${getFunctionBody("write_bff_env")}`}\nwrite_bff_env f false ""`], {encoding: "utf8"});
+		expect(bffEnv.status).toBe(1);
+		expect(bffEnv.stdout).not.toContain("WROTE");
+		expect(bffEnv.stderr).toContain("no recorded HUB_CAMPAIGN_RULES_POLICY_ENABLED decision for this BFF");
+		expect(getFunctionBody("write_bff_env")).toContain(`"HUB_CAMPAIGN_RULES_POLICY_ENABLED=$rules_policy"`);
+
+		const preflight = getFunctionBody("phase_preflight");
+		expect(preflight).toContain(`DRILL_RULES_POLICY="$(rules_policy_for "$DRILL_SOURCE_SHA")"`);
+		expect(preflight).toContain(`PRIOR_RULES_POLICY="$(rules_policy_for "$PRIOR_SHA")"`);
+		expect(preflight).toContain(`save_var DRILL_RULES_POLICY "$DRILL_RULES_POLICY"; save_var PRIOR_RULES_POLICY "$PRIOR_RULES_POLICY"`);
+		const validate = getFunctionBody("phase_validate");
+		expect(validate).toContain(`write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)" "\${DRILL_RULES_POLICY:-}"`);
+		expect(validate).toContain(`assert_rules_policy "exact $RELEASE_LABEL BFF" "$DRILL_RULES_POLICY"`);
+		const rollback = getFunctionBody("phase_rollback");
+		expect(rollback).toContain("mark rollback unknown-prior-rules-policy");
+		expect(rollback).toContain(`write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY"`);
+		expect(rollback).toContain(`assert_rules_policy "prior $PRIOR_LABEL BFF" "$PRIOR_RULES_POLICY"`);
+		expect(rollback).toContain(`assert_rules_policy "exact $RELEASE_LABEL BFF (return)" "$DRILL_RULES_POLICY"`);
+		expect(rollback.indexOf("mark rollback unknown-prior-rules-policy")).toBeLessThan(rollback.indexOf("docker rm -f"));
+	});
+});
+
+describe("Campaign Hub restore-drill baselines, safe failures and finalization", () => {
+	it("enforces the baseline phase order before touching Docker", () => {
+		const cases = [
+			[["harness"], ["validate=ok"], "phase 'baseline-before' must be 'ok' first (currently 'not run')"],
+			[["baseline-before"], [], "phase 'validate' must be 'ok' first (currently 'not run')"],
+			[["baseline-before"], ["validate=ok", "baseline-before=ok", "harness=ok"], "baseline-before already ran"],
+			[["baseline-before"], ["validate=ok", "harness=failed"], "the test harness already started"],
+			[["baseline-after"], ["validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed"], "phase 'rollback' must be 'ok' first (currently 'not run')"],
+			[["baseline-after"], ["rollback=ok", "cleanup=ok"], "cleanup already ran"],
+			[["finalize"], ["baseline-before=ok", "rollback=ok", "cleanup=ok"], "phase 'baseline-after' must be 'ok' first (currently 'not run')"],
+			[["finalize"], ["baseline-before=ok", "baseline-after=ok"], "phase 'cleanup' must be 'ok' first (currently 'not run')"],
+		];
+		for (const [args, phases, message] of cases) {
+			const result = runDrillPhase(args, {phases});
+			expect({args, phases, stderr: result.stderr}).toEqual({args, phases, stderr: expect.stringContaining(message)});
+			expect(result.status).toBe(1);
+			expect(result.dockerCalls).toEqual([]);
+		}
+	});
+
+	it("refuses to finalize outside the four-hour RTO window", () => {
+		const result = runDrillPhase(["finalize"], {
+			phases: ["baseline-before=ok", "baseline-after=ok", "cleanup=ok"],
+			vars: {T0: Math.floor(Date.now() / 1000) - 14_401},
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("this drill cannot be credited");
+		expect(result.dockerCalls).toEqual([]);
+	});
+
+	it("captures a baseline in the verified driver with a wiped DATABASE_URL-only env file and never prints it", () => {
+		const result = runDrillPhase(["baseline-before"], {
+			phases: ["validate=ok"],
+			secrets: {BACKUP_PW},
+			runStdout: getSnapshot("before"),
+		});
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		const run = result.dockerCalls.find(call => call.startsWith("run "));
+		expect(run).toContain(`--network hub-restore-${DRILL_ID} --read-only`);
+		expect(run).toContain(`--env-file `);
+		expect(run).toContain(`${DRIVER_IMAGE} node server/scripts/restore-drill-baseline.mjs before --target ${R15_2}`);
+		expect(result.capturedEnv).toBe(`DATABASE_URL=postgresql://hub_backup:${BACKUP_PW}@hub-restore-db-${DRILL_ID}:5432/hub?sslmode=disable\n`);
+		for (const output of [result.stdout, result.stderr, ...result.dockerCalls]) {
+			expect(output).not.toContain(BACKUP_PW);
+			expect(output).not.toContain("postgresql://");
+		}
+		expect(result.drillFiles).not.toContain("baseline.env");
+		expect(result.modes["baseline-before.json"]).toBe(0o600);
+		expect(result.phasesFile).toMatch(/^baseline-before=ok \d+$/m);
+		expect(result.safeFailures).toBeNull();
+	});
+
+	it("stops on a fixture collision, records the safe failure and still wipes the env file", () => {
+		const result = runDrillPhase(["baseline-before"], {
+			phases: ["validate=ok"],
+			secrets: {BACKUP_PW},
+			runStdout: getSnapshot("before", {fixtureCollision: true}),
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("baseline-before is not ready (FIXTURE_COLLISION");
+		expect(result.drillFiles).not.toContain("baseline.env");
+		expect(result.phasesFile).toMatch(/^baseline-before=failed \d+$/m);
+		expect(JSON.parse(result.safeFailures)).toMatchObject({phase: "baseline", code: "FIXTURE_COLLISION"});
+		expect(`${result.stdout}${result.stderr}`).not.toContain(BACKUP_PW);
+	});
+
+	it("accepts the post-fixture snapshot, which sees the drill's own fixtures, and points at cleanup", () => {
+		const result = runDrillPhase(["baseline-after"], {
+			phases: ["rollback=ok"],
+			secrets: {BACKUP_PW},
+			runStdout: getSnapshot("after", {fixtureCollision: true}),
+		});
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(result.dockerCalls.find(call => call.startsWith("run "))).toContain(`restore-drill-baseline.mjs after --target ${R15_2}`);
+		expect(result.phasesFile).toMatch(/^baseline-after=ok \d+$/m);
+		expect(result.stdout).toContain("next: ");
+		expect(result.stdout).toContain(" cleanup");
+		expect(result.drillFiles).not.toContain("baseline.env");
+		expect(result.safeFailures).toBeNull();
+	});
+
+	it("never runs a baseline with a recovery driver other than the one bound at preflight", () => {
+		const result = runDrillPhase(["baseline-after"], {
+			phases: ["rollback=ok"],
+			secrets: {BACKUP_PW},
+			driverBinding: `sha256:${"e".repeat(64)}\t${DRIVER_SHA}`,
+			runStdout: getSnapshot("after"),
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("the verified recovery driver changed since preflight");
+		expect(result.dockerCalls).toEqual([]);
+		expect(result.drillFiles).not.toContain("baseline.env");
+	});
+
+	it("records only the recovery-evidence safe-failure vocabulary, append-only, until finalization", () => {
+		const source = fs.readFileSync(path.join(repoRoot, "server/src/recovery-evidence.js"), "utf8");
+		const getSet = name => [...new RegExp(`const ${name} = new Set\\(\\[([^\\]]*)\\]`).exec(source)[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
+		const getList = name => new RegExp(`readonly ${name}="([^"]*)"`).exec(script)[1].split(" ");
+		expect(getList("SAFE_FAILURE_PHASES")).toEqual(getSet("RESTORE_FAILURE_PHASES"));
+		expect(getList("SAFE_FAILURE_CODES")).toEqual(getSet("SAFE_RESTORE_FAILURE_CODES"));
+
+		for (const args of [["restore", "NOT_A_CODE"], ["nowhere", "RESTORE_FAILED"], ["restore"]]) {
+			const rejected = runDrillPhase(["safe-failure", ...args]);
+			expect(rejected.status).toBe(1);
+			expect(rejected.safeFailures).toBeNull();
+		}
+		expect(runDrillPhase(["safe-failure", "restore", "NOT_A_CODE"]).stderr).toContain("unknown safe-failure code 'NOT_A_CODE'");
+
+		const existing = `{"at":"2026-12-01T10:01:00.000Z","code":"RESTORE_FAILED","phase":"restore"}\n`;
+		const accepted = runDrillPhase(["safe-failure", "test-harness", "TEST_HARNESS_START_FAILED"], {extraFiles: {"safe-failures": existing}});
+		expect(accepted.status).toBe(0);
+		const records = accepted.safeFailures.trim().split("\n").map(line => JSON.parse(line));
+		expect(records[0]).toEqual(JSON.parse(existing));
+		expect(Object.keys(records[1]).sort()).toEqual(["at", "code", "phase"]);
+		expect(records[1]).toMatchObject({phase: "test-harness", code: "TEST_HARNESS_START_FAILED"});
+		expect(records[1].at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+
+		const finalized = runDrillPhase(["safe-failure", "cleanup", "CLEANUP_FAILED"], {phases: ["finalize=ok"]});
+		expect(finalized.status).toBe(1);
+		expect(finalized.stderr).toContain("already finalized");
+		expect(finalized.safeFailures).toBeNull();
+	});
+
+	it("records a workflow safe failure when Playwright fails", () => {
+		const result = runDrillPhase(["playwright-failed"], {phases: ["harness=ok"]});
+		expect(result.status).toBe(1);
+		expect(JSON.parse(result.safeFailures)).toMatchObject({phase: "workflows", code: "WORKFLOW_FAILED"});
+	});
+
+	it("finalizes privately in the bound driver with no network and refuses to write the production row", () => {
+		const finalize = getFunctionBody("phase_finalize");
+		expect(finalize).toMatch(/require_phase baseline-before ok; require_phase baseline-after ok; require_phase cleanup ok/);
+		expect(finalize).toContain(`--network none --read-only --pull never`);
+		expect(finalize).toContain(`"$RECOVERY_DRIVER_IMAGE" \\\n\t\tnode server/scripts/finalize-restore-drill.mjs /evidence.json --private-only`);
+		expect(finalize).not.toMatch(/--record-operational/);
+		expect(getFunctionBody("phase_harness")).toMatch(/^\s*load_drill; require_phase validate ok; require_phase baseline-before ok\n/);
+	});
+});
+
+describe("Campaign Hub restore-drill production record script", () => {
+	function runRecord (args, {stdin = ""} = {}) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-record-drill-"));
+		const dockerLog = path.join(dir, "docker.log");
+		fs.mkdirSync(path.join(dir, "bin"));
+		fs.mkdirSync(path.join(dir, "home"));
+		fs.writeFileSync(path.join(dir, "bin/docker"), `#!/bin/sh\necho "$@" >>"${dockerLog}"\nexit 1\n`, {mode: 0o755});
+		try {
+			const result = spawnSync("bash", [recordScriptPath, ...args], {
+				encoding: "utf8",
+				input: stdin,
+				env: {PATH: `${path.join(dir, "bin")}:${process.env.PATH}`, HOME: path.join(dir, "home"), LANG: "C"},
+			});
+			return {...result, isDockerCalled: fs.existsSync(dockerLog), homeEntries: fs.readdirSync(path.join(dir, "home"))};
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	it("has no non-interactive bypass and refuses without a terminal before touching Docker or state", () => {
+		for (const flag of ["--yes", "-y", "--force"]) {
+			const result = runRecord([flag]);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("no options are accepted (there is no --yes)");
+			expect(result.isDockerCalled).toBe(false);
+		}
+		const piped = runRecord([DRILL_ID], {stdin: `RECORD ${DRILL_ID} ${"a".repeat(64)}\n`});
+		expect(piped.status).toBe(1);
+		expect(piped.stderr).toContain("requires the operator's typed confirmation on an interactive terminal");
+		expect(piped.isDockerCalled).toBe(false);
+		expect(piped.homeEntries).toEqual([]);
+		expect(runRecord([]).status).toBe(2);
+		expect(recordScript.match(/--yes/g)).toHaveLength(2);
+		expect(recordScript.indexOf("[ -t 0 ] || die")).toBeLessThan(recordScript.indexOf("need docker"));
+		expect(recordScript).toContain(`[ "$answer" = "RECORD $drill_id $evidence_sha" ] || die`);
+	});
+
+	it("writes the operations URL only into a trap-wiped private env file on the production private network", () => {
+		const recordLines = recordScript.split("\n");
+		const urlLines = recordLines.filter(line => /HUB_OPERATIONS_DATABASE_URL=|HUB_OPERATIONS_DB_PASSWORD\)/.test(line));
+		expect(urlLines).toHaveLength(2);
+		expect(recordScript).toMatch(/printf 'HUB_OPERATIONS_DATABASE_URL=postgresql:\/\/hub_operations:%s@db:5432\/hub\\n' \\\n\t\t"\$\(env_get "\$HUB_ENV_FILE" HUB_OPERATIONS_DB_PASSWORD\)" >"\$envf"\n/);
+		expect(recordScript.indexOf(`trap 'wipe "$DIR/record.env"' EXIT`)).toBeLessThan(recordScript.indexOf("printf 'HUB_OPERATIONS_DATABASE_URL"));
+		expect(recordScript).toContain(`wipe "$envf"; trap - EXIT`);
+		expect(recordLines.filter(line => /^\s*(log|ok|die|echo|cat)\b/.test(line) && /HUB_OPERATIONS_DB_PASSWORD\)|postgresql:/.test(line))).toEqual([]);
+		for (const line of recordLines.filter(line => /--network\b/.test(line))) expect(line).toMatch(/--network "\$prod_net" --read-only/);
+		expect(recordScript).toContain(`"type=bind,src=$evidence,dst=/evidence.json,readonly"`);
+		expect(recordScript).toContain(`"type=bind,src=$summary,dst=/private-summary.json,readonly"`);
+		expect(recordScript).toContain("--record-operational COMPLETE /private-summary.json");
+		// The same operations URL shape the Compose backup service uses for its own evidence rows.
+		const compose = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
+		// eslint-disable-next-line no-template-curly-in-string
+		expect(compose).toContain("HUB_OPERATIONS_DATABASE_URL: postgresql://hub_operations:${HUB_OPERATIONS_DB_PASSWORD}@db:5432/hub\n");
 	});
 });

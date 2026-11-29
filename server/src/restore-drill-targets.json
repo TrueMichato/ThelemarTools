@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"defaultTarget": "hub-staging-2026-11-27-r13",
+	"defaultTarget": "hub-staging-2026-11-29-r15.2",
 	"legacyTarget": "hub-staging-2026-10-12-r11f",
 	"targets": [
 		{
@@ -37,6 +37,42 @@
 				"releaseSourceSha": "3867e67049ca204898788a09c833bba96011ef2b",
 				"bffImageId": null,
 				"staticImageId": null
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-28-r14b",
+			"label": "r14b",
+			"releaseSourceSha": "4883bde0a79fa3afa72a386f9df0136d87643923",
+			"protocolVersion": 6,
+			"requiredMigrationVersion": "0014",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
+			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
+			"bffImageId": "sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940",
+			"staticImageId": "sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3",
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-11-27-r13",
+				"label": "r13",
+				"releaseSourceSha": "f5ea711ab1a6645090e6bb431e785ce95d1475f5",
+				"bffImageId": "sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794",
+				"staticImageId": "sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef"
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-29-r15.2",
+			"label": "r15.2",
+			"releaseSourceSha": "d60b1a9a03d71c47306c06934e8e9d501ea92006",
+			"protocolVersion": 6,
+			"requiredMigrationVersion": "0014",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
+			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
+			"bffImageId": "sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7",
+			"staticImageId": "sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad",
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-11-28-r15",
+				"label": "r15",
+				"releaseSourceSha": "0978db25405fc26512ec5b785cd6a5bd5e5a5e61",
+				"bffImageId": "sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880",
+				"staticImageId": "sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2"
 			}
 		}
 	]

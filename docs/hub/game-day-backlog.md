@@ -26,9 +26,9 @@ identifiers, provider subjects, tokens, or private evidence into Git.
   step prominent, and the favourites Lay on Hands **Use** goes through Hub healing (see the
   [findings table](#prioritized-findings)). R14 is not tagged or deployed; physical retest remains open, and
   neither this finding nor the healing fixes below are physically closed.
-- **Recovery obligation:** the latest isolated restore drill is dated 2026-11-02. `deploy/hub/monitor-host.sh`,
+- **Recovery obligation:** the latest isolated restore drill is dated 2026-11-29. `deploy/hub/monitor-host.sh`,
   which `release.sh` also runs, fails once restore-drill age exceeds 35 days, so the next drill is due by
-  2026-12-07.
+  2027-01-03.
 - **Previous deployments (historical):** genuine-provenance `hub-staging-2026-10-12-r11f`, annotated tag object
   `33a9a3722c16aa5230b2f3b332304014b3b58cce` at
   `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, protocol 5, migrations `0001`-`0009`, passed exact-head CI,

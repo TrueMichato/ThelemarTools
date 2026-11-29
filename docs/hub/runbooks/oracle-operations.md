@@ -1,7 +1,7 @@
 # Runbook: Oracle host operations for the Campaign Hub
 
 > **Status:** r13 deployed (2026-11-27); V1-G1 operations complete
-> **Last drilled:** isolated restore 2026-11-02 (next due by 2026-12-07); V1-G1 operations 2026-09-13
+> **Last drilled:** isolated restore 2026-11-29 (next due by 2027-01-03); V1-G1 operations 2026-09-13
 > **Last reviewed:** 2026-11-27
 > **Owner:** Campaign Hub operator
 
@@ -12,8 +12,8 @@ Foundry was intentionally decommissioned.
 The current deployment is annotated tag `hub-staging-2026-11-27-r13` (tag object
 `e21d7bb55ca01e60d62dd852a6a1f4f1f3d3aabc`) at `f5ea711ab1a6645090e6bb431e785ce95d1475f5`, promoted
 2026-11-27 06:19Z by `deploy/hub/release.sh` with status succeeded (protocol 6, migrations through `0014`).
-The latest isolated restore drill is dated 2026-11-02; `monitor-host.sh` (also run by `release.sh`) fails when
-restore-drill age exceeds 35 days, so schedule the next drill before 2026-12-07.
+The latest isolated restore drill is dated 2026-11-29; `monitor-host.sh` (also run by `release.sh`) fails when
+restore-drill age exceeds 35 days, so schedule the next drill before 2027-01-03.
 
 Historically, genuine-provenance `hub-staging-2026-09-29-r11b` at
 `a8a70f5f3faeb31bf0f1f2c0d36091723fb3b167` passed post-release host, image, static/service-worker,

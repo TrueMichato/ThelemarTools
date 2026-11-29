@@ -23,7 +23,7 @@ merged into the untagged, undeployed **r14 integration candidate**: the source m
 operation once one leg is approved, the Sheet's Apply step is prominent, and the favourites Lay on Hands **Use**
 goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)); physical retest remains
 open. The latest isolated
-restore drill is dated 2026-11-02; the next is due by 2026-12-07 under the 35-day restore-drill limit.
+restore drill is dated 2026-11-29; the next is due by 2027-01-03 under the 35-day restore-drill limit.
 Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
 
 ### Release candidate — r15 (not tagged, not deployed)

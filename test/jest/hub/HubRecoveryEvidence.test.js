@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +28,30 @@ const restoreBaseline = path.join(repoRoot, "server/scripts/restore-drill-baseli
 const R11F_TAG = "hub-staging-2026-10-12-r11f";
 const R13_TAG = "hub-staging-2026-11-27-r13";
 const R13_SOURCE_SHA = "f5ea711ab1a6645090e6bb431e785ce95d1475f5";
-const R13_MIGRATION_VERSIONS = Array.from({length: 14}, (_, index) => String(index + 1).padStart(4, "0"));
+const R14B_TAG = "hub-staging-2026-11-28-r14b";
+const R14B_SOURCE_SHA = "4883bde0a79fa3afa72a386f9df0136d87643923";
+const R15_TAG = "hub-staging-2026-11-28-r15";
+const R15_SOURCE_SHA = "0978db25405fc26512ec5b785cd6a5bd5e5a5e61";
+const R15_2_TAG = "hub-staging-2026-11-29-r15.2";
+const R15_2_SOURCE_SHA = "d60b1a9a03d71c47306c06934e8e9d501ea92006";
+// The reviewed host-captured r15.2 images and the r15 images release.sh preserved for its rollback.
+const R15_2_BFF_IMAGE_ID = "sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7";
+const R15_2_STATIC_IMAGE_ID = "sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad";
+const R15_BFF_IMAGE_ID = "sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880";
+const R15_STATIC_IMAGE_ID = "sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2";
+// The reviewed host-captured r14b images and the r13 images release.sh preserved for its rollback.
+const R14B_BFF_IMAGE_ID = "sha256:f61c4fd190921d8710e5d15086c90e8b99455bb1e20b0940697025e5e9073940";
+const R14B_STATIC_IMAGE_ID = "sha256:a831ef3d5355ef48d74cab3f372c01f3ea7ea08067451d5f0fe9ff8ae276f5d3";
+const R13_BFF_IMAGE_ID = "sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794";
+const R13_STATIC_IMAGE_ID = "sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef";
+// r14 was superseded by r14b before deployment (a HIGH CVE in its BFF image) and must never be a drill target.
+const SUPERSEDED_R14_TAG = "hub-staging-2026-11-27-r14";
+const SUPERSEDED_R14_SOURCE_SHA = "33059ad4bf031d910f9e758fc16f8f2e8a116bac";
+// r15.1 was tagged but never deployed (r15.2 superseded it) and must never be a drill target either.
+const UNDEPLOYED_R15_1_TAG = "hub-staging-2026-11-29-r15.1";
+const UNDEPLOYED_R15_1_SOURCE_SHA = "c2911260e6c672a61dc4a6037037044b4258cf06";
+// r14 through r15.2 added no migrations: r13, r14b, r15 and r15.2 all apply exactly 0001-0014 with the same ledger.
+const MIGRATION_VERSIONS_0014 = Array.from({length: 14}, (_, index) => String(index + 1).padStart(4, "0"));
 const R11F_MIGRATIONS = [
 	["0001", "0001_hub_core.sql", "52a76455ec4a6ecc9706a5c18f9b2ea53f8c3621f89ac0b7b95186e097c833f2"],
 	["0002", "0002_lifecycle_administration.sql", "6e9c57cbe25767d0e1eee3f3e8844dd08f834fca642f4e6e21627aaec8435f47"],
@@ -166,47 +190,52 @@ function getRestoreEvidence () {
 	};
 }
 
-function getR13Evidence () {
+// Synthetic evidence of a drill against a 0001-0014 registry target (the r15.2 default unless given).
+function getDrillEvidence (tag = R15_2_TAG) {
 	const evidence = getRestoreEvidence();
-	const target = getRestoreDrillTarget(R13_TAG);
+	const target = getRestoreDrillTarget(tag);
 	const snapshot = baseline => ({
 		...baseline,
-		releaseTag: R13_TAG,
+		releaseTag: tag,
 		protocolVersion: 6,
-		appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+		appliedMigrationVersions: MIGRATION_VERSIONS_0014,
 		migrationLedgerSha256: target.migrationLedgerSha256,
 	});
 	return {
 		...evidence,
-		releaseTag: R13_TAG,
-		drillId: "restore-r13-20261201",
-		releaseSourceSha: R13_SOURCE_SHA,
-		testHarnessSourceSha: R13_SOURCE_SHA,
+		releaseTag: tag,
+		drillId: `restore-${target.label.replace(/\./g, "-")}-20261201`,
+		releaseSourceSha: target.releaseSourceSha,
+		testHarnessSourceSha: target.releaseSourceSha,
 		protocolVersion: 6,
 		requiredMigrationVersion: "0014",
-		appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+		appliedMigrationVersions: MIGRATION_VERSIONS_0014,
 		migrationLedgerSha256: target.migrationLedgerSha256,
 		images: {
 			...evidence.images,
-			// Synthetic placeholders: the real r13 image IDs are host-only and unpinned.
+			// Synthetic placeholders, distinct from any reviewed pin: tests pass a registry copy pinning these.
 			bff: `sha256:${"1".repeat(64)}`,
 			static: `sha256:${"2".repeat(64)}`,
-			bffSourceSha: R13_SOURCE_SHA,
-			testHarnessSourceSha: R13_SOURCE_SHA,
+			bffSourceSha: target.releaseSourceSha,
+			testHarnessSourceSha: target.releaseSourceSha,
 		},
 		preFixtureBaseline: snapshot(evidence.preFixtureBaseline),
 		postFixtureSnapshot: snapshot(evidence.postFixtureSnapshot),
 	};
 }
 
-// A registry copy whose r13 image pins are filled with the synthetic placeholders above, to prove the r13
-// validation path once a reviewed commit lands the real host-captured IDs.
-function getPinnedR13Registry () {
+// A copy of the reviewed registry with the r15.2 image pins replaced: the synthetic placeholders above by
+// default, or `null` to prove an unpinned target still fails closed.
+function getDrillRegistryRaw ({bff = `sha256:${"1".repeat(64)}`, static: staticImage = `sha256:${"2".repeat(64)}`} = {}) {
 	const raw = JSON.parse(fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8"));
-	const r13 = raw.targets.find(target => target.releaseTag === R13_TAG);
-	r13.bffImageId = `sha256:${"1".repeat(64)}`;
-	r13.staticImageId = `sha256:${"2".repeat(64)}`;
-	return parseRestoreDrillTargetRegistry(raw);
+	const target = raw.targets.find(entry => entry.releaseTag === R15_2_TAG);
+	target.bffImageId = bff;
+	target.staticImageId = staticImage;
+	return raw;
+}
+
+function getPinnedDrillRegistry (pins) {
+	return parseRestoreDrillTargetRegistry(getDrillRegistryRaw(pins));
 }
 
 function getFakePsqlDiagnostics (stderr) {
@@ -351,6 +380,7 @@ function runBaseline ({phase = "before", collision = false, migrationVersions, c
 				: phase === "before" ? "baseline-before" : "baseline-after";
 		const diagnosticPreload = path.join(binDir, "fake-psql-diagnostics.mjs");
 		fs.writeFileSync(diagnosticPreload, `
+import crypto from "node:crypto";
 import fs from "node:fs";
 import childProcess from "node:child_process";
 import {syncBuiltinESMExports} from "node:module";
@@ -674,41 +704,70 @@ describe("Campaign Hub recovery evidence", () => {
 		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: null}, now}))
 			.toThrow(/Unknown restore drill target null/);
 
-		const r13 = getR13Evidence();
-		expect(() => validateCompletedRestoreDrill({evidence: r13, now})).toThrow(
-			"Restore drill target hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.",
+		const drill = getDrillEvidence();
+		// An unpinned target fails closed before any evidence field is compared.
+		expect(() => validateCompletedRestoreDrill({evidence: drill, now, registry: getPinnedDrillRegistry({bff: null, static: null})})).toThrow(
+			"Restore drill target hub-staging-2026-11-29-r15.2 has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit.",
 		);
-		const registry = getPinnedR13Registry();
-		expect(validateCompletedRestoreDrill({evidence: r13, now, registry})).toMatchObject({
-			releaseTag: R13_TAG,
+		expect(() => validateCompletedRestoreDrill({
+			evidence: drill,
+			now,
+			registry: getPinnedDrillRegistry({bff: drill.images.bff, static: null}),
+		})).toThrow("Restore drill target hub-staging-2026-11-29-r15.2 has no reviewed static image ID pin");
+		// The reviewed registry accepts only the exact host-captured r15.2 images.
+		expect(() => validateCompletedRestoreDrill({evidence: drill, now})).toThrow(/exact r15\.2 BFF image/);
+		expect(() => validateCompletedRestoreDrill({
+			evidence: {...drill, images: {...drill.images, bff: R15_2_BFF_IMAGE_ID}},
+			now,
+		})).toThrow(/exact r15\.2 static image/);
+		expect(validateCompletedRestoreDrill({
+			evidence: {...drill, images: {...drill.images, bff: R15_2_BFF_IMAGE_ID, static: R15_2_STATIC_IMAGE_ID}},
+			now,
+		}).releaseTag).toBe(R15_2_TAG);
+		// The reviewed registry accepts only the exact host-captured r14b images for an r14b drill.
+		const r14b = getDrillEvidence(R14B_TAG);
+		expect(() => validateCompletedRestoreDrill({evidence: r14b, now})).toThrow(/exact r14b BFF image/);
+		expect(() => validateCompletedRestoreDrill({
+			evidence: {...r14b, images: {...r14b.images, bff: R14B_BFF_IMAGE_ID}},
+			now,
+		})).toThrow(/exact r14b static image/);
+		expect(validateCompletedRestoreDrill({
+			evidence: {...r14b, images: {...r14b.images, bff: R14B_BFF_IMAGE_ID, static: R14B_STATIC_IMAGE_ID}},
+			now,
+		}).releaseTag).toBe(R14B_TAG);
+		const registry = getPinnedDrillRegistry();
+		expect(validateCompletedRestoreDrill({evidence: drill, now, registry})).toMatchObject({
+			releaseTag: R15_2_TAG,
 			protocolVersion: 6,
 			requiredMigrationVersion: "0014",
-			appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+			appliedMigrationVersions: MIGRATION_VERSIONS_0014,
 		});
-		// r11f evidence relabelled as r13 (and the reverse) never validates.
-		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: R13_TAG}, now, registry}))
-			.toThrow(/not pinned to exact r13 source/);
-		expect(() => validateCompletedRestoreDrill({evidence: {...r13, releaseTag: R11F_TAG}, now}))
+		// r11f or r14b evidence relabelled as r15.2 (and the reverse) never validates.
+		expect(() => validateCompletedRestoreDrill({evidence: {...legacy, releaseTag: R15_2_TAG}, now, registry}))
+			.toThrow(/not pinned to exact r15\.2 source/);
+		expect(() => validateCompletedRestoreDrill({evidence: {...r14b, releaseTag: R15_2_TAG}, now, registry}))
+			.toThrow(/not pinned to exact r15\.2 source/);
+		expect(() => validateCompletedRestoreDrill({evidence: {...drill, releaseTag: R11F_TAG}, now}))
 			.toThrow(/not pinned to exact r11f source/);
-		expect(() => validateCompletedRestoreDrill({evidence: {...r13, protocolVersion: 5}, now, registry}))
-			.toThrow(/exact r13 protocol/);
+		expect(() => validateCompletedRestoreDrill({evidence: {...drill, protocolVersion: 5}, now, registry}))
+			.toThrow(/exact r15\.2 protocol/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, appliedMigrationVersions: R13_MIGRATION_VERSIONS.slice(0, 9)},
+			evidence: {...drill, appliedMigrationVersions: MIGRATION_VERSIONS_0014.slice(0, 9)},
 			now,
 			registry,
-		})).toThrow(/exactly r13 migrations 0001-0014/);
+		})).toThrow(/exactly r15\.2 migrations 0001-0014/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, images: {...r13.images, static: `sha256:${"3".repeat(64)}`}},
+			evidence: {...drill, images: {...drill.images, static: `sha256:${"3".repeat(64)}`}},
 			now,
 			registry,
-		})).toThrow(/exact r13 static image/);
+		})).toThrow(/exact r15\.2 static image/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, preFixtureBaseline: {...r13.preFixtureBaseline, releaseTag: R11F_TAG}},
+			evidence: {...drill, preFixtureBaseline: {...drill.preFixtureBaseline, releaseTag: R11F_TAG}},
 			now,
 			registry,
 		})).toThrow(/captured for a different restore drill target/);
 		expect(() => validateCompletedRestoreDrill({
-			evidence: {...r13, postFixtureSnapshot: {...r13.postFixtureSnapshot, protocolVersion: 5}},
+			evidence: {...drill, postFixtureSnapshot: {...drill.postFixtureSnapshot, protocolVersion: 5}},
 			now,
 			registry,
 		})).toThrow(/after restore snapshot is not protocol 6/);
@@ -716,11 +775,14 @@ describe("Campaign Hub recovery evidence", () => {
 
 	it("refuses to capture a baseline for an unpinned or unknown target before querying the database", () => {
 		for (const [target, args, message] of [
-			[null, [], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
 			[R13_TAG, [], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
 			[null, ["--target", R13_TAG], /hub-staging-2026-11-27-r13 has no reviewed BFF image ID pin/],
+			[R15_2_TAG, ["--target", R13_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
 			["hub-staging-2099-01-01-r99", [], /Unknown restore drill target "hub-staging-2099-01-01-r99"/],
-			[R11F_TAG, ["--target", R13_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
+			[SUPERSEDED_R14_TAG, [], /Unknown restore drill target "hub-staging-2026-11-27-r14"/],
+			[UNDEPLOYED_R15_1_TAG, [], /Unknown restore drill target "hub-staging-2026-11-29-r15\.1"/],
+			[null, ["--target", UNDEPLOYED_R15_1_TAG], /Unknown restore drill target "hub-staging-2026-11-29-r15\.1"/],
+			[R11F_TAG, ["--target", R15_2_TAG], /--target and RESTORE_DRILL_TARGET name different restore drill targets/],
 			[null, ["--target"], /Usage: node server\/scripts\/restore-drill-baseline\.mjs/],
 		]) {
 			const result = spawnSync("node", [restoreBaseline, "before", ...args], {
@@ -737,19 +799,80 @@ describe("Campaign Hub recovery evidence", () => {
 			expect(result.stdout).toBe("");
 		}
 	});
+
+	it("resolves the pinned r15.2 default and r14b targets for a baseline and only then queries the database", () => {
+		for (const [target, args] of [
+			[null, []],
+			[R15_2_TAG, []],
+			[null, ["--target", R15_2_TAG]],
+			[R14B_TAG, []],
+			[null, ["--target", R14B_TAG]],
+		]) {
+			const result = spawnSync("node", [restoreBaseline, "before", ...args], {
+				encoding: "utf8",
+				env: getBaselineEnv({
+					DATABASE_URL: "postgresql://example.invalid/hub",
+					PATH: path.dirname(process.execPath),
+				}, target),
+			});
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(/Restore baseline query failed/);
+			expect(result.stderr).not.toMatch(/no reviewed|Unknown restore drill target|example\.invalid/);
+			expect(result.stdout).toBe("");
+		}
+	});
 });
 
 describe("Campaign Hub restore drill target registry", () => {
-	it("defaults new drills to r13 and keeps legacy evidence pinned to r11f", () => {
-		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R13_TAG);
+	it("defaults new drills to r15.2 (r15 preserved), keeps r14b and r13 selectable and legacy evidence pinned to r11f", () => {
+		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R15_2_TAG);
 		expect(LEGACY_RESTORE_DRILL_TARGET).toBe(R11F_TAG);
-		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG]);
+		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG, R14B_TAG, R15_2_TAG]);
 		expect(getRestoreDrillTarget(R11F_TAG).migrationLedgerSha256).toBe(R11F_MIGRATION_LEDGER_SHA256);
+		// The reviewed host-captured r15.2 images and the r15 images release.sh preserved for its rollback.
+		expect(getRestoreDrillTarget(R15_2_TAG)).toMatchObject({
+			label: "r15.2",
+			releaseSourceSha: R15_2_SOURCE_SHA,
+			protocolVersion: 6,
+			requiredMigrationVersion: "0014",
+			appliedMigrationVersions: MIGRATION_VERSIONS_0014,
+			migrationLedgerSha256: getRestoreDrillTarget(R14B_TAG).migrationLedgerSha256,
+			bffImageId: R15_2_BFF_IMAGE_ID,
+			staticImageId: R15_2_STATIC_IMAGE_ID,
+			previousRelease: {
+				releaseTag: R15_TAG,
+				label: "r15",
+				releaseSourceSha: R15_SOURCE_SHA,
+				bffImageId: R15_BFF_IMAGE_ID,
+				staticImageId: R15_STATIC_IMAGE_ID,
+			},
+		});
+		// The previous default r14b stays selectable with its reviewed pins.
+		expect(getRestoreDrillTarget(R14B_TAG)).toMatchObject({
+			label: "r14b",
+			releaseSourceSha: R14B_SOURCE_SHA,
+			protocolVersion: 6,
+			requiredMigrationVersion: "0014",
+			appliedMigrationVersions: MIGRATION_VERSIONS_0014,
+			bffImageId: R14B_BFF_IMAGE_ID,
+			staticImageId: R14B_STATIC_IMAGE_ID,
+			previousRelease: {
+				releaseTag: R13_TAG,
+				label: "r13",
+				releaseSourceSha: R13_SOURCE_SHA,
+				bffImageId: R13_BFF_IMAGE_ID,
+				staticImageId: R13_STATIC_IMAGE_ID,
+			},
+		});
+		// The r13 target stays selectable (RESTORE_DRILL_TARGET); its own image pins stay unreviewed, so every
+		// consumer fails closed on it.
 		expect(getRestoreDrillTarget(R13_TAG)).toMatchObject({
+			label: "r13",
 			releaseSourceSha: R13_SOURCE_SHA,
 			protocolVersion: 6,
 			requiredMigrationVersion: "0014",
-			appliedMigrationVersions: R13_MIGRATION_VERSIONS,
+			appliedMigrationVersions: MIGRATION_VERSIONS_0014,
+			migrationLedgerSha256: getRestoreDrillTarget(R14B_TAG).migrationLedgerSha256,
 			bffImageId: null,
 			staticImageId: null,
 			previousRelease: {
@@ -759,14 +882,45 @@ describe("Campaign Hub restore drill target registry", () => {
 				staticImageId: null,
 			},
 		});
-		expect(Object.isFrozen(getRestoreDrillTarget(R13_TAG).appliedMigrationVersions)).toBe(true);
-		expect(() => getRestoreDrillTarget("r13")).toThrow(/Unknown restore drill target "r13"/);
+		expect(Object.isFrozen(getRestoreDrillTarget(R15_2_TAG).appliedMigrationVersions)).toBe(true);
+		expect(() => getRestoreDrillTarget("r14")).toThrow(/Unknown restore drill target "r14"/);
+		expect(() => getRestoreDrillTarget("r15.2")).toThrow(/Unknown restore drill target "r15\.2"/);
 	});
 
-	it("pins the r13 migration ledger to the checked-in 0001-0014 migration files", () => {
+	it("never accepts the superseded r14 or the undeployed r15.1 tag or source as a restore drill target", () => {
+		const now = Date.parse("2026-10-15T10:30:00.000Z");
+		const registry = getPinnedDrillRegistry();
+		const drill = getDrillEvidence();
+		for (const [neverTag, neverSha] of [[SUPERSEDED_R14_TAG, SUPERSEDED_R14_SOURCE_SHA], [UNDEPLOYED_R15_1_TAG, UNDEPLOYED_R15_1_SOURCE_SHA]]) {
+			expect(getRestoreDrillTargetTags()).not.toContain(neverTag);
+			expect(() => getRestoreDrillTarget(neverTag)).toThrow(`Unknown restore drill target "${neverTag}"`);
+			for (const tag of getRestoreDrillTargetTags()) {
+				const target = getRestoreDrillTarget(tag);
+				expect([tag, target.releaseSourceSha]).not.toEqual([tag, neverSha]);
+				expect([tag, target.previousRelease.releaseTag]).not.toEqual([tag, neverTag]);
+				expect([tag, target.previousRelease.releaseSourceSha]).not.toEqual([tag, neverSha]);
+			}
+			expect(() => validateCompletedRestoreDrill({evidence: {...drill, releaseTag: neverTag}, now, registry}))
+				.toThrow(`Unknown restore drill target "${neverTag}"`);
+			expect(() => validateCompletedRestoreDrill({
+				evidence: {
+					...drill,
+					releaseSourceSha: neverSha,
+					testHarnessSourceSha: neverSha,
+					images: {...drill.images, bffSourceSha: neverSha, testHarnessSourceSha: neverSha},
+				},
+				now,
+				registry,
+			})).toThrow(/not pinned to exact r15\.2 source/);
+		}
+	});
+
+	it("pins the r15.2 (and r14b, r13) migration ledger to the checked-in 0001-0014 migration files", () => {
 		const migrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")});
-		expect(migrations.map(migration => migration.version)).toEqual(R13_MIGRATION_VERSIONS);
-		expect(getMigrationLedgerSha256(migrations)).toBe(getRestoreDrillTarget(R13_TAG).migrationLedgerSha256);
+		expect(migrations.map(migration => migration.version)).toEqual(MIGRATION_VERSIONS_0014);
+		for (const tag of [R15_2_TAG, R14B_TAG, R13_TAG]) {
+			expect([tag, getMigrationLedgerSha256(migrations)]).toEqual([tag, getRestoreDrillTarget(tag).migrationLedgerSha256]);
+		}
 		// The same derivation reproduces the source-derived 0001-0009 digest used by the migration window.
 		expect(getMigrationLedgerSha256(migrations.slice(0, 9))).toBe(SOURCE_0009_MIGRATION_LEDGER_SHA256);
 	});
@@ -783,5 +937,192 @@ describe("Campaign Hub restore drill target registry", () => {
 		expect(load(raw => { raw.targets[1].bffImageId = "latest"; })).toThrow(/bffImageId/);
 		expect(load(raw => { raw.targets[1].extra = true; })).toThrow(/unexpected fields/);
 		expect(load(raw => { raw.targets.push({...raw.targets[1]}); })).toThrow(/duplicate target/);
+	});
+});
+
+// deploy/hub/assemble-restore-drill-evidence.py turns the drill's recorded state into the finalizer input. These
+// tests feed it the recorded form of the synthetic r15.2 evidence above and require the exact same object back.
+describe("Campaign Hub restore-drill finalizer-input assembler", () => {
+	const assembler = path.join(repoRoot, "deploy/hub/assemble-restore-drill-evidence.py");
+	const NOW = Date.parse("2026-10-15T10:30:00.000Z");
+	const TIMESTAMP_VARS = {
+		STARTED_AT: "startedAt",
+		ARCHIVE_CREATED_AT: "archiveCreatedAt",
+		RESTORE_COMPLETED_AT: "restoreCompletedAt",
+		FIXTURE_STARTED_AT: "fixtureStartedAt",
+		WORKFLOWS_COMPLETED_AT: "workflowsCompletedAt",
+		TEST_SERVICES_STOPPED_AT: "testServicesStoppedAt",
+		EXACT_RELEASE_RETURNED_AT: "exactReleaseReturnedAt",
+		CLEANUP_COMPLETED_AT: "cleanupCompletedAt",
+	};
+	const PASSED_PHASES = ["validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed", "rollback=ok", "baseline-after=ok", "cleanup=ok"];
+
+	function getPinnedRegistryText (pins) {
+		return `${JSON.stringify(getDrillRegistryRaw(pins), null, "\t")}\n`;
+	}
+
+	function getDrillState (evidence = getDrillEvidence()) {
+		const registryText = getPinnedRegistryText();
+		return {
+			registryText,
+			vars: {
+				DRILL_ID: evidence.drillId,
+				DRILL_OPERATOR: evidence.operator,
+				RESTORE_DRILL_TARGET: evidence.releaseTag,
+				...Object.fromEntries(Object.entries(TIMESTAMP_VARS).map(([key, field]) => [key, evidence[field]])),
+				ARCHIVE_NAME: evidence.archiveFilename,
+				ARCHIVE_SHA: evidence.archiveSha256,
+				DRILL_SOURCE_SHA: evidence.releaseSourceSha,
+				PROTOCOL_VERSION: evidence.protocolVersion,
+				EXPECTED_MIGRATION: evidence.requiredMigrationVersion,
+				EXPECTED_LEDGER_SHA256: evidence.migrationLedgerSha256,
+				BFF_IMAGE: evidence.images.bff,
+				STATIC_IMAGE: evidence.images.static,
+				TEST_IMAGE_ID: evidence.images.testHarness,
+				TEST_IMAGE_SOURCE_SHA: evidence.images.testHarnessSourceSha,
+				EDGE_IMAGE_ID: evidence.images.edge,
+				RECOVERY_DRIVER_IMAGE: evidence.images.recoveryOperations,
+				RECOVERY_DRIVER_SHA: evidence.recoveryOperationsSourceSha,
+				TARGET_REGISTRY_SHA256: crypto.createHash("sha256").update(registryText).digest("hex"),
+				TEST_SERVICES_STOPPED: "true",
+				PROD_UNCHANGED: "true",
+				CREDENTIALS_REMOVED: "true",
+			},
+			phases: [...PASSED_PHASES],
+			binding: {source_sha: evidence.recoveryOperationsSourceSha, image_id: evidence.images.recoveryOperations},
+			before: evidence.preFixtureBaseline,
+			after: evidence.postFixtureSnapshot,
+			safeFailures: [],
+		};
+	}
+
+	function runAssembler (state) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-assemble-"));
+		const drillDir = path.join(dir, "drill");
+		fs.mkdirSync(drillDir);
+		const write = (file, body) => fs.writeFileSync(file, body, {mode: 0o600});
+		write(path.join(drillDir, "vars"), Object.entries(state.vars).map(([key, value]) => `${key}=${value}\n`).join(""));
+		write(path.join(drillDir, "phases"), state.phases.map(phase => `${phase} 1792058400\n`).join(""));
+		if (state.before) write(path.join(drillDir, "baseline-before.json"), `${JSON.stringify(state.before)}\n`);
+		if (state.after) write(path.join(drillDir, "baseline-after.json"), `${JSON.stringify(state.after)}\n`);
+		if (state.safeFailures.length) write(path.join(drillDir, "safe-failures"), state.safeFailures.map(record => `${JSON.stringify(record)}\n`).join(""));
+		write(path.join(dir, "registry.json"), state.registryText);
+		write(path.join(dir, "binding.tsv"), Object.entries(state.binding).map(([key, value]) => `${key}\t${value}\n`).join(""));
+		const output = path.join(dir, "evidence.json");
+		try {
+			const result = spawnSync("python3", [assembler, "--drill-dir", drillDir, "--registry", path.join(dir, "registry.json"),
+				"--binding", path.join(dir, "binding.tsv"), "--output", output], {encoding: "utf8"});
+			const bytes = fs.existsSync(output) ? fs.readFileSync(output) : null;
+			return {
+				...result,
+				bytes,
+				evidence: bytes ? JSON.parse(bytes) : null,
+				mode: bytes ? fs.statSync(output).mode & 0o777 : null,
+			};
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	const validate = evidence => validateCompletedRestoreDrill({evidence, now: NOW, registry: getPinnedDrillRegistry()});
+
+	it("assembles exactly the validator's r15.2 evidence from the recorded drill state, privately", () => {
+		const result = runAssembler(getDrillState());
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(result.mode).toBe(0o600);
+		expect(result.evidence).toEqual(getDrillEvidence());
+		expect(validate(result.evidence)).toMatchObject({drillId: "restore-r15-2-20261201", releaseTag: R15_2_TAG});
+		expect(JSON.parse(result.stdout)).toEqual({
+			evidenceSha256: crypto.createHash("sha256").update(result.bytes).digest("hex"),
+			checksNotPassed: [],
+			safeFailures: 0,
+		});
+	});
+
+	it("carries recorded safe failures and names the finalizer as the recovery driver", () => {
+		const state = getDrillState();
+		state.safeFailures = [{at: "2026-10-15T10:10:00.000Z", code: "WORKFLOW_FAILED", phase: "workflows"}];
+		const {evidence} = runAssembler(state);
+		expect(evidence.safeFailures).toEqual(state.safeFailures);
+		expect(evidence.evidenceFinalizerImageId).toBe(state.binding.image_id);
+		expect(evidence.images.recoveryOperations).toBe(state.binding.image_id);
+		expect(validate(evidence).safeFailures).toEqual(state.safeFailures);
+	});
+
+	it("marks a check false, and the validator refuses it, when its proving phase was not recorded as passing", () => {
+		const cases = [
+			["playwright=passed", "playwright=failed", ["authenticatedSession", "authorizationDenial", "campaignReadWrite", "characterReadWrite", "crossCharacterEffect", "inventoryInteraction"]],
+			["rollback=ok", "rollback=failed", ["authenticatedSession", "authorizationDenial", "campaignReadWrite", "characterReadWrite", "inventoryInteraction", "returnToExactRelease"]],
+			["validate=ok", "validate=failed", ["readiness", "structural"]],
+			["cleanup=ok", "cleanup=failed", ["cleanup", "testServicesStopped"]],
+		];
+		for (const [from, to, expected] of cases) {
+			const state = getDrillState();
+			state.phases = state.phases.map(phase => (phase === from ? to : phase));
+			const result = runAssembler(state);
+			expect(result.status).toBe(0);
+			expect({to, unmet: JSON.parse(result.stdout).checksNotPassed}).toEqual({to, unmet: expected});
+			expect(() => validate(result.evidence)).toThrow(/Required restore check did not pass|Restore validation did not use the exact release images/);
+		}
+		for (const flag of ["TEST_SERVICES_STOPPED", "PROD_UNCHANGED", "CREDENTIALS_REMOVED"]) {
+			const state = getDrillState();
+			state.vars[flag] = "false";
+			const result = runAssembler(state);
+			expect(JSON.parse(result.stdout).checksNotPassed).toHaveLength(1);
+			expect(() => validate(result.evidence)).toThrow(/Required restore check did not pass/);
+		}
+		const state = getDrillState();
+		state.vars.TEST_IMAGE_SOURCE_SHA = "b".repeat(40);
+		const harness = runAssembler(state);
+		expect(harness.evidence.authHarnessUnmodified).toBe(false);
+		expect(() => validate(harness.evidence)).toThrow(/Test harness does not match the released source/);
+	});
+
+	it("produces evidence the validator refuses when recorded timestamps or baselines are out of order", () => {
+		const reorder = getDrillState();
+		reorder.vars.TEST_SERVICES_STOPPED_AT = "2026-10-15T10:14:00.000Z";
+		expect(() => validate(runAssembler(reorder).evidence)).toThrow("Restore drill phase timestamps are not in order.");
+
+		const lateBaseline = getDrillState();
+		lateBaseline.before = {...lateBaseline.before, capturedAt: "2026-10-15T10:07:00.000Z"};
+		expect(() => validate(runAssembler(lateBaseline).evidence)).toThrow(/before restore snapshot was captured after finalization|Pre-fixture baseline was captured after test fixtures started/);
+
+		const earlyAfter = getDrillState();
+		earlyAfter.after = {...earlyAfter.after, capturedAt: "2026-10-15T10:20:00.000Z"};
+		expect(() => validate(runAssembler(earlyAfter).evidence)).toThrow("after restore snapshot was captured out of order.");
+	});
+
+	it("stops without writing on identity drift between the drill, registry, baselines and driver", () => {
+		const cases = [
+			[state => { state.binding.image_id = `sha256:${"f".repeat(64)}`; }, "the recovery-driver binding is not the driver this drill used"],
+			[state => { state.vars.RECOVERY_DRIVER_SHA = "f".repeat(40); }, "the recovery-driver binding is not the driver this drill used"],
+			[state => { state.registryText += " "; }, "the target registry differs from the one this drill's preflight resolved"],
+			[state => { state.vars.BFF_IMAGE = `sha256:${"3".repeat(64)}`; }, "drill BFF/static images are not the target's reviewed pins"],
+			[state => { state.before = {...state.before, migrationLedgerSha256: "0".repeat(64)}; }, "baseline-before does not match the target's protocol/migrations/ledger"],
+			[state => { state.after = {...state.after, appliedMigrationVersions: MIGRATION_VERSIONS_0014.slice(0, 13)}; }, "baseline-after does not match the target's protocol/migrations/ledger"],
+			[state => { state.after = undefined; }, "baseline-after.json is missing (run baseline-after)"],
+			[state => { state.before = {...state.before, extra: true}; }, "baseline-before.json is not a restore-drill-baseline.mjs snapshot"],
+			[state => { state.vars.DRILL_SOURCE_SHA = "b".repeat(40); }, "drill source SHA is not the target's release source"],
+			[state => { delete state.vars.DRILL_OPERATOR; }, "drill state has no DRILL_OPERATOR"],
+			[state => { state.safeFailures = [{phase: "workflows", code: "WORKFLOW_FAILED"}]; }, "safe-failures contains a malformed record"],
+			[state => {
+				state.registryText = getPinnedRegistryText({bff: null, static: null});
+				state.vars.TARGET_REGISTRY_SHA256 = crypto.createHash("sha256").update(state.registryText).digest("hex");
+			}, `restore drill target ${R15_2_TAG} has no reviewed bffImageId pin`],
+			[state => {
+				state.registryText = fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8");
+				state.vars.TARGET_REGISTRY_SHA256 = crypto.createHash("sha256").update(state.registryText).digest("hex");
+			}, "drill BFF/static images are not the target's reviewed pins"],
+		];
+		for (const [mutate, message] of cases) {
+			const state = getDrillState();
+			mutate(state);
+			const result = runAssembler(state);
+			expect({message, stderr: result.stderr.trim()}).toEqual({message, stderr: `restore evidence assembly failed: ${message}`});
+			expect(result.status).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(result.bytes).toBeNull();
+		}
 	});
 });
