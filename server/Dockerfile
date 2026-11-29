@@ -75,6 +75,7 @@ COPY --chown=hub:hub js/hub/hub-content-policy.js ./js/hub/hub-content-policy.js
 COPY --chown=hub:hub js/hub/hub-brew-summary.js ./js/hub/hub-brew-summary.js
 COPY --chown=hub:hub js/hub/hub-campaign-rule-evaluator.js ./js/hub/hub-campaign-rule-evaluator.js
 COPY --chown=hub:hub js/hub/hub-character-view.js ./js/hub/hub-character-view.js
+COPY --chown=hub:hub js/hub/hub-effect-groups.js ./js/hub/hub-effect-groups.js
 COPY --chown=hub:hub js/hub/hub-effect-presentation.js ./js/hub/hub-effect-presentation.js
 COPY --chown=hub:hub js/hub/hub-healing-word-spells.js ./js/hub/hub-healing-word-spells.js
 COPY --chown=hub:hub js/hub/hub-lay-on-hands.js ./js/hub/hub-lay-on-hands.js

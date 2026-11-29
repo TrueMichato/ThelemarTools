@@ -854,6 +854,16 @@ A `Set<string>` of conditional modifier IDs (from `_buildConditionalModId`) that
 
 `getAdvantageState(type, opts)` and `getModifierBonus(type, opts)` forward `opts` unchanged.
 
+This is a **per-roll** opt-in contract, not a prose evaluator for every stored modifier. The cached totals in
+`customModifiers` retain their legacy enabled-only folding for static projections outside the d20 roll families,
+including AC, HP, speed, ability scores, spell DC, proficiency bonus, and carrying capacity. In particular,
+enabled conditional AC modifiers stay in Sheet AC so the NPC exporter can print the primary AC and its lower
+condition-negated alternate. Conditional numeric entries whose parsed base type belongs to the production d20
+query vocabulary (`attack`, `save`, `check`, `skill`, `initiative`, `deathSave`, `concentration`, or `d20:all`)
+are excluded from those cached totals; only an explicit roll-time selection can apply them. Other
+`aggregateModifiers` consumers remain default-off unless they explicitly opt in, and this compatibility boundary
+does not add Hub v2 support for conditional non-roll modifiers.
+
 ### Registration vocabulary vs. query vocabulary
 
 A modifier is **registered** with one string (`modType`) and **read** with another (the roll type a caller passes). These are different vocabularies, and `getModifiersForType` is the only thing that connects them:

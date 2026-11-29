@@ -18,6 +18,7 @@ server/**/.env*
 !js/hub/hub-json-patch.js
 !js/hub/hub-carry-authority.js
 !js/hub/hub-carry-contract.js
+!js/hub/hub-effect-groups.js
 !js/hub/hub-effect-presentation.js
 !js/hub/hub-healing-word-spells.js
 !js/hub/hub-lay-on-hands.js

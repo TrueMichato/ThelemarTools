@@ -217,6 +217,32 @@ describe("provider-label disclosure HTTP contract", () => {
 		}).toEqual(before);
 	});
 
+	it.each(["6", "7"])("projects provider-label consent context, roster, and consent writes on protocol %s", async protocolVersion => {
+		const contextResponse = await app.inject({
+			method: "GET",
+			url: `/api/campaigns/${campaignId}/context`,
+			headers: getHeaders(crypto.randomUUID(), protocolVersion),
+		});
+		expect(contextResponse.statusCode).toBe(200);
+		const consentContext = contextResponse.json().context.membership.providerLabelsConsentContext;
+		expect(consentContext).toEqual(expect.any(String));
+		const snapshot = await app.inject({
+			method: "GET",
+			url: `/api/campaigns/${campaignId}/snapshot`,
+			headers: getHeaders(crypto.randomUUID(), protocolVersion),
+		});
+		expect(snapshot.statusCode).toBe(200);
+		expect(snapshot.json().snapshot).toHaveProperty("members");
+		const consent = await app.inject({
+			method: "PUT",
+			url: `/api/campaigns/${campaignId}/provider-label-consent`,
+			headers: getHeaders(crypto.randomUUID(), protocolVersion),
+			payload: {enabled: true, consentContext},
+		});
+		expect(consent.statusCode).toBe(200);
+		expect((await store.pGetCampaignContext({accountId: owner.id, campaignId})).membership.providerLabelsShared).toBe(true);
+	});
+
 	it("keeps exact retries historical and returns no provider or consent state", async () => {
 		const contextResponse = await app.inject({
 			method: "GET",

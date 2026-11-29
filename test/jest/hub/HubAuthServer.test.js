@@ -68,8 +68,8 @@ describe("Hub durable GitHub registry flow", () => {
 	it("advertises only bounded registry capability metadata", async () => {
 		const response = await app.inject({method: "GET", url: "/api/meta"});
 		expect(response.json()).toEqual(expect.objectContaining({
-			protocolVersion: "6",
-			capabilities: ["character.roll_history.v1", "item_award.party_stash.v1", "auth.provider_registry.v1", "campaign.active_context.v1"],
+			protocolVersion: "7",
+			capabilities: ["character.roll_history.v1", "item_award.party_stash.v1", "character.named_modifier_actions.v2", "auth.provider_registry.v1", "campaign.active_context.v1"],
 			itemAwardTargets: {version: 1, kinds: ["characters", "party_inventory"]},
 			authProviders: [{
 				slug: "github",

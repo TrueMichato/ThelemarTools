@@ -1093,14 +1093,30 @@ write_recovery_mode () {
 	return 0
 }
 
+# Each protocol with a reviewed qualified-fallback contract names what its qualification must prove.
+# Protocol 7 (ADR 0023) additionally needs a fallback that reads persisted v2 named-modifier history;
+# a protocol-6 fallback can never qualify it. Unknown protocols fail closed.
+recovery_fallback_requirement () {
+	case "$1" in
+		6) printf '%s\n' "a successful exact-binary HW/LoH-aware fallback qualification is required before protocol-6 promotion" ;;
+		7) printf '%s\n' "a successful exact-binary HW/LoH- and named-modifier-v2-aware protocol-7 fallback qualification is required before protocol-7 promotion" ;;
+		*) return 1 ;;
+	esac
+}
+
 validate_recovery_fallback () {
 	if [[ "$SIMULATE" == "1" ]]; then
 		RECOVERY_REQUIRED="${HUB_RELEASE_TEST_RECOVERY_REQUIRED:-false}"
 		[[ "$RECOVERY_REQUIRED" == "true" || "$RECOVERY_REQUIRED" == "false" ]] \
 			|| fail "invalid simulated recovery requirement"
 		if [[ "$RECOVERY_REQUIRED" == "true" ]]; then
+			local simulated_protocol="${HUB_RELEASE_TEST_TARGET_PROTOCOL:-6}"
+			recovery_fallback_requirement "$simulated_protocol" >/dev/null \
+				|| fail "protocol ${simulated_protocol} requires a newly qualified full-workflow fallback"
 			[[ "${HUB_RELEASE_TEST_RECOVERY_QUALIFIED:-false}" == "true" ]] \
-				|| fail "simulated protocol-6 release lacks an independently qualified full-workflow fallback"
+				|| fail "simulated protocol-${simulated_protocol} release lacks an independently qualified full-workflow fallback"
+			[[ "${HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL:-$simulated_protocol}" == "$simulated_protocol" ]] \
+				|| fail "simulated protocol-${simulated_protocol} release has only a fallback qualified for another protocol"
 			record recovery_fallback_required true
 			record recovery_fallback_qualification_sha256 simulated
 		fi
@@ -1120,10 +1136,11 @@ validate_recovery_fallback () {
 			|| fail "an active full-workflow fallback requires an A7-compatible forward release"
 		return 0
 	fi
-	if [[ "$target_protocol" != "6" ]]; then
+	local requirement
+	requirement="$(recovery_fallback_requirement "$target_protocol")" || {
 		fail "protocol ${target_protocol} requires a newly qualified full-workflow fallback"
 		return 1
-	fi
+	}
 	RECOVERY_REQUIRED="true"
 
 	local recovery_dir="${HOME}/.local/state/thelemar-hub/recovery"
@@ -1141,7 +1158,7 @@ validate_recovery_fallback () {
 		--protocol "$target_protocol" \
 		--source-migration "$source_migration" \
 		--migration "$target_migration" >"$binding" \
-		|| fail "a successful exact-binary HW/LoH-aware fallback qualification is required before protocol-6 promotion"
+		|| fail "$requirement"
 
 	read_recovery_binding "$binding"
 	local remote_fallback_pair

@@ -1,5 +1,6 @@
 import {expect, type Locator, type Page, type Request, type Route, type WebSocketRoute} from "@playwright/test";
 import {allowHubConsoleErrors, hubNetworkFailure, hubResourceFailure, watchHubConsoleErrors} from "../hub/consoleErrorGate";
+import {HUB_PROTOCOL_VERSION} from "../../../js/hub/hub-capabilities.js";
 import {waitForToolsLoaded} from "../utils/waitHelpers";
 import {BuilderWizardPage} from "./BuilderWizardPage";
 
@@ -178,6 +179,15 @@ function pWaitForRequestSettled (page: Page, request: Request): Promise<void> {
 export class HubCampaignPage {
 	readonly page: Page;
 	readonly _characterLeases = new Map<string, {epoch: number; expiresAt: string}>();
+	private _deferredCharacterPatchResponse: {
+		matcher: (url: URL) => boolean;
+		handler: (route: Route) => Promise<void>;
+		release: () => void;
+		completed: Promise<void>;
+		started: boolean;
+		committed: boolean;
+		responseOk: boolean;
+	} | null = null;
 
 	constructor (page: Page) {
 		this.page = page;
@@ -1650,6 +1660,294 @@ export class HubCampaignPage {
 		return response.json();
 	}
 
+	async submitNamedModifierAction ({
+		campaignId,
+		action,
+		targetCharacterName,
+		modifierId,
+		modifier,
+	}: {
+		campaignId: string;
+		action: "add" | "update" | "remove";
+		targetCharacterName: string;
+		modifierId?: string;
+		modifier?: Partial<{
+			name: string;
+			type: string;
+			value: number;
+			note: string;
+			conditional: string;
+			duration: string;
+			enabled: boolean;
+			advantage: boolean;
+			disadvantage: boolean;
+			perLevel: boolean;
+			proficiencyBonus: boolean;
+			halfProficiency: boolean;
+		}>;
+	}): Promise<any> {
+		await this.prepareNamedModifierAction({campaignId, action, targetCharacterName, modifierId, modifier});
+		return this.submitPreparedNamedModifierAction({campaignId, action});
+	}
+
+	async prepareNamedModifierAction ({
+		campaignId,
+		action,
+		targetCharacterName,
+		modifierId,
+		modifier,
+	}: {
+		campaignId: string;
+		action: "add" | "update" | "remove";
+		targetCharacterName: string;
+		modifierId?: string;
+		modifier?: Partial<{
+			name: string;
+			type: string;
+			value: number;
+			note: string;
+			conditional: string;
+			duration: string;
+			enabled: boolean;
+			advantage: boolean;
+			disadvantage: boolean;
+			perLevel: boolean;
+			proficiencyBonus: boolean;
+			halfProficiency: boolean;
+		}>;
+	}): Promise<void> {
+		const actionType = `named_modifier_${action}`;
+		await this.gotoCampaign(campaignId);
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
+		const workbench = this.page.locator("#campaign-workbench");
+		if (!await workbench.evaluate(element => (element as HTMLDetailsElement).open)) {
+			await workbench.locator(":scope > summary").click();
+		}
+
+		const typeSelect = this.page.locator("#campaign-action-type");
+		const actionOption = typeSelect.locator(`option[value="${actionType}"]`);
+		await expect(actionOption).not.toHaveAttribute("hidden");
+		await expect(actionOption).toBeEnabled();
+		await typeSelect.selectOption(actionType);
+		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
+
+		if (action === "update" || action === "remove") {
+			if (!modifierId) throw new Error("A modifier ID is required for update and remove actions.");
+			const modifierTarget = this.page.locator("#campaign-action-modifier-target");
+			await expect(modifierTarget.locator(`option[value="${modifierId}"]`)).toHaveCount(1);
+			await modifierTarget.selectOption(modifierId);
+		}
+
+		if (action !== "remove") {
+			const textFields = [
+				["name", "#campaign-action-modifier-name"],
+				["type", "#campaign-action-modifier-type"],
+				["value", "#campaign-action-modifier-value"],
+				["note", "#campaign-action-modifier-note"],
+				["conditional", "#campaign-action-modifier-conditional"],
+				["duration", "#campaign-action-modifier-duration"],
+			] as const;
+			for (const [field, selector] of textFields) {
+				const value = modifier?.[field];
+				if (value !== undefined) await this.page.locator(selector).fill(`${value}`);
+			}
+			const checkboxes = [
+				["enabled", "#campaign-action-modifier-enabled"],
+				["advantage", "#campaign-action-modifier-advantage"],
+				["disadvantage", "#campaign-action-modifier-disadvantage"],
+				["perLevel", "#campaign-action-modifier-per-level"],
+				["proficiencyBonus", "#campaign-action-modifier-proficiency"],
+				["halfProficiency", "#campaign-action-modifier-half-proficiency"],
+			] as const;
+			for (const [field, selector] of checkboxes) {
+				const value = modifier?.[field];
+				if (value === undefined) continue;
+				const checkbox = this.page.locator(selector);
+				if (value) await checkbox.check();
+				else await checkbox.uncheck();
+			}
+		}
+	}
+
+	async submitPreparedNamedModifierAction ({
+		campaignId,
+		action,
+	}: {
+		campaignId: string;
+		action: "add" | "update" | "remove";
+	}): Promise<any> {
+		const responsePromise = this.page.waitForResponse(response =>
+			response.request().method() === "POST"
+			&& new URL(response.url()).pathname === `/api/campaigns/${encodeURIComponent(campaignId)}/actions`,
+		);
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		const response = await responsePromise;
+		const responseText = await response.text();
+		expect(response.ok(), `Named modifier ${action} failed with HTTP ${response.status()}: ${responseText}`).toBe(true);
+		const result = JSON.parse(responseText);
+		const statusMessage = result?.operation?.changed === false
+			? "Effect recorded; the character was already in that state."
+			: ({
+				add: "Effect applied.",
+				update: "Custom modifier updated.",
+				remove: "Custom modifier removed.",
+			}[action]);
+		await expect(this.page.locator("#campaign-action-form-status")).toHaveText(statusMessage);
+		return result;
+	}
+
+	private async prepareCampaignAction ({
+		campaignId,
+		actionType,
+		targetCharacterName,
+	}: {
+		campaignId: string;
+		actionType: string;
+		targetCharacterName: string;
+	}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
+		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
+		const typeSelect = this.page.locator("#campaign-action-type");
+		const actionOption = typeSelect.locator(`option[value="${actionType}"]`);
+		await expect(actionOption).not.toHaveAttribute("hidden");
+		await expect(actionOption).toBeEnabled();
+		await typeSelect.selectOption(actionType);
+		// Re-select after the type change so the target-dependent options (active effect groups) refresh for it.
+		await this.page.locator("#campaign-action-target").selectOption({label: targetCharacterName});
+	}
+
+	private async submitPreparedCampaignAction ({
+		campaignId,
+		label,
+		statusMessage,
+	}: {
+		campaignId: string;
+		label: string;
+		statusMessage: string;
+	}): Promise<any> {
+		const responsePromise = this.page.waitForResponse(response =>
+			response.request().method() === "POST"
+			&& new URL(response.url()).pathname === `/api/campaigns/${encodeURIComponent(campaignId)}/actions`,
+		);
+		await this.page.locator("#campaign-action-form button[type='submit']").click();
+		const response = await responsePromise;
+		const responseText = await response.text();
+		expect(response.ok(), `${label} failed with HTTP ${response.status()}: ${responseText}`).toBe(true);
+		const result = JSON.parse(responseText);
+		await expect(this.page.locator("#campaign-action-form-status")).toHaveText(
+			result?.operation?.changed === false
+				? "Effect recorded; the character was already in that state."
+				: statusMessage,
+		);
+		return result;
+	}
+
+	/** Apply or remove a curated effect group (ADR 0023) through the DM workbench; `groupKey` is the server key. */
+	async submitEffectGroupAction ({
+		campaignId,
+		action,
+		targetCharacterName,
+		groupKey,
+		castLevel,
+	}: {
+		campaignId: string;
+		action: "apply" | "remove";
+		targetCharacterName: string;
+		groupKey: string;
+		castLevel?: number;
+	}): Promise<any> {
+		await this.prepareCampaignAction({campaignId, actionType: `effect_group_${action}`, targetCharacterName});
+		const groupSelect = this.page.locator("#campaign-action-effect-group");
+		await expect(groupSelect.locator(`option[value="${groupKey}"]`)).toHaveCount(1, {timeout: 30_000});
+		await groupSelect.selectOption(groupKey);
+		const castLevelSelect = this.page.locator("#campaign-action-effect-group-cast-level");
+		if (castLevel != null) {
+			await expect(castLevelSelect).toBeEnabled();
+			await castLevelSelect.selectOption(`${castLevel}`);
+		} else {
+			await expect(castLevelSelect).toBeDisabled();
+		}
+		return this.submitPreparedCampaignAction({
+			campaignId,
+			label: `Effect group ${action}`,
+			statusMessage: action === "apply" ? "Effect applied." : "Curated effect removed.",
+		});
+	}
+
+	async grantTemporaryHitPoints ({
+		campaignId,
+		targetCharacterName,
+		amount,
+	}: {
+		campaignId: string;
+		targetCharacterName: string;
+		amount: number;
+	}): Promise<any> {
+		await this.prepareCampaignAction({campaignId, actionType: "hp_temp_grant", targetCharacterName});
+		await this.page.locator("#campaign-action-value").fill(`${amount}`);
+		return this.submitPreparedCampaignAction({
+			campaignId,
+			label: "Temporary hit point grant",
+			statusMessage: "Temporary hit points granted.",
+		});
+	}
+
+	async deferNextCharacterPatchResponse (characterId: string): Promise<void> {
+		if (this._deferredCharacterPatchResponse) throw new Error("A character PATCH response is already deferred.");
+		const matcher = (url: URL) => url.pathname === `/api/characters/${encodeURIComponent(characterId)}`;
+		let release!: () => void;
+		const releaseGate = new Promise<void>(resolve => release = resolve);
+		let markCompleted!: () => void;
+		const completed = new Promise<void>(resolve => markCompleted = resolve);
+		let started = false;
+		let committed = false;
+		let responseOk = false;
+		let intercepted = false;
+		const handler = async (route: Route): Promise<void> => {
+			if (route.request().method() !== "PATCH" || intercepted) return route.continue();
+			intercepted = true;
+			started = true;
+			try {
+				const response = await route.fetch();
+				committed = true;
+				responseOk = response.ok();
+				await releaseGate;
+				await route.fulfill({response});
+			} finally {
+				markCompleted();
+			}
+		};
+		const deferred = {
+			matcher,
+			handler,
+			release,
+			completed,
+			get started () { return started; },
+			get committed () { return committed; },
+			get responseOk () { return responseOk; },
+		};
+		this._deferredCharacterPatchResponse = deferred;
+		await this.page.route(matcher, deferred.handler);
+	}
+
+	async waitForDeferredCharacterPatchCommit (): Promise<void> {
+		const deferred = this._deferredCharacterPatchResponse;
+		if (!deferred) throw new Error("No character PATCH response is deferred.");
+		await expect.poll(() => deferred.committed, {timeout: 30_000}).toBe(true);
+		expect(deferred.responseOk, "The held owner PATCH must have committed successfully.").toBe(true);
+	}
+
+	async releaseDeferredCharacterPatchResponse (): Promise<void> {
+		const deferred = this._deferredCharacterPatchResponse;
+		if (!deferred) throw new Error("No character PATCH response is deferred.");
+		deferred.release();
+		if (deferred.started) await deferred.completed;
+		await this.page.unroute(deferred.matcher, deferred.handler);
+		this._deferredCharacterPatchResponse = null;
+	}
+
 	async copyLocalCharacterFromSheet ({campaignId, name}: {campaignId: string; name: string}): Promise<any> {
 		const localId = `local-${crypto.randomUUID()}`;
 		const localCharacter = {
@@ -2522,12 +2820,15 @@ export class HubCampaignPage {
 		await this.page.setViewportSize({width: 1280, height: 720});
 	}
 
-	/** The raw ADR 0011 authorization envelope for a character. */
+	/**
+	 * The raw ADR 0011 authorization envelope for a character, read at the current client protocol: ADR 0023
+	 * answers an older-protocol owner/DM read of a document with named-modifier v2 history with 426.
+	 */
 	async getCharacterProjection (characterId: string): Promise<any> {
 		const response = await this.page.request.get(`/api/characters/${encodeURIComponent(characterId)}`, {
-			headers: {"x-hub-protocol-version": "3"},
+			headers: {"x-hub-protocol-version": HUB_PROTOCOL_VERSION},
 		});
-		expect(response.ok()).toBe(true);
+		expect(response.ok(), `Character read failed with HTTP ${response.status()}: ${await response.text()}`).toBe(true);
 		return (await response.json()).projection;
 	}
 

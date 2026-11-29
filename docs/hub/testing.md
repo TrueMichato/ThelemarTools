@@ -968,6 +968,18 @@ retrying the mutation. Transient refresh failures preserve committed success; st
 `scripts/test-hub-semantic-operation-mutations.mjs` plants twenty defects at the real role, write/event ordering,
 idempotency, invalidation, coverage, document-track, post-await fence, and duplicate-delivery call sites. The
 gate must demonstrate that every mutant is killed before the unmodified result is accepted.
+ADR 0023 named-modifier v2 adds six controls to the same gate: skipping the current-role recheck before an
+exact-command replay, exposing v2 named-modifier events to peers, widening the closed modifier-type allowlist,
+dropping the unknown-field rejection, editing a feature-backed modifier, and admitting v2 named modifiers on
+protocol 6. The existing fresh-write role control is pinned to its original call site because the replay recheck
+duplicates its guard text. The multi-target `protocol-5-admitted` control now targets the shared protocol-6/7
+predicate. The effect-group amendment adds seven controls: accepting client-authored group contents, removing
+only one linked member, allowing individual edits of a linked member, letting a version-1 marker removal orphan
+linked members, narrowing the protocol-7 predicate back to `named_modifier.*`, and skipping the DM/co-DM role
+on a fresh write or an exact-command replay of an effect group. The spell and temporary hit-point slice adds
+seven more: stacking temporary hit points instead of keeping the larger pool, dropping the 200 upper bound,
+admitting a direct player grant, exempting `hp.temp_grant` from the protocol-7 predicate, accepting Aid below
+spell level 2, not raising current hit points with Aid, and skipping the derived-maximum-HP guard.
 
 Wave A3 server authority is covered by `HubMultiTargetOperations.test.js`,
 `HubMultiTargetOperationsPostgres.test.js`, migration/role/rollback suites, route/WebSocket protocol tests, and

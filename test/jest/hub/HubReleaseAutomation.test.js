@@ -5,6 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
+import {
+	NAMED_MODIFIER_OPERATION_KINDS,
+	makeProtocol7RecoveryContract,
+	makeRecoveryContract,
+	writeQualifiedFallback,
+	writeRecoverySourceDeclarations,
+} from "./release-recovery-fixtures.js";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
 const releaseScript = path.join(repoRoot, "deploy/hub/release.sh");
@@ -52,6 +59,9 @@ function getReleaseTreeDescriptor (root = repoRoot) {
 		migration0015Sql: migrationFiles.includes("0015_member_provider_disclosure_consent.sql")
 			? fs.readFileSync(path.join(migrationDirectory, "0015_member_provider_disclosure_consent.sql"), "utf8")
 			: "",
+		migration0016Sql: migrationFiles.includes("0016_named_modifier_semantic_operations.sql")
+			? fs.readFileSync(path.join(migrationDirectory, "0016_named_modifier_semantic_operations.sql"), "utf8")
+			: "",
 		releaseSource: fs.readFileSync(path.join(root, "deploy/hub/release.sh"), "utf8"),
 	};
 }
@@ -68,11 +78,11 @@ function classifyReleaseTreeProfile (descriptor) {
 
 	const mPolicyVersions = Object.keys(descriptor.migrationPolicy?.migrations || {}).sort();
 	const getContiguousVersions = length => Array.from({length}, (_unused, index) => `${index + 1}`.padStart(4, "0"));
-	const isProtocol6Tree = ({requiredMigrationVersion, length}) => {
+	const isMultiTargetTree = ({protocolVersion = "6", requiredMigrationVersion, length}) => {
 		const versions = getContiguousVersions(length);
 		const migration0011Policy = descriptor.migrationPolicy?.migrations?.["0011"];
 		const migration0014Policy = descriptor.migrationPolicy?.migrations?.["0014"];
-		return descriptor.protocolVersion === "6"
+		return descriptor.protocolVersion === protocolVersion
 			&& descriptor.requiredMigrationVersion === requiredMigrationVersion
 			&& JSON.stringify(descriptor.migrationVersions) === JSON.stringify(versions)
 			&& JSON.stringify(mPolicyVersions) === JSON.stringify(versions)
@@ -89,19 +99,31 @@ function classifyReleaseTreeProfile (descriptor) {
 			&& /rollback-marker-check/.test(descriptor.releaseSource)
 			&& /USAGE_MARKER_PRESENT/.test(descriptor.releaseSource);
 	};
-	if (isProtocol6Tree({requiredMigrationVersion: "0014", length: 14})) return "M";
+	if (isMultiTargetTree({requiredMigrationVersion: "0014", length: 14})) return "M";
 
 	// ADR 0022 adds 0015 on the same protocol: a distinct exact profile whose provider-label consent
 	// expansion is declared incompatible with the predecessor app, so it needs a maintenance window.
 	const migration0015Policy = descriptor.migrationPolicy?.migrations?.["0015"];
-	if (
-		isProtocol6Tree({requiredMigrationVersion: "0015", length: 15})
-		&& migration0015Policy?.phase === "expand"
+	const hasMigration0015Expansion = () => migration0015Policy?.phase === "expand"
 		&& migration0015Policy.previousAppCompatible === false
 		&& /provider-label consent/i.test(migration0015Policy.notes || "")
 		&& /ADD COLUMN provider_labels_shared BOOLEAN NOT NULL DEFAULT FALSE/.test(descriptor.migration0015Sql || "")
-		&& /CREATE TRIGGER memberships_reset_provider_label_sharing_on_status_change/.test(descriptor.migration0015Sql || "")
-	) return "M+0015";
+		&& /CREATE TRIGGER memberships_reset_provider_label_sharing_on_status_change/.test(descriptor.migration0015Sql || "");
+	if (isMultiTargetTree({requiredMigrationVersion: "0015", length: 15}) && hasMigration0015Expansion()) return "M+0015";
+
+	// ADR 0023 moves to protocol 7 with 0016's v2 named-modifier constraint. Recognition keys on stable
+	// markers (constraint names, policy flags, the protocol-7 release gate), not the full closed-kind SQL.
+	const migration0016Policy = descriptor.migrationPolicy?.migrations?.["0016"];
+	if (
+		isMultiTargetTree({protocolVersion: "7", requiredMigrationVersion: "0016", length: 16})
+		&& hasMigration0015Expansion()
+		&& migration0016Policy?.phase === "expand"
+		&& migration0016Policy.previousAppCompatible === false
+		&& /semantic operation version constraint/i.test(migration0016Policy.notes || "")
+		&& /DROP CONSTRAINT semantic_operations_version_check\b/.test(descriptor.migration0016Sql || "")
+		&& /ADD CONSTRAINT semantic_operations_version_contract_check\b/.test(descriptor.migration0016Sql || "")
+		&& /named-modifier-v2-aware protocol-7 fallback/.test(descriptor.releaseSource)
+	) return "M+0015+0016/p7";
 
 	return null;
 }
@@ -236,6 +258,8 @@ function runSimulation ({
 	previousMigrationVersion = "0010",
 	recoveryRequired = false,
 	recoveryQualified = false,
+	targetProtocol,
+	recoveryQualifiedProtocol,
 	recoveryCompatible = false,
 	recoveryPreflightFailure = false,
 	recoveryFailureAfterStart = false,
@@ -257,6 +281,8 @@ function runSimulation ({
 		HUB_RELEASE_TEST_PREVIOUS_MIGRATION_VERSION: previousMigrationVersion,
 		HUB_RELEASE_TEST_RECOVERY_REQUIRED: `${recoveryRequired}`,
 		HUB_RELEASE_TEST_RECOVERY_QUALIFIED: `${recoveryQualified}`,
+		...(targetProtocol == null ? {} : {HUB_RELEASE_TEST_TARGET_PROTOCOL: targetProtocol}),
+		...(recoveryQualifiedProtocol == null ? {} : {HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL: recoveryQualifiedProtocol}),
 		HUB_RELEASE_TEST_RECOVERY_COMPATIBLE: `${recoveryCompatible}`,
 		HUB_RELEASE_TEST_RECOVERY_PREFLIGHT_FAILURE: `${recoveryPreflightFailure}`,
 		HUB_RELEASE_TEST_RECOVERY_FAILURE_AFTER_START: `${recoveryFailureAfterStart}`,
@@ -495,6 +521,92 @@ function runFallbackStartFailureInDir (dir, {quiesceFallback = false, failImageT
 		evidence: fs.existsSync(evidencePath) ? JSON.parse(fs.readFileSync(evidencePath, "utf8")) : null,
 		recoveryStateDir: stateDir,
 	};
+}
+
+/**
+ * Runs the real (non-simulated) validate_recovery_fallback against a disposable repository whose fallback
+ * tag and candidate declare the given protocols, with the real helper and an on-disk qualified manifest.
+ * Only the origin and Docker lookups are stubbed, so every protocol decision is the production gate's.
+ */
+function runRecoveryFallbackGate ({
+	candidateProtocol,
+	candidateMigration,
+	candidateKinds = NAMED_MODIFIER_OPERATION_KINDS,
+	fallback,
+}) {
+	const dir = makeTempDir();
+	try {
+		const repo = path.join(dir, "repo");
+		fs.mkdirSync(repo);
+		const git = args => {
+			const result = runGit(args, {cwd: repo, encoding: "utf8"});
+			if (result.status !== 0) throw new Error(result.stderr || `git ${args[0]} failed`);
+			return result.stdout.trim();
+		};
+		git(["init", "-q"]);
+		git(["config", "user.name", "Recovery Gate Test"]);
+		git(["config", "user.email", "recovery-gate@example.invalid"]);
+		const fallbackProtocol = fallback?.protocol ?? candidateProtocol;
+		const fallbackMigration = fallback?.migration ?? candidateMigration;
+		writeRecoverySourceDeclarations(repo, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallback?.kinds});
+		git(["add", "-A"]);
+		git(["commit", "-q", "-m", "qualified fallback source"]);
+		const source = {sha: git(["rev-parse", "HEAD"]), treeSha: git(["rev-parse", "HEAD^{tree}"]), tagName: "hub-fallback-gate"};
+		git(["tag", "-a", source.tagName, "-m", "qualified fallback"]);
+		source.tagObjectSha = git(["rev-parse", `refs/tags/${source.tagName}`]);
+		writeRecoverySourceDeclarations(repo, {protocol: candidateProtocol, migration: candidateMigration, operationKinds: candidateKinds});
+		fs.writeFileSync(path.join(repo, "candidate-marker"), "candidate\n");
+		git(["add", "-A"]);
+		git(["commit", "-q", "-m", "candidate"]);
+		const candidateSha = git(["rev-parse", "HEAD"]);
+		git(["update-ref", "refs/remotes/origin/multiplayer-hub", candidateSha]);
+
+		const recoveryDir = path.join(dir, "home/.local/state/thelemar-hub/recovery");
+		if (fallback) {
+			writeQualifiedFallback({
+				manifestPath: path.join(recoveryDir, "qualified-fallback.json"),
+				evidencePath: path.join(recoveryDir, "qualified-fallback-evidence.json"),
+				source,
+				protocol: fallbackProtocol,
+				migration: fallbackMigration,
+				schemaCompatibleThrough: fallback.schemaCompatibleThrough ?? candidateMigration,
+				contract: fallback.contract,
+			});
+		}
+		const releaseDir = path.join(dir, "release");
+		fs.mkdirSync(releaseDir);
+		const statePath = path.join(releaseDir, "state.tsv");
+		const script = [
+			`source ${JSON.stringify(releaseScript)}`,
+			`ROOT=${JSON.stringify(repo)}`,
+			`HOME=${JSON.stringify(path.join(dir, "home"))}`,
+			`HELPER=${JSON.stringify(helper)}`,
+			`RELEASE_DIR=${JSON.stringify(releaseDir)}`,
+			`STATE_FILE=${JSON.stringify(statePath)}`,
+			`TRACE_FILE=${JSON.stringify(path.join(releaseDir, "phases.log"))}`,
+			"SIMULATE=\"0\"",
+			`TARGET_SHA=${JSON.stringify(candidateSha)}`,
+			`FIXTURE_SOURCE_SHA=${JSON.stringify(source.sha)}`,
+			`FIXTURE_TAG_OBJECT_SHA=${JSON.stringify(source.tagObjectSha)}`,
+			"resolve_remote_tag () { printf '%s\\t%s\\n' \"$FIXTURE_TAG_OBJECT_SHA\" \"$FIXTURE_SOURCE_SHA\"; }",
+			"docker () {",
+			"  [[ \"$1 $2\" == 'image inspect' ]] || return 99",
+			"  case \"$*\" in",
+			"    *image.revision*) printf '%s\\n' \"$FIXTURE_SOURCE_SHA\" ;;",
+			"    *image.source*) printf 'https://github.com/%s\\n' \"$EXPECTED_REPOSITORY\" ;;",
+			"  esac",
+			"}",
+			"validate_recovery_fallback",
+			"printf 'gate-passed\\n'",
+		].join("\n");
+		const result = spawnSync("bash", ["-c", script], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+		return {
+			...result,
+			state: fs.existsSync(statePath) ? fs.readFileSync(statePath, "utf8") : "",
+		};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
 }
 
 describe("Campaign Hub deliberate release automation", () => {
@@ -1072,7 +1184,7 @@ describe("Campaign Hub deliberate release automation", () => {
 		}
 	});
 
-	it("recognizes only exact D/E, M and M+0015 trees without environment-selected profiles", () => {
+	it("recognizes only exact D/E, M, M+0015 and M+0015+0016/p7 trees without environment-selected profiles", () => {
 		const dProfile = {
 			protocolVersion: "5",
 			requiredMigrationVersion: "0009",
@@ -1156,8 +1268,56 @@ describe("Campaign Hub deliberate release automation", () => {
 		expect(classifyReleaseTreeProfile({...m0015Profile, migrationPolicy: {migrations: mPolicy}})).toBeNull();
 		expect(classifyReleaseTreeProfile({...m0015Profile, migration0011Sql: ""})).toBeNull();
 
+		const p7Policy = {
+			...m0015Profile.migrationPolicy.migrations,
+			"0016": {
+				phase: "expand",
+				previousAppCompatible: false,
+				notes: "PROPOSED: replaces the v1-only semantic operation version constraint with a closed v2 check.",
+			},
+		};
+		const p7Profile = {
+			...m0015Profile,
+			protocolVersion: "7",
+			requiredMigrationVersion: "0016",
+			migrationVersions: [...m0015Versions, "0016"],
+			migrationPolicy: {migrations: p7Policy},
+			migration0016Sql: [
+				"ALTER TABLE hub.semantic_operations",
+				"\tDROP CONSTRAINT semantic_operations_version_check,",
+				"\tADD CONSTRAINT semantic_operations_version_contract_check",
+			].join("\n"),
+			releaseSource: `${mProfile.releaseSource} named-modifier-v2-aware protocol-7 fallback`,
+		};
+		expect(classifyReleaseTreeProfile(p7Profile)).toBe("M+0015+0016/p7");
+		expect(classifyReleaseTreeProfile({...p7Profile, protocolVersion: "6"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, protocolVersion: "8"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, requiredMigrationVersion: "0015"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...m0015Profile, requiredMigrationVersion: "0016", protocolVersion: "7"})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, migration0016Sql: ""})).toBeNull();
+		expect(classifyReleaseTreeProfile({
+			...p7Profile,
+			migration0016Sql: p7Profile.migration0016Sql.replace("semantic_operations_version_contract_check", "semantic_operations_version_check"),
+		})).toBeNull();
+		expect(classifyReleaseTreeProfile({
+			...p7Profile,
+			migrationPolicy: {migrations: {...p7Policy, "0016": {...p7Policy["0016"], previousAppCompatible: true}}},
+		})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, migrationPolicy: {migrations: m0015Profile.migrationPolicy.migrations}})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, migrationVersions: m0015Versions})).toBeNull();
+		const p7PolicyWithout0015 = {...p7Policy};
+		delete p7PolicyWithout0015["0015"];
+		expect(classifyReleaseTreeProfile({
+			...p7Profile,
+			migrationVersions: [...mVersions, "0016"],
+			migrationPolicy: {migrations: p7PolicyWithout0015},
+		})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, migration0015Sql: ""})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, migration0011Sql: ""})).toBeNull();
+		expect(classifyReleaseTreeProfile({...p7Profile, releaseSource: mProfile.releaseSource})).toBeNull();
+
 		const actual = getActualReleaseTreeProfile();
-		expect(["D/E", "M", "M+0015"]).toContain(actual.id);
+		expect(["D/E", "M", "M+0015", "M+0015+0016/p7"]).toContain(actual.id);
 		const overrideName = "HUB_RELEASE_TEST_TREE_PROFILE";
 		const hadOverride = Object.prototype.hasOwnProperty.call(process.env, overrideName);
 		const previousOverride = process.env[overrideName];
@@ -1194,9 +1354,17 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(rollbackRunbook).toContain("HUB_MULTI_TARGET_ROLLBACK_TARGET=pre-0011");
 			expect(rollbackRunbook).toContain("HUB_MULTI_TARGET_ROLLBACK_TARGET=bridge");
 			if (id === "M") expect(policy.migrations).not.toHaveProperty("0015");
-			else {
+			else if (id === "M+0015") {
 				expect(descriptor.requiredMigrationVersion).toBe("0015");
 				expect(policy.migrations["0015"]).toMatchObject({phase: "expand", previousAppCompatible: false});
+				expect(policy.migrations).not.toHaveProperty("0016");
+			} else {
+				expect(id).toBe("M+0015+0016/p7");
+				expect(descriptor.protocolVersion).toBe("7");
+				expect(descriptor.requiredMigrationVersion).toBe("0016");
+				expect(policy.migrations["0015"]).toMatchObject({phase: "expand", previousAppCompatible: false});
+				expect(policy.migrations["0016"]).toMatchObject({phase: "expand", previousAppCompatible: false});
+				expect(policy.migrations).not.toHaveProperty("0017");
 			}
 		}
 	});
@@ -1439,6 +1607,113 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.evidence).toMatchObject({traffic_mutated: "false"});
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	});
+
+	it("still qualifies a protocol-6 release only with an exact protocol-6 HW/LoH-aware fallback", () => {
+		const passed = runRecoveryFallbackGate({
+			candidateProtocol: "6",
+			candidateMigration: "0014",
+			fallback: {contract: makeRecoveryContract()},
+		});
+		expect(passed.stderr).toBe("");
+		expect(passed.stdout).toContain("gate-passed");
+		expect(passed.state).toContain("recovery_fallback_protocol_version\t6\n");
+
+		const unqualified = runRecoveryFallbackGate({candidateProtocol: "6", candidateMigration: "0014"});
+		expect(unqualified.status).not.toBe(0);
+		expect(unqualified.stdout).not.toContain("gate-passed");
+	});
+
+	it("qualifies a protocol-7 release only with a named-modifier-v2-aware protocol-7 fallback", () => {
+		const passed = runRecoveryFallbackGate({
+			candidateProtocol: "7",
+			candidateMigration: "0016",
+			fallback: {contract: makeProtocol7RecoveryContract()},
+		});
+		expect(passed.stderr).toBe("");
+		expect(passed.stdout).toContain("gate-passed");
+		expect(passed.state).toContain("recovery_fallback_required\ttrue\n");
+		expect(passed.state).toContain("recovery_fallback_protocol_version\t7\n");
+		expect(passed.state).toContain("recovery_fallback_required_migration_version\t0016\n");
+	});
+
+	it("refuses a protocol-7 release backed only by a protocol-6 qualified fallback", () => {
+		for (const fallback of [
+			{protocol: "6", migration: "0014", contract: makeRecoveryContract()},
+			// Even a protocol-6 binary claimed through schema 0016 cannot read v2 named-modifier history.
+			{protocol: "6", migration: "0014", schemaCompatibleThrough: "0016", contract: makeProtocol7RecoveryContract()},
+		]) {
+			const result = runRecoveryFallbackGate({candidateProtocol: "7", candidateMigration: "0016", fallback});
+			expect(result.status).not.toBe(0);
+			expect(result.stdout).not.toContain("gate-passed");
+			expect(result.stderr).toContain("named-modifier-v2-aware protocol-7 fallback qualification is required before protocol-7 promotion");
+			expect(result.state).not.toContain("recovery_fallback_required");
+		}
+	});
+
+	it("refuses a protocol-7 release without a qualified fallback or with a v2-unaware protocol-7 qualification", () => {
+		const missing = runRecoveryFallbackGate({candidateProtocol: "7", candidateMigration: "0016"});
+		expect(missing.status).not.toBe(0);
+		expect(missing.stdout).not.toContain("gate-passed");
+		expect(missing.state).not.toContain("recovery_fallback_required");
+
+		const v2Unaware = runRecoveryFallbackGate({
+			candidateProtocol: "7",
+			candidateMigration: "0016",
+			fallback: {contract: makeRecoveryContract()},
+		});
+		expect(v2Unaware.status).not.toBe(0);
+		expect(v2Unaware.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
+
+		const narrowerFallback = runRecoveryFallbackGate({
+			candidateProtocol: "7",
+			candidateMigration: "0016",
+			candidateKinds: [...NAMED_MODIFIER_OPERATION_KINDS, "named_modifier.targeted_effect"],
+			fallback: {contract: makeProtocol7RecoveryContract()},
+		});
+		expect(narrowerFallback.status).not.toBe(0);
+		expect(narrowerFallback.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
+	});
+
+	it("fails closed for protocols without a reviewed fallback contract", () => {
+		const result = runRecoveryFallbackGate({
+			candidateProtocol: "8",
+			candidateMigration: "0016",
+			fallback: {protocol: "8", migration: "0016", contract: makeProtocol7RecoveryContract()},
+		});
+		expect(result.status).not.toBe(0);
+		expect(result.stdout).not.toContain("gate-passed");
+		expect(result.stderr).toContain("protocol 8 requires a newly qualified full-workflow fallback");
+	});
+
+	it("simulates protocol-7 fallback qualification without letting a protocol-6 fallback stand in", () => {
+		for (const [options, passes, message] of [
+			[{targetProtocol: "7", recoveryQualified: true}, true],
+			[{targetProtocol: "7", recoveryQualified: true, recoveryQualifiedProtocol: "6"}, false, "fallback qualified for another protocol"],
+			[{targetProtocol: "7", recoveryQualified: false}, false, "simulated protocol-7 release lacks"],
+			[{targetProtocol: "8", recoveryQualified: true}, false, "protocol 8 requires a newly qualified full-workflow fallback"],
+		]) {
+			const dir = makeTempDir();
+			try {
+				const result = runSimulation({
+					dir,
+					recoveryRequired: true,
+					plannedMigrations: "0015,0016",
+					...options,
+				});
+				if (passes) {
+					expect(result.status).toBe(0);
+					expect(result.evidence).toMatchObject({recovery_fallback_required: "true"});
+				} else {
+					expect(result.status).not.toBe(0);
+					expect(result.stderr).toContain(message);
+					expect(result.trace).not.toContain("deploy");
+					expect(result.evidence).toMatchObject({traffic_mutated: "false"});
+				}
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
 		}
 	});
 

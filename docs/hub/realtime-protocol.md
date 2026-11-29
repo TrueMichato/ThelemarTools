@@ -1,14 +1,14 @@
 # Campaign Hub realtime protocol
 
 > **Status:** Current private-V1 wire protocol
-> **Protocol version:** `6`
+> **Protocol version:** `7`
 > **Last verified:** 2026-09-17
 > **Owner:** Campaign Hub maintainers
 
 ## Connection
 
 ```text
-GET /ws/campaign/{campaignId}?v=6
+GET /ws/campaign/{campaignId}?v=7
 Origin: <exact HUB_APP_ORIGIN>
 Cookie: __Host-hub_session=...
 ```
@@ -16,7 +16,7 @@ Cookie: __Host-hub_session=...
 Upgrade requires:
 
 - UUID campaign id;
-- query protocol `v=6`;
+- query protocol `v=7`;
 - exact Origin;
 - valid signed/unexpired session;
 - active campaign membership.
@@ -208,6 +208,18 @@ source-cost event shapes it introduced.
 fail closed whenever the campaign advertises multi-target authority or its permanent per-campaign usage marker
 shows that a multi-target proposal was accepted. Ordinary 90-day workflow cleanup cannot reopen an older
 protocol lane.
+
+Direct `named_modifier.*`, `effect_group.*` and `hp.temp_grant` v2 operations require protocol 7. A protocol-6 socket keeps all prior lanes, but when
+an authorized event is a v2 named-modifier operation the server sends
+`{type:"protocol_update_required",protocolVersion:"7"}` and closes the socket; it never silently drops the
+operation envelope and advances replay coverage. Authorization-scoped HTTP history/document reads and owner
+PATCHes use the corresponding update-required fence for changed and accepted-no-op operations.
+For the live named-modifier v2 path only, the server checks the current session, active campaign membership/role,
+and active target again after asynchronous redaction. PostgreSQL holds shared locks in account, session, campaign,
+membership, then character order through the synchronous socket send, preventing a concurrent role change,
+member removal, session revocation, or target lifecycle update from committing between authorization and
+delivery. The send callback performs no asynchronous work while these locks are held; other event families keep
+their existing fanout behavior.
 
 ### Character semantic-operation lifecycle
 

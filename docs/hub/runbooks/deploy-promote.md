@@ -101,8 +101,14 @@ The current A7 engineering M profile is protocol 6, required migration 0014, fil
 0011's schema-before-use policy with its irreversible usage-marker and marker-aware rollback checks.
 The M+0015 profile is the same protocol 6 tree with required migration 0015, files and policy keys 0001-0015,
 and migration 0015's provider-label consent expansion declared `previousAppCompatible: false` (ADR 0022).
-Unsupported or mismatched combinations fail closed. These are test-source profiles only: the M and M+0015
-profiles do not select a release target, approve migration 0015 or establish an E commit.
+The M+0015+0016/p7 profile is protocol 7 with required migration 0016, files and policy keys 0001-0016,
+migration 0015 as above, and migration 0016's semantic-operation version expansion (it replaces
+`semantic_operations_version_check` with `semantic_operations_version_contract_check` for ADR 0023 named-modifier
+v2 rows), declared expand-phase and `previousAppCompatible: false`. The profile also requires `release.sh` to
+name the named-modifier-v2-aware protocol-7 fallback requirement described below.
+Unsupported or mismatched combinations fail closed. These are test-source profiles only: the M, M+0015 and
+M+0015+0016/p7 profiles do not select a release target, approve migrations 0015 or 0016 or establish an E
+commit.
 The M-only marker checker, its npm command, and migration-0010-through-0014 rollback examples in `rollback.md`
 are for a later M/qualified-image context; they are not available in E's inherited D package.
 
@@ -147,6 +153,57 @@ its engine source and the reviewed E script/helper digests. A candidate SHA or i
 release-engine identity. The maintenance-tag exception does not weaken the ordinary A7 release rule: the A7
 tag must still identify the reviewed remote head exactly. No tag, shared-host dry run, or promotion is
 authorized by this procedure text.
+
+## Protocol-7 qualified fallback (ADR 0023)
+
+A protocol-7 candidate (named modifiers, migration 0016) is a new full-workflow fallback boundary. Before any
+protocol-7 release — including a shared-host dry run, which also runs this gate — a protocol-7 fallback must be
+built from an annotated `hub-*` tag, qualified as exact images in isolation, and recorded in the private
+`qualified-fallback.json` manifest with its mode-0600 evidence. `release.sh` and `release-helper.py` refuse
+the release otherwise. A protocol-6 qualified fallback never qualifies a protocol-7 release, even when its
+manifest claims schema compatibility through 0016: a protocol-6 binary predates named-modifier v2 operations
+and is not qualified to read persisted v2 history (ADR 0023 leaves that predecessor proof open), so restoring
+it after the candidate wrote such rows is not a qualified fallback.
+
+The protocol-7 qualification proves everything the protocol-6 HW/LoH-aware qualification proves (the exact
+source/template contracts, Healing Word/Lay on Hands/exact replay/resource mirror/privacy/multi-target
+workflows and boundary cases, pinned campaign configuration, exact tag/tree/images), and additionally:
+
+- the fallback source and the candidate both require migration 0016 or later;
+- the contract carries `namedModifierHistory` with exactly `capability:
+  "character.named_modifier_actions.v2"`, integer `operationVersion: 2`, `protocolMarker:
+  "_hubNamedModifierProtocolVersion"` and a non-empty, duplicate-free `operationKinds` list;
+- `workflows.namedModifierV2History`, `namedModifierExactReplay`, `namedModifierPrivacy` and
+  `protocol6ClientFence` are all `true` — the isolated qualification read persisted v2 history and the
+  `_hubNamedModifierProtocolVersion: 2` document marker, exactly replayed a named-modifier receipt,
+  confirmed the named-modifier privacy projection, and confirmed a protocol-6 client is fenced as described
+  below;
+- the fallback source tag declares that capability, version and marker, and its
+  `SEMANTIC_MODIFIER_OPERATION_KINDS` closed literal list equals `operationKinds` exactly;
+- every kind the candidate declares is in `operationKinds`. A candidate that adds a kind (for example a later
+  targeted-effect kind) therefore requires a newly qualified protocol-7 fallback.
+
+An active protocol-7 fallback is reused only by a protocol-7 next release; recovery state for a different
+protocol fails closed. Protocols without a reviewed fallback contract (8 and later) fail with “protocol N
+requires a newly qualified full-workflow fallback”; extending the gate requires reviewing what that
+protocol's fallback must read.
+
+### Protocol-6 clients against a protocol-7 server
+
+Static and BFF images ship together, so a protocol-7 release serves protocol-7 pages. A tab cached from the
+previous release still sends `x-hub-protocol-version: 6` (and `v=6` on the realtime socket). Protocol 6 stays
+accepted for existing lanes, so such a tab keeps working until it touches named-modifier v2 state:
+
+- submitting a version-2 `named_modifier.*` operation returns 426 `PROTOCOL_UPDATE_REQUIRED` with
+  `protocolVersion: "7"`;
+- reading an event page containing an applied v2 named-modifier operation, or importing a document carrying
+  `_hubNamedModifierProtocolVersion: 2`, returns 426 `PROTOCOL_UPDATE_REQUIRED`;
+- a protocol-6 socket that would receive (or replay) such an event is sent `{type: "protocol_update_required",
+  protocolVersion: "7"}` and then closed with code 4001.
+
+ADR 0023 additionally fences protocol-6 reads of affected character documents, owner-lease acquisition,
+PATCH after v2 history and exact-receipt retries after authorization; confirm those paths in the reviewed
+candidate before tagging. The client must reload to protocol 7; nothing is converted or dropped.
 
 ## Procedure
 
@@ -238,7 +295,9 @@ failure path, and never run Compose `down`, remove services, or delete volumes.
 - privacy/authorization regression;
 - missing r9 designated operator, failed account-entitlement backfill/reconciliation, or an attempt to enable
   invite admission before entitlement enforcement;
-- outbox starts aging.
+- outbox starts aging;
+- a protocol-7 candidate without a qualified protocol-7 named-modifier-v2-aware fallback, or any candidate
+  protocol without a reviewed fallback contract.
 
 ## Configuration knobs
 
@@ -272,6 +331,8 @@ The following variables are test-only seams and must never be set in an operator
 | `HUB_RELEASE_TEST_PLANNED_MIGRATIONS` | Supplies simulated planned/applied versions |
 | `HUB_RELEASE_TEST_FAIL_PHASE` | Fails one named top-level phase |
 | `HUB_RELEASE_TEST_FAIL_STEP` | Fails `grant-roles` or `pre-cutover-status` inside deploy |
+| `HUB_RELEASE_TEST_RECOVERY_REQUIRED` / `HUB_RELEASE_TEST_RECOVERY_QUALIFIED` | Simulates the full-workflow fallback requirement and its qualification |
+| `HUB_RELEASE_TEST_TARGET_PROTOCOL` / `HUB_RELEASE_TEST_RECOVERY_QUALIFIED_PROTOCOL` | Simulates the candidate protocol (default 6) and the protocol the fallback was qualified for |
 
 Simulation is rejected unless both test mode and simulation are `1`; successful simulations emit
 `status=simulated`, never production success evidence.

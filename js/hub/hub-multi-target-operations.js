@@ -30,7 +30,7 @@ export const MULTI_TARGET_RESPONSE_TERMINAL_STATES = Object.freeze([
 ]);
 
 export function isMultiTargetOperationsProtocolVersion (protocolVersion) {
-	return `${protocolVersion}` === MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION;
+	return [MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION, "7"].includes(`${protocolVersion}`);
 }
 
 export function getMultiTargetOperationsCapability ({enabled = false} = {}) {

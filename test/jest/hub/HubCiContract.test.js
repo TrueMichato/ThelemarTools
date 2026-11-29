@@ -353,8 +353,8 @@ describe("Hub CI and real-stack test contract", () => {
 		expect(provenanceWriter).toContain("migration: HUB_REQUIRED_MIGRATION_VERSION");
 		expect(provenanceWriter).not.toMatch(/protocol: "\d+"/);
 		expect(provenanceWriter).not.toMatch(/migration: "\d+"/);
-		expect(HUB_PROTOCOL_VERSION).toBe("6");
-		expect(HUB_REQUIRED_MIGRATION_VERSION).toBe("0015");
+		expect(HUB_PROTOCOL_VERSION).toBe("7");
+		expect(HUB_REQUIRED_MIGRATION_VERSION).toBe("0016");
 	});
 
 	it("isolates every E2E Compose run and records success evidence", () => {

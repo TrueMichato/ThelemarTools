@@ -1,7 +1,7 @@
 # Campaign Hub migration guide
 
-> **Status:** Deployed/applied schema remains migration 0014; source includes proposed, unapplied migration 0015
-> **Last verified:** 2026-09-21
+> **Status:** Deployed/applied schema remains migration 0014; source includes proposed, unapplied migrations 0015 and 0016
+> **Last verified:** 2026-11-27 (source records only; no database application)
 > **Owner:** Campaign Hub maintainers
 
 ## Invariants
@@ -127,6 +127,13 @@ Current migrations:
   maintenance window before application. It adds no identity ledger, campaign event, outbox, or provider-facing
   data. The source migration is not applied or operator-approved; its previous-app compatibility classification
   is **PROPOSED** and must be independently verified before any release or application.
+- 0016 named-modifier semantic operations. It relaxes the v1-only operation-version constraint only for applied,
+  direct, closed `named_modifier.add/update/remove` v2 records with supported modifier types and closed argument
+  shapes. It keeps all v1 records and peer/source-cost/multi-target forms intact. The new constraint is `NOT
+  VALID` to avoid scanning retained operation history: the replaced v1 check already guarantees existing rows
+  satisfy `version = 1`, and PostgreSQL enforces the new check on every subsequent insert or update. Replacing
+  the check still takes a lock on `hub.semantic_operations`; measure lock duration and schedule the DDL under
+  operator review. It does not edit migration 0005 or apply the schema.
 
 Migration 0007 is additive and keeps protocol-3 cost-free rows readable while new source-cost rows require a
 protocol-4 application. Migration 0006 is additive and leaves existing GitHub subjects, account ids, and old
@@ -170,15 +177,21 @@ rollback marker semantics. Migration 0013 replaces only the validator function; 
 Migration 0014 is an additive, previous-application-compatible index-only expansion. Predecessor applications
 retain the same read/write shapes and can leave the indexes in place on application rollback. It does not
 override migration 0011's schema-before-use restriction or permit pre-0011 rollback after first use.
-The disposable PostgreSQL stack applies every checked-in migration (0001-0015 in the current source), grants the
-runtime role, boots the production image against the source's required version (0015), and runs semantic role/replay/
+Migration 0016 is conservatively marked `previousAppCompatible: false`. Exact predecessor binaries and
+persisted v2 history have not been qualified, and current runtime-role compatibility and operator review remain
+separate release gates. A predecessor can write v1 rows under the new check, but that fact alone does not prove
+it can read or reconcile v2 operation history. Rollback after v2 use requires an exact v2-aware bridge or proof
+that no v2 history remains.
+The disposable PostgreSQL stack applies every checked-in migration (0001-0016 in the current source), grants the
+runtime role, boots the production image against the source's required version (0016), and runs semantic role/replay/
 source-cost atomicity/concurrency/expiry/lifecycle persistence checks.
 
 A2's immutable migration 0010 (`0010_source_cost_binding_identity.sql`) precedes ADR 0020's additive
 `0011_multi_target_semantic_operations.sql`; A3's bounded participant recovery adds
 `0012_multi_target_participant_recovery.sql`, followed by validator repair
 `0013_multi_target_source_owned_lifecycle.sql`. The event-reference lookup repair follows as
-`0014_semantic_event_reference_indexes.sql`. All migrations and policy entries are checked in.
+`0014_semantic_event_reference_indexes.sql`. Migrations 0015 and 0016 are newer source-only proposals, not
+evidence that any database has applied them.
 The policy phase is `expand` and `previousAppCompatible: true` describes only schema-before-use: a true pre-0011
 binary is operationally compatible only while the singleton `hub.semantic_multi_target_usage` marker is absent
 and normalized history counts remain zero. The first

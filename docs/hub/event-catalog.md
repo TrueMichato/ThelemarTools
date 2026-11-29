@@ -1,6 +1,6 @@
 # Campaign Hub event and audit catalog
 
-> **Status:** Current protocol-v6 catalog
+> **Status:** Current protocol-v7 catalog; protocol 6 remains supported for existing lanes
 > **Last verified:** 2026-09-21
 > **Owner:** Campaign Hub maintainers
 
@@ -49,7 +49,7 @@ from replay/history; see [ADR 0022](adr/0022-member-provider-disclosure-consent.
 | `spell.used` | character | all_members | `{spellName,spellSource,spellLevel,slotLevel,mode}` | Explicitly supplied by supported Character Sheet cast flows and committed with the authoritative save. Never inferred from patch bodies; carries no target, spell text, slot totals, component choice, resource identity, or character-name snapshot |
 | `character.operation.proposed` | semantic operation | explicit proposer+target owner+DMs | Cost-bearing: `{operationId,status,targetDisplaySnapshot,effectDisplaySnapshot,expiresAt}`; cost-free legacy also carries its existing target/source snapshot fields | Cost-bearing payload omits canonical source/target ids, source entity/template/choice, source cost, seed, and derived operation; the target owner refetches its approval projection |
 | `character.operation.source_cost_consumed` | source character | explicit source owner+DMs | `{operationId,leg:"source",sourceCost,resultingSourceCharacterRevision}` | Never visible to target-only peers; stable leg key is `operationId/source` |
-| `character.operation.applied` | target character | explicit workflow participants+DMs | `{leg?:"target"|"combined",operation,resultingCharacterRevision,resultingSourceCharacterRevision?,changed?:false}` | Distinct target leg omits source cost; self-target combined leg includes it and uses one revision. Immediate direct no-ops carry `changed:false`, advance ordering revision/watermark, and emit no projection invalidation |
+| `character.operation.applied` | target character | explicit workflow participants+DMs | `{leg?:"target"|"combined",operation,resultingCharacterRevision,resultingSourceCharacterRevision?,changed?:false}` | Distinct target leg omits source cost; self-target combined leg includes it and uses one revision. Immediate direct no-ops carry `changed:false`, advance ordering revision/watermark, and emit no projection invalidation. Version-2 manual modifier details are visible only to the target owner and DMs/co-DMs through the existing explicit-recipient policy |
 | `character.operation.rejected` | semantic operation | explicit proposer+target owner+DMs | `{operationId,status:"rejected",reason:"unavailable",targetDisplaySnapshot,effectDisplaySnapshot}` | No source or target mutation |
 | `character.operation.cancelled` | semantic operation | explicit proposer+target owner+DMs | Same minimized terminal shape | No source or target mutation |
 | `character.operation.expired` | semantic operation | explicit proposer+target owner+DMs | Same minimized terminal shape | No source or target mutation |
@@ -143,6 +143,23 @@ There is no `character.operation.accepted` lifecycle event. A distinct target-ow
 `character.operation.applied`. Operation payloads expose no source character id, canonical field/path,
 effective delta, hidden eligibility/resource truth, or raw actor account id. Event/outbox/idempotent command
 retries preserve `eventId` and `operationId`.
+
+Version-2 `named_modifier.add`, `named_modifier.update`, and `named_modifier.remove` use the same applied
+event and operation-aware reconciliation path as the frozen version-1 catalog. Their raw manual-modifier
+arguments (including user-entered note, condition, and duration metadata) are never broadcast to ordinary
+campaign peers; existing explicit owner/DM recipients and character projectors remain the privacy boundary.
+Conditional text is metadata for the Sheet's per-roll opt-in, not an instruction to auto-apply the modifier.
+Named-modifier v2 readers require protocol 7. Older sockets receive `protocol_update_required` before close,
+and older HTTP history/document readers receive `426 PROTOCOL_UPDATE_REQUIRED` after the ordinary current
+authorization checks. This fence covers changed and accepted-no-op operations; no-op operations have no
+projection invalidation but remain represented in operation history.
+Version-2 `effect_group.apply`, `effect_group.remove` and `hp.temp_grant` share this event, recipient set and protocol-7 fence
+(through the one shared protocol-7 operation predicate). The applied payload carries the server-expanded group,
+marker and linked modifiers for the owner, DMs and actor only; peers receive no event and their projection
+never contains `effectGroup` provenance or member contents. A disease marker is still an ordinary condition
+and appears in peer projections exactly as a version-1 condition does. Spell groups have no marker, and a
+temporary hit-point grant writes no data marker; both are fenced from protocol-6 readers through persisted
+version-2 operation history.
 
 ## Snapshot/replay interaction
 

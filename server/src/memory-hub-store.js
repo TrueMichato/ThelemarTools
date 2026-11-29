@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
+import {hasNamedModifierProtocolV2, isProtocol7OperationEvent} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
 import {getExpectedCarryBasis} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
@@ -1864,6 +1865,20 @@ export class MemoryHubStore {
 		return this._campaignEvents.get(campaignId);
 	}
 
+	_hasNamedModifierProtocolV2History (character) {
+		return hasNamedModifierProtocolV2(character?.data)
+			|| this._events.some(event =>
+				event.aggregateType === "character"
+				&& event.aggregateId === character?.id
+				&& isProtocol7OperationEvent(event),
+			)
+			|| (character?.campaignId != null && this._getCampaignEvents(character.campaignId).some(event => (
+				event.aggregateType === "character"
+				&& event.aggregateId === character.id
+				&& isProtocol7OperationEvent(event)
+			)));
+	}
+
 	_getCampaignLastSequence (campaignId) {
 		return this._getCampaignEvents(campaignId).at(-1)?.sequence || 0;
 	}
@@ -2476,22 +2491,33 @@ export class MemoryHubStore {
 			.map(membership => membership.accountId);
 	}
 
-	async pListCharacters ({accountId, campaignId = null}) {
+	async pListCharacters ({accountId, campaignId = null, protocolVersion = null}) {
 		if (campaignId) this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-		return [...this._characters.values()]
+		const characters = [...this._characters.values()]
 			.filter(it => it.status === "active")
 			.filter(it => campaignId ? it.campaignId === campaignId : it.ownerAccountId === accountId)
 			.filter(it => {
 				if (it.ownerAccountId === accountId) return true;
 				const membership = this._memberships.get(`${it.campaignId}::${accountId}`);
 				return ["dm", "co_dm"].includes(membership?.role) && membership.status === "active";
-			})
-			.map(character => stripProjectionPolicy(copy(character)));
+			});
+		if (protocolVersion != null && protocolVersion !== "7" && characters.some(character => this._hasNamedModifierProtocolV2History(character))) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
+		return characters.map(character => stripProjectionPolicy(copy(character)));
 	}
 
-	async pGetCharacter ({accountId, characterId}) {
+	async pGetCharacter ({accountId, characterId, protocolVersion = null}) {
 		const character = this._getCharacterOrThrow(characterId);
 		const authorizationClass = this._getCharacterAuthorizationClass({accountId, character});
+		if (
+			protocolVersion != null
+			&& protocolVersion !== "7"
+			&& authorizationClass !== "peer"
+			&& this._hasNamedModifierProtocolV2History(character)
+		) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		return projectCharacterForRequester({
 			character,
 			authorizationClass,
@@ -2547,11 +2573,22 @@ export class MemoryHubStore {
 		return pGetCampaignContentCatalog({brewBundle});
 	}
 
-	async pListCampaignCharacterProjections ({accountId, campaignId}) {
+	async pListCampaignCharacterProjections ({accountId, campaignId, protocolVersion = null}) {
 		const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
 		const characters = [...this._characters.values()]
 			.filter(character => character.campaignId === campaignId && character.status === "active")
 			.sort((a, b) => `${a.data?.name || ""}`.toLowerCase().localeCompare(`${b.data?.name || ""}`.toLowerCase()) || a.id.localeCompare(b.id));
+		const isFullTruthReader = ["dm", "co_dm"].includes(membership.role);
+		if (
+			protocolVersion != null
+			&& protocolVersion !== "7"
+			&& characters.some(character =>
+				(character.ownerAccountId === accountId || isFullTruthReader)
+				&& this._hasNamedModifierProtocolV2History(character),
+			)
+		) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		return {
 			projections: characters.map(character => this._projectOne({accountId, membership, character})),
 			roster: this._getCampaignRoster({membership, characters}),
@@ -2671,6 +2708,9 @@ export class MemoryHubStore {
 		idempotencyKey,
 		protocolVersion = null,
 	}) {
+		if (protocolVersion !== "7" && hasNamedModifierProtocolV2(data)) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to import named modifier character data.`, {status: 426});
+		}
 		validateCloudCharacterData(data);
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
@@ -2771,10 +2811,13 @@ export class MemoryHubStore {
 		return this._setReceipt({accountId, idempotencyKey, response: {character: stripProjectionPolicy(character)}});
 	}
 
-	async pAcquireCharacterLease ({accountId, sessionId, characterId, isTakeover = false, ttlMs = 30_000}) {
+	async pAcquireCharacterLease ({accountId, sessionId, characterId, isTakeover = false, ttlMs = 30_000, protocolVersion = null}) {
 		const character = this._getCharacterOrThrow(characterId);
 		if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
 		if (character.campaignId) this._getMembership({accountId, campaignId: character.campaignId, roles: ["dm", "co_dm", "player"]});
+		if (protocolVersion !== "7" && this._hasNamedModifierProtocolV2History(character)) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+		}
 		const current = this._characterLeases.get(characterId);
 		const now = this._fnNow();
 		const isActive = current && new Date(current.expiresAt) > now;
@@ -2829,22 +2872,28 @@ export class MemoryHubStore {
 		protocolVersion = null,
 	}) {
 		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
 		let character = this._getCharacterOrThrow(characterId);
 		if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
 		const enforcedCampaignId = character.campaignId;
 		if (enforcedCampaignId) this._getMembership({accountId, campaignId: enforcedCampaignId, roles: ["dm", "co_dm", "player"]});
+		if (protocolVersion !== "7" && this._hasNamedModifierProtocolV2History(character)) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+		}
+		if (prior) return prior;
 		const enforcement = enforcedCampaignId
 			? await this._pGetCampaignContentEnforcement(enforcedCampaignId)
 			: null;
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-		if (resumedPrior) return resumedPrior;
 		character = this._getCharacterOrThrow(characterId);
 		if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
 		if (enforcedCampaignId) {
 			this._getMembership({accountId, campaignId: enforcedCampaignId, roles: ["dm", "co_dm", "player"]});
 			if (character.campaignId !== enforcedCampaignId) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 		}
+		if (protocolVersion !== "7" && this._hasNamedModifierProtocolV2History(character)) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+		}
+		if (resumedPrior) return resumedPrior;
 		const lease = this._characterLeases.get(characterId);
 		if (!lease || new Date(lease.expiresAt) <= this._fnNow()) {
 			throw new HubStoreError("LEASE_EXPIRED", `Character edit lease expired.`, {status: 409});
@@ -3582,10 +3631,21 @@ export class MemoryHubStore {
 		return this._setReceipt({accountId, idempotencyKey, response: {workspace}});
 	}
 
-	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false}) {
+	async pGetCampaignSnapshot ({accountId, campaignId, providerMetadata = null, isProviderLabelProjectionEnabled = false, protocolVersion = null}) {
 		const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
 		const active = [...this._characters.values()]
 			.filter(character => character.campaignId === campaignId && character.status === "active");
+		const isFullTruthReader = ["dm", "co_dm"].includes(membership.role);
+		if (
+			protocolVersion != null
+			&& protocolVersion !== "7"
+			&& active.some(character =>
+				(character.ownerAccountId === accountId || isFullTruthReader)
+				&& this._hasNamedModifierProtocolV2History(character),
+			)
+		) {
+			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to read named modifier character data.`, {status: 426});
+		}
 		return {
 			campaign: copy(this._campaigns.get(campaignId)),
 			membership: getSafeMembership(membership),
@@ -3716,6 +3776,11 @@ export class MemoryHubStore {
 	 */
 	redactEventForViewer ({event, accountId, role}) {
 		event = redactActorCommandEventForViewer({event, accountId});
+		if (isProtocol7OperationEvent(event)) {
+			const character = this._characters.get(event.aggregateId);
+			if (!character || (!["dm", "co_dm"].includes(role) && character.ownerAccountId !== accountId)) return null;
+			return {...event, visibleAccountIds: null, payload: copy(event.payload)};
+		}
 		const transferEvent = redactTransferEventForViewer({
 			event,
 			accountId,
@@ -3813,6 +3878,32 @@ export class MemoryHubStore {
 		return canViewCharacterEventActor({character, accountId, role, actorAccountId: event.actorAccountId})
 			? event
 			: redactEventActor(event);
+	}
+
+	pRunNamedModifierEventWhileAuthorized ({event, accountId, sessionId, fnPublish}) {
+		const session = [...this._sessions.values()].find(it => it.id === sessionId);
+		const account = session && this._accounts.get(session.accountId);
+		if (
+			!session
+			|| session.accountId !== accountId
+			|| session.revokedAt
+			|| new Date(session.expiresAt) <= this._fnNow()
+			|| !account
+			|| !["active", "deletion_requested"].includes(account.status)
+		) return {isSessionActive: false, hasMembership: false, isAuthorized: false};
+
+		const campaign = this._campaigns.get(event.campaignId);
+		const membership = this._memberships.get(`${event.campaignId}::${accountId}`);
+		if (!campaign || campaign.status !== "active" || !membership || membership.status !== "active") {
+			return {isSessionActive: true, hasMembership: false, isAuthorized: false};
+		}
+
+		const character = this._characters.get(event.aggregateId);
+		const isAuthorized = character?.campaignId === event.campaignId
+			&& character.status === "active"
+			&& (["dm", "co_dm"].includes(membership.role) || character.ownerAccountId === accountId);
+		if (isAuthorized) fnPublish({role: membership.role});
+		return {isSessionActive: true, hasMembership: true, isAuthorized, role: membership.role};
 	}
 
 	async pListCharacterRollHistory ({accountId, campaignId, characterId, beforeSequence = null, limit = 200, commandId = null}) {
@@ -4105,8 +4196,17 @@ export class MemoryHubStore {
 	}) {
 		const prior = this._getSemanticCommand({accountId, commandId, idempotencyKey});
 		this._assertSemanticSession({accountId, sessionId});
-		if (prior) return prior;
 		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player", "spectator"]});
+		if (prior) {
+			if (submittedOperation) {
+				if (!["dm", "co_dm"].includes(membership.role)) {
+					throw new HubStoreError("OPERATION_FORBIDDEN", `Generic semantic operations require a DM role.`, {status: 403});
+				}
+				const target = this._getCharacterOrThrow(targetCharacterId);
+				if (target.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
+			}
+			return prior;
+		}
 		const operationId = crypto.randomUUID();
 		const now = this._fnNow();
 

@@ -71,8 +71,54 @@ export function getPendingEffectPresentation ({
 }
 
 export function getAppliedEffectNotice ({operation, changed = true, beforeData = null, afterData = null}) {
-	if (!operation?.operationId || operation.version !== 1) return null;
+	if (!operation?.operationId) return null;
 	const args = operation.arguments || {};
+	if (operation.version === 2 && ["effect_group.apply", "effect_group.remove"].includes(operation.kind)) {
+		const kind = args.group?.kind === "spell" ? "spell" : "disease";
+		const label = `${_getLabel(args.group?.ref?.name, "Campaign effect")} (${kind})`;
+		const isApply = operation.kind === "effect_group.apply";
+		if (changed === false) {
+			return {
+				id: operation.operationId,
+				message: `Campaign effect update applied; ${label} was ${isApply ? "already active" : "not active"}.`,
+			};
+		}
+		return {id: operation.operationId, message: `${label} ${isApply ? "applied" : "removed"} by the DM.`};
+	}
+	if (operation.version === 2 && operation.kind === "hp.temp_grant") {
+		const amount = Number.isInteger(args.amount) ? args.amount : null;
+		const label = amount == null ? "Temporary hit points" : `${amount} temporary hit points`;
+		if (changed === false) {
+			return {id: operation.operationId, message: `${label} granted by the DM; your larger temporary hit points were kept.`};
+		}
+		return {id: operation.operationId, message: `${label} granted by the DM.`};
+	}
+	if (operation.version === 2) {
+		if (!["named_modifier.add", "named_modifier.update", "named_modifier.remove"].includes(operation.kind)) return null;
+		const modifierId = operation.kind === "named_modifier.add"
+			? args.modifier?.id
+			: args.modifierId;
+		const modifier = args.modifier
+			|| (args.updates?.name ? args.updates : null)
+			|| beforeData?.namedModifiers?.find(candidate => candidate.id === modifierId)
+			|| afterData?.namedModifiers?.find(candidate => candidate.id === modifierId);
+		const label = _getLabel(modifier?.name, "custom modifier");
+		if (changed === false) {
+			const message = operation.kind === "named_modifier.add"
+				? `Campaign modifier update applied; ${label} was already present.`
+				: operation.kind === "named_modifier.update"
+					? `Campaign modifier update applied; ${label} was unchanged.`
+					: `Campaign modifier update applied; ${label} was not present.`;
+			return {id: operation.operationId, message};
+		}
+		const verb = operation.kind === "named_modifier.add"
+			? "added"
+			: operation.kind === "named_modifier.update"
+				? "updated"
+				: "removed";
+		return {id: operation.operationId, message: `${label} ${verb} by the DM.`};
+	}
+	if (operation.version !== 1) return null;
 
 	switch (operation.kind) {
 		case "hp.damage": {

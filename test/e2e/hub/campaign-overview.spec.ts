@@ -1704,3 +1704,297 @@ test("campaign overview remains role-aware across responsive day and night state
 		]);
 	}
 });
+
+test("DM and co-DM named modifier actions reconcile the owner sheet and preserve its next save", async ({browser}) => {
+	test.setTimeout(180_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+
+	const contextOptions = {
+		baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443",
+		ignoreHTTPSErrors: true,
+	};
+	const dmContext = await browser.newContext(contextOptions);
+	const coDmContext = await browser.newContext(contextOptions);
+	const ownerContext = await browser.newContext(contextOptions);
+	const peerContext = await browser.newContext(contextOptions);
+	let ownerForCleanup: HubCampaignPage | null = null;
+	let deferredOwnerPatch = false;
+	try {
+		const dm = new HubCampaignPage(await dmContext.newPage());
+		const coDm = new HubCampaignPage(await coDmContext.newPage());
+		const owner = ownerForCleanup = new HubCampaignPage(await ownerContext.newPage());
+		const peer = new HubCampaignPage(await peerContext.newPage());
+		await dm.signInSynthetic({providerSubject: "named-modifier-e2e-dm", displayName: "Modifier DM", secret});
+		await coDm.signInSynthetic({providerSubject: "named-modifier-e2e-codm", displayName: "Modifier Co-DM", secret});
+		await owner.signInSynthetic({providerSubject: "named-modifier-e2e-owner", displayName: "Modifier Owner", secret});
+		await peer.signInSynthetic({providerSubject: "named-modifier-e2e-peer", displayName: "Modifier Peer", secret});
+
+		const campaignId = await dm.createCampaign("Named Modifier Actions E2E");
+		await coDm.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId, "co_dm"));
+		await owner.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		await peer.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const character = await owner.createCharacter({campaignId, name: "Modifier Owner Rowan"});
+		const ownerSheet = new CharacterSheetPage(owner.page);
+		await ownerSheet.gotoCampaignCharacter({campaignId, characterId: character.id});
+		await ownerSheet.waitForHubRealtimeLive();
+		const baselineArcana = await ownerSheet.getSkillBonus("arcana");
+
+		await owner.deferNextCharacterPatchResponse(character.id);
+		deferredOwnerPatch = true;
+		await ownerSheet.renameCharacter("Modifier Owner Rowan In Flight");
+		await owner.waitForDeferredCharacterPatchCommit();
+		await ownerSheet.renameCharacter("Modifier Owner Rowan Queued");
+
+		await dm.submitNamedModifierAction({
+			campaignId,
+			action: "add",
+			targetCharacterName: "Modifier Owner Rowan In Flight",
+			modifier: {
+				name: "DM Arcana Aid",
+				type: "skill:arcana",
+				value: 2,
+				note: "DM_PRIVATE_MODIFIER_NOTE",
+				enabled: true,
+			},
+		});
+		await owner.waitForDeferredCharacterPatchCommit();
+		await owner.releaseDeferredCharacterPatchResponse();
+		deferredOwnerPatch = false;
+		await expect.poll(
+			async () => (await dm.getCharacter(character.id)).data.name,
+			{timeout: 30_000},
+		).toBe("Modifier Owner Rowan Queued");
+		await expect.poll(() => ownerSheet.getSkillBonus("arcana"), {timeout: 30_000}).toBe(baselineArcana + 2);
+		const added = (await dm.getCharacter(character.id)).data.namedModifiers.find((item: any) => item.name === "DM Arcana Aid");
+		expect(added?.id).toBeTruthy();
+
+		await coDm.submitNamedModifierAction({
+			campaignId,
+			action: "update",
+			targetCharacterName: "Modifier Owner Rowan Queued",
+			modifierId: added.id,
+			modifier: {
+				name: "DM Arcana Aid",
+				type: "skill:arcana",
+				value: 4,
+				note: "CODM_PRIVATE_MODIFIER_NOTE",
+				conditional: "while studying ancient magic",
+				enabled: true,
+			},
+		});
+		await expect.poll(() => ownerSheet.getSkillBonus("arcana"), {timeout: 30_000}).toBe(baselineArcana);
+		const peerProjection = await peer.getCharacterProjection(character.id);
+		expect(JSON.stringify(peerProjection)).not.toContain("DM_PRIVATE_MODIFIER_NOTE");
+		expect(JSON.stringify(peerProjection)).not.toContain("CODM_PRIVATE_MODIFIER_NOTE");
+		expect((await dm.getCharacter(character.id)).data.namedModifiers).toEqual([
+			expect.objectContaining({
+				id: added.id,
+				value: 4,
+				conditional: "while studying ancient magic",
+				note: "CODM_PRIVATE_MODIFIER_NOTE",
+			}),
+		]);
+
+		await dm.submitNamedModifierAction({
+			campaignId,
+			action: "remove",
+			targetCharacterName: "Modifier Owner Rowan Queued",
+			modifierId: added.id,
+		});
+		await expect.poll(() => ownerSheet.getSkillBonus("arcana"), {timeout: 30_000}).toBe(baselineArcana);
+
+		await dm.prepareNamedModifierAction({
+			campaignId,
+			action: "add",
+			targetCharacterName: "Modifier Owner Rowan Queued",
+			modifier: {
+				name: "Lost ACK aid",
+				type: "skill:arcana",
+				value: 2,
+				note: "Original attempted note",
+				enabled: true,
+			},
+		});
+		const submittedModifierRequests: Array<{body: unknown; key: string | undefined}> = [];
+		let markFirstModifierCommitted!: () => void;
+		const firstModifierCommitted = new Promise<void>(resolve => { markFirstModifierCommitted = resolve; });
+		let firstModifierStatus = 0;
+		await dm.page.route(`**/api/campaigns/${campaignId}/actions`, async route => {
+			if (route.request().method() !== "POST") {
+				await route.continue();
+				return;
+			}
+			submittedModifierRequests.push({
+				body: route.request().postDataJSON(),
+				key: route.request().headers()["idempotency-key"],
+			});
+			if (submittedModifierRequests.length === 1) {
+				const response = await route.fetch();
+				firstModifierStatus = response.status();
+				markFirstModifierCommitted();
+				await route.abort("failed");
+				return;
+			}
+			await route.continue();
+		});
+		await dm.page.locator("#campaign-action-form button[type='submit']").click();
+		await firstModifierCommitted;
+		expect(firstModifierStatus).toBe(201);
+		await expect(dm.page.locator("#campaign-action-form-status"))
+			.toContainText("outcome is unconfirmed");
+		await expect.poll(
+			async () => (await dm.getCharacter(character.id)).data.namedModifiers
+				.filter((item: any) => item.name === "Lost ACK aid").length,
+			{timeout: 30_000},
+		).toBe(1);
+
+		// The aborted response above is the lost ACK. No offline blip here: after any `offline` event the campaign
+		// page is reload-required and withholds every form outcome until reloaded (see expectOfflineReconnectPosture).
+		await dm.page.locator("#campaign-action-modifier-note").fill("Newer unsent draft");
+		await expect(dm.page.locator("#campaign-connection-status")).toHaveText("Live updates connected");
+		await dm.submitPreparedNamedModifierAction({campaignId, action: "add"});
+		expect(submittedModifierRequests).toHaveLength(2);
+		expect(submittedModifierRequests[1]).toEqual(submittedModifierRequests[0]);
+		await expect(dm.page.locator("#campaign-action-modifier-note")).toHaveValue("Newer unsent draft");
+		await expect.poll(() => ownerSheet.getSkillBonus("arcana"), {timeout: 30_000}).toBe(baselineArcana + 2);
+
+		await dm.submitPreparedNamedModifierAction({campaignId, action: "add"});
+		expect(submittedModifierRequests).toHaveLength(3);
+		expect(submittedModifierRequests[2].key).not.toBe(submittedModifierRequests[0].key);
+		expect((submittedModifierRequests[2].body as any).operation.arguments.modifier.note).toBe("Newer unsent draft");
+		const lostAckModifiers = (await dm.getCharacter(character.id)).data.namedModifiers
+			.filter((item: any) => item.name === "Lost ACK aid");
+		expect(lostAckModifiers).toHaveLength(2);
+		await dm.submitNamedModifierAction({
+			campaignId,
+			action: "remove",
+			targetCharacterName: "Modifier Owner Rowan Queued",
+			modifierId: lostAckModifiers[0].id,
+		});
+		await dm.submitNamedModifierAction({
+			campaignId,
+			action: "remove",
+			targetCharacterName: "Modifier Owner Rowan Queued",
+			modifierId: lostAckModifiers[1].id,
+		});
+		await expect.poll(() => ownerSheet.getSkillBonus("arcana"), {timeout: 30_000}).toBe(baselineArcana);
+		await ownerSheet.renameCharacter("Modifier Owner Rowan Saved");
+		await expect.poll(
+			async () => (await dm.getCharacter(character.id)).data.name,
+			{timeout: 30_000},
+		).toBe("Modifier Owner Rowan Saved");
+		expect((await dm.getCharacter(character.id)).data.namedModifiers || []).toEqual([]);
+		expect(JSON.stringify(await peer.getCharacterProjection(character.id))).not.toContain("CODM_PRIVATE_MODIFIER_NOTE");
+	} finally {
+		try {
+			if (deferredOwnerPatch && ownerForCleanup) await ownerForCleanup.releaseDeferredCharacterPatchResponse();
+		} finally {
+			await Promise.all([
+				pCloseContext(dmContext),
+				pCloseContext(coDmContext),
+				pCloseContext(ownerContext),
+				pCloseContext(peerContext),
+			]);
+		}
+	}
+});
+
+test("DM curated spell, disease and temporary hit point effects reach the owner's open sheet and are removed as groups", async ({browser}) => {
+	test.setTimeout(240_000);
+	const secret = process.env.HUB_TEST_AUTH_SECRET;
+	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
+
+	const contextOptions = {
+		baseURL: process.env.HUB_E2E_ORIGIN || "https://localhost:8443",
+		ignoreHTTPSErrors: true,
+	};
+	const dmContext = await browser.newContext(contextOptions);
+	const ownerContext = await browser.newContext(contextOptions);
+	const peerContext = await browser.newContext(contextOptions);
+	try {
+		const dm = new HubCampaignPage(await dmContext.newPage());
+		const owner = new HubCampaignPage(await ownerContext.newPage());
+		const peer = new HubCampaignPage(await peerContext.newPage());
+		await dm.signInSynthetic({providerSubject: "effect-group-e2e-dm", displayName: "Effect Group DM", secret});
+		await owner.signInSynthetic({providerSubject: "effect-group-e2e-owner", displayName: "Effect Group Owner", secret});
+		await peer.signInSynthetic({providerSubject: "effect-group-e2e-peer", displayName: "Effect Group Peer", secret});
+
+		const campaignId = await dm.createCampaign("Curated Effect Groups E2E");
+		await owner.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		await peer.redeemInviteTokenViaApi(await dm.createInviteViaApi(campaignId));
+		const character = await owner.createCharacter({campaignId, name: "Effect Owner Rowan", hpCurrent: 8});
+		const ownerSheet = new CharacterSheetPage(owner.page);
+		await ownerSheet.gotoCampaignCharacter({campaignId, characterId: character.id});
+		await ownerSheet.waitForHubRealtimeLive();
+		const baselineAc = await ownerSheet.getAC();
+		const baselineMaxHp = await ownerSheet.getMaxHp();
+		expect(baselineMaxHp).toBe(12);
+		expect(await ownerSheet.getCurrentHp()).toBe(8);
+		expect(await ownerSheet.getHubEffectGroupKeys()).toEqual([]);
+
+		const shieldOfFaith = "spell:shield of faith|phb";
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		await ownerSheet.expectHubEffectNotice("Shield of Faith (spell) applied by the DM.");
+		await expect.poll(() => ownerSheet.getAC(), {timeout: 30_000}).toBe(baselineAc + 2);
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([shieldOfFaith]);
+
+		const repeated = await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		expect(repeated.operation.changed).toBe(false);
+		await ownerSheet.expectHubEffectNotice("Campaign effect update applied; Shield of Faith (spell) was already active.");
+		expect(await ownerSheet.getAC()).toBe(baselineAc + 2);
+
+		const filthFever = "disease:filth fever|phb";
+		const diseaseMarker = {name: "Filth Fever", source: "PHB"};
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: filthFever});
+		await ownerSheet.expectHubEffectNotice("Filth Fever (disease) applied by the DM.");
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([filthFever, shieldOfFaith]);
+		const withDisease = (await dm.getCharacter(character.id)).data;
+		expect(withDisease.conditions).toContainEqual(diseaseMarker);
+		expect(withDisease.namedModifiers.filter((modifier: any) => modifier.effectGroup?.key === filthFever)).toEqual([
+			expect.objectContaining({type: "check:str", disadvantage: true}),
+			expect.objectContaining({type: "save:str", disadvantage: true}),
+		]);
+
+		const aid = "spell:aid|phb";
+		await dm.submitEffectGroupAction({campaignId, action: "apply", targetCharacterName: character.name, groupKey: aid, castLevel: 3});
+		await ownerSheet.expectHubEffectNotice("Aid (spell) applied by the DM.");
+		await expect.poll(() => ownerSheet.getMaxHp(), {timeout: 30_000}).toBe(baselineMaxHp + 10);
+		await expect.poll(() => ownerSheet.getCurrentHp(), {timeout: 30_000}).toBe(18);
+
+		await dm.grantTemporaryHitPoints({campaignId, targetCharacterName: character.name, amount: 5});
+		await ownerSheet.expectHubEffectNotice("5 temporary hit points granted by the DM.");
+		await expect.poll(() => ownerSheet.getTempHp(), {timeout: 30_000}).toBe(5);
+		const lowerGrant = await dm.grantTemporaryHitPoints({campaignId, targetCharacterName: character.name, amount: 3});
+		expect(lowerGrant.operation.changed).toBe(false);
+		await ownerSheet.expectHubEffectNotice("3 temporary hit points granted by the DM; your larger temporary hit points were kept.");
+		expect(await ownerSheet.getTempHp()).toBe(5);
+
+		const peerProjection = JSON.stringify(await peer.getCharacterProjection(character.id));
+		expect(peerProjection).not.toContain("effectGroup");
+		expect(peerProjection).not.toContain("Disadvantage on Str-based attacks");
+		expect(peerProjection).not.toContain("Spell level 3");
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: shieldOfFaith});
+		await ownerSheet.expectHubEffectNotice("Shield of Faith (spell) removed by the DM.");
+		await expect.poll(() => ownerSheet.getAC(), {timeout: 30_000}).toBe(baselineAc);
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: filthFever});
+		await ownerSheet.expectHubEffectNotice("Filth Fever (disease) removed by the DM.");
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([aid]);
+
+		await dm.submitEffectGroupAction({campaignId, action: "remove", targetCharacterName: character.name, groupKey: aid});
+		await ownerSheet.expectHubEffectNotice("Aid (spell) removed by the DM.");
+		await expect.poll(() => ownerSheet.getMaxHp(), {timeout: 30_000}).toBe(baselineMaxHp);
+		await expect.poll(() => ownerSheet.getHubEffectGroupKeys(), {timeout: 30_000}).toEqual([]);
+		await expect.poll(() => ownerSheet.getCurrentHp(), {timeout: 30_000}).toBe(baselineMaxHp);
+
+		const cleared = (await dm.getCharacter(character.id)).data;
+		expect(cleared.conditions || []).not.toContainEqual(diseaseMarker);
+		expect((cleared.namedModifiers || []).filter((modifier: any) => modifier.effectGroup)).toEqual([]);
+		expect(cleared.hp.temp).toBe(5);
+		expect(await ownerSheet.getTempHp()).toBe(5);
+	} finally {
+		await Promise.all([pCloseContext(dmContext), pCloseContext(ownerContext), pCloseContext(peerContext)]);
+	}
+});

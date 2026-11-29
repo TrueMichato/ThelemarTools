@@ -11,6 +11,27 @@
 - PostgreSQL is canonical; client snapshots never overwrite state without revision and fencing checks.
 - Campaign homebrew is DM-authored but still untrusted content.
 
+### Protocol-7 named-modifier compatibility
+
+Protocol 7 is required only for the new direct named-modifier v2 family. Protocol 6 continues to serve its
+existing protocol-6 operations and unrelated routes. The named-modifier capability is
+`character.named_modifier_actions.v2`; advertising it does not establish migration application, predecessor
+binary compatibility, or operator approval. Current authorization and audience shaping precede compatibility
+errors, so event/history existence is not exposed to an unauthorized viewer. Authorized protocol-6 readers are
+rejected with an actionable update-required response for affected document/history/replay paths and receive an
+explicit update-required WebSocket control. Accepted no-op operations are fenced as well as changed operations,
+and a stale protocol-6 owner write cannot erase a v2 canonical effect. PostgreSQL named-modifier live fanout
+rechecks account/session, campaign, active membership/role, and active character immediately before sending,
+holding shared locks in account, session, campaign, membership, then character order through that synchronous send;
+role-change, member-removal, session-revocation, and target lifecycle writers cannot commit in the check-to-send
+gap. This narrow fence does not change other event families. Curated `effect_group.apply/remove` (ADR 0023
+amendment) are in the same protocol-7 family through one shared predicate and follow the same fences. Their
+contents are expanded server-side from a closed, versioned table; a client cannot submit modifier contents, and
+a stored row that differs from a fresh expansion fails closed. Linked members cannot be edited or removed
+individually, and a version-1 marker removal that would orphan them is rejected. Curated spell groups (Bless,
+Shield of Faith, Aid with a closed spell level) and the DM-direct `hp.temp_grant` (integer 1–200, max-of) are
+in the same family, DM/co-DM only, and an apply that would re-derive a hand-entered maximum fails closed.
+
 ### Owner Roll History
 
 The protocol-5 `character.roll_history.v1` read requires current active membership/account and ownership

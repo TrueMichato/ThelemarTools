@@ -28,8 +28,9 @@ class FakeRealtimeClient {
 	}
 }
 
-const makeRepository = () => ({
+const makeRepository = ({isOwnerWriteContext = true} = {}) => ({
 	pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => Promise.resolve().then(fnDeliver)),
+	isCharacterOwnerWriteContext: jest.fn(() => isOwnerWriteContext),
 });
 
 const makeCoordinator = ({campaignId = "campaign-1", isAuthenticated = true, repository = makeRepository()} = {}) => {
@@ -802,6 +803,12 @@ describe("Character Sheet realtime coordinator", () => {
 			status: "applied",
 			payload: expect.objectContaining({resultingCharacterRevision: 4}),
 		}));
+		expect(delivered[1].payload.operation).toEqual({
+			operationId: "operation-1",
+			kind: "__unsupported_semantic_operation__",
+			targetCharacterId: "character-1",
+			arguments: {},
+		});
 		expect(delivered[1]).not.toHaveProperty("actorAccountId");
 		expect(delivered[1].payload).not.toHaveProperty("sourceCharacterId");
 		expect(delivered[1].payload).not.toHaveProperty("hiddenTruth");
@@ -817,6 +824,73 @@ describe("Character Sheet realtime coordinator", () => {
 			capabilities: {canApprove: true, canReject: true},
 		});
 		expect(delivered[0].payload).not.toHaveProperty("targetCharacterId");
+	});
+
+	it.each([
+		["missing", null],
+		["read-only", false],
+	])("does not route an unsupported applied operation without %s owner context", async (_label, isOwnerWriteContext) => {
+		const repository = isOwnerWriteContext == null
+			? {pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => Promise.resolve().then(fnDeliver))}
+			: makeRepository({isOwnerWriteContext});
+		const {clients, coordinator} = makeCoordinator({repository});
+		const delivered = [];
+		coordinator.on("semanticOperation", value => delivered.push(value));
+		coordinator.attach({characterId: "character-1"});
+
+		clients[0].emit("event", makeAppliedEvent());
+		await pFlush();
+
+		expect(delivered).toEqual([]);
+	});
+
+	it("rechecks owner context at queued delivery and allows recovery after access returns", async () => {
+		let isOwnerWriteContext = true;
+		const queued = [];
+		const repository = {
+			isCharacterOwnerWriteContext: jest.fn(() => isOwnerWriteContext),
+			pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => {
+				queued.push(fnDeliver);
+				return new Promise(() => {});
+			}),
+		};
+		const {clients, coordinator} = makeCoordinator({repository});
+		const delivered = [];
+		coordinator.on("semanticOperation", value => delivered.push(value));
+		coordinator.attach({characterId: "character-1"});
+
+		clients[0].emit("event", makeAppliedEvent({id: "held-unknown"}));
+		expect(queued).toHaveLength(1);
+		isOwnerWriteContext = false;
+		await queued.shift()();
+		expect(delivered).toEqual([]);
+
+		isOwnerWriteContext = true;
+		clients[0].emit("event", makeAppliedEvent({id: "held-unknown"}));
+		expect(queued).toHaveLength(1);
+		await queued.shift()();
+		expect(delivered).toHaveLength(1);
+		expect(delivered[0].payload.operation.arguments).toEqual({});
+	});
+
+	it("does not let a queued owner-only fallback signal a replacement character", async () => {
+		const queued = [];
+		const repository = {
+			isCharacterOwnerWriteContext: jest.fn(() => true),
+			pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => {
+				queued.push(fnDeliver);
+				return new Promise(() => {});
+			}),
+		};
+		const {clients, coordinator} = makeCoordinator({repository});
+		const delivered = [];
+		coordinator.on("semanticOperation", value => delivered.push(value));
+		coordinator.attach({characterId: "character-1"});
+		clients[0].emit("event", makeAppliedEvent({id: "old-character"}));
+		coordinator.attach({characterId: "character-2"});
+
+		await queued[0]();
+		expect(delivered).toEqual([]);
 	});
 
 	it("routes a privacy-minimized cost-bearing proposal as an unscoped refresh signal", async () => {
@@ -994,6 +1068,7 @@ describe("Character Sheet realtime coordinator", () => {
 	it("fences queued delivery when a sheet is switched and reopened", async () => {
 		const queued = [];
 		const repository = {
+			isCharacterOwnerWriteContext: jest.fn(() => true),
 			pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => {
 				queued.push(fnDeliver);
 				return new Promise(() => {});
@@ -1108,6 +1183,7 @@ describe("Character Sheet realtime coordinator", () => {
 	it("fences a delivery that was already queued when access is lost", () => {
 		const queued = [];
 		const repository = {
+			isCharacterOwnerWriteContext: jest.fn(() => true),
 			pEnqueueRealtimeDelivery: jest.fn(({fnDeliver}) => {
 				queued.push(fnDeliver);
 				return new Promise(() => {});
@@ -1147,6 +1223,7 @@ describe("Character Sheet realtime coordinator", () => {
 
 	it("reports delivery failure without logging or retaining the event payload", async () => {
 		const repository = {
+			isCharacterOwnerWriteContext: jest.fn(() => true),
 			pEnqueueRealtimeDelivery: jest.fn(() => Promise.reject(new Error("queue failed"))),
 		};
 		const {clients, coordinator} = makeCoordinator({repository});

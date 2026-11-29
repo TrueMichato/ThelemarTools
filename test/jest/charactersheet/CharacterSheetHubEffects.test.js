@@ -451,6 +451,59 @@ describe("Character Sheet Hub effect controls", () => {
 		expect([...controller._notices.values()][0].message).toBe("4 hit points restored by the campaign.");
 	});
 
+	it("shows one owner notice for changed and no-op v2 modifier events", async () => {
+		const operation = {
+			operationId: "modifier-operation-1",
+			targetCharacterId: "character-1",
+			kind: "named_modifier.add",
+			version: 2,
+			arguments: {modifier: {id: "modifier-operation-1", name: "Ward", type: "ac", value: 1}},
+		};
+		controller.activate({characterId: "character-1"});
+		await pFlush();
+		expect(controller.onApplied({operation})).toBe(true);
+		expect([...controller._notices.values()].map(notice => notice.message)).toEqual(["Ward added by the DM."]);
+		expect(controller.onApplied({operation})).toBe(false);
+		expect(controller._notices.size).toBe(1);
+
+		expect(controller.onApplied({
+			operation: {...operation, operationId: "modifier-operation-noop", kind: "named_modifier.remove", arguments: {modifierId: "missing"}},
+			changed: false,
+		})).toBe(true);
+		expect([...controller._notices.values()].map(notice => notice.message)).toEqual([
+			"Ward added by the DM.",
+			"Campaign modifier update applied; custom modifier was not present.",
+		]);
+	});
+
+	it("shows owner notices for DM temporary hit points and spell effect groups", async () => {
+		const grant = {
+			operationId: "temp-operation-1",
+			targetCharacterId: "character-1",
+			kind: "hp.temp_grant",
+			version: 2,
+			arguments: {amount: 8},
+		};
+		controller.activate({characterId: "character-1"});
+		await pFlush();
+		expect(controller.onApplied({operation: grant})).toBe(true);
+		expect(controller.onApplied({operation: {...grant, operationId: "temp-operation-2", arguments: {amount: 3}}, changed: false})).toBe(true);
+		expect(controller.onApplied({
+			operation: {
+				operationId: "spell-operation-1",
+				targetCharacterId: "character-1",
+				kind: "effect_group.apply",
+				version: 2,
+				arguments: {group: {kind: "spell", ref: {name: "Shield of Faith", source: "XPHB"}}},
+			},
+		})).toBe(true);
+		expect([...controller._notices.values()].map(notice => notice.message)).toEqual([
+			"8 temporary hit points granted by the DM.",
+			"3 temporary hit points granted by the DM; your larger temporary hit points were kept.",
+			"Shield of Faith (spell) applied by the DM.",
+		]);
+	});
+
 	it("forwards the approval response when realtime wins so repository deduplication can prove coverage", async () => {
 		api.pListCharacterPendingActions.mockResolvedValue([makeAction()]);
 		const response = makeDeferred();

@@ -14,6 +14,9 @@ export {
 	applySemanticOperationWithResult,
 	getConditionIdentity,
 	normalizeSemanticOperation,
+	SEMANTIC_MODIFIER_OPERATION_KINDS,
+	SEMANTIC_MODIFIER_OPERATION_VERSION,
+	SEMANTIC_MODIFIER_TYPES,
 	SEMANTIC_OPERATION_KINDS,
 	SEMANTIC_OPERATION_VERSION,
 } from "../../js/hub/hub-semantic-operations.js";

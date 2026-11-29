@@ -1,8 +1,10 @@
-export const HUB_PROTOCOL_VERSION = "6";
+export const HUB_PROTOCOL_6_VERSION = "6";
+export const HUB_PROTOCOL_VERSION = "7";
 export const HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT = "campaign.active_context.v1";
 export const HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS = "account.entitlements.v1";
 export const HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING = "account.identity_linking.v1";
 export const HUB_CAPABILITY_CAMPAIGN_RULES_POLICY = "campaign.rules_policy.v1";
+export const HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS = "character.named_modifier_actions.v2";
 export const HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH = "item_award.party_stash.v1";
 /** ADR 0021: the server supports self-service stash withdrawals; each campaign still opts in through its policy. */
 export const HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW = "party_stash.self_service_withdraw.v1";

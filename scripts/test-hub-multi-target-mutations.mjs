@@ -31,8 +31,8 @@ const MUTATIONS = [
 	{
 		name: "protocol-5-admitted",
 		file: "server/src/multi-target-operation-authority.js",
-		from: "`$" + "{protocolVersion}` !== MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION",
-		to: "![\"5\", MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION].includes(`$" + "{protocolVersion}`)",
+		from: "!isMultiTargetOperationsProtocolVersion(protocolVersion)",
+		to: "!(isMultiTargetOperationsProtocolVersion(protocolVersion) || `$" + "{protocolVersion}` === \"5\")",
 		pattern: "fails protocol 5",
 	},
 	{

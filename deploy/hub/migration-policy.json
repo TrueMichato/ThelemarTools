@@ -75,6 +75,11 @@
       "phase": "expand",
       "previousAppCompatible": false,
       "notes": "PROPOSED: additive per-membership provider-label consent with a false default, an opaque consent-context UUID, and a status-transition trigger that clears consent and rotates the context across leave/removal/reactivation intervals. The volatile per-row UUID default may rewrite/lock hub.memberships; assess the populated-table impact before application. Source inspection shows predecessor membership inserts name columns explicitly and campaign/context/snapshot/roster/role-change responses use explicit projections; exact predecessor source and runtime-role evidence remain independent release gates. No application or operator approval is asserted."
+    },
+    "0016": {
+      "phase": "expand",
+      "previousAppCompatible": false,
+      "notes": "PROPOSED: replaces the v1-only semantic operation version constraint with a NOT VALID check that admits only applied, direct, closed named_modifier.add/update/remove and server-expanded effect_group.apply/remove v2 rows (curated disease and spell groups whose members carry the row's own operation identity) and DM-direct hp.temp_grant v2 rows (integer amount 1-200); v1 peer/source-cost/multi-target shapes remain valid and unchanged. The old version=1 check proves retained rows satisfy the new check's legacy branch, while all new writes and updates are constrained. The DDL takes a semantic_operations table lock; assess its duration in the migration window. Previous-binary compatibility is conservatively false until exact predecessor code, persisted v2 history behavior, runtime-role compatibility, and operator review are established. The migration has not been applied."
     }
   }
 }

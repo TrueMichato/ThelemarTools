@@ -131,6 +131,9 @@ second character or apply the move twice. Local character JSON does not gain Hub
   accepted product/authority boundary; implementation pending, existing approvals unchanged
 - [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
   accepted product/privacy boundary; implemented and merged on the r18 integration line (migration 0015 proposed, unapplied, not deployed), default off
+- [ADR 0023: typed direct named-modifier operations](adr/0023-typed-named-modifier-operations.md) —
+  accepted bounded contract; merged on the r18 integration line (protocol 7, migration 0016 authored but unapplied,
+  not deployed); predecessor-compatibility/fallback qualification and operator review pending
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always

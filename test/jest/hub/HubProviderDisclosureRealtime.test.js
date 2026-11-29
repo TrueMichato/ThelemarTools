@@ -68,6 +68,22 @@ describe("provider-label roster invalidation", () => {
 		expect(invalidation(legacyDm)).toEqual([]);
 	});
 
+	it("keeps notifying protocol-6 DMs and also notifies protocol-7 DMs, but never older protocols", async () => {
+		const roles = new Map([["dm6", "dm"], ["dm7", "dm"], ["dm5", "dm"], ["target", "player"]]);
+		const realtime = new HubRealtime({store: getStore({roles})});
+		const sockets = {dm6: new FakeSocket(), dm7: new FakeSocket(), dm5: new FakeSocket()};
+		addConnection(realtime, {socket: sockets.dm6, accountId: "dm6", role: "dm", protocolVersion: "6"});
+		addConnection(realtime, {socket: sockets.dm7, accountId: "dm7", role: "dm", protocolVersion: "7"});
+		addConnection(realtime, {socket: sockets.dm5, accountId: "dm5", role: "dm", protocolVersion: "5"});
+		for (const socket of Object.values(sockets)) socket.sent.length = 0;
+
+		await realtime.pInvalidateProviderLabelRosterForAccount({accountId: "target", campaignId: "campaign"});
+		const invalidation = socket => socket.sent.filter(message => message.type === "roster.invalidated");
+		expect(invalidation(sockets.dm6)).toEqual([{type: "roster.invalidated"}]);
+		expect(invalidation(sockets.dm7)).toEqual([{type: "roster.invalidated"}]);
+		expect(invalidation(sockets.dm5)).toEqual([]);
+	});
+
 	it("does not overwrite a role changed while an authority read is pending", async () => {
 		const roles = new Map([["dm", "dm"], ["target", "player"]]);
 		let markReadStarted;

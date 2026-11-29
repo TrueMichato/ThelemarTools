@@ -4272,6 +4272,7 @@ class CharacterSheetState {
 	static REACH_PROPERTY_BONUS = 5;
 	/** Ascending size categories, used by {@link getGrappleSizeCategory}. */
 	static GRAPPLE_SIZE_ORDER = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
+	static _D20_ROLL_CATEGORIES = new Set(["attack", "save", "check", "skill", "initiative", "deathSave", "concentration"]);
 	static USABLE_GEAR_POLICIES = Object.freeze({
 		consume: /^(?:acid(?: \(vial\))?|alchemist's fire(?: \(flask\))?|holy water(?: \(flask\))?|oil(?: \(flask\))?)$/i,
 		deployRecoverable: /^(?:ball bearings|caltrops)(?: \(.+\))?$/i,
@@ -5570,6 +5571,11 @@ class CharacterSheetState {
 			this._data.namedModifiers = [];
 		}
 		this._data.namedModifiers.forEach(modifier => {
+			if (modifier && typeof modifier === "object" && Object.hasOwn(modifier, "effectGroup")) {
+				const effectGroup = CharacterSheetState._sanitizeNamedModifierEffectGroup(modifier.effectGroup);
+				if (effectGroup) modifier.effectGroup = effectGroup;
+				else delete modifier.effectGroup;
+			}
 			if (!modifier?.derivedSkill) return;
 			const normalized = this._normalizeDerivedSkillDescriptor(modifier.type, modifier.derivedSkill);
 			if (normalized) modifier.derivedSkill = normalized;
@@ -11828,7 +11834,7 @@ class CharacterSheetState {
 		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`);
 
 		skillModifiers.forEach(mod => {
-			if (mod.derivedSkill) return;
+			if (mod.derivedSkill || mod.conditional) return;
 			// Only handle abilityMod-based effects here
 			// value-based and proficiencyBonus-based are already in customModifiers via _recalculateCustomModifiers
 			if (mod.abilityMod) {
@@ -53080,7 +53086,7 @@ class CharacterSheetState {
 	 * @returns {string} The ID of the new modifier
 	 */
 	addNamedModifier (modifier) {
-		const id = CryptUtil.uid();
+		const id = modifier.id || CryptUtil.uid();
 
 		// Handle "proficiency" string as value — convert to numeric 0 + proficiencyBonus flag
 		let modValue = modifier.value;
@@ -53119,6 +53125,9 @@ class CharacterSheetState {
 		// reduction: Heavy Armor Master authors `["bludgeoning", "piercing", "slashing"]`
 		// and, without this line, reduced fire and psychic damage too.
 		if (modifier.damageTypes?.length) newModifier.damageTypes = [...modifier.damageTypes];
+		// Hub effect-group provenance (ADR 0023): members of one DM-applied disease or spell group.
+		const effectGroup = CharacterSheetState._sanitizeNamedModifierEffectGroup(modifier.effectGroup);
+		if (effectGroup) newModifier.effectGroup = effectGroup;
 
 		// Numeric modifier adjustments
 		if (modifier.perLevel) newModifier.perLevel = true;
@@ -53179,10 +53188,36 @@ class CharacterSheetState {
 			? this._data.namedModifiers.find(existing => this._isSameNamedModifier(existing, newModifier))
 			: null;
 		if (existingDuplicate) return existingDuplicate.id;
+		if (modifier.id) {
+			const existingId = this._data.namedModifiers.find(existing => existing.id === modifier.id);
+			if (existingId) {
+				const comparable = value => JSON.stringify(Object.fromEntries(
+					Object.entries(value).sort(([a], [b]) => a.localeCompare(b)),
+				));
+				return comparable(existingId) === comparable(newModifier) ? modifier.id : null;
+			}
+		}
 
 		this._data.namedModifiers.push(newModifier);
 		this._recalculateCustomModifiers();
+		this.recalculateHp();
 		return id;
+	}
+
+	/**
+	 * Hub effect-group provenance is four bounded strings in a fixed key order, so identical re-adds compare equal
+	 * even after PostgreSQL `jsonb` reorders the stored keys. Anything else is dropped (the modifier is ungrouped).
+	 * @param {*} value
+	 * @returns {?{key: string, kind: string, operationId: string, mechanicsVersion: string}}
+	 */
+	static _sanitizeNamedModifierEffectGroup (value) {
+		if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+		const out = {};
+		for (const field of ["key", "kind", "operationId", "mechanicsVersion"]) {
+			if (typeof value[field] !== "string" || !value[field] || value[field].length > 200) return null;
+			out[field] = value[field];
+		}
+		return out;
 	}
 
 	/**
@@ -53216,7 +53251,9 @@ class CharacterSheetState {
 	 * @param {Object} updates - The fields to update
 	 */
 	updateNamedModifier (id, updates) {
-		const modifier = this._data.namedModifiers.find(m => m.id === id);
+		const matches = this._data.namedModifiers.filter(m => m.id === id);
+		if (matches.length !== 1) return false;
+		const modifier = matches[0];
 		if (modifier) {
 			if (Object.hasOwn(updates, "derivedSkill")) {
 				if (updates.derivedSkill) {
@@ -53237,8 +53274,12 @@ class CharacterSheetState {
 					delete updates.derivedSkill;
 				}
 			}
-			Object.assign(modifier, updates);
+			for (const [field, value] of Object.entries(updates)) {
+				if (value == null) delete modifier[field];
+				else modifier[field] = value;
+			}
 			this._recalculateCustomModifiers();
+			this.recalculateHp();
 			return true;
 		}
 		return false;
@@ -53249,8 +53290,12 @@ class CharacterSheetState {
 	 * @param {string} id - The modifier ID
 	 */
 	removeNamedModifier (id) {
+		const matches = this._data.namedModifiers.filter(m => m.id === id);
+		if (matches.length !== 1) return false;
 		this._data.namedModifiers = this._data.namedModifiers.filter(m => m.id !== id);
 		this._recalculateCustomModifiers();
+		this.recalculateHp();
+		return true;
 	}
 
 	/**
@@ -53285,10 +53330,13 @@ class CharacterSheetState {
 	 * @returns {boolean} The new enabled state
 	 */
 	toggleNamedModifier (id) {
-		const modifier = this._data.namedModifiers.find(m => m.id === id);
+		const matches = this._data.namedModifiers.filter(m => m.id === id);
+		if (matches.length !== 1) return false;
+		const modifier = matches[0];
 		if (modifier) {
 			modifier.enabled = !modifier.enabled;
 			this._recalculateCustomModifiers();
+			this.recalculateHp();
 			return modifier.enabled;
 		}
 		return false;
@@ -53323,6 +53371,8 @@ class CharacterSheetState {
 		}
 		if (mod.proficiencyBonus) {
 			value += this.getProficiencyBonus();
+		} else if (mod.halfProficiency) {
+			value += Math.floor(this.getProficiencyBonus() / 2);
 		}
 		return Number.isFinite(value) ? value : 0;
 	}
@@ -53520,7 +53570,11 @@ class CharacterSheetState {
 
 		// Sum up enabled modifiers
 		this._data.namedModifiers.forEach(mod => {
-			if (!mod.enabled) return;
+			const parsedType = this._parseModifierType(mod.type);
+			const baseType = parsedType.baseType || "";
+			const baseCategory = baseType.split(":")[0];
+			const isD20RollModifier = baseType === "d20:all" || CharacterSheetState._D20_ROLL_CATEGORIES.has(baseCategory);
+			if (!mod.enabled || (mod.conditional && isD20RollModifier)) return;
 
 			// Effective value (per-level / proficiency-bonus rules) via shared helper
 			// so the skill-breakdown itemizer stays in lock-step with these totals.
@@ -53537,7 +53591,7 @@ class CharacterSheetState {
 			// carry an explicit numeric value alongside a *separate* `advantage` field
 			// (not encoded in the type string) keep their value. Mirrors the `_advFromType`
 			// sentinel handling in aggregateModifiers().
-			const {advantage: _advFromType, disadvantage: _disFromType} = this._parseModifierType(mod.type);
+			const {advantage: _advFromType, disadvantage: _disFromType} = parsedType;
 			if (_advFromType || _disFromType) value = 0;
 
 			switch (mod.type) {
@@ -54171,7 +54225,7 @@ class CharacterSheetState {
 		}
 	}
 
-	getModifiersForType (type) {
+	getModifiersForType (type, {skillAbilityOverride = null} = {}) {
 		if (!type) return [];
 		const parts = type.split(":");
 		const category = parts[0];
@@ -54207,7 +54261,7 @@ class CharacterSheetState {
 			if (modSpecific === "all" && modCategory === category) matches = true;
 
 			// d20:all matches all d20 rolls
-			if (baseType === "d20:all" && ["attack", "save", "check", "skill", "initiative", "deathSave", "concentration"].includes(category)) {
+			if (baseType === "d20:all" && CharacterSheetState._D20_ROLL_CATEGORIES.has(category)) {
 				matches = true;
 			}
 
@@ -54218,7 +54272,7 @@ class CharacterSheetState {
 			// Skill checks also get ability check modifiers
 			if (category === "skill" && modCategory === "check") {
 				// Get the skill's ability
-				const skillAbility = this._getSkillAbility(specific);
+				const skillAbility = skillAbilityOverride || this._getSkillAbility(specific);
 				if (modSpecific === "all" || modSpecific === skillAbility) matches = true;
 				// A `check:<skill>` modifier names the skill directly rather than its
 				// ability (Keen Senses' "check:advantage:perception", Synchronized
@@ -54330,15 +54384,17 @@ class CharacterSheetState {
 	 * @returns {Object} Aggregated result with {bonus, advantage, disadvantage,
 	 *   minimum, maximum, bonusDice, conditionalsAvailable, …}.
 	 */
-	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds} = {}) {
+	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, excludedModifierIds, skillAbilityOverride} = {}) {
 		const modifiers = [
-			...this.getModifiersForType(type),
+			...this.getModifiersForType(type, {skillAbilityOverride}),
 			...this._getConditionalActiveStateModifiersForType(type),
 		];
 		const appliedIds = appliedConditionalIds instanceof Set ? appliedConditionalIds : null;
+		const excludedIds = excludedModifierIds instanceof Set ? excludedModifierIds : null;
 
 		const result = {
 			bonus: 0,
+			conditionalBonus: 0,
 			advantage: false,
 			disadvantage: false,
 			removeAdvantage: false,
@@ -54359,11 +54415,19 @@ class CharacterSheetState {
 			conditionals: [], // Conditional text for display (legacy)
 			conditionalsAvailable: [], // Structured entries for the opt-in picker
 		};
+		Object.defineProperty(result, "modifierIds", {value: [], enumerable: false});
 
 		// Dedup conditionalsAvailable by ID across this aggregation pass.
 		const seenConditionalIds = new Set();
+		const seenModifierIds = new Set();
 
 		modifiers.forEach(mod => {
+			const modifierId = typeof mod.id === "string" && mod.id
+				? mod.id
+				: (mod.conditional ? CharacterSheetState._buildConditionalModId(mod) : null);
+			if (modifierId && (excludedIds?.has(modifierId) || seenModifierIds.has(modifierId))) return;
+			if (modifierId) seenModifierIds.add(modifierId);
+
 			// Gating: conditional mods are opt-in. Skip them entirely unless
 			// the caller has explicitly opted them in via appliedConditionalIds.
 			if (mod.conditional) {
@@ -54394,6 +54458,7 @@ class CharacterSheetState {
 					return;
 				}
 			}
+			if (modifierId) result.modifierIds.push(modifierId);
 
 			// Track sources
 			if (mod.name && !result.sources.includes(mod.name)) {
@@ -54411,6 +54476,7 @@ class CharacterSheetState {
 			const value = this._resolveNamedModifierNumericValue(mod);
 
 			result.bonus += value;
+			if (mod.conditional) result.conditionalBonus += value;
 
 			// Advantage/Disadvantage
 			if (mod.advantage) result.advantage = true;
@@ -54437,9 +54503,7 @@ class CharacterSheetState {
 			}
 
 			// Bonus dice
-			if (mod.bonusDie && !result.bonusDice.includes(mod.bonusDie)) {
-				result.bonusDice.push(mod.bonusDie);
-			}
+			if (mod.bonusDie) result.bonusDice.push(mod.bonusDie);
 
 			// Reroll threshold (use highest)
 			if (mod.reroll != null) {
@@ -54607,8 +54671,8 @@ class CharacterSheetState {
 	 * @param {string} type - The roll type
 	 * @returns {{advantage: boolean, disadvantage: boolean, sources: string[]}}
 	 */
-	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds} = {}) {
-		const agg = this.aggregateModifiers(type, {appliedConditionalIds});
+	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds, skillAbilityOverride} = {}) {
+		const agg = this.aggregateModifiers(type, {appliedConditionalIds, skillAbilityOverride});
 		let hasAdvantage = agg.advantage;
 		let hasDisadvantage = agg.disadvantage;
 

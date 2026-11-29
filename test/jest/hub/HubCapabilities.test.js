@@ -8,6 +8,7 @@ import {
 	HUB_ITEM_AWARD_TARGETS_VERSION,
 	getSelfServiceWithdrawPin,
 	isPartyStashAwardTargetSupported,
+	HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
 	pLoadHubCapabilityModule,
 } from "../../../js/hub/hub-capabilities.js";
 
@@ -46,6 +47,10 @@ describe("pLoadHubCapabilityModule", () => {
 			capabilities: supported.capabilities,
 			itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters"]},
 		})).toBe(false);
+	});
+
+	it("advertises the compatible named-modifier action capability", () => {
+		expect(HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS).toBe("character.named_modifier_actions.v2");
 	});
 
 	it("does not request an optional chunk when the capability is disabled", async () => {
