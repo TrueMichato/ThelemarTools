@@ -400,6 +400,50 @@ candidate M whose runtime paths are clean. It needs Docker and touches no host, 
    `configurationBinding` is always the exact one. The run stops with `STOP:` if the exact
    `HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS` is empty. Without `--configuration`, it uses a fixture with one peer
    campaign and no multi-target campaigns. The host's `revalidate` rejects that fixture's fingerprint.
+
+   **Protocol-7 fallback (C).** No extra flags: `run` reads B's protocol from `--source-sha`. When it is 7,
+   `run` adds the following:
+   - **Preflight, before any Docker or database work.** It reads B's `SEMANTIC_MODIFIER_OPERATION_KINDS` from
+     `git show <B>:js/hub/hub-semantic-operations.js`. That must be one closed literal list with no duplicates.
+     It also reads B's rules catalog from `js/hub/hub-campaign-rules.js`. The run stops, naming the kind, if a
+     declared kind has no candidate writer or fallback reader in
+     `server/scripts/recovery-qualification/named-modifier-kinds.mjs`. Today that table has rows for the
+     named-modifier, effect-group and temporary-HP kinds only. A fallback that declares the counter-pack kinds
+     cannot be qualified until rows for them are added.
+   - **Protocol-7 writes.** In a separate campaign, M writes one history row per declared kind: named
+     modifiers, the Filth Fever disease group, the Bless / Shield of Faith / Aid groups, and temporary HP. M
+     also writes the mandatory catalog-2 fixture:
+     - catalog-1 and extra catalog-2 history;
+     - a legacy `peerTargeting` row if B declares that key;
+     - an active catalog-2 policy with peer targeting Off and self-service withdrawals on;
+     - one self-service withdrawal and one approval-path transfer.
+   - **Recovery checks.** The recovery preflight and postflight and the fallback driver receive B's fallback
+     descriptor (`--fallback-descriptor`) in every phase.
+   - **Two extra exact-configuration legs.** After the exact phase, B's BFF restarts twice under the exact
+     configuration with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`: first in `fallback-p7-stash-off` with
+     `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false`, then in `fallback-p7-stash-on` with `=true`. Each
+     leg passes the recovery preflight and postflight. Each leg then checks:
+     - v2 history per kind;
+     - exact-command replay with the original outcome and events;
+     - privacy for the owner, a peer member and the DM;
+     - the protocol-6 client fence;
+     - the active catalog-2 context, and historical rules reads;
+     - stash replay: exact replay when the switch is on, a stable `TRANSFER_INTENT_UNSUPPORTED` refusal when it
+       is off;
+     - store-enforced peer targeting Off.
+
+   The run record then also contains:
+   - `contract.namedModifierHistory`: the capability, operation version, protocol marker, and B's declared
+     kinds in source order;
+   - `contract.rulesPolicyHistory`: catalog versions, catalog-2 rule IDs, the legacy key, the four rules
+     workflows, and `switchStatesQualified` `{rulesPolicy: [true], stashSelfServiceWithdraw: [false, true]}`;
+   - the eight protocol-7 workflow keys in `workflows`;
+   - the two leg phases;
+   - a `protocol7` block with the descriptor and per-leg observations.
+
+   These fields are built only from the legs' passed observations. If either leg, the catalog-2 fixture, or
+   the withdrawal replay is missing, the run fails instead of writing a contract. `finalize` also refuses a
+   protocol-7 run without both legs bound to the exact fingerprint.
 4. `finalize --run <dir>/qualification-run.json --tag-name hub-… --tag-object-sha <annotated tag object> --out
    <dir>` binds the run to B's annotated tag. It writes `qualified-fallback.json` and
    `qualified-fallback-evidence.json` (mode 0600), then checks them with `release-helper.py recovery-manifest`.
