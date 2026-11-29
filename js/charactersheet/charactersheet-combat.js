@@ -4,7 +4,7 @@
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
-import {CRIT_ROLL_CLASS} from "../rules/rules-critical-rolls.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
 
@@ -12060,14 +12060,18 @@ class CharacterSheetCombat {
 			const totalBonus = concentrationCheck.bonus;
 			const hasAdvantage = concentrationCheck.advantage;
 
-			// Roll the d20
+			// Roll the d20. TGTT Critical Rolls (ADR 0024): the kept natural face gets the ±5
+			// under the sheet's rule gate, on the first roll and on the Focused Spell reroll.
+			const rollMode = hasAdvantage ? "advantage" : "normal";
+			const isCritRuleActive = !!this._state.isTgttSubruleEffective?.("thelemar_criticalRolls");
+			const getCritFor = keptFace => getCritAdjustment({keptFace, rollClass: CRIT_ROLL_CLASS.concentration, isRuleActive: isCritRuleActive});
 			const roll1 = this._page.rollDice(1, 20);
 			const roll2 = hasAdvantage ? this._page.rollDice(1, 20) : null;
 			let finalRoll1 = roll1;
 			let finalRoll2 = roll2;
-			let roll = hasAdvantage ? Math.max(finalRoll1, finalRoll2) : finalRoll1;
-			const total = roll + totalBonus;
-			let success = total >= dc;
+			let roll = resolveKeptFace({mode: rollMode, roll1: finalRoll1, roll2: finalRoll2});
+			let critAdjustment = getCritFor(roll);
+			let success = (roll + critAdjustment + totalBonus) >= dc;
 			let rerollMessage = "";
 
 			if (!success && this._state.canUseFocusedConcentrationReroll?.()) {
@@ -12080,13 +12084,13 @@ class CharacterSheetCombat {
 				if (hasAdvantage && finalRoll2 != null) {
 					if (finalRoll1 <= finalRoll2) finalRoll1 = rerolledValue;
 					else finalRoll2 = rerolledValue;
-					roll = Math.max(finalRoll1, finalRoll2);
 				} else {
 					finalRoll1 = rerolledValue;
-					roll = finalRoll1;
 				}
+				roll = resolveKeptFace({mode: rollMode, roll1: finalRoll1, roll2: finalRoll2});
+				critAdjustment = getCritFor(roll);
 
-				success = (roll + totalBonus) >= dc;
+				success = (roll + critAdjustment + totalBonus) >= dc;
 				rerollMessage = ` Focused Spell rerolled the ${rerolledDieLabel}.`;
 			}
 
@@ -12105,7 +12109,7 @@ class CharacterSheetCombat {
 
 			JqueryUtil.doToast({
 				type: success ? "success" : "danger",
-				content: `${resultEmoji} Concentration Save vs DC ${dc}: ${rollStr} ${bonusStr} = ${roll + totalBonus}. ${resultText}`,
+				content: `${resultEmoji} Concentration Save vs DC ${dc}: ${rollStr} ${bonusStr}${formatCritBreakdown(critAdjustment)} = ${roll + critAdjustment + totalBonus}. ${resultText}`,
 			});
 
 			// If failed, break concentration

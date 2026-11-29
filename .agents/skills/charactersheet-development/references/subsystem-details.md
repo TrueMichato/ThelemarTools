@@ -387,7 +387,9 @@ unknown class throws. Paths that roll their own die (concentration modal, Play
 Mode `_rollConcentrationSave`, `_pResolveStateEndSave`) call the module directly
 via `_getCritAdjustment(keptFace, rollClass)` so they keep their own advantage
 logic without the conditional-modifier prompt. Non-page modules call
-`getCritAdjustment` with `state.isTgttSubruleEffective(...)`: scroll Arcana check
+`getCritAdjustment` with `state.isTgttSubruleEffective(...)`: the Combat tab
+"Conc. Save" button (`#charsheet-combat-conc-save`, concentration, first roll
+and its Focused Spell reroll), scroll Arcana check
 (`_useScroll`, skill), gem empowerment (`_showCraftingRollModal`, skill — the
 gem's nat-20/nat-1 outcome still decides those faces) and the zero-HP
 intervention save (`applyZeroHpIntervention`, save; returns `critAdjustment`,

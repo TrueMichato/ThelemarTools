@@ -19,8 +19,9 @@ Before r17:
 1. **The calculation was duplicated.** The Sheet's `_rollD20` applied ±5 after choosing the kept face, four separate
    helpers rebuilt the `" + 5 [Nat 20]"` string, the fortune-intervention path recomputed ±5 without the rule gate,
    and the Party Tracker DC calculator reproduced the order in probability space. Nothing held them together (D0-F8).
-2. **Some saves bypassed the rule.** Concentration checks (the Sheet modal `_promptConcentrationCheck` and Play Mode
-   `_doConcentrationCheck` / the Focused Spell reroll) and end-of-state saves (`_pResolveStateEndSave`) rolled a d20
+2. **Some saves bypassed the rule.** Concentration checks (the Sheet modal `_promptConcentrationCheck`, the Combat
+   tab "Conc. Save" button and its Focused Spell reroll, and Play Mode `_doConcentrationCheck` / the Focused Spell
+   reroll) and end-of-state saves (`_pResolveStateEndSave`) rolled a d20
    directly, so the same Constitution save was governed or not depending on which button rolled it.
 3. **The dice are not authoritative.** Every d20 comes from the browser's random-number generator. Roll History
    (`character.roll_history.v1`) stores a client-supplied `formula`, `total` and free-text `detail`, and reads keep
@@ -145,7 +146,9 @@ worth the cost.
   `_promptConcentrationCheck`, `_pResolveStateEndSave`, `_onDeathSave` (excluded).
 - `js/charactersheet/charactersheet-playmode.js`: `_rollConcentrationSave` (used by `_doConcentrationCheck` and the
   Focused Spell reroll).
-- `js/charactersheet/charactersheet-combat.js`: `_rollDeathSave` (`rollClass: deathSave`).
+- `js/charactersheet/charactersheet-combat.js`: `_rollDeathSave` (`rollClass: deathSave`); the Combat tab "Conc. Save"
+  handler (`#charsheet-combat-conc-save` in `_initQuickStateButtons`, `concentration`, including its Focused Spell
+  reroll).
 - `js/charactersheet/charactersheet-inventory.js`: `_useScroll` (skill); staff last-charge roll (`table`).
 - `js/charactersheet/charactersheet-state.js`: `applyZeroHpIntervention` (save); `executeSpellCast` (`attack`).
 - `js/charactersheet/charactersheet-upgrades.js`: `_showCraftingRollModal` (skill).

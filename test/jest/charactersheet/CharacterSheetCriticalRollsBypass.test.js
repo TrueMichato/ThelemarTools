@@ -3,6 +3,7 @@
  * natural-kept-face ±5 adjustment. These pin the d20 paths that used to roll their own die and so
  * bypassed the rule:
  * - the Sheet concentration modal (`_promptConcentrationCheck` → Roll Check),
+ * - the Combat tab "Conc. Save" button (`#charsheet-combat-conc-save`) and its Focused Spell reroll,
  * - Play Mode concentration (`_doConcentrationCheck`) and its Focused Spell reroll,
  * - the end-of-state save (`_pResolveStateEndSave`),
  * - the scroll Arcana check (`CharacterSheetInventory#_useScroll`),
