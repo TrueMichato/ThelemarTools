@@ -102,8 +102,8 @@ implemented and tested, but they are not reachable until the capability is enabl
 and encumbrance (`:43-47`). Surface status per class:
 
 - enforced TGTT rules (`:54-63`): `characterWrite` implemented; builder pickers planned;
-- advisory subrules (`:65-74`): `characterWrite` planned;
-- the master switch (`:76-85`): all surfaces implemented except `characterWrite`;
+- advisory subrules (`:65-74`): `characterWrite` planned (implemented since D0-F9, see below);
+- the master switch (`:76-85`): all surfaces implemented except `characterWrite` (implemented since D0-F9);
 - content rules (`:87-96`): all implemented.
 
 **Hub campaign page.** The schema-v2 policy editor (`js/hub/hub-rules-policy-manager.js`) publishes through
@@ -199,7 +199,10 @@ shared helper with a missing master on.
   surfaces are marked implemented (`:76-85`). On these surfaces the campaign value hides TGTT choices in the
   browser.
 - **Mutated:** no server check. `characterWrite` is planned (`:83`). A character write may carry any personal
-  `enableTgtt`; the overlay is restored to personal values before save.
+  `enableTgtt`; the overlay is restored to personal values before save. **Since D0-F9:** a campaign write that
+  changes the stored `enableTgtt` must name the active rules version (see
+  [D0-F9 governed-write fence](#d0-f9-governed-write-fence)); the value itself is the player's personal setting
+  and is not compared with the campaign value.
 - **Rolled:** none directly.
 - **Evidence:** `HubCampaignRuleEvaluator` "makes TGTT subrules inert when the campaign master toggle is off";
   `PartyTrackerCampaignRules` "uses the schema-v2 decision and makes TGTT subrules inert with the master off".
@@ -260,7 +263,9 @@ The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
   40 characters (`server/src/character-projection.js:45`, `:296-297`, `:468-470`). The projected speed has no
   exhaustion penalty.
 - **Mutated:** the Sheet changes the level with `setExhaustion`/`addExhaustion` (`charactersheet-state.js:37907`,
-  `:37912`). No server write checks the level or the system.
+  `:37912`). No server write checks the level or the system. **Since D0-F9:** a campaign write that changes the
+  level or the stored `exhaustionRules` must name the active rules version. The level is not range-checked on the
+  server (see [D0-F9 governed-write fence](#d0-f9-governed-write-fence) for why).
 - **Rolled:** client-side d20 penalties only.
 - **Evidence:** `CharacterSheetExhaustion` (55 tests) and `CharacterSheetExhaustionBreakdown` (14) cover Sheet
   math with personal settings. `PartyTrackerCampaignRules` "layers campaign rules for calculations without
@@ -300,7 +305,8 @@ The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
 | PDF `charactersheet-pdf.js:1649-1665` | long `floor((8 + ath) × mult)`; high `max(0, floor((2 + ath × 0.5) × mult))` | long `floor(STR × mult)`; high `max(0, floor((3 + STR mod) × mult))` | Not shown | No Stalker's Prowess or gemstone; floors after the multiplier, so it differs from the Sheet when the multiplier is not 1 |
 | PT `dmscreen-partytracker-character.js:168-186` | long `8 + ath`; high `floor(2 + ath × 0.5)`, with `ath` = ability mod + proficiency only (`:160-166`) | long STR score; high `3 + STR mod` | `floor((8 + ath) / 2)`, `floor((2 + ath × 0.5) / 2)`; standard `floor(STR / 2)`, `floor((3 + mod) / 2)` | No multiplier, prowess, gemstone or clamp to zero; shown at `:323` and `:591` |
 
-- **Mutated / Rolled:** nothing.
+- **Mutated / Rolled:** nothing persisted except the personal `thelemar_jumping` setting, which since D0-F9 needs
+  the active rules version to change on a campaign write.
 - **Evidence:** no unit test pins any of the three formulas against the others. `CharacterSheetCampaignRules` and
   `CharacterSheetHubTeardown` only flip `thelemar_jumping` as an overlay key.
 
@@ -317,7 +323,9 @@ The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
     carry basis, and `getDerivedStats()` installs it with `setCampaignSettingsOverlay()`. Projected skills (and
     every other derived statistic) therefore follow the campaign's active rules version, in both stores
     (`HubProjectionRulesOverlay`). This is a read-time projection only; there is still no write fence.
-- **Mutated:** language picks are ordinary character writes and are not rule-checked.
+- **Mutated:** language picks are ordinary character writes and are not rule-checked. **Since D0-F9:** a
+  campaign write that changes `languages`, the stored `thelemar_linguisticsBonus` or the rule-created Linguistics
+  skill row (`customSkills` with `autoSource: "tgtt-linguistics"`) must name the active rules version.
 - **Rolled:** client skill rolls only.
 
 ### `tgtt.critical-rolls` — Advisory
@@ -337,7 +345,8 @@ The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
   - Attacks (auto-hit / auto-miss only, including `executeSpellCast` and both companion attack rolls), death saves (5e nat-1 / nat-20) and table rolls
     (a d20 used as a table or threshold roll, not a d20 test: staff last-charge destruction, variant Wild Magic surge)
     are excluded classes with no ±5, each tagged at its call site.
-- **Mutated:** none.
+- **Mutated:** none. No crit result is persisted on the character; only the personal `thelemar_criticalRolls`
+  setting is, and since D0-F9 changing it on a campaign write needs the active rules version.
 - **Rolled:** never on the server. Roll History stores the client's formula, total and breakdown
   (`js/hub/hub-roll-history.js:7-31`; `server/src/memory-hub-store.js:3710-3731`, event `roll.logged`) with no rule
   check and no re-roll.
@@ -421,7 +430,7 @@ D1 adds:
 | D0-F6 | High | Jump math lives in three divergent places (Sheet, PDF, PT). They differ in the Athletics source (full skill mod vs mod + proficiency), Stalker's Prowess, the state multiplier, the floor order, zero clamping, and the gemstone standing jump. The server has no jump computation. | Jumping table above | D2 |
 | D0-F7 | Medium | Linguistics is computed twice (Sheet and PT). PT peer rows have no languages. The BFF-projected Linguistics skill ignores the campaign overlay and follows personal settings. | `charactersheet-state.js:11841`, `:11905`; `dmscreen-partytracker-character.js:42`, `:66-70`; `dmscreen-partytracker-import.js:106`; `character-derived-stats.js:74-86` | D3, D1 |
 | D0-F8 | Medium | Critical rolls are computed twice (Sheet roller, PT probability). All rolls use browser randomness, and Roll History records client totals without server authority. The JT has its own unrelated nat-20/1 classification. | `charactersheet.js:17934`; `dmscreen-partytracker-dccalc.js:117`, `:313-351`; `hub-roll-history.js:7-31`; `dmscreen-journeytracker-consts.js:556-568` (pre-D5 refs) | D5 — **Resolved**, see Status after D1 |
-| D0-F9 | High (truthfulness) | Only carry writes are rule-fenced. `characterWrite` is planned for every advisory rule. Exhaustion level, language and settings writes are never checked against the campaign rule. | `campaign-rule-authority.js:33-45`; `memory-hub-store.js:2600`, `:2768`; `postgres-hub-store.js:3508`, `:3763`; `hub-campaign-rules.js:65-85` | D1, D3, D4 |
+| D0-F9 | High (truthfulness) | Only carry writes are rule-fenced. `characterWrite` is planned for every advisory rule. Exhaustion level, language and settings writes are never checked against the campaign rule. | `campaign-rule-authority.js:33-45`; `memory-hub-store.js:2600`, `:2768`; `postgres-hub-store.js:3508`, `:3763`; `hub-campaign-rules.js:65-85` | D1, D3, D4 — **Resolved (D0-F9)**, see Status after D1 |
 | D0-F10 | Medium | Projected exhaustion is raw: 0-10 for any system, string labels allowed, and no speed effect in the projection. | `character-projection.js:45`, `:296-297`, `:468-470` | D4 |
 | D0-F11 | Medium | 2014 exhaustion tiers (disadvantage, halved speed, zero speed) are not modeled. Speed halving is display-only and not in `getSpeed`. | `charactersheet-state.js:38010-38019`; `charactersheet.js:7697-7706` | D4 |
 | D0-F12 | Medium | Closed-envelope evolution: an older browser drops the overlay when the server adds a decision key, adds a setting key or bumps the evaluator version. The Sheet blocks; the DM Screen silently uses local settings because the controller clears only on `blocking`. Separately, `contentPolicy` is not in `_RULES_VERSION_KEYS`, so a whole public envelope cannot be passed to `evaluateCampaignRules`. Callers use the embedded decision instead. | `hub-campaign-rule-evaluator.js:21-43`, `:145`, `:375-425`; `charactersheet.js:1005`; `dmscreen-hub-controller.js:571`, `:580` | D1 |
@@ -447,14 +456,15 @@ D1 builds a configured-vs-effective substrate without changing the wire contract
 | D0-F3 | **Fixed** | The PT exhaustion select uses catalog values (`thelemar`, `2024`, `2014`, labelled "Standard (2014)"). Saved workspaces with legacy `standard` load as `2014` (`deserializeSettings`). Calculations treat both values identically, so behavior is unchanged. A campaign `2014` now displays correctly. |
 | D0-F4 | **Fixed** (campaign case in D1; Sheet adoption completes it); **resolved (D0-F4 gate)**, see the row below | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it with `isMissingMasterOn: false`, keeping the local PT default of TGTT off, except for Linguistics (D3) and critical rolls (D5 reconciliation), whose shared rule gates count a missing master as on as the Sheet does; new PT workspaces still write `enableTgtt: false` explicitly. The Sheet uses it with `isMissingMasterOn: true` through `CharacterSheetState.isTgttSubruleEffective()`. That covers the jump display and the PDF jump line, the Linguistics bonus and reading speed, the critical-roll bonus, and the carry rule. Boolean and missing values behave exactly as before. A non-boolean falsy master (`0`, `""`), which no writer produces, now reads as off, matching the Sheet's other truthy master checks. Encumbrance tiers stay opt-out on the Sheet: a missing key is on, and only an explicit `false` turns them off. The Sheet settings modal reads sub-toggles through `getSheetRuleSettingsModel()` (`charactersheet-settings-model.js`). A missing sub-toggle shows as off because that is what the gates apply. Older saves have no backfill, and opening the modal writes nothing. With a campaign overlay installed, the governed controls are read-only, and a "Campaign rules" block lists each setting's effective value, its configured value when different, and the reason. Overlay values are still never saved to character JSON. Local, non-campaign defaults are unchanged and documented on the helper. The play-mode settings drawer still reads sub-toggles directly and is not campaign-aware. |
 | D0-F5 | Open after D1; **resolved (D4)** | See the D4 row below. |
-| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. (D3 later made the BFF-projected Linguistics follow the campaign overlay; see the rule section above.) |
+| D0-F7, D0-F9 | Open after D1 | D3 and D4 respectively. D1 adds no server write fence. (D3 later made the BFF-projected Linguistics follow the campaign overlay; see the rule section above.) D0-F9: **resolved (D0-F9)**, see the row below. |
 | D0-F12 | **Fixed (DM Screen fails closed and explicit)** | See [Protocol and compatibility paths](#protocol-and-compatibility-paths). No wire keys were added and the evaluator version is unchanged. |
 | D0-F13 | **Fixed** | Any installed overlay (schema v1 without a decision included) makes the governed PT controls read-only. The modal lists each campaign setting with its effective value, the configured value when it differs, and the reason. |
 | D0-F15 | Partly addressed | PT and explanation tests added. Cross-surface value parity remains for D2-D4. |
 | D0-F6 | **Resolved (D2)** | D0-F6 resolved (D2, `dbb09ed12`, `55936b353`): `js/rules/rules-jumping.js` → `computeJumpDistances()` is the single standard/Thelemar jump formula (bonuses → × multiplier → floor; high ≥ 0; standing = half of clamped or override), with `formatJumpBreakdown()` tooltips on Sheet and Party Tracker. Sheet and PDF share `getCharacterSheetJumpInputs()`, so the PDF now matches the Sheet. The Party Tracker passes STR plus displayed Athletics (no multiplier/Prowess/gemstone) and now clamps high jump like the Sheet. Parity is proven by `test/jest/dmscreen/JumpingCrossSurfaceParity.test.js`; the server has no jump computation. The Sheet and PDF gate is `CharacterSheetState.isTgttSubruleEffective("thelemar_jumping")`; the PT gate stayed the truthy `enableTgtt && thelemar_jumping` until the D0-F4 gate row below routed it through the shared helper. |
-| D0-F1, D0-F2, D0-F3, D0-F5 | **Resolved (D4)** | `js/rules/rules-exhaustion.js` is the single exhaustion definition (see the [exhaustion section](#rulesexhaustionsystem--advisory)). F1: Thelemar exhaustion is a TGTT rule; with the master off (`isTgttMasterEnabled`, a missing master counts as on) a configured `thelemar` is inert and 2024 applies on the Sheet, the PT and the projection, and the explanation row reports `inert` with effective `2024`. This reverses the D1 "preserved" decision (ADR 0015, D4 addendum); the `legacyUngated` state is removed. The overlay and evaluator output still carry the configured `thelemar`, so no wire, version or digest change. F2: the PT 2024 d20 penalty is −2 × level, matching the Sheet and the XPHB text, and the PT DC calculator now applies it. F3: one vocabulary; `classic` joins `standard` as a legacy spelling of `2014`, and stored values are never rewritten. F5: a missing or unknown value reads as `2024` on every surface; new-object defaults stay `thelemar`. Levels clamp through `clampExhaustionLevel`. Parity: `ExhaustionCrossSurfaceParity.test.js`. Still open: F9 (no server fence on level writes), F10 (raw projected level), F11 (2014 tiers). |
+| D0-F1, D0-F2, D0-F3, D0-F5 | **Resolved (D4)** | `js/rules/rules-exhaustion.js` is the single exhaustion definition (see the [exhaustion section](#rulesexhaustionsystem--advisory)). F1: Thelemar exhaustion is a TGTT rule; with the master off (`isTgttMasterEnabled`, a missing master counts as on) a configured `thelemar` is inert and 2024 applies on the Sheet, the PT and the projection, and the explanation row reports `inert` with effective `2024`. This reverses the D1 "preserved" decision (ADR 0015, D4 addendum); the `legacyUngated` state is removed. The overlay and evaluator output still carry the configured `thelemar`, so no wire, version or digest change. F2: the PT 2024 d20 penalty is −2 × level, matching the Sheet and the XPHB text, and the PT DC calculator now applies it. F3: one vocabulary; `classic` joins `standard` as a legacy spelling of `2014`, and stored values are never rewritten. F5: a missing or unknown value reads as `2024` on every surface; new-object defaults stay `thelemar`. Levels clamp through `clampExhaustionLevel`. Parity: `ExhaustionCrossSurfaceParity.test.js`. Still open: F10 (raw projected level), F11 (2014 tiers). F9 was resolved later (D0-F9 row below). |
 | D0-F4 | **Resolved (D0-F4 gate)** | D0-F4 resolved (D0-F4 gate, `0172194e7`, `fdb38b7e3`): one gate everywhere. `js/hub/hub-campaign-rules.js` exports the frozen `TGTT_SUBRULE_MISSING_DEFAULTS` (encumbrance tiers on; carry, jumping, Linguistics and critical rolls off) and `getTgttSubruleSetting()`; `isTgttSubruleEffective()` is master **and** that value. Every Sheet module, the PT character, DC calculator and settings modal, and the Hub explanation call the helpers with `isMissingMasterOn: true`, so a missing master counts as on everywhere (see the [gating table](#tgtt-gating-per-surface)). `CharacterSheetState.isTgttMasterEnabled()` is new, and the tiers special case folds into the table. The settings modal and the play-mode drawer read `getSheetRuleSettingsModel()`; the drawer now disables campaign-managed toggles. Evaluator output, `CAMPAIGN_RULE_EVALUATOR_VERSION`, the carry digest, wire shapes and storage are unchanged. Persisted data plays as before: Sheet saves are backfilled with `enableTgtt: true`, PT workspaces deserialize an explicit `enableTgtt` (new ones `false`), and overlays are explicit. Only raw in-memory settings that lack keys change: on the PT a missing master now turns jump, carry, combat DC, stamina, TGTT skills and entity preference on, and a missing tiers key shows and plays as on. Parity: `test/jest/rules/TgttGateParity.test.js`. Not gated by the master (unchanged, follow-up): the Sheet-only content options `thelemar_asiFeat`, `thelemar_itemUtilization`, `thelemar_spellRarity`. |
 | D0-F8 | **Resolved (D5)** | D0-F8 resolved (D5): `js/rules/rules-critical-rolls.js` owns the roll-class taxonomy, `resolveKeptFace()`, `getCritAdjustment()` (an unknown class throws) and `formatCritBreakdown()`, with the canonical order mode → kept face → ±5 (governed classes only) → minimum-roll / fortune → modifiers and exhaustion. The Sheet `_rollD20`, its breakdown helpers, the fortune recompute and the former bypass paths (concentration modal, Combat tab "Conc. Save" button and its Focused Spell reroll, Play Mode concentration and Focused Spell reroll, end-of-state saves, scroll Arcana check, zero-HP intervention save, gem empowerment check, companion saves, skill checks and initiative) all use it, as does the PT `_calcFaceByFace`. Attacks (including both companion attack rolls), death saves and table/threshold rolls are tagged excluded classes. Parity is proven by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (brute force over every die pair, mode, modifier and DC). Roll authority is deferred: ADR 0024 accepts tier 1 only, so crits stay Advisory with browser dice and Roll History is unchanged. The Journey Tracker nat-20/nat-1 classification is a different mechanic and is unaffected. Gates stay at the call sites and agree: a missing TGTT master counts as on on every surface, as for Linguistics (D3). The Sheet uses `isTgttSubruleEffective("thelemar_criticalRolls")` and the PT DC calculator the shared `isCriticalRollsRuleEffective()`; new PT workspaces still write `enableTgtt: false` explicitly, so a vanilla DM is unaffected. |
+| D0-F9 | **Resolved (D0-F9)** | Campaign character PATCHes that change a rule-governed field must name the active rules version, in both stores, before any write, event, receipt or revision bump. A stale or missing identity is the existing `POLICY_VERSION_STALE` (409). Identity only: the server does not range-check the exhaustion level. Catalog `characterWrite` is implemented for `tgtt.enabled`, `rules.exhaustion.system`, `tgtt.jumping`, `tgtt.linguistics-bonus` and `tgtt.critical-rolls`; they stay Advisory. See [D0-F9 governed-write fence](#d0-f9-governed-write-fence). |
 
 Overlays stay temporary. Campaign values are never written to PT serialized settings, Board state, personal
 settings or character JSON. Only `_localSettings` is serialized, and the controller keeps rules state in memory.
@@ -467,5 +477,50 @@ settings or character JSON. Only `_localSettings` is serialized, and the control
 - **D2:** one standard and Thelemar jump calculation with a breakdown, used by the Sheet, PDF and PT (F6).
 - **D3:** one linguistics calculation and projection (F7).
 - **D4:** exhaustion authority with explicit d20, DC and speed semantics per system (F1-F3, F5, F10, F11) —
-  F1-F3 and F5 resolved by `js/rules/rules-exhaustion.js`; F9-F11 remain open.
+  F1-F3 and F5 resolved by `js/rules/rules-exhaustion.js`; F10 and F11 remain open.
+- **D0-F9:** the server write fence for rule-governed character fields (F9) — resolved; see below.
 - **D5:** the critical-roll contract (F8) — resolved; see ADR 0024.
+
+## D0-F9 governed-write fence
+
+`assertCampaignRuleGovernedWriteFence({rulesVersion, before, after, rulesVersionId, protocolVersion})` in
+`server/src/campaign-rule-authority.js` is one pure guard shared by both stores. `getCampaignRuleGovernedChanges`
+lists what a write changes, comparing stored and submitted data as JSON.
+
+- **Governed fields:** `exhaustion`; `languages`; `settings.enableTgtt`, `settings.exhaustionRules` and every
+  `TGTT_SUBRULE_SETTING_KEYS` setting (`CAMPAIGN_RULE_GOVERNED_SETTING_KEYS`); and the rule-created `customSkills`
+  rows (`autoSource` = `LINGUISTICS_AUTO_SOURCE`, `"tgtt-linguistics"`). Nothing crit-related is persisted on the
+  character besides the setting.
+- **When it applies:** a campaign character PATCH against a schema-v2 rules version that changes at least one
+  governed field. Schema-v1 (legacy) versions, no-campaign characters and unchanged values are untouched, so an
+  unrelated edit to a character with a grandfathered over-cap level still saves.
+- **Identity:** the top-level patch `rulesVersionId` (already sent by the browser and used by the content-policy
+  check), or a campaign `carry.basis.rulesVersionId`. It goes through `getAuthoritativeCampaignRuleDecision` with
+  `expectedRulesVersionId`, like the carry fence. Stale or missing identity is `POLICY_VERSION_STALE` (409),
+  thrown before any document update, event, receipt or revision bump. Idempotent replay is unchanged.
+- **Call sites:** `pPatchCharacter` in `memory-hub-store.js` and `postgres-hub-store.js`. PostgreSQL reuses the
+  existing `rules_versions` lookup (same SQL text, `FOR UPDATE OF c`), now also run when a governed field changes,
+  so those patches take the same campaign lock carry patches already took.
+- **No value check.** Every surface clamps through `clampExhaustionLevel`, but the Sheet's `removeExhaustion`
+  steps a grandfathered over-cap level down one at a time (8 → 7 under a cap of 6;
+  `CharacterSheetCampaignRules` "clamps new exhaustion to the campaign cap but keeps decrementing a grandfathered
+  over-cap level"). Stored levels are never re-clamped (D4), and a stale browser overlay rebases its values after
+  `POLICY_VERSION_STALE`. A server range check (even "increased above the cap") would turn such a retry into a
+  definitive `CHARACTER_INVALID` and could block every later save of that character. Reads clamp instead.
+- **Not fenced, by design:**
+  - *Create:* a new document has no prior rule state. Creates are covered by the carry fence when they carry a
+    carry block and by content-policy admission; the local-to-campaign upload path sends no store-level rules
+    identity (`HubLocalCharacterAdapter`).
+  - *Clone, attach and move:* they copy governed fields unchanged; the destination projection clamps at read
+    time. A move of an exhaustion-10 character into a 2024 campaign is accepted.
+  - *Semantic operations:* no current operation writes a governed field. A future `exhaustion.adjust` must clamp
+    with `clampExhaustionLevel` itself.
+- **Client:** no change. The HTTP repository already sends `rulesVersionId` on every patch and recovers from
+  `POLICY_VERSION_STALE` by refreshing identity and rebasing once.
+- **Compatibility:** no migration, SQL, wire, protocol or error-code change; evaluator output,
+  `CAMPAIGN_RULE_EVALUATOR_VERSION` and the carry digest are unchanged. An older client that changes a governed
+  field on a schema-v2 campaign without a rules identity now gets 409 and must refresh.
+- **Evidence:** `HubCampaignRuleAuthority` (pure guard and memory scenario), `HubRulesPolicyPostgres`
+  (PostgreSQL vs memory parity of the same scenario), `CharacterSheetCampaignRules`, and
+  `scripts/test-hub-rules-policy-mutations.mjs` (guard removal in each store, carry-only PostgreSQL lookup, and
+  guard weakenings, all killed).

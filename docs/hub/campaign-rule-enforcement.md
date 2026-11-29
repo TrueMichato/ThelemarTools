@@ -43,7 +43,8 @@ on the host; do not infer it from the deployed release.
 
 The "Enforced" rows below describe implemented code. While the switch is off, none of them is reachable:
 
-- The carry fence runs only for schema-v2 versions (`server/src/campaign-rule-authority.js:33`).
+- The carry fence and the D0-F9 governed-write identity fence run only for schema-v2 versions
+  (`server/src/campaign-rule-authority.js`).
 - Content rules exist only in schema v2.
 
 With the switch off, every live campaign rule is therefore a browser overlay and no rule is server-enforced. The
@@ -73,13 +74,13 @@ clients keep validating the closed decision. On top of them:
 
 | Rule | Product status | Effective surfaces |
 |---|---|---|
-| `tgtt.enabled` | Advisory | Character runtime; Builder, Level Up, Quick Build, Respec, and content pickers (browser only); Party Tracker overlay. No server write check |
-| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay, through the shared `js/rules/rules-exhaustion.js` (D4). `thelemar` is effective only while `tgtt.enabled` is on; otherwise 2024 applies and the explanation row is `inert`. The server stores only a raw level and does not fence level writes |
+| `tgtt.enabled` | Advisory | Character runtime; Builder, Level Up, Quick Build, Respec, and content pickers (browser only); Party Tracker overlay. A campaign write that changes the stored setting must name the active rules version (D0-F9) |
+| `rules.exhaustion.system` | Advisory | Character runtime and Party Tracker overlay, through the shared `js/rules/rules-exhaustion.js` (D4). `thelemar` is effective only while `tgtt.enabled` is on; otherwise 2024 applies and the explanation row is `inert`. The server stores only a raw level. A campaign write that changes the level or the stored setting must name the active rules version (D0-F9); the level is not range-checked on the server |
 | `tgtt.carry-weight` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.encumbrance-tiers` | Enforced | Character runtime, server carry projection, carry-authority writes |
-| `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server |
-| `tgtt.linguistics-bonus` | Advisory | Character runtime and Party Tracker overlay. The server-projected skill follows the campaign overlay at read time; there is no write fence |
-| `tgtt.critical-rolls` | Advisory | Character roller and Party Tracker DC probabilities. Rolls stay client-side |
+| `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server. Changing the stored setting needs the active rules version (D0-F9) |
+| `tgtt.linguistics-bonus` | Advisory | Character runtime and Party Tracker overlay. The server-projected skill follows the campaign overlay at read time. A campaign write that changes languages, the stored setting or the rule-created Linguistics skill must name the active rules version (D0-F9) |
+| `tgtt.critical-rolls` | Advisory | Character roller and Party Tracker DC probabilities. Rolls stay client-side. Changing the stored setting needs the active rules version (D0-F9) |
 | `content.sources.allowed` | Enforced | Candidate UI; create/import/clone/attach/move admission; direct character deltas; grants/awards; accepted transfers |
 | `content.species.allowed` | Enforced | Species/race candidates; whole-document admission; race/species replacement and removal deltas |
 | `content.editions.allowed` | Enforced | All governed candidate pools; whole-document admission; every newly introduced governed identity |
@@ -98,8 +99,12 @@ personal values only. Teardown drops the decision and restores those values; rea
 generation-fences a replacement context. The server uses the same evaluator for carry projection and rejects a
 schema-v2 carry write whose recorded rules-version identity is stale before changing canonical character data.
 
-Among the non-content settings, only carry weight and encumbrance tiers are checked on server writes. The others are
-browser-side calculations, and the Sheet, Party Tracker and PDF still hold separate copies of the jump, linguistics,
+Among the non-content settings, only carry weight and encumbrance tiers are value-checked on server writes. Since
+D0-F9 the server also rejects, with `POLICY_VERSION_STALE` (409), a schema-v2 campaign character PATCH that changes
+a rule-governed field (exhaustion level, languages, `enableTgtt`, `exhaustionRules`, a TGTT sub-rule setting, or
+the rule-created Linguistics skill) without naming the active rules version. That fence checks identity, not values
+(see the [matrix](campaign-rule-surface-matrix.md#d0-f9-governed-write-fence)), so these rules stay Advisory. Their
+calculations are browser-side, and the Sheet, Party Tracker and PDF still hold separate copies of the jump, linguistics,
 exhaustion and critical-roll math. The [rule-by-surface matrix](campaign-rule-surface-matrix.md) lists each copy
 and the known inconsistencies (D0-F1 to D0-F15).
 
