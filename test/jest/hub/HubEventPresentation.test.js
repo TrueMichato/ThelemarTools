@@ -631,6 +631,36 @@ describe("campaign activity event presentation", () => {
 		}).title).toBe("Morgan completed a transfer from Nyx to Party inventory.");
 	});
 
+	it("renders an ADR 0021 stash withdrawal as the actor's name and shared quantities only", () => {
+		const normalized = normalizeHubEvent({
+			event: {
+				type: "party_inventory.withdrawn",
+				aggregateType: "campaign",
+				aggregateId: "campaign-id",
+				actorAccountId: "player",
+				actorDisplayName: "Wren",
+				payload: {
+					items: [{name: "<b>Silk Rope</b>", quantity: 2}, {name: "Gilded Relic", quantity: 1}],
+					currency: {gp: 3, sp: 0, cp: 5},
+					targetId: "character-secret-id",
+				},
+			},
+			characters: [{id: "character-secret-id", data: {name: "Wren the Bold"}}],
+		});
+		expect(normalized).toEqual({
+			type: "party_inventory.withdrawn",
+			title: "Wren withdrew from the party stash.",
+			subject: null,
+			details: ["2 × Silk Rope", "1 × Gilded Relic", "Coins: 3 gp, 5 cp"],
+			actorName: "Wren",
+		});
+		expect(JSON.stringify(normalized)).not.toContain("Wren the Bold");
+		expect(normalizeHubEvent({
+			event: {type: "party_inventory.withdrawn", aggregateType: "campaign", actorAccountId: "player", payload: {}},
+			members: [{accountId: "player", displayName: "Ash"}],
+		})).toEqual(expect.objectContaining({title: "Ash withdrew from the party stash.", details: []}));
+	});
+
 	it("renders every semantic lifecycle event from privacy-safe display snapshots", () => {
 		for (const [type, expected] of [
 			["character.operation.proposed", "Rook was offered steadying word by Wizard."],

@@ -120,6 +120,27 @@ export async function pGetRecoveryCompatibility (queryable) {
 		WHERE target_set_version = 1
 	`);
 	const multiTargetTemplates = multiTargetTemplateResult.rows[0];
+	// The qualified fallback (like r14) reads only catalog-1 policies and the seven legacy setting keys. Rules versions are
+	// immutable, so a catalog-2 policy or a legacy `peerTargeting` key stays unreadable there for good.
+	const rulesResult = await queryable.query(`
+		WITH rules_versions AS (
+			SELECT
+				(rules_version.rules ? 'peerTargeting'
+					OR (rules_version.rules ? 'catalogVersion'
+						AND rules_version.rules->'catalogVersion' IS DISTINCT FROM '1'::jsonb)) AS unsupported,
+				campaign.id IS NOT NULL AS active
+			FROM hub.rules_versions rules_version
+			LEFT JOIN hub.campaigns campaign
+				ON campaign.id = rules_version.campaign_id
+				AND campaign.active_rules_version_id = rules_version.id
+		)
+		SELECT
+			count(*) AS total_count,
+			count(*) FILTER (WHERE unsupported AND active) AS unsupported_active_count,
+			count(*) FILTER (WHERE unsupported AND NOT active) AS unsupported_historical_count
+		FROM rules_versions
+	`);
+	const rules = rulesResult.rows[0];
 	const multiTarget = await pGetMultiTargetRollbackPreflight({
 		queryable,
 		target: "bridge",
@@ -135,11 +156,20 @@ export async function pGetRecoveryCompatibility (queryable) {
 	if (!multiTarget.diagnostics.usageMarkerPresent && hasMultiTargetHistory) {
 		blockers.push("MULTI_TARGET_MARKER_HISTORY_MISMATCH");
 	}
+	// An active one makes the campaign's context fail closed on the fallback. A historical-only one is inert there:
+	// the fallback pins rules-policy management off, so nothing lists it, and activating it fails without a write.
+	if (Number(rules.unsupported_active_count) !== 0) blockers.push("UNSUPPORTED_ACTIVE_RULES_POLICY");
+	const warnings = [];
+	if (Number(rules.unsupported_historical_count) !== 0) warnings.push("UNSUPPORTED_HISTORICAL_RULES_POLICY");
 	return {
 		target: "qualified-full-workflow-fallback",
 		compatible: blockers.length === 0,
 		blockers: [...new Set(blockers)],
+		warnings,
 		diagnostics: {
+			rulesVersionCount: Number(rules.total_count),
+			unsupportedActiveRulesVersionCount: Number(rules.unsupported_active_count),
+			unsupportedHistoricalRulesVersionCount: Number(rules.unsupported_historical_count),
 			singularOperationCount: Number(singular.total_count),
 			unsupportedSingularOperationCount: Number(singular.unsupported_count),
 			multiTargetOperationCount: Number(multiTargetTemplates.total_count),

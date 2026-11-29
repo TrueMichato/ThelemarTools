@@ -4,10 +4,27 @@ import {
 	HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
 	HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
+	HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW,
 	HUB_ITEM_AWARD_TARGETS_VERSION,
+	getSelfServiceWithdrawPin,
 	isPartyStashAwardTargetSupported,
 	pLoadHubCapabilityModule,
 } from "../../../js/hub/hub-capabilities.js";
+
+describe("getSelfServiceWithdrawPin", () => {
+	const session = {signedIn: true, capabilities: [HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW]};
+	const context = {rulesVersion: {id: "rules-2", policySummary: {inventory: {selfServiceWithdrawals: true}}}};
+
+	it("pins Withdraw to the installed version only with the capability and an enabling current policy", () => {
+		expect(getSelfServiceWithdrawPin({session, context})).toBe("rules-2");
+		expect(getSelfServiceWithdrawPin({session: {...session, capabilities: []}, context})).toBeNull();
+		expect(getSelfServiceWithdrawPin({session: {...session, signedIn: false}, context})).toBeNull();
+		expect(getSelfServiceWithdrawPin({session, context: {rulesVersion: {id: "rules-1", policySummary: {rules: []}}}})).toBeNull();
+		expect(getSelfServiceWithdrawPin({session, context: {rulesVersion: {id: "rules-2", policySummary: {inventory: {selfServiceWithdrawals: false}}}}})).toBeNull();
+		expect(getSelfServiceWithdrawPin({session, context: {rulesVersion: {policySummary: {inventory: {selfServiceWithdrawals: true}}}}})).toBeNull();
+		expect(getSelfServiceWithdrawPin({session, context: null})).toBeNull();
+	});
+});
 
 describe("pLoadHubCapabilityModule", () => {
 	it("exports the provider-neutral account entitlement capability", () => {

@@ -1341,10 +1341,18 @@ export async function createCharacterViaWizard (
 	// The class check matters: the name is set by the wizard's FIRST step, so
 	// a name-only guard also passes when the wizard silently stalled partway
 	// (e.g. blocked by an unfilled required picker) and never finished.
+	// Id + name + classes alone are already true at the Class step (the new
+	// character holds a temporary id from "New Character"), so they do not
+	// prove Finish saved anything. `_isCurrentCharacterNew` flips to false only
+	// once the Finish save's repository upsert resolves (local and Hub alike);
+	// for a Hub create that is after the canonical id is adopted, though the
+	// roster/campaign-control refresh that follows may still be in flight.
 	await page.waitForFunction(
 		(name) => {
 			const cs: any = (globalThis as any).charSheet;
 			if (!cs?._currentCharacterId) return false;
+			if (cs._isCurrentCharacterNew !== false) return false;
+			if (cs.isCampaignCreateBuildPending?.()) return false;
 			if (cs?._state?.getName?.() !== name) return false;
 			return (cs?._state?.getClasses?.() || []).length > 0;
 		},

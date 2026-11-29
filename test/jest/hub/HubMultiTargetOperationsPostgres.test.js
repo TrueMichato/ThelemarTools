@@ -3563,4 +3563,130 @@ describePostgres("Campaign Hub multi-target authority (real PostgreSQL)", () => 
 			lifecycle_outbox: 3,
 		});
 	});
+
+	async function pWaitForLockWaiter ({blockerPid, excludedPids = [], timeoutMs = 15_000}) {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			const result = await pool.query(`
+				SELECT pid
+				FROM pg_stat_activity
+				WHERE wait_event_type = 'Lock'
+					AND $1::integer = ANY(pg_blocking_pids(pid))
+					AND NOT (pid = ANY($2::integer[]))
+			`, [blockerPid, excludedPids]);
+			if (result.rowCount) return result.rows[0].pid;
+			if (Date.now() > deadline) throw new Error(`No backend started waiting on pid ${blockerPid}.`);
+			await new Promise(resolve => setTimeout(resolve, 20));
+		}
+	}
+
+	test.each([
+		["higher", true],
+		["lower", false],
+	])("event replay share-locks multi-target characters in id order so it cannot deadlock finalize (%s id proposed first)", async (_label, isHigherFirst) => {
+		let ctx;
+		let highTarget;
+		let lowTarget;
+		let earlierProposal;
+		let proposed;
+		let arrangement;
+		let isArranged = false;
+		// An unordered reader drives the join from character heap order, target heap order, invitation_id order, or
+		// operation heap order (hash probe). Arrange for each to reach the higher id first, whichever way the finalized
+		// operation orders its targets: an earlier higher-only operation leads both heaps, and fresh campaigns are
+		// retried until the random invitation ids agree.
+		const getExpectedArrangement = () => ({
+			by_character_heap: highTarget.id,
+			by_target_heap: highTarget.id,
+			by_invitation_id: highTarget.id,
+			by_operation_heap: earlierProposal.operation.operationId,
+		});
+		for (let arrangementAttempt = 0; !isArranged && arrangementAttempt < 8; ++arrangementAttempt) {
+			ctx = await pFixture({targetCount: 1});
+			// Pick two targets whose heap order is the reverse of their id order.
+			const candidates = [...ctx.targets];
+			highTarget = undefined;
+			lowTarget = undefined;
+			for (let attempt = 0; !highTarget && attempt < 32; ++attempt) {
+				candidates.push(await pCharacter({
+					actor: ctx.targetOwners[0],
+					campaign: ctx.campaign,
+					name: `Target ${candidates.length}`,
+				}));
+				const heapOrder = (await pool.query(`
+					SELECT id FROM hub.characters WHERE id = ANY($1::uuid[]) ORDER BY ctid
+				`, [candidates.map(candidate => candidate.id)])).rows.map(row => row.id);
+				const heapIndex = heapOrder.indexOf(candidates.at(-1).id);
+				const earlierId = heapOrder.slice(0, heapIndex).find(id => id > candidates.at(-1).id);
+				if (earlierId) {
+					highTarget = candidates.find(candidate => candidate.id === earlierId);
+					lowTarget = candidates.at(-1);
+				}
+			}
+			expect(highTarget && lowTarget).toBeTruthy();
+			earlierProposal = await ctx.pPropose({targetRefs: [highTarget.targetRef]});
+			proposed = await ctx.pPropose({
+				targetRefs: isHigherFirst
+					? [highTarget.targetRef, lowTarget.targetRef]
+					: [lowTarget.targetRef, highTarget.targetRef],
+			});
+			for (const target of proposed.operation.targets) {
+				await ctx.pRespond({operationId: proposed.operation.operationId, invitationId: target.invitationId});
+			}
+			arrangement = (await pool.query(`
+				SELECT
+					(SELECT id FROM hub.characters
+						WHERE id = ANY($2::uuid[]) ORDER BY ctid LIMIT 1) AS by_character_heap,
+					(SELECT target_character_id FROM hub.semantic_operation_targets
+						WHERE operation_id = ANY($1::uuid[]) ORDER BY ctid LIMIT 1) AS by_target_heap,
+					(SELECT target_character_id FROM hub.semantic_operation_targets
+						WHERE operation_id = ANY($1::uuid[]) ORDER BY invitation_id LIMIT 1) AS by_invitation_id,
+					(SELECT id FROM hub.semantic_operations
+						WHERE id = ANY($1::uuid[]) ORDER BY ctid LIMIT 1) AS by_operation_heap
+			`, [
+				[earlierProposal.operation.operationId, proposed.operation.operationId],
+				[highTarget.id, lowTarget.id],
+			])).rows[0];
+			isArranged = Object.entries(getExpectedArrangement()).every(([key, value]) => arrangement[key] === value);
+		}
+		expect(arrangement).toEqual(getExpectedArrangement());
+		const invitationIds = proposed.operation.targets.map(target => target.invitationId);
+
+		// A share lock on the higher-id target parks finalize after it holds the lower-id target FOR UPDATE,
+		// while still admitting the reader's compatible share lock on the higher-id row.
+		const blocker = await pool.connect();
+		let finalizeOutcome;
+		let replayOutcome;
+		try {
+			await blocker.query("BEGIN");
+			const blockerPid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+			await blocker.query(`SELECT id FROM hub.characters WHERE id = $1 FOR SHARE`, [highTarget.id]);
+			const finalizePromise = ctx.pFinalize({
+				operationId: proposed.operation.operationId,
+				selectedInvitationIds: invitationIds,
+			}).then(value => ({value}), error => ({error}));
+			const finalizePid = await pWaitForLockWaiter({blockerPid});
+			const replayPromise = store.pListVisibleEventPage({
+				accountId: ctx.dm.account.id,
+				campaignId: ctx.campaign.id,
+			}).then(value => ({value}), error => ({error}));
+			// The reader now waits on finalize's lower-id row lock; releasing the blocker lets finalize
+			// request the higher-id row, which an unordered reader would already hold.
+			await pWaitForLockWaiter({blockerPid: finalizePid, excludedPids: [blockerPid]});
+			await blocker.query("ROLLBACK");
+			[finalizeOutcome, replayOutcome] = await Promise.all([finalizePromise, replayPromise]);
+		} finally {
+			await blocker.query("ROLLBACK").catch(() => {});
+			blocker.release();
+		}
+
+		expect(finalizeOutcome.error).toBeUndefined();
+		expect(replayOutcome.error).toBeUndefined();
+		expect(finalizeOutcome.value.operation.status).toBe("applied");
+		expect(replayOutcome.value.events
+			.filter(event => event.type === "character.multi_operation.target_requested"
+				&& event.payload.operationId === proposed.operation.operationId)
+			.map(event => event.payload.invitationId)
+			.sort()).toEqual([...invitationIds].sort());
+	});
 });

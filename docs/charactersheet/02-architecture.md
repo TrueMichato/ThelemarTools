@@ -340,7 +340,10 @@ a reviewed descriptor. Held A5 maps only PHB/XPHB Mass Healing Word through the 
 six-candidate ceiling and minimum standard slot 3; the generic fixture ceiling stays eight. Shared
 `hub-healing-word-spells.js` supplies static edition/slot/count/table-boundary descriptors used by browser and
 server. Healing Word uses the existing singular manual-consent flow. Neither capability default nor enrollment
-changes. Range/sight, bonus-action/verbal eligibility and PHB undead/construct applicability are explicitly
+changes. Group 1 adds `hub-reviewed-peer-spells.js` for PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi,
+caps 6 / XPHB Prayer 5), Heal (singular HP only) and Lesser/Greater Restoration (singular; a "Choose Effect" picker
+lists only the representable conditions and shows unsupported options as text). `loadFromJson()` prunes condition
+active states whose condition a Hub `condition.remove` deleted. Range/sight, bonus-action/verbal eligibility and PHB undead/construct applicability are explicitly
 table-adjudicated, not inferred from consent/privacy. A reviewed descriptor freezes opaque candidates without local cost;
 fresh outgoing/detail drives per-character response status and source subset finalization. As soon as the server
 advertises `canFinalize` (any approved leg, even while other owners are still silent) the source card becomes an
@@ -363,7 +366,9 @@ removed or changed target or a failed re-read closes the picker and conceals dra
 (`concealProjections()`) without suspending targeting, and a pick made meanwhile is held until the re-read
 settles. Party Inventory re-reads `/character-projections` and hides/rechecks only when an authorization key its
 view was built from (projection revision, visible name, roster target refs) is missing or the read fails; a party
-read superseded by the cue is re-read rather than reported as a failed refresh. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
+read superseded by the cue is re-read rather than reported as a failed refresh. While that recheck is pending, the
+inventory rows' Share buttons stay in place but are disabled with a "Rechecking sharing permissions..." title, so a
+click is never silently swallowed; they re-enable when the authoritative party read restores authority. The own echo is device-scoped (same account and this page holds the fresh editor lease) and
 is ignored (see the refresh churn contract in `docs/hub/realtime-protocol.md`). Peer targeting and pending effects
 render only when their fingerprinted view changes, and refetch on window focus or tab restoration only while
 realtime is not live, after a failed load, or while a draft awaits reconciliation. The coordinator's

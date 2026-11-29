@@ -3,12 +3,15 @@ import {HubStoreError} from "./hub-store-error.js";
 import {validateCloudValue} from "./cloud-data-validation.js";
 import {getCampaignBrewSourceSummary} from "../../js/hub/hub-brew-summary.js";
 import {
+	CAMPAIGN_PEER_TARGETING_LEGACY_KEY,
 	CAMPAIGN_RULES_POLICY_CAPABILITY,
 	CampaignRulesPolicyError,
+	canonicalizeCampaignRulesPolicyCatalog,
 	DEFAULT_CAMPAIGN_SETTINGS,
 	getCampaignRulesPolicy,
 	getCampaignRulesPolicySummary,
 	getCampaignRulesContentPolicy,
+	isCampaignPeerTargetingEnabled,
 	normalizeCampaignRulesPolicy,
 	projectCampaignSettings,
 } from "../../js/hub/hub-campaign-rules.js";
@@ -21,7 +24,7 @@ export const CAMPAIGN_RULES_SCHEMA_VERSION = 1;
 
 export const DEFAULT_CAMPAIGN_RULES = DEFAULT_CAMPAIGN_SETTINGS;
 
-const _RULE_KEYS = new Set(Object.keys(DEFAULT_CAMPAIGN_RULES));
+const _RULE_KEYS = new Set([...Object.keys(DEFAULT_CAMPAIGN_RULES), CAMPAIGN_PEER_TARGETING_LEGACY_KEY]);
 const _MAX_BUNDLE_BYTES = 1024 * 1024;
 const _MAX_DOCUMENTS = 100;
 const _MAX_DEPTH = 100;
@@ -134,7 +137,10 @@ export function getCampaignBrewHash (brewDocs) {
 export function normalizeCampaignRules (rules) {
 	if (rules?.schemaVersion === 2) {
 		try {
-			return projectCampaignSettings({schemaVersion: 2, rules});
+			const settings = projectCampaignSettings({schemaVersion: 2, rules});
+			return isCampaignPeerTargetingEnabled({schemaVersion: 2, rules})
+				? settings
+				: {...settings, [CAMPAIGN_PEER_TARGETING_LEGACY_KEY]: false};
 		} catch (error) {
 			if (!(error instanceof CampaignRulesPolicyError)) throw error;
 			throw new HubStoreError(error.code, error.message, {details: error.details});
@@ -154,6 +160,8 @@ export function normalizeCampaignRules (rules) {
 		} else if (typeof value !== "boolean") {
 			throw new HubStoreError("RULES_INVALID", `Campaign rule "${key}" must be boolean.`);
 		}
+		// Optional DM peer-targeting switch: stored only as `false`, so On stays the legacy seven-key shape.
+		if (key === CAMPAIGN_PEER_TARGETING_LEGACY_KEY && value === true) continue;
 		out[key] = value;
 	}
 	return out;
@@ -203,7 +211,8 @@ export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = 
 				capabilities: [CAMPAIGN_RULES_POLICY_CAPABILITY],
 				personalSettings: {},
 				protocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,
-				rulesVersion: publicRulesVersion,
+				// Stored rows carry no catalog version; evaluate against the one the policy body pins.
+				rulesVersion: {...publicRulesVersion, catalogVersion: policy.catalogVersion},
 				surface: "characterOpen",
 			}),
 		};
@@ -215,9 +224,21 @@ export function getPublicCampaignRulesVersion (rulesVersion, {isIncludePolicy = 
 
 export function normalizeCampaignRulesPolicyForStorage (policy) {
 	try {
-		return normalizeCampaignRulesPolicy(policy);
+		return canonicalizeCampaignRulesPolicyCatalog(normalizeCampaignRulesPolicy(policy));
 	} catch (error) {
 		if (!(error instanceof CampaignRulesPolicyError)) throw error;
 		throw new HubStoreError(error.code, error.message, {details: error.details});
 	}
+}
+
+/**
+ * The DM/co-DM peer-targeting term of the targeting capability. It only restricts: callers AND it with the operator
+ * gate, protocol, rules readiness, and target eligibility. No active rules version, or an unreadable one, is Off.
+ */
+export function isRulesVersionPeerTargetingEnabled (rulesVersion) {
+	if (!rulesVersion) return false;
+	return isCampaignPeerTargetingEnabled({
+		schemaVersion: Number(rulesVersion.schemaVersion),
+		rules: rulesVersion.rules,
+	});
 }

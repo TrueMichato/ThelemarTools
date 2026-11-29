@@ -1,4 +1,5 @@
 import {resolveReviewedHealingWordSpell} from "./hub-healing-word-spells.js";
+import {resolveReviewedPeerSpell} from "./hub-reviewed-peer-spells.js";
 
 export const MULTI_TARGET_OPERATIONS_CONTRACT_VERSION = 1;
 export const MULTI_TARGET_OPERATIONS_PROTOCOL_VERSION = "6";
@@ -53,8 +54,8 @@ export function hasMultiTargetOperationsCapability (capability) {
 }
 
 export function resolveReviewedMultiTargetSpell (options) {
-	const descriptor = resolveReviewedHealingWordSpell(options);
-	return descriptor?.maxTargets === 6 ? descriptor : null;
+	const descriptor = resolveReviewedHealingWordSpell(options) || resolveReviewedPeerSpell(options);
+	return descriptor?.maxTargets > 1 ? descriptor : null;
 }
 
 export function getMultiTargetResultDelivery ({operationId, result, characterId}) {

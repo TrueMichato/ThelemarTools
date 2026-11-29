@@ -381,6 +381,12 @@ silently replaced. Both browser publish paths fence activation on the version th
 version stays unconditional. An omitted precondition fails closed (`400`). Create, activate, and remove re-check
 current DM/co-DM authority before replaying a stored receipt. Protocol 6, no capability, no migration.
 
+Amended 2026-11 (rules replay authority): rules mutations follow the same contract. Legacy create and activate,
+policy publish, and policy rollback activation re-check current DM/co-DM membership and active campaign status
+before replaying a stored receipt (publish again before a resumed receipt), in both stores, so a demoted or removed
+former DM, or a caller of an archived campaign, receives the fresh request's bounded error rather than the stored
+outcome. A still-authorized exact retry keeps the original outcome. Protocol 6, no capability, no migration.
+
 ### Version pinning and migration
 
 Every campaign page pins the complete active tuple:
@@ -562,3 +568,100 @@ This note records a deployment change only. The accepted contract above, includi
   `CharacterSheetState` as the calculation source of truth.
 - **Float policies to the newest catalog/rule schema:** changes campaign behavior without a new immutable rules
   version and makes rollback non-deterministic.
+
+## Amendment: DM peer-targeting switch (DEC-TARGET-POLICY) — catalog 2
+
+> **Status:** Implemented locally on branch `truemichato-hub-targeting-policy`; unreleased, **not merged, not
+> deployed, not enabled**. Protocol stays 6, the schema/migration ledger stays at 0014, and no HTTP route was added.
+
+**Decision.** The catalog gains one optional rule, `peer-targeting.enabled` (`enabled`: boolean, default `true`,
+category `play`, lifecycle `implemented_enforced`). It is the DM/co-DM term of every peer-targeting capability:
+
+```
+family capability = DM switch AND operator gate AND rules readiness AND protocol support AND target eligibility
+```
+
+The switch only restricts. It never enables a family that the operator gates (`HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS`,
+`HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`) has not enabled, and it does not change target eligibility or projection privacy.
+
+**Two authoring surfaces, one meaning.** The rules-policy manager is gated by `HUB_CAMPAIGN_RULES_POLICY_ENABLED`,
+so the switch is also an optional key, `peerTargeting`, of the always-on schema-1 settings object published through
+`POST /api/campaigns/:campaignId/rules-versions`. Both surfaces normalize to the same effective value:
+
+- A schema-1 `peerTargeting: false` adapts to a policy selection `peer-targeting.enabled = false` (enforced).
+- A schema-2 Off policy projects back to schema-1 settings with `peerTargeting: false`.
+- `true` is the default and is never stored. An absent key or rule means **On**, so untouched campaigns keep the
+  current eligibility (the decision owner's legacy-preserve default).
+
+**Optional rules and minimum-catalog stamping.** This amends the "closed catalog" rule above. A rule may be marked
+optional; an optional rule at its default value is dropped during normalization. A stored policy records the lowest
+catalog version that defines every rule it carries. So only a policy that actually stores
+`peer-targeting.enabled = false` is stamped `catalogVersion: 2`, and every other policy stays byte-identical
+catalog 1. Readers accept catalogs `[1, 2]`. A catalog-1 policy that names a catalog-2 rule is rejected as an
+unknown rule, so a policy cannot claim a catalog older than its rules.
+
+**Unified catalog 2 (r15 integration).** ADR 0021 independently introduced a catalog 2 for its
+`inventory.stash.self-service-withdrawals` rule. The two are one catalog: catalog 2 = catalog 1 +
+`peer-targeting.enabled` (default `true`) + `inventory.stash.self-service-withdrawals` (default `false`). Both are
+optional rules under the same mechanism (per-rule minimum catalog plus default-drop), so a policy is stamped
+`catalogVersion: 2` iff it stores peer targeting Off and/or the stash opt-in On. Readers treat an absent stash rule
+as approval required and an absent peer-targeting rule as On. `GET .../rules-policy` always serves catalog 2 with
+peer targeting; the stash rule (and its `inventory` category) is offered, and accepted by `POST`, only while
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` is set.
+
+**Off semantics: lazy invalidation through existing states.**
+
+- New singular source-cost proposals and new multi-target operations fail with `CAPABILITY_UNAVAILABLE` (409) and
+  record no command, receipt, event or audit row.
+- At acceptance (singular) or finalization (multi), pending work moves to the existing terminal `failed` state with
+  the private code `POLICY_VERSION_STALE`:
+  - Participants see the bounded `unavailable` code, and the source cost stays `not_consumed`.
+  - No character revision, resource, slot, or Lay on Hands pool changes.
+  - No `character.operation.applied` event is emitted.
+  - The activation of the Off version already stales the rules pin of every earlier proposal; the explicit switch
+    check is defense in depth.
+- No status, reason value, or CHECK constraint was added, and activation does not actively sweep pending rows. This
+  leaves the expiry/finalize machinery unchanged.
+- Inbox, outgoing, detail and recovery reads and cancel remain available while Off.
+- Exact command retries return the original historical acknowledgement.
+- Re-enabling never revives work that already failed. New proposals then work again.
+- Multi-target owner responses (approve/reject) are not gated; they cannot spend anything, and finalization
+  re-checks the switch.
+
+**Compatibility.**
+
+- Older browsers evaluate schema-1 rules without a catalog check, so a schema-1 Off version still installs the
+  campaign context for them. Server-projected capabilities are already `enabled: false`, so old clients fail closed
+  for targeting.
+- A schema-2 catalog-2 policy makes an old browser evaluator return `RULES_CATALOG_UNSUPPORTED`. That blocks only
+  the rules overlay, and it is reachable only while the policy-manager routes are enabled.
+- Fallback release `hub-fallback-2026-10-30` (schema 0014) does **not** tolerate the new values:
+  - Its `js/hub/hub-campaign-rules.js:363-365` (`assertOnlyKeys`) and `server/src/campaign-content.js:145-146` reject
+    the unknown `peerTargeting` key with `RULES_INVALID`.
+  - Its catalog check rejects `catalogVersion: 2`.
+  - Its read paths re-normalize stored rules through `getPublicCampaignRulesVersion`.
+  - Result: after a rollback, an **active** Off version breaks that campaign's context, and a **historical** Off
+    version breaks the rules-version listings that include it.
+- Mitigation: before rolling back to that fallback, have the DM turn targeting back On (which publishes a clean
+  seven-key version), or roll forward instead. See the
+  [peer source-cost runbook](../runbooks/peer-source-cost-rollout.md#dm-campaign-targeting-switch).
+- Residual risk: historical Off rows remain, because rollback never edits rules rows.
+- Per the Rollback section, this release must be deployed and be the rollback floor before DMs use the switch.
+
+**Verification.**
+
+- `HubPeerTargetingPolicy.test.js` covers the store and route outcomes in Memory and PostgreSQL.
+- The real-stack `test/e2e/hub/peer-targeting-policy.spec.ts` uses independent DM, caster and target users, and
+  covers both the manager and the legacy schema-1 surface. It asserts:
+  - catalog-1 On and catalog-2 Off identities;
+  - open-Sheet withdrawal and restoration without a reload;
+  - 409 `CAPABILITY_UNAVAILABLE` with no spend;
+  - pending-request failure as `unavailable`/`not_consumed`;
+  - no revival after re-enabling.
+- See [testing](../testing.md).
+
+**Residual risks.**
+
+- A DM can reactivate an older On version by id. That is an intentional DM action and needs a fresh proposal.
+- Finalization while Off is attempted and then fails terminally, rather than being hidden by the client.
+- Multi-target views show a terminal failed finalization without a public reason code.

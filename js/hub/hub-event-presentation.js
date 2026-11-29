@@ -214,6 +214,22 @@ function getActivityDetails ({event, members}) {
 				...(payload.mode === "ritual" ? ["Ritual"] : []),
 			];
 		}
+		case "party_inventory.withdrawn": {
+			const items = (Array.isArray(payload.items) ? payload.items : [])
+				.map(item => {
+					const name = getDetailText(item?.name);
+					const quantity = getFiniteNumber(item?.quantity);
+					return name && quantity != null && quantity > 0 ? `${quantity} × ${name}` : null;
+				})
+				.filter(Boolean);
+			const coins = ["pp", "gp", "ep", "sp", "cp"]
+				.map(denomination => {
+					const amount = getFiniteNumber(payload.currency?.[denomination]);
+					return amount != null && amount > 0 ? `${amount} ${denomination}` : null;
+				})
+				.filter(Boolean);
+			return [...items, ...(coins.length ? [`Coins: ${coins.join(", ")}`] : [])];
+		}
 		case "brew.activated":
 		case "brew.deactivated":
 		case "rules.activated": {
@@ -312,6 +328,7 @@ export function normalizeHubEvent ({event, characters = [], members = [], actorD
 		"xp.granted": `${subject || target || "A character"} received XP.`,
 		"item.granted": `${subject} received an item.`,
 		"party_inventory.invalidated": "Party stash updated.",
+		"party_inventory.withdrawn": `${actorName} withdrew from the party stash.`,
 		"transfer.proposed": `${transferTarget || "A character"} requested a transfer${transferSource ? ` from ${transferSource}` : ""}.`,
 		"transfer.reserved": `${transferSource || "A character"} offered a transfer${transferTarget ? ` to ${transferTarget}` : ""}.`,
 		"transfer.committed": `${actorName} completed a transfer${transferSource && transferTarget ? ` from ${transferSource} to ${transferTarget}` : ""}.`,

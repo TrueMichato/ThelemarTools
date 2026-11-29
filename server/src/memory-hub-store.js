@@ -41,12 +41,18 @@ import {
 	orderTransfersForLifecycleCancellation,
 	prepareTransferRequest,
 	removeTransferPayload,
+	STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+	TRANSFER_INTENT_WITHDRAW,
+	assertStashWithdrawAuthority,
+	getStashWithdrawActivityPayload,
+	getWithdrawalResultExpiredError,
 } from "./hub-actions.js";
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
 	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
+	isRulesVersionPeerTargetingEnabled,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
 } from "./campaign-content.js";
@@ -1729,6 +1735,14 @@ export class MemoryHubStore {
 		return copy(membership?.status === "active" ? membership : null);
 	}
 
+	/** DM/co-DM peer-targeting switch of the campaign's active rules version (absent setting means On). */
+	_isCampaignPeerTargetingPolicyEnabled (campaignId) {
+		const campaign = this._campaigns.get(campaignId);
+		return isRulesVersionPeerTargetingEnabled(campaign?.activeRulesVersionId
+			? this._rulesVersions.get(campaign.activeRulesVersionId)
+			: null);
+	}
+
 	_getMembership ({accountId, campaignId, roles = null, isRequireActiveCampaign = true}) {
 		const campaign = this._campaigns.get(campaignId);
 		if (!campaign || (isRequireActiveCampaign && campaign.status !== "active")) {
@@ -3035,12 +3049,14 @@ export class MemoryHubStore {
 				peerSourceCosts: getPeerSourceCostsCampaignCapability({
 					isEnabled: campaign.status === "active"
 						&& Boolean(rules)
-						&& this._isPeerSourceCostsEnabled(campaignId),
+						&& this._isPeerSourceCostsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled(rules),
 				}),
 				multiTargetOperations: getMultiTargetOperationsCampaignCapability({
 					isEnabled: campaign.status === "active"
 						&& Boolean(rules)
-						&& this._isMultiTargetOperationsEnabled(campaignId),
+						&& this._isMultiTargetOperationsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled(rules),
 				}),
 			},
 		};
@@ -3199,9 +3215,10 @@ export class MemoryHubStore {
 	}
 
 	async pCreateRulesVersion ({accountId, campaignId, schemaVersion, rules, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const version = Math.max(0, ...[...this._rulesVersions.values()].filter(it => it.campaignId === campaignId).map(it => it.version)) + 1;
 		const rulesVersion = {
 			id: crypto.randomUUID(),
@@ -3222,9 +3239,10 @@ export class MemoryHubStore {
 	}
 
 	async pActivateRulesVersion ({accountId, campaignId, rulesVersionId, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const rulesVersion = this._rulesVersions.get(rulesVersionId);
 		if (!rulesVersion || rulesVersion.campaignId !== campaignId) throw new HubStoreError("RULES_NOT_FOUND", `Rules version was not found.`, {status: 404});
 		const activeRulesVersion = this._campaigns.get(campaignId).activeRulesVersionId
@@ -3268,9 +3286,10 @@ export class MemoryHubStore {
 		expectedActiveRulesVersionId,
 		idempotencyKey,
 	}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const campaign = this._campaigns.get(campaignId);
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this policy was activated.`, {
@@ -3287,9 +3306,9 @@ export class MemoryHubStore {
 			policy: normalizedPolicy,
 			contentCatalog: await this._pGetCampaignContentCatalog({brewBundle}),
 		});
-		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-		if (resumedPrior) return resumedPrior;
+		const hasResumedPrior = this._hasReceipt({accountId, idempotencyKey});
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasResumedPrior) return this._getReceipt({accountId, idempotencyKey});
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this policy was activated.`, {
 				status: 409,
@@ -3365,9 +3384,10 @@ export class MemoryHubStore {
 		expectedActiveRulesVersionId,
 		idempotencyKey,
 	}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		const hasPrior = this._hasReceipt({accountId, idempotencyKey});
+		// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		if (hasPrior) return this._getReceipt({accountId, idempotencyKey});
 		const campaign = this._campaigns.get(campaignId);
 		if (campaign.activeRulesVersionId !== expectedActiveRulesVersionId) {
 			throw new HubStoreError("RULES_VERSION_STALE", `Campaign rules changed before this rollback was activated.`, {
@@ -4106,6 +4126,7 @@ export class MemoryHubStore {
 		if (isCostBearing && (
 			contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
 			|| !this._isPeerSourceCostsEnabled(campaignId)
+			|| !this._isCampaignPeerTargetingPolicyEnabled(campaignId)
 		)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
 		if (!isCostBearing && contractVersion != null) {
 			throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
@@ -4450,7 +4471,8 @@ export class MemoryHubStore {
 				if (!isPeerSourceCostsPinCurrent({
 					operation,
 					rulesPin: currentPin,
-					isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId),
+					isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId)
+						&& this._isCampaignPeerTargetingPolicyEnabled(campaignId),
 				})) privateFailureCode = "POLICY_VERSION_STALE";
 			}
 			if (!privateFailureCode && operation.sourceCostInvalidated) {
@@ -5079,7 +5101,7 @@ export class MemoryHubStore {
 		if (prior) return this._projectMultiTargetCommandResponse({response: prior, accountId, campaignId});
 		const membership = this._getMembership({accountId, campaignId, roles: ["player"]});
 		const campaign = this._campaigns.get(campaignId);
-		if (!this._isMultiTargetOperationsEnabled(campaignId)) {
+		if (!this._isMultiTargetOperationsEnabled(campaignId) || !this._isCampaignPeerTargetingPolicyEnabled(campaignId)) {
 			throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Multi-target operations are unavailable.`, {status: 409});
 		}
 		const source = this._getCharacterOrThrow(sourceCharacterId);
@@ -5623,6 +5645,7 @@ export class MemoryHubStore {
 				!privateFailureCode
 				&& (
 					!this._isMultiTargetOperationsEnabled(campaignId)
+					|| !this._isCampaignPeerTargetingPolicyEnabled(campaignId)
 					|| operation.templateRegistryVersion !== MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION
 					|| !isCanonicalEqual(operation.rulesPin, currentPin)
 				)
@@ -6837,12 +6860,28 @@ export class MemoryHubStore {
 		}
 	}
 
-	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) {
+	/**
+	 * A withdrawal whose receipt expired already committed; recovery must read current state rather than
+	 * debit the stash a second time under the same command identity.
+	 */
+	_assertWithdrawalReceiptNotExpired ({campaignId, accountId, actorCommandId}) {
+		const isCommitted = [...this._transfers.values()].some(transfer => transfer.campaignId === campaignId
+			&& transfer.actorAccountId === accountId
+			&& transfer.actorCommandId === actorCommandId);
+		if (isCommitted) throw getWithdrawalResultExpiredError();
+	}
+
+	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, intent = null, idempotencyKey}) {
+		// Exact retries keep their historical outcome (including after archive) under current membership; a
+		// changed body is disclosed only after that authority check.
+		const getAuthorizedPrior = () => {
+			if (!this._hasReceipt({accountId, idempotencyKey})) return null;
 			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+			const prior = this._getReceipt({accountId, idempotencyKey});
 			return this._projectTransferResponseForViewer({response: prior, accountId, membership});
-		}
+		};
+		const prior = getAuthorizedPrior();
+		if (prior) return prior;
 		if (sourceKind === targetKind && sourceId === targetId) {
 			throw new HubStoreError("TRANSFER_TARGET_INVALID", `Choose a different transfer destination.`, {status: 400});
 		}
@@ -6855,7 +6894,19 @@ export class MemoryHubStore {
 				throw new HubStoreError("FORBIDDEN", `Only the owner can transfer from this character.`, {status: 403});
 			}
 			const isDm = ["dm", "co_dm"].includes(membership.role);
-			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm;
+			const campaign = this._campaigns.get(campaignId);
+			const isWithdraw = assertStashWithdrawAuthority({
+				intent,
+				role: membership.role,
+				accountId,
+				sourceKind,
+				targetKind,
+				targetOwnerAccountId: target._character?.ownerAccountId,
+				rulesVersionId,
+				activeRulesVersionId: campaign.activeRulesVersionId || null,
+				activeRulesVersion: campaign.activeRulesVersionId ? this._rulesVersions.get(campaign.activeRulesVersionId) : null,
+			});
+			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm && !isWithdraw;
 			if (
 				isPlayerStashRequest
 				&& (
@@ -6869,8 +6920,9 @@ export class MemoryHubStore {
 				membership,
 				source,
 				target,
+				isWithdraw,
 				isPlayerStashRequest,
-				isDirectAuthority: isDirectTransferAuthority({
+				isDirectAuthority: isWithdraw || isDirectTransferAuthority({
 					role: membership.role,
 					accountId,
 					sourceKind,
@@ -6883,20 +6935,20 @@ export class MemoryHubStore {
 		let enforcement = null;
 		if (current.isDirectAuthority && current.target._character) {
 			enforcement = await this._pGetCampaignContentEnforcement(campaignId);
-			const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-			if (resumedPrior) {
-				const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-				return this._projectTransferResponseForViewer({response: resumedPrior, accountId, membership});
-			}
+			const resumedPrior = getAuthorizedPrior();
+			if (resumedPrior) return resumedPrior;
 			current = getCurrentState();
 			if (!current.isDirectAuthority) enforcement = null;
 		}
 		const {
 			source,
 			target,
+			isWithdraw,
 			isPlayerStashRequest,
 			isDirectAuthority,
 		} = current;
+		const actorCommandId = this._normalizeIdempotencyKey(idempotencyKey).key;
+		if (isWithdraw) this._assertWithdrawalReceiptNotExpired({campaignId, accountId, actorCommandId});
 		const sourceRevision = source._character?.revision ?? source._party?.revision ?? null;
 		const prepared = isPlayerStashRequest
 			? prepareTransferRequest({container: source.container, payload})
@@ -6925,12 +6977,13 @@ export class MemoryHubStore {
 			id: crypto.randomUUID(),
 			campaignId,
 			actorAccountId: accountId,
-			actorCommandId: this._normalizeIdempotencyKey(idempotencyKey).key,
+			actorCommandId,
 			sourceKind,
 			sourceId,
 			targetKind,
 			targetId,
 			_sourceRevision: sourceRevision,
+			...(isWithdraw ? {intent: TRANSFER_INTENT_WITHDRAW} : {}),
 			status: isPlayerStashRequest ? "proposed" : isDirectAuthority ? "committed" : "reserved",
 			payload: isPlayerStashRequest
 				? {request: prepared.request, preview: prepared.preview}
@@ -6952,6 +7005,17 @@ export class MemoryHubStore {
 			visibleAccountIds: [...new Set([accountId, target._character?.ownerAccountId].filter(Boolean))],
 			payload: {sourceKind, sourceId, targetKind, targetId},
 		});
+		if (isWithdraw) {
+			this._appendEvent({
+				campaignId,
+				actorAccountId: accountId,
+				type: STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+				aggregateType: "campaign",
+				aggregateId: campaignId,
+				visibility: "all_members",
+				payload: getStashWithdrawActivityPayload(prepared.escrow),
+			});
+		}
 		if (isDirectAuthority && sourceKind === "party_inventory") {
 			this._cancelInsufficientStashRequests({
 				campaignId,
@@ -6970,22 +7034,23 @@ export class MemoryHubStore {
 	}
 
 	async pResolveTransfer ({accountId, campaignId, transferId, decision, rulesVersionId = null, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) {
-			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-			return this._projectTransferResponseForViewer({response: prior, accountId, membership});
-		}
+		// Authority first: a caller who has lost campaign access learns nothing about the receipt, including whether
+		// a changed body reused its key; an exact retry keeps its historical outcome otherwise.
+		const getAuthorizedPrior = () => {
+			if (!this._hasReceipt({accountId, idempotencyKey})) return null;
+			const viewerMembership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
+			return this._projectTransferResponseForViewer({response: this._getReceipt({accountId, idempotencyKey}), accountId, membership: viewerMembership});
+		};
+		const prior = getAuthorizedPrior();
+		if (prior) return prior;
 		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		const transferPre = this._transfers.get(transferId);
 		if (!transferPre || transferPre.campaignId !== campaignId || !["proposed", "reserved"].includes(transferPre.status)) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 		const enforcement = decision === "accept" && transferPre.targetKind === "character"
 			? await this._pGetCampaignContentEnforcement(campaignId)
 			: null;
-		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
-		if (resumedPrior) {
-			const membership = this._getMembership({accountId, campaignId, isRequireActiveCampaign: false});
-			return this._projectTransferResponseForViewer({response: resumedPrior, accountId, membership});
-		}
+		const resumedPrior = getAuthorizedPrior();
+		if (resumedPrior) return resumedPrior;
 		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		const transfer = this._transfers.get(transferId);
 		if (!transfer || transfer.campaignId !== campaignId || !["proposed", "reserved"].includes(transfer.status)) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});

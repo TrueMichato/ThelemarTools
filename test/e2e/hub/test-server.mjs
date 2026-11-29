@@ -155,6 +155,7 @@ const app = await createHubApp({
 		metricsToken: requireEnv("HUB_METRICS_TOKEN"),
 		isInviteAccountAdmissionEnabled: true,
 		isCampaignRulesPolicyEnabled: true,
+		isPartyStashSelfServiceWithdrawEnabled: true,
 		isAccountEntitlementsEnabled: true,
 		isAccountIdentityLinkingEnabled: true,
 		identityRetentionRequiredProviders: ["github"],

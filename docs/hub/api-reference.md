@@ -463,6 +463,63 @@ Only explicitly opted-in multi-target MHW retains applied/revisionless target no
 cost. Source status never identifies full HP or another hidden applicability reason. No new cost kind,
 API, migration, capability default or live enrollment is introduced.
 
+### Group 1 reviewed peer spells (Prayer of Healing, Mass Cure Wounds, Heal, Lesser/Greater Restoration)
+
+User-approved Group 1 adds PHB and XPHB templates for five more spells with no new operation kind, protocol,
+migration, capability, cost kind or choice key. Each template carries exactly one existing semantic operation
+(`hp.heal` or `condition.remove`), so only the part of a spell that one such operation represents faithfully is
+applied; everything else is named in bounded `presentation.tableRules` on the source picker and target approval card
+and listed below as **not implemented**. The shared definitions live in `js/hub/hub-reviewed-peer-spells.js`
+(imported by the registry, the multi-target resolver and the Character Sheet). All use the A5 reviewed identity
+rules: exact `name|source` UID with `phb-2014-v1` / `xphb-2024-v1`, a usable class-owned known/prepared record, no
+brew provenance, one standard slot with `castLevel` from the spell level through 9; pact, no-slot, Wizard capstone,
+Metamagic and variant-component casts are not offered.
+
+| Spell | Source | Template id(s) | Route | Applied effect at slot level L | Cap |
+|---|---|---|---|---|---|
+| Prayer of Healing | PHB | `spell.prayer-of-healing.heal` | multi-target | (L)d8 + casting modifier (2d8 at 2nd) | 6 |
+| Prayer of Healing | XPHB | `spell.prayer-of-healing.heal` | multi-target | (L)d8, **no** modifier (2d8 at 2) | 5 |
+| Mass Cure Wounds | PHB | `spell.mass-cure-wounds.heal` | multi-target | (L-2)d8 + casting modifier (3d8 at 5th) | 6 |
+| Mass Cure Wounds | XPHB | `spell.mass-cure-wounds.heal` | multi-target | (L)d8 + casting modifier (5d8 at 5) | 6 |
+| Heal | PHB, XPHB | `spell.heal.heal` | singular | 70 + 10 × (L-6) HP | 1 |
+| Lesser Restoration | PHB, XPHB | `spell.lesser-restoration.end-{blinded,deafened,paralyzed,poisoned}` | singular | remove that condition | 1 |
+| Greater Restoration | PHB, XPHB | `spell.greater-restoration.end-{charmed,petrified}` | singular | remove that condition | 1 |
+
+Multi-target templates are `multiTargetOnly` with `allowTargetNoOp: true` (the MHW contract): one deterministic
+roll applies to every approved target. Dice healing is floored at 1 HP after the modifier (`Math.max(1, …)`, the
+Cure Wounds convention, not the Healing-Word-only dice-minimum A5 convention). They inherit ADR 0020's early
+source close unchanged: the caster may finalize as soon as one leg is approved (still-pending legs expire), and the
+single slot is spent only when the caster applies the selected subset in the Sheet. Singular Heal and Restorations keep
+ADR 0016's private failed/unspent behaviour when the target would not change: Heal at full HP, or a Restoration
+whose condition the target does not have, is `failed` with `failureCode: "unavailable"`, no slot is spent and no
+document changes.
+
+The HTTP choice schema accepts only `amount`/`castLevel`, so each Restoration condition is its own template id;
+the choice stays `{castLevel}`. The derived `condition.remove` is produced at authoritative application from the
+template's canonical condition name (`data/conditionsdiseases.json` casing) and the **source of the matching
+condition already stored on the target** (PHB, XPHB, TGTT or another source; a bare legacy string is XPHB). An
+XPHB Lesser Restoration therefore removes a stored `Poisoned|PHB`. Pre-consent the caster sees only the fixed
+label (`Remove Poisoned`), never the operation arguments; after approval the caster learns the same applied /
+failed outcome every singular template already reveals. When the Character Sheet loads a document whose condition
+was removed this way, it also clears that condition's orphaned active-state effects.
+
+**Not implemented (table/owner work, labelled in the UI):**
+
+- PHB Lesser Restoration and PHB Heal disease cure (no disease state or operation kind).
+- Greater Restoration: reducing Exhaustion, ending a curse (including cursed attunement), ending an ability score
+  reduction or a hit point maximum reduction (no faithful state or operation kind); the 100 GP diamond dust is not
+  deducted.
+- Heal's condition endings (PHB Blinded/Deafened; XPHB Blinded/Deafened/Poisoned) — one operation per leg, so only
+  the HP is applied; the owner removes those conditions on their own sheet.
+- XPHB Prayer of Healing's Short Rest benefits and its once-per-Long-Rest limit.
+- Range, sight, area, casting time (Prayer's 10 minutes; XPHB Lesser Restoration Bonus Action), "remains in range"
+  and PHB undead/construct exclusions are table-adjudicated; the server does not check them.
+
+Enablement: there is no per-template enrollment. Singular templates are usable in any campaign enrolled in
+`HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS`; Prayer of Healing and Mass Cure Wounds in any campaign also enrolled in
+`HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`. Deploying a BFF with these templates makes them immediately usable in
+already-enrolled campaigns.
+
 For direct DM/co-DM operations, a valid heal at maximum, duplicate condition add, absent condition remove, or
 full-slot restore succeeds with `operation.changed: false`. The command is still an exactly-once terminal
 operation and advances the character revision/watermark under the migration-0005 ordering contract, but the
@@ -537,13 +594,24 @@ versions, `maxTargets:8`, 600-second collection and 86,400-second operation dead
 consent, partial-selection-but-never-partial-commit flags, and `multi-target-effects-v1`. Exact campaign UUID
 enrollment and migration-0011 readiness are required before advertisement.
 
+**DM peer-targeting switch (DEC-TARGET-POLICY; implemented locally, unreleased, not deployed).**
+- Both `peerSourceCosts` and `multiTargetOperations` are additionally ANDed with the campaign's DM/co-DM switch
+  (`peer-targeting.enabled`, or the schema-1 `peerTargeting` key); absent means On. The switch can only turn an
+  operator-enabled capability off.
+- While Off:
+  - Cost-bearing `POST /actions` and `POST /multi-target-operations` fail with `409 CAPABILITY_UNAVAILABLE`.
+  - Singular acceptance and multi-target finalization terminate pending work as `failed` (participants see
+    `unavailable`; source cost `not_consumed`) without any character write.
+  - Reads, cancel, reject, and multi-target owner responses are unchanged.
+- No route, protocol version, or event type changed; `rules.activated` drives the context refetch.
+
 ## Party inventory and transfer routes
 
 | Method/path | Authorization | Input | Result |
 |---|---|---|---|
 | `GET /api/campaigns/:campaignId/party-inventory` | Active member | none | Lazily created party inventory, entries, denomination currency |
 | `GET /api/campaigns/:campaignId/transfers` | Active member | none | Transfers visible to DM, actor, source owner, or target owner; non-DM views omit unowned character/container IDs and foreign actor attribution |
-| `POST /api/campaigns/:campaignId/transfers` | Active-member mutation; character source owner, DM/co-DM party source, or player requesting party inventory for their own character | source/target kind+UUID, <=100 item quantities, nonnegative denomination currency, and active `rulesVersionId` for a direct character destination under restrictive content policy | 201 viewer-scoped `committed` direct-authority transfer, `reserved` approval-bound escrow transfer, or non-escrowed `proposed` player stash request |
+| `POST /api/campaigns/:campaignId/transfers` | Active-member mutation; character source owner, DM/co-DM party source, or player requesting (or, under ADR 0021, withdrawing) party inventory for their own character | source/target kind+UUID, <=100 item quantities, nonnegative denomination currency, active `rulesVersionId` for a direct character destination under restrictive content policy or for a withdrawal, and optional closed `intent: "withdraw"` | 201 viewer-scoped `committed` direct-authority transfer or self-service withdrawal, `reserved` approval-bound escrow transfer, or non-escrowed `proposed` player stash request |
 | `POST /api/campaigns/:campaignId/transfers/:transferId/resolve` | Reserved: target owner or DM/co-DM; proposed stash request: DM/co-DM; originating actor may reject/cancel either | accept/reject plus active `rulesVersionId` when accepting into a character under restrictive content policy | viewer-scoped committed or rejected transfer/request |
 
 `sourceKind`/`targetKind` are `character` or `party_inventory`. Empty/insufficient transfers fail before a
@@ -563,7 +631,20 @@ per loser. The same check follows direct DM stash moves and stash-backed awards;
 remain proposed. No escrow exists for a proposed loser, so nothing is restored; a later attempt to approve
 one returns `TRANSFER_NOT_FOUND`. A newly requested unfunded transfer still fails with
 `TRANSFER_INSUFFICIENT` without committing a row. This correction is deployed in r11f.
+ADR 0021 self-service withdrawal (local, capability default off, not deployed or enabled): only when the server
+advertises `party_stash.self_service_withdraw.v1` may the body carry `intent: "withdraw"`; otherwise any `intent`
+returns `400 TRANSFER_INTENT_UNSUPPORTED`, and an unknown value is a schema `400`. A withdrawal must be
+`party_inventory` → a character the player owns (`400 TRANSFER_INTENT_INVALID` for another direction, `403
+FORBIDDEN` for a DM/co-DM/spectator or someone else's character), the active campaign policy must opt in (`409
+STASH_WITHDRAW_DISABLED`), and `rulesVersionId` must be the active version (`409 RULES_VERSION_STALE` with
+`details.activeRulesVersionId`). It then takes the direct `committed` path above, including insufficient-request
+terminalization, and appends a table-visible `party_inventory.withdrawn` record. The intent and pin are part of the
+idempotency body; an exact retry whose saved result expired returns `409 IDEMPOTENCY_RESULT_EXPIRED` rather than
+debiting again. A body without `intent` is always the existing approval request, even after opt-in.
 Reusing an idempotency key with the same command replays its stored result rather than repeating either mutation.
+Proposal and resolution retries check current campaign membership (any role, archived campaigns included) before
+they reveal a stored outcome or `IDEMPOTENCY_KEY_REUSED`: a caller removed from the campaign receives
+`404 CAMPAIGN_NOT_FOUND` for both an exact and a changed-body retry in both stores.
 Transfer mutation responses and their replay receipts use the same viewer projection as the transfer collection:
 DM/co-DM viewers receive the full authority record, while non-DM viewers receive only owned character endpoint
 IDs and their own actor attribution; party-inventory IDs and foreign actor attribution remain concealed. A
@@ -642,10 +723,10 @@ Confirmed outcomes and failed balance refresh are separate claims. These UI chan
 | `POST /api/campaigns/:campaignId/brew-versions/:versionId/activate` | DM/co-DM mutation | `{expectedActiveBrewBundleVersionId: uuid \| null}` (required) | Campaign pointer + activation event; `409 BREW_VERSION_STALE` when the active pointer is not the expected one |
 | `GET /api/campaigns/:campaignId/brew-versions` | Any member, including archived campaigns | none | `{campaignId, activeBrewBundleVersionId, canManage, versions}`; DM/co-DM see every version newest first, other members only the active one |
 | `POST /api/campaigns/:campaignId/brew-versions/deactivate` | DM/co-DM mutation; 20/min | `{expectedBrewBundleVersionId}` | `{brewBundle: null, deactivatedBrewBundleId, version}`; clears the pointer + `brew.deactivated` event |
-| `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object | 201 immutable rules version |
+| `POST /api/campaigns/:campaignId/rules-versions` | DM/co-DM mutation | typed rules object; optional `peerTargeting: false` turns the DM peer-targeting switch Off (`true`/absent is On and is not stored; unreleased) | 201 immutable rules version |
 | `POST /api/campaigns/:campaignId/rules-versions/:versionId/activate` | DM/co-DM mutation | none | Campaign pointer + activation event |
-| `GET /api/campaigns/:campaignId/rules-policy` | DM/co-DM; capability-gated | none | Closed catalog plus active immutable version and newest-first history |
-| `POST /api/campaigns/:campaignId/rules-policy` | DM/co-DM mutation; capability-gated | `{policy, expectedActiveRulesVersionId}` | Atomically validates, creates, and activates one immutable schema-v2 version; 201 |
+| `GET /api/campaigns/:campaignId/rules-policy` | DM/co-DM; capability-gated | none | Closed catalog (always catalog 2 with `peer-targeting.enabled`; `inventory.stash.self-service-withdrawals` only while the server supports self-service withdrawals) plus active immutable version and newest-first history |
+| `POST /api/campaigns/:campaignId/rules-policy` | DM/co-DM mutation; capability-gated | `{policy, expectedActiveRulesVersionId}` | Atomically validates, creates, and activates one immutable schema-v2 version, stamped catalog 2 only when it stores a non-default catalog-2 rule; storing the stash opt-in without server support is `400 RULES_CATALOG_UNSUPPORTED`; 201 |
 | `POST /api/campaigns/:campaignId/rules-policy/activate` | DM/co-DM mutation; capability-gated | `{rulesVersionId, expectedActiveRulesVersionId}` | Activates an existing immutable version as a rollback without rewriting it |
 
 Brew version listing never returns documents. Each version is `{id, version, contentHash, createdAt,
@@ -708,6 +789,16 @@ is idempotent and commits the version, pointer, private audit, ordered metadata-
 in one transaction. The campaign context keeps the legacy flat `rules` projection for old clients and adds only a
 bounded `policySummary`; the full policy and authored notes are returned only on the DM/co-DM management path.
 
+Every rules mutation (legacy create and activate, policy publish, and policy rollback activation) re-checks the
+caller's **current** active DM/co-DM membership, and that the campaign is still active, before it replays a
+stored receipt, in both stores; the route's role guard is not the only check. A demoted former DM or co-DM gets
+the same bounded `403 FORBIDDEN`, and a removed one or any caller of an archived campaign the same `404
+CAMPAIGN_NOT_FOUND`, as a fresh request, never the stored version or pointer. A different body under the same key
+is refused the same way before `409 IDEMPOTENCY_KEY_REUSED` can reveal that the key was used. Policy publish
+checks again after its asynchronous catalog read, before any resumed receipt is replayed. A still-authorized exact
+retry returns the original historical outcome even if the active version has moved since. Refusals write no
+audit, event, outbox row, or receipt.
+
 The new routes and management UI are off by default. Existing schema-v1 routes and versions remain readable
 regardless of the capability. The catalog labels source/species/edition rules **Enforced**: Character Sheet
 candidate surfaces filter them and authoritative campaign admissions/deltas recheck them under the active
@@ -736,7 +827,7 @@ Campaign role alone does not permit reading another DM's workspace.
 | Character/cloud content | `CHARACTER_INVALID`, `CHARACTER_TOO_LARGE`, `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, `CLOUD_DATA_TOO_DEEP`, `CLOUD_HTML_FORBIDDEN`, `CLOUD_URL_FORBIDDEN`, `CLOUD_KEY_FORBIDDEN` |
 | Campaign content | `BREW_INVALID`, `BREW_TOO_LARGE`, `BREW_TOO_DEEP`, `BREW_BLOCKLIST_FORBIDDEN`, `BREW_RAW_HTML_FORBIDDEN`, `BREW_URL_FORBIDDEN`, `BREW_KEY_FORBIDDEN`, `BREW_DEPENDENCY_MISSING`, `RULES_INVALID`; generic `CLOUD_DATA_INVALID`, `CLOUD_DATA_TOO_LARGE`, or `CLOUD_DATA_TOO_DEEP` may surface from the shared JSON-safety pass |
 | Campaign rule authority | `CONTENT_POLICY_VIOLATION`, `RULES_VERSION_STALE`, `POLICY_VERSION_STALE`, `RULES_SCHEMA_UNSUPPORTED`, `RULES_CATALOG_UNSUPPORTED`, `RULES_PROTOCOL_UNSUPPORTED`, `RULES_UNAVAILABLE` |
-| Actions/transfers/awards | `ACTION_INVALID`, `OPERATION_FORBIDDEN`, `SOURCE_OR_TARGET_UNAVAILABLE`, `SOURCE_COST_UNSUPPORTED`, `PROPOSAL_STALE`, `RESOURCE_INSUFFICIENT`, `NUMERIC_INVALID`, `ITEM_AWARD_INVALID`, `ITEM_AWARD_SOURCE_NOT_FOUND`, `ITEM_AWARD_SOURCE_INVALID`, `TRANSFER_EMPTY`, `TRANSFER_INSUFFICIENT`, `TRANSFER_ITEM_LINKED`, `TRANSFER_TARGET_INVALID` |
+| Actions/transfers/awards | `ACTION_INVALID`, `OPERATION_FORBIDDEN`, `SOURCE_OR_TARGET_UNAVAILABLE`, `SOURCE_COST_UNSUPPORTED`, `PROPOSAL_STALE`, `RESOURCE_INSUFFICIENT`, `NUMERIC_INVALID`, `ITEM_AWARD_INVALID`, `ITEM_AWARD_SOURCE_NOT_FOUND`, `ITEM_AWARD_SOURCE_INVALID`, `TRANSFER_EMPTY`, `TRANSFER_INSUFFICIENT`, `TRANSFER_ITEM_LINKED`, `TRANSFER_TARGET_INVALID`, `TRANSFER_INTENT_UNSUPPORTED`, `TRANSFER_INTENT_INVALID`, `STASH_WITHDRAW_DISABLED`, `IDEMPOTENCY_RESULT_EXPIRED` |
 | Availability | `DATABASE_UNAVAILABLE`, `INTERNAL_ERROR` |
 
 `CONTENT_POLICY_VIOLATION` (409) is returned when a character create, patch, clone, attach, or cross-campaign

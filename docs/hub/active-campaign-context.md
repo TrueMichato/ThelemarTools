@@ -261,6 +261,28 @@ frozen page must never reopen a private stream for a viewer who is no longer aut
 `HubRealtimeClient.suspend()` deliberately retains replay state, and `resume()` reconnects from the
 retained cursor — a restored page continues its subscription instead of going permanently stale.
 
+### Sign out on hub.html and campaign.html
+
+Sign out raises the document-wide `hubSessionEndFence` before the logout request, so every Hub client in the
+page cancels its in-flight and future reads (`REQUEST_ABORTED`) instead of racing the revocation into 401s, and
+suspends the campaign socket. `HubSignOutLifecycle` (`js/hub/hub-api-client.js`) owns what happens to that
+fenced page afterwards:
+
+- **Restored from the BFCache after Sign out.** A successful logout leaves the fence raised and the socket
+  suspended, so the frozen page cannot revalidate itself (its reads are cancelled, which is not an auth
+  error). Once a Sign out has started in a document, its persisted `pagehide` hides the signed-in content and
+  its persisted `pageshow` reloads the page before anything else resumes, so Back shows the signed-out view.
+- **Logout failed after startup finished.** The fence reopens, realtime resumes, and the failure is shown.
+- **Logout failed while startup was still running.** Startup cancelled by the fence cannot run again in place:
+  it wires document listeners and the campaign socket as it goes. The page therefore reloads, carrying the
+  failure message across in `sessionStorage` (one read, 60 s expiry, shown only while still signed in). When
+  the Hub was unreachable a reload would land on the browser's offline page, so the page stays and offers
+  **Reload page** instead. On campaign.html Sign out appears only once startup finishes, so this case is
+  reachable on hub.html.
+
+Startup reads cancelled by a Sign out are not reported as errors. `HubApiClient.test.js` (unit),
+`HubPageContract.test.js` (wiring), and `test/e2e/hub/sign-out-recovery.spec.ts` (real stack) cover these paths.
+
 A remote clear needs to say **why**, and that reason is part of the **durable record**, not transient
 message metadata:
 

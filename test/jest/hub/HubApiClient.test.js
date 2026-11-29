@@ -6,6 +6,12 @@ import {
 	HubTransferResolutionDrafts,
 	pResolveTransferFromDraft,
 } from "../../../js/hub/hub-api-client.js";
+// Namespace import so a missing lifecycle export fails its own tests instead of the whole file.
+import * as HubApiModule from "../../../js/hub/hub-api-client.js";
+
+// The sign-out fence is document-wide module state and a successful logout leaves it raised, so no
+// test may inherit another's sign-out.
+afterEach(() => { HubApiModule.hubSessionEndFence?.reopen(); });
 
 function getResponse ({status = 200, body = {}} = {}) {
 	return {
@@ -488,6 +494,27 @@ describe("hub API client", () => {
 			payload: {items: [{entryId: "item-1", quantity: 1}], currency: {}},
 			rulesVersionId: "rules-1",
 		});
+
+		await client.pProposeTransfer({
+			campaignId: "campaign-1",
+			sourceKind: "party_inventory",
+			sourceId: "party-1",
+			targetKind: "character",
+			targetId: "target-1",
+			payload: {currency: {gp: 2}},
+			rulesVersionId: "rules-2",
+			intent: "withdraw",
+			idempotencyKey: "withdraw-1",
+		});
+		expect(JSON.parse(calls[2].opts.body)).toEqual({
+			sourceKind: "party_inventory",
+			sourceId: "party-1",
+			targetKind: "character",
+			targetId: "target-1",
+			payload: {currency: {gp: 2}},
+			rulesVersionId: "rules-2",
+			intent: "withdraw",
+		});
 	});
 
 	it("normalizes browser fetch failures without leaking browser-specific messages", async () => {
@@ -757,6 +784,415 @@ describe("hub API client", () => {
 			target: {kind: "party_inventory"},
 			quantity: 3,
 			note: null,
+		});
+	});
+});
+
+describe("hub API client session-end fence", () => {
+	function createSessionFetch ({logoutStatus = 200} = {}) {
+		const events = [];
+		const fnFetch = (path, opts = {}) => {
+			const method = opts.method || "GET";
+			events.push(`fetch ${method} ${path}`);
+			if (path === "/api/session") return Promise.resolve(getResponse({body: {signedIn: true, csrfToken: "csrf-1"}}));
+			if (path === "/api/logout") {
+				return Promise.resolve(getResponse({status: logoutStatus, body: logoutStatus === 200 ? {ok: true} : {error: "SERVICE_UNAVAILABLE"}}));
+			}
+			if (path === "/api/account/identities") return Promise.resolve(getResponse({body: {identities: []}}));
+			if (path === "/api/campaigns") return Promise.resolve(getResponse({status: 201, body: {campaign: {id: "c1"}}}));
+			// Account sessions stay in flight until cancelled, like a read the BFF has not answered yet.
+			return new Promise((resolve, reject) => {
+				opts.signal?.addEventListener("abort", () => {
+					events.push(`abort ${path}`);
+					reject(new DOMException("The operation was aborted.", "AbortError"));
+				}, {once: true});
+			});
+		};
+		return {events, fnFetch};
+	}
+
+	const originalAny = AbortSignal.any;
+	afterEach(() => { AbortSignal.any = originalAny; });
+
+	it.each([
+		["native AbortSignal.any", true],
+		["manual signal linking", false],
+	])("cancels in-flight reads before the logout request leaves and refuses new ones (%s)", async (_label, hasAny) => {
+		if (!hasAny) AbortSignal.any = undefined;
+		const {events, fnFetch} = createSessionFetch();
+		const client = new HubApiClient({fnFetch});
+		await client.pGetSession();
+		const pSessions = client.pListSessions();
+		const sessionsOutcome = pSessions.then(() => null, error => error);
+
+		await expect(client.pLogout()).resolves.toEqual({ok: true});
+
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+		]);
+		expect(await sessionsOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED", status: 0}));
+		await expect(client.pListAccountIdentities()).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(events).toHaveLength(4);
+	});
+
+	it("keeps caller cancellation independent of the session fence", async () => {
+		AbortSignal.any = undefined;
+		const {events, fnFetch} = createSessionFetch();
+		const client = new HubApiClient({fnFetch});
+		const caller = new AbortController();
+		const pRead = client._pRequest("/api/account/sessions", {signal: caller.signal});
+		caller.abort();
+		await expect(pRead).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		await expect(client.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch GET /api/account/identities",
+		]);
+	});
+
+	it("reopens the fence when the logout request fails so the signed-in page keeps working", async () => {
+		const {events, fnFetch} = createSessionFetch({logoutStatus: 503});
+		const client = new HubApiClient({fnFetch});
+		await client.pGetSession();
+
+		await expect(client.pLogout()).rejects.toEqual(expect.objectContaining({code: "SERVICE_UNAVAILABLE", status: 503}));
+
+		await expect(client.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch POST /api/logout",
+			"fetch GET /api/account/identities",
+		]);
+		await expect(client.pCreateCampaign({name: "Still signed in", idempotencyKey: "key"})).resolves.toBeDefined();
+	});
+
+	it("fences every client in the document, not only the one that signs out", async () => {
+		const {events, fnFetch} = createSessionFetch();
+		const signingOut = new HubApiClient({fnFetch});
+		// An independent client, like the site context's or a repository's default-constructed one.
+		const other = new HubApiClient({fnFetch});
+		await signingOut.pGetSession();
+		const otherOutcome = other.pListSessions().then(() => null, error => error);
+
+		await expect(signingOut.pLogout()).resolves.toEqual({ok: true});
+
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+		]);
+		expect(await otherOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED", status: 0}));
+		expect(other.isSessionEnding).toBe(true);
+		await expect(other.pListAccountIdentities()).rejects.toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(events).toHaveLength(4);
+	});
+
+	it("reopens every client in the document when the logout request fails", async () => {
+		const {events, fnFetch} = createSessionFetch({logoutStatus: 503});
+		const signingOut = new HubApiClient({fnFetch});
+		const other = new HubApiClient({fnFetch});
+		await signingOut.pGetSession();
+		const otherOutcome = other.pListSessions().then(() => null, error => error);
+
+		await expect(signingOut.pLogout()).rejects.toEqual(expect.objectContaining({code: "SERVICE_UNAVAILABLE", status: 503}));
+
+		expect(await otherOutcome).toEqual(expect.objectContaining({code: "REQUEST_ABORTED"}));
+		expect(other.isSessionEnding).toBe(false);
+		await expect(other.pListAccountIdentities()).resolves.toEqual([]);
+		expect(events).toEqual([
+			"fetch GET /api/session",
+			"fetch GET /api/account/sessions",
+			"abort /api/account/sessions",
+			"fetch POST /api/logout",
+			"fetch GET /api/account/identities",
+		]);
+	});
+});
+
+describe("hub sign-out lifecycle", () => {
+	const {HubSessionEndFence, HubSignOutLifecycle} = HubApiModule;
+
+	function createStorage () {
+		const items = new Map();
+		return {
+			items,
+			getItem: key => (items.has(key) ? items.get(key) : null),
+			setItem: (key, value) => items.set(key, String(value)),
+			removeItem: key => items.delete(key),
+		};
+	}
+
+	function createSignOut ({now = 1_000} = {}) {
+		const fence = new HubSessionEndFence();
+		const storage = createStorage();
+		const clock = {now};
+		const reloads = [];
+		const signOut = new HubSignOutLifecycle({
+			fence,
+			storage,
+			fnReload: () => reloads.push(clock.now),
+			fnNow: () => clock.now,
+		});
+		return {fence, storage, clock, reloads, signOut};
+	}
+
+	const pending = () => {
+		let resolve;
+		const promise = new Promise(res => { resolve = res; });
+		return {promise, resolve};
+	};
+	const serviceUnavailable = () => new HubApiError({code: "SERVICE_UNAVAILABLE", status: 503});
+
+	it("reloads a page restored from the back/forward cache after a successful sign-out", () => {
+		const {fence, reloads, signOut} = createSignOut();
+		expect(signOut.handlePageShow({persisted: true})).toBe(false);
+		expect(signOut.begin()).toBe(true);
+		// Logout succeeded and the page navigated away: the fence stays raised and the flag set.
+		expect(fence.isEnding).toBe(true);
+		const conceal = [];
+		signOut.handlePageHide({persisted: true}, {fnConceal: () => conceal.push("conceal")});
+		expect(conceal).toEqual(["conceal"]);
+
+		expect(signOut.handlePageShow({persisted: false})).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(signOut.handlePageShow({persisted: true})).toBe(true);
+		expect(reloads).toHaveLength(1);
+	});
+
+	it("leaves back/forward cache restores alone when this document never signed out", () => {
+		const {reloads, signOut} = createSignOut();
+		const conceal = [];
+		signOut.handlePageHide({persisted: true}, {fnConceal: () => conceal.push("conceal")});
+		expect(signOut.handlePageShow({persisted: true})).toBe(false);
+		expect(conceal).toEqual([]);
+		expect(reloads).toEqual([]);
+	});
+
+	it("suppresses only its own cancellations, and ignores a repeated click while signing out", () => {
+		const {signOut} = createSignOut();
+		const aborted = new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		expect(signOut.isCancellation(aborted)).toBe(false);
+		expect(signOut.begin()).toBe(true);
+		expect(signOut.begin()).toBe(false);
+		expect(signOut.isCancellation(aborted)).toBe(true);
+		expect(signOut.isCancellation(serviceUnavailable())).toBe(false);
+	});
+
+	it("resumes in place when logout fails after startup finished", async () => {
+		const {fence, reloads, storage, signOut} = createSignOut();
+		await signOut.pTrackStartup(Promise.resolve("ready"));
+		signOut.begin();
+
+		expect(signOut.fail({error: serviceUnavailable(), message: "Try again."})).toBe("resume");
+
+		expect(fence.isEnding).toBe(false);
+		expect(signOut.isSigningOut).toBe(false);
+		expect(signOut.isCancellation(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(storage.items.size).toBe(0);
+	});
+
+	it("reloads with the failure message when a failed logout had interrupted startup", async () => {
+		const {fence, reloads, signOut, clock} = createSignOut();
+		const startup = pending();
+		const tracked = signOut.pTrackStartup(startup.promise);
+		signOut.begin();
+		expect(signOut.isStartupIncomplete).toBe(true);
+		startup.resolve();
+		await tracked;
+
+		expect(signOut.fail({error: serviceUnavailable(), message: "The campaign service is temporarily unavailable."})).toBe("reload");
+
+		expect(fence.isEnding).toBe(false);
+		expect(reloads).toHaveLength(1);
+		// The reloaded document reads the message once.
+		clock.now += 2_000;
+		expect(signOut.consumeFailureMessage()).toBe("The campaign service is temporarily unavailable.");
+		expect(signOut.consumeFailureMessage()).toBeNull();
+	});
+
+	it("does not reload an incomplete page when logout could not reach the Hub", () => {
+		const {fence, reloads, storage, signOut} = createSignOut();
+		void signOut.pTrackStartup(pending().promise);
+		signOut.begin();
+
+		const offline = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0});
+		expect(signOut.fail({error: offline, message: "Offline."})).toBe("reload-required");
+
+		expect(fence.isEnding).toBe(false);
+		expect(reloads).toEqual([]);
+		expect(storage.items.size).toBe(0);
+		// Startup reads the sign-out cancelled stay expected on the page that offers the reload.
+		expect(signOut.isCancellation(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(true);
+		// A later sign-out attempt still knows startup never finished.
+		signOut.begin();
+		expect(signOut.fail({error: serviceUnavailable(), message: "Unavailable."})).toBe("reload");
+		expect(reloads).toHaveLength(1);
+	});
+
+	it("drops a stale or malformed carried failure message", () => {
+		const {storage, signOut, clock} = createSignOut();
+		storage.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, JSON.stringify({message: "Old.", at: clock.now - 120_000}));
+		expect(signOut.consumeFailureMessage()).toBeNull();
+		expect(storage.items.size).toBe(0);
+		storage.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, "{not json");
+		expect(signOut.consumeFailureMessage()).toBeNull();
+		expect(storage.items.size).toBe(0);
+	});
+});
+
+describe("hub API client page teardown", () => {
+	const {HubPageLifecycle, isTransportFailure, reportUnlessPageTeardown} = HubApiModule;
+
+	function getLifecycle () {
+		const target = new EventTarget();
+		return {target, lifecycle: new HubPageLifecycle({target})};
+	}
+
+	function getClient (lifecycle, error = new TypeError("Failed to fetch")) {
+		return new HubApiClient({fnFetch: async () => { throw error; }, pageLifecycle: lifecycle});
+	}
+
+	async function pGetSessionError (client) {
+		try {
+			await client.pGetSession();
+		} catch (error) {
+			return error;
+		}
+		throw new Error("Expected the session read to fail");
+	}
+
+	function dispatchPageShow (target, {persisted}) {
+		const event = new Event("pageshow");
+		Object.defineProperty(event, "persisted", {value: persisted});
+		target.dispatchEvent(event);
+	}
+
+	it("marks a transport failure raised after pagehide as page teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("pagehide"));
+		const error = await pGetSessionError(getClient(lifecycle));
+		expect(error).toBeInstanceOf(HubApiError);
+		expect(error.code).toBe("NETWORK_UNAVAILABLE");
+		expect(error.isPageTeardown).toBe(true);
+	});
+
+	it("keeps a cancellation raised during an accepted beforeunload as REQUEST_ABORTED and teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		const abortError = new DOMException("The operation was aborted.", "AbortError");
+		const error = await pGetSessionError(getClient(lifecycle, abortError));
+		expect(error.code).toBe("REQUEST_ABORTED");
+		expect(error.isPageTeardown).toBe(true);
+	});
+
+	it("does not mark failures without a teardown signal, after a cancelled beforeunload, or after a bfcache restore", async () => {
+		const quiet = getLifecycle();
+		expect((await pGetSessionError(getClient(quiet.lifecycle))).isPageTeardown).toBe(false);
+
+		const cancelled = getLifecycle();
+		cancelled.target.addEventListener("beforeunload", event => event.preventDefault());
+		cancelled.target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		expect(cancelled.lifecycle.isTearingDown()).toBe(false);
+		expect((await pGetSessionError(getClient(cancelled.lifecycle))).isPageTeardown).toBe(false);
+
+		const restored = getLifecycle();
+		restored.target.dispatchEvent(new Event("pagehide"));
+		expect(restored.lifecycle.isTearingDown()).toBe(true);
+		dispatchPageShow(restored.target, {persisted: true});
+		expect(restored.lifecycle.isTearingDown()).toBe(false);
+		expect((await pGetSessionError(getClient(restored.lifecycle))).isPageTeardown).toBe(false);
+	});
+
+	it("expires an accepted beforeunload that never led to pagehide", () => {
+		const target = new EventTarget();
+		let now = 1_000;
+		const lifecycle = new HubPageLifecycle({target, fnNow: () => now, beforeUnloadWindowMs: 5_000});
+		target.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+		expect(lifecycle.isTearingDown()).toBe(true);
+		now += 5_001;
+		expect(lifecycle.isTearingDown()).toBe(false);
+	});
+
+	it("never marks a server rejection as page teardown", async () => {
+		const {target, lifecycle} = getLifecycle();
+		target.dispatchEvent(new Event("pagehide"));
+		const client = new HubApiClient({
+			fnFetch: async () => getResponse({status: 500, body: {error: {code: "INTERNAL_ERROR"}}}),
+			pageLifecycle: lifecycle,
+		});
+		const error = await pGetSessionError(client);
+		expect(error.status).toBe(500);
+		expect(error.isPageTeardown).toBe(false);
+		expect(isTransportFailure(error)).toBe(false);
+	});
+
+	it("classifies transport failures through the cause chain", () => {
+		expect(isTransportFailure(new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0}))).toBe(true);
+		expect(isTransportFailure(new HubApiError({code: "REQUEST_ABORTED", status: 0}))).toBe(true);
+		expect(isTransportFailure(new TypeError("Failed to fetch"))).toBe(true);
+		expect(isTransportFailure(new DOMException("aborted", "AbortError"))).toBe(true);
+		expect(isTransportFailure(new Error("Init failed", {cause: new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0})}))).toBe(true);
+		expect(isTransportFailure(new TypeError("Cannot read properties of undefined"))).toBe(false);
+		expect(isTransportFailure(new HubApiError({code: "AUTH_REQUIRED", status: 401}))).toBe(false);
+		expect(isTransportFailure(null)).toBe(false);
+	});
+
+	describe("reportUnlessPageTeardown", () => {
+		function getTimers () {
+			const pending = [];
+			return {
+				pending,
+				fnSetTimeout: (fn, ms) => { pending.push({fn, ms}); return pending.length; },
+				flush: () => pending.splice(0).forEach(({fn}) => fn()),
+			};
+		}
+
+		it("reports a non-transport error immediately", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new TypeError("Cannot read properties of undefined");
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			expect(reports).toEqual([error]);
+			expect(timers.pending).toEqual([]);
+		});
+
+		it("reports a transport failure once the page is still alive after the grace delay", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0});
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout, delayMs: 250});
+			expect(reports).toEqual([]);
+			expect(timers.pending.map(({ms}) => ms)).toEqual([250]);
+			timers.flush();
+			expect(reports).toEqual([error]);
+		});
+
+		it("drops a transport failure when the page starts tearing down before the grace delay ends", () => {
+			const {target, lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			reportUnlessPageTeardown(new TypeError("Failed to fetch"), e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			target.dispatchEvent(new Event("pagehide"));
+			timers.flush();
+			expect(reports).toEqual([]);
+		});
+
+		it("drops an error already flagged as page teardown without scheduling a report", () => {
+			const {lifecycle} = getLifecycle();
+			const timers = getTimers();
+			const reports = [];
+			const error = new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0, isPageTeardown: true});
+			reportUnlessPageTeardown(error, e => reports.push(e), {pageLifecycle: lifecycle, fnSetTimeout: timers.fnSetTimeout});
+			expect(reports).toEqual([]);
+			expect(timers.pending).toEqual([]);
 		});
 	});
 });

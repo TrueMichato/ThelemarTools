@@ -220,4 +220,19 @@ describe("campaign rule evaluator", () => {
 			errors: [{code: "RULES_COMBINATION_UNSUPPORTED"}],
 		});
 	});
+
+	it("evaluates catalog-2 peer-targeting policies without changing settings and rejects unknown catalogs", () => {
+		const off = rulesVersion(rules => {
+			rules.catalogVersion = 2;
+			rules.rules.push({id: "peer-targeting.enabled", ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+		});
+		off.catalogVersion = 2;
+		expect(evaluate(off)).toMatchObject({status: "compliant", blocking: false});
+		expect(evaluate(off).effectiveSettings).toEqual(evaluate(rulesVersion()).effectiveSettings);
+		const legacyOff = {id: "legacy-off", version: 2, schemaVersion: 1, rules: {peerTargeting: false}};
+		expect(evaluate(legacyOff)).toMatchObject({status: "compliant", blocking: false});
+		const future = rulesVersion(rules => { rules.catalogVersion = 3; });
+		future.catalogVersion = 3;
+		expect(evaluate(future)).toMatchObject({blocking: true});
+	});
 });

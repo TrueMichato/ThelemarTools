@@ -40,12 +40,18 @@ import {
 	orderTransfersForLifecycleCancellation,
 	prepareTransferRequest,
 	removeTransferPayload,
+	STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+	TRANSFER_INTENT_WITHDRAW,
+	assertStashWithdrawAuthority,
+	getStashWithdrawActivityPayload,
+	getWithdrawalResultExpiredError,
 } from "./hub-actions.js";
 import {validateCloudCharacterData, validateCloudValue} from "./cloud-data-validation.js";
 import {
 	CAMPAIGN_RULES_SCHEMA_VERSION,
 	getPublicCampaignBrewVersion,
 	getPublicCampaignRulesVersion,
+	isRulesVersionPeerTargetingEnabled,
 	normalizeCampaignRulesPolicyForStorage,
 	validateCampaignBrewBundle,
 } from "./campaign-content.js";
@@ -2878,6 +2884,18 @@ export class PostgresHubStore {
 		return membership;
 	}
 
+	/** DM/co-DM peer-targeting switch of a campaign's active rules version (absent setting means On). */
+	async _pIsCampaignPeerTargetingPolicyEnabled ({client, rulesVersionId}) {
+		if (!rulesVersionId) return false;
+		const result = await client.query(`
+			SELECT schema_version, rules
+			FROM hub.rules_versions
+			WHERE id = $1
+		`, [rulesVersionId]);
+		const row = result.rows[0];
+		return isRulesVersionPeerTargetingEnabled(row ? {schemaVersion: row.schema_version, rules: row.rules} : null);
+	}
+
 	async _pLockSemanticMemberships ({client, campaignId, accountIds}) {
 		const unique = [...new Set(accountIds.filter(Boolean))].sort();
 		const result = await client.query(`
@@ -2895,6 +2913,44 @@ export class PostgresHubStore {
 		for (const id of [...new Set(ids.filter(Boolean))].sort()) {
 			await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 2))`, [id]);
 		}
+	}
+
+	// Multi-character writers row-lock characters in id order, so a reader that row-locks several characters must
+	// too: locking them in join, plan, or page order inverts that order and can deadlock (SQLSTATE 40P01).
+	async _pLockCharactersForShare ({client, characterIds}) {
+		const ids = [...new Set(characterIds.filter(Boolean))];
+		if (!ids.length) return new Map();
+		const result = await client.query(`
+			SELECT id, to_jsonb(character.*) AS current_character
+			FROM hub.characters character
+			WHERE id = ANY($1::uuid[])
+			ORDER BY id
+			FOR SHARE
+		`, [ids]);
+		return new Map(result.rows.map(row => [row.id, row.current_character]));
+	}
+
+	// Each operation's targets lock in id order, but a page of operations does not; lock the whole page up front.
+	async _pLockMultiTargetCharactersForShare ({client, operationIds}) {
+		if (!operationIds.length) return;
+		const result = await client.query(`
+			SELECT DISTINCT target_character_id
+			FROM hub.semantic_operation_targets
+			WHERE operation_id = ANY($1::uuid[])
+		`, [operationIds]);
+		await this._pLockCharactersForShare({client, characterIds: result.rows.map(row => row.target_character_id)});
+	}
+
+	async _pLockCharactersForUpdate ({client, campaignId, characterIds}) {
+		const ids = [...new Set(characterIds.filter(Boolean))];
+		if (!ids.length) return;
+		await client.query(`
+			SELECT id
+			FROM hub.characters
+			WHERE campaign_id = $1 AND id = ANY($2::uuid[])
+			ORDER BY id
+			FOR UPDATE
+		`, [campaignId, ids]);
 	}
 
 	async _pAppendEvent ({client, eventId = crypto.randomUUID(), campaignId, actorAccountId, type, aggregateType, aggregateId, aggregateRevision = null, visibility = "all_members", visibleAccountIds = null, payload = {}}) {
@@ -4116,12 +4172,14 @@ export class PostgresHubStore {
 				peerSourceCosts: getPeerSourceCostsCampaignCapability({
 					isEnabled: row.campaign_status === "active"
 						&& Boolean(row.rules_id)
-						&& this._isPeerSourceCostsEnabled(campaignId),
+						&& this._isPeerSourceCostsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled({schemaVersion: row.rules_schema_version, rules: row.rules}),
 				}),
 				multiTargetOperations: getMultiTargetOperationsCampaignCapability({
 					isEnabled: row.campaign_status === "active"
 						&& Boolean(row.rules_id)
-						&& this._isMultiTargetOperationsEnabled(campaignId),
+						&& this._isMultiTargetOperationsEnabled(campaignId)
+						&& isRulesVersionPeerTargetingEnabled({schemaVersion: row.rules_schema_version, rules: row.rules}),
 				}),
 			},
 		};
@@ -4374,12 +4432,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			await client.query(`SELECT id FROM hub.campaigns WHERE id = $1 FOR UPDATE`, [campaignId]);
 			const inserted = await client.query(`
 				INSERT INTO hub.rules_versions (
@@ -4479,17 +4539,19 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				await client.query("COMMIT");
-				return prior;
-			}
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
 			const membership = await this._pGetMembershipForUpdate({
 				client,
 				accountId,
 				campaignId,
 				roles: ["dm", "co_dm"],
 			});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				await client.query("COMMIT");
+				return prior;
+			}
 			const campaignResult = await client.query(`
 				SELECT c.active_rules_version_id, b.content AS brew_content
 				FROM hub.campaigns c
@@ -4616,12 +4678,14 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Current authority is checked before a stored outcome, or a reused key, is disclosed.
+			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
+			if (lockedPrior) {
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
-			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
 			const campaignResult = await client.query(`
 				SELECT active_rules_version_id
 				FROM hub.campaigns
@@ -4714,14 +4778,13 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior && kind !== "brew") {
-				await client.query("COMMIT");
-				return prior;
-			}
-			// Brew: current authority is checked before any stored outcome is replayed.
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			// Brew keeps its key-reuse check first; rules also withholds a reused key until authority passes.
+			const brewPrior = kind === "brew" ? await this._pResolveLockedCommandReceipt({client, prior: lockedPrior}) : null;
+			// Current authority is checked before any stored outcome is replayed.
 			await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm"]});
-			if (prior) {
+			if (lockedPrior) {
+				const prior = brewPrior || await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
 				await client.query("COMMIT");
 				return prior;
 			}
@@ -5089,8 +5152,17 @@ export class PostgresHubStore {
 				.filter(row => row.event_type?.startsWith("character.multi_operation."))
 				.map(row => row.payload?.invitationId)
 				.filter(Boolean))];
-			const multiTargetOwners = invitationIds.length
-				? (await client.query(`
+			let multiTargetOwners = [];
+			if (invitationIds.length) {
+				// This read holds no campaign lock, so it share-locks the target characters in id order before the
+				// join; the join's later snapshot then reads the locked current state.
+				const targetCharacterIds = (await client.query(`
+					SELECT DISTINCT target_character_id
+					FROM hub.semantic_operation_targets
+					WHERE invitation_id = ANY($1::uuid[])
+				`, [invitationIds])).rows.map(row => row.target_character_id);
+				await this._pLockCharactersForShare({client, characterIds: targetCharacterIds});
+				multiTargetOwners = (await client.query(`
 					SELECT
 						target.*,
 						target.target_owner_account_id_at_proposal,
@@ -5103,9 +5175,8 @@ export class PostgresHubStore {
 					JOIN hub.semantic_operations operation ON operation.id = target.operation_id
 					JOIN hub.characters character ON character.id = target.target_character_id
 					WHERE target.invitation_id = ANY($1::uuid[])
-					FOR SHARE OF character
-				`, [invitationIds])).rows
-				: [];
+				`, [invitationIds])).rows;
+			}
 			const multiTargetViewerContextByInvitationId = new Map(multiTargetOwners.map(row => [
 				row.invitation_id,
 				{
@@ -6481,18 +6552,12 @@ export class PostgresHubStore {
 			if (isCostBearing && !isPeerSourceCostsProtocolVersion(protocolVersion)) {
 				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 4 or newer is required.`, {status: 426});
 			}
-			if (isCostBearing && (
-				contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
-				|| !this._isPeerSourceCostsEnabled(campaignId)
-			)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
-			if (!isCostBearing && contractVersion != null) {
-				throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
-			}
 			const contextResult = await client.query(`
 				SELECT
 					r.id AS rules_id,
 					r.version AS rules_version,
 					r.schema_version AS rules_schema_version,
+					r.rules,
 					b.id AS brew_id,
 					b.version AS brew_version,
 					b.content_hash
@@ -6502,6 +6567,16 @@ export class PostgresHubStore {
 				WHERE c.id = $1
 			`, [campaignId]);
 			const contextRow = contextResult.rows[0];
+			if (isCostBearing && (
+				contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
+				|| !this._isPeerSourceCostsEnabled(campaignId)
+				|| !isRulesVersionPeerTargetingEnabled(contextRow.rules_id
+					? {schemaVersion: contextRow.rules_schema_version, rules: contextRow.rules}
+					: null)
+			)) throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Peer source costs are unavailable.`, {status: 409});
+			if (!isCostBearing && contractVersion != null) {
+				throw new HubStoreError("SOURCE_COST_UNSUPPORTED", `The source cost is not supported.`, {status: 409});
+			}
 			const rulesPin = isCostBearing ? getPeerSourceCostsRulesPin({
 				rulesVersion: contextRow.rules_id
 					? {
@@ -6706,7 +6781,10 @@ export class PostgresHubStore {
 				throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 			}
 			const campaign = campaignResult.rows[0];
-			if (!this._isMultiTargetOperationsEnabled(args.campaignId)) {
+			if (
+				!this._isMultiTargetOperationsEnabled(args.campaignId)
+				|| !(await this._pIsCampaignPeerTargetingPolicyEnabled({client, rulesVersionId: campaign.active_rules_version_id}))
+			) {
 				throw new HubStoreError("CAPABILITY_UNAVAILABLE", `Multi-target operations are unavailable.`, {status: 409});
 			}
 			const memberships = await this._pLockSemanticMemberships({
@@ -7542,6 +7620,7 @@ export class PostgresHubStore {
 						r.id AS rules_id,
 						r.version AS rules_version,
 						r.schema_version AS rules_schema_version,
+						r.rules,
 						b.id AS brew_id,
 						b.version AS brew_version,
 						b.content_hash
@@ -7570,6 +7649,9 @@ export class PostgresHubStore {
 					!privateFailureCode
 					&& (
 						!this._isMultiTargetOperationsEnabled(args.campaignId)
+						|| !isRulesVersionPeerTargetingEnabled(context.rules_id
+							? {schemaVersion: context.rules_schema_version, rules: context.rules}
+							: null)
 						|| operation.templateRegistryVersion !== MULTI_TARGET_OPERATIONS_TEMPLATE_REGISTRY_VERSION
 						|| !isCanonicalEqual(operation.rulesPin, currentPin)
 					)
@@ -8234,7 +8316,6 @@ export class PostgresHubStore {
 					)
 				ORDER BY target.collection_closes_at, target.operation_id, target.target_character_id
 				LIMIT $7
-				FOR SHARE OF character
 			`, [
 					campaignId,
 					["dm", "co_dm"].includes(membership.role),
@@ -8332,7 +8413,6 @@ export class PostgresHubStore {
 					target.operation_id,
 					target.target_character_id
 				LIMIT $9
-				FOR SHARE OF character
 			`, [
 					campaignId,
 					["dm", "co_dm"].includes(membership.role),
@@ -8344,7 +8424,15 @@ export class PostgresHubStore {
 					after?.[3] || null,
 					pageLimit + 1,
 				]);
-			const rows = result.rows.slice(0, pageLimit);
+			// The page is ordered by deadline or recency, so lock its characters separately in id order.
+			const currentCharactersById = await this._pLockCharactersForShare({
+				client,
+				characterIds: result.rows.slice(0, pageLimit).map(row => row.target_character_id),
+			});
+			const rows = result.rows.slice(0, pageLimit).map(row => ({
+				...row,
+				current_character: currentCharactersById.get(row.target_character_id) ?? null,
+			}));
 			const response = {
 				invitations: rows.map(row => {
 					const target = {
@@ -8458,6 +8546,7 @@ export class PostgresHubStore {
 				pageLimit + 1,
 			]);
 			const rows = result.rows.slice(0, pageLimit);
+			await this._pLockMultiTargetCharactersForShare({client, operationIds: rows.map(row => row.id)});
 			const operations = [];
 			for (const row of rows) {
 				const operation = this._getSemanticOperation(row);
@@ -9142,6 +9231,7 @@ export class PostgresHubStore {
 							r.id AS rules_id,
 							r.version AS rules_version,
 							r.schema_version AS rules_schema_version,
+							r.rules,
 							b.id AS brew_id,
 							b.version AS brew_version,
 							b.content_hash
@@ -9170,7 +9260,10 @@ export class PostgresHubStore {
 					if (!isPeerSourceCostsPinCurrent({
 						operation,
 						rulesPin: currentPin,
-						isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId),
+						isCapabilityEnabled: this._isPeerSourceCostsEnabled(campaignId)
+							&& isRulesVersionPeerTargetingEnabled(context.rules_id
+								? {schemaVersion: context.rules_schema_version, rules: context.rules}
+								: null),
 					})) privateFailureCode = "POLICY_VERSION_STALE";
 				}
 				if (!privateFailureCode && operation.sourceCost) {
@@ -9625,6 +9718,7 @@ export class PostgresHubStore {
 				WHERE c.campaign_id = $1
 					AND c.id = ANY($2::uuid[])
 					AND c.status = 'active'
+				ORDER BY c.id
 				FOR UPDATE OF c
 			`, [campaignId, request.targetCharacterIds]) : {rowCount: 0, rows: []};
 			if (targetResult.rowCount !== (request.targetCharacterIds?.length || 0)) {
@@ -9959,11 +10053,14 @@ export class PostgresHubStore {
 	async _pWritePartyContainer ({client, party, container}) {
 		await client.query(`UPDATE hub.party_inventories SET currency = $2::jsonb, revision = revision + 1, updated_at = now() WHERE id = $1`, [party.id, JSON.stringify(container.currency)]);
 		await client.query(`DELETE FROM hub.inventory_entries WHERE party_inventory_id = $1`, [party.id]);
-		for (const entry of container.inventory) {
+		// Every row is rewritten in one transaction, so now() alone would tie them all and the
+		// `ORDER BY created_at, id` read would fall back to random id order. Offsetting by the array
+		// position keeps the stash in the same order MemoryHubStore preserves.
+		for (const [position, entry] of container.inventory.entries()) {
 			await client.query(`
 				INSERT INTO hub.inventory_entries (
-					id, campaign_id, party_inventory_id, item_uid, quantity, metadata
-				) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+					id, campaign_id, party_inventory_id, item_uid, quantity, metadata, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6::jsonb, now() + $7::integer * interval '1 microsecond')
 			`, [
 				entry.id,
 				party.campaign_id,
@@ -9971,6 +10068,7 @@ export class PostgresHubStore {
 				`${entry.item?.name || "item"}|${entry.item?.source || ""}`,
 				entry.quantity,
 				JSON.stringify({entry: Object.fromEntries(Object.entries(entry).filter(([key]) => !["id", "quantity"].includes(key)))}),
+				position,
 			]);
 		}
 	}
@@ -10064,6 +10162,7 @@ export class PostgresHubStore {
 		const {
 			_actorCommandId: actorCommandId = null,
 			_sourceRevision: sourceRevision = null,
+			_intent: intent = null,
 			...payload
 		} = row.payload || {};
 		return {
@@ -10076,6 +10175,7 @@ export class PostgresHubStore {
 			targetKind: row.target_character_id ? "character" : "party_inventory",
 			targetId: row.target_character_id || row.target_party_inventory_id,
 			...(Number.isSafeInteger(sourceRevision) ? {_sourceRevision: sourceRevision} : {}),
+			...(intent === TRANSFER_INTENT_WITHDRAW ? {intent} : {}),
 			status: row.status,
 			payload,
 			createdAt: row.created_at,
@@ -10817,14 +10917,49 @@ export class PostgresHubStore {
 		}
 	}
 
-	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, idempotencyKey}) {
+	/** Reads the campaign's active rules version under the campaign share lock (ADR 0021 policy pin). */
+	async _pGetActiveRulesVersionForShare ({client, campaignId}) {
+		const result = await client.query(`
+			SELECT c.active_rules_version_id, r.id, r.schema_version, r.rules
+			FROM hub.campaigns c
+			LEFT JOIN hub.rules_versions r ON r.id = c.active_rules_version_id
+			WHERE c.id = $1 AND c.status = 'active'
+			FOR SHARE OF c
+		`, [campaignId]);
+		if (!result.rowCount) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+		const row = result.rows[0];
+		return {
+			activeRulesVersionId: row.active_rules_version_id || null,
+			activeRulesVersion: row.id ? {id: row.id, schemaVersion: row.schema_version, rules: row.rules} : null,
+		};
+	}
+
+	/**
+	 * A withdrawal whose receipt expired already committed; recovery must read current state rather than
+	 * debit the stash a second time under the same command identity.
+	 */
+	async _pAssertWithdrawalReceiptNotExpired ({client, campaignId, accountId, actorCommandId}) {
+		const result = await client.query(`
+			SELECT 1
+			FROM hub.transfers
+			WHERE campaign_id = $1 AND actor_account_id = $2 AND payload->>'_actorCommandId' = $3
+			LIMIT 1
+		`, [campaignId, accountId, actorCommandId]);
+		if (result.rowCount) throw getWithdrawalResultExpiredError();
+	}
+
+	async pProposeTransfer ({accountId, campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId = null, intent = null, idempotencyKey}) {
 		const actorCommandId = this._normalizeIdempotencyKey(idempotencyKey).key;
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Exact retries keep their historical outcome (including after archive) under current membership;
+				// a changed body is disclosed only after that authority check.
+				const priorMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const prior = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId, membership: priorMembership});
 				await client.query("COMMIT");
 				return response;
 			}
@@ -10833,6 +10968,11 @@ export class PostgresHubStore {
 				throw new HubStoreError("TRANSFER_TARGET_INVALID", `Choose a different transfer destination.`, {status: 400});
 			}
 			await this._pLockInventoryParticipants({client, ids: [sourceId, targetId]});
+			await this._pLockCharactersForUpdate({
+				client,
+				campaignId,
+				characterIds: [sourceKind === "character" && sourceId, targetKind === "character" && targetId],
+			});
 			const source = await this._pGetTransferContainer({client, campaignId, kind: sourceKind, id: sourceId, actorAccountId: accountId});
 			const target = await this._pGetTransferContainer({client, campaignId, kind: targetKind, id: targetId, actorAccountId: accountId});
 			if (targetKind === "character") {
@@ -10840,7 +10980,19 @@ export class PostgresHubStore {
 			}
 			if (sourceKind === "character" && source.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can transfer from this character.`, {status: 403});
 			const isDm = ["dm", "co_dm"].includes(membership.role);
-			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm;
+			const isWithdraw = intent == null
+				? false
+				: assertStashWithdrawAuthority({
+					intent,
+					role: membership.role,
+					accountId,
+					sourceKind,
+					targetKind,
+					targetOwnerAccountId: target.ownerAccountId,
+					rulesVersionId,
+					...await this._pGetActiveRulesVersionForShare({client, campaignId}),
+				});
+			const isPlayerStashRequest = sourceKind === "party_inventory" && !isDm && !isWithdraw;
 			if (
 				isPlayerStashRequest
 				&& (
@@ -10850,13 +11002,14 @@ export class PostgresHubStore {
 			) {
 				throw new HubStoreError("FORBIDDEN", `Players can only request party inventory for one of their own characters.`, {status: 403});
 			}
-			const isDirectAuthority = isDirectTransferAuthority({
+			const isDirectAuthority = isWithdraw || isDirectTransferAuthority({
 				role: membership.role,
 				accountId,
 				sourceKind,
 				targetKind,
 				targetOwnerAccountId: target.ownerAccountId,
 			});
+			if (isWithdraw) await this._pAssertWithdrawalReceiptNotExpired({client, campaignId, accountId, actorCommandId});
 			const prepared = isPlayerStashRequest
 				? prepareTransferRequest({container: source.container, payload})
 				: removeTransferPayload({container: source.container, payload});
@@ -10900,6 +11053,7 @@ export class PostgresHubStore {
 						: {escrow: prepared.escrow}),
 					_actorCommandId: actorCommandId,
 					_sourceRevision: source.sourceRevision,
+					...(isWithdraw ? {_intent: TRANSFER_INTENT_WITHDRAW} : {}),
 				}),
 			]);
 			const transfer = this._getTransfer(inserted.rows[0]);
@@ -10917,6 +11071,18 @@ export class PostgresHubStore {
 				visibleAccountIds: [...new Set([accountId, target.ownerAccountId].filter(Boolean))],
 				payload: {sourceKind, sourceId, targetKind, targetId},
 			});
+			if (isWithdraw) {
+				await this._pAppendEvent({
+					client,
+					campaignId,
+					actorAccountId: accountId,
+					type: STASH_WITHDRAW_ACTIVITY_EVENT_TYPE,
+					aggregateType: "campaign",
+					aggregateId: campaignId,
+					visibility: "all_members",
+					payload: getStashWithdrawActivityPayload(prepared.escrow),
+				});
+			}
 			if (isDirectAuthority && sourceKind === "party_inventory") {
 				await this._pCancelInsufficientStashRequests({
 					client,
@@ -10949,20 +11115,34 @@ export class PostgresHubStore {
 		const client = await this._pool.connect();
 		try {
 			await client.query("BEGIN");
-			const prior = await this._pLockCommand({client, accountId, idempotencyKey});
-			if (prior) {
-				const response = await this._pProjectTransferResponseForViewer({client, response: prior, accountId, campaignId});
+			const lockedPrior = await this._pLockCommandReceipt({client, accountId, idempotencyKey});
+			if (lockedPrior) {
+				// Authority first: a caller who has lost campaign access learns nothing about the receipt, including
+				// whether a changed body reused its key; an exact retry keeps its historical outcome otherwise.
+				const viewerMembership = await this._pGetMembershipForUpdate({client, accountId, campaignId, isRequireActiveCampaign: false});
+				const receipt = await this._pResolveLockedCommandReceipt({client, prior: lockedPrior});
+				const response = await this._pProjectTransferResponseForViewer({client, response: receipt, accountId, campaignId, membership: viewerMembership});
 				await client.query("COMMIT");
 				return response;
 			}
+			// Membership first: whether a transfer id exists or is still open is campaign state, not disclosed
+			// to a non-member, spectator, or caller on an archived campaign.
+			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			const transferLookup = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved')`, [campaignId, transferId]);
 			if (!transferLookup.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 			const transferPre = this._getTransfer(transferLookup.rows[0]);
-			const membership = await this._pGetMembershipForUpdate({client, accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 			await this._pLockInventoryParticipants({client, ids: [transferPre.sourceId, transferPre.targetId]});
 			const transferResult = await client.query(`SELECT * FROM hub.transfers WHERE campaign_id = $1 AND id = $2 AND status IN ('proposed', 'reserved') FOR UPDATE`, [campaignId, transferId]);
 			if (!transferResult.rowCount) throw new HubStoreError("TRANSFER_NOT_FOUND", `Transfer was not found.`, {status: 404});
 			const transfer = this._getTransfer(transferResult.rows[0]);
+			await this._pLockCharactersForUpdate({
+				client,
+				campaignId,
+				characterIds: [
+					transfer.sourceKind === "character" && transfer.sourceId,
+					transfer.targetKind === "character" && transfer.targetId,
+				],
+			});
 			const target = await this._pGetTransferContainer({client, campaignId, kind: transfer.targetKind, id: transfer.targetId, actorAccountId: accountId});
 			const isActorCancelling = decision === "reject" && transfer.actorAccountId === accountId;
 			const isDm = ["dm", "co_dm"].includes(membership.role);
@@ -11681,6 +11861,7 @@ export class PostgresHubStore {
 						)
 					ORDER BY operation.created_at, operation.id
 				`, [accountId]);
+				await this._pLockMultiTargetCharactersForShare({client, operationIds: parentResult.rows.map(row => row.id)});
 				const records = [];
 				for (const row of parentResult.rows) {
 					const operation = this._getSemanticOperation(row);

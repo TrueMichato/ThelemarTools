@@ -2,14 +2,244 @@ import {getCanonicalCharacterWithOperationWatermark, isCanonicalProjection} from
 import {HUB_PROTOCOL_VERSION} from "./hub-capabilities.js";
 
 export class HubApiError extends Error {
-	constructor ({code, status, message = null, details = null, cause = null}) {
+	constructor ({code, status, message = null, details = null, cause = null, isPageTeardown = false}) {
 		super(message || code || `Hub request failed.`);
 		this.name = "HubApiError";
 		this.code = code || "REQUEST_FAILED";
 		this.status = status;
 		this.details = details;
 		this.cause = cause;
+		// The request failed at the transport while this document was being torn down (navigation,
+		// reload or close), so the failure is the page's own doing, not an outage or a server error.
+		this.isPageTeardown = !!isPageTeardown;
 	}
+}
+
+/**
+ * Tracks whether the document is being torn down. The browser cancels in-flight fetches when a
+ * navigation commits — after `pagehide`, before the document is discarded — so a transport failure
+ * seen then is self-inflicted. An accepted `beforeunload` (not cancelled by any listener, checked at
+ * query time because cancelling listeners may run after ours) counts for a bounded window; a
+ * `pageshow` restoring the page from the back/forward cache resets everything.
+ */
+export class HubPageLifecycle {
+	constructor ({target = null, fnNow = Date.now, beforeUnloadWindowMs = 5_000} = {}) {
+		this._fnNow = fnNow;
+		this._beforeUnloadWindowMs = beforeUnloadWindowMs;
+		this._isHidden = false;
+		this._beforeUnload = null;
+		if (typeof target?.addEventListener !== "function") return;
+		target.addEventListener("beforeunload", event => { this._beforeUnload = {event, at: this._fnNow()}; });
+		target.addEventListener("pagehide", () => { this._isHidden = true; });
+		target.addEventListener("pageshow", event => {
+			if (!event.persisted) return;
+			this._isHidden = false;
+			this._beforeUnload = null;
+		});
+	}
+
+	static _isBeforeUnloadCancelled (event) {
+		return event.defaultPrevented || (typeof event.returnValue === "string" && event.returnValue !== "");
+	}
+
+	isTearingDown () {
+		if (this._isHidden) return true;
+		if (!this._beforeUnload) return false;
+		const {event, at} = this._beforeUnload;
+		if (HubPageLifecycle._isBeforeUnloadCancelled(event)) return false;
+		return this._fnNow() - at <= this._beforeUnloadWindowMs;
+	}
+}
+
+export const hubPageLifecycle = new HubPageLifecycle({target: typeof window === "undefined" ? null : window});
+
+/**
+ * The session a document is deliberately ending. Raising it cancels every in-flight request of every
+ * client sharing it and refuses new ones, so no part of the page — site context, repositories, switchers —
+ * keeps reading on a session the logout request is about to revoke (those reads would come back as 401s).
+ */
+export class HubSessionEndFence {
+	constructor () {
+		this._controller = new AbortController();
+	}
+
+	get signal () { return this._controller.signal; }
+	get isEnding () { return this._controller.signal.aborted; }
+
+	fence () {
+		if (!this._controller.signal.aborted) this._controller.abort();
+	}
+
+	/** Lift the fence after the session did not end (for example, a failed logout request). */
+	reopen () {
+		if (this._controller.signal.aborted) this._controller = new AbortController();
+	}
+}
+
+/** Shared by every client in this document unless a client is given its own fence. */
+export const hubSessionEndFence = new HubSessionEndFence();
+
+/**
+ * A Hub page's Sign out, from the click to whatever the document becomes afterwards. Signing out
+ * raises the document-wide session-end fence; a successful logout navigates away and leaves the
+ * fence raised, a failed one lifts it again. Two states cannot be resumed in place:
+ *
+ * - A page restored from the back/forward cache after a sign-out began. Its fence is still raised and
+ *   its live updates suspended, so every revalidation would be cancelled (and suppressed as part of
+ *   the sign-out) while the frozen private data looked live. Such a page must reload.
+ * - A page whose startup was still running when sign-out began. The fence cancelled its startup reads,
+ *   and startup wires listeners and sockets as it goes, so it cannot simply run again. When logout then
+ *   fails the page reloads, carrying the failure message across the reload — unless the Hub could not
+ *   be reached at all, where reloading would replace the page with the browser's offline error; the
+ *   page then offers the reload instead.
+ */
+export class HubSignOutLifecycle {
+	static FAILURE_STORAGE_KEY = "hub-sign-out-failure";
+
+	constructor ({
+		fence = hubSessionEndFence,
+		storage = null,
+		fnReload = () => {},
+		fnNow = Date.now,
+		failureMessageTtlMs = 60_000,
+	} = {}) {
+		this._fence = fence;
+		this._storage = storage;
+		this._fnReload = fnReload;
+		this._fnNow = fnNow;
+		this._failureMessageTtlMs = failureMessageTtlMs;
+		this._isSigningOut = false;
+		this._hasStarted = false;
+		this._pendingStartups = 0;
+		this._isStartupIncomplete = false;
+	}
+
+	get isSigningOut () { return this._isSigningOut; }
+	/** Whether this document has ever begun a sign-out (successful, failed, or still in flight). */
+	get hasStarted () { return this._hasStarted; }
+	/** Whether a sign-out cut this document's startup short, so the page never finished loading. */
+	get isStartupIncomplete () { return this._isStartupIncomplete; }
+
+	/**
+	 * A request this document's own sign-out cancelled, which is expected and not a failure. Startup reads
+	 * it cancelled stay expected after a failed logout too: that page is being reloaded or offers a reload.
+	 */
+	isCancellation (error) {
+		return (this._isSigningOut || this._isStartupIncomplete)
+			&& error instanceof HubApiError
+			&& error.code === "REQUEST_ABORTED";
+	}
+
+	/** Track page startup, so a sign-out that interrupts it is known to have left the page incomplete. */
+	async pTrackStartup (pStartup) {
+		this._pendingStartups++;
+		try {
+			return await pStartup;
+		} finally {
+			this._pendingStartups--;
+		}
+	}
+
+	/** Begin signing out: fence every client in the document. Returns false for a sign-out already running. */
+	begin () {
+		if (this._isSigningOut) return false;
+		this._isSigningOut = true;
+		this._hasStarted = true;
+		if (this._pendingStartups > 0) this._isStartupIncomplete = true;
+		this._fence.fence();
+		return true;
+	}
+
+	/**
+	 * Logout failed, so the session did not end: lift the fence and say how the page recovers.
+	 * - `"resume"`: startup had finished; resume live work in place and show `message`.
+	 * - `"reload"`: startup was cut short; `message` is kept for the reloaded page and the page reloads.
+	 * - `"reload-required"`: startup was cut short but the Hub was unreachable; offer a reload instead.
+	 */
+	fail ({error, message = null} = {}) {
+		this._isSigningOut = false;
+		this._fence.reopen();
+		if (!this._isStartupIncomplete) return "resume";
+		if (isTransportFailure(error)) return "reload-required";
+		try {
+			if (message) this._storage?.setItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY, JSON.stringify({message, at: this._fnNow()}));
+		} catch { /* Storage is best effort: the reload still completes the page. */ }
+		this._fnReload();
+		return "reload";
+	}
+
+	/** The failure message a reload after a failed sign-out carried across, read at most once. */
+	consumeFailureMessage () {
+		let stored = null;
+		try {
+			stored = this._storage?.getItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY);
+			this._storage?.removeItem(HubSignOutLifecycle.FAILURE_STORAGE_KEY);
+		} catch {
+			return null;
+		}
+		if (!stored) return null;
+		try {
+			const {message, at} = JSON.parse(stored);
+			if (typeof message !== "string" || !message || typeof at !== "number") return null;
+			const age = this._fnNow() - at;
+			return age >= 0 && age <= this._failureMessageTtlMs ? message : null;
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * `pagehide` handler. A page entering the back/forward cache after a sign-out began must not keep
+	 * private data on screen, so `fnConceal` runs before the document is frozen.
+	 */
+	handlePageHide (event, {fnConceal = () => {}} = {}) {
+		if (event?.persisted && this._hasStarted) fnConceal();
+	}
+
+	/** `pageshow` handler. Returns true when the restored page is reloading, so nothing else should resume. */
+	handlePageShow (event) {
+		if (!event?.persisted || !this._hasStarted) return false;
+		this._fnReload();
+		return true;
+	}
+}
+
+const _TRANSPORT_FAILURE_CODES = new Set(["NETWORK_UNAVAILABLE", "REQUEST_ABORTED"]);
+const _FETCH_FAILURE_MESSAGE = /failed to fetch|networkerror when attempting to fetch|network request failed|^load failed$/i;
+
+function _getErrorChain (error) {
+	const chain = [];
+	for (let current = error; current && chain.length < 8 && !chain.includes(current); current = current.cause) chain.push(current);
+	return chain;
+}
+
+/** Whether `error` (or an error it wraps) is a request that never got a server answer. */
+export function isTransportFailure (error) {
+	for (const current of _getErrorChain(error)) {
+		if (current instanceof HubApiError) {
+			if (_TRANSPORT_FAILURE_CODES.has(current.code)) return true;
+			if (current.status) return false;
+			continue;
+		}
+		if (current?.name === "AbortError") return true;
+		if (current instanceof TypeError && _FETCH_FAILURE_MESSAGE.test(current.message || "")) return true;
+	}
+	return false;
+}
+
+/**
+ * Report a top-level failure unless it is a transport failure caused by this page's own teardown.
+ * Transport failures wait a short grace delay first: if the page is going away the report is dropped
+ * (or never runs, because a discarded document runs no timers); a page that stays reports it.
+ * Everything else is reported immediately.
+ */
+export function reportUnlessPageTeardown (error, fnReport, {pageLifecycle = hubPageLifecycle, delayMs = 250, fnSetTimeout = null} = {}) {
+	if (!isTransportFailure(error)) return fnReport(error);
+	const isTearingDown = () => !!pageLifecycle?.isTearingDown?.();
+	if (_getErrorChain(error).some(current => current?.isPageTeardown === true) || isTearingDown()) return;
+	(fnSetTimeout || globalThis.setTimeout.bind(globalThis))(() => {
+		if (!isTearingDown()) fnReport(error);
+	}, delayMs);
 }
 
 export const HUB_COMMAND_REPLAY_WINDOW_MS = 23 * 60 * 60 * 1000;
@@ -303,16 +533,54 @@ export async function pResolveTransferAndRefresh ({pResolve, pRefresh}) {
 }
 
 export class HubApiClient {
-	constructor ({fnFetch = null} = {}) {
+	constructor ({fnFetch = null, pageLifecycle = hubPageLifecycle, sessionEndFence = hubSessionEndFence} = {}) {
 		this._fnFetch = fnFetch || globalThis.fetch.bind(globalThis);
 		this._csrfToken = null;
+		this._sessionEndFence = sessionEndFence;
+		this._pageLifecycle = pageLifecycle;
+	}
+
+	_isPageTearingDown () {
+		return !!this._pageLifecycle?.isTearingDown?.();
 	}
 
 	static _isAbort (error, signal) {
 		return signal?.aborted || error?.name === "AbortError" || error?.code === 20;
 	}
 
-	async _pRequest (path, {method = "GET", body = null, isMutation = false, idempotencyKey = null, signal = null} = {}) {
+	/** Combine cancellation sources into one fetch signal; `dispose` detaches manual listeners. */
+	static _linkSignals (signals) {
+		const live = signals.filter(Boolean);
+		if (live.length <= 1) return {signal: live[0] || null, dispose: () => {}};
+		if (typeof AbortSignal.any === "function") return {signal: AbortSignal.any(live), dispose: () => {}};
+		const controller = new AbortController();
+		const onAbort = () => controller.abort();
+		live.forEach(signal => signal.addEventListener("abort", onAbort, {once: true}));
+		return {
+			signal: controller.signal,
+			dispose: () => live.forEach(signal => signal.removeEventListener("abort", onAbort)),
+		};
+	}
+
+	get isSessionEnding () {
+		return this._sessionEndFence.isEnding;
+	}
+
+	/**
+	 * Fence the session this document is about to end: cancel every in-flight request of every client
+	 * sharing the fence and refuse new ones with `REQUEST_ABORTED`, so a page never keeps issuing
+	 * authenticated reads that the session-ending request would turn into 401s. Idempotent.
+	 */
+	fenceSessionEnd () {
+		this._sessionEndFence.fence();
+	}
+
+	/** Lift the fence after the session did not end (for example, a failed logout request). */
+	reopenSessionFence () {
+		this._sessionEndFence.reopen();
+	}
+
+	async _pRequest (path, {method = "GET", body = null, isMutation = false, idempotencyKey = null, signal = null, isSessionFenceExempt = false} = {}) {
 		const headers = {accept: "application/json", "x-hub-protocol-version": HUB_PROTOCOL_VERSION};
 		if (body != null) headers["content-type"] = "application/json";
 		if (isMutation) {
@@ -320,7 +588,17 @@ export class HubApiClient {
 			headers["x-csrf-token"] = this._csrfToken;
 			headers["idempotency-key"] = idempotencyKey || crypto.randomUUID();
 		}
-		if (signal?.aborted) throw new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		const fenceSignal = isSessionFenceExempt ? null : this._sessionEndFence.signal;
+		if (signal?.aborted || fenceSignal?.aborted) throw new HubApiError({code: "REQUEST_ABORTED", status: 0});
+		const {signal: requestSignal, dispose: disposeSignal} = HubApiClient._linkSignals([signal, fenceSignal]);
+		try {
+			return await this._pSendRequest(path, {method, headers, body, signal: requestSignal});
+		} finally {
+			disposeSignal();
+		}
+	}
+
+	async _pSendRequest (path, {method, headers, body, signal}) {
 		let response;
 		try {
 			response = await this._fnFetch(path, {
@@ -338,6 +616,7 @@ export class HubApiClient {
 				code: HubApiClient._isAbort(error, signal) ? "REQUEST_ABORTED" : "NETWORK_UNAVAILABLE",
 				status: 0,
 				cause: error,
+				isPageTeardown: this._isPageTearingDown(),
 			});
 		}
 		// The body read is a second cancellation point: aborting mid-stream rejects here, not above.
@@ -346,7 +625,7 @@ export class HubApiClient {
 			try {
 				data = await response.json();
 			} catch (error) {
-				if (HubApiClient._isAbort(error, signal)) throw new HubApiError({code: "REQUEST_ABORTED", status: 0, cause: error});
+				if (HubApiClient._isAbort(error, signal)) throw new HubApiError({code: "REQUEST_ABORTED", status: 0, cause: error, isPageTeardown: this._isPageTearingDown()});
 				data = null;
 			}
 		}
@@ -978,7 +1257,7 @@ export class HubApiClient {
 		return (await this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/transfers`)).transfers;
 	}
 
-	async pProposeTransfer ({campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId, idempotencyKey}) {
+	async pProposeTransfer ({campaignId, sourceKind, sourceId, targetKind, targetId, payload, rulesVersionId, intent, idempotencyKey}) {
 		return this._pRequest(`/api/campaigns/${encodeURIComponent(campaignId)}/transfers`, {
 			method: "POST",
 			body: {
@@ -988,6 +1267,8 @@ export class HubApiClient {
 				targetId,
 				payload,
 				...(rulesVersionId === undefined ? {} : {rulesVersionId}),
+				// ADR 0021: only an explicit Withdraw sends an intent; Requests keep the legacy wire shape.
+				...(intent == null ? {} : {intent}),
 			},
 			isMutation: true,
 			idempotencyKey,
@@ -1008,7 +1289,15 @@ export class HubApiClient {
 	}
 
 	async pLogout () {
-		const out = await this._pRequest("/api/logout", {method: "POST", isMutation: true});
+		// Fence first: reads still in flight would otherwise race the revocation and surface as 401s.
+		this.fenceSessionEnd();
+		let out;
+		try {
+			out = await this._pRequest("/api/logout", {method: "POST", isMutation: true, isSessionFenceExempt: true});
+		} catch (error) {
+			this.reopenSessionFence();
+			throw error;
+		}
 		this._csrfToken = null;
 		return out;
 	}

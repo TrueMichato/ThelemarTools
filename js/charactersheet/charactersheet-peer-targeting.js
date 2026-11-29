@@ -4,10 +4,13 @@ import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {getStableJsonFingerprint} from "../hub/hub-realtime-client.js";
 import {getMultiTargetResultDelivery, hasMultiTargetOperationsCapability, MULTI_TARGET_OPERATION_LIVE_STATUSES, MULTI_TARGET_OPERATION_TERMINAL_STATUSES, resolveReviewedMultiTargetSpell} from "../hub/hub-multi-target-operations.js";
 import {isHubCastableSpellRecord, resolveReviewedHealingWordSpell} from "../hub/hub-healing-word-spells.js";
+import {resolveReviewedPeerSpell} from "../hub/hub-reviewed-peer-spells.js";
 import {isReviewedLayOnHandsFeature, resolveReviewedLayOnHands} from "../hub/hub-lay-on-hands.js";
+import {isPublicRulesVersionPeerTargetingDisabled} from "../hub/hub-campaign-rules.js";
 
 const {e_} = /** @type {*} */ (globalThis);
 const CONCEALED_TARGET_NAME = "Campaign character";
+const DM_POLICY_OFF_MESSAGE = "The DM has turned off peer targeting for this campaign. New requests to other characters are unavailable; pending requests will not apply and spend none of your resources.";
 const MAX_PROJECTION_VERIFICATION_ATTEMPTS = 4;
 
 const _CAPABILITY = Object.freeze({
@@ -55,6 +58,7 @@ export class CharacterSheetPeerTargeting {
 		fnGetCharacterId,
 		fnIsOwner,
 		fnGetRulesVersionId,
+		fnGetRulesVersion = () => null,
 		fnGetCapability,
 		fnGetSpellcastingClasses = null,
 		fnGetMultiTargetCapability = () => null,
@@ -64,6 +68,7 @@ export class CharacterSheetPeerTargeting {
 		fnRefreshCampaignContext = null,
 		fnCreateId = () => crypto.randomUUID(),
 		fnPickTarget = null,
+		fnPickCondition = null,
 		fnOnAuthoritativeApplied = null,
 	} = {}) {
 		this._campaignId = campaignId;
@@ -72,6 +77,7 @@ export class CharacterSheetPeerTargeting {
 		this._fnGetCharacterId = fnGetCharacterId;
 		this._fnIsOwner = fnIsOwner;
 		this._fnGetRulesVersionId = fnGetRulesVersionId;
+		this._fnGetRulesVersion = fnGetRulesVersion;
 		this._fnGetCapability = fnGetCapability;
 		this._fnGetSpellcastingClasses = fnGetSpellcastingClasses;
 		this._fnGetMultiTargetCapability = fnGetMultiTargetCapability;
@@ -81,6 +87,7 @@ export class CharacterSheetPeerTargeting {
 		this._fnRefreshCampaignContext = fnRefreshCampaignContext;
 		this._fnCreateId = fnCreateId;
 		this._fnPickTarget = fnPickTarget || (options => this._pPickTarget(options));
+		this._fnPickCondition = fnPickCondition || (options => this._pPickCondition(options));
 		this._fnOnAuthoritativeApplied = fnOnAuthoritativeApplied;
 		this._generation = 0;
 		this._projectionGeneration = 0;
@@ -131,7 +138,7 @@ export class CharacterSheetPeerTargeting {
 	}
 
 	activate ({characterId, membershipRole}) {
-		if (!characterId || membershipRole !== "player" || !this._hasOwnerAuthority() || !this._hasAnyCapability()) {
+		if (!characterId || membershipRole !== "player" || !this._hasOwnerAuthority() || !this._hasReadableRequests()) {
 			this.deactivate();
 			return false;
 		}
@@ -461,6 +468,17 @@ export class CharacterSheetPeerTargeting {
 		if (!this.isSupportedSpellCast({spell, selectedSlot, hasMetamagic, hasVariantComponent})) return {handled: false};
 		if (this._showUncastableSpellSource(spell)) return {handled: true, proposed: false};
 		const token = {generation: this._generation, characterId: this._characterId};
+		let singleDescriptor = this._resolveReviewedSingleTargetPeerSpell({spell, selectedSlot, hasMetamagic, hasVariantComponent});
+		if (singleDescriptor?.requiresCondition) {
+			const picked = await this._fnPickCondition({spell, descriptor: singleDescriptor});
+			if (!this._isCurrent(token) || this._isSuspended || !picked || picked.kind === "cancel") return {handled: true, proposed: false};
+			if (picked.kind === "local") return {handled: false};
+			singleDescriptor = this._resolveReviewedSingleTargetPeerSpell({spell, selectedSlot, hasMetamagic, hasVariantComponent, condition: picked.condition});
+			if (!singleDescriptor || singleDescriptor.requiresCondition) {
+				this._showError(`${spell.name} cannot end that option through the campaign. Resolve it locally instead.`);
+				return {handled: true, proposed: false};
+			}
+		}
 		let targets;
 		try {
 			targets = await this._pLoadTargets();
@@ -471,14 +489,19 @@ export class CharacterSheetPeerTargeting {
 		if (!this._isCurrent(token) || this._isSuspended) return {handled: true, proposed: false};
 
 		const projectionGeneration = this._projectionGeneration;
-		const choice = await this._pPickWithRevalidation(this._fnPickTarget, {spell, slotLevel: selectedSlot.level, targets});
+		const choice = await this._pPickWithRevalidation(this._fnPickTarget, {
+			spell,
+			slotLevel: selectedSlot.level,
+			targets,
+			...(singleDescriptor ? {tableRules: singleDescriptor.tableRules} : {}),
+		});
 		if (!this._isCurrent(token) || this._isSuspended || !choice || choice.kind === "cancel") return {handled: true, proposed: false};
 		if (choice.kind !== "local" && this._isTargetChoiceStale(projectionGeneration)) return {handled: true, proposed: false};
 		if (choice.kind === "local") return {handled: false};
 
 		const target = targets.find(it => it.targetRef === choice.targetRef);
 		if (!target) return {handled: true, proposed: false};
-		const draftKey = `${this._characterId}|${spell.name}|${spell.source}|${selectedSlot.level}|${target.targetRef}`;
+		const draftKey = `${this._characterId}|${spell.name}|${spell.source}|${selectedSlot.level}|${target.targetRef}${singleDescriptor?.condition ? `|${singleDescriptor.condition}` : ""}`;
 		let draft = this._drafts.get(draftKey);
 		if (!draft) {
 			const commandId = this._fnCreateId();
@@ -488,6 +511,7 @@ export class CharacterSheetPeerTargeting {
 				sourceCharacterId: this._characterId,
 				spell,
 				slotLevel: selectedSlot.level,
+				...(singleDescriptor ? {tableRules: singleDescriptor.tableRules} : {}),
 				target,
 				request: this._getProposalRequest({
 					commandId,
@@ -495,6 +519,7 @@ export class CharacterSheetPeerTargeting {
 					spell,
 					slotLevel: selectedSlot.level,
 					targetRef: target.targetRef,
+					descriptor: singleDescriptor,
 				}),
 			};
 		}
@@ -517,7 +542,7 @@ export class CharacterSheetPeerTargeting {
 			!this._hasOwnerAuthority()
 			|| this._isSuspended
 			|| !this._characterId
-			|| !this._hasAnyCapability()
+			|| !this._hasReadableRequests()
 			|| typeof this._api.pListCharacterOutgoingActions !== "function"
 		) return false;
 		const token = {
@@ -525,7 +550,7 @@ export class CharacterSheetPeerTargeting {
 			characterId: this._characterId,
 			refreshSequence: ++this._refreshSequence,
 			collectionRevision: this._collectionRevision,
-			isMulti: this._hasMultiCapability(),
+			isMulti: this._hasMultiCapability() || this._isDmPolicyOff(),
 		};
 		let isCollectionStale = false;
 		this._isLoading = true;
@@ -538,7 +563,7 @@ export class CharacterSheetPeerTargeting {
 			});
 			if (!this._isRefreshCurrent(token)) return false;
 			const multi = [];
-			if (this._hasMultiCapability()) {
+			if (token.isMulti) {
 				let cursor = null;
 				const seenCursors = new Set();
 				do {
@@ -794,6 +819,16 @@ export class CharacterSheetPeerTargeting {
 
 	_hasAnyCapability () {
 		return this._hasCapability() || this._hasCapability("feature_use") || this._hasMultiCapability();
+	}
+
+	/** The DM switch is public context: it only explains a disabled capability and never enables one. */
+	_isDmPolicyOff () {
+		return isPublicRulesVersionPeerTargetingDisabled(this._fnGetRulesVersion?.());
+	}
+
+	// While the DM switch is Off, existing requests stay readable and cancellable so their outcome is visible.
+	_hasReadableRequests () {
+		return this._hasAnyCapability() || this._isDmPolicyOff();
 	}
 
 	async _pMaybeProposeMultiTarget ({descriptor, spell, selectedSlot}) {
@@ -1056,9 +1091,16 @@ export class CharacterSheetPeerTargeting {
 		}
 	}
 
+	/** Reviewed Group 1 single-target spells (Heal, Lesser/Greater Restoration); Cure Wounds and Healing Word keep their own paths. */
+	_resolveReviewedSingleTargetPeerSpell (options) {
+		const descriptor = resolveReviewedPeerSpell(options);
+		return descriptor?.maxTargets === 1 ? descriptor : null;
+	}
+
 	_isSupportedSpellShape ({spell, selectedSlot, hasMetamagic = false, hasVariantComponent = false} = {}) {
 		const reviewed = resolveReviewedHealingWordSpell({spell, selectedSlot, hasMetamagic, hasVariantComponent});
 		if (reviewed?.maxTargets === 1) return true;
+		if (this._resolveReviewedSingleTargetPeerSpell({spell, selectedSlot, hasMetamagic, hasVariantComponent})) return true;
 		return String(spell?.name || "").toLowerCase() === "cure wounds"
 			&& _SOURCE_VERSIONS.has(spell?.source)
 			&& Number.isInteger(selectedSlot?.level)
@@ -1160,8 +1202,8 @@ export class CharacterSheetPeerTargeting {
 	_isCurrent ({generation, characterId, isMulti = false}) {
 		return this._generation === generation && this._characterId === characterId
 			&& !this._isSuspended && this._hasOwnerAuthority()
-			&& this._fnGetCharacterId() === characterId && this._hasAnyCapability()
-			&& (!isMulti || this._hasMultiCapability())
+			&& this._fnGetCharacterId() === characterId && this._hasReadableRequests()
+			&& (!isMulti || this._hasMultiCapability() || this._isDmPolicyOff())
 			&& this._authorityVersion === this._fnGetAuthorityVersion();
 	}
 
@@ -1242,6 +1284,79 @@ export class CharacterSheetPeerTargeting {
 				});
 				controls.append(local, cancel);
 				body.append(help, list, controls);
+				eleModalInner.append(body);
+				list.querySelector("button")?.focus();
+			});
+		});
+	}
+
+	async _pPickCondition ({spell, descriptor}) {
+		return new Promise(resolve => {
+			let isResolved = false;
+			let closePicker = null;
+			const cancelPicker = () => {
+				doResolve({kind: "cancel"});
+				closePicker?.(false);
+			};
+			const doResolve = value => {
+				if (isResolved) return;
+				isResolved = true;
+				if (this._cancelTargetPicker === cancelPicker) this._cancelTargetPicker = null;
+				resolve(value);
+			};
+			this._cancelTargetPicker = cancelPicker;
+			CharacterSheetModal.pGetShow({
+				title: `${spell.name} — Choose Effect`,
+				isMinHeight0: true,
+				isWidth100: true,
+				cbClose: () => doResolve({kind: "cancel"}),
+				cbCharacterScopeTeardown: () => doResolve({kind: "cancel"}),
+			}).then(({eleModalInner, doClose}) => {
+				closePicker = doClose;
+				if (isResolved) { doClose(false); return; }
+				const body = e_({tag: "div", clazz: "charsheet__peer-target-picker cs-adaptive-panel"});
+				body.append(e_({tag: "p", clazz: "charsheet__peer-target-help", text: descriptor.tableRules}));
+				const list = e_({tag: "ul", clazz: "charsheet__peer-target-list"});
+				for (const condition of descriptor.conditionOptions) {
+					const row = e_({tag: "button", clazz: "charsheet__peer-target-option"});
+					row.type = "button";
+					row.dataset.hubCondition = condition;
+					row.setAttribute("aria-label", `End ${condition} with ${spell.name}`);
+					row.append(
+						e_({tag: "strong", text: `End ${condition}`}),
+						e_({tag: "span", text: "Owner approval required · removed only if the target has it"}),
+					);
+					row.addEventListener("click", () => {
+						doResolve({kind: "condition", condition});
+						doClose(true);
+					});
+					const item = e_({tag: "li"});
+					item.append(row);
+					list.append(item);
+				}
+				body.append(list);
+				if (descriptor.unsupportedOptions?.length) {
+					body.append(e_({
+						tag: "p",
+						clazz: "charsheet__peer-target-unsupported",
+						text: `Not supported through the campaign (resolve locally or on the target's sheet): ${descriptor.unsupportedOptions.join("; ")}.`,
+					}));
+				}
+				const controls = e_({tag: "div", clazz: "charsheet__peer-target-controls"});
+				const local = e_({tag: "button", clazz: "ve-btn ve-btn-default", text: "Resolve locally"});
+				local.type = "button";
+				local.addEventListener("click", () => {
+					doResolve({kind: "local"});
+					doClose(true);
+				});
+				const cancel = e_({tag: "button", clazz: "ve-btn ve-btn-default", text: "Cancel"});
+				cancel.type = "button";
+				cancel.addEventListener("click", () => {
+					doResolve({kind: "cancel"});
+					doClose(false);
+				});
+				controls.append(local, cancel);
+				body.append(controls);
 				eleModalInner.append(body);
 				list.querySelector("button")?.focus();
 			});
@@ -1361,6 +1476,8 @@ export class CharacterSheetPeerTargeting {
 			return;
 		}
 
+		const isDmPolicyOff = !!this._characterId && this._isDmPolicyOff();
+		if (isDmPolicyOff) this._root.append(e_({tag: "p", clazz: "charsheet__peer-action-policy", text: DM_POLICY_OFF_MESSAGE}));
 		for (const message of [this._refreshError, this._loadError]) {
 			if (!message) continue;
 			const error = e_({tag: "div", clazz: "charsheet__peer-action-error", text: message});
@@ -1381,7 +1498,7 @@ export class CharacterSheetPeerTargeting {
 		}
 		for (const draft of drafts) this._root.append(this._getDraftCard(draft));
 		for (const action of actions) this._root.append(this._getActionCard(action));
-		this._root.hidden = !this._refreshError && !this._loadError && !drafts.length && !actions.length;
+		this._root.hidden = !isDmPolicyOff && !this._refreshError && !this._loadError && !drafts.length && !actions.length;
 		this._restoreRenderFocus(focusedKey);
 	}
 
@@ -1398,6 +1515,7 @@ export class CharacterSheetPeerTargeting {
 			return getStableJsonFingerprint({
 				isSuspended: this._isSuspended,
 				isAuthorityRevalidating: this._isAuthorityRevalidating,
+				isDmPolicyOff: !!this._characterId && this._isDmPolicyOff(),
 				loadError: this._loadError,
 				refreshError: this._refreshError,
 				drafts: [...this._drafts.values()].filter(draft => draft.isSubmitting || draft.error),

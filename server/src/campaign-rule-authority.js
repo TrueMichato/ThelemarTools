@@ -5,6 +5,18 @@ import {
 import {CAMPAIGN_RULES_POLICY_CAPABILITY} from "../../js/hub/hub-campaign-rules.js";
 import {HubStoreError} from "./hub-store-error.js";
 
+/**
+ * Stored rules versions carry their catalog identity inside the immutable policy body, while the
+ * evaluator's closed envelope names it explicitly. Lift it from the body rather than defaulting a
+ * catalog-2 policy (ADR 0021) to catalog 1; unknown catalogs still fail closed in the evaluator.
+ */
+function getStoredRulesVersionEnvelope (rulesVersion) {
+	if (!rulesVersion || typeof rulesVersion !== "object" || Object.hasOwn(rulesVersion, "catalogVersion")) return rulesVersion;
+	const catalogVersion = rulesVersion.rules?.catalogVersion;
+	if (!Number.isSafeInteger(catalogVersion)) return rulesVersion;
+	return {...rulesVersion, catalogVersion};
+}
+
 export function getAuthoritativeCampaignRuleDecision ({
 	rulesVersion,
 	personalSettings = {},
@@ -17,7 +29,7 @@ export function getAuthoritativeCampaignRuleDecision ({
 		expectedRulesVersionId,
 		personalSettings,
 		protocolVersion,
-		rulesVersion,
+		rulesVersion: getStoredRulesVersionEnvelope(rulesVersion),
 		surface,
 	});
 	if (!decision.blocking) return decision;

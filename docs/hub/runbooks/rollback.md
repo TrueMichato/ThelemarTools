@@ -18,13 +18,18 @@ Campaign rules policy switch: rollback never restores a previous `.env.hub`. A t
 the qualified fallback, runs with `HUB_CAMPAIGN_RULES_POLICY_ENABLED` off, and `release.sh` pins it off for the
 qualified fallback. You do not need to edit `.env.hub` first. Campaigns with an active schema-v2 policy then show
 "campaign rules unavailable" until a forward r14-or-later release. Recheck `/api/meta` afterwards. See
-[operations](../operations.md#campaign-rules-policy-switch).
+[operations](../operations.md#campaign-rules-policy-switch). This covers catalog-1 policies only. B and r14 reject
+the catalog-2 and legacy `peerTargeting` versions r15 can write, whatever the switch says; see the
+[data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
 
 1. Stop promotion.
 2. Record incident/request/build versions.
 3. Run `npm run hub:check-auth-rollback` with the exact providers supported by the target image and, only when
    that target still requires it, the optional legacy allowlist. Stop if it reports any blocked account.
-4. Only for the later M/qualified-image profile, if schema 0011 is present, run the matching multi-target
+4. When rolling r15 or later back to fallback B, r14 or r14b, run the
+   [pre-rollback data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14) and follow its
+   decision rule.
+5. Only for the later M/qualified-image profile, if schema 0011 is present, run the matching multi-target
    rollback preflight:
 
    ```bash
@@ -50,11 +55,11 @@ qualified fallback. You do not need to edit `.env.hub` first. Campaigns with an 
    A valid exit-2 preflight records the bounded marker/history blockers. A Docker, database, timeout, script, or
    malformed-result failure is recorded separately as `multi-target-rollback-preflight-failed`; rollback remains
    forbidden, but evidence never falsely claims that the irreversible marker was observed.
-5. Confirm every pending/applied migration is classified in `deploy/hub/migration-policy.json`.
-6. Deploy prior immutable BFF/static digests.
-7. Verify required migration compatibility before readiness.
-8. Probe auth, character read/write, WebSocket, outbox, and local-only mode.
-9. Monitor errors/outbox for at least the promotion window.
+6. Confirm every pending/applied migration is classified in `deploy/hub/migration-policy.json`.
+7. Deploy prior immutable BFF/static digests.
+8. Verify required migration compatibility before readiness.
+9. Probe auth, character read/write, WebSocket, outbox, and local-only mode.
+10. Monitor errors/outbox for at least the promotion window.
 
 For a rehearsal, do not retag mutable production references or replace live containers. Start the prior
 preserved BFF/static image IDs in a uniquely named isolated stack against the restored current-schema database.
@@ -104,6 +109,110 @@ history or the marker. Returning to a true pre-0011 binary after use requires a 
 history/event/outbox/recovery export-and-purge procedure, backup, explicit human authorization, and marker
 deletion last; that is not normal rollback and is not defined here.
 
+### Pre-rollback data-history fence (r15 to fallback B or r14)
+
+Fallback B (`hub-fallback-2026-10-30` → `2c03c17a`) and r14 (`hub-staging-2026-11-27-r14` → `33059ad4b`) share
+r15's protocol 6 and migration 0014, so no migration gate notices the data only r15 can write. r14b
+(`hub-staging-2026-11-28-r14b` → `4883bde0a`) is r14 plus an image patch and a secret-scan fix; everything said
+here about r14 applies to r14b too. Policy: once such data exists, fix forward; roll back only after this fence
+passes. It applies to automated recovery to B and to any manual application-only rollback from r15 (or later) to
+B, r14 or r14b.
+
+**r15 release decision: forward-fix only once new history exists.** In plain terms:
+
+1. **Deploying r15 is reversible.** Deploying r15 by itself writes nothing B, r14 or r14b cannot read. Rolling
+   back to r14b or B is safe as long as no new history exists; this fence confirms that.
+2. **The point of no return** is the first time either of these happens:
+   - a DM turns peer targeting **Off**, which stores a rules version B, r14 and r14b cannot read;
+   - anyone casts a **Group 1 spell** through the Hub, which stores a Group 1 operation row in any status.
+     Group 1 spells go live on deploy in already-enrolled campaigns.
+
+   After that, it is **forward-fix only**. B and r14b cannot load the affected campaigns (rules-policy case:
+   HTTP 400 on the campaign context), and automated recovery stays isolated instead of starting B (Group 1
+   case). Decision rule 2 below describes a last-resort way to clear an active rules blocker; it is not a
+   rollback plan, because every affected DM must act while r15 is still serving.
+3. **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** If it is on and a DM turns
+   stash self-service withdrawals **On**, that also stores a catalog-2 rules version: another point of no
+   return.
+
+Release notes: [r15 release candidate](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed).
+
+- **Rules versions B and r14 cannot read.** These are schema-2 versions stamped `catalogVersion: 2`, which r15
+  writes while a DM has peer targeting Off or stash self-service withdrawals On, and legacy schema-1 versions with
+  a `peerTargeting` key. Rules versions are immutable.
+  - **Active version.** B and r14 fail closed on it, so that campaign's context returns 400 for every member.
+  - **Historical only.** Inert on B: release automation pins rules-policy management off there, so nothing lists
+    it, and activating it fails without a write. On r14 with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`, that
+    campaign's rules-version listing fails.
+- **Group 1 semantic operations.** These use template ids `spell.prayer-of-healing.heal`,
+  `spell.mass-cure-wounds.heal`, `spell.heal.heal`, `spell.lesser-restoration.end-{blinded,deafened,paralyzed,poisoned}`
+  and `spell.greater-restoration.end-{charmed,petrified}`.
+  - On B and r14, accepting a pending singular request returns 503, and finalizing a pending multi-target
+    operation fails privately without spending.
+  - Neither B's manifest nor the recovery preflight covers them (see Group 1 below).
+- **Stash self-service withdrawals.** Their transfers and events are tolerated by both, so no action is needed.
+
+**Automated recovery.** `recover_to_qualified_fallback` runs the recovery preflight
+(`server/scripts/check-recovery-compatibility.mjs`) in the candidate image.
+- An active unsupported rules version is the blocker `UNSUPPORTED_ACTIVE_RULES_POLICY`. The preflight exits 2,
+  records `recovery_fallback_result=history-incompatible` and keeps the Hub isolated.
+- Historical-only versions do not block. They appear as the warning `UNSUPPORTED_HISTORICAL_RULES_POLICY` and the
+  count `unsupportedHistoricalRulesVersionCount`.
+- Group 1 rows block through the template-history blockers.
+- The output is aggregate counts only.
+
+**Manual rollback.** Nothing automated runs. Stop the BFF to quiesce writes, then run these read-only queries
+against the live database:
+
+```sql
+-- Rules versions B and r14 cannot read: an active one blocks; historical-only ones do not.
+SELECT
+  count(*) FILTER (WHERE c.active_rules_version_id = rv.id) AS active_count,
+  count(*) FILTER (WHERE c.active_rules_version_id IS DISTINCT FROM rv.id) AS historical_count
+FROM hub.rules_versions rv
+JOIN hub.campaigns c ON c.id = rv.campaign_id
+WHERE rv.rules ? 'peerTargeting'
+   OR (rv.rules ? 'catalogVersion' AND rv.rules->'catalogVersion' IS DISTINCT FROM '1'::jsonb);
+
+-- Campaigns whose active version is unsupported (ids only, for contacting each DM).
+SELECT c.id AS campaign_id, rv.version
+FROM hub.campaigns c
+JOIN hub.rules_versions rv ON rv.id = c.active_rules_version_id
+WHERE rv.rules ? 'peerTargeting'
+   OR (rv.rules ? 'catalogVersion' AND rv.rules->'catalogVersion' IS DISTINCT FROM '1'::jsonb);
+
+-- Group 1 semantic-operation history, by status.
+SELECT effect_template_id, status, count(*)
+FROM hub.semantic_operations
+WHERE effect_template_id IN ('spell.prayer-of-healing.heal', 'spell.mass-cure-wounds.heal', 'spell.heal.heal')
+   OR effect_template_id LIKE 'spell.lesser-restoration.end-%'
+   OR effect_template_id LIKE 'spell.greater-restoration.end-%'
+GROUP BY effect_template_id, status
+ORDER BY effect_template_id, status;
+```
+
+Decision rule:
+
+1. **Any Group 1 row, in any status.** Do not roll back to B or r14. Fix r15 forward, or keep the Hub isolated.
+2. **Active unsupported rules versions.** While r15 still serves, ask each listed campaign's DM to publish a clean
+   version: peer targeting On and stash self-service withdrawals Off. r15 stores that as catalog 1. Then rerun
+   the queries. If that is not possible, fix forward; do not roll back with an affected campaign.
+3. **Historical-only unsupported rules versions.** Rollback may proceed.
+   - B treats them as inert.
+   - For r14 with rules-policy management on, tell the affected DMs that their rules-version history will not
+     load until a forward release.
+4. **Never** edit or delete `hub.rules_versions` or `hub.semantic_operations` rows, or repoint
+   `active_rules_version_id`, to pass this fence.
+
+Interim operating rule, until a fallback that reads catalog 2 and Group 1 history is qualified (this is the
+r15 release decision above, restated as operator steps):
+- Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off, so no DM can opt a campaign into stash
+  self-service, which would stamp catalog 2.
+- Ask DMs to leave peer targeting On for as long as rollback should stay available.
+- Rollback to B, r14 or r14b is no longer available after either of these; from then on, fix forward:
+  - a DM first turns peer targeting Off;
+  - a Group 1 spell is first used.
+
 ### A7 full-workflow recovery
 
 A protocol-6 A7 M release must select an independently qualified full-workflow fallback **B** before cutover.
@@ -134,6 +243,19 @@ permanent usage marker. Output is aggregate-only. Start B's pinned BFF/static pa
 Missing, malformed, unknown, incompatible, or timed-out evidence, or a failed quiescence fence, keeps the
 service isolated with the database and evidence preserved. Never start r11f after protocol-6 history is
 possible, never down-migrate, and do not treat a same-image restart as a predecessor-binary recovery drill.
+
+**Group 1 reviewed peer spells.** A candidate that adds the Group 1 templates (Prayer of Healing, Mass Cure
+Wounds, Heal, Lesser/Greater Restoration; [API reference](../api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration))
+keeps registry versions `peer-effects-v1` / `multi-target-effects-v1`, protocol 6 and migration 0014, and leaves
+the B manifest contract (`deploy/hub/release-helper.py`) and the recovery preflight
+(`server/scripts/check-recovery-compatibility.mjs`) template contract unchanged. Those still name only the
+CW/HW/MHW/LoH set. The preflight also blocks on an active catalog-2 or `peerTargeting` rules version (see the
+[data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)). Until
+any Group 1 history row exists, recovery to such a B is unaffected. After one does, the preflight classifies a
+singular Group 1 row as `UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY` and a Prayer of Healing / Mass Cure Wounds
+operation as `UNSUPPORTED_MULTI_TARGET_SOURCE_HISTORY`, so `recover_to_qualified_fallback` fails closed with
+`recovery_fallback_result=history-incompatible` and keeps the service isolated; it does not start B. Restoring
+fallback after that point requires a newly qualified B whose manifest and preflight include the Group 1 contract.
 
 After B is healthy, release automation binds a mode-0600 active-fallback record to B's annotated source tag,
 exact application and operations image IDs, resolved campaign/provider configuration, and the release engine

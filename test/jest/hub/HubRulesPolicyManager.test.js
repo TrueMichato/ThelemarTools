@@ -1,9 +1,12 @@
 import {jest} from "@jest/globals";
 
 import {
+	CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION,
+	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	adaptLegacyCampaignRules,
 	createDefaultCampaignRulesPolicy,
 	getPublicCampaignRulesCatalog,
+	withCampaignStashWithdrawalPolicy,
 } from "../../../js/hub/hub-campaign-rules.js";
 import {HubRulesPolicyManager} from "../../../js/hub/hub-rules-policy-manager.js";
 
@@ -54,6 +57,8 @@ function getElement (overrides = {}) {
 			this.textContent = "";
 		},
 		setAttribute: jest.fn(),
+		addEventListener (type, fn) { (this.listeners ||= {})[type] = fn; },
+		dispatch (type) { this.listeners?.[type]?.(); },
 		textContent: "",
 		...overrides,
 	};
@@ -185,6 +190,69 @@ describe("HubRulesPolicyManager historical preview", () => {
 
 		expect(output.children.map(child => child.textContent).join(" ")).toContain("Thelemar rules: On to Off");
 		expect(button.disabled).toBe(false);
+	});
+});
+
+describe("HubRulesPolicyManager stash withdrawal opt-in (ADR 0021)", () => {
+	let previousDocument;
+	beforeEach(() => previousDocument = globalThis.document);
+	afterEach(() => globalThis.document = previousDocument);
+
+	const getLoadedManager = ({isStashSelfServiceWithdrawalsAvailable, activePolicy}) => getManager({
+		_api: {
+			pGetRulesPolicyManagement: jest.fn().mockResolvedValue({
+				catalog: getPublicCampaignRulesCatalog({isStashSelfServiceWithdrawalsAvailable}),
+				contentCatalog: {sources: [], species: [], sourceEditions: {}},
+				management: {
+					activeRulesVersionId: "active",
+					versions: [{id: "active", schemaVersion: 2, policy: activePolicy}],
+				},
+			}),
+		},
+	});
+
+	it("offers an explicit off-by-default toggle only when the server advertises the inventory catalog", async () => {
+		const manager = getLoadedManager({
+			isStashSelfServiceWithdrawalsAvailable: true,
+			activePolicy: createDefaultCampaignRulesPolicy(),
+		});
+		await expect(manager._pLoad()).resolves.toBe(true);
+		const selection = manager._draft.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		expect(manager._draft.catalogVersion).toBe(CAMPAIGN_RULES_INVENTORY_CATALOG_VERSION);
+		expect(selection).toEqual(expect.objectContaining({mode: "enforced", parameters: {enabled: false}}));
+
+		const reviewList = getElement();
+		const activate = getElement({disabled: true});
+		const elements = {"campaign-rules-review-list": reviewList, "campaign-rules-activate": activate};
+		globalThis.document = {
+			createElement: () => getElement(),
+			createTextNode: text => ({textContent: text}),
+			getElementById: id => elements[id] || null,
+		};
+		manager._renderReview = HubRulesPolicyManager.prototype._renderReview;
+		manager._renderReview();
+		expect(reviewList.children).toHaveLength(0);
+		expect(activate.disabled).toBe(true);
+
+		const definition = manager._catalog.rules.find(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+		const row = manager._renderRule(definition);
+		const input = row.children[2].children[0].children[0];
+		expect(input.checked).toBe(false);
+		input.checked = true;
+		input.dispatch("change");
+		expect(reviewList.children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Self-service stash withdrawals Off to On"]);
+		expect(activate.disabled).toBe(false);
+	});
+
+	it("never carries an enabled opt-in into a draft when the server stops advertising the inventory catalog", async () => {
+		const manager = getLoadedManager({
+			isStashSelfServiceWithdrawalsAvailable: false,
+			activePolicy: withCampaignStashWithdrawalPolicy(createDefaultCampaignRulesPolicy(), {enabled: true}),
+		});
+		await expect(manager._pLoad()).resolves.toBe(true);
+		expect(manager._draft.catalogVersion).toBe(1);
+		expect(manager._draft.rules.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)).toBe(false);
 	});
 });
 
@@ -342,5 +410,90 @@ describe("HubRulesPolicyManager busy controls", () => {
 		);
 		expect(manager._isReadOnlyAfterAccessChange).toBe(true);
 		expect(controls.every(control => control.disabled)).toBe(true);
+	});
+});
+
+describe("HubRulesPolicyManager peer-targeting switch", () => {
+	let previousDocument;
+
+	beforeEach(() => previousDocument = globalThis.document);
+	afterEach(() => globalThis.document = previousDocument);
+
+	function getEventElement (overrides = {}) {
+		const listeners = {};
+		return getElement({
+			addEventListener (type, listener) { listeners[type] = listener; },
+			dispatch (type) { listeners[type]?.(); },
+			...overrides,
+		});
+	}
+
+	function findControl (element, ruleId) {
+		if (element?.attrs?.["data-campaign-rule-control"] === ruleId) return element;
+		for (const child of element?.children || []) {
+			const found = findControl(child, ruleId);
+			if (found) return found;
+		}
+		return null;
+	}
+
+	function getPeerTargetingFixture (activePolicy) {
+		const elements = {
+			"campaign-rules-review-list": getElement(),
+			"campaign-rules-review-empty": getElement(),
+			"campaign-rules-validation": getElement(),
+			"campaign-rules-activate": getElement({disabled: true}),
+		};
+		globalThis.document = {
+			createElement: () => {
+				const element = getEventElement({attrs: {}});
+				element.setAttribute = (name, value) => element.attrs[name] = value;
+				return element;
+			},
+			createTextNode: text => ({textContent: text}),
+			getElementById: id => elements[id] || null,
+		};
+		const catalog = getPublicCampaignRulesCatalog();
+		const manager = getManager({
+			_catalog: catalog,
+			_management: {activeRulesVersionId: "active", versions: [{id: "active", schemaVersion: 2, policy: activePolicy}]},
+			_draft: structuredClone(activePolicy),
+			_renderReview: HubRulesPolicyManager.prototype._renderReview,
+		});
+		const definition = catalog.rules.find(rule => rule.id === "peer-targeting.enabled");
+		const control = findControl(manager._renderRule(definition), definition.id);
+		return {manager, control, elements};
+	}
+
+	it("shows an absent (legacy) switch as On and publishes Off as a catalog-2 selection", () => {
+		const {manager, control, elements} = getPeerTargetingFixture(createDefaultCampaignRulesPolicy());
+		expect(control.checked).toBe(true);
+
+		control.checked = false;
+		control.dispatch("change");
+		expect(manager._draft.catalogVersion).toBe(2);
+		expect(manager._draft.rules.find(rule => rule.id === "peer-targeting.enabled"))
+			.toEqual({id: "peer-targeting.enabled", ruleSchemaVersion: 1, mode: "enforced", parameters: {enabled: false}});
+		expect(elements["campaign-rules-review-list"].children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Peer targeting On to Off"]);
+		expect(elements["campaign-rules-activate"].disabled).toBe(false);
+
+		control.checked = true;
+		control.dispatch("change");
+		expect(manager._draft.catalogVersion).toBe(1);
+		expect(manager._draft.rules.some(rule => rule.id === "peer-targeting.enabled")).toBe(false);
+		expect(elements["campaign-rules-review-list"].children).toEqual([]);
+		expect(elements["campaign-rules-activate"].disabled).toBe(true);
+	});
+
+	it("keeps a saved legacy Off value instead of silently dropping it", () => {
+		const {manager, control, elements} = getPeerTargetingFixture(adaptLegacyCampaignRules({peerTargeting: false}));
+		expect(control.checked).toBe(false);
+
+		control.checked = true;
+		control.dispatch("change");
+		expect(manager._draft.rules.some(rule => rule.id === "peer-targeting.enabled")).toBe(false);
+		expect(elements["campaign-rules-review-list"].children.map(child => child.children.map(part => part.textContent).join(" ")))
+			.toEqual(["Peer targeting Off to On"]);
 	});
 });

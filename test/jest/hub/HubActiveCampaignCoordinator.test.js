@@ -478,6 +478,21 @@ describe("HubActiveCampaignCoordinator", () => {
 			}
 		});
 
+		it("exposes the failure that left resolution without a context, until a later resolution succeeds", async () => {
+			const network = apiError("NETWORK_UNAVAILABLE", 0);
+			const campaigns = {[CAMPAIGN_A]: network};
+			const {coordinator} = makeCoordinator({api: makeApi({campaigns}), host: {getExplicitCampaignId: () => CAMPAIGN_A}});
+			expect(coordinator.lastFailure).toBeNull();
+			await coordinator.pResolve();
+			expect(coordinator.campaignContext).toBeNull();
+			expect(coordinator.lastFailure).toBe(network);
+
+			campaigns[CAMPAIGN_A] = activeCampaign(CAMPAIGN_A);
+			await coordinator.pResolve();
+			expect(coordinator.campaignContext).not.toBeNull();
+			expect(coordinator.lastFailure).toBeNull();
+		});
+
 		it("does not tear down a still-valid open campaign when a switch target is inaccessible", async () => {
 			const order = [];
 			const storage = new FakeStorage();

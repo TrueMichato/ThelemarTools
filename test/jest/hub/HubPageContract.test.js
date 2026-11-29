@@ -281,7 +281,9 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("if (!fnIsCurrentAtAdmission()) return {pendingTransferIds: [], isFenced: true}");
 		expect(workspace).toContain("getInventoryWeightSummary");
 		expect(workspace).toContain("renderHubActivityRows");
-		for (const forbidden of ["pGetCharacter", "pProposeTransfer", "pResolveTransfer", "pAwardItems", "innerHTML", "Withdraw"]) expect(workspace).not.toContain(forbidden);
+		for (const forbidden of ["pGetCharacter", "pProposeTransfer", "pResolveTransfer", "pAwardItems", "innerHTML"]) expect(workspace).not.toContain(forbidden);
+		// ADR 0021 guidance may mention withdrawals, but the workspace never renders a Withdraw control.
+		expect(workspace).not.toMatch(/["'`]Withdraw/);
 		expect(workspace).toContain("campaign.status === \"active\"");
 		expect(workspace).toContain("getProjectionOwnerAccountId(character) === accountId");
 		expect(workspace).toContain("[\"dm\", \"co_dm\"].includes(campaign.role)");
@@ -317,7 +319,10 @@ describe("campaign hub pages", () => {
 		expect(source).toContain("if (sourceKind !== \"character\") return false;");
 		expect(source).toContain("getInventoryTransferStatusMessage: inventoryContract.getInventoryTransferStatusMessage");
 		expect(source).toContain(`import("./hub-inventory-contract.js")`);
-		expect(source).toMatch(/applyTransferSuccessUi\(\);\s+try \{\s+await pRefreshTransferState\(\{fnIsCurrent\}\);\s+\} catch \{\s+setTransferRefreshFailure\(/);
+		expect(source).toMatch(/applyTransferSuccessUi\(\);\s+try \{\s+const refreshResult = await pRefreshTransferState\(\{fnIsCurrent\}\);\s+if \(refreshResult\?\.isFenced\) awaitTransferBalanceConfirmation\(\{form, successMessage\}\);\s+\} catch \{\s+setTransferRefreshFailure\(/);
+		// Whichever refresh wins the fence, its failure keeps the committed transfer's recovery transfer-scoped.
+		expect(source).toMatch(/liveRefreshRetry\.markFailed\(\);\s+renderError\(error\);\s+settleTransferBalanceConfirmation\(\{isLoaded: false\}\);/);
+		expect(source).toContain("if (isProjectionRefreshSuccessful) settleTransferBalanceConfirmation({isLoaded: true});");
 		expect(source).not.toContain("Reload the campaign before sending another transfer.");
 		expect(source).not.toContain("event.currentTarget.querySelector(\"button[type='submit']\").disabled = true");
 	});
@@ -868,6 +873,20 @@ describe("campaign hub pages", () => {
 		expect(source).toMatch(/pCreateCharacter\(\{[\s\S]*rulesVersionId: currentContext\.rulesVersion\?\.id \|\| null/);
 		expect(source).toMatch(/getOrStageAwardMutationDraft\(\{[\s\S]*rulesVersionId: currentContext\.rulesVersion\?\.id \|\| null/);
 		expect(source).toMatch(/const contextNxt = await api\.pGetCampaignContext\(\{campaignId\}\);\s*renderCampaignContext\(contextNxt\);\s*await pRefreshContextBoundControls\(\{context: contextNxt\}\)/);
+	});
+
+	it("reloads a page that sign-out left unresumable instead of showing it as live", () => {
+		const source = read("js/hub/hub-page.js");
+		// A back/forward cache restore after Sign out reloads before anything else resumes, and the frozen
+		// page hides its private content first.
+		expect(source).toMatch(/window\.addEventListener\("pageshow", event => \{\s*if \(hubSignOut\.handlePageShow\(event\)\) return;/);
+		expect(source).toMatch(/window\.addEventListener\("pagehide", event => \{\s*hubSignOut\.handlePageHide\(event, \{fnConceal: concealPrivateContentAfterSignOut\}\);/);
+		expect(source).toMatch(/function concealPrivateContentAfterSignOut \(\) \{[\s\S]*setHidden\(document\.getElementById\("hub-signed-in"\), true\);/);
+		// Startup is tracked, so a failed logout that interrupted it reloads (carrying its message) or offers a reload.
+		expect(source).toContain("await hubSignOut.pTrackStartup(view === \"campaign\" ? pInitCampaign({session}) : pInitHubIndex({session}));");
+		expect(source).toMatch(/if \(!hubSignOut\.begin\(\)\) return;[\s\S]*const recovery = hubSignOut\.fail\(\{error, message\}\);\s*if \(recovery === "reload"\) return;[\s\S]*recovery === "reload-required"[\s\S]*actionLabel: "Reload page"/);
+		expect(source).toMatch(/const signOutFailureMessage = hubSignOut\.consumeFailureMessage\(\);[\s\S]*setHidden\(signedIn, false\);\s*if \(signOutFailureMessage\) renderError\(signOutFailureMessage\);/);
+		expect(source).not.toContain("hubSessionEndFence");
 	});
 
 	it("preserves the complete hub URL through signed-out OAuth", () => {

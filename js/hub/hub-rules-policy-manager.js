@@ -1,10 +1,14 @@
 import {
+	CAMPAIGN_RULES_CATALOG_VERSION,
 	CAMPAIGN_RULES_POLICY_SCHEMA_VERSION,
+	CAMPAIGN_STASH_SELF_SERVICE_RULE_ID,
 	CampaignRulesPolicyError,
 	createDefaultCampaignRulesPolicy,
 	diffCampaignRulesPolicies,
+	getCampaignRulesMinimumCatalogVersion,
 	getCampaignRulesPolicySummary,
 	normalizeCampaignRulesPolicy,
+	withCampaignStashWithdrawalPolicy,
 } from "./hub-campaign-rules.js";
 
 const CATEGORY_ALL = "all";
@@ -35,6 +39,25 @@ function getPolicyValue (policy, definition) {
 	return getSelection(policy, definition.id)?.parameters?.[definition.parameter.key];
 }
 
+/**
+ * Optional rules (such as the peer-targeting switch) are stored only when they differ from their default, so the
+ * draft may lack a selection; insert one and raise the draft to the newest catalog before editing it. Normalization
+ * drops it again, and restores the older catalog, if the value returns to the default.
+ */
+function getOrCreateSelection (policy, definition) {
+	const existing = getSelection(policy, definition.id);
+	if (existing) return existing;
+	const selection = {
+		id: definition.id,
+		ruleSchemaVersion: definition.ruleSchemaVersion,
+		mode: definition.lifecycle === "implemented_enforced" ? "enforced" : "advisory",
+		parameters: {[definition.parameter.key]: structuredClone(definition.parameter.default)},
+	};
+	policy.rules.push(selection);
+	policy.catalogVersion = Math.max(policy.catalogVersion || 1, CAMPAIGN_RULES_CATALOG_VERSION);
+	return selection;
+}
+
 function getRuleSearchText (definition) {
 	return [
 		definition.id,
@@ -54,6 +77,23 @@ function getPublicationDraft ({catalog, policy}) {
 	for (const selection of draft.rules || []) {
 		if (enforcedRuleIds.has(selection.id)) selection.mode = "enforced";
 	}
+	return getStashWithdrawalDraft({catalog, draft});
+}
+
+/**
+ * ADR 0021: the stash opt-in is offered only on the catalog the server advertises. An advertised catalog gets an
+ * explicit default-off selection; an unadvertised one never carries the opt-in forward into a new publication.
+ */
+function getStashWithdrawalDraft ({catalog, draft}) {
+	const isAdvertised = (catalog?.rules || []).some(definition => definition.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	if (isAdvertised) {
+		if (draft.rules?.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)) return draft;
+		return withCampaignStashWithdrawalPolicy(draft, {enabled: false});
+	}
+	if (!draft.rules?.some(rule => rule.id === CAMPAIGN_STASH_SELF_SERVICE_RULE_ID)) return draft;
+	draft.rules = draft.rules.filter(rule => rule.id !== CAMPAIGN_STASH_SELF_SERVICE_RULE_ID);
+	// Peer targeting may still need catalog 2; otherwise the draft returns to the catalog-1 identity.
+	draft.catalogVersion = getCampaignRulesMinimumCatalogVersion(draft.rules);
 	return draft;
 }
 
@@ -307,10 +347,10 @@ export class HubRulesPolicyManager {
 					"data-campaign-rule-control": definition.id,
 				},
 			});
-			input.checked = !!getPolicyValue(this._draft, definition);
+			input.checked = !!(getPolicyValue(this._draft, definition) ?? definition.parameter.default);
 			input.disabled = this._isPolicyControlReadOnly();
 			input.addEventListener("change", () => {
-				getSelection(this._draft, definition.id).parameters[definition.parameter.key] = input.checked;
+				getOrCreateSelection(this._draft, definition).parameters[definition.parameter.key] = input.checked;
 				this._renderReview();
 			});
 			label.append(input, document.createTextNode(definition.parameter.label));

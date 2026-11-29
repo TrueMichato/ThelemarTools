@@ -1,6 +1,6 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-11-27
+> **Last updated:** 2026-11-28
 > **Owner:** Campaign Hub maintainers
 
 ## Status
@@ -26,6 +26,43 @@ open. The latest isolated
 restore drill is dated 2026-11-02; the next is due by 2026-12-07 under the 35-day restore-drill limit.
 Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
 
+### Release candidate — r15 (not tagged, not deployed)
+
+r15 is an **unreleased** protocol-6 release candidate on branch `truemichato-hub-r15-integration`. It has no
+tag and is not deployed. It still serves realtime protocol 6, and its migration ledger still ends at `0014`.
+It builds on annotated `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b`
+(`4883bde0a`). Over r14 it adds:
+
+- r14b's content: the libzstd1 image patch (CVE-2026-124851) and the secret-scan false-positive fix;
+- B3 party-stash self-service withdrawals ([ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md)).
+  They are off by default behind `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` and the DM's rules setting;
+- the DM peer-targeting policy (rules key `peer-targeting.enabled`);
+- the unified rules catalog 2;
+- Group 1 reviewed peer spells: Prayer of Healing, Mass Cure Wounds, Heal, and Lesser/Greater Restoration
+  ([API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration)).
+  These need no new switch, so they go live on deploy in campaigns that are already enrolled.
+
+**Rollback decision: forward-fix only once new history exists.** Plainly:
+
+1. **Deploying r15 is reversible.** Deploying r15 by itself writes nothing that r14b or fallback B
+   (`hub-fallback-2026-10-30` → `2c03c17a`) cannot read. Rolling back to either is safe as long as no new
+   history exists.
+2. **The point of no return** is the first time either of these happens:
+   - a DM turns peer targeting **Off** (this stores a rules version older releases cannot read: catalog 2, or
+     a legacy version with a `peerTargeting` key);
+   - anyone casts a **Group 1 spell** through the Hub (this stores a Group 1 operation row, even if it stays
+     pending or fails).
+
+   After that, r15 is **forward-fix only**. B, r14 and r14b cannot load a campaign whose active rules version
+   is one of those (its campaign context returns HTTP 400). After a Group 1 cast, automated recovery keeps the
+   Hub isolated instead of starting B.
+3. **Keep the stash self-service flag off for r15.** Leave `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`
+   unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
+   catalog-2 rules version, which is another point of no return.
+
+Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)
+and the [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
+
 The remaining status below is dated source and qualification history; statements there that new gameplay is
 "not deployed" predate r12/r13.
 
@@ -48,6 +85,18 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It has not been
 published or deployed. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
+**B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
+proof covers:
+- a seeded repeated-use conservation ledger with Memory/PostgreSQL outcome, state and audience parity;
+- real PostgreSQL N-way last-unit contention;
+- an uncertain-outcome recovery matrix (lost response, then nothing, an unrelated mutation, demotion,
+  removal or archive);
+- a two-user, second-device, no-reload real-stack journey.
+
+Three store bugs were fixed red-first with mutants: PostgreSQL stash order, the PostgreSQL
+resolve-existence oracle, and resolve key-reuse disclosure after removal in both stores. There is no
+migration, and the protocol stays `"6"`. Nothing is published, deployed or enabled, and physical acceptance
+is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
@@ -182,6 +231,20 @@ explaining an unprepared-spell rejection, were released and deployed in r13; an 
 `31a9cf0b4` is integrated in the r14 integration candidate, not deployed: early source finalize once any leg is
 approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
 binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
+**Group 1 reviewed peer spells** (user-approved 2026-11-27; merged into the r15 integration candidate as one
+droppable merge, not deployed): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
+floor, XPHB Prayer without modifier), Heal (singular 70 HP +10 per slot level above 6) and Lesser/Greater
+Restoration (singular `condition.remove` of Blinded/Deafened/Paralyzed/Poisoned and Charmed/Petrified, one
+template id per condition, derived from the target's stored condition source at application). They reuse the
+existing kinds, protocol 6, migration 0014 and template registry versions. Not implemented and labelled in the
+UI: disease cure (PHB Lesser Restoration/Heal), Greater Restoration exhaustion/curse/ability-score/HP-maximum
+options and diamond-dust cost, Heal's condition endings, and XPHB Prayer's Short Rest benefits and
+once-per-Long-Rest limit. See [API reference](api-reference.md#group-1-reviewed-peer-spells-prayer-of-healing-mass-cure-wounds-heal-lessergreater-restoration).
+They need no new enrollment: any campaign already enrolled in the peer-source-cost (and, for the multi-target
+spells, multi-target) allowlist can use them as soon as a BFF containing them is deployed. Once any of their
+history rows exist, recovery to a qualified fallback without them fails closed (see [Operations](operations.md)).
+The DEC-TARGET-POLICY DM peer-targeting switch gates them exactly like Healing Word/Cure Wounds: Off withdraws
+the Sheet offer, refuses new proposals with `CAPABILITY_UNAVAILABLE` and fails pending requests without spending.
 Independent A5 review found spell UID/brew provenance, name-only legacy resource acquisition,
 and the singular HTTP ten-point ceiling counterexamples. The bounded remediation enforces exact stored
 spell identity/provenance at proposal and final rederivation, explicit resource ownership/provenance with

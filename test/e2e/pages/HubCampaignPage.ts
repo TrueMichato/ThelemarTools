@@ -62,6 +62,22 @@ type MultiTargetSheetFixtureHost = Window & {charSheet?: {
 
 const HUB_API_URL = /^https?:\/\/[^/]+\/api\//;
 
+/** The catalog-2 rules the E2E Hub offers, in render order (test-server enables stash self-service withdrawals). */
+const E2E_CAMPAIGN_RULES_CATALOG_IDS = [
+	"content.sources.allowed",
+	"content.species.allowed",
+	"content.editions.allowed",
+	"tgtt.enabled",
+	"rules.exhaustion.system",
+	"tgtt.carry-weight",
+	"tgtt.encumbrance-tiers",
+	"tgtt.jumping",
+	"tgtt.linguistics-bonus",
+	"tgtt.critical-rolls",
+	"peer-targeting.enabled",
+	"inventory.stash.self-service-withdrawals",
+];
+
 function escapeRegExp (text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -80,6 +96,48 @@ function allowContentPolicyCopyRejection (): void {
 
 function allowOfflineHubRequests (reason: string): void {
 	allowHubConsoleErrors(hubNetworkFailure({error: "ERR_INTERNET_DISCONNECTED", url: HUB_API_URL, reason}));
+}
+
+/**
+ * Signal for a route hold that forces a race. A hold that never lands would let the regression pass without
+ * the interleaving it exists to prove, so waiting for it fails loudly instead of returning silently.
+ */
+function createHoldSignal (description: string, timeoutMs: number): {markHeld: () => void; pWaitUntilHeld: () => Promise<void>} {
+	let markHeld = () => {};
+	const held = new Promise<void>(resolve => { markHeld = resolve; });
+	return {
+		markHeld,
+		pWaitUntilHeld: async () => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					held,
+					new Promise<never>((_resolve, reject) => {
+						timer = setTimeout(
+							() => reject(new Error(`${description} never held a request within ${timeoutMs}ms, so the race it forces was not exercised.`)),
+							timeoutMs,
+						);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		},
+	};
+}
+
+/** Resolve once the browser reports `request` finished (any HTTP status) or failed (e.g. cancelled). */
+function pWaitForRequestSettled (page: Page, request: Request): Promise<void> {
+	return new Promise(resolve => {
+		const onSettled = (settled: Request) => {
+			if (settled !== request) return;
+			page.off("requestfinished", onSettled);
+			page.off("requestfailed", onSettled);
+			resolve();
+		};
+		page.on("requestfinished", onSettled);
+		page.on("requestfailed", onSettled);
+	});
 }
 
 export class HubCampaignPage {
@@ -111,6 +169,12 @@ export class HubCampaignPage {
 		const session = await response.json();
 		expect(session.signedIn).toBe(true);
 		return session;
+	}
+
+	async isSignedIn (): Promise<boolean> {
+		const response = await this.page.request.get("/api/session");
+		expect(response.ok()).toBe(true);
+		return (await response.json()).signedIn === true;
 	}
 
 	async deleteCharacterViaApi (characterId: string): Promise<void> {
@@ -526,7 +590,8 @@ export class HubCampaignPage {
 		return campaignId;
 	}
 
-	async publishDefaultCampaignRulesViaApi (campaignId: string): Promise<string> {
+	/** `extraRules` adds optional schema-1 keys, e.g. DEC-TARGET-POLICY's legacy `peerTargeting: false`. */
+	async publishDefaultCampaignRulesViaApi (campaignId: string, extraRules: Record<string, unknown> = {}): Promise<string> {
 		const created = await this.page.request.post(
 			`/api/campaigns/${encodeURIComponent(campaignId)}/rules-versions`,
 			{
@@ -540,6 +605,7 @@ export class HubCampaignPage {
 						thelemar_jumping: true,
 						thelemar_linguisticsBonus: true,
 						thelemar_criticalRolls: true,
+						...extraRules,
 					},
 				},
 			},
@@ -605,11 +671,25 @@ export class HubCampaignPage {
 		await expect(manager).toBeVisible();
 		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
 		await expect(this.page.locator("#campaign-rules-form")).toBeHidden();
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(10);
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(5);
+		// The editor renders exactly the served catalog-2 contract: catalog 1, the DEC-TARGET-POLICY peer-targeting
+		// switch (always offered), and ADR 0021's stash opt-in (offered because the E2E Hub enables self-service
+		// withdrawals). Pin the ids so a dropped, duplicated, or flag-leaked rule fails here.
+		const catalogResponse = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
+		expect(catalogResponse.ok(), await catalogResponse.text()).toBe(true);
+		const {catalog} = await catalogResponse.json();
+		expect(catalog.catalogVersion).toBe(2);
+		expect(catalog.rules.map((rule: any) => rule.id)).toEqual(E2E_CAMPAIGN_RULES_CATALOG_IDS);
+		const rows = this.page.locator("#campaign-rules-list .hub-rule-row");
+		await expect(rows).toHaveCount(E2E_CAMPAIGN_RULES_CATALOG_IDS.length);
+		expect(await rows.evaluateAll(elements => elements.map(element => element.getAttribute("data-rule-id"))))
+			.toEqual(E2E_CAMPAIGN_RULES_CATALOG_IDS);
+		const enforcedCount = catalog.rules.filter((rule: any) => rule.supportLabel === "Enforced").length;
+		const advisoryCount = catalog.rules.filter((rule: any) => rule.supportLabel === "Advisory").length;
+		expect([enforcedCount, advisoryCount]).toEqual([7, 5]);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--enforced")).toHaveCount(enforcedCount);
 		await expect(this.page.locator(".hub-rule-status--planned")).toHaveCount(0);
 		await expect(manager).toContainText("Enforced");
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--advisory")).toHaveCount(5);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-status--advisory")).toHaveCount(advisoryCount);
 
 		const search = this.page.locator("#campaign-rules-search");
 		await search.fill("jumping");
@@ -618,7 +698,7 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-empty")).toBeVisible();
 		await search.fill("");
 		await this.page.locator("#campaign-rules-support").selectOption("advisory");
-		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(5);
+		await expect(this.page.locator("#campaign-rules-list .hub-rule-row")).toHaveCount(advisoryCount);
 		await this.page.locator("#campaign-rules-support").selectOption("all");
 
 		const jumping = this.page.locator("[data-campaign-rule-control='tgtt.jumping']");
@@ -694,6 +774,50 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-rules-rollback-review")).toContainText("Linguistics bonus");
 		await this.page.locator("#campaign-rules-rollback").click();
 		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText("Version 1 is active again");
+	}
+
+	/** ADR 0021: the DM opts the campaign in or out of self-service stash withdrawals through the rules editor. */
+	async setStashSelfServiceWithdrawals ({campaignId, isEnabled}: {campaignId: string; isEnabled: boolean}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign rules");
+		await expect(this.page.locator("#campaign-rules-policy-manager")).toBeVisible();
+		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
+		const control = this.page.locator("[data-campaign-rule-control='inventory.stash.self-service-withdrawals']");
+		await expect(control).toBeVisible();
+		await control.setChecked(isEnabled);
+		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Self-service stash withdrawals");
+		await this.page.locator("#campaign-rules-activate").click();
+		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText(/Version \d+ is active/);
+	}
+
+	/** DEC-TARGET-POLICY: the DM turns campaign peer targeting On or Off through the rules editor and activates it. */
+	async setPeerTargeting ({campaignId, isEnabled}: {campaignId: string; isEnabled: boolean}): Promise<void> {
+		await this.gotoCampaign(campaignId);
+		await this.openCampaignDisclosure("Campaign rules");
+		await expect(this.page.locator("#campaign-rules-policy-manager")).toBeVisible();
+		await expect(this.page.locator("#campaign-rules-policy-loading")).toBeHidden();
+		const control = this.page.locator("[data-campaign-rule-control='peer-targeting.enabled']");
+		await expect(control).toBeVisible();
+		await control.setChecked(isEnabled);
+		await expect(this.page.locator("#campaign-rules-review-list")).toContainText("Peer targeting");
+		await this.page.locator("#campaign-rules-activate").click();
+		await expect(this.page.locator("#campaign-rules-policy-status")).toContainText(/Version \d+ is active/);
+		// The public summary lists the switch only while it differs from its default (On).
+		const row = this.page.locator("#campaign-policy-summary-list .hub-policy-summary__item").filter({
+			has: this.page.locator("dt", {hasText: /^Peer targeting$/}),
+		});
+		if (isEnabled) await expect(row).toHaveCount(0);
+		else await expect(row.locator("dd")).toHaveText("Off · Enforced");
+	}
+
+	/** The DM/co-DM management view of the active rules version, including its stored policy catalog. */
+	async getActiveRulesPolicyVersion (campaignId: string): Promise<{id: string; schemaVersion: number; catalogVersion: number; policy: any}> {
+		const response = await this.page.request.get(`/api/campaigns/${encodeURIComponent(campaignId)}/rules-policy`);
+		expect(response.ok(), await response.text()).toBe(true);
+		const {management} = await response.json();
+		const active = management.versions.find((version: any) => version.id === management.activeRulesVersionId);
+		expect(active).toBeTruthy();
+		return active;
 	}
 
 	async expectCharacterCreateRejectedByContentPolicy ({campaignId, race}: {
@@ -1031,6 +1155,7 @@ export class HubCampaignPage {
 		rulesVersionId = null,
 		inventory = null,
 		rollVisibility = "all_members",
+		conditions = [],
 		resources = null,
 	}: {
 		campaignId: string;
@@ -1055,6 +1180,7 @@ export class HubCampaignPage {
 		rulesVersionId?: string | null;
 		inventory?: Array<Record<string, unknown>> | null;
 		rollVisibility?: "all_members" | "actor_and_dm";
+		conditions?: Array<{name: string; source: string}>;
 		resources?: Array<Record<string, unknown>> | null;
 	}): Promise<any> {
 		const response = await this.page.request.post("/api/characters", {
@@ -1079,7 +1205,7 @@ export class HubCampaignPage {
 						spellSlots,
 						...(spellsKnown.length ? {spellsKnown, cantripsKnown: []} : {}),
 					},
-					conditions: [],
+					conditions,
 					settings: {hubRollVisibility: rollVisibility},
 					inventory: inventory || [{id: "rations", item: {name: "Rations", source: "PHB"}, quantity: 5}],
 					currency: {cp: 8, sp: 6, ep: 4, gp: 10, pp: 2},
@@ -1213,6 +1339,9 @@ export class HubCampaignPage {
 		await expect(toggle).toBeFocused();
 		await toggle.click();
 		await this.page.locator("#charsheet-campaign-panel select").selectOption(campaignId);
+		// The cloud copy opens on a fresh sheet document whose init reads /api/session; hold that read until
+		// the next step navigates away so the navigation, not the server, ends it (see the helper).
+		const sheetSessionHold = await this._holdSheetSessionReadUntilNextNavigation();
 		await this.page.locator("#charsheet-campaign-panel button", {hasText: "Create cloud copy"}).click();
 		await this.page.waitForURL(url => url.searchParams.get("hubCampaign") === campaignId, {timeout: 30_000});
 		const characterId = new URL(this.page.url()).searchParams.get("id");
@@ -1229,7 +1358,70 @@ export class HubCampaignPage {
 			async () => (window as any).StorageUtil.pGet("charsheet-characters"),
 		);
 		expect(localCharacters).toContainEqual(expect.objectContaining({id: localId, name}));
+		await sheetSessionHold.waitUntilHeld();
 		return character;
+	}
+
+	/**
+	 * Hold the cloud-copy sheet document's `/api/session` read across the test's next navigation, so that
+	 * navigation cancels the sheet's own in-flight init request even on a fast runner. The sheet must treat
+	 * that as teardown, not log "Failed to initialize character sheet" (the strict console gate rejects it).
+	 * The document's first read (the shared site context, which the load handler awaits) is let through so
+	 * the hold lands on the sheet init's own repository session read — the request cancelled in the drill.
+	 * The hold is released — and the route removed — when the main frame commits a document other than the
+	 * held sheet, or after a bounded fallback so a run that never navigates away cannot deadlock.
+	 */
+	private async _holdSheetSessionReadUntilNextNavigation (): Promise<{waitUntilHeld: () => Promise<void>}> {
+		const routePattern = "**/api/session";
+		const isCloudCopySheet = (url: string) => {
+			try {
+				const parsed = new URL(url);
+				return parsed.pathname.endsWith("/charactersheet.html") && parsed.searchParams.has("hubCampaign");
+			} catch {
+				return false;
+			}
+		};
+		let isReleased = false;
+		let passedSheetReads = 0;
+		let releaseGate = () => {};
+		const gate = new Promise<void>(resolve => { releaseGate = resolve; });
+		const holdSignal = createHoldSignal("The cloud-copy sheet's /api/session hold", 15_000);
+		let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+		const onRoute = async (route: Route) => {
+			const request = route.request();
+			let frameUrl = "";
+			try {
+				frameUrl = request.frame().url();
+			} catch {
+				// Worker requests have no frame; they are never held.
+			}
+			if (!isReleased && request.resourceType() === "fetch" && isCloudCopySheet(frameUrl)) {
+				// The first read is the shared site context's, which the sheet's load handler awaits before it
+				// starts its own init; holding it would stall the sheet before init. Hold the sheet's own reads.
+				if (passedSheetReads++ >= 1) {
+					holdSignal.markHeld();
+					await gate;
+				}
+			}
+			// The navigation normally cancelled the held request already; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		const release = () => {
+			if (isReleased) return;
+			isReleased = true;
+			clearTimeout(fallbackTimer);
+			this.page.off("framenavigated", onFrameNavigated);
+			releaseGate();
+			void this.page.unroute(routePattern, onRoute).catch(() => {});
+		};
+		const onFrameNavigated = (frame: ReturnType<Page["mainFrame"]>) => {
+			if (frame === this.page.mainFrame() && !isCloudCopySheet(frame.url())) release();
+		};
+		await this.page.route(routePattern, onRoute);
+		this.page.on("framenavigated", onFrameNavigated);
+		fallbackTimer = setTimeout(release, 120_000);
+		// Bounded and loud: a sheet that never issues the held read fails the step rather than skipping the race.
+		return {waitUntilHeld: holdSignal.pWaitUntilHeld};
 	}
 
 	async expectLocalCharacterCopyRejectedByContentPolicy ({
@@ -1463,8 +1655,13 @@ export class HubCampaignPage {
 		await expect(this.page.locator("#campaign-upload-local-status")).toContainText(`${localCharacterName} was added as a cloud copy`);
 
 		await this.openCampaignWorkbench();
+		await this.page.locator("#campaign-item-source-catalog").click();
+		await expect(this.page.locator("#campaign-item-source-catalog")).toHaveAttribute("aria-selected", "true");
 		await this.page.locator("#campaign-item-search").fill("Dagger");
-		await this.page.locator("#campaign-item-results").selectOption({label: "Dagger — PHB · catalog"});
+		const itemResults = this.page.locator("#campaign-item-results");
+		const daggerOption = itemResults.locator("option").filter({hasText: /^Dagger — PHB · catalog$/});
+		await expect(daggerOption).toHaveCount(1);
+		await itemResults.selectOption(await daggerOption.getAttribute("value") || "");
 		await this.page.locator("#campaign-item-use-selection").click();
 		await expect(this.page.locator("#campaign-item-selection-summary")).toContainText("Dagger · PHB");
 		await this.selectItemAwardTargets([localCharacterName]);
@@ -1474,7 +1671,7 @@ export class HubCampaignPage {
 			request.method() === "POST"
 			&& new URL(request.url()).pathname === `/api/campaigns/${campaignId}/item-awards`,
 		);
-		await this.page.locator("#campaign-item-form button[type='submit']").click();
+		await this.submitProjectionFormWhenReady("campaign-item-form");
 		expect((await awardRequest).postDataJSON()).toEqual(expect.objectContaining({rulesVersionId}));
 		await expect(this.page.locator("#campaign-item-form-status")).toContainText("1 × Dagger awarded");
 	}
@@ -2267,6 +2464,26 @@ export class HubCampaignPage {
 		return (await created.json()).operation;
 	}
 
+	async castProductionReviewedMultiTargetSpell ({spellName, maxTargets, targetRefs, tableRules}: {spellName: string; maxTargets: number; targetRefs: string[]; tableRules: string[]}): Promise<MultiTargetView> {
+		await this.waitForSettledProductionTargeting("multi");
+		await this.page.locator('a[href="#charsheet-tab-spells"]').click({timeout: 15_000});
+		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
+		await expect(spell).toBeVisible();
+		await spell.locator(".charsheet__spell-cast").click({timeout: 15_000});
+		const picker = this.page.locator(".charsheet__peer-target-picker");
+		await expect(picker).toBeVisible();
+		await expect(picker).toContainText(`Choose 1–${maxTargets}`);
+		await expect(picker).toContainText("No cost is reserved or spent");
+		for (const text of tableRules) await expect(picker).toContainText(text);
+		for (const targetRef of targetRefs) await picker.locator(`input[data-hub-target-ref="${targetRef}"]`).check({timeout: 15_000});
+		const response = this.page.waitForResponse(response => response.request().method() === "POST" && /\/multi-target-operations$/.test(new URL(response.url()).pathname));
+		await picker.getByRole("button", {name: "Send requests", exact: true}).click();
+		const created = await response;
+		expect(created.status(), await created.text()).toBe(201);
+		await expect(picker).toBeHidden();
+		return (await created.json()).operation;
+	}
+
 	async expectHealingTableBoundary ({operationId = null, incoming = false, phb = false}: {operationId?: string | null; incoming?: boolean; phb?: boolean} = {}): Promise<void> {
 		const root = this.page.locator(incoming ? "#charsheet-hub-effects" : "#charsheet-peer-targeting");
 		const card = operationId ? root.locator(`article[data-hub-action-id="${operationId}"]`) : root;
@@ -2376,7 +2593,11 @@ export class HubCampaignPage {
 	async openCharacterSheetFromCampaign ({campaignId, characterId, name}: {campaignId: string; characterId: string; name: string}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.page.locator(`a[href="charactersheet.html?id=${characterId}&hubCampaign=${campaignId}"]`).first().click();
-		await expect(this.page.locator("#charsheet-ipt-name")).toHaveValue(name);
+		await this.page.waitForURL(/\/charactersheet\.html\?/, {waitUntil: "commit"});
+		// A fresh context loads the sheet's static data before it reads the Hub character, which can take longer
+		// than the default expect timeout; wait for initialization like `_gotoCharacterSheetAndWaitForName`.
+		await waitForToolsLoaded(this.page);
+		await expect(this.page.locator("#charsheet-ipt-name")).toHaveValue(name, {timeout: 15_000});
 		await this.waitForCharacterRealtimeLive();
 	}
 
@@ -2400,18 +2621,114 @@ export class HubCampaignPage {
 		).toEqual({hasCapability: false, phbSupported: false, xphbSupported: false});
 	}
 
-	async castSpellAtPeerTarget ({spellName, targetName}: {spellName: string; targetName: string}): Promise<void> {
+	/** DEC-TARGET-POLICY: the open Sheet offers peer targeting for a supported spell and shows no DM-Off note. */
+	async expectPeerSpellTargetingOffered ({spellName, source, level = 1}: {spellName: string; source: string; level?: number}): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(({name, source, level}) => {
+				const targeting = (window as any).charSheet?._peerTargeting;
+				return {
+					hasCapability: targeting?._hasCapability?.() === true,
+					supported: targeting?.isSupportedSpellCast?.({spell: {name, source, level}, selectedSlot: {level}}) === true,
+					isDmPolicyOff: targeting?._isDmPolicyOff?.() === true,
+				};
+			}, {name: spellName, source, level}),
+			{timeout: 20_000},
+		).toEqual({hasCapability: true, supported: true, isDmPolicyOff: false});
+		await expect(this.page.locator("#charsheet-peer-targeting .charsheet__peer-action-policy")).toHaveCount(0);
+	}
+
+	/** DEC-TARGET-POLICY: after the DM turns targeting Off, the open Sheet withdraws the offer and explains why. */
+	async expectPeerSpellTargetingWithdrawnByDm ({spellName, source, level = 1}: {spellName: string; source: string; level?: number}): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(({name, source, level}) => {
+				const targeting = (window as any).charSheet?._peerTargeting;
+				return {
+					hasCapability: targeting?._hasCapability?.() === true,
+					supported: targeting?.isSupportedSpellCast?.({spell: {name, source, level}, selectedSlot: {level}}) === true,
+					isDmPolicyOff: targeting?._isDmPolicyOff?.() === true,
+				};
+			}, {name: spellName, source, level}),
+			{timeout: 20_000},
+		).toEqual({hasCapability: false, supported: false, isDmPolicyOff: true});
+		const note = this.page.locator("#charsheet-peer-targeting .charsheet__peer-action-policy");
+		await expect(note).toBeVisible();
+		await expect(note).toHaveText("The DM has turned off peer targeting for this campaign. New requests to other characters are unavailable; pending requests will not apply and spend none of your resources.");
+	}
+
+	/** Propose a singular peer spell straight to the BFF with the caster's session, Origin, CSRF and protocol 6. */
+	async proposePeerSpellViaApi ({
+		campaignId,
+		sourceCharacterId,
+		sourceEntity,
+		effectTemplateId,
+		castLevel,
+		targetRef,
+		rulesVersionId,
+	}: {
+		campaignId: string;
+		sourceCharacterId: string;
+		sourceEntity: {type: "spell"; uid: string; version: string};
+		effectTemplateId: string;
+		castLevel: number;
+		targetRef: string;
+		rulesVersionId: string;
+	}): Promise<{status: number; body: any}> {
+		const commandId = crypto.randomUUID();
+		const response = await this.page.request.post(`/api/campaigns/${encodeURIComponent(campaignId)}/actions`, {
+			headers: {
+				...await this.getMutationHeaders(),
+				"x-hub-protocol-version": "6",
+				"idempotency-key": commandId,
+			},
+			data: {
+				contractVersion: 1,
+				commandId,
+				sourceCharacterId,
+				sourceEntity,
+				effectTemplateId,
+				choice: {castLevel},
+				targetRef,
+				rulesVersionId,
+			},
+		});
+		return {status: response.status(), body: await response.json()};
+	}
+
+	async getOutgoingPeerActions ({campaignId, characterId}: {campaignId: string; characterId: string}): Promise<any[]> {
+		const response = await this.page.request.get(
+			`/api/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/outgoing-actions`,
+			{headers: {"x-hub-protocol-version": "6"}},
+		);
+		expect(response.ok(), await response.text()).toBe(true);
+		return (await response.json()).actions;
+	}
+
+	async castSpellAtPeerTarget ({spellName, targetName, conditionName = null, tableRules = null}: {
+		spellName: string;
+		targetName: string;
+		conditionName?: string | null;
+		tableRules?: string[] | null;
+	}): Promise<void> {
 		await this.waitForSettledProductionTargeting("spell_slot");
 		await this.page.locator('a[href="#charsheet-tab-spells"]').click();
 		const spell = this.page.locator(".charsheet__spell-item").filter({hasText: spellName}).first();
 		await expect(spell).toBeVisible();
 		const castControl = spell.locator(".charsheet__spell-cast");
 		await castControl.click();
+		if (conditionName) {
+			const effectDialog = this.page.getByRole("dialog", {name: `${spellName} — Choose Effect`});
+			await expect(effectDialog).toBeVisible();
+			for (const text of tableRules || []) await expect(effectDialog).toContainText(text);
+			await effectDialog.getByRole("button", {name: `End ${conditionName} with ${spellName}`, exact: true}).click();
+			await expect(effectDialog).toBeHidden();
+		}
 		const picker = this.page.locator(".charsheet__peer-target-picker");
 		await expect(picker).toBeVisible();
 		const dialog = this.page.getByRole("dialog", {name: `Target ${spellName}`});
 		await expect(dialog).toHaveAttribute("aria-modal", "true");
-		if (spellName === "Cure Wounds") {
+		if (tableRules) {
+			for (const text of tableRules) await expect(picker).toContainText(text);
+		} else if (spellName === "Cure Wounds") {
 			await expect(picker).toContainText("within touch range");
 			await expect(picker).toContainText("Hidden hit points and applicability are checked privately");
 		} else {
@@ -2817,9 +3134,85 @@ export class HubCampaignPage {
 	}
 
 	async signOutAndExpectLocalCharacter ({characterId, name}: {characterId: string; name: string}): Promise<void> {
-		await this.gotoHub();
-		await this.page.locator("#hub-logout").click();
-		await expect(this.page.locator("#hub-signed-out")).toBeVisible();
+		// Force the sign-out race deterministically, without latency: the page's startup account-sessions read
+		// is held in flight across the Sign out click and released only once the BFF has answered the logout
+		// (so the session is already revoked). The page's post-logout navigation is held until every released
+		// read has settled, so a read the page failed to cancel cannot be torn down by that navigation either:
+		// it reaches the revoked session as a 401, which Chrome logs and the strict console gate rejects. The
+		// page passes only by cancelling those reads itself before it revokes the session.
+		// The roster lists (/api/campaigns, /api/characters) are issued before the account reads and are
+		// awaited by them, so holding those up front would stop the account reads from ever starting.
+		// Instead, any roster list the page issues once the account read is held (a late refetch around
+		// sign-out) is held and released the same way.
+		const accountPattern = "**/api/account/sessions";
+		const rosterPattern = /\/api\/(campaigns|characters)(\?[^/]*)?$/;
+		const navigationPattern = "**/hub.html";
+		const accountHold = createHoldSignal("The sign-out /api/account/sessions hold", 10_000);
+		let releaseHeld = () => {};
+		const heldGate = new Promise<void>(resolve => { releaseHeld = resolve; });
+		let releaseNavigation = () => {};
+		const navigationGate = new Promise<void>(resolve => { releaseNavigation = resolve; });
+		const heldReads: Promise<void>[] = [];
+		let isReleased = false;
+		let isRosterHoldArmed = false;
+		const pHoldRead = async (route: Route) => {
+			heldReads.push(pWaitForRequestSettled(this.page, route.request()));
+			await heldGate;
+			// The page may already have cancelled the request; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		const onAccountRoute = async (route: Route) => {
+			if (!isReleased && route.request().resourceType() === "fetch") {
+				isRosterHoldArmed = true;
+				accountHold.markHeld();
+				return pHoldRead(route);
+			}
+			await route.continue().catch(() => {});
+		};
+		const onRosterRoute = async (route: Route) => {
+			if (isRosterHoldArmed && !isReleased && route.request().resourceType() === "fetch") return pHoldRead(route);
+			await route.continue().catch(() => {});
+		};
+		const onNavigationRoute = async (route: Route) => {
+			const request = route.request();
+			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) await navigationGate;
+			await route.continue().catch(() => {});
+		};
+		await this.page.route(accountPattern, onAccountRoute);
+		await this.page.route(rosterPattern, onRosterRoute);
+		try {
+			await this.gotoHub();
+			await accountHold.pWaitUntilHeld();
+			isRosterHoldArmed = true;
+			// Registered after the Hub has loaded, so only the post-logout navigation is held.
+			await this.page.route(navigationPattern, onNavigationRoute);
+			const logoutResponse = this.page.waitForResponse(response => response.request().method() === "POST"
+				&& new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			expect((await logoutResponse).ok()).toBe(true);
+			isReleased = true;
+			releaseHeld();
+			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					Promise.all(heldReads),
+					new Promise<never>((_resolve, reject) => {
+						settleTimer = setTimeout(() => reject(new Error("A read held across sign-out never settled after its release.")), 15_000);
+					}),
+				]);
+			} finally {
+				clearTimeout(settleTimer);
+			}
+			releaseNavigation();
+			await expect(this.page.locator("#hub-signed-out")).toBeVisible();
+		} finally {
+			isReleased = true;
+			releaseHeld();
+			releaseNavigation();
+			await this.page.unroute(accountPattern, onAccountRoute);
+			await this.page.unroute(rosterPattern, onRosterRoute);
+			await this.page.unroute(navigationPattern, onNavigationRoute);
+		}
 		await this._gotoCharacterSheetAndWaitForName({
 			path: `/charactersheet.html?id=${encodeURIComponent(characterId)}`,
 			name,
@@ -3142,7 +3535,7 @@ export class HubCampaignPage {
 		await this.page.locator("#campaign-item-use-selection").click();
 		await this.selectItemAwardTargets(characterNames);
 		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
-		await this.page.locator("#campaign-item-form button[type='submit']").click();
+		await this.submitProjectionFormWhenReady("campaign-item-form");
 		await expect(this.page.locator("#campaign-item-form-status"))
 			.toHaveText(
 				`${quantity} × ${itemName} awarded to ${characterNames.length} character${characterNames.length === 1 ? "" : "s"}.`,
@@ -3236,21 +3629,32 @@ export class HubCampaignPage {
 	}): Promise<void> {
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
-		await this.page.locator("#campaign-item-source-catalog").click();
+		const form = this.page.locator("#campaign-item-form");
 		const search = this.page.locator("#campaign-item-search");
-		await search.fill(itemName);
 		const itemResults = this.page.locator("#campaign-item-results");
-		const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
-		await expect(option).toBeAttached();
-		await itemResults.selectOption(await option.getAttribute("value") || "");
-		await this.page.locator("#campaign-item-use-selection").click();
 		const partyStashTarget = this.page.locator("input[name='itemAwardTarget'][value='party_inventory']");
-		await expect(partyStashTarget).toBeVisible();
-		await expect(partyStashTarget).toBeEnabled();
-		await partyStashTarget.check();
-		await this.page.locator("#campaign-item-quantity").fill(`${quantity}`);
-		await expect(this.page.locator("#campaign-item-preview-summary"))
-			.toHaveText(`${quantity} × ${itemName} to the party stash.`);
+		// The first realtime cursor after connecting queues a live refresh that conceals (disables) every control
+		// of this form until it lands. Playwright's enabled check and its click are separate steps, so a refresh
+		// starting between them makes the click land on a disabled control, which the browser ignores ("Clicking
+		// the checkbox did not change its state"). Concealment keeps the draft, so composing is idempotent:
+		// redo it from a settled form until the whole draft is observed.
+		await expect(async () => {
+			await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
+			await this.page.locator("#campaign-item-source-catalog").click({timeout: 5_000});
+			await search.fill(itemName, {timeout: 5_000});
+			const option = itemResults.locator("option").filter({hasText: `${itemName} — ${source}`}).first();
+			await expect(option).toBeAttached({timeout: 15_000});
+			await itemResults.selectOption(await option.getAttribute("value") || "", {timeout: 5_000});
+			await this.page.locator("#campaign-item-use-selection").click({timeout: 5_000});
+			await expect(partyStashTarget).toBeVisible({timeout: 5_000});
+			await partyStashTarget.check({timeout: 5_000});
+			await this.page.locator("#campaign-item-quantity").fill(`${quantity}`, {timeout: 5_000});
+			await expect(this.page.locator("#campaign-item-selection-summary"))
+				.toHaveText(`Selected: ${itemName} · ${source}`, {timeout: 1_000});
+			await expect(partyStashTarget).toBeChecked({timeout: 1_000});
+			await expect(this.page.locator("#campaign-item-preview-summary"))
+				.toHaveText(`${quantity} × ${itemName} to the party stash.`, {timeout: 1_000});
+		}).toPass({timeout: 45_000});
 
 		const requestBodies: any[] = [];
 		const idempotencyKeys: string[] = [];
@@ -3268,7 +3672,7 @@ export class HubCampaignPage {
 		};
 		await this.page.route(requestUrl, routeHandler);
 		try {
-			await this.page.locator("#campaign-item-form button[type='submit']").click();
+			await this.submitProjectionFormWhenReady("campaign-item-form");
 			if (!recoverLostResponse) {
 				await expect(this.page.locator("#campaign-item-form-status"))
 					.toHaveText(`${quantity} × ${itemName} awarded to the party stash.`, {timeout: 15_000});
@@ -3297,7 +3701,7 @@ export class HubCampaignPage {
 				await this.page.reload({waitUntil: "domcontentloaded"});
 				await this.openCampaignWorkbench();
 				await expect(this.page.locator("#campaign-item-form button[type='submit']")).toHaveText("Retry previous award");
-				await this.page.locator("#campaign-item-form button[type='submit']").click();
+				await this.submitProjectionFormWhenReady("campaign-item-form");
 				await expect(this.page.locator("#campaign-item-form-status"))
 					.toHaveText("The previously submitted award was already committed. Latest inventories are loaded.", {timeout: 15_000});
 				expect(idempotencyKeys).toHaveLength(1);
@@ -3396,19 +3800,71 @@ export class HubCampaignPage {
 		await expect(this.page.locator("body")).not.toContainText(characterName);
 	}
 
+	/**
+	 * A live refresh conceals the campaign forms while it reloads campaign data: every control is disabled and the
+	 * form is marked `data-hub-projection-refreshing`. Playwright's enabled check and its click are separate steps,
+	 * so a refresh that begins between them makes the click land on a disabled button, which the browser ignores.
+	 * Submit only once the form is ready, then confirm the form's submit event actually fired while it was not
+	 * concealed; only a click that provably submitted nothing is repeated, so a command is never sent twice.
+	 */
+	private async submitProjectionFormWhenReady (formId: string): Promise<void> {
+		type ObservedForm = HTMLFormElement & {_e2eIsSubmitAccepted?: boolean | null};
+		const form = this.page.locator(`#${formId}`);
+		const submit = form.locator("button[type='submit']");
+		for (let attempt = 1; ; attempt++) {
+			await expect(form).not.toHaveAttribute("data-hub-projection-refreshing", {timeout: 15_000});
+			await expect(submit).toBeEnabled({timeout: 15_000});
+			await form.evaluate((element: ObservedForm) => {
+				element._e2eIsSubmitAccepted = null;
+				element.addEventListener("submit", () => {
+					element._e2eIsSubmitAccepted = !element.hasAttribute("data-hub-projection-refreshing");
+				}, {once: true});
+			});
+			await submit.click();
+			if (await form.evaluate((element: ObservedForm) => element._e2eIsSubmitAccepted)) return;
+			expect(attempt, `#${formId} never submitted; a projection refresh kept swallowing the click.`).toBeLessThan(3);
+		}
+	}
+
 	async reserveItemAndCurrencyToParty ({
 		campaignId,
 		characterName,
 		itemName,
 		quantity,
 		currency,
+		isPostConnectRefreshHeld = false,
 	}: {
 		campaignId: string;
 		characterName: string;
 		itemName: string;
 		quantity: number;
 		currency: Partial<Record<"cp" | "sp" | "ep" | "gp" | "pp", number>>;
+		/**
+		 * Reproduce the drill race deterministically: hold the first realtime baseline until the form is filled,
+		 * then hold the post-connect live refresh's transfer read and click submit while that refresh conceals the
+		 * form. The click must be explained rather than silently dropped, and the draft must submit once it lands.
+		 */
+		isPostConnectRefreshHeld?: boolean;
 	}): Promise<void> {
+		const realtimeHold: {fnRelease: (() => void) | null} = {fnRelease: null};
+		if (isPostConnectRefreshHeld) {
+			let isConnectionHeld = true;
+			await this.page.routeWebSocket(/\/ws\/campaign\//, ws => {
+				const server = ws.connectToServer();
+				if (!isConnectionHeld) return;
+				isConnectionHeld = false;
+				let heldMessages: Array<string | Buffer> | null = [];
+				server.onMessage(message => {
+					if (heldMessages) heldMessages.push(message);
+					else ws.send(message);
+				});
+				realtimeHold.fnRelease = () => {
+					const messages = heldMessages || [];
+					heldMessages = null;
+					for (const message of messages) ws.send(message);
+				};
+			});
+		}
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-transfer-source").selectOption({label: characterName});
@@ -3422,8 +3878,68 @@ export class HubCampaignPage {
 		for (const [type, amount] of Object.entries(currency)) {
 			await this.page.locator(`#campaign-transfer-${type}`).fill(`${amount}`);
 		}
-		await this.page.locator("#campaign-transfer-form button[type='submit']").click();
+		if (isPostConnectRefreshHeld) await this.expectSubmitExplainedWhilePostConnectRefreshHeld({campaignId, realtimeHold, currency});
+		await this.submitProjectionFormWhenReady("campaign-transfer-form");
 		await expect(this.page.locator("#campaign-transfer-form-status")).toContainText("Transfer reserved.");
+	}
+
+	private async expectSubmitExplainedWhilePostConnectRefreshHeld ({
+		campaignId,
+		realtimeHold,
+		currency,
+	}: {
+		campaignId: string;
+		realtimeHold: {fnRelease: (() => void) | null};
+		currency: Partial<Record<"cp" | "sp" | "ep" | "gp" | "pp", number>>;
+	}): Promise<void> {
+		await expect.poll(() => !!realtimeHold.fnRelease, {
+			message: "The campaign realtime connection was never routed through the hold.",
+			timeout: 15_000,
+		}).toBe(true);
+		const form = this.page.locator("#campaign-transfer-form");
+		const submit = form.locator("button[type='submit']");
+		const status = this.page.locator("#campaign-transfer-form-status");
+		const transfersPath = `/api/campaigns/${campaignId}/transfers`;
+		const heldReads: Route[] = [];
+		let isHoldingReads = true;
+		let proposalCount = 0;
+		const holdTransferRead = (route: Route) => {
+			if (!isHoldingReads || route.request().method() !== "GET") return route.fallback();
+			heldReads.push(route);
+		};
+		const observeProposal = (request: Request) => {
+			if (request.method() === "POST" && new URL(request.url()).pathname === transfersPath) proposalCount++;
+		};
+		this.page.on("request", observeProposal);
+		await this.page.route(`**${transfersPath}`, holdTransferRead);
+		try {
+			// The first cursor after connecting queues a live refresh; it conceals the form once the party stash
+			// lands and then reads pending transfers, which is held here.
+			realtimeHold.fnRelease!();
+			await expect.poll(() => heldReads.length, {
+				message: "The post-connect live refresh never reached its pending-transfer read.",
+				timeout: 15_000,
+			}).toBeGreaterThan(0);
+			await expect(submit).toBeDisabled();
+			// The drill click landed on this concealed button. A browser ignores clicks on a disabled button, so the
+			// product must say why nothing happened instead of leaving an empty status.
+			await submit.click({force: true});
+			await expect(status, "A submit during the post-connect refresh was dropped with no explanation.")
+				.toHaveText(/Refreshing campaign data/);
+			await expect(form).toHaveAttribute("data-hub-projection-refreshing", "true");
+			await expect(submit).toHaveAttribute("title", /refreshing/i);
+			expect(proposalCount, "The concealed draft must not be sent while the refresh is held.").toBe(0);
+		} finally {
+			isHoldingReads = false;
+			await Promise.all(heldReads.map(route => route.continue()));
+			await this.page.unroute(`**${transfersPath}`, holdTransferRead);
+			this.page.off("request", observeProposal);
+		}
+		await expect(form).not.toHaveAttribute("data-hub-projection-refreshing");
+		await expect(status).toHaveText("");
+		for (const [type, amount] of Object.entries(currency)) {
+			await expect(this.page.locator(`#campaign-transfer-${type}`)).toHaveValue(`${amount}`);
+		}
 	}
 
 	async submitAuthoritativeItemTransfer ({
@@ -3577,6 +4093,37 @@ export class HubCampaignPage {
 		itemName: string;
 		quantity: number;
 	}): Promise<void> {
+		// A live refresh already in flight at submit could absorb the commit before its own
+		// invalidation fences the form, so submit only once campaign reads have been idle for longer
+		// than the live-refresh debounce.
+		const campaignReadPrefix = `/api/campaigns/${campaignId}/`;
+		const inFlightCampaignReads = new Set<Request>();
+		let lastCampaignReadAt = Date.now();
+		const isCampaignRead = (request: Request) => request.method() === "GET" && new URL(request.url()).pathname.startsWith(campaignReadPrefix);
+		const onCampaignReadStarted = (request: Request) => {
+			if (!isCampaignRead(request)) return;
+			inFlightCampaignReads.add(request);
+			lastCampaignReadAt = Date.now();
+		};
+		const onCampaignReadSettled = (request: Request) => {
+			if (!inFlightCampaignReads.delete(request)) return;
+			lastCampaignReadAt = Date.now();
+		};
+		const stopTrackingCampaignReads = () => {
+			this.page.off("request", onCampaignReadStarted);
+			this.page.off("requestfinished", onCampaignReadSettled);
+			this.page.off("requestfailed", onCampaignReadSettled);
+		};
+		this.page.on("request", onCampaignReadStarted);
+		this.page.on("requestfinished", onCampaignReadSettled);
+		this.page.on("requestfailed", onCampaignReadSettled);
+		const pWaitForCampaignReadsQuiescent = async () => {
+			await expect.poll(
+				() => inFlightCampaignReads.size === 0 && Date.now() - lastCampaignReadAt >= 600,
+				{timeout: 15_000, intervals: [100]},
+			).toBe(true);
+			stopTrackingCampaignReads();
+		};
 		await this.gotoCampaign(campaignId);
 		await this.openCampaignWorkbench();
 		await this.page.locator("#campaign-transfer-source").selectOption({label: sourceName});
@@ -3595,6 +4142,8 @@ export class HubCampaignPage {
 		let transferPostCount = 0;
 		let failedRefreshCount = 0;
 		let shouldFailRefresh = true;
+		let isRealtimeRefreshFirst = false;
+		let realtimeRefreshHoldError: unknown = null;
 		const activeTransferRoutes = new Set<Promise<void>>();
 		const failRefresh = (route: Route) => {
 			if (!shouldFailRefresh) return route.continue();
@@ -3605,11 +4154,30 @@ export class HubCampaignPage {
 				body: JSON.stringify({error: {code: "NETWORK_UNAVAILABLE"}}),
 			});
 		};
+		// The committed transfer's own realtime invalidation fences the form and starts a live
+		// refresh that can finish before the POST reply arrives (seen at ~35ms RTT). Hold the reply
+		// until that fence has landed and a post-fence live refresh has failed, so the success always
+		// arrives behind the fence and recovery cannot depend on which refresh wins.
+		const pHoldReplyUntilRealtimeRefreshFails = async () => {
+			try {
+				await this.page.waitForFunction(
+					() => (document.getElementById("campaign-transfer-source") as HTMLSelectElement | null)?.options.length === 0,
+					undefined,
+					{polling: "raf", timeout: 15_000},
+				);
+				const failedRefreshCountAtFence = failedRefreshCount;
+				await expect.poll(() => failedRefreshCount, {timeout: 15_000}).toBeGreaterThan(failedRefreshCountAtFence);
+				isRealtimeRefreshFirst = true;
+			} catch (error) {
+				realtimeRefreshHoldError = error;
+			}
+		};
 		const observeTransfer = (route: Route) => {
 			const activeRoute = (async () => {
 				if (route.request().method() === "POST") await this.page.route(partyMatcher, failRefresh);
 				const response = await route.fetch();
 				if (route.request().method() === "POST" && response.ok()) {
+					await pHoldReplyUntilRealtimeRefreshFails();
 					transferPostCount++;
 				}
 				await route.fulfill({response});
@@ -3623,8 +4191,11 @@ export class HubCampaignPage {
 		};
 		await this.page.route(transferMatcher, observeTransfer);
 		try {
+			await pWaitForCampaignReadsQuiescent();
 			await this.page.locator("#campaign-transfer-form button[type='submit']").click();
 			await expect.poll(() => transferPostCount).toBe(1);
+			expect(realtimeRefreshHoldError, "the transfer reply must be held until a post-fence live refresh fails").toBeNull();
+			expect(isRealtimeRefreshFirst).toBe(true);
 			await expect.poll(() => failedRefreshCount).toBeGreaterThan(0);
 			const retry = this.page.getByRole("button", {name: "Retry latest balances", exact: true});
 			await expect(retry).toBeVisible();
@@ -3635,6 +4206,7 @@ export class HubCampaignPage {
 			await expect(this.page.locator("#campaign-transfer-form-status")).toHaveText("Latest balances loaded. You can send another transfer.");
 			await expect(this.page.locator("#campaign-transfer-form button[type='submit']")).toBeEnabled();
 		} finally {
+			stopTrackingCampaignReads();
 			await this.page.unroute(transferMatcher, observeTransfer).catch(() => undefined);
 			await Promise.allSettled([...activeTransferRoutes]);
 			await this.page.unroute(partyMatcher, failRefresh).catch(() => undefined);
@@ -4180,6 +4752,31 @@ export class HubCampaignPage {
 		await expect(request).toHaveCount(0);
 	}
 
+	/** The already-open workspace converges on the stash; zero means the empty-stash state. */
+	async expectInventoryWorkspaceStashQuantity ({itemName, quantity}: {itemName: string; quantity: number}): Promise<void> {
+		const root = this.page.locator("#campaign-inventory-workspace");
+		if (quantity === 0) {
+			await expect(root.locator("[data-inventory-empty]")).toContainText("shared stash is empty", {timeout: 20_000});
+			await expect(root.locator("[data-inventory-items] .hub-data-row", {hasText: itemName})).toHaveCount(0);
+			return;
+		}
+		await expect(root.locator("[data-inventory-items] .hub-data-row", {hasText: itemName}))
+			.toContainText(`${quantity} × ${itemName}`, {timeout: 20_000});
+	}
+
+	/** The DM inbox on the already-open campaign page converges on the pending transfers without navigation. */
+	async expectPendingTransferRows (count: number): Promise<void> {
+		await expect(this.page.locator("#campaign-pending-transfers .hub-data-row")).toHaveCount(count, {timeout: 20_000});
+	}
+
+	/** Counts full document loads from now on; same-document updates and hash links do not count. */
+	watchDocumentLoads (): {count: () => number; stop: () => void} {
+		let loads = 0;
+		const listener = () => { loads++; };
+		this.page.on("domcontentloaded", listener);
+		return {count: () => loads, stop: () => this.page.off("domcontentloaded", listener)};
+	}
+
 	async openInventoryWorkspaceSheet (characterName: string): Promise<void> {
 		await this.page.locator("[data-inventory-actions]").getByRole("link", {name: `Open ${characterName} Sheet`, exact: true}).click();
 		await expect(this.page.locator("#charsheet-campaign")).toContainText("Online · changes sync to this campaign", {timeout: 30_000});
@@ -4694,6 +5291,121 @@ export class HubCampaignPage {
 			await this.page.unroute(routePattern, onRoute);
 		}
 		return recordAtRequest;
+	}
+
+	async expectSignedOutView (): Promise<void> {
+		await expect(this.page.locator("#hub-signed-out")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#hub-signed-in")).toBeHidden();
+	}
+
+	/**
+	 * Sign out successfully, but keep the page: the post-logout navigation is cancelled, so the still-open
+	 * signed-out document can be frozen into and restored from the back/forward cache deterministically
+	 * (with persisted `pagehide`/`pageshow`, exactly as the browser dispatches them).
+	 * Returns once the restore was dispatched, with whether private content was hidden while frozen.
+	 */
+	async signOutAndRestoreFromBfcacheInPlace (): Promise<{isConcealedWhileFrozen: boolean}> {
+		const navigationPattern = "**/hub.html";
+		let markNavigationCancelled = () => {};
+		const navigationCancelled = new Promise<void>(resolve => { markNavigationCancelled = resolve; });
+		const onNavigationRoute = async (route: Route) => {
+			const request = route.request();
+			if (!request.isNavigationRequest() || request.frame() !== this.page.mainFrame()) return route.continue().catch(() => {});
+			await route.abort("aborted");
+			markNavigationCancelled();
+		};
+		await this.page.route(navigationPattern, onNavigationRoute);
+		try {
+			const logoutResponse = this.page.waitForResponse(response =>
+				response.request().method() === "POST" && new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			expect((await logoutResponse).ok()).toBe(true);
+			await navigationCancelled;
+		} finally {
+			await this.page.unroute(navigationPattern, onNavigationRoute);
+		}
+		// The session really ended: nothing the restored page shows can be live private data.
+		expect(await this.isSignedIn()).toBe(false);
+		await this.page.evaluate(() => {
+			window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+		});
+		// A page frozen after Sign out must not keep private content on screen.
+		const isConcealedWhileFrozen = await this.page.locator("#hub-signed-in").isHidden();
+		await this.page.evaluate(() => {
+			(window as any).__hubSignOutBfcacheDocument = true;
+			window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+		});
+		return {isConcealedWhileFrozen};
+	}
+
+	/** The restored page reloaded itself (a fresh document) instead of resuming the stale one. */
+	async expectReloadedDocument (): Promise<void> {
+		await expect.poll(
+			() => this.page.evaluate(() => (window as any).__hubSignOutBfcacheDocument === true).catch(() => true),
+			{timeout: 30_000},
+		).toBe(false);
+	}
+
+	/**
+	 * Click Sign out while the page's startup read matching `startupPath` is still in flight, and answer the
+	 * logout with a 503 (the session stays valid). The held startup read is released only after the logout
+	 * failed; later requests to it pass through, so a page that restarts can finish loading.
+	 */
+	async signOutFailingDuringStartup ({gotoPath, startupPath}: {gotoPath: string; startupPath: string}): Promise<void> {
+		allowHubConsoleErrors(hubResourceFailure({
+			status: 503,
+			url: /\/api\/logout$/,
+			reason: "signOutFailingDuringStartup fulfills the logout with a synthetic 503 to prove a failed Sign out that interrupted startup recovers the page.",
+		}));
+		const startupHold = createHoldSignal(`The startup ${startupPath} hold`, 30_000);
+		let releaseStartup = () => {};
+		const startupGate = new Promise<void>(resolve => { releaseStartup = resolve; });
+		let isHeld = false;
+		const isStartupRequest = (url: URL) => url.pathname === startupPath;
+		const onStartupRoute = async (route: Route) => {
+			if (isHeld || route.request().resourceType() !== "fetch" || route.request().method() !== "GET") return route.continue().catch(() => {});
+			isHeld = true;
+			startupHold.markHeld();
+			await startupGate;
+			// The page cancels the read when Sign out begins; that is the expected outcome.
+			await route.continue().catch(() => {});
+		};
+		const onLogoutRoute = (route: Route) => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "SERVICE_UNAVAILABLE"})});
+		await this.page.route(isStartupRequest, onStartupRoute);
+		await this.page.route("**/api/logout", onLogoutRoute);
+		try {
+			await this.page.goto(gotoPath);
+			await startupHold.pWaitUntilHeld();
+			await expect(this.page.locator("#hub-signed-in")).toBeVisible();
+			const logoutResponse = this.page.waitForResponse(response =>
+				response.request().method() === "POST" && new URL(response.url()).pathname === "/api/logout");
+			await this.page.locator("#hub-logout").click();
+			expect((await logoutResponse).status()).toBe(503);
+		} finally {
+			releaseStartup();
+			await this.page.unroute("**/api/logout", onLogoutRoute);
+		}
+		// The page restarts with the startup route still installed so a second hold cannot happen; drop it once
+		// the page has had the chance to request the read again.
+		await expect(this.page.locator("#hub-signed-in")).toBeVisible({timeout: 30_000});
+		await this.page.unroute(isStartupRequest, onStartupRoute);
+	}
+
+	async expectSignOutFailureShown (): Promise<void> {
+		await expect(this.page.locator("#hub-error")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#hub-error")).toContainText("The campaign service is temporarily unavailable");
+	}
+
+	async expectHubStartupComplete (): Promise<void> {
+		await expect(
+			this.page.locator("#hub-campaign-list .hub-campaign-row, #hub-campaign-empty:not(.ve-hidden)").first(),
+		).toBeVisible({timeout: 30_000});
+		await this.expectAccountActionsReady();
+	}
+
+	async expectCampaignStartupComplete (): Promise<void> {
+		await expect(this.page.locator("#campaign-content")).toBeVisible({timeout: 30_000});
+		await expect(this.page.locator("#campaign-connection-status")).toHaveText("Live updates connected", {timeout: 30_000});
 	}
 
 	/** Suspend the private page before an out-of-tab mutation, matching persisted pagehide order. */

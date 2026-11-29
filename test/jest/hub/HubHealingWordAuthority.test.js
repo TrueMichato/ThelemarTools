@@ -32,6 +32,30 @@ const tgttClericCases = [
 	{name: "Cure Wounds", source: "XPHB", level: 1, template: "spell.cure-wounds.heal", multi: false},
 ];
 
+const GROUP1_SEED = `${"0".repeat(60)}0319`;
+const group1Heals = [
+	{name: "Prayer of Healing", source: "PHB", level: 2, template: "spell.prayer-of-healing.heal", multi: true, dice: 2, modifier: true, maxTargets: 6},
+	{name: "Prayer of Healing", source: "XPHB", level: 2, template: "spell.prayer-of-healing.heal", multi: true, dice: 2, modifier: false, maxTargets: 5},
+	{name: "Mass Cure Wounds", source: "PHB", level: 5, template: "spell.mass-cure-wounds.heal", multi: true, dice: 3, modifier: true, maxTargets: 6},
+	{name: "Mass Cure Wounds", source: "XPHB", level: 5, template: "spell.mass-cure-wounds.heal", multi: true, dice: 5, modifier: true, maxTargets: 6},
+	{name: "Heal", source: "PHB", level: 6, template: "spell.heal.heal", multi: false, fixed: 70},
+	{name: "Heal", source: "XPHB", level: 6, template: "spell.heal.heal", multi: false, fixed: 70},
+];
+const group1Restorations = [
+	{name: "Lesser Restoration", source: "XPHB", level: 2, template: "spell.lesser-restoration.end-poisoned", condition: "Poisoned", stored: {name: "Poisoned", source: "TGTT"}},
+	{name: "Lesser Restoration", source: "PHB", level: 2, template: "spell.lesser-restoration.end-blinded", condition: "Blinded", stored: {name: "Blinded", source: "XPHB"}},
+	{name: "Greater Restoration", source: "PHB", level: 5, template: "spell.greater-restoration.end-petrified", condition: "Petrified", stored: {name: "petrified", source: "PHB"}},
+	{name: "Greater Restoration", source: "XPHB", level: 5, template: "spell.greater-restoration.end-charmed", condition: "Charmed", stored: {name: "Charmed", source: "XPHB"}},
+];
+
+function group1Amount (definition, castLevel) {
+	if (definition.fixed) return definition.fixed + 10 * (castLevel - definition.level);
+	const count = definition.dice + castLevel - definition.level;
+	const roll = Array.from({length: count}, (_, index) => crypto.createHash("sha256").update(`${GROUP1_SEED}:${index}`).digest().readUInt32BE(0) % 8 + 1)
+		.reduce((sum, value) => sum + value, 0);
+	return Math.max(1, roll + (definition.modifier ? 3 : 0));
+}
+
 // Mirrors the play-tested production caster: one saved Thelemar (TGTT) Cleric holding an XPHB spell record.
 function tgttClericData (definition, {prepared}) {
 	const state = new globalThis.CharacterSheetState();
@@ -54,7 +78,7 @@ async function pHttpSession (app) {
 	return {cookie, csrfToken: session.csrfToken};
 }
 
-async function pFixture (store, definition, {targetCount = 2, full = false, sourceFull = false, prepared = true, wisdom = 16, castLevel = definition.level, sourceData = null} = {}) {
+async function pFixture (store, definition, {targetCount = 2, full = false, sourceFull = false, prepared = true, wisdom = 16, castLevel = definition.level, sourceData = null, targetConditions = []} = {}) {
 	const pActor = async label => {
 		const identity = {provider: "github", providerSubject: `a5-${label}-${crypto.randomUUID()}`, displayName: label};
 		const account = await store.pUpsertOAuthAccount(identity);
@@ -88,7 +112,7 @@ async function pFixture (store, definition, {targetCount = 2, full = false, sour
 			classes: isSource ? [{name: "Cleric", source: definition.source, level: 7, spellcastingAbility: "wis"}] : [],
 			features: [],
 			inventory: [],
-			conditions: [],
+			conditions: isSource ? [] : structuredClone(targetConditions),
 			hp: {current: hp, max: 100, effectiveMax: 100, temp: 0},
 			spellcasting: {
 				spellsKnown: isSource ? [{name: definition.name, source: definition.source, level: definition.level, sourceClass: "Cleric", prepared}] : [],
@@ -733,5 +757,148 @@ for (const backend of ["memory", "postgres"]) {
 			expect((await ctx.pRead(ctx.sourceOwner)).data.hp.current).toBeGreaterThan(10);
 			expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[1].current).toBe(0);
 		});
+
+		it.each(group1Heals)("Group 1 $name $source heals the exact pinned amount at an upcast slot, enforces its target cap and spends one slot", async definition => {
+			const castLevel = definition.level + 1;
+			const ctx = await pFixture(store, definition, {castLevel, targetCount: definition.multi ? definition.maxTargets + 1 : 1});
+			if (definition.multi) {
+				await expect(ctx.pPropose()).rejects.toMatchObject({code: "SOURCE_OR_TARGET_UNAVAILABLE"});
+				expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[castLevel].current).toBe(1);
+			}
+			const selected = ctx.targets.slice(0, definition.multi ? definition.maxTargets : 1);
+			const random = jest.spyOn(crypto, "randomBytes").mockReturnValue(Buffer.from(GROUP1_SEED, "hex"));
+			let proposed;
+			try { proposed = await ctx.pPropose({refs: selected.map(target => target.targetRef)}); } finally { random.mockRestore(); }
+			expect(proposed.operation.presentation.tableRules).toMatch(/server does not check/i);
+			expect(JSON.stringify(proposed)).not.toContain(`"arguments"`);
+			if (definition.fixed) expect(proposed.operation.presentation.outcomeLabel).toBe(`Restore ${group1Amount(definition, castLevel)} hit points`);
+			if (definition.multi) {
+				expect(proposed.operation.targets).toHaveLength(definition.maxTargets);
+				for (let index = 0; index < selected.length; ++index) {
+					await ctx.pRespond({operationId: proposed.operation.operationId, invitationId: proposed.operation.targets[index].invitationId, actor: index % 2 ? ctx.ownerB : ctx.ownerA});
+				}
+				const applied = await ctx.pFinalize({operationId: proposed.operation.operationId, selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId)});
+				expect(applied.operation.status).toBe("applied");
+			} else {
+				expect((await ctx.pRespond({operationId: proposed.operation.operationId})).operation.status).toBe("applied");
+			}
+			const amount = group1Amount(definition, castLevel);
+			for (let index = 0; index < ctx.targets.length; ++index) {
+				const expected = index < selected.length ? Math.min(100, 5 + amount) : 5;
+				expect((await ctx.pRead(index % 2 ? ctx.ownerB : ctx.ownerA, ctx.targets[index])).data.hp.current).toBe(expected);
+			}
+			expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[castLevel].current).toBe(0);
+		}, 30_000);
+
+		it.each(group1Restorations)("Group 1 $name $source removes $condition as the target stores it, privately until consent", async definition => {
+			const prone = {name: "Prone", source: "XPHB"};
+			const ctx = await pFixture(store, definition, {targetCount: 2, targetConditions: [prone, definition.stored]});
+			const proposed = await ctx.pPropose();
+			expect(proposed.operation.presentation).toMatchObject({effectLabel: definition.name, outcomeLabel: `Remove ${definition.condition}`});
+			expect(proposed.operation.presentation.tableRules).toMatch(/server does not check/i);
+			const casterViews = [
+				proposed,
+				await store.pListCharacterOutgoingActions({accountId: ctx.sourceOwner.account.id, campaignId: ctx.campaign.id, characterId: ctx.source.id}),
+				await store.pListVisibleEvents({accountId: ctx.sourceOwner.account.id, campaignId: ctx.campaign.id}),
+			].map(view => JSON.stringify(view));
+			for (const view of casterViews) {
+				expect(view).not.toContain(`"arguments"`);
+				expect(view).not.toContain("TGTT");
+				expect(view).not.toContain(JSON.stringify(definition.stored));
+				expect(view).not.toContain(`"conditions"`);
+			}
+			expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[definition.level].current).toBe(1);
+			const result = await ctx.pRespond({operationId: proposed.operation.operationId});
+			expect(result.operation.status).toBe("applied");
+			expect((await ctx.pRead(ctx.ownerA, ctx.targets[0])).data.conditions).toEqual([prone]);
+			expect((await ctx.pRead(ctx.ownerB, ctx.targets[1])).data.conditions).toEqual([prone, definition.stored]);
+			expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[definition.level].current).toBe(0);
+		}, 30_000);
+
+		it.each(group1Restorations)("Group 1 $name $source proposal is indistinguishable for a target without $condition, and fails without cost after consent", async definition => {
+			const holder = await pFixture(store, definition, {targetCount: 1, targetConditions: [definition.stored]});
+			const absent = await pFixture(store, definition, {targetCount: 1, targetConditions: [{name: "Prone", source: "XPHB"}]});
+			const shape = ({operation}) => ({status: operation.status, presentation: operation.presentation, sourceCostState: operation.sourceCostState, keys: Object.keys(operation).sort()});
+			const proposedHolder = await holder.pPropose();
+			const proposedAbsent = await absent.pPropose();
+			expect(shape(proposedAbsent)).toEqual(shape(proposedHolder));
+			const targetBefore = await absent.pRead(absent.ownerA, absent.targets[0]);
+			const sourceBefore = await absent.pRead(absent.sourceOwner);
+			const result = await absent.pRespond({operationId: proposedAbsent.operation.operationId});
+			expect(result.operation).toMatchObject({status: "failed", sourceCostState: "not_consumed", failureCode: "TARGET_EFFECT_UNAVAILABLE"});
+			expect(await absent.pRead(absent.ownerA, absent.targets[0])).toEqual(targetBefore);
+			expect(await absent.pRead(absent.sourceOwner)).toEqual(sourceBefore);
+			const [casterView] = await store.pListCharacterOutgoingActions({accountId: absent.sourceOwner.account.id, campaignId: absent.campaign.id, characterId: absent.source.id});
+			expect(casterView).toMatchObject({status: "failed", failureCode: "unavailable", sourceCostState: "not_consumed"});
+			expect(JSON.stringify(casterView)).not.toContain(`"arguments"`);
+		}, 30_000);
+
+		it.each(group1Heals.filter(definition => !definition.multi))("Group 1 $name $source at full HP fails privately after consent without spending the slot", async definition => {
+			const ctx = await pFixture(store, definition, {targetCount: 1, full: true});
+			const proposed = await ctx.pPropose();
+			const targetBefore = await ctx.pRead(ctx.ownerA, ctx.targets[0]);
+			const sourceBefore = await ctx.pRead(ctx.sourceOwner);
+			const result = await ctx.pRespond({operationId: proposed.operation.operationId});
+			expect(result.operation).toMatchObject({status: "failed", sourceCostState: "not_consumed", failureCode: "TARGET_EFFECT_UNAVAILABLE"});
+			expect(await ctx.pRead(ctx.ownerA, ctx.targets[0])).toEqual(targetBefore);
+			expect(await ctx.pRead(ctx.sourceOwner)).toEqual(sourceBefore);
+			const [casterView] = await store.pListCharacterOutgoingActions({accountId: ctx.sourceOwner.account.id, campaignId: ctx.campaign.id, characterId: ctx.source.id});
+			expect(casterView).toMatchObject({status: "failed", failureCode: "unavailable", sourceCostState: "not_consumed"});
+		}, 30_000);
+
+		it.each([group1Heals[1], group1Restorations[0]])("Group 1 $name $source proposes over authenticated HTTP and applies through the production route", async definition => {
+			const ctx = await pFixture(store, definition, {targetCount: definition.multi ? 2 : 1, targetConditions: definition.stored ? [definition.stored] : []});
+			const app = await createHubApp({
+				store,
+				oauthProvider: {getAuthorizationUrl: ({state}) => `https://example.invalid/?state=${state}`, pExchangeCode: async () => ctx.sourceOwner.identity},
+				config: {appOrigin: "https://tools.example", cookieSecret: "x".repeat(32), csrfSecret: "y".repeat(32)},
+			});
+			try {
+				const session = await pHttpSession(app);
+				const pPost = payloadOverride => {
+					const commandId = crypto.randomUUID();
+					return app.inject({
+						method: "POST",
+						url: `/api/campaigns/${ctx.campaign.id}/${definition.multi ? "multi-target-operations" : "actions"}`,
+						headers: {cookie: session.cookie, origin: "https://tools.example", "x-csrf-token": session.csrfToken, "x-hub-protocol-version": definition.multi ? "6" : "4", "idempotency-key": commandId},
+						payload: {
+							contractVersion: 1,
+							commandId,
+							sourceCharacterId: ctx.source.id,
+							sourceEntity: {type: "spell", uid: `${definition.name}|${definition.source}`.toLowerCase(), version: "xphb-2024-v1"},
+							effectTemplateId: definition.template,
+							choice: {castLevel: definition.level},
+							rulesVersionId: ctx.rules.id,
+							...(definition.multi ? {targetRefs: ctx.targets.map(target => target.targetRef)} : {targetRef: ctx.targets[0].targetRef}),
+							...payloadOverride,
+						},
+					});
+				};
+				// The multi-target route strips unknown choice keys (Fastify removeAdditional, pre-existing MHW behaviour); the singular route rejects them.
+				if (!definition.multi) {
+					const condition = await pPost({choice: {castLevel: definition.level, condition: "Poisoned"}});
+					expect(condition.statusCode).toBe(400);
+				}
+				const excluded = await pPost({effectTemplateId: definition.multi ? "spell.prayer-of-healing.short-rest" : "spell.lesser-restoration.end-disease"});
+				expect(excluded.statusCode).toBe(404);
+				expect(excluded.json()).toMatchObject({error: "SOURCE_OR_TARGET_UNAVAILABLE"});
+				expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[definition.level].current).toBe(1);
+				const created = await pPost();
+				expect(created.statusCode).toBe(201);
+				const proposed = created.json();
+				if (definition.multi) {
+					await ctx.pApprove(proposed);
+					expect((await ctx.pFinalize({operationId: proposed.operation.operationId, selectedInvitationIds: proposed.operation.targets.map(target => target.invitationId)})).operation.status).toBe("applied");
+					expect((await ctx.pRead(ctx.ownerB, ctx.targets[1])).data.hp.current).toBeGreaterThan(5);
+					expect((await ctx.pRead(ctx.ownerA, ctx.targets[0])).data.hp.current).toBeGreaterThan(5);
+				} else {
+					expect((await ctx.pRespond({operationId: proposed.operation.operationId})).operation.status).toBe("applied");
+					expect((await ctx.pRead(ctx.ownerA, ctx.targets[0])).data.conditions).toEqual([]);
+				}
+				expect((await ctx.pRead(ctx.sourceOwner)).data.spellcasting.spellSlots[definition.level].current).toBe(0);
+			} finally {
+				await app.close();
+			}
+		}, 30_000);
 	});
 }

@@ -117,6 +117,7 @@ describe("Character Sheet party inventory", () => {
 		let transfers;
 		let api;
 		let repository;
+		let withdrawPin;
 		const denominations = ["cp", "sp", "ep", "gp", "pp"];
 		const field = key => controller._root.querySelector(`[data-party-inventory-focus="${key}"]`);
 		const summary = () => controller._root.querySelector(".charsheet__party-inventory-confirmation").textContent;
@@ -160,15 +161,17 @@ describe("Character Sheet party inventory", () => {
 					roster: structuredClone(snapshot.roster),
 				})),
 				pProposeTransfer: jest.fn(async request => {
+					const isWithdraw = request.intent === "withdraw";
 					const transfer = {
 						id: "transfer-1",
 						sourceKind: request.sourceKind,
 						sourceId: request.sourceId,
 						targetKind: request.targetKind,
 						targetId: request.targetId,
-						status: request.sourceKind === "party_inventory" ? "proposed" : "reserved",
+						status: isWithdraw ? "committed" : request.sourceKind === "party_inventory" ? "proposed" : "reserved",
 						actorCommandId: request.idempotencyKey,
-						payload: request.sourceKind === "party_inventory" ? {request: request.payload} : {escrow: request.payload},
+						...(isWithdraw ? {intent: "withdraw"} : {}),
+						payload: request.sourceKind === "party_inventory" && !isWithdraw ? {request: request.payload} : {escrow: request.payload},
 					};
 					transfers = [transfer];
 					return {transfer: structuredClone(transfer)};
@@ -180,11 +183,13 @@ describe("Character Sheet party inventory", () => {
 				}),
 			};
 			repository = {pReconcileAuthoritativeCharacter: jest.fn(async () => ({status: "unchanged"}))};
+			withdrawPin = null;
 			controller = new CharacterSheetPartyInventory({
 				campaignId: "campaign-1",
 				api,
 				repository,
 				fnGetCharacterData: () => character,
+				fnGetSelfServiceWithdrawPin: () => withdrawPin,
 				fnSaveCharacter: jest.fn(async () => true),
 				fnIsCurrentCharacter: () => true,
 				fnGetCarryProfile: () => getCarryProfile({
@@ -410,6 +415,50 @@ describe("Character Sheet party inventory", () => {
 					expect(controller._isAuthorityPending).toBe(false);
 				});
 
+				it("disables item Share buttons while authority is rechecked so a click is never silently swallowed", async () => {
+					// The owner's own sharing-policy write is an own echo, so the visible view keeps revision 1
+					// while the server has moved to revision 2; the next foreign invalidation then rechecks.
+					snapshot.characters[0].projectionRevision = 1;
+					await pEstablishView();
+					const row = document.createElement("div");
+					row.className = "charsheet__item";
+					row.dataset.itemId = "character-stack";
+					const actions = document.createElement("div");
+					actions.className = "charsheet__item-actions";
+					row.append(actions);
+					const queryAll = document.querySelectorAll;
+					document.querySelectorAll = selector => !selector.startsWith("#charsheet-inventory-list")
+						? queryAll(selector)
+						: selector.includes("[data-item-id]")
+							? [row]
+							: row.querySelectorAll(".charsheet__item-party-move, .charsheet__item-party-note");
+					controller._decorateCharacterInventory();
+					const button = row.querySelector(".charsheet__item-party-move");
+					const click = () => controller._onDocumentClick({target: {closest: () => button}});
+					expect(button.disabled).toBe(false);
+
+					snapshot.characters[0].projectionRevision = 2;
+					const heldSnapshot = makeDeferred();
+					api.pGetCampaignSnapshot.mockImplementationOnce(() => heldSnapshot.promise);
+					invalidate({source: "event", scope: "campaign", isOwnEcho: false, sequence: 67});
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(true);
+					expect(button.disabled).toBe(true);
+					expect(button.title).toBe("Rechecking sharing permissions...");
+					expect(button.getAttribute("aria-label")).toBe("Share Rations with the party");
+					expect(row.querySelector(".charsheet__item-party-move")).toBe(button);
+
+					heldSnapshot.resolve(structuredClone(snapshot));
+					await flush();
+
+					expect(controller._isAuthorityPending).toBe(false);
+					expect(button.disabled).toBe(false);
+					click();
+					expect(controller._draft).toMatchObject({kind: "character", entryId: "character-stack"});
+					expect(field("quantity")).not.toBeNull();
+				});
+
 				it("fails closed when the authorization read fails", async () => {
 					await pEstablishView();
 					api.pListCampaignCharacterProjections.mockRejectedValueOnce(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
@@ -475,6 +524,103 @@ describe("Character Sheet party inventory", () => {
 
 				expect(getCounts()).toMatchObject({party: 1, snapshot: 1, transfers: 1});
 				expect(controller._incomingError).toBeNull();
+			});
+		});
+
+		describe("ADR 0021 self-service Withdraw", () => {
+			const stashToken = () => controller._getItemToken({kind: "party_inventory", entryId: "stash-stack"});
+
+			it("offers Withdraw only with an installed opted-in policy pin and leaves Request unchanged", () => {
+				expect(field(`stash-withdraw-${stashToken()}`)).toBeNull();
+				expect(field("stash-withdraw-currency")).toBeNull();
+				field("stash-currency").fire("click");
+				expect([...field("intent").children].map(option => option.value)).toEqual(["deposit", "request", "pass"]);
+				field("cancel").fire("click");
+
+				withdrawPin = "rules-2";
+				controller.onCampaignPolicyChanged();
+				expect(field(`stash-${stashToken()}`).textContent).toBe("Request");
+				const withdraw = field(`stash-withdraw-${stashToken()}`);
+				expect(withdraw.textContent).toBe("Withdraw");
+				expect(withdraw.getAttribute("aria-label")).toBe("Withdraw Torch to this character now without DM approval");
+				expect(field("stash-withdraw-currency").textContent).toBe("Withdraw currency");
+				field("stash-currency").fire("click");
+				expect([...field("intent").children].map(option => option.value)).toEqual(["deposit", "request", "withdraw", "pass"]);
+				expect(field("intent").value).toBe("request");
+				change("currency-gp", "1");
+				expect(summary()).toContain("DM must approve");
+				expect(field("submit").textContent).toBe("Send request");
+			});
+
+			it("sends an explicit Withdraw bound to the installed policy pin and confirms it immediately", async () => {
+				withdrawPin = "rules-2";
+				controller._render();
+				field(`stash-withdraw-${stashToken()}`).fire("click");
+				expect(field("intent").value).toBe("withdraw");
+				change("quantity", "2");
+				change("currency-sp", "3");
+				expect(summary()).toContain("leaves the party stash now");
+				expect(summary()).not.toContain("DM must approve");
+				expect(field("submit").textContent).toBe("Withdraw now");
+
+				await expect(controller._pSubmitDraft()).resolves.toBe(true);
+
+				expect(api.pProposeTransfer).toHaveBeenCalledTimes(1);
+				expect(api.pProposeTransfer).toHaveBeenCalledWith(expect.objectContaining({
+					sourceKind: "party_inventory",
+					sourceId: "party-1",
+					targetKind: "character",
+					targetId: "character-1",
+					payload: {items: [{entryId: "stash-stack", quantity: 2}], currency: {sp: 3}},
+					rulesVersionId: "rules-2",
+					intent: "withdraw",
+				}));
+				expect(api.pResolveTransfer).not.toHaveBeenCalled();
+				expect(controller._draft).toBeNull();
+				expect(controller._announcement).toBe("Transfer complete. Both inventories are up to date.");
+			});
+
+			it("never reinterprets a Request draft as a Withdraw after the campaign opts in", async () => {
+				field("stash-currency").fire("click");
+				change("currency-gp", "1");
+				withdrawPin = "rules-2";
+				controller._render();
+				await expect(controller._pSubmitDraft()).resolves.toBe(true);
+				const [request] = api.pProposeTransfer.mock.calls[0];
+				expect(request).not.toHaveProperty("intent");
+				expect(request).not.toHaveProperty("rulesVersionId");
+				expect(request.isAutoResolved).toBe(false);
+			});
+
+			it("fails closed without converting to a Request when the policy is disabled before sending", async () => {
+				withdrawPin = "rules-2";
+				controller._render();
+				field("stash-withdraw-currency").fire("click");
+				change("currency-gp", "1");
+				withdrawPin = null;
+				controller._render();
+				expect(field("intent").value).toBe("withdraw");
+				expect(summary()).toContain("Self-service withdrawals are not enabled");
+				expect(field("submit").disabled).toBe(true);
+				await expect(controller._pSubmitDraft()).resolves.toBe(false);
+				expect(api.pProposeTransfer).not.toHaveBeenCalled();
+			});
+
+			it("keeps a confirmed withdrawal confirmed when the follow-up refresh fails", async () => {
+				withdrawPin = "rules-2";
+				controller._render();
+				field("stash-withdraw-currency").fire("click");
+				change("currency-gp", "1");
+				api.pGetPartyInventory.mockRejectedValue(Object.assign(new Error("offline"), {code: "NETWORK_UNAVAILABLE"}));
+
+				await expect(controller._pSubmitDraft()).resolves.toBe(false);
+
+				expect(api.pProposeTransfer).toHaveBeenCalledTimes(1);
+				expect(controller._draft.transfer.status).toBe("committed");
+				expect(controller._error).toContain("Transfer complete.");
+				expect(controller._error).not.toContain("not confirmed");
+				await controller._pSubmitDraft().catch(() => {});
+				expect(api.pProposeTransfer).toHaveBeenCalledTimes(1);
 			});
 		});
 

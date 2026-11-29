@@ -7,6 +7,7 @@ import {
 	HubApiError,
 	HubTransferProposalDrafts,
 	HubTransferRefreshQueue,
+	HubSignOutLifecycle,
 	HubTransferResolutionDrafts,
 	isMutationOutcomeUncertain,
 	isTransferOutcomeUncertain,
@@ -22,6 +23,7 @@ import {
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	getSelfServiceWithdrawPin,
 	isPartyStashAwardTargetSupported,
 	pLoadHubCapabilityModule,
 } from "./hub-capabilities.js";
@@ -69,6 +71,11 @@ import {
 	resolveAwardItemSelection,
 } from "./hub-item-award.js";
 const api = new HubApiClient();
+// Every client in the document shares the session-end fence this raises on Sign out.
+const hubSignOut = new HubSignOutLifecycle({
+	storage: globalThis.sessionStorage,
+	fnReload: () => window.location.reload(),
+});
 const transferProposalDrafts = new HubTransferProposalDrafts();
 const transferResolutionDrafts = new HubTransferResolutionDrafts();
 const pendingIdentityLinks = new Map();
@@ -219,6 +226,7 @@ async function pRenderActiveCampaignSwitcher () {
 }
 
 window.addEventListener("pagehide", event => {
+	hubSignOut.handlePageHide(event, {fnConceal: concealPrivateContentAfterSignOut});
 	if (event.persisted) activeCampaign.suspend();
 	else {
 		activeCampaignSwitcher?.dispose();
@@ -226,6 +234,7 @@ window.addEventListener("pagehide", event => {
 	}
 });
 window.addEventListener("pageshow", event => {
+	if (hubSignOut.handlePageShow(event)) return;
 	// eslint-disable-next-line no-console
 	if (event.persisted) activeCampaign.pResume().catch(err => console.warn("Failed to resume campaign selection:", err));
 });
@@ -236,6 +245,19 @@ const CONDITION_CATALOG_MODULE_URLS = Object.freeze([
 	"./hub-condition-catalog.js?retry=2",
 ]);
 let isCampaignReloadRequired = false;
+// The campaign view's live socket, suspended for the duration of a Sign out (see the logout handler).
+let campaignRealtime = null;
+
+function isSignOutCancellation (error) {
+	return hubSignOut.isCancellation(error);
+}
+
+// A page frozen into the back/forward cache after Sign out shows nothing private; on restore it reloads.
+function concealPrivateContentAfterSignOut () {
+	setHidden(document.getElementById("hub-signed-in"), true);
+	setHidden(document.getElementById("hub-error"), true);
+	setHidden(document.getElementById("hub-loading"), false);
+}
 const _UPLOAD_CHARACTER_REJECTION_CODES = new Set([
 	"CONTENT_POLICY_VIOLATION",
 	"POLICY_VERSION_STALE",
@@ -380,6 +402,7 @@ function renderError (
 ) {
 	const wrp = document.getElementById("hub-error");
 	if (!wrp) return;
+	if (isSignOutCancellation(messageOrError)) return;
 	const error = messageOrError instanceof HubApiError ? messageOrError : null;
 	if (!isAuthorizationHandled && error && campaignAuthorizationErrorHandler?.(error)) return;
 	lastRenderedError = messageOrError;
@@ -1440,9 +1463,42 @@ function setFormAvailability ({formId, isAvailable, message}) {
 	if (!isAvailable) setFormStatus({formId, message});
 }
 
+const PROJECTION_REFRESH_SUBMIT_TITLE = "Campaign data is refreshing. You can submit again when it finishes.";
+const PROJECTION_REFRESH_STATUS = "Refreshing campaign data. You can submit again when it finishes.";
+
+// A concealed form's controls are disabled, and a click that lands on one does nothing, so mark the form and
+// explain the wait instead of leaving an unexplained, inert submit button.
+function setProjectionRefreshNotice ({form, isRefreshing}) {
+	const status = form.id ? document.getElementById(`${form.id}-status`) : null;
+	if (isRefreshing) {
+		form.setAttribute("data-hub-projection-refreshing", "true");
+		for (const button of form.querySelectorAll("button[type='submit']")) {
+			if (!("_hubProjectionTitle" in button)) button._hubProjectionTitle = button.getAttribute("title");
+			button.setAttribute("title", PROJECTION_REFRESH_SUBMIT_TITLE);
+		}
+		if (status && !status.textContent) {
+			status.textContent = PROJECTION_REFRESH_STATUS;
+			status.dataset.hubProjectionRefreshNotice = "true";
+		}
+		return;
+	}
+	form.removeAttribute("data-hub-projection-refreshing");
+	for (const button of form.querySelectorAll("button[type='submit']")) {
+		if (!("_hubProjectionTitle" in button)) continue;
+		if (button._hubProjectionTitle == null) button.removeAttribute("title");
+		else button.setAttribute("title", button._hubProjectionTitle);
+		delete button._hubProjectionTitle;
+	}
+	if (status?.dataset.hubProjectionRefreshNotice) {
+		if (status.textContent === PROJECTION_REFRESH_STATUS) status.textContent = "";
+		delete status.dataset.hubProjectionRefreshNotice;
+	}
+}
+
 function setProjectionFormControlsConcealed ({form, isConcealed}) {
 	if (!form) return;
 	if (isConcealed) {
+		setProjectionRefreshNotice({form, isRefreshing: true});
 		if (!form._hubProjectionControlStates) form._hubProjectionControlStates = new Map();
 		if (form.contains(document.activeElement)) form._hubProjectionFocusedControl = document.activeElement;
 		for (const control of form.querySelectorAll("button, input, select, textarea")) {
@@ -1455,6 +1511,7 @@ function setProjectionFormControlsConcealed ({form, isConcealed}) {
 		}
 		return;
 	}
+	setProjectionRefreshNotice({form, isRefreshing: false});
 	if (isCampaignReloadRequired) return;
 	const focusedControl = form._hubProjectionFocusedControl;
 	const deferredControlRestores = [...(form._hubProjectionControlRestores || [])];
@@ -2315,6 +2372,7 @@ async function pInitCampaign ({session}) {
 		root: document.getElementById("campaign-inventory-workspace"),
 		campaign,
 		accountId: session.account.id,
+		fnIsSelfServiceWithdrawEnabled: () => !!getSelfServiceWithdrawPin({session, context}),
 		pRefresh: async () => {
 			if (campaign.status === "active") return pRefreshLiveViews();
 			const generation = projectionAuthorizationGeneration;
@@ -2339,6 +2397,7 @@ async function pInitCampaign ({session}) {
 	let projectionAuthorizationGeneration = 0;
 	let projectionControlSelectionDraft = null;
 	const realtime = new HubRealtimeClient({campaignId, initialLastSequence: snapshot.lastSequence});
+	campaignRealtime = realtime;
 	let refreshTimer = null;
 	const invalidateActivityAuthorization = () => {
 		activityAuthorizationGeneration++;
@@ -2494,6 +2553,7 @@ async function pInitCampaign ({session}) {
 			if (isCampaignReloadRequired || generation !== projectionAuthorizationGeneration) return;
 			context = contextNxt;
 			renderCampaignContext(contextNxt);
+			campaignInventoryWorkspace?.onCampaignPolicyChanged();
 			void pCampaignRulesPolicyManager?.then(manager => {
 				if (generation === projectionAuthorizationGeneration) manager?.replaceContext(contextNxt);
 			});
@@ -2536,6 +2596,7 @@ async function pInitCampaign ({session}) {
 		pRefreshContextBoundControls,
 		isConditionCatalogRetryNeeded,
 		flushDeferredMutationUi,
+		settleTransferBalanceConfirmation,
 	} = await pInitCampaignForms({
 		getInventoryTransferStatusMessage: inventoryContract.getInventoryTransferStatusMessage,
 		campaign,
@@ -2713,6 +2774,7 @@ async function pInitCampaign ({session}) {
 				}
 				context = contextNxt;
 				renderCampaignContext(contextNxt);
+				campaignInventoryWorkspace?.onCampaignPolicyChanged();
 				void rulesPolicyManagerPromise.then(manager => {
 					if (fnIsProjectionCurrent()) manager?.replaceContext(contextNxt);
 				});
@@ -2783,6 +2845,7 @@ async function pInitCampaign ({session}) {
 			}
 			liveRefreshRetry.markFailed();
 			renderError(error);
+			settleTransferBalanceConfirmation({isLoaded: false});
 		} finally {
 			isRefreshing = false;
 			campaignContextRefreshClaim.settle({isApplied: isProjectionRefreshSuccessful});
@@ -2792,6 +2855,7 @@ async function pInitCampaign ({session}) {
 			} else if (isProjectionRefreshSuccessful && refreshTimer == null) {
 				flushDeferredMutationUi();
 			}
+			if (isProjectionRefreshSuccessful) settleTransferBalanceConfirmation({isLoaded: true});
 		}
 	};
 	const queueLiveRefresh = ({isCampaignContextRefresh = false} = {}) => {
@@ -2969,6 +3033,12 @@ function renderCampaignContext (context) {
 			: "Not published";
 	}
 	renderCampaignPolicySummary({context});
+}
+
+/** The public rules projection carries the DM peer-targeting switch only as a policy-summary row, present while Off. */
+function isCampaignPeerTargetingOff (rulesVersion) {
+	return (rulesVersion?.policySummary?.rules || [])
+		.some(rule => rule?.id === "peer-targeting.enabled" && rule.value === "Off");
 }
 
 function renderCampaignPolicySummary ({context}) {
@@ -3697,9 +3767,11 @@ async function pInitCampaignForms ({
 	};
 	const deferredMutationUi = [];
 	const deferMutationUi = ({form, fnApply}) => {
-		if (typeof fnApply !== "function") return;
-		deferredMutationUi.push({form, fnApply});
+		if (typeof fnApply !== "function") return null;
+		const entry = {form, fnApply};
+		deferredMutationUi.push(entry);
 		requestProjectionRefresh();
+		return entry;
 	};
 	const flushDeferredMutationUi = () => {
 		const deferred = deferredMutationUi.splice(0);
@@ -3710,6 +3782,38 @@ async function pInitCampaignForms ({
 			}
 			entry.fnApply();
 		}
+	};
+	// A committed transfer whose own balance refresh lost the projection fence is confirmed by the
+	// live refresh that replaces it. If that refresh fails, recovery must stay transfer-scoped
+	// whichever refresh won, rather than leaving only the shared-supplies error.
+	let pendingTransferBalanceConfirmation = null;
+	const awaitTransferBalanceConfirmation = ({form, successMessage, deferredEntry = null}) => {
+		pendingTransferBalanceConfirmation = {form, successMessage, deferredEntry};
+		requestProjectionRefresh();
+	};
+	const settleTransferBalanceConfirmation = ({isLoaded}) => {
+		const confirmation = pendingTransferBalanceConfirmation;
+		if (!confirmation) return;
+		const deferredIndex = deferredMutationUi.indexOf(confirmation.deferredEntry);
+		if (isLoaded) {
+			// A queued success UI still owns the confirmation until it is flushed.
+			if (deferredIndex < 0) pendingTransferBalanceConfirmation = null;
+			return;
+		}
+		pendingTransferBalanceConfirmation = null;
+		// The failure replaces the queued success UI so a later flush cannot clobber a new draft.
+		if (deferredIndex >= 0) deferredMutationUi.splice(deferredIndex, 1);
+		const {form, successMessage} = confirmation;
+		for (const type of CURRENCY_TYPES) {
+			const input = document.getElementById(`campaign-transfer-${type}`);
+			if (input) input.value = "0";
+			if (form?._hubProjectionTransferDraft?.currency) form._hubProjectionTransferDraft.currency[type] = "0";
+		}
+		setTransferRefreshFailure({
+			form,
+			message: `${successMessage} The latest balances could not be loaded.`,
+			pRetry: refresh => pRefreshTransferState({...refresh, fnIsCurrent: captureProjectionAuthorization()}),
+		});
 	};
 	const inviteForm = document.getElementById("campaign-invite-form");
 	const inviteOutput = document.getElementById("campaign-invite-output");
@@ -3725,6 +3829,7 @@ async function pInitCampaignForms ({
 		document.getElementById("campaign-rule-jumping").checked = !!activeRules.thelemar_jumping;
 		document.getElementById("campaign-rule-linguistics").checked = !!activeRules.thelemar_linguisticsBonus;
 		document.getElementById("campaign-rule-critical").checked = !!activeRules.thelemar_criticalRolls;
+		document.getElementById("campaign-rule-peer-targeting").checked = !isCampaignPeerTargetingOff(context.rulesVersion);
 	}
 	const rulesPolicyManagerPromise = isDm
 		? pInitCampaignRulesPolicySurface({
@@ -4429,6 +4534,7 @@ async function pInitCampaignForms ({
 			} catch (refreshError) {
 				if (!fnIsCurrent()) return;
 				if (campaignAuthorizationErrorHandler?.(refreshError)) return;
+				if (isSignOutCancellation(refreshError)) return;
 				setFormStatus({
 					formId,
 					message: `${statusMessage} Pending requests could not be refreshed; use Refresh to retry the read.`,
@@ -4665,7 +4771,15 @@ async function pInitCampaignForms ({
 		const fnIsCurrent = captureProjectionAuthorization();
 		const form = event.currentTarget;
 		const formId = "campaign-transfer-form";
+		if (form._hubProjectionControlStates) {
+			// The concealed draft may be replaced when the refresh lands, so never send it.
+			setFormStatus({formId, message: PROJECTION_REFRESH_STATUS});
+			const status = document.getElementById(`${formId}-status`);
+			if (status) status.dataset.hubProjectionRefreshNotice = "true";
+			return;
+		}
 		setFormStatus({formId});
+		pendingTransferBalanceConfirmation = null;
 		try {
 			const result = await pRunFormMutation({form,
 				fingerprint: getFormFingerprint(form),
@@ -4840,12 +4954,20 @@ async function pInitCampaignForms ({
 				setFormStatus({formId, message: successMessage});
 			};
 			if (!fnIsCurrent()) {
-				deferMutationUi({form, fnApply: applyTransferSuccessUi});
+				const deferredEntry = deferMutationUi({
+					form,
+					fnApply: () => {
+						if (pendingTransferBalanceConfirmation?.deferredEntry === deferredEntry) pendingTransferBalanceConfirmation = null;
+						applyTransferSuccessUi();
+					},
+				});
+				awaitTransferBalanceConfirmation({form, successMessage, deferredEntry});
 				return;
 			}
 			applyTransferSuccessUi();
 			try {
-				await pRefreshTransferState({fnIsCurrent});
+				const refreshResult = await pRefreshTransferState({fnIsCurrent});
+				if (refreshResult?.isFenced) awaitTransferBalanceConfirmation({form, successMessage});
 			} catch {
 				setTransferRefreshFailure({
 					form,
@@ -4980,6 +5102,8 @@ async function pInitCampaignForms ({
 						thelemar_linguisticsBonus: document.getElementById("campaign-rule-linguistics").checked,
 						thelemar_criticalRolls: document.getElementById("campaign-rule-critical").checked,
 					};
+					// Only Off is ever sent, so publishing with targeting On stays byte-identical for older servers.
+					if (!document.getElementById("campaign-rule-peer-targeting").checked) rules.peerTargeting = false;
 					const created = await api.pCreateRulesVersion({
 						campaignId,
 						rules,
@@ -5009,6 +5133,7 @@ async function pInitCampaignForms ({
 		refreshItemAwardControlState: () => itemAward.setTargets(targetCharacters),
 		pRefreshContextBoundControls,
 		flushDeferredMutationUi,
+		settleTransferBalanceConfirmation,
 		isConditionCatalogRetryNeeded: () => conditionCatalogState === "data_failed"
 			|| (
 				conditionCatalogState === "module_failed"
@@ -5042,6 +5167,8 @@ async function pInit () {
 	const loading = document.getElementById("hub-loading");
 	try {
 		const session = await api.pGetSession();
+		// A failed Sign out that reloaded this page left its message here; it only applies while still signed in.
+		const signOutFailureMessage = hubSignOut.consumeFailureMessage();
 		setHidden(loading, true);
 		if (!session.signedIn) {
 			// A signed-out session writes a clear tombstone for the stored record's account, so no
@@ -5056,7 +5183,14 @@ async function pInit () {
 		if (_pendingInviteToken) sessionStorage.setItem("hub-pending-invite", _pendingInviteToken);
 		sessionStorage.removeItem("hub-invite-retry");
 		setHidden(signedIn, false);
+		if (signOutFailureMessage) renderError(signOutFailureMessage);
 		document.getElementById("hub-logout")?.addEventListener("click", async () => {
+			// Fence every client in the document first: startup and background reads still in flight
+			// would otherwise race the revocation and fail as 401s on a session being ended on purpose.
+			if (!hubSignOut.begin()) return;
+			// The BFF closes this session's sockets on logout; a socket still open would report that as
+			// "session expired" (and a reconnect would be refused) on a sign-out the user asked for.
+			campaignRealtime?.suspend();
 			try {
 				// Clear the local selection first: a failed logout request must not leave campaign
 				// context active in this browser.
@@ -5064,7 +5198,18 @@ async function pInit () {
 				await api.pLogout();
 				window.location.assign("hub.html");
 			} catch (error) {
-				renderError(error);
+				const message = getErrorMessage(error);
+				// Startup cut short by this sign-out cannot run again in place (it wires listeners and the
+				// live socket as it goes), so the page reloads and shows the failure there.
+				const recovery = hubSignOut.fail({error, message});
+				if (recovery === "reload") return;
+				campaignRealtime?.resume()?.catch(() => {});
+				if (recovery === "reload-required") {
+					renderError(
+						"Sign out could not reach the Campaign Hub, so you are still signed in. This page did not finish loading; reload it once your connection returns.",
+						{actionLabel: "Reload page", fnAction: () => window.location.reload()},
+					);
+				} else renderError(error);
 			}
 		});
 		const view = document.body.dataset.hubView;
@@ -5072,9 +5217,9 @@ async function pInit () {
 			window.location.assign("hub.html");
 			return;
 		}
-		if (view === "campaign") await pInitCampaign({session});
-		else await pInitHubIndex({session});
+		await hubSignOut.pTrackStartup(view === "campaign" ? pInitCampaign({session}) : pInitHubIndex({session}));
 	} catch (error) {
+		if (isSignOutCancellation(error)) return;
 		setHidden(loading, true);
 		setCampaignConnectionStatus({
 			label: error instanceof HubApiError && error.code === "NETWORK_UNAVAILABLE"

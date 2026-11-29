@@ -44,6 +44,7 @@ const ERROR_MESSAGES = {
 };
 const TRANSFER_REFRESH_REQUIRED_MESSAGE = "The latest character and party stash balances could not be loaded. Retry the refresh before sending another transfer.";
 const TRANSFER_AUTHORITY_RECHECK_MESSAGE = "Transfer acknowledged. Rechecking current campaign authority and balances; no new decision has been sent.";
+const SHARE_AUTHORITY_PENDING_TITLE = "Rechecking sharing permissions...";
 
 let fallbackTokenId = 0;
 
@@ -241,6 +242,7 @@ export class CharacterSheetPartyInventory {
 		fnSaveCharacter,
 		fnIsCurrentCharacter,
 		fnGetRulesVersionId = () => null,
+		fnGetSelfServiceWithdrawPin = () => null,
 		fnRefreshCampaignContext = null,
 		fnGetCarryProfile = null,
 		fnProjectItemWeight = null,
@@ -255,6 +257,9 @@ export class CharacterSheetPartyInventory {
 		this._fnSaveCharacter = fnSaveCharacter;
 		this._fnIsCurrentCharacter = fnIsCurrentCharacter;
 		this._fnGetRulesVersionId = fnGetRulesVersionId;
+		// ADR 0021: the installed rules version id when the server advertises self-service withdrawals and the
+		// campaign's current policy enables them; null otherwise. Withdraw is offered only while this is set.
+		this._fnGetSelfServiceWithdrawPin = fnGetSelfServiceWithdrawPin;
 		this._fnRefreshCampaignContext = fnRefreshCampaignContext;
 		this._transferResolutionDrafts = new HubTransferResolutionDrafts({fnCreateKey: getOpaqueToken});
 		// Supplies the live carry profile so a transfer can be previewed against the same
@@ -405,6 +410,11 @@ export class CharacterSheetPartyInventory {
 				queueMicrotask(() => void this._pActivate(active));
 			}
 		}
+	}
+
+	/** Re-renders policy-gated controls (ADR 0021 Withdraw) after the host installs a new campaign context. */
+	onCampaignPolicyChanged () {
+		if (this._active?.isOwner && this._root) this._render();
 	}
 
 	detach () {
@@ -570,13 +580,22 @@ export class CharacterSheetPartyInventory {
 		return token;
 	}
 
-	_hasTransferAuthority () {
-		return !this._isAuthorityPending && (this._role === "player" || DM_ROLES.has(this._role));
+	_hasTransferRole () {
+		return this._role === "player" || DM_ROLES.has(this._role);
 	}
 
+	_hasTransferAuthority () {
+		return !this._isAuthorityPending && this._hasTransferRole();
+	}
+
+	/**
+	 * Item-row Share buttons live in the sheet's own inventory list, outside `_render()`. A role without
+	 * transfer authority removes them; a pending authority recheck keeps them in place but disabled, so a
+	 * click during the recheck waits for the button instead of being silently swallowed by `_beginDraft`.
+	 */
 	_decorateCharacterInventory () {
 		if (!this._active?.isOwner) return;
-		if (!this._hasTransferAuthority()) {
+		if (!this._hasTransferRole()) {
 			document.querySelectorAll("#charsheet-inventory-list .charsheet__item-party-move, #charsheet-inventory-list .charsheet__item-party-note")
 				.forEach(element => element.remove());
 			return;
@@ -606,11 +625,13 @@ export class CharacterSheetPartyInventory {
 				actions.append(button);
 			}
 			button.dataset.token = token;
-			button.disabled = maxQuantity < 1 || !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting;
+			button.disabled = maxQuantity < 1 || !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting
+				|| this._isAuthorityPending;
 			button.setAttribute("aria-label", maxQuantity
 				? `Share ${getEntryName(entry)} with the party`
 				: `${getEntryName(entry)} cannot be shared: ${blockers.join(", ")}`);
-			button.title = blockerText || `Move this stack to the party stash or pass it to another campaign character`;
+			button.title = blockerText
+				|| (this._isAuthorityPending ? SHARE_AUTHORITY_PENDING_TITLE : "Move this stack to the party stash or pass it to another campaign character");
 
 			const existingNote = row.querySelector(".charsheet__item-party-note");
 			if (!blockerText) existingNote?.remove();
@@ -633,7 +654,7 @@ export class CharacterSheetPartyInventory {
 		this._beginDraft({...source, returnToken: button.dataset.token});
 	}
 
-	_beginDraft ({kind, entryId = null, returnToken = null}) {
+	_beginDraft ({kind, entryId = null, returnToken = null, isWithdraw = false}) {
 		if (!this._isCurrent() || !this._active?.isOwner) return false;
 		if (this._needsAuthoritativeRefresh) {
 			this._error = TRANSFER_REFRESH_REQUIRED_MESSAGE;
@@ -650,8 +671,10 @@ export class CharacterSheetPartyInventory {
 			this._render();
 			return false;
 		}
+		if (isWithdraw && (kind !== "party_inventory" || !this._getSelfServiceWithdrawPin())) return false;
 		this._draft = {
 			kind,
+			isWithdraw: !!isWithdraw,
 			entryId,
 			entryFingerprint: entry ? JSON.stringify(entry.item) : null,
 			quantity: 1,
@@ -695,16 +718,24 @@ export class CharacterSheetPartyInventory {
 		this._draft.cancellationCommandId = getOpaqueToken();
 	}
 
+	_getSelfServiceWithdrawPin () {
+		if (this._role !== "player") return null;
+		const pin = this._fnGetSelfServiceWithdrawPin?.();
+		return typeof pin === "string" && pin ? pin : null;
+	}
+
 	_getDraftIntent () {
-		return this._draft.kind === "party_inventory" ? "request"
+		return this._draft.kind === "party_inventory" ? (this._draft.isWithdraw ? "withdraw" : "request")
 			: this._draft.destinationKind === "character" ? "pass" : "deposit";
 	}
 
 	_setDraftIntent (intent) {
 		if (!this._canEditDraft(this._draft, this._active) || intent === this._getDraftIntent()) return false;
-		if (!["deposit", "request", "pass"].includes(intent)) return false;
+		if (!["deposit", "request", "withdraw", "pass"].includes(intent)) return false;
+		if (intent === "withdraw" && !this._getSelfServiceWithdrawPin()) return false;
 		Object.assign(this._draft, {
-			kind: intent === "request" ? "party_inventory" : "character",
+			kind: ["request", "withdraw"].includes(intent) ? "party_inventory" : "character",
+			isWithdraw: intent === "withdraw",
 			destinationKind: intent === "deposit" ? "party_inventory" : "character",
 			recipientId: null,
 			entryId: null,
@@ -743,7 +774,10 @@ export class CharacterSheetPartyInventory {
 		const emptyError = !draft.entryId && !CURRENCY_TYPES.some(type => currency[type] > 0)
 			? "Choose an eligible item or enter at least one coin."
 			: null;
-		return {error: itemError || currencyError || emptyError, currency};
+		const withdrawError = draft.isWithdraw && !draft.proposalRequest && !this._getSelfServiceWithdrawPin()
+			? "Self-service withdrawals are not enabled for this campaign right now. Cancel and send a request for DM approval instead; nothing has moved."
+			: null;
+		return {error: withdrawError || itemError || currencyError || emptyError, currency};
 	}
 
 	_getContainer (kind) {
@@ -880,6 +914,7 @@ export class CharacterSheetPartyInventory {
 		this._incomingTransfers = [];
 		this._incomingError = "Rechecking incoming transfer visibility...";
 		this._render();
+		if (this._root) this._decorateCharacterInventory();
 		this._scheduleRefresh({party: true});
 	}
 
@@ -1623,6 +1658,26 @@ export class CharacterSheetPartyInventory {
 				focus?.scrollIntoView({block: "center"});
 			});
 			contents.append(requestCurrency);
+			if (this._getSelfServiceWithdrawPin()) {
+				const withdrawCurrency = createElement("button", {
+					className: "ve-btn ve-btn-xs ve-btn-primary",
+					text: "Withdraw currency",
+					attrs: {
+						type: "button",
+						disabled: !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting,
+						title: "Take coins from the party stash now; this campaign allows self-service withdrawals",
+						"data-party-inventory-focus": "stash-withdraw-currency",
+					},
+				});
+				withdrawCurrency.addEventListener("click", () => {
+					if (!this._isCurrent(active)) return;
+					if (!this._beginDraft({kind: "party_inventory", isWithdraw: true})) return;
+					const focus = this._root?.querySelector("[data-party-inventory-focus=\"currency-cp\"]");
+					focus?.focus({preventScroll: true});
+					focus?.scrollIntoView({block: "center"});
+				});
+				contents.append(withdrawCurrency);
+			}
 		}
 
 		if (!this._partyInventory.inventory.length) {
@@ -1691,6 +1746,26 @@ export class CharacterSheetPartyInventory {
 			if (this._isCurrent(active)) this._beginDraft({kind: "party_inventory", entryId: entry.id, returnToken: token});
 		});
 		row.append(button);
+		if (!isDm && this._getSelfServiceWithdrawPin()) {
+			const withdraw = createElement("button", {
+				className: "ve-btn ve-btn-xs ve-btn-primary",
+				text: "Withdraw",
+				attrs: {
+					type: "button",
+					disabled: maxQuantity < 1 || !!this._draft || this._needsAuthoritativeRefresh || this._isSubmitting,
+					"aria-label": maxQuantity
+						? `Withdraw ${getEntryName(entry)} to this character now without DM approval`
+						: `${getEntryName(entry)} cannot move: ${blockers.join(", ")}`,
+					title: getBlockerText({blockers, maxQuantity})
+						|| "Take this stack now; this campaign allows self-service withdrawals and the table sees what you took",
+					"data-party-inventory-focus": `stash-withdraw-${token}`,
+				},
+			});
+			withdraw.addEventListener("click", () => {
+				if (this._isCurrent(active)) this._beginDraft({kind: "party_inventory", entryId: entry.id, returnToken: token, isWithdraw: true});
+			});
+			row.append(withdraw);
+		}
 		const blockerText = getBlockerText({blockers, maxQuantity});
 		if (blockerText) row.append(createElement("span", {className: "charsheet__party-inventory-row-note", text: blockerText}));
 		return row;
@@ -1813,7 +1888,10 @@ export class CharacterSheetPartyInventory {
 		});
 		for (const [value, text] of [
 			["deposit", "Deposit — this character → party stash"],
-			["request", this._role === "player" ? "Request — party stash → this character" : "Move — party stash → this character"],
+			["request", this._role === "player" ? "Request — party stash → this character (DM approves)" : "Move — party stash → this character"],
+			...(this._getSelfServiceWithdrawPin() || draft.isWithdraw
+				? [["withdraw", "Withdraw — party stash → this character now (no approval)"]]
+				: []),
 			["pass", "Pass — this character → another character"],
 		]) intent.append(createElement("option", {text, attrs: {value}}));
 		intent.value = this._getDraftIntent();
@@ -2225,7 +2303,9 @@ export class CharacterSheetPartyInventory {
 			})}${draft.needsStatusCheck ? " Check the latest status and balances before another decision." : ""}`
 			: draft.proposalRequest
 				? `Destination: ${destination}. This exact transfer was sent; its outcome is not confirmed. Retry the same command or refresh its status, not a new transfer.`
-				: validation.error || `${contents} will move from ${draft.kind === "party_inventory" ? "the party stash" : "this character"} to ${destination}.${approvalText ? ` ${approvalText}` : " This move applies immediately under your current authority."}`;
+				: validation.error || `${contents} will move from ${draft.kind === "party_inventory" ? "the party stash" : "this character"} to ${destination}.${approvalText ? ` ${approvalText}`
+					: draft.isWithdraw ? " It leaves the party stash now under this campaign's withdrawal policy; the table sees who withdrew what."
+						: " This move applies immediately under your current authority."}`;
 		const submit = composer.querySelector("button[type='submit']");
 		const isDraftEditable = this._isDraftEditable();
 		const isProposalFrozen = !!this._draft.proposalRequest && !this._draft.transfer;
@@ -2237,9 +2317,10 @@ export class CharacterSheetPartyInventory {
 			&& !this._draft.pendingResolution
 			&& !pendingAcceptance;
 		if (!isSent && !validation.error && !isAuthorityRefreshRequired && !this._isAuthorityPending) {
-			submit.textContent = this._isPlayerStashRequest() ? "Send request"
-				: this._shouldAutoResolve() ? "Move now"
-					: this._getDraftIntent() === "deposit" ? "Deposit" : "Pass";
+			submit.textContent = this._draft.isWithdraw ? "Withdraw now"
+				: this._isPlayerStashRequest() ? "Send request"
+					: this._shouldAutoResolve() ? "Move now"
+						: this._getDraftIntent() === "deposit" ? "Deposit" : "Pass";
 		}
 		submit.disabled = this._isSubmitting
 			|| (!isSent && !!validation.error)
@@ -2269,12 +2350,13 @@ export class CharacterSheetPartyInventory {
 	}
 
 	_isPlayerStashRequest () {
-		return this._draft?.kind === "party_inventory" && this._role === "player";
+		return this._draft?.kind === "party_inventory" && this._role === "player" && !this._draft.isWithdraw;
 	}
 
 	_shouldAutoResolve () {
 		if (!this._draft) return false;
 		if (this._draft.proposalRequest?.isAutoResolved != null) return this._draft.proposalRequest.isAutoResolved;
+		if (this._draft.isWithdraw) return true;
 		if (DM_ROLES.has(this._role)) return true;
 		if (this._draft.kind === "party_inventory" || this._draft.destinationKind === "party_inventory") return false;
 		return this._recipients.some(recipient => recipient.id === this._draft.recipientId && recipient.isOwned);
@@ -2629,11 +2711,12 @@ export class CharacterSheetPartyInventory {
 						this._error = "Reconnect before sending a transfer. This draft has not been sent.";
 						return false;
 					}
-					const rulesVersionId = isRulesPinnedProposal
+					const pinnedRulesVersionId = isRulesPinnedProposal
 						? this._freshProposalRulesVersionId !== undefined
 							? this._freshProposalRulesVersionId
 							: this._fnGetRulesVersionId()
 						: undefined;
+					const rulesVersionId = draft.isWithdraw ? this._getSelfServiceWithdrawPin() : pinnedRulesVersionId;
 					if (isRulesPinnedProposal) this._freshProposalRulesVersionId = undefined;
 					const targetId = getPartyInventoryTransferTargetId({
 						sourceKind: draft.kind,
@@ -2654,6 +2737,8 @@ export class CharacterSheetPartyInventory {
 								.filter(([, amount]) => amount > 0)),
 						},
 						...(rulesVersionId === undefined ? {} : {rulesVersionId}),
+						// ADR 0021: the explicit intent is frozen with the pin into this exact command.
+						...(draft.isWithdraw ? {intent: "withdraw"} : {}),
 						idempotencyKey: draft.commandId,
 						isAutoResolved: isAutoResolve,
 					};

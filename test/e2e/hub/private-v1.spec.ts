@@ -153,6 +153,7 @@ test("private V1 multi-user lifecycle through the real stack", async ({browser})
 			itemName: "Longsword",
 			quantity: 1,
 			currency: {cp: 3, sp: 2, ep: 1, gp: 3, pp: 1},
+			isPostConnectRefreshHeld: true,
 		});
 		await dm.acceptFirstPendingTransfer({
 			campaignId,

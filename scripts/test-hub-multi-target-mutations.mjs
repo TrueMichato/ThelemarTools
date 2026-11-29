@@ -263,6 +263,30 @@ const MUTATIONS = [
 		test: "test/jest/hub/HubMultiTargetLockOrder.test.js",
 		pattern: "locks retained-history campaigns",
 	},
+	{
+		name: "dm-peer-targeting-off-context-capability-kept",
+		file: "server/src/memory-hub-store.js",
+		from: "&& this._isMultiTargetOperationsEnabled(campaignId)\n\t\t\t\t\t\t&& isRulesVersionPeerTargetingEnabled(rules),",
+		to: "&& this._isMultiTargetOperationsEnabled(campaignId),",
+		test: "test/jest/hub/HubPeerTargetingPolicy.test.js",
+		pattern: "treats a legacy policy without the setting as On",
+	},
+	{
+		name: "dm-peer-targeting-off-singular-proposal-admitted",
+		file: "server/src/memory-hub-store.js",
+		from: "\t\t\t|| !this._isCampaignPeerTargetingPolicyEnabled(campaignId)\n\t\t)) throw",
+		to: "\t\t)) throw",
+		test: "test/jest/hub/HubPeerTargetingPolicy.test.js",
+		pattern: "Cure Wounds .* rejects new targeting while Off",
+	},
+	{
+		name: "dm-peer-targeting-off-multi-target-proposal-admitted",
+		file: "server/src/memory-hub-store.js",
+		from: "if (!this._isMultiTargetOperationsEnabled(campaignId) || !this._isCampaignPeerTargetingPolicyEnabled(campaignId)) {",
+		to: "if (!this._isMultiTargetOperationsEnabled(campaignId)) {",
+		test: "test/jest/hub/HubPeerTargetingPolicy.test.js",
+		pattern: "Mass Healing Word .* rejects new targeting while Off",
+	},
 ];
 
 async function copyTree (root) {
