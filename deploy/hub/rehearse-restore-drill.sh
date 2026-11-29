@@ -5,12 +5,13 @@
 #   DRILL_OPERATOR=<name> deploy/hub/rehearse-restore-drill.sh
 #   REHEARSAL_BREAK=<mode> DRILL_OPERATOR=<name> deploy/hub/rehearse-restore-drill.sh   (red-first: must STOP)
 #
-# It builds a throwaway "production" from the real r14b release source (4883bde, previous release r13 f5ea711):
+# It builds a throwaway "production" from the real r15.2 release source (d60b1a9, previous release r15 0978db2):
 # release BFF/static/operations images, a compose-labelled PostgreSQL 17.6 with the real migrations, role grants
 # and one platform operator, a release-shaped state.tsv, a real encrypted nightly from backup-encrypted.mjs, and
 # the release BFF serving /api/metrics, with HUB_CAMPAIGN_RULES_POLICY_ENABLED=true in env.hub so each leg's
-# /api/meta proves the drill runs r14b with the switch on and the r13 rollback leg with it off. A throwaway pin commit (a detached worktree of this checkout's HEAD plus
-# one registry target pinning those image IDs and the preserved r13 pair; never on a branch, never pushed) then runs, unchanged:
+# /api/meta proves the drill runs r15.2 and the r15 rollback leg both with the switch on (r15's compose.hub.yml passes it
+# through, unlike r13's). A throwaway pin commit (a detached worktree of this checkout's HEAD plus
+# one registry target pinning those image IDs and the preserved r15 pair; never on a branch, never pushed) then runs, unchanged:
 #   recovery-driver.sh build + verify (real never-deployed driver image and provenance);
 #   restore-drill.sh preflight, import, validate, baseline-before, harness, rollback, baseline-after, cleanup,
 #   finalize, monitor (the only simulated step is `playwright-passed`: the Mac Playwright run is not executed);
@@ -29,7 +30,7 @@
 #   skip-baseline-after   omit baseline-after, then try to finalize
 #   tamper-evidence       edit the finalized evidence, then try to record it
 #   tamper-rebound        edit the evidence and re-bind the private summary to it, then record (finalizer must refuse)
-# REHEARSAL_PLAYWRIGHT=1 runs the three runbook Playwright specs for real (from the r14b source, through this
+# REHEARSAL_PLAYWRIGHT=1 runs the three runbook Playwright specs for real (from the r15.2 source, through this
 # checkout's node_modules, straight at the loopback edge) instead of simulating `playwright-passed`.
 # Optional: REHEARSAL_EDGE_PORT (default 18443), REHEARSAL_MW_PORT (default 15439), HUB_NPM_REGISTRY (npm registry
 # for the release BFF/static builds; default: npm_config_registry, then `npm config get registry`).
@@ -41,10 +42,10 @@ readonly SCRIPT_DIR
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 readonly REPO
 
-readonly R14B_TAG=hub-staging-2026-11-28-r14b
-readonly R14B_SHA=4883bde0a79fa3afa72a386f9df0136d87643923
-readonly R13_TAG=hub-staging-2026-11-27-r13
-readonly R13_SHA=f5ea711ab1a6645090e6bb431e785ce95d1475f5
+readonly R15_2_TAG=hub-staging-2026-11-29-r15.2
+readonly R15_2_SHA=d60b1a9a03d71c47306c06934e8e9d501ea92006
+readonly R15_TAG=hub-staging-2026-11-28-r15
+readonly R15_SHA=0978db25405fc26512ec5b785cd6a5bd5e5a5e61
 readonly PG_IMAGE_REF=postgres:17.6-bookworm
 readonly EDGE_IMAGE_REF=caddy:2.8.4-alpine
 readonly MONITOR_LIMIT=3024000
@@ -87,8 +88,8 @@ for port in "$EDGE_PORT" "$MW_PORT"; do
 done
 docker image inspect "$PG_IMAGE_REF" >/dev/null 2>&1 || docker pull -q "$PG_IMAGE_REF" >/dev/null
 docker image inspect "$EDGE_IMAGE_REF" >/dev/null 2>&1 || docker pull -q "$EDGE_IMAGE_REF" >/dev/null
-git -C "$REPO" cat-file -e "$R14B_SHA^{commit}" && git -C "$REPO" cat-file -e "$R13_SHA^{commit}" \
-	|| die "release commits $R14B_SHA / $R13_SHA are not in this repository"
+git -C "$REPO" cat-file -e "$R15_2_SHA^{commit}" && git -C "$REPO" cat-file -e "$R15_SHA^{commit}" \
+	|| die "release commits $R15_2_SHA / $R15_SHA are not in this repository"
 
 # Nothing inherited may redirect the drill tooling at real paths or pre-supply pins.
 unset RELEASE_ID RELEASE_STATE EVIDENCE_DIR DRILL_ROOT DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID \
@@ -102,7 +103,7 @@ readonly PREFIX WORK
 mkdir -p "$WORK/tmp"
 chmod 700 "$WORK"
 export TMPDIR="$WORK/tmp"
-STATE="$WORK/state"; BACKUPS="$WORK/backups"; HUBROOT="$WORK/r14b"; PRIORWT="$WORK/r13"; SRC="$WORK/pin"
+STATE="$WORK/state"; BACKUPS="$WORK/backups"; HUBROOT="$WORK/r15-2"; PRIORWT="$WORK/r15"; SRC="$WORK/pin"
 ENVF="$WORK/env.hub"; LOGS="$WORK/logs"
 CP="$PREFIX-hub"; PRIV_NET="${CP}_hub-private"; EGRESS_NET="${CP}_hub-egress"; PG_VOL="${CP}_hub-postgres"
 DB_CT="$CP-db-1"; BFF_CT="$CP-bff-1"
@@ -217,25 +218,25 @@ finish_red () { # the break must leave no credit behind
 # ------------------------------------------------------------------------------------------ worktrees
 say "rehearsal $PREFIX (work $WORK)"
 ( umask 022
-	git -C "$REPO" worktree add -q --detach "$HUBROOT" "$R14B_SHA"
-	git -C "$REPO" worktree add -q --detach "$PRIORWT" "$R13_SHA"
+	git -C "$REPO" worktree add -q --detach "$HUBROOT" "$R15_2_SHA"
+	git -C "$REPO" worktree add -q --detach "$PRIORWT" "$R15_SHA"
 	git -C "$REPO" worktree add -q --detach "$SRC" HEAD )
-ok "worktrees: r14b $R14B_SHA (production checkout/HUB_ROOT), r13 $R13_SHA, pin base $(git -C "$SRC" rev-parse HEAD)"
+ok "worktrees: r15.2 $R15_2_SHA (production checkout/HUB_ROOT), r15 $R15_SHA, pin base $(git -C "$SRC" rev-parse HEAD)"
 
 # ------------------------------------------------------------------------------------- release images
-say "building the r14b release images and the preserved r13 BFF/static from their release sources"
-build_image "$PREFIX-bff:release" "$HUBROOT" server/Dockerfile "VCS_REF=$R14B_SHA" "VERSION=$TAG" "NPM_REGISTRY=$NPM_REGISTRY"
+say "building the r15.2 release images and the preserved r15 BFF/static from their release sources"
+build_image "$PREFIX-bff:release" "$HUBROOT" server/Dockerfile "VCS_REF=$R15_2_SHA" "VERSION=$TAG" "NPM_REGISTRY=$NPM_REGISTRY"
 build_image "$PREFIX-static:release" "$HUBROOT" deploy/hub/static.Dockerfile "NPM_REGISTRY=$NPM_REGISTRY"
-build_image "$PREFIX-ops:release" "$HUBROOT" server/ops.Dockerfile "VCS_REF=$R14B_SHA" "VERSION=$TAG"
-build_image "$PREFIX-bff:prior" "$PRIORWT" server/Dockerfile "VCS_REF=$R13_SHA" "VERSION=$R13_TAG-$PREFIX" "NPM_REGISTRY=$NPM_REGISTRY"
+build_image "$PREFIX-ops:release" "$HUBROOT" server/ops.Dockerfile "VCS_REF=$R15_2_SHA" "VERSION=$TAG"
+build_image "$PREFIX-bff:prior" "$PRIORWT" server/Dockerfile "VCS_REF=$R15_SHA" "VERSION=$R15_TAG-$PREFIX" "NPM_REGISTRY=$NPM_REGISTRY"
 build_image "$PREFIX-static:prior" "$PRIORWT" deploy/hub/static.Dockerfile "NPM_REGISTRY=$NPM_REGISTRY"
 BFF_ID="$(image_id "$PREFIX-bff:release")"; STATIC_ID="$(image_id "$PREFIX-static:release")"
 OPS_ID="$(image_id "$PREFIX-ops:release")"
 PRIOR_BFF="$(image_id "$PREFIX-bff:prior")"; PRIOR_STATIC="$(image_id "$PREFIX-static:prior")"
 
 # --------------------------------------------------------------------------------- throwaway pin commit
-say "pin commit: registry target $TAG (r14b source, ledger and migrations; local image pins; local prior r13 pins)"
-python3 - "$SRC/server/src/restore-drill-targets.json" "$TAG" "$LABEL_NAME" "$R14B_TAG" "$BFF_ID" "$STATIC_ID" \
+say "pin commit: registry target $TAG (r15.2 source, ledger and migrations; local image pins; local prior r15 pins)"
+python3 - "$SRC/server/src/restore-drill-targets.json" "$TAG" "$LABEL_NAME" "$R15_2_TAG" "$BFF_ID" "$STATIC_ID" \
 	"$PRIOR_BFF" "$PRIOR_STATIC" <<'PY'
 import json, sys
 path, tag, label, base_tag, bff, static, prior_bff, prior_static = sys.argv[1:]
@@ -244,7 +245,7 @@ with open(path, encoding="utf-8") as handle:
 base = next(t for t in registry["targets"] if t["releaseTag"] == base_tag)
 target = json.loads(json.dumps(base))
 target.update({"releaseTag": tag, "label": label, "bffImageId": bff, "staticImageId": static})
-# The copied r13 pins name host-only images; pin the locally built preserved r13 pair instead.
+# The copied r15 pins (once reviewed) name host-only images; pin the locally built preserved r15 pair instead.
 target["previousRelease"].update({"bffImageId": prior_bff, "staticImageId": prior_static})
 registry["targets"].append(target)
 with open(path, "w", encoding="utf-8") as handle:
@@ -357,15 +358,15 @@ ok "archive $(basename "$ARCHIVE") mode $(stat -f '%Lp' "$ARCHIVE" 2>/dev/null |
 RELEASE_DIR="$STATE/releases/$(date -u +%Y%m%dT%H%M%SZ)-$TAG-$$"
 mkdir -p "$RELEASE_DIR"; chmod 700 "$STATE/releases" "$RELEASE_DIR"
 ( umask 077; {
-	printf 'status\tsucceeded\ndry_run\tfalse\nrequested_tag\t%s\ntarget_sha\t%s\n' "$TAG" "$R14B_SHA"
+	printf 'status\tsucceeded\ndry_run\tfalse\nrequested_tag\t%s\ntarget_sha\t%s\n' "$TAG" "$R15_2_SHA"
 	printf 'candidate_image_0\t%s\ncandidate_image_1\t%s\ncandidate_image_2\t%s\n' "$BFF_ID" "$BFF_ID" "$BFF_ID"
 	printf 'candidate_image_3\t%s\ncandidate_image_4\t%s\n' "$STATIC_ID" "$OPS_ID"
 	printf 'deployed_bff_image_id\t%s\ndeployed_static_image_id\t%s\n' "$BFF_ID" "$STATIC_ID"
-	printf 'previous_sha\t%s\nprevious_images_preserved\ttrue\n' "$R13_SHA"
+	printf 'previous_sha\t%s\nprevious_images_preserved\ttrue\n' "$R15_SHA"
 	printf 'previous_image_2_id\t%s\nprevious_image_3_id\t%s\n' "$PRIOR_BFF" "$PRIOR_STATIC"
 	printf 'previous_image_2_preservation_ref\t%s\nprevious_image_3_preservation_ref\t%s\n' "$PREFIX-bff:prior" "$PREFIX-static:prior"
 } >"$RELEASE_DIR/state.tsv" )
-ok "release state $(basename "$RELEASE_DIR")/state.tsv (0600; release.sh's preserved-image record for r13)"
+ok "release state $(basename "$RELEASE_DIR")/state.tsv (0600; release.sh's preserved-image record for r15)"
 
 # ----------------------------------------------------------------------------------- drill environment
 export HUB_ROOT="$HUBROOT" HUB_ENV_FILE="$ENVF" BACKUP_DIR="$BACKUPS" STATE_ROOT="$STATE"
@@ -427,8 +428,8 @@ expect_line validate "BFF /api/meta: campaign.rules_policy.v1 advertised (switch
 phase baseline-before || die "baseline-before failed"
 phase harness || die "harness failed"
 if [ "${REHEARSAL_PLAYWRIGHT:-0}" = 1 ]; then
-	# The three runbook specs from the r14b source, straight at the loopback edge (no tunnel needed locally).
-	say "REAL: Playwright specs from $R14B_SHA against https://localhost:$EDGE_PORT"
+	# The three runbook specs from the r15.2 source, straight at the loopback edge (no tunnel needed locally).
+	say "REAL: Playwright specs from $R15_2_SHA against https://localhost:$EDGE_PORT"
 	[ -e "$HUBROOT/node_modules" ] || ln -s "$REPO/node_modules" "$HUBROOT/node_modules"
 	pw_rc=0
 	( cd "$HUBROOT" && HUB_TEST_AUTH_SECRET="$(cat "$STATE/restore-drill/$DRILL_ID/test-auth.secret")" \
@@ -442,7 +443,8 @@ else
 	phase playwright-passed || die "playwright-passed failed"
 fi
 phase rollback || die "rollback failed"
-expect_line rollback "prior r13 BFF /api/meta: campaign.rules_policy.v1 not advertised (switch false, as in production)"
+# r15's compose.hub.yml passes the switch through, so the rollback leg runs it as env.hub sets it (true), like r15.2.
+expect_line rollback "prior r15 BFF /api/meta: campaign.rules_policy.v1 advertised (switch true, as in production)"
 expect_line rollback "BFF (return) /api/meta: campaign.rules_policy.v1 advertised (switch true, as in production)"
 if [ "$BREAK" != skip-baseline-after ]; then phase baseline-after || die "baseline-after failed"
 else say "BREAK skip-baseline-after: baseline-after deliberately not run"; fi

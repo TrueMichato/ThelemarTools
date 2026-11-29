@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"defaultTarget": "hub-staging-2026-11-28-r14b",
+	"defaultTarget": "hub-staging-2026-11-29-r15.2",
 	"legacyTarget": "hub-staging-2026-10-12-r11f",
 	"targets": [
 		{
@@ -55,6 +55,24 @@
 				"releaseSourceSha": "f5ea711ab1a6645090e6bb431e785ce95d1475f5",
 				"bffImageId": "sha256:8075a4811abb7fac8f239815205990cc93262c8f3823c6d0df1b5643cc790794",
 				"staticImageId": "sha256:909ad7b472e8f25c3a63804b96178212175744319d497103869f3d6b9d8079ef"
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-29-r15.2",
+			"label": "r15.2",
+			"releaseSourceSha": "d60b1a9a03d71c47306c06934e8e9d501ea92006",
+			"protocolVersion": 6,
+			"requiredMigrationVersion": "0014",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"],
+			"migrationLedgerSha256": "a601320884c4e777782f296e05882281f8340a2efe63cd3d31f6f71b50d2f618",
+			"bffImageId": null,
+			"staticImageId": null,
+			"previousRelease": {
+				"releaseTag": "hub-staging-2026-11-28-r15",
+				"label": "r15",
+				"releaseSourceSha": "0978db25405fc26512ec5b785cd6a5bd5e5a5e61",
+				"bffImageId": null,
+				"staticImageId": null
 			}
 		}
 	]
