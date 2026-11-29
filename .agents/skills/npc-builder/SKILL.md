@@ -1,25 +1,14 @@
 ---
 name: npc-builder
 description: >-
-  Build strong, level-appropriate D&D 5e NPCs (or player-style characters used as
-  NPCs) as importable 5etools character-sheet JSON, making all the build choices —
-  spells, feats, ASIs, subclass options, combat methods, specialties — strong and
-  giving each a varied, power-appropriate magic-item loadout. Use this skill
-  WHENEVER the user wants to create, build, spawn, stat out, or generate one or more
-  characters to drop into their game as NPCs / villains / enemies for this
-  5etools/TGTT repo — e.g. "make me a L17 wizard NPC", "build a Goliath barbarian
-  tank with the Gae Bolg", "spawn a party of three optimized L12 heroes", "stat these
-  bandits as actual level 8 fighters, not monster blocks", "a homebrew Daemonologist
-  wizard I can import into the character sheet" — especially when they name
-  class/subclass/level, a role (controller/tank/DPS/support/leader), signature magic
-  items, TGTT homebrew, or divine favor, or want an importable/exported character.
-  Do NOT use it for tasks ABOUT the tooling rather than building a character: fixing
-  or explaining character-sheet or spawn-engine code (charactersheet-*.js), authoring
-  or validating spell/item/monster data or schemas, writing a bestiary monster stat
-  block, designing a single new magic item, DM-screen panels, Playwright/e2e tests,
-  or advising on the user's own real player character's level-up. This skill produces
-  a new, importable NPC build — reach for it whenever that's the goal, even if the
-  user doesn't say "NPC" or "spawn" outright.
+  Build strong, level-appropriate D&D 5e NPCs or player-style characters used
+  as NPCs, as importable 5etools character-sheet JSON. Use whenever the user
+  wants to create, build, spawn, stat out, or generate characters for the
+  5etools/TGTT repo, especially when they specify class, subclass, level,
+  role, signature magic items, homebrew, divine favor, or an import/export
+  requirement. Do not use for character-sheet or spawn-engine tooling work,
+  data/schema authoring, monster stat blocks, single magic items, DM screens,
+  Playwright tests, or a user's own player-character level-up.
 ---
 
 # NPC Builder

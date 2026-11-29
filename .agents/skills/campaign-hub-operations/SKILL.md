@@ -9,12 +9,18 @@ This skill protects an irreplaceable reused, Hub-only Oracle host. Default to re
 identity, and fail-closed stops. A working-looking ad hoc command is not an acceptable release or recovery
 procedure.
 
+"Irreplaceable" is literal, not rhetorical: 317 provisioning attempts over more than 24 hours failed to obtain
+Always Free A1 capacity, so this instance was repurposed from a retired Foundry host and very likely cannot be
+replaced if it is lost. [Host history and operator experience](./references/host-history-and-operator-experience.md)
+explains that, and how to write procedures the operator can actually follow.
+
 ## Start here
 
 Read the reference matching the task:
 
 | Work | Reference |
 |---|---|
+| Why the host cannot be rebuilt, writing runbooks and operator scripts, plan/evidence discipline | [Host history and operator experience](./references/host-history-and-operator-experience.md) |
 | Oracle host, Hub service isolation, exact tag promotion, release automation, rollback decision | [Oracle safety and release](./references/oracle-safety-and-release.md) |
 | Migrations, roles, backups, isolated restore | [Recovery, migrations and roles](./references/recovery-migrations-and-roles.md) |
 | Timers, monitoring, lifecycle/incident recovery, staging/game-day gates, runbook routing and evidence | [Evidence and runbooks](./references/evidence-and-runbooks.md) |
@@ -88,11 +94,29 @@ target, command, expected effect, stop conditions, and recovery path before aski
 
 ## Current baseline distinctions
 
-At skill creation baseline `a60020e2e106a1dacdd222769a80a5c199803030`, Oracle records
-`hub-staging-2026-09-01` at `8f181712453e048f62abe53b14200886fa965c21`. Newer implementation is merged but
-not promoted. V1-G1 host-operations proof and V1-G2 physical game day remain external gates.
+Treat every SHA and tag below as dated history, not as current state. Establish the real deployed identity from
+the host and the current records before any operation.
 
-Reverify this before every operation. Do not quote historical CI/test totals as proof for a new tag.
+At skill creation baseline `a60020e2e106a1dacdd222769a80a5c199803030`, Oracle recorded `hub-staging-2026-09-01`
+at `8f181712453e048f62abe53b14200886fa965c21`. Since then V1-G1 host-operations proof was completed, a later
+`hub-staging-2026-09-10-r7` release was promoted, and V1-G2 — the physical one-DM/two-player game day — was run
+and returned **NO-GO** with twenty findings, followed by a remediation wave. Whether the gate has since been
+re-run, and what is deployed today, must come from the host and `docs/hub/roadmap.md`, not from this paragraph.
+
+Latest repository record (the credited 2026-11-29 restore drill `20261129T134005Z-838f35`, not live host
+evidence): annotated `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` is deployed
+with protocol 6 and migrations `0001`–`0014`, and `hub-staging-2026-11-28-r15` at
+`0978db25405fc26512ec5b785cd6a5bd5e5a5e61` is its preserved previous release. `hub-staging-2026-11-29-r15.1` was
+tagged but never deployed. Mass Healing Word multi-target operation is enabled for one campaign through the
+exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist. No migration beyond `0014` is on this line.
+The recorded private-launch verdict remains NO-GO.
+
+Beware two staleness traps that have misled agents here: a local branch can lag its remote tip by an entire wave
+of merged work, and a working tree can lag its own branch ref so that files present in the branch are missing
+from disk. Confirm `git rev-parse HEAD`, the remote tip, and a clean `git status` before reasoning about what is
+built, let alone what is deployed.
+
+Reverify all of this before every operation. Do not quote historical CI/test totals as proof for a new tag.
 
 ## Routing
 

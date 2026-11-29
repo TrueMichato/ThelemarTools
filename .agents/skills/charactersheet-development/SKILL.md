@@ -1,6 +1,12 @@
 ---
 name: charactersheet-development
-description: "Develop, debug, test, and extend the 5etools Character Sheet system (js/charactersheet/, test/jest/charactersheet/). Covers class/subclass feature calculations, toggle abilities and active states, combat mechanics, spell slot management, character builder, level-up wizard, quick build, inventory/attunement, NPC export, rest mechanics, save/load migrations, XPHB 2024 parity, the favorites system (star/unstar across tabs, orphan resolution), the Apply Buff modal for non-casters (buffpicker helpers), TGTT lore skills (flat per-skill bonus variant rule), and the unified conditional-modifier pipeline (text-parsed + registry sub-typed encodings, pre-roll picker, skipConditionalPrompt setting). Includes TGTT/Thelemar homebrew integration. Use for understanding module interactions, resolving state management issues, reviewing active refactors (LevelUp to ClassUtils extraction, state modularization), or any task mentioning character sheet, charsheet, feature calculations, toggle abilities, active states, spell slots, combat tracker, rest mechanics, favorites, buff modal, lore skills, conditional modifiers, or D&D class/subclass implementation."
+description: >-
+  Develop, debug, test, and extend the 5etools Character Sheet system in
+  js/charactersheet/ and test/jest/charactersheet/. Use for character-sheet
+  state, class/subclass feature calculations, toggles and active states,
+  combat, spell slots, builder and level-up flows, inventory/attunement,
+  NPC export, rests, migrations, favorites, buff modal, lore skills,
+  conditional modifiers, XPHB parity, or TGTT/Thelemar homebrew integration.
 ---
 
 # Character Sheet Development

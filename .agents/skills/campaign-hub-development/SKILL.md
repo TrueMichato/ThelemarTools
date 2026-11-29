@@ -21,8 +21,29 @@ which is where your review attention is worth most. Then load only the reference
 | Exact-command replay, participant recovery, multi-target consent, reconnect/adoption, spell/resource admission | [Semantic and reconnect review](./references/semantic-and-reconnect-review.md) |
 | Character Sheet, DM Screen, context, rules/content, operations, inventory, targeting | [Integrations and product scope](./references/integrations-and-product-scope.md) |
 | Test selection, parity proof, mutation testing, E2E, docs and review | [Testing and review](./references/testing-and-review.md) |
-| Parallel lanes, shared hotspots, ADR/migration numbering, review loops, CI gates, integration | [Delivery and coordination](./references/delivery-and-coordination.md) |
+| Coordinator/worker split, model cost, context hygiene, parallel lanes, review and integration | [Delivery and coordination](./references/delivery-and-coordination.md) |
 | Hub pages, `js/hub` modules, page/performance contracts, sharing legibility, styling | [Hub browser surfaces](./references/hub-browser-surfaces.md) |
+
+## Cost-aware ownership before broad work
+
+For a multi-step Hub program, keep the coordinator focused on scope, dependencies, user decisions, integration,
+meaningful review and operator guidance. Use authorized, bounded workers for substantive implementation,
+isolated reproductions and test execution; do not keep the whole wave in the coordinator and delegate only
+the final review. Handle a small few-call edit or one continuous investigation directly rather than spawning
+agents for appearances.
+
+Before dispatch, check existing lanes and workspace permissions. Choose the lowest-cost suitable worker model
+allowed by the user's settings; a child can inherit the expensive parent model, so verify its actual selection.
+Do not override model/workspace restrictions or silently create worktrees. If permission or a model choice is
+needed, resolve it once for the bounded lane. Use stronger reasoning where authority/concurrency risk warrants
+it, not automatically for mechanical work.
+
+Give each worker one outcome, exact source/workspace and owned files, relevant contract references, permitted
+actions, evidence to return and a stopping condition. Pass a concise verified brief, not the full conversation.
+Keep raw logs in artifacts, read the failure-bearing excerpts, and retain a compact current checkpoint.
+Serialize heavy gates, reuse verified exact-candidate evidence for its actual scope, and preserve required
+independent review/publication gates. Cost control never permits weaker assertions, smaller workloads or
+invented PASS results. The linked coordination reference contains the dispatch and evidence policy.
 
 ## Where time is actually lost
 
