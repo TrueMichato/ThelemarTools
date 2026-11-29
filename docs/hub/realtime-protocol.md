@@ -209,11 +209,16 @@ fail closed whenever the campaign advertises multi-target authority or its perma
 shows that a multi-target proposal was accepted. Ordinary 90-day workflow cleanup cannot reopen an older
 protocol lane.
 
-Direct `named_modifier.*`, `effect_group.*` and `hp.temp_grant` v2 operations require protocol 7. A protocol-6 socket keeps all prior lanes, but when
+Direct `named_modifier.*`, `effect_group.*`, `hp.temp_grant` and r18 counter-pack (`hp.temp_set`, `inspiration.set`,
+`exhaustion.adjust`, `resource.*`, `pact_slot.*`, `hit_dice.*`, `death_save.set`) v2 operations require protocol 7. A protocol-6 socket keeps all prior lanes, but when
 an authorized event is a v2 named-modifier operation the server sends
 `{type:"protocol_update_required",protocolVersion:"7"}` and closes the socket; it never silently drops the
 operation envelope and advances replay coverage. Authorization-scoped HTTP history/document reads and owner
 PATCHes use the corresponding update-required fence for changed and accepted-no-op operations.
+A protocol-7 Sheet that receives a delivered version-2 kind it does not recognize fails closed. It does not
+refetch: the owner routing marks it unsupported, the operation is `rejected` with `OPERATION_INVALID`, nothing is
+adopted, saving is paused, and the owner sees "A campaign effect could not be applied (Unsupported semantic
+operation.)". Non-owner Sheets ignore it.
 For the live named-modifier v2 path only, the server checks the current session, active campaign membership/role,
 and active target again after asynchronous redaction. PostgreSQL holds shared locks in account, session, campaign,
 membership, then character order through the synchronous socket send, preventing a concurrent role change,

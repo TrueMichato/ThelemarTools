@@ -151,6 +151,53 @@ immutability, atomic removal, owner notice, privacy and replay rules as diseases
   one-off DM grant exists), Inspiring Leader as a peer action, timers and durations, a caster-ends-concentration operation, native-buff deduplication, and a Sheet badge/collapse UI
   for grouped modifiers.
 
+## Counter pack (r18)
+
+The r18 counter pack (GD-FIND-010 backend) appends ten DM-direct version-2 kinds to
+`SEMANTIC_MODIFIER_OPERATION_KINDS`, after `hp.temp_grant` and in this order. Every kind is a direct DM/co-DM
+action against one active target. It is applied immediately with an owner notice and no consent step, and it
+writes no data marker; like `hp.temp_grant`, the protocol-7 fence recognizes it from persisted v2 history. Each
+argument shape is exact (no extra keys, strict integers in the shared normalizer) and is frozen by its own
+`semantic_operations_version_contract_check` branch in migration 0016.
+
+| Kind | Arguments | Semantics |
+|---|---|---|
+| `hp.temp_set` | `{amount}` integer 0–200 | Sets temporary hit points to exactly `amount`; `0` clears them. Unlike `hp.temp_grant` there is no keep-larger rule. |
+| `inspiration.set` | `{value}` boolean | Sets `inspiration`. |
+| `exhaustion.adjust` | `{delta}` integer −10–10, not 0 | Adds `delta`, clamped to `[0, cap]`. Current exhaustion that is not an integer in `0..cap` is `409 OPERATION_STATE_INVALID`. |
+| `resource.spend` / `resource.restore` | `{binding: {kind, id}, amount}`; `kind` is `feature_use` or `item_charge`, `id` 1–200 characters, `amount` integer 1–100 | Uses the source-cost binding identity: `feature_use` names a resource id and keeps the feature `uses` and linked innate-spell mirrors in step, and `item_charge` names an inventory entry id (`chargesCurrent ?? charges`). Spending more than is current is `409 RESOURCE_INSUFFICIENT`. A restore clamps to the maximum. A missing, ambiguous, stale-mirror or chargeless binding is one bounded `409 OPERATION_STATE_INVALID` ("The resource is unavailable."), which does not say which predicate failed. |
+| `pact_slot.spend` / `pact_slot.restore` | `{amount}` integer 1–4 | Operates on `spellcasting.pactSlots.current` with `spell_slot` semantics: an insufficient spend fails, and a restore clamps to the maximum. |
+| `hit_dice.spend` / `hit_dice.restore` | `{die}` `d6`/`d8`/`d10`/`d12`, `{amount}` integer 1–20 | Operates on `hitDice.<die>.current`; an insufficient spend fails, and a restore clamps. **Spending hit dice never heals.** It is a counter change only: hit points are untouched, and healing remains the player's own rest action. |
+| `death_save.set` | `{successes, failures}` integers 0–3 | Sets both tallies and keeps any other `deathSaves` fields. |
+
+A value that is already at its target, such as a restore at the maximum or a clamped exhaustion change, is an
+accepted no-op (`changed:false`) with an "already…/unchanged" owner notice. Owner notices name only the DM's
+arguments, never binding ids or the resulting hidden values. A protocol-7 Sheet with unsaved edits rebases
+each kind onto its local draft:
+
+- deltas, spends and restores apply to the local values;
+- sets overwrite;
+- if the local apply fails, the existing live-conflict path takes over.
+
+**Dark admission.** BFF `/actions` admission is gated by the server option `isDmTypedActionsEnabled`. In
+`server/src/index.js` it is enabled only when `HUB_DM_TYPED_ACTIONS_ENABLED=true`, and it is off by default. The
+capability `character.dm_typed_actions.v1` (`HUB_CAPABILITY_DM_TYPED_ACTIONS`) is advertised in `/api/meta` and
+session capabilities only when that option is on.
+
+While the option is off, every counter kind is rejected before any role, CSRF, protocol or store check with the
+same `400 INVALID_REQUEST` an unknown kind receives, and nothing is written. The stores accept the kinds when
+called directly, so r19 can ship the DM controls by enabling the option, with no SQL change and no protocol bump.
+The migration requirement stays 0016 and the protocol stays 7. While enabled, the BFF also re-runs the strict
+normalizer on the raw body, so schema coercion cannot turn `"true"` or `"5"` into an accepted value.
+
+**Exhaustion cap (depends on D4-EXHAUSTION).** The pure applier reads the cap from the document's own
+`settings.exhaustionRules` through `getExhaustionCapForSettings`. That function uses
+`normalizeExhaustionRulesSetting` from `hub-campaign-rules.js`, which maps `standard` to `2014` and an unknown
+value to the 2014/2024 cap. Thelemar gives 10; anything else, including the Sheet's `"2024"` default, gives 6.
+This mirrors the Sheet's `getMaxExhaustion`. The campaign rules overlay is not persisted into the document, so a
+campaign whose Thelemar exhaustion rule exists only in the overlay gets cap 6 on the server and cap 10 on the
+overlaid Sheet. The D4-EXHAUSTION lane owns that rule-gate alignment; this slice does not change it.
+
 ## Protocol and read compatibility
 
 The capability is `character.named_modifier_actions.v2`; v2 submissions require Hub protocol 7. Protocol 6
@@ -185,7 +232,7 @@ previousAppCompatible approval, migration-role review, and rollback/operator app
 ## Schema and compatibility
 
 Migration `0016_named_modifier_semantic_operations.sql` replaces the v1-only semantic-operation version check
-with a constraint that admits v1 unchanged or only valid applied direct named-modifier, effect-group and temporary hit-point v2 rows. It does not edit
+with a constraint that admits v1 unchanged or only valid applied direct named-modifier, effect-group, temporary hit-point and r18 counter-pack v2 rows, each with its exact argument shape. It does not edit
 an applied migration, relabel v2 records as v1, or change peer/multi-target records. The migration is additive
 at the schema-contract level but is marked `previousAppCompatible: false`: no exact predecessor binary/history
 readback or runtime-role compatibility evidence has established rollback safety for persisted v2 rows.
