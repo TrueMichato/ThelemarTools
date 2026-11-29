@@ -7,6 +7,17 @@ import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
 import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
 import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
+import {CRIT_ROLL_CLASS, getCritAdjustment} from "../rules/rules-critical-rolls.js";
+import {
+	LINGUISTICS_AUTO_SOURCE,
+	LINGUISTICS_BONUS_LABEL,
+	LINGUISTICS_SETTING_KEY,
+	LINGUISTICS_SKILL_ABILITY,
+	LINGUISTICS_SKILL_KEY,
+	LINGUISTICS_SKILL_NAME,
+	getLinguisticsBonus,
+	isLinguisticsAutoSkill,
+} from "../rules/rules-linguistics.js";
 import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
@@ -4957,7 +4968,7 @@ class CharacterSheetState {
 			// Proficiencies
 			saveProficiencies: [], // ["str", "con"]
 			skillProficiencies: {}, // {athletics: 1, stealth: 2} (1 = prof, 2 = expertise)
-			customSkills: [], // [{name, ability, isLoreSkill?, bonus?}] - user-added custom skills (lore skills are flagged with isLoreSkill:true and store a flat `bonus`)
+			customSkills: [], // [{name, ability, isLoreSkill?, bonus?, autoSource?}] - user-added custom skills (lore skills are flagged with isLoreSkill:true and store a flat `bonus`; rule-created rows carry `autoSource`, e.g. "tgtt-linguistics")
 			skillAbilityOverrides: {}, // {<normalizedSkillKey>: <ability>} - persistent per-skill ability pins (Feature C); lore skills excluded
 			armorProficiencies: [],
 			weaponProficiencies: [],
@@ -5876,6 +5887,9 @@ class CharacterSheetState {
 		// Migrate legacy Lore Mastery–granted custom skills to the new lore-skill subtype
 		this._migrateLoreSkills();
 
+		// Tag the legacy auto-created TGTT Linguistics row and move it to WIS
+		this._migrateLinguisticsAutoSkill();
+
 		// Migrate: promote origin (race/background) choices out of the level-1 entry into the base node
 		this._migrateBaseChoices();
 
@@ -6227,125 +6241,18 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Migrate spell data to ensure concentration and ritual flags are set correctly.
-	 * Older saves may have these as false because they were stored from raw spell data
-	 * that uses duration[].concentration instead of a top-level concentration property.
+	 * Load-time repair of stored spell/cantrip/innate entries. Concentration and ritual flags
+	 * come only from the catalog via `_sweepEnrichStoredSpells` (edition-exact, so saves an
+	 * older name-list migration wrongly flagged are repaired). Entries without a trusted
+	 * catalog match, or with no catalog injected, keep their stored flags. Also relocates
+	 * misfiled cantrips and dedups. Idempotent.
 	 */
 	_migrateSpells () {
 		// B1 (a): enrich lean stored spell/cantrip/innate entries from the catalog FIRST, so
 		// missing school/casting metadata is filled and a null-level cantrip misfiled in
 		// spellsKnown gains `level: 0` before the misfiled-cantrip relocation below runs.
+		// This is also the sole source of concentration/ritual flags.
 		this._sweepEnrichStoredSpells();
-
-		// Known concentration spells (common ones)
-		const knownConcentrationSpells = new Set([
-			"bless", "bane", "detect magic", "detect evil and good", "detect thoughts",
-			"shield of faith", "protection from evil and good", "hunter's mark", "hex",
-			"hold person", "invisibility", "levitate", "spider climb", "fly", "haste",
-			"slow", "hypnotic pattern", "major image", "conjure animals", "conjure elemental",
-			"dominate person", "hold monster", "wall of force", "true seeing", "eyebite",
-			"flesh to stone", "globe of invulnerability", "sunbeam", "reverse gravity",
-			"dominate monster", "sunburst", "alter self", "barkskin", "blur", "call lightning",
-			"calm emotions", "cloud of daggers", "crown of madness", "darkness", "darkvision",
-			"dust devil", "enlarge/reduce", "enthrall", "flaming sphere", "gust of wind",
-			"heat metal", "hold person", "magic weapon", "moonbeam", "phantasmal force",
-			"prayer of healing", "protection from poison", "ray of enfeeblement", "see invisibility",
-			"silence", "spiritual weapon", "suggestion", "warding bond", "web", "zone of truth",
-			"animate dead", "beacon of hope", "bestow curse", "blink", "clairvoyance",
-			"conjure barrage", "crusader's mantle", "daylight", "elemental weapon", "fear",
-			"feign death", "gaseous form", "hunger of hadar", "leomund's tiny hut",
-			"lightning bolt", "mass healing word", "meld into stone", "protection from energy",
-			"sleet storm", "speak with dead", "spirit guardians", "stinking cloud",
-			"vampiric touch", "water breathing", "water walk", "wind wall",
-			"arcane eye", "banishment", "black tentacles", "blight", "compulsion",
-			"confusion", "conjure minor elementals", "conjure woodland beings",
-			"control water", "death ward", "dimension door", "divination",
-			"dominate beast", "fabricate", "fire shield", "freedom of movement",
-			"giant insect", "greater invisibility", "guardian of faith", "hallucinatory terrain",
-			"ice storm", "locate creature", "mordenkainen's faithful hound",
-			"mordenkainen's private sanctum", "otiluke's resilient sphere", "phantasmal killer",
-			"polymorph", "staggering smite", "stone shape", "stoneskin", "wall of fire",
-			"animate objects", "antilife shell", "awaken", "bigby's hand",
-			"cloudkill", "commune", "commune with nature", "cone of cold",
-			"conjure elemental", "contact other plane", "contagion", "creation",
-			"dispel evil and good", "dream", "geas", "greater restoration",
-			"hallow", "hold monster", "insect plague", "legend lore",
-			"mass cure wounds", "mislead", "modify memory", "passwall",
-			"planar binding", "raise dead", "rary's telepathic bond", "reincarnate",
-			"scrying", "seeming", "skill empowerment", "swift quiver",
-			"telekinesis", "teleportation circle", "transmute rock", "tree stride",
-			"wall of stone", "witch bolt", "wrathful smite", "compelled duel",
-			"ensnaring strike", "searing smite", "thunderous smite", "branding smite",
-			"warding bond", "blinding smite", "elemental weapon", "crusader's mantle",
-			"aura of vitality", "aura of purity", "staggering smite", "banishing smite",
-			"destructive wave", "holy weapon", "circle of power", "guardian of nature",
-		]);
-
-		const knownRitualSpells = new Set([
-			"alarm", "comprehend languages", "detect magic", "detect poison and disease",
-			"find familiar", "identify", "illusory script", "purify food and drink",
-			"speak with animals", "tensers floating disk", "unseen servant", "augury",
-			"beast sense", "gentle repose", "locate animals or plants", "magic mouth",
-			"silence", "skywrite", "feign death", "leomund's tiny hut", "meld into stone",
-			"phantom steed", "speak with dead", "water breathing", "water walk",
-			"commune", "commune with nature", "contact other plane", "rary's telepathic bond",
-			"divination", "forbiddance", "drawmij's instant summons",
-		]);
-
-		let migratedCount = 0;
-
-		// Check spells
-		if (this._data.spellcasting?.spellsKnown?.length) {
-			this._data.spellcasting.spellsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				if (!spell.concentration && knownConcentrationSpells.has(spellNameLower)) {
-					spell.concentration = true;
-					migratedCount++;
-				}
-
-				if (!spell.ritual && knownRitualSpells.has(spellNameLower)) {
-					spell.ritual = true;
-					migratedCount++;
-				}
-			});
-		}
-
-		// Check cantrips (some concentration cantrips exist - only XPHB versions)
-		// Note: Blade Ward in PHB 2014 does NOT require concentration (1 round duration)
-		// Only XPHB 2024 version requires concentration. The migration now only applies
-		// to spells from XPHB source to avoid incorrectly marking 2014 spells.
-		const concentrationCantrips2024 = {
-			"true strike": [Parser.SRC_XPHB],
-			"blade ward": [Parser.SRC_XPHB],
-		};
-		if (this._data.spellcasting?.cantripsKnown?.length) {
-			this._data.spellcasting.cantripsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				const validSources = concentrationCantrips2024[spellNameLower];
-				if (!spell.concentration && validSources && validSources.includes(spell.source)) {
-					spell.concentration = true;
-					migratedCount++;
-				}
-			});
-		}
-
-		// Cleanup: Remove incorrectly-set concentration from non-XPHB versions of spells
-		// This fixes characters that were migrated before the source check was added
-		let cleanedCount = 0;
-		const nonConcentrationBySource = {
-			"blade ward": [Parser.SRC_PHB], // PHB 2014 Blade Ward is NOT concentration
-			"true strike": [Parser.SRC_PHB], // PHB 2014 True Strike is NOT concentration
-		};
-		if (this._data.spellcasting?.cantripsKnown?.length) {
-			this._data.spellcasting.cantripsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				const nonConcSources = nonConcentrationBySource[spellNameLower];
-				if (spell.concentration && nonConcSources && nonConcSources.includes(spell.source)) {
-					spell.concentration = false;
-					cleanedCount++;
-				}
-			});
-		}
 
 		// Migrate cantrips incorrectly stored in spellsKnown (level 0 or level 1 with feat source)
 		// This fixes a bug where feat-granted cantrips (e.g. Telekinetic → Mage Hand) were stored
@@ -6474,6 +6381,34 @@ class CharacterSheetState {
 			// Ensure proficiency entry exists so the skill renders correctly
 			this._data.skillProficiencies[key] = this._data.skillProficiencies[key] || 1;
 		});
+	}
+
+	/**
+	 * Tag the TGTT Linguistics row older code auto-created as `{name: "Linguistics", ability: "int"}`
+	 * (untagged, so the rule could not tell it from a user row) and move it to WIS, the skill's
+	 * ability. A user ability pin in `skillAbilityOverrides` is left alone and still wins.
+	 *
+	 * Older code created that row only while the PERSONAL `thelemar_linguisticsBonus` setting was
+	 * on and removed it when the setting was switched off, so an untagged INT row on a save whose
+	 * stored personal setting is off was made by the user: it stays untagged (never hidden) and
+	 * keeps its INT ability. The stored personal value is read beneath any campaign overlay — the
+	 * question is where the row came from, not whether the rule applies now.
+	 * Idempotent — a tagged row is skipped.
+	 */
+	_migrateLinguisticsAutoSkill () {
+		if (!this._data.customSkills?.length) return;
+		if (!this._getStoredPersonalSetting("thelemar_linguisticsBonus")) return;
+		const legacy = this._data.customSkills.find(skill =>
+			skill
+			&& !skill.isLoreSkill
+			&& !skill.autoSource
+			&& typeof skill.name === "string"
+			&& skill.name.trim().toLowerCase() === LINGUISTICS_SKILL_KEY
+			&& skill.ability === "int",
+		);
+		if (!legacy) return;
+		legacy.ability = LINGUISTICS_SKILL_ABILITY;
+		legacy.autoSource = LINGUISTICS_AUTO_SOURCE;
 	}
 
 	/**
@@ -10818,12 +10753,14 @@ class CharacterSheetState {
 	 *
 	 * @param {string} id one of {@link ZERO_HP_INTERVENTIONS}' ids.
 	 * @param {object} [opts]
-	 * @param {number} [opts.roll] the raw d20 (the save modifier is added for you).
-	 * @param {number} [opts.total] a pre-computed save total, overriding `roll`.
+	 * @param {number} [opts.roll] the raw d20 (the save modifier and the TGTT Critical Rolls
+	 *   adjustment are added for you).
+	 * @param {number} [opts.total] a pre-computed save total, overriding `roll`. It is taken as
+	 *   final: a caller that rolls its own die must already have applied the crit adjustment.
 	 * @param {string|null} [opts.damageType] refine the damage type if it was unstated.
 	 * @param {boolean} [opts.isCritical] refine the critical flag if it was unstated.
-	 * @returns {object|null} `{applied, success, dc, roll, total, hp, usesRemaining}` or null
-	 *   when there is nothing to resolve / the feature does not apply.
+	 * @returns {object|null} `{applied, success, dc, roll, saveModifier, critAdjustment, total, hp, usesRemaining}`
+	 *   or null when there is nothing to resolve / the feature does not apply.
 	 */
 	applyZeroHpIntervention (id, {roll = null, total = null, damageType, isCritical} = {}) {
 		const pending = this._data._pendingZeroHpIntervention;
@@ -10844,7 +10781,16 @@ class CharacterSheetState {
 
 		let d20 = roll;
 		if (total == null && d20 == null) d20 = RollerUtil.randomise(20);
-		const saveTotal = total != null ? Math.floor(total) : (Math.floor(d20) + info.saveModifier);
+		// The intervention is a saving throw, so TGTT Critical Rolls governs it (ADR 0024).
+		// Rite Revival has no save; its die decides nothing.
+		const critAdjustment = total == null && def.saveAbility
+			? getCritAdjustment({
+				keptFace: Math.floor(d20),
+				rollClass: CRIT_ROLL_CLASS.save,
+				isRuleActive: this.isTgttSubruleEffective("thelemar_criticalRolls"),
+			})
+			: 0;
+		const saveTotal = total != null ? Math.floor(total) : (Math.floor(d20) + info.saveModifier + critAdjustment);
 		const success = def.saveAbility ? saveTotal >= info.dc : true;
 
 		if (success) {
@@ -10870,6 +10816,8 @@ class CharacterSheetState {
 			dc: info.dc,
 			saveAbility: def.saveAbility,
 			roll: d20,
+			saveModifier: info.saveModifier,
+			critAdjustment,
 			total: saveTotal,
 			hp: this._data.hp.current,
 			usesRemaining: this.getZeroHpInterventions({damage: 0}).find(i => i.id === id)?.usesRemaining ?? 0,
@@ -11845,11 +11793,10 @@ class CharacterSheetState {
 			}
 		});
 
-		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
-			const languages = this._data.languages || [];
-			const languageBonus = languages.filter(lang => lang.toLowerCase() !== "common").length;
-			if (languageBonus) out.push({name: "Linguistics (languages known)", value: languageBonus});
+		// Thelemar rules: Linguistics gets +1 for each distinct language known (except Common)
+		if (skill === LINGUISTICS_SKILL_KEY) {
+			const languageBonus = this.getLinguisticsLanguageBonus();
+			if (languageBonus) out.push({name: LINGUISTICS_BONUS_LABEL, value: languageBonus});
 		}
 
 		// Fury of the Wise (Ferocious Bond, 3rd): Intimidation checks gain the
@@ -11909,11 +11856,8 @@ class CharacterSheetState {
 		// Also check active state effects for skill bonuses
 		total += this.getSkillBonusFromStates(skill, this.getSkillAbility(skill));
 
-		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
-			const languages = this._data.languages || [];
-			total += languages.filter(lang => lang.toLowerCase() !== "common").length;
-		}
+		// Thelemar rules: Linguistics gets +1 for each distinct language known (except Common)
+		if (skill === LINGUISTICS_SKILL_KEY) total += this.getLinguisticsLanguageBonus();
 
 		return total;
 	}
@@ -11942,18 +11886,54 @@ class CharacterSheetState {
 	}
 
 	/**
+	 * The TGTT Linguistics bonus from known languages (shared rule: `js/rules/rules-linguistics.js`).
+	 * `getSettings()` already carries any campaign overlay, so the gate is the effective one.
+	 */
+	getLinguisticsLanguageBonus () {
+		return getLinguisticsBonus({languages: this._data.languages, settings: this.getSettings()});
+	}
+
+	/**
+	 * Whether a custom-skill row is hidden from the skills list and pickers. Only the row the
+	 * TGTT Linguistics rule auto-created is ever hidden, and only while the rule is not in
+	 * effect; it stays in the save so its proficiency and ability pin survive off → on.
+	 */
+	isCustomSkillHidden (skill) {
+		return isLinguisticsAutoSkill(skill) && !this.isTgttSubruleEffective(LINGUISTICS_SETTING_KEY);
+	}
+
+	/** Custom skills to show and roll; see {@link isCustomSkillHidden}. */
+	getVisibleCustomSkills () {
+		return this.getCustomSkills().filter(skill => !this.isCustomSkillHidden(skill));
+	}
+
+	/**
+	 * Create the WIS-based, origin-tagged Linguistics row while the (effective) TGTT Linguistics
+	 * rule is on and no Linguistics custom skill exists yet. Never removes anything.
+	 * @returns {boolean} Whether a row was added.
+	 */
+	ensureLinguisticsAutoSkill () {
+		if (!this.isTgttSubruleEffective(LINGUISTICS_SETTING_KEY)) return false;
+		return this.addCustomSkill(LINGUISTICS_SKILL_NAME, LINGUISTICS_SKILL_ABILITY, {autoSource: LINGUISTICS_AUTO_SOURCE});
+	}
+
+	/**
 	 * Add a custom skill
 	 * @param {string} name - The skill name
 	 * @param {string} ability - The associated ability (str, dex, con, int, wis, cha)
-	 * @param {{derivedSkill?: {source:string, mode?:string, delta?:number}}} [opts]
+	 * @param {{derivedSkill?: {source:string, mode?:string, delta?:number}, autoSource?: string}} [opts]
+	 *   `autoSource` tags a row created by a rule rather than by the user.
 	 */
-	addCustomSkill (name, ability, {derivedSkill} = {}) {
+	addCustomSkill (name, ability, {derivedSkill, autoSource} = {}) {
 		const key = name.toLowerCase().replace(/\s+/g, "");
-		// Don't add if already exists
-		if (this._data.customSkills.some(s => s.name.toLowerCase().replace(/\s+/g, "") === key)) {
-			return false;
+		const existingIdx = this._data.customSkills.findIndex(s => s.name.toLowerCase().replace(/\s+/g, "") === key);
+		if (existingIdx >= 0) {
+			// A user adding a skill that only exists as a hidden rule-created row takes it over as
+			// their own; proficiency and pin are keyed by name, so they carry across untouched.
+			if (autoSource || !this.isCustomSkillHidden(this._data.customSkills[existingIdx])) return false;
 		}
-		this._data.customSkills.push({name, ability});
+		const [adopted] = existingIdx >= 0 ? this._data.customSkills.splice(existingIdx, 1) : [];
+		this._data.customSkills.push(autoSource ? {name, ability, autoSource} : {name, ability});
 		if (derivedSkill) {
 			const sourceFeatureId = `customSkill:${key}`;
 			const modifierId = this.addNamedModifier({
@@ -11967,6 +11947,7 @@ class CharacterSheetState {
 			});
 			if (!modifierId) {
 				this._data.customSkills.pop();
+				if (adopted) this._data.customSkills.splice(existingIdx, 0, adopted);
 				return false;
 			}
 		}
@@ -37983,6 +37964,20 @@ class CharacterSheetState {
 	/** Setting keys the active campaign rules overlay governs; empty in local mode. */
 	getCampaignManagedSettingKeys () {
 		return Object.keys(this._campaignSettingsOverlay || {});
+	}
+
+	/**
+	 * The owner's own stored value for a setting, beneath any campaign overlay — the value
+	 * `toJson()` persists. `undefined` when the owner never stored the key.
+	 * @param {string} key
+	 * @returns {*}
+	 */
+	_getStoredPersonalSetting (key) {
+		if (this._campaignSettingsOverlay && this._campaignSettingsBase && Object.hasOwn(this._campaignSettingsBase, key)) {
+			const base = this._campaignSettingsBase[key];
+			return base?.isPresent ? base.value : undefined;
+		}
+		return this._data.settings?.[key];
 	}
 
 	/**
@@ -71278,6 +71273,8 @@ class CharacterSheetState {
 		// Handle attack roll
 		if (parsed.attack) {
 			const attackBonus = caster.getSpellAttackBonus();
+			// Excluded crit-roll class (`CRIT_ROLL_CLASS.attack`, ADR 0024): a natural 20 always
+			// hits and a natural 1 always misses, so TGTT Critical Rolls adds no ±5.
 			const roll = options.attackRoll || (Math.floor(Math.random() * 20) + 1);
 			result.attackResult = {
 				roll: roll,

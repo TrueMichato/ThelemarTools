@@ -360,7 +360,7 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		applicability: {editions: ["2014", "2024"], scope: "campaign"},
 		title: "Linguistics bonus",
 		summary: "Use the established Thelemar Linguistics bonus setting.",
-		details: "The Character Sheet already reads this setting. Server-side character enforcement is not included.",
+		details: "The Character Sheet already reads this setting, and Hub peer projections derive Linguistics under the campaign value. Server-side character enforcement is not included.",
 		lifecycle: "implemented_advisory",
 		supportLabel: "Advisory",
 		isSelectable: true,

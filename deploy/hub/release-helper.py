@@ -60,6 +60,115 @@ NAMED_MODIFIER_RECOVERY_WORKFLOWS = (
 	"protocol6ClientFence",
 )
 NAMED_MODIFIER_KIND_PATTERN = r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*"
+# Fallback B's protocol-6 contract is frozen; protocol 7 binds whatever the fallback source tree declares instead.
+PROTOCOL_6_SOURCE_TEMPLATE_CONTRACTS = [
+	{
+		"sourceEntity": {"type": "spell", "uid": "cure wounds|phb", "version": "phb-2014-v1"},
+		"effectTemplateId": "spell.cure-wounds.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+	{
+		"sourceEntity": {"type": "spell", "uid": "cure wounds|xphb", "version": "xphb-2024-v1"},
+		"effectTemplateId": "spell.cure-wounds.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+	{
+		"sourceEntity": {"type": "spell", "uid": "healing word|phb", "version": "phb-2014-v1"},
+		"effectTemplateId": "spell.healing-word.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+	{
+		"sourceEntity": {"type": "spell", "uid": "healing word|xphb", "version": "xphb-2024-v1"},
+		"effectTemplateId": "spell.healing-word.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+	{
+		"sourceEntity": {"type": "spell", "uid": "mass healing word|phb", "version": "phb-2014-v1"},
+		"effectTemplateId": "spell.mass-healing-word.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 3, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 6},
+		"allowTargetNoOp": True,
+	},
+	{
+		"sourceEntity": {"type": "spell", "uid": "mass healing word|xphb", "version": "xphb-2024-v1"},
+		"effectTemplateId": "spell.mass-healing-word.heal",
+		"choice": {"kind": "spellSlot", "minimumLevel": 3, "maximumLevel": 9},
+		"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
+		"targetCount": {"minimum": 1, "maximum": 6},
+		"allowTargetNoOp": True,
+	},
+	{
+		"sourceEntity": {"type": "ability", "uid": "lay on hands|xphb", "version": "xphb-2024-v1"},
+		"effectTemplateId": "ability.lay-on-hands.heal",
+		"choice": {"kind": "integerAmount", "minimum": 1, "maximum": 100},
+		"sourceCost": {
+			"version": 1,
+			"component": {
+				"kind": "feature_use",
+				"resourceId": "exact-persisted-resource",
+				"featureRef": {"uid": "lay on hands|xphb"},
+				"amount": "choice.amount",
+			},
+		},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+	{
+		"sourceEntity": {"type": "ability", "uid": "lay on hands|xphb", "version": "xphb-2024-v1"},
+		"effectTemplateId": "ability.lay-on-hands.heal",
+		"choice": {"kind": "integerAmount", "minimum": 1, "maximum": 100},
+		"sourceCost": {
+			"version": 1,
+			"component": {
+				"kind": "feature_use",
+				"resourceId": "exact-persisted-resource",
+				"featureRef": {"uid": "lay on hands|paladin|xphb|1"},
+				"amount": "choice.amount",
+			},
+		},
+		"targetCount": {"minimum": 1, "maximum": 1},
+	},
+]
+PROTOCOL_6_EFFECT_TEMPLATE_IDS = (
+	"spell.cure-wounds.heal",
+	"spell.healing-word.heal",
+	"spell.mass-healing-word.heal",
+	"ability.lay-on-hands.heal",
+)
+FALLBACK_TEMPLATE_CONTRACTS_PATH = "server/src/recovery-fallback-template-contracts.json"
+FALLBACK_TEMPLATE_CONTRACTS_KEYS = frozenset({"contractVersion", "sourceTemplateContracts", "effectTemplateIds"})
+CAMPAIGN_RULES_PATH = "js/hub/hub-campaign-rules.js"
+CAMPAIGN_RULES_CATALOG_2 = 2
+CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting"
+RULES_POLICY_HISTORY_KEYS = frozenset({
+	"catalogVersions", "catalog2Rules", "legacyPeerTargetingKey", "workflows", "switchStatesQualified",
+})
+RULES_POLICY_RECOVERY_WORKFLOWS = frozenset({
+	"activeCatalog2Context",
+	"historicalCatalog2Read",
+	"stashWithdrawReplay",
+	"peerTargetingOffEnforced",
+})
+QUALIFIED_SWITCH_KEYS = frozenset({"rulesPolicy", "stashSelfServiceWithdraw"})
+# Fallback C is qualified with the rules policy on and the stash self-service switch both off and on — nothing
+# narrower. Each stash state is a separately recorded qualification leg (PROTOCOL_7_LEG_PHASES).
+PROTOCOL_7_QUALIFIED_SWITCHES = {"rulesPolicy": [True], "stashSelfServiceWithdraw": [False, True]}
+PROTOCOL_7_LEG_PHASES = {
+	"fallback-p7-stash-off": {"rulesPolicy": True, "stashSelfServiceWithdraw": False},
+	"fallback-p7-stash-on": {"rulesPolicy": True, "stashSelfServiceWithdraw": True},
+}
+PROTOCOL_7_LEG_WORKFLOWS = frozenset(NAMED_MODIFIER_RECOVERY_WORKFLOWS) | RULES_POLICY_RECOVERY_WORKFLOWS
+# Fallback B is qualified only with both switches off (release.sh pins them off when it starts B).
+PROTOCOL_6_QUALIFIED_SWITCHES = {"rulesPolicy": [False], "stashSelfServiceWithdraw": [False]}
+RECOVERY_FALLBACK_DESCRIPTOR_VERSION = 2
 
 
 def read_dotenv(path: Path) -> dict[str, str]:
@@ -178,6 +287,9 @@ def command_migration(args: argparse.Namespace) -> int:
 	result = {
 		"pending": summary,
 		"pendingVersions": [item["version"] for item in summary],
+		"previousAppIncompatibleVersions": [
+			item["version"] for item in summary if item["previousAppCompatible"] is not True
+		],
 		"rollbackCompatible": rollback_compatible,
 	}
 	Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -236,8 +348,10 @@ def validate_protocol_7_recovery_contract(
 	source_migration: str,
 	candidate_migration: str,
 	contract: dict[str, object],
-) -> None:
-	"""A protocol-7 fallback must be able to read every persisted v2 named-modifier row the candidate can write."""
+) -> dict[str, list[bool]]:
+	"""A protocol-7 fallback must read every persisted v2 named-modifier row the candidate can write, every
+	template-backed semantic row its source declares, and the catalog-2 rules-policy history it was qualified for.
+	Returns the switch states the fallback was qualified with."""
 	if source_migration < PROTOCOL_7_MINIMUM_MIGRATION or candidate_migration < PROTOCOL_7_MINIMUM_MIGRATION:
 		raise ValueError("protocol-7 recovery requires a fallback and candidate at migration 0016 or later")
 	history = contract.get("namedModifierHistory")
@@ -262,6 +376,167 @@ def validate_protocol_7_recovery_contract(
 	missing = set(get_named_modifier_declarations(root, candidate_sha)) - set(operation_kinds)
 	if missing:
 		raise ValueError("protocol-7 fallback cannot read every named-modifier kind the candidate can persist")
+	validate_declared_source_templates(root, source_sha, contract)
+	return validate_rules_policy_history(root, source_sha, contract)
+
+
+def canonical_json(value: object) -> str:
+	"""Exact JSON identity: unlike Python equality it distinguishes true from 1 and 1 from 1.0."""
+	return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def get_ordered_effect_template_ids(contracts: list[object]) -> list[str]:
+	ordered: list[str] = []
+	for contract in contracts:
+		effect_template_id = contract.get("effectTemplateId") if isinstance(contract, dict) else None
+		if not isinstance(effect_template_id, str) or not effect_template_id:
+			raise ValueError("fallback template-contract declaration is missing or invalid")
+		if effect_template_id not in ordered:
+			ordered.append(effect_template_id)
+	return ordered
+
+
+def get_fallback_template_declarations(root: Path, source_sha: str) -> tuple[list[object], list[str]]:
+	"""Returns the closed source-template contracts and effect template IDs a fallback source tree declares."""
+	invalid = "fallback template-contract declaration is missing or invalid"
+	try:
+		declaration = json.loads(get_git_output(root, "show", f"{source_sha}:{FALLBACK_TEMPLATE_CONTRACTS_PATH}"))
+	except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+		raise ValueError(invalid) from error
+	if not isinstance(declaration, dict) or set(declaration) != FALLBACK_TEMPLATE_CONTRACTS_KEYS:
+		raise ValueError(invalid)
+	contracts = declaration["sourceTemplateContracts"]
+	effect_template_ids = declaration["effectTemplateIds"]
+	if (
+		type(declaration["contractVersion"]) is not int
+		or declaration["contractVersion"] != 1
+		or not isinstance(contracts, list)
+		or not isinstance(effect_template_ids, list)
+		# Protocol 7 extends B; it never narrows or reorders B's eight frozen contracts.
+		or canonical_json(contracts[:len(PROTOCOL_6_SOURCE_TEMPLATE_CONTRACTS)]) != canonical_json(PROTOCOL_6_SOURCE_TEMPLATE_CONTRACTS)
+		or len({canonical_json(contract) for contract in contracts}) != len(contracts)
+		or canonical_json(get_ordered_effect_template_ids(contracts)) != canonical_json(effect_template_ids)
+	):
+		raise ValueError(invalid)
+	return contracts, effect_template_ids
+
+
+def validate_declared_source_templates(root: Path, source_sha: str, contract: dict[str, object]) -> None:
+	"""A protocol-7 qualification must cover exactly the templates its fallback source declares, in declared order."""
+	contracts, effect_template_ids = get_fallback_template_declarations(root, source_sha)
+	if canonical_json(contract.get("sourceTemplateContracts")) != canonical_json(contracts):
+		raise ValueError("protocol-7 source template contracts do not match the fallback source declaration")
+	if canonical_json(contract.get("effectTemplateIds")) != canonical_json(effect_template_ids):
+		raise ValueError("protocol-7 effect template IDs do not match the fallback source declaration")
+
+
+def get_campaign_rules_declarations(root: Path, source_sha: str) -> tuple[list[int], list[str], str | None]:
+	"""Reads closed campaign-rules catalog declarations: supported versions, catalog-2 rule IDs, and the legacy key."""
+	invalid = "campaign rules declarations are missing or not closed"
+	try:
+		text = get_git_output(root, "show", f"{source_sha}:{CAMPAIGN_RULES_PATH}")
+	except subprocess.CalledProcessError as error:
+		raise ValueError(invalid) from error
+	identifier = r"[A-Z][A-Z0-9_]*"
+
+	def resolve_literal(name: str, pattern: str) -> str | None:
+		matches = re.findall(rf"(?:^|\n)(?:export\s+)?const\s+{re.escape(name)}\s*=\s*{pattern}\s*;", text)
+		if len(matches) > 1:
+			raise ValueError(invalid)
+		return matches[0] if matches else None
+
+	def resolve_int(token: str) -> int:
+		value = token if re.fullmatch(r"[0-9]+", token) else resolve_literal(token, r"([0-9]+)")
+		if value is None:
+			raise ValueError(invalid)
+		return int(value)
+
+	def resolve_string(token: str) -> str:
+		literal = re.fullmatch(r'"([^"\\]*)"', token)
+		value = literal.group(1) if literal else resolve_literal(token, r'"([^"\\]*)"')
+		if value is None:
+			raise ValueError(invalid)
+		return value
+
+	version_term = rf"(?:{identifier}|[0-9]+)"
+	versions_declarations = re.findall(
+		r"SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS\s*=\s*Object\.freeze\(\[(.*?)\]\)", text, re.S)
+	if len(versions_declarations) != 1 or not re.fullmatch(
+		rf"\s*{version_term}(?:\s*,\s*{version_term})*\s*,?\s*", versions_declarations[0]):
+		raise ValueError(invalid)
+	versions = [resolve_int(token) for token in re.findall(version_term, versions_declarations[0])]
+	if len(set(versions)) != len(versions):
+		raise ValueError(invalid)
+
+	rule_key = rf'(?:\[{identifier}\]|"[^"\\]*")'
+	rule_entry = rf"{rule_key}\s*:\s*{version_term}"
+	rule_declarations = re.findall(r"RULE_MIN_CATALOG_VERSION\s*=\s*Object\.freeze\(\{(.*?)\}\)", text, re.S)
+	if len(rule_declarations) != 1 or not re.fullmatch(
+		rf"\s*(?:{rule_entry}(?:\s*,\s*{rule_entry})*\s*,?)?\s*", rule_declarations[0]):
+		raise ValueError(invalid)
+	catalog_2_rules: list[str] = []
+	for key, version in re.findall(rf"({rule_key})\s*:\s*({version_term})", rule_declarations[0]):
+		rule_id = resolve_string(key[1:-1] if key.startswith("[") else key)
+		if rule_id in catalog_2_rules:
+			raise ValueError(invalid)
+		if resolve_int(version) == CAMPAIGN_RULES_CATALOG_2:
+			catalog_2_rules.append(rule_id)
+	return versions, catalog_2_rules, resolve_literal("CAMPAIGN_PEER_TARGETING_LEGACY_KEY", r'"([^"\\]*)"')
+
+
+def validate_rules_policy_history(root: Path, source_sha: str, contract: dict[str, object]) -> dict[str, list[bool]]:
+	"""Validates fallback C's catalog-2 rules-policy qualification and returns its qualified switch states."""
+	history = contract.get("rulesPolicyHistory")
+	if not isinstance(history, dict) or set(history) != RULES_POLICY_HISTORY_KEYS:
+		raise ValueError("protocol-7 recovery contract lacks rules-policy history qualification")
+	workflows = history["workflows"]
+	if (
+		not isinstance(workflows, dict)
+		or set(workflows) != RULES_POLICY_RECOVERY_WORKFLOWS
+		or any(value is not True for value in workflows.values())
+	):
+		raise ValueError("protocol-7 rules-policy workflow qualification is incomplete")
+	if type(history["legacyPeerTargetingKey"]) is not bool:
+		raise ValueError("protocol-7 rules-policy history is invalid")
+	switches = history["switchStatesQualified"]
+	if not isinstance(switches, dict) or canonical_json(switches) != canonical_json(PROTOCOL_7_QUALIFIED_SWITCHES):
+		raise ValueError("protocol-7 qualified switch states are invalid")
+	versions, catalog_2_rules, legacy_key = get_campaign_rules_declarations(root, source_sha)
+	catalog_versions = history["catalogVersions"]
+	if (
+		not isinstance(catalog_versions, list)
+		or any(type(version) is not int for version in catalog_versions)
+		or catalog_versions != versions
+	):
+		raise ValueError("protocol-7 rules-policy catalog versions do not match the fallback source")
+	if canonical_json(history["catalog2Rules"]) != canonical_json(catalog_2_rules):
+		raise ValueError("protocol-7 rules-policy catalog-2 rules do not match the fallback source")
+	# The flag records whether the source declares the legacy key, in both directions: a source that declares it can
+	# meet stored legacy peer-targeting settings, so a manifest claiming it cannot is as wrong as the reverse.
+	if history["legacyPeerTargetingKey"] != (legacy_key == CAMPAIGN_PEER_TARGETING_LEGACY_KEY):
+		raise ValueError("protocol-7 legacy peer-targeting key does not match the fallback source")
+	return {key: list(switches[key]) for key in sorted(QUALIFIED_SWITCH_KEYS)}
+
+
+def get_recovery_fallback_descriptor(protocol: str, contract: dict[str, object]) -> dict[str, object]:
+	"""The check-recovery-compatibility.mjs descriptor for an already validated qualified-fallback contract."""
+	if protocol == "6":
+		return {
+			"descriptorVersion": RECOVERY_FALLBACK_DESCRIPTOR_VERSION,
+			"sourceTemplateContracts": PROTOCOL_6_SOURCE_TEMPLATE_CONTRACTS,
+			"namedModifierOperationKinds": [],
+			"rulesCatalogVersions": [1],
+			"legacyPeerTargetingKey": False,
+		}
+	if protocol != "7":
+		raise ValueError("candidate protocol has no qualified full-workflow fallback contract")
+	return {
+		"descriptorVersion": RECOVERY_FALLBACK_DESCRIPTOR_VERSION,
+		"sourceTemplateContracts": contract["sourceTemplateContracts"],
+		"namedModifierOperationKinds": contract["namedModifierHistory"]["operationKinds"],
+		"rulesCatalogVersions": contract["rulesPolicyHistory"]["catalogVersions"],
+		"legacyPeerTargetingKey": contract["rulesPolicyHistory"]["legacyPeerTargetingKey"],
+	}
 
 
 def read_resolved_compose_configuration(value: str) -> dict[str, object]:
@@ -348,7 +623,40 @@ def command_recovery_image_references(args: argparse.Namespace) -> int:
 	return 0
 
 
-def command_recovery_manifest(args: argparse.Namespace) -> int:
+def validate_protocol_7_leg_phases(evidence: dict[str, object], configuration_sha256: str) -> None:
+	"""
+	Requires the run record of each fallback C leg: exactly one phase per stash state, run against the fallback
+	image under the exact configuration this manifest binds, with every protocol-7 workflow passed. Other phases
+	and extra per-phase observations are the runner's own record and are not part of this contract.
+	"""
+	invalid = "protocol-7 qualification evidence lacks the exact fallback leg phases"
+	run = evidence.get("qualificationRun")
+	phases = run.get("phases") if isinstance(run, dict) else None
+	if not isinstance(phases, list) or any(not isinstance(phase, dict) for phase in phases):
+		raise ValueError(invalid)
+	for name, switches in PROTOCOL_7_LEG_PHASES.items():
+		matches = [phase for phase in phases if phase.get("name") == name]
+		if len(matches) != 1:
+			raise ValueError(invalid)
+		phase = matches[0]
+		workflows = phase.get("workflows")
+		check_count = phase.get("checkCount")
+		if (
+			phase.get("runs") != "fallback"
+			or phase.get("configurationProfile") != "exact"
+			or phase.get("configurationSha256") != configuration_sha256
+			or canonical_json(phase.get("switches")) != canonical_json(switches)
+			or not isinstance(workflows, dict)
+			or set(workflows) != PROTOCOL_7_LEG_WORKFLOWS
+			or any(value is not True for value in workflows.values())
+			or type(check_count) is not int
+			or check_count <= 0
+		):
+			raise ValueError(invalid)
+
+
+def validate_recovery_manifest(args: argparse.Namespace) -> tuple[list[tuple[str, str]], dict[str, object], str]:
+	"""Validates and binds a qualified-fallback manifest; returns its binding records, contract, and digest."""
 	manifest_path = Path(args.manifest)
 	evidence_path = Path(args.evidence)
 	for path in (manifest_path, evidence_path):
@@ -360,7 +668,12 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 
 	if args.protocol not in SUPPORTED_RECOVERY_PROTOCOLS:
 		raise ValueError("candidate protocol has no qualified full-workflow fallback contract")
-	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+	# The digest and the validated contract come from the same bytes, so a concurrent rewrite cannot split them.
+	manifest_bytes = manifest_path.read_bytes()
+	manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+	manifest = json.loads(manifest_bytes)
+	if not isinstance(manifest, dict):
+		raise ValueError("recovery manifest must be an object")
 	evidence_bytes = evidence_path.read_bytes()
 	evidence = json.loads(evidence_bytes)
 	if manifest.get("schemaVersion") != 1:
@@ -442,97 +755,17 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		raise ValueError("recovery peer template registry contract is incomplete")
 	if contract.get("multiTargetTemplateRegistryVersions") != ["multi-target-effects-v1"]:
 		raise ValueError("recovery multi-target template registry contract is incomplete")
-	required_source_template_contracts = [
-		{
-			"sourceEntity": {"type": "spell", "uid": "cure wounds|phb", "version": "phb-2014-v1"},
-			"effectTemplateId": "spell.cure-wounds.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-		{
-			"sourceEntity": {"type": "spell", "uid": "cure wounds|xphb", "version": "xphb-2024-v1"},
-			"effectTemplateId": "spell.cure-wounds.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-		{
-			"sourceEntity": {"type": "spell", "uid": "healing word|phb", "version": "phb-2014-v1"},
-			"effectTemplateId": "spell.healing-word.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-		{
-			"sourceEntity": {"type": "spell", "uid": "healing word|xphb", "version": "xphb-2024-v1"},
-			"effectTemplateId": "spell.healing-word.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 1, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-		{
-			"sourceEntity": {"type": "spell", "uid": "mass healing word|phb", "version": "phb-2014-v1"},
-			"effectTemplateId": "spell.mass-healing-word.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 3, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 6},
-			"allowTargetNoOp": True,
-		},
-		{
-			"sourceEntity": {"type": "spell", "uid": "mass healing word|xphb", "version": "xphb-2024-v1"},
-			"effectTemplateId": "spell.mass-healing-word.heal",
-			"choice": {"kind": "spellSlot", "minimumLevel": 3, "maximumLevel": 9},
-			"sourceCost": {"version": 1, "component": {"kind": "spell_slot", "pool": "standard", "level": "choice.castLevel", "amount": 1}},
-			"targetCount": {"minimum": 1, "maximum": 6},
-			"allowTargetNoOp": True,
-		},
-		{
-			"sourceEntity": {"type": "ability", "uid": "lay on hands|xphb", "version": "xphb-2024-v1"},
-			"effectTemplateId": "ability.lay-on-hands.heal",
-			"choice": {"kind": "integerAmount", "minimum": 1, "maximum": 100},
-			"sourceCost": {
-				"version": 1,
-				"component": {
-					"kind": "feature_use",
-					"resourceId": "exact-persisted-resource",
-					"featureRef": {"uid": "lay on hands|xphb"},
-					"amount": "choice.amount",
-				},
-			},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-		{
-			"sourceEntity": {"type": "ability", "uid": "lay on hands|xphb", "version": "xphb-2024-v1"},
-			"effectTemplateId": "ability.lay-on-hands.heal",
-			"choice": {"kind": "integerAmount", "minimum": 1, "maximum": 100},
-			"sourceCost": {
-				"version": 1,
-				"component": {
-					"kind": "feature_use",
-					"resourceId": "exact-persisted-resource",
-					"featureRef": {"uid": "lay on hands|paladin|xphb|1"},
-					"amount": "choice.amount",
-				},
-			},
-			"targetCount": {"minimum": 1, "maximum": 1},
-		},
-	]
-	if contract.get("sourceTemplateContracts") != required_source_template_contracts:
-		raise ValueError("recovery source/template/version/cost contract is incomplete")
-	required_effects = {
-		"spell.cure-wounds.heal",
-		"spell.healing-word.heal",
-		"spell.mass-healing-word.heal",
-		"ability.lay-on-hands.heal",
-	}
-	effect_template_ids = contract.get("effectTemplateIds")
-	if (
-		not isinstance(effect_template_ids, list)
-		or len(effect_template_ids) != len(required_effects)
-		or set(effect_template_ids) != required_effects
-	):
-		raise ValueError("recovery effect template contract is incomplete or contains unknown handlers")
+	if args.protocol == "6":
+		if contract.get("sourceTemplateContracts") != PROTOCOL_6_SOURCE_TEMPLATE_CONTRACTS:
+			raise ValueError("recovery source/template/version/cost contract is incomplete")
+		required_effects = set(PROTOCOL_6_EFFECT_TEMPLATE_IDS)
+		effect_template_ids = contract.get("effectTemplateIds")
+		if (
+			not isinstance(effect_template_ids, list)
+			or len(effect_template_ids) != len(required_effects)
+			or set(effect_template_ids) != required_effects
+		):
+			raise ValueError("recovery effect template contract is incomplete or contains unknown handlers")
 	workflows = contract.get("workflows", {})
 	if not isinstance(workflows, dict):
 		raise ValueError("recovery workflow contract must be an object")
@@ -562,8 +795,11 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		raise ValueError("recovery boundary, replay, or multi-target amount contract is incomplete")
 	if contract.get("configurationScope") != "current-exact-campaign-configuration":
 		raise ValueError("recovery configuration scope is not pinned")
+	qualified_switches = {key: list(value) for key, value in PROTOCOL_6_QUALIFIED_SWITCHES.items()}
 	if args.protocol == "7":
-		validate_protocol_7_recovery_contract(root, source_sha, args.candidate_sha, args.source_migration, args.migration, contract)
+		qualified_switches = validate_protocol_7_recovery_contract(
+			root, source_sha, args.candidate_sha, args.source_migration, args.migration, contract,
+		)
 	configuration_binding = manifest.get("configurationBinding")
 	if (
 		not isinstance(configuration_binding, dict)
@@ -612,8 +848,10 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		or evidence.get("configurationBinding") != configuration_binding
 	):
 		raise ValueError("recovery qualification evidence does not bind the manifest")
+	if args.protocol == "7":
+		validate_protocol_7_leg_phases(evidence, configuration_sha256)
 
-	for key, value in (
+	records = [
 		("source_sha", source_sha),
 		("source_tree_sha", source_tree_sha),
 		("source_tag_name", tag_name),
@@ -625,10 +863,30 @@ def command_recovery_manifest(args: argparse.Namespace) -> int:
 		("static_image_id", images["static"]),
 		("operations_image_id", images["operations"]),
 		("schema_compatible_through", schema_compatible_through),
-		("manifest_sha256", hashlib.sha256(manifest_path.read_bytes()).hexdigest()),
+		("manifest_sha256", manifest_sha256),
 		("qualification_evidence_sha256", evidence_sha),
-	):
+		# release.sh starts this fallback only with switch states it was qualified with (G9).
+		("qualified_switches", json.dumps(qualified_switches, separators=(",", ":"))),
+	]
+	return records, contract, manifest_sha256
+
+
+def command_recovery_manifest(args: argparse.Namespace) -> int:
+	records, _, _ = validate_recovery_manifest(args)
+	for key, value in records:
 		sys.stdout.write(f"{key}\t{value}\n")
+	return 0
+
+
+def command_recovery_descriptor(args: argparse.Namespace) -> int:
+	"""Emits the checker descriptor only from a fully revalidated manifest whose digest the release already bound."""
+	if not re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256):
+		raise ValueError("bound recovery manifest digest is invalid")
+	_, contract, manifest_sha256 = validate_recovery_manifest(args)
+	if manifest_sha256 != args.manifest_sha256:
+		raise ValueError("recovery manifest does not match its bound digest")
+	descriptor = get_recovery_fallback_descriptor(args.protocol, contract)
+	sys.stdout.write(json.dumps(descriptor, separators=(",", ":")) + "\n")
 	return 0
 
 
@@ -797,9 +1055,38 @@ def command_recovery_state(args: argparse.Namespace) -> int:
 		raise ValueError("active fallback protocol does not match the next release protocol")
 	if args.configuration_sha256 != state["configuration_sha256"]:
 		raise ValueError("active fallback campaign configuration changed")
+	qualified_switches = get_active_fallback_qualified_switches(root, state, args.manifest)
 	for key, value in state.items():
 		sys.stdout.write(f"{key}\t{value}\n")
+	sys.stdout.write(f"qualified_switches\t{json.dumps(qualified_switches, separators=(',', ':'))}\n")
 	return 0
+
+
+def get_active_fallback_qualified_switches(root: Path, state: dict[str, str], manifest: str | None) -> dict[str, list[bool]]:
+	"""Switch states the active fallback was qualified with, read only from the manifest its state bound."""
+	if state["protocol_version"] == "6":
+		return {key: list(value) for key, value in PROTOCOL_6_QUALIFIED_SWITCHES.items()}
+	if manifest is None:
+		raise ValueError("active protocol-7 fallback requires its bound qualified manifest")
+	path = Path(manifest)
+	info = path.lstat()
+	if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+		raise ValueError("active fallback manifest must be a regular, non-symlink mode-0600 file")
+	manifest_bytes = path.read_bytes()
+	if hashlib.sha256(manifest_bytes).hexdigest() != state["manifest_sha256"]:
+		raise ValueError("qualified manifest does not match the active fallback manifest digest")
+	document = json.loads(manifest_bytes)
+	source = document.get("source") if isinstance(document, dict) else None
+	contract = document.get("contract") if isinstance(document, dict) else None
+	if (
+		not isinstance(source, dict)
+		or not isinstance(contract, dict)
+		or source.get("sha") != state["source_sha"]
+		or source.get("protocolVersion") != state["protocol_version"]
+		or source.get("requiredMigrationVersion") != state["required_migration_version"]
+	):
+		raise ValueError("qualified manifest does not describe the active fallback source")
+	return validate_rules_policy_history(root, state["source_sha"], contract)
 
 
 def command_recovery_job_state(args: argparse.Namespace) -> int:
@@ -1040,6 +1327,19 @@ def build_parser() -> argparse.ArgumentParser:
 	recovery_parser.add_argument("--configuration-sha256")
 	recovery_parser.set_defaults(handler=command_recovery_manifest)
 
+	descriptor_parser = subparsers.add_parser("recovery-descriptor")
+	descriptor_parser.add_argument("--manifest-sha256", required=True)
+	descriptor_parser.add_argument("--manifest", required=True)
+	descriptor_parser.add_argument("--evidence", required=True)
+	descriptor_parser.add_argument("--git-root", required=True)
+	descriptor_parser.add_argument("--candidate-sha", required=True)
+	descriptor_parser.add_argument("--protocol", required=True)
+	descriptor_parser.add_argument("--source-migration", required=True)
+	descriptor_parser.add_argument("--migration", required=True)
+	descriptor_parser.add_argument("--compose-config")
+	descriptor_parser.add_argument("--configuration-sha256")
+	descriptor_parser.set_defaults(handler=command_recovery_descriptor)
+
 	config_parser = subparsers.add_parser("configuration-fingerprint")
 	config_parser.add_argument("--compose-config", required=True)
 	config_parser.set_defaults(handler=command_configuration_fingerprint)
@@ -1062,6 +1362,7 @@ def build_parser() -> argparse.ArgumentParser:
 	recovery_state_parser.add_argument("--candidate-protocol", required=True)
 	recovery_state_parser.add_argument("--candidate-migration", required=True)
 	recovery_state_parser.add_argument("--configuration-sha256", required=True)
+	recovery_state_parser.add_argument("--manifest")
 	recovery_state_parser.set_defaults(handler=command_recovery_state)
 
 	recovery_job_state_parser = subparsers.add_parser("recovery-job-state")

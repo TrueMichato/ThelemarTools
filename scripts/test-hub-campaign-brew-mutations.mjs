@@ -41,6 +41,8 @@ async function loadVariant ({name, mutations = {}}) {
 		await fs.mkdir(path.dirname(target), {recursive: true});
 		await fs.copyFile(path.resolve("js", fileName), target);
 	}
+	// charactersheet-state.js imports the shared rule helpers (Linguistics, Critical Rolls).
+	await fs.cp(path.resolve("js/rules"), path.join(root, "js", "rules"), {recursive: true});
 	for (const [relativePath, mutate] of Object.entries(mutations)) {
 		const filePath = path.join(root, relativePath);
 		const source = await fs.readFile(filePath, "utf8");

@@ -238,6 +238,21 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   `IDEMPOTENCY_KEY_REUSED`. PostgreSQL keeps receipt-first locking for serialization but defers that disclosure
   until authority passes, so demoted and removed actors get the same bounded error in both stores. Archived
   campaigns admit only exact retries of an existing receipt; deleting campaigns and new keys remain closed.
+- Authority precedes replay for every other role-, seat-, or owner-gated receipt-backed command as well (invites,
+  member role/removal, DM workspace, campaign archive/ownership transfer, XP grants, character
+  create/patch/clone/move, roll log, structured-action create/resolve), so a retained idempotency key is never a
+  bearer credential for a receipt, an invite token, or a key-reuse oracle after demotion or removal. Denials reuse
+  the fresh path's bounded `404`/`403` codes in both stores; PostgreSQL keeps receipt-first locking and defers
+  disclosure until authority passes. Invite redemption alone resolves body mismatch first, because its receipt
+  names the joined campaign, then requires still-active membership. Exact retries survive archive; PostgreSQL seat
+  predicates exclude the reserved `deleting` status, which no current path sets and Memory does not model.
+  Deliberately self-scoped exemptions keep their pinned outcome: `pLeaveCampaign`, `pArchiveCharacter`,
+  `pRevokeAccountSession`, `pRevokeOtherSessions`, `pSetProjectionPolicy`, and an ownership-transfer replay by a
+  former owner who is still an active member. Evidence: `HubReplayAuthorityOrder.test.js`.
+- Multi-target create rejects a non-member (`404 CAMPAIGN_NOT_FOUND`), then a non-player (`403 FORBIDDEN`), before
+  the capability gate (`409 CAPABILITY_UNAVAILABLE`) and target-ref discovery in both stores, so neither
+  enrollment nor target-ref validity is observable to an outsider (`HubMultiTargetOperations`,
+  `HubMultiTargetOperationsPostgres`).
 - Campaign-owned semantic event linkage uses campaign-scoped foreign keys; historical operation references
   tolerate later character movement while creation/apply revalidate same-campaign truth.
 - Character Sheet realtime subscribes only after signed-session campaign activation and canonical character

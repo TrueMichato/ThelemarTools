@@ -10,7 +10,9 @@
 # and one platform operator, a release-shaped state.tsv, a real encrypted nightly from backup-encrypted.mjs, and
 # the release BFF serving /api/metrics, with HUB_CAMPAIGN_RULES_POLICY_ENABLED=true in env.hub so each leg's
 # /api/meta proves the drill runs r15.2 and the r15 rollback leg both with the switch on (r15's compose.hub.yml passes it
-# through, unlike r13's). A throwaway pin commit (a detached worktree of this checkout's HEAD plus
+# through, unlike r13's). env.hub also sets HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true, which neither r15.2's
+# nor r15's compose.hub.yml passes through, so both legs must run it off and never advertise
+# party_stash.self_service_withdraw.v1 even though both BFFs read it. A throwaway pin commit (a detached worktree of this checkout's HEAD plus
 # one registry target pinning those image IDs and the preserved r15 pair; never on a branch, never pushed) then runs, unchanged:
 #   recovery-driver.sh build + verify (real never-deployed driver image and provenance);
 #   restore-drill.sh preflight, import, validate, baseline-before, harness, rollback, baseline-after, cleanup,
@@ -94,7 +96,7 @@ git -C "$REPO" cat-file -e "$R15_2_SHA^{commit}" && git -C "$REPO" cat-file -e "
 # Nothing inherited may redirect the drill tooling at real paths or pre-supply pins.
 unset RELEASE_ID RELEASE_STATE EVIDENCE_DIR DRILL_ROOT DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID \
 	PRIOR_BFF_ID PRIOR_STATIC_ID PRIOR_SHA EXPECTED_MIGRATION PROTOCOL_VERSION PROD_NETWORK PG_IMAGE \
-	DRILL_ORIGIN_PORT MW_MAC_PORT ROLLBACK_AUTH_PROVIDERS RESTORE_DRILL_TARGETS_FILE
+	DRILL_ORIGIN_PORT MW_MAC_PORT ROLLBACK_AUTH_PROVIDERS ROLLBACK_AUTH_ALLOWED_SUBJECTS RESTORE_DRILL_TARGETS_FILE
 
 # --------------------------------------------------------------------------------------------- layout
 PREFIX="rehearsal-$(rand_hex 4)"
@@ -270,6 +272,7 @@ say "fake production $CP: PostgreSQL 17.6, migrations, grants, platform operator
 		printf 'HUB_METRICS_TOKEN=%s\n' "$(rand_hex 32)"
 		printf 'HUB_BACKUP_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32)"
 		printf 'HUB_PUBLIC_DOMAIN=localhost\nHUB_AUTH_PROVIDERS=github\nHUB_CAMPAIGN_RULES_POLICY_ENABLED=true\n'
+		printf 'HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n'
 		printf 'GITHUB_CLIENT_ID=rehearsal-client\nGITHUB_CLIENT_SECRET=%s\n' "$(rand_hex 16)"
 	} >"$ENVF" )
 chmod 600 "$ENVF"
@@ -422,9 +425,13 @@ fi
 T_START="$(date -u +%s)"
 phase preflight || die "preflight failed"
 DRILL_ID="$(cat "$STATE/restore-drill/current")"; DRILL_IDS_SEEN="$DRILL_ID"
+# env.hub says true, but neither release's compose.hub.yml passes the stash switch through: both legs run it off.
+expect_line preflight "BFF legs: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false (as its compose.hub.yml runs it"
+expect_line preflight "rollback leg: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false (as its compose.hub.yml runs it)"
 phase import || die "import failed"
 phase validate || die "validate failed"
 expect_line validate "BFF /api/meta: campaign.rules_policy.v1 advertised (switch true, as in production)"
+expect_line validate "BFF /api/meta: party_stash.self_service_withdraw.v1 not advertised (stash switch false, rules switch true, as in production)"
 phase baseline-before || die "baseline-before failed"
 phase harness || die "harness failed"
 if [ "${REHEARSAL_PLAYWRIGHT:-0}" = 1 ]; then
@@ -446,6 +453,8 @@ phase rollback || die "rollback failed"
 # r15's compose.hub.yml passes the switch through, so the rollback leg runs it as env.hub sets it (true), like r15.2.
 expect_line rollback "prior r15 BFF /api/meta: campaign.rules_policy.v1 advertised (switch true, as in production)"
 expect_line rollback "BFF (return) /api/meta: campaign.rules_policy.v1 advertised (switch true, as in production)"
+expect_line rollback "prior r15 BFF /api/meta: party_stash.self_service_withdraw.v1 not advertised (stash switch false, rules switch true, as in production)"
+expect_line rollback "BFF (return) /api/meta: party_stash.self_service_withdraw.v1 not advertised (stash switch false, rules switch true, as in production)"
 if [ "$BREAK" != skip-baseline-after ]; then phase baseline-after || die "baseline-after failed"
 else say "BREAK skip-baseline-after: baseline-after deliberately not run"; fi
 phase cleanup || die "cleanup failed"

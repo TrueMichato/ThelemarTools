@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
 import {hasNamedModifierProtocolV2, isProtocol7OperationEvent} from "../../js/hub/hub-semantic-operations.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
-import {getExpectedCarryBasis} from "./carry-basis.js";
+import {getCharacterProjectionContext} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
 import {HubStoreError} from "./hub-store-error.js";
 import {normalizeCharacterPatchActivity} from "./hub-spell-activity.js";
@@ -1992,9 +1992,11 @@ export class MemoryHubStore {
 	}
 
 	async pRevokeInvite ({accountId, campaignId, inviteId, idempotencyKey}) {
+		// Current authority precedes replay: a demoted or removed manager cannot recover the stored receipt. As for
+		// item awards, an exact retry keeps its historical outcome after archive while new commands stay active-only.
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const invite = [...this._invites.values()].find(it => it.id === inviteId && it.campaignId === campaignId);
 		if (!invite) throw new HubStoreError("INVITE_NOT_FOUND", `Invite was not found.`, {status: 404});
 		invite.revokedAt ||= this._fnNow().toISOString();
@@ -2005,6 +2007,8 @@ export class MemoryHubStore {
 	}
 
 	async pCreateInvite ({accountId, campaignId, role, tokenHash, expiresAt, maxUses, idempotencyKey}) {
+		// Token recovery is a replay disclosure, so it requires the manager role the actor holds now.
+		if (this._hasReceipt({accountId, idempotencyKey})) this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: false});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) {
 			const invite = [...this._invites.values()].find(current => current.id === prior.invite?.id);
@@ -2054,7 +2058,15 @@ export class MemoryHubStore {
 
 	async pRedeemInvite ({accountId, tokenHash, idempotencyKey}) {
 		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		if (prior) {
+			// The invite's authority was spent by the original redemption; a replay is only an answer for
+			// someone who is still an active member of the campaign it joined.
+			const membership = this._memberships.get(`${prior.membership?.campaignId}::${accountId}`);
+			if (!this._campaigns.has(prior.membership?.campaignId) || membership?.status !== "active") {
+				throw new HubStoreError("INVITE_INVALID", `Invite is invalid or expired.`, {status: 404});
+			}
+			return prior;
+		}
 		const invite = this._invites.get(tokenHash);
 		if (!invite || invite.revokedAt || new Date(invite.expiresAt) <= this._fnNow() || invite.useCount >= invite.maxUses) {
 			throw new HubStoreError("INVITE_INVALID", `Invite is invalid or expired.`, {status: 404});
@@ -2101,11 +2113,12 @@ export class MemoryHubStore {
 	}
 
 	async pChangeMemberRole ({accountId, campaignId, membershipId, role, idempotencyKey}) {
+		const campaign = this._campaigns.get(campaignId);
+		const isReplay = this._hasReceipt({accountId, idempotencyKey});
+		if (!campaign || (!isReplay && campaign.status !== "active")) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+		if (campaign.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can change roles.`, {status: 403});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		const campaign = this._campaigns.get(campaignId);
-		if (!campaign || campaign.status !== "active") throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
-		if (campaign.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can change roles.`, {status: 403});
 		const membership = this._getMembershipById({campaignId, membershipId});
 		if (membership.accountId === campaign.ownerAccountId) throw new HubStoreError("MEMBERSHIP_OWNER_PROTECTED", `Campaign owner role cannot be changed.`, {status: 409});
 		if (membership.status !== "active") throw new HubStoreError("MEMBERSHIP_NOT_FOUND", `Membership was not found.`, {status: 404});
@@ -2365,11 +2378,12 @@ export class MemoryHubStore {
 	}
 
 	async pRemoveMember ({accountId, campaignId, membershipId, idempotencyKey}) {
+		const campaign = this._campaigns.get(campaignId);
+		const isReplay = this._hasReceipt({accountId, idempotencyKey});
+		if (!campaign || (!isReplay && campaign.status !== "active")) throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+		const actor = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !isReplay});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		const campaign = this._campaigns.get(campaignId);
-		if (!campaign || campaign.status !== "active") throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
-		const actor = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const target = this._getMembershipById({campaignId, membershipId});
 		if (target.accountId === campaign.ownerAccountId) throw new HubStoreError("MEMBERSHIP_OWNER_PROTECTED", `Campaign owner cannot be removed.`, {status: 409});
 		if (target.status !== "active") {
@@ -2382,6 +2396,7 @@ export class MemoryHubStore {
 	}
 
 	async pLeaveCampaign ({accountId, campaignId, idempotencyKey}) {
+		// Leaving removes the authority it needs, and the actor-bound receipt holds only the actor's own departure.
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
 		const campaign = this._campaigns.get(campaignId);
@@ -2522,21 +2537,22 @@ export class MemoryHubStore {
 			character,
 			authorizationClass,
 			fnCopy: copy,
-			expectedBasis: this._getExpectedCarryBasis(character),
+			...this._getProjectionContext(character),
 		});
 	}
 
 	/**
-	 * The carry basis that is live for this character right now.
+	 * The campaign context that is live for this character right now: the carry basis its
+	 * summary must match and the rules overlay its derived statistics are computed under.
 	 *
 	 * Resolved from the campaign's active rules version and brew bundle, which change carry
-	 * inputs without ever touching the character document. Identical in the single-character
-	 * read and the campaign list so a character cannot appear fresh in one and stale in the
-	 * other.
+	 * inputs and TGTT-gated statistics without ever touching the character document.
+	 * Identical in the single-character read, the campaign list and the sharing preview so a
+	 * character cannot appear fresh in one and stale in the other.
 	 * @param {object} character
-	 * @returns {object}
+	 * @returns {{expectedBasis: object, campaignSettingsOverlay: ?object}}
 	 */
-	_getExpectedCarryBasis (character) {
+	_getProjectionContext (character) {
 		const campaign = character.campaignId ? this._campaigns.get(character.campaignId) : null;
 		const rulesVersion = campaign?.activeRulesVersionId
 			? this._rulesVersions.get(campaign.activeRulesVersionId)
@@ -2544,7 +2560,7 @@ export class MemoryHubStore {
 		const brewBundle = campaign?.activeBrewBundleVersionId
 			? this._brewVersions.get(campaign.activeBrewBundleVersionId)
 			: null;
-		return getExpectedCarryBasis({character, campaign, rulesVersion, brewBundle});
+		return getCharacterProjectionContext({character, campaign, rulesVersion, brewBundle});
 	}
 
 	async _pGetCampaignContentEnforcement (campaignId) {
@@ -2604,11 +2620,11 @@ export class MemoryHubStore {
 		const authorizationClass = character.ownerAccountId === accountId
 			? "owner"
 			: (["dm", "co_dm"].includes(membership.role) ? "dm" : "peer");
-		const expectedBasis = this._getExpectedCarryBasis(character);
+		const projectionContext = this._getProjectionContext(character);
 		try {
-			return projectCharacterForRequester({character, authorizationClass, fnCopy: copy, expectedBasis});
+			return projectCharacterForRequester({character, authorizationClass, fnCopy: copy, ...projectionContext});
 		} catch {
-			return computePeerProfile({character: {...character, projectionPolicy: null}, expectedBasis});
+			return computePeerProfile({character: {...character, projectionPolicy: null}, ...projectionContext});
 		}
 	}
 
@@ -2639,7 +2655,7 @@ export class MemoryHubStore {
 
 	async pGetProjectionPolicy ({accountId, characterId}) {
 		const owned = this._getOwnedCharacterOrThrow({accountId, characterId});
-		return getPolicyManagementResponse(owned, {expectedBasis: this._getExpectedCarryBasis(owned)});
+		return getPolicyManagementResponse(owned, this._getProjectionContext(owned));
 	}
 
 	/**
@@ -2659,7 +2675,7 @@ export class MemoryHubStore {
 		if (character.projectionRevision !== expectedProjectionRevision) {
 			throw new HubStoreError("PROJECTION_POLICY_CONFLICT", `Sharing settings changed on another device.`, {
 				status: 409,
-				details: getPolicyManagementResponse(character, {expectedBasis: this._getExpectedCarryBasis(character)}),
+				details: getPolicyManagementResponse(character, this._getProjectionContext(character)),
 			});
 		}
 		// Validate before any mutation so a rejected write leaves the last valid policy intact.
@@ -2695,7 +2711,7 @@ export class MemoryHubStore {
 			targetType: "character",
 			targetId: character.id,
 		});
-		return this._setReceipt({accountId, idempotencyKey, response: getPolicyManagementResponse(character, {expectedBasis: this._getExpectedCarryBasis(character)})});
+		return this._setReceipt({accountId, idempotencyKey, response: getPolicyManagementResponse(character, this._getProjectionContext(character))});
 	}
 
 	async pCreateCharacter ({
@@ -2712,9 +2728,9 @@ export class MemoryHubStore {
 			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to import named modifier character data.`, {status: 426});
 		}
 		validateCloudCharacterData(data);
+		if (campaignId) this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		if (campaignId) this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		let imported = [...this._characters.values()].find(it =>
 			it.ownerAccountId === accountId
 			&& it.clientImportId === clientImportId
@@ -2871,7 +2887,19 @@ export class MemoryHubStore {
 		idempotencyKey,
 		protocolVersion = null,
 	}) {
+		if (this._hasReceipt({accountId, idempotencyKey})) {
+			// Ownership is immutable, but a campaign seat is current authority and must still admit the replay.
+			const current = this._characters.get(characterId);
+			if (current?.status === "active" && current.campaignId) {
+				this._getMembership({accountId, campaignId: current.campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: false});
+			}
+			// A replayed outcome can carry named-modifier data, so the protocol-7 fence applies to it too.
+			if (current && protocolVersion !== "7" && this._hasNamedModifierProtocolV2History(current)) {
+				throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
+			}
+		}
 		const prior = this._getReceipt({accountId, idempotencyKey});
+		if (prior) return prior;
 		let character = this._getCharacterOrThrow(characterId);
 		if (character.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can edit this character.`, {status: 403});
 		const enforcedCampaignId = character.campaignId;
@@ -2879,7 +2907,6 @@ export class MemoryHubStore {
 		if (protocolVersion !== "7" && this._hasNamedModifierProtocolV2History(character)) {
 			throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 7 is required to edit this character.`, {status: 426});
 		}
-		if (prior) return prior;
 		const enforcement = enforcedCampaignId
 			? await this._pGetCampaignContentEnforcement(enforcedCampaignId)
 			: null;
@@ -2977,17 +3004,18 @@ export class MemoryHubStore {
 	}
 
 	async pCloneCharacter ({accountId, characterId, campaignId, rulesVersionId = null, idempotencyKey}) {
+		if (this._hasReceipt({accountId, idempotencyKey})) this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: false});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
 		let source = this._getCharacterOrThrow(characterId);
 		if (source.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can clone this character.`, {status: 403});
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		const enforcement = await this._pGetCampaignContentEnforcement(campaignId);
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
 		if (resumedPrior) return resumedPrior;
 		source = this._getCharacterOrThrow(characterId);
 		if (source.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the owner can clone this character.`, {status: 403});
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});
 		assertNewCharacterCampaignContent({
 			...enforcement,
@@ -3032,6 +3060,7 @@ export class MemoryHubStore {
 	}
 
 	async pMoveCharacter ({accountId, characterId, campaignId, rulesVersionId = null, idempotencyKey}) {
+		if (this._hasReceipt({accountId, idempotencyKey})) this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: false});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
 		let character = this._getCharacterOrThrow(characterId);
@@ -3616,9 +3645,9 @@ export class MemoryHubStore {
 	}
 
 	async pWriteDmWorkspace ({accountId, sessionId, campaignId, workspaceId, baseRevision, leaseEpoch, state, idempotencyKey}) {
+		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const workspace = this._dmWorkspaces.get(`${campaignId}::${membership.id}`);
 		if (!workspace || workspace.id !== workspaceId) throw new HubStoreError("WORKSPACE_NOT_FOUND", `DM workspace was not found.`, {status: 404});
 		const lease = this._dmWorkspaceLeases.get(workspaceId);
@@ -3939,9 +3968,9 @@ export class MemoryHubStore {
 	}
 
 	async pLogRoll ({accountId, campaignId, characterId = null, visibility, payload, idempotencyKey}) {
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player"]});
 		if (characterId) {
 			const character = this._getCharacterOrThrow(characterId);
 			if (character.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
@@ -4196,24 +4225,30 @@ export class MemoryHubStore {
 	}) {
 		const prior = this._getSemanticCommand({accountId, commandId, idempotencyKey});
 		this._assertSemanticSession({accountId, sessionId});
-		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player", "spectator"]});
-		if (prior) {
-			if (submittedOperation) {
-				if (!["dm", "co_dm"].includes(membership.role)) {
-					throw new HubStoreError("OPERATION_FORBIDDEN", `Generic semantic operations require a DM role.`, {status: 403});
-				}
-				const target = this._getCharacterOrThrow(targetCharacterId);
-				if (target.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
-			}
-			return prior;
-		}
-		const operationId = crypto.randomUUID();
-		const now = this._fnNow();
-
+		// Current authority precedes replay: an exact retry keeps its historical outcome (also after archive)
+		// only while the actor still holds the seat and role this command shape requires.
+		const membership = this._getMembership({accountId, campaignId, roles: ["dm", "co_dm", "player", "spectator"], isRequireActiveCampaign: !prior});
+		const isCostBearing = !submittedOperation && this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
 		if (submittedOperation) {
 			if (!["dm", "co_dm"].includes(membership.role)) {
 				throw new HubStoreError("OPERATION_FORBIDDEN", `Generic semantic operations require a DM role.`, {status: 403});
 			}
+			// The target's seat in this campaign is current authority for a direct-operation retry too.
+			const currentTarget = this._getCharacterOrThrow(targetCharacterId);
+			if (currentTarget.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
+		} else {
+			if (isCostBearing && membership.role !== "player") {
+				throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
+			}
+			if (!isCostBearing && membership.role === "spectator") {
+				throw new HubStoreError("OPERATION_FORBIDDEN", `Spectators cannot create peer proposals.`, {status: 403});
+			}
+		}
+		if (prior) return prior;
+		const operationId = crypto.randomUUID();
+		const now = this._fnNow();
+
+		if (submittedOperation) {
 			const target = this._getCharacterOrThrow(targetCharacterId);
 			if (target.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 			const normalized = normalizeSemanticOperation({
@@ -4294,13 +4329,6 @@ export class MemoryHubStore {
 			});
 		}
 
-		const isCostBearing = this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
-		if (isCostBearing && membership.role !== "player") {
-			throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
-		}
-		if (!isCostBearing && membership.role === "spectator") {
-			throw new HubStoreError("OPERATION_FORBIDDEN", `Spectators cannot create peer proposals.`, {status: 403});
-		}
 		const source = this._getCharacterOrThrow(sourceCharacterId);
 		if (source.ownerAccountId !== accountId || source.campaignId !== campaignId) {
 			throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
@@ -4568,17 +4596,19 @@ export class MemoryHubStore {
 	}) {
 		const prior = this._getSemanticCommand({accountId, commandId, idempotencyKey});
 		this._assertSemanticSession({accountId, sessionId});
-		if (prior) return prior;
 		if (!["accept", "reject", "cancel"].includes(decision)) {
 			throw new HubStoreError("INVALID_REQUEST", `The resolution decision is invalid.`, {status: 400});
 		}
+		// Current seat, operation party, and decision authority precede replay; an exact retry keeps its
+		// historical outcome (also after archive) only while the actor could still send this decision.
 		const membership = this._memberships.get(`${campaignId}::${accountId}`);
 		const campaign = this._campaigns.get(campaignId);
 		if (
 			!membership
 			|| membership.status !== "active"
 			|| !["dm", "co_dm", "player"].includes(membership.role)
-			|| campaign?.status !== "active"
+			|| !campaign
+			|| (!prior && campaign.status !== "active")
 		) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
 		const operation = this._semanticOperations.get(actionId);
 		if (!operation || operation.campaignId !== campaignId) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
@@ -4590,7 +4620,7 @@ export class MemoryHubStore {
 		const isTargetOwner = targetOwnerAccountId === accountId;
 		const isProposer = operation.originActorAccountId === accountId;
 		if (!isDm && !isProposer && !isTargetOwner) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
-		if (operation.sourceCost && (
+		if (!prior && operation.sourceCost && (
 			contractVersion !== PEER_SOURCE_COSTS_CONTRACT_VERSION
 			|| !isPeerSourceCostsProtocolVersion(protocolVersion)
 		)) throw new HubStoreError("PROTOCOL_UPDATE_REQUIRED", `Hub protocol 4 or newer is required.`, {status: 426});
@@ -4599,6 +4629,7 @@ export class MemoryHubStore {
 		}
 		if (decision === "reject" && !isTargetOwner && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot reject this proposal.`, {status: 403});
 		if (decision === "cancel" && !isProposer && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot cancel this proposal.`, {status: 403});
+		if (prior) return prior;
 		const commandType = decision;
 
 		if (operation.status !== "proposed") {
@@ -6628,9 +6659,9 @@ export class MemoryHubStore {
 	}
 
 	async pGrantXp ({accountId, campaignId, characterId, amount, reason = null, idempotencyKey}) {
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const character = this._getCharacterOrThrow(characterId);
 		if (character.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 		const data = structuredClone(character.data);
@@ -6649,13 +6680,13 @@ export class MemoryHubStore {
 		const normalizedItem = normalizeSafeItemSummary(item);
 		normalizeItemAwardQuantity(quantity);
 		validateCloudValue(normalizedItem, {label: "Granted item"});
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		const enforcement = await this._pGetCampaignContentEnforcement(campaignId);
+		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"], isRequireActiveCampaign: !this._hasReceipt({accountId, idempotencyKey})});
 		const resumedPrior = this._getReceipt({accountId, idempotencyKey});
 		if (resumedPrior) return resumedPrior;
-		this._getMembership({accountId, campaignId, roles: ["dm", "co_dm"]});
 		let character = this._getCharacterOrThrow(characterId);
 		if (character.campaignId !== campaignId) throw new HubStoreError("CHARACTER_NOT_FOUND", `Character was not found.`, {status: 404});
 		assertCampaignContentPolicyVersion({...enforcement, rulesVersionId});
@@ -7743,10 +7774,11 @@ export class MemoryHubStore {
 	}
 
 	async pArchiveCampaign ({accountId, campaignId, idempotencyKey}) {
-		const prior = this._getReceipt({accountId, idempotencyKey});
-		if (prior) return prior;
+		// Ownership precedes replay; the replay itself may see the campaign it archived.
 		const campaign = this._campaigns.get(campaignId);
 		if (!campaign || campaign.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can archive it.`, {status: 403});
+		const prior = this._getReceipt({accountId, idempotencyKey});
+		if (prior) return prior;
 		if (campaign.status !== "active") throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
 		if ([...this._transfers.values()].some(it => it.campaignId === campaignId && it.status === "reserved")) {
 			throw new HubStoreError("CAMPAIGN_BUSY", `Resolve reserved transfers before archiving.`, {status: 409});
@@ -7790,9 +7822,17 @@ export class MemoryHubStore {
 	}
 
 	async pTransferCampaignOwnership ({accountId, campaignId, targetAccountId, idempotencyKey}) {
+		const campaign = this._campaigns.get(campaignId);
+		if (this._hasReceipt({accountId, idempotencyKey})) {
+			// The transfer removed the actor's ownership itself, so its replay is admitted for a former owner who is
+			// still an active member; anyone else receives the fresh non-owner denial.
+			const membership = this._memberships.get(`${campaignId}::${accountId}`);
+			if (!campaign || (campaign.ownerAccountId !== accountId && membership?.status !== "active")) {
+				throw new HubStoreError("FORBIDDEN", `Only the campaign owner can transfer ownership.`, {status: 403});
+			}
+		}
 		const prior = this._getReceipt({accountId, idempotencyKey});
 		if (prior) return prior;
-		const campaign = this._campaigns.get(campaignId);
 		if (!campaign || campaign.ownerAccountId !== accountId) throw new HubStoreError("FORBIDDEN", `Only the campaign owner can transfer ownership.`, {status: 403});
 		const target = this._getMembership({accountId: targetAccountId, campaignId, roles: ["dm", "co_dm"]});
 		const current = this._getMembership({accountId, campaignId});

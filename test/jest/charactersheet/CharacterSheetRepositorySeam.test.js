@@ -6,6 +6,7 @@ import {
 	LocalCharacterRepository,
 } from "../../../js/hub/hub-character-repository.js";
 import {HubHttpCharacterRepository} from "../../../js/hub/hub-http-character-repository.js";
+import {HubApiError} from "../../../js/hub/hub-api-client.js";
 import {CHARACTER_ACCESS_MODES} from "../../../js/hub/hub-character-view.js";
 import {CHARACTER_REALTIME_ACCESS_END_CAUSES} from "../../../js/charactersheet/charactersheet-realtime.js";
 
@@ -872,6 +873,37 @@ describe("Character Sheet repository seam", () => {
 
 		await expect(CharacterSheetPage.prototype._saveCurrentCharacter.call(host)).resolves.toBe(false);
 		expect(host._updateSaveIndicator).toHaveBeenLastCalledWith("error");
+	});
+
+	it.each([
+		["a Hub outage", new HubApiError({code: "NETWORK_UNAVAILABLE", status: 0}), "warn"],
+		["a coded repository refusal", Object.assign(new Error("Character is being edited on another device."), {code: "CHARACTER_CONFLICT"}), "warn"],
+		["an unexpected failure", new TypeError("cannot read properties of undefined"), "error"],
+	])("logs %s at console.%s and still reports the failed save", async (_label, failure, level) => {
+		const repository = makeRepository();
+		repository.pUpsert.mockRejectedValueOnce(failure);
+		const host = {
+			_characterRepository: repository,
+			_currentCharacterId: "cloud-character",
+			_state: {toJson: () => ({name: "Unsaved"})},
+			_updateSaveIndicator: jest.fn(),
+			_writeActiveCharacterMirror: jest.fn(),
+			_clearActiveCharacterMirror: jest.fn(),
+			_getNextSavedAt: CharacterSheetPage.prototype._getNextSavedAt,
+			_lastSavedAt: 0,
+		};
+		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+		const error = jest.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(CharacterSheetPage.prototype._saveCurrentCharacter.call(host)).resolves.toBe(false);
+			expect(host._updateSaveIndicator).toHaveBeenLastCalledWith("error");
+			const [expected, unexpected] = level === "warn" ? [warn, error] : [error, warn];
+			expect(expected).toHaveBeenCalledWith("Save error:", failure);
+			expect(unexpected).not.toHaveBeenCalledWith("Save error:", failure);
+		} finally {
+			warn.mockRestore();
+			error.mockRestore();
+		}
 	});
 
 	it("saves through the actual hub repository contract", async () => {

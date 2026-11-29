@@ -1,7 +1,7 @@
 # Campaign Hub risk register
 
 > **Status:** Active
-> **Last reviewed:** 2026-11-27
+> **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 
 | ID | Risk | Trigger/evidence | Impact | Current mitigation | Detection | Next action |

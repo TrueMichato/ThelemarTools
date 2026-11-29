@@ -2115,6 +2115,11 @@ async function pInitOperatorPanel ({session}) {
 	const isOperator = hasAccountEntitlement(session, "platform:operate");
 	setHidden(panel, !(isEnabled && isOperator));
 	if (!(isEnabled && isOperator)) return;
+	// Older servers omit the flag; they keep the probe and learn freshness from REAUTHENTICATION_REQUIRED.
+	if (session.isRecentlyReauthenticated === false) {
+		setOperatorStatus("Reauthenticate to manage creator access.");
+		return;
+	}
 	try {
 		await pRenderOperatorAccounts();
 	} catch (error) {
@@ -5032,8 +5037,14 @@ async function pInitCampaignForms ({
 					formId,
 					message: `${statusMessage} Pending requests could not be refreshed; use Refresh to retry the read.`,
 				});
-				// eslint-disable-next-line no-console
-				console.error("Effect committed but pending-action refresh failed:", refreshError);
+				// A Hub refusal or outage is expected and already surfaced above; only unexpected failures are errors.
+				if (refreshError instanceof HubApiError) {
+					// eslint-disable-next-line no-console
+					console.warn("Effect committed but pending-action refresh failed:", refreshError);
+				} else {
+					// eslint-disable-next-line no-console
+					console.error("Effect committed but pending-action refresh failed:", refreshError);
+				}
 			}
 		} catch (error) {
 			const isSameRecoverableModifierScope = attemptedNamedModifierCommand

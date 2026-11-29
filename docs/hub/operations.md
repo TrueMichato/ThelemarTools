@@ -155,7 +155,7 @@ active version of that kind makes its campaign unloadable there. Run the
 [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14)
 before rolling r15 back to either.
 
-- **Rollback to a release older than r14.** This includes the deployed r13 (`15027ab1`) and fallback B
+- **Rollback to a release older than r14.** This includes r13 (`f5ea711ab`) and fallback B
   (`hub-fallback-2026-10-30` → `2c03c17a`). Those releases' `compose.hub.yml` does not pass the switch, so the
   rolled-back BFF runs with it off whatever `.env.hub` says. Schema-v2 campaigns then behave as described above
   for a disabled switch until a forward r14-or-later release.
@@ -165,10 +165,96 @@ before rolling r15 back to either.
   `HUB_CAMPAIGN_RULES_POLICY_ENABLED=false` whenever it starts the qualified fallback or restores an active
   fallback. You do not have to remove the line from `.env.hub` before a fallback-B recovery. Do not try to turn the
   switch on while fallback B is serving traffic; that is an unqualified configuration.
+- **Qualified protocol-7 fallback C.** `release.sh` derives the switch from C's bound manifest instead of pinning
+  it: on only when `.env.hub` says exactly `true` and C's `switchStatesQualified.rulesPolicy` contains `true`.
+  The environment alone never turns it on, and B or a manifest without a valid switch block always gets off. See
+  [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
 - **Rollback to an r14-or-later release.** That release's Compose file passes `.env.hub` through again.
 
 Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta` rather than
 assuming the switch state.
+
+### Party-stash self-service withdraw switch
+
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` is the server gate for
+[ADR 0021](adr/0021-opted-in-self-service-stash-withdrawals.md) self-service party-stash withdrawals. It is on only
+when the value is exactly `true` **and** `HUB_CAMPAIGN_RULES_POLICY_ENABLED` is also exactly `true`. Then
+`/api/meta` and `/api/session` list `party_stash.self_service_withdraw.v1`, and the rules-policy library offers the
+*Self-service stash withdrawals* rule. Without it, a withdrawal `intent` is refused with
+`TRANSFER_INTENT_UNSUPPORTED`, and publishing a policy that stores the stash opt-in is refused with
+`RULES_CATALOG_UNSUPPORTED`.
+
+The switch is global for the deployment, but it enables nothing by itself. Each campaign stays on DM-approved
+**Request** until its DM opts in (step 5 below).
+
+r15 and r15.2 BFFs read the variable, but their `compose.hub.yml` does not pass it through. Production therefore
+ran with it off whatever `.env.hub` said. Starting with r16, `compose.hub.yml` passes it to the BFF with a default
+of `false`, so deploying r16 alone changes nothing. Whether it is on is host state. Verify it on the host; do not
+infer it from merged source, the deployed tag, or this document.
+
+**Rollback fence: read this before enabling.** Once the switch is on, the first DM who turns *Self-service stash
+withdrawals* On stores a catalog-2 rules version. Fallback B, r14 and r14b cannot load that campaign, so from then
+on rollback to them is forward-fix only. The
+[interim operating rule](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14) keeps
+this switch off until a fallback that reads catalog 2 is qualified. Enabling it is a separate, explicitly
+approved decision that accepts that fence. Deploying r16 does not imply it.
+
+To enable it, after explicit approval and only on an r16-or-later deployment:
+
+1. Confirm that `/api/meta` already lists `campaign.rules_policy.v1`. If it does not, enable the
+   [campaign rules policy switch](#campaign-rules-policy-switch) first; the stash switch has no effect without it.
+2. On the Oracle host, edit the protected deployment environment file `/home/ubuntu/ThelemarTools/.env.hub`
+   (owner-only `0600`, outside Git) and add exactly this line:
+
+   ```text
+   HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true
+   ```
+
+   The BFF compares the value with exactly lowercase `true`. Unset, empty, `false`, `TRUE`, `1` or any other value
+   means off. Do not set or export it in the invoking shell: `deploy/hub/release.sh` refuses an ambient
+   `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`, because Compose interpolation would let a shell value override
+   the reviewed `.env.hub`.
+3. Apply it through the normal [deploy and promote](runbooks/deploy-promote.md) procedure, which recreates the
+   BFF. The BFF reads the value only at startup. Use either the next immutable r16-or-later tag or, for a
+   configuration-only change to the currently deployed r16-or-later tag, the approved same-tag
+   `--allow-redeploy` path (`./deploy/hub/release.sh --allow-redeploy <deployed-tag>`, with its normal dry run
+   and typed confirmation). Never use raw Compose, and never `docker compose down`.
+4. Verify that `/api/meta` lists both `campaign.rules_policy.v1` and `party_stash.self_service_withdraw.v1`. Record
+   the release evidence's environment-file hash, never the file contents.
+5. Campaign opt-in (DM, not operator). A DM or co-DM opens the Hub campaign page → *Campaign rules* → *Campaign
+   rules library*, ticks *Allow self-service withdrawals* on the *Self-service stash withdrawals* rule, reviews
+   *Before and after*, and chooses *Activate new version*. That
+   activates a new immutable rules version, which is the catalog-2 point of no return above. Players with an owned
+   Character Sheet then see **Withdraw** beside **Request** in the party stash. Requests stay DM-approved requests.
+   Each campaign, including the enrolled multi-target campaign `0c149cf8…`, opts in separately; no operator or
+   environment step is per campaign.
+
+To disable it, remove that line from `.env.hub` or change it to
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false`. Then use the same approved release or same-tag redeploy, and
+verify that `party_stash.self_service_withdraw.v1` is gone from `/api/meta`. Disabling stops new self-service
+withdrawals everywhere, and Sheets fall back to **Request**. It never undoes completed withdrawals. Rules versions
+that already store the opt-in stay catalog 2, so disabling does not reopen rollback to B, r14 or r14b. To stop
+self-service for one campaign only, its DM turns the rule Off and publishes again.
+
+Rollback and recovery:
+
+- **Rollback to r15.2, r15 or older.** Those releases' `compose.hub.yml` does not pass the switch, so the
+  rolled-back BFF runs with it off whatever `.env.hub` says. r15 and r15.2 still read catalog-2 rules versions.
+- **Rollback to B, r14 or r14b.** Blocked by the catalog-2 fence above once any campaign has opted in. Run the
+  [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
+- **Qualified fallback B.** B predates ADR 0021 and does not read the variable. `release.sh` still pins
+  `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false` (with the rules switch) whenever it starts the qualified
+  fallback or restores an active fallback. You do not have to remove the line from `.env.hub` first.
+- **Qualified protocol-7 fallback C.** `release.sh` starts C with the switch on only when `.env.hub` says exactly
+  `true`, C's `switchStatesQualified.stashSelfServiceWithdraw` contains `true`, and the rules switch derived the
+  same way is on; otherwise off. Evidence records `recovery_fallback_rules_policy`,
+  `recovery_fallback_stash_withdraw` and `recovery_fallback_switch_source`. See
+  [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
+- **Restore drill.** Each drill leg runs with the value its own release's `compose.hub.yml` would give it in
+  production. It checks that `/api/meta` advertises `party_stash.self_service_withdraw.v1` only when both
+  switches are on.
+
+Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta`.
 
 ## Backup
 
@@ -204,7 +290,8 @@ After restore:
 The 2026-09-12 Oracle drill met the documented objectives: RPO 3,865 seconds and continuous RTO 6,772 seconds,
 with exact-r7 authenticated workflows, exact-r6 compatibility on schema `0007`, exact-r7 return, and complete
 disposable cleanup. Repeat at least every 35 days and after a material recovery-path change. The latest recorded
-isolated restore drill is dated 2026-11-29, so the next is due by 2027-01-03; `deploy/hub/monitor-host.sh`, and
+isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO 40,824 s), so the
+next is due by 2027-01-03; `deploy/hub/monitor-host.sh`, and
 therefore `release.sh`, fails once restore-drill age exceeds 35 days.
 
 ## Retention and quotas

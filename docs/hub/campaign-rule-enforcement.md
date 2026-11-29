@@ -73,7 +73,7 @@ clients keep validating the closed decision. On top of them:
 | `tgtt.carry-weight` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.encumbrance-tiers` | Enforced | Character runtime, server carry projection, carry-authority writes |
 | `tgtt.jumping` | Advisory | Character runtime and Party Tracker overlay (separate formulas). Not projected by the server |
-| `tgtt.linguistics-bonus` | Advisory | Character runtime and Party Tracker overlay. The server-projected skill uses personal settings |
+| `tgtt.linguistics-bonus` | Advisory | Character runtime and Party Tracker overlay. The server-projected skill follows the campaign overlay at read time; there is no write fence |
 | `tgtt.critical-rolls` | Advisory | Character roller and Party Tracker DC probabilities. Rolls stay client-side |
 | `content.sources.allowed` | Enforced | Candidate UI; create/import/clone/attach/move admission; direct character deltas; grants/awards; accepted transfers |
 | `content.species.allowed` | Enforced | Species/race candidates; whole-document admission; race/species replacement and removal deltas |

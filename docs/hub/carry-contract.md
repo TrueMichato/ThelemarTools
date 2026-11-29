@@ -32,7 +32,7 @@ Two of these were visible bugs:
 |---|---|
 | `js/hub/hub-carry-contract.js` | Pure calculation. Owns the arithmetic and the vocabulary. |
 | `js/hub/hub-carry-authority.js` | Validates a materialised summary and decides whether it may be trusted. |
-| `server/src/carry-basis.js` | Resolves the basis that is live for a character right now. |
+| `server/src/carry-basis.js` | Resolves the basis that is live for a character right now. `getCharacterProjectionContext()` also returns the campaign settings overlay that projected derived statistics are calculated under, from the same rule decision. |
 
 Each surface owns only an **adapter** — the mapping from its own data onto
 `normalizeCarryInput()`. That split is what stops the formulas re-diverging: there is nowhere

@@ -5,10 +5,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
+import {DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR} from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {
 	NAMED_MODIFIER_OPERATION_KINDS,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
+	makeRulesPolicyHistory,
 	writeQualifiedFallback,
 	writeRecoverySourceDeclarations,
 } from "./release-recovery-fixtures.js";
@@ -266,6 +268,11 @@ function runSimulation ({
 	quiesceFail = false,
 	quiesceMode,
 	holdSeconds,
+	targetSha,
+	recoverySchemaCompatibleThrough,
+	recoveryTag,
+	extraArgs = [],
+	extraEnv = {},
 	lockFile = path.join(dir, "release.lock"),
 }) {
 	const evidenceDir = path.join(dir, "evidence");
@@ -297,8 +304,14 @@ function runSimulation ({
 		...(failPhase ? {HUB_RELEASE_TEST_FAIL_PHASE: failPhase} : {}),
 		...(failStep ? {HUB_RELEASE_TEST_FAIL_STEP: failStep} : {}),
 		...(holdSeconds ? {HUB_RELEASE_TEST_HOLD_LOCK_SECONDS: `${holdSeconds}`} : {}),
+		...(targetSha == null ? {} : {HUB_RELEASE_TEST_TARGET_SHA: targetSha}),
+		...(recoverySchemaCompatibleThrough == null
+			? {}
+			: {HUB_RELEASE_TEST_RECOVERY_SCHEMA_COMPATIBLE_THROUGH: recoverySchemaCompatibleThrough}),
+		...(recoveryTag == null ? {} : {HUB_RELEASE_TEST_RECOVERY_TAG: recoveryTag}),
+		...extraEnv,
 	};
-	const result = spawnSync("bash", [releaseScript, "--yes", "hub-test-2026-09-01"], {
+	const result = spawnSync("bash", [releaseScript, "--yes", ...extraArgs, "hub-test-2026-09-01"], {
 		env: getIsolatedGitEnv(env),
 		encoding: "utf8",
 	});
@@ -312,6 +325,103 @@ function runSimulation ({
 			? JSON.parse(fs.readFileSync(path.join(releaseDir, "evidence.json"), "utf8"))
 			: null,
 	};
+}
+
+const FORWARD_FIX_CANDIDATE_SHA = "c".repeat(40);
+
+/** Sources release.sh and runs only the forward-fix migration gate against explicit fallback-gate state. */
+function runForwardFixGate ({
+	ack = FORWARD_FIX_CANDIDATE_SHA,
+	targetSha = FORWARD_FIX_CANDIDATE_SHA,
+	incompatible = "0015,0016",
+	pending = "0015,0016",
+	recoveryRequired = "true",
+	gatePassed = "true",
+	candidateProtocol = "7",
+	fallbackProtocol = "7",
+	schemaCompatibleThrough = "0016",
+	fallbackTag = "hub-fallback-c",
+} = {}) {
+	const dir = makeTempDir();
+	try {
+		const statePath = path.join(dir, "state.tsv");
+		fs.writeFileSync(statePath, "rollback_compatible\tfalse\n");
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			`STATE_FILE=${JSON.stringify(statePath)}`,
+			`TARGET_SHA=${JSON.stringify(targetSha)}`,
+			`FORWARD_FIX_ACK=${JSON.stringify(ack)}`,
+			"ROLLBACK_COMPATIBLE=false",
+			`RECOVERY_REQUIRED=${JSON.stringify(recoveryRequired)}`,
+			`RECOVERY_FALLBACK_GATE_PASSED=${JSON.stringify(gatePassed)}`,
+			`RECOVERY_CANDIDATE_PROTOCOL=${JSON.stringify(candidateProtocol)}`,
+			`RECOVERY_B_PROTOCOL_VERSION=${JSON.stringify(fallbackProtocol)}`,
+			`RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH=${JSON.stringify(schemaCompatibleThrough)}`,
+			`RECOVERY_B_TAG_NAME=${JSON.stringify(fallbackTag)}`,
+			`admit_forward_fix_migrations ${JSON.stringify(incompatible)} ${JSON.stringify(pending)}`,
+			"printf 'admitted rollback=%s accepted=%s\\n' \"$ROLLBACK_COMPATIBLE\" \"$FORWARD_FIX_ACCEPTED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		return {...result, state: fs.readFileSync(statePath, "utf8")};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+/**
+ * Sources release.sh and runs the real migration-plan phase: only image builds and the migrate container are
+ * stubbed, so the real helper reads the checked-in migration policy and feeds the forward-fix gate.
+ */
+function runRealMigrationPlan ({pendingVersions, ack = "", gatePassed = "true"}) {
+	const dir = makeTempDir();
+	try {
+		const statePath = path.join(dir, "state.tsv");
+		const envFile = path.join(dir, ".env.hub");
+		fs.writeFileSync(statePath, "");
+		fs.writeFileSync(envFile, "");
+		const plan = JSON.stringify({pending: pendingVersions.map(version => ({version, filename: `${version}_test.sql`, action: "apply"}))});
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			`ROOT=${JSON.stringify(repoRoot)}`,
+			`RELEASE_DIR=${JSON.stringify(dir)}`,
+			`STATE_FILE=${JSON.stringify(statePath)}`,
+			`ENV_FILE=${JSON.stringify(envFile)}`,
+			"TAG=hub-test-forward-fix",
+			`TARGET_SHA=${JSON.stringify(FORWARD_FIX_CANDIDATE_SHA)}`,
+			`FORWARD_FIX_ACK=${JSON.stringify(ack)}`,
+			"RECOVERY_REQUIRED=true",
+			`RECOVERY_FALLBACK_GATE_PASSED=${JSON.stringify(gatePassed)}`,
+			"RECOVERY_CANDIDATE_PROTOCOL=7",
+			"RECOVERY_B_PROTOCOL_VERSION=7",
+			"RECOVERY_B_SCHEMA_COMPATIBLE_THROUGH=0016",
+			"RECOVERY_B_TAG_NAME=hub-fallback-c",
+			"compose_current () { :; }",
+			"capture_candidate_images () { :; }",
+			`compose_release () { printf '%s\n' ${JSON.stringify(plan)}; }`,
+			"phase_migration_plan",
+			"printf 'planned rollback=%s accepted=%s\n' \"$ROLLBACK_COMPATIBLE\" \"$FORWARD_FIX_ACCEPTED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		return {...result, state: fs.readFileSync(statePath, "utf8")};
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+/** Sources release.sh and runs the real approval phase with only origin/checkout lookups stubbed. */
+function runApprovalPhase ({forwardFixAccepted, confirmation}) {
+	return spawnSync("bash", ["-c", [
+		`source ${JSON.stringify(releaseScript)}`,
+		"TAG=hub-test-forward-fix",
+		`TARGET_SHA=${JSON.stringify(FORWARD_FIX_CANDIDATE_SHA)}`,
+		`TAG_OBJECT=${"d".repeat(40)}`,
+		`FORWARD_FIX_ACCEPTED=${JSON.stringify(forwardFixAccepted)}`,
+		"RECOVERY_B_TAG_NAME=hub-fallback-c",
+		"ROLLBACK_COMPATIBLE=false",
+		"resolve_remote_tag () { printf '%s\\t%s\\n' \"$TAG_OBJECT\" \"$TARGET_SHA\"; }",
+		"git () { printf '%s\\n' \"$TARGET_SHA\"; }",
+		"assert_clean_root () { :; }",
+		"phase_approval",
+		"printf 'approved\\n'",
+	].join("\n")], {encoding: "utf8", input: `${confirmation}\n`, env: getIsolatedGitEnv()});
 }
 
 async function waitForFile (filePath, timeoutMs = 5000) {
@@ -461,6 +571,7 @@ function runFallbackStartFailureInDir (dir, {quiesceFallback = false, failImageT
 		"  printf '%s\\n' '{\"name\":\"thelemartools-hub\",\"services\":{\"bff\":{\"build\":{\"context\":\".\"}},\"static\":{\"build\":{\"context\":\".\"}},\"backup\":{\"image\":\"thelemartools-hub-backup\",\"build\":null},\"maintenance\":{\"image\":\"thelemartools-hub-bff\"}}}'",
 		"}",
 		"revalidate_recovery_fallback_binding () { return 0; }",
+		"write_recovery_fallback_descriptor () { printf '{}\\n' >\"$1\"; }",
 		"export_monitor_environment () { return 0; }",
 		"wait_for_public_ready () { trace fallback-readiness-failed; return 1; }",
 		"compose_release () {",
@@ -533,6 +644,7 @@ function runRecoveryFallbackGate ({
 	candidateMigration,
 	candidateKinds = NAMED_MODIFIER_OPERATION_KINDS,
 	fallback,
+	afterGate = [],
 }) {
 	const dir = makeTempDir();
 	try {
@@ -598,11 +710,14 @@ function runRecoveryFallbackGate ({
 			"}",
 			"validate_recovery_fallback",
 			"printf 'gate-passed\\n'",
+			...afterGate,
 		].join("\n");
 		const result = spawnSync("bash", ["-c", script], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+		const checkerArgvPath = path.join(releaseDir, "checker-argv");
 		return {
 			...result,
 			state: fs.existsSync(statePath) ? fs.readFileSync(statePath, "utf8") : "",
+			checkerArgv: fs.existsSync(checkerArgvPath) ? fs.readFileSync(checkerArgvPath, "utf8").split("\0").slice(0, -1) : null,
 		};
 	} finally {
 		fs.rmSync(dir, {recursive: true, force: true});
@@ -802,13 +917,48 @@ describe("Campaign Hub deliberate release automation", () => {
 		expect(preflight).toContain("assert_no_campaign_rules_policy_ambient_override");
 	});
 
-	it("starts the qualified fallback with the campaign rules-policy switch pinned off", () => {
+	it("pins the campaign rules-policy switch off for a fallback without a qualified switch contract", () => {
 		const source = fs.readFileSync(releaseScript, "utf8");
-		const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"));
-		expect(recovery.indexOf("pin_qualified_fallback_rules_policy_off"))
-			.toBeGreaterThan(-1);
-		expect(recovery.indexOf("pin_qualified_fallback_rules_policy_off"))
-			.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+		const decision = source.slice(source.indexOf("apply_qualified_fallback_switches ()"), source.indexOf("previous_application_is_pre_0011 ()"));
+		expect(decision).toContain("pin_qualified_fallback_rules_policy_off");
+
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_CAMPAIGN_RULES_POLICY_ENABLED=true",
+			"pin_qualified_fallback_rules_policy_off",
+			"printf '%s' \"$HUB_CAMPAIGN_RULES_POLICY_ENABLED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("false");
+	});
+
+	it("rejects an ambient party-stash self-service withdraw switch before Compose can override .env.hub", () => {
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false",
+			"assert_no_party_stash_self_service_withdraw_ambient_override",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toMatch(/HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED must be configured only in \.env\.hub/);
+
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
+		expect(preflight).toContain("assert_no_party_stash_self_service_withdraw_ambient_override");
+	});
+
+	it("pins the party-stash self-service withdraw switch off for a fallback without a qualified switch contract", () => {
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const decision = source.slice(source.indexOf("apply_qualified_fallback_switches ()"), source.indexOf("previous_application_is_pre_0011 ()"));
+		expect(decision).toContain("pin_qualified_fallback_stash_withdraw_off");
+
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true",
+			"pin_qualified_fallback_stash_withdraw_off",
+			"printf '%s' \"$HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("false");
 	});
 
 	it.each([
@@ -1139,9 +1289,285 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.trace).toContain("failure:migration-plan");
 			expect(result.trace).not.toContain("deploy");
 			expect(result.evidence.rollback_compatible).toBe("false");
+			expect(result.stderr).toMatch(/do not permit the previous application.*--accept-forward-fix=<full candidate commit SHA>/);
+			expect(result.evidence).not.toHaveProperty("forward_fix_accepted");
 		} finally {
 			fs.rmSync(dir, {recursive: true, force: true});
 		}
+	});
+
+	describe("forward-fix migration gate", () => {
+		const forwardFixSimulation = (dir, overrides = {}) => runSimulation({
+			dir,
+			rollbackCompatible: false,
+			plannedMigrations: "0015,0016",
+			recoveryRequired: true,
+			recoveryQualified: true,
+			targetProtocol: "7",
+			targetSha: FORWARD_FIX_CANDIDATE_SHA,
+			recoverySchemaCompatibleThrough: "0016",
+			recoveryTag: "hub-fallback-c",
+			extraArgs: [`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA}`],
+			...overrides,
+		});
+
+		it("admits previous-app-incompatible migrations only with a qualified protocol-7 fallback and the exact candidate acknowledgement", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir);
+				expect(result.stderr).not.toMatch(/ERROR/);
+				expect(result.status).toBe(0);
+				expect(result.trace).toContain("deploy");
+				expect(result.evidence).toMatchObject({
+					status: "simulated",
+					rollback_compatible: "false",
+					forward_fix_accepted: "true",
+					forward_fix_candidate_sha: FORWARD_FIX_CANDIDATE_SHA,
+					forward_fix_fallback_tag: "hub-fallback-c",
+					forward_fix_migrations: "0015,0016",
+				});
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it.each([
+			["a different candidate SHA", `--accept-forward-fix=${"e".repeat(40)}`, /does not name the candidate commit/],
+			["an abbreviated SHA", `--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA.slice(0, 12)}`, /full 40- or 64-hex candidate commit SHA/],
+			["an uppercase SHA", `--accept-forward-fix=${"C".repeat(40)}`, /full 40- or 64-hex candidate commit SHA/],
+		])("refuses forward-fix with %s before deploy", (_label, flag, message) => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {extraArgs: [flag]});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(message);
+				expect(result.trace).toContain("failure:migration-plan");
+				expect(result.trace).not.toContain("deploy");
+				expect(result.evidence).not.toHaveProperty("forward_fix_accepted");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("refuses forward-fix without the acknowledgement even when a qualified fallback exists", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {extraArgs: []});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/--accept-forward-fix=<full candidate commit SHA>/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("refuses a forward-fix acknowledgement from the ambient environment", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {
+					extraArgs: [],
+					extraEnv: {HUB_RELEASE_ACCEPT_FORWARD_FIX: FORWARD_FIX_CANDIDATE_SHA, FORWARD_FIX_ACK: FORWARD_FIX_CANDIDATE_SHA},
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/HUB_RELEASE_ACCEPT_FORWARD_FIX must not come from the invoking environment/);
+				expect(result.trace).toContain("failure:preflight");
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+
+			const inherited = runForwardFixGate({ack: ""});
+			expect(inherited.status).not.toBe(0);
+
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
+			expect(preflight).toContain("assert_no_forward_fix_ambient_acknowledgement");
+			const globals = source.slice(0, source.indexOf("usage ()"));
+			expect(globals).toMatch(/^FORWARD_FIX_ACK=""$/m);
+		});
+
+		it("refuses a qualified fallback whose schemaCompatibleThrough is below a pending migration", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {recoverySchemaCompatibleThrough: "0015"});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/schemaCompatibleThrough 0015 is below pending migration 0016/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+			const unknown = runForwardFixGate({schemaCompatibleThrough: ""});
+			expect(unknown.status).not.toBe(0);
+			expect(unknown.stderr).toMatch(/schemaCompatibleThrough cannot be verified/);
+			const malformed = runForwardFixGate({schemaCompatibleThrough: "16"});
+			expect(malformed.status).not.toBe(0);
+			expect(malformed.stderr).toMatch(/schemaCompatibleThrough cannot be verified/);
+			const compatiblePending = runForwardFixGate({incompatible: "0016", pending: "0015,0016,0017"});
+			expect(compatiblePending.status).not.toBe(0);
+			expect(compatiblePending.stderr).toMatch(/below pending migration 0017/);
+		});
+
+		it("refuses a qualified fallback whose protocol differs from the candidate", () => {
+			const result = runForwardFixGate({fallbackProtocol: "6"});
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toMatch(/fallback protocol 6 does not equal the candidate protocol 7/);
+			expect(result.stdout).not.toContain("admitted");
+			const unverified = runForwardFixGate({candidateProtocol: "", fallbackProtocol: ""});
+			expect(unverified.status).not.toBe(0);
+		});
+
+		it("refuses forward-fix unless the fallback gate passed in this run", () => {
+			for (const overrides of [{recoveryRequired: "false"}, {gatePassed: "false"}]) {
+				const result = runForwardFixGate(overrides);
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/qualified recovery fallback that passed the fallback gate in this run/);
+			}
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {recoveryRequired: false, recoveryQualified: false});
+				expect(result.status).not.toBe(0);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("admits at the gate without making the previous application rollback-compatible", () => {
+			const result = runForwardFixGate();
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain("admitted rollback=false accepted=true");
+			expect(result.state).toContain("rollback_compatible\tfalse\n");
+			expect(result.state).toContain("forward_fix_accepted\ttrue\n");
+			expect(result.state).toContain("forward_fix_fallback_tag\thub-fallback-c\n");
+			expect(result.state).toContain("forward_fix_migrations\t0015,0016\n");
+		});
+
+		it("refuses an acknowledgement when no pending migration needs forward-fix", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {rollbackCompatible: true, plannedMigrations: "0004"});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/no pending migration requires forward-fix/);
+				expect(result.trace).not.toContain("deploy");
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("feeds the real migration plan's previous-app-incompatible list to the forward-fix gate", () => {
+			const refused = runRealMigrationPlan({pendingVersions: ["0015", "0016"]});
+			expect(refused.status).not.toBe(0);
+			expect(refused.stderr).toMatch(/pending migration\(s\) 0015,0016 do not permit the previous application/);
+			expect(refused.state).toContain("rollback_compatible\tfalse");
+			expect(refused.state).not.toContain("forward_fix_accepted");
+
+			const admitted = runRealMigrationPlan({pendingVersions: ["0015", "0016"], ack: FORWARD_FIX_CANDIDATE_SHA});
+			expect(admitted.status).toBe(0);
+			expect(admitted.stdout).toContain("planned rollback=false accepted=true");
+			expect(admitted.state).toContain("migration_pending\t0015,0016");
+			expect(admitted.state).toContain("forward_fix_migrations\t0015,0016");
+			expect(admitted.state).toContain("forward_fix_fallback_tag\thub-fallback-c");
+
+			const ungated = runRealMigrationPlan({pendingVersions: ["0015", "0016"], ack: FORWARD_FIX_CANDIDATE_SHA, gatePassed: "false"});
+			expect(ungated.status).not.toBe(0);
+			expect(ungated.stderr).toMatch(/passed the fallback gate in this run/);
+
+			const compatible = runRealMigrationPlan({pendingVersions: ["0014"]});
+			expect(compatible.status).toBe(0);
+			expect(compatible.stdout).toContain("planned rollback=true accepted=false");
+			const needless = runRealMigrationPlan({pendingVersions: ["0014"], ack: FORWARD_FIX_CANDIDATE_SHA});
+			expect(needless.status).not.toBe(0);
+			expect(needless.stderr).toMatch(/no pending migration requires forward-fix/);
+		});
+
+		it("parses only one explicit --accept-forward-fix=<sha> flag", () => {
+			const parse = args => spawnSync("bash", ["-c", [
+				`source ${JSON.stringify(releaseScript)}`,
+				`parse_arguments ${args}`,
+				"printf 'ack=%s\\n' \"$FORWARD_FIX_ACK\"",
+			].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+			expect(parse(`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} hub-test`).stdout).toBe(`ack=${FORWARD_FIX_CANDIDATE_SHA}\n`);
+			const repeated = parse(`--accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} --accept-forward-fix=${FORWARD_FIX_CANDIDATE_SHA} hub-test`);
+			expect(repeated.status).not.toBe(0);
+			expect(repeated.stdout).not.toContain("ack=");
+			expect(repeated.stderr).toMatch(/only once/);
+			const empty = parse("--accept-forward-fix= hub-test");
+			expect(empty.status).not.toBe(0);
+			expect(empty.stdout).not.toContain("ack=");
+			expect(empty.stderr).toMatch(/requires =<full candidate commit SHA>/);
+			const bare = parse("--accept-forward-fix hub-test");
+			expect(bare.status).not.toBe(0);
+			expect(bare.stdout).not.toContain("ack=");
+			expect(bare.stderr).toMatch(/unknown option: --accept-forward-fix/);
+		});
+
+		it("requires the distinct forward-fix confirmation phrase once forward-fix is accepted", () => {
+			const plain = `RELEASE hub-test-forward-fix ${FORWARD_FIX_CANDIDATE_SHA}`;
+			const forwardFix = `${plain} FORWARD-FIX`;
+			const refused = runApprovalPhase({forwardFixAccepted: "true", confirmation: plain});
+			expect(refused.status).not.toBe(0);
+			expect(refused.stderr).toContain(`Type exactly "${forwardFix}"`);
+			expect(refused.stdout).not.toContain("approved");
+			const accepted = runApprovalPhase({forwardFixAccepted: "true", confirmation: forwardFix});
+			expect(accepted.status).toBe(0);
+			expect(accepted.stdout).toContain("approved");
+			expect(accepted.stdout).toMatch(/Forward-fix release: .*hub-fallback-c/);
+			const ordinary = runApprovalPhase({forwardFixAccepted: "false", confirmation: forwardFix});
+			expect(ordinary.status).not.toBe(0);
+			expect(runApprovalPhase({forwardFixAccepted: "false", confirmation: plain}).status).toBe(0);
+		});
+
+		it("routes a failure after forward-fix migrations to the qualified fallback, never the previous application", () => {
+			const dir = makeTempDir();
+			try {
+				const result = forwardFixSimulation(dir, {failPhase: "verify", recoveryCompatible: true});
+				expect(result.status).not.toBe(0);
+				const migrated = result.trace.indexOf("schema-migrated");
+				const quiesce = result.trace.indexOf("rollback-quiesce");
+				const fallback = result.trace.indexOf("rollback-qualified-fallback");
+				expect(migrated).toBeGreaterThanOrEqual(0);
+				expect(quiesce).toBeGreaterThan(migrated);
+				expect(fallback).toBeGreaterThan(quiesce);
+				expect(result.trace).not.toContain("\nrollback\n");
+				expect(result.evidence).toMatchObject({
+					forward_fix_accepted: "true",
+					rollback_compatible: "false",
+					rollback_result: "qualified-full-workflow-fallback",
+				});
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		});
+
+		it("admits forward-fix against the real protocol-7 fallback binding", () => {
+			const admitted = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"FORWARD_FIX_ACK=\"$TARGET_SHA\"",
+					"admit_forward_fix_migrations 0015,0016 0015,0016",
+					"printf 'forward-fix-admitted\\n'",
+				],
+			});
+			expect(admitted.stderr).toBe("");
+			expect(admitted.stdout).toContain("forward-fix-admitted");
+			expect(admitted.state).toContain("recovery_fallback_schema_compatible_through\t0016\n");
+			expect(admitted.state).toContain("forward_fix_fallback_tag\thub-fallback-gate\n");
+
+			const beyond = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"FORWARD_FIX_ACK=\"$TARGET_SHA\"",
+					"admit_forward_fix_migrations 0017 0016,0017",
+					"printf 'forward-fix-admitted\\n'",
+				],
+			});
+			expect(beyond.status).not.toBe(0);
+			expect(beyond.stdout).not.toContain("forward-fix-admitted");
+		});
 	});
 
 	it("evaluates real expand and contract migration policy fail-closed", () => {
@@ -1165,8 +1591,40 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(expand.status).toBe(0);
 			expect(JSON.parse(fs.readFileSync(output, "utf8"))).toMatchObject({
 				pendingVersions: ["0004"],
+				previousAppIncompatibleVersions: [],
 				rollbackCompatible: true,
 			});
+
+			fs.writeFileSync(plan, JSON.stringify({
+				pending: [
+					{version: "0014", filename: "0014_expand.sql", action: "apply"},
+					{version: "0015", filename: "0015_expand.sql", action: "apply"},
+					{version: "0016", filename: "0016_expand.sql", action: "apply"},
+				],
+			}));
+			fs.writeFileSync(policy, JSON.stringify({
+				migrations: {
+					"0014": {phase: "expand", previousAppCompatible: true},
+					"0015": {phase: "expand", previousAppCompatible: false},
+					"0016": {phase: "expand"},
+				},
+			}));
+			const forwardFix = runReleaseHelper([
+				"migration",
+				"--plan", plan,
+				"--policy", policy,
+				"--output", output,
+			]);
+			expect(forwardFix.status).toBe(0);
+			expect(JSON.parse(fs.readFileSync(output, "utf8"))).toMatchObject({
+				pendingVersions: ["0014", "0015", "0016"],
+				previousAppIncompatibleVersions: ["0015", "0016"],
+				rollbackCompatible: false,
+			});
+
+			fs.writeFileSync(plan, JSON.stringify({
+				pending: [{version: "0004", filename: "0004_expand.sql", action: "apply"}],
+			}));
 
 			fs.writeFileSync(policy, JSON.stringify({
 				migrations: {"0004": {phase: "contract", previousAppCompatible: false}},
@@ -1365,6 +1823,18 @@ describe("Campaign Hub deliberate release automation", () => {
 				expect(policy.migrations["0015"]).toMatchObject({phase: "expand", previousAppCompatible: false});
 				expect(policy.migrations["0016"]).toMatchObject({phase: "expand", previousAppCompatible: false});
 				expect(policy.migrations).not.toHaveProperty("0017");
+				// The r18 release profile: from the deployed r15.2 schema (0014) every pending migration is
+				// previous-app-incompatible, so the release is a forward fix that only the acknowledgement gate admits.
+				const forwardFixVersions = Object.keys(policy.migrations).filter(version => version > "0014").sort();
+				expect(forwardFixVersions).toEqual(["0015", "0016"]);
+				expect(descriptor.releaseSource).toContain("--accept-forward-fix=");
+				const unacknowledged = runRealMigrationPlan({pendingVersions: forwardFixVersions});
+				expect(unacknowledged.status).not.toBe(0);
+				expect(unacknowledged.stderr).toMatch(/pending migration\(s\) 0015,0016 do not permit the previous application/);
+				const acknowledged = runRealMigrationPlan({pendingVersions: forwardFixVersions, ack: FORWARD_FIX_CANDIDATE_SHA});
+				expect(acknowledged.status).toBe(0);
+				expect(acknowledged.stdout).toContain("planned rollback=false accepted=true");
+				expect(acknowledged.state).toContain("forward_fix_migrations\t0015,0016\n");
 			}
 		}
 	});
@@ -1674,6 +2144,330 @@ describe("Campaign Hub deliberate release automation", () => {
 		});
 		expect(narrowerFallback.status).not.toBe(0);
 		expect(narrowerFallback.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
+	});
+
+	describe("feeds the checker the fallback descriptor bound by the qualified manifest", () => {
+		// The candidate checker runs in the candidate BFF image; only its Compose invocation is stubbed so the real
+		// helper, binding, and recovery routing decide what descriptor (if any) reaches it.
+		const recoverAfterGate = (...beforeRecovery) => [
+			"compose_release () { printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"; printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'; }",
+			"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+			...beforeRecovery,
+			"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+		];
+		const getDescriptor = argv => {
+			expect(argv.slice(0, 6)).toEqual(["run", "--rm", "--no-deps", "bff", "node", "server/scripts/check-recovery-compatibility.mjs"]);
+			expect(argv).toHaveLength(8);
+			expect(argv[6]).toBe("--fallback-descriptor");
+			return JSON.parse(argv[7]);
+		};
+
+		it("passes fallback C's protocol-7 descriptor from the bound manifest", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toEqual({
+				descriptorVersion: 2,
+				sourceTemplateContracts: makeProtocol7RecoveryContract().sourceTemplateContracts,
+				namedModifierOperationKinds: NAMED_MODIFIER_OPERATION_KINDS,
+				rulesCatalogVersions: [1, 2],
+				legacyPeerTargetingKey: true,
+			});
+			expect(result.state).toMatch(/^recovery_fallback_descriptor_sha256\t[0-9a-f]{64}$/m);
+			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+		});
+
+		it("isolates instead of starting fallback C when history falls outside C's descriptor", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"compose_release () { printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"; printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":false,\"blockers\":[\"UNSUPPORTED_NAMED_MODIFIER_HISTORY\"]}\\n'; return 2; }",
+					"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+					"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toMatchObject({descriptorVersion: 2, rulesCatalogVersions: [1, 2]});
+			expect(result.state).toContain("recovery_fallback_preflight_status\t2\n");
+			expect(result.state).toContain("recovery_fallback_result\thistory-incompatible\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+			expect(result.state).not.toContain("recovery_fallback_switch_source");
+		});
+
+		it("passes fallback B's default descriptor for a protocol-6 fallback", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "6",
+				candidateMigration: "0014",
+				fallback: {contract: makeRecoveryContract()},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+		});
+
+		it("refuses recovery without running the checker when the bound manifest changed", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: recoverAfterGate("printf ' ' >>\"$HOME/.local/state/thelemar-hub/recovery/qualified-fallback.json\""),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			// Falling back to B's default could misjudge C's history, so the BFF stays quiesced instead.
+			expect(result.checkerArgv).toBeNull();
+			expect(result.state).toContain("recovery_fallback_result\trecovery-preflight-failed\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+		});
+
+		// A checker that classifies history only when handed the exact descriptor bytes whose digest the release
+		// recorded from the helper; anything else is the failure an unscoped or substituted descriptor would be.
+		const STRICT_CHECKER = [
+			"compose_release () {",
+			"  [[ \"$1\" == run ]] || return 97",
+			"  printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"",
+			"  if [[ $# -ne 8 || \"$7\" != --fallback-descriptor ]]; then printf 'strict-checker: no fallback descriptor\\n' >&2; return 1; fi",
+			"  printf '%s' \"$8\" >\"$RELEASE_DIR/checker-descriptor-argument\"",
+			"  local recorded",
+			"  recorded=\"$(awk -F '\\t' '$1 == \"recovery_fallback_descriptor_sha256\" { print $2 }' \"$STATE_FILE\")\"",
+			"  if [[ -z \"$recorded\" || \"$(sha256_file \"$RELEASE_DIR/checker-descriptor-argument\")\" != \"$recorded\" ]]; then",
+			"    printf 'strict-checker: descriptor digest differs from the recorded helper descriptor\\n' >&2; return 1",
+			"  fi",
+			"  printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'",
+			"}",
+			"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+		];
+		const PRINT_HELPER_DESCRIPTOR_DIGEST = "printf 'helper-descriptor-sha256=%s\\n' \"$(sha256_file \"$RELEASE_DIR/recovery-fallback-descriptor.json\")\"";
+		const RECOVERY_PATHS = {
+			"direct recovery": [
+				...STRICT_CHECKER,
+				"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				PRINT_HELPER_DESCRIPTOR_DIGEST,
+			],
+			// The only production caller: a post-cutover failure on a release whose candidate requires recovery.
+			"post-cutover failure handling": [
+				...STRICT_CHECKER,
+				"render_evidence () { :; }",
+				"quiesce_bff_writes () { printf 'unexpected-quiesce\\n'; return 1; }",
+				"TRAFFIC_MUTATED=true BFF_QUIESCED=true ROLLBACK_COMPATIBLE=false CURRENT_PHASE=verify",
+				"if ( handle_failure 1 ); then handled=0; else handled=$?; fi",
+				"printf 'handle-failure-exit=%s\\n' \"$handled\"",
+				PRINT_HELPER_DESCRIPTOR_DIGEST,
+			],
+		};
+
+		it.each([
+			["7", "0016", "direct recovery"],
+			["7", "0016", "post-cutover failure handling"],
+			["6", "0014", "direct recovery"],
+			["6", "0014", "post-cutover failure handling"],
+		])("hands a protocol-%s (schema %s) checker the exact recorded helper descriptor on %s", (protocol, migration, recoveryPath) => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: protocol,
+				candidateMigration: migration,
+				fallback: {contract: protocol === "7" ? makeProtocol7RecoveryContract() : makeRecoveryContract()},
+				afterGate: RECOVERY_PATHS[recoveryPath],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).not.toContain("unexpected-quiesce");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			if (recoveryPath !== "direct recovery") {
+				expect(result.stdout).toContain("handle-failure-exit=1\n");
+				expect(result.state).toContain("rollback_result\tforbidden-full-workflow-fallback\n");
+			}
+			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+			const recorded = result.state.match(/^recovery_fallback_descriptor_sha256\t([0-9a-f]{64})$/m)?.[1];
+			expect(recorded).toBeDefined();
+			expect(result.stdout).toContain(`helper-descriptor-sha256=${recorded}\n`);
+			const descriptorArgument = getDescriptor(result.checkerArgv);
+			expect(crypto.createHash("sha256").update(result.checkerArgv[7]).digest("hex")).toBe(recorded);
+			if (protocol === "7") expect(descriptorArgument).toMatchObject({descriptorVersion: 2, rulesCatalogVersions: [1, 2]});
+			else expect(descriptorArgument).toEqual(DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR);
+		});
+
+		it("refuses recovery without running the checker when the helper yields an empty descriptor", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					...STRICT_CHECKER,
+					"write_recovery_fallback_descriptor () { : >\"$1\"; }",
+					"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			expect(result.checkerArgv).toBeNull();
+			expect(result.state).toContain("recovery_fallback_result\trecovery-preflight-failed\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+		});
+
+		it("routes every history-classification checker invocation through the bound descriptor", () => {
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const functionStarts = [...source.matchAll(/^([a-z_][a-z0-9_]*) \(\) \{$/gm)].map(match => ({name: match[1], index: match.index}));
+			const invocations = [...source.matchAll(/check-recovery-compatibility\.mjs/g)].map(match => {
+				const owner = functionStarts.filter(start => start.index < match.index).at(-1);
+				const body = source.slice(owner.index, match.index);
+				const command = source.slice(match.index, source.indexOf("\n", source.indexOf(">\"$preflight\"", match.index)));
+				return {
+					owner: owner.name,
+					writesDescriptor: body.includes("write_recovery_fallback_descriptor \"$descriptor\""),
+					passesDescriptor: /\s--fallback-descriptor "\$descriptor_json"\s/.test(command),
+				};
+			});
+			// A new checker path must be reviewed here, not silently fall back to B's default descriptor.
+			expect(invocations).toEqual([{owner: "recover_to_qualified_fallback", writesDescriptor: true, passesDescriptor: true}]);
+			const callers = functionStarts.filter(({index}, i) => {
+				const end = functionStarts[i + 1]?.index ?? source.length;
+				return /^\s+(?:if )?recover_to_qualified_fallback;/m.test(source.slice(index, end));
+			}).map(({name}) => name);
+			expect(callers).toEqual(["handle_failure"]);
+			const rollback = source.slice(source.indexOf("rollback_application ()"), source.indexOf("restore_control_engine_checkout ()"));
+			expect(rollback).not.toContain("check-recovery-compatibility.mjs");
+		});
+	});
+
+	describe("starts a qualified fallback only with the switch states its bound contract qualified", () => {
+		const P6_SWITCHES = "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}";
+		const C_BOTH = "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}";
+		const C_STASH_OFF = "{\"rulesPolicy\":[false,true],\"stashSelfServiceWithdraw\":[false]}";
+		const ENV_ON = {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"};
+
+		function runApplyFallbackSwitches ({protocol = "7", switches, env = ENV_ON, ambient = {}}) {
+			const dir = makeTempDir();
+			try {
+				const binding = path.join(dir, "binding.tsv");
+				const envFile = path.join(dir, ".env.hub");
+				const statePath = path.join(dir, "state.tsv");
+				fs.writeFileSync(binding, [
+					`source_sha\t${"a".repeat(40)}`,
+					...(protocol === null ? [] : [`protocol_version\t${protocol}`]),
+					...(switches === undefined ? [] : [`qualified_switches\t${switches}`]),
+					"",
+				].join("\n"));
+				fs.writeFileSync(envFile, Object.entries(env).map(([key, value]) => `${key}=${value}\n`).join(""), {mode: 0o600});
+				fs.writeFileSync(statePath, "");
+				const result = spawnSync("bash", ["-c", [
+					`source ${JSON.stringify(releaseScript)}`,
+					`HELPER=${JSON.stringify(helper)}`,
+					`ENV_FILE=${JSON.stringify(envFile)}`,
+					`STATE_FILE=${JSON.stringify(statePath)}`,
+					"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+					...Object.entries(ambient).map(([key, value]) => `export ${key}=${JSON.stringify(value)}`),
+					`apply_qualified_fallback_switches ${JSON.stringify(binding)}`,
+					"printf 'rules=%s stash=%s\\n' \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
+				].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+				return {...result, state: fs.readFileSync(statePath, "utf8")};
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		}
+
+		it.each([
+			["fallback C qualified with stash off and on, both enabled in .env.hub", {switches: C_BOTH}, "rules=true stash=true", "contract"],
+			// recovery-manifest no longer binds these narrower protocol-7 qualifications; the switch logic stays defensive.
+			["a defensive binding qualified with stash off only", {switches: C_STASH_OFF}, "rules=true stash=false", "contract"],
+			["fallback C with stash enabled but rules policy disabled in .env.hub", {switches: C_BOTH, env: {...ENV_ON, HUB_CAMPAIGN_RULES_POLICY_ENABLED: "false"}}, "rules=false stash=false", "contract"],
+			["a defensive binding qualified with rules policy off only", {switches: "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false,true]}"}, "rules=false stash=false", "contract"],
+			["fallback C with switches absent from .env.hub", {switches: C_BOTH, env: {}}, "rules=false stash=false", "contract"],
+			["fallback C with non-canonical true spellings in .env.hub", {switches: C_BOTH, env: {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "TRUE", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "1"}}, "rules=false stash=false", "contract"],
+			["fallback C with the switches only in the ambient environment", {switches: C_BOTH, env: {}, ambient: ENV_ON}, "rules=false stash=false", "contract"],
+			["fallback C whose qualified states are not booleans", {switches: "{\"rulesPolicy\":[1],\"stashSelfServiceWithdraw\":[\"true\"]}"}, "rules=false stash=false", "default-off"],
+			["fallback B even when .env.hub enables both", {protocol: "6", switches: P6_SWITCHES}, "rules=false stash=false", "default-off"],
+			["fallback B even if its binding claimed true", {protocol: "6", switches: C_BOTH}, "rules=false stash=false", "default-off"],
+			["a protocol-7 binding without a qualified-switches block", {switches: undefined}, "rules=false stash=false", "default-off"],
+			["an unparsable qualified-switches block", {switches: "{\"rulesPolicy\":[true]"}, "rules=false stash=false", "default-off"],
+			["a block missing the stash switch", {switches: "{\"rulesPolicy\":[true]}"}, "rules=false stash=false", "default-off"],
+			["a block missing the stash switch with rules policy disabled in .env.hub", {switches: "{\"rulesPolicy\":[true]}", env: {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "false"}}, "rules=false stash=false", "default-off"],
+			["a block with an unknown extra switch", {switches: "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true],\"other\":[true]}"}, "rules=false stash=false", "default-off"],
+			["a binding without a protocol", {protocol: null, switches: C_BOTH}, "rules=false stash=false", "default-off"],
+		])("%s", (_label, options, expected, source) => {
+			const result = runApplyFallbackSwitches(options);
+			expect(result.stderr).toBe("");
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain(`${expected}\n`);
+			const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+		});
+
+		it("decides from the binding before either fallback start path starts the BFF", () => {
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const recovery = source.slice(source.indexOf("recover_to_qualified_fallback ()"), source.indexOf("handle_failure ()"));
+			expect(recovery).toContain(`apply_qualified_fallback_switches "\${RELEASE_DIR}/recovery-boundary-binding.tsv"`);
+			expect(recovery.indexOf("apply_qualified_fallback_switches")).toBeGreaterThan(recovery.indexOf("revalidate_recovery_fallback_binding"));
+			expect(recovery.indexOf("apply_qualified_fallback_switches"))
+				.toBeLessThan(recovery.indexOf("compose_release up -d --no-deps --pull never --force-recreate --wait bff static"));
+			const rollback = source.slice(source.indexOf("rollback_application ()"), source.indexOf("restore_control_engine_checkout ()"));
+			expect(rollback).toContain(`apply_qualified_fallback_switches "\${RELEASE_DIR}/active-recovery-state.tsv"`);
+			expect(rollback.indexOf("apply_qualified_fallback_switches"))
+				.toBeLessThan(rollback.indexOf("compose_current up -d --no-deps --force-recreate --wait bff static"));
+			for (const path of [recovery, rollback]) {
+				expect(path).not.toContain("pin_qualified_fallback_rules_policy_off");
+				expect(path).not.toContain("pin_qualified_fallback_stash_withdraw_off");
+			}
+		});
+
+		const startFallbackAfterGate = env => [
+			`ENV_FILE="$RELEASE_DIR/.env.hub"`,
+			`printf '%s\\n' ${Object.entries(env).map(([key, value]) => `'${key}=${value}'`).join(" ")} >"$ENV_FILE"`,
+			"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+			"compose_release () {",
+			"  if [[ \"$1\" == run ]]; then printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'; return 0; fi",
+			"  printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
+			"  return 1",
+			"}",
+			"resolve_recovery_configuration_fingerprint () { printf '{\"sha256\":\"%s\"}\\n' \"$RECOVERY_B_CONFIGURATION_SHA256\"; }",
+			"resolve_recovery_image_references () { printf 'bff-ref\\nstatic-ref\\nbackup-ref\\nbff-ref\\n'; }",
+			"docker () { [[ \"$*\" == *'{{.Id}}'* ]] && printf '%s\\n' \"$" + "{!#}\"; }",
+			"write_recovery_mode () { :; }",
+			"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-stopped\\n'; fi",
+		];
+
+		it.each([
+			["recovers to catalog-2 fallback C qualified with stash off and on", makeProtocol7RecoveryContract(), "7", "0016", "rules=true stash=true", "contract"],
+			["recovers to fallback B", makeRecoveryContract(), "6", "0014", "rules=false stash=false", "default-off"],
+		])("%s with .env.hub enabling both switches", (_label, contract, protocol, migration, expected, source) => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: protocol,
+				candidateMigration: migration,
+				fallback: {contract},
+				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"}),
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain(`compose:up -d --no-deps --pull never --force-recreate --wait bff static ${expected}\n`);
+			expect(result.stdout).toContain("recovery-stopped");
+			const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+		});
+
+		it("refuses at the release gate a catalog-2 fallback C qualified with stash off only", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract({rulesPolicyHistory: makeRulesPolicyHistory({stashSelfServiceWithdraw: [false]})})},
+				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"}),
+			});
+			expect(result.status).not.toBe(0);
+			expect(result.stdout).not.toContain("gate-passed");
+			expect(result.stdout).not.toContain("compose:up");
+			expect(result.stderr).toContain("protocol-7 fallback qualification is required before protocol-7 promotion");
+		});
 	});
 
 	it("fails closed for protocols without a reviewed fallback contract", () => {
@@ -2186,11 +2980,21 @@ describe("Campaign Hub deliberate release automation", () => {
 	});
 
 	it.each([
-		["restores an active qualified fallback", "true", "rules=false"],
-		["rolls back to a previous release", "false", "rules=unset"],
-	])("%s with the campaign rules-policy switch only pinned for the fallback", (_label, activeState, expected) => {
+		["restores an active qualified fallback B", "true", "6", "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}", "rules=false stash=false", "default-off"],
+		["restores an active catalog-2 fallback C qualified with stash off and on", "true", "7", "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}", "rules=true stash=true", "contract"],
+		["restores an active catalog-2 fallback C qualified with stash off only", "true", "7", "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false]}", "rules=true stash=false", "contract"],
+		["restores an active fallback C whose state lacks a qualified-switches block", "true", "7", null, "rules=false stash=false", "default-off"],
+		["rolls back to a previous release", "false", null, null, "rules=unset stash=unset", null],
+	])("%s with .env.hub enabling both switches and the switches decided only for the fallback", (_label, activeState, protocol, switches, expected, switchSource) => {
 		const result = runImagePreservationScenario({
 			body: [
+				"RELEASE_DIR=\"$(dirname \"$STATE_FILE\")\"",
+				"ENV_FILE=\"$RELEASE_DIR/.env.hub\"",
+				"printf 'HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\\n' >\"$ENV_FILE\"",
+				...(protocol === null ? [] : [
+					`printf 'source_sha\\t%s\\nprotocol_version\\t%s\\n' ${"a".repeat(40)} ${protocol} >"$RELEASE_DIR/active-recovery-state.tsv"`,
+					...(switches === null ? [] : [`printf 'qualified_switches\\t%s\\n' ${JSON.stringify(switches)} >>"$RELEASE_DIR/active-recovery-state.tsv"`]),
+				]),
 				"preserve_candidate_image_tags",
 				"test_set_image hub-migrate \"$CANDIDATE_MIGRATE\"",
 				"test_set_image hub-bff \"$CANDIDATE_BFF\"",
@@ -2200,10 +3004,10 @@ describe("Campaign Hub deliberate release automation", () => {
 				"PREVIOUS_TAG=hub-previous",
 				`RECOVERY_ACTIVE_STATE=${activeState}`,
 				"TRACE_FILE=",
-				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED",
+				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
 				"git () { [[ \"$*\" == \"-C $ROOT checkout --detach $PREVIOUS_SHA\" ]]; }",
 				"restore_control_engine_checkout () { SOURCE_CHECKED_OUT=false; }",
-				"compose_current () { printf 'compose:%s rules=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\"; }",
+				"compose_current () { printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"; }",
 				"export_monitor_environment () { :; }",
 				"wait_for_public_ready () { :; }",
 				"rollback_application",
@@ -2213,6 +3017,14 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.status).toBe(0);
 			expect(result.stdout).toContain(`compose:up -d --no-deps --force-recreate --wait bff static ${expected}`);
 			expect(result.state).toContain("rollback_result\tsucceeded");
+			if (switchSource === null) {
+				expect(result.state).not.toContain("recovery_fallback_switch_source");
+			} else {
+				const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
+				expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
+				expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
+				expect(result.state).toContain(`recovery_fallback_switch_source\t${switchSource}\n`);
+			}
 		} finally {
 			fs.rmSync(result.dir, {recursive: true, force: true});
 		}

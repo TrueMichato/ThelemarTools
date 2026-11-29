@@ -91,6 +91,11 @@ export class PartyTrackerImporter {
 		for (const [skill, entry] of Object.entries(data.skills || {})) {
 			skillProficiencies[skill] = entry?.rank === "expertise" ? 2 : (entry?.rank === "proficient" ? 1 : 0);
 		}
+		// The projection keeps the language list private and carries only the owner's derived
+		// Linguistics modifier (campaign rules applied), present only when they share skills.
+		// Use it verbatim; without it the row must not fabricate 10 + WIS from an empty list.
+		const linguisticsModifier = data.skills?.linguistics?.modifier;
+		const isLinguisticsShared = Number.isFinite(linguisticsModifier);
 		const senses = {darkvision: 0, blindsight: 0, tremorsense: 0, truesight: 0};
 		for (const sense of Array.isArray(data.senses) ? data.senses : []) {
 			if (sense?.name in senses) senses[sense.name] = Number(sense.range) || 0;
@@ -127,6 +132,7 @@ export class PartyTrackerImporter {
 			dis: (data.diseases || []).map(name => ({n: name, s: null})),
 			nt: "",
 			ctr: [],
+			...(isLinguisticsShared ? {ov: {skillBonuses: {linguistics: linguisticsModifier}}} : {lgs: false}),
 		});
 	}
 

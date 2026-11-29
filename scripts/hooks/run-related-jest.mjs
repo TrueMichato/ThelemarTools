@@ -7,16 +7,22 @@
 import {spawnSync} from "node:child_process";
 import path from "node:path";
 import {getStagedFiles, filterExisting, classifyFiles, REPO_ROOT} from "./lib-staged-files.mjs";
+import {getScrubbedGitEnv} from "./lib-git-env.mjs";
 
 const log = (...a) => console.log("[hooks:jest]", ...a);
 
+let jestEnv = null;
+// Staged-file discovery above keeps git's hook env (GIT_INDEX_FILE may be a temporary index);
+// only Jest, which finds the repo from cwd, gets the scrubbed one.
+const getJestEnv = () => jestEnv ??= {
+	...getScrubbedGitEnv(REPO_ROOT),
+	NODE_OPTIONS: [process.env.NODE_OPTIONS, "--experimental-vm-modules"]
+		.filter(Boolean).join(" "),
+};
+
 const runJest = (extraArgs, label) => {
 	log(`Running jest: ${label}`);
-	const env = {
-		...process.env,
-		NODE_OPTIONS: [process.env.NODE_OPTIONS, "--experimental-vm-modules"]
-			.filter(Boolean).join(" "),
-	};
+	const env = getJestEnv();
 	const result = spawnSync(
 		process.execPath,
 		[

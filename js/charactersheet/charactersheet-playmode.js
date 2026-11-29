@@ -10,6 +10,7 @@
 import {CharacterSheetProfPicker} from "./charactersheet-prof-editor.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const ABILITY_NAMES = {str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA"};
@@ -3689,20 +3690,7 @@ export class CharacterSheetPlayMode {
 		if (!checkInfo) return;
 
 		const {dc, bonus, advantage} = checkInfo;
-		let roll1 = this._rollD20();
-		let roll2 = advantage ? this._rollD20() : null;
-		let naturalRoll = advantage ? Math.max(roll1, roll2) : roll1;
-		let total = naturalRoll + bonus;
-		let passed = total >= dc;
-
-		// Animate the concentration save d20 (advantage shows both dice).
-		void this._page.pAnimateDiceSpec?.({groups: [{sides: 20, values: advantage ? [roll1, roll2] : [naturalRoll]}], isAdvantage: !!advantage});
-
-		// Build result description
-		const rollDesc = advantage
-			? `d20(${roll1}, ${roll2}) → ${naturalRoll}`
-			: `d20(${naturalRoll})`;
-		const resultText = `${rollDesc} + ${bonus} = ${total} vs DC ${dc}`;
+		const {passed, text: resultText} = this._rollConcentrationSave({dc, bonus, advantage});
 
 		if (passed) {
 			JqueryUtil.doToast({type: "success", content: `Concentration saved! ${resultText}`});
@@ -3718,6 +3706,31 @@ export class CharacterSheetPlayMode {
 			JqueryUtil.doToast({type: "danger", content: `Concentration broken! ${resultText}`});
 			this._logActivity("concentration", `Concentration save failed: ${resultText} — concentration broken`);
 		}
+	}
+
+	/**
+	 * Roll a concentration save (advantage keeps the higher die) and animate it. The TGTT
+	 * Critical Rolls ±5 applies to the kept natural face under the sheet's rule gate.
+	 * @returns {{passed: boolean, total: number, text: string}}
+	 */
+	_rollConcentrationSave ({dc, bonus, advantage}) {
+		const roll1 = this._rollD20();
+		const roll2 = advantage ? this._rollD20() : null;
+		const naturalRoll = resolveKeptFace({mode: advantage ? "advantage" : "normal", roll1, roll2});
+		const critAdjustment = getCritAdjustment({
+			keptFace: naturalRoll,
+			rollClass: CRIT_ROLL_CLASS.concentration,
+			isRuleActive: !!this._state.isTgttSubruleEffective?.("thelemar_criticalRolls"),
+		});
+		const total = naturalRoll + critAdjustment + bonus;
+
+		// Animate the concentration save d20 (advantage shows both dice).
+		void this._page.pAnimateDiceSpec?.({groups: [{sides: 20, values: advantage ? [roll1, roll2] : [naturalRoll]}], isAdvantage: !!advantage});
+
+		const rollDesc = advantage
+			? `d20(${roll1}, ${roll2}) → ${naturalRoll}`
+			: `d20(${naturalRoll})`;
+		return {passed: total >= dc, total, text: `${rollDesc} + ${bonus}${formatCritBreakdown(critAdjustment)} = ${total} vs DC ${dc}`};
 	}
 
 	_showFocusedSpellPrompt (failText, dc, bonus, advantage) {
@@ -3753,17 +3766,7 @@ export class CharacterSheetPlayMode {
 		rerollBtn.addEventListener("click", () => {
 			close();
 			this._state.useFocusedConcentrationReroll?.();
-			let roll1 = this._rollD20();
-			let roll2 = advantage ? this._rollD20() : null;
-			const naturalRoll = advantage ? Math.max(roll1, roll2) : roll1;
-			const total = naturalRoll + bonus;
-			const passed = total >= dc;
-			// Animate the reroll d20 (advantage shows both dice).
-			void this._page.pAnimateDiceSpec?.({groups: [{sides: 20, values: advantage ? [roll1, roll2] : [naturalRoll]}], isAdvantage: !!advantage});
-			const rerollDesc = advantage
-				? `d20(${roll1}, ${roll2}) → ${naturalRoll}`
-				: `d20(${naturalRoll})`;
-			const rerollText = `${rerollDesc} + ${bonus} = ${total} vs DC ${dc}`;
+			const {passed, text: rerollText} = this._rollConcentrationSave({dc, bonus, advantage});
 
 			if (passed) {
 				JqueryUtil.doToast({type: "success", content: `Focused Spell reroll saved! ${rerollText}`});
@@ -4896,7 +4899,7 @@ export class CharacterSheetPlayMode {
 		return btn;
 	}
 
-	/** Simple d20 roll */
+	/** Simple d20 roll — a bare RNG face; callers apply TGTT Critical Rolls via js/rules/rules-critical-rolls.js. */
 	_rollD20 () {
 		return Math.floor(Math.random() * 20) + 1;
 	}

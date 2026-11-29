@@ -1,6 +1,7 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {getCarryProfile, getCarryStatus} from "../../hub/hub-carry-contract.js";
 import {computeJumpDistances, formatJumpBreakdown} from "../../rules/rules-jumping.js";
+import {countLinguisticsLanguages, isLinguisticsRuleEffective} from "../../rules/rules-linguistics.js";
 
 export class PartyTrackerCharacter {
 	constructor (data, settings) {
@@ -40,7 +41,7 @@ export class PartyTrackerCharacter {
 		const profLevel = this._data.skillProficiencies?.[skill] || 0;
 		const profBonus = this.getProficiencyBonus();
 		let bonus = mod + (profLevel * profBonus);
-		if (skill === "linguistics" && this._settings?.enableTgtt && this._settings?.thelemar_linguisticsBonus) {
+		if (skill === "linguistics" && isLinguisticsRuleEffective(this._settings)) {
 			bonus += this.getLinguisticsBonus();
 		}
 		// Note: exhaustion is intentionally NOT baked into the displayed skill bonus.
@@ -65,10 +66,18 @@ export class PartyTrackerCharacter {
 		return 10 + this.getSkillBonus(skill) + (this._data.bonuses?.passives?.[skill] || 0);
 	}
 
+	/** Distinct known languages other than Common (shared rule: `js/rules/rules-linguistics.js`). */
 	getLinguisticsBonus () {
-		const languages = this._data.languages || [];
-		const nonCommon = languages.filter(l => l.toLowerCase() !== "common");
-		return nonCommon.length;
+		return countLinguisticsLanguages(this._data.languages);
+	}
+
+	isLinguisticsShared () {
+		return this._data.linguisticsShared !== false;
+	}
+
+	/** Passive Linguistics, or null for a Hub-linked row whose owner does not share skills. */
+	getPassiveLinguistics () {
+		return this.isLinguisticsShared() ? this.getPassiveScore("linguistics") : null;
 	}
 
 	getCarryCapacity () {
@@ -315,7 +324,13 @@ export class PartyTrackerCharacter {
 		].filter(Boolean);
 		const sightStr = senseEntries.length ? senseEntries.join(" ") : null;
 
-		const passiveLinguistics = this._enableTgtt?.() ? this.getPassiveScore("linguistics") : null;
+		const isShowLinguistics = !!this._enableTgtt?.();
+		const passiveLinguistics = isShowLinguistics ? this.getPassiveLinguistics() : null;
+		const linguisticsStat = !isShowLinguistics
+			? ""
+			: passiveLinguistics != null
+				? ee`<span class="dm-party__char-stat dm-party__char-tgtt-stat" title="Passive Linguistics" aria-label="Passive Linguistics ${passiveLinguistics}"><span aria-hidden="true">\u{1F5E3}</span> ${passiveLinguistics}</span>`
+				: ee`<span class="dm-party__char-stat dm-party__char-tgtt-stat" title="Passive Linguistics: not shared by this character's owner" aria-label="Passive Linguistics not shared"><span aria-hidden="true">\u{1F5E3}</span> \u2014</span>`;
 
 		const jump = this.getJumpDistances();
 		const linkedBadge = this._isReadOnly
@@ -350,7 +365,7 @@ export class PartyTrackerCharacter {
 			<span class="dm-party__char-stat" title="Passive Perception" aria-label="Passive Perception ${this.getPassiveScore("perception")}"><span aria-hidden="true">\u{1F441}</span> ${this.getPassiveScore("perception")}</span>
 			<span class="dm-party__char-stat" title="Passive Investigation" aria-label="Passive Investigation ${this.getPassiveScore("investigation")}"><span aria-hidden="true">\u{1F50D}</span> ${this.getPassiveScore("investigation")}</span>
 			<span class="dm-party__char-stat" title="Passive Insight" aria-label="Passive Insight ${this.getPassiveScore("insight")}"><span aria-hidden="true">\u{1F4A1}</span> ${this.getPassiveScore("insight")}</span>
-			${passiveLinguistics != null ? ee`<span class="dm-party__char-stat dm-party__char-tgtt-stat" title="Passive Linguistics" aria-label="Passive Linguistics ${passiveLinguistics}"><span aria-hidden="true">\u{1F5E3}</span> ${passiveLinguistics}</span>` : ""}
+			${linguisticsStat}
 			<span class="dm-party__char-stat ${carryClass}" title="${carryTitle}" aria-label="${carryTitle}"><span aria-hidden="true">\u{1F3CB}</span> ${carryText}</span>
 			${sightStr ? ee`<span class="dm-party__char-stat" title="Senses: ${senseEntries.join(", ")}" aria-label="Senses ${senseEntries.join(", ")}"><span aria-hidden="true">\u{1F440}</span> ${sightStr}</span>` : ""}
 			<span class="dm-party__char-stat" title="${formatJumpBreakdown(jump, "long")}\n${formatJumpBreakdown(jump, "high")}" aria-label="Long jump ${jump.longRunning} running, ${jump.longStanding} standing feet; high jump ${jump.highRunning} running, ${jump.highStanding} standing feet"><span aria-hidden="true">\u{27A1}</span> ${jump.longRunning}/${jump.longStanding} <span aria-hidden="true">\u{2B06}</span> ${jump.highRunning}/${jump.highStanding}</span>
@@ -787,10 +802,13 @@ export class PartyTrackerCharacter {
 		for (const skill of skills) {
 			const proficiency = this._data.skillProficiencies?.[skill] || 0;
 			const proficiencyText = proficiency >= 2 ? " \u2022\u2022" : proficiency ? " \u2022" : "";
-			ee`<div class="dm-party__readonly-stat">
+			const isNotShared = skill === "linguistics" && !this.isLinguisticsShared();
+			const eleValue = ee`<strong></strong>`.txt(isNotShared ? "\u2014" : formatBonus(this.getSkillBonus(skill)));
+			const eleStat = ee`<div class="dm-party__readonly-stat">
 				<span>${PartyTrackerCharacterSerializer.SKILL_DISPLAY_NAMES[skill]}${proficiencyText}</span>
-				<strong>${formatBonus(this.getSkillBonus(skill))}</strong>
+				${eleValue}
 			</div>`.appendTo(wrpSkills);
+			if (isNotShared) eleStat.attr("title", "Not shared by this character's owner");
 		}
 
 		const senses = Object.entries(this._data.senses || {})

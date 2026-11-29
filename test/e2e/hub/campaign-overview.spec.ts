@@ -49,19 +49,11 @@ async function pCaptureOverview ({
 
 test("DM inspection is read-only and condition actions use the canonical picker", async ({browser}) => {
 	test.setTimeout(180_000);
-	allowHubConsoleErrors(
-		hubResourceFailure({
-			status: 503,
-			url: /\/(?:js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?|data\/conditionsdiseases\.json|api\/characters\/[^/?#]+|api\/campaigns\/[^/?#]+\/actions)$/,
-			reason: "The test fails the first condition-module load, condition-data load, DM projection read, and pending-action refresh with synthetic 503s to prove each recovers.",
-		}),
-		{
-			kind: "console",
-			message: /^Effect committed but pending-action refresh failed: HubApiError: temporary pending-action refresh failure\b/,
-			url: /\/js\/hub\/hub-page\.js$/,
-			reason: "hub-page.js logs the deliberately failed pending-action refresh after a committed effect; the form status already tells the user to Refresh.",
-		},
-	);
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 503,
+		url: /\/(?:js\/hub\/hub-condition-catalog\.js(?:\?retry=\d+)?|data\/conditionsdiseases\.json|api\/characters\/[^/?#]+|api\/campaigns\/[^/?#]+\/actions)$/,
+		reason: "The test fails the first condition-module load, condition-data load, DM projection read, and pending-action refresh with synthetic 503s to prove each recovers.",
+	}));
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 
@@ -910,19 +902,11 @@ test("DM can add and remove a real disease marker through the condition lane", a
 
 test("DM same-tab login ignores another account's failed owner recovery and stays live", async ({browser}) => {
 	test.setTimeout(180_000);
-	allowHubConsoleErrors(
-		hubResourceFailure({
-			status: 503,
-			url: /\/api\/characters\/[^/?#]+$/,
-			reason: "The test fails the owner's character PATCH with a synthetic 503 to create a durable owner recovery record.",
-		}),
-		{
-			kind: "console",
-			message: /^Save error: HubApiError: \[object Object\]/,
-			url: /\/js\/charactersheet\/charactersheet\.js$/,
-			reason: "charactersheet.js logs the deliberately failed save; the synthetic body uses an object-shaped error the real BFF never sends, hence [object Object].",
-		},
-	);
+	allowHubConsoleErrors(hubResourceFailure({
+		status: 503,
+		url: /\/api\/characters\/[^/?#]+$/,
+		reason: "The test fails the owner's character PATCH with a synthetic 503 to create a durable owner recovery record.",
+	}));
 	const secret = process.env.HUB_TEST_AUTH_SECRET;
 	if (!secret) throw new Error("HUB_TEST_AUTH_SECRET is required.");
 

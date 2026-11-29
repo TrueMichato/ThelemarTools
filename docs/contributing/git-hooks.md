@@ -33,6 +33,12 @@ Both hook Jest invocations use `--forceExit` after the selected tests finish, ma
 Open sockets/timers must not leave a successful commit or push waiting indefinitely. Test failures still
 return their nonzero status and block the Git operation; no test selection or assertions are skipped.
 
+Both also strip git's repo-local env vars (`GIT_DIR`, `GIT_INDEX_FILE`, … per
+`git rev-parse --local-env-vars`) from the env handed to Jest and the pre-push gates
+(`scripts/hooks/lib-git-env.mjs`). Inherited from a linked worktree, `GIT_DIR` made test fixtures'
+`git -C <tmp> …` calls act on the real repo (once flipping `core.bare` to true). lint-staged and
+staged-file discovery deliberately keep the hook env, since `GIT_INDEX_FILE` may name a temporary index.
+
 ## pre-push
 
 Orchestrated by [`scripts/hooks/run-prepush.mjs`](../../scripts/hooks/run-prepush.mjs).
@@ -97,6 +103,7 @@ HUSKY=0 git commit            # disable all husky hooks for one command
   pre-push                    # one-line entry that calls run-prepush.mjs
 scripts/hooks/
   lib-staged-files.mjs        # shared: list/classify staged files
+  lib-git-env.mjs             # shared: env minus git's repo-local vars, for Jest/gates
   check-json-syntax.mjs       # lint-staged: parse-only JSON check
   run-related-jest.mjs        # jest --findRelatedTests + TGTT pass
   run-precommit.mjs           # pre-commit orchestrator

@@ -4,6 +4,7 @@
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment} from "../rules/rules-critical-rolls.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
 
@@ -4898,6 +4899,8 @@ class CharacterSheetInventory {
 		}
 
 		// RAW: if you expend the last charge, roll a d20; on a 1 the staff is destroyed.
+		// Excluded crit-roll class (`CRIT_ROLL_CLASS.table`, ADR 0024): a d20 used as a destruction
+		// threshold, not a d20 test, so TGTT Critical Rolls adds no ±5.
 		if (after === 0) {
 			const d20 = Math.floor(Math.random() * 20) + 1;
 			if (d20 === 1) {
@@ -5275,21 +5278,27 @@ class CharacterSheetInventory {
 
 			if (!confirmed) return false;
 
-			// Roll the check
-			const roll = Math.floor(Math.random() * 20) + 1;
-			const total = roll + arcanaBonus;
+			// An Arcana skill check, so TGTT Critical Rolls governs it (ADR 0024).
+			const roll = RollerUtil.randomise(20);
+			const critAdjustment = getCritAdjustment({
+				keptFace: roll,
+				rollClass: CRIT_ROLL_CLASS.skill,
+				isRuleActive: this._state.isTgttSubruleEffective("thelemar_criticalRolls"),
+			});
+			const total = roll + arcanaBonus + critAdjustment;
+			const rollText = `${roll}${arcanaBonus >= 0 ? "+" : ""}${arcanaBonus}${formatCritBreakdown(critAdjustment)}`;
 
 			if (total < dc) {
 				JqueryUtil.doToast({
 					type: "danger",
-					content: `Arcana check failed! Rolled ${roll}${arcanaBonus >= 0 ? "+" : ""}${arcanaBonus} = ${total} vs DC ${dc}. The scroll crumbles to dust!`,
+					content: `Arcana check failed! Rolled ${rollText} = ${total} vs DC ${dc}. The scroll crumbles to dust!`,
 				});
 				return true; // Still consumed, just failed
 			}
 
 			JqueryUtil.doToast({
 				type: "success",
-				content: `Arcana check succeeded! Rolled ${roll}${arcanaBonus >= 0 ? "+" : ""}${arcanaBonus} = ${total} vs DC ${dc}.`,
+				content: `Arcana check succeeded! Rolled ${rollText} = ${total} vs DC ${dc}.`,
 			});
 		}
 

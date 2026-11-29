@@ -50,6 +50,7 @@ import {
 import {ACTIVE_CAMPAIGN_CONTEXT_CAPABILITY} from "./hub-capabilities.js";
 import {
 	ACCOUNT_ENTITLEMENTS_CAPABILITY,
+	isFreshReauthentication,
 	parseOperatorAccountIds,
 } from "./account-entitlements.js";
 import {
@@ -1422,6 +1423,9 @@ export async function createHubApp ({
 			},
 			entitlements,
 			reauthenticationProviders,
+			// A UI hint so the page can skip a doomed sensitive read; the stores still enforce freshness.
+			isRecentlyReauthenticated: !!auth.session.authenticatedViaIdentityId
+				&& isFreshReauthentication({recentReauthenticatedAt: auth.session.recentReauthenticatedAt}),
 			csrfToken: getCsrfToken({csrfSecret: config.csrfSecret, sessionId: auth.session.id}),
 			capabilities: [
 				HUB_CAPABILITY_ROLL_HISTORY,

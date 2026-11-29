@@ -14,13 +14,22 @@ They are not available in E's inherited D
 package: E retains D's protocol 5, required migration 0009, exact migration policy, and migrations 0001-0009.
 Do not run the M-only checker examples from E or treat their presence in this runbook as an E dependency.
 
-Campaign rules policy switch: rollback never restores a previous `.env.hub`. A target older than r14, including
-the qualified fallback, runs with `HUB_CAMPAIGN_RULES_POLICY_ENABLED` off, and `release.sh` pins it off for the
-qualified fallback. You do not need to edit `.env.hub` first. Campaigns with an active schema-v2 policy then show
+Campaign rules policy switch: rollback never restores a previous `.env.hub`. A target older than r14 runs with
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED` off. When `release.sh` starts or restores a qualified fallback it decides the
+switch from that fallback's qualified switch states (see [C vs B switches](#qualified-fallback-switches-c-vs-b)):
+always off for fallback B. You do not need to edit `.env.hub` first. Campaigns with an active schema-v2 policy then show
 "campaign rules unavailable" until a forward r14-or-later release. Recheck `/api/meta` afterwards. See
 [operations](../operations.md#campaign-rules-policy-switch). This covers catalog-1 policies only. B and r14 reject
 the catalog-2 and legacy `peerTargeting` versions r15 can write, whatever the switch says; see the
 [data-history fence](#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
+
+Party-stash self-service withdraw switch: likewise, rollback never restores a previous `.env.hub`. A target older
+than r16 runs with `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` off. For a qualified fallback, `release.sh`
+always starts B with it off, and starts C with it on only when C was qualified with it on, `.env.hub` says exactly
+`true` and the derived rules switch is on (see [C vs B switches](#qualified-fallback-switches-c-vs-b)). Recheck
+`/api/meta` afterwards. Turning it off never undoes a
+campaign's catalog-2 opt-in, so the data-history fence still applies. See
+[operations](../operations.md#party-stash-self-service-withdraw-switch).
 
 1. Stop promotion.
 2. Record incident/request/build versions.
@@ -121,6 +130,40 @@ history or the marker. Returning to a true pre-0011 binary after use requires a 
 history/event/outbox/recovery export-and-purge procedure, backup, explicit human authorization, and marker
 deletion last; that is not normal rollback and is not defined here.
 
+### r18 recovery decision: forward-fix only
+
+r18 (protocol 7, carrying r16 and r17) applies migrations `0015` and `0016`, both `previousAppCompatible: false`.
+It ships only as an acknowledged
+[forward-fix release](./deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
+bound to a qualified protocol-7 fallback C. Evidence keeps `rollback_compatible=false`.
+
+| Situation | Recovery | Not available |
+|---|---|---|
+| Failure before migrate (preflight, plan, backup) | Nothing changed; r15.2 keeps serving | — |
+| Failure after migrate, history preflight with C's descriptor `compatible` | Automated: quiesce the BFF, start C's pinned images (`recovery_fallback_result=succeeded`) | Restarting r15.2 or any protocol-6 image, including B |
+| Failure after migrate, preflight `history-incompatible` or failed, or C fails to start | Hub stays isolated with the BFF stopped; then an operator-approved [database restore rollback](#database-restore-rollback) to the pre-release backup, losing every write since it (RPO loss), or a forward fix | App-only rollback; down migrations; editing the ledger |
+| Later incident while r18 is healthy | Forward fix (a new reviewed release), or an operator-approved isolated-restore database rollback. Moving to C outside a failed cutover has no automated path; it is a separate authorized decision that must first pass C's history preflight | App-only rollback to r15.2, r15, r14b, r14 or B |
+
+Once `0015` is applied, no protocol-6 application may run against the database. The only path back to the r15.2
+application is an isolated-restore database switch to a pre-`0015` backup.
+
+### Qualified fallback switches: C vs B
+
+`release.sh` derives the rules-policy and stash self-service switches for a starting or restored qualified
+fallback from the bound manifest (`qualified_switches`) and `.env.hub`; the full table is in
+[deploy and promote](./deploy-promote.md#qualified-fallback-switches).
+
+- **B (protocol 6), or a protocol-7 manifest without a valid switch block:** always both off
+  (`recovery_fallback_switch_source=default-off`), whatever `.env.hub` says.
+- **C (protocol 7):** a bound C manifest always records exactly
+  `switchStatesQualified: {"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}` (any other value is
+  refused when the manifest is bound). Each switch is on only when `.env.hub` holds exactly `true` and `true` is in
+  that switch's qualified list; the stash switch additionally requires the derived rules switch on
+  (`recovery_fallback_switch_source=contract`). The environment alone never turns a switch on.
+
+Evidence records `recovery_fallback_rules_policy` and `recovery_fallback_stash_withdraw`. A plain
+previous-release application rollback pins neither; that release's own Compose file decides.
+
 ### Pre-rollback data-history fence (r15 to fallback B or r14)
 
 Fallback B (`hub-fallback-2026-10-30` → `2c03c17a`) and r14 (`hub-staging-2026-11-27-r14` → `33059ad4b`) share
@@ -145,9 +188,10 @@ B, r14 or r14b.
    rollback plan, because every affected DM must act while r15 is still serving.
 3. **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** If it is on and a DM turns
    stash self-service withdrawals **On**, that also stores a catalog-2 rules version: another point of no
-   return.
+   return. (r15's and r15.2's `compose.hub.yml` does not pass it through, so only r16 and later can turn it on;
+   see [operations](../operations.md#party-stash-self-service-withdraw-switch).)
 
-Release notes: [r15 release candidate](../implementation-status.md#release-candidate--r15-not-tagged-not-deployed).
+Release notes: [r15 release notes](../implementation-status.md#r15-release-notes-deployed-as-r152).
 
 - **Rules versions B and r14 cannot read.** These are schema-2 versions stamped `catalogVersion: 2`, which r15
   writes while a DM has peer targeting Off or stash self-service withdrawals On, and legacy schema-1 versions with
@@ -161,7 +205,8 @@ Release notes: [r15 release candidate](../implementation-status.md#release-candi
   and `spell.greater-restoration.end-{charmed,petrified}`.
   - On B and r14, accepting a pending singular request returns 503, and finalizing a pending multi-target
     operation fails privately without spending.
-  - Neither B's manifest nor the recovery preflight covers them (see Group 1 below).
+  - Neither B's manifest nor the default recovery preflight covers them (see Group 1 below); only a fallback
+    descriptor that declares their contracts (fallback C) reads them.
 - **Stash self-service withdrawals.** Their transfers and events are tolerated by both, so no action is needed.
 
 **Automated recovery.** `recover_to_qualified_fallback` runs the recovery preflight
@@ -177,15 +222,28 @@ Release notes: [r15 release candidate](../implementation-status.md#release-candi
 - The output is aggregate counts only, plus the normalized fallback descriptor it judged against.
 
 **Fallback descriptor.** The preflight judges history against what the fallback can read. With no argument it
-uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today:
+uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today. Its normalized
+form (descriptor version 2) is:
 
 ```json
-{"descriptorVersion": 1, "namedModifierOperationKinds": [], "rulesCatalogVersions": [1], "legacyPeerTargetingKey": false}
+{"descriptorVersion": 2, "sourceTemplateContracts": [<fallback B's eight contracts>],
+ "namedModifierOperationKinds": [], "rulesCatalogVersions": [1], "legacyPeerTargetingKey": false}
 ```
 
 A protocol-7 fallback C is described with
-`node server/scripts/check-recovery-compatibility.mjs --fallback-descriptor '<json>'`:
+`node server/scripts/check-recovery-compatibility.mjs --fallback-descriptor '<json>'`, with exactly these keys:
 
+- `sourceTemplateContracts`: the closed source-template contracts the fallback serves, in the recovery manifest's
+  shape (`sourceEntity`, `effectTemplateId`, `choice`, `sourceCost`, `targetCount`, optional `allowTargetNoOp`).
+  A singular row (`target_set_version` null) is readable only when a contract with `targetCount.maximum` 1 matches
+  its template id, exact source entity, `peer-effects-v1` registry, choice range and exactly derived cost. A
+  target-set parent is readable only when a contract with a larger maximum matches it on the
+  `multi-target-effects-v1` registry, with `candidate_count` within that maximum and the same target no-op flag.
+  Anything else is the blocker `UNSUPPORTED_SINGULAR_TEMPLATE_HISTORY` or
+  `UNSUPPORTED_MULTI_TARGET_SOURCE_HISTORY`. B's eight contracts (Cure Wounds and Healing Word singular, Mass
+  Healing Word for up to six, both Lay on Hands feature references) are the default; C adds the eighteen Group 1
+  contracts (Prayer of Healing and Mass Cure Wounds as target sets; Heal, Lesser and Greater Restoration singular),
+  so Group 1 history passes only on a fallback that declares it, and a partial declaration still blocks the rest.
 - `namedModifierOperationKinds`: flat, duplicate-free list of the v2 kinds C reads. A v2 row of any other kind
   (or any other non-1 operation version) blocks. A later operation family, such as the counter pack, appends its
   kinds; a fallback that does not list them blocks on their rows.
@@ -193,15 +251,44 @@ A protocol-7 fallback C is described with
   are valid. Catalog 3 or later is unknown to the preflight, so a descriptor naming it is refused and a rules
   version stamped with it is always unsupported (active blocks, historical warns).
 - `legacyPeerTargetingKey`: `true` when C reads the legacy schema-1 `peerTargeting` key (current sources do).
+  The manifest flag must equal whether C's source declares `CAMPAIGN_PEER_TARGETING_LEGACY_KEY = "peerTargeting"`;
+  `true` without the declaration and `false` with it are both refused.
 
-An unknown key, a malformed or duplicate kind, an unknown catalog, or any other argument is refused before the
-database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty stdout, which `release.sh`
-classifies as `recovery-preflight-failed`. **The descriptor is not yet bound to the qualification manifest**: no
-release step passes it, so automated recovery stays B-equivalent. A later release-helper change is expected to
-derive it from the manifest (`namedModifierHistory.operationKinds` → `namedModifierOperationKinds`, and a
-manifest rules-policy history entry → `rulesCatalogVersions` and `legacyPeerTargetingKey`). Do not pass a
-hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven to
-read.
+A version-1 descriptor (the four keys without `sourceTemplateContracts`) is still accepted and always means B's
+eight contracts; version 1 with contracts, or any other version, is refused. An unknown or missing key, a contract
+that is not exactly one of the two closed shapes (spell slot of the cast level, or the chosen amount of an exact
+persisted feature resource), a duplicate contract, a malformed or duplicate kind, an unknown catalog, or any other
+argument is refused before the database is contacted: stderr `RECOVERY_FALLBACK_DESCRIPTOR_INVALID`, exit 1, empty
+stdout, which `release.sh` classifies as `recovery-preflight-failed`.
+
+**The descriptor is bound from the qualified manifest.** Before the automated recovery preflight, `release.sh`
+runs `release-helper.py recovery-descriptor` against the private `qualified-fallback.json` with the manifest
+digest this release already bound. The helper fully revalidates the manifest (the same checks as
+`recovery-manifest`, including C's required qualification leg phases) against those exact bytes and emits the
+descriptor; `release.sh` reads the descriptor file byte-for-byte, records its digest as
+`recovery_fallback_descriptor_sha256` and passes exactly those bytes as `--fallback-descriptor`, so the recorded
+digest is the digest of the argument the checker received. Nothing comes from the environment.
+
+This is the only history classification in `release.sh`: the checker runs only in `recover_to_qualified_fallback`,
+whose only caller is post-cutover failure handling (`handle_failure` after traffic moved, with recovery required
+and the BFF quiesced). Release preflight runs `recovery-manifest` / `recovery-state` and `rollback_application`
+restores an already running fallback; neither invokes the checker. Every checker invocation therefore receives
+the bound descriptor:
+
+- a protocol-6 (B) manifest yields B's default descriptor above, so B recovery is unchanged;
+- a protocol-7 (C) manifest yields its `sourceTemplateContracts`, `namedModifierHistory.operationKinds` as
+  `namedModifierOperationKinds`, and `rulesPolicyHistory.catalogVersions` / `legacyPeerTargetingKey`. The helper
+  accepts those only when they equal the closed declarations in C's source tree
+  (`server/src/recovery-fallback-template-contracts.json`, `SEMANTIC_MODIFIER_OPERATION_KINDS`, and
+  `SUPPORTED_CAMPAIGN_RULES_CATALOG_VERSIONS` / `RULE_MIN_CATALOG_VERSION` in `js/hub/hub-campaign-rules.js`), so
+  a qualified C covers Group 1 and catalog-2 history exactly as far as its source declares.
+
+If the manifest changed after binding, no longer validates, or yields an empty descriptor, recovery is refused
+before the checker runs
+(`recovery_fallback_result recovery-preflight-failed`) and the BFF stays quiesced. It deliberately does not fall
+back to B's default: that would misjudge C's history and start a fallback whose coverage is unproven. Do not pass
+a hand-written descriptor to authorize a rollback; it describes only what an exact qualified fallback was proven
+to read.
 
 **Manual rollback.** Nothing automated runs. Stop the BFF to quiesce writes, then run these read-only queries
 against the live database:
@@ -245,6 +332,11 @@ Decision rule:
      load until a forward release.
 4. **Never** edit or delete `hub.rules_versions` or `hub.semantic_operations` rows, or repoint
    `active_rules_version_id`, to pass this fence.
+
+**Fallback C and the r15 fence.** A qualified protocol-7 fallback C reads catalog-2, legacy `peerTargeting`
+and Group 1 history (its bound descriptor declares them), so after r18 the catalog-2 and Group 1 points of no
+return above no longer block automated recovery **to C**. They still apply, unchanged, to B, r14 and r14b; C
+does not reopen rollback to them.
 
 Interim operating rule, until a fallback that reads catalog 2 and Group 1 history is qualified (this is the
 r15 release decision above, restated as operator steps):
@@ -458,6 +550,41 @@ The manifest binds exact image IDs. Transfer the qualified images themselves to 
 `docker load`, which preserves IDs and labels; do not rebuild them there. Place both files in
 `~/.local/state/thelemar-hub/recovery/`. The tag must also be pushed, because `validate_recovery_fallback`
 resolves it against origin.
+
+#### Producing C's protocol-7 qualification evidence
+
+> **Pending:** the protocol-7 extension of `qualify-recovery-fallback.mjs` (catalog-2 and Group 1 fixtures,
+> switch legs) is not implemented yet. The helper already validates the manifest it must produce; until the
+> harness exists no protocol-7 manifest can be produced through the reviewed procedure, and the fallback gate
+> refuses every protocol-7 release.
+
+The steps are B's, with these differences:
+
+- **C's tag.** C is the frozen r18 feature tree, tagged with an annotated `hub-fallback-…` tag and pushed. The
+  r18 candidate must be C plus docs-only commits; any code delta needs re-review and, if it changes a persisted
+  shape, a new qualification. C's source must already contain the final counter-pack kinds: after the counter
+  pack merges the `SEMANTIC_MODIFIER_OPERATION_KINDS` list is frozen, because the manifest's `operationKinds`
+  must equal it in order and the candidate may not add a kind.
+- **Protocol and schema.** `source.protocolVersion` `"7"`, `requiredMigrationVersion` `0016` or later, and
+  `schemaCompatibleThrough` at or above every migration the r18 release applies (the forward-fix gate refuses
+  otherwise).
+- **Contract fields.** Besides B's, the contract carries `namedModifierHistory`, the source-declared
+  `sourceTemplateContracts` and `effectTemplateIds` (B's eight contracts, then Group 1), and `rulesPolicyHistory`
+  with `catalogVersions`, `catalog2Rules`, `legacyPeerTargetingKey` (equal to whether C's source declares the
+  legacy `peerTargeting` key), four `true` workflows and `switchStatesQualified`. The exact shapes are listed under
+  [Protocol-7 qualified fallback](./deploy-promote.md#protocol-7-qualified-fallback-adr-0023); the helper
+  compares each against C's own source declarations.
+- **Switch legs.** The run must exercise rules policy on and the stash switch both off and on, so C records
+  exactly `switchStatesQualified: {"rulesPolicy": [true], "stashSelfServiceWithdraw": [false, true]}`, plus the
+  catalog-2 fixture and Group 1 history. A run that exercised only one stash state cannot qualify C.
+- **Leg phases.** The evidence's `qualificationRun.phases` must contain exactly one `fallback-p7-stash-off` and
+  one `fallback-p7-stash-on` phase, each with `runs: "fallback"`, `configurationProfile: "exact"`,
+  `configurationSha256` equal to the manifest's `configurationBinding.sha256`, `switches`
+  `{"rulesPolicy": true, "stashSelfServiceWithdraw": false}` / `{… true}`, all eight named-modifier and
+  rules-policy workflows literally `true`, and a positive integer `checkCount`. The full rule is under
+  [Protocol-7 qualified fallback](./deploy-promote.md#protocol-7-qualified-fallback-adr-0023).
+- **Check.** `release-helper.py recovery-manifest` and `recovery-descriptor` must both pass on the finalized
+  files; the descriptor is what the history preflight will use during recovery.
 
 ### 2026-09-12 exact-release evidence
 

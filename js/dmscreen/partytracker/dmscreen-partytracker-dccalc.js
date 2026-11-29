@@ -1,6 +1,6 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
-import {isTgttSubruleEffective} from "../../hub/hub-campaign-rules.js";
+import {CRIT_ROLL_CLASS, getCritAdjustment, isCriticalRollsRuleEffective, resolveKeptFace} from "../../rules/rules-critical-rolls.js";
 
 export class PartyTrackerDcCalc {
 	constructor ({getCharacters, getSettings}) {
@@ -115,7 +115,8 @@ export class PartyTrackerDcCalc {
 			return;
 		}
 
-		const useTgttCrit = isTgttSubruleEffective(settings, "thelemar_criticalRolls");
+		// Shared gate: a missing TGTT master counts as on, as on the Sheet (ADR 0024).
+		const useTgttCrit = isCriticalRollsRuleEffective(settings);
 
 		/* ----- Headers ----- */
 		if (this._checkType === "combatDc") {
@@ -312,43 +313,35 @@ export class PartyTrackerDcCalc {
 		return Math.max(0.05, Math.min(0.95, successSingle * successSingle));
 	}
 
+	/** Crit-roll class of the current check type ("Vs Combat DC" is the target's save). Both are governed. */
+	_getCritRollClass () {
+		return this._checkType === "skill" ? CRIT_ROLL_CLASS.skill : CRIT_ROLL_CLASS.save;
+	}
+
 	/**
-	 * Face-by-face calculation for Thelemar critical roll rules.
-	 * Nat 1: effective = face - 5 + bonus = -4 + bonus
-	 * Nat 20: effective = face + 5 + bonus = 25 + bonus
-	 * Others: effective = face + bonus
+	 * Face-by-face calculation for Thelemar critical roll rules, using the shared
+	 * transformer in `js/rules/rules-critical-rolls.js` (ADR 0024): resolve the kept
+	 * natural face for the mode, then apply the ±5 for a kept nat 20 / nat 1. Only
+	 * called with the TGTT gate on, so the rule is active here.
 	 * @param {number} dc - Difficulty class
 	 * @param {number} bonus - Total modifier
 	 * @param {number} mode - 1=normal, 2=advantage, 3=disadvantage
 	 */
 	_calcFaceByFace (dc, bonus, mode) {
+		const rollMode = mode === 2 ? "advantage" : mode === 3 ? "disadvantage" : "normal";
+		const rollClass = this._getCritRollClass();
+		const secondFaces = mode === 1 ? 1 : 20;
 		let successes = 0;
-		const total = mode === 1 ? 20 : 400;
 
-		if (mode === 1) {
-			for (let face = 1; face <= 20; face++) {
-				const effective = face + bonus + (face === 1 ? -5 : face === 20 ? 5 : 0);
+		for (let roll1 = 1; roll1 <= 20; roll1++) {
+			for (let i = 1; i <= secondFaces; i++) {
+				const roll2 = mode === 1 ? null : i;
+				const keptFace = resolveKeptFace({mode: rollMode, roll1, roll2});
+				const effective = keptFace + getCritAdjustment({keptFace, rollClass, isRuleActive: true}) + bonus;
 				if (effective >= dc) successes++;
-			}
-		} else if (mode === 2) {
-			for (let f1 = 1; f1 <= 20; f1++) {
-				for (let f2 = 1; f2 <= 20; f2++) {
-					const best = Math.max(f1, f2);
-					const worstFace = Math.min(f1, f2);
-					const effective = best + bonus + (best === 1 ? -5 : best === 20 ? 5 : 0);
-					if (effective >= dc) successes++;
-				}
-			}
-		} else {
-			for (let f1 = 1; f1 <= 20; f1++) {
-				for (let f2 = 1; f2 <= 20; f2++) {
-					const worst = Math.min(f1, f2);
-					const effective = worst + bonus + (worst === 1 ? -5 : worst === 20 ? 5 : 0);
-					if (effective >= dc) successes++;
-				}
 			}
 		}
 
-		return successes / total;
+		return successes / (20 * secondFaces);
 	}
 }
