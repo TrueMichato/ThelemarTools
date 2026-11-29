@@ -97,6 +97,7 @@ import {
 	getPrivateAcceptanceFailureCode,
 	isCanonicalEqual,
 	isPeerSourceCostsPinCurrent,
+	projectStructuredActionStoredResponse,
 } from "./peer-source-cost-authority.js";
 import {
 	assertMultiTargetCandidateRefs,
@@ -6974,6 +6975,21 @@ export class PostgresHubStore {
 				return response;
 			}
 
+			// Seat, then the caller's own role, before any source/target lookup, matching MemoryHubStore. The read is
+			// unlocked to keep the sorted membership lock order below; the locked recheck repeats the same codes.
+			const isCostBearing = this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
+			const assertActorMembership = actorMembership => {
+				if (!actorMembership || actorMembership.status !== "active") {
+					throw new HubStoreError("CAMPAIGN_NOT_FOUND", `Campaign is unavailable.`, {status: 404});
+				}
+				assertStructuredActionCreateRole({role: actorMembership.role, isDirect: false, isCostBearing});
+			};
+			const actorSeat = await client.query(`
+				SELECT role, status
+				FROM hub.memberships
+				WHERE campaign_id = $1 AND account_id = $2
+			`, [campaignId, accountId]);
+			assertActorMembership(actorSeat.rows[0]);
 			const lookup = await client.query(`
 				SELECT *
 				FROM hub.characters
@@ -6986,19 +7002,16 @@ export class PostgresHubStore {
 			if (!sourceLookup || !targetLookup || sourceLookup.owner_account_id !== accountId) {
 				throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
 			}
-			const isCostBearing = this._semanticOperationRegistry.isCostBearing({sourceEntity, effectTemplateId});
 			const memberships = await this._pLockSemanticMemberships({
 				client,
 				campaignId,
 				accountIds: [accountId, targetLookup.owner_account_id],
 			});
 			membership = memberships.get(accountId);
+			assertActorMembership(membership);
 			const targetOwnerMembership = memberships.get(targetLookup.owner_account_id);
 			if (
-				!membership
-				|| membership.status !== "active"
-				|| (isCostBearing ? membership.role !== "player" : !["dm", "co_dm", "player"].includes(membership.role))
-				|| !targetOwnerMembership
+				!targetOwnerMembership
 				|| targetOwnerMembership.status !== "active"
 				|| (isCostBearing ? targetOwnerMembership.role !== "player" : !["dm", "co_dm", "player"].includes(targetOwnerMembership.role))
 			) throw new HubStoreError("SOURCE_OR_TARGET_UNAVAILABLE", `Source or target is unavailable.`, {status: 404});
@@ -9555,6 +9568,41 @@ export class PostgresHubStore {
 		}
 		if (decision === "reject" && !isTargetOwner && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot reject this proposal.`, {status: 403});
 		if (decision === "cancel" && !isProposer && !isDm) throw new HubStoreError("OPERATION_FORBIDDEN", `Cannot cancel this proposal.`, {status: 403});
+		return membership;
+	}
+
+	// The outcome stays historical; presentation follows current authority. A resolved single-target operation is
+	// terminal and immutable, and the view is pinned to the stored status regardless.
+	async _pProjectStructuredActionResolveReplay ({client, accountId, campaignId, actionId, membership, prior}) {
+		const operationResult = await client.query(`
+			SELECT *
+			FROM hub.semantic_operations
+			WHERE campaign_id = $1 AND id = $2 AND target_set_version IS NULL
+		`, [campaignId, actionId]);
+		if (!operationResult.rowCount) throw new HubStoreError("ACTION_NOT_FOUND", `Pending operation was not found.`, {status: 404});
+		const operation = this._getSemanticOperation(operationResult.rows[0]);
+		const owners = await client.query(`
+			SELECT id, owner_account_id
+			FROM hub.characters
+			WHERE id = ANY($1::uuid[])
+		`, [[operation.sourceCharacterId, operation.targetCharacterId].filter(Boolean)]);
+		const getOwner = id => {
+			const row = owners.rows.find(candidate => candidate.id === id);
+			return row ? {ownerAccountId: row.owner_account_id} : null;
+		};
+		const canViewBoth = ["dm", "co_dm"].includes(membership.role) || operation.originActorAccountId === accountId;
+		return projectStructuredActionStoredResponse({
+			response: prior,
+			currentView: this._getSemanticOperationView({...operation, status: prior.operation?.status ?? operation.status}, {
+				accountId,
+				role: membership.role,
+				source: getOwner(operation.sourceCharacterId),
+				target: getOwner(operation.targetCharacterId),
+			}),
+			visibleWatermarkCharacterIds: new Set(canViewBoth
+				? [operation.sourceCharacterId, operation.targetCharacterId]
+				: [operation.targetCharacterId]),
+		});
 	}
 
 	async pResolveStructuredAction ({
@@ -9576,9 +9624,10 @@ export class PostgresHubStore {
 			if (prior) {
 				// Current seat, operation party, and decision authority precede replay; an exact retry keeps its
 				// historical outcome (also after archive) only while the actor could still send this decision.
-				await this._pAssertStructuredActionResolveReplayAuthority({client, accountId, campaignId, actionId, decision});
+				const membership = await this._pAssertStructuredActionResolveReplayAuthority({client, accountId, campaignId, actionId, decision});
+				const response = await this._pProjectStructuredActionResolveReplay({client, accountId, campaignId, actionId, membership, prior});
 				await client.query("COMMIT");
-				return prior;
+				return response;
 			}
 			if (!["accept", "reject", "cancel"].includes(decision)) {
 				throw new HubStoreError("INVALID_REQUEST", `The resolution decision is invalid.`, {status: 400});

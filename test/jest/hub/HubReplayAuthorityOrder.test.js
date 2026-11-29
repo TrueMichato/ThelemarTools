@@ -24,10 +24,15 @@ const getWire = value => JSON.parse(JSON.stringify(value));
 const PEER_SOURCE_ENTITY = {type: "ability", uid: "steadying word|phb", version: "tst-v1"};
 const PEER_EFFECT_TEMPLATE_ID = "ability.steadying-word.heal";
 
-// A no-cost peer template keeps proposal/resolution replays independent of the peer source-cost rollout.
+const COST_SOURCE_ENTITY = {type: "spell", uid: "cure wounds|phb", version: "phb-2014-v1"};
+const COST_EFFECT_TEMPLATE_ID = "spell.cure-wounds.heal";
+
+// A no-cost peer template keeps most proposal/resolution replays independent of the peer source-cost rollout;
+// the production templates stay registered so the cost-bearing Cure Wounds template is available where a
+// test explicitly enrolls its campaign in peer source costs.
 function getSemanticRegistry () {
 	return createSemanticOperationRegistry({
-		templates: [{
+		additionalTemplates: [{
 			sourceEntity: PEER_SOURCE_ENTITY,
 			effectTemplateId: PEER_EFFECT_TEMPLATE_ID,
 			cost: "none",
@@ -56,6 +61,43 @@ function getSemanticCharacterData ({name, features = []}) {
 	};
 }
 
+function getCostCharacterData ({name, hp = 5, hasCureWounds = false}) {
+	return {
+		...getSemanticCharacterData({name}),
+		abilities: {str: 10, dex: 10, con: 10, int: 10, wis: 16, cha: 10},
+		classes: [{name: "Cleric", source: "PHB", level: 1, casterProgression: "full", spellcastingAbility: "wis"}],
+		hp: {current: hp, max: 30, effectiveMax: 30, temp: 0},
+		conditions: [],
+		spellcasting: {
+			ability: "wis",
+			spellsKnown: hasCureWounds
+				? [{name: "Cure Wounds", source: "PHB", level: 1, prepared: true, sourceClass: "Cleric", sourceFeature: "Prepared Spells"}]
+				: [],
+			cantripsKnown: [],
+			innateSpells: [],
+			spellSlots: {1: {current: 1, max: 1}},
+			pactSlots: {current: 0, max: 0, level: 0},
+		},
+	};
+}
+
+// Viewer-dependent fields of a cost-bearing operation view; everything else is historical outcome identity.
+const COST_VIEWER_FIELDS = [
+	"sourceResult",
+	"sourceEntity",
+	"effectTemplateId",
+	"choice",
+	"sourceRevisionObserved",
+	"targetRevisionObserved",
+	"rulesPin",
+];
+
+function getWithoutCostViewerFields (response) {
+	const out = getWire(response);
+	for (const field of COST_VIEWER_FIELDS) delete out.operation[field];
+	return out;
+}
+
 async function pExpectError (promise, {code, status}) {
 	let error;
 	try {
@@ -73,6 +115,7 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 	const prefix = `replay-authority-${process.pid}-${Date.now()}`;
 	let counter = 0;
 	let ctx;
+	const costCampaignIds = new Set();
 
 	const key = label => `${prefix}:${label}:${++counter}`;
 
@@ -151,7 +194,11 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 	beforeAll(async () => {
 		if (isPostgres) {
 			pool = new Pool({connectionString: process.env.HUB_TEST_POSTGRES_URL, ssl: false, max: 8});
-			store = new PostgresHubStore({pool, semanticOperationRegistry: getSemanticRegistry()});
+			store = new PostgresHubStore({
+				pool,
+				semanticOperationRegistry: getSemanticRegistry(),
+				peerSourceCostsEnabled: campaignId => costCampaignIds.has(campaignId),
+			});
 			await store.pCheckHealth();
 		}
 	});
@@ -161,7 +208,12 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 	});
 
 	beforeEach(async () => {
-		if (!isPostgres) store = new MemoryHubStore({semanticOperationRegistry: getSemanticRegistry()});
+		if (!isPostgres) {
+			store = new MemoryHubStore({
+				semanticOperationRegistry: getSemanticRegistry(),
+				peerSourceCostsEnabled: campaignId => costCampaignIds.has(campaignId),
+			});
+		}
 		ctx = {};
 		ctx.owner = await pCreateAccount("Owner");
 		ctx.coDm = await pCreateAccount("Co-DM");
@@ -193,8 +245,8 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 		});
 	}
 
-	function getStructuredResolve (actor, {actionId, decision}) {
-		const request = {commandId: crypto.randomUUID(), operationId: actionId, decision};
+	function getStructuredResolve (actor, {actionId, decision, contractVersion = undefined}) {
+		const request = {commandId: crypto.randomUUID(), operationId: actionId, decision, contractVersion};
 		return () => store.pResolveStructuredAction({
 			accountId: actor.id,
 			sessionId: actor.sessionId,
@@ -202,6 +254,7 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 			commandId: request.commandId,
 			actionId,
 			decision,
+			...(contractVersion == null ? {} : {contractVersion, protocolVersion: "4"}),
 			idempotencyKey: getSemanticIdempotency(request),
 		});
 	}
@@ -231,6 +284,41 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 			targetRef: target.targetRef,
 		});
 		return {targetOwner, targetMembership, source, target, fnPropose};
+	}
+
+	// ctx.player proposes a cost-bearing Cure Wounds from their own cleric to a second player's character.
+	async function pSetupCostProposal () {
+		costCampaignIds.add(ctx.campaign.id);
+		const rulesVersion = (await store.pCreateRulesVersion({
+			accountId: ctx.owner.id,
+			campaignId: ctx.campaign.id,
+			schemaVersion: 1,
+			rules: {},
+			idempotencyKey: key("rules"),
+		})).rulesVersion;
+		await store.pActivateRulesVersion({
+			accountId: ctx.owner.id,
+			campaignId: ctx.campaign.id,
+			rulesVersionId: rulesVersion.id,
+			idempotencyKey: key("rules-activate"),
+		});
+		const targetOwner = ctx.outsider;
+		const targetMembership = await pJoin(targetOwner);
+		const source = await pCreateSemanticCharacter(ctx.player, getCostCharacterData({name: "Cost Source", hp: 20, hasCureWounds: true}));
+		const target = await pCreateSemanticCharacter(targetOwner, getCostCharacterData({name: "Cost Target"}));
+		const getProposal = () => ({
+			contractVersion: 1,
+			sourceCharacterId: source.id,
+			sourceEntity: COST_SOURCE_ENTITY,
+			effectTemplateId: COST_EFFECT_TEMPLATE_ID,
+			choice: {castLevel: 1},
+			targetRef: target.targetRef,
+			rulesVersionId: rulesVersion.id,
+			protocolVersion: "4",
+		});
+		const {operation} = await getStructuredCreate(ctx.player, getProposal())();
+		expect(operation).toMatchObject({status: "proposed", sourceResult: {sourceCharacterId: source.id}});
+		return {targetOwner, targetMembership, source, target, operation, getProposal};
 	}
 
 	test("pCreateInvite does not recover the invite token for a demoted co-DM", async () => {
@@ -609,6 +697,83 @@ describe.each(VARIANTS)("Campaign Hub replay re-checks current authority (%s)", 
 		// Archive keeps still-seated actors' exact replays, as for every other campaign-scoped command.
 		await store.pArchiveCampaign({accountId: ctx.owner.id, campaignId: ctx.campaign.id, idempotencyKey: key("archive-semantic")});
 		expect(getWire(await fnCommand())).toEqual(getWire(original));
+	});
+
+	test("pResolveStructuredAction replay narrows a cost-bearing view to a target owner demoted from co-DM", async () => {
+		const {targetOwner, targetMembership, operation} = await pSetupCostProposal();
+		await pChangeRole(targetMembership, "co_dm");
+		const fnCommand = getStructuredResolve(targetOwner, {actionId: operation.operationId, decision: "reject", contractVersion: 1});
+		const original = await fnCommand();
+		// The co-DM resolution was shaped for a DM: it exposes the private source leg and rules pin.
+		expect(original.operation).toMatchObject({
+			operationId: operation.operationId,
+			sourceResult: {sourceCharacterId: operation.sourceResult.sourceCharacterId},
+			rulesPin: expect.any(Object),
+			choice: {castLevel: 1},
+		});
+		// An unchanged-role exact retry is the stored response.
+		expect(getWire(await fnCommand())).toEqual(getWire(original));
+
+		await pChangeRole(targetMembership, "player");
+		const replay = await fnCommand();
+		// Outcome identity (operation id, status, event ids, snapshots, presentation) stays historical while the
+		// source-private fields follow the target owner's current player view.
+		expect(getWire(replay)).toEqual(getWithoutCostViewerFields(original));
+		for (const field of COST_VIEWER_FIELDS) expect(replay.operation).not.toHaveProperty(field);
+	});
+
+	test("pResolveStructuredAction replay widens a cost-bearing view for a target owner promoted to co-DM", async () => {
+		const {targetOwner, targetMembership, operation, source} = await pSetupCostProposal();
+		const fnCommand = getStructuredResolve(targetOwner, {actionId: operation.operationId, decision: "reject", contractVersion: 1});
+		const original = await fnCommand();
+		for (const field of COST_VIEWER_FIELDS) expect(original.operation).not.toHaveProperty(field);
+		expect(getWire(await fnCommand())).toEqual(getWire(original));
+
+		await pChangeRole(targetMembership, "co_dm");
+		const replay = await fnCommand();
+		expect(replay.operation).toMatchObject({
+			operationId: original.operation.operationId,
+			status: original.operation.status,
+			sourceResult: {sourceCharacterId: source.id},
+			sourceEntity: COST_SOURCE_ENTITY,
+			effectTemplateId: COST_EFFECT_TEMPLATE_ID,
+			choice: {castLevel: 1},
+			rulesPin: expect.any(Object),
+		});
+		expect(getWithoutCostViewerFields(replay)).toEqual(getWire(original));
+	});
+
+	test("pCreateStructuredAction fresh peer proposal checks seat, then role, before any source or target lookup", async () => {
+		const {source, target, fnPropose} = await pSetupPeerProposal();
+		const getPeerCreate = actor => getStructuredCreate(actor, {
+			sourceCharacterId: source.id,
+			sourceEntity: PEER_SOURCE_ENTITY,
+			effectTemplateId: PEER_EFFECT_TEMPLATE_ID,
+			choice: {amount: 3},
+			targetRef: target.targetRef,
+		});
+		// A non-member learns nothing beyond the answer for a nonexistent campaign.
+		const stranger = await pCreateAccount("Stranger");
+		await pExpectError(getPeerCreate(stranger)(), NOT_FOUND);
+		// A spectator is refused for its own role whether or not it owns the named source.
+		const spectator = await pCreateAccount("Spectator");
+		await pJoin(spectator, "spectator");
+		await pExpectError(getPeerCreate(spectator)(), OPERATION_FORBIDDEN);
+		await pChangeRole(ctx.playerMembership, "spectator");
+		await pExpectError(fnPropose(), OPERATION_FORBIDDEN);
+		await pRemove(ctx.playerMembership);
+		await pExpectError(getPeerCreate(ctx.player)(), NOT_FOUND);
+	});
+
+	test("pCreateStructuredAction fresh cost-bearing proposal by a non-player stays a bounded unavailable result", async () => {
+		const {getProposal} = await pSetupCostProposal();
+		const SOURCE_OR_TARGET_UNAVAILABLE = {code: "SOURCE_OR_TARGET_UNAVAILABLE", status: 404};
+		await pChangeRole(ctx.playerMembership, "co_dm");
+		await pExpectError(getStructuredCreate(ctx.player, getProposal())(), SOURCE_OR_TARGET_UNAVAILABLE);
+		await pChangeRole(ctx.playerMembership, "spectator");
+		await pExpectError(getStructuredCreate(ctx.player, getProposal())(), SOURCE_OR_TARGET_UNAVAILABLE);
+		await pExpectError(getStructuredCreate(ctx.coDm, getProposal())(), SOURCE_OR_TARGET_UNAVAILABLE);
+		await pExpectError(getStructuredCreate(await pCreateAccount("Stranger"), getProposal())(), NOT_FOUND);
 	});
 
 	test("pRemoveMember fresh path uses the same 404/403 split for an unseated or demoted manager", async () => {
