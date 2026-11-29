@@ -133,14 +133,9 @@ this._data.newField = this._data.newField ?? defaultValue;
 
 **Symptom**: PHB 2014 Blade Ward incorrectly marked as concentration, or XPHB 2024 version not marked.
 
-**Root Cause**: Blade Ward (PHB 2014) is NOT concentration. Blade Ward (XPHB 2024) IS concentration. Migration must match **both name AND source**.
+**Root Cause**: Concentration/ritual differ by edition (Blade Ward, True Strike, Searing Smite, Spiritual Weapon…). A former hardcoded name list in `_migrateSpells` ignored source and overwrote correct values.
 
-**Fix**: Always check name + source when migrating spell properties:
-```javascript
-if (spell.name === "Blade Ward" && spell.source === "XPHB") {
-    spell.concentration = true;
-}
-```
+**Fix**: Never set spell flags by name. Derive them from the catalog entry matching **name AND source** (`_resolveFullSpellData` → `CharacterSheetClassUtils.spellIsConcentration`/`spellIsRitual`), as `_enrichStoredSpellEntry` does; leave homebrew/unmatched entries untouched.
 
 ### B5. Double-Counting Modifiers
 

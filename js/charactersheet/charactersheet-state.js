@@ -6221,125 +6221,18 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Migrate spell data to ensure concentration and ritual flags are set correctly.
-	 * Older saves may have these as false because they were stored from raw spell data
-	 * that uses duration[].concentration instead of a top-level concentration property.
+	 * Load-time repair of stored spell/cantrip/innate entries. Concentration and ritual flags
+	 * come only from the catalog via `_sweepEnrichStoredSpells` (edition-exact, so saves an
+	 * older name-list migration wrongly flagged are repaired). Entries without a trusted
+	 * catalog match, or with no catalog injected, keep their stored flags. Also relocates
+	 * misfiled cantrips and dedups. Idempotent.
 	 */
 	_migrateSpells () {
 		// B1 (a): enrich lean stored spell/cantrip/innate entries from the catalog FIRST, so
 		// missing school/casting metadata is filled and a null-level cantrip misfiled in
 		// spellsKnown gains `level: 0` before the misfiled-cantrip relocation below runs.
+		// This is also the sole source of concentration/ritual flags.
 		this._sweepEnrichStoredSpells();
-
-		// Known concentration spells (common ones)
-		const knownConcentrationSpells = new Set([
-			"bless", "bane", "detect magic", "detect evil and good", "detect thoughts",
-			"shield of faith", "protection from evil and good", "hunter's mark", "hex",
-			"hold person", "invisibility", "levitate", "spider climb", "fly", "haste",
-			"slow", "hypnotic pattern", "major image", "conjure animals", "conjure elemental",
-			"dominate person", "hold monster", "wall of force", "true seeing", "eyebite",
-			"flesh to stone", "globe of invulnerability", "sunbeam", "reverse gravity",
-			"dominate monster", "sunburst", "alter self", "barkskin", "blur", "call lightning",
-			"calm emotions", "cloud of daggers", "crown of madness", "darkness", "darkvision",
-			"dust devil", "enlarge/reduce", "enthrall", "flaming sphere", "gust of wind",
-			"heat metal", "hold person", "magic weapon", "moonbeam", "phantasmal force",
-			"prayer of healing", "protection from poison", "ray of enfeeblement", "see invisibility",
-			"silence", "spiritual weapon", "suggestion", "warding bond", "web", "zone of truth",
-			"animate dead", "beacon of hope", "bestow curse", "blink", "clairvoyance",
-			"conjure barrage", "crusader's mantle", "daylight", "elemental weapon", "fear",
-			"feign death", "gaseous form", "hunger of hadar", "leomund's tiny hut",
-			"lightning bolt", "mass healing word", "meld into stone", "protection from energy",
-			"sleet storm", "speak with dead", "spirit guardians", "stinking cloud",
-			"vampiric touch", "water breathing", "water walk", "wind wall",
-			"arcane eye", "banishment", "black tentacles", "blight", "compulsion",
-			"confusion", "conjure minor elementals", "conjure woodland beings",
-			"control water", "death ward", "dimension door", "divination",
-			"dominate beast", "fabricate", "fire shield", "freedom of movement",
-			"giant insect", "greater invisibility", "guardian of faith", "hallucinatory terrain",
-			"ice storm", "locate creature", "mordenkainen's faithful hound",
-			"mordenkainen's private sanctum", "otiluke's resilient sphere", "phantasmal killer",
-			"polymorph", "staggering smite", "stone shape", "stoneskin", "wall of fire",
-			"animate objects", "antilife shell", "awaken", "bigby's hand",
-			"cloudkill", "commune", "commune with nature", "cone of cold",
-			"conjure elemental", "contact other plane", "contagion", "creation",
-			"dispel evil and good", "dream", "geas", "greater restoration",
-			"hallow", "hold monster", "insect plague", "legend lore",
-			"mass cure wounds", "mislead", "modify memory", "passwall",
-			"planar binding", "raise dead", "rary's telepathic bond", "reincarnate",
-			"scrying", "seeming", "skill empowerment", "swift quiver",
-			"telekinesis", "teleportation circle", "transmute rock", "tree stride",
-			"wall of stone", "witch bolt", "wrathful smite", "compelled duel",
-			"ensnaring strike", "searing smite", "thunderous smite", "branding smite",
-			"warding bond", "blinding smite", "elemental weapon", "crusader's mantle",
-			"aura of vitality", "aura of purity", "staggering smite", "banishing smite",
-			"destructive wave", "holy weapon", "circle of power", "guardian of nature",
-		]);
-
-		const knownRitualSpells = new Set([
-			"alarm", "comprehend languages", "detect magic", "detect poison and disease",
-			"find familiar", "identify", "illusory script", "purify food and drink",
-			"speak with animals", "tensers floating disk", "unseen servant", "augury",
-			"beast sense", "gentle repose", "locate animals or plants", "magic mouth",
-			"silence", "skywrite", "feign death", "leomund's tiny hut", "meld into stone",
-			"phantom steed", "speak with dead", "water breathing", "water walk",
-			"commune", "commune with nature", "contact other plane", "rary's telepathic bond",
-			"divination", "forbiddance", "drawmij's instant summons",
-		]);
-
-		let migratedCount = 0;
-
-		// Check spells
-		if (this._data.spellcasting?.spellsKnown?.length) {
-			this._data.spellcasting.spellsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				if (!spell.concentration && knownConcentrationSpells.has(spellNameLower)) {
-					spell.concentration = true;
-					migratedCount++;
-				}
-
-				if (!spell.ritual && knownRitualSpells.has(spellNameLower)) {
-					spell.ritual = true;
-					migratedCount++;
-				}
-			});
-		}
-
-		// Check cantrips (some concentration cantrips exist - only XPHB versions)
-		// Note: Blade Ward in PHB 2014 does NOT require concentration (1 round duration)
-		// Only XPHB 2024 version requires concentration. The migration now only applies
-		// to spells from XPHB source to avoid incorrectly marking 2014 spells.
-		const concentrationCantrips2024 = {
-			"true strike": [Parser.SRC_XPHB],
-			"blade ward": [Parser.SRC_XPHB],
-		};
-		if (this._data.spellcasting?.cantripsKnown?.length) {
-			this._data.spellcasting.cantripsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				const validSources = concentrationCantrips2024[spellNameLower];
-				if (!spell.concentration && validSources && validSources.includes(spell.source)) {
-					spell.concentration = true;
-					migratedCount++;
-				}
-			});
-		}
-
-		// Cleanup: Remove incorrectly-set concentration from non-XPHB versions of spells
-		// This fixes characters that were migrated before the source check was added
-		let cleanedCount = 0;
-		const nonConcentrationBySource = {
-			"blade ward": [Parser.SRC_PHB], // PHB 2014 Blade Ward is NOT concentration
-			"true strike": [Parser.SRC_PHB], // PHB 2014 True Strike is NOT concentration
-		};
-		if (this._data.spellcasting?.cantripsKnown?.length) {
-			this._data.spellcasting.cantripsKnown.forEach(spell => {
-				const spellNameLower = spell.name?.toLowerCase();
-				const nonConcSources = nonConcentrationBySource[spellNameLower];
-				if (spell.concentration && nonConcSources && nonConcSources.includes(spell.source)) {
-					spell.concentration = false;
-					cleanedCount++;
-				}
-			});
-		}
 
 		// Migrate cantrips incorrectly stored in spellsKnown (level 0 or level 1 with feat source)
 		// This fixes a bug where feat-granted cantrips (e.g. Telekinetic → Mage Hand) were stored
