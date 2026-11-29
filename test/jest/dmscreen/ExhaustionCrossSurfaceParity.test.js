@@ -315,8 +315,12 @@ describe("Campaign Hub projection and explanation", () => {
 			});
 			return getDerivedStats({characterData: data, abilityKeys: ["str", "dex"], skillKeys: ["athletics"], campaignSettingsOverlay});
 		};
-		const rested = derive(0);
+		const {speed: restedSpeed, ...rested} = derive(0);
 		expect(rested.saves).not.toBeNull();
-		expect(derive(4)).toEqual(rested);
+		const {speed: exhaustedSpeed, ...exhausted} = derive(4);
+		expect(exhausted).toEqual(rested);
+		// Projected speed is read through the Sheet's getSpeedByType (ADR 0023 typed-modifier derivation), so it
+		// carries the effective system's speed penalty: 2024, level 4 = −20 ft walking.
+		expect(exhaustedSpeed).toEqual({...restedSpeed, walk: restedSpeed.walk - 20});
 	});
 });

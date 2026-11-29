@@ -260,8 +260,9 @@ The rest of this section is the D0 record (pre-D4 line numbers and behaviour).
   - maximum level is 10 or 6 (`:225-228`); the level input is clamped to it (`:426-429`);
   - every exhaustion function defaults to `thelemar`.
 - **Calculated on the BFF:** the projection stores a raw level, 0-10 regardless of system, or a free label up to
-  40 characters (`server/src/character-projection.js:45`, `:296-297`, `:468-470`). The projected speed has no
-  exhaustion penalty.
+  40 characters (`server/src/character-projection.js:45`, `:296-297`, `:468-470`). Since the r18 integration the
+  projected speed is derived through the Sheet's `getSpeedByType` (`server/src/character-derived-stats.js`), so it
+  carries the effective system's exhaustion speed penalty; projected saves and skills stay unadjusted.
 - **Mutated:** the Sheet changes the level with `setExhaustion`/`addExhaustion` (`charactersheet-state.js:37907`,
   `:37912`). No server write checks the level or the system. **Since D0-F9:** a campaign write that changes the
   level or the stored `exhaustionRules` must name the active rules version. The level is not range-checked on the
