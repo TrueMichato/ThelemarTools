@@ -9,6 +9,15 @@ import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} 
 import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
 import {CRIT_ROLL_CLASS, getCritAdjustment} from "../rules/rules-critical-rolls.js";
 import {
+	DEFAULT_EXHAUSTION_SYSTEM,
+	clampExhaustionLevel,
+	getEffectiveExhaustionSystem,
+	getExhaustionD20Penalty,
+	getExhaustionDcPenalty,
+	getExhaustionMaxLevel,
+	getExhaustionSpeedPenalty,
+} from "../rules/rules-exhaustion.js";
+import {
 	LINGUISTICS_AUTO_SOURCE,
 	LINGUISTICS_BONUS_LABEL,
 	LINGUISTICS_SETTING_KEY,
@@ -10912,8 +10921,8 @@ class CharacterSheetState {
 	 * @returns {boolean} True if dead
 	 */
 	isDead () {
-		// Death from exhaustion — uses max for the active rule set
-		// 2014/2024: death at level 6; Thelemar: death if exceeds 10
+		// Death from exhaustion at the effective rules' max (6 for 2014/2024, 10 for Thelemar). A
+		// stored level above a cap that dropped (Thelemar 8, then TGTT off) is kept and counts as dead.
 		const maxExhaustion = this.getMaxExhaustion();
 		if (this._data.exhaustion >= maxExhaustion) {
 			return true;
@@ -37900,22 +37909,20 @@ class CharacterSheetState {
 	getExhaustion () { return this._data.exhaustion || 0; }
 
 	/**
-	 * Get the maximum exhaustion level before death based on rules
-	 * @returns {number} Maximum exhaustion (6 for 2014/2024, 10 for Thelemar)
+	 * The exhaustion level at which the character dies under the effective rules
+	 * (`js/rules/rules-exhaustion.js`): 10 for Thelemar, 6 for 2014/2024.
+	 * @returns {number}
 	 */
 	getMaxExhaustion () {
-		const rules = this.getExhaustionRules();
-		return rules === "thelemar" ? 10 : 6;
+		return getExhaustionMaxLevel(this.getSettings());
 	}
 
 	setExhaustion (level) {
-		const max = this.getMaxExhaustion();
-		this._data.exhaustion = Math.max(0, Math.min(max, level));
+		this._data.exhaustion = clampExhaustionLevel(level, this.getSettings());
 	}
 
 	addExhaustion (amount = 1) {
-		const max = this.getMaxExhaustion();
-		this._data.exhaustion = Math.min(max, (this._data.exhaustion || 0) + amount);
+		this._data.exhaustion = clampExhaustionLevel((this._data.exhaustion || 0) + amount, this.getSettings());
 	}
 
 	removeExhaustion (amount = 1) {
@@ -37952,7 +37959,7 @@ class CharacterSheetState {
 	}
 
 	getSettings () {
-		return this._data.settings || {exhaustionRules: "2024", showAllOptFeatureVersions: false};
+		return this._data.settings || {exhaustionRules: DEFAULT_EXHAUSTION_SYSTEM, showAllOptFeatureVersions: false};
 	}
 
 	/** Setting keys the active campaign rules overlay governs; empty in local mode. */
@@ -38013,8 +38020,14 @@ class CharacterSheetState {
 		this.setSetting("showAbilitiesTab", !!val);
 	}
 
+	/**
+	 * The exhaustion system in effect: the stored (or campaign) setting in canonical form, with
+	 * Thelemar falling back to 2024 while the TGTT master is off and a missing or unknown value
+	 * reading as 2024. The stored setting itself is never rewritten.
+	 * @returns {"2014"|"2024"|"thelemar"}
+	 */
 	getExhaustionRules () {
-		return this._data.settings?.exhaustionRules || "2024";
+		return getEffectiveExhaustionSystem(this.getSettings());
 	}
 
 	setExhaustionRules (rules) {
@@ -38028,49 +38041,30 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Get exhaustion penalty for DCs (spell save DC, etc.)
-	 * Only applies in Thelemar rules (-1 per level)
-	 * @returns {number} Penalty to subtract from DCs
+	 * Exhaustion penalty to the character's own save DCs (spells and features): Thelemar −1 per
+	 * level, otherwise 0. Reads the stored level through the effective cap.
+	 * @returns {number} Penalty to subtract from DCs (always >= 0)
 	 */
 	_getExhaustionDcPenalty () {
-		const exhaustion = this.getExhaustion();
-		const rules = this.getExhaustionRules();
-		if (rules === "thelemar") {
-			return exhaustion; // -1 per level in Thelemar rules
-		}
-		return 0;
+		return getExhaustionDcPenalty(this.getExhaustion(), this.getSettings());
 	}
 
 	/**
-	 * Get exhaustion penalty for d20 rolls (ability checks, attack rolls, saving throws).
-	 * 2024 XPHB: -2 per exhaustion level
-	 * Thelemar: -1 per exhaustion level
-	 * 2014: No flat d20 penalty (uses tiered disadvantage instead — not modeled as flat penalty)
+	 * Exhaustion penalty to d20 Tests (ability checks, attack rolls, saving throws): 2024 −2 per
+	 * level, Thelemar −1 per level, 2014 0 (its tiers are not modelled as a flat penalty).
 	 * @returns {number} Penalty to subtract from d20 rolls (always >= 0)
 	 */
 	_getExhaustionD20Penalty () {
-		const exhaustion = this.getExhaustion();
-		if (exhaustion <= 0) return 0;
-		const rules = this.getExhaustionRules();
-		if (rules === "2024") return exhaustion * 2;
-		if (rules === "thelemar") return exhaustion;
-		return 0; // 2014 uses tiered disadvantage, not flat penalty
+		return getExhaustionD20Penalty(this.getExhaustion(), this.getSettings());
 	}
 
 	/**
-	 * Get exhaustion speed penalty in feet.
-	 * 2024 XPHB: -5 ft per exhaustion level
-	 * Thelemar: no speed penalty (not in TGTT rules text)
-	 * 2014: speed halved at level 2, speed 0 at level 5 (handled via condition multiplier)
+	 * Exhaustion Speed penalty in feet: 2024 −5 ft per level, otherwise 0 (Thelemar has none;
+	 * 2014 halves speed by tier via the condition multiplier).
 	 * @returns {number} Speed reduction in feet (always >= 0)
 	 */
 	_getExhaustionSpeedPenalty () {
-		const exhaustion = this.getExhaustion();
-		if (exhaustion <= 0) return 0;
-		const rules = this.getExhaustionRules();
-		if (rules === "2024") return exhaustion * 5;
-		// Thelemar: no speed penalty; 2014: uses multiplier not flat reduction
-		return 0;
+		return getExhaustionSpeedPenalty(this.getExhaustion(), this.getSettings());
 	}
 
 	// Source filtering

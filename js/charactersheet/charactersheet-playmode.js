@@ -11,6 +11,7 @@ import {CharacterSheetProfPicker} from "./charactersheet-prof-editor.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
 import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
+import {getEffectiveExhaustionSystem} from "../rules/rules-exhaustion.js";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const ABILITY_NAMES = {str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA"};
@@ -5437,7 +5438,7 @@ export class CharacterSheetPlayMode {
 				key: "exhaustionRules",
 				label: "Exhaustion Rules",
 				type: "select",
-				value: settings.exhaustionRules || "2024",
+				value: getEffectiveExhaustionSystem(settings),
 				options: [
 					["2024", "2024 (One D&D)"],
 					["2014", "2014 (Classic)"],

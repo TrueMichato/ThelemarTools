@@ -17869,17 +17869,11 @@ class CharacterSheetPage {
 	}
 
 	/**
-	 * Get exhaustion penalty for DCs (spell save DC, etc.)
-	 * Only applies in Thelemar rules (-1 per level)
+	 * Exhaustion penalty to the character's own save DCs (Thelemar only); see the state method.
 	 * @returns {number} Penalty to subtract from DCs
 	 */
 	_getExhaustionDcPenalty () {
-		const exhaustion = this._state.getExhaustion();
-		const rules = (/** @type {*} */ (this._state.getSettings())).exhaustionRules || "2024";
-		if (rules === "thelemar") {
-			return exhaustion; // -1 per level in Thelemar rules
-		}
-		return 0;
+		return this._state._getExhaustionDcPenalty();
 	}
 
 	/**

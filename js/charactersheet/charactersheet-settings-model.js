@@ -1,5 +1,6 @@
 import {getCampaignRuleSettingExplanations} from "../hub/hub-campaign-rule-explanation.js";
 import {normalizeExhaustionRulesSetting} from "../hub/hub-campaign-rules.js";
+import {getEffectiveExhaustionSystem} from "../rules/rules-exhaustion.js";
 
 const EXHAUSTION_RULE_LABELS = Object.freeze({
 	"2024": "2024",
@@ -33,7 +34,7 @@ export function getSheetRuleSettingsModel ({settings, rulesVersion = null, manag
 	const managed = new Set(managedSettingKeys);
 	const values = {
 		enableTgtt: s.enableTgtt !== false,
-		exhaustionRules: s.exhaustionRules || "2024",
+		exhaustionRules: getEffectiveExhaustionSystem(s),
 		thelemar_carryWeight: !!s.thelemar_carryWeight,
 		thelemar_encumbranceTiers: s.thelemar_encumbranceTiers !== false,
 		thelemar_jumping: !!s.thelemar_jumping,

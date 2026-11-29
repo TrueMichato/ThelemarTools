@@ -69,9 +69,12 @@ export function isTgttSubruleEffective (settings, settingKey, {isMissingMasterOn
 	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && !!settings?.[settingKey];
 }
 
-/** Map an exhaustion setting onto the catalog domain; the Party Tracker once saved 2014 as `standard`. */
+/**
+ * Map an exhaustion setting onto the catalog domain; `null` for anything else. Legacy spellings of
+ * 2014: `standard` (old Party Tracker workspaces) and `classic` (the old PDF export default).
+ */
 export function normalizeExhaustionRulesSetting (value) {
-	if (value === "standard") return "2014";
+	if (value === "standard" || value === "classic") return "2014";
 	return EXHAUSTION_RULE_SYSTEMS.includes(value) ? value : null;
 }
 

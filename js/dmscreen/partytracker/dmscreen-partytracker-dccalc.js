@@ -176,6 +176,8 @@ export class PartyTrackerDcCalc {
 			} else {
 				bonus = calc.getSaveBonus(this._selectedSkillOrAbility);
 			}
+			// Exhaustion's d20-Test penalty applies to this roll, as it does on the Sheet.
+			bonus += calc.getExhaustionD20Penalty();
 
 			const pct = this._calcSuccessPercent(this._dc, bonus, useTgttCrit);
 			const pctDisplay = Math.round(pct * 100);

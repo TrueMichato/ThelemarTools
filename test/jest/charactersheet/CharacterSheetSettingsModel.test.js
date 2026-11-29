@@ -96,7 +96,7 @@ describe("Sheet settings modal model: campaign rules overlay", () => {
 		expect(model.note).toMatch(/not saved/);
 		expect(model.controls.enableTgtt).toEqual({value: false, isManaged: true});
 		expect(model.controls.thelemar_jumping).toEqual({value: false, isManaged: true});
-		expect(model.controls.exhaustionRules).toEqual({value: "thelemar", isManaged: true});
+		expect(model.controls.exhaustionRules).toEqual({value: "2024", isManaged: true});
 
 		const rows = rowsBySetting(model);
 		expect(Object.keys(rows).sort()).toEqual([
@@ -106,8 +106,8 @@ describe("Sheet settings modal model: campaign rules overlay", () => {
 		expect(rows.thelemar_jumping).toMatchObject({state: "inert", effectiveLabel: "Off", configuredLabel: "On"});
 		expect(rows.thelemar_jumping.reason).toMatch(/Thelemar \(TGTT\) rules are off/);
 		expect(rows.thelemar_criticalRolls).toMatchObject({state: "applied", effectiveLabel: "Off", configuredLabel: null, reason: null});
-		expect(rows.exhaustionRules).toMatchObject({state: "legacyUngated", effectiveLabel: "Thelemar"});
-		expect(rows.exhaustionRules.reason).toMatch(/Republish/);
+		expect(rows.exhaustionRules).toMatchObject({state: "inert", effectiveLabel: "2024", configuredLabel: "Thelemar"});
+		expect(rows.exhaustionRules.reason).toMatch(/Thelemar \(TGTT\) rules are off/);
 
 		const saved = state.toJson().settings;
 		expect(saved.exhaustionRules).toBe("2024");

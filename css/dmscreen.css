@@ -1728,8 +1728,7 @@
     flex-direction: column;
     gap: 2px;
   }
-  .dm-party__settings-campaign-rule[data-state=inert] .ve-bold,
-  .dm-party__settings-campaign-rule[data-state=legacyUngated] .ve-bold {
+  .dm-party__settings-campaign-rule[data-state=inert] .ve-bold {
     color: #b45309;
   }
   .dm-party__rules-notice {
@@ -1907,8 +1906,7 @@
   .ve-night-mode .dm-party__settings-group {
     border-left-color: #9b8dca;
   }
-  .ve-night-mode .dm-party__settings-campaign-rule[data-state=inert] .ve-bold,
-  .ve-night-mode .dm-party__settings-campaign-rule[data-state=legacyUngated] .ve-bold {
+  .ve-night-mode .dm-party__settings-campaign-rule[data-state=inert] .ve-bold {
     color: #f0b35a;
   }
   .ve-night-mode .dm-party__rules-notice {
