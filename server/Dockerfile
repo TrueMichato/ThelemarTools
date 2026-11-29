@@ -88,13 +88,14 @@ COPY --chown=hub:hub js/hub/hub-semantic-operations.js ./js/hub/hub-semantic-ope
 COPY --chown=hub:hub js/hub/hub-source-costs.js ./js/hub/hub-source-costs.js
 COPY --chown=hub:hub js/hub/hub-store-error.js ./js/hub/hub-store-error.js
 # Character projections read derived statistics from the authoritative Character Sheet
-# calculation rather than reimplementing it, so the server needs those modules. All four
+# calculation rather than reimplementing it, so the server needs those modules. All five
 # are pure JavaScript on this path; `lib/ace.js` is behind a lazy import that the server
 # never reaches.
 COPY --chown=hub:hub js/parser.js ./js/parser.js
 COPY --chown=hub:hub js/utils.js ./js/utils.js
 COPY --chown=hub:hub js/charactersheet/charactersheet-state.js ./js/charactersheet/charactersheet-state.js
 COPY --chown=hub:hub js/charactersheet/charactersheet-class-utils.js ./js/charactersheet/charactersheet-class-utils.js
+COPY --chown=hub:hub js/rules/rules-linguistics.js ./js/rules/rules-linguistics.js
 
 USER 10001:10001
 EXPOSE 5052

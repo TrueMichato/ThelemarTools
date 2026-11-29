@@ -72,17 +72,26 @@ function withSilencedConsole (fn) {
  * Load one character document into the authority, at its baseline.
  * @returns {object|null} a loaded state, or `null` when the document cannot be read
  */
-function getLoadedState (characterData) {
+function getLoadedState (characterData, campaignSettingsOverlay = null) {
 	if (!characterData || typeof characterData !== "object" || Array.isArray(characterData)) return null;
 	try {
 		const state = new CharacterSheetState();
 		state.loadFromJson(getBaselineDocument(characterData));
+		// The stored document holds the owner's PERSONAL settings (`toJson()` restores them),
+		// so the campaign's rules overlay is re-applied exactly as the sheet applies it while
+		// the character is open in the campaign. Without it every TGTT-gated value would
+		// follow the owner's private toggle instead of the campaign's active rules.
+		if (isPlainObject(campaignSettingsOverlay)) state.setCampaignSettingsOverlay(campaignSettingsOverlay);
 		return state;
 	} catch {
 		// A document the sheet itself cannot read yields no derived statistics rather than
 		// numbers the projection would not be able to stand behind.
 		return null;
 	}
+}
+
+function isPlainObject (value) {
+	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function toFiniteInteger (value) {
@@ -94,15 +103,19 @@ function toFiniteInteger (value) {
  * Ability totals, save and skill modifiers, AC and proficiency bonus, exactly as the
  * owner's sheet computes them.
  *
+ * `campaignSettingsOverlay` is the campaign's rules overlay for a campaign character (see
+ * `getCharacterProjectionContext` in `carry-basis.js`); omit it only for a character that
+ * has no active campaign rules, whose own settings are already the effective ones.
+ *
  * `null` for any field the authority could not produce; the caller omits those rather
  * than substituting a partial calculation.
  */
-export function getDerivedStats ({characterData, abilityKeys, skillKeys}) {
-	return withSilencedConsole(() => getDerivedStatsUnsafe({characterData, abilityKeys, skillKeys}));
+export function getDerivedStats ({characterData, abilityKeys, skillKeys, campaignSettingsOverlay = null}) {
+	return withSilencedConsole(() => getDerivedStatsUnsafe({characterData, abilityKeys, skillKeys, campaignSettingsOverlay}));
 }
 
-function getDerivedStatsUnsafe ({characterData, abilityKeys, skillKeys}) {
-	const state = getLoadedState(characterData);
+function getDerivedStatsUnsafe ({characterData, abilityKeys, skillKeys, campaignSettingsOverlay}) {
+	const state = getLoadedState(characterData, campaignSettingsOverlay);
 	if (!state) return null;
 
 	const read = fn => {

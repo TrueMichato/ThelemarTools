@@ -8,6 +8,16 @@ import {getCarryProfile, getCarryStatus} from "../hub/hub-carry-contract.js";
 import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} from "../hub/hub-lay-on-hands.js";
 import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
 import {
+	LINGUISTICS_AUTO_SOURCE,
+	LINGUISTICS_BONUS_LABEL,
+	LINGUISTICS_SETTING_KEY,
+	LINGUISTICS_SKILL_ABILITY,
+	LINGUISTICS_SKILL_KEY,
+	LINGUISTICS_SKILL_NAME,
+	getLinguisticsBonus,
+	isLinguisticsAutoSkill,
+} from "../rules/rules-linguistics.js";
+import {
 	CARRY_SCHEMA_VERSION,
 	computeCarrySettingsDigest,
 	createDetachedCarryBasis,
@@ -4956,7 +4966,7 @@ class CharacterSheetState {
 			// Proficiencies
 			saveProficiencies: [], // ["str", "con"]
 			skillProficiencies: {}, // {athletics: 1, stealth: 2} (1 = prof, 2 = expertise)
-			customSkills: [], // [{name, ability, isLoreSkill?, bonus?}] - user-added custom skills (lore skills are flagged with isLoreSkill:true and store a flat `bonus`)
+			customSkills: [], // [{name, ability, isLoreSkill?, bonus?, autoSource?}] - user-added custom skills (lore skills are flagged with isLoreSkill:true and store a flat `bonus`; rule-created rows carry `autoSource`, e.g. "tgtt-linguistics")
 			skillAbilityOverrides: {}, // {<normalizedSkillKey>: <ability>} - persistent per-skill ability pins (Feature C); lore skills excluded
 			armorProficiencies: [],
 			weaponProficiencies: [],
@@ -5870,6 +5880,9 @@ class CharacterSheetState {
 		// Migrate legacy Lore Mastery–granted custom skills to the new lore-skill subtype
 		this._migrateLoreSkills();
 
+		// Tag the legacy auto-created TGTT Linguistics row and move it to WIS
+		this._migrateLinguisticsAutoSkill();
+
 		// Migrate: promote origin (race/background) choices out of the level-1 entry into the base node
 		this._migrateBaseChoices();
 
@@ -6361,6 +6374,34 @@ class CharacterSheetState {
 			// Ensure proficiency entry exists so the skill renders correctly
 			this._data.skillProficiencies[key] = this._data.skillProficiencies[key] || 1;
 		});
+	}
+
+	/**
+	 * Tag the TGTT Linguistics row older code auto-created as `{name: "Linguistics", ability: "int"}`
+	 * (untagged, so the rule could not tell it from a user row) and move it to WIS, the skill's
+	 * ability. A user ability pin in `skillAbilityOverrides` is left alone and still wins.
+	 *
+	 * Older code created that row only while the PERSONAL `thelemar_linguisticsBonus` setting was
+	 * on and removed it when the setting was switched off, so an untagged INT row on a save whose
+	 * stored personal setting is off was made by the user: it stays untagged (never hidden) and
+	 * keeps its INT ability. The stored personal value is read beneath any campaign overlay — the
+	 * question is where the row came from, not whether the rule applies now.
+	 * Idempotent — a tagged row is skipped.
+	 */
+	_migrateLinguisticsAutoSkill () {
+		if (!this._data.customSkills?.length) return;
+		if (!this._getStoredPersonalSetting("thelemar_linguisticsBonus")) return;
+		const legacy = this._data.customSkills.find(skill =>
+			skill
+			&& !skill.isLoreSkill
+			&& !skill.autoSource
+			&& typeof skill.name === "string"
+			&& skill.name.trim().toLowerCase() === LINGUISTICS_SKILL_KEY
+			&& skill.ability === "int",
+		);
+		if (!legacy) return;
+		legacy.ability = LINGUISTICS_SKILL_ABILITY;
+		legacy.autoSource = LINGUISTICS_AUTO_SOURCE;
 	}
 
 	/**
@@ -11732,11 +11773,10 @@ class CharacterSheetState {
 			}
 		});
 
-		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
-			const languages = this._data.languages || [];
-			const languageBonus = languages.filter(lang => lang.toLowerCase() !== "common").length;
-			if (languageBonus) out.push({name: "Linguistics (languages known)", value: languageBonus});
+		// Thelemar rules: Linguistics gets +1 for each distinct language known (except Common)
+		if (skill === LINGUISTICS_SKILL_KEY) {
+			const languageBonus = this.getLinguisticsLanguageBonus();
+			if (languageBonus) out.push({name: LINGUISTICS_BONUS_LABEL, value: languageBonus});
 		}
 
 		// Fury of the Wise (Ferocious Bond, 3rd): Intimidation checks gain the
@@ -11796,11 +11836,8 @@ class CharacterSheetState {
 		// Also check active state effects for skill bonuses
 		total += this.getSkillBonusFromStates(skill, this.getSkillAbility(skill));
 
-		// Thelemar rules: Linguistics gets +1 for each language known (except Common)
-		if (skill === "linguistics" && this.isTgttSubruleEffective("thelemar_linguisticsBonus")) {
-			const languages = this._data.languages || [];
-			total += languages.filter(lang => lang.toLowerCase() !== "common").length;
-		}
+		// Thelemar rules: Linguistics gets +1 for each distinct language known (except Common)
+		if (skill === LINGUISTICS_SKILL_KEY) total += this.getLinguisticsLanguageBonus();
 
 		return total;
 	}
@@ -11829,18 +11866,54 @@ class CharacterSheetState {
 	}
 
 	/**
+	 * The TGTT Linguistics bonus from known languages (shared rule: `js/rules/rules-linguistics.js`).
+	 * `getSettings()` already carries any campaign overlay, so the gate is the effective one.
+	 */
+	getLinguisticsLanguageBonus () {
+		return getLinguisticsBonus({languages: this._data.languages, settings: this.getSettings()});
+	}
+
+	/**
+	 * Whether a custom-skill row is hidden from the skills list and pickers. Only the row the
+	 * TGTT Linguistics rule auto-created is ever hidden, and only while the rule is not in
+	 * effect; it stays in the save so its proficiency and ability pin survive off → on.
+	 */
+	isCustomSkillHidden (skill) {
+		return isLinguisticsAutoSkill(skill) && !this.isTgttSubruleEffective(LINGUISTICS_SETTING_KEY);
+	}
+
+	/** Custom skills to show and roll; see {@link isCustomSkillHidden}. */
+	getVisibleCustomSkills () {
+		return this.getCustomSkills().filter(skill => !this.isCustomSkillHidden(skill));
+	}
+
+	/**
+	 * Create the WIS-based, origin-tagged Linguistics row while the (effective) TGTT Linguistics
+	 * rule is on and no Linguistics custom skill exists yet. Never removes anything.
+	 * @returns {boolean} Whether a row was added.
+	 */
+	ensureLinguisticsAutoSkill () {
+		if (!this.isTgttSubruleEffective(LINGUISTICS_SETTING_KEY)) return false;
+		return this.addCustomSkill(LINGUISTICS_SKILL_NAME, LINGUISTICS_SKILL_ABILITY, {autoSource: LINGUISTICS_AUTO_SOURCE});
+	}
+
+	/**
 	 * Add a custom skill
 	 * @param {string} name - The skill name
 	 * @param {string} ability - The associated ability (str, dex, con, int, wis, cha)
-	 * @param {{derivedSkill?: {source:string, mode?:string, delta?:number}}} [opts]
+	 * @param {{derivedSkill?: {source:string, mode?:string, delta?:number}, autoSource?: string}} [opts]
+	 *   `autoSource` tags a row created by a rule rather than by the user.
 	 */
-	addCustomSkill (name, ability, {derivedSkill} = {}) {
+	addCustomSkill (name, ability, {derivedSkill, autoSource} = {}) {
 		const key = name.toLowerCase().replace(/\s+/g, "");
-		// Don't add if already exists
-		if (this._data.customSkills.some(s => s.name.toLowerCase().replace(/\s+/g, "") === key)) {
-			return false;
+		const existingIdx = this._data.customSkills.findIndex(s => s.name.toLowerCase().replace(/\s+/g, "") === key);
+		if (existingIdx >= 0) {
+			// A user adding a skill that only exists as a hidden rule-created row takes it over as
+			// their own; proficiency and pin are keyed by name, so they carry across untouched.
+			if (autoSource || !this.isCustomSkillHidden(this._data.customSkills[existingIdx])) return false;
 		}
-		this._data.customSkills.push({name, ability});
+		const [adopted] = existingIdx >= 0 ? this._data.customSkills.splice(existingIdx, 1) : [];
+		this._data.customSkills.push(autoSource ? {name, ability, autoSource} : {name, ability});
 		if (derivedSkill) {
 			const sourceFeatureId = `customSkill:${key}`;
 			const modifierId = this.addNamedModifier({
@@ -11854,6 +11927,7 @@ class CharacterSheetState {
 			});
 			if (!modifierId) {
 				this._data.customSkills.pop();
+				if (adopted) this._data.customSkills.splice(existingIdx, 0, adopted);
 				return false;
 			}
 		}
@@ -37870,6 +37944,20 @@ class CharacterSheetState {
 	/** Setting keys the active campaign rules overlay governs; empty in local mode. */
 	getCampaignManagedSettingKeys () {
 		return Object.keys(this._campaignSettingsOverlay || {});
+	}
+
+	/**
+	 * The owner's own stored value for a setting, beneath any campaign overlay — the value
+	 * `toJson()` persists. `undefined` when the owner never stored the key.
+	 * @param {string} key
+	 * @returns {*}
+	 */
+	_getStoredPersonalSetting (key) {
+		if (this._campaignSettingsOverlay && this._campaignSettingsBase && Object.hasOwn(this._campaignSettingsBase, key)) {
+			const base = this._campaignSettingsBase[key];
+			return base?.isPresent ? base.value : undefined;
+		}
+		return this._data.settings?.[key];
 	}
 
 	/**

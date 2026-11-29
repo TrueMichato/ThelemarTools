@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import {applyJsonPatch} from "../../js/hub/hub-json-patch.js";
 import {hasFreshCarryWrite, stripCarryAuthority} from "../../js/hub/hub-carry-authority.js";
-import {getExpectedCarryBasis} from "./carry-basis.js";
+import {getCharacterProjectionContext} from "./carry-basis.js";
 import {getPendingEffectPresentation} from "../../js/hub/hub-effect-presentation.js";
 import {HubStoreError} from "./hub-store-error.js";
 import {normalizeCharacterPatchActivity} from "./hub-spell-activity.js";
@@ -2422,21 +2422,22 @@ export class MemoryHubStore {
 			character,
 			authorizationClass,
 			fnCopy: copy,
-			expectedBasis: this._getExpectedCarryBasis(character),
+			...this._getProjectionContext(character),
 		});
 	}
 
 	/**
-	 * The carry basis that is live for this character right now.
+	 * The campaign context that is live for this character right now: the carry basis its
+	 * summary must match and the rules overlay its derived statistics are computed under.
 	 *
 	 * Resolved from the campaign's active rules version and brew bundle, which change carry
-	 * inputs without ever touching the character document. Identical in the single-character
-	 * read and the campaign list so a character cannot appear fresh in one and stale in the
-	 * other.
+	 * inputs and TGTT-gated statistics without ever touching the character document.
+	 * Identical in the single-character read, the campaign list and the sharing preview so a
+	 * character cannot appear fresh in one and stale in the other.
 	 * @param {object} character
-	 * @returns {object}
+	 * @returns {{expectedBasis: object, campaignSettingsOverlay: ?object}}
 	 */
-	_getExpectedCarryBasis (character) {
+	_getProjectionContext (character) {
 		const campaign = character.campaignId ? this._campaigns.get(character.campaignId) : null;
 		const rulesVersion = campaign?.activeRulesVersionId
 			? this._rulesVersions.get(campaign.activeRulesVersionId)
@@ -2444,7 +2445,7 @@ export class MemoryHubStore {
 		const brewBundle = campaign?.activeBrewBundleVersionId
 			? this._brewVersions.get(campaign.activeBrewBundleVersionId)
 			: null;
-		return getExpectedCarryBasis({character, campaign, rulesVersion, brewBundle});
+		return getCharacterProjectionContext({character, campaign, rulesVersion, brewBundle});
 	}
 
 	async _pGetCampaignContentEnforcement (campaignId) {
@@ -2493,11 +2494,11 @@ export class MemoryHubStore {
 		const authorizationClass = character.ownerAccountId === accountId
 			? "owner"
 			: (["dm", "co_dm"].includes(membership.role) ? "dm" : "peer");
-		const expectedBasis = this._getExpectedCarryBasis(character);
+		const projectionContext = this._getProjectionContext(character);
 		try {
-			return projectCharacterForRequester({character, authorizationClass, fnCopy: copy, expectedBasis});
+			return projectCharacterForRequester({character, authorizationClass, fnCopy: copy, ...projectionContext});
 		} catch {
-			return computePeerProfile({character: {...character, projectionPolicy: null}, expectedBasis});
+			return computePeerProfile({character: {...character, projectionPolicy: null}, ...projectionContext});
 		}
 	}
 
@@ -2528,7 +2529,7 @@ export class MemoryHubStore {
 
 	async pGetProjectionPolicy ({accountId, characterId}) {
 		const owned = this._getOwnedCharacterOrThrow({accountId, characterId});
-		return getPolicyManagementResponse(owned, {expectedBasis: this._getExpectedCarryBasis(owned)});
+		return getPolicyManagementResponse(owned, this._getProjectionContext(owned));
 	}
 
 	/**
@@ -2548,7 +2549,7 @@ export class MemoryHubStore {
 		if (character.projectionRevision !== expectedProjectionRevision) {
 			throw new HubStoreError("PROJECTION_POLICY_CONFLICT", `Sharing settings changed on another device.`, {
 				status: 409,
-				details: getPolicyManagementResponse(character, {expectedBasis: this._getExpectedCarryBasis(character)}),
+				details: getPolicyManagementResponse(character, this._getProjectionContext(character)),
 			});
 		}
 		// Validate before any mutation so a rejected write leaves the last valid policy intact.
@@ -2584,7 +2585,7 @@ export class MemoryHubStore {
 			targetType: "character",
 			targetId: character.id,
 		});
-		return this._setReceipt({accountId, idempotencyKey, response: getPolicyManagementResponse(character, {expectedBasis: this._getExpectedCarryBasis(character)})});
+		return this._setReceipt({accountId, idempotencyKey, response: getPolicyManagementResponse(character, this._getProjectionContext(character))});
 	}
 
 	async pCreateCharacter ({

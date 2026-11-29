@@ -40,7 +40,7 @@ server (`server/src/`).
 | `tgtt.carry-weight` | Yes | Sheet; BFF via `CharacterSheetState` for the carry projection; PT shows the server summary for linked characters | Yes (carry basis fence) | None | Enforced |
 | `tgtt.encumbrance-tiers` | Yes | Same as carry | Yes (carry basis fence) | None | Enforced |
 | `tgtt.jumping` | Yes | Sheet, PDF, PT (three separate formulas); not on BFF | No | None | Advisory |
-| `tgtt.linguistics-bonus` | Yes | Sheet, PT (separate formulas); BFF projection uses personal settings | No | Client skill roll | Advisory |
+| `tgtt.linguistics-bonus` | Yes | Sheet, PT (separate formulas); BFF projection uses the campaign overlay (D3) | No | Client skill roll | Advisory |
 | `tgtt.critical-rolls` | Yes | Sheet roller, PT DC calculator (separate) | No | Client RNG only | Advisory |
 | `content.sources.allowed` | Yes (v2 only) | Shared content policy | Yes | n/a | Enforced |
 | `content.species.allowed` | Yes (v2 only) | Shared content policy | Yes | n/a | Enforced |
@@ -238,8 +238,12 @@ real gap: see D0-F1.
   - The Sheet adds 1 per known language other than Common (`charactersheet-state.js:11841`, `:11905`).
   - The PT adds the same count (`dmscreen-partytracker-character.js:42`, `:66-70`), but peer rows have no
     language list (`dmscreen-partytracker-import.js:84`, `lng: []` at `:106`).
-  - The BFF derived skills load the character without an overlay (`server/src/character-derived-stats.js:74-86`).
-    The projected Linguistics skill therefore follows the character's personal setting, not the campaign.
+  - D0 finding (fixed in D3): the BFF derived skills loaded the character without an overlay, so the projected
+    Linguistics skill followed the character's personal setting. Since D3, `getCharacterProjectionContext()`
+    (`server/src/carry-basis.js`) resolves the campaign overlay once per read, from the same rule decision as the
+    carry basis, and `getDerivedStats()` installs it with `setCampaignSettingsOverlay()`. Projected skills (and
+    every other derived statistic) therefore follow the campaign's active rules version, in both stores
+    (`HubProjectionRulesOverlay`). This is a read-time projection only; there is still no write fence.
 - **Mutated:** language picks are ordinary character writes and are not rule-checked.
 - **Rolled:** client skill rolls only.
 
@@ -360,7 +364,7 @@ D1 builds a configured-vs-effective substrate without changing the wire contract
 | D0-F3 | **Fixed** | The PT exhaustion select uses catalog values (`thelemar`, `2024`, `2014`, labelled "Standard (2014)"). Saved workspaces with legacy `standard` load as `2014` (`deserializeSettings`). Calculations treat both values identically, so behavior is unchanged. A campaign `2014` now displays correctly. |
 | D0-F4 | **Fixed** (campaign case in D1; Sheet adoption completes it) | Any installed campaign overlay carries an explicit boolean `enableTgtt`: the v1 adapter and the v2 evaluator both emit all seven keys. So the Sheet and PT see the same master. `isTgttSubruleEffective` is the single gate. The PT uses it with `isMissingMasterOn: false`, keeping the local PT default of TGTT off. The Sheet uses it with `isMissingMasterOn: true` through `CharacterSheetState.isTgttSubruleEffective()`. That covers the jump display and the PDF jump line, the Linguistics bonus and reading speed, the critical-roll bonus, and the carry rule. Boolean and missing values behave exactly as before. A non-boolean falsy master (`0`, `""`), which no writer produces, now reads as off, matching the Sheet's other truthy master checks. Encumbrance tiers stay opt-out on the Sheet: a missing key is on, and only an explicit `false` turns them off. The Sheet settings modal reads sub-toggles through `getSheetRuleSettingsModel()` (`charactersheet-settings-model.js`). A missing sub-toggle shows as off because that is what the gates apply. Older saves have no backfill, and opening the modal writes nothing. With a campaign overlay installed, the governed controls are read-only, and a "Campaign rules" block lists each setting's effective value, its configured value when different, and the reason. Overlay values are still never saved to character JSON. Local, non-campaign defaults are unchanged and documented on the helper. The play-mode settings drawer still reads sub-toggles directly and is not campaign-aware. |
 | D0-F5 | Open | Defaults still differ outside campaigns (D4). |
-| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. |
+| D0-F7, D0-F9 | Open | D3 and D4 respectively. D1 adds no server write fence. (D3 later made the BFF-projected Linguistics follow the campaign overlay; see the rule section above.) |
 | D0-F12 | **Fixed (DM Screen fails closed and explicit)** | See [Protocol and compatibility paths](#protocol-and-compatibility-paths). No wire keys were added and the evaluator version is unchanged. |
 | D0-F13 | **Fixed** | Any installed overlay (schema v1 without a decision included) makes the governed PT controls read-only. The modal lists each campaign setting with its effective value, the configured value when it differs, and the reason. |
 | D0-F15 | Partly addressed | PT and explanation tests added. Cross-surface value parity remains for D2-D4. |

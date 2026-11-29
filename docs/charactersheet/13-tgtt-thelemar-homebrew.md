@@ -63,7 +63,7 @@ All Thelemar variant rules are implemented as toggleable settings:
 | **Exhaustion** | `exhaustionRules: "thelemar"` | -1 to all d20 rolls and DCs per level, max 10 before death (vs 6 in standard, -2/-4/etc in 2024). **Speed is unaffected** in Thelemar rules. See [Exhaustion contract](#exhaustion-contract-phase-1-doctrine) below. |
 | **Carry Weight** | `thelemar_carryWeight` | passive Might × 10 instead of STR × 15 |
 | **Encumbrance Tiers** | `thelemar_encumbranceTiers` | **House extension.** TGTT publishes a carrying-capacity maximum but no encumbered / heavily-encumbered tiers, so these mirror the RAW proportions (⅓ and ⅔ of capacity). Off leaves only TGTT's stated consequence: exceeding your maximum. See [carry contract](../hub/carry-contract.md) |
-| **Linguistics Bonus** | `thelemar_linguisticsBonus` | +1 Linguistics per known language except Common |
+| **Linguistics Bonus** | `thelemar_linguisticsBonus` | +1 Linguistics per distinct known language except Common |
 | **Jumping** | `thelemar_jumping` | Long jump = 8 + Athletics, high jump = 2 + ½ Athletics (rounded down) instead of STR score / 3 + STR mod. One shared calculation in `js/rules/rules-jumping.js` (`computeJumpDistances`) serves the Sheet, PDF export and Party Tracker: bonuses → × jump multiplier → floor; high jump ≥ 0 ft; standing = half (or gemstone walking-speed override). Tooltips show the term-by-term breakdown |
 | **Critical Rolls** | `thelemar_criticalRolls` | Nat 1 auto-fails, nat 20 auto-succeeds (all checks) |
 | **ASI + Feat** | `thelemar_asiFeat` | At **character level 4** (not class level 4), the level-up grants BOTH an ASI and a feat. Fires exactly once per character, on the level-up that brings the total character level to 4 — regardless of which class is being leveled. |
@@ -91,6 +91,22 @@ settings: {
 ```
 
 The carry, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, which wraps the shared `isTgttSubruleEffective()` helper in `js/hub/hub-campaign-rules.js`. A missing master counts as on. A missing sub-toggle counts as off; older saves are not backfilled. Encumbrance tiers are opt-out, so only an explicit `false` turns them off.
+
+### Linguistics bonus
+
+`js/rules/rules-linguistics.js` is the single definition used by the Sheet, the DM Screen Party Tracker and the Hub server projection. `getLinguisticsBonus({languages, settings})` counts distinct known languages other than Common, comparing them after trimming, collapsing whitespace and lowercasing, so "Elvish" and " elvish " count once. Empty and non-string entries never count. The gate is `isLinguisticsRuleEffective(settings)`, where a missing master counts as on. On the Sheet, `state.getLinguisticsLanguageBonus()` passes the overlay-aware `getSettings()`; the breakdown line is "Linguistics (languages known)".
+
+The book excludes the character's *native* language. The tools deliberately simplify this to Common, because no surface records which language is native.
+
+While the rule is in effect, `state.ensureLinguisticsAutoSkill()` creates a custom row `{name: "Linguistics", ability: "wis", autoSource: "tgtt-linguistics"}`. It reads the effective (campaign-overlay-aware) gate, runs on load and when the toggle is switched on, and never runs when an overlay merely changes. Linguistics is a WIS skill.
+
+Switching the rule off **hides** the tagged row and never deletes it:
+- `isCustomSkillHidden()` and `getVisibleCustomSkills()` drive the skills list, the pickers and the PDF.
+- The row stays in the save, so its proficiency and any ability pin return when the rule does.
+- A user-made, untagged "Linguistics" row is never hidden or removed.
+- Adding a skill by hand with the same name while the row is hidden adopts the row as the user's.
+
+The load migration `_migrateLinguisticsAutoSkill()` tags the legacy untagged `{name: "Linguistics", ability: "int"}` row and moves it to WIS — but only when the save's stored personal `thelemar_linguisticsBonus` is on. Older code auto-created that row only while the personal setting was on and removed it when switched off, so the same row on a save whose personal setting is off was made by the user: it stays untagged (never hidden) and keeps INT and its proficiency. The migration reads the stored personal value beneath any campaign overlay, because it asks where the row came from, not whether the rule applies now. A user pin in `skillAbilityOverrides` is untouched and still wins.
 
 The settings modal reads these values through `getSheetRuleSettingsModel()` in `charactersheet-settings-model.js`. When a campaign rules overlay is installed, the governed controls are read-only, and a "Campaign rules" block shows each setting's effective value, its configured value when different, and the reason. Overlay values are never saved to the character.
 

@@ -21930,22 +21930,7 @@ class CharacterSheetPage {
 
 		// Thelemar linguistics bonus handler
 		modalInner.querySelector("#settings-thelemar-linguistics").addEventListener("change", (e) => {
-			this._state.setSetting("thelemar_linguisticsBonus", (/** @type {*} */ (e.target)).checked);
-
-			// Auto-add/remove Linguistics custom skill when setting is toggled
-			const hasLinguisticsSkill = this._state.getCustomSkills().some(
-				s => s.name.toLowerCase() === "linguistics",
-			);
-
-			if ((/** @type {*} */ (e.target)).checked && !hasLinguisticsSkill) {
-				// Add Linguistics skill when setting is enabled
-				this._state.addCustomSkill("Linguistics", "int");
-			} else if (!(/** @type {*} */ (e.target)).checked && hasLinguisticsSkill) {
-				// Remove Linguistics skill when setting is disabled
-				this._state.removeCustomSkill("Linguistics");
-			}
-
-			this._renderSkills();
+			this._setLinguisticsRule((/** @type {*} */ (e.target)).checked);
 			updateMasterToggleState();
 		});
 
@@ -22136,20 +22121,23 @@ class CharacterSheetPage {
 	}
 
 	/**
-	 * Ensure the Linguistics custom skill exists if the Thelemar linguistics bonus setting is enabled.
-	 * This is called when loading a character to ensure data consistency.
+	 * Switch the TGTT Linguistics rule. Switching it off never deletes the auto-created
+	 * Linguistics row — the state hides it while the rule is off, so its proficiency and
+	 * ability pin come back when the rule does.
+	 * @param {boolean} isEnabled
+	 */
+	_setLinguisticsRule (isEnabled) {
+		this._state.setSetting("thelemar_linguisticsBonus", !!isEnabled);
+		this._ensureLinguisticsSkillIfNeeded();
+		this._renderSkills();
+	}
+
+	/**
+	 * Ensure the Linguistics custom skill exists while the (effective, campaign-overlay-aware)
+	 * Thelemar Linguistics rule is on. Called on load and when the rule is switched on.
 	 */
 	_ensureLinguisticsSkillIfNeeded () {
-		const settings = (/** @type {*} */ (this._state.getSettings()));
-		if (settings?.enableTgtt === false || !settings?.thelemar_linguisticsBonus) return;
-
-		const hasLinguisticsSkill = this._state.getCustomSkills().some(
-			s => s.name.toLowerCase() === "linguistics",
-		);
-
-		if (!hasLinguisticsSkill) {
-			this._state.addCustomSkill("Linguistics", "int");
-		}
+		this._state.ensureLinguisticsAutoSkill();
 	}
 
 	/**
@@ -23269,8 +23257,8 @@ class CharacterSheetPage {
 			}
 		});
 
-		// Add custom skills from state
-		const customSkills = this._state.getCustomSkills();
+		// Add custom skills from state (a rule-created row is hidden while its rule is off)
+		const customSkills = this._state.getVisibleCustomSkills();
 		customSkills.forEach(skill => {
 			// Only add if not overriding a standard skill
 			if (!skillsMap.has(skill.name)) {
