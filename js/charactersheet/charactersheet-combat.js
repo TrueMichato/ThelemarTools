@@ -4,6 +4,7 @@
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
 
@@ -1437,7 +1438,7 @@ class CharacterSheetCombat {
 		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
 
 		// Roll d20 with advantage/disadvantage support (state mode can be overridden by shift/ctrl keys)
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
+		const rollResult = this._page.rollD20({event, mode: stateMode, rollClass: CRIT_ROLL_CLASS.attack});
 		this._pendingBattleMasterAttackAdvantage = false;
 		const total = rollResult.roll + totalBonus - exhaustionPenalty;
 
@@ -1681,9 +1682,9 @@ class CharacterSheetCombat {
 		const totalBonus = info.bonus + stateAttackBonus;
 		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
 
-		// Spell attacks ARE attacks: pass isAttack so the Thelemar Nat1/Nat20 ±5
-		// check/save rule does not leak into the breakdown.
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
+		// Spell attacks ARE attacks: the attack roll class keeps the Thelemar Nat1/Nat20
+		// ±5 check/save rule out of the breakdown.
+		const rollResult = this._page.rollD20({event, mode: stateMode, rollClass: CRIT_ROLL_CLASS.attack});
 		const total = rollResult.roll + totalBonus - exhaustionPenalty;
 
 		// "spell" kind: Champion Improved/Superior Critical never expands the crit
@@ -4264,7 +4265,7 @@ class CharacterSheetCombat {
 		// Consume initiative advantage/disadvantage from the modifier pipeline (Bug #4) — mirrors
 		// the primary handler in charactersheet.js. rollD20 combines this with event keys.
 		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._page.rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._page.rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage, rollClass: CRIT_ROLL_CLASS.initiative});
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDiceList = this._state.getRollBonusDiceFromStates?.("initiative") || [];
@@ -4434,11 +4435,11 @@ class CharacterSheetCombat {
 			}
 		} else {
 			// Roll death save. Champion Survivor's Defy Death (XPHB L18) grants advantage
-			// via `deathSave:advantage` (see `getDeathSaveRollMode()`); Thelemar's crit-roll
-			// homebrew is suppressed (isAttack: true) since death saves already hardcode
-			// their own nat-1/nat-20(+Defy Death 18-20) special cases below.
+			// via `deathSave:advantage` (see `getDeathSaveRollMode()`). Death saves are an
+			// excluded crit-roll class (ADR 0024): the TGTT ±5 never applies, because the 5e
+			// nat-1 (two failures) / nat-20 (+Defy Death 18-20, regain 1 HP) cases below rule.
 			const deathMode = this._state.getDeathSaveRollMode?.() || {advantage: false, disadvantage: false};
-			const rollResult = this._page.rollD20({stateAdvantage: deathMode.advantage, stateDisadvantage: deathMode.disadvantage, isAttack: true});
+			const rollResult = this._page.rollD20({stateAdvantage: deathMode.advantage, stateDisadvantage: deathMode.disadvantage, rollClass: CRIT_ROLL_CLASS.deathSave});
 			const roll = rollResult.roll;
 			void this._page.pAnimateD20?.(rollResult);
 
@@ -4798,8 +4799,8 @@ class CharacterSheetCombat {
 			JqueryUtil.doToast({type: "danger", content: "Bloodlust automatically fails: move toward the nearest creature and take the Attack action against it."});
 			return;
 		}
-		const rollResult = this._page.rollD20({mode: check.advantage ? "advantage" : "normal"});
-		const total = rollResult.roll + check.bonus;
+		const rollResult = this._page.rollD20({mode: check.advantage ? "advantage" : "normal", rollClass: CRIT_ROLL_CLASS.save});
+		const total = rollResult.roll + check.bonus + (rollResult.thelemar_critBonus || 0);
 		const failed = total < check.dc;
 		this._page.showDiceResult({
 			title: `Bloodlust Wisdom Save${check.advantage ? " (Advantage)" : ""}`,
@@ -8641,7 +8642,7 @@ class CharacterSheetCombat {
 		if (type === "attack") {
 			const bonus = diceConfig.attackBonus || 0;
 			const mode = diceConfig.mode || "normal";
-			const result = this._page.rollD20?.({mode}) || {roll: 10, roll1: 10, roll2: 10, mode};
+			const result = this._page.rollD20?.({mode, rollClass: CRIT_ROLL_CLASS.attack}) || {roll: 10, roll1: 10, roll2: 10, mode};
 			const total = result.roll + bonus;
 			const bonusStr = bonus >= 0 ? `+${bonus}` : `${bonus}`;
 			const modeNote = mode !== "normal" ? ` (${mode})` : "";
@@ -8882,7 +8883,7 @@ class CharacterSheetCombat {
 		let handOfHarmApplied = false;
 		const dmgType = unarmedStrike.damageType || "bludgeoning";
 		for (let i = 0; i < strikes; i++) {
-			const rollResult = this._page.rollD20?.({mode: rollMode}) || {roll: 10, mode: "normal"};
+			const rollResult = this._page.rollD20?.({mode: rollMode, rollClass: CRIT_ROLL_CLASS.attack}) || {roll: 10, mode: "normal"};
 			const attackTotal = rollResult.roll + totalBonus;
 			const isCrit = rollResult.roll >= critRange;
 			const isFumble = rollResult.roll === 1;
@@ -9288,7 +9289,7 @@ class CharacterSheetCombat {
 			resultArea.innerHTML = "";
 			const rows = [];
 			for (let i = 0; i < numTargets; i++) {
-				const result = this._page.rollD20?.({mode: "normal"}) || {roll: 10};
+				const result = this._page.rollD20?.({mode: "normal", rollClass: CRIT_ROLL_CLASS.attack}) || {roll: 10};
 				const total = result.roll + bonus;
 				const bonusDamage = i > 0 ? `+${i}d6` : "—";
 				const critClass = result.roll === 20 ? "text-success bold" : result.roll === 1 ? "text-danger bold" : "";
@@ -12059,33 +12060,38 @@ class CharacterSheetCombat {
 			const totalBonus = concentrationCheck.bonus;
 			const hasAdvantage = concentrationCheck.advantage;
 
-			// Roll the d20
+			// Roll the d20. TGTT Critical Rolls (ADR 0024): the kept natural face gets the ±5
+			// under the sheet's rule gate, on the first roll and on the Focused Spell reroll.
+			const rollMode = hasAdvantage ? "advantage" : "normal";
+			const isCritRuleActive = !!this._state.isTgttSubruleEffective?.("thelemar_criticalRolls");
+			const getCritFor = keptFace => getCritAdjustment({keptFace, rollClass: CRIT_ROLL_CLASS.concentration, isRuleActive: isCritRuleActive});
 			const roll1 = this._page.rollDice(1, 20);
 			const roll2 = hasAdvantage ? this._page.rollDice(1, 20) : null;
 			let finalRoll1 = roll1;
 			let finalRoll2 = roll2;
-			let roll = hasAdvantage ? Math.max(finalRoll1, finalRoll2) : finalRoll1;
-			const total = roll + totalBonus;
-			let success = total >= dc;
+			let roll = resolveKeptFace({mode: rollMode, roll1: finalRoll1, roll2: finalRoll2});
+			let critAdjustment = getCritFor(roll);
+			let success = (roll + critAdjustment + totalBonus) >= dc;
 			let rerollMessage = "";
 
 			if (!success && this._state.canUseFocusedConcentrationReroll?.()) {
 				this._state.useFocusedConcentrationReroll?.();
+				// With advantage the reroll always replaces the lower die (the first one on a tie).
 				const rerolledDieLabel = hasAdvantage && finalRoll2 != null
-					? (finalRoll1 <= finalRoll2 ? "lower concentration die" : "higher concentration die")
+					? "lower concentration die"
 					: "concentration die";
 				const rerolledValue = this._page.rollDice(1, 20);
 
 				if (hasAdvantage && finalRoll2 != null) {
 					if (finalRoll1 <= finalRoll2) finalRoll1 = rerolledValue;
 					else finalRoll2 = rerolledValue;
-					roll = Math.max(finalRoll1, finalRoll2);
 				} else {
 					finalRoll1 = rerolledValue;
-					roll = finalRoll1;
 				}
+				roll = resolveKeptFace({mode: rollMode, roll1: finalRoll1, roll2: finalRoll2});
+				critAdjustment = getCritFor(roll);
 
-				success = (roll + totalBonus) >= dc;
+				success = (roll + critAdjustment + totalBonus) >= dc;
 				rerollMessage = ` Focused Spell rerolled the ${rerolledDieLabel}.`;
 			}
 
@@ -12104,7 +12110,7 @@ class CharacterSheetCombat {
 
 			JqueryUtil.doToast({
 				type: success ? "success" : "danger",
-				content: `${resultEmoji} Concentration Save vs DC ${dc}: ${rollStr} ${bonusStr} = ${roll + totalBonus}. ${resultText}`,
+				content: `${resultEmoji} Concentration Save vs DC ${dc}: ${rollStr} ${bonusStr}${formatCritBreakdown(critAdjustment)} = ${roll + critAdjustment + totalBonus}. ${resultText}`,
 			});
 
 			// If failed, break concentration

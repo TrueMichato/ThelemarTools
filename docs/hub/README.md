@@ -125,6 +125,8 @@ second character or apply the move twice. Local character JSON does not gain Hub
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implementation pending, existing approvals unchanged
+- [ADR 0024: critical-roll authority model](adr/0024-critical-roll-authority.md) — tier 1 (shared TGTT crit
+  calculation, Advisory) accepted and implemented in r17; server roll evidence and authoritative dice not planned
 
 ADRs 0001-0008 describe implemented portable architecture and launch-readiness decisions. ADR 0009 proposed
 a paid managed provider and was superseded on cost grounds by ADR 0010, which selects Oracle Cloud Always

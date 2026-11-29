@@ -25,12 +25,12 @@ function makePage (forcedRoll) {
 		diceResults,
 		// Mirror the real legacy rollD20 path: shift→advantage, ctrl/meta→disadvantage
 		// override the passed state mode; otherwise the state mode (or "normal") stands.
-		rollD20: ({event, mode, isAttack} = {}) => {
+		rollD20: ({event, mode, rollClass} = {}) => {
 			let m = mode;
 			if (event?.shiftKey) m = "advantage";
 			else if (event?.ctrlKey || event?.metaKey) m = "disadvantage";
 			m = m || "normal";
-			rollD20Calls.push({event, mode: m, isAttack});
+			rollD20Calls.push({event, mode: m, rollClass});
 			return {roll: forcedRoll, roll1: forcedRoll, roll2: forcedRoll, mode: m, thelemar_critBonus: 0};
 		},
 		getModeLabel: (mode) => mode === "advantage" ? " (Advantage)" : mode === "disadvantage" ? " (Disadvantage)" : "",
@@ -93,7 +93,7 @@ describe("Spell-attack quick roll (#3b)", () => {
 			// Forwards the event (so Shift/Ctrl reach rollD20) and flags it as an attack
 			// so the Thelemar Nat1/Nat20 check/save rule never leaks into the breakdown.
 			expect(page.rollD20Calls[0].event).toBe(event);
-			expect(page.rollD20Calls[0].isAttack).toBe(true);
+			expect(page.rollD20Calls[0].rollClass).toBe("attack");
 			expect(page.diceResults).toHaveLength(1);
 			const res = page.diceResults[0];
 			expect(res.modifier).toBe(7);

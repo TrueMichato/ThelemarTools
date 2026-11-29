@@ -371,8 +371,37 @@ declarative `deathSave:advantage` named modifier). Separately,
 (18 for Champion) widen the natural-20-only "regain 1 HP and stabilize" rule
 to any roll `>= natRange` — PHB/pre-18 characters keep the strict
 natural-20-only behavior via the `natRange` default of `20`. Thelemar's
-generic crit-roll homebrew is suppressed on death-save rolls (`isAttack: true`)
-since death saves already hardcode their own nat-1/nat-20(+widened) cases.
+generic crit-roll homebrew is suppressed on death-save rolls
+(`rollClass: CRIT_ROLL_CLASS.deathSave`) since death saves already hardcode
+their own nat-1/nat-20(+widened) cases.
+
+### TGTT Critical Rolls (roll classes)
+
+`js/rules/rules-critical-rolls.js` is the single source of the TGTT ±5 (ADR 0024
+tier 1). `_rollD20({rollClass})` tags every d20: `abilityCheck`, `save`, `skill`,
+`tool`, `initiative`, `concentration`, `endOfStateSave`, `generic` (default) are
+governed; `attack` (legacy `isAttack: true`), `deathSave` and `table` (a d20
+used as a random table/threshold roll, e.g. staff last charge, variant Wild
+Magic surge) are excluded, each tagged with its reason at the call site. An
+unknown class throws. Paths that roll their own die (concentration modal, Play
+Mode `_rollConcentrationSave`, `_pResolveStateEndSave`, companion stat-block
+saves in `_showCompanionStatBlock` (save), `_rollCompanionSkillCheck` (skill),
+`_rollCompanionInitiative` (initiative)) call the module directly
+via `_getCritAdjustment(keptFace, rollClass)` so they keep their own advantage
+logic without the conditional-modifier prompt. Companion attack rolls
+(`_rollCompanionAttack`, `_showCompanionAttackOptions`) are tagged `attack` and
+get no ±5. Non-page modules call
+`getCritAdjustment` with `state.isTgttSubruleEffective(...)`: the Combat tab
+"Conc. Save" button (`#charsheet-combat-conc-save`, concentration, first roll
+and its Focused Spell reroll), scroll Arcana check
+(`_useScroll`, skill), gem empowerment (`_showCraftingRollModal`, skill — the
+gem's nat-20/nat-1 outcome still decides those faces) and the zero-HP
+intervention save (`applyZeroHpIntervention`, save; returns `critAdjustment`,
+and a caller-supplied `total` is taken as final). Fortune interventions
+(Gambler Extra Luck, Master of Fortune) recompute the ±5 from the new natural
+face; Extra Luck also sets `roll1`/`roll2` to the two dice actually compared. Breakdown text always comes from
+`formatCritBreakdown()` (`" + 5 [Nat 20]"` / `" - 5 [Nat 1]"`). The Sheet gate is
+`state.isTgttSubruleEffective("thelemar_criticalRolls")` at the call site.
 
 
 

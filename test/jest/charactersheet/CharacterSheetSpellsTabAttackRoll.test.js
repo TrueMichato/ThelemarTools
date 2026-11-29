@@ -41,12 +41,12 @@ function makePage (forcedRoll = 12) {
 	return {
 		diceResults,
 		rollD20Calls,
-		rollD20: ({event, mode, isAttack} = {}) => {
+		rollD20: ({event, mode, rollClass} = {}) => {
 			let m = mode;
 			if (event?.shiftKey) m = "advantage";
 			else if (event?.ctrlKey || event?.metaKey) m = "disadvantage";
 			m = m || "normal";
-			rollD20Calls.push({mode: m, isAttack});
+			rollD20Calls.push({mode: m, rollClass});
 			return {roll: forcedRoll, roll1: forcedRoll, roll2: forcedRoll, mode: m};
 		},
 		getModeLabel: (mode) => mode === "advantage" ? " (Advantage)" : mode === "disadvantage" ? " (Disadvantage)" : "",
@@ -105,7 +105,7 @@ describe("_applySpellsTabAttackAffordance (Bug #3b)", () => {
 		spells._applySpellsTabAttackAffordance(el, "Wizard", 7);
 		el._fire("click", {});
 		expect(page.rollD20Calls.length).toBe(1);
-		expect(page.rollD20Calls[0].isAttack).toBe(true);
+		expect(page.rollD20Calls[0].rollClass).toBe("attack");
 		expect(page.diceResults.length).toBe(1);
 		const r = page.diceResults[0];
 		expect(r.title).toBe("Wizard Spell Attack");

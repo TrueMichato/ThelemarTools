@@ -5,6 +5,7 @@
 
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CharacterSheetMaterials} from "./charactersheet-materials.js";
+import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment} from "../rules/rules-critical-rolls.js";
 import {
 	getAggregatedArmorUpgradeEffects,
 	getAggregatedUpgradeEffects,
@@ -776,8 +777,17 @@ class CharacterSheetUpgrades {
 		const resultDiv = content.querySelector(".charsheet__empower-result");
 
 		rollBtn.addEventListener("click", () => {
-			const roll = Math.floor(Math.random() * 20) + 1;
-			const total = roll + gemEmpowermentMod;
+			// A Gem Empowerment skill check, so TGTT Critical Rolls governs its total (ADR 0024).
+			// The natural 20 / natural 1 auto-success / auto-failure below is the gem's own rule
+			// and still decides those faces; the ±5 only changes the reported total.
+			const roll = RollerUtil.randomise(20);
+			const critAdjustment = getCritAdjustment({
+				keptFace: roll,
+				rollClass: CRIT_ROLL_CLASS.skill,
+				isRuleActive: this._state.isTgttSubruleEffective("thelemar_criticalRolls"),
+			});
+			const total = roll + gemEmpowermentMod + critAdjustment;
+			const rollText = `${roll} + ${gemEmpowermentMod}${formatCritBreakdown(critAdjustment)}`;
 			const success = total >= dc;
 			const nat20 = roll === 20;
 			const nat1 = roll === 1;
@@ -795,7 +805,7 @@ class CharacterSheetUpgrades {
 				resultDiv.innerHTML = `
 					<div class="charsheet__empower-result--success" style="text-align: center;">
 						<div class="charsheet__empower-result-title">${nat20 ? "🎯 Natural 20! " : "✨ "}Success!</div>
-						<div class="ve-small ve-muted">Rolled ${roll} + ${gemEmpowermentMod} = <strong>${total}</strong> vs DC ${dc}</div>
+						<div class="ve-small ve-muted">Rolled ${rollText} = <strong>${total}</strong> vs DC ${dc}</div>
 						<div class="ve-small">${opts.fromInventoryGem ? "Gemstone empowered!" : "Added to inventory."} Socket it into equipment.</div>
 					</div>
 				`;
@@ -815,7 +825,7 @@ class CharacterSheetUpgrades {
 				resultDiv.innerHTML = `
 					<div class="charsheet__empower-result--failure" style="text-align: center;">
 						<div class="charsheet__empower-result-title">${nat1 ? "💥 Natural 1! " : "💔 "}Failed</div>
-						<div class="ve-small ve-muted">Rolled ${roll} + ${gemEmpowermentMod} = <strong>${total}</strong> vs DC ${dc}</div>
+						<div class="ve-small ve-muted">Rolled ${rollText} = <strong>${total}</strong> vs DC ${dc}</div>
 						<div class="ve-small">The gemstone shatters and is destroyed.</div>
 					</div>
 				`;

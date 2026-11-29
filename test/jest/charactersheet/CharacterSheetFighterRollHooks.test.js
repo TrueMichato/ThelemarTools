@@ -70,7 +70,7 @@ describe("Indomitable hook (#17) wiring", () => {
 	});
 
 	it("rerolls the d20 and adds the (2024) reroll bonus to the new total", () => {
-		expect(body).toContain("this._rollD20({})");
+		expect(body).toContain("this._rollD20({rollClass: CRIT_ROLL_CLASS.save})");
 		expect(body).toContain("getIndomitableRerollBonus");
 	});
 

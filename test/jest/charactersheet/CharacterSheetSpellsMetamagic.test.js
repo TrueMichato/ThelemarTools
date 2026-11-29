@@ -448,7 +448,7 @@ describe("CharacterSheetSpells Metamagic Automation", () => {
 			{appliedMetamagic: {key: "aimed", name: "Aimed Spell", cost: 2}},
 		);
 
-		expect(page.rollD20).toHaveBeenCalledWith({isAttack: true});
+		expect(page.rollD20).toHaveBeenCalledWith({rollClass: "attack"});
 		expect(parseRandomise2Mock).toHaveBeenCalledWith("1d6");
 		const toast = getLastToastContent();
 		expect(toast).toContain("Spell Attack: 11 + 6 + 4 aimed = <strong>21</strong>");
