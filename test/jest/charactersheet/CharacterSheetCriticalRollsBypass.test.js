@@ -4,7 +4,11 @@
  * bypassed the rule:
  * - the Sheet concentration modal (`_promptConcentrationCheck` → Roll Check),
  * - Play Mode concentration (`_doConcentrationCheck`) and its Focused Spell reroll,
- * - the end-of-state save (`_pResolveStateEndSave`).
+ * - the end-of-state save (`_pResolveStateEndSave`),
+ * - the scroll Arcana check (`CharacterSheetInventory#_useScroll`),
+ * - the zero-HP intervention save (`_pOfferZeroHpIntervention` → `applyZeroHpIntervention`),
+ * - the gem empowerment check (`CharacterSheetUpgrades#_showCraftingRollModal`).
+ * It also pins that a Gambler Extra Luck die recomputes the adjustment from the new natural face.
  *
  * Each path is driven through its real method with only the dice and the DOM edges stubbed. The
  * Sheet gate treats a missing TGTT master as on (older saves predate the flag), matching `_rollD20`.
@@ -18,6 +22,8 @@ import "../../../js/charactersheet/charactersheet-state.js";
 const CharacterSheetState = globalThis.CharacterSheetState;
 
 let CharacterSheetPage;
+let CharacterSheetInventory;
+let CharacterSheetUpgrades;
 let originalCopyFast;
 let originalE;
 let originalRandomise;
@@ -52,6 +58,8 @@ beforeAll(async () => {
 		return el;
 	};
 	({CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js"));
+	({CharacterSheetInventory} = await import("../../../js/charactersheet/charactersheet-inventory.js"));
+	({CharacterSheetUpgrades} = await import("../../../js/charactersheet/charactersheet-upgrades.js"));
 });
 
 afterAll(() => {
@@ -78,6 +86,12 @@ const mockDice = (...faces) => {
 	fn.mockImplementation(() => { throw new Error("Unexpected extra d20"); });
 	globalThis.RollerUtil.randomise = fn;
 	return fn;
+};
+
+/** Pin a single d20 face for a path that may roll through either `RollerUtil` or `Math.random`. */
+const mockSingleD20 = face => {
+	globalThis.RollerUtil.randomise = jest.fn(() => face);
+	jest.spyOn(Math, "random").mockReturnValue((face - 0.5) / 20);
 };
 
 /** Settings scenarios: the adjustment (+1 = full ±5, 0 = none) each scenario must produce. */
@@ -125,6 +139,7 @@ const FACE_CASES = [
 ];
 
 const CASES = SETTING_SCENARIOS.flatMap(scenario => FACE_CASES.map(face => ({scenario, face})));
+const SINGLE_DIE_CASES = CASES.filter(({face}) => !face.advantage);
 const caseName = ({scenario, face}) => `${scenario.name} — ${face.name}`;
 
 const expectedTotal = ({scenario, face}) => {
@@ -270,8 +285,6 @@ describe("Play Mode Focused Spell concentration reroll (_showFocusedSpellPrompt)
 });
 
 describe("End-of-state save (_pResolveStateEndSave)", () => {
-	const SINGLE_DIE_CASES = CASES.filter(({face}) => !face.advantage);
-
 	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("%s", async (_name, testCase) => {
 		const {scenario, face} = testCase;
 		const page = makePage();
@@ -308,5 +321,173 @@ describe("End-of-state save (_pResolveStateEndSave)", () => {
 		await page._pResolveStateEndSave("dancing");
 
 		expect(resolveSpy).toHaveBeenCalledWith("dancing", {total: 20 + 5 + 1 - 2});
+	});
+});
+
+const expectCritText = ({scenario, face}, text) => {
+	if (scenario.isActive && face.adjustment) {
+		expect(text).toContain(face.adjustment > 0 ? " + 5 [Nat 20]" : " - 5 [Nat 1]");
+	} else {
+		expect(text).not.toContain("[Nat ");
+	}
+};
+
+describe("Scroll Arcana check (CharacterSheetInventory#_useScroll)", () => {
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("%s", async (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const state = new CharacterSheetState();
+		scenario.apply(state);
+		globalThis.document = {addEventListener: () => {}};
+		const inventory = new CharacterSheetInventory({getState: () => state});
+		jest.spyOn(state, "getScrollSpell").mockReturnValue({name: "Fireball", source: "PHB", level: 3});
+		jest.spyOn(state, "canCastScrollWithoutCheck").mockReturnValue(false);
+		jest.spyOn(state, "getScrollAbilityCheckDc").mockReturnValue(10);
+		jest.spyOn(state, "getSkillMod").mockReturnValue(face.bonus);
+		jest.spyOn(globalThis.InputUiUtil, "pGetUserBoolean").mockResolvedValue(true);
+		mockSingleD20(face.faces[0]);
+
+		expect(await inventory._useScroll({id: "scroll-1", name: "Spell Scroll (Fireball)"})).toBe(true);
+
+		const toasts = globalThis.JqueryUtil.doToast.mock.calls.map(([opts]) => opts);
+		const checkToast = toasts.find(t => /^Arcana check/.test(t.content));
+		const expected = expectedTotal(testCase);
+		expect(Number(/= (-?\d+) vs DC 10/.exec(checkToast.content)[1])).toBe(expected);
+		expect(checkToast.type).toBe(expected >= 10 ? "success" : "danger");
+		// A failed check crumbles the scroll; only a success goes on to cast.
+		expect(toasts.some(t => /^Cast Fireball/.test(t.content))).toBe(expected >= 10);
+		expectCritText(testCase, checkToast.content);
+	});
+});
+
+describe("Zero-HP intervention save (_pOfferZeroHpIntervention → applyZeroHpIntervention)", () => {
+	const INTERVENTION = {
+		id: "strengthOfTheGrave",
+		name: "Strength of the Grave",
+		available: true,
+		saveAbility: "cha",
+		dc: 10,
+		dcFormula: "5 + 5",
+		usesRemaining: 1,
+		usesMax: 1,
+		hpOnSuccess: 1,
+		excludedDamageTypes: [],
+		excludeCritical: false,
+	};
+
+	const armZeroHp = (state, saveModifier) => {
+		state._data.hp.current = 0;
+		const pending = {damage: 5, damageType: "fire", damageTypeStated: true, isCritical: false};
+		state._data._pendingZeroHpIntervention = pending;
+		jest.spyOn(state, "getZeroHpInterventions").mockReturnValue([{...INTERVENTION, saveModifier}]);
+		return pending;
+	};
+
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("%s", async (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const page = makePage();
+		const state = page._state;
+		scenario.apply(state);
+		const pending = armZeroHp(state, face.bonus);
+		jest.spyOn(state, "getPendingZeroHpIntervention").mockReturnValue({...pending, interventions: [{...INTERVENTION, saveModifier: face.bonus}]});
+		jest.spyOn(globalThis.InputUiUtil, "pGetUserBoolean").mockResolvedValue(true);
+		page._rollHistory = {addRoll: jest.fn()};
+		page._renderHp = jest.fn();
+		page._renderConditions = jest.fn();
+		page._renderResources = jest.fn();
+		mockDice(face.faces[0]);
+
+		await page._pOfferZeroHpIntervention();
+
+		const expected = expectedTotal(testCase);
+		const [{total, breakdown}] = page._rollHistory.addRoll.mock.calls[0];
+		expect(total).toBe(expected);
+		expect(state.getCurrentHp()).toBe(expected >= 10 ? 1 : 0);
+		expect(breakdown).toContain(`vs DC 10`);
+		expectCritText(testCase, breakdown);
+	});
+
+	it.each([
+		["a supplied natural 20", 20, -12, -12 + 20 + 5, true],
+		["a supplied natural 1", 1, 12, 12 + 1 - 5, true],
+		["a supplied non-crit face", 9, 0, 9, false],
+	])("%s gets the adjustment too", (_name, roll, saveModifier, expected, isSuccess) => {
+		const state = new CharacterSheetState();
+		Object.assign(state._data.settings, {enableTgtt: true, thelemar_criticalRolls: true});
+		armZeroHp(state, saveModifier);
+		mockDice();
+
+		const result = state.applyZeroHpIntervention("strengthOfTheGrave", {roll});
+
+		expect(result).toMatchObject({applied: true, roll, total: expected, success: isSuccess});
+	});
+});
+
+describe("Gem empowerment check (CharacterSheetUpgrades#_showCraftingRollModal)", () => {
+	it.each(SINGLE_DIE_CASES.map(c => [caseName(c), c]))("%s", async (_name, testCase) => {
+		const {scenario, face} = testCase;
+		const state = new CharacterSheetState();
+		scenario.apply(state);
+		const upgrades = new CharacterSheetUpgrades({getState: () => state, saveCharacter: jest.fn()});
+		jest.spyOn(state, "getSkillMod").mockReturnValue(face.bonus);
+		jest.spyOn(upgrades, "getGemstoneUpgrades").mockReturnValue([]);
+		const applySpy = jest.spyOn(upgrades, "_applyEmpowermentToInventory").mockImplementation(() => {});
+		// The modal looks its roll button, result panel and close button up by selector; the shared
+		// stub's `querySelector` returns null, so hand back stable stubs that can do the same.
+		const makeQueryable = el => {
+			const found = {};
+			el.querySelector = sel => (found[sel] ??= makeQueryable(globalThis.e_({})));
+			const append = el.append.bind(el);
+			el.append = (...children) => append(...children.map(child => (typeof child === "string" ? child : makeQueryable(child))));
+			return el;
+		};
+		let content;
+		const modalInner = globalThis.e_({});
+		modalInner.append = el => { content = makeQueryable(el); };
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: modalInner, doClose: jest.fn()});
+		mockSingleD20(face.faces[0]);
+
+		await upgrades._showCraftingRollModal("Gem of Testing", "TGTT", 10);
+		const rollBtn = content.querySelector(".charsheet__empower-roll-btn");
+		const resultDiv = content.querySelector(".charsheet__empower-result");
+		rollBtn._handlers.click();
+
+		const expected = expectedTotal(testCase);
+		expect(Number(/= <strong>(-?\d+)<\/strong> vs DC 10/.exec(resultDiv.innerHTML)[1])).toBe(expected);
+		// The gem's own natural-roll rule decides a natural 20 / natural 1, so the ±5 only moves the total.
+		const isSuccess = face.faces[0] === 20 || (face.faces[0] !== 1 && expected >= 10);
+		expect(applySpy).toHaveBeenCalledTimes(isSuccess ? 1 : 0);
+		expect(resultDiv.innerHTML).toContain(isSuccess ? "Success!" : "Failed");
+		expectCritText(testCase, resultDiv.innerHTML);
+	});
+});
+
+describe("Gambler Extra Luck recomputes the adjustment from the new natural face (_pMaybeApplyFortuneIntervention)", () => {
+	it.each([
+		["a natural 1 rescued to a 20 earns the +5", {rollClass: "abilityCheck", isActive: true, natural: 1, second: 20, critBonus: 5, breakdown: "2d20kh (1, 20) → 20 + 0 + 5 [Nat 20]"}],
+		["a natural 1 kept on a second 1 keeps the −5", {rollClass: "save", isActive: true, natural: 1, second: 1, critBonus: -5, breakdown: "2d20kh (1, 1) → 1 + 0 - 5 [Nat 1]"}],
+		["a natural 1 rescued to a 12 loses the −5", {rollClass: "skill", isActive: true, natural: 1, second: 12, critBonus: 0, breakdown: "2d20kh (1, 12) → 12 + 0"}],
+		["a 4 kept over a second 1 is no fumble", {rollClass: "abilityCheck", isActive: true, natural: 4, second: 1, critBonus: 0, breakdown: "2d20kh (4, 1) → 4 + 0"}],
+		["the rule off adds nothing", {rollClass: "abilityCheck", isActive: false, natural: 1, second: 20, critBonus: 0, breakdown: "2d20kh (1, 20) → 20 + 0"}],
+		["an attack never gets the ±5", {rollClass: "attack", isActive: true, natural: 1, second: 20, critBonus: 0, breakdown: "2d20kh (1, 20) → 20 + 0"}],
+	])("%s", async (_name, {rollClass, isActive, natural, second, critBonus, breakdown}) => {
+		const page = makePage();
+		const state = page._state;
+		Object.assign(state._data.settings, {enableTgtt: true, thelemar_criticalRolls: isActive});
+		jest.spyOn(state, "getD20InterventionOffers").mockReturnValue([{id: "gamblerExtraLuck", name: "Extra Luck", kind: "advantage", remaining: 1, max: 1, description: ""}]);
+		jest.spyOn(state, "useExtraLuck").mockReturnValue(true);
+		jest.spyOn(state, "getGamblerLastTableRoll").mockReturnValue(null);
+		jest.spyOn(state, "getExtraLuckUses").mockReturnValue({remaining: 0, max: 1});
+		page._renderResources = jest.fn();
+		page._pPromptFortuneIntervention = jest.fn(async () => ({id: "gamblerExtraLuck", kind: "advantage"}));
+		// The second face is the normal roll's unused die; Extra Luck rolls its own.
+		mockDice(natural, 7);
+		const rollResult = page._rollD20({rollClass});
+		mockSingleD20(second);
+
+		const fortune = await page._pMaybeApplyFortuneIntervention({rollResult, effectiveRoll: rollResult.roll, rollType: rollClass === "attack" ? "attack" : "check"});
+
+		expect(fortune).toMatchObject({applied: true, naturalRoll: Math.max(natural, second)});
+		expect(rollResult.thelemar_critBonus).toBe(critBonus);
+		expect(page._formatD20Breakdown(rollResult, 0)).toBe(breakdown);
 	});
 });

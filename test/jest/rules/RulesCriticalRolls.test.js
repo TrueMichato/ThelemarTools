@@ -2,7 +2,8 @@
  * The single TGTT Critical Rolls definition shared by the Character Sheet (every governed d20,
  * including concentration and end-of-state saves) and the DM Screen Party Tracker DC calculator.
  * A kept natural 20 adds +5 and a kept natural 1 subtracts 5 on governed classes only; attacks
- * and death saves are excluded; an unknown roll class throws rather than silently bypassing.
+ * and death saves are excluded, as are d20 table/threshold rolls; an unknown roll class throws
+ * rather than silently bypassing.
  */
 
 import "../charactersheet/setup.js";
@@ -31,10 +32,11 @@ describe("roll classes", () => {
 		expect(GOVERNED_ROLL_CLASSES.filter(c => excluded.includes(c))).toEqual([]);
 	});
 
-	test("attacks and death saves are the excluded classes, each with a reason", () => {
-		expect(Object.keys(EXCLUDED_ROLL_CLASSES).sort()).toEqual(["attack", "deathSave"]);
+	test("attacks, death saves and table rolls are the excluded classes, each with a reason", () => {
+		expect(Object.keys(EXCLUDED_ROLL_CLASSES).sort()).toEqual(["attack", "deathSave", "table"]);
 		expect(EXCLUDED_ROLL_CLASSES.attack).toMatch(/always hits.*always misses/);
 		expect(EXCLUDED_ROLL_CLASSES.deathSave).toMatch(/two failures.*regains 1 hit point/);
+		expect(EXCLUDED_ROLL_CLASSES.table).toMatch(/random table\/threshold roll, not a d20 test/);
 	});
 
 	test("the enums are frozen", () => {
