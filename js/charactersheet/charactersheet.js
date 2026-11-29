@@ -50,7 +50,7 @@ import {LocalCharacterRepository} from "../hub/hub-character-repository.js";
 import {getCampaignCreateLocalBackupData, getLocalCharacterDisplayName} from "../hub/hub-local-character-adapter.js";
 import {HubHttpCharacterRepository} from "../hub/hub-http-character-repository.js";
 import {HubActiveCampaignCoordinator} from "../hub/hub-active-campaign-coordinator.js";
-import {HubApiClient, reportUnlessPageTeardown} from "../hub/hub-api-client.js";
+import {HubApiClient, HubApiError, reportUnlessPageTeardown} from "../hub/hub-api-client.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
 import {HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT, getSelfServiceWithdrawPin} from "../hub/hub-capabilities.js";
 import {HUB_CAPABILITY_ROLL_HISTORY} from "../hub/hub-roll-history.js";
@@ -6234,8 +6234,15 @@ class CharacterSheetPage {
 				error: err,
 				characterId: saveFence.characterId,
 			})) return false;
-			// eslint-disable-next-line no-console
-			console.error("Save error:", err);
+			// Hub refusals, conflicts and outages are handled below and shown on the save indicator, so they are
+			// warnings; anything else (a local or programming failure) is unexpected and stays an error.
+			if (err instanceof HubApiError || typeof err?.code === "string") {
+				// eslint-disable-next-line no-console
+				console.warn("Save error:", err);
+			} else {
+				// eslint-disable-next-line no-console
+				console.error("Save error:", err);
+			}
 			// Leave the sync mirror in place: it is the only surviving copy of this write.
 			this._updateSaveIndicator("error");
 			if (!isInteractiveConflict && ["CHARACTER_LIVE_CONFLICT", "CHARACTER_CONFLICT"].includes(err?.code)) {
