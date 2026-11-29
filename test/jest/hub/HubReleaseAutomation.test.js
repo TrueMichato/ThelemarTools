@@ -1823,6 +1823,18 @@ describe("Campaign Hub deliberate release automation", () => {
 				expect(policy.migrations["0015"]).toMatchObject({phase: "expand", previousAppCompatible: false});
 				expect(policy.migrations["0016"]).toMatchObject({phase: "expand", previousAppCompatible: false});
 				expect(policy.migrations).not.toHaveProperty("0017");
+				// The r18 release profile: from the deployed r15.2 schema (0014) every pending migration is
+				// previous-app-incompatible, so the release is a forward fix that only the acknowledgement gate admits.
+				const forwardFixVersions = Object.keys(policy.migrations).filter(version => version > "0014").sort();
+				expect(forwardFixVersions).toEqual(["0015", "0016"]);
+				expect(descriptor.releaseSource).toContain("--accept-forward-fix=");
+				const unacknowledged = runRealMigrationPlan({pendingVersions: forwardFixVersions});
+				expect(unacknowledged.status).not.toBe(0);
+				expect(unacknowledged.stderr).toMatch(/pending migration\(s\) 0015,0016 do not permit the previous application/);
+				const acknowledged = runRealMigrationPlan({pendingVersions: forwardFixVersions, ack: FORWARD_FIX_CANDIDATE_SHA});
+				expect(acknowledged.status).toBe(0);
+				expect(acknowledged.stdout).toContain("planned rollback=false accepted=true");
+				expect(acknowledged.state).toContain("forward_fix_migrations\t0015,0016\n");
 			}
 		}
 	});
@@ -2168,6 +2180,27 @@ describe("Campaign Hub deliberate release automation", () => {
 			});
 			expect(result.state).toMatch(/^recovery_fallback_descriptor_sha256\t[0-9a-f]{64}$/m);
 			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
+		});
+
+		it("isolates instead of starting fallback C when history falls outside C's descriptor", () => {
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				fallback: {contract: makeProtocol7RecoveryContract()},
+				afterGate: [
+					"compose_release () { printf '%s\\0' \"$@\" >\"$RELEASE_DIR/checker-argv\"; printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":false,\"blockers\":[\"UNSUPPORTED_NAMED_MODIFIER_HISTORY\"]}\\n'; return 2; }",
+					"revalidate_recovery_fallback_binding () { printf 'stopped-after-preflight\\n'; return 1; }",
+					"if recover_to_qualified_fallback; then printf 'recovered\\n'; else printf 'recovery-refused\\n'; fi",
+				],
+			});
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("recovery-refused");
+			expect(result.stdout).not.toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv)).toMatchObject({descriptorVersion: 2, rulesCatalogVersions: [1, 2]});
+			expect(result.state).toContain("recovery_fallback_preflight_status\t2\n");
+			expect(result.state).toContain("recovery_fallback_result\thistory-incompatible\n");
+			expect(result.state).not.toContain("recovery_fallback_preflight\tcompatible");
+			expect(result.state).not.toContain("recovery_fallback_switch_source");
 		});
 
 		it("passes fallback B's default descriptor for a protocol-6 fallback", () => {
