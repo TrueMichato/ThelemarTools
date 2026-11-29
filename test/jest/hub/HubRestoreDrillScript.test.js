@@ -132,6 +132,10 @@ function getSnapshot (phase, overrides = {}) {
 	})}\n`;
 }
 
+// A git hook (e.g. pre-commit) exports GIT_DIR/GIT_INDEX_FILE, which would point `git -C <scratch repo>` at this
+// repository; scratch-repo helpers must drop every inherited GIT_* variable.
+const isolatedGitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+
 describe("Campaign Hub restore-drill operator script", () => {
 	it("requires an explicit phase and prints the phased usage with exit 2", () => {
 		for (const args of [[], ["bogus"], ["down"]]) {
@@ -338,7 +342,7 @@ describe("Campaign Hub restore-drill operator script", () => {
 		const passthrough = /^[ \t]+HUB_CAMPAIGN_RULES_POLICY_ENABLED: \$\{HUB_CAMPAIGN_RULES_POLICY_ENABLED:-false\}\n/m;
 		expect(compose).toMatch(passthrough);
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-rules-policy-"));
-		const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], {encoding: "utf8"});
+		const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], {encoding: "utf8", env: isolatedGitEnv()});
 		const commit = body => {
 			fs.writeFileSync(path.join(dir, "compose.hub.yml"), body);
 			git("add", "compose.hub.yml");
@@ -397,6 +401,103 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(rollback).toContain(`assert_rules_policy "prior $PRIOR_LABEL BFF" "$PRIOR_RULES_POLICY"`);
 		expect(rollback).toContain(`assert_rules_policy "exact $RELEASE_LABEL BFF (return)" "$DRILL_RULES_POLICY"`);
 		expect(rollback.indexOf("mark rollback unknown-prior-rules-policy")).toBeLessThan(rollback.indexOf("docker rm -f"));
+	});
+
+	// ADR 0021: r16's compose.hub.yml is the first to pass HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED through, so
+	// production r15.2 and r15 (and release.sh's rollback to them) run it off even though both BFFs read it. Each leg
+	// follows its own Compose file, and /api/meta must advertise the capability only with both switches on.
+	it("gives each BFF leg the party-stash self-service withdraw switch its own release's Compose file gives it in production", () => {
+		const compose = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
+		const passthrough = /^[ \t]+HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: \$\{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED:-false\}\n/m;
+		expect(compose).toMatch(passthrough);
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-stash-withdraw-"));
+		const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], {encoding: "utf8", env: isolatedGitEnv()});
+		const commit = body => {
+			fs.writeFileSync(path.join(dir, "compose.hub.yml"), body);
+			git("add", "compose.hub.yml");
+			git("commit", "-q", "-m", "c");
+			return git("rev-parse", "HEAD").stdout.trim();
+		};
+		const fn = name => `${name} () {\n${getFunctionBody(name)}`;
+		try {
+			git("init", "-q");
+			const withSwitch = commit(compose);
+			const withoutSwitch = commit(compose.replace(passthrough, ""));
+			const prodEnv = /^prod_env \(\) \{.*\}$/m.exec(script)[0];
+			const run = (sha, envBody) => {
+				const envFile = path.join(dir, "env.hub");
+				if (envBody == null) fs.rmSync(envFile, {force: true});
+				else fs.writeFileSync(envFile, envBody, {mode: 0o600});
+				return spawnSync("bash", ["-c", `set -euo pipefail\n${fn("env_get")}\n${prodEnv}\n${fn("stash_withdraw_for")}\nstash_withdraw_for "$1"`, "x", sha], {
+					encoding: "utf8",
+					env: {PATH: process.env.PATH, HUB_ROOT: dir, HUB_ENV_FILE: path.join(dir, "env.hub"), LANG: "C"},
+				});
+			};
+			for (const [sha, envBody, expected] of [
+				[withSwitch, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n", "true"],
+				[withSwitch, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false\n", "false"],
+				[withSwitch, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=TRUE\n", "false"],
+				[withSwitch, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=1\n", "false"],
+				[withSwitch, "HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\n", "false"],
+				[withSwitch, null, "false"],
+				[withoutSwitch, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n", "false"],
+			]) {
+				const result = run(sha, envBody);
+				expect({sha, envBody, status: result.status, stdout: result.stdout}).toEqual({sha, envBody, status: 0, stdout: expected});
+			}
+			const missing = run("f".repeat(40), "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n");
+			expect(missing.status).not.toBe(0);
+			expect(missing.stdout).toBe("");
+
+			// The capability is advertised only when the BFF runs with both the stash and the rules-policy switch on.
+			const meta = path.join(dir, "meta-source.json");
+			const assertMeta = (caps, wantStash, wantRules) => {
+				fs.mkdirSync(path.join(dir, "tmp"), {recursive: true});
+				fs.writeFileSync(meta, JSON.stringify({capabilities: caps}));
+				return spawnSync("bash", ["-c", [
+					`die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }`,
+					`ok () { printf 'ok %s\\n' "$*"; }`,
+					`edge_url () { printf '%s' "$1"; }`,
+					`edge_curl () { local out; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -w) shift 2 ;; *) shift ;; esac; done; cp "$META" "$out"; printf 200; }`,
+					fn("assert_stash_withdraw"),
+					`assert_stash_withdraw "leg" "$1" "$2"`,
+				].join("\n"), "x", wantStash, wantRules], {encoding: "utf8", env: {PATH: process.env.PATH, DIR: dir, META: meta, LANG: "C"}});
+			};
+			const stashCap = "party_stash.self_service_withdraw.v1";
+			const rulesCap = "campaign.rules_policy.v1";
+			expect(assertMeta([rulesCap, stashCap], "true", "true").stdout)
+				.toContain("ok leg /api/meta: party_stash.self_service_withdraw.v1 advertised (stash switch true, rules switch true, as in production)");
+			expect(assertMeta([rulesCap], "false", "true").stdout)
+				.toContain("ok leg /api/meta: party_stash.self_service_withdraw.v1 not advertised (stash switch false, rules switch true, as in production)");
+			expect(assertMeta([], "true", "false").status).toBe(0);
+			const leaked = assertMeta([rulesCap, stashCap], "false", "true");
+			expect(leaked.status).toBe(1);
+			expect(leaked.stderr).toContain("advertises party_stash.self_service_withdraw.v1=true, but production runs it with HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false");
+			expect(assertMeta([rulesCap], "true", "true").status).toBe(1);
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+
+		const bffEnv = spawnSync("bash", ["-c", `die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }\nwrite_env () { echo WROTE; }\n${fn("write_bff_env")}\nwrite_bff_env f false false ""`], {encoding: "utf8"});
+		expect(bffEnv.status).toBe(1);
+		expect(bffEnv.stdout).not.toContain("WROTE");
+		expect(bffEnv.stderr).toContain("no recorded HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED decision for this BFF");
+		expect(getFunctionBody("write_bff_env")).toContain(`"HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$stash_withdraw"`);
+
+		const preflight = getFunctionBody("phase_preflight");
+		expect(preflight).toContain("HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED; do");
+		expect(preflight).toContain(`DRILL_STASH_WITHDRAW="$(stash_withdraw_for "$DRILL_SOURCE_SHA")"`);
+		expect(preflight).toContain(`PRIOR_STASH_WITHDRAW="$(stash_withdraw_for "$PRIOR_SHA")"`);
+		expect(preflight).toContain(`save_var DRILL_STASH_WITHDRAW "$DRILL_STASH_WITHDRAW"; save_var PRIOR_STASH_WITHDRAW "$PRIOR_STASH_WITHDRAW"`);
+		const validate = getFunctionBody("phase_validate");
+		expect(validate).toContain(`"\${DRILL_STASH_WITHDRAW:-}"`);
+		expect(validate).toContain(`assert_stash_withdraw "exact $RELEASE_LABEL BFF" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"`);
+		const rollback = getFunctionBody("phase_rollback");
+		expect(rollback).toContain("mark rollback unknown-prior-stash-withdraw");
+		expect(rollback).toContain(`write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"`);
+		expect(rollback).toContain(`assert_stash_withdraw "prior $PRIOR_LABEL BFF" "$PRIOR_STASH_WITHDRAW" "$PRIOR_RULES_POLICY"`);
+		expect(rollback).toContain(`assert_stash_withdraw "exact $RELEASE_LABEL BFF (return)" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"`);
+		expect(rollback.indexOf("mark rollback unknown-prior-stash-withdraw")).toBeLessThan(rollback.indexOf("docker rm -f"));
 	});
 });
 
