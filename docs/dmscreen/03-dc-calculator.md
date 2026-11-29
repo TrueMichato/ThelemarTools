@@ -73,7 +73,7 @@ Both clamped to [5%, 95%].
 
 ### TGTT Critical Roll Rules
 
-When `enableTgtt` and `thelemar_criticalRolls` are both enabled (`isTgttSubruleEffective(settings, "thelemar_criticalRolls")`), probability is calculated face-by-face using `_calcFaceByFace(dc, bonus, mode)`. It uses the shared transformer in `js/rules/rules-critical-rolls.js` (`resolveKeptFace` then `getCritAdjustment`, class `skill` or `save`), the same code the Character Sheet's `_rollD20` uses, so the percentages match what the sheet rolls; `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` proves it by brute force ([ADR 0024](../hub/adr/0024-critical-roll-authority.md)):
+When TGTT Critical Rolls is in effect (`isCriticalRollsRuleEffective(settings)` from `js/rules/rules-critical-rolls.js`: `thelemar_criticalRolls` on and `enableTgtt` not explicitly `false` — a missing master counts as on, as on the Character Sheet; new workspaces write `enableTgtt: false` explicitly), probability is calculated face-by-face using `_calcFaceByFace(dc, bonus, mode)`. It uses the shared transformer in `js/rules/rules-critical-rolls.js` (`resolveKeptFace` then `getCritAdjustment`, class `skill` or `save`), the same code the Character Sheet's `_rollD20` uses, so the percentages match what the sheet rolls; `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` proves it by brute force ([ADR 0024](../hub/adr/0024-critical-roll-authority.md)):
 
 | d20 Face | Effective Total |
 |----------|----------------|

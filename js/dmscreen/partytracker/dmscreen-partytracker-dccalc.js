@@ -1,7 +1,6 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
 import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
-import {isTgttSubruleEffective} from "../../hub/hub-campaign-rules.js";
-import {CRIT_ROLL_CLASS, getCritAdjustment, resolveKeptFace} from "../../rules/rules-critical-rolls.js";
+import {CRIT_ROLL_CLASS, getCritAdjustment, isCriticalRollsRuleEffective, resolveKeptFace} from "../../rules/rules-critical-rolls.js";
 
 export class PartyTrackerDcCalc {
 	constructor ({getCharacters, getSettings}) {
@@ -116,7 +115,8 @@ export class PartyTrackerDcCalc {
 			return;
 		}
 
-		const useTgttCrit = isTgttSubruleEffective(settings, "thelemar_criticalRolls");
+		// Shared gate: a missing TGTT master counts as on, as on the Sheet (ADR 0024).
+		const useTgttCrit = isCriticalRollsRuleEffective(settings);
 
 		/* ----- Headers ----- */
 		if (this._checkType === "combatDc") {

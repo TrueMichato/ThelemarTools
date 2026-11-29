@@ -14,9 +14,9 @@ import {
 	formatCritBreakdown,
 	getCritAdjustment,
 	isCritGovernedRollClass,
+	isCriticalRollsRuleEffective,
 	resolveKeptFace,
 } from "../../../js/rules/rules-critical-rolls.js";
-import {isTgttSubruleEffective} from "../../../js/hub/hub-campaign-rules.js";
 
 let CharacterSheetState;
 
@@ -115,10 +115,22 @@ describe("rule gate feeding isRuleActive", () => {
 	const KEY = "thelemar_criticalRolls";
 	const adj = isRuleActive => getCritAdjustment({keptFace: 20, rollClass: CRIT_ROLL_CLASS.abilityCheck, isRuleActive});
 
-	test("the Party Tracker treats a missing master as off; the Sheet treats it as on", () => {
+	test.each([
+		[{enableTgtt: true, thelemar_criticalRolls: true}, true],
+		[{thelemar_criticalRolls: true}, true],
+		[{enableTgtt: null, thelemar_criticalRolls: true}, true],
+		[{enableTgtt: false, thelemar_criticalRolls: true}, false],
+		[{enableTgtt: true, thelemar_criticalRolls: false}, false],
+		[{enableTgtt: true}, false],
+		[{}, false],
+		[undefined, false],
+	])("isCriticalRollsRuleEffective(%o) is %s", (settings, expected) => {
+		expect(isCriticalRollsRuleEffective(settings)).toBe(expected);
+	});
+
+	test("a missing master counts as on for the shared gate (Party Tracker) and the Sheet", () => {
 		const settings = {thelemar_criticalRolls: true};
-		expect(adj(isTgttSubruleEffective(settings, KEY))).toBe(0);
-		expect(adj(isTgttSubruleEffective(settings, KEY, {isMissingMasterOn: true}))).toBe(5);
+		expect(adj(isCriticalRollsRuleEffective(settings))).toBe(5);
 
 		const state = new CharacterSheetState();
 		delete state._data.settings.enableTgtt;
@@ -128,12 +140,11 @@ describe("rule gate feeding isRuleActive", () => {
 
 	test("an explicit master off disables the rule on both surfaces", () => {
 		const settings = {enableTgtt: false, thelemar_criticalRolls: true};
-		expect(adj(isTgttSubruleEffective(settings, KEY))).toBe(0);
-		expect(adj(isTgttSubruleEffective(settings, KEY, {isMissingMasterOn: true}))).toBe(0);
-	});
+		expect(adj(isCriticalRollsRuleEffective(settings))).toBe(0);
 
-	test("a missing subrule is off", () => {
-		expect(adj(isTgttSubruleEffective({enableTgtt: true}, KEY))).toBe(0);
+		const state = new CharacterSheetState();
+		Object.assign(state._data.settings, settings);
+		expect(adj(state.isTgttSubruleEffective(KEY))).toBe(0);
 	});
 
 	test.each([
@@ -144,7 +155,7 @@ describe("rule gate feeding isRuleActive", () => {
 		Object.assign(state._data.settings, personal);
 		state.setCampaignSettingsOverlay(overlay);
 		expect(adj(state.isTgttSubruleEffective(KEY))).toBe(whileOverlaid);
-		expect(adj(isTgttSubruleEffective(overlay, KEY))).toBe(whileOverlaid);
+		expect(adj(isCriticalRollsRuleEffective(overlay))).toBe(whileOverlaid);
 
 		state.clearCampaignSettingsOverlay();
 		expect(adj(state.isTgttSubruleEffective(KEY))).toBe(afterClear);

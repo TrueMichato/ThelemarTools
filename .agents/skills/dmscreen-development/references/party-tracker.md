@@ -138,7 +138,9 @@ Face-by-face: Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. No 5
 Advantage: iterate 400 pairs, take max face. Disadvantage: take min face. The ±5 follows the kept face.
 `_calcFaceByFace` delegates to `js/rules/rules-critical-rolls.js` (`resolveKeptFace` / `getCritAdjustment`,
 class `skill` or `save`) — the same transformer the Sheet's `_rollD20` uses. Never re-inline the ±5; parity is
-pinned by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (ADR 0024).
+pinned by `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js` (ADR 0024). The gate is the shared
+`isCriticalRollsRuleEffective(settings)`: a missing `enableTgtt` counts as on, as on the Sheet (the workspace
+default still writes `et: false`).
 
 ### Group Check DP
 

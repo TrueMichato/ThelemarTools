@@ -56,18 +56,23 @@ The matrix row for crits stays **Advisory**. Neither code nor docs may call crit
 
 ### 2. Tier 1 contract
 
-- **Policy.** The existing boolean `thelemar_criticalRolls`, resolved at each call site: the Sheet uses
-  `CharacterSheetState.isTgttSubruleEffective("thelemar_criticalRolls")` (a missing master reads as on, for saves that
-  predate the flag); the Party Tracker uses `isTgttSubruleEffective(settings, "thelemar_criticalRolls")` from
-  `js/hub/hub-campaign-rules.js` (a missing master reads as off). No new rule parameters, no catalog-version bump, no
-  evaluator-version bump.
+- **Policy.** The existing boolean `thelemar_criticalRolls`, resolved at each call site. A missing TGTT master
+  counts as on on every surface, as for Linguistics (D3); only an explicit `enableTgtt: false` turns the rule off.
+  The Sheet uses `CharacterSheetState.isTgttSubruleEffective("thelemar_criticalRolls")` (overlay-aware; saves that
+  predate the flag keep the rule); the Party Tracker DC calculator uses the shared
+  `isCriticalRollsRuleEffective(settings)` from `js/rules/rules-critical-rolls.js`, which wraps
+  `isTgttSubruleEffective(settings, "thelemar_criticalRolls", {isMissingMasterOn: true})`. New Party Tracker
+  workspaces still write `enableTgtt: false` explicitly, so a vanilla DM gets no TGTT crits. (The r17 D5 text had the
+  PT read a missing master as off; the r18 integration reconciled it with D3.) No new rule parameters, no
+  catalog-version bump, no evaluator-version bump.
 - **One transformer.** The pure ESM module `js/rules/rules-critical-rolls.js` owns the roll-class taxonomy
   (`CRIT_ROLL_CLASS`, `GOVERNED_ROLL_CLASSES`, `EXCLUDED_ROLL_CLASSES` with reasons), `resolveKeptFace`,
   `getCritAdjustment` (an unknown class throws, so there is no silent bypass) and `formatCritBreakdown`, and documents
   the canonical order:
   `mode resolution → kept face → crit adjustment (governed classes only) → minimum-roll / fortune effects → modifiers and exhaustion`.
   The Sheet roller (`_rollD20` with a `rollClass`), the former bypass paths and the Party Tracker DC calculator all
-  import it. The rule gate stays at the call sites; the module is pure.
+  import it. The module also exports the gate `isCriticalRollsRuleEffective`, but each call site evaluates it and
+  passes the answer in as `isRuleActive`; the module is pure.
 - **Governed classes:** ability checks, saving throws (including concentration checks and end-of-state saves), skill
   and tool checks, initiative, and generic non-attack d20 rolls. Governed d20 tests that roll outside `_rollD20`
   apply the module themselves: the scroll Arcana check (`_useScroll`, skill), the zero-HP intervention save
@@ -89,7 +94,9 @@ The matrix row for crits stays **Advisory**. Neither code nor docs may call crit
 - **Roll History.** No route, payload or event change. The existing breakdown text is the only record.
 - **Tests:** `test/jest/rules/RulesCriticalRolls.test.js` (mode × face × class × setting, master missing vs off,
   campaign overlay over the personal setting), `test/jest/dmscreen/CriticalRollsCrossSurfaceParity.test.js`
-  (brute-force Sheet⇄Party Tracker parity, gate agreement, death-save / attack / Journey Tracker negative controls) and
+  (brute-force Sheet⇄Party Tracker parity with the master on and missing, gate agreement for every master/subrule
+  combination read from the PT's real `_renderResults`, the explicit `enableTgtt: false` workspace default,
+  death-save / attack / Journey Tracker negative controls) and
   `test/jest/charactersheet/CharacterSheetCriticalRollsBypass.test.js` (the former bypass paths, including the
   scroll, zero-HP intervention, gem empowerment, companion save / skill / initiative and Extra Luck paths, and the
   companion attacks as excluded).

@@ -12,8 +12,12 @@
  * (including the Focused Spell reroll) and end-of-state saves rolled their own die and skipped the
  * rule entirely.
  *
- * This module is pure: no DOM, no state, no globals. Each surface keeps its own rule gate (whether
- * TGTT Critical Rolls is in effect) at the call site and passes the answer in as `isRuleActive`.
+ * This module is pure: no DOM, no state, no globals. The rule gate (whether TGTT Critical Rolls is
+ * in effect) is {@link isCriticalRollsRuleEffective}: a missing TGTT master counts as on, as for
+ * Linguistics, while campaign overlays always carry an explicit boolean. Each surface evaluates it
+ * at the call site and passes the answer in as `isRuleActive` — the Party Tracker DC calculator
+ * calls it directly, and the Character Sheet's overlay-aware
+ * `CharacterSheetState.isTgttSubruleEffective("thelemar_criticalRolls")` applies the same rule.
  *
  * Canonical order for a governed roll:
  *   1. mode resolution (advantage / disadvantage / normal, cancel-aware);
@@ -25,6 +29,15 @@
  * Roll authority is out of scope: dice are rolled in the browser and the result is Advisory
  * (ADR 0024 tier 1).
  */
+
+import {isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
+
+export const CRITICAL_ROLLS_SETTING_KEY = "thelemar_criticalRolls";
+
+/** Whether TGTT Critical Rolls is in effect for these (already campaign-overlaid) settings. */
+export function isCriticalRollsRuleEffective (settings) {
+	return isTgttSubruleEffective(settings, CRITICAL_ROLLS_SETTING_KEY, {isMissingMasterOn: true});
+}
 
 /** Every d20 roll class a surface may ask about. Unknown classes are rejected, never bypassed. */
 export const CRIT_ROLL_CLASS = Object.freeze({

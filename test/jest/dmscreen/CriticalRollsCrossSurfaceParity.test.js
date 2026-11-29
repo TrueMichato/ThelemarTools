@@ -10,9 +10,10 @@
  *
  * Exact parity is asserted only for the TGTT face-by-face path. With the PT gate off the PT
  * deliberately clamps to 5–95% (a nat-1/nat-20 house approximation the Sheet does not roll), so
- * that path is not comparable by design. Gate decisions are compared separately: they agree for
- * every setting combo except a MISSING TGTT master, which the Sheet reads as on (saves that predate
- * the flag) and the PT reads as off.
+ * that path is not comparable by design. Gate decisions are compared separately and agree for
+ * every setting combo: a MISSING TGTT master counts as on for both surfaces, as for Linguistics
+ * (D3). The PT gate is read from the real `_renderResults` call site, not re-derived here. New PT
+ * workspaces still write `enableTgtt: false` explicitly, so a vanilla DM gets no TGTT crits.
  *
  * Negative controls: the Journey Tracker nat-20/nat-1 classification is a different mechanic and
  * ignores TGTT crits, and death saves / attacks never get the ±5.
@@ -22,9 +23,9 @@ import "../charactersheet/setup.js";
 import {jest} from "@jest/globals";
 import {readFileSync} from "fs";
 import {fileURLToPath} from "url";
-import {isTgttSubruleEffective} from "../../../js/hub/hub-campaign-rules.js";
 import {CRIT_ROLL_CLASS} from "../../../js/rules/rules-critical-rolls.js";
 import {PartyTrackerDcCalc} from "../../../js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js";
+import {PartyTrackerRoot} from "../../../js/dmscreen/partytracker/dmscreen-partytracker.js";
 import {classifySingleRoll} from "../../../js/dmscreen/dmscreen-journeytracker-consts.js";
 
 const JT_CONSTS_PATH = fileURLToPath(new URL("../../../js/dmscreen/dmscreen-journeytracker-consts.js", import.meta.url));
@@ -108,16 +109,38 @@ const makePt = (settings, {checkType = "skill", rollMode = "normal"} = {}) => {
 	return pt;
 };
 
-describe("TGTT crits: Sheet `_rollD20` ↔ Party Tracker DC calc brute-force parity", () => {
-	const settings = {enableTgtt: true, thelemar_criticalRolls: true};
+/**
+ * The crit gate the PT DC calculator actually uses: render the results for one character and read
+ * the `useTgttCrit` argument `_renderResults` passes to `_calcSuccessPercent`.
+ */
+const getPtGate = settings => {
+	const pt = new PartyTrackerDcCalc({
+		getCharacters: () => [{name: "Probe", abilities: {dex: 10, wis: 10}, classes: [{name: "Fighter", level: 1}]}],
+		getSettings: () => settings,
+	});
+	pt._wrpResults = {empty () {}, append () {}};
+	const spy = jest.spyOn(pt, "_calcSuccessPercent");
+	pt._renderResults();
+	expect(spy).toHaveBeenCalled();
+	const gates = new Set(spy.mock.calls.map(call => call[2]));
+	expect(gates.size).toBe(1);
+	spy.mockRestore();
+	return [...gates][0];
+};
 
-	test.each(MODES.flatMap(m => [
-		{...m, rollClass: CRIT_ROLL_CLASS.skill, checkType: "skill"},
-		{...m, rollClass: CRIT_ROLL_CLASS.save, checkType: "save"},
-	]))("$mode $rollClass: success counts equal PT probability × $denominator for every modifier and DC", ({mode, ptMode, denominator, rollClass, checkType}) => {
+describe("TGTT crits: Sheet `_rollD20` ↔ Party Tracker DC calc brute-force parity", () => {
+	const SETTINGS = [
+		{name: "master on", settings: {enableTgtt: true, thelemar_criticalRolls: true}},
+		{name: "master missing", settings: {thelemar_criticalRolls: true}},
+	];
+
+	test.each(SETTINGS.flatMap(s => MODES.flatMap(m => [
+		{...s, ...m, rollClass: CRIT_ROLL_CLASS.skill, checkType: "skill"},
+		{...s, ...m, rollClass: CRIT_ROLL_CLASS.save, checkType: "save"},
+	])))("$name, $mode $rollClass: success counts equal PT probability × $denominator for every modifier and DC", ({settings, mode, ptMode, denominator, rollClass, checkType}) => {
 		const page = makePage(settings);
 		const pt = makePt(settings, {checkType, rollMode: ptMode});
-		const useTgttCrit = isTgttSubruleEffective(settings, "thelemar_criticalRolls");
+		const useTgttCrit = getPtGate(settings);
 		expect(useTgttCrit).toBe(true);
 		expect(page._state.isTgttSubruleEffective("thelemar_criticalRolls")).toBe(true);
 
@@ -134,7 +157,7 @@ describe("TGTT crits: Sheet `_rollD20` ↔ Party Tracker DC calc brute-force par
 	});
 
 	test("the ±5 edges are actually crossed (a nat 20 beats an otherwise impossible DC, a nat 1 fails an otherwise automatic one)", () => {
-		const pt = makePt(settings);
+		const pt = makePt(SETTINGS[0].settings);
 		expect(pt._calcSuccessPercent(25, 0, true)).toBe(1 / 20); // only a nat 20: 20 + 5
 		expect(pt._calcSuccessPercent(26, 0, true)).toBe(0);
 		expect(pt._calcSuccessPercent(-3, 0, true)).toBe(19 / 20); // a nat 1 is 1 - 5 = -4
@@ -153,19 +176,41 @@ describe("TGTT crits: Sheet and Party Tracker gate decisions", () => {
 		const settings = Object.fromEntries(Object.entries(combo).filter(([, v]) => v !== undefined));
 		const page = makePage(settings);
 		const sheetGate = page._state.isTgttSubruleEffective("thelemar_criticalRolls");
-		const ptGate = isTgttSubruleEffective(settings, "thelemar_criticalRolls");
+		const ptGate = getPtGate(settings);
 
-		// The documented divergence: a missing master is on for the Sheet, off for the PT.
-		const isMissingMaster = combo.enableTgtt === undefined;
-		expect(sheetGate).toBe(!!combo.thelemar_criticalRolls && (combo.enableTgtt === true || isMissingMaster));
-		expect(ptGate).toBe(!!combo.thelemar_criticalRolls && combo.enableTgtt === true);
-		if (!isMissingMaster) expect(sheetGate).toBe(ptGate);
+		// A missing master counts as on for both surfaces; only an explicit false turns it off.
+		const expected = !!combo.thelemar_criticalRolls && combo.enableTgtt !== false;
+		expect(sheetGate).toBe(expected);
+		expect(ptGate).toBe(expected);
 
 		// The real `_rollD20` follows the Sheet gate.
 		setDice(20, 20);
 		expect(page._rollD20({rollClass: CRIT_ROLL_CLASS.abilityCheck}).thelemar_critBonus).toBe(sheetGate ? 5 : 0);
 		setDice(1, 1);
 		expect(page._rollD20({rollClass: CRIT_ROLL_CLASS.abilityCheck}).thelemar_critBonus).toBe(sheetGate ? -5 : 0);
+	});
+});
+
+describe("TGTT crits: Party Tracker workspace default", () => {
+	const makeRoot = () => new PartyTrackerRoot({
+		getHubCampaignContext: () => null,
+		getHubCampaignStatus: () => null,
+		fireBoardEvent: () => {},
+	}, null);
+
+	test("a new workspace writes enableTgtt: false explicitly, so a vanilla DM gets no TGTT crits", () => {
+		const root = makeRoot();
+		expect(root.getSaveableState().settings.et).toBe(false);
+		expect(root.getSettings().enableTgtt).toBe(false);
+		expect(getPtGate(root.getSettings())).toBe(false);
+	});
+
+	test("a saved workspace without the master flag loads with it explicitly off", () => {
+		const root = makeRoot();
+		root.setStateFrom({settings: {tcr: true}});
+		expect(root.getSettings()).toMatchObject({enableTgtt: false, thelemar_criticalRolls: true});
+		expect(root.getSaveableState().settings.et).toBe(false);
+		expect(getPtGate(root.getSettings())).toBe(false);
 	});
 });
 
