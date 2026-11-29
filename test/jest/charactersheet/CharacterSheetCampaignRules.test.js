@@ -56,6 +56,23 @@ describe("campaign rules overlay", () => {
 		expect(state.setExhaustionRules("2014")).toBe(false);
 		expect(state.getSettings().exhaustionRules).toBe("2024");
 	});
+
+	// The Hub's governed character-write fence (ADR 0015, D0-F9) checks the rules identity only, not the
+	// level's range: these are the writes a range check would wrongly reject or permanently strand.
+	it("clamps new exhaustion to the campaign cap but keeps decrementing a grandfathered over-cap level", () => {
+		const state = new CharacterSheetState();
+		state.loadFromJson({name: "Weary", settings: {exhaustionRules: "thelemar"}, exhaustion: 8});
+		state.setCampaignSettingsOverlay({exhaustionRules: "2024"});
+		expect(state.getMaxExhaustion()).toBe(6);
+
+		state.removeExhaustion();
+		expect(state.toJson()).toEqual(expect.objectContaining({exhaustion: 7, settings: expect.objectContaining({exhaustionRules: "thelemar"})}));
+
+		state.setExhaustion(9);
+		expect(state.getExhaustion()).toBe(6);
+		state.addExhaustion();
+		expect(state.toJson().exhaustion).toBe(6);
+	});
 });
 
 describe("Sheet Thelemar (TGTT) subrule gates", () => {

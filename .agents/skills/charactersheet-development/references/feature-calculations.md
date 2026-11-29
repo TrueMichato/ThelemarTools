@@ -301,7 +301,7 @@ Every official PHB/XPHB class has full subclass calculations. All TGTT homebrew 
 
 ## Exhaustion Contract
 
-`getFeatureCalculations()` returns values that respect the project-wide Phase 1 doctrine:
+`getFeatureCalculations()` returns values that respect the project-wide Phase 1 doctrine. Penalty magnitudes come from the shared `js/rules/rules-exhaustion.js` through the state helpers; never branch on `settings.exhaustionRules` directly (Thelemar exhaustion is inert when TGTT is off):
 
 | Field family | Reduced by exhaustion? | Why |
 |---|---|---|

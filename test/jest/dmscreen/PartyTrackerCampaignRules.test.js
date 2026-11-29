@@ -145,9 +145,9 @@ describe("Party Tracker campaign rules presentation", () => {
 			effectiveLabel: "Off",
 			configuredLabel: "On",
 		});
-		expect(getRuleRow(model, "exhaustionRules").state).toBe("legacyUngated");
+		expect(getRuleRow(model, "exhaustionRules").state).toBe("inert");
 		expect(getRuleRow(model, "exhaustionRules").reason).toMatch(/Thelemar \(TGTT\) rules are off/);
-		expect(getRuleRow(model, "exhaustionRules").configuredLabel).toBeNull();
+		expect(getRuleRow(model, "exhaustionRules").configuredLabel).toBe("Thelemar");
 		expect(root.getSettings()).toMatchObject({enableTgtt: false, exhaustionRules: "thelemar", thelemar_jumping: false});
 		expect(root.getSaveableState().settings).toMatchObject({et: true, exr: "2024", tj: true});
 	});

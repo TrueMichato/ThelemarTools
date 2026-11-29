@@ -3,6 +3,8 @@
  * Step-by-step character creation wizard
  */
 
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
+
 // Project globals — destructured from globalThis so the TypeScript checkJs
 // language service has typed names to reference. Zero runtime impact.
 const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, UrlUtil, CharacterSheetClassUtils} = /** @type {*} */ (globalThis);
@@ -6072,7 +6074,7 @@ class CharacterSheetBuilder {
 	_filterOptFeaturesByEdition (optFeatures, classSource) {
 		const settings = this._state?.getSettings?.() || {};
 		const showAll = settings.showAllOptFeatureVersions || false;
-		const enableTgtt = !!settings.enableTgtt;
+		const enableTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 		const deduped = CharacterSheetClassUtils.deduplicateOptFeaturesByEdition(optFeatures, {showAll});
 		return CharacterSheetClassUtils.filterOptFeaturesForTgttMetamagic(deduped, {enableTgtt, classSource});
 	}

@@ -60,7 +60,7 @@ All Thelemar variant rules are implemented as toggleable settings:
 
 | Rule | Setting Key | Description |
 |------|-------------|-------------|
-| **Exhaustion** | `exhaustionRules: "thelemar"` | -1 to all d20 rolls and DCs per level, max 10 before death (vs 6 in standard, -2/-4/etc in 2024). **Speed is unaffected** in Thelemar rules. See [Exhaustion contract](#exhaustion-contract-phase-1-doctrine) below. |
+| **Exhaustion** | `exhaustionRules: "thelemar"` | -1 to all d20 rolls and DCs per level, max 10 before death (vs 6 in 2014/2024; 2024 is -2 per level to d20 Tests and -5 ft speed per level). **Speed is unaffected** in Thelemar rules. Effective only while `enableTgtt` is on; otherwise 2024 applies. See [Exhaustion contract](#exhaustion-contract-phase-1-doctrine) below. |
 | **Carry Weight** | `thelemar_carryWeight` | passive Might × 10 instead of STR × 15 |
 | **Encumbrance Tiers** | `thelemar_encumbranceTiers` | **House extension.** TGTT publishes a carrying-capacity maximum but no encumbered / heavily-encumbered tiers, so these mirror the RAW proportions (⅓ and ⅔ of capacity). Off leaves only TGTT's stated consequence: exceeding your maximum. See [carry contract](../hub/carry-contract.md) |
 | **Linguistics Bonus** | `thelemar_linguisticsBonus` | +1 Linguistics per distinct known language except Common |
@@ -90,7 +90,11 @@ settings: {
 }
 ```
 
-The carry, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, which wraps the shared `isTgttSubruleEffective()` helper in `js/hub/hub-campaign-rules.js`. A missing master counts as on. A missing sub-toggle counts as off; older saves are not backfilled. Encumbrance tiers are opt-out, so only an explicit `false` turns them off.
+The carry, encumbrance-tier, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, and the master alone with `state.isTgttMasterEnabled()`; both wrap the shared helpers in `js/hub/hub-campaign-rules.js`. Code that has only a settings object (builder, level-up, quick build, class utils) calls `isTgttMasterEnabled(settings, {isMissingMasterOn: true})` directly. Never read `settings.enableTgtt` or a `thelemar_*` sub-rule key directly: `test/jest/rules/TgttGateParity.test.js` scans for it, and the Party Tracker uses the same helpers, so both surfaces agree.
+
+- A missing master (`undefined`/`null`) counts as on (and `loadFromJson` backfills `true`).
+- A missing sub-toggle takes its entry in the frozen `TGTT_SUBRULE_MISSING_DEFAULTS`: encumbrance tiers **on** (opt-out; only an explicit `false` turns them off), carry, jumping, Linguistics and critical rolls **off**. Older saves are not backfilled, and the settings modal and play-mode drawer show these values through `getSheetRuleSettingsModel()`. New characters write every key as `true`, so the table matters only for saves that lack a key.
+- `thelemar_asiFeat`, `thelemar_itemUtilization` and `thelemar_spellRarity` are content options read directly and are not gated by the master.
 
 ### Linguistics bonus
 
@@ -112,14 +116,40 @@ The settings modal reads these values through `getSheetRuleSettingsModel()` in `
 
 ### Exhaustion contract (Phase 1 doctrine)
 
-The single source of truth across **all** rule sets:
+**Rules module (D4).** All exhaustion semantics come from the shared pure module `js/rules/rules-exhaustion.js`, which
+the Sheet, the Party Tracker, the Hub projection (it runs `CharacterSheetState`) and the campaign-rules explanation
+all use. The state helpers `getExhaustionRules()`, `getMaxExhaustion()`, `_getExhaustionD20Penalty()`,
+`_getExhaustionDcPenalty()` and `_getExhaustionSpeedPenalty()` delegate to it, and so do the controller's DC
+helper, the PDF, play mode and the settings model.
+
+- **Effective system** (`getEffectiveExhaustionSystem(settings)`): `thelemar` only while the TGTT master is on
+  (`isTgttMasterEnabled`, a missing master counts as on). With the master off — personal or campaign — a configured
+  `thelemar` plays as `2024`. The stored value is not changed, so turning TGTT back on restores Thelemar exhaustion.
+- **Vocabulary:** `2014`, `2024`, `thelemar`. Legacy `standard` and `classic` read as `2014`. A missing or unknown
+  value reads as `2024` (`DEFAULT_EXHAUSTION_SYSTEM`), which is what saves without the key have always played; new
+  characters still write `thelemar`.
+- **Penalties** (module magnitudes; the state helpers return the same magnitudes):
+
+  | System | Death at | d20 Tests | Own DCs | Speed |
+  |---|---|---|---|---|
+  | `thelemar` | 10 | −level | −level | — |
+  | `2024` | 6 | −2 × level | — | −5 ft × level |
+  | `2014` | 6 | — (tiers not modelled) | — | — (halving is display-only) |
+
+- **Level:** `setExhaustion`/`addExhaustion` clamp through `clampExhaustionLevel` to `[0, max]`. A stored level
+  above a lowered cap (Thelemar 8, then TGTT off) is not rewritten; penalties use the cap and `isDead()` is true
+  until the level changes.
+- Parity across the Sheet, Party Tracker, projection and explanation is proven by
+  `test/jest/dmscreen/ExhaustionCrossSurfaceParity.test.js`.
+
+How each surface consumes the penalty, across **all** rule sets:
 
 | Surface | Reduced by exhaustion? | Where applied |
 |---|---|---|
 | d20 bonuses at **display** (saves, skills, init, attack, spell-attack) | ❌ No | Display methods return the pure modifier; the parenthetical "effective" mod injects the penalty at render time only (see [dual-mod display](#canonical-vs-effective-modifier-display) below) |
 | d20 totals at **roll** time | ✅ Yes (once) | Roll handlers call `state._getExhaustionD20Penalty()` exactly once on each d20 total |
 | Spell save DCs / feature DCs | ✅ Yes (Thelemar only) | DC getters subtract `state._getExhaustionDcPenalty()` directly; the value is consumed as-is by render and by the cast-time DC recompute |
-| Speed | ❌ Thelemar / ❌ 2014 / ✅ 2024 (-5ft/level) | `getSpeedBreakdown` subtracts only when `exhaustionRules === "2024"` |
+| Speed | ❌ Thelemar / ❌ 2014 / ✅ 2024 (-5ft/level) | `getSpeedBreakdown` subtracts `_getExhaustionSpeedPenalty()`, non-zero only when the effective system is `2024` |
 | Passive perception | ❌ No (it is a static value, not a roll) | `getPassivePerception` returns the pure value |
 
 `getFeatureCalculations()` honours the same contract: `.spellSaveDc` / `.ekSpellSaveDc` etc. **do** subtract `_getExhaustionDcPenalty()`; `.spellAttackBonus` / `.ekSpellAttackBonus` **do not** subtract anything (Phase 5.6.5 hygiene cleaned up 7 legacy sites that had baked the penalty in).

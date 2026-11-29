@@ -11,6 +11,9 @@ import {CharacterSheetProfPicker} from "./charactersheet-prof-editor.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CHARACTER_ACCESS_MODES} from "../hub/hub-character-view.js";
 import {CRIT_ROLL_CLASS, formatCritBreakdown, getCritAdjustment, resolveKeptFace} from "../rules/rules-critical-rolls.js";
+import {getEffectiveExhaustionSystem} from "../rules/rules-exhaustion.js";
+import {getSheetRuleSettingsModel} from "./charactersheet-settings-model.js";
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
 
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const ABILITY_NAMES = {str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA"};
@@ -1577,7 +1580,7 @@ export class CharacterSheetPlayMode {
 
 	_renderCombatMethods () {
 		const settings = this._state.getSettings?.() || {};
-		if (!settings.enableTgtt) return;
+		if (!isTgttMasterEnabled(settings, {isMissingMasterOn: true})) return;
 
 		const methods = this._state.getCombatMethods?.() || [];
 		if (!methods.length) return;
@@ -2261,7 +2264,7 @@ export class CharacterSheetPlayMode {
 		const sp = this._state.getSorceryPoints();
 		const hasSp = sp.max > 0;
 		const settings = this._state.getSettings?.() || {};
-		const hasTgtt = settings.enableTgtt;
+		const hasTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 		const staminaMax = hasTgtt ? (this._state.getStaminaMax?.() || 0) : 0;
 
 		if (!hitDice.length && !resources.length && !hasSp && !staminaMax) return;
@@ -5398,10 +5401,14 @@ export class CharacterSheetPlayMode {
 
 	_renderSettingsDrawer (container) {
 		const settings = this._state.getSettings?.() || {};
+		const ruleControls = getSheetRuleSettingsModel({
+			settings,
+			managedSettingKeys: this._state.getCampaignManagedSettingKeys?.() || [],
+		}).controls;
 
 		const makeSection = (icon, title, items) => {
 			const card = this._makeCard(container, icon, title);
-			items.forEach(({key, label, type, options, value, onChange}) => {
+			items.forEach(({key, label, type, options, value, isDisabled, onChange}) => {
 				const row = this._ce("div", "pm-settings__row", card);
 				const lbl = this._ce("label", "pm-settings__label", row);
 				lbl.textContent = label;
@@ -5410,6 +5417,7 @@ export class CharacterSheetPlayMode {
 					const cb = this._ce("input", "pm-settings__toggle", row);
 					cb.type = "checkbox";
 					cb.checked = !!value;
+					cb.disabled = !!isDisabled;
 					cb.addEventListener("change", () => {
 						this._state.setSetting(key, cb.checked);
 						onChange?.(cb.checked);
@@ -5437,7 +5445,7 @@ export class CharacterSheetPlayMode {
 				key: "exhaustionRules",
 				label: "Exhaustion Rules",
 				type: "select",
-				value: settings.exhaustionRules || "2024",
+				value: getEffectiveExhaustionSystem(settings),
 				options: [
 					["2024", "2024 (One D&D)"],
 					["2014", "2014 (Classic)"],
@@ -5453,20 +5461,21 @@ export class CharacterSheetPlayMode {
 				key: "enableTgtt",
 				label: "Enable Thelemar Homebrew",
 				type: "toggle",
-				value: settings.enableTgtt,
+				value: ruleControls.enableTgtt.value,
+				isDisabled: ruleControls.enableTgtt.isManaged,
 				onChange: () => {
 					container.innerHTML = "";
 					this._renderSettingsDrawer(container);
 					this._page._renderCharacter?.();
 				},
 			},
-			...(settings.enableTgtt ? [
-				{key: "thelemar_carryWeight", label: "TGTT Carry Capacity", type: "toggle", value: settings.thelemar_carryWeight},
-				{key: "thelemar_encumbranceTiers", label: "TGTT Encumbrance Tiers", type: "toggle", value: settings.thelemar_encumbranceTiers !== false},
-				{key: "thelemar_jumping", label: "TGTT Jumping Rules", type: "toggle", value: settings.thelemar_jumping},
-				{key: "thelemar_linguisticsBonus", label: "TGTT Linguistics", type: "toggle", value: settings.thelemar_linguisticsBonus},
-				{key: "thelemar_criticalRolls", label: "TGTT Critical Rolls", type: "toggle", value: settings.thelemar_criticalRolls},
-			] : []),
+			...(ruleControls.enableTgtt.value ? [
+				["thelemar_carryWeight", "TGTT Carry Capacity"],
+				["thelemar_encumbranceTiers", "TGTT Encumbrance Tiers"],
+				["thelemar_jumping", "TGTT Jumping Rules"],
+				["thelemar_linguisticsBonus", "TGTT Linguistics"],
+				["thelemar_criticalRolls", "TGTT Critical Rolls"],
+			].map(([key, label]) => ({key, label, type: "toggle", value: ruleControls[key].value, isDisabled: ruleControls[key].isManaged})) : []),
 		]);
 
 		// Display

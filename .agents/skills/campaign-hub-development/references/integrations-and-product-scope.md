@@ -75,6 +75,10 @@ Primary seams: `js/dmscreen/dmscreen-hub-controller.js`, `js/dmscreen.js`,
 - Rules versions are immutable. Publish a new version or activate an earlier version; never rewrite history.
 - Current enforced surfaces: source/species/edition admission/deltas and carry/encumbrance.
 - Current advisory non-content settings: TGTT enabled, exhaustion, jumping, Linguistics bonus, critical rolls.
+  Since D0-F9 a schema-v2 campaign PATCH that changes a governed field (exhaustion, languages, those settings,
+  the rule-created Linguistics skill) must name the active rules version (`assertCampaignRuleGovernedWriteFence`,
+  both stores; `POLICY_VERSION_STALE` otherwise). It checks identity, not values, so the rules stay advisory; do
+  not add a server exhaustion range check without reading the matrix's D0-F9 section.
 - Existing disallowed content is grandfathered and reported; it is not silently rewritten or deleted.
 - Browser filters explain policy. The server repeats admission/delta checks under the active immutable policy
   identity inside the authoritative transaction.

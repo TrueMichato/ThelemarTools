@@ -38,4 +38,5 @@ server/**/.env*
 !js/charactersheet/charactersheet-class-utils.js
 !js/rules
 !js/rules/rules-critical-rolls.js
+!js/rules/rules-exhaustion.js
 !js/rules/rules-linguistics.js

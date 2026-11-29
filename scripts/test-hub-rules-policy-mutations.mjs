@@ -10,6 +10,8 @@ async function loadVariant ({name, mutations = {}}) {
 	await fs.cp(path.resolve("js/hub"), hubDir, {recursive: true});
 	await fs.mkdir(path.join(root, "js"), {recursive: true});
 	await fs.cp(path.resolve("js/hub"), path.join(root, "js/hub"), {recursive: true});
+	// The top-level `hub/` copy imports shared rule modules as `../rules/…`; `js/rules` is copied below.
+	await fs.cp(path.resolve("js/rules"), path.join(root, "rules"), {recursive: true});
 	await fs.mkdir(path.join(root, "server"), {recursive: true});
 	await fs.cp(path.resolve("server/src"), path.join(root, "server/src"), {recursive: true});
 	await fs.mkdir(path.join(root, "server", "data"), {recursive: true});
@@ -189,6 +191,69 @@ async function probePostgresPatchFence ({rules, pImportServer}) {
 		baseRevision: 1,
 		leaseEpoch: 1,
 		patches: [{op: "replace", path: "/carry", value: characterRow.data.carry}],
+		idempotencyKey: "patch",
+		protocolVersion: "4",
+	}), "POLICY_VERSION_STALE");
+}
+
+async function probeMemoryStoreGovernedFence ({rules, pImportServer}) {
+	const {MemoryHubStore} = await pImportServer("memory-hub-store.js");
+	const store = new MemoryHubStore();
+	const account = await store.pUpsertOAuthAccount({provider: "test", providerSubject: "governed-mutant", displayName: "Mutant"});
+	const session = await store.pCreateSession({accountId: account.id, tokenHash: "governed-mutant", expiresAt: new Date(Date.now() + 60_000)});
+	const campaign = (await store.pCreateCampaign({accountId: account.id, name: "Mutant", idempotencyKey: "campaign"})).campaign;
+	await store.pCreateAndActivateRulesPolicy({
+		accountId: account.id,
+		campaignId: campaign.id,
+		policy: rules.createDefaultCampaignRulesPolicy(),
+		expectedActiveRulesVersionId: null,
+		idempotencyKey: "rules",
+	});
+	const created = await store.pCreateCharacter({
+		accountId: account.id,
+		campaignId: campaign.id,
+		clientImportId: "governed",
+		schemaVersion: 1,
+		data: {name: "Governed", exhaustion: 0},
+		protocolVersion: "4",
+		idempotencyKey: "character",
+	});
+	const lease = await store.pAcquireCharacterLease({accountId: account.id, sessionId: session.id, characterId: created.character.id});
+	await expectRejectionCode(store.pPatchCharacter({
+		accountId: account.id,
+		sessionId: session.id,
+		characterId: created.character.id,
+		baseRevision: created.character.revision,
+		leaseEpoch: lease.epoch,
+		patches: [{op: "replace", path: "/exhaustion", value: 3}],
+		protocolVersion: "4",
+		idempotencyKey: "patch",
+	}), "POLICY_VERSION_STALE");
+}
+
+async function probePostgresPatchGovernedFence ({rules, pImportServer}) {
+	const {PostgresHubStore} = await pImportServer("postgres-hub-store.js");
+	const characterRow = {
+		id: "character",
+		owner_account_id: "account",
+		campaign_id: "campaign",
+		status: "active",
+		schema_version: 1,
+		revision: 1,
+		lease_epoch: 1,
+		data: {settings: {}, exhaustion: 0},
+		projection_policy: {},
+		projection_revision: 1,
+		operation_watermark: 0,
+	};
+	const store = createPostgresFenceStore({PostgresHubStore, rules, characterRow});
+	await expectRejectionCode(store.pPatchCharacter({
+		accountId: "account",
+		sessionId: "session",
+		characterId: "character",
+		baseRevision: 1,
+		leaseEpoch: 1,
+		patches: [{op: "replace", path: "/exhaustion", value: 3}],
 		idempotencyKey: "patch",
 		protocolVersion: "4",
 	}), "POLICY_VERSION_STALE");
@@ -946,6 +1011,36 @@ const MUTANTS = [
 		},
 	},
 	{
+		name: "memory-store-governed-fence-disabled",
+		probe: probeMemoryStoreGovernedFence,
+		mutations: {
+			"server/src/memory-hub-store.js": source => source.replace(
+				"assertCampaignRuleGovernedWriteFence({rulesVersion, before: character.data, after: data, rulesVersionId, protocolVersion});",
+				"void 0;",
+			),
+		},
+	},
+	{
+		name: "postgres-patch-governed-fence-disabled",
+		probe: probePostgresPatchGovernedFence,
+		mutations: {
+			"server/src/postgres-hub-store.js": source => source.replace(
+				"assertCampaignRuleGovernedWriteFence({rulesVersion, before: character.data, after: data, rulesVersionId, protocolVersion});",
+				"void 0;",
+			),
+		},
+	},
+	{
+		name: "postgres-patch-governed-rules-lookup-carry-only",
+		probe: probePostgresPatchGovernedFence,
+		mutations: {
+			"server/src/postgres-hub-store.js": source => source.replace(
+				"if (character.campaignId && (data.carry || getCampaignRuleGovernedChanges({before: character.data, after: data}).length)) {",
+				"if (character.campaignId && data.carry) {",
+			),
+		},
+	},
+	{
 		name: "character-sheet-teardown-owner-disabled",
 		probe: probeCharacterSheetOwners,
 		mutations: {
@@ -1152,6 +1247,7 @@ async function runAuthorityMutant ({name, mutate, probe}) {
 		await fs.mkdir(path.join(root, "js"), {recursive: true});
 		await fs.mkdir(path.join(root, "server", "src"), {recursive: true});
 		await fs.cp(path.resolve("js/hub"), path.join(root, "js", "hub"), {recursive: true});
+		await fs.cp(path.resolve("js/rules"), path.join(root, "js", "rules"), {recursive: true});
 		await fs.copyFile("server/src/hub-store-error.js", path.join(root, "server", "src", "hub-store-error.js"));
 		const source = await fs.readFile("server/src/campaign-rule-authority.js", "utf8");
 		const mutated = mutate(source);
@@ -1215,3 +1311,81 @@ await runAuthorityMutant({
 	probe: authorityProtocolProbe,
 	mutate: source => replaceLast(source, "\n\t\tprotocolVersion,", "\n\t\tprotocolVersion: CAMPAIGN_RULE_PROTOCOL_VERSION,"),
 });
+
+const authorityGovernedProbe = ({authority, rules}) => {
+	const rulesVersion = getAuthorityFixture(rules);
+	const before = {
+		name: "Governed",
+		exhaustion: 9,
+		languages: ["Common"],
+		settings: {enableTgtt: true, exhaustionRules: "2024", thelemar_jumping: true},
+		customSkills: [{name: "Linguistics", ability: "wis", autoSource: "tgtt-linguistics"}],
+	};
+	const fence = (after, extra = {}) => authority.assertCampaignRuleGovernedWriteFence({
+		rulesVersion,
+		before,
+		after,
+		protocolVersion: "4",
+		...extra,
+	});
+	const pass = (...args) => {
+		let result;
+		assert.doesNotThrow(() => { result = fence(...args); });
+		return result;
+	};
+	assert.equal(pass({...before, name: "Warden"}), null);
+	assert.equal(pass({...before, exhaustion: 10}, {rulesVersion: {...rulesVersion, schemaVersion: 1}}), null);
+	assert.ok(pass({...before, exhaustion: 10}, {rulesVersionId: "rules-current"}));
+	for (const after of [
+		{...before, exhaustion: 10},
+		{...before, languages: ["Common", "Elvish"]},
+		{...before, settings: {...before.settings, enableTgtt: false}},
+		{...before, settings: {...before.settings, exhaustionRules: "2014"}},
+		{...before, settings: {...before.settings, thelemar_jumping: false}},
+		{...before, customSkills: []},
+	]) {
+		assert.throws(() => fence(after), /active rules-version identity/);
+		assert.throws(() => fence(after, {rulesVersionId: "rules-stale"}), error => error?.code === "POLICY_VERSION_STALE");
+	}
+};
+
+for (const [name, mutate] of [
+	["server-governed-identity-fence-disabled", source => source.replace(
+		"if (!expectedRulesVersionId) throwMissingRulesVersionIdentity();",
+		"if (false) throwMissingRulesVersionIdentity();",
+	)],
+	["server-governed-expected-identity-ignored", source => source.replace(
+		"personalSettings: after?.settings, expectedRulesVersionId, protocolVersion});",
+		"personalSettings: after?.settings, protocolVersion});",
+	)],
+	["server-governed-schema-gate-widened", source => source.replace(
+		"if (!rulesVersion || Number(rulesVersion.schemaVersion) < 2) return null;\n\tif (!getCampaignRuleGovernedChanges",
+		"if (!rulesVersion) return null;\n\tif (!getCampaignRuleGovernedChanges",
+	)],
+	["server-governed-grandfathering-disabled", source => source.replace(
+		"if (!getCampaignRuleGovernedChanges({before, after}).length) return null;",
+		"",
+	)],
+	["server-governed-exhaustion-unwatched", source => source.replace(
+		"for (const key of [\"exhaustion\", \"languages\"]) {",
+		"for (const key of [\"languages\"]) {",
+	)],
+	["server-governed-languages-unwatched", source => source.replace(
+		"for (const key of [\"exhaustion\", \"languages\"]) {",
+		"for (const key of [\"exhaustion\"]) {",
+	)],
+	["server-governed-settings-unwatched", source => source.replace(
+		"for (const key of CAMPAIGN_RULE_GOVERNED_SETTING_KEYS) {",
+		"for (const key of []) {",
+	)],
+	["server-governed-subrule-settings-unwatched", source => source.replace(
+		"\t...TGTT_SUBRULE_SETTING_KEYS,\n]);",
+		"]);",
+	)],
+	["server-governed-linguistics-row-unwatched", source => source.replace(
+		"if (!isJsonEqual(getRuleCreatedCustomSkills(before), getRuleCreatedCustomSkills(after))) {",
+		"if (false) {",
+	)],
+]) {
+	await runAuthorityMutant({name, probe: authorityGovernedProbe, mutate});
+}

@@ -496,7 +496,7 @@ where each catalog rule is configured, calculated, mutated and rolled. It found 
 - Only the three content rules plus carry weight and encumbrance tiers are checked on server writes.
   `tgtt.enabled`, `rules.exhaustion.system`, `tgtt.jumping`, `tgtt.linguistics-bonus` and `tgtt.critical-rolls`
   remain advisory. Their `characterWrite` surface is planned; their math runs only in the browser; and no roll is
-  server-authoritative.
+  server-authoritative. (The D0-F9 addendum below later added an identity fence for their writes.)
 - The policy layer adds no formulas, as intended. However, the Party Tracker and the Character Sheet PDF each
   still have their own copies of the jump, linguistics, exhaustion and critical-roll math, and these do not always
   agree with `CharacterSheetState`. AG-08 is therefore not yet met for those surfaces.
@@ -512,7 +512,7 @@ server and parity evidence, its rule stays advisory.
 
 This note records decisions only. The accepted contract above is unchanged.
 
-- **Legacy ungated exhaustion is preserved.** A schema-v1 (legacy) rules version may store `enableTgtt: false`
+- **Legacy ungated exhaustion is preserved** (reversed by the D4 addendum below). A schema-v1 (legacy) rules version may store `enableTgtt: false`
   with `exhaustionRules: "thelemar"`. Rollback may also activate one. Such a version keeps Thelemar exhaustion
   effective.
   - Forcing a different exhaustion system for existing legacy policies would silently change live play. Schema-v1
@@ -546,6 +546,63 @@ This note records a deployment change only. The accepted contract above, includi
   fallback it pins the switch off for fallback B, which was qualified with the switch off, and derives it for a
   protocol-7 fallback from the states that fallback was qualified with (see
   [qualified fallback switches](../runbooks/deploy-promote.md#qualified-fallback-switches)).
+
+## D4 addendum: Thelemar exhaustion follows the TGTT master (2026-11-29)
+
+This addendum reverses one D1 decision. The accepted policy contract, the closed envelope and the authority
+model are unchanged.
+
+- **Reversed: "Legacy ungated exhaustion is preserved."** Thelemar exhaustion is a TGTT rule. Whenever the effective
+  `enableTgtt` is off (campaign overlay or personal settings), a configured `thelemar` is inert and `2024` exhaustion
+  applies. A missing master counts as on, as for Linguistics (D3) and critical rolls (D5).
+  - The gate lives at the point of use, in the shared pure module `js/rules/rules-exhaustion.js`
+    (`getEffectiveExhaustionSystem`). The Character Sheet (and so the server projection, which runs it), the
+    Party Tracker and the explanation layer use it.
+  - The evaluator output, the overlay and the stored rules versions still carry the configured `thelemar`.
+    `CAMPAIGN_RULE_EVALUATOR_VERSION`, the wire keys, the protocol and the carry settings digest are unchanged, and
+    no data is migrated. Re-enabling TGTT restores Thelemar exhaustion.
+  - The explanation row reports `inert` with effective `2024` and says why. The `legacyUngated` state is removed.
+  - Why reverse: the D1 trade-off kept live play stable but left a campaign with TGTT off applying TGTT math, which
+    is the D0-F1 truthfulness gap. The Sheet already moved personal exhaustion to `2024` when a player turned the
+    master off, so the campaign path now matches what players already saw.
+- **Release note:** a schema-v1 campaign stored as `enableTgtt: false` + `exhaustionRules: "thelemar"` (or an
+  activated rollback to one) now plays 2024 exhaustion: −2 × level to d20 Tests, −5 ft × level Speed, death at 6,
+  no DC penalty. A character above level 6 counts as dead until the level is lowered; stored levels are not
+  rewritten.
+- Exhaustion stays **Advisory**: no server write checks the level or the system (D0-F9), the projection keeps a raw
+  level (D0-F10), and 2014 tiers are not modelled (D0-F11). See the
+  [matrix D1 status](../campaign-rule-surface-matrix.md#d1-status). (D0-F9 was later resolved by the addendum
+  below; the level is still not range-checked.)
+
+## D0-F9 addendum: the server fences rule-governed character writes (2026-11-29)
+
+This addendum changes the authority model for advisory rules. Before it, only carry writes were checked against the
+campaign rules version. The policy envelope, the catalog shape, the evaluator and its output, the protocol and the
+storage are unchanged.
+
+- **Decision.** A campaign character PATCH against a schema-v2 rules version that changes a rule-governed field must
+  name the active rules version: the top-level patch `rulesVersionId`, or a campaign `carry.basis.rulesVersionId`.
+  Governed fields are `exhaustion`, `languages`, `settings.enableTgtt`, `settings.exhaustionRules`, every TGTT
+  sub-rule setting, and the rule-created Linguistics `customSkills` rows. A stale or missing identity fails with the
+  existing `POLICY_VERSION_STALE` (409) before any write, event, receipt or revision bump. One pure guard,
+  `assertCampaignRuleGovernedWriteFence`, serves both stores; PostgreSQL reuses its existing rules-version lookup.
+- **Grandfathering.** Only changed values are fenced. Schema-v1 versions, non-campaign characters and unchanged
+  fields (including a stored level above the current cap) are unaffected.
+- **Identity, not values.** The server does not range-check the exhaustion level. Stored levels are never
+  re-clamped (D4), the Sheet lowers a grandfathered over-cap level one step at a time, and a stale browser rebases
+  its values after `POLICY_VERSION_STALE`. A range check would turn that retry into a definitive rejection and could
+  block every later save. Every surface clamps through `clampExhaustionLevel` instead.
+- **Scope.** Creates are covered by the carry fence and content-policy admission; clone, attach and move copy
+  governed fields unchanged; no semantic operation writes one. A future semantic exhaustion operation must clamp
+  with `clampExhaustionLevel`.
+- **Catalog.** `characterWrite` is `implemented` for `tgtt.enabled`, `rules.exhaustion.system`, `tgtt.jumping`,
+  `tgtt.linguistics-bonus` and `tgtt.critical-rolls`. Their product status stays **Advisory**: the fence makes
+  writes current with the policy; it does not validate them against it. The evaluator consults surface status only
+  for enforced selections, so its output is unchanged.
+- **Release note:** an older client that changes a governed field on a schema-v2 campaign without a rules identity
+  now gets 409 and must refresh. Current clients already send the identity and recover by refresh and rebase.
+
+Details and evidence: [matrix, D0-F9 governed-write fence](../campaign-rule-surface-matrix.md#d0-f9-governed-write-fence).
 
 ## Consequences
 

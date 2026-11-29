@@ -97,6 +97,7 @@ COPY --chown=hub:hub js/utils.js ./js/utils.js
 COPY --chown=hub:hub js/charactersheet/charactersheet-state.js ./js/charactersheet/charactersheet-state.js
 COPY --chown=hub:hub js/charactersheet/charactersheet-class-utils.js ./js/charactersheet/charactersheet-class-utils.js
 COPY --chown=hub:hub js/rules/rules-critical-rolls.js ./js/rules/rules-critical-rolls.js
+COPY --chown=hub:hub js/rules/rules-exhaustion.js ./js/rules/rules-exhaustion.js
 COPY --chown=hub:hub js/rules/rules-linguistics.js ./js/rules/rules-linguistics.js
 
 USER 10001:10001

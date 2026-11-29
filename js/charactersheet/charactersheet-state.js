@@ -9,6 +9,15 @@ import {hasReviewedLayOnHandsResourceProvenance, isReviewedLayOnHandsHostClass} 
 import {isTgttMasterEnabled, isTgttSubruleEffective} from "../hub/hub-campaign-rules.js";
 import {CRIT_ROLL_CLASS, getCritAdjustment} from "../rules/rules-critical-rolls.js";
 import {
+	DEFAULT_EXHAUSTION_SYSTEM,
+	clampExhaustionLevel,
+	getEffectiveExhaustionSystem,
+	getExhaustionD20Penalty,
+	getExhaustionDcPenalty,
+	getExhaustionMaxLevel,
+	getExhaustionSpeedPenalty,
+} from "../rules/rules-exhaustion.js";
+import {
 	LINGUISTICS_AUTO_SOURCE,
 	LINGUISTICS_BONUS_LABEL,
 	LINGUISTICS_SETTING_KEY,
@@ -6067,9 +6076,8 @@ class CharacterSheetState {
 	 */
 	_migrateNaturalWeaponFinesse () {
 		if (!Array.isArray(this._data.attacks) || !this._data.attacks.length) return;
-		// Respect the master TGTT toggle: only `false` opts out (undefined defaults ON,
-		// matching the addFeature-time guard `getSettings()?.enableTgtt !== false`).
-		if (this.getSettings()?.enableTgtt === false) return;
+		// Respect the master TGTT toggle: a missing master counts as on (D0-F4).
+		if (!this.isTgttMasterEnabled()) return;
 
 		for (const attack of this._data.attacks) {
 			if (attack?.isNaturalWeapon === true && attack.abilityMod === "str") {
@@ -10918,8 +10926,8 @@ class CharacterSheetState {
 	 * @returns {boolean} True if dead
 	 */
 	isDead () {
-		// Death from exhaustion — uses max for the active rule set
-		// 2014/2024: death at level 6; Thelemar: death if exceeds 10
+		// Death from exhaustion at the effective rules' max (6 for 2014/2024, 10 for Thelemar). A
+		// stored level above a cap that dropped (Thelemar 8, then TGTT off) is kept and counts as dead.
 		const maxExhaustion = this.getMaxExhaustion();
 		if (this._data.exhaustion >= maxExhaustion) {
 			return true;
@@ -27912,7 +27920,7 @@ class CharacterSheetState {
 		// (Daemonologist Wizards use the same EI entities as Warlocks).
 		if (this.getClassLevel("Warlock") > 0 || this.getDaemonologistClass()) {
 			this._applyWarlockInvocationEffects(calculations, {
-				tgttEnabled: !!this._data?.settings?.enableTgtt,
+				tgttEnabled: this.isTgttMasterEnabled(),
 			});
 		}
 
@@ -35050,7 +35058,7 @@ class CharacterSheetState {
 	}
 
 	_isGemstoneHostActive (host, descriptor) {
-		if (this._data.settings?.enableTgtt === false || !host?.equipped) return false;
+		if (!this.isTgttMasterEnabled() || !host?.equipped) return false;
 		if (host.item?.requiresAttunement && !host.attuned) return false;
 		if (descriptor?.requiresAttunement && !host.attuned) return false;
 		return true;
@@ -35618,7 +35626,7 @@ class CharacterSheetState {
 	getIounBondPolicy (itemData) {
 		const text = CharacterSheetState._getItemTextForAttunementExemption(itemData);
 		const isIntrinsicBond = /\bioun bond\b/i.test(text);
-		const isTgttExtension = this.getSettings()?.enableTgtt === true
+		const isTgttExtension = this.isTgttMasterEnabled()
 			&& CharacterSheetState.isIounStone(itemData);
 		return {
 			usesBond: isIntrinsicBond || isTgttExtension,
@@ -35711,7 +35719,7 @@ class CharacterSheetState {
 	 */
 	isAttunementExempt (itemData) {
 		if (!itemData) return false;
-		const cacheKey = this.getSettings()?.enableTgtt === true ? "tgtt" : "raw";
+		const cacheKey = this.isTgttMasterEnabled() ? "tgtt" : "raw";
 		const cached = itemData.__attunementExemptByRuleset;
 		if (cached && Object.prototype.hasOwnProperty.call(cached, cacheKey)) return cached[cacheKey];
 
@@ -36869,9 +36877,9 @@ class CharacterSheetState {
 			// The Thelemar house tiers are opt-out: TGTT publishes no tiers, so a table that
 			// wants only the rules-as-written consequence turns them off and keeps just the
 			// over-capacity warning.
-			thresholdRuleId = this._data.settings?.thelemar_encumbranceTiers === false
-				? "capacity-only"
-				: "thelemar-proportional";
+			thresholdRuleId = this.isTgttSubruleEffective("thelemar_encumbranceTiers")
+				? "thelemar-proportional"
+				: "capacity-only";
 		} else thresholdRuleId = "phb-variant";
 
 		let carryMultiplier = this._data.customModifiers.carryCapacityMultiplier || 1;
@@ -37906,22 +37914,20 @@ class CharacterSheetState {
 	getExhaustion () { return this._data.exhaustion || 0; }
 
 	/**
-	 * Get the maximum exhaustion level before death based on rules
-	 * @returns {number} Maximum exhaustion (6 for 2014/2024, 10 for Thelemar)
+	 * The exhaustion level at which the character dies under the effective rules
+	 * (`js/rules/rules-exhaustion.js`): 10 for Thelemar, 6 for 2014/2024.
+	 * @returns {number}
 	 */
 	getMaxExhaustion () {
-		const rules = this.getExhaustionRules();
-		return rules === "thelemar" ? 10 : 6;
+		return getExhaustionMaxLevel(this.getSettings());
 	}
 
 	setExhaustion (level) {
-		const max = this.getMaxExhaustion();
-		this._data.exhaustion = Math.max(0, Math.min(max, level));
+		this._data.exhaustion = clampExhaustionLevel(level, this.getSettings());
 	}
 
 	addExhaustion (amount = 1) {
-		const max = this.getMaxExhaustion();
-		this._data.exhaustion = Math.min(max, (this._data.exhaustion || 0) + amount);
+		this._data.exhaustion = clampExhaustionLevel((this._data.exhaustion || 0) + amount, this.getSettings());
 	}
 
 	removeExhaustion (amount = 1) {
@@ -37958,7 +37964,7 @@ class CharacterSheetState {
 	}
 
 	getSettings () {
-		return this._data.settings || {exhaustionRules: "2024", showAllOptFeatureVersions: false};
+		return this._data.settings || {exhaustionRules: DEFAULT_EXHAUSTION_SYSTEM, showAllOptFeatureVersions: false};
 	}
 
 	/** Setting keys the active campaign rules overlay governs; empty in local mode. */
@@ -37981,18 +37987,23 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Whether a Thelemar (TGTT) subrule applies, via the shared campaign-rules helper. A missing
-	 * master means on (older saves predate the flag). Encumbrance tiers stay opt-out on the
-	 * Sheet: a missing key means on, so only an explicit `false` turns them off.
+	 * Whether the Thelemar (TGTT) master toggle is on, via the shared campaign-rules helper. A
+	 * missing master means on (older saves predate the flag), as on every surface (D0-F4).
+	 * @returns {boolean}
+	 */
+	isTgttMasterEnabled () {
+		return isTgttMasterEnabled(this.getSettings(), {isMissingMasterOn: true});
+	}
+
+	/**
+	 * Whether a Thelemar (TGTT) subrule applies, via the shared campaign-rules helper: the master
+	 * must be on (missing = on) and the sub-rule's own toggle, a missing key taking its
+	 * `TGTT_SUBRULE_MISSING_DEFAULTS` entry (encumbrance tiers opt-out, the rest opt-in).
 	 * @param {string} settingKey A `TGTT_SUBRULE_SETTING_KEYS` entry.
 	 * @returns {boolean}
 	 */
 	isTgttSubruleEffective (settingKey) {
-		const settings = this.getSettings();
-		if (settingKey === "thelemar_encumbranceTiers") {
-			return isTgttMasterEnabled(settings, {isMissingMasterOn: true}) && settings.thelemar_encumbranceTiers !== false;
-		}
-		return isTgttSubruleEffective(settings, settingKey, {isMissingMasterOn: true});
+		return isTgttSubruleEffective(this.getSettings(), settingKey, {isMissingMasterOn: true});
 	}
 
 	setSetting (key, value) {
@@ -38019,8 +38030,14 @@ class CharacterSheetState {
 		this.setSetting("showAbilitiesTab", !!val);
 	}
 
+	/**
+	 * The exhaustion system in effect: the stored (or campaign) setting in canonical form, with
+	 * Thelemar falling back to 2024 while the TGTT master is off and a missing or unknown value
+	 * reading as 2024. The stored setting itself is never rewritten.
+	 * @returns {"2014"|"2024"|"thelemar"}
+	 */
 	getExhaustionRules () {
-		return this._data.settings?.exhaustionRules || "2024";
+		return getEffectiveExhaustionSystem(this.getSettings());
 	}
 
 	setExhaustionRules (rules) {
@@ -38034,49 +38051,30 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Get exhaustion penalty for DCs (spell save DC, etc.)
-	 * Only applies in Thelemar rules (-1 per level)
-	 * @returns {number} Penalty to subtract from DCs
+	 * Exhaustion penalty to the character's own save DCs (spells and features): Thelemar −1 per
+	 * level, otherwise 0. Reads the stored level through the effective cap.
+	 * @returns {number} Penalty to subtract from DCs (always >= 0)
 	 */
 	_getExhaustionDcPenalty () {
-		const exhaustion = this.getExhaustion();
-		const rules = this.getExhaustionRules();
-		if (rules === "thelemar") {
-			return exhaustion; // -1 per level in Thelemar rules
-		}
-		return 0;
+		return getExhaustionDcPenalty(this.getExhaustion(), this.getSettings());
 	}
 
 	/**
-	 * Get exhaustion penalty for d20 rolls (ability checks, attack rolls, saving throws).
-	 * 2024 XPHB: -2 per exhaustion level
-	 * Thelemar: -1 per exhaustion level
-	 * 2014: No flat d20 penalty (uses tiered disadvantage instead — not modeled as flat penalty)
+	 * Exhaustion penalty to d20 Tests (ability checks, attack rolls, saving throws): 2024 −2 per
+	 * level, Thelemar −1 per level, 2014 0 (its tiers are not modelled as a flat penalty).
 	 * @returns {number} Penalty to subtract from d20 rolls (always >= 0)
 	 */
 	_getExhaustionD20Penalty () {
-		const exhaustion = this.getExhaustion();
-		if (exhaustion <= 0) return 0;
-		const rules = this.getExhaustionRules();
-		if (rules === "2024") return exhaustion * 2;
-		if (rules === "thelemar") return exhaustion;
-		return 0; // 2014 uses tiered disadvantage, not flat penalty
+		return getExhaustionD20Penalty(this.getExhaustion(), this.getSettings());
 	}
 
 	/**
-	 * Get exhaustion speed penalty in feet.
-	 * 2024 XPHB: -5 ft per exhaustion level
-	 * Thelemar: no speed penalty (not in TGTT rules text)
-	 * 2014: speed halved at level 2, speed 0 at level 5 (handled via condition multiplier)
+	 * Exhaustion Speed penalty in feet: 2024 −5 ft per level, otherwise 0 (Thelemar has none;
+	 * 2014 halves speed by tier via the condition multiplier).
 	 * @returns {number} Speed reduction in feet (always >= 0)
 	 */
 	_getExhaustionSpeedPenalty () {
-		const exhaustion = this.getExhaustion();
-		if (exhaustion <= 0) return 0;
-		const rules = this.getExhaustionRules();
-		if (rules === "2024") return exhaustion * 5;
-		// Thelemar: no speed penalty; 2014: uses multiplier not flat reduction
-		return 0;
+		return getExhaustionSpeedPenalty(this.getExhaustion(), this.getSettings());
 	}
 
 	// Source filtering
@@ -44495,7 +44493,7 @@ class CharacterSheetState {
 				// override here where getSettings() is available. Only override the untouched
 				// "str" default — explicit con/dex/spellcasting (or an already-detected finesse)
 				// stay as parsed. combat.js resolves "finesse" -> max(str, dex).
-				if (naturalWeapon.abilityMod === "str" && this.getSettings()?.enableTgtt !== false) {
+				if (naturalWeapon.abilityMod === "str" && this.isTgttMasterEnabled()) {
 					naturalWeapon.abilityMod = "finesse";
 				}
 				// Check if attack already exists

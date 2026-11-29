@@ -52,10 +52,24 @@ export const TGTT_SUBRULE_SETTING_KEYS = Object.freeze([
 export const EXHAUSTION_RULE_SYSTEMS = Object.freeze(["thelemar", "2024", "2014"]);
 
 /**
- * Whether the TGTT master toggle is on. A missing master has historically meant different things:
- * the Character Sheet treats it as on (`enableTgtt !== false`) and the Party Tracker as off (its
- * workspace default is `et: false`). Callers state their default; campaign overlays always carry
- * an explicit boolean, so both surfaces agree whenever a campaign is active.
+ * What a settings object that LACKS a TGTT sub-rule key plays as (D0-F4). This is the gate default,
+ * not the new-object default: new campaigns (`DEFAULT_CAMPAIGN_SETTINGS`), new characters and new
+ * Party Tracker workspaces all write every key explicitly. Encumbrance tiers are opt-out (a missing
+ * key means on); the other sub-rules are opt-in (a missing key means off). These are the values the
+ * Character Sheet — the authority the server projection runs — has always played.
+ */
+export const TGTT_SUBRULE_MISSING_DEFAULTS = Object.freeze({
+	thelemar_carryWeight: false,
+	thelemar_encumbranceTiers: true,
+	thelemar_jumping: false,
+	thelemar_linguisticsBonus: false,
+	thelemar_criticalRolls: false,
+});
+
+/**
+ * Whether the TGTT master toggle is on. Every gate passes `isMissingMasterOn: true`: a missing master
+ * (`enableTgtt` undefined/null) counts as on everywhere (D0-F4). The parameter default stays `false`
+ * so the decision is visible at each call site; campaign overlays always carry an explicit boolean.
  */
 export function isTgttMasterEnabled (settings, {isMissingMasterOn = false} = {}) {
 	const value = settings?.enableTgtt;
@@ -63,15 +77,30 @@ export function isTgttMasterEnabled (settings, {isMissingMasterOn = false} = {})
 	return !!value;
 }
 
-/** Whether a TGTT subrule is in effect: its own toggle and the master toggle must both be on. */
-export function isTgttSubruleEffective (settings, settingKey, {isMissingMasterOn = false} = {}) {
+/**
+ * A sub-rule's configured value, ignoring the master: the stored value, or its
+ * `TGTT_SUBRULE_MISSING_DEFAULTS` entry when the key is missing. Settings editors show this.
+ * @returns {boolean} `false` for a key that is not a TGTT sub-rule.
+ */
+export function getTgttSubruleSetting (settings, settingKey) {
 	if (!TGTT_SUBRULE_SETTING_KEYS.includes(settingKey)) return false;
-	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && !!settings?.[settingKey];
+	const value = settings?.[settingKey];
+	if (value == null) return TGTT_SUBRULE_MISSING_DEFAULTS[settingKey];
+	return !!value;
 }
 
-/** Map an exhaustion setting onto the catalog domain; the Party Tracker once saved 2014 as `standard`. */
+/** Whether a TGTT subrule is in effect: its own (defaulted) toggle and the master toggle must both be on. */
+export function isTgttSubruleEffective (settings, settingKey, {isMissingMasterOn = false} = {}) {
+	if (!TGTT_SUBRULE_SETTING_KEYS.includes(settingKey)) return false;
+	return isTgttMasterEnabled(settings, {isMissingMasterOn}) && getTgttSubruleSetting(settings, settingKey);
+}
+
+/**
+ * Map an exhaustion setting onto the catalog domain; `null` for anything else. Legacy spellings of
+ * 2014: `standard` (old Party Tracker workspaces) and `classic` (the old PDF export default).
+ */
 export function normalizeExhaustionRulesSetting (value) {
-	if (value === "standard") return "2014";
+	if (value === "standard" || value === "classic") return "2014";
 	return EXHAUSTION_RULE_SYSTEMS.includes(value) ? value : null;
 }
 
@@ -131,7 +160,7 @@ const SURFACES_TGTT_ADVISORY = Object.freeze({
 	quickBuild: "planned",
 	respec: "planned",
 	contentFilter: "planned",
-	characterWrite: "planned",
+	characterWrite: "implemented",
 	hubAdmin: "implemented",
 });
 
@@ -142,7 +171,7 @@ const SURFACES_TGTT_MASTER = Object.freeze({
 	quickBuild: "implemented",
 	respec: "implemented",
 	contentFilter: "implemented",
-	characterWrite: "planned",
+	characterWrite: "implemented",
 	hubAdmin: "implemented",
 });
 
@@ -274,7 +303,7 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		applicability: {editions: ["2014", "2024"], scope: "campaign"},
 		title: "Exhaustion system",
 		summary: "Choose the exhaustion model shown by campaign character tools.",
-		details: "This setting projects to the existing Character Sheet exhaustion setting. It does not validate character writes on the server.",
+		details: "This setting projects to the existing Character Sheet exhaustion setting. Campaign character writes that change it or the exhaustion level must name the active policy identity; the server does not range-check the level, which every surface clamps to this system's maximum.",
 		lifecycle: "implemented_advisory",
 		supportLabel: "Advisory",
 		isSelectable: true,
@@ -360,7 +389,7 @@ export const CAMPAIGN_RULES_CATALOG = Object.freeze([
 		applicability: {editions: ["2014", "2024"], scope: "campaign"},
 		title: "Linguistics bonus",
 		summary: "Use the established Thelemar Linguistics bonus setting.",
-		details: "The Character Sheet already reads this setting, and Hub peer projections derive Linguistics under the campaign value. Server-side character enforcement is not included.",
+		details: "The Character Sheet already reads this setting, and Hub peer projections derive Linguistics under the campaign value. Campaign character writes that change it, languages, or the rule-created Linguistics skill must name the active policy identity.",
 		lifecycle: "implemented_advisory",
 		supportLabel: "Advisory",
 		isSelectable: true,

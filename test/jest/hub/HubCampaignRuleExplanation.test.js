@@ -73,7 +73,7 @@ describe("campaign rule configured vs effective explanations", () => {
 		}
 	});
 
-	it("preserves legacy ungated Thelemar exhaustion and explains it instead of changing live play", () => {
+	it("keeps legacy Thelemar exhaustion in the overlay but explains it as inert, with 2024 in effect, while TGTT is off", () => {
 		const rulesVersion = legacyVersion({
 			enableTgtt: false,
 			exhaustionRules: "thelemar",
@@ -93,10 +93,10 @@ describe("campaign rule configured vs effective explanations", () => {
 		expect(rows.exhaustionRules).toMatchObject({
 			ruleId: "rules.exhaustion.system",
 			configured: "thelemar",
-			effective: "thelemar",
-			state: "legacyUngated",
+			effective: "2024",
+			state: "inert",
 		});
-		expect(rows.exhaustionRules.reason).toMatch(/Thelemar \(TGTT\) rules are off/);
+		expect(rows.exhaustionRules.reason).toMatch(/Thelemar \(TGTT\) rules are off.*2024 exhaustion applies/);
 		expect(rows.thelemar_jumping).toMatchObject({configured: true, effective: false, state: "inert"});
 		expect(rows.thelemar_criticalRolls).toMatchObject({configured: false, effective: false, state: "applied"});
 		expect(rows.enableTgtt).toMatchObject({configured: false, effective: false, state: "applied", reason: null});

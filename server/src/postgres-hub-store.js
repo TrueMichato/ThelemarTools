@@ -66,7 +66,9 @@ import {
 	pGetCampaignContentEnforcement,
 } from "./campaign-content-policy.js";
 import {
+	assertCampaignRuleGovernedWriteFence,
 	assertCampaignRuleWriteFence,
+	getCampaignRuleGovernedChanges,
 	prepareCampaignTransitionData,
 } from "./campaign-rule-authority.js";
 import {HUB_REQUIRED_MIGRATION_VERSION} from "./migration-version.js";
@@ -4129,7 +4131,7 @@ export class PostgresHubStore {
 			// otherwise changes, so its absence identifies a writer that predates carry
 			// authority. An allowlist of "carry-relevant paths" could never be complete.
 			if (patches?.length && !hasFreshCarryWrite(patches)) stripCarryAuthority(data);
-			if (character.campaignId && data.carry) {
+			if (character.campaignId && (data.carry || getCampaignRuleGovernedChanges({before: character.data, after: data}).length)) {
 				const rulesResult = await client.query(`
 					SELECT r.id, r.version, r.schema_version, r.rules
 					FROM hub.campaigns c
@@ -4138,18 +4140,22 @@ export class PostgresHubStore {
 					FOR UPDATE OF c
 				`, [character.campaignId]);
 				const row = rulesResult.rows[0];
-				assertCampaignRuleWriteFence({
-					rulesVersion: row?.id
-						? {
-							id: row.id,
-							version: Number(row.version),
-							schemaVersion: Number(row.schema_version),
-							rules: row.rules,
-						}
-						: null,
-					data,
-					protocolVersion,
-				});
+				const rulesVersion = row?.id
+					? {
+						id: row.id,
+						version: Number(row.version),
+						schemaVersion: Number(row.schema_version),
+						rules: row.rules,
+					}
+					: null;
+				if (data.carry) {
+					assertCampaignRuleWriteFence({
+						rulesVersion,
+						data,
+						protocolVersion,
+					});
+				}
+				assertCampaignRuleGovernedWriteFence({rulesVersion, before: character.data, after: data, rulesVersionId, protocolVersion});
 			}
 			validateCloudCharacterData(data);
 			if (character.campaignId) {

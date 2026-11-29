@@ -1,7 +1,15 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
+import {getTgttSubruleSetting, isTgttMasterEnabled, isTgttSubruleEffective} from "../../hub/hub-campaign-rules.js";
 import {getCarryProfile, getCarryStatus} from "../../hub/hub-carry-contract.js";
 import {computeJumpDistances, formatJumpBreakdown} from "../../rules/rules-jumping.js";
 import {countLinguisticsLanguages, isLinguisticsRuleEffective} from "../../rules/rules-linguistics.js";
+import {
+	clampExhaustionLevel,
+	getExhaustionD20Penalty,
+	getExhaustionDcPenalty,
+	getExhaustionMaxLevel,
+	getExhaustionSpeedPenalty,
+} from "../../rules/rules-exhaustion.js";
 
 export class PartyTrackerCharacter {
 	constructor (data, settings) {
@@ -98,12 +106,12 @@ export class PartyTrackerCharacter {
 	 * @returns {object} A frozen carry profile.
 	 */
 	getCarryProfile () {
-		const isThelemar = !!(this._settings?.enableTgtt && this._settings?.thelemar_carryWeight);
+		const isThelemar = isTgttSubruleEffective(this._settings, "thelemar_carryWeight", {isMissingMasterOn: true});
 		const strengthScore = this._data.abilities?.str ?? 10;
 		return getCarryProfile({
 			rule: isThelemar ? "thelemar" : "standard",
 			thresholdRuleId: isThelemar
-				? (this._settings?.thelemar_encumbranceTiers === false ? "capacity-only" : "thelemar-proportional")
+				? (getTgttSubruleSetting(this._settings, "thelemar_encumbranceTiers") ? "thelemar-proportional" : "capacity-only")
 				: "phb-variant",
 			sourceValue: isThelemar ? this.getPassiveScore("might") : strengthScore,
 			// The PHB variant tiers key off the Strength SCORE even under the Thelemar
@@ -182,7 +190,7 @@ export class PartyTrackerCharacter {
 	 * tracker displays (overrides and flat bonuses included).
 	 */
 	getJumpDistances () {
-		const isThelemar = !!(this._settings?.enableTgtt && this._settings?.thelemar_jumping);
+		const isThelemar = isTgttSubruleEffective(this._settings, "thelemar_jumping", {isMissingMasterOn: true});
 		return computeJumpDistances({
 			isThelemar,
 			strScore: this._data.abilities?.str ?? 10,
@@ -192,7 +200,7 @@ export class PartyTrackerCharacter {
 	}
 
 	getCombatMethodDc () {
-		if (!this._settings?.enableTgtt) return null;
+		if (!isTgttMasterEnabled(this._settings, {isMissingMasterOn: true})) return null;
 		if (this._data.overrides?.combatMethodDc != null) return this._data.overrides.combatMethodDc;
 		const strMod = this.getAbilityMod("str");
 		const dexMod = this.getAbilityMod("dex");
@@ -200,37 +208,37 @@ export class PartyTrackerCharacter {
 	}
 
 	getStaminaMax () {
-		if (!this._settings?.enableTgtt) return 0;
+		if (!isTgttMasterEnabled(this._settings, {isMissingMasterOn: true})) return 0;
 		return 2 * this.getProficiencyBonus();
 	}
 
+	// Exhaustion semantics come from js/rules/rules-exhaustion.js (shared with the Sheet and the
+	// Hub projection). The module returns magnitudes; the Party Tracker's getters are signed
+	// modifiers. A stored level above the effective cap is kept and read as the cap.
+
+	/** Signed modifier to d20 Tests: 2024 −2/level, Thelemar −1/level, 2014 0. */
 	getExhaustionD20Penalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "thelemar" || rules === "2024") return -level;
-		return 0;
+		return -getExhaustionD20Penalty(this._data.exhaustionLevel, this._settings) || 0;
 	}
 
+	/** Signed modifier to the character's own save DCs: Thelemar −1/level, otherwise 0. */
 	getExhaustionDcPenalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "thelemar") return -level;
-		return 0;
+		return -getExhaustionDcPenalty(this._data.exhaustionLevel, this._settings) || 0;
 	}
 
+	/** Signed Speed modifier in feet: 2024 −5/level, otherwise 0. */
 	getExhaustionSpeedPenalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "2024") return -5 * level;
-		return 0;
+		return -getExhaustionSpeedPenalty(this._data.exhaustionLevel, this._settings) || 0;
 	}
 
+	/** Exhaustion level at which the character dies: 10 for effective Thelemar, otherwise 6. */
 	getMaxExhaustion () {
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		return rules === "thelemar" ? 10 : 6;
+		return getExhaustionMaxLevel(this._settings);
+	}
+
+	/** Store an exhaustion level clamped to the effective rules (non-numeric → 0, truncated). */
+	setExhaustionLevel (level) {
+		this._data.exhaustionLevel = clampExhaustionLevel(level, this._settings);
 	}
 
 	/* -------------------------------------------- */
@@ -438,7 +446,7 @@ export class PartyTrackerCharacter {
 		const maxExh = this.getMaxExhaustion();
 		const iptExhaustion = ee`<input class="ve-form-control ve-input-xs ve-text-center" style="width: 40px;" type="number" min="0" max="${maxExh}" value="${this._data.exhaustionLevel}" aria-label="Exhaustion level">`
 			.onn("change", (e) => {
-				this._data.exhaustionLevel = Math.max(0, Math.min(maxExh, Number(e.target.value) || 0));
+				this.setExhaustionLevel(e.target.value);
 				this._renderExpandedForm();
 				this._doUpdate();
 			});
@@ -1053,7 +1061,7 @@ export class PartyTrackerCharacter {
 		if (!ents?.length) return null;
 		if (ents.length === 1) return ents[0];
 
-		const useTgtt = this._settings?.enableTgtt;
+		const useTgtt = isTgttMasterEnabled(this._settings, {isMissingMasterOn: true});
 		let best = ents[0];
 		let bestPri = -1;
 		for (const ent of ents) {

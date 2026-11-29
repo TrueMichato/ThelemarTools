@@ -12,6 +12,7 @@
  * - Batch spell selection
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {isTgttMasterEnabled} from "../hub/hub-campaign-rules.js";
 
 class CharacterSheetQuickBuild {
 	constructor (page) {
@@ -1832,7 +1833,7 @@ class CharacterSheetQuickBuild {
 				const allOptFeaturesRaw = this._page.filterByAllowedSources(this._page.getOptionalFeatures() || []);
 				const settings = this._state.getSettings() || {};
 				const showAll = settings.showAllOptFeatureVersions || false;
-				const enableTgtt = !!settings.enableTgtt;
+				const enableTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 				const dedupedOptFeatures = CharacterSheetClassUtils.deduplicateOptFeaturesByEdition(allOptFeaturesRaw, {showAll});
 				const allOptFeatures = CharacterSheetClassUtils.filterOptFeaturesForTgttMetamagic(dedupedOptFeatures, {enableTgtt});
 				const alreadyKnown = this._state.getFeatures().filter(f => f.featureType === "Optional Feature");
@@ -2709,7 +2710,7 @@ class CharacterSheetQuickBuild {
 
 		const settings = this._state.getSettings() || {};
 		const showAll = settings.showAllOptFeatureVersions || false;
-		const enableTgtt = !!settings.enableTgtt;
+		const enableTgtt = isTgttMasterEnabled(settings, {isMissingMasterOn: true});
 		const classSource = gain?.classSource || gain?.classData?.source || null;
 		const progressionSource = gain.subclassSource
 			|| this._classAllocations.find(alloc => alloc.className === gain.className && (!classSource || alloc.classSource === classSource))?.subclass?.source

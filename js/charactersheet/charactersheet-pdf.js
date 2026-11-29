@@ -232,8 +232,8 @@ class CharacterSheetPdf {
 
 		// Exhaustion
 		const exhaustion = this._state.getExhaustion();
-		const exhaustionRules = this._state.getExhaustionRules?.() || "classic";
-		const maxExhaustion = exhaustionRules === "thelemar" ? 10 : 6;
+		const exhaustionRules = this._state.getExhaustionRules();
+		const maxExhaustion = this._state.getMaxExhaustion();
 
 		return `<div class="pdf-section">
 			<h3 class="pdf-section__title">Combat</h3>
