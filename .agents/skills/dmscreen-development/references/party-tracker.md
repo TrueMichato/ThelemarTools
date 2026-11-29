@@ -90,6 +90,9 @@ TGTT:       max(50, 50 + 25 × getSkillBonusRaw("might"))
 Override:   overrides.carryCapacity
 ```
 
+TGTT applies when `isTgttSubruleEffective(settings, "thelemar_carryWeight", {isMissingMasterOn: true})`; the house tiers
+when `getTgttSubruleSetting(settings, "thelemar_encumbranceTiers")` (missing = on). See the TGTT gate rules in `SKILL.md`.
+
 ### Jump Distances
 
 Shared with the Character Sheet + PDF: `getJumpDistances()` → `computeJumpDistances()` in `js/rules/rules-jumping.js`. Don't re-implement the formula locally.
@@ -98,7 +101,7 @@ Shared with the Character Sheet + PDF: `getJumpDistances()` → `computeJumpDist
 Standard:
   longRunning  = STR score       highRunning  = max(0, 3 + strMod)
 
-TGTT (enableTgtt && thelemar_jumping):
+TGTT (isTgttSubruleEffective(settings, "thelemar_jumping", {isMissingMasterOn: true})):
   ath = getSkillBonus("athletics")   // displayed bonus incl. skill bonuses/overrides
   longRunning  = 8 + ath         highRunning  = max(0, 2 + floor(ath / 2))
 

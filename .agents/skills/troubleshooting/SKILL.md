@@ -102,7 +102,7 @@ Open [common-errors.md](./references/common-errors.md) and navigate to the speci
 - **Three parallel progression modules** — Builder, LevelUp, QuickBuild share logic. A bug in one likely exists in all three.
 - **`additionalProperties: false` in all schemas** — One unknown field = validation failure. Check schema before adding properties.
 - **Save/load needs backward-compatible defaults** — New state fields must have defaults in `loadFromJson()` or old saves crash.
-- **TGTT homebrew is gated by settings** — Always check `settings.enableTgtt` and `classSource === "TGTT"` before applying TGTT mechanics.
+- **TGTT homebrew is gated by settings** — Gate through the shared `isTgttMasterEnabled` / `isTgttSubruleEffective` helpers (`isMissingMasterOn: true`, never a direct `settings.enableTgtt` read) and check `classSource === "TGTT"` before applying TGTT mechanics.
 - **Import order matters in tests** — Dependencies must be imported BEFORE the module under test. Modules assign to `globalThis`.
 - **`"entries"` not `"entry"`** — Most common typo in data files. The entry type is always plural.
 - **Array to renderer is deferred** — Error thrown via `setTimeout`, won't crash immediately but console shows it. Always wrap arrays in `{type: "entries", entries: [...]}`.

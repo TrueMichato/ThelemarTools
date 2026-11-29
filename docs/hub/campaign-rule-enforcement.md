@@ -58,8 +58,13 @@ clients keep validating the closed decision. On top of them:
   - the effective value, from the same overlay the surfaces apply;
   - a state: `applied`, or `inert` for a TGTT subrule with the master off and for a configured Thelemar exhaustion
     system with the master off, whose effective value is `2024` (D4; ADR 0015, D4 addendum).
-- `isTgttSubruleEffective` and `normalizeExhaustionRulesSetting` in `hub-campaign-rules.js` are the shared gate
-  and exhaustion-value helpers.
+- `isTgttMasterEnabled`, `isTgttSubruleEffective`, `getTgttSubruleSetting` and `normalizeExhaustionRulesSetting`
+  in `hub-campaign-rules.js` are the shared gate and exhaustion-value helpers. Every surface (Sheet, Party
+  Tracker, explanation) calls them with `isMissingMasterOn: true`: a missing TGTT master counts as on, and a
+  missing sub-rule key takes its entry in the frozen `TGTT_SUBRULE_MISSING_DEFAULTS` (encumbrance tiers on;
+  carry, jumping, Linguistics and critical rolls off). Campaign overlays always carry explicit values, so these
+  defaults matter only for personal settings (D0-F4; see the
+  [gating table](campaign-rule-surface-matrix.md#tgtt-gating-per-surface)).
 - The Party Tracker makes every governed control read-only whenever a campaign overlay is installed, and explains
   configured vs effective values.
 - When a campaign has a rules version but no usable overlay, the DM Screen now fails closed and explicit ("campaign

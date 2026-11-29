@@ -601,9 +601,9 @@ window.addEventListener("pagehide", () => this._autoSave());
 
 **Symptom**: TGTT homebrew features appear when they shouldn't (or don't appear when they should).
 
-**Root Cause**: TGTT is gated by `settings.enableTgtt` and sub-toggles (`thelemar_carryWeight`, `thelemar_linguistics`, etc.). Journey Tracker is system-neutral — no TGTT references.
+**Root Cause**: TGTT is gated by the `settings.enableTgtt` master and sub-toggles (`thelemar_carryWeight`, `thelemar_linguisticsBonus`, etc.). A local truthy read (`settings.enableTgtt && …`) treats a missing key as off while other surfaces treat it as on, so surfaces disagree. Journey Tracker is system-neutral — no TGTT references.
 
-**Fix**: Check `settings.enableTgtt` before rendering any TGTT-specific UI. Journey Tracker should never reference TGTT.
+**Fix**: Gate through the shared helpers in `js/hub/hub-campaign-rules.js` with `{isMissingMasterOn: true}` — `isTgttMasterEnabled`, `isTgttSubruleEffective`, `getTgttSubruleSetting` (on the Sheet, `state.isTgttMasterEnabled()` / `state.isTgttSubruleEffective(key)`). A missing master is on; a missing sub-key takes `TGTT_SUBRULE_MISSING_DEFAULTS`. `test/jest/rules/TgttGateParity.test.js` fails on direct reads. Journey Tracker should never reference TGTT.
 
 ---
 
@@ -903,7 +903,7 @@ UX bonus pattern: buttons, not a dropdown, for short option lists ("Pay 50gp ✓
 | Schema validation fails | `additionalProperties: false` — check for unknown fields |
 | Item price wrong | Value is in copper pieces (divide by 100 for gp) |
 | Modifier too high | Double-counting audit — `baseMod` already includes custom mods |
-| TGTT feature leaking | Check `classSource === "TGTT"` and `settings.enableTgtt` |
+| TGTT feature leaking | Check `classSource === "TGTT"` and the shared `isTgttMasterEnabled` / `isTgttSubruleEffective` gate |
 | `Unhandled tag` error | Check tag name spelling — see valid tags in `js/render.js` |
 | Hover link "Failed to load" | Entity not found or not pre-cached — check source + name |
 | Dice expression error | Validate format: `NdN+N`, integers only for count/faces |

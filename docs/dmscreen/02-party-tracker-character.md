@@ -172,7 +172,7 @@ computed as a Medium one's and disagreed with their own Character Sheet; `size` 
 | Rule Set | Long Running | High Running |
 |----------|-------------|-------------|
 | Standard 5e | `STR score` ft | `max(0, 3 + STR mod)` ft |
-| TGTT (`enableTgtt && thelemar_jumping`) | `8 + athleticsMod` ft | `max(0, 2 + floor(athleticsMod / 2))` ft |
+| TGTT (`isTgttSubruleEffective(settings, "thelemar_jumping", {isMissingMasterOn: true})`) | `8 + athleticsMod` ft | `max(0, 2 + floor(athleticsMod / 2))` ft |
 
 Standing = `floor(running / 2)`, taken from the **clamped** high value, so high jumps never go below 0 ft. `athleticsMod` = `getSkillBonus("athletics")` — the Athletics bonus the row displays (proficiency, `bonuses.skills`, `overrides.skillBonuses`). The Party Tracker has no jump-multiplier, Stalker's Prowess or gemstone data, so it passes none; its numbers therefore equal the Sheet's for a character without those features (proven by `test/jest/dmscreen/JumpingCrossSurfaceParity.test.js`). The row and derived-bar tooltips show `formatJumpBreakdown()` text, e.g. `Long Jump (Thelemar): 8 + Athletics (+5) = 13 ft. running, 6 ft. standing (half)`.
 
@@ -180,7 +180,7 @@ Standing = `floor(running / 2)`, taken from the **clamped** high value, so high 
 
 ```javascript
 getCombatMethodDc()
-  if !enableTgtt → return null
+  if !isTgttMasterEnabled(settings, {isMissingMasterOn: true}) → return null
   if overrides.combatMethodDc != null → return override
   return 8 + proficiencyBonus + max(strMod, dexMod) + exhaustionDcPenalty
 ```

@@ -126,6 +126,8 @@ Settings are accessed via the gear icon button, which opens a positioned dropdow
 
 TGTT sub-toggles are only visible when the master `enableTgtt` toggle is on. Changing any setting triggers `_refreshAll()` which re-renders the entire panel.
 
+The Defaults column is what a **new workspace** writes (`deserializeSettings`). Every gate — carry, encumbrance tiers, jumping, Linguistics, critical rolls, exhaustion, combat-method DC, stamina, TGTT skills, the DC calculator's "Vs Combat DC" option and the settings-modal checkboxes — goes through the shared helpers in `js/hub/hub-campaign-rules.js` (`isTgttMasterEnabled` / `isTgttSubruleEffective` / `getTgttSubruleSetting` with `isMissingMasterOn: true`), the same helpers the Character Sheet uses. So a settings object that *lacks* a key plays exactly as on the Sheet: a missing master counts as on, and a missing sub-rule key takes its `TGTT_SUBRULE_MISSING_DEFAULTS` entry (encumbrance tiers on; carry, jumping, Linguistics and critical rolls off). Saved workspaces always deserialize explicit values, so they play as before. Never read `settings.enableTgtt` or a `thelemar_*` key directly; `test/jest/rules/TgttGateParity.test.js` checks the parity and scans for direct reads.
+
 ### Settings Serialization
 
 ```javascript

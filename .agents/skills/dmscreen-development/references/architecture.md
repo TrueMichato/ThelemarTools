@@ -41,8 +41,9 @@ getSaveableState() → {
 
 Full settings:
 ```javascript
-{ enableTgtt, thelemar_carryWeight, thelemar_jumping,
+{ enableTgtt, thelemar_carryWeight, thelemar_encumbranceTiers, thelemar_jumping,
   thelemar_linguisticsBonus, thelemar_criticalRolls, exhaustionRules }
+// Read them only through the hub-campaign-rules.js TGTT gate helpers (isMissingMasterOn: true).
 ```
 
 ## Journey Tracker State

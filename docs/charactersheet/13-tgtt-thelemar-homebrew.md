@@ -90,7 +90,11 @@ settings: {
 }
 ```
 
-The carry, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, which wraps the shared `isTgttSubruleEffective()` helper in `js/hub/hub-campaign-rules.js`. A missing master counts as on. A missing sub-toggle counts as off; older saves are not backfilled. Encumbrance tiers are opt-out, so only an explicit `false` turns them off.
+The carry, encumbrance-tier, jumping, Linguistics and critical-roll rules apply only when both the `enableTgtt` master and the sub-toggle are on. Check this with `state.isTgttSubruleEffective(key)`, and the master alone with `state.isTgttMasterEnabled()`; both wrap the shared helpers in `js/hub/hub-campaign-rules.js`. Code that has only a settings object (builder, level-up, quick build, class utils) calls `isTgttMasterEnabled(settings, {isMissingMasterOn: true})` directly. Never read `settings.enableTgtt` or a `thelemar_*` sub-rule key directly: `test/jest/rules/TgttGateParity.test.js` scans for it, and the Party Tracker uses the same helpers, so both surfaces agree.
+
+- A missing master (`undefined`/`null`) counts as on (and `loadFromJson` backfills `true`).
+- A missing sub-toggle takes its entry in the frozen `TGTT_SUBRULE_MISSING_DEFAULTS`: encumbrance tiers **on** (opt-out; only an explicit `false` turns them off), carry, jumping, Linguistics and critical rolls **off**. Older saves are not backfilled, and the settings modal and play-mode drawer show these values through `getSheetRuleSettingsModel()`. New characters write every key as `true`, so the table matters only for saves that lack a key.
+- `thelemar_asiFeat`, `thelemar_itemUtilization` and `thelemar_spellRarity` are content options read directly and are not gated by the master.
 
 ### Linguistics bonus
 
