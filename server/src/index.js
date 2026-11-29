@@ -88,6 +88,7 @@ const app = await createHubApp({
 		isPartyStashSelfServiceWithdrawEnabled: process.env.HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED === "true",
 		isAccountEntitlementsEnabled,
 		isAccountIdentityLinkingEnabled: process.env.HUB_ACCOUNT_IDENTITY_LINKING_ENABLED === "true",
+		isDmTypedActionsEnabled: process.env.HUB_DM_TYPED_ACTIONS_ENABLED === "true",
 		identityRetentionRequiredProviders,
 		operatorAccountIds,
 		isOperatorReconciliationComplete: true,

@@ -60,6 +60,7 @@ import {
 	normalizeIdentityRetentionRequiredProviders,
 } from "./account-identities.js";
 import {
+	HUB_CAPABILITY_DM_TYPED_ACTIONS,
 	HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH,
 	HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
 	HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW,
@@ -67,7 +68,16 @@ import {
 	HUB_PROTOCOL_6_VERSION,
 	HUB_PROTOCOL_VERSION,
 } from "../../js/hub/hub-capabilities.js";
-import {isProtocol7OperationEvent, isProtocol7OperationKind, SEMANTIC_MODIFIER_TYPES, SEMANTIC_TEMP_HP_GRANT_MAX} from "../../js/hub/hub-semantic-operations.js";
+import {
+	isProtocol7OperationEvent,
+	isProtocol7OperationKind,
+	normalizeSemanticOperation,
+	SEMANTIC_COUNTER_HIT_DICE,
+	SEMANTIC_COUNTER_OPERATION_KINDS,
+	SEMANTIC_MODIFIER_TYPES,
+	SEMANTIC_TEMP_HP_GRANT_MAX,
+} from "../../js/hub/hub-semantic-operations.js";
+import {COUNTER_RESOURCE_BINDING_KINDS} from "../../js/hub/hub-source-costs.js";
 import {EFFECT_GROUP_KINDS, EFFECT_GROUP_MECHANICS_VERSION, getEffectGroupCapability} from "../../js/hub/hub-effect-groups.js";
 import crypto from "node:crypto";
 
@@ -221,6 +231,7 @@ function validateConfig (config) {
 		isInviteAccountAdmissionEnabled: false,
 		isAccountEntitlementsEnabled: false,
 		isAccountIdentityLinkingEnabled: false,
+		isDmTypedActionsEnabled: false,
 		identityRetentionRequiredProviders: ["github"],
 		operatorAccountIds: [],
 		isSecure: new URL(appOrigin).protocol === "https:",
@@ -234,6 +245,7 @@ function validateConfig (config) {
 	// ADR 0021 self-service withdrawals are a campaign-policy rule, so support requires the policy surface too.
 	normalized.isPartyStashSelfServiceWithdrawEnabled = normalized.isCampaignRulesPolicyEnabled === true
 		&& normalized.isPartyStashSelfServiceWithdrawEnabled === true;
+	normalized.isDmTypedActionsEnabled = normalized.isDmTypedActionsEnabled === true;
 	normalized.operatorAccountIds = parseOperatorAccountIds(normalized.operatorAccountIds);
 	normalized.identityRetentionRequiredProviders = normalizeIdentityRetentionRequiredProviders(
 		normalized.identityRetentionRequiredProviders,
@@ -274,6 +286,38 @@ function getSafeInviteReturnTo ({rawReturnTo, appOrigin}) {
 	} catch {
 		return "/hub.html";
 	}
+}
+
+/** ADR 0023 counter pack: `/actions` operation branches, admitted only while `isDmTypedActionsEnabled` is on. */
+function getCounterActionSchemas () {
+	const integer = (minimum, maximum) => ({type: "integer", minimum, maximum});
+	const branch = (kind, properties) => ({
+		properties: {
+			kind: Array.isArray(kind) ? {type: "string", enum: kind} : {type: "string", const: kind},
+			version: {type: "integer", const: 2},
+			arguments: {type: "object", required: Object.keys(properties), additionalProperties: false, properties},
+		},
+	});
+	return [
+		branch("hp.temp_set", {amount: integer(0, SEMANTIC_TEMP_HP_GRANT_MAX)}),
+		branch("inspiration.set", {value: {type: "boolean"}}),
+		branch("exhaustion.adjust", {delta: {...integer(-10, 10), not: {const: 0}}}),
+		branch(["resource.spend", "resource.restore"], {
+			binding: {
+				type: "object",
+				required: ["kind", "id"],
+				additionalProperties: false,
+				properties: {
+					kind: {type: "string", enum: COUNTER_RESOURCE_BINDING_KINDS},
+					id: {type: "string", minLength: 1, maxLength: 200},
+				},
+			},
+			amount: integer(1, 100),
+		}),
+		branch(["pact_slot.spend", "pact_slot.restore"], {amount: integer(1, 4)}),
+		branch(["hit_dice.spend", "hit_dice.restore"], {die: {type: "string", enum: SEMANTIC_COUNTER_HIT_DICE}, amount: integer(1, 20)}),
+		branch("death_save.set", {successes: integer(0, 3), failures: integer(0, 3)}),
+	];
 }
 
 export async function createHubApp ({
@@ -662,6 +706,23 @@ export async function createHubApp ({
 			if (!hasOnlyKeys(body.operation, new Set(["kind", "version", "arguments"]))) {
 				return reply.code(400).send({error: "INVALID_REQUEST"});
 			}
+			if (SEMANTIC_COUNTER_OPERATION_KINDS.includes(body.operation.kind)) {
+				// Dark until enabled: indistinguishable from an unknown kind, before any role, protocol or store check.
+				if (!config.isDmTypedActionsEnabled) return reply.code(400).send({error: "INVALID_REQUEST"});
+				// Checked on the raw body because schema validation coerces scalars (`"true"`, `"5"`) before the handler.
+				if (body.operation.version === 2) {
+					try {
+						normalizeSemanticOperation({
+							targetCharacterId: body.targetCharacterId,
+							kind: body.operation.kind,
+							version: 2,
+							arguments: body.operation.arguments,
+						});
+					} catch {
+						return reply.code(400).send({error: "INVALID_REQUEST"});
+					}
+				}
+			}
 			const allowedArgumentKeys = body.operation.version === 2
 				? {
 					"named_modifier.add": ["modifier"],
@@ -670,6 +731,16 @@ export async function createHubApp ({
 					"effect_group.apply": ["group", "mechanicsVersion", "choice"],
 					"effect_group.remove": ["group", "mechanicsVersion"],
 					"hp.temp_grant": ["amount"],
+					"hp.temp_set": ["amount"],
+					"inspiration.set": ["value"],
+					"exhaustion.adjust": ["delta"],
+					"resource.spend": ["binding", "amount"],
+					"resource.restore": ["binding", "amount"],
+					"pact_slot.spend": ["amount"],
+					"pact_slot.restore": ["amount"],
+					"hit_dice.spend": ["die", "amount"],
+					"hit_dice.restore": ["die", "amount"],
+					"death_save.set": ["successes", "failures"],
 				}[body.operation.kind] || []
 				: ["amount", "condition", "level"];
 			if (!hasOnlyKeys(body.operation.arguments, new Set(allowedArgumentKeys))) {
@@ -709,6 +780,11 @@ export async function createHubApp ({
 				body.operation.version === 2
 				&& body.operation.arguments.choice != null
 				&& !hasOnlyKeys(body.operation.arguments.choice, new Set(["castLevel"]))
+			) return reply.code(400).send({error: "INVALID_REQUEST"});
+			if (
+				body.operation.version === 2
+				&& body.operation.arguments.binding != null
+				&& !hasOnlyKeys(body.operation.arguments.binding, new Set(["kind", "id"]))
 			) return reply.code(400).send({error: "INVALID_REQUEST"});
 		}
 	};
@@ -872,6 +948,7 @@ export async function createHubApp ({
 			...(config.isPartyStashSelfServiceWithdrawEnabled ? [HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW] : []),
 			...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 			...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
+			...(config.isDmTypedActionsEnabled ? [HUB_CAPABILITY_DM_TYPED_ACTIONS] : []),
 		],
 		authProviders: providerRegistry.getPublicMetadata(),
 		effectGroups: getEffectGroupCapability(),
@@ -1357,6 +1434,7 @@ export async function createHubApp ({
 				...(config.isPartyStashSelfServiceWithdrawEnabled ? [HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW] : []),
 				...(config.isAccountEntitlementsEnabled ? [ACCOUNT_ENTITLEMENTS_CAPABILITY] : []),
 				...(config.isAccountIdentityLinkingEnabled ? [ACCOUNT_IDENTITY_LINKING_CAPABILITY] : []),
+				...(config.isDmTypedActionsEnabled ? [HUB_CAPABILITY_DM_TYPED_ACTIONS] : []),
 			],
 			itemAwardTargets: {version: HUB_ITEM_AWARD_TARGETS_VERSION, kinds: ["characters", "party_inventory"]},
 		};
@@ -2316,6 +2394,7 @@ export async function createHubApp ({
 									"spell_slot.spend", "spell_slot.restore",
 									"named_modifier.add", "named_modifier.update", "named_modifier.remove",
 									"effect_group.apply", "effect_group.remove", "hp.temp_grant",
+									...SEMANTIC_COUNTER_OPERATION_KINDS,
 								],
 							},
 							version: {type: "integer", enum: [1, 2]},
@@ -2440,6 +2519,7 @@ export async function createHubApp ({
 									},
 								},
 							},
+							...getCounterActionSchemas(),
 							{
 								properties: {
 									kind: {type: "string", enum: ["effect_group.apply", "effect_group.remove"]},

@@ -34,7 +34,7 @@ const FALLBACK_B_V2 = {...FALLBACK_B, descriptorVersion: 2, sourceTemplateContra
 const FALLBACK_C = {
 	descriptorVersion: 2,
 	sourceTemplateContracts: makeFallbackCSourceTemplateContracts(),
-	namedModifierOperationKinds: [...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS],
+	namedModifierOperationKinds: [...new Set([...SEMANTIC_MODIFIER_OPERATION_KINDS, ...COUNTER_PACK_OPERATION_KINDS])],
 	rulesCatalogVersions: [1, 2],
 	legacyPeerTargetingKey: true,
 };

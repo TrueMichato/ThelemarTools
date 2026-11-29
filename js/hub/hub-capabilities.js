@@ -5,6 +5,12 @@ export const HUB_CAPABILITY_ACCOUNT_ENTITLEMENTS = "account.entitlements.v1";
 export const HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING = "account.identity_linking.v1";
 export const HUB_CAPABILITY_CAMPAIGN_RULES_POLICY = "campaign.rules_policy.v1";
 export const HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS = "character.named_modifier_actions.v2";
+/**
+ * ADR 0023 counter pack: DM/co-DM direct counter operations (`hp.temp_set` … `death_save.set`). The kinds are frozen
+ * in the protocol-7 catalog and migration 0016, but the server advertises and admits them only when an operator
+ * enables `HUB_DM_TYPED_ACTIONS_ENABLED`; without it they are refused exactly like an unknown kind.
+ */
+export const HUB_CAPABILITY_DM_TYPED_ACTIONS = "character.dm_typed_actions.v1";
 export const HUB_CAPABILITY_ITEM_AWARD_PARTY_STASH = "item_award.party_stash.v1";
 /** ADR 0021: the server supports self-service stash withdrawals; each campaign still opts in through its policy. */
 export const HUB_CAPABILITY_PARTY_STASH_SELF_SERVICE_WITHDRAW = "party_stash.self_service_withdraw.v1";

@@ -31,6 +31,13 @@ a stored row that differs from a fresh expansion fails closed. Linked members ca
 individually, and a version-1 marker removal that would orphan them is rejected. Curated spell groups (Bless,
 Shield of Faith, Aid with a closed spell level) and the DM-direct `hp.temp_grant` (integer 1–200, max-of) are
 in the same family, DM/co-DM only, and an apply that would re-derive a hand-entered maximum fails closed.
+The r18 counter-pack kinds (`hp.temp_set`, `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`,
+`pact_slot.spend/restore`, `hit_dice.spend/restore`, `death_save.set`) are also DM/co-DM-only, protocol-7 and
+frozen by exact 0016 argument checks. BFF admission is dark by default (`HUB_DM_TYPED_ACTIONS_ENABLED`): a
+counter request gets the same non-enumerating `400 INVALID_REQUEST` as an unknown kind before any role or state
+check. A missing or ambiguous resource binding and a malformed pool return one bounded `409
+OPERATION_STATE_INVALID`, without saying which predicate failed. Owner notices name only the DM's arguments,
+not binding ids or the resulting values. Spending hit dice never changes hit points.
 
 ### Owner Roll History
 

@@ -160,6 +160,11 @@ never contains `effectGroup` provenance or member contents. A disease marker is 
 and appears in peer projections exactly as a version-1 condition does. Spell groups have no marker, and a
 temporary hit-point grant writes no data marker; both are fenced from protocol-6 readers through persisted
 version-2 operation history.
+The ten r18 counter-pack kinds (`hp.temp_set`, `inspiration.set`, `exhaustion.adjust`, `resource.spend`,
+`resource.restore`, `pact_slot.spend`, `pact_slot.restore`, `hit_dice.spend`, `hit_dice.restore`,
+`death_save.set`) use the same applied event, the owner/DM/actor recipient set and the shared protocol-7 fence.
+They write no data marker. Their BFF admission stays dark until `character.dm_typed_actions.v1` is advertised,
+so in r18 such events exist only when a store is called directly.
 
 ## Snapshot/replay interaction
 

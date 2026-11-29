@@ -504,6 +504,62 @@ describe("Character Sheet Hub effect controls", () => {
 		]);
 	});
 
+	it("shows owner notices for every DM counter-pack operation without leaking hidden state", async () => {
+		const counter = (operationId, kind, args) => ({operationId, targetCharacterId: "character-1", kind, version: 2, arguments: args});
+		const operations = [
+			[counter("c-1", "hp.temp_set", {amount: 6}), true],
+			[counter("c-2", "hp.temp_set", {amount: 0}), true],
+			[counter("c-3", "hp.temp_set", {amount: 6}), false],
+			[counter("c-4", "inspiration.set", {value: true}), true],
+			[counter("c-5", "inspiration.set", {value: false}), true],
+			[counter("c-6", "inspiration.set", {value: true}), false],
+			[counter("c-7", "exhaustion.adjust", {delta: 2}), true],
+			[counter("c-8", "exhaustion.adjust", {delta: -1}), true],
+			[counter("c-9", "exhaustion.adjust", {delta: 1}), false],
+			[counter("c-10", "resource.spend", {binding: {kind: "feature_use", id: "secret-resource-id"}, amount: 2}), true],
+			[counter("c-11", "resource.restore", {binding: {kind: "item_charge", id: "secret-item-id"}, amount: 1}), true],
+			[counter("c-12", "resource.restore", {binding: {kind: "feature_use", id: "secret-resource-id"}, amount: 1}), false],
+			[counter("c-13", "pact_slot.spend", {amount: 1}), true],
+			[counter("c-14", "pact_slot.restore", {amount: 2}), true],
+			[counter("c-15", "pact_slot.restore", {amount: 1}), false],
+			[counter("c-16", "hit_dice.spend", {die: "d8", amount: 2}), true],
+			[counter("c-17", "hit_dice.restore", {die: "d10", amount: 1}), true],
+			[counter("c-18", "hit_dice.restore", {die: "d10", amount: 1}), false],
+			[counter("c-19", "death_save.set", {successes: 1, failures: 2}), true],
+			[counter("c-20", "death_save.set", {successes: 0, failures: 0}), false],
+		];
+		controller.activate({characterId: "character-1"});
+		await pFlush();
+		const messages = [];
+		for (const [operation, changed] of operations) {
+			expect(controller.onApplied({operation, changed})).toBe(true);
+			messages.push(controller._notices.get(operation.operationId)?.message);
+		}
+		expect(messages).toEqual([
+			"Temporary hit points set to 6 by the DM.",
+			"Temporary hit points cleared by the DM.",
+			"Campaign update applied; your temporary hit points were already 6.",
+			"Inspiration granted by the DM.",
+			"Inspiration removed by the DM.",
+			"Campaign update applied; your inspiration was already set.",
+			"Exhaustion increased by 2 by the DM.",
+			"Exhaustion reduced by 1 by the DM.",
+			"Campaign update applied; your exhaustion level was unchanged.",
+			"2 resource uses spent by the DM.",
+			"1 resource use restored by the DM.",
+			"Campaign update applied; that resource was already full.",
+			"1 pact slot spent by the DM.",
+			"2 pact slots restored by the DM.",
+			"Campaign update applied; your pact slots were already full.",
+			"2 d8 hit dice spent by the DM.",
+			"1 d10 hit die restored by the DM.",
+			"Campaign update applied; your d10 hit dice were already full.",
+			"Death saves set to 1 success and 2 failures by the DM.",
+			"Campaign update applied; your death saves were unchanged.",
+		]);
+		expect(messages.join("\n")).not.toMatch(/secret|res-|inv-/);
+	});
+
 	it("forwards the approval response when realtime wins so repository deduplication can prove coverage", async () => {
 		api.pListCharacterPendingActions.mockResolvedValue([makeAction()]);
 		const response = makeDeferred();

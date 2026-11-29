@@ -459,6 +459,18 @@ DMs/co-DMs grant temporary hit points with
 `{"kind":"hp.temp_grant","version":2,"arguments":{"amount":8}}`, `amount` an integer from 1 through 200.
 Temporary hit points do not stack: the pool becomes the larger of the current pool and `amount`, and a grant
 that is not larger returns `changed:false`.
+The r18 counter pack is frozen in the catalog and migration 0016 but **dark**: unless the server runs with
+`HUB_DM_TYPED_ACTIONS_ENABLED=true`, which advertises `character.dm_typed_actions.v1`, every counter kind returns
+the same `400 INVALID_REQUEST` as an unknown kind, and nothing is written. When the option is enabled, DMs/co-DMs
+submit direct version-2 `hp.temp_set {amount 0–200}` (an exact set; `0` clears), `inspiration.set {value}`,
+`exhaustion.adjust {delta −10–10, non-zero}` (clamped to the document's exhaustion cap),
+`resource.spend`/`resource.restore {binding: {kind: "feature_use"|"item_charge", id}, amount 1–100}`,
+`pact_slot.spend`/`pact_slot.restore {amount 1–4}`, `hit_dice.spend`/`hit_dice.restore {die
+"d6"|"d8"|"d10"|"d12", amount 1–20}` (a counter only; spending never heals) and `death_save.set {successes 0–3,
+failures 0–3}`. An insufficient spend returns `409 RESOURCE_INSUFFICIENT`, and a restore clamps to the maximum.
+A missing or ambiguous binding, or a malformed pool, returns a bounded `409 OPERATION_STATE_INVALID`.
+Argument types are checked strictly against the raw body, so numeric or boolean strings are rejected. See ADR
+0023 "Counter pack (r18)".
 Update/remove can address only manual modifiers, never feature- or item-sourced grants. Conditional descriptions
 remain opt-in for each roll; duration remains display metadata and does not create a timer. Existing stacking
 and calculation behavior is preserved. Capability absence disables these controls on older servers.

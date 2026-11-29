@@ -194,7 +194,8 @@ function findInventoryEntry ({data, component}) {
 		: [];
 	if (matches.length !== 1) failUnavailable();
 	const [entry] = matches;
-	if (!isSameContentRef(getContentRef(entry.item, entry), component.itemRef)) failUnavailable();
+	// Source-cost components always carry an item reference; DM counter bindings identify the entry alone.
+	if (component.itemRef && !isSameContentRef(getContentRef(entry.item, entry), component.itemRef)) failUnavailable();
 	return entry;
 }
 
@@ -213,10 +214,13 @@ function getFeatureResourceBinding ({data, component}) {
 	if (featureMatches.length !== 1) failUnavailable();
 	const [feature] = featureMatches;
 
-	const content = resource.featureRef || resource.feature || feature;
-	if (!isSameContentRef(getContentRef(content, resource), component.featureRef)) failUnavailable();
-	const featureContentRef = getContentRef(feature);
-	if (featureContentRef.uid && !isSameContentRef(featureContentRef, component.featureRef)) failUnavailable();
+	// Source-cost components always carry a feature reference; DM counter bindings identify the resource alone.
+	if (component.featureRef) {
+		const content = resource.featureRef || resource.feature || feature;
+		if (!isSameContentRef(getContentRef(content, resource), component.featureRef)) failUnavailable();
+		const featureContentRef = getContentRef(feature);
+		if (featureContentRef.uid && !isSameContentRef(featureContentRef, component.featureRef)) failUnavailable();
+	}
 
 	const innateSpellMatches = (Array.isArray(data?.spellcasting?.innateSpells) ? data.spellcasting.innateSpells : [])
 		.filter(spell => resource.linkedInnateSpellId != null
@@ -437,4 +441,55 @@ export function applySourceCost ({data, sourceCost}) {
 		changed: JSON.stringify(out) !== JSON.stringify(data),
 		footprint: resolved.footprint,
 	};
+}
+
+/*
+ * DM counter bindings (ADR 0023, r18 counter pack). A `resource.spend`/`resource.restore` operation names one
+ * existing pool by the same identity source costs use — `feature_use:<resourceId>` or
+ * `item_charge:<inventoryEntryId>` — and reuses the same lookup, ambiguity and mirror checks. Failures keep the
+ * source-cost codes; the semantic-operation layer maps them onto its own bounded, non-enumerating codes.
+ */
+export const COUNTER_RESOURCE_BINDING_KINDS = Object.freeze(["feature_use", "item_charge"]);
+
+function getCounterComponent (binding) {
+	return binding.kind === "feature_use"
+		? {kind: "feature_use", resourceId: binding.id}
+		: {kind: "item_charge", inventoryEntryId: binding.id};
+}
+
+export function normalizeCounterResourceBinding (binding) {
+	assertExactKeys(binding, ["kind", "id"]);
+	if (!COUNTER_RESOURCE_BINDING_KINDS.includes(binding.kind) || !Object.hasOwn(binding, "id")) failUnsupported();
+	return {kind: binding.kind, id: normalizeResourceId(binding.id)};
+}
+
+function getCounterResourcePool ({data, binding}) {
+	const component = getCounterComponent(normalizeCounterResourceBinding(binding));
+	if (component.kind === "feature_use") {
+		const featureBinding = getFeatureResourceBinding({data, component});
+		return {pool: assertFeatureResourceMirrors(featureBinding), featureBinding};
+	}
+	const entry = findInventoryEntry({data, component});
+	const max = entry.item?.charges;
+	return {pool: getIntegralPool({current: entry.item?.chargesCurrent ?? max, max}), entry};
+}
+
+export function resolveCounterResource ({data, binding}) {
+	const {pool} = getCounterResourcePool({data, binding});
+	return {current: pool.current, max: pool.max};
+}
+
+/** Writes `current` into a resolved pool in place, keeping every feature-use mirror in step. */
+export function setCounterResourceCurrent ({data, binding, current}) {
+	const {pool, featureBinding, entry} = getCounterResourcePool({data, binding});
+	if (!Number.isSafeInteger(current) || current < 0 || current > pool.max) failUnavailable();
+	if (featureBinding) {
+		const {resource, feature, innateSpell} = featureBinding;
+		resource.current = current;
+		feature.uses.current = current;
+		if (innateSpell) innateSpell.uses.current = current;
+	} else {
+		entry.item.chargesCurrent = current;
+	}
+	return data;
 }

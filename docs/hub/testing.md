@@ -997,7 +997,21 @@ linked members, narrowing the protocol-7 predicate back to `named_modifier.*`, a
 on a fresh write or an exact-command replay of an effect group. The spell and temporary hit-point slice adds
 seven more: stacking temporary hit points instead of keeping the larger pool, dropping the 200 upper bound,
 admitting a direct player grant, exempting `hp.temp_grant` from the protocol-7 predicate, accepting Aid below
-spell level 2, not raising current hit points with Aid, and skipping the derived-maximum-HP guard.
+spell level 2, not raising current hit points with Aid, and skipping the derived-maximum-HP guard. The r18
+counter pack adds fourteen more:
+
+- a hit-dice spend that heals, on both the applier and the Sheet rebase;
+- a removed exhaustion clamp, and an ignored Thelemar cap;
+- a removed insufficient-spend guard, and an unclamped restore;
+- a `hp.temp_set` that keeps the larger pool;
+- a dropped death-save failure tally;
+- a counter kind exempted from the protocol-7 predicate;
+- a skipped feature-resource mirror;
+- a bypassed dark admission gate, and a capability advertised while dark;
+- a skipped raw-body type check;
+- an admitted direct player counter.
+
+The Memory suite `HubCounterPackOperations.test.js` covers normalizer boundaries, applier semantics, the dark gate, flag-on admission per family, notices and fences. `HubCounterPackOperationsPostgres.test.js` covers the parity of the response, audit, event, outbox, receipt and revision, and the 0016 CHECK. `HubCounterPackReconciliation.test.js` covers the Sheet rebase and the unknown-kind fail-closed result.
 
 Wave A3 server authority is covered by `HubMultiTargetOperations.test.js`,
 `HubMultiTargetOperationsPostgres.test.js`, migration/role/rollback suites, route/WebSocket protocol tests, and
