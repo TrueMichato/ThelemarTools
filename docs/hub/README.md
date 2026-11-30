@@ -13,7 +13,7 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 > **Integration branch (not deployed):** GD-FIND-010 disease markers, ADR 0022 provider-label consent
 > (migration `0015`, `previousAppCompatible: false`) and the source-only witnessed E recovery tooling are merged
 > on the r18 integration line only, together with ADR 0023 named modifiers (protocol 7, migration `0016`); they
-> are not tagged, released or deployed.
+> are tagged as `hub-staging-2026-11-30-r18` (CI run `46475354564` green) but not deployed.
 > **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub maintainers
 

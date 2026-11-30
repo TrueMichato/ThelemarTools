@@ -47,11 +47,11 @@ RPO 40,824 s; acknowledged 2026-11-29 14:04Z). The next is due by 2027-01-03 und
 limit, and earlier after a material recovery-path change such as a new migration. Physical retest and the
 private-launch GO/NO-GO (currently NO-GO) remain open.
 
-**Next release (r18, release candidate; not tagged or deployed):** r16 and r17 were never tagged separately; their
+**Next release (r18; tagged, not deployed):** r16 and r17 were never tagged separately; their
 work rides inside r18, which moves to realtime protocol 7 and migrations `0015` and `0016`. See the
-[r18 release notes](#r18-release-notes-release-candidate-not-tagged-or-deployed).
+[r18 release notes](#r18-release-notes-tagged-not-deployed).
 
-### r18 release notes (release candidate; not tagged or deployed)
+### r18 release notes (tagged; not deployed)
 
 r18's recovery fallback **C** is commit `7d690301b6ce66eada8c3930ed6cbc13dadadd69`: the frozen r18 feature tree
 plus a qualification-harness-only fix, with runtime files unchanged. C's tag, protocol-7 qualification and the
@@ -63,8 +63,10 @@ image scan), with the matching build guard in `server/Dockerfile` and CI check i
 was reviewed as having no persisted-shape change (no `server/src`, migration, `js` or protocol change), so it does
 not require requalifying C. Images built from C, the ones C's qualification binds, still carry `zlib1g`
 `1:1.2.13.dfsg-1`: Node bundles its own zlib and does not load the system library, and those images run only
-during recovery. No r16, r17 or r18 tag exists yet, nothing here is deployed, and r15.2 above remains the running
-release. r18 serves realtime protocol 7 and needs the migration
+during recovery. The release candidate is tagged: annotated `hub-staging-2026-11-30-r18` (tag object
+`874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`) is created and
+pushed, and its CI run `46475354564` was green on all four jobs. It is not deployed: nothing here is deployed, r16
+and r17 have no tags of their own, and r15.2 above remains the running release. r18 serves realtime protocol 7 and needs the migration
 ledger through `0016`. Over r15.2 it adds:
 
 - **r16 maintenance.**
@@ -229,7 +231,7 @@ it adds:
    unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
    catalog-2 rules version, which is another point of no return. r15's `compose.hub.yml` does not pass the flag
    through, so it stays off in r15 and r15.2 whatever `.env.hub` says. The r16 work, which ships inside the r18
-   release candidate (not tagged or deployed), passes it through (default `false`);
+   release, tagged `hub-staging-2026-11-30-r18` but not deployed, passes it through (default `false`);
    see [operations](operations.md#party-stash-self-service-withdraw-switch).
 
 Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)

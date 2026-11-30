@@ -561,7 +561,7 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
 - **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
   stash self-service withdrawals On, which is another point of no return. r15's and r15.2's `compose.hub.yml`
   does not pass it through, so it is off there whatever `.env.hub` says. The r16 work (shipped only inside r18,
-  which is not yet tagged or deployed) is the first that passes it (default `false`). Enabling it after an
+  tagged `hub-staging-2026-11-30-r18` but not yet deployed) is the first that passes it (default `false`). Enabling it after an
   r16-or-later deployment is a separate approved decision; follow
   [operations](../operations.md#party-stash-self-service-withdraw-switch).
 
