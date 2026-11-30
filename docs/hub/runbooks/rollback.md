@@ -584,8 +584,12 @@ resolves it against origin.
 The steps are B's, with these differences:
 
 - **C's tag.** C is the frozen r18 feature tree, tagged with an annotated `hub-fallback-…` tag and pushed. The
-  r18 candidate must be C plus docs-only commits; any code delta needs re-review and, if it changes a persisted
-  shape, a new qualification. C's source must already contain the final counter-pack kinds: after the counter
+  r18 candidate is C plus docs-only commits and the zlib1g CVE-2026-85091 image patch to the BFF
+  `server/Dockerfile` and CI (`zlib1g` at least `1:1.2.13.dfsg-1+deb12u1`), which was reviewed as changing no
+  persisted shape (no `server/src`, migration, `js` or protocol change) and so does not require requalifying C.
+  C's images keep `zlib1g` `1:1.2.13.dfsg-1`, which Node cannot reach, and those images run only during
+  recovery. Any further code delta needs re-review and, if it changes a persisted shape, a new qualification.
+  C's source must already contain the final counter-pack kinds: after the counter
   pack merges the `SEMANTIC_MODIFIER_OPERATION_KINDS` list is frozen, because the manifest's `operationKinds`
   must equal it in order and the candidate may not add a kind.
 - **Protocol and schema.** `source.protocolVersion` `"7"`, `requiredMigrationVersion` `0016` or later, and
@@ -603,7 +607,8 @@ The steps are B's, with these differences:
   kinds under both stash states. A run that exercised only one stash state cannot qualify C. The run writes no
   Group 1 history rows; C instead carries its Group 1 template contracts and effect IDs verbatim from its own
   source declaration (`server/src/recovery-fallback-template-contracts.json`). That is sufficient for r18 because
-  C's runtime files are identical to the candidate's (the candidate is C plus documentation-only commits), and
+  C's runtime files differ from the candidate's only by the zlib1g CVE-2026-85091 image patch to
+  `server/Dockerfile`, which changes no application code or persisted shape, and
   the runner refuses to start unless the host checkout's runtime files match `--candidate-sha`.
 - **Leg phases.** The evidence's `qualificationRun.phases` must contain exactly one `fallback-p7-stash-off` and
   one `fallback-p7-stash-on` phase, each with `runs: "fallback"`, `configurationProfile: "exact"`,
