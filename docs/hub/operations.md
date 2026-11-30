@@ -256,6 +256,19 @@ Rollback and recovery:
 
 Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta`.
 
+### DM typed-actions switch (enabled in r19)
+
+`HUB_DM_TYPED_ACTIONS_ENABLED` gates DM-direct typed actions (`character.dm_typed_actions.v1`, the r18 counter
+pack's v2 `0016` rows). It stays off for all of r18:
+
+- r18's `compose.hub.yml` hard-pins it to `"false"`; `.env.hub` is not passed through.
+- `deploy/hub/release.sh` preflight refuses an ambient value, and any `.env.hub` value other than absent or exactly
+  `false`, with a message naming r19. Leave the line out of `.env.hub`.
+- Neither qualified fallback B nor C was qualified with it. `release.sh` pins it `false` on every fallback start or
+  restore and records `recovery_fallback_dm_typed_actions=false`. See
+  [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
+- Verify after release, rollback or recovery that `/api/meta` does not list `character.dm_typed_actions.v1`.
+
 ## Backup
 
 The Oracle deployment creates encrypted portable snapshots through the `backup` Compose profile. The

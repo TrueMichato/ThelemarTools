@@ -48,6 +48,36 @@ export const COUNTER_PACK_OPERATION_KINDS = Object.freeze([
 	"death_save.set",
 ]);
 
+/**
+ * The frozen r18 `SEMANTIC_MODIFIER_OPERATION_KINDS`, written out literally rather than composed from the lists
+ * above, so an accidental reorder of either building block cannot silently move the expected r18 value.
+ */
+export const R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([
+	"named_modifier.add",
+	"named_modifier.update",
+	"named_modifier.remove",
+	"effect_group.apply",
+	"effect_group.remove",
+	"hp.temp_grant",
+	"hp.temp_set",
+	"inspiration.set",
+	"exhaustion.adjust",
+	"resource.spend",
+	"resource.restore",
+	"pact_slot.spend",
+	"pact_slot.restore",
+	"hit_dice.spend",
+	"hit_dice.restore",
+	"death_save.set",
+]);
+
+/** The counter pack's derived declarations that follow the kind list in its `hub-semantic-operations.js`. */
+export const COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS = Object.freeze([
+	"export const SEMANTIC_COUNTER_OPERATION_KINDS = Object.freeze(SEMANTIC_MODIFIER_OPERATION_KINDS.slice(6));",
+	"export const SEMANTIC_TEMP_HP_GRANT_MAX = 200;",
+	"export const SEMANTIC_COUNTER_HIT_DICE = Object.freeze([\"d6\", \"d8\", \"d10\", \"d12\"]);",
+]);
+
 export function makeRecoveryContract () {
 	return {
 		peerTemplateRegistryVersions: ["peer-effects-v1"],
@@ -206,6 +236,7 @@ export function writeRecoverySourceDeclarations (dir, {
 	operationKinds = NAMED_MODIFIER_OPERATION_KINDS,
 	campaignRules = fs.readFileSync(path.join(REPO_ROOT, CAMPAIGN_RULES_SOURCE_PATH), "utf8"),
 	templateContracts = fs.readFileSync(path.join(REPO_ROOT, FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH), "utf8"),
+	semanticDeclarationsAfterKinds = [],
 }) {
 	fs.mkdirSync(path.join(dir, "js/hub"), {recursive: true});
 	fs.mkdirSync(path.join(dir, "server/src"), {recursive: true});
@@ -226,6 +257,7 @@ export function writeRecoverySourceDeclarations (dir, {
 			"export const SEMANTIC_MODIFIER_OPERATION_KINDS = Object.freeze([",
 			...operationKinds.map(kind => `\t"${kind}",`),
 			"]);",
+			...semanticDeclarationsAfterKinds,
 			"export const SEMANTIC_MODIFIER_PROTOCOL_MARKER = \"_hubNamedModifierProtocolVersion\";",
 			"",
 		].join("\n"));

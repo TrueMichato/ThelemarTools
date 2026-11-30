@@ -164,6 +164,12 @@ fallback from the bound manifest (`qualified_switches`) and `.env.hub`; the full
 Evidence records `recovery_fallback_rules_policy` and `recovery_fallback_stash_withdraw`. A plain
 previous-release application rollback pins neither; that release's own Compose file decides.
 
+- **DM typed actions (B and C):** neither fallback was qualified with `character.dm_typed_actions.v1`, so every
+  start or restore of B or C pins `HUB_DM_TYPED_ACTIONS_ENABLED=false`, whatever `.env.hub` says, and records
+  `recovery_fallback_dm_typed_actions=false`. r18's own `compose.hub.yml` hard-pins the switch to `"false"` and r18
+  preflight refuses an ambient value or any `.env.hub` value other than absent or exactly `false`; it is enabled in
+  r19.
+
 ### Pre-rollback data-history fence (r15 to fallback B or r14)
 
 Fallback B (`hub-fallback-2026-10-30` → `2c03c17a`) and r14 (`hub-staging-2026-11-27-r14` → `33059ad4b`) share

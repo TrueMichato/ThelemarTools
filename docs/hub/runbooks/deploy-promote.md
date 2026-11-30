@@ -234,8 +234,8 @@ protocol's fallback must read.
 Whenever `release.sh` starts a qualified fallback (`recover_to_qualified_fallback`, after a failed cutover) or
 restores an active one (`rollback_application` while a fallback is the running baseline), it runs
 `apply_qualified_fallback_switches` before `compose up … bff static`. It exports
-`HUB_CAMPAIGN_RULES_POLICY_ENABLED` and `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` for that Compose call from
-two inputs only: the bound fallback's `qualified_switches` and the reviewed `.env.hub` values. An ambient value
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED` and `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` for that Compose call
+(and always pins `HUB_DM_TYPED_ACTIONS_ENABLED=false`; see below) from two inputs only: the bound fallback's `qualified_switches` and the reviewed `.env.hub` values. An ambient value
 for either switch is already refused in preflight, so nothing comes from the invoking shell.
 
 | Bound fallback | `.env.hub` rules | `.env.hub` stash | Started with (rules / stash) | `recovery_fallback_switch_source` |
@@ -256,6 +256,17 @@ switch additionally requires the derived rules switch to be on, as the BFF does.
 turns a switch on. Evidence records `recovery_fallback_switch_source`, `recovery_fallback_rules_policy` and
 `recovery_fallback_stash_withdraw`. The plain previous-release application rollback (no qualified fallback
 involved) pins neither switch: that release's own `compose.hub.yml` decides, as before.
+
+**DM typed actions stay off in r18 (enabled in r19).** `HUB_DM_TYPED_ACTIONS_ENABLED` gates
+`character.dm_typed_actions.v1`, which neither r18 nor any qualified fallback was qualified with:
+
+| Path | `HUB_DM_TYPED_ACTIONS_ENABLED` | Evidence |
+|---|---|---|
+| r18 candidate | hard-pinned `"false"` in `compose.hub.yml` (not interpolated, so `.env.hub` cannot reach the BFF) | — |
+| r18 preflight | refused when set in the invoking environment, or when `.env.hub` holds anything other than absent or exactly `false` (`true`, `TRUE`, `1`, empty …), naming r19 | refusal before any backup, migration or service change |
+| Qualified fallback B or C, started or restored | `apply_qualified_fallback_switches` always exports `false` (contract and `default-off` alike) | `recovery_fallback_dm_typed_actions=false` |
+
+Leave the line out of `.env.hub` (or set it to exactly `false`) until the r19 release enables it.
 
 ### Forward-fix release: migrations the previous application cannot run against
 

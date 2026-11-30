@@ -6,10 +6,12 @@ import {spawn, spawnSync} from "node:child_process";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {
 	CAMPAIGN_RULES_SOURCE_PATH,
+	COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS,
 	COUNTER_PACK_OPERATION_KINDS,
 	FALLBACK_TEMPLATE_CONTRACTS_SOURCE_PATH,
 	NAMED_MODIFIER_OPERATION_KINDS,
 	NAMED_MODIFIER_V2_OPERATION_KINDS,
+	R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS,
 	getEffectTemplateIds,
 	makeConfigurationBinding,
 	makeFallbackCSourceTemplateContracts,
@@ -1023,6 +1025,63 @@ describe("Campaign Hub release helper protocol-7 fallback contract", () => {
 				});
 				expect(result.status).not.toBe(0);
 				expect(result.stderr).toMatch(/does not declare the qualified named-modifier kinds/i);
+			}
+		});
+	});
+
+	describe("with the frozen r18 sixteen-kind list in a counter-pack-shaped fallback source", () => {
+		const frozenKinds = R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS;
+		// The counter pack follows the literal list with derived declarations, including another Object.freeze([...]).
+		const frozenFallback = {
+			fallbackKinds: frozenKinds,
+			fallbackDeclarations: {semanticDeclarationsAfterKinds: COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS},
+			contract: makeProtocol7RecoveryContract({operationKinds: frozenKinds}),
+		};
+
+		it("binds a manifest qualifying all sixteen kinds in source order, for the full and a narrower candidate", () => {
+			for (const candidateKinds of [frozenKinds, NAMED_MODIFIER_V2_OPERATION_KINDS]) {
+				const result = runProtocol7Manifest({...frozenFallback, candidateKinds});
+				expect({candidateKinds, stderr: result.stderr, status: result.status}).toEqual({candidateKinds, stderr: "", status: 0});
+			}
+		});
+
+		it("emits exactly the sixteen kinds, in order, in the checker descriptor", () => {
+			const result = runProtocol7Manifest({...frozenFallback, candidateKinds: frozenKinds, command: "recovery-descriptor"});
+			expect(result.stderr).toBe("");
+			expect(result.status).toBe(0);
+			const descriptor = JSON.parse(result.stdout);
+			expect(descriptor.namedModifierOperationKinds).toEqual([...frozenKinds]);
+			expect(normalizeRecoveryFallbackDescriptor(descriptor).namedModifierOperationKinds).toEqual([...frozenKinds]);
+		});
+
+		it("rejects a qualified list that drops, reorders or adds a kind", () => {
+			const reordered = [...frozenKinds];
+			[reordered[14], reordered[15]] = [reordered[15], reordered[14]];
+			for (const operationKinds of [
+				frozenKinds.filter(kind => kind !== "exhaustion.adjust"),
+				frozenKinds.slice(1),
+				reordered,
+				[...frozenKinds, "concentration.set"],
+			]) {
+				const result = runProtocol7Manifest({...frozenFallback, contract: makeProtocol7RecoveryContract({operationKinds}), candidateKinds: frozenKinds});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/does not declare the qualified named-modifier kinds/i);
+			}
+		});
+
+		it("rejects a candidate that declares a kind the frozen fallback lacks", () => {
+			for (const [fallbackKinds, candidateKinds] of [
+				[frozenKinds, [...frozenKinds, "concentration.set"]],
+				[frozenKinds.slice(0, -1), frozenKinds],
+			]) {
+				const result = runProtocol7Manifest({
+					...frozenFallback,
+					fallbackKinds,
+					contract: makeProtocol7RecoveryContract({operationKinds: fallbackKinds}),
+					candidateKinds,
+				});
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/cannot read every named-modifier kind/i);
 			}
 		});
 	});

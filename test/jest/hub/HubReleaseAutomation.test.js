@@ -7,7 +7,9 @@ import path from "node:path";
 import {getIsolatedGitEnv} from "./git-test-utils.js";
 import {DEFAULT_RECOVERY_FALLBACK_DESCRIPTOR} from "../../../server/scripts/check-recovery-compatibility.mjs";
 import {
+	COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS,
 	NAMED_MODIFIER_OPERATION_KINDS,
+	R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS,
 	makeProtocol7RecoveryContract,
 	makeRecoveryContract,
 	makeRulesPolicyHistory,
@@ -660,7 +662,7 @@ function runRecoveryFallbackGate ({
 		git(["config", "user.email", "recovery-gate@example.invalid"]);
 		const fallbackProtocol = fallback?.protocol ?? candidateProtocol;
 		const fallbackMigration = fallback?.migration ?? candidateMigration;
-		writeRecoverySourceDeclarations(repo, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallback?.kinds});
+		writeRecoverySourceDeclarations(repo, {protocol: fallbackProtocol, migration: fallbackMigration, operationKinds: fallback?.kinds, ...fallback?.declarations});
 		git(["add", "-A"]);
 		git(["commit", "-q", "-m", "qualified fallback source"]);
 		const source = {sha: git(["rev-parse", "HEAD"]), treeSha: git(["rev-parse", "HEAD^{tree}"]), tagName: "hub-fallback-gate"};
@@ -956,6 +958,83 @@ describe("Campaign Hub deliberate release automation", () => {
 			"export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true",
 			"pin_qualified_fallback_stash_withdraw_off",
 			"printf '%s' \"$HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED\"",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("false");
+	});
+
+	it("rejects an ambient DM typed-actions switch, which r18 never enables", () => {
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_DM_TYPED_ACTIONS_ENABLED=false",
+			"assert_no_dm_typed_actions_ambient_override",
+		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED must not come from the invoking environment/);
+
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
+		expect(preflight).toContain("assert_no_dm_typed_actions_ambient_override");
+	});
+
+	describe("refuses a .env.hub that enables DM typed actions before r19", () => {
+		function runTypedActionsCheck (lines) {
+			const dir = makeTempDir();
+			try {
+				const envFile = path.join(dir, ".env.hub");
+				fs.writeFileSync(envFile, lines.map(line => `${line}\n`).join(""), {mode: 0o600});
+				return spawnSync("bash", ["-c", [
+					`source ${JSON.stringify(releaseScript)}`,
+					`HELPER=${JSON.stringify(helper)}`,
+					`ENV_FILE=${JSON.stringify(envFile)}`,
+					"unset HUB_DM_TYPED_ACTIONS_ENABLED",
+					"assert_dm_typed_actions_disabled_config",
+					"printf 'accepted\\n'",
+				].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
+			} finally {
+				fs.rmSync(dir, {recursive: true, force: true});
+			}
+		}
+
+		it.each([
+			["absent", []],
+			["false", ["HUB_DM_TYPED_ACTIONS_ENABLED=false"]],
+		])("accepts the switch %s", (_label, lines) => {
+			const result = runTypedActionsCheck(["HUB_PUBLIC_DOMAIN=hub.example.test", ...lines]);
+			expect(result.stderr).toBe("");
+			expect(result.status).toBe(0);
+			expect(result.stdout).toBe("accepted\n");
+		});
+
+		it.each(["true", "TRUE", "1", "yes", ""])("refuses HUB_DM_TYPED_ACTIONS_ENABLED=%j", value => {
+			const result = runTypedActionsCheck([`HUB_DM_TYPED_ACTIONS_ENABLED=${value}`]);
+			expect(result.status).not.toBe(0);
+			expect(result.stdout).not.toContain("accepted");
+			expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED must be absent or exactly false in \.env\.hub/);
+			expect(result.stderr).toMatch(/character\.dm_typed_actions\.v1/);
+			expect(result.stderr).toMatch(/enabled in r19/);
+		});
+
+		it("runs once .env.hub exists, before the release reads any other release file", () => {
+			const source = fs.readFileSync(releaseScript, "utf8");
+			const start = source.indexOf("phase_preflight ()");
+			const preflight = source.slice(start, source.indexOf("\tlocal required\n", start));
+			expect(preflight).toContain("assert_dm_typed_actions_disabled_config");
+			expect(preflight.indexOf("assert_dm_typed_actions_disabled_config"))
+				.toBeGreaterThan(preflight.indexOf("[[ -f \"$ENV_FILE\" ]] || fail \".env.hub is missing\""));
+		});
+	});
+
+	it("pins DM typed actions off on every qualified fallback, whatever .env.hub says", () => {
+		const source = fs.readFileSync(releaseScript, "utf8");
+		const decision = source.slice(source.indexOf("apply_qualified_fallback_switches ()"), source.indexOf("previous_application_is_pre_0011 ()"));
+		expect(decision).toContain("pin_qualified_fallback_dm_typed_actions_off");
+
+		const result = spawnSync("bash", ["-c", [
+			`source ${JSON.stringify(releaseScript)}`,
+			"export HUB_DM_TYPED_ACTIONS_ENABLED=true",
+			"pin_qualified_fallback_dm_typed_actions_off",
+			"printf '%s' \"$HUB_DM_TYPED_ACTIONS_ENABLED\"",
 		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
 		expect(result.status).toBe(0);
 		expect(result.stdout).toBe("false");
@@ -2182,6 +2261,25 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.state).toContain("recovery_fallback_preflight\tcompatible\n");
 		});
 
+		it("passes all sixteen frozen r18 kinds, in source order, from a counter-pack-shaped fallback C", () => {
+			const kinds = R18_FROZEN_SEMANTIC_MODIFIER_OPERATION_KINDS;
+			const result = runRecoveryFallbackGate({
+				candidateProtocol: "7",
+				candidateMigration: "0016",
+				candidateKinds: kinds,
+				fallback: {
+					kinds,
+					declarations: {semanticDeclarationsAfterKinds: COUNTER_PACK_DERIVED_SEMANTIC_DECLARATIONS},
+					contract: makeProtocol7RecoveryContract({operationKinds: kinds}),
+				},
+				afterGate: recoverAfterGate(),
+			});
+			expect(result.stderr).not.toMatch(/named-modifier/i);
+			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("stopped-after-preflight");
+			expect(getDescriptor(result.checkerArgv).namedModifierOperationKinds).toEqual([...kinds]);
+		});
+
 		it("isolates instead of starting fallback C when history falls outside C's descriptor", () => {
 			const result = runRecoveryFallbackGate({
 				candidateProtocol: "7",
@@ -2343,7 +2441,7 @@ describe("Campaign Hub deliberate release automation", () => {
 		const P6_SWITCHES = "{\"rulesPolicy\":[false],\"stashSelfServiceWithdraw\":[false]}";
 		const C_BOTH = "{\"rulesPolicy\":[true],\"stashSelfServiceWithdraw\":[false,true]}";
 		const C_STASH_OFF = "{\"rulesPolicy\":[false,true],\"stashSelfServiceWithdraw\":[false]}";
-		const ENV_ON = {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"};
+		const ENV_ON = {HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true", HUB_DM_TYPED_ACTIONS_ENABLED: "true"};
 
 		function runApplyFallbackSwitches ({protocol = "7", switches, env = ENV_ON, ambient = {}}) {
 			const dir = makeTempDir();
@@ -2364,10 +2462,11 @@ describe("Campaign Hub deliberate release automation", () => {
 					`HELPER=${JSON.stringify(helper)}`,
 					`ENV_FILE=${JSON.stringify(envFile)}`,
 					`STATE_FILE=${JSON.stringify(statePath)}`,
-					"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+					"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED",
 					...Object.entries(ambient).map(([key, value]) => `export ${key}=${JSON.stringify(value)}`),
 					`apply_qualified_fallback_switches ${JSON.stringify(binding)}`,
 					"printf 'rules=%s stash=%s\\n' \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
+					"printf 'typed=%s\\n' \"$" + "{HUB_DM_TYPED_ACTIONS_ENABLED-unset}\"",
 				].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
 				return {...result, state: fs.readFileSync(statePath, "utf8")};
 			} finally {
@@ -2402,6 +2501,8 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
 			expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);
 			expect(result.state).toContain(`recovery_fallback_switch_source\t${source}\n`);
+			expect(result.stdout).toContain("typed=false\n");
+			expect(result.state).toContain("recovery_fallback_dm_typed_actions\tfalse\n");
 		});
 
 		it("decides from the binding before either fallback start path starts the BFF", () => {
@@ -2418,15 +2519,17 @@ describe("Campaign Hub deliberate release automation", () => {
 			for (const path of [recovery, rollback]) {
 				expect(path).not.toContain("pin_qualified_fallback_rules_policy_off");
 				expect(path).not.toContain("pin_qualified_fallback_stash_withdraw_off");
+				expect(path).not.toContain("pin_qualified_fallback_dm_typed_actions_off");
 			}
 		});
 
 		const startFallbackAfterGate = env => [
 			`ENV_FILE="$RELEASE_DIR/.env.hub"`,
 			`printf '%s\\n' ${Object.entries(env).map(([key, value]) => `'${key}=${value}'`).join(" ")} >"$ENV_FILE"`,
-			"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+			"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED",
 			"compose_release () {",
 			"  if [[ \"$1\" == run ]]; then printf '{\"target\":\"qualified-full-workflow-fallback\",\"compatible\":true,\"blockers\":[]}\\n'; return 0; fi",
+			"  printf 'compose-typed=%s\\n' \"$" + "{HUB_DM_TYPED_ACTIONS_ENABLED-unset}\"",
 			"  printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"",
 			"  return 1",
 			"}",
@@ -2445,9 +2548,11 @@ describe("Campaign Hub deliberate release automation", () => {
 				candidateProtocol: protocol,
 				candidateMigration: migration,
 				fallback: {contract},
-				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true"}),
+				afterGate: startFallbackAfterGate({HUB_CAMPAIGN_RULES_POLICY_ENABLED: "true", HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: "true", HUB_DM_TYPED_ACTIONS_ENABLED: "true"}),
 			});
 			expect(result.stdout).toContain("gate-passed");
+			expect(result.stdout).toContain("compose-typed=false\n");
+			expect(result.state).toContain("recovery_fallback_dm_typed_actions\tfalse\n");
 			expect(result.stdout).toContain(`compose:up -d --no-deps --pull never --force-recreate --wait bff static ${expected}\n`);
 			expect(result.stdout).toContain("recovery-stopped");
 			const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
@@ -2990,7 +3095,7 @@ describe("Campaign Hub deliberate release automation", () => {
 			body: [
 				"RELEASE_DIR=\"$(dirname \"$STATE_FILE\")\"",
 				"ENV_FILE=\"$RELEASE_DIR/.env.hub\"",
-				"printf 'HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\\n' >\"$ENV_FILE\"",
+				"printf 'HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\\nHUB_DM_TYPED_ACTIONS_ENABLED=true\\n' >\"$ENV_FILE\"",
 				...(protocol === null ? [] : [
 					`printf 'source_sha\\t%s\\nprotocol_version\\t%s\\n' ${"a".repeat(40)} ${protocol} >"$RELEASE_DIR/active-recovery-state.tsv"`,
 					...(switches === null ? [] : [`printf 'qualified_switches\\t%s\\n' ${JSON.stringify(switches)} >>"$RELEASE_DIR/active-recovery-state.tsv"`]),
@@ -3004,10 +3109,10 @@ describe("Campaign Hub deliberate release automation", () => {
 				"PREVIOUS_TAG=hub-previous",
 				`RECOVERY_ACTIVE_STATE=${activeState}`,
 				"TRACE_FILE=",
-				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED",
+				"unset HUB_CAMPAIGN_RULES_POLICY_ENABLED HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED",
 				"git () { [[ \"$*\" == \"-C $ROOT checkout --detach $PREVIOUS_SHA\" ]]; }",
 				"restore_control_engine_checkout () { SOURCE_CHECKED_OUT=false; }",
-				"compose_current () { printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"; }",
+				"compose_current () { printf 'compose:%s rules=%s stash=%s\\n' \"$*\" \"$" + "{HUB_CAMPAIGN_RULES_POLICY_ENABLED-unset}\" \"$" + "{HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED-unset}\"; printf 'compose-typed=%s\\n' \"$" + "{HUB_DM_TYPED_ACTIONS_ENABLED-unset}\"; }",
 				"export_monitor_environment () { :; }",
 				"wait_for_public_ready () { :; }",
 				"rollback_application",
@@ -3017,9 +3122,12 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.status).toBe(0);
 			expect(result.stdout).toContain(`compose:up -d --no-deps --force-recreate --wait bff static ${expected}`);
 			expect(result.state).toContain("rollback_result\tsucceeded");
+			expect(result.stdout).toContain(`compose-typed=${switchSource === null ? "unset" : "false"}\n`);
 			if (switchSource === null) {
 				expect(result.state).not.toContain("recovery_fallback_switch_source");
+				expect(result.state).not.toContain("recovery_fallback_dm_typed_actions");
 			} else {
+				expect(result.state).toContain("recovery_fallback_dm_typed_actions\tfalse\n");
 				const [, rules, stash] = expected.match(/^rules=(\w+) stash=(\w+)$/);
 				expect(result.state).toContain(`recovery_fallback_rules_policy\t${rules}\n`);
 				expect(result.state).toContain(`recovery_fallback_stash_withdraw\t${stash}\n`);

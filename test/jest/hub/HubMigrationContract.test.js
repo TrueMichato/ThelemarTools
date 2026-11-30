@@ -460,6 +460,9 @@ describe("campaign hub first migration contract", () => {
 			previousAppCompatible: false,
 		});
 		expect(migrationPolicy.migrations["0016"].notes).toMatch(/predecessor code/i);
+		expect(migrationPolicy.migrations["0016"].notes).toContain(
+			"DM-direct hp.temp_grant v2 rows (integer amount 1-200) and the r18 DM-direct counter pack v2 rows (hp.temp_set amount 0-200, inspiration.set boolean, exhaustion.adjust non-zero delta -10..10, resource.spend/restore with an exact feature_use/item_charge binding and amount 1-100, pact_slot.spend/restore amount 1-4, hit_dice.spend/restore with die d6/d8/d10/d12 and amount 1-20, death_save.set successes/failures 0-3); v1 peer/source-cost/multi-target shapes remain valid and unchanged.",
+		);
 		expect(migrationPolicy.migrations["0011"].notes).toMatch(/usage marker/i);
 	});
 });
