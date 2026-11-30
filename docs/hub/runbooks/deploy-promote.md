@@ -334,7 +334,13 @@ still pending (see its status in [backup-restore.md](./backup-restore.md#drill-r
 4. Run the qualification for C against the r18 candidate with rules policy on and the stash switch both off
    **and** on (`switchStatesQualified.stashSelfServiceWithdraw: [false, true]`, with one recorded
    `fallback-p7-stash-off` and one `fallback-p7-stash-on` phase under the exact configuration fingerprint),
-   including the catalog-2 fixture and Group 1 history; finalize the manifest and evidence (see
+   including the catalog-2 fixture. The run proves C reads candidate-written protocol-7 history across all
+   16 declared operation kinds under both stash states. Group 1 is covered by contract, not by history rows:
+   C carries its Group 1 template contracts and effect IDs verbatim from its own source declaration
+   (`server/src/recovery-fallback-template-contracts.json`), and the run writes no Group 1 history. That is
+   sufficient for r18 because C's runtime files are identical to the candidate's (the candidate is C plus
+   documentation-only commits), and the runner refuses to start unless the host checkout's runtime files match
+   `--candidate-sha`. Finalize the manifest and evidence (see
    [Producing C's qualification evidence](./rollback.md#producing-cs-protocol-7-qualification-evidence)).
 5. Transfer C's exact images (`docker save` / `docker load`) and the mode-0600 manifest and evidence to
    `~/.local/state/thelemar-hub/recovery/` (operator).

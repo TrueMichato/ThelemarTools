@@ -53,8 +53,9 @@ work rides inside r18, which moves to realtime protocol 7 and migrations `0015` 
 
 ### r18 release notes (release candidate; not tagged or deployed)
 
-r18 is the frozen feature tree `d8d5dae2a8d96b8e9266916e1773eeec30985916`, which is also the commit of its
-recovery fallback **C**. C's tag, protocol-7 qualification and the remaining release steps are not yet performed
+r18's recovery fallback **C** is commit `7d690301b6ce66eada8c3930ed6cbc13dadadd69`: the frozen r18 feature tree
+plus a qualification-harness-only fix, with runtime files unchanged. C's tag, protocol-7 qualification and the
+remaining release steps are not yet performed
 (see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
 candidate must be that commit plus documentation-only commits. No r16, r17 or r18 tag exists yet, nothing here is
 deployed, and r15.2 above remains the running release. r18 serves realtime protocol 7 and needs the migration
