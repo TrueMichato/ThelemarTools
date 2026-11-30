@@ -22,7 +22,7 @@ import {
 	resolveConfiguration,
 	writePrivateFile,
 } from "../../../server/scripts/qualify-recovery-fallback.mjs";
-import {WORKFLOW_KEYS} from "../../../server/scripts/recovery-qualification/workflows.mjs";
+import {QualificationFailure, Recorder, WORKFLOW_KEYS} from "../../../server/scripts/recovery-qualification/workflows.mjs";
 import {getCampaignPlan} from "../../../server/scripts/recovery-qualification/m-writer.mjs";
 
 const repoRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
@@ -267,5 +267,29 @@ describe("Campaign Hub fallback qualification runner", () => {
 		expect(classifyRecoveryPreflight(line({compatible: true, blockers: []}), 2)).toBe("recovery-preflight-failed");
 		expect(classifyRecoveryPreflight("not json", 0)).toBe("recovery-preflight-failed");
 		expect(classifyRecoveryPreflight(JSON.stringify({target: "other", compatible: true, blockers: []}), 0)).toBe("recovery-preflight-failed");
+	});
+});
+
+describe("Campaign Hub qualification Recorder.equal", () => {
+	it("ignores object key order, as PostgreSQL jsonb reorders keys on read-back", () => {
+		const entry = new Recorder().equal("w", "id", {amount: 1, binding: {id: "x", kind: "k"}}, {binding: {kind: "k", id: "x"}, amount: 1});
+		expect(entry).toEqual({workflow: "w", id: "id", ok: true});
+	});
+
+	it("keeps array order significant", () => {
+		expect(() => new Recorder().equal("w", "id", [1, 2], [2, 1])).toThrow(QualificationFailure);
+	});
+
+	it("still fails on a genuine value difference and reports the original values", () => {
+		const actual = {binding: {id: "x", kind: "k"}, amount: 2};
+		const expected = {amount: 1, binding: {kind: "k", id: "x"}};
+		let error;
+		try {
+			new Recorder().equal("w", "id", actual, expected);
+		} catch (e) {
+			error = e;
+		}
+		expect(error).toBeInstanceOf(QualificationFailure);
+		expect(error.details.detail).toEqual({actual, expected});
 	});
 });

@@ -44,6 +44,14 @@ function getDataHash (value) {
 	return getSha256Hex(JSON.stringify(value));
 }
 
+// PostgreSQL jsonb does not preserve object key order, so values read back from the database are compared
+// with object keys sorted. Array order stays significant.
+function getCanonicalJson (value) {
+	return JSON.stringify(value, (_key, val) => val && typeof val === "object" && !Array.isArray(val)
+		? Object.fromEntries(Object.keys(val).sort().map(key => [key, val[key]]))
+		: val);
+}
+
 export class Recorder {
 	constructor (log = () => {}) {
 		this.checks = [];
@@ -59,7 +67,7 @@ export class Recorder {
 	}
 
 	equal (workflow, id, actual, expected) {
-		const ok = JSON.stringify(actual) === JSON.stringify(expected);
+		const ok = getCanonicalJson(actual) === getCanonicalJson(expected);
 		return this.check(workflow, id, ok, ok ? undefined : {actual, expected});
 	}
 }
