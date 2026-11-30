@@ -128,12 +128,15 @@ second character or apply the move twice. Local character JSON does not gain Hub
   accepted; Wave A authority and Sheet workflow deployed (r12, carried by r15.2), default-off and enrolled only for
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
-  accepted product/authority boundary; implementation pending, existing approvals unchanged
+  accepted product/authority boundary; implemented behind the default-off capability
+  `party_stash.self_service_withdraw.v1` (`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`), not deployed or enabled;
+  existing approvals unchanged
 - [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
   accepted product/privacy boundary; implemented and merged on the r18 integration line (migration 0015 proposed, unapplied, not deployed), default off
 - [ADR 0023: typed direct named-modifier operations](adr/0023-typed-named-modifier-operations.md) —
   accepted bounded contract; merged on the r18 integration line (protocol 7, migration 0016 authored but unapplied,
-  not deployed); predecessor-compatibility/fallback qualification and operator review pending
+  not deployed) together with its forward-fix release gate and protocol-7 fallback-qualification harness; fallback
+  C's qualification run and operator review pending
 - [ADR 0024: critical-roll authority model](adr/0024-critical-roll-authority.md) — tier 1 (shared TGTT crit
   calculation, Advisory) accepted and implemented in r17; server roll evidence and authoritative dice not planned
 

@@ -1,6 +1,6 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-11-29
+> **Last updated:** 2026-11-30
 > **Owner:** Campaign Hub maintainers
 
 ## Status
@@ -47,10 +47,126 @@ RPO 40,824 s; acknowledged 2026-11-29 14:04Z). The next is due by 2027-01-03 und
 limit, and earlier after a material recovery-path change such as a new migration. Physical retest and the
 private-launch GO/NO-GO (currently NO-GO) remain open.
 
-**In preparation (r16, on branch; not tagged or deployed):** protocol 6, no migration. It passes
-`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through `compose.hub.yml` (default `false`; see
-[operations](operations.md#party-stash-self-service-withdraw-switch)) and makes the restore drill check rollback
-authentication without the legacy OAuth-subject allowlist by default.
+**Next release (r18, release candidate; not tagged or deployed):** r16 and r17 were never tagged separately; their
+work rides inside r18, which moves to realtime protocol 7 and migrations `0015` and `0016`. See the
+[r18 release notes](#r18-release-notes-release-candidate-not-tagged-or-deployed).
+
+### r18 release notes (release candidate; not tagged or deployed)
+
+r18 is the frozen feature tree `d8d5dae2a8d96b8e9266916e1773eeec30985916`, which is also the commit of its
+recovery fallback **C**. C's tag, protocol-7 qualification and the remaining release steps are not yet performed
+(see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
+candidate must be that commit plus documentation-only commits. No r16, r17 or r18 tag exists yet, nothing here is
+deployed, and r15.2 above remains the running release. r18 serves realtime protocol 7 and needs the migration
+ledger through `0016`. Over r15.2 it adds:
+
+- **r16 maintenance.**
+  - `compose.hub.yml` now passes `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through, default `false`.
+  - The restore drill checks rollback authentication without the legacy OAuth-subject allowlist by default.
+  - Fixes: authority is re-checked before replays; the Character Sheet derives spells' concentration and ritual
+    flags from spell data when loading a save and repairs wrongly flagged saves; expected, handled Hub states are
+    no longer logged as console errors (CONSOLE-FIND-1..3).
+- **r17 gameplay.**
+  - **Campaign rules authority.** The DM's active rules version is applied as an overlay on every campaign
+    character. Writes that change a rule-governed field must name the active rules version.
+  - **Linguistics (D3).** The Thelemar Linguistics bonus follows the campaign setting.
+  - **Critical rolls (D5).** Under TGTT Critical Rolls, a kept natural 20 adds +5 and a kept natural 1
+    subtracts 5. This applies to ability checks, saves, skill and tool checks, concentration and end-of-state
+    saves, initiative and generic d20 rolls. Attacks, death saves and table rolls are excluded. Dice are still
+    rolled in the browser (advisory; [ADR 0024](adr/0024-critical-roll-authority.md)).
+  - **Exhaustion (Wave D).** The Character Sheet, the Party Tracker and Hub projections share one exhaustion
+    module.
+- **GD-FIND-010 DM counter pack (built in, dark until r19).**
+  - Migration `0016` admits ten DM-direct typed actions: `hp.temp_set`, `inspiration.set`, `exhaustion.adjust`,
+    `resource.spend/restore`, `pact_slot.spend/restore`, `hit_dice.spend/restore` and `death_save.set`.
+  - r18 keeps them **off**. `compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED` to `"false"`, release
+    preflight refuses any other value, and `character.dm_typed_actions.v1` is not advertised.
+  - The BFF answers these kinds with 400 as if they were unknown. The DM UI arrives in r19.
+- **Structured-action replay (A2).** An exact retry of a structured action (same caller, same idempotency key)
+  is checked against the caller's *current* seat, role and authority before the stored result is returned. The
+  replay is also shaped by that current authority, in both stores. A caller who has since lost access no longer
+  gets the stored outcome.
+- **Release safety.**
+  - `release.sh` refuses a migration the previous application cannot run against unless the operator passes
+    `--accept-forward-fix=<full sha>` bound to a qualified fallback.
+  - `server/scripts/qualify-recovery-fallback.mjs` qualifies a protocol-7 fallback against every `0016` kind.
+  - The recovery descriptor is version 2.
+  - A fallback's rules-policy and stash switches come from its qualified switch contract. Each is on only when
+    `.env.hub` enables it *and* the fallback was qualified with it on. DM typed actions are always off on a
+    fallback.
+
+**Migrations.** Both are expand-only and `previousAppCompatible: false`, so no protocol-6 application (r15.2,
+r15, r14b or fallback B) can run against a database that has them:
+
+- **`0015`** ([ADR 0022](adr/0022-member-provider-disclosure-consent.md)) adds per-membership provider-label
+  consent. It adds `provider_labels_shared` (default false) and a consent context to `hub.memberships`, plus a
+  trigger that resets consent when membership status changes. It may rewrite or lock `hub.memberships`.
+- **`0016`** ([ADR 0023](adr/0023-typed-named-modifier-operations.md)) adds typed named-modifier operations at
+  operation version 2: `named_modifier` add/update/remove, disease and spell effect groups, `hp.temp_grant`, and
+  the ten counter-pack kinds. It
+  replaces the semantic-operation version check with a constraint that admits version-2 rows only as applied,
+  DM-direct operations.
+
+**Rollback decision: forward-fix only.** Plainly:
+
+1. **Before migrations run, nothing has changed.** A failure in preflight, planning or backup leaves r15.2
+   serving.
+2. **Once `0015` is applied, there is no way back to protocol 6.** r15.2, r15, r14b and fallback B must never
+   run against the migrated database again.
+3. **Recovery is to qualified fallback C, not B.** If the release fails after migrating, `release.sh` stops the
+   BFF and starts C's pinned images, but only if C's history preflight passes. Otherwise the Hub stays isolated
+   until an operator either restores the pre-release backup, losing every write since, or ships a forward fix.
+4. **The operator must acknowledge this.** Pass `--accept-forward-fix=<full sha>` and type the
+   `FORWARD-FIX` confirmation; do not use `--yes`.
+5. **Timing.** Release in a maintenance window (SCHEMA-WINDOW) on or before **2026-12-27**. DRILL-REPIN must be
+   credited before the current drill credit lapses on **2027-01-03**; the runbook requires it before the window.
+   **DRILL-REPIN is pending.** `restore-drill.sh` has no leg that migrates a restored copy to `0015`/`0016`, and
+   `server/src/restore-drill-targets.json` has no r18 target or repinned default. That is reviewed tooling still
+   to be built, followed by a real drill.
+6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
+   rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
+   DM typed actions stay dark until r19.
+
+**Player- and DM-visible caveats:**
+
+- **Rules changes reach projected stats without a character save.** When the DM activates a rules version, the
+  campaign overlay is applied to every campaign character's projected ability scores, saves, skills, AC, speed,
+  senses and Linguistics. HP is not affected. For example, turning the campaign Linguistics bonus on changes a
+  peer's projected Linguistics even though that peer saved nothing. The Hub page, the DM Screen and the Sheet's
+  peer-targeting list refetch when rules are activated.
+- **Projected speed now reflects exhaustion.** Under 2024 exhaustion, each level subtracts 5 ft from every
+  speed, so a walking speed of 30 ft is projected as 10 ft at exhaustion 4. 2014 and Thelemar exhaustion do not
+  reduce projected speed, and projected save and skill modifiers are not adjusted for exhaustion.
+- **Thelemar exhaustion can fall back to 2024.** If the TGTT master setting is explicitly **off**, Thelemar
+  exhaustion plays as 2024 and caps at 6. A *missing* TGTT master setting counts as on, so Thelemar's cap of 10
+  still applies. An unknown exhaustion setting also plays as 2024.
+- **Stale rules identity gets 409.** A save that changes a rule-governed field without naming the current
+  rules version gets 409 `POLICY_VERSION_STALE`. Governed fields include exhaustion, languages, the TGTT and
+  exhaustion settings, and the rule-created Linguistics skill. The server now checks this before the
+  content-policy `RULES_VERSION_STALE` check. The Character Sheet refetches the character, rebases the change
+  under the current rules and retries; a real overlapping edit appears as a normal conflict.
+- **Rules catalog wording changed.** The exhaustion entry now says such writes must name the active rules
+  version and that every surface clamps the level to the system's maximum. The Linguistics entry says peer
+  projections derive Linguistics under the campaign value.
+- **Tabs cached from r15.2 must reload.** A protocol-6 tab keeps working until it touches named-modifier
+  version-2 state. Then it gets 426 `PROTOCOL_UPDATE_REQUIRED`, or its socket closes with code 4001, and the
+  player must reload.
+- **DM exhaustion actions are not live in r18.** The server-side `exhaustion.adjust` rules are built but dark:
+  - an over-cap stored level clamps instead of failing (stored 8, +1 under 2024 gives 6);
+  - campaign rules govern the cap (Thelemar from the campaign gives 10; TGTT off caps a personal Thelemar
+    choice at 6);
+  - an unreadable rules version refuses the action;
+  - only the DM-direct path evaluates it under the campaign settings, while the browser reconciler applies the
+    character's own settings.
+
+  Players and DMs see none of this until r19.
+
+Operators: see [r18 qualification and release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c),
+the [forward-fix release](runbooks/deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
+and [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches) procedures,
+[protocol-6 clients](runbooks/deploy-promote.md#protocol-6-clients-against-a-protocol-7-server), the
+[r18 recovery decision](runbooks/rollback.md#r18-recovery-decision-forward-fix-only) and
+[DRILL-REPIN](runbooks/backup-restore.md#drill-repin-for-r18-migration-0016).
 
 ### r13 deployment (historical, 2026-11-27)
 
@@ -100,8 +216,8 @@ it adds:
 3. **Keep the stash self-service flag off for r15.** Leave `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`
    unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
    catalog-2 rules version, which is another point of no return. r15's `compose.hub.yml` does not pass the flag
-   through, so it stays off in r15 and r15.2 whatever `.env.hub` says. r16 (in preparation, not tagged) passes it
-   through (default `false`);
+   through, so it stays off in r15 and r15.2 whatever `.env.hub` says. The r16 work, which ships inside the r18
+   release candidate (not tagged or deployed), passes it through (default `false`);
    see [operations](operations.md#party-stash-self-service-withdraw-switch).
 
 Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)

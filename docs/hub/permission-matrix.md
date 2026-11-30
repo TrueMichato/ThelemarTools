@@ -79,11 +79,12 @@ Every HTTP read/write and WebSocket subscription also checks:
 WebSocket messages/fanout recheck session and membership. Member removal/leave additionally closes that
 account's campaign sockets immediately after the authoritative transaction commits.
 
-## Accepted but not implemented: provider-label disclosure
+## Implemented on the r18 line, not deployed: provider-label disclosure
 
 Under [ADR 0022](adr/0022-member-provider-disclosure-consent.md), each member may change only their own
 per-campaign disclosure preference. Only a current active DM/co-DM may receive fixed linked-provider labels,
-and only while that member has opted in. This is not a current capability. Role demotion or membership loss
+and only while that member has opted in. This is implemented on the r18 integration line only (migration `0015`
+unapplied) and is not a deployed capability. Role demotion or membership loss
 immediately removes projection access regardless of stored consent; a status transition clears consent.
 
 ## Important distinctions

@@ -228,8 +228,10 @@ Release notes: [r15 release notes](../implementation-status.md#r15-release-notes
 - The output is aggregate counts only, plus the normalized fallback descriptor it judged against.
 
 **Fallback descriptor.** The preflight judges history against what the fallback can read. With no argument it
-uses fallback B (protocol 6), which is what `release.sh` and the qualification runner invoke today. Its normalized
-form (descriptor version 2) is:
+uses fallback B (protocol 6). `release.sh` (`recover_to_qualified_fallback`) always passes the descriptor that
+`release-helper.py recovery-descriptor` derives from the bound manifest, and the qualification runner passes the
+source fallback's descriptor in a protocol-7 run. The protocol-6 default's normalized form (descriptor version 2)
+is:
 
 ```json
 {"descriptorVersion": 2, "sourceTemplateContracts": [<fallback B's eight contracts>],
@@ -251,8 +253,9 @@ A protocol-7 fallback C is described with
   contracts (Prayer of Healing and Mass Cure Wounds as target sets; Heal, Lesser and Greater Restoration singular),
   so Group 1 history passes only on a fallback that declares it, and a partial declaration still blocks the rest.
 - `namedModifierOperationKinds`: flat, duplicate-free list of the v2 kinds C reads. A v2 row of any other kind
-  (or any other non-1 operation version) blocks. A later operation family, such as the counter pack, appends its
-  kinds; a fallback that does not list them blocks on their rows.
+  (or any other non-1 operation version) blocks. For r18 this is the sixteen-kind
+  `SEMANTIC_MODIFIER_OPERATION_KINDS` list, which already includes the counter-pack kinds; a later operation
+  family appends its kinds, and a fallback that does not list them blocks on their rows.
 - `rulesCatalogVersions`: ascending list starting at 1 of the catalogs C reads. Only `[1]` (B) and `[1, 2]` (C)
   are valid. Catalog 3 or later is unknown to the preflight, so a descriptor naming it is refused and a rules
   version stamped with it is always unsupported (active blocks, historical warns).
@@ -572,10 +575,11 @@ resolves it against origin.
 
 #### Producing C's protocol-7 qualification evidence
 
-> **Pending:** the protocol-7 extension of `qualify-recovery-fallback.mjs` (catalog-2 and Group 1 fixtures,
-> switch legs) is not implemented yet. The helper already validates the manifest it must produce; until the
-> harness exists no protocol-7 manifest can be produced through the reviewed procedure, and the fallback gate
-> refuses every protocol-7 release.
+> **Implemented, not yet run for C:** `qualify-recovery-fallback.mjs` carries the protocol-7 extension
+> (descriptor-v2 preflight, protocol-7 writes, catalog-2 fixture, the two switch legs and the source-declared
+> Group 1 template contracts) described under step 3 above; it is selected automatically when `--source-sha`
+> names a protocol-7 tree. No C tag, qualification run, manifest or evidence exists yet, so until they are
+> produced through this procedure the fallback gate refuses every protocol-7 release.
 
 The steps are B's, with these differences:
 

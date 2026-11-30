@@ -183,8 +183,9 @@ workflows and boundary cases, pinned campaign configuration, exact tag/tree/imag
   `SEMANTIC_MODIFIER_OPERATION_KINDS` closed literal list equals `operationKinds` exactly;
 - every kind the candidate declares is in `operationKinds`. A candidate that adds a kind (for example a later
   targeted-effect kind) therefore requires a newly qualified protocol-7 fallback. A fallback may declare a
-  superset (for example the six ADR 0023 kinds plus planned counter-pack kinds) as long as its source declares
-  that exact list in that order; a candidate declaring the same or fewer kinds is accepted;
+  superset of the candidate's kinds as long as its source declares that exact list in that order; a candidate
+  declaring the same or fewer kinds is accepted. For r18, C and the candidate both declare the same sixteen
+  kinds (the six original ADR 0023 kinds, then the ten counter-pack kinds);
 - `sourceTemplateContracts` and `effectTemplateIds` equal, in order, the closed declaration in the fallback
   source's `server/src/recovery-fallback-template-contracts.json` (B's eight protocol-6 contracts first, then the
   Group 1 contracts; effect ids are the contracts' unique ids in first-appearance order). Protocol 6 keeps the
@@ -314,14 +315,21 @@ or the Hub stays isolated for an [isolated-restore database rollback](./rollback
 ### r18 qualification and release order (fallback C)
 
 r18 ships migrations `0015` and `0016` with protocol 7; r16 and r17 ride inside r18 rather than shipping
-separately. The order below is mandatory; each step depends on the previous ones. Steps marked *pending* are
-not yet implemented in this repository.
+separately. The order below is mandatory; each step depends on the previous ones. Steps 1 and 2 are merged on
+the r18 line. Steps 3 onward have not been performed, and step 7 additionally needs DRILL-REPIN tooling that is
+still pending (see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)).
 
 1. Merge the counter pack (its final closed `SEMANTIC_MODIFIER_OPERATION_KINDS` and final `0016` CHECK) and the
-   r16/r17 work into the r18 line. *Pending: counter pack.* The kind list is frozen from here on: any later kind
-   change invalidates C's qualification.
-2. Merge the protocol-7 qualification harness extension (catalog-2 and Group 1 fixtures, switch legs).
-   *Pending: the G2 harness.*
+   r16/r17 work into the r18 line. *Merged:* `SEMANTIC_MODIFIER_OPERATION_KINDS` in
+   `js/hub/hub-semantic-operations.js` is the sixteen-kind list (the six named-modifier, effect-group and
+   `hp.temp_grant` kinds, then the ten counter-pack kinds exported as `SEMANTIC_COUNTER_OPERATION_KINDS`), and
+   `server/migrations/0016_named_modifier_semantic_operations.sql` admits exactly those kinds as version-2 rows.
+   The kind list is frozen from here on: any later kind change invalidates C's qualification.
+2. Merge the protocol-7 qualification harness extension (catalog-2 fixture, switch legs, source-declared
+   Group 1 template contracts). *Merged:* `server/scripts/qualify-recovery-fallback.mjs` runs it automatically
+   when `--source-sha` has protocol 7, using `server/scripts/recovery-qualification/p7-contract.mjs`,
+   `p7-workflows.mjs` and `named-modifier-kinds.mjs`; see
+   [Producing C's qualification evidence](./rollback.md#producing-cs-protocol-7-qualification-evidence).
 3. Freeze **fallback C** as the r18 feature tree and create its annotated `hub-fallback-…` tag (operator).
 4. Run the qualification for C against the r18 candidate with rules policy on and the stash switch both off
    **and** on (`switchStatesQualified.stashSelfServiceWithdraw: [false, true]`, with one recorded
@@ -530,8 +538,9 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
   Group 1 spells go live on deploy in already-enrolled campaigns, so this point can arrive soon after promotion.
 - **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
   stash self-service withdrawals On, which is another point of no return. r15's and r15.2's `compose.hub.yml`
-  does not pass it through, so it is off there whatever `.env.hub` says. r16 (in preparation, not yet tagged) is the first release that passes it
-  (default `false`). Enabling it after an r16-or-later deployment is a separate approved decision; follow
+  does not pass it through, so it is off there whatever `.env.hub` says. The r16 work (shipped only inside r18,
+  which is not yet tagged or deployed) is the first that passes it (default `false`). Enabling it after an
+  r16-or-later deployment is a separate approved decision; follow
   [operations](../operations.md#party-stash-self-service-withdraw-switch).
 
 Before any rollback from r15, run the
