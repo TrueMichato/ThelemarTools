@@ -1139,7 +1139,9 @@ is still recorded only through the finalizer path under [Prove the restored serv
 
 Every exact identity a drill is checked against lives in one reviewed registry,
 `server/src/restore-drill-targets.json`: per release tag, the source SHA, protocol, required/applied migrations,
-migration-ledger SHA-256, BFF/static image IDs, and the previous release used for the rollback leg. The
+migration-ledger SHA-256, BFF/static image IDs, and the rollback leg: the previous release (`previousRelease`)
+for protocol-6 targets, or the protocol-7 qualified fallback (`rollbackFallback`) for protocol-7 / `0015`+
+targets (see [post-deploy repin](#post-deploy-repin-after-the-r18-schema-window-release-succeeded)). The
 operator script, `restore-drill-baseline.mjs`, and `finalize-restore-drill.mjs` all select a target explicitly
 (`RESTORE_DRILL_TARGET=<release-tag>` for the script and baseline, or the baseline's `--target <release-tag>`;
 `releaseTag` in the evidence for the finalizer) and stop on an unknown tag. Evidence without `releaseTag` is the historical r11f record and is
@@ -1214,6 +1216,10 @@ reviewed`.
   driver qualification evidence. Otherwise the drill cannot be finalized inside its four-hour RTO.
 - `mw-expose`/`mw-close` measure the `0010`-`0014` migration window on a `0009` copy. They refuse every target
   that restores a later archive, including r15.2.
+- DRILL-REPIN's forward-copy leg (`fwd-migrate`/`fwd-prove`) additionally needs, before T0: the annotated r18
+  tag fetched into the production checkout's refs, its Dockerfile base image present locally, and fallback C's
+  exact images with the mode-0600 `qualified-fallback.json` (see
+  [DRILL-REPIN](#drill-repin-for-r18-migration-0016)).
 
 ### DRILL-REPIN for r18 (migration 0016)
 
@@ -1228,8 +1234,9 @@ What DRILL-REPIN must prove:
 1. **A fresh credit.** A credited isolated restore drill of the deployed release, using the procedure above, late
    enough that its 35-day credit covers the window and the period until the first post-r18 drill.
 2. **`0016` validated with a protocol-7 application.** On the isolated restored copy only, migrations `0015` and
-   `0016` are applied by the r18 candidate's exact migration image, and the restored service is proved with the
-   protocol-7 candidate application (and fallback C's exact images where available): the named-modifier
+   `0016` are applied by a migrate image built from the r18 tag's source (a source-identical rebuild, see
+   [provenance](#what-fwd-migrate-and-fwd-prove-do)), and the restored service is proved with fallback C's
+   exact protocol-7 images: the named-modifier
    operation-version constraint holds, v1 history is preserved, and persisted v2 history and
    `_hubNamedModifierProtocolVersion: 2` documents are read only by protocol-7 binaries.
 3. **Never a protocol-6 binary against a `0015`+ copy.** No leg may point r15.2, r15, r14b, B or any other
@@ -1237,14 +1244,182 @@ What DRILL-REPIN must prove:
    protocol-7 binary (the qualified fallback C, with the contract-derived switches), not the protocol-6 previous
    release.
 
-Status (*pending*):
+Status: **tooling written, not yet performed.** `restore-drill.sh` carries the forward-copy leg (`fwd-migrate`,
+`fwd-prove`), the `rollbackFallback` registry shape and the read-only `print-target-entry` described below, with
+unit tests. That tooling is on an unmerged branch and has **never run on the Oracle host**; no forward-copy
+evidence exists yet, and the registry has no r18 entry. Running it needs the tooling commit to be reviewed and
+pushed (it becomes `<PIN_SHA>` below) and explicit operator approval. Do not improvise any part of it with raw
+Compose, `docker run` or an ad hoc migration command.
 
-- `restore-drill.sh` has no migrate-on-copy leg for `0015`/`0016` and no r18 target. Running that leg needs a
-  reviewed tooling change and explicit operator approval; do not improvise it with raw Compose or an ad hoc
-  migration command.
-- The r18 entry in `server/src/restore-drill-targets.json` (protocol 7, migrations `0001`-`0016`, the real ledger
-  SHA-256, its rollback leg) and the `defaultTarget` repin are added only after a real drill produced that
-  evidence. Never add a speculative entry or supply an image ID through the environment.
+#### Order and timing
+
+The order is: tag r18 → DRILL-REPIN (pre-deploy) → SCHEMA-WINDOW release → post-deploy repin.
+
+- **The r18 tag first.** `fwd-migrate` builds the migrate image from the r18 tag, so the annotated r18 tag must
+  already exist and be pushed. It is **not** necessarily the commit the r18 qualification ran on: it is whatever
+  reviewed descendant of fallback C is tagged, for example C plus the `server/Dockerfile` `zlib1g` security patch
+  and docs. The tool hard-codes no SHA. It resolves the tag you give it, requires C's source SHA (read from the
+  qualified-fallback manifest) to be an ancestor of the tag's commit, and requires that commit's
+  `server/migrations` to be exactly `0001`-`0016` with the ledger SHA-256 equal to
+  `SOURCE_0016_MIGRATION_LEDGER_SHA256` in `server/src/restore-drill-targets.js` (re-derived from the migration
+  files by a unit test).
+- **Fallback C on the host first.** [deploy-promote step 5](deploy-promote.md#r18-qualification-and-release-order-fallback-c)
+  (C's exact images and the mode-0600 `qualified-fallback.json` in `~/.local/state/thelemar-hub/recovery/`) must be
+  done. `fwd-migrate` and `fwd-prove` stop without them.
+- **DRILL-REPIN is deploy-promote step 7.** It is one **credited** drill of the deployed r15.2 target (protocol 6,
+  `0001`-`0014`), run with the [step-by-step procedure](#next-drill-r152-isolated-restore-drill--step-by-step-operator-procedure),
+  credited **before 2026-12-27** and late enough that its 35-day credit covers the window and the weeks until the
+  first post-r18 drill. The forward-copy leg is inserted between step 15 (`baseline-after`) and step 16
+  (`cleanup`).
+
+#### Why the forward-copy leg sits between `baseline-after` and `cleanup`
+
+The credited drill's own legs (validate, harness, Playwright, rollback to r15 and back to r15.2, both baselines)
+are complete and recorded by then, so nothing the forward copy does can alter the credited phases, vars,
+baselines or finalizer input: the finalizer reads only those, and the forward copy writes its own private
+`fwd-copy-evidence.json` (mode 0600) in the drill directory. A forward-copy failure therefore does not change the
+credited result; it means DRILL-REPIN's `0016` proof failed and must be rerun on a new credited drill. Before
+`cleanup`, the restored copy still exists, so no second restore is needed. The extra phases use the same
+four-hour RTO budget (T0 → `finalize`); `fwd-migrate` includes an image build, so budget about 30 minutes for both
+phases and do not start them if less than an hour remains. `fwd-migrate` refuses after `cleanup`, after
+`mw-expose`, on any target other than the registry's `defaultTarget`, and on anything but a protocol-6 `0014` copy.
+
+#### What `fwd-migrate` and `fwd-prove` do
+
+`./restore-drill.sh fwd-migrate --r18-tag <R18_TAG>`:
+
+1. Read-only checks first (a STOP here leaves the drill unchanged and the phase may be retried): the
+   qualified-fallback manifest (mode 0600, protocol 7, `schemaCompatibleThrough` at least `0016`, exact image IDs,
+   its tag/tree matching the production checkout's objects), C's contract-derived switches from C's own
+   `compose.hub.yml`, the r18 tag (annotated `hub-*`, C is an ancestor, migrations exactly `0001`-`0016` with the
+   pinned ledger), and the copy's ledger equals the credited `0014` ledger.
+2. Builds the migrate image from a clean `git archive` of the tag's commit (never a working tree) with the tag's
+   own `server/Dockerfile`, `--pull=false`, and the build arguments `release.sh` passes through
+   `compose.hub.yml` (`VERSION`, `VCS_REF`, `NPM_REGISTRY` from `.env.hub`; the registry value is never printed).
+   Because it uses the tag's `server/Dockerfile`, the image includes whatever that Dockerfile carries, for example
+   the `zlib1g` patch.
+3. Stops every drill BFF, static and edge container, checks that only the drill database is still running, and
+   writes the private marker `<drill dir>/schema-forwarded`. From here every phase that would start a protocol-6
+   image or touch the copy (`import`, `validate`, `harness`, `rollback`, `baseline-*`, `mw-expose`,
+   `fwd-migrate`) refuses; `cleanup` still works.
+4. Runs `migrate.mjs plan` (must list exactly `0015,0016` pending), `migrate.mjs apply` (must apply exactly those)
+   and `grant-roles.mjs` with that image, as the drill's own validate leg does.
+5. Proves the ledger is exactly `0001`-`0016` and equals `SOURCE_0016_MIGRATION_LEDGER_SHA256`;
+   `semantic_operations_version_contract_check` exists and the v1-only check is gone; every pre-existing row
+   satisfies the new check (`VALIDATE CONSTRAINT` inside a transaction that is rolled back, so the copy stays
+   `NOT VALID` exactly as `release.sh` leaves production); semantic-operation counts per version are unchanged and
+   all version 1; no character document carries `_hubNamedModifierProtocolVersion: 2`.
+
+`./restore-drill.sh fwd-prove` then starts fallback C's **exact** BFF and static images from
+`qualified-fallback.json` (refusing if they are missing, or if the manifest changed since `fwd-migrate`) against
+the forwarded copy, with C's contract-derived rules-policy and stash switches and DM typed actions off, exactly
+as `release.sh`'s qualified-fallback recovery would. It checks readiness, exact images, test-auth off, both
+switches, the static page, `/api/meta` `protocolVersion: "7"`, that the credited drill's probe campaign and
+character are present, and that the ledger did not move. It then stops C and writes
+`fwd-copy-evidence.json`. The proof is unauthenticated: the drill's signed test sessions were wiped at the end
+of `rollback`, and production images cannot mint new ones. Authenticated protocol-7 reads are covered by C's
+qualification (deploy-promote step 4).
+
+**Migrate-image provenance (do not overclaim).** The evidence records
+`migrateImageProvenance: "source-identical-rebuild"` and says so in plain words, and both phases print the same
+caveat. The image is built from the same source as r18, but it is **not** the image `release.sh` will deploy:
+`release.sh` builds its own images later on the host with `compose build` from its checkout, at a different
+time, with no `SOURCE_DATE_EPOCH`, so the image IDs are not guaranteed to be equal and the tool never asserts
+that they are. What DRILL-REPIN proves is that the r18 source's migrations apply cleanly to a restored copy of
+production data, and that C serves the result.
+
+#### Procedure (pre-deploy, deploy-promote step 7)
+
+Before drill day (with steps 1-7 of the [step-by-step procedure](#next-drill-r152-isolated-restore-drill--step-by-step-operator-procedure)):
+
+1. **Developer, Mac.** The DRILL-REPIN tooling commit is reviewed and pushed to a pin branch; that commit is
+   `<PIN_SHA>` for steps 3, 5 and 6 of the step-by-step procedure (it must still carry the reviewed r15.2 pins).
+2. **Operator, host, 🟠 approved.** Create the host pin checkout `~/hub-drill-pin` at `<PIN_SHA>` (step 5; never
+   run anything from `/home/ubuntu/ThelemarTools`) and rebuild the recovery driver from it (step 6). Then:
+
+   ```bash
+   R18_TAG=<the pushed annotated r18 tag>
+   # same ref-only fetch release.sh performs; it changes no working-tree file
+   git -C /home/ubuntu/ThelemarTools fetch --no-tags origin "refs/tags/$R18_TAG:refs/tags/$R18_TAG"
+   git -C /home/ubuntu/ThelemarTools cat-file -t "refs/tags/$R18_TAG"           # tag
+   git -C /home/ubuntu/ThelemarTools rev-parse "refs/tags/$R18_TAG^{commit}"    # the r18 commit
+   stat -c '%a %n' ~/.local/state/thelemar-hub/recovery/qualified-fallback.json  # 600 …
+   git -C /home/ubuntu/ThelemarTools show "refs/tags/$R18_TAG:server/Dockerfile" | grep -m1 '^FROM'
+   docker image inspect --format '{{.Id}}' <that FROM image>                     # present: the build never pulls
+   cd ~/hub-drill-pin/deploy/hub && ./restore-drill.sh target                    # pins OK, as in step 7
+   ```
+
+   *Send back:* every line. If the tag is not annotated, the base image is missing, or the manifest is missing
+   or not `600`, STOP: do not schedule the drill.
+
+On drill day, run steps 8-15 exactly as written. Then, between step 15 and step 16:
+
+3. **Operator, host, 🟠 approved.** Forward the copy:
+
+   ```bash
+   cd ~/hub-drill-pin/deploy/hub
+   ./restore-drill.sh fwd-migrate --r18-tag "$R18_TAG"
+   ```
+
+   *Expected:* `ok` lines for the manifest, the tag (`… peels to …, descends from fallback …, migrations exactly
+   0001-0016`), the migrate image (with the "NOT the image release.sh will deploy" caveat), the marker, `planned
+   and applied exactly 0015,0016`, `grant-roles completed`, the `0001-0016` ledger, the version-contract check and
+   the unchanged v1 history, then `next: ./restore-drill.sh fwd-prove`.
+4. **Operator, host, 🟠 approved.** Prove C against it:
+
+   ```bash
+   ./restore-drill.sh fwd-prove
+   ```
+
+   *Expected:* `ok` lines for C's exact images, switches, test-auth off, static, `/api/meta: protocolVersion 7`,
+   probe records, `left the ledger at 0001-0016`, then `forward-copy evidence: …/fwd-copy-evidence.json` and
+   `next: ./restore-drill.sh cleanup`.
+5. Continue with step 16 (`cleanup`), step 17 (`finalize`) and Part 3 (crediting) exactly as written. Send back
+   the drill ID, the `fwd-migrate`/`fwd-prove` output and `stat -c '%a %n' <drill dir>/fwd-copy-evidence.json`.
+   The evidence file itself stays on the host.
+
+**If `fwd-migrate` or `fwd-prove` stops.** Stop. Do not retry a phase that got past its read-only checks, do not
+start any image by hand, and do not edit the marker or the drill directory. Run `./restore-drill.sh cleanup`
+(step 16), then `finalize` if the credited legs passed: the credited result stands, but DRILL-REPIN's `0016`
+proof did not complete. Send the STOP line and the last 30 lines of the phase output to the developer; a rerun
+needs a new credited drill. A STOP before the marker (`schema-forwarded marker written` not yet printed) changed
+nothing and may be retried once the reported problem is fixed.
+
+#### Post-deploy repin (after the r18 SCHEMA-WINDOW release succeeded)
+
+After r18 is the running release, the registry gets its r18 target. Its rollback leg is the protocol-7 qualified
+fallback C (`rollbackFallback`), never the protocol-6 previous release:
+
+- A protocol-7 or `0015`+ target **must** have `rollbackFallback` (`kind: "qualified-fallback"`, C's tag, label,
+  source SHA, protocol 7, BFF/static image IDs) and **must not** have `previousRelease`; older targets the
+  reverse. Unknown keys and `null` pins fail closed.
+- `preflight` and `rollback` take the rollback images from those registry pins, which must equal
+  `qualified-fallback.json`; they never read `release.sh`'s `previous_image_*` records for such a target, and a
+  protocol-6 binary is never started against a `0015`+ copy.
+
+Steps:
+
+1. **Operator, host, 🟢 read-only.** From the pin checkout (any clean checkout of a commit carrying this tooling):
+
+   ```bash
+   cd ~/hub-drill-pin/deploy/hub
+   ./restore-drill.sh print-target-entry --release-tag "$R18_TAG" > ~/r18-target-entry.json
+   ```
+
+   It reads exactly one succeeded, non-dry-run `release.sh` state for that tag (deployed BFF/static IDs must
+   equal the candidate IDs), checks the tag, the `0001`-`0016` migration set and ledger, and the protocol-7
+   qualified-fallback manifest, and prints the registry entry as JSON. Any inconsistency is a STOP. *Send back:*
+   the JSON (image IDs and SHAs are not secret).
+2. **Developer, Mac.** In a pin commit, add that entry verbatim to `server/src/restore-drill-targets.json` and set
+   `defaultTarget` to the r18 tag; update any test that pins the default target; run
+   `npm run test:unit -- test/jest/hub/HubRecoveryEvidence.test.js test/jest/hub/HubRestoreDrillScript.test.js`.
+   Never type an image ID by hand or supply one through the environment.
+3. **Operator, Mac.** Push the pin branch (step 3 of the step-by-step procedure).
+4. **Operator, host, 🟠 approved.** Update the host pin checkout to the new `<PIN_SHA>` and rebuild the recovery
+   driver from it (steps 5 and 6), then `./restore-drill.sh target` must end with `every pin the drill and
+   finalizer require is reviewed` and show `rollback fallback <C tag> (…, protocol 7, qualified fallback)`.
+5. The next drill uses the r18 target with the C rollback leg. Its procedure is the step-by-step one with r18 in
+   place of r15.2 and C in place of r15; it has no forward-copy leg.
 
 ### Define the clocks before touching the archive
 

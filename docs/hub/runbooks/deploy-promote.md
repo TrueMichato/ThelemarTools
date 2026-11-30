@@ -316,8 +316,9 @@ or the Hub stays isolated for an [isolated-restore database rollback](./rollback
 
 r18 ships migrations `0015` and `0016` with protocol 7; r16 and r17 ride inside r18 rather than shipping
 separately. The order below is mandatory; each step depends on the previous ones. Steps 1 and 2 are merged on
-the r18 line. Steps 3 onward have not been performed, and step 7 additionally needs DRILL-REPIN tooling that is
-still pending (see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)).
+the r18 line. Steps 3 onward have not been performed. Step 7's DRILL-REPIN tooling (`restore-drill.sh`
+`fwd-migrate`, `fwd-prove` and `print-target-entry`) is written and unit-tested but not yet merged, and it has
+never run on the host (see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)).
 
 1. Merge the counter pack (its final closed `SEMANTIC_MODIFIER_OPERATION_KINDS` and final `0016` CHECK) and the
    r16/r17 work into the r18 line. *Merged:* `SEMANTIC_MODIFIER_OPERATION_KINDS` in
@@ -347,9 +348,17 @@ still pending (see its status in [backup-restore.md](./backup-restore.md#drill-r
 6. Run the read-only history preflight against production with C's descriptor to confirm C can read the
    current history.
 7. DRILL-REPIN, completed before the window: the current restore-drill credit expires about 2027-01-03 and
-   release preflight refuses an expired one. Follow the [DRILL-REPIN procedure](./backup-restore.md#drill-repin-for-r18-migration-0016)
-   so a fresh credit covers the window and the weeks after it, and so `0016` on a restored copy has been validated
-   with the protocol-7 application, never a protocol-6 binary.
+   release preflight refuses an expired one. It needs step 5 done and the annotated r18 tag already created and
+   pushed, because the forward-copy leg builds its migrate image from that tag: tag r18, then DRILL-REPIN, then
+   step 8. Follow the [DRILL-REPIN procedure](./backup-restore.md#drill-repin-for-r18-migration-0016): one
+   credited drill of the deployed r15.2 release with the forward-copy leg (`./restore-drill.sh fwd-migrate
+   --r18-tag <R18_TAG>`, then `./restore-drill.sh fwd-prove`) between its `baseline-after` and `cleanup`, so a
+   fresh credit covers the window and the weeks after it, and `0016` on a restored copy has been applied from the
+   r18 source and served by C's exact protocol-7 images, never a protocol-6 binary. The migrate image is a
+   source-identical rebuild, not the image `release.sh` deploys. If the r18 tag carries anything beyond C and
+   documentation (for example a `server/Dockerfile` security patch), step 9's review applies before tagging.
+   After step 8 succeeds, the post-deploy repin in the same section adds the r18 drill target with C as its
+   rollback leg.
 8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
    `--dry-run --accept-forward-fix=<sha>`, then the mutating release.
 9. The r18 candidate is C plus docs-only commits. Any code delta between C and the candidate needs a new review

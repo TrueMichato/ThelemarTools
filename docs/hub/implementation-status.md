@@ -121,9 +121,14 @@ r15, r14b or fallback B) can run against a database that has them:
    `FORWARD-FIX` confirmation; do not use `--yes`.
 5. **Timing.** Release in a maintenance window (SCHEMA-WINDOW) on or before **2026-12-27**. DRILL-REPIN must be
    credited before the current drill credit lapses on **2027-01-03**; the runbook requires it before the window.
-   **DRILL-REPIN is pending.** `restore-drill.sh` has no leg that migrates a restored copy to `0015`/`0016`, and
-   `server/src/restore-drill-targets.json` has no r18 target or repinned default. That is reviewed tooling still
-   to be built, followed by a real drill.
+   **DRILL-REPIN tooling is written but not merged or run.** `restore-drill.sh` now has a forward-copy leg
+   (`fwd-migrate --r18-tag <tag>`, `fwd-prove`) that, on a credited r15.2 drill's restored copy, applies
+   `0015`/`0016` with a migrate image rebuilt from the r18 tag's source (not the image `release.sh` deploys) and
+   proves fallback C's exact protocol-7 images against it. The registry validator accepts a `rollbackFallback`
+   (qualified fallback C) for protocol-7 targets, and `print-target-entry` prints the r18 target entry after the
+   r18 release. All of this is unit-tested only: it has never run on the host, no forward-copy evidence exists,
+   and `server/src/restore-drill-targets.json` still has no r18 target or repinned default. The real credited
+   drill with the forward-copy leg is still to be performed, after the r18 tag exists.
 6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
    DM typed actions stay dark until r19.
@@ -322,7 +327,9 @@ admits `0015`/`0016` only as an operator-acknowledged
 bound to that fallback, and derives the fallback's switches from its
 [qualified switch states](runbooks/deploy-promote.md#qualified-fallback-switches) (source and simulate tests
 only). The protocol-7 qualification harness (all sixteen `0016` kinds) and the r18 counter pack below have landed
-on this line; the r18 restore-drill entry (DRILL-REPIN after the r18 deploy) is still pending.
+on this line. The DRILL-REPIN tooling (forward-copy leg and `rollbackFallback` drill targets) is written and
+unit-tested but unmerged and never run on the host; the r18 restore-drill entry (added after the r18 deploy) is
+still pending.
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
