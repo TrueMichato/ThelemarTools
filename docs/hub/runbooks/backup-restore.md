@@ -1257,8 +1257,9 @@ The order is: tag r18 → DRILL-REPIN (pre-deploy) → SCHEMA-WINDOW release →
 
 - **The r18 tag first.** `fwd-migrate` builds the migrate image from the r18 tag, so the annotated r18 tag must
   already exist and be pushed. It is **not** necessarily the commit the r18 qualification ran on: it is whatever
-  reviewed descendant of fallback C is tagged, for example C plus the `server/Dockerfile` `zlib1g` security patch
-  and docs. The tool hard-codes no SHA. It resolves the tag you give it, requires C's source SHA (read from the
+  reviewed descendant of fallback C is tagged. For r18 that is `hub-staging-2026-11-30-r18` (annotated object
+  `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`): C plus docs and
+  the `server/Dockerfile` `zlib1g` security patch. The tool hard-codes no SHA. It resolves the tag you give it, requires C's source SHA (read from the
   qualified-fallback manifest) to be an ancestor of the tag's commit, and requires that commit's
   `server/migrations` to be exactly `0001`-`0016` with the ledger SHA-256 equal to
   `SOURCE_0016_MIGRATION_LEDGER_SHA256` in `server/src/restore-drill-targets.js` (re-derived from the migration
@@ -1338,11 +1339,12 @@ Before drill day (with steps 1-7 of the [step-by-step procedure](#next-drill-r15
    run anything from `/home/ubuntu/ThelemarTools`) and rebuild the recovery driver from it (step 6). Then:
 
    ```bash
-   R18_TAG=<the pushed annotated r18 tag>
+   R18_TAG=hub-staging-2026-11-30-r18
    # same ref-only fetch release.sh performs; it changes no working-tree file
    git -C /home/ubuntu/ThelemarTools fetch --no-tags origin "refs/tags/$R18_TAG:refs/tags/$R18_TAG"
    git -C /home/ubuntu/ThelemarTools cat-file -t "refs/tags/$R18_TAG"           # tag
-   git -C /home/ubuntu/ThelemarTools rev-parse "refs/tags/$R18_TAG^{commit}"    # the r18 commit
+   git -C /home/ubuntu/ThelemarTools rev-parse "refs/tags/$R18_TAG"             # 874003fc5fd898f701eb9745c807fb3ca18d3151
+   git -C /home/ubuntu/ThelemarTools rev-parse "refs/tags/$R18_TAG^{commit}"    # eaa97da2a52a56b4a2fdc1272557780263220ee0
    stat -c '%a %n' ~/.local/state/thelemar-hub/recovery/qualified-fallback.json  # 600 …
    git -C /home/ubuntu/ThelemarTools show "refs/tags/$R18_TAG:server/Dockerfile" | grep -m1 '^FROM'
    docker image inspect --format '{{.Id}}' <that FROM image>                     # present: the build never pulls

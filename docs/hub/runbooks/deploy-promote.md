@@ -356,8 +356,9 @@ never run on the host (see its status in [backup-restore.md](./backup-restore.md
    --r18-tag <R18_TAG>`, then `./restore-drill.sh fwd-prove`) between its `baseline-after` and `cleanup`, so a
    fresh credit covers the window and the weeks after it, and `0016` on a restored copy has been applied from the
    r18 source and served by C's exact protocol-7 images, never a protocol-6 binary. The migrate image is a
-   source-identical rebuild, not the image `release.sh` deploys. If the r18 tag carries anything beyond C and
-   documentation (for example a `server/Dockerfile` security patch), step 9's review applies before tagging.
+   source-identical rebuild, not the image `release.sh` deploys. The r18 tag is `hub-staging-2026-11-30-r18`
+   (annotated object `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit
+   `eaa97da2a52a56b4a2fdc1272557780263220ee0`): C plus documentation and the zlib1g image patch reviewed in step 9.
    After step 8 succeeds, the post-deploy repin in the same section adds the r18 drill target with C as its
    rollback leg.
 8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
