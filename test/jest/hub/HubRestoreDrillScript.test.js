@@ -1109,6 +1109,33 @@ describe("Campaign Hub restore-drill r18 forward-copy leg (DRILL-REPIN)", () => 
 		}
 	});
 
+	it("asks the database for the count of non-version-1 semantic operations and accepts only exactly 0", () => {
+		const check = (stub) => runFunctions(["fwd_assert_semantic_ops_all_v1"],
+			`psql_db () { printf '%s\\n' "$*" >"$QUERY_OUT"; ${stub}; }\nfwd_assert_semantic_ops_all_v1`,
+			{env: {QUERY_OUT: path.join(os.tmpdir(), `fwd-ops-query-${process.pid}.txt`)}});
+		const queryFile = path.join(os.tmpdir(), `fwd-ops-query-${process.pid}.txt`);
+		try {
+			expect(check("printf '0\\n'").status).toBe(0);
+			expect(fs.readFileSync(queryFile, "utf8")).toContain("SELECT count(*) FROM hub.semantic_operations WHERE version IS DISTINCT FROM 1");
+			// A mixed history (the sorted `1:5,2:3` shape a prefix glob accepted), empty or non-numeric output, or a
+			// failing psql must refuse.
+			for (const stub of ["printf '3\\n'", "printf '1:5,2:3\\n'", "printf ''", "printf 'zero\\n'", "printf ' 0\\n'", "printf '00\\n'", "return 1"]) {
+				const result = check(stub);
+				expect(result.status).toBe(1);
+				expect(result.stderr).toMatch(/STOP: .*(version 1|cannot count)/);
+				expect(result.stdout).not.toContain("all version 1");
+			}
+		} finally {
+			fs.rmSync(queryFile, {force: true});
+		}
+		const migrate = getFunctionBody("phase_fwd_migrate");
+		expect(migrate).not.toMatch(/\|\s*1:\*\)/);
+		const assertAt = migrate.indexOf("fwd_assert_semantic_ops_all_v1");
+		expect(assertAt).toBeGreaterThan(0);
+		expect(assertAt).toBeLessThan(migrate.indexOf("\"semanticOperationsAllVersion1\": True"));
+		expect(assertAt).toBeLessThan(migrate.indexOf("mark fwd-migrate ok"));
+	});
+
 	it("checks the migrate plan/apply version lists exactly", () => {
 		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-plan-"));
 		const check = (json, key = "pending") => {

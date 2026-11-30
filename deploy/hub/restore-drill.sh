@@ -880,6 +880,15 @@ print(",".join(str(item.get("version") if isinstance(item, dict) else item) for 
 	[ "$got" = "$3" ] || die "migrate $2 lists '$got', expected exactly $3"
 }
 
+# The database itself counts semantic operations whose version is not 1; only an exact "0" passes. Empty,
+# non-numeric or failed output refuses, so a mixed history can never be reported as all version 1.
+fwd_assert_semantic_ops_all_v1 () {
+	local n
+	n="$(psql_db -c "SELECT count(*) FROM hub.semantic_operations WHERE version IS DISTINCT FROM 1")" \
+		|| die "cannot count non-version-1 semantic operations"
+	[ "$n" = 0 ] || die "semantic-operation history is not all version 1 (database reported '$n' non-version-1 rows; expected exactly 0)"
+}
+
 # Only the drill database may still run once the forward copy starts (no protocol-6 BFF, static, edge or job).
 assert_no_protocol6_running () {
 	local running name
@@ -1802,7 +1811,7 @@ phase_fwd_migrate () {
 	ok "semantic_operations_version_contract_check present; every pre-existing row satisfies it (validated in a rolled-back transaction)"
 	ops_after="$(psql_db -c "$ops_query")" || die "cannot count semantic operations"
 	[ "$ops_after" = "$ops_before" ] || die "semantic-operation history changed across 0015/0016 ('$ops_before' -> '$ops_after')"
-	case "$ops_after" in '' | 1:*) ;; *) die "semantic-operation history is not all version 1 ('$ops_after')" ;; esac
+	fwd_assert_semantic_ops_all_v1
 	[ "$(psql_db -c "SELECT count(*) FROM hub.characters WHERE data->>'_hubNamedModifierProtocolVersion' = '2'")" = 0 ] \
 		|| die "the forwarded copy holds _hubNamedModifierProtocolVersion 2 character documents"
 	ok "semantic-operation history unchanged and all version 1 (${ops_after:-none}); no v2 named-modifier rows or documents"
