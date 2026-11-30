@@ -11,6 +11,14 @@ import fs from "node:fs";
 // Hub test suite.
 export const RESTORE_DRILL_TARGETS_URL = new URL("./restore-drill-targets.json", import.meta.url);
 export const RESTORE_DRILL_TARGET_ENV = "RESTORE_DRILL_TARGET";
+// Source-derived ledger digest of server/migrations 0001-0016 (the r18 schema), computed like every other ledger
+// pin (getMigrationLedgerSha256 in migration-window-measurement.js) and re-derived by the Hub test suite.
+// deploy/hub/restore-drill.sh reads this line for the r18 forward-copy leg and print-target-entry; keep its form.
+export const SOURCE_0016_MIGRATION_LEDGER_SHA256 = "8dfeb6c9137561d82cda3e0a263be1ae04e8be9d4b0082c4872e72b001b91ba6";
+// The only rollback-leg kind a protocol-7 / 0015+ target may use: the qualified fallback C manifest
+// (release.sh recover_to_qualified_fallback), never a protocol-6 previous release.
+export const QUALIFIED_FALLBACK_ROLLBACK_KIND = "qualified-fallback";
+export const QUALIFIED_FALLBACK_PROTOCOL_VERSION = 7;
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const SOURCE_SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -33,19 +41,55 @@ function checkImagePin (value, label) {
 	assertRegistry(value === null || IMAGE_ID_PATTERN.test(value), `${label} must be null or an exact sha256 image ID.`);
 }
 
+const TARGET_KEYS = [
+	"releaseTag",
+	"label",
+	"releaseSourceSha",
+	"protocolVersion",
+	"requiredMigrationVersion",
+	"appliedMigrationVersions",
+	"migrationLedgerSha256",
+	"bffImageId",
+	"staticImageId",
+];
+
+// A protocol-7 or 0015+ target cannot be rolled back to a protocol-6 release: 0015 is not previous-app
+// compatible, and protocol-6 binaries must never run against its schema. Its rollback leg is the qualified fallback.
+export function requiresQualifiedFallbackRollback ({protocolVersion, requiredMigrationVersion}) {
+	return protocolVersion >= QUALIFIED_FALLBACK_PROTOCOL_VERSION || Number(requiredMigrationVersion) >= 15;
+}
+
+function freezePreviousRelease (tag, previous) {
+	assertKeys(previous, ["releaseTag", "label", "releaseSourceSha", "bffImageId", "staticImageId"], `${tag} previousRelease`);
+	assertRegistry(RELEASE_TAG_PATTERN.test(previous.releaseTag), `${tag} previousRelease releaseTag is invalid.`);
+	assertRegistry(LABEL_PATTERN.test(previous.label), `${tag} previousRelease label is invalid.`);
+	assertRegistry(SOURCE_SHA_PATTERN.test(previous.releaseSourceSha), `${tag} previousRelease releaseSourceSha is invalid.`);
+	checkImagePin(previous.bffImageId, `${tag} previousRelease bffImageId`);
+	checkImagePin(previous.staticImageId, `${tag} previousRelease staticImageId`);
+	return Object.freeze({...previous});
+}
+
+function freezeRollbackFallback (tag, fallback) {
+	assertKeys(fallback, ["kind", "releaseTag", "label", "releaseSourceSha", "protocolVersion", "bffImageId", "staticImageId"], `${tag} rollbackFallback`);
+	assertRegistry(fallback.kind === QUALIFIED_FALLBACK_ROLLBACK_KIND, `${tag} rollbackFallback kind must be "${QUALIFIED_FALLBACK_ROLLBACK_KIND}".`);
+	assertRegistry(RELEASE_TAG_PATTERN.test(fallback.releaseTag), `${tag} rollbackFallback releaseTag is invalid.`);
+	assertRegistry(LABEL_PATTERN.test(fallback.label), `${tag} rollbackFallback label is invalid.`);
+	assertRegistry(SOURCE_SHA_PATTERN.test(fallback.releaseSourceSha), `${tag} rollbackFallback releaseSourceSha is invalid.`);
+	assertRegistry(
+		fallback.protocolVersion === QUALIFIED_FALLBACK_PROTOCOL_VERSION,
+		`${tag} rollbackFallback protocolVersion must be ${QUALIFIED_FALLBACK_PROTOCOL_VERSION}.`,
+	);
+	checkImagePin(fallback.bffImageId, `${tag} rollbackFallback bffImageId`);
+	checkImagePin(fallback.staticImageId, `${tag} rollbackFallback staticImageId`);
+	return Object.freeze({...fallback});
+}
+
 function freezeTarget (target) {
-	assertKeys(target, [
-		"releaseTag",
-		"label",
-		"releaseSourceSha",
-		"protocolVersion",
-		"requiredMigrationVersion",
-		"appliedMigrationVersions",
-		"migrationLedgerSha256",
-		"bffImageId",
-		"staticImageId",
-		"previousRelease",
-	], "target");
+	assertRegistry(target && typeof target === "object" && !Array.isArray(target), "target must be an object.");
+	const hasPrevious = Object.hasOwn(target, "previousRelease");
+	const hasFallback = Object.hasOwn(target, "rollbackFallback");
+	assertRegistry(hasPrevious !== hasFallback, `${target.releaseTag} must have exactly one of previousRelease or rollbackFallback.`);
+	assertKeys(target, [...TARGET_KEYS, hasFallback ? "rollbackFallback" : "previousRelease"], "target");
 	const tag = target.releaseTag;
 	assertRegistry(RELEASE_TAG_PATTERN.test(tag), "target releaseTag is invalid.");
 	assertRegistry(LABEL_PATTERN.test(target.label), `${tag} label is invalid.`);
@@ -66,18 +110,21 @@ function freezeTarget (target) {
 	);
 	checkImagePin(target.bffImageId, `${tag} bffImageId`);
 	checkImagePin(target.staticImageId, `${tag} staticImageId`);
-	const previous = target.previousRelease;
-	assertKeys(previous, ["releaseTag", "label", "releaseSourceSha", "bffImageId", "staticImageId"], `${tag} previousRelease`);
-	assertRegistry(RELEASE_TAG_PATTERN.test(previous.releaseTag), `${tag} previousRelease releaseTag is invalid.`);
-	assertRegistry(LABEL_PATTERN.test(previous.label), `${tag} previousRelease label is invalid.`);
-	assertRegistry(SOURCE_SHA_PATTERN.test(previous.releaseSourceSha), `${tag} previousRelease releaseSourceSha is invalid.`);
-	checkImagePin(previous.bffImageId, `${tag} previousRelease bffImageId`);
-	checkImagePin(previous.staticImageId, `${tag} previousRelease staticImageId`);
-	return Object.freeze({
-		...target,
-		appliedMigrationVersions: Object.freeze([...target.appliedMigrationVersions]),
-		previousRelease: Object.freeze({...previous}),
-	});
+	if (requiresQualifiedFallbackRollback(target)) {
+		assertRegistry(
+			!hasPrevious,
+			`${tag} (protocol ${target.protocolVersion}, migration ${target.requiredMigrationVersion}) must roll back to a qualified fallback: use rollbackFallback, not previousRelease.`,
+		);
+	} else {
+		assertRegistry(
+			!hasFallback,
+			`${tag} (protocol ${target.protocolVersion}, migration ${target.requiredMigrationVersion}) must roll back to its previous release: use previousRelease, not rollbackFallback.`,
+		);
+	}
+	const frozen = {...target, appliedMigrationVersions: Object.freeze([...target.appliedMigrationVersions])};
+	if (hasFallback) frozen.rollbackFallback = freezeRollbackFallback(tag, target.rollbackFallback);
+	else frozen.previousRelease = freezePreviousRelease(tag, target.previousRelease);
+	return Object.freeze(frozen);
 }
 
 export function parseRestoreDrillTargetRegistry (registry) {
@@ -129,6 +176,10 @@ export function requireRestoreDrillTargetPins (target) {
 	}
 	if (target.bffImageId === null) throw missing("BFF image ID", hostGuidance);
 	if (target.staticImageId === null) throw missing("static image ID", hostGuidance);
+	if (target.rollbackFallback) {
+		if (target.rollbackFallback.bffImageId === null) throw missing("fallback BFF image ID", hostGuidance);
+		if (target.rollbackFallback.staticImageId === null) throw missing("fallback static image ID", hostGuidance);
+	}
 	return target;
 }
 

@@ -13,9 +13,11 @@ import {
 	DEFAULT_RESTORE_DRILL_TARGET,
 	LEGACY_RESTORE_DRILL_TARGET,
 	RESTORE_DRILL_TARGETS_URL,
+	SOURCE_0016_MIGRATION_LEDGER_SHA256,
 	getRestoreDrillTarget,
 	getRestoreDrillTargetTags,
 	parseRestoreDrillTargetRegistry,
+	requireRestoreDrillTargetPins,
 } from "../../../server/src/restore-drill-targets.js";
 import {getMigrationFiles} from "../../../server/src/migration-runner.js";
 import {
@@ -976,6 +978,68 @@ describe("Campaign Hub restore drill target registry", () => {
 		expect(load(raw => { raw.targets[1].bffImageId = "latest"; })).toThrow(/bffImageId/);
 		expect(load(raw => { raw.targets[1].extra = true; })).toThrow(/unexpected fields/);
 		expect(load(raw => { raw.targets.push({...raw.targets[1]}); })).toThrow(/duplicate target/);
+	});
+
+	it("pins the r18 0001-0016 ledger constant to the checked-in migration files", () => {
+		const migrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")}).slice(0, 16);
+		expect(migrations.map(migration => migration.version)).toEqual(Array.from({length: 16}, (_, index) => String(index + 1).padStart(4, "0")));
+		expect(SOURCE_0016_MIGRATION_LEDGER_SHA256).toBe(getMigrationLedgerSha256(migrations));
+	});
+
+	it("requires a protocol-7 / 0015+ target to roll back to a pinned qualified fallback, never a previous release", () => {
+		const fallback = {
+			kind: "qualified-fallback",
+			releaseTag: "hub-fallback-2099-01-01",
+			label: "C",
+			releaseSourceSha: "a".repeat(40),
+			protocolVersion: 7,
+			bffImageId: `sha256:${"b".repeat(64)}`,
+			staticImageId: `sha256:${"c".repeat(64)}`,
+		};
+		const load = mutate => {
+			const raw = JSON.parse(fs.readFileSync(RESTORE_DRILL_TARGETS_URL, "utf8"));
+			const {previousRelease: _previous, ...base} = raw.targets.find(target => target.releaseTag === raw.defaultTarget);
+			const r99 = {
+				...base,
+				releaseTag: "hub-staging-2099-01-02-r99",
+				label: "r99",
+				protocolVersion: 7,
+				requiredMigrationVersion: "0016",
+				appliedMigrationVersions: Array.from({length: 16}, (_, index) => String(index + 1).padStart(4, "0")),
+				migrationLedgerSha256: SOURCE_0016_MIGRATION_LEDGER_SHA256,
+				rollbackFallback: {...fallback},
+			};
+			raw.targets.push(r99);
+			mutate(r99, raw);
+			return () => parseRestoreDrillTargetRegistry(raw);
+		};
+		expect(load(() => {})).not.toThrow();
+		const parsed = load(() => {})();
+		const target = getRestoreDrillTarget("hub-staging-2099-01-02-r99", {registry: parsed});
+		expect(target.rollbackFallback).toEqual(fallback);
+		expect(Object.isFrozen(target.rollbackFallback)).toBe(true);
+		expect(target).not.toHaveProperty("previousRelease");
+		expect(() => requireRestoreDrillTargetPins(target)).not.toThrow();
+		// Existing protocol-6 entries keep their previous-release leg and carry no fallback.
+		expect(getRestoreDrillTarget(R15_2_TAG, {registry: parsed})).not.toHaveProperty("rollbackFallback");
+
+		expect(load((r99, raw) => { r99.previousRelease = raw.targets[1].previousRelease; })).toThrow(/exactly one of previousRelease or rollbackFallback/);
+		expect(load(r99 => { delete r99.rollbackFallback; })).toThrow(/exactly one of previousRelease or rollbackFallback/);
+		expect(load((r99, raw) => { delete r99.rollbackFallback; r99.previousRelease = raw.targets[1].previousRelease; })).toThrow(/must roll back to a qualified fallback/);
+		expect(load(r99 => { r99.protocolVersion = 6; })).not.toThrow();
+		expect(load(r99 => { r99.requiredMigrationVersion = "0014"; r99.appliedMigrationVersions = r99.appliedMigrationVersions.slice(0, 14); r99.protocolVersion = 6; })).toThrow(/must roll back to its previous release/);
+		expect(load(r99 => { r99.rollbackFallback.kind = "previous-release"; })).toThrow(/rollbackFallback kind/);
+		expect(load(r99 => { r99.rollbackFallback.protocolVersion = 6; })).toThrow(/rollbackFallback protocolVersion/);
+		expect(load(r99 => { r99.rollbackFallback.extra = true; })).toThrow(/rollbackFallback has unexpected fields/);
+		expect(load(r99 => { r99.rollbackFallback.bffImageId = "latest"; })).toThrow(/rollbackFallback bffImageId/);
+		expect(load(r99 => { r99.rollbackFallback.releaseSourceSha = "abc"; })).toThrow(/rollbackFallback releaseSourceSha/);
+		expect(load(r99 => { r99.rollbackFallback.releaseTag = "v7"; })).toThrow(/rollbackFallback releaseTag/);
+
+		for (const key of ["bffImageId", "staticImageId"]) {
+			const unpinned = load(r99 => { r99.rollbackFallback[key] = null; })();
+			expect(() => requireRestoreDrillTargetPins(getRestoreDrillTarget("hub-staging-2099-01-02-r99", {registry: unpinned})))
+				.toThrow(key === "bffImageId" ? /no reviewed fallback BFF image ID pin/ : /no reviewed fallback static image ID pin/);
+		}
 	});
 });
 

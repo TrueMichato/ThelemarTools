@@ -32,6 +32,18 @@
 #                                         0009 copy on 127.0.0.1 for the 0010-0014 migration-window measurement
 #   (Mac) run the migration-window measure tool through the tunnel
 #   ./restore-drill.sh mw-close passed    OPTIONAL, 0009-archive targets only: remove the exposure (or: failed)
+#   ./restore-drill.sh fwd-migrate --r18-tag <annotated hub-* tag>
+#                                         OPTIONAL DRILL-REPIN forward-copy leg, credited protocol-6 0014 drill
+#                                         only, after baseline-after: stop every protocol-6 drill container, mark
+#                                         the copy schema-forwarded, apply 0015+0016 with a migrate image rebuilt
+#                                         from a git archive of the tag (a source-identical rebuild, NOT the image
+#                                         release.sh will deploy) and check the 0015/0016 invariants
+#   ./restore-drill.sh fwd-prove          OPTIONAL: prove the forwarded copy with qualified fallback C's exact
+#                                         protocol-7 BFF/static; writes private fwd-copy-evidence.json (reported
+#                                         separately; never changes the credited drill result)
+#   ./restore-drill.sh print-target-entry --release-tag <hub-* tag>
+#                                         read-only, after a protocol-7 release: print the registry entry (with its
+#                                         qualified-fallback rollback leg) for a reviewed pin commit
 #   ./restore-drill.sh cleanup            remove only this drill's labelled resources/credentials; write private
 #                                         RTO evidence (not finalizer evidence; writes no production row)
 #   ./restore-drill.sh finalize           assemble the finalizer input (assemble-restore-drill-evidence.py) and run
@@ -52,7 +64,9 @@
 # Target pins (source SHA, protocol, migration, ledger hash, BFF/static and previous-release image IDs) come
 # only from the reviewed registry or, for previous-release images the registry leaves unpinned, from the
 # preserved-image record release.sh wrote for the target. An environment value may restate a pin but never
-# replace or invent one. Select another reviewed target with RESTORE_DRILL_TARGET=<release-tag>. Host
+# replace or invent one. A protocol-7 / 0015+ target rolls back to the qualified fallback (rollbackFallback: C's
+# reviewed BFF/static pins, equal to release.sh's qualified-fallback.json), never to a protocol-6 previous release
+# and never to state.tsv previous_image_* records. Select another reviewed target with RESTORE_DRILL_TARGET=<release-tag>. Host
 # paths/names below can be overridden through the environment (local rehearsal); `preflight` freezes them.
 set -euo pipefail
 umask 077
@@ -67,6 +81,10 @@ cfg_defaults () {
 	STATE_ROOT="${STATE_ROOT:-$HOME/.local/state/thelemar-hub}"
 	RESTORE_DRILL_TARGET="${RESTORE_DRILL_TARGET:-}"
 	RESTORE_DRILL_TARGETS_FILE="${RESTORE_DRILL_TARGETS_FILE:-$SCRIPT_DIR/../../server/src/restore-drill-targets.json}"
+	# The validator source carries the source-derived ledger constants (read, never executed, by this script).
+	RESTORE_DRILL_TARGETS_JS="${RESTORE_DRILL_TARGETS_JS:-$SCRIPT_DIR/../../server/src/restore-drill-targets.js}"
+	# release.sh's qualified-fallback (C) manifest: the protocol-7 rollback leg of 0015+ copies.
+	FALLBACK_MANIFEST="${FALLBACK_MANIFEST:-$STATE_ROOT/recovery/qualified-fallback.json}"
 	# Target identity is resolved from the registry at `preflight`; a non-empty value here must equal it.
 	RELEASE_ID="${RELEASE_ID:-}"
 	RELEASE_STATE="${RELEASE_STATE:-}"
@@ -225,7 +243,21 @@ if len(matches) != 1:
 	print(f'Unknown restore drill target "{tag}"; it must be a reviewed entry in server/src/restore-drill-targets.json.', file=sys.stderr)
 	sys.exit(4)
 t = matches[0]
-prev = t.get("previousRelease")
+prev, fallback = t.get("previousRelease"), t.get("rollbackFallback")
+needs_fallback = (isinstance(t.get("protocolVersion"), int) and t["protocolVersion"] >= 7) \
+	or (re.fullmatch(r"\d{4}", str(t.get("requiredMigrationVersion"))) is not None and int(t["requiredMigrationVersion"]) >= 15)
+if prev is not None and fallback is not None:
+	bad(f"{tag} has both previousRelease and rollbackFallback")
+if needs_fallback and fallback is None:
+	bad(f"{tag} is a protocol-7 / 0015+ target: it must roll back to the qualified fallback (rollbackFallback), not previousRelease")
+if fallback is not None:
+	if not isinstance(fallback, dict) or fallback.get("kind") != "qualified-fallback" or fallback.get("protocolVersion") != 7:
+		bad(f"{tag} rollbackFallback must be a protocol-7 qualified fallback")
+	if not needs_fallback:
+		bad(f"{tag} is a protocol-6 / pre-0015 target: it rolls back to previousRelease, not rollbackFallback")
+	prev, kind = fallback, "qualified-fallback"
+else:
+	kind = "previous-release"
 if not isinstance(prev, dict):
 	bad(f"{tag} has no previousRelease")
 def pin(obj, key, pattern):
@@ -243,7 +275,7 @@ fields = [
 	pin(t, "bffImageId", image), pin(t, "staticImageId", image),
 	str(prev.get("releaseTag") or ""), str(prev.get("label") or prev.get("releaseTag") or ""),
 	pin(prev, "releaseSourceSha", sha), pin(prev, "bffImageId", image), pin(prev, "staticImageId", image),
-	hashlib.sha256(raw).hexdigest(),
+	hashlib.sha256(raw).hexdigest(), kind,
 ]
 if not fields[2] or not fields[10]:
 	bad(f"{tag} has no reviewed release/previous-release source SHA")
@@ -260,7 +292,7 @@ resolve_target () {
 	local record
 	record="$(read_target_record)" || die "no usable reviewed restore drill target (see the message above)"
 	IFS='|' read -r T_TAG T_LABEL T_SHA T_PROTOCOL T_MIGRATION T_LEDGER T_BFF T_STATIC \
-		T_PRIOR_TAG T_PRIOR_LABEL T_PRIOR_SHA T_PRIOR_BFF T_PRIOR_STATIC T_REGISTRY_SHA256 <<<"$record"
+		T_PRIOR_TAG T_PRIOR_LABEL T_PRIOR_SHA T_PRIOR_BFF T_PRIOR_STATIC T_REGISTRY_SHA256 T_ROLLBACK_KIND <<<"$record"
 }
 
 # A missing reviewed pin is a hard stop: these values are host-only and must land in a reviewed commit.
@@ -268,6 +300,11 @@ require_target_pins () {
 	[ -n "$T_BFF" ] || die "Restore drill target $T_TAG has no reviewed BFF image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
 	[ -n "$T_STATIC" ] || die "Restore drill target $T_TAG has no reviewed static image ID pin; capture it read-only (see backup-restore.md) and land a reviewed commit."
 	[ -n "$T_LEDGER" ] || die "Restore drill target $T_TAG has no reviewed migration ledger hash; recompute it from the released migration files and land a reviewed commit."
+	if [ "$T_ROLLBACK_KIND" = qualified-fallback ]; then
+		# The fallback leg has no release.sh preserved-image substitute: its pins are reviewed or the drill stops.
+		[ -n "$T_PRIOR_BFF" ] || die "Restore drill target $T_TAG has no reviewed fallback BFF image ID pin; copy it from qualified-fallback.json ($0 print-target-entry) and land a reviewed commit."
+		[ -n "$T_PRIOR_STATIC" ] || die "Restore drill target $T_TAG has no reviewed fallback static image ID pin; copy it from qualified-fallback.json ($0 print-target-entry) and land a reviewed commit."
+	fi
 }
 
 # An environment value may restate a reviewed pin; any difference stops the drill instead of replacing it.
@@ -298,7 +335,11 @@ phase_target () {
 	ok "source $T_SHA, protocol $T_PROTOCOL, migrations 0001..$T_MIGRATION"
 	ok "migration ledger sha256 ${T_LEDGER:-<unpinned>}"
 	ok "BFF image ${T_BFF:-<unpinned>}; static image ${T_STATIC:-<unpinned>}"
-	ok "previous release $T_PRIOR_TAG ($T_PRIOR_SHA): BFF ${T_PRIOR_BFF:-<from release.sh preserved-image record>}, static ${T_PRIOR_STATIC:-<from release.sh preserved-image record>}"
+	if [ "$T_ROLLBACK_KIND" = qualified-fallback ]; then
+		ok "rollback fallback $T_PRIOR_TAG ($T_PRIOR_SHA, protocol 7, qualified fallback): BFF ${T_PRIOR_BFF:-<unpinned>}, static ${T_PRIOR_STATIC:-<unpinned>}"
+	else
+		ok "previous release $T_PRIOR_TAG ($T_PRIOR_SHA): BFF ${T_PRIOR_BFF:-<from release.sh preserved-image record>}, static ${T_PRIOR_STATIC:-<from release.sh preserved-image record>}"
+	fi
 	require_target_pins
 	ok "every pin the drill and finalizer require is reviewed"
 }
@@ -340,6 +381,7 @@ names () {
 	STATIC_CT="hub-restore-static-$DRILL_ID"
 	EDGE_CT="hub-restore-edge-$DRILL_ID"
 	TEST_IMAGE="hub-restore-testbff:$DRILL_ID"
+	FWD_IMAGE="hub-restore-fwdmigrate:$DRILL_ID"
 	DRILL_ENV="$DRILL_ROOT/$DRILL_ID.env"
 	SECRETS="${DIR:-}/secrets.env"
 	LABEL="$LABEL_KEY=$DRILL_ID"
@@ -629,6 +671,293 @@ probe_reads () {
 	wipe "$out"
 }
 
+# ------------------------------------------------ r18 / qualified-fallback helpers
+# Once fwd-migrate has written $DIR/schema-forwarded the drill copy is at 0016: no protocol-6 image (released
+# migrate/grant/BFF/static, test BFF, previous release) may start against it or act on it again.
+refuse_if_schema_forwarded () {
+	[ ! -e "${DIR:-}/schema-forwarded" ] \
+		|| die "this drill copy is schema-forwarded to 0016: $1 would start a protocol-6 image (or act on the protocol-6 copy); only cleanup remains"
+}
+
+# A 0015+ copy (a protocol-7 target, or a schema-forwarded protocol-6 copy) rolls back only to the protocol-7
+# qualified fallback, never to a protocol-6 previous release.
+require_protocol7_for_forwarded_schema () {
+	local forwarded=no
+	if [[ "${EXPECTED_MIGRATION:-}" =~ ^[0-9]{4}$ ]] && [ "$((10#$EXPECTED_MIGRATION))" -ge 15 ]; then forwarded=yes; fi
+	[ ! -e "${DIR:-}/schema-forwarded" ] || forwarded=yes
+	if [ "$forwarded" = yes ] \
+		&& { [ "${PRIOR_KIND:-}" != qualified-fallback ] || [ "${PRIOR_PROTOCOL_VERSION:-}" != 7 ]; }; then
+		die "$1: this copy is at migration 0015 or later and its rollback leg is '${PRIOR_KIND:-unknown}' (protocol ${PRIOR_PROTOCOL_VERSION:-?}); a protocol-6 binary is never started against it. Only the protocol-7 qualified fallback is a rollback leg here."
+	fi
+	return 0
+}
+
+# The source-derived 0001-0016 ledger hash, read (never executed) from the validator source.
+ledger_0016_constant () {
+	python3 - "$RESTORE_DRILL_TARGETS_JS" 2>/dev/null <<'PY'
+import re, sys
+match = re.search(r'export const SOURCE_0016_MIGRATION_LEDGER_SHA256 = "([0-9a-f]{64})";', open(sys.argv[1], encoding="utf-8").read())
+if not match:
+	sys.exit(1)
+sys.stdout.write(match.group(1))
+PY
+}
+
+# resolve_r18_tag TAG FALLBACK_SHA: TAG must be an existing annotated hub-* tag whose commit descends from the
+# qualified fallback's source commit. Sets FWD_TAG, FWD_TAG_OBJECT and FWD_PEELED_SHA. No SHA is assumed.
+resolve_r18_tag () {
+	local tag="$1" c="$2" obj peeled
+	case "$tag" in hub-*) ;; *) die "--r18-tag '$tag' must be an annotated hub-* tag" ;; esac
+	obj="$(git -C "$HUB_ROOT" rev-parse -q --verify "refs/tags/$tag" 2>/dev/null)" \
+		|| die "r18 tag $tag does not exist in $HUB_ROOT (fetch the pushed tag ref first; see backup-restore.md DRILL-REPIN)"
+	[ "$(git -C "$HUB_ROOT" cat-file -t "$obj" 2>/dev/null)" = tag ] || die "r18 tag $tag is not an annotated tag"
+	peeled="$(git -C "$HUB_ROOT" rev-parse -q --verify "$obj^{commit}" 2>/dev/null)" \
+		|| die "r18 tag $tag does not peel to a commit"
+	git -C "$HUB_ROOT" cat-file -e "$c^{commit}" 2>/dev/null \
+		|| die "qualified fallback source $c is not a commit in $HUB_ROOT"
+	git -C "$HUB_ROOT" merge-base --is-ancestor "$c" "$peeled" 2>/dev/null \
+		|| die "qualified fallback source $c is not an ancestor of r18 tag $tag ($peeled)"
+	FWD_TAG="$tag"; FWD_TAG_OBJECT="$obj"; FWD_PEELED_SHA="$peeled"
+}
+
+# check_r18_migration_set SHA: the commit's server/migrations is exactly 0001-0016 and its ledger (the
+# restore-drill-baseline.mjs formula over filenames and file SHA-256s) equals SOURCE_0016_MIGRATION_LEDGER_SHA256.
+check_r18_migration_set () {
+	local sha="$1" want got
+	want="$(ledger_0016_constant)" || die "cannot read SOURCE_0016_MIGRATION_LEDGER_SHA256 from $RESTORE_DRILL_TARGETS_JS"
+	got="$(python3 - "$HUB_ROOT" "$sha" <<'PY'
+import hashlib, json, re, subprocess, sys
+root, sha = sys.argv[1], sys.argv[2]
+def git(*args):
+	return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True).stdout
+rows = []
+for name in sorted(n for n in git("ls-tree", "--name-only", f"{sha}:server/migrations").decode().split("\n") if n):
+	match = re.fullmatch(r"(\d{4})_[a-z0-9][a-z0-9_-]*\.sql", name)
+	if match:
+		data = git("cat-file", "blob", f"{sha}:server/migrations/{name}")
+		rows.append({"version": match.group(1), "filename": name, "checksum": hashlib.sha256(data).hexdigest()})
+print(",".join(row["version"] for row in rows) + "|" + hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest())
+PY
+)" || die "cannot read server/migrations at $sha in $HUB_ROOT"
+	[ "${got%%|*}" = "$(seq -f '%04g' 1 16 | paste -sd, -)" ] \
+		|| die "r18 commit $sha server/migrations is not exactly 0001-0016 (found ${got%%|*})"
+	[ "${got#*|}" = "$want" ] \
+		|| die "r18 commit $sha migration ledger ${got#*|} does not equal SOURCE_0016_MIGRATION_LEDGER_SHA256 ($want)"
+}
+
+# read_fallback_manifest MIN_MIGRATION: release.sh's private qualified-fallback manifest for fallback C, which
+# must be protocol 7, schema-compatible through MIN_MIGRATION, carry exact image IDs, and match its tag in
+# HUB_ROOT. Sets FB_SHA FB_TAG FB_TAG_OBJECT FB_TREE FB_BFF FB_STATIC FB_OPS FB_SCHEMA FB_RULES_QUALIFIED
+# FB_STASH_QUALIFIED (whether a switch-on state was qualified).
+read_fallback_manifest () {
+	local min="$1" record obj
+	[ -f "$FALLBACK_MANIFEST" ] \
+		|| die "qualified-fallback manifest $FALLBACK_MANIFEST is missing (deploy-promote.md r18 step 5 installs it)"
+	[ "$(file_mode "$FALLBACK_MANIFEST")" = "600" ] \
+		|| die "qualified-fallback manifest $FALLBACK_MANIFEST must be private (mode 0600, is $(file_mode "$FALLBACK_MANIFEST"))"
+	record="$(python3 - "$FALLBACK_MANIFEST" "$min" <<'PY'
+import json, re, sys
+path, minimum = sys.argv[1], sys.argv[2]
+def bad(message):
+	print(f"qualified-fallback manifest {path}: {message}", file=sys.stderr)
+	sys.exit(3)
+try:
+	manifest = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError) as error:
+	bad(f"unreadable ({error})")
+if not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1:
+	bad("schemaVersion must be 1")
+source = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+if isinstance(source.get("protocolVersion"), bool) or str(source.get("protocolVersion")) != "7":
+	bad(f"source.protocolVersion is {source.get('protocolVersion')!r}; the fallback must be protocol 7")
+schema = manifest.get("schemaCompatibleThrough")
+if not isinstance(schema, str) or not re.fullmatch(r"\d{4}", schema) or int(schema) < int(minimum):
+	bad(f"schemaCompatibleThrough {schema!r} is not qualified through {minimum}")
+images = manifest.get("images") if isinstance(manifest.get("images"), dict) else {}
+for key in ("bff", "static", "operations"):
+	if not isinstance(images.get(key), str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", images[key]):
+		bad(f"{key} image ID is not an exact sha256 image ID")
+for key in ("sha", "treeSha", "tagObjectSha"):
+	if not isinstance(source.get(key), str) or not re.fullmatch(r"[0-9a-f]{40}", source[key]):
+		bad(f"source.{key} is not a 40-hex SHA")
+if not isinstance(source.get("tagName"), str) or not re.fullmatch(r"hub-[A-Za-z0-9._-]+", source["tagName"]):
+	bad("source.tagName is not a hub-* tag")
+contract = manifest.get("contract") if isinstance(manifest.get("contract"), dict) else {}
+history = contract.get("rulesPolicyHistory") if isinstance(contract.get("rulesPolicyHistory"), dict) else {}
+states = history.get("switchStatesQualified") if isinstance(history.get("switchStatesQualified"), dict) else {}
+def qualified(key):
+	values = states.get(key)
+	return "true" if isinstance(values, list) and any(value is True for value in values) else "false"
+print("|".join([source["sha"], source["tagName"], source["tagObjectSha"], source["treeSha"], images["bff"], images["static"],
+	images["operations"], schema, qualified("rulesPolicy"), qualified("stashSelfServiceWithdraw")]))
+PY
+)" || die "qualified-fallback manifest $FALLBACK_MANIFEST is not usable (see the message above)"
+	IFS='|' read -r FB_SHA FB_TAG FB_TAG_OBJECT FB_TREE FB_BFF FB_STATIC FB_OPS FB_SCHEMA FB_RULES_QUALIFIED FB_STASH_QUALIFIED <<<"$record"
+	obj="$(git -C "$HUB_ROOT" rev-parse -q --verify "refs/tags/$FB_TAG" 2>/dev/null)" \
+		|| die "qualified fallback tag $FB_TAG does not exist in $HUB_ROOT"
+	[ "$obj" = "$FB_TAG_OBJECT" ] \
+		|| die "qualified fallback tag $FB_TAG is tag object $obj, but the manifest records tag object $FB_TAG_OBJECT"
+	[ "$(git -C "$HUB_ROOT" rev-parse -q --verify "$obj^{commit}" 2>/dev/null)" = "$FB_SHA" ] \
+		|| die "qualified fallback tag $FB_TAG does not peel to the manifest source sha $FB_SHA"
+	[ "$(git -C "$HUB_ROOT" rev-parse -q --verify "$FB_SHA^{tree}" 2>/dev/null)" = "$FB_TREE" ] \
+		|| die "qualified fallback source $FB_SHA does not have the manifest tree $FB_TREE"
+}
+
+# Fallback C's switches exactly as release.sh's qualified-fallback recovery runs them
+# (apply_qualified_fallback_switches): what C's own compose.hub.yml passes through from .env.hub, and on only when
+# C was qualified with that switch on. The stash switch needs the rules-policy switch. DM typed actions are
+# always off on a fallback (callers append HUB_DM_TYPED_ACTIONS_ENABLED=false).
+fallback_switches () {
+	local rp sw
+	rp="$(rules_policy_for "$FB_SHA")" \
+		|| die "qualified fallback ${FB_TAG:-} ($FB_SHA) compose.hub.yml is unreadable in $HUB_ROOT; cannot derive its switches"
+	sw="$(stash_withdraw_for "$FB_SHA")" \
+		|| die "qualified fallback ${FB_TAG:-} ($FB_SHA) compose.hub.yml is unreadable in $HUB_ROOT; cannot derive its switches"
+	FB_RULES_POLICY=false; FB_STASH_WITHDRAW=false
+	if [ "$rp" = true ] && [ "${FB_RULES_QUALIFIED:-false}" = true ]; then FB_RULES_POLICY=true; fi
+	if [ "$sw" = true ] && [ "${FB_STASH_QUALIFIED:-false}" = true ] && [ "$FB_RULES_POLICY" = true ]; then
+		FB_STASH_WITHDRAW=true
+	fi
+	return 0
+}
+
+# Preflight rollback leg of a protocol-7 / 0015+ target: the registry's reviewed rollbackFallback pins must equal
+# release.sh's qualified-fallback manifest; nothing is read from release.sh's preserved-image records.
+preflight_fallback_rollback () {
+	read_fallback_manifest "$T_MIGRATION"
+	local pair name pinned manifest
+	for pair in "releaseTag|$T_PRIOR_TAG|$FB_TAG" "releaseSourceSha|$T_PRIOR_SHA|$FB_SHA" \
+		"bffImageId|$T_PRIOR_BFF|$FB_BFF" "staticImageId|$T_PRIOR_STATIC|$FB_STATIC"; do
+		IFS='|' read -r name pinned manifest <<<"$pair"
+		[ "$pinned" = "$manifest" ] \
+			|| die "$T_TAG rollbackFallback $name '$pinned' differs from the qualified-fallback manifest ($manifest); land a reviewed pin commit or stop"
+	done
+	[ -z "${PRIOR_BFF_ID:-}" ] || [ "$PRIOR_BFF_ID" = "$FB_BFF" ] \
+		|| die "PRIOR_BFF_ID='$PRIOR_BFF_ID' differs from the reviewed $T_TAG fallback pin; remove the override"
+	[ -z "${PRIOR_STATIC_ID:-}" ] || [ "$PRIOR_STATIC_ID" = "$FB_STATIC" ] \
+		|| die "PRIOR_STATIC_ID='$PRIOR_STATIC_ID' differs from the reviewed $T_TAG fallback pin; remove the override"
+	fallback_switches
+	PRIOR_BFF_ID="$FB_BFF"; PRIOR_STATIC_ID="$FB_STATIC"; PRIOR_SHA="$FB_SHA"
+	PRIOR_PIN_SOURCE=qualified-fallback; PRIOR_KIND=qualified-fallback; PRIOR_PROTOCOL_VERSION=7
+	PRIOR_RULES_POLICY="$FB_RULES_POLICY"; PRIOR_STASH_WITHDRAW="$FB_STASH_WITHDRAW"
+	if [ "$(image_id "$FB_BFF" || true)" = "$FB_BFF" ] && [ "$(image_id "$FB_STATIC" || true)" = "$FB_STATIC" ] \
+		&& [ "$(image_rev "$FB_BFF" || true)" = "$FB_SHA" ]; then
+		PRIOR_PRESENT=yes
+		ok "qualified fallback $FB_TAG ($FB_SHA, protocol 7) images present: BFF $FB_BFF, static $FB_STATIC (rules policy $FB_RULES_POLICY, stash withdraw $FB_STASH_WITHDRAW, DM typed actions false)"
+	else
+		PRIOR_PRESENT=no
+		warn "qualified fallback $FB_TAG images are not all present with revision $FB_SHA; the rollback leg will be blocked"
+	fi
+}
+
+# Builds the r18 migrate image from a clean git archive of the peeled tag commit (never the working tree), with
+# the tag's own server/Dockerfile and release.sh/compose.hub.yml's build args. A source-identical rebuild: release.sh
+# builds its own images on the host later, so image ID equality with what it deploys is not asserted.
+fwd_build_migrate_image () {
+	mkdir -p "$DIR/logs"
+	git -C "$HUB_ROOT" archive --format=tar "$FWD_PEELED_SHA" \
+		| docker build --pull=false -f server/Dockerfile \
+			--build-arg VERSION="$FWD_TAG" --build-arg VCS_REF="$FWD_PEELED_SHA" \
+			--build-arg NPM_REGISTRY="$(prod_env HUB_NPM_REGISTRY https://registry.npmjs.org/)" \
+			--label "$LABEL" -t "$FWD_IMAGE" - >"$DIR/logs/fwd-build.log" 2>&1 \
+		|| die "building the r18 migrate image from $FWD_TAG failed (see $DIR/logs/fwd-build.log)"
+	FWD_MIGRATE_IMAGE_ID="$(image_id "$FWD_IMAGE")" || die "built r18 migrate image $FWD_IMAGE is missing"
+	FWD_MIGRATE_IMAGE_REVISION="$(image_rev "$FWD_IMAGE" || true)"
+	[ "$FWD_MIGRATE_IMAGE_REVISION" = "$FWD_PEELED_SHA" ] \
+		|| die "r18 migrate image revision label '$FWD_MIGRATE_IMAGE_REVISION' is not the peeled tag commit $FWD_PEELED_SHA"
+	ok "r18 migrate image $FWD_MIGRATE_IMAGE_ID: source-identical rebuild of $FWD_TAG ($FWD_PEELED_SHA); it is NOT the image release.sh will deploy (image ID equality is not asserted)"
+}
+
+# fwd_check_versions FILE KEY CSV: migrate.mjs JSON output lists exactly these versions under KEY.
+fwd_check_versions () {
+	local got
+	got="$(python3 -c 'import json, sys
+items = json.load(open(sys.argv[1])).get(sys.argv[2])
+if not isinstance(items, list):
+	sys.exit(2)
+print(",".join(str(item.get("version") if isinstance(item, dict) else item) for item in items))' "$1" "$2")" \
+		|| die "migrate output $1 has no $2 list"
+	[ "$got" = "$3" ] || die "migrate $2 lists '$got', expected exactly $3"
+}
+
+# Only the drill database may still run once the forward copy starts (no protocol-6 BFF, static, edge or job).
+assert_no_protocol6_running () {
+	local running name
+	running="$(docker ps --filter "label=$LABEL" --format '{{.Names}}')" || die "cannot list this drill's containers"
+	for name in $running; do
+		[ "$name" = "$DB_CT" ] || die "drill container $name is still running; no protocol-6 container may run during the forward copy"
+	done
+	ok "only $DB_CT is running (no protocol-6 BFF, static, edge or job container)"
+}
+
+# The ledger hash of the drill copy, with the restore-drill-baseline.mjs formula.
+db_ledger_sha () {
+	psql_db -c "SELECT version, filename, checksum FROM hub.schema_migrations ORDER BY version" | python3 -c 'import hashlib, json, sys
+rows = []
+for line in sys.stdin.read().splitlines():
+	if line:
+		version, filename, checksum = line.split("|")
+		rows.append({"version": version, "filename": filename, "checksum": checksum})
+print(hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest())'
+}
+
+# write_fwd_evidence RESULT REASON: the forward-copy leg's own private evidence (written once, mode 0600). It never
+# changes the credited drill's result or evidence, and never claims the migrate image is the deployed one.
+write_fwd_evidence () {
+	FWD_RESULT="$1" FWD_REASON="${2:-}" FWD_FILE="$DIR/fwd-copy-evidence.json" DRILL_ID="${DRILL_ID:-}" \
+		RESTORE_DRILL_TARGET="${RESTORE_DRILL_TARGET:-}" DRILL_SOURCE_SHA="${DRILL_SOURCE_SHA:-}" \
+		FWD_TAG="${FWD_TAG:-}" FWD_TAG_OBJECT="${FWD_TAG_OBJECT:-}" FWD_PEELED_SHA="${FWD_PEELED_SHA:-}" \
+		FWD_MIGRATE_IMAGE_ID="${FWD_MIGRATE_IMAGE_ID:-}" FWD_MIGRATE_IMAGE_REVISION="${FWD_MIGRATE_IMAGE_REVISION:-}" \
+		FB_TAG="${FB_TAG:-}" FB_TAG_OBJECT="${FB_TAG_OBJECT:-}" FB_SHA="${FB_SHA:-}" FB_SCHEMA="${FB_SCHEMA:-}" \
+		FB_BFF="${FB_BFF:-}" FB_STATIC="${FB_STATIC:-}" FB_OPS="${FB_OPS:-}" FB_RULES_POLICY="${FB_RULES_POLICY:-}" \
+		FB_STASH_WITHDRAW="${FB_STASH_WITHDRAW:-}" FWD_LEDGER_BEFORE="${FWD_LEDGER_BEFORE:-}" \
+		FWD_LEDGER_AFTER="${FWD_LEDGER_AFTER:-}" FWD_LEDGER_0016="${FWD_LEDGER_0016:-}" \
+		FWD_SCHEMA_FORWARDED_AT="${FWD_SCHEMA_FORWARDED_AT:-}" FWD_CHECKS="${FWD_CHECKS:-}" FWD_PROBES="${FWD_PROBES:-}" \
+		python3 - <<'PY' || die "could not write $DIR/fwd-copy-evidence.json (it is written once; an existing file is never replaced)"
+import json, os, sys
+env = lambda key: os.environ.get(key) or None
+statement = ("source-identical rebuild of the r18 tag from a git archive; it is not the image release.sh will deploy "
+	"(release.sh builds its own images on the host; image ID equality is not asserted)")
+evidence = {
+	"type": "hub-restore-drill-forward-copy",
+	"result": os.environ["FWD_RESULT"],
+	"reason": env("FWD_REASON"),
+	"drillId": env("DRILL_ID"),
+	"creditedTarget": env("RESTORE_DRILL_TARGET"),
+	"creditedSourceSha": env("DRILL_SOURCE_SHA"),
+	"creditedDrillResultChanged": False,
+	"migrateImageProvenance": "source-identical-rebuild",
+	"migrateImage": {
+		"id": env("FWD_MIGRATE_IMAGE_ID"),
+		"revision": env("FWD_MIGRATE_IMAGE_REVISION"),
+		"provenance": "source-identical-rebuild",
+		"deployedImageIdentityAsserted": False,
+		"statement": statement,
+	},
+	"r18": {"tagName": env("FWD_TAG"), "tagObjectSha": env("FWD_TAG_OBJECT"), "peeledSha": env("FWD_PEELED_SHA")},
+	"fallback": {
+		"tagName": env("FB_TAG"), "tagObjectSha": env("FB_TAG_OBJECT"), "sourceSha": env("FB_SHA"), "protocolVersion": 7,
+		"schemaCompatibleThrough": env("FB_SCHEMA"), "bffImageId": env("FB_BFF"), "staticImageId": env("FB_STATIC"), "recoveryOperationsImageId": env("FB_OPS"),
+		"rulesPolicy": os.environ.get("FB_RULES_POLICY") == "true", "stashWithdraw": os.environ.get("FB_STASH_WITHDRAW") == "true",
+	},
+	"ledger": {"before": env("FWD_LEDGER_BEFORE"), "after": env("FWD_LEDGER_AFTER"), "expectedAfter": env("FWD_LEDGER_0016")},
+	"schemaForwardedAt": env("FWD_SCHEMA_FORWARDED_AT"),
+	"protocol6StartedAfterMarker": False,
+	"checks": json.loads(os.environ.get("FWD_CHECKS") or "{}"),
+	"probes": json.loads(os.environ.get("FWD_PROBES") or "{}"),
+}
+try:
+	fd = os.open(os.environ["FWD_FILE"], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+except FileExistsError:
+	print(f"{os.environ['FWD_FILE']} already exists", file=sys.stderr)
+	sys.exit(1)
+with os.fdopen(fd, "w", encoding="utf-8") as handle:
+	json.dump(evidence, handle, indent=2)
+	handle.write("\n")
+PY
+	chmod 600 "$DIR/fwd-copy-evidence.json"
+}
+
 # =========================================================================================== phases
 phase_preflight () {
 	need docker; need git; need openssl; need python3; need curl; need awk
@@ -715,62 +1044,72 @@ phase_preflight () {
 	[ "$deployed" = "$EXPECTED_STATIC_ID" ] || die "state.tsv deployed_static_image_id '$deployed' != reviewed $RELEASE_LABEL pin"
 	ok "released $RELEASE_LABEL images present: migrate, grant-roles, BFF, static, operations (labels = $target_sha)"
 
-	# Preserved previous application (rollback leg). Unknown or missing images block only that leg.
-	local prior_ok=yes prior_source=registry p2 p3 psha
-	p2="$(state_tsv previous_image_2_id)"; p3="$(state_tsv previous_image_3_id)"; psha="$(state_tsv previous_sha)"
-	if [ -n "$T_PRIOR_BFF" ] && [ -n "$T_PRIOR_STATIC" ]; then
-		check_override PRIOR_BFF_ID "$T_PRIOR_BFF" "$PRIOR_BFF_ID"
-		check_override PRIOR_STATIC_ID "$T_PRIOR_STATIC" "$PRIOR_STATIC_ID"
-		PRIOR_BFF_ID="$T_PRIOR_BFF"; PRIOR_STATIC_ID="$T_PRIOR_STATIC"
-		if [ -n "$p2$p3" ] && { [ "$p2" != "$PRIOR_BFF_ID" ] || [ "$p3" != "$PRIOR_STATIC_ID" ]; }; then
-			warn "state.tsv previous_image_2/3 differ from the reviewed $PRIOR_LABEL IDs; using the reviewed $PRIOR_LABEL IDs"
-		fi
+	# Rollback leg. A protocol-7 / 0015+ target rolls back to the qualified fallback C (registry pins equal to
+	# release.sh's qualified-fallback.json, switches from C's own compose.hub.yml); never to a protocol-6 previous
+	# release and never from state.tsv previous_image_* records. Otherwise: the preserved previous application.
+	# Unknown or missing images block only that leg.
+	local prior_ok=yes prior_source=registry
+	if [ "$T_ROLLBACK_KIND" = qualified-fallback ]; then
+		preflight_fallback_rollback
+		prior_source="$PRIOR_PIN_SOURCE"; prior_ok="$PRIOR_PRESENT"
 	else
-		# No reviewed pin: accept only release.sh's own preserved-image record for exactly this previous release.
-		[ -z "$PRIOR_BFF_ID$PRIOR_STATIC_ID" ] \
-			|| die "PRIOR_BFF_ID/PRIOR_STATIC_ID cannot supply unreviewed $PRIOR_LABEL image IDs; unset them"
-		prior_source=release-state
-		local r2 r3
-		r2="$(state_tsv previous_image_2_preservation_ref)"; r3="$(state_tsv previous_image_3_preservation_ref)"
-		if [ "$psha" = "$PRIOR_SHA" ] && [ "$(state_tsv previous_images_preserved)" = "true" ] \
-			&& [ -n "$p2" ] && [ -n "$p3" ] && [ "$(image_id "$r2")" = "$p2" ] && [ "$(image_id "$r3")" = "$p3" ]; then
-			PRIOR_BFF_ID="$p2"; PRIOR_STATIC_ID="$p3"
-			ok "previous $PRIOR_LABEL images from the release.sh preserved-image record ($r2, $r3)"
+		PRIOR_KIND=previous-release; PRIOR_PROTOCOL_VERSION=""
+		local p2 p3 psha
+		p2="$(state_tsv previous_image_2_id)"; p3="$(state_tsv previous_image_3_id)"; psha="$(state_tsv previous_sha)"
+		if [ -n "$T_PRIOR_BFF" ] && [ -n "$T_PRIOR_STATIC" ]; then
+			check_override PRIOR_BFF_ID "$T_PRIOR_BFF" "$PRIOR_BFF_ID"
+			check_override PRIOR_STATIC_ID "$T_PRIOR_STATIC" "$PRIOR_STATIC_ID"
+			PRIOR_BFF_ID="$T_PRIOR_BFF"; PRIOR_STATIC_ID="$T_PRIOR_STATIC"
+			if [ -n "$p2$p3" ] && { [ "$p2" != "$PRIOR_BFF_ID" ] || [ "$p3" != "$PRIOR_STATIC_ID" ]; }; then
+				warn "state.tsv previous_image_2/3 differ from the reviewed $PRIOR_LABEL IDs; using the reviewed $PRIOR_LABEL IDs"
+			fi
 		else
-			prior_ok=no
-			warn "no exact $PRIOR_LABEL images: the registry has no pin and state.tsv does not record preserved images of previous_sha $PRIOR_SHA (got '$psha'); the rollback leg will stop and report"
+			# No reviewed pin: accept only release.sh's own preserved-image record for exactly this previous release.
+			[ -z "$PRIOR_BFF_ID$PRIOR_STATIC_ID" ] \
+				|| die "PRIOR_BFF_ID/PRIOR_STATIC_ID cannot supply unreviewed $PRIOR_LABEL image IDs; unset them"
+			prior_source=release-state
+			local r2 r3
+			r2="$(state_tsv previous_image_2_preservation_ref)"; r3="$(state_tsv previous_image_3_preservation_ref)"
+			if [ "$psha" = "$PRIOR_SHA" ] && [ "$(state_tsv previous_images_preserved)" = "true" ] \
+				&& [ -n "$p2" ] && [ -n "$p3" ] && [ "$(image_id "$r2")" = "$p2" ] && [ "$(image_id "$r3")" = "$p3" ]; then
+				PRIOR_BFF_ID="$p2"; PRIOR_STATIC_ID="$p3"
+				ok "previous $PRIOR_LABEL images from the release.sh preserved-image record ($r2, $r3)"
+			else
+				prior_ok=no
+				warn "no exact $PRIOR_LABEL images: the registry has no pin and state.tsv does not record preserved images of previous_sha $PRIOR_SHA (got '$psha'); the rollback leg will stop and report"
+			fi
 		fi
-	fi
-	if [ "$prior_ok" = yes ]; then
-		if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
-			prior_ok=no
-			warn "preserved $PRIOR_LABEL BFF/static images are NOT on this host; the rollback leg will stop and report"
-		elif [ "$(image_rev "$PRIOR_BFF_ID")" != "$PRIOR_SHA" ]; then
-			die "preserved prior BFF revision label != $PRIOR_SHA"
+		if [ "$prior_ok" = yes ]; then
+			if [ "$(image_id "$PRIOR_BFF_ID")" != "$PRIOR_BFF_ID" ] || [ "$(image_id "$PRIOR_STATIC_ID")" != "$PRIOR_STATIC_ID" ]; then
+				prior_ok=no
+				warn "preserved $PRIOR_LABEL BFF/static images are NOT on this host; the rollback leg will stop and report"
+			elif [ "$(image_rev "$PRIOR_BFF_ID")" != "$PRIOR_SHA" ]; then
+				die "preserved prior BFF revision label != $PRIOR_SHA"
+			else
+				ok "preserved prior $PRIOR_LABEL BFF/static present (BFF label $PRIOR_SHA)"
+			fi
+		fi
+		if PRIOR_RULES_POLICY="$(rules_policy_for "$PRIOR_SHA")"; then
+			ok "$PRIOR_LABEL rollback leg: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$PRIOR_RULES_POLICY (as its compose.hub.yml runs it)"
 		else
-			ok "preserved prior $PRIOR_LABEL BFF/static present (BFF label $PRIOR_SHA)"
+			PRIOR_RULES_POLICY=""
+			warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
+		fi
+		if PRIOR_STASH_WITHDRAW="$(stash_withdraw_for "$PRIOR_SHA")"; then
+			ok "$PRIOR_LABEL rollback leg: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$PRIOR_STASH_WITHDRAW (as its compose.hub.yml runs it)"
+		else
+			PRIOR_STASH_WITHDRAW=""
+			warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
 		fi
 	fi
 	# Each BFF leg runs with the rules-policy switch its own release's Compose file would give it in production.
 	DRILL_RULES_POLICY="$(rules_policy_for "$DRILL_SOURCE_SHA")" \
 		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
 	ok "$RELEASE_LABEL BFF legs: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$DRILL_RULES_POLICY (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
-	if PRIOR_RULES_POLICY="$(rules_policy_for "$PRIOR_SHA")"; then
-		ok "$PRIOR_LABEL rollback leg: HUB_CAMPAIGN_RULES_POLICY_ENABLED=$PRIOR_RULES_POLICY (as its compose.hub.yml runs it)"
-	else
-		PRIOR_RULES_POLICY=""
-		warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
-	fi
 	# Likewise the self-service stash withdraw switch (ADR 0021).
 	DRILL_STASH_WITHDRAW="$(stash_withdraw_for "$DRILL_SOURCE_SHA")" \
 		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
 	ok "$RELEASE_LABEL BFF legs: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$DRILL_STASH_WITHDRAW (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
-	if PRIOR_STASH_WITHDRAW="$(stash_withdraw_for "$PRIOR_SHA")"; then
-		ok "$PRIOR_LABEL rollback leg: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$PRIOR_STASH_WITHDRAW (as its compose.hub.yml runs it)"
-	else
-		PRIOR_STASH_WITHDRAW=""
-		warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
-	fi
 
 	# Production DB container and private network (discovered, never hard-coded).
 	local dbs; dbs="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
@@ -845,7 +1184,7 @@ PY
 	mkdir -m 700 "$DIR" "$DIR/logs" "$DIR/tmp" "$DIR/src"
 	: >"$DIR/vars"
 	for k in HUB_ROOT HUB_ENV_FILE BACKUP_DIR STATE_ROOT RELEASE_ID RELEASE_STATE EVIDENCE_DIR COMPOSE_PROJECT \
-		RESTORE_DRILL_TARGET RESTORE_DRILL_TARGETS_FILE RELEASE_LABEL PRIOR_LABEL \
+		RESTORE_DRILL_TARGET RESTORE_DRILL_TARGETS_FILE RESTORE_DRILL_TARGETS_JS FALLBACK_MANIFEST RELEASE_LABEL PRIOR_LABEL \
 		DRILL_SOURCE_SHA EXPECTED_BFF_ID EXPECTED_STATIC_ID PRIOR_BFF_ID PRIOR_STATIC_ID PRIOR_SHA \
 		EXPECTED_MIGRATION PROTOCOL_VERSION DRILL_EDGE_PORT DRILL_ORIGIN_PORT MW_DB_PORT MW_MAC_PORT \
 		EDGE_IMAGE MAX_RPO_SECONDS MAX_RTO_SECONDS DRILL_SSH_TARGET MONITOR_METRICS_URL MONITOR_CMD \
@@ -858,6 +1197,7 @@ PY
 	save_var RECOVERY_DRIVER_IMAGE "$VERIFIED_DRIVER_IMAGE"; save_var RECOVERY_DRIVER_SHA "$VERIFIED_DRIVER_SHA"
 	save_var TARGET_REGISTRY_SHA256 "$T_REGISTRY_SHA256"; save_var EXPECTED_LEDGER_SHA256 "$T_LEDGER"
 	save_var PRIOR_TAG "$T_PRIOR_TAG"; save_var PRIOR_PIN_SOURCE "$prior_source"
+	save_var PRIOR_KIND "$PRIOR_KIND"; save_var PRIOR_PROTOCOL_VERSION "$PRIOR_PROTOCOL_VERSION"
 	save_var DRILL_RULES_POLICY "$DRILL_RULES_POLICY"; save_var PRIOR_RULES_POLICY "$PRIOR_RULES_POLICY"
 	save_var DRILL_STASH_WITHDRAW "$DRILL_STASH_WITHDRAW"; save_var PRIOR_STASH_WITHDRAW "$PRIOR_STASH_WITHDRAW"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
@@ -878,7 +1218,7 @@ PY
 }
 
 phase_import () {
-	load_drill; require_phase preflight ok
+	load_drill; refuse_if_schema_forwarded import; require_phase preflight ok
 	[ -z "$(phase_status import)" ] || die "import already ran for drill $DRILL_ID; continue with validate or run cleanup"
 	log "import: isolated network, empty PostgreSQL $PG_VER, validation restore WITHOUT the evidence URL"
 	docker network create --internal --label "$LABEL" "$NET" >/dev/null
@@ -931,7 +1271,7 @@ phase_import () {
 }
 
 phase_validate () {
-	load_drill; require_phase import ok
+	load_drill; refuse_if_schema_forwarded validate; require_phase import ok
 	log "validate: archive, ledger, constraints, counts, invariants, released jobs, exact $RELEASE_LABEL readiness"
 	verify_source_immutable
 	verify_staged
@@ -1046,6 +1386,7 @@ phase_validate () {
 
 phase_harness () {
 	load_drill; require_phase validate ok; require_phase baseline-before ok
+	refuse_if_schema_forwarded harness
 	[ -z "$(phase_status harness)" ] || die "harness already ran for drill $DRILL_ID"
 	log "harness: server/test.Dockerfile on the exact $RELEASE_LABEL BFF image, loopback-only edge"
 	local ctx="$DIR/tmp/testbuild" base_tag="hub-restore-bffbase:$DRILL_ID"
@@ -1134,7 +1475,7 @@ for p in sys.argv[2:]:
 sys.exit(1)' "$@"; }
 
 phase_rollback () {
-	load_drill; require_phase playwright passed
+	load_drill; refuse_if_schema_forwarded rollback; require_phase playwright passed; require_protocol7_for_forwarded_schema rollback
 	log "rollback rehearsal: preserved $PRIOR_LABEL application against the restored $EXPECTED_MIGRATION schema, then back to $RELEASE_LABEL"
 	if [ -z "$PRIOR_BFF_ID" ] || [ -z "$PRIOR_STATIC_ID" ]; then
 		mark rollback unknown-prior-images
@@ -1181,7 +1522,10 @@ phase_rollback () {
 	# Previous release: admission forced off (rollback.md), the rules-policy switch as its own Compose file runs it
 	# (the .env.hub value for r14 and later, so r15; off for r13 and older), the self-service stash withdraw switch
 	# likewise (the .env.hub value for r16 and later; off for r15.2 and older), same drill secrets, same restored DB.
+	# A qualified-fallback leg (C) starts as release.sh recovers to it: switches from C's own contract (preflight)
+	# and DM typed actions pinned off (C was never qualified with them).
 	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"
+	if [ "${PRIOR_KIND:-}" = qualified-fallback ]; then printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\n' >>"$DIR/bff-prior.env"; fi
 	start_static "$PRIOR_STATIC_ID"
 	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
 	wait_ready "prior $PRIOR_LABEL BFF"
@@ -1222,7 +1566,7 @@ phase_rollback () {
 # phase_baseline before|after
 phase_baseline () {
 	local which="$1" phase="baseline-$1"
-	load_drill
+	load_drill; refuse_if_schema_forwarded "$phase"
 	[ -z "$(phase_status "$phase")" ] || die "$phase already ran for drill $DRILL_ID (a snapshot is taken once)"
 	if [ "$which" = before ]; then
 		require_phase validate ok
@@ -1257,6 +1601,8 @@ PY
 		mark "$phase" ok
 		ok "$phase snapshot $out (0600) captured $(json_get "$out" capturedAt), sha256 $(sha256_of "$out")"
 		if [ "$which" = before ]; then log "next: $0 harness"
+		elif [ "$EXPECTED_MIGRATION" = "0014" ] && [ "$PROTOCOL_VERSION" = "6" ]; then
+			log "next: $0 cleanup   (or first, for DRILL-REPIN only, the optional forward-copy leg: $0 fwd-migrate --r18-tag <tag>, then $0 fwd-prove)"
 		else log "next: $0 cleanup"; fi
 		return
 	fi
@@ -1283,7 +1629,7 @@ phase_safe_failure () {
 # ------------------------------------------------- optional 0010-0014 migration-window proof (0009 archive)
 phase_mw_expose () {
 	require_mw_archive mw-expose
-	load_drill; require_phase rollback ok; require_phase baseline-after ok
+	load_drill; refuse_if_schema_forwarded mw-expose; require_phase rollback ok; require_phase baseline-after ok
 	[ -z "$(phase_status mw-expose)" ] || die "mw-expose already ran"
 	[ -z "$(phase_status cleanup)" ] || die "cleanup already ran; the validation copy is gone"
 	log "mw-expose: stop the drill application, expose the 0009 validation copy on 127.0.0.1:$MW_DB_PORT only"
@@ -1354,6 +1700,242 @@ phase_mw_close () {
 	log "next: $0 cleanup"
 }
 
+# ---------------------------------------------------------- DRILL-REPIN forward-copy leg (r18)
+# Pre-deploy, on the credited drill of the deployed protocol-6 0014 target, after its own legs (baseline-after)
+# and before cleanup: forward the disposable copy to 0016 with a source-identical rebuild of the r18 migrate
+# image, then prove the protocol-7 qualified fallback C against it. A separate leg with its own private evidence
+# (fwd-copy-evidence.json); the credited drill's phases, vars, baselines and evidence are not changed.
+phase_fwd_migrate () {
+	if [ "$#" -ne 2 ] || [ "$1" != --r18-tag ] || [ -z "$2" ]; then
+		die "usage: $0 fwd-migrate --r18-tag <annotated hub-* tag>"
+	fi
+	local tag="$2"
+	need git; need python3; need docker
+	load_drill; refuse_if_schema_forwarded fwd-migrate
+	[ "${EXPECTED_MIGRATION:-}" = 0014 ] && [ "${PROTOCOL_VERSION:-}" = 6 ] \
+		|| die "fwd-migrate runs only on a protocol-6 0014 drill copy (this drill: protocol ${PROTOCOL_VERSION:-?}, migration ${EXPECTED_MIGRATION:-?})"
+	local default_target
+	default_target="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["defaultTarget"])' "$RESTORE_DRILL_TARGETS_FILE")" \
+		|| die "cannot read defaultTarget from $RESTORE_DRILL_TARGETS_FILE"
+	[ "$RESTORE_DRILL_TARGET" = "$default_target" ] \
+		|| die "fwd-migrate runs only on the credited drill of the registry defaultTarget ($default_target), not $RESTORE_DRILL_TARGET"
+	require_phase baseline-after ok
+	[ -z "$(phase_status cleanup)" ] || die "this drill is already cleaned up; start a new credited drill"
+	[ -z "$(phase_status mw-expose)" ] || die "the 0010-0014 measurement leg already used this copy; start a new credited drill"
+	[ -z "$(phase_status fwd-migrate)" ] || die "fwd-migrate already ran on this drill ($(phase_status fwd-migrate)); run '$0 cleanup'"
+	docker container inspect "$DB_CT" >/dev/null 2>&1 || die "the drill database $DB_CT is not present"
+	log "fwd-migrate: forward the disposable $RESTORE_DRILL_TARGET copy from 0014 to 0016 with the r18 tag $tag"
+
+	# Read-only checks first: a refusal here leaves the drill unchanged and may be retried.
+	read_fallback_manifest 0016
+	fallback_switches
+	resolve_r18_tag "$tag" "$FB_SHA"
+	check_r18_migration_set "$FWD_PEELED_SHA"
+	ok "r18 tag $FWD_TAG (tag object $FWD_TAG_OBJECT) peels to $FWD_PEELED_SHA, descends from fallback $FB_TAG ($FB_SHA), migrations exactly 0001-0016"
+	fwd_build_migrate_image
+	FWD_LEDGER_0016="$(ledger_0016_constant)" || die "cannot read SOURCE_0016_MIGRATION_LEDGER_SHA256"
+	FWD_LEDGER_BEFORE="$(db_ledger_sha)" || die "cannot read the drill copy's migration ledger"
+	[ "$FWD_LEDGER_BEFORE" = "$EXPECTED_LEDGER_SHA256" ] \
+		|| die "the drill copy's ledger $FWD_LEDGER_BEFORE is not the credited 0014 ledger $EXPECTED_LEDGER_SHA256"
+	local ops_query="SELECT coalesce(string_agg(version || ':' || n, ',' ORDER BY version), '') FROM (SELECT version, count(*) AS n FROM hub.semantic_operations GROUP BY version) AS s"
+	local ops_before ops_after
+	ops_before="$(psql_db -c "$ops_query")" || die "cannot count semantic operations"
+	local running_bff
+	running_bff="$(docker inspect --format '{{.Image}}' "$BFF_CT" 2>/dev/null || true)"
+	[ -z "$running_bff" ] || [ "$running_bff" = "$BFF_IMAGE" ] \
+		|| die "drill BFF $BFF_CT runs $running_bff, not the exact $RELEASE_LABEL image rollback returned to; this drill's state is unknown"
+
+	# From here a failure is recorded (fwd-migrate failed + failed forward-copy evidence); only cleanup remains.
+	trap '[ "${FWD_DONE:-}" = yes ] || { mark fwd-migrate failed; ( write_fwd_evidence failed fwd-migrate ) || true; }' EXIT
+	docker rm -f "$BFF_CT" "$STATIC_CT" "$EDGE_CT" >/dev/null 2>&1 || true
+	docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
+	assert_no_protocol6_running
+	: >"$DIR/schema-forwarded"
+	chmod 600 "$DIR/schema-forwarded"
+	FWD_SCHEMA_FORWARDED_AT="$(iso_ms)"; save_var FWD_SCHEMA_FORWARDED_AT "$FWD_SCHEMA_FORWARDED_AT"
+	ok "schema-forwarded marker written: no protocol-6 image starts against this copy again"
+
+	local owner_url jobenv="$DIR/fwd-job.env" op
+	owner_url="postgresql://hub_owner:$(secret OWNER_PW)@$DB_CT:5432/hub"
+	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false"
+	for op in plan apply; do
+		docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
+			--env-file "$jobenv" "$FWD_IMAGE" node server/scripts/migrate.mjs "$op" \
+			>"$DIR/logs/fwd-migrate-$op.json" 2>"$DIR/logs/fwd-migrate-$op.err" \
+			|| { wipe "$jobenv"; die "r18 migrate '$op' failed (see $DIR/logs/fwd-migrate-$op.err)"; }
+		if [ "$op" = plan ]; then fwd_check_versions "$DIR/logs/fwd-migrate-plan.json" pending 0015,0016; fi
+	done
+	fwd_check_versions "$DIR/logs/fwd-migrate-apply.json" appliedNow 0015,0016
+	ok "r18 migrate: planned and applied exactly 0015,0016"
+	write_env "$jobenv" "DATABASE_URL=$owner_url" "HUB_DATABASE_SSL=false" \
+		"HUB_RUNTIME_DB_ROLE=hub_runtime" "HUB_RUNTIME_DB_PASSWORD=$(secret RUNTIME_PW)" \
+		"HUB_BACKUP_DB_ROLE=hub_backup" "HUB_BACKUP_DB_PASSWORD=$(secret BACKUP_PW)" \
+		"HUB_OPERATIONS_DB_ROLE=hub_operations" "HUB_OPERATIONS_DB_PASSWORD=$(secret OPERATIONS_PW)"
+	docker run --rm --label "$LABEL" --network "$NET" --cpus 0.5 --memory 512m --pull never \
+		--env-file "$jobenv" "$FWD_IMAGE" node server/scripts/grant-roles.mjs \
+		>"$DIR/logs/fwd-grant-roles.log" 2>&1 \
+		|| { wipe "$jobenv"; die "r18 grant-roles failed (see $DIR/logs/fwd-grant-roles.log)"; }
+	wipe "$jobenv"
+	ok "r18 grant-roles completed"
+
+	local want got
+	want="$(seq -f '%04g' 1 16 | paste -sd, -)"
+	got="$(psql_db -c "SELECT string_agg(version, ',' ORDER BY version) FROM hub.schema_migrations")"
+	[ "$got" = "$want" ] || die "ledger is '$got', expected exactly 0001-0016"
+	FWD_LEDGER_AFTER="$(db_ledger_sha)" || die "cannot read the forwarded ledger"
+	[ "$FWD_LEDGER_AFTER" = "$FWD_LEDGER_0016" ] \
+		|| die "forwarded ledger $FWD_LEDGER_AFTER does not equal SOURCE_0016_MIGRATION_LEDGER_SHA256 ($FWD_LEDGER_0016)"
+	ok "migration ledger exactly 0001-0016 ($FWD_LEDGER_AFTER)"
+
+	# 0016 replaces the v1-only version CHECK with the named-modifier operation-version contract, NOT VALID. Prove
+	# every pre-existing row satisfies it by validating inside a rolled-back transaction, so the copy stays exactly
+	# as release.sh will leave production.
+	[ "$(psql_db -c "SELECT count(*) FROM pg_constraint WHERE conrelid = 'hub.semantic_operations'::regclass AND conname = 'semantic_operations_version_contract_check' AND contype = 'c'")" = 1 ] \
+		|| die "0016's semantic_operations_version_contract_check is missing"
+	[ "$(psql_db -c "SELECT count(*) FROM pg_constraint WHERE conrelid = 'hub.semantic_operations'::regclass AND conname = 'semantic_operations_version_check'")" = 0 ] \
+		|| die "the v1-only semantic_operations_version_check is still present after 0016"
+	[ "$(printf '%s\n' "BEGIN;" \
+		"ALTER TABLE hub.semantic_operations VALIDATE CONSTRAINT semantic_operations_version_contract_check;" \
+		"SELECT convalidated FROM pg_constraint WHERE conrelid = 'hub.semantic_operations'::regclass AND conname = 'semantic_operations_version_contract_check';" \
+		"ROLLBACK;" | psql_db -q | grep -x '[tf]')" = t ] \
+		|| die "pre-existing semantic operations do not satisfy semantic_operations_version_contract_check"
+	ok "semantic_operations_version_contract_check present; every pre-existing row satisfies it (validated in a rolled-back transaction)"
+	ops_after="$(psql_db -c "$ops_query")" || die "cannot count semantic operations"
+	[ "$ops_after" = "$ops_before" ] || die "semantic-operation history changed across 0015/0016 ('$ops_before' -> '$ops_after')"
+	case "$ops_after" in '' | 1:*) ;; *) die "semantic-operation history is not all version 1 ('$ops_after')" ;; esac
+	[ "$(psql_db -c "SELECT count(*) FROM hub.characters WHERE data->>'_hubNamedModifierProtocolVersion' = '2'")" = 0 ] \
+		|| die "the forwarded copy holds _hubNamedModifierProtocolVersion 2 character documents"
+	ok "semantic-operation history unchanged and all version 1 (${ops_after:-none}); no v2 named-modifier rows or documents"
+
+	FWD_CHECKS="$(python3 -c 'import json, sys
+print(json.dumps({"pendingBefore": ["0015", "0016"], "appliedNow": ["0015", "0016"], "ledgerVersions": sys.argv[1].split(","),
+	"versionContractConstraintPresent": True, "legacyVersionCheckDropped": True, "existingRowsSatisfyVersionContract": True,
+	"versionContractValidatedInRolledBackTransaction": True, "semanticOperationsBefore": sys.argv[2], "semanticOperationsAfter": sys.argv[3],
+	"semanticOperationsAllVersion1": True, "namedModifierV2Documents": 0, "grantRoles": "completed"}, separators=(",", ":")))' "$got" "$ops_before" "$ops_after")"
+	local k
+	for k in FWD_TAG FWD_TAG_OBJECT FWD_PEELED_SHA FWD_MIGRATE_IMAGE_ID FWD_MIGRATE_IMAGE_REVISION FWD_LEDGER_BEFORE \
+		FWD_LEDGER_AFTER FWD_LEDGER_0016 FWD_CHECKS FB_SHA FB_TAG FB_TAG_OBJECT FB_BFF FB_STATIC FB_SCHEMA; do
+		save_var "$k" "${!k}"
+	done
+	FWD_DONE=yes; trap - EXIT
+	mark fwd-migrate ok
+	log "migrate image $FWD_MIGRATE_IMAGE_ID is a source-identical rebuild of $FWD_TAG; it is NOT the image release.sh will deploy (image ID equality is not asserted)"
+	log "next: $0 fwd-prove"
+}
+
+phase_fwd_prove () {
+	load_drill; require_phase fwd-migrate ok
+	[ -e "$DIR/schema-forwarded" ] || die "the schema-forwarded marker is missing; this copy's state is unknown: run '$0 cleanup'"
+	[ -z "$(phase_status cleanup)" ] || die "this drill is already cleaned up"
+	[ -z "$(phase_status fwd-prove)" ] || die "fwd-prove already ran on this drill ($(phase_status fwd-prove)); run '$0 cleanup'"
+	log "fwd-prove: exact qualified fallback C against the forwarded 0016 copy"
+	trap '[ "${FWD_DONE:-}" = yes ] || { mark fwd-prove failed; ( write_fwd_evidence failed fwd-prove ) || true; }' EXIT
+	local migrated_fb="${FB_SHA:-}|${FB_BFF:-}|${FB_STATIC:-}"
+	read_fallback_manifest 0016
+	[ "$FB_SHA|$FB_BFF|$FB_STATIC" = "$migrated_fb" ] || die "the qualified-fallback manifest changed since fwd-migrate"
+	[ "$(image_id "$FB_BFF" || true)" = "$FB_BFF" ] || die "fallback $FB_TAG BFF image $FB_BFF is not on this host. Do not substitute."
+	[ "$(image_id "$FB_STATIC" || true)" = "$FB_STATIC" ] || die "fallback $FB_TAG static image $FB_STATIC is not on this host. Do not substitute."
+	[ "$(image_rev "$FB_BFF" || true)" = "$FB_SHA" ] || die "fallback $FB_TAG BFF image revision label is not $FB_SHA"
+	fallback_switches
+	mkdir -p "$DIR/tmp" "$DIR/logs"
+
+	# C exactly as release.sh's qualified-fallback recovery starts it: admission off, contract-derived switches,
+	# DM typed actions off.
+	start_edge
+	write_bff_env "$DIR/bff-fwd.env" false "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW"
+	printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\n' >>"$DIR/bff-fwd.env"
+	start_static "$FB_STATIC"
+	start_bff "$FB_BFF" "$DIR/bff-fwd.env"
+	wait_ready "qualified fallback $FB_TAG BFF"
+	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$FB_BFF" ] || die "drill BFF is not the exact fallback $FB_TAG image"
+	[ "$(docker inspect --format '{{.Image}}' "$STATIC_CT")" = "$FB_STATIC" ] || die "drill static is not the exact fallback $FB_TAG image"
+	assert_test_auth_off
+	assert_rules_policy "fallback $FB_TAG BFF" "$FB_RULES_POLICY"
+	assert_stash_withdraw "fallback $FB_TAG BFF" "$FB_STASH_WITHDRAW" "$FB_RULES_POLICY"
+	assert_static
+	local out="$DIR/tmp/meta.json" code protocol
+	code="$(edge_curl -o "$out" -w '%{http_code}' "$(edge_url /api/meta)")"
+	[ "$code" = 200 ] || die "fallback /api/meta returned $code"
+	protocol="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("protocolVersion"))' "$out")" \
+		|| die "fallback /api/meta is not JSON"
+	rm -f "$out"
+	[ "$protocol" = 7 ] || die "fallback $FB_TAG advertises protocol '$protocol', expected 7"
+	ok "fallback $FB_TAG /api/meta: protocolVersion 7"
+	# The credited drill's probe records survive the forward copy (its signed test sessions were wiped at the end of
+	# rollback and production images cannot mint new ones, so the proof here is unauthenticated).
+	[ "$(psql_db -c "SELECT count(*) FROM hub.campaigns WHERE id = '${PROBE_CAMPAIGN:-00000000-0000-0000-0000-000000000000}'")" = 1 ] \
+		&& [ "$(psql_db -c "SELECT count(*) FROM hub.characters WHERE id = '${PROBE_CHARACTER:-00000000-0000-0000-0000-000000000000}'")" = 1 ] \
+		|| die "the credited drill's probe campaign/character is missing from the forwarded copy"
+	ok "probe campaign and character present in the forwarded copy"
+	local ledger
+	ledger="$(db_ledger_sha)" || die "cannot read the forwarded ledger"
+	[ "$ledger" = "$(ledger_0016_constant)" ] || die "the ledger moved under fallback $FB_TAG ($ledger)"
+	ok "fallback $FB_TAG left the ledger at 0001-0016"
+
+	docker rm -f "$BFF_CT" "$STATIC_CT" "$EDGE_CT" >/dev/null 2>&1 || true
+	docker network rm "$EDGE_NET" >/dev/null 2>&1 || true
+	wipe "$DIR/bff-fwd.env"
+	FWD_PROBES="$(python3 -c 'import json, sys
+print(json.dumps({"ready": True, "exactImages": True, "testAuthOff": True, "rulesPolicy": sys.argv[1] == "true",
+	"stashWithdraw": sys.argv[2] == "true", "dmTypedActions": False, "static": True, "protocolVersion": 7,
+	"probeRecordsPresent": True, "authenticatedReads": "not-run: production images cannot mint sessions and the credited jars were wiped",
+	"ledgerUnchanged": True}, separators=(",", ":")))' "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW")"
+	write_fwd_evidence passed ""
+	FWD_DONE=yes; trap - EXIT
+	mark fwd-prove ok
+	ok "forward-copy evidence: $DIR/fwd-copy-evidence.json (mode 0600; the credited drill result is unchanged)"
+	log "r18 migrate image $FWD_MIGRATE_IMAGE_ID: source-identical rebuild of $FWD_TAG; it is NOT the image release.sh will deploy (image ID equality is not asserted)"
+	log "next: $0 cleanup"
+}
+
+# print-target-entry --release-tag TAG: read-only, after the r18 release succeeded. Prints the registry entry for a
+# reviewed pin commit from release.sh's succeeded non-dry-run state and the qualified-fallback manifest.
+phase_print_target_entry () {
+	if [ "$#" -ne 2 ] || [ "$1" != --release-tag ] || [ -z "$2" ]; then
+		die "usage: $0 print-target-entry --release-tag <hub-* tag>"
+	fi
+	local tag="$2" f found=() n
+	case "$tag" in hub-*) ;; *) die "--release-tag '$tag' must be a hub-* tag" ;; esac
+	for f in "$STATE_ROOT"/releases/*-"$tag"-*/state.tsv; do
+		[ -f "$f" ] || continue
+		if [ "$(awk -F '\t' '$1 == "status" {print $2}' "$f")" = succeeded ] \
+			&& [ "$(awk -F '\t' '$1 == "dry_run" {print $2}' "$f")" = false ] \
+			&& [ "$(awk -F '\t' '$1 == "requested_tag" {print $2}' "$f")" = "$tag" ]; then
+			found+=("$f")
+		fi
+	done
+	n="${#found[@]}"
+	[ "$n" = 1 ] || die "expected exactly one succeeded non-dry-run release.sh state for $tag (found $n)"
+	f="${found[0]}"
+	local sha obj bff static cand_bff cand_static
+	IFS='|' read -r sha obj bff static cand_bff cand_static <<<"$(awk -F '\t' '{v[$1] = $2} END {
+		print v["target_sha"] "|" v["tag_object"] "|" v["deployed_bff_image_id"] "|" v["deployed_static_image_id"] "|" v["candidate_image_2"] "|" v["candidate_image_3"]
+	}' "$f")"
+	[[ "$bff" =~ ^sha256:[0-9a-f]{64}$ ]] && [ "$bff" = "$cand_bff" ] \
+		|| die "$f: deployed BFF image differs from the candidate (deployed '$bff', candidate '$cand_bff')"
+	[[ "$static" =~ ^sha256:[0-9a-f]{64}$ ]] && [ "$static" = "$cand_static" ] \
+		|| die "$f: deployed static image differs from the candidate (deployed '$static', candidate '$cand_static')"
+	[ "$(git -C "$HUB_ROOT" rev-parse -q --verify "refs/tags/$tag" 2>/dev/null)" = "$obj" ] \
+		|| die "$f: tag object $obj is not refs/tags/$tag in $HUB_ROOT"
+	[ "$(git -C "$HUB_ROOT" rev-parse -q --verify "$obj^{commit}" 2>/dev/null)" = "$sha" ] \
+		|| die "$f: target_sha $sha is not what $tag peels to"
+	check_r18_migration_set "$sha"
+	read_fallback_manifest 0016
+	git -C "$HUB_ROOT" merge-base --is-ancestor "$FB_SHA" "$sha" 2>/dev/null \
+		|| die "qualified fallback source $FB_SHA is not an ancestor of $tag ($sha)"
+	ENTRY_TAG="$tag" ENTRY_SHA="$sha" ENTRY_BFF="$bff" ENTRY_STATIC="$static" ENTRY_LEDGER="$(ledger_0016_constant)" \
+		FB_TAG="$FB_TAG" FB_SHA="$FB_SHA" FB_BFF="$FB_BFF" FB_STATIC="$FB_STATIC" python3 -c 'import json, os
+e = os.environ
+print(json.dumps({
+	"releaseTag": e["ENTRY_TAG"], "label": e["ENTRY_TAG"].rsplit("-", 1)[-1], "releaseSourceSha": e["ENTRY_SHA"],
+	"protocolVersion": 7, "requiredMigrationVersion": "0016", "appliedMigrationVersions": [f"{n:04d}" for n in range(1, 17)],
+	"migrationLedgerSha256": e["ENTRY_LEDGER"], "bffImageId": e["ENTRY_BFF"], "staticImageId": e["ENTRY_STATIC"],
+	"rollbackFallback": {"kind": "qualified-fallback", "releaseTag": e["FB_TAG"], "label": "C", "releaseSourceSha": e["FB_SHA"],
+		"protocolVersion": 7, "bffImageId": e["FB_BFF"], "staticImageId": e["FB_STATIC"]},
+}, indent="\t"))'
+	printf '%s\n' "paste this entry into server/src/restore-drill-targets.json (and set defaultTarget) in a reviewed pin commit; see backup-restore.md DRILL-REPIN" >&2
+}
+
 # --------------------------------------------------------------------- no production write from here
 # The r11f importer wrote the freshness row when given HUB_OPERATIONS_DATABASE_URL and the production network.
 # The current contract forbids both: restore-encrypted.mjs is archive-import-only, and only
@@ -1375,6 +1957,7 @@ phase_cleanup () {
 	ids="$(docker network ls -q --filter "label=$LABEL")"; [ -z "$ids" ] || docker network rm $ids >/dev/null
 	ids="$(docker volume ls -q --filter "label=$LABEL")"; [ -z "$ids" ] || docker volume rm $ids >/dev/null
 	docker image inspect "$TEST_IMAGE" >/dev/null 2>&1 && docker rmi "$TEST_IMAGE" >/dev/null
+	docker image inspect "$FWD_IMAGE" >/dev/null 2>&1 && docker rmi "$FWD_IMAGE" >/dev/null
 	untag_base
 	local left
 	left="$(docker ps -aq --filter "label=$LABEL")$(docker network ls -q --filter "label=$LABEL")$(docker volume ls -q --filter "label=$LABEL")$(docker images -q --filter "label=$LABEL")"
@@ -1566,6 +2149,9 @@ main () {
 		finalize) phase_finalize ;;
 		mw-expose) phase_mw_expose ;;
 		mw-close) phase_mw_close "${2:-}" ;;
+		fwd-migrate) shift; phase_fwd_migrate "$@" ;;
+		fwd-prove) phase_fwd_prove ;;
+		print-target-entry) shift; phase_print_target_entry "$@" ;;
 		record) phase_record ;;
 		cleanup) phase_cleanup ;;
 		monitor) phase_monitor ;;

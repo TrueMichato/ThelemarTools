@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
+import * as drillTargets from "../../../server/src/restore-drill-targets.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const scriptPath = path.join(repoRoot, "deploy/hub/restore-drill.sh");
@@ -16,7 +17,7 @@ const R14B = "hub-staging-2026-11-28-r14b";
 const R14 = "hub-staging-2026-11-27-r14";
 const R13 = "hub-staging-2026-11-27-r13";
 const R11F = "hub-staging-2026-10-12-r11f";
-const PHASES = ["target", "preflight", "import", "validate", "baseline-before", "harness", "playwright-passed", "rollback", "baseline-after", "mw-expose", "mw-close", "cleanup", "finalize", "safe-failure", "monitor", "status"];
+const PHASES = ["target", "preflight", "import", "validate", "baseline-before", "harness", "playwright-passed", "rollback", "baseline-after", "mw-expose", "mw-close", "fwd-migrate", "fwd-prove", "cleanup", "finalize", "safe-failure", "monitor", "status", "print-target-entry"];
 const recordScriptPath = path.join(repoRoot, "deploy/hub/record-restore-drill.sh");
 const recordScript = fs.readFileSync(recordScriptPath, "utf8");
 const DRILL_ID = "restore-r15-2-test";
@@ -62,7 +63,7 @@ function runScript (args, extraEnv = {}) {
 // recovery-driver.sh (printing `driverBinding`), so the driver check is exercised without Git or Docker; the stub
 // `docker` logs every call, answers `container inspect`, and for `run` copies any --env-file it is given and
 // prints `runStdout`.
-function runDrillPhase (args, {vars = {}, phases = [], secrets = {}, driverBinding = `${DRIVER_IMAGE}\t${DRIVER_SHA}`, runStdout = "", extraFiles = {}} = {}) {
+function runDrillPhase (args, {vars = {}, phases = [], secrets = {}, driverBinding = `${DRIVER_IMAGE}\t${DRIVER_SHA}`, runStdout = "", extraFiles = {}, homeFiles = {}, extraEnv = {}} = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-phase-"));
 	const binDir = path.join(dir, "bin");
 	const homeDir = path.join(dir, "home");
@@ -94,10 +95,16 @@ exit 1
 	fs.writeFileSync(path.join(drillDir, "phases"), phases.map(phase => `${phase} 1700000000\n`).join(""), {mode: 0o600});
 	fs.writeFileSync(path.join(drillDir, "secrets.env"), Object.entries(secrets).map(([key, value]) => `${key}=${value}\n`).join(""), {mode: 0o600});
 	for (const [name, body] of Object.entries(extraFiles)) fs.writeFileSync(path.join(drillDir, name), body, {mode: 0o600});
+	for (const [name, body] of Object.entries(homeFiles)) {
+		fs.mkdirSync(path.dirname(path.join(homeDir, name)), {recursive: true});
+		fs.writeFileSync(path.join(homeDir, name), body, {mode: 0o600});
+	}
+	fs.mkdirSync(path.join(dir, "server/src"), {recursive: true});
+	fs.copyFileSync(path.join(repoRoot, "server/src/restore-drill-targets.js"), path.join(dir, "server/src/restore-drill-targets.js"));
 	try {
 		const result = spawnSync("bash", [path.join(hubDir, "restore-drill.sh"), ...args], {
 			encoding: "utf8",
-			env: {PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C", RESTORE_DRILL_TARGETS_FILE: path.join(repoRoot, "server/src/restore-drill-targets.json")},
+			env: {PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C", RESTORE_DRILL_TARGETS_FILE: path.join(repoRoot, "server/src/restore-drill-targets.json"), ...extraEnv},
 		});
 		const read = name => (fs.existsSync(path.join(drillDir, name)) ? fs.readFileSync(path.join(drillDir, name), "utf8") : null);
 		return {
@@ -176,7 +183,7 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(script).not.toMatch(/\bprune\b/);
 		expect(script).not.toMatch(/\bdown\s+-v\b/);
 		expect(script).not.toMatch(/systemctl\s+(stop|disable|restart|mask)\b/);
-		const drillTarget = /^(\$(DB_CT|RUNNER_CT|BFF_CT|STATIC_CT|EDGE_CT|NET|EDGE_NET|MW_NET|TEST_IMAGE|ids)|"\$(DB_CT|RUNNER_CT|BFF_CT|STATIC_CT|EDGE_CT|NET|EDGE_NET|MW_NET|TEST_IMAGE|base_tag)")$/;
+		const drillTarget = /^(\$(DB_CT|RUNNER_CT|BFF_CT|STATIC_CT|EDGE_CT|NET|EDGE_NET|MW_NET|TEST_IMAGE|FWD_IMAGE|ids)|"\$(DB_CT|RUNNER_CT|BFF_CT|STATIC_CT|EDGE_CT|NET|EDGE_NET|MW_NET|TEST_IMAGE|FWD_IMAGE|base_tag)")$/;
 		const removals = [...script.matchAll(/docker (?:rm(?: -f)?|rmi|network rm|volume rm|stop -t \d+) ((?:"\$\w+"|\$\w+)(?: (?:"\$\w+"|\$\w+))*)/g)];
 		expect(removals.length).toBeGreaterThan(5);
 		for (const [, targets] of removals) {
@@ -834,5 +841,566 @@ describe("Campaign Hub restore-drill production record script", () => {
 		const compose = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
 		// eslint-disable-next-line no-template-curly-in-string
 		expect(compose).toContain("HUB_OPERATIONS_DATABASE_URL: postgresql://hub_operations:${HUB_OPERATIONS_DB_PASSWORD}@db:5432/hub\n");
+	});
+});
+
+// ------------------------------------------------------------------ r18 DRILL-REPIN forward-copy leg
+const MIGRATION_FILE = /^(\d{4})_([a-z0-9][a-z0-9_-]*)\.sql$/;
+const REPO_MIGRATIONS = fs.readdirSync(path.join(repoRoot, "server/migrations")).filter(name => MIGRATION_FILE.test(name)).sort();
+const FALLBACK_TAG = "hub-fallback-2099-01-01";
+const R18_TAG = "hub-staging-2099-01-02-rx";
+const FB_BFF = `sha256:${"b".repeat(64)}`;
+const FB_STATIC = `sha256:${"5".repeat(64)}`;
+const FB_OPS = `sha256:${"0".repeat(64)}`;
+const SWITCH_COMPOSE = "services:\n  bff:\n    environment:\n      HUB_CAMPAIGN_RULES_POLICY_ENABLED: on\n      HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED: on\n";
+
+// A scratch repository with an annotated fallback tag C (0001-0014) and an r18 tag on a descendant R carrying
+// `migrations`. Options break exactly one property the forward-copy leg must check.
+function makeForwardRepo ({migrations = REPO_MIGRATIONS.slice(0, 16), extraMigrations = {}, editMigration = null, lightweightR18 = false, unrelatedR18 = false} = {}) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-fwd-"));
+	const git = (...args) => {
+		const result = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], {encoding: "utf8", env: isolatedGitEnv()});
+		if (result.status !== 0) throw new Error(result.stderr);
+		return result.stdout.trim();
+	};
+	git("init", "-q");
+	fs.mkdirSync(path.join(dir, "server/migrations"), {recursive: true});
+	fs.writeFileSync(path.join(dir, "compose.hub.yml"), SWITCH_COMPOSE);
+	fs.writeFileSync(path.join(dir, "server/Dockerfile"), "FROM scratch\n");
+	const copy = name => fs.copyFileSync(path.join(repoRoot, "server/migrations", name), path.join(dir, "server/migrations", name));
+	REPO_MIGRATIONS.slice(0, 14).forEach(copy);
+	git("add", "-A"); git("commit", "-qm", "C");
+	const cSha = git("rev-parse", "HEAD");
+	git("tag", "-a", FALLBACK_TAG, "-m", "C");
+	if (unrelatedR18) git("checkout", "-q", "--orphan", "unrelated");
+	for (const name of fs.readdirSync(path.join(dir, "server/migrations"))) if (!migrations.includes(name)) fs.rmSync(path.join(dir, "server/migrations", name));
+	migrations.forEach(copy);
+	for (const [name, body] of Object.entries(extraMigrations)) fs.writeFileSync(path.join(dir, "server/migrations", name), body);
+	if (editMigration) fs.appendFileSync(path.join(dir, "server/migrations", editMigration), "\n-- edited\n");
+	git("add", "-A"); git("commit", "-qm", "R");
+	const rSha = git("rev-parse", "HEAD");
+	if (lightweightR18) git("tag", R18_TAG);
+	else git("tag", "-a", R18_TAG, "-m", "R");
+	fs.writeFileSync(path.join(dir, "untracked-working-tree-only.txt"), "never in a git archive\n");
+	return {
+		dir,
+		git,
+		cSha,
+		rSha,
+		cTree: git("rev-parse", `${cSha}^{tree}`),
+		cTagObject: git("rev-parse", `refs/tags/${FALLBACK_TAG}`),
+		rTagObject: git("rev-parse", `refs/tags/${R18_TAG}`),
+	};
+}
+
+function getFallbackManifest (repo, {source = {}, ...overrides} = {}) {
+	return `${JSON.stringify({
+		schemaVersion: 1,
+		source: {sha: repo.cSha, treeSha: repo.cTree, tagName: FALLBACK_TAG, tagObjectSha: repo.cTagObject, protocolVersion: "7", requiredMigrationVersion: "0016", ...source},
+		schemaCompatibleThrough: "0016",
+		images: {bff: FB_BFF, static: FB_STATIC, operations: FB_OPS},
+		contract: {rulesPolicyHistory: {switchStatesQualified: {rulesPolicy: [false, true], stashSelfServiceWithdraw: [false]}}},
+		...overrides,
+	}, null, "\t")}\n`;
+}
+
+const oneLiner = name => new RegExp(`^${name} \\(\\) \\{.*\\}$`, "m").exec(script)[0];
+const fullFunction = name => `${name} () {\n${getFunctionBody(name)}`;
+// Runs extracted script functions in bash with stub log/ok/die and an optional stub `docker` shell function.
+function runFunctions (names, body, {env = {}, docker = "docker () { return 1; }"} = {}) {
+	const prelude = [
+		"log () { printf '%s\\n' \"$*\"; }",
+		"ok () { printf 'ok %s\\n' \"$*\"; }",
+		"warn () { printf 'WARN %s\\n' \"$*\" >&2; }",
+		"die () { printf 'STOP: %s\\n' \"$*\" >&2; exit 1; }",
+		docker,
+		...["file_mode", "file_uid", "now_epoch", "iso_now", "prod_env", "image_id", "image_rev", "save_var", "mark", "phase_status", "write_env", "wipe"].map(oneLiner),
+	];
+	return spawnSync("bash", ["-c", `set -euo pipefail\n${prelude.join("\n")}\n${names.map(fullFunction).join("\n")}\n${body}`], {
+		encoding: "utf8",
+		env: {PATH: process.env.PATH, LANG: "C", RESTORE_DRILL_TARGETS_JS: path.join(repoRoot, "server/src/restore-drill-targets.js"), ...env},
+	});
+}
+
+describe("Campaign Hub restore-drill r18 forward-copy leg (DRILL-REPIN)", () => {
+	const credited = ["preflight=ok", "import=ok", "validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed", "rollback=ok", "baseline-after=ok"];
+	const creditedVars = {EXPECTED_MIGRATION: "0014", PROTOCOL_VERSION: "6", DRILL_SOURCE_SHA: registry.targets.find(t => t.releaseTag === R15_2).releaseSourceSha};
+
+	it("reads the 0016 ledger constant from the validator source instead of hard-coding it", () => {
+		expect(drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256).toMatch(/^[0-9a-f]{64}$/);
+		expect(script).not.toContain(drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256);
+		const result = runFunctions(["ledger_0016_constant"], "ledger_0016_constant");
+		expect(result.stderr).toBe("");
+		expect(result.stdout).toBe(drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256);
+		expect(runFunctions(["ledger_0016_constant"], "ledger_0016_constant", {env: {RESTORE_DRILL_TARGETS_JS: "/nonexistent.js"}}).status).toBe(1);
+	});
+
+	it("requires --r18-tag before touching Docker or drill state", () => {
+		for (const args of [["fwd-migrate"], ["fwd-migrate", "--r18-tag"], ["fwd-migrate", "--tag", R18_TAG]]) {
+			const result = runDrillPhase(args, {vars: creditedVars, phases: credited});
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("--r18-tag <annotated hub-* tag>");
+			expect(result.dockerCalls).toEqual([]);
+			expect(result.drillFiles).not.toContain("schema-forwarded");
+		}
+	});
+
+	it("runs only on the credited, deployed protocol-6 0014 drill after its own legs and before cleanup", () => {
+		const refused = [
+			[{vars: {...creditedVars, EXPECTED_MIGRATION: "0009", PROTOCOL_VERSION: "5"}, phases: credited}, "protocol-6 0014"],
+			[{vars: {...creditedVars, PROTOCOL_VERSION: "7"}, phases: credited}, "protocol-6 0014"],
+			[{vars: {...creditedVars, RESTORE_DRILL_TARGET: R14B}, phases: credited}, "defaultTarget"],
+			[{vars: creditedVars, phases: credited.slice(0, -1)}, "phase 'baseline-after' must be 'ok' first"],
+			[{vars: creditedVars, phases: [...credited, "cleanup=ok"]}, "already cleaned up"],
+			[{vars: creditedVars, phases: [...credited, "fwd-migrate=failed"]}, "fwd-migrate already ran"],
+			[{vars: creditedVars, phases: credited, extraFiles: {"schema-forwarded": "1700000000\n"}}, "schema-forwarded"],
+		];
+		for (const [options, message] of refused) {
+			const result = runDrillPhase(["fwd-migrate", "--r18-tag", R18_TAG], options);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(message);
+			expect(result.dockerCalls).toEqual([]);
+		}
+		const prove = runDrillPhase(["fwd-prove"], {vars: creditedVars, phases: credited});
+		expect(prove.status).toBe(1);
+		expect(prove.stderr).toContain("phase 'fwd-migrate' must be 'ok' first");
+		expect(prove.dockerCalls).toEqual([]);
+	});
+
+	it("resolves any annotated hub-* r18 tag that descends from the qualified fallback, and nothing else", () => {
+		const resolve = (repo, tag, cSha = repo.cSha) => runFunctions(["resolve_r18_tag"], `resolve_r18_tag "$1" "$2"; printf '%s %s %s\\n' "$FWD_TAG" "$FWD_TAG_OBJECT" "$FWD_PEELED_SHA"`.replace("\"$1\" \"$2\"", `'${tag}' '${cSha}'`), {env: {HUB_ROOT: repo.dir}});
+		const repo = makeForwardRepo();
+		const lightweight = makeForwardRepo({lightweightR18: true});
+		const unrelated = makeForwardRepo({unrelatedR18: true});
+		try {
+			const good = resolve(repo, R18_TAG);
+			expect(good.stderr).toBe("");
+			expect(good.stdout.trim()).toBe(`${R18_TAG} ${repo.rTagObject} ${repo.rSha}`);
+			expect(repo.rTagObject).not.toBe(repo.rSha);
+			expect(resolve(lightweight, R18_TAG).stderr).toContain("is not an annotated tag");
+			expect(resolve(unrelated, R18_TAG).stderr).toContain(`qualified fallback source ${unrelated.cSha} is not an ancestor`);
+			expect(resolve(repo, "hub-staging-2099-12-31-missing").stderr).toContain("does not exist");
+			expect(resolve(repo, "v18").stderr).toContain("must be an annotated hub-* tag");
+			expect(resolve(repo, R18_TAG, "e".repeat(40)).status).toBe(1);
+		} finally {
+			for (const r of [repo, lightweight, unrelated]) fs.rmSync(r.dir, {recursive: true, force: true});
+		}
+	});
+
+	it("requires the peeled r18 commit to carry exactly 0001-0016 with the source-derived 0016 ledger", () => {
+		const cases = [
+			[{}, null],
+			[{migrations: REPO_MIGRATIONS.slice(0, 15)}, "is not exactly 0001-0016"],
+			[{extraMigrations: {"0017_future_change.sql": "SELECT 1;\n"}}, "is not exactly 0001-0016"],
+			[{editMigration: REPO_MIGRATIONS[15]}, "SOURCE_0016_MIGRATION_LEDGER_SHA256"],
+		];
+		for (const [options, message] of cases) {
+			const repo = makeForwardRepo(options);
+			try {
+				const result = runFunctions(["ledger_0016_constant", "check_r18_migration_set"], `check_r18_migration_set ${repo.rSha}`, {env: {HUB_ROOT: repo.dir}});
+				if (message === null) {
+					expect(result.stderr).toBe("");
+					expect(result.status).toBe(0);
+				} else {
+					expect(result.status).toBe(1);
+					expect(result.stderr).toContain(message);
+				}
+			} finally {
+				fs.rmSync(repo.dir, {recursive: true, force: true});
+			}
+		}
+	});
+
+	it("accepts only a private, protocol-7 qualified-fallback manifest that is qualified through 0016 and matches its tag", () => {
+		const repo = makeForwardRepo();
+		const manifestDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-manifest-"));
+		const manifest = path.join(manifestDir, "qualified-fallback.json");
+		const read = (body, mode = 0o600) => {
+			fs.rmSync(manifest, {force: true});
+			fs.writeFileSync(manifest, body, {mode});
+			fs.chmodSync(manifest, mode);
+			return runFunctions(["read_fallback_manifest"], `read_fallback_manifest 0016; printf '%s|' "$FB_SHA" "$FB_TAG" "$FB_TAG_OBJECT" "$FB_BFF" "$FB_STATIC" "$FB_SCHEMA" "$FB_RULES_QUALIFIED" "$FB_STASH_QUALIFIED"`, {env: {HUB_ROOT: repo.dir, FALLBACK_MANIFEST: manifest}});
+		};
+		try {
+			const good = read(getFallbackManifest(repo));
+			expect(good.stderr).toBe("");
+			expect(good.stdout).toBe(`${repo.cSha}|${FALLBACK_TAG}|${repo.cTagObject}|${FB_BFF}|${FB_STATIC}|0016|true|false|`);
+			const refused = [
+				[getFallbackManifest(repo, {source: {protocolVersion: "6"}}), "protocol 7"],
+				[getFallbackManifest(repo, {schemaCompatibleThrough: "0015"}), "schemaCompatibleThrough"],
+				[getFallbackManifest(repo, {images: {bff: "sha256:abc", static: FB_STATIC, operations: FB_OPS}}), "bff image ID"],
+				[getFallbackManifest(repo, {source: {tagObjectSha: "f".repeat(40)}}), "tag object"],
+				[getFallbackManifest(repo, {source: {sha: repo.rSha}}), "does not peel"],
+				[getFallbackManifest(repo, {schemaVersion: 2}), "schemaVersion"],
+			];
+			for (const [body, message] of refused) {
+				const result = read(body);
+				expect(result.status).toBe(1);
+				expect(result.stderr).toContain(message);
+			}
+			const loose = read(getFallbackManifest(repo), 0o644);
+			expect(loose.status).toBe(1);
+			expect(loose.stderr).toContain("mode 0600");
+		} finally {
+			fs.rmSync(repo.dir, {recursive: true, force: true});
+			fs.rmSync(manifestDir, {recursive: true, force: true});
+		}
+	});
+
+	it("derives fallback C's switches from C's own compose.hub.yml and its qualified switch states", () => {
+		const repo = makeForwardRepo();
+		const envDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-env-"));
+		const envFile = path.join(envDir, ".env.hub");
+		const run = (envBody, qualified = "FB_RULES_QUALIFIED=true FB_STASH_QUALIFIED=true") => {
+			fs.writeFileSync(envFile, envBody);
+			return runFunctions(["env_get", "rules_policy_for", "stash_withdraw_for", "fallback_switches"], `FB_SHA=${repo.cSha} ${qualified.replace(/ /g, "; ")}; fallback_switches; printf '%s %s' "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW"`, {env: {HUB_ROOT: repo.dir, HUB_ENV_FILE: envFile}});
+		};
+		try {
+			expect(run("HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n").stdout).toBe("true true");
+			expect(run("HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n", "FB_RULES_QUALIFIED=true FB_STASH_QUALIFIED=false").stdout).toBe("true false");
+			expect(run("HUB_CAMPAIGN_RULES_POLICY_ENABLED=true\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n", "FB_RULES_QUALIFIED=false FB_STASH_QUALIFIED=true").stdout).toBe("false false");
+			expect(run("HUB_CAMPAIGN_RULES_POLICY_ENABLED=false\nHUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n").stdout).toBe("false false");
+			const unreadable = runFunctions(["env_get", "rules_policy_for", "stash_withdraw_for", "fallback_switches"], `FB_SHA=${"e".repeat(40)}; FB_RULES_QUALIFIED=true; FB_STASH_QUALIFIED=true; fallback_switches`, {env: {HUB_ROOT: repo.dir, HUB_ENV_FILE: envFile}});
+			expect(unreadable.status).toBe(1);
+			expect(unreadable.stderr).toContain("compose.hub.yml");
+		} finally {
+			fs.rmSync(repo.dir, {recursive: true, force: true});
+			fs.rmSync(envDir, {recursive: true, force: true});
+		}
+	});
+
+	it("builds the migrate image from a git archive of the peeled tag with --pull=false and release.sh's build args", () => {
+		const build = getFunctionBody("fwd_build_migrate_image");
+		expect(build).toContain(`git -C "$HUB_ROOT" archive --format=tar "$FWD_PEELED_SHA"`);
+		expect(build).toMatch(/docker build --pull=false /);
+		expect(build).toContain("-f server/Dockerfile");
+		expect(build).toContain(`--build-arg VERSION="$FWD_TAG"`);
+		expect(build).toContain(`--build-arg VCS_REF="$FWD_PEELED_SHA"`);
+		expect(build).toContain(`--build-arg NPM_REGISTRY="$(prod_env HUB_NPM_REGISTRY https://registry.npmjs.org/)"`);
+		expect(build).not.toMatch(/--network/);
+		const repo = makeForwardRepo();
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-build-"));
+		const docker = `docker () {
+	case "$1 $2" in
+		"build "*) printf '%s\\n' "$*" >"${out}/build.args"; cat >"${out}/context.tar"; return 0 ;;
+		"image inspect") case "$4" in *revision*) printf '%s' "\${STUB_REV}" ;; *) printf '%s' "sha256:${"9".repeat(64)}" ;; esac; return 0 ;;
+	esac
+	return 1
+}`;
+		try {
+			const body = `DIR=${out}; LABEL=thelemar.hub.drill=t; FWD_IMAGE=hub-restore-fwdmigrate:t; FWD_TAG=${R18_TAG}; FWD_PEELED_SHA=${repo.rSha}; HUB_ENV_FILE=/nonexistent; fwd_build_migrate_image; printf '%s' "$FWD_MIGRATE_IMAGE_ID"`;
+			const result = runFunctions(["env_get", "fwd_build_migrate_image"], body, {env: {HUB_ROOT: repo.dir, STUB_REV: repo.rSha}, docker});
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain(`sha256:${"9".repeat(64)}`);
+			const args = fs.readFileSync(path.join(out, "build.args"), "utf8");
+			expect(args).toContain("--pull=false");
+			expect(args).toContain(`VCS_REF=${repo.rSha}`);
+			expect(args).toContain(`VERSION=${R18_TAG}`);
+			expect(args).toContain("NPM_REGISTRY=https://registry.npmjs.org/");
+			const listing = spawnSync("tar", ["-tf", path.join(out, "context.tar")], {encoding: "utf8"}).stdout.split("\n");
+			expect(listing).toContain(`server/migrations/${REPO_MIGRATIONS[15]}`);
+			expect(listing).not.toContain("untracked-working-tree-only.txt");
+			const wrongRev = runFunctions(["env_get", "fwd_build_migrate_image"], body, {env: {HUB_ROOT: repo.dir, STUB_REV: repo.cSha}, docker});
+			expect(wrongRev.status).toBe(1);
+			expect(wrongRev.stderr).toContain("revision label");
+		} finally {
+			fs.rmSync(repo.dir, {recursive: true, force: true});
+			fs.rmSync(out, {recursive: true, force: true});
+		}
+	});
+
+	it("checks the migrate plan/apply version lists exactly", () => {
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-plan-"));
+		const check = (json, key = "pending") => {
+			fs.writeFileSync(path.join(out, "plan.json"), JSON.stringify(json));
+			return runFunctions(["fwd_check_versions"], `fwd_check_versions ${path.join(out, "plan.json")} ${key} 0015,0016`);
+		};
+		try {
+			expect(check({pending: [{version: "0015", filename: "a"}, {version: "0016", filename: "b"}]}).status).toBe(0);
+			expect(check({appliedNow: ["0015", "0016"]}, "appliedNow").status).toBe(0);
+			for (const pending of [[], [{version: "0016"}], [{version: "0015"}, {version: "0016"}, {version: "0017"}]]) {
+				const result = check({pending});
+				expect(result.status).toBe(1);
+				expect(result.stderr).toContain("expected exactly 0015,0016");
+			}
+		} finally {
+			fs.rmSync(out, {recursive: true, force: true});
+		}
+	});
+
+	it("stops every protocol-6 drill container and writes the marker before migrating, then never starts a protocol-6 image", () => {
+		const migrate = getFunctionBody("phase_fwd_migrate");
+		const marker = migrate.indexOf(`: >"$DIR/schema-forwarded"`);
+		expect(marker).toBeGreaterThan(0);
+		expect(migrate.indexOf(`docker rm -f "$BFF_CT" "$STATIC_CT"`)).toBeLessThan(marker);
+		expect(migrate.indexOf("assert_no_protocol6_running")).toBeLessThan(marker);
+		expect(migrate.indexOf("node server/scripts/migrate.mjs")).toBeGreaterThan(marker);
+		const after = migrate.slice(marker);
+		for (const image of ["$TEST_IMAGE", "$BFF_IMAGE", "$STATIC_IMAGE", "$MIGRATE_IMAGE", "$GRANT_IMAGE", "$PRIOR_BFF_ID", "$PRIOR_STATIC_ID"]) expect(after).not.toContain(image);
+		expect(after).toContain(`"$FWD_IMAGE" node server/scripts/grant-roles.mjs`);
+		const prove = getFunctionBody("phase_fwd_prove");
+		for (const image of ["$TEST_IMAGE", "$BFF_IMAGE", "$STATIC_IMAGE", "$MIGRATE_IMAGE", "$GRANT_IMAGE", "$PRIOR_BFF_ID", "$PRIOR_STATIC_ID"]) expect(prove).not.toContain(image);
+		expect(prove).toContain(`start_bff "$FB_BFF"`);
+		expect(prove).toContain(`start_static "$FB_STATIC"`);
+		// Every other phase that can start a protocol-6 application or job image refuses once the marker exists.
+		const starters = [...script.matchAll(/\n(phase_[a-z_]+) \(\) \{\n/g)].map(match => match[1])
+			.filter(name => !["phase_fwd_prove", "phase_cleanup", "phase_finalize"].includes(name))
+			.filter(name => /start_bff|start_static|"\$(MIGRATE_IMAGE|GRANT_IMAGE|BFF_IMAGE|TEST_IMAGE)"/.test(getFunctionBody(name)));
+		expect(starters).toEqual(expect.arrayContaining(["phase_validate", "phase_harness", "phase_rollback", "phase_fwd_migrate"]));
+		for (const name of starters) expect(getFunctionBody(name)).toContain("refuse_if_schema_forwarded");
+		for (const name of ["phase_import", "phase_baseline", "phase_mw_expose"]) expect(getFunctionBody(name)).toContain("refuse_if_schema_forwarded");
+		expect(getFunctionBody("phase_cleanup")).not.toContain("refuse_if_schema_forwarded");
+	});
+
+	it("refuses every protocol-6 phase on a schema-forwarded copy before any Docker call", () => {
+		const forwarded = {"schema-forwarded": "1700000000\n"};
+		const cases = [
+			[["import"], ["preflight=ok"]],
+			[["validate"], ["preflight=ok", "import=ok"]],
+			[["baseline-before"], ["preflight=ok", "import=ok", "validate=ok"]],
+			[["harness"], ["preflight=ok", "import=ok", "validate=ok", "baseline-before=ok"]],
+			[["rollback"], credited.slice(0, 6)],
+			[["baseline-after"], credited.slice(0, 7)],
+		];
+		for (const [args, phases] of cases) {
+			const result = runDrillPhase(args, {vars: creditedVars, phases, extraFiles: forwarded});
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("schema-forwarded");
+			expect(result.stderr).toContain("protocol-6");
+			expect(result.dockerCalls).toEqual([]);
+		}
+		const mw = runDrillPhase(["mw-expose"], {vars: {...creditedVars, EXPECTED_MIGRATION: "0009"}, phases: credited, extraFiles: forwarded});
+		expect(mw.status).toBe(1);
+		expect(mw.stderr).toContain("schema-forwarded");
+		expect(mw.dockerCalls).toEqual([]);
+	});
+
+	it("labels the migrate image a source-identical rebuild in private evidence and never claims it is the deployed image", () => {
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-evidence-"));
+		const vars = {
+			DIR: out,
+			DRILL_ID,
+			RESTORE_DRILL_TARGET: R15_2,
+			DRILL_SOURCE_SHA: "a".repeat(40),
+			PROTOCOL_VERSION: "6",
+			EXPECTED_MIGRATION: "0014",
+			EXPECTED_LEDGER_SHA256: "1".repeat(64),
+			FWD_TAG: R18_TAG,
+			FWD_TAG_OBJECT: "2".repeat(40),
+			FWD_PEELED_SHA: "3".repeat(40),
+			FWD_MIGRATE_IMAGE_ID: `sha256:${"4".repeat(64)}`,
+			FWD_MIGRATE_IMAGE_REVISION: "3".repeat(40),
+			FB_TAG: FALLBACK_TAG,
+			FB_TAG_OBJECT: "6".repeat(40),
+			FB_SHA: "7".repeat(40),
+			FB_SCHEMA: "0016",
+			FB_BFF,
+			FB_STATIC,
+			FB_RULES_POLICY: "false",
+			FB_STASH_WITHDRAW: "false",
+			FWD_LEDGER_BEFORE: "1".repeat(64),
+			FWD_LEDGER_AFTER: drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256,
+			FWD_LEDGER_0016: drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256,
+			FWD_SCHEMA_FORWARDED_AT: "2026-12-20T10:00:00.000Z",
+			FWD_CHECKS: "{\"constraintPresent\":true}",
+			FWD_PROBES: "{\"protocolVersion\":\"7\"}",
+		};
+		const assign = Object.entries(vars).map(([key, value]) => `${key}='${value}'`).join("; ");
+		try {
+			const result = runFunctions(["write_fwd_evidence"], `${assign}; write_fwd_evidence passed ""`);
+			expect(result.stderr).toBe("");
+			const file = path.join(out, "fwd-copy-evidence.json");
+			expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+			const text = fs.readFileSync(file, "utf8");
+			const evidence = JSON.parse(text);
+			expect(evidence.type).toBe("hub-restore-drill-forward-copy");
+			expect(evidence.result).toBe("passed");
+			expect(evidence.creditedDrillResultChanged).toBe(false);
+			expect(evidence.migrateImageProvenance).toBe("source-identical-rebuild");
+			expect(evidence.migrateImage).toMatchObject({id: vars.FWD_MIGRATE_IMAGE_ID, provenance: "source-identical-rebuild", deployedImageIdentityAsserted: false});
+			expect(evidence.migrateImage.statement).toContain("not the image release.sh will deploy");
+			expect(evidence.r18).toEqual({tagName: R18_TAG, tagObjectSha: vars.FWD_TAG_OBJECT, peeledSha: vars.FWD_PEELED_SHA});
+			expect(evidence.fallback).toMatchObject({tagName: FALLBACK_TAG, sourceSha: vars.FB_SHA, protocolVersion: 7, bffImageId: FB_BFF, staticImageId: FB_STATIC});
+			expect(evidence.ledger).toEqual({before: vars.FWD_LEDGER_BEFORE, after: vars.FWD_LEDGER_AFTER, expectedAfter: vars.FWD_LEDGER_0016});
+			expect(evidence.protocol6StartedAfterMarker).toBe(false);
+			expect(text).not.toMatch(/deployedImageId"|postgresql:|https?:\/\//);
+			// Written once (O_EXCL): a second write never replaces it.
+			expect(runFunctions(["write_fwd_evidence"], `${assign}; write_fwd_evidence failed x`).status).toBe(1);
+			expect(JSON.parse(fs.readFileSync(file, "utf8")).result).toBe("passed");
+		} finally {
+			fs.rmSync(out, {recursive: true, force: true});
+		}
+		expect(getFunctionBody("phase_fwd_prove")).toContain("source-identical rebuild");
+	});
+});
+
+// ------------------------------------------------------------- post-deploy protocol-7 target support
+describe("Campaign Hub restore-drill protocol-7 targets (rollback leg = qualified fallback)", () => {
+	const R99 = "hub-staging-2099-01-03-r99";
+	const r152 = registry.targets.find(t => t.releaseTag === R15_2);
+	const versions16 = Array.from({length: 16}, (_, index) => String(index + 1).padStart(4, "0"));
+	const fallbackLeg = {kind: "qualified-fallback", releaseTag: FALLBACK_TAG, label: "C", releaseSourceSha: "7".repeat(40), protocolVersion: 7, bffImageId: FB_BFF, staticImageId: FB_STATIC};
+	const protocol7Entry = (mutate = entry => entry) => {
+		const {previousRelease: _previous, ...rest} = r152;
+		return mutate({...rest, releaseTag: R99, label: "r99", releaseSourceSha: "8".repeat(40), protocolVersion: 7, requiredMigrationVersion: "0016", appliedMigrationVersions: versions16, migrationLedgerSha256: drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256, rollbackFallback: {...fallbackLeg}});
+	};
+	function runTarget (entry) {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-registry-"));
+		const file = path.join(dir, "restore-drill-targets.json");
+		fs.writeFileSync(file, JSON.stringify({...registry, targets: [...registry.targets, entry]}));
+		try {
+			return runScript(["target"], {RESTORE_DRILL_TARGETS_FILE: file, RESTORE_DRILL_TARGET: R99});
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+	}
+
+	it("prints a protocol-7 target's qualified-fallback rollback leg from the registry only", () => {
+		const result = runTarget(protocol7Entry());
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain(`ok   rollback fallback ${FALLBACK_TAG} (${"7".repeat(40)}, protocol 7, qualified fallback): BFF ${FB_BFF}, static ${FB_STATIC}`);
+		expect(result.stdout).not.toContain("previous release");
+		expect(result.isDockerCalled).toBe(false);
+	});
+
+	it("fails closed on a protocol-7 target without a reviewed qualified-fallback rollback leg", () => {
+		const refused = [
+			[protocol7Entry(entry => ({...entry, rollbackFallback: {...fallbackLeg, bffImageId: null}})), "no reviewed fallback BFF image ID pin"],
+			[protocol7Entry(entry => ({...entry, rollbackFallback: {...fallbackLeg, staticImageId: null}})), "no reviewed fallback static image ID pin"],
+			[protocol7Entry(({rollbackFallback: _fallback, ...entry}) => ({...entry, previousRelease: r152.previousRelease})), "must roll back to the qualified fallback"],
+			[protocol7Entry(entry => ({...entry, previousRelease: r152.previousRelease})), "both previousRelease and rollbackFallback"],
+			[protocol7Entry(entry => ({...entry, rollbackFallback: {...fallbackLeg, protocolVersion: 6}})), "rollbackFallback must be a protocol-7 qualified fallback"],
+			[protocol7Entry(entry => ({...entry, rollbackFallback: {...fallbackLeg, kind: "previous-release"}})), "rollbackFallback must be a protocol-7 qualified fallback"],
+			[{...r152, releaseTag: R99, rollbackFallback: {...fallbackLeg}}, "both previousRelease and rollbackFallback"],
+		];
+		for (const [entry, message] of refused) {
+			const result = runTarget(entry);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(message);
+			expect(result.isDockerCalled).toBe(false);
+		}
+	});
+
+	it("takes a protocol-7 target's rollback images from the registry and the fallback manifest, never release.sh previous_image records", () => {
+		const leg = getFunctionBody("preflight_fallback_rollback");
+		expect(leg).not.toMatch(/state_tsv|previous_image|previous_sha/);
+		expect(leg).toContain("read_fallback_manifest");
+		expect(leg).toContain("fallback_switches");
+		expect(getFunctionBody("phase_preflight")).toMatch(/if \[ "\$T_ROLLBACK_KIND" = qualified-fallback \]; then\n\t\tpreflight_fallback_rollback\n/);
+		const rollback = getFunctionBody("phase_rollback");
+		expect(rollback.indexOf("require_protocol7_for_forwarded_schema")).toBeLessThan(rollback.indexOf("docker"));
+		expect(rollback).toContain(`printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\\n' >>"$DIR/bff-prior.env"`);
+		const repo = makeForwardRepo();
+		const manifestDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-manifest-"));
+		const manifest = path.join(manifestDir, "qualified-fallback.json");
+		fs.writeFileSync(manifest, getFallbackManifest(repo), {mode: 0o600});
+		const docker = `docker () { [ "$1 $2" = "image inspect" ] || return 1; case "$4" in *revision*) printf '%s' "${repo.cSha}" ;; *) printf '%s' "$5" ;; esac; }`;
+		const run = pins => runFunctions(["env_get", "rules_policy_for", "stash_withdraw_for", "read_fallback_manifest", "fallback_switches", "preflight_fallback_rollback"],
+			`T_TAG=${R99}; T_MIGRATION=0016; T_PRIOR_TAG=${FALLBACK_TAG}; T_PRIOR_SHA=${repo.cSha}; ${pins}; preflight_fallback_rollback; printf '%s|' "$PRIOR_BFF_ID" "$PRIOR_STATIC_ID" "$PRIOR_SHA" "$PRIOR_PIN_SOURCE" "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"`,
+			{env: {HUB_ROOT: repo.dir, FALLBACK_MANIFEST: manifest, HUB_ENV_FILE: "/nonexistent"}, docker});
+		try {
+			const good = run(`T_PRIOR_BFF=${FB_BFF}; T_PRIOR_STATIC=${FB_STATIC}`);
+			expect(good.stderr).toBe("");
+			expect(good.stdout).toContain(`${FB_BFF}|${FB_STATIC}|${repo.cSha}|qualified-fallback|false|false|`);
+			const mismatch = run(`T_PRIOR_BFF=${FB_OPS}; T_PRIOR_STATIC=${FB_STATIC}`);
+			expect(mismatch.status).toBe(1);
+			expect(mismatch.stderr).toContain("differs from the qualified-fallback manifest");
+		} finally {
+			fs.rmSync(repo.dir, {recursive: true, force: true});
+			fs.rmSync(manifestDir, {recursive: true, force: true});
+		}
+	});
+
+	it("never rolls a 0015+ copy back to a protocol-6 previous release", () => {
+		const result = runDrillPhase(["rollback"], {
+			vars: {EXPECTED_MIGRATION: "0016", PROTOCOL_VERSION: "7", PRIOR_KIND: "previous-release", PRIOR_BFF_ID: FB_BFF, PRIOR_STATIC_ID: FB_STATIC, PRIOR_RULES_POLICY: "false", PRIOR_STASH_WITHDRAW: "false"},
+			phases: ["preflight=ok", "import=ok", "validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed"],
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("protocol-6");
+		expect(result.dockerCalls).toEqual([]);
+		const ok = runFunctions(["require_protocol7_for_forwarded_schema"], "EXPECTED_MIGRATION=0016; PRIOR_KIND=qualified-fallback; PRIOR_PROTOCOL_VERSION=7; require_protocol7_for_forwarded_schema rollback");
+		expect(ok.status).toBe(0);
+		const legacy = runFunctions(["require_protocol7_for_forwarded_schema"], "EXPECTED_MIGRATION=0014; PRIOR_KIND=; PRIOR_PROTOCOL_VERSION=; require_protocol7_for_forwarded_schema rollback");
+		expect(legacy.status).toBe(0);
+	});
+
+	describe("print-target-entry", () => {
+		const releasesDir = ".local/state/thelemar-hub/releases";
+		const manifestPath = ".local/state/thelemar-hub/recovery/qualified-fallback.json";
+		const BFF = `sha256:${"a1".repeat(32)}`;
+		const STATIC = `sha256:${"c3".repeat(32)}`;
+		const stateTsv = (repo, overrides = {}) => Object.entries({
+			release_id: "x",
+			requested_tag: R18_TAG,
+			dry_run: "false",
+			target_sha: repo.rSha,
+			tag_object: repo.rTagObject,
+			candidate_image_0: `sha256:${"e0".repeat(32)}`,
+			candidate_image_1: `sha256:${"e1".repeat(32)}`,
+			candidate_image_2: BFF,
+			candidate_image_3: STATIC,
+			candidate_image_4: `sha256:${"e4".repeat(32)}`,
+			deployed_bff_image_id: BFF,
+			deployed_static_image_id: STATIC,
+			status: "succeeded",
+			...overrides,
+		}).map(([key, value]) => `${key}\t${value}\n`).join("");
+		const run = (repo, homeFiles, args = ["print-target-entry", "--release-tag", R18_TAG]) => runDrillPhase(args, {homeFiles, extraEnv: {HUB_ROOT: repo.dir, HUB_ENV_FILE: "/nonexistent"}});
+
+		it("prints a registry entry that the Node validator accepts, from the succeeded release state and the fallback manifest", () => {
+			const repo = makeForwardRepo();
+			try {
+				const result = run(repo, {[`${releasesDir}/20991231T000000Z-${R18_TAG}-1/state.tsv`]: stateTsv(repo), [manifestPath]: getFallbackManifest(repo)});
+				expect(result.status).toBe(0);
+				expect(result.dockerCalls).toEqual([]);
+				const entry = JSON.parse(result.stdout);
+				expect(entry).toEqual({
+					releaseTag: R18_TAG,
+					label: "rx",
+					releaseSourceSha: repo.rSha,
+					protocolVersion: 7,
+					requiredMigrationVersion: "0016",
+					appliedMigrationVersions: versions16,
+					migrationLedgerSha256: drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256,
+					bffImageId: BFF,
+					staticImageId: STATIC,
+					rollbackFallback: {kind: "qualified-fallback", releaseTag: FALLBACK_TAG, label: "C", releaseSourceSha: repo.cSha, protocolVersion: 7, bffImageId: FB_BFF, staticImageId: FB_STATIC},
+				});
+				expect(() => drillTargets.parseRestoreDrillTargetRegistry({schemaVersion: 1, defaultTarget: R18_TAG, legacyTarget: R18_TAG, targets: [entry]})).not.toThrow();
+				expect(result.stderr).toContain("paste");
+			} finally {
+				fs.rmSync(repo.dir, {recursive: true, force: true});
+			}
+		});
+
+		it("refuses a missing, ambiguous, dry-run or inconsistent release record and a non-protocol-7 fallback", () => {
+			const repo = makeForwardRepo();
+			const dirA = `${releasesDir}/20991231T000000Z-${R18_TAG}-1/state.tsv`;
+			const dirB = `${releasesDir}/20991231T010000Z-${R18_TAG}-2/state.tsv`;
+			const manifest = {[manifestPath]: getFallbackManifest(repo)};
+			const refused = [
+				[{...manifest}, "found 0"],
+				[{...manifest, [dirA]: stateTsv(repo), [dirB]: stateTsv(repo)}, "found 2"],
+				[{...manifest, [dirA]: stateTsv(repo, {dry_run: "true"})}, "found 0"],
+				[{...manifest, [dirA]: stateTsv(repo, {status: "failed"})}, "found 0"],
+				[{...manifest, [dirA]: stateTsv(repo, {deployed_bff_image_id: STATIC})}, "deployed BFF image differs from the candidate"],
+				[{...manifest, [dirA]: stateTsv(repo, {deployed_static_image_id: BFF})}, "deployed static image differs from the candidate"],
+				[{...manifest, [dirA]: stateTsv(repo, {tag_object: repo.cTagObject})}, "tag object"],
+				[{[manifestPath]: getFallbackManifest(repo, {source: {protocolVersion: "6"}}), [dirA]: stateTsv(repo)}, "protocol 7"],
+			];
+			try {
+				for (const [homeFiles, message] of refused) {
+					const result = run(repo, homeFiles);
+					expect(result.status).toBe(1);
+					expect(result.stderr).toContain(message);
+					expect(result.stdout).toBe("");
+				}
+				expect(run(repo, manifest, ["print-target-entry"]).stderr).toContain("--release-tag <hub-* tag>");
+			} finally {
+				fs.rmSync(repo.dir, {recursive: true, force: true});
+			}
+		});
 	});
 });
