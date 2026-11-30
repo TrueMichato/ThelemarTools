@@ -54,8 +54,15 @@ work rides inside r18, which moves to realtime protocol 7 and migrations `0015` 
 ### r18 release notes (tagged; not deployed)
 
 r18's recovery fallback **C** is commit `7d690301b6ce66eada8c3930ed6cbc13dadadd69`: the frozen r18 feature tree
-plus a qualification-harness-only fix, with runtime files unchanged. C's tag, protocol-7 qualification and the
-remaining release steps are not yet performed
+plus a qualification-harness-only fix, with runtime files unchanged. C is tagged `hub-fallback-2026-11-30`
+(annotated object `ff21f53cb2f2a82f171a8abe5f80ef248fbbf9ba`, commit `7d690301b6ce66eada8c3930ed6cbc13dadadd69`).
+Its binding protocol-7 qualification, run `hub-bq-54c49155` on candidate `6b42ababc38de8357bd89dc0e9e170f868a41b50`,
+passed 1284 checks across the superset, exact, p7-stash-off and p7-stash-on legs, with a configuration binding
+equal to the host's. The qualified-fallback manifest (SHA-256
+`892bc030642476c4930a5252d7422c9e2b0a2acc7101339c7e4bd9bd471accc1`) and its evidence are installed on the host at
+mode `600`, C's images are loaded there with matching IDs, and a read-only history preflight with C's descriptor
+returned compatible (exit 0, no blockers). The remaining release steps are the credited DRILL-REPIN forward-copy
+drill, then the window: backup, dry run and release
 (see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
 candidate is that commit plus documentation-only commits and one base-OS package patch: the zlib1g CVE-2026-85091
 image patch, which makes the BFF image install `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` (HIGH finding in the
