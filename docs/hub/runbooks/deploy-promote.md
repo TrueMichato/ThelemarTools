@@ -339,8 +339,9 @@ never run on the host (see its status in [backup-restore.md](./backup-restore.md
    16 declared operation kinds under both stash states. Group 1 is covered by contract, not by history rows:
    C carries its Group 1 template contracts and effect IDs verbatim from its own source declaration
    (`server/src/recovery-fallback-template-contracts.json`), and the run writes no Group 1 history. That is
-   sufficient for r18 because C's runtime files are identical to the candidate's (the candidate is C plus
-   documentation-only commits), and the runner refuses to start unless the host checkout's runtime files match
+   sufficient for r18 because C's runtime files differ from the candidate's only by the zlib1g CVE-2026-85091
+   image patch to `server/Dockerfile`, which changes no application code or persisted shape (see step 9), and the
+   runner refuses to start unless the host checkout's runtime files match
    `--candidate-sha`. Finalize the manifest and evidence (see
    [Producing C's qualification evidence](./rollback.md#producing-cs-protocol-7-qualification-evidence)).
 5. Transfer C's exact images (`docker save` / `docker load`) and the mode-0600 manifest and evidence to
@@ -361,8 +362,13 @@ never run on the host (see its status in [backup-restore.md](./backup-restore.md
    rollback leg.
 8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
    `--dry-run --accept-forward-fix=<sha>`, then the mutating release.
-9. The r18 candidate is C plus docs-only commits. Any code delta between C and the candidate needs a new review
-   for persisted-shape changes and, if one exists, a new qualification.
+9. The r18 candidate is C plus docs-only commits and the zlib1g CVE-2026-85091 image patch: `server/Dockerfile`
+   installs `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` and rejects older revisions, and
+   `.github/workflows/hub.yml` independently verifies it. That patch was reviewed for persisted-shape changes and
+   has none (no `server/src`, `server/migrations`, `js` or protocol change), so it does not require requalifying
+   C. C's qualified fallback images still carry `zlib1g` `1:1.2.13.dfsg-1`, which Node cannot reach (it bundles
+   its own zlib), and those images run only during recovery. Any further code delta between C and the candidate needs a new
+   review for persisted-shape changes and, if one exists, a new qualification.
 
 ### Protocol-6 clients against a protocol-7 server
 

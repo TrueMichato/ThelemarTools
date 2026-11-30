@@ -20,6 +20,7 @@ ARG MIN_PERL_BASE_VERSION=5.36.0-7+deb12u4
 ARG MIN_APT_VERSION=2.6.2
 ARG MIN_PAM_VERSION=1.5.2-6+deb12u3
 ARG MIN_ZSTD_VERSION=1.5.4+dfsg2-5+deb12u1
+ARG MIN_ZLIB_VERSION=1:1.2.13.dfsg-1+deb12u1
 
 LABEL org.opencontainers.image.source="https://github.com/TrueMichato/ThelemarTools" \
 	org.opencontainers.image.revision="${VCS_REF}" \
@@ -31,7 +32,7 @@ WORKDIR /app
 
 RUN apt-get update \
 	&& apt-get install --yes --no-install-recommends libpcre2-8-0 perl-base \
-		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 \
+		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
 	&& actual_pcre2="$(dpkg-query -W -f='${Version}' libpcre2-8-0)" \
 	&& { dpkg --compare-versions "$actual_pcre2" ge "$MIN_PCRE2_VERSION" \
 		|| { printf 'libpcre2-8-0 %s is below required minimum %s\n' "$actual_pcre2" "$MIN_PCRE2_VERSION" >&2; exit 1; }; } \
@@ -51,6 +52,9 @@ RUN apt-get update \
 	&& actual_zstd="$(dpkg-query -W -f='${Version}' libzstd1)" \
 	&& { dpkg --compare-versions "$actual_zstd" ge "$MIN_ZSTD_VERSION" \
 		|| { printf 'libzstd1 %s is below required minimum %s\n' "$actual_zstd" "$MIN_ZSTD_VERSION" >&2; exit 1; }; } \
+	&& actual_zlib="$(dpkg-query -W -f='${Version}' zlib1g)" \
+	&& { dpkg --compare-versions "$actual_zlib" ge "$MIN_ZLIB_VERSION" \
+		|| { printf 'zlib1g %s is below required minimum %s\n' "$actual_zlib" "$MIN_ZLIB_VERSION" >&2; exit 1; }; } \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& groupadd --system --gid 10001 hub \
 	&& useradd --system --uid 10001 --gid hub --home-dir /app --shell /usr/sbin/nologin hub \

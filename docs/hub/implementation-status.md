@@ -57,8 +57,14 @@ r18's recovery fallback **C** is commit `7d690301b6ce66eada8c3930ed6cbc13dadadd6
 plus a qualification-harness-only fix, with runtime files unchanged. C's tag, protocol-7 qualification and the
 remaining release steps are not yet performed
 (see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
-candidate must be that commit plus documentation-only commits. No r16, r17 or r18 tag exists yet, nothing here is
-deployed, and r15.2 above remains the running release. r18 serves realtime protocol 7 and needs the migration
+candidate is that commit plus documentation-only commits and one base-OS package patch: the zlib1g CVE-2026-85091
+image patch, which makes the BFF image install `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` (HIGH finding in the
+image scan), with the matching build guard in `server/Dockerfile` and CI check in `.github/workflows/hub.yml`. It
+was reviewed as having no persisted-shape change (no `server/src`, migration, `js` or protocol change), so it does
+not require requalifying C. Images built from C, the ones C's qualification binds, still carry `zlib1g`
+`1:1.2.13.dfsg-1`: Node bundles its own zlib and does not load the system library, and those images run only
+during recovery. No r16, r17 or r18 tag exists yet, nothing here is deployed, and r15.2 above remains the running
+release. r18 serves realtime protocol 7 and needs the migration
 ledger through `0016`. Over r15.2 it adds:
 
 - **r16 maintenance.**

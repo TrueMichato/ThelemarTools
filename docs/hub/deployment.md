@@ -56,6 +56,9 @@ Startup order:
 - upgrade `libzstd1` to at least `1.5.4+dfsg2-5+deb12u1`, which fixes the HIGH finding
   (CVE-2026-124851) in the image scan; the build and CI independently reject older installed
   revisions without pinning the exact apt candidate;
+- upgrade `zlib1g` to at least `1:1.2.13.dfsg-1+deb12u1`, which fixes the HIGH finding
+  (CVE-2026-85091) in the image scan; the build and CI independently reject older installed
+  revisions without pinning the exact apt candidate;
 - multi-stage deterministic production-only `npm ci`;
 - configurable `NPM_REGISTRY` build argument, public registry by default;
 - retry policy for transient registry failures;
