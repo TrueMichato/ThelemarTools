@@ -66,10 +66,11 @@ operations (ADR 0020) are enabled only for campaign `0c149cf8…`, enrolled thro
 launch remains NO-GO. Draft PRs and later repository changes, including commits after `d60b1a9a0` (such as the
 r16 line in preparation), are not
 target-environment evidence until separately reviewed, merged, tagged, approved, and promoted.
-The latest recorded isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s,
-RPO 40,824 s; see the [drill record](runbooks/backup-restore.md)). `deploy/hub/monitor-host.sh` fails when restore-drill
+The latest recorded isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s,
+RPO 28,391 s; see the [drill record](runbooks/backup-restore.md)), which also completed the pre-deploy DRILL-REPIN
+r18 forward-copy leg. `deploy/hub/monitor-host.sh` fails when restore-drill
 age exceeds 35 days and the [release preconditions](runbooks/deploy-promote.md#preconditions) require a drill
-within 35 days, so the operator must complete the next drill by 2027-01-03, or earlier after a material recovery-path change such
+within 35 days, so the operator must complete the next drill by 2027-01-08, or earlier after a material recovery-path change such
 as a new migration.
 
 ## Selected M14 first delivery — source-only status

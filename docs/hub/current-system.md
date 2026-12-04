@@ -328,7 +328,7 @@ recorded by the credited 2026-11-29 restore drill. It serves realtime protocol 6
 r14 (tagged, never deployed) → r14b → r15 → r15.1 (tagged, never deployed) → r15.2; see
 [implementation status](implementation-status.md#current-deployment--r152-2026-11-29). Multi-target operations
 are enrolled only for campaign `0c149cf8…` (since 2026-11-04). The latest isolated restore drill is
-`20261129T134005Z-838f35` (credited 2026-11-29 14:04Z); the next is due by 2027-01-03, or earlier after a
+`20261204T101555Z-5cc4d2` (credited 2026-12-04 10:25Z); the next is due by 2027-01-08, or earlier after a
 material recovery-path change such as a new migration. Private
 launch remains NO-GO; see the [living roadmap](roadmap.md#current-baseline).
 

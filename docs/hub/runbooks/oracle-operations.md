@@ -1,7 +1,7 @@
 # Runbook: Oracle host operations for the Campaign Hub
 
 > **Status:** r15.2 deployed (2026-11-29); V1-G1 operations complete
-> **Last drilled:** isolated restore 2026-11-29 (next due by 2027-01-03); V1-G1 operations 2026-09-13
+> **Last drilled:** isolated restore 2026-12-04 (next due by 2027-01-08); V1-G1 operations 2026-09-13
 > **Last reviewed:** 2026-11-29
 > **Owner:** Campaign Hub operator
 
@@ -14,9 +14,10 @@ The current deployment is annotated tag `hub-staging-2026-11-29-r15.2` (tag obje
 migrations through `0014`), with `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61`
 preserved as its previous release, as recorded by the credited restore drill below. The earlier r13
 (`f5ea711ab`) was promoted 2026-11-27 06:19Z; r14 and r15.1 were tagged but never deployed.
-The latest isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO
-40,824 s); `monitor-host.sh` (also run by `release.sh`) fails when restore-drill age exceeds 35 days, so schedule
-the next drill before 2027-01-03, or earlier after a material recovery-path change such as a new migration.
+The latest isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s, RPO
+28,391 s), which also completed the pre-deploy DRILL-REPIN r18 forward-copy leg; `monitor-host.sh` (also run by
+`release.sh`) fails when restore-drill age exceeds 35 days, so schedule the next drill before 2027-01-08, or
+earlier after a material recovery-path change such as a new migration.
 
 Historically, genuine-provenance `hub-staging-2026-09-29-r11b` at
 `a8a70f5f3faeb31bf0f1f2c0d36091723fb3b167` passed post-release host, image, static/service-worker,

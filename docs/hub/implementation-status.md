@@ -42,10 +42,10 @@ may finalize a multi-target operation once one leg is approved, the Sheet's Appl
 favourites Lay on Hands **Use** goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)).
 Physical retest remains open, so the finding is not physically closed.
 
-The latest credited isolated restore drill is `20261129T134005Z-838f35` (r15.2 with prior r15; RTO 321 s,
-RPO 40,824 s; acknowledged 2026-11-29 14:04Z). The next is due by 2027-01-03 under the 35-day restore-drill
-limit, and earlier after a material recovery-path change such as a new migration. Physical retest and the
-private-launch GO/NO-GO (currently NO-GO) remain open.
+The latest credited isolated restore drill is `20261204T101555Z-5cc4d2` (r15.2 with prior r15, plus the
+DRILL-REPIN r18 forward-copy leg; RTO 325 s, RPO 28,391 s; acknowledged 2026-12-04 10:25Z). The next is due by
+2027-01-08 under the 35-day restore-drill limit, and earlier after a material recovery-path change such as a new
+migration. Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
 
 **Next release (r18; tagged, not deployed):** r16 and r17 were never tagged separately; their
 work rides inside r18, which moves to realtime protocol 7 and migrations `0015` and `0016`. See the
@@ -61,8 +61,8 @@ passed 1284 checks across the superset, exact, p7-stash-off and p7-stash-on legs
 equal to the host's. The qualified-fallback manifest (SHA-256
 `892bc030642476c4930a5252d7422c9e2b0a2acc7101339c7e4bd9bd471accc1`) and its evidence are installed on the host at
 mode `600`, C's images are loaded there with matching IDs, and a read-only history preflight with C's descriptor
-returned compatible (exit 0, no blockers). The remaining release steps are the credited DRILL-REPIN forward-copy
-drill, then the window: backup, dry run and release
+returned compatible (exit 0, no blockers). The credited DRILL-REPIN forward-copy drill is done
+(`20261204T101555Z-5cc4d2`, 2026-12-04), so the remaining release steps are the window: backup, dry run and release
 (see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
 candidate is that commit plus documentation-only commits and one base-OS package patch: the zlib1g CVE-2026-85091
 image patch, which makes the BFF image install `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` (HIGH finding in the
@@ -134,16 +134,16 @@ r15, r14b or fallback B) can run against a database that has them:
    until an operator either restores the pre-release backup, losing every write since, or ships a forward fix.
 4. **The operator must acknowledge this.** Pass `--accept-forward-fix=<full sha>` and type the
    `FORWARD-FIX` confirmation; do not use `--yes`.
-5. **Timing.** Release in a maintenance window (SCHEMA-WINDOW) on or before **2026-12-27**. DRILL-REPIN must be
-   credited before the current drill credit lapses on **2027-01-03**; the runbook requires it before the window.
-   **DRILL-REPIN tooling is written but not merged or run.** `restore-drill.sh` now has a forward-copy leg
-   (`fwd-migrate --r18-tag <tag>`, `fwd-prove`) that, on a credited r15.2 drill's restored copy, applies
-   `0015`/`0016` with a migrate image rebuilt from the r18 tag's source (not the image `release.sh` deploys) and
-   proves fallback C's exact protocol-7 images against it. The registry validator accepts a `rollbackFallback`
-   (qualified fallback C) for protocol-7 targets, and `print-target-entry` prints the r18 target entry after the
-   r18 release. All of this is unit-tested only: it has never run on the host, no forward-copy evidence exists,
-   and `server/src/restore-drill-targets.json` still has no r18 target or repinned default. The real credited
-   drill with the forward-copy leg is still to be performed, after the r18 tag exists.
+5. **Timing.** Release in a maintenance window (SCHEMA-WINDOW) on or before **2026-12-27**. The current drill
+   credit lapses about **2027-01-08**.
+   **DRILL-REPIN is complete (2026-12-04).** `restore-drill.sh`'s forward-copy leg
+   (`fwd-migrate --r18-tag <tag>`, `fwd-prove`), merged at `5c2725a74`, ran in credited drill
+   `20261204T101555Z-5cc4d2` of deployed r15.2: on the restored copy it applied exactly `0015`/`0016` from
+   `hub-staging-2026-11-30-r18` with a migrate image rebuilt from the tag's source (not the image `release.sh`
+   deploys), leaving semantic-operation history unchanged at version 1, and fallback C's exact images served
+   protocol 7 against it with the ledger unchanged. The post-deploy repin is still pending:
+   `server/src/restore-drill-targets.json` has no r18 target or repinned default until, after the r18 release,
+   `print-target-entry` prints that target (with C as `rollbackFallback`) for review.
 6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
    DM typed actions stay dark until r19.
@@ -342,9 +342,9 @@ admits `0015`/`0016` only as an operator-acknowledged
 bound to that fallback, and derives the fallback's switches from its
 [qualified switch states](runbooks/deploy-promote.md#qualified-fallback-switches) (source and simulate tests
 only). The protocol-7 qualification harness (all sixteen `0016` kinds) and the r18 counter pack below have landed
-on this line. The DRILL-REPIN tooling (forward-copy leg and `rollbackFallback` drill targets) is written and
-unit-tested but unmerged and never run on the host; the r18 restore-drill entry (added after the r18 deploy) is
-still pending.
+on this line. The DRILL-REPIN tooling (forward-copy leg and `rollbackFallback` drill targets) is merged at
+`5c2725a74`, and its forward-copy leg passed on the host in credited drill `20261204T101555Z-5cc4d2`; the r18
+restore-drill entry (added after the r18 deploy) is still pending.
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not

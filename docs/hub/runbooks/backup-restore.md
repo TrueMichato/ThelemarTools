@@ -1,7 +1,7 @@
 # Runbook: encrypted backup and restore drill
 
 > **Status:** Current portable procedure; the E-only tooling section below is an unqualified source candidate
-> **Last drilled:** 2026-11-29 (drill 20261129T134005Z-838f35, r15.2 with prior r15; next due by 2027-01-03)
+> **Last drilled:** 2026-12-04 (drill 20261204T101555Z-5cc4d2, r15.2 with prior r15 + r18 forward-copy; next due by 2027-01-08)
 > **Owner:** Campaign Hub operator
 
 ## Next drill: r15.2 isolated restore drill — step-by-step operator procedure
@@ -39,8 +39,8 @@ archive and *inspects* production containers to prove they did not change.
 
 **Why now.** Release preflight (`deploy/hub/monitor-host.sh`, also run by `release.sh`) refuses when the
 metric `hub_last_restore_drill_age_seconds` is above `3024000` (35 days). The last credited drill was
-2026-11-29 (`20261129T134005Z-838f35`, this r15.2 procedure), so the credit expires about **2027-01-03**. After
-that, no release can ship until a drill is recorded.
+2026-12-04 (`20261204T101555Z-5cc4d2`, this r15.2 procedure plus the DRILL-REPIN forward-copy leg), so the
+credit expires about **2027-01-08**. After that, no release can ship until a drill is recorded.
 
 **What is being proved.** The target is the deployed release `hub-staging-2026-11-29-r15.2` at
 `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with protocol 6 and migrations `0001`–`0014`. r15 and r15.2 (like
@@ -1223,11 +1223,20 @@ reviewed`.
 
 ### DRILL-REPIN for r18 (migration 0016)
 
+> **Status: pre-deploy DRILL-REPIN completed 2026-12-04.** Credited drill `20261204T101555Z-5cc4d2` (deployed
+> r15.2, recovery driver built from pin `5c2725a74`) passed Playwright 9/9 and the r15 rollback leg, and its
+> forward-copy leg passed: `fwd-migrate` applied exactly `0015` and `0016` from `hub-staging-2026-11-30-r18`
+> (ledger `0001`-`0016` SHA-256 `8dfeb6c9…1ba6`, semantic-operation history unchanged, all version 1) and
+> `fwd-prove` served protocol 7 from fallback C's exact images with the ledger unchanged. Credit expires about
+> **2027-01-08**; see the [2026-12-04 evidence](#2026-12-04-oracle-evidence-r152-drill-with-drill-repin). The
+> [post-deploy repin](#post-deploy-repin-after-the-r18-schema-window-release-succeeded) is still **pending**
+> until r18 is deployed. The procedure below is kept as the reusable recipe for any rerun.
+
 r18 applies migrations `0015` and `0016` (protocol 7) as a
 [forward-fix release](deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
-in a SCHEMA-WINDOW on or before **2026-12-27**. The current drill credit (`20261129T134005Z-838f35`) expires about
-**2027-01-03**, and release preflight refuses a drill older than 35 days. DRILL-REPIN must therefore be completed
-and credited **before 2026-12-27**, not after the release.
+in a SCHEMA-WINDOW on or before **2026-12-27**. Release preflight refuses a drill older than 35 days, so
+DRILL-REPIN had to be completed and credited **before 2026-12-27**, not after the release; the current credit
+(`20261204T101555Z-5cc4d2`) expires about **2027-01-08**.
 
 What DRILL-REPIN must prove:
 
@@ -1244,11 +1253,12 @@ What DRILL-REPIN must prove:
    protocol-7 binary (the qualified fallback C, with the contract-derived switches), not the protocol-6 previous
    release.
 
-Status: **tooling written, not yet performed.** `restore-drill.sh` carries the forward-copy leg (`fwd-migrate`,
-`fwd-prove`), the `rollbackFallback` registry shape and the read-only `print-target-entry` described below, with
-unit tests. That tooling is on an unmerged branch and has **never run on the Oracle host**; no forward-copy
-evidence exists yet, and the registry has no r18 entry. Running it needs the tooling commit to be reviewed and
-pushed (it becomes `<PIN_SHA>` below) and explicit operator approval. Do not improvise any part of it with raw
+Status: **pre-deploy leg performed and credited; post-deploy repin pending.** `restore-drill.sh` carries the
+forward-copy leg (`fwd-migrate`, `fwd-prove`), the `rollbackFallback` registry shape and the read-only
+`print-target-entry` described below, with unit tests. That tooling is merged and pushed at `5c2725a74`, and its
+forward-copy leg ran on the Oracle host in credited drill `20261204T101555Z-5cc4d2`. `print-target-entry` has
+not run yet, and the registry still has no r18 entry: both wait for the r18 release. Any rerun needs a reviewed,
+pushed pin commit (`<PIN_SHA>` below) and explicit operator approval. Do not improvise any part of it with raw
 Compose, `docker run` or an ad hoc migration command.
 
 #### Order and timing
@@ -1836,6 +1846,35 @@ second run. A separate authorized readback may be used to resolve an uncertain a
 - evidence SHA-256 (`evidenceSha256`): `cb0e53361d04420b4a4e64b60733e2c505478c6d0906df8cc6cb4eb20cb798ee`;
 - post-record monitor: ok, `hub_last_restore_drill_age_seconds=1161` (limit 35 days); next drill due by
   2027-01-03.
+
+### 2026-12-04 Oracle evidence (r15.2 drill with DRILL-REPIN)
+
+- drill: `20261204T101555Z-5cc4d2` (attempt 2 of the day);
+- target: `hub-staging-2026-11-29-r15.2`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`, protocol 6,
+  migrations `0001`-`0014`; rollback leg: preserved `hub-staging-2026-11-28-r15` (schema stayed `0014`), then
+  return to r15.2;
+- recovery driver: `sha256:8315314a5aa2f6c4bf5332873b06a1a8c95b74b0a3be5fa3894c43cf8e0dbb60`, built from drill pin
+  `5c2725a74`;
+- T0 `2026-12-04T10:09:08Z` for attempt 1 and `2026-12-04T10:15:55Z` for this attempt; finalized (`completedAt`)
+  `2026-12-04T10:21:19.942Z`; operational acknowledgement recorded by the human operator `2026-12-04T10:25:41Z`,
+  operational run `a0408e40-ffcd-4e0a-ac98-0d53983c3313`;
+- authenticated validation: Playwright 9 passed, 0 failed; `checksNotPassed` empty; cleanup passed, production
+  unchanged;
+- DRILL-REPIN forward-copy leg: `fwd-migrate` applied exactly `0015` and `0016` from `hub-staging-2026-11-30-r18`
+  (ledger `0001`-`0016` SHA-256 `8dfeb6c9137561d82cda3e0a263be1ae04e8be9d4b0082c4872e72b001b91ba6`,
+  semantic-operation history unchanged, all version 1); `fwd-prove` served protocol 7 from fallback C
+  (`hub-fallback-2026-11-30`) exact images with the ledger unchanged;
+- RPO: 28,391 seconds; RTO (`rtoSeconds`): 325 seconds;
+- evidence SHA-256 (`evidenceSha256`): `13fb605156065bb725631255cbcd74c5eb58dff82932081ac8dbd1a75c5006e3`;
+- post-record monitor: host checks passed, drill age about 421 seconds (limit 35 days); next drill due by
+  2027-01-08;
+- attempt 1, drill `20261204T100908Z-e74f71`, was **not creditable**: preflight, import, validate,
+  `baseline-before` and harness passed, but Playwright passed 7 of 9 on intermittent r15.2 latency races
+  (`character-sheet-party-inventory.spec.ts:243`, share-confirmation timing;
+  `private-v1-character-campaigns.spec.ts:219`, a console 404 on `/api/characters/<id>/projection-policy` after
+  a terminal-delete race). A diagnostic rerun passed the inventory spec 2/2 and the delete-race spec 1/2. It was
+  marked `playwright-failed`, cleaned up with production unchanged, and its failure evidence SHA-256 begins
+  `930062a4`. Tracked for r19 in the [backlog](../game-day-backlog.md#prioritized-findings).
 
 ## Alerts
 
