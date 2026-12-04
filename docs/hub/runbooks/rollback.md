@@ -28,7 +28,9 @@ than r16 runs with `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` off. For a qu
 always starts B with it off, and starts C with it on only when C was qualified with it on, `.env.hub` says exactly
 `true` and the derived rules switch is on (see [C vs B switches](#qualified-fallback-switches-c-vs-b)). Recheck
 `/api/meta` afterwards. Turning it off never undoes a
-campaign's catalog-2 opt-in, so the data-history fence still applies. See
+campaign's catalog-2 opt-in, so the data-history fence still applies. Production has run the switch on since
+2026-12-04 (same-tag r18 redeploy): r18 and later pass it from `.env.hub`, and C is qualified with it on, so a
+rollback to r18 or a C start keeps it on while `.env.hub` still says `true`. See
 [operations](../operations.md#party-stash-self-service-withdraw-switch).
 
 DM typed-actions switch: likewise, rollback never restores a previous `.env.hub`. r18 and every older release run

@@ -76,6 +76,9 @@ is the right rule for them. The drill has no qualified-fallback leg today. Any f
 use the contract-derived decision `release.sh` applies when it starts a qualified fallback (B always off; C on
 only when qualified with the switch on, `.env.hub` says exactly `true`, and, for the stash switch, the derived
 rules switch is on); see [rollback](rollback.md#qualified-fallback-switches-c-vs-b).
+Since 2026-12-04 production `.env.hub` has the stash switch `true` (enabled by a same-tag r18 redeploy), so a drill
+of the r18 target runs its r18 legs with it on, and its fallback C rollback leg (the r18 target's `rollbackFallback`)
+with it on as well, because C is qualified with it on and the rules switch is on.
 
 **The DM typed-actions switch (r19 candidate drill script).** `restore-drill.sh` treats
 `HUB_DM_TYPED_ACTIONS_ENABLED` per leg too. `dm_typed_actions_for` gives a BFF leg `true` only when that release's

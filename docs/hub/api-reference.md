@@ -761,7 +761,7 @@ per loser. The same check follows direct DM stash moves and stash-backed awards;
 remain proposed. No escrow exists for a proposed loser, so nothing is restored; a later attempt to approve
 one returns `TRANSFER_NOT_FOUND`. A newly requested unfunded transfer still fails with
 `TRANSFER_INSUFFICIENT` without committing a row. This correction is deployed in r11f.
-ADR 0021 self-service withdrawal (local, capability default off, not deployed or enabled): only when the server
+ADR 0021 self-service withdrawal (capability default off; shipped in r15, deployed in r18, operator switch enabled in production 2026-12-04; per-campaign DM opt-in): only when the server
 advertises `party_stash.self_service_withdraw.v1` may the body carry `intent: "withdraw"`; otherwise any `intent`
 returns `400 TRANSFER_INTENT_UNSUPPORTED`, and an unknown value is a schema `400`. A withdrawal must be
 `party_inventory` → a character the player owns (`400 TRANSFER_INTENT_INVALID` for another direction, `403

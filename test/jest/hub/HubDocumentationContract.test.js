@@ -278,6 +278,9 @@ describe("Campaign Hub documentation contract", () => {
 			"`recovery_fallback_dm_typed_actions=false`",
 			"Never use `--yes`",
 		]) expect(procedure).toContain(anchor);
+		expect(procedure).toContain("**Party stash stays enabled across r19.**");
+		expect(procedure.indexOf("Party stash stays enabled across r19"))
+			.toBeLessThan(procedure.indexOf("The first r19 release runs on r18's engine"));
 		expect(procedure.indexOf("The first r19 release runs on r18's engine"))
 			.toBeLessThan(procedure.indexOf("To enable it"));
 		expect(procedure.indexOf("To enable it")).toBeLessThan(procedure.indexOf("To disable it"));
@@ -292,6 +295,8 @@ describe("Campaign Hub documentation contract", () => {
 		const releaseDryRun = order.indexOf("./deploy/hub/release.sh --dry-run hub-staging-2026-12-04-r19");
 		const enableDryRun = order.indexOf("./deploy/hub/release.sh --dry-run --allow-redeploy hub-staging-2026-12-04-r19");
 		const enable = order.indexOf("./deploy/hub/release.sh --allow-redeploy hub-staging-2026-12-04-r19");
+		expect(order).toContain("`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true` in `.env.hub`");
+		expect(order.indexOf("**Party stash stays on.**")).toBeLessThan(releaseDryRun);
 		expect(releaseDryRun).toBeGreaterThan(-1);
 		expect(releaseDryRun).toBeLessThan(enableDryRun);
 		expect(enableDryRun).toBeLessThan(enable);

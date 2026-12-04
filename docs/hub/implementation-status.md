@@ -30,12 +30,20 @@ means fallback C, not an r15.2 restart (see the [r18 recovery decision](runbooks
 r16 and r17 were never tagged separately; their work rides inside r18. See the
 [r18 release notes](#r18-release-notes-deployed-2026-12-04).
 
-Enabled capability is separate from deployment, and the r18 release changed none: multi-target operations
+Enabled capability is separate from deployment, and the r18 release itself changed none: multi-target operations
 (ADR 0020; HW/MHW/LoH healing workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other
-campaigns remain default-off. Party-stash self-service withdrawals remain off, and DM typed actions remain dark
-(`character.dm_typed_actions.v1` is not advertised; the [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased)
-that makes it operable is not released). Verify any other switch, such as the campaign rules-policy
-switch, on the host (`/api/meta`), not from this record.
+campaigns remain default-off. DM typed actions remain dark (`character.dm_typed_actions.v1` is not advertised; the
+[r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased) that makes it operable is not released).
+
+**Party-stash self-service withdrawals enabled (2026-12-04).** After the r18 deployment,
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` was added to `.env.hub` (environment-file sha256 prefix
+`37c808aea90d4a93`) and applied by a same-tag r18 redeploy (`--allow-redeploy hub-staging-2026-11-30-r18`; dry run
+`20261204T123708Z-…-442435`, release evidence `20261204T123749Z-hub-staging-2026-11-30-r18-444239`, status `succeeded`). `/api/meta`
+now lists `party_stash.self_service_withdraw.v1` alongside `campaign.rules_policy.v1`. Fallback C stays bound and
+is qualified with the stash switch both off and on. Each campaign stays on DM-approved Request until its DM opts in
+through *Campaign rules* → *Self-service stash withdrawals* (see
+[operations](operations.md#party-stash-self-service-withdraw-switch)). Verify any switch on the host
+(`/api/meta`), not from this record.
 
 The GD-FIND-010 disease-marker subset ships in the r18 tag and is therefore deployed with it.
 
@@ -78,6 +86,12 @@ accepted.** Nothing below describes production, which still runs r18 with the co
   `--allow-redeploy`; see [operations](operations.md#dm-typed-actions-switch) and
   [r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions). The proposed tag
   `hub-staging-2026-12-04-r19` has not been created.
+- **Party stash stays on.** Party-stash self-service withdrawals have been enabled in production since 2026-12-04
+  (see [Current deployment — r18](#current-deployment--r18-2026-12-04)), so
+  `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) must stay in
+  `.env.hub` across the r19 release and the enable redeploy. This changes no r19 qualification assumption: both
+  engines accept that line from `.env.hub`, r19 changes no stash code, and fallback C is qualified with the stash
+  switch both off and on.
 
 ### Current deployment — r15.2 (2026-11-29)
 
@@ -211,8 +225,10 @@ r15, r14b or fallback B) can run against a database that has them:
    registry is pinned in the repository (repin commit: default target r18, C as `rollbackFallback`); the host pin
    checkout update and recovery-driver rebuild (recipe steps 3–4) are pending. The next drill uses the r18 target
    with the C rollback leg and no forward-copy leg.
-6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
+6. **Switches after r18.** Stash self-service withdrawals stayed **off** until enabled separately: `.env.hub`, the
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
+   The operator switch was enabled on 2026-12-04 by a same-tag r18 redeploy (release evidence
+   `20261204T123749Z-hub-staging-2026-11-30-r18-444239`); each campaign still needs its DM's opt-in.
    DM typed actions stay dark in r18; the operable switch is on the unreleased
    [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased).
 
@@ -907,7 +923,8 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   `party_inventory.invalidated` and an actor-only `item.award_committed` recovery fact. The browser offers it
   only when `/api/meta` and `/api/session` advertise `item_award.party_stash.v1` with `itemAwardTargets`
   version 1 ([ADR 0017](adr/0017-atomic-dm-item-awards.md)). ADR 0021 self-service withdrawals and the B4
-  gate shipped later in r15 (self-service default off and not passed through by r15/r15.2 Compose); broader
+  gate shipped later in r15 (self-service default off and not passed through by r15/r15.2 Compose; enabled in
+  production on 2026-12-04 by a same-tag r18 redeploy, per-campaign DM opt-in); broader
   unified party/DM inventory UX remains pending.
 - Owned cloud Character Sheets expose the server-authoritative party stash as a separate inventory section,
   including privacy-safe direct-pass destinations, escrow-backed partial transfers, reconnect/event refresh,

@@ -10,7 +10,9 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 > through the two-hop release-engine transition; protocol 7, migrations through `0016`, with fallback C
 > (`hub-fallback-2026-11-30`) as the active qualified fallback. `hub-staging-2026-11-29-r15.2` is the previous
 > protocol-6 release and must never be restarted against schema `0015` or later. Multi-target operations are
-> enrolled for one campaign (`0c149cf8…`) only; private launch remains **NO-GO**. See
+> enrolled for one campaign (`0c149cf8…`) only. Party-stash self-service withdrawals were enabled on 2026-12-04
+> by a same-tag r18 redeploy (`party_stash.self_service_withdraw.v1` advertised; each campaign's DM opts in).
+> Private launch remains **NO-GO**. See
 > [current deployment](roadmap.md#current-baseline).
 > **Deployed in r18:** GD-FIND-010 disease markers, ADR 0022 provider-label consent (migration `0015`,
 > `previousAppCompatible: false`) and ADR 0023 named modifiers (protocol 7, migration `0016`) ship in
@@ -131,8 +133,8 @@ second character or apply the move twice. Local character JSON does not gain Hub
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implemented behind the default-off capability
-  `party_stash.self_service_withdraw.v1` (`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`), not deployed or enabled;
-  existing approvals unchanged
+  `party_stash.self_service_withdraw.v1` (`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`), shipped in r15, deployed
+  in r18 and enabled in production on 2026-12-04; each campaign stays on approval until its DM opts in
 - [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
   accepted product/privacy boundary; implemented and deployed in r18 on 2026-12-04 (migration 0015 applied), default off
 - [ADR 0023: typed direct named-modifier operations](adr/0023-typed-named-modifier-operations.md) —

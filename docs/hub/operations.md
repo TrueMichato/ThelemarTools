@@ -190,15 +190,31 @@ The switch is global for the deployment, but it enables nothing by itself. Each 
 r15 and r15.2 BFFs read the variable, but their `compose.hub.yml` does not pass it through. Production therefore
 ran with it off whatever `.env.hub` said. Starting with r16, `compose.hub.yml` passes it to the BFF with a default
 of `false`, so deploying r16 alone changes nothing; r16 shipped inside r18, deployed 2026-12-04 with the switch
-off. Whether it is on is host state. Verify it on the host; do not
-infer it from merged source, the deployed tag, or this document.
+off.
+
+**Status: enabled in production on 2026-12-04.** After the r18 deployment, `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true`
+was added to `.env.hub` (environment-file sha256 prefix `37c808aea90d4a93`) and applied by a same-tag r18 redeploy
+(`./deploy/hub/release.sh --allow-redeploy hub-staging-2026-11-30-r18`; dry run `20261204T123708Z-…-442435`, release evidence
+`20261204T123749Z-hub-staging-2026-11-30-r18-444239`, status `succeeded`). `/api/meta` now lists `party_stash.self_service_withdraw.v1`
+alongside `campaign.rules_policy.v1`. Fallback C stays bound and is qualified with the stash switch both off and
+on. Each campaign stays on DM-approved **Request** until its DM opts in (step 5 below). The steps below remain the
+procedure for re-enabling after a disable. Whether the switch is on now is host state: verify it on the host; do
+not infer it from merged source, the deployed tag, or this document.
+
+**Keep the line across later releases.** Rollback never restores, and a release never edits, `.env.hub`. Any later
+release or same-tag redeploy (including the r19 release and its
+[DM typed-actions](#dm-typed-actions-switch) enable redeploy) keeps the stash on only while
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` stays in `.env.hub`; removing it disables the stash for every
+campaign.
 
 **Rollback fence: read this before enabling.** Once the switch is on, the first DM who turns *Self-service stash
 withdrawals* On stores a catalog-2 rules version. Fallback B, r14 and r14b cannot load that campaign, so from then
 on rollback to them is forward-fix only. The
 [interim operating rule](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14) keeps
 this switch off until a fallback that reads catalog 2 is qualified. Enabling it is a separate, explicitly
-approved decision that accepts that fence. Deploying r16 does not imply it.
+approved decision that accepts that fence. Deploying r16 does not imply it. That condition has been met since r18:
+fallback C reads catalog 2 and is qualified with the switch on, and since r18 applied `0015` no protocol-6 release
+(B, r14, r14b, r15.2) may run against production anyway. The 2026-12-04 enablement accepted the fence.
 
 To enable it, after explicit approval and only on an r16-or-later deployment:
 
@@ -251,7 +267,8 @@ Rollback and recovery:
   fallback or restores an active fallback. You do not have to remove the line from `.env.hub` first.
 - **Qualified protocol-7 fallback C.** `release.sh` starts C with the switch on only when `.env.hub` says exactly
   `true`, C's `switchStatesQualified.stashSelfServiceWithdraw` contains `true`, and the rules switch derived the
-  same way is on; otherwise off. Evidence records `recovery_fallback_rules_policy`,
+  same way is on; otherwise off. With production's `.env.hub` as recorded on 2026-12-04 (rules and stash both
+  `true`), a C start runs with the stash switch on. Evidence records `recovery_fallback_rules_policy`,
   `recovery_fallback_stash_withdraw` and `recovery_fallback_switch_source`. See
   [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
 - **Restore drill.** Each drill leg runs with the value its own release's `compose.hub.yml` would give it in
@@ -284,6 +301,14 @@ deployed tag or this document.
 
 **Unlike the stash switch, enabling it adds no rollback fence.** Counter-kind rows are already frozen in `0016`
 and readable by r18 and by fallback C, both of which carry the kinds dark (see Rollback and recovery below).
+
+**Party stash stays enabled across r19.** Party-stash self-service withdrawals have been enabled in production since
+2026-12-04 ([status](#party-stash-self-service-withdraw-switch)). Keep
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) in `.env.hub`
+across both the r19 release and the DM typed-actions enable redeploy; edit only the
+`HUB_DM_TYPED_ACTIONS_ENABLED` line. Both r18's and r19's engines accept the stash line from `.env.hub` (and refuse
+it from the invoking shell), and fallback C is qualified with it on, so it changes nothing below. After each step,
+`/api/meta` must still list `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`.
 
 **The first r19 release runs on r18's engine, which refuses `true`.** `release.sh` always runs from the deployed
 checkout, so the release that deploys r19 is executed by r18's `release.sh`. That engine still refuses

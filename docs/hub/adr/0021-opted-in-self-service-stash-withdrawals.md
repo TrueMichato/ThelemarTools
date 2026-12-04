@@ -1,6 +1,6 @@
 # ADR 0021: Opted-in self-service party stash withdrawals
 
-Status: Accepted (2026-10-14); implemented locally, capability default off, not deployed or enabled
+Status: Accepted (2026-10-14); implemented, capability default off; shipped in r15, deployed in r18 (2026-12-04) and enabled in production on 2026-12-04 by a same-tag r18 redeploy; each campaign stays on approval until its DM opts in
 
 ## Context
 

@@ -104,7 +104,7 @@ immediately removes projection access regardless of stored consent; a status tra
 - A player may request a party-inventory item only for a character they own. The request remains `proposed`,
   does not reserve or remove shared assets, and requires DM/co-DM approval. A stale approval fails with
   `TRANSFER_INSUFFICIENT` and leaves the request pending for decline/cancellation.
-- ADR 0021 (local; capability `party_stash.self_service_withdraw.v1` default off; not deployed or enabled): when
+- ADR 0021 (capability `party_stash.self_service_withdraw.v1` default off; shipped in r15, deployed in r18, operator switch enabled in production 2026-12-04; per-campaign DM opt-in): when
   a DM/co-DM publishes a rules version that opts in, a player may send an explicit Withdraw for their own
   character pinned to that version. It commits immediately and is recorded for the whole table. DMs/co-DMs,
   spectators, other players' characters, stale pins and disabled policies are rejected; requests without the

@@ -446,6 +446,11 @@ turns a switch on. Evidence records `recovery_fallback_switch_source`, `recovery
 `recovery_fallback_stash_withdraw`. The plain previous-release application rollback (no qualified fallback
 involved) pins neither switch: that release's own `compose.hub.yml` decides, as before.
 
+**Production row (2026-12-04).** Since the same-tag r18 redeploy that enabled party-stash self-service withdrawals
+(release evidence `20261204T123749Z-hub-staging-2026-11-30-r18-444239`), `.env.hub` says exactly `true` for both
+rules and stash, so a C start or restore takes the `true` / `true` row. Verify the host's `.env.hub` and
+`/api/meta` before relying on this.
+
 **DM typed actions: from `.env.hub` on a release, always off on a fallback.** `HUB_DM_TYPED_ACTIONS_ENABLED` gates
 `character.dm_typed_actions.v1`. r18 shipped it dark; the r19 candidate (implemented locally, not yet tagged,
 released or deployed) makes it operable from `.env.hub` for the release itself. No qualified fallback was
@@ -584,6 +589,14 @@ tagged, released, deployed or enabled, and not physically accepted. The proposed
 Create it only through [Prepare the tag](#prepare-the-tag-on-the-local-machine), with approval for the exact tag
 and commit.
 
+**Party stash stays on.** Party-stash self-service withdrawals were enabled in production on 2026-12-04 by a
+same-tag r18 redeploy (release evidence `20261204T123749Z-hub-staging-2026-11-30-r18-444239`). Keep
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true` in `.env.hub`
+across both steps below: removing either would disable the stash for every campaign. This does not change r19's
+qualification: r18's and r19's engines both accept the stash line from `.env.hub` and refuse it from the invoking
+shell, r19 changes no stash code, and fallback C is qualified with the stash switch both off and on. After each
+step, also verify that `/api/meta` still lists `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`.
+
 The engine that runs a release is the deployed checkout's `release.sh`. Until r19 is deployed that is r18's
 engine, which refuses `HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`. The order is therefore two separate,
 separately approved steps:
@@ -600,7 +613,8 @@ separately approved steps:
    The operator types `RELEASE <tag> <full-sha>`; never use `--yes`. Verify that r19 is deployed and that
    `/api/meta` reports protocol `7` and does **not** list `character.dm_typed_actions.v1`.
 2. **Enable it with r19's own engine.** After separate approval, set `HUB_DM_TYPED_ACTIONS_ENABLED=true` in
-   `.env.hub` and apply it with a same-tag redeploy, dry run first:
+   `.env.hub` and apply it with a same-tag redeploy, dry run first. Leave every other line as it is; in particular
+   `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` stays (see above):
 
    ```bash
    ./deploy/hub/release.sh --dry-run --allow-redeploy hub-staging-2026-12-04-r19

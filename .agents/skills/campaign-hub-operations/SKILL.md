@@ -113,10 +113,15 @@ therefore records protocol 7 and migrations `0001`–`0016`, and fallback C `hub
 qualified fallback and rollback target. `hub-staging-2026-11-29-r15.2` at
 `d60b1a9a03d71c47306c06934e8e9d501ea92006` is the previous protocol-6 release: `0015` is
 `previousAppCompatible: false`, so r15.2, the maintenance engine, and every other protocol-6 binary must never be
-restarted against schema `0015` or later; rollback means fallback C. The release changed no capability
-configuration: the party-stash switch and DM typed actions stay disabled/absent, and the previously recorded
-single-campaign exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist was not touched (verify any
-switch on the host before relying on it).
+restarted against schema `0015` or later; rollback means fallback C. The release itself changed no capability
+configuration: DM typed actions stay disabled, and the previously recorded single-campaign exact-UUID
+`HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist was not touched. Afterwards, party-stash self-service
+withdrawals were enabled: `.env.hub` gained `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (environment
+sha256 prefix `37c808aea90d4a93`) and a same-tag r18 redeploy (dry run `20261204T123708Z-…-442435`, release
+evidence `20261204T123749Z-hub-staging-2026-11-30-r18-444239`, succeeded) made `/api/meta` list
+`party_stash.self_service_withdraw.v1` alongside `campaign.rules_policy.v1`; fallback C stays bound and is
+qualified with the stash switch on and off, and each campaign stays off until its DM opts in. Keep that line in
+`.env.hub` across later releases (verify any switch on the host before relying on it).
 The GD-FIND-010 disease-marker subset ships in r18 and is deployed with it. The latest credited restore drill is
 `20261204T101555Z-5cc4d2` (r15.2 plus the DRILL-REPIN r18 forward-copy leg), next due by 2027-01-08; the r18
 drill target is pinned in the repository, with its host pin checkout and recovery-driver rebuild pending. The
