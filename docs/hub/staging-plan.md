@@ -63,8 +63,8 @@ environment and must not use copied production characters.
   2026-11-29 restore drill), with protocol 6 and migrations through `0014`. Multi-target operations are enrolled only for
   campaign `0c149cf8…`. Phase 6G is complete. Recheck live identity/capability before the next scenario or
   promotion.
-- The latest isolated restore drill is `20261129T134005Z-838f35`, credited 2026-11-29 14:04Z (RTO 321 s, RPO
-  40,824 s). Because the restore-drill age limit is 35 days, the next drill is due by 2027-01-03 (earlier after
+- The latest isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s, RPO
+  28,391 s). Because the restore-drill age limit is 35 days, the next drill is due by 2027-01-08 (earlier after
   a material recovery-path change such as a new migration); releases and monitoring fail closed after that.
 - Hash-matched systemd units, manual maintenance/backup, five-minute Healthchecks.io monitoring, off-machine
   backup, authenticated isolated restore, continuous RPO/RTO, exact-r6 rollback, exact-r7 return, and cleanup
