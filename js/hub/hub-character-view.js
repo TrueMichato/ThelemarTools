@@ -466,3 +466,179 @@ function describeProjectionValue (value) {
 	}
 	return `${value}`;
 }
+
+/*
+ * DM counter actions (ADR 0023 r18 counter pack). The campaign page builds these closed v2 operations from form
+ * input; bounds mirror the server's strict normalizer, which remains the authority. They live here rather than
+ * in a new module so the Hub boot graph does not grow.
+ */
+const DM_COUNTER_OPERATION_KINDS = Object.freeze({
+	hp_temp_set: "hp.temp_set",
+	inspiration_set: "inspiration.set",
+	exhaustion_adjust: "exhaustion.adjust",
+	resource_spend: "resource.spend",
+	resource_restore: "resource.restore",
+	pact_slot_spend: "pact_slot.spend",
+	pact_slot_restore: "pact_slot.restore",
+	hit_dice_spend: "hit_dice.spend",
+	hit_dice_restore: "hit_dice.restore",
+	death_save_set: "death_save.set",
+});
+export const DM_COUNTER_ACTION_TYPES = Object.freeze(Object.keys(DM_COUNTER_OPERATION_KINDS));
+export const DM_COUNTER_HIT_DICE = Object.freeze(["d6", "d8", "d10", "d12"]);
+const DM_COUNTER_RESOURCE_BINDING_KINDS = Object.freeze(["feature_use", "item_charge"]);
+const DM_COUNTER_TEMP_HP_MAX = 200;
+const DM_COUNTER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isDmCounterActionType (type) {
+	return Object.hasOwn(DM_COUNTER_OPERATION_KINDS, type);
+}
+
+function isDmCounterOperationKind (kind) {
+	return Object.values(DM_COUNTER_OPERATION_KINDS).includes(kind);
+}
+
+function parseBoundedInteger (raw, min, max) {
+	const text = `${raw ?? ""}`.trim();
+	if (!/^[+-]?\d+$/.test(text)) return null;
+	const value = Number(text);
+	return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+}
+
+function getDmCounterBindingId (value) {
+	if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) return null;
+	const id = `${value}`.trim();
+	// eslint-disable-next-line no-control-regex
+	return id && id.length <= 200 && !/[\u0000-\u001f\u007f]/.test(id) ? id : null;
+}
+
+function getIntegralCounterPool (current, max) {
+	return Number.isSafeInteger(current) && Number.isSafeInteger(max) && current >= 0 && current <= max
+		? {current, max}
+		: null;
+}
+
+function getUniqueById (entries) {
+	const counts = new Map();
+	for (const {id} of entries) {
+		const key = DM_COUNTER_UUID_RE.test(id) ? id.toLowerCase() : id;
+		counts.set(key, (counts.get(key) || 0) + 1);
+	}
+	return entries.filter(({id}) => counts.get(DM_COUNTER_UUID_RE.test(id) ? id.toLowerCase() : id) === 1);
+}
+
+function getCounterName (value, fallback) {
+	return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+/** Feature-use resources and charged inventory entries a DM can name in `resource.spend`/`resource.restore`. */
+export function getDmCounterResourceOptions (data) {
+	const resources = getUniqueById((Array.isArray(data?.resources) ? data.resources : [])
+		.map(resource => ({
+			id: getDmCounterBindingId(resource?.id),
+			name: getCounterName(resource?.name, "Unnamed resource"),
+			pool: getIntegralCounterPool(resource?.current, resource?.max),
+		}))
+		.filter(entry => entry.id));
+	const items = getUniqueById((Array.isArray(data?.inventory) ? data.inventory : [])
+		.map(entry => {
+			const max = entry?.item?.charges;
+			return {
+				id: getDmCounterBindingId(entry?.id),
+				name: getCounterName(entry?.item?.name, "Unnamed item"),
+				pool: Number.isSafeInteger(max) && max > 0 ? getIntegralCounterPool(entry.item.chargesCurrent ?? max, max) : null,
+			};
+		})
+		.filter(entry => entry.id));
+	return [
+		...resources
+			.filter(entry => entry.pool)
+			.map(({id, name, pool}) => ({value: `feature_use:${id}`, label: `${name} (${pool.current}/${pool.max})`})),
+		...items
+			.filter(entry => entry.pool)
+			.map(({id, name, pool}) => ({value: `item_charge:${id}`, label: `${name} charges (${pool.current}/${pool.max})`})),
+	];
+}
+
+export function getDmCounterHitDieOptions (data) {
+	return DM_COUNTER_HIT_DICE.map(die => {
+		const pool = getIntegralCounterPool(data?.hitDice?.[die]?.current, data?.hitDice?.[die]?.max);
+		return {value: die, label: pool ? `${die} (${pool.current}/${pool.max})` : die};
+	});
+}
+
+function decodeDmCounterBinding (value) {
+	const text = typeof value === "string" ? value : "";
+	const separator = text.indexOf(":");
+	if (separator < 0) return null;
+	const kind = text.slice(0, separator);
+	const id = getDmCounterBindingId(text.slice(separator + 1));
+	return DM_COUNTER_RESOURCE_BINDING_KINDS.includes(kind) && id ? {kind, id} : null;
+}
+
+/**
+ * Builds the exact `{kind, version: 2, arguments}` body for a DM counter action from raw form values, or throws an
+ * Error carrying user-facing copy. Returns null for a non-counter action type.
+ */
+export function getDmCounterOperation (type, {amount, inspiration, delta, binding, die, successes, failures} = {}) {
+	if (!isDmCounterActionType(type)) return null;
+	const kind = DM_COUNTER_OPERATION_KINDS[type];
+	const getAmount = (min, max, message) => {
+		const value = parseBoundedInteger(amount, min, max);
+		if (value == null) throw new Error(message);
+		return value;
+	};
+	switch (type) {
+		case "hp_temp_set":
+			return {kind, version: 2, arguments: {amount: getAmount(0, DM_COUNTER_TEMP_HP_MAX, `Enter a whole number of temporary hit points from 0 to ${DM_COUNTER_TEMP_HP_MAX}; 0 clears them.`)}};
+		case "inspiration_set":
+			if (!["true", "false"].includes(inspiration)) throw new Error("Choose whether the character has inspiration.");
+			return {kind, version: 2, arguments: {value: inspiration === "true"}};
+		case "exhaustion_adjust": {
+			const value = parseBoundedInteger(delta, -10, 10);
+			if (!value) throw new Error("Enter a whole-number exhaustion change from -10 to 10, other than 0.");
+			return {kind, version: 2, arguments: {delta: value}};
+		}
+		case "resource_spend":
+		case "resource_restore": {
+			const decoded = decodeDmCounterBinding(binding);
+			if (!decoded) throw new Error("Choose a feature resource or charged item.");
+			return {kind, version: 2, arguments: {binding: decoded, amount: getAmount(1, 100, "Enter a whole number of uses from 1 to 100.")}};
+		}
+		case "pact_slot_spend":
+		case "pact_slot_restore":
+			return {kind, version: 2, arguments: {amount: getAmount(1, 4, "Enter a whole number of pact slots from 1 to 4.")}};
+		case "hit_dice_spend":
+		case "hit_dice_restore":
+			if (!DM_COUNTER_HIT_DICE.includes(die)) throw new Error("Choose a hit die size.");
+			return {kind, version: 2, arguments: {die, amount: getAmount(1, 20, "Enter a whole number of hit dice from 1 to 20.")}};
+		case "death_save_set": {
+			const successCount = parseBoundedInteger(successes, 0, 3);
+			const failureCount = parseBoundedInteger(failures, 0, 3);
+			if (successCount == null || failureCount == null) throw new Error("Enter death-save successes and failures from 0 to 3.");
+			return {kind, version: 2, arguments: {successes: successCount, failures: failureCount}};
+		}
+	}
+	return null;
+}
+
+/** Bounded success copy for a confirmed DM counter operation; null for any other operation. */
+export function getDmCounterStatusMessage (operation, {changed = true} = {}) {
+	if (!isDmCounterOperationKind(operation?.kind)) return null;
+	if (changed === false) return "No change: the character was already at that value.";
+	switch (operation.kind) {
+		case "hp.temp_set": return operation.arguments?.amount === 0
+			? "Temporary hit points cleared."
+			: `Temporary hit points set to ${operation.arguments?.amount}.`;
+		case "inspiration.set": return operation.arguments?.value ? "Inspiration given." : "Inspiration removed.";
+		case "exhaustion.adjust": return "Exhaustion adjusted.";
+		case "resource.spend": return "Resource uses spent.";
+		case "resource.restore": return "Resource uses restored.";
+		case "pact_slot.spend": return "Pact slots spent.";
+		case "pact_slot.restore": return "Pact slots restored.";
+		case "hit_dice.spend": return "Hit dice spent.";
+		case "hit_dice.restore": return "Hit dice restored.";
+		case "death_save.set": return "Death saves set.";
+	}
+	return null;
+}

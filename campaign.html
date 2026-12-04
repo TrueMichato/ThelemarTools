@@ -286,6 +286,18 @@
 										<option value="hp_temp_grant" data-named-modifier-action hidden disabled>Grant temporary hit points</option>
 										<option value="effect_group_apply" data-effect-group-action hidden disabled>Apply curated effect</option>
 										<option value="effect_group_remove" data-effect-group-action hidden disabled>Remove curated effect</option>
+										<optgroup label="Counters" data-dm-typed-action-group hidden disabled>
+											<option value="hp_temp_set" data-dm-typed-action hidden disabled>Set temporary hit points</option>
+											<option value="inspiration_set" data-dm-typed-action hidden disabled>Give or remove inspiration</option>
+											<option value="exhaustion_adjust" data-dm-typed-action hidden disabled>Adjust exhaustion</option>
+											<option value="resource_spend" data-dm-typed-action hidden disabled>Spend resource uses</option>
+											<option value="resource_restore" data-dm-typed-action hidden disabled>Restore resource uses</option>
+											<option value="pact_slot_spend" data-dm-typed-action hidden disabled>Spend pact slots</option>
+											<option value="pact_slot_restore" data-dm-typed-action hidden disabled>Restore pact slots</option>
+											<option value="hit_dice_spend" data-dm-typed-action hidden disabled>Spend hit dice</option>
+											<option value="hit_dice_restore" data-dm-typed-action hidden disabled>Restore hit dice</option>
+											<option value="death_save_set" data-dm-typed-action hidden disabled>Set death saves</option>
+										</optgroup>
 									</select>
 									<label id="campaign-action-value-label" class="hub-label" for="campaign-action-value">Damage amount</label>
 									<input id="campaign-action-value" class="hub-input" name="value" autocomplete="off" required>
@@ -324,6 +336,43 @@
 											<input id="campaign-action-slot-amount" class="hub-input" name="slotAmount" type="number" inputmode="numeric" min="1" value="1" autocomplete="off" required>
 										</div>
 									</div>
+									<fieldset id="campaign-action-counter-fields" class="hub-form ve-hidden" disabled>
+										<legend>Counter</legend>
+										<div id="campaign-action-inspiration-field" class="hub-form ve-hidden">
+											<label class="hub-label" for="campaign-action-inspiration">Inspiration</label>
+											<select id="campaign-action-inspiration" class="hub-input" name="inspiration" autocomplete="off" disabled>
+												<option value="true">Give inspiration</option>
+												<option value="false">Remove inspiration</option>
+											</select>
+										</div>
+										<div id="campaign-action-exhaustion-field" class="hub-form ve-hidden">
+											<label class="hub-label" for="campaign-action-exhaustion-delta">Exhaustion change (negative removes levels)</label>
+											<input id="campaign-action-exhaustion-delta" class="hub-input" name="exhaustionDelta" type="number" inputmode="numeric" min="-10" max="10" step="1" value="1" autocomplete="off" disabled>
+										</div>
+										<div id="campaign-action-resource-field" class="hub-form ve-hidden">
+											<label class="hub-label" for="campaign-action-resource-binding">Feature resource or charged item</label>
+											<select id="campaign-action-resource-binding" class="hub-input" name="resourceBinding" autocomplete="off" disabled></select>
+										</div>
+										<div id="campaign-action-hit-die-field" class="hub-form ve-hidden">
+											<label class="hub-label" for="campaign-action-hit-die">Hit die</label>
+											<select id="campaign-action-hit-die" class="hub-input" name="hitDie" autocomplete="off" disabled>
+												<option value="d6">d6</option>
+												<option value="d8">d8</option>
+												<option value="d10">d10</option>
+												<option value="d12">d12</option>
+											</select>
+										</div>
+										<div id="campaign-action-death-save-fields" class="hub-field-pair ve-hidden">
+											<div>
+												<label class="hub-label" for="campaign-action-death-save-successes">Death-save successes</label>
+												<input id="campaign-action-death-save-successes" class="hub-input" name="deathSaveSuccesses" type="number" inputmode="numeric" min="0" max="3" step="1" value="0" autocomplete="off" disabled>
+											</div>
+											<div>
+												<label class="hub-label" for="campaign-action-death-save-failures">Death-save failures</label>
+												<input id="campaign-action-death-save-failures" class="hub-input" name="deathSaveFailures" type="number" inputmode="numeric" min="0" max="3" step="1" value="0" autocomplete="off" disabled>
+											</div>
+										</div>
+									</fieldset>
 									<fieldset id="campaign-action-modifier-fields" class="hub-form ve-hidden" disabled>
 										<legend>Custom modifier</legend>
 										<div id="campaign-action-modifier-target-field" class="hub-form ve-hidden">

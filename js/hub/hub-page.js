@@ -23,6 +23,7 @@ import {
 	HUB_CAPABILITY_ACCOUNT_IDENTITY_LINKING,
 	HUB_CAPABILITY_ACTIVE_CAMPAIGN_CONTEXT,
 	HUB_CAPABILITY_CAMPAIGN_RULES_POLICY,
+	HUB_CAPABILITY_DM_TYPED_ACTIONS,
 	getSelfServiceWithdrawPin,
 	isPartyStashAwardTargetSupported,
 	HUB_CAPABILITY_NAMED_MODIFIER_ACTIONS,
@@ -44,6 +45,10 @@ import {
 } from "./hub-activity-render.js";
 import {
 	getCanonicalCharacter,
+	getDmCounterHitDieOptions,
+	getDmCounterOperation,
+	getDmCounterResourceOptions,
+	getDmCounterStatusMessage,
 	getOwnerMembershipId,
 	getProjectionId,
 	getProjectionOwnerAccountId,
@@ -53,6 +58,7 @@ import {
 	getProjectionView,
 	getTargetableProjections,
 	isCanonicalProjection,
+	isDmCounterActionType,
 } from "./hub-character-view.js";
 import {
 	buildAwardSubmission,
@@ -4453,6 +4459,15 @@ async function pInitCampaignForms ({
 	const actionEffectGroup = document.getElementById("campaign-action-effect-group");
 	const actionEffectGroupCastLevelField = document.getElementById("campaign-action-effect-group-cast-level-field");
 	const actionEffectGroupCastLevel = document.getElementById("campaign-action-effect-group-cast-level");
+	const actionCounterFields = document.getElementById("campaign-action-counter-fields");
+	const counterControls = {
+		inspiration: document.getElementById("campaign-action-inspiration"),
+		exhaustionDelta: document.getElementById("campaign-action-exhaustion-delta"),
+		resourceBinding: document.getElementById("campaign-action-resource-binding"),
+		hitDie: document.getElementById("campaign-action-hit-die"),
+		deathSaveSuccesses: document.getElementById("campaign-action-death-save-successes"),
+		deathSaveFailures: document.getElementById("campaign-action-death-save-failures"),
+	};
 	// Mirrors the server's closed `hp.temp_grant` bound; the server remains the authority.
 	const SEMANTIC_TEMP_HP_GRANT_MAX_UI = 200;
 	const modifierControls = {
@@ -4481,6 +4496,7 @@ async function pInitCampaignForms ({
 		modifierId: actionModifierTarget?.value || null,
 	});
 	let namedModifierActionsAvailable = false;
+	let dmTypedActionsAvailable = false;
 	let effectGroupCapability = null;
 	const getCurrentTargetNamedModifiers = () => {
 		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
@@ -4635,6 +4651,65 @@ async function pInitCampaignForms ({
 		}));
 		if (conditionCatalogByUid.has(previousValue)) actionCondition.value = previousValue;
 	};
+	const getCurrentTargetCanonicalData = () => {
+		const targetId = document.getElementById("campaign-action-target")?.value?.split(":")[1];
+		if (!targetId) return null;
+		const target = getCharacterById(targetCharacters, targetId);
+		return isCanonicalProjection(target) ? getCanonicalCharacter(target)?.data || null : null;
+	};
+	const counterFieldGroups = {
+		inspiration: document.getElementById("campaign-action-inspiration-field"),
+		exhaustion: document.getElementById("campaign-action-exhaustion-field"),
+		resource: document.getElementById("campaign-action-resource-field"),
+		hitDie: document.getElementById("campaign-action-hit-die-field"),
+		deathSaves: document.getElementById("campaign-action-death-save-fields"),
+	};
+	const refreshCounterOptions = () => {
+		const data = getCurrentTargetCanonicalData();
+		const resourceOptions = getDmCounterResourceOptions(data);
+		const previousBinding = counterControls.resourceBinding.value;
+		if (resourceOptions.length) {
+			counterControls.resourceBinding.replaceChildren(...resourceOptions.map(({value, label}) => {
+				const option = document.createElement("option");
+				option.value = value;
+				option.textContent = label;
+				return option;
+			}));
+			if (resourceOptions.some(option => option.value === previousBinding)) counterControls.resourceBinding.value = previousBinding;
+		} else {
+			const option = document.createElement("option");
+			option.value = "";
+			option.textContent = "No feature resources or charged items available for this target";
+			counterControls.resourceBinding.replaceChildren(option);
+		}
+		const previousDie = counterControls.hitDie.value;
+		counterControls.hitDie.replaceChildren(...getDmCounterHitDieOptions(data).map(({value, label}) => {
+			const option = document.createElement("option");
+			option.value = value;
+			option.textContent = label;
+			return option;
+		}));
+		if (previousDie) counterControls.hitDie.value = previousDie;
+		return resourceOptions.length > 0;
+	};
+	const syncCounterFields = type => {
+		const isCounter = isDmCounterActionType(type);
+		const isResource = ["resource_spend", "resource_restore"].includes(type);
+		const hasResources = isCounter ? refreshCounterOptions() : false;
+		setHidden(actionCounterFields, !isCounter);
+		actionCounterFields.disabled = !isCounter;
+		setHidden(counterFieldGroups.inspiration, type !== "inspiration_set");
+		setHidden(counterFieldGroups.exhaustion, type !== "exhaustion_adjust");
+		setHidden(counterFieldGroups.resource, !isResource);
+		setHidden(counterFieldGroups.hitDie, !["hit_dice_spend", "hit_dice_restore"].includes(type));
+		setHidden(counterFieldGroups.deathSaves, type !== "death_save_set");
+		counterControls.inspiration.disabled = type !== "inspiration_set";
+		counterControls.exhaustionDelta.disabled = type !== "exhaustion_adjust";
+		counterControls.resourceBinding.disabled = !isResource || !hasResources;
+		counterControls.hitDie.disabled = !["hit_dice_spend", "hit_dice_restore"].includes(type);
+		counterControls.deathSaveSuccesses.disabled = type !== "death_save_set";
+		counterControls.deathSaveFailures.disabled = type !== "death_save_set";
+	};
 	const syncActionFields = ({isRetryConditionCatalog = true} = {}) => {
 		const type = actionType.value;
 		const isSlot = ["spell_slot_spend", "spell_slot_restore"].includes(type);
@@ -4643,6 +4718,8 @@ async function pInitCampaignForms ({
 		const isModifierSelection = ["named_modifier_update", "named_modifier_remove"].includes(type);
 		const isModifierRemove = type === "named_modifier_remove";
 		const isEffectGroup = ["effect_group_apply", "effect_group_remove"].includes(type);
+		const isCounterWithoutAmount = ["inspiration_set", "exhaustion_adjust", "death_save_set"].includes(type);
+		syncCounterFields(type);
 		setHidden(actionEffectGroupField, !isEffectGroup);
 		if (isEffectGroup) pRefreshEffectGroupOptions();
 		actionEffectGroup.disabled = !isEffectGroup || !actionEffectGroup.value;
@@ -4654,8 +4731,8 @@ async function pInitCampaignForms ({
 		setHidden(actionModifierDetails, isModifierRemove);
 		actionModifierFields.disabled = !isModifier;
 		actionModifierTarget.disabled = !isModifierSelection || !actionModifierTarget.options.length || !actionModifierTarget.value;
-		setHidden(actionValueLabel, isSlot || isCondition || isModifier || isEffectGroup);
-		setHidden(actionValue, isSlot || isCondition || isModifier || isEffectGroup);
+		setHidden(actionValueLabel, isSlot || isCondition || isModifier || isEffectGroup || isCounterWithoutAmount);
+		setHidden(actionValue, isSlot || isCondition || isModifier || isEffectGroup || isCounterWithoutAmount);
 		if (isCondition) {
 			pRefreshConditionOptions();
 			if (isRetryConditionCatalog && ["idle", "module_failed", "data_failed"].includes(conditionCatalogState)) {
@@ -4665,15 +4742,15 @@ async function pInitCampaignForms ({
 			}
 		}
 		actionCondition.disabled = !isCondition || !conditionCatalogByUid.size;
-		actionValue.disabled = isSlot || isCondition || isModifier || isEffectGroup;
-		actionValue.required = !isSlot && !isCondition && !isModifier && !isEffectGroup;
+		actionValue.disabled = isSlot || isCondition || isModifier || isEffectGroup || isCounterWithoutAmount;
+		actionValue.required = !isSlot && !isCondition && !isModifier && !isEffectGroup && !isCounterWithoutAmount;
 		const actionSubmit = document.querySelector("#campaign-action-form button[type='submit']");
 		if (actionSubmit) {
 			actionSubmit.textContent = isModifier
 				? ({named_modifier_add: "Add modifier", named_modifier_update: "Save modifier", named_modifier_remove: "Remove modifier"})[type]
 				: type === "effect_group_remove" ? "Remove effect" : "Apply effect";
 		}
-		if (isEffectGroup) return;
+		if (isEffectGroup || isCounterWithoutAmount) return;
 		if (isSlot || isCondition || isModifier) {
 			if (isModifierSelection) pRefreshModifierOptions();
 			else if (isModifier) syncModifierControls({isAdd: true});
@@ -4683,12 +4760,19 @@ async function pInitCampaignForms ({
 			damage: {label: "Damage amount", type: "number", placeholder: "1"},
 			healing: {label: "Healing amount", type: "number", placeholder: "1"},
 			hp_temp_grant: {label: "Temporary hit points (replaces a smaller amount)", type: "number", placeholder: "1", max: `${SEMANTIC_TEMP_HP_GRANT_MAX_UI}`},
+			hp_temp_set: {label: "Temporary hit points (replaces any amount; 0 clears)", type: "number", placeholder: "0", min: "0", max: "200"},
+			resource_spend: {label: "Uses to spend", type: "number", placeholder: "1", max: "100"},
+			resource_restore: {label: "Uses to restore", type: "number", placeholder: "1", max: "100"},
+			pact_slot_spend: {label: "Pact slots to spend", type: "number", placeholder: "1", max: "4"},
+			pact_slot_restore: {label: "Pact slots to restore", type: "number", placeholder: "1", max: "4"},
+			hit_dice_spend: {label: "Hit dice to spend", type: "number", placeholder: "1", max: "20"},
+			hit_dice_restore: {label: "Hit dice to restore", type: "number", placeholder: "1", max: "20"},
 		}[type];
 		actionValueLabel.textContent = configuration.label;
 		actionValue.type = configuration.type;
 		actionValue.inputMode = configuration.type === "number" ? "numeric" : "text";
 		actionValue.placeholder = configuration.placeholder;
-		actionValue.min = configuration.type === "number" ? "1" : "";
+		actionValue.min = configuration.min || (configuration.type === "number" ? "1" : "");
 		actionValue.max = configuration.max || "";
 	};
 	const pRefreshConditionCatalog = async ({campaignBrewContent}) => {
@@ -4782,9 +4866,14 @@ async function pInitCampaignForms ({
 			modifierDraftContext = getModifierDraftContext();
 		});
 	}
-	for (const option of actionType.querySelectorAll("[data-named-modifier-action], [data-effect-group-action]")) {
+	for (const option of actionType.querySelectorAll("[data-named-modifier-action], [data-effect-group-action], [data-dm-typed-action]")) {
 		option.hidden = true;
 		option.disabled = true;
+	}
+	const counterOptionGroup = actionType.querySelector("[data-dm-typed-action-group]");
+	if (counterOptionGroup) {
+		counterOptionGroup.hidden = true;
+		counterOptionGroup.disabled = true;
 	}
 	const isCurrentMetaResponse = captureProjectionAuthorization();
 	void api.pGetMeta().then(meta => {
@@ -4795,6 +4884,17 @@ async function pInitCampaignForms ({
 			option.disabled = !namedModifierActionsAvailable;
 		}
 		if (!namedModifierActionsAvailable && (actionType.value.startsWith("named_modifier_") || actionType.value === "hp_temp_grant")) actionType.value = "damage";
+		// Counter kinds are v2 structured operations on the same protocol, so they also need the named-modifier gate.
+		dmTypedActionsAvailable = namedModifierActionsAvailable && (meta?.capabilities?.includes(HUB_CAPABILITY_DM_TYPED_ACTIONS) || false);
+		for (const option of actionType.querySelectorAll("[data-dm-typed-action]")) {
+			option.hidden = !dmTypedActionsAvailable;
+			option.disabled = !dmTypedActionsAvailable;
+		}
+		if (counterOptionGroup) {
+			counterOptionGroup.hidden = !dmTypedActionsAvailable;
+			counterOptionGroup.disabled = !dmTypedActionsAvailable;
+		}
+		if (!dmTypedActionsAvailable && isDmCounterActionType(actionType.value)) actionType.value = "damage";
 		effectGroupCapability = namedModifierActionsAvailable
 			&& typeof meta?.effectGroups?.mechanicsVersion === "string"
 			&& Array.isArray(meta.effectGroups.groups)
@@ -4857,10 +4957,25 @@ async function pInitCampaignForms ({
 						throw new Error(`Enter a whole number of temporary hit points from 1 to ${SEMANTIC_TEMP_HP_GRANT_MAX_UI}.`);
 					}
 					const isEffectGroupAction = ["effect_group_apply", "effect_group_remove"].includes(type);
-					const isModifierAction = isEffectGroupAction || ["named_modifier_add", "named_modifier_update", "named_modifier_remove", "hp_temp_grant"].includes(type);
+					const isCounterAction = isDmCounterActionType(type);
+					const isModifierAction = isEffectGroupAction || isCounterAction || ["named_modifier_add", "named_modifier_update", "named_modifier_remove", "hp_temp_grant"].includes(type);
+					if (isCounterAction && !dmTypedActionsAvailable) {
+						throw new Error("This Hub server does not support DM counter actions. Refresh after the server is updated.");
+					}
 					if (isModifierAction && !namedModifierActionsAvailable) {
 						throw new Error("This Hub server does not support custom modifier actions. Refresh after the server is updated.");
 					}
+					const counterOperation = isCounterAction
+						? getDmCounterOperation(type, {
+							amount: rawValue,
+							inspiration: counterControls.inspiration.value,
+							delta: counterControls.exhaustionDelta.value,
+							binding: counterControls.resourceBinding.value,
+							die: counterControls.hitDie.value,
+							successes: counterControls.deathSaveSuccesses.value,
+							failures: counterControls.deathSaveFailures.value,
+						})
+						: null;
 					const effectGroup = isEffectGroupAction
 						? effectGroupCapability?.groups?.find(group => group.key === actionEffectGroup.value) || null
 						: null;
@@ -4926,7 +5041,7 @@ async function pInitCampaignForms ({
 					if (["named_modifier_update", "named_modifier_remove"].includes(type) && !modifierId) {
 						throw new Error("Choose an existing custom modifier.");
 					}
-					const operation = ["spell_slot_spend", "spell_slot_restore"].includes(type)
+					const operation = counterOperation || (["spell_slot_spend", "spell_slot_restore"].includes(type)
 						? {
 							kind: type === "spell_slot_spend" ? "spell_slot.spend" : "spell_slot.restore",
 							version: 1,
@@ -4962,7 +5077,7 @@ async function pInitCampaignForms ({
 															...(effectGroupCastLevel != null ? {choice: {castLevel: effectGroupCastLevel}} : {}),
 														},
 													}
-													: null;
+													: null);
 					if (!operation) throw new Error("Choose a supported effect.");
 					const body = {
 						targetCharacterId,
@@ -4972,6 +5087,7 @@ async function pInitCampaignForms ({
 						pendingNamedModifierCommand = {
 							fingerprint: modifierRequestFingerprint,
 							idempotencyKey,
+							actionType: type,
 							body,
 							scope: {
 								accountId: session.account.id,
@@ -4990,12 +5106,14 @@ async function pInitCampaignForms ({
 			if (!result) return;
 			const confirmedModifierCommand = pendingNamedModifierCommand;
 			pendingNamedModifierCommand = null;
+			// A confirmed exact retry must not discard a newer draft typed while its outcome was unconfirmed.
+			const hasNewerDraft = !!confirmedModifierCommand && getFormFingerprint(form) !== confirmedModifierCommand.fingerprint;
 			if (confirmedModifierCommand) {
-				const hasNewerDraft = getFormFingerprint(form) !== confirmedModifierCommand.fingerprint;
 				isModifierDraftDirty = hasNewerDraft;
 				if (!hasNewerDraft) modifierDraftContext = null;
 			}
-			const statusMessage = result?.operation?.changed === false
+			const counterStatusMessage = getDmCounterStatusMessage(confirmedModifierCommand?.body?.operation, {changed: result?.operation?.changed});
+			const statusMessage = counterStatusMessage || (result?.operation?.changed === false
 				? "Effect recorded; the character was already in that state."
 				: document.getElementById("campaign-action-type").value === "named_modifier_update"
 					? "Custom modifier updated."
@@ -5005,19 +5123,19 @@ async function pInitCampaignForms ({
 							? "Curated effect removed."
 							: document.getElementById("campaign-action-type").value === "hp_temp_grant"
 								? "Temporary hit points granted."
-								: "Effect applied.";
+								: "Effect applied.");
 			if (!fnIsCurrent()) {
 				deferMutationUi({
 					form,
 					fnApply: () => {
-						document.getElementById("campaign-action-value").value = "";
+						if (!hasNewerDraft) document.getElementById("campaign-action-value").value = "";
 						if (document.getElementById("campaign-action-type").value === "named_modifier_add") syncModifierControls({isAdd: true});
 						setFormStatus({formId, message: statusMessage});
 					},
 				});
 				return;
 			}
-			document.getElementById("campaign-action-value").value = "";
+			if (!hasNewerDraft) document.getElementById("campaign-action-value").value = "";
 			setFormStatus({formId, message: statusMessage});
 			try {
 				await renderPendingActions({
@@ -5059,13 +5177,20 @@ async function pInitCampaignForms ({
 				}
 				return;
 			}
-			const message = error instanceof HubApiError ? getErrorMessage(error) : error.message;
+			const isCounterAttempt = isDmCounterActionType(attemptedNamedModifierCommand?.actionType);
+			const counterRefusalMessage = isCounterAttempt && error instanceof HubApiError
+				? ({
+					OPERATION_STATE_INVALID: "That resource or counter is unavailable on this character. Nothing was applied. Reload the character and choose again.",
+					RESOURCE_INSUFFICIENT: "The character does not have enough of that to spend. Nothing was applied.",
+				})[error.code]
+				: null;
+			const message = counterRefusalMessage || (error instanceof HubApiError ? getErrorMessage(error) : error.message);
 			setFormStatus({formId, message, isError: true});
 			if (pendingNamedModifierCommand) {
 				if (isMutationOutcomeUncertain(error)) {
 					setFormStatus({
 						formId,
-						message: `${message} The modifier request outcome is unconfirmed; retry sends the exact original request and key.`,
+						message: `${message} The ${isCounterAttempt ? "counter" : "modifier"} request outcome is unconfirmed; retry sends the exact original request and key.`,
 						isError: true,
 					});
 				} else pendingNamedModifierCommand = null;

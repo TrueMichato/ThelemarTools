@@ -85,6 +85,7 @@ test("publishes bounded provider metadata and accessible signed-out guidance", a
 			"account.identity_linking.v1",
 			"auth.invite_admission.v1",
 			"campaign.rules_policy.v1",
+			"character.dm_typed_actions.v1",
 		]),
 		authProviders: providers.map(({slug, label}) => ({
 			slug,

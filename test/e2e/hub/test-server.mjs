@@ -158,6 +158,7 @@ const app = await createHubApp({
 		isPartyStashSelfServiceWithdrawEnabled: true,
 		isAccountEntitlementsEnabled: true,
 		isAccountIdentityLinkingEnabled: true,
+		isDmTypedActionsEnabled: true,
 		identityRetentionRequiredProviders: ["github"],
 		operatorAccountIds: [operatorAccount.id],
 		isOperatorReconciliationComplete: true,

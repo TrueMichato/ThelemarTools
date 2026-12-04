@@ -1822,10 +1822,12 @@ export class HubCampaignPage {
 		campaignId,
 		label,
 		statusMessage,
+		unchangedStatusMessage = "Effect recorded; the character was already in that state.",
 	}: {
 		campaignId: string;
 		label: string;
 		statusMessage: string;
+		unchangedStatusMessage?: string;
 	}): Promise<any> {
 		const responsePromise = this.page.waitForResponse(response =>
 			response.request().method() === "POST"
@@ -1838,7 +1840,7 @@ export class HubCampaignPage {
 		const result = JSON.parse(responseText);
 		await expect(this.page.locator("#campaign-action-form-status")).toHaveText(
 			result?.operation?.changed === false
-				? "Effect recorded; the character was already in that state."
+				? unchangedStatusMessage
 				: statusMessage,
 		);
 		return result;
@@ -1891,6 +1893,52 @@ export class HubCampaignPage {
 			campaignId,
 			label: "Temporary hit point grant",
 			statusMessage: "Temporary hit points granted.",
+		});
+	}
+
+	/**
+	 * Submit one ADR 0023 counter-pack operation from the DM workbench. The counter options stay hidden until
+	 * `/api/meta` advertises `character.dm_typed_actions.v1`; only the fields relevant to `actionType` are filled.
+	 */
+	async submitDmCounterAction ({
+		campaignId,
+		targetCharacterName,
+		actionType,
+		statusMessage,
+		amount,
+		inspiration,
+		exhaustionDelta,
+		resourceBinding,
+		hitDie,
+		deathSaves,
+	}: {
+		campaignId: string;
+		targetCharacterName: string;
+		actionType: string;
+		statusMessage: string;
+		amount?: number;
+		inspiration?: boolean;
+		exhaustionDelta?: number;
+		resourceBinding?: string;
+		hitDie?: "d6" | "d8" | "d10" | "d12";
+		deathSaves?: {successes: number; failures: number};
+	}): Promise<any> {
+		await this.prepareCampaignAction({campaignId, actionType, targetCharacterName});
+		await expect(this.page.locator("#campaign-action-counter-fields")).toBeVisible();
+		if (amount != null) await this.page.locator("#campaign-action-value").fill(`${amount}`);
+		if (inspiration != null) await this.page.locator("#campaign-action-inspiration").selectOption(`${inspiration}`);
+		if (exhaustionDelta != null) await this.page.locator("#campaign-action-exhaustion-delta").fill(`${exhaustionDelta}`);
+		if (resourceBinding != null) await this.page.locator("#campaign-action-resource-binding").selectOption(resourceBinding);
+		if (hitDie != null) await this.page.locator("#campaign-action-hit-die").selectOption(hitDie);
+		if (deathSaves) {
+			await this.page.locator("#campaign-action-death-save-successes").fill(`${deathSaves.successes}`);
+			await this.page.locator("#campaign-action-death-save-failures").fill(`${deathSaves.failures}`);
+		}
+		return this.submitPreparedCampaignAction({
+			campaignId,
+			label: `DM counter ${actionType}`,
+			statusMessage,
+			unchangedStatusMessage: "No change: the character was already at that value.",
 		});
 	}
 
