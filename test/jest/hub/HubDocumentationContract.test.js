@@ -201,6 +201,67 @@ describe("Campaign Hub documentation contract", () => {
 		expect(authProviderRunbook).not.toContain("must advertise protocol 4,");
 	});
 
+	it("orders the r18 release-engine transition through E18 with the right fallback manifest", () => {
+		const runbook = fs.readFileSync(path.join(DOCS_ROOT, "runbooks/deploy-promote.md"), "utf8");
+		const section = runbook.slice(
+			runbook.indexOf("## r18 release-engine transition"),
+			runbook.indexOf("## Protocol-7 qualified fallback (ADR 0023)"),
+		);
+		const D = "d60b1a9a03d71c47306c06934e8e9d501ea92006";
+		const E18 = "0efbf7c5fb8ea81f11183dc3d9a444442886e5fc";
+		const R = "eaa97da2a52a56b4a2fdc1272557780263220ee0";
+		expect(section.length).toBeGreaterThan(1000);
+		for (const anchor of [
+			D,
+			E18,
+			R,
+			"306449e28f83603b95da1e594be06f92b014fc45",
+			"hub-staging-2026-11-29-r15.2",
+			"hub-staging-2026-11-30-r18",
+			"hub-maintenance-2026-12-04-r18",
+			"139659427afca8361a1936a6fed03d6204d587d0baf3c3234a230d6244bc6f16",
+			"45d66f70296364d2508db071586d283084521e44849788bb2aba1b2f21dcc8c0",
+			"892bc030642476c4930a5252d7422c9e2b0a2acc7101339c7e4bd9bd471accc1",
+			"db6e5cf6d2b7a7534a89d3b3bf8f24bce3be246718d49c398f2bc9c6809549d0",
+			"`protocol 7 requires a newly qualified full-workflow fallback`",
+			`RELEASE hub-maintenance-2026-12-04-r18 ${E18}`,
+			`RELEASE hub-staging-2026-11-30-r18 ${R} FORWARD-FIX`,
+			"`active-fallback.tsv`",
+			"Never override `HUB_RELEASE_EXPECTED_BRANCH`",
+		]) expect(section).toContain(anchor);
+
+		const preserveC = section.indexOf(
+			"install -m 600 \"$S/recovery/qualified-fallback.json\" \"$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback.json\"",
+		);
+		const installB = section.indexOf(
+			"install -m 600 \"$S/recovery-b-hub-fallback-2026-10-30/qualified-fallback.json\" \"$S/recovery/qualified-fallback.json\"",
+		);
+		const maintenanceDryRun = section.indexOf("./deploy/hub/release.sh --dry-run hub-maintenance-2026-12-04-r18");
+		const maintenanceRelease = section.indexOf("`./deploy/hub/release.sh hub-maintenance-2026-12-04-r18`");
+		const reinstallC = section.indexOf(
+			"install -m 600 \"$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback.json\" \"$S/recovery/qualified-fallback.json\"",
+		);
+		const forwardFixDryRun = section.indexOf(
+			`./deploy/hub/release.sh --dry-run --accept-forward-fix=${R} hub-staging-2026-11-30-r18`,
+		);
+		const forwardFixRelease = section.indexOf(`./deploy/hub/release.sh --accept-forward-fix=${R}`);
+		const order = [
+			preserveC,
+			installB,
+			maintenanceDryRun,
+			maintenanceRelease,
+			reinstallC,
+			forwardFixDryRun,
+			forwardFixRelease,
+		];
+		expect(order.every(index => index > -1)).toBe(true);
+		expect([...order].sort((a, b) => a - b)).toEqual(order);
+
+		const releaseOrder = runbook.slice(runbook.indexOf("### r18 qualification and release order"));
+		const step8 = releaseOrder.slice(releaseOrder.indexOf("8. SCHEMA-WINDOW"), releaseOrder.indexOf("\n9. "));
+		expect(step8).toContain("Step 8 runs only after the\n   [r18 release-engine transition](#r18-release-engine-transition)");
+	});
+
 	it("does not contain broken relative Markdown links", () => {
 		for (const file of getMarkdownFiles()) {
 			const markdown = fs.readFileSync(file, "utf8");

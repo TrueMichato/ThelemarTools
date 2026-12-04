@@ -155,6 +155,186 @@ release-engine identity. The maintenance-tag exception does not weaken the ordin
 tag must still identify the reviewed remote head exactly. No tag, shared-host dry run, or promotion is
 authorized by this procedure text.
 
+## r18 release-engine transition
+
+The second use of the maintenance-tag exception above, with the same rules. It must complete before step 8 of
+[r18 qualification and release order](#r18-qualification-and-release-order-fallback-c). No tag, shared-host dry
+run, or promotion is authorized by this text. Never override `HUB_RELEASE_EXPECTED_BRANCH`. A human types every
+confirmation; never use `--yes`.
+
+### Why r15.2 cannot promote r18 directly
+
+`release.sh` derives `ROOT` from its own location (`SCRIPT_DIR/../..`) and requires it to be
+`/home/ubuntu/ThelemarTools`. The engine that runs a release is therefore always the deployed checkout's engine,
+which today is r15.2's. That engine cannot promote r18:
+
+- it has no `--accept-forward-fix` option. `parse_arguments` fails `unknown option: --accept-forward-fix=…`
+  before taking the lock or writing evidence. The exit status is 1, not the `exit 2` in the source, because
+  `fail` returns 1 under `set -e`.
+- its `validate_recovery_fallback` fails `protocol 7 requires a newly qualified full-workflow fallback` for any
+  candidate protocol other than 6.
+
+r18's engine cannot be run from another checkout either. Its recovery mode requires the executing engine's
+source commit and tree to equal `CONTROL_SHA`, the deployed checkout's `HEAD`. So r18's engine must first become
+the deployed checkout's engine, through a release that changes nothing else.
+
+### Identities
+
+| Name | Identity |
+|---|---|
+| **D** (deployed) | `hub-staging-2026-11-29-r15.2`, annotated object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`; protocol 6, migrations `0001`–`0014` |
+| **E18** (engine maintenance) | commit `0efbf7c5fb8ea81f11183dc3d9a444442886e5fc`, sole parent D |
+| **R** (candidate) | `hub-staging-2026-11-30-r18`, annotated object `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`; protocol 7, pending `0015` and `0016` (`previousAppCompatible: false`) |
+| **Merge** | `306449e28f83603b95da1e594be06f92b014fc45`, parents `5c2725a74ee44b4c65a0880457c993405487807c` and E18; its tree equals `5c2725a74`'s tree, and it makes E18 reachable from `multiplayer-hub` |
+
+E18 is D plus exactly two paths. Both are byte- and mode-identical (`100755`) to R and to the `multiplayer-hub`
+tip:
+
+1. `deploy/hub/release.sh` (sha256 `4bc739e60831a6ce306dcbec933c02941bb46d054f277e555723497bec71491a`); and
+2. `deploy/hub/release-helper.py` (sha256 `94027b1793eadcaa39b992fa30b5677bac717ff61205ca012fe5266421bf4544`).
+
+Every other D path is byte- and mode-identical in E18. That includes `deploy/hub/migration-policy.json`,
+`compose.hub.yml` and the other Compose files, `server/`, `js/`, migrations `0001`–`0014`, `package.json` and
+`package-lock.json`, and the protocol-6 / migration-`0014` declarations. E18 carries no application, runtime,
+migration, policy, or protocol change. Its BFF and static images are rebuilt from D's application tree.
+`deploy/hub/recovery-driver.sh` is an operator tool that `release.sh` never invokes, so it is not in E18; it
+arrives with R.
+
+E18's own tree is not a test baseline. Five D-era `HubReleaseAutomation.test.js` cases assert r15.2 engine
+internals and fail against r18's engine. Their r18 replacements need non-test sources (r18's recovery checker,
+`server/src/recovery-fallback-template-contracts.json` and the `0015`/`0016` plan), which E18 must not carry. The
+merge's tree is the tested tip.
+
+The proposed maintenance tag is **`hub-maintenance-2026-12-04-r18`**. It is annotated and points at exact E18.
+The operator creates it only after review and explicit approval, and only after a fresh remote read shows the
+merge reachable from `origin/multiplayer-hub`.
+
+### Fallback manifest sequence
+
+D's engine binds every protocol-6 candidate, E18 included, to a qualified protocol-6 fallback. E18's engine binds
+R to protocol-7 fallback C. Only one manifest pair is active at a time, in `~/.local/state/thelemar-hub/recovery/`
+as `qualified-fallback.json` and `qualified-fallback-evidence.json`, both mode `0600`.
+
+| Fallback | Tag | Source | Manifest sha256 | Evidence sha256 |
+|---|---|---|---|---|
+| **B** (protocol 6) | `hub-fallback-2026-10-30` | `2c03c17a26fcecf5f1f53abbefef471741b938b0` | `139659427afca8361a1936a6fed03d6204d587d0baf3c3234a230d6244bc6f16` | `45d66f70296364d2508db071586d283084521e44849788bb2aba1b2f21dcc8c0` |
+| **C** (protocol 7) | `hub-fallback-2026-11-30` | `7d690301b6ce66eada8c3930ed6cbc13dadadd69` | `892bc030642476c4930a5252d7422c9e2b0a2acc7101339c7e4bd9bd471accc1` | `db6e5cf6d2b7a7534a89d3b3bf8f24bce3be246718d49c398f2bc9c6809549d0` |
+
+B is preserved at `~/.local/state/thelemar-hub/recovery-b-hub-fallback-2026-10-30/`. The order is:
+
+1. Copy C aside to `recovery-c-hub-fallback-2026-11-30/`.
+2. Install B for the D → E18 release.
+3. Reinstall C before the E18 → R dry run.
+
+Swap only with `install -m 600` copies, verify both sha256 digests after every swap, and never edit a manifest.
+`active-fallback.tsv` must not exist at any point; stop if it, `active-fallback.env`, or `active-fallback.blocked`
+is present.
+
+### Operator sequence
+
+Run D → E18 and E18 → R back to back in the same maintenance window. E18 is not a restore-drill target in
+`server/src/restore-drill-targets.js`. The restore-drill credit is age-based (`hub_last_restore_drill_age_seconds`
+in `monitor-host.sh`), so it must stay unexpired across the whole window. Each mutating or shared-host step below
+needs its own explicit authorization.
+
+1. **Read-only preflight.** Confirm all of the following, and stop on any mismatch:
+   - the checkout is clean, at D, and `git describe --tags --exact-match` returns
+     `hub-staging-2026-11-29-r15.2`;
+   - the Hub is healthy;
+   - a fresh `git fetch` shows the merge and R reachable from `origin/multiplayer-hub`;
+   - the remote `hub-maintenance-2026-12-04-r18` tag object peels to E18, and the r18 tag object and commit match
+     the table above;
+   - B's and C's images are present locally;
+   - C is the active manifest pair (sha256 above), B's preserved pair matches its digests, and no
+     `active-fallback.*` file exists.
+
+   ```bash
+   cd /home/ubuntu/ThelemarTools && git status --porcelain && git rev-parse HEAD
+   git fetch origin --tags
+   git merge-base --is-ancestor 0efbf7c5fb8ea81f11183dc3d9a444442886e5fc origin/multiplayer-hub
+   git rev-parse 'hub-maintenance-2026-12-04-r18^{commit}' 'hub-staging-2026-11-30-r18^{commit}'
+   ls -la ~/.local/state/thelemar-hub/recovery/
+   sha256sum ~/.local/state/thelemar-hub/recovery/qualified-fallback{,-evidence}.json \
+     ~/.local/state/thelemar-hub/recovery-b-hub-fallback-2026-10-30/qualified-fallback{,-evidence}.json
+   ```
+
+2. **Preserve C, then install B.** Stop unless the active pair reports B's two digests.
+
+   ```bash
+   S=~/.local/state/thelemar-hub
+   install -d -m 700 "$S/recovery-c-hub-fallback-2026-11-30"
+   install -m 600 "$S/recovery/qualified-fallback.json" "$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback.json"
+   install -m 600 "$S/recovery/qualified-fallback-evidence.json" "$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback-evidence.json"
+   sha256sum "$S"/recovery-c-hub-fallback-2026-11-30/qualified-fallback{,-evidence}.json   # must equal C's digests
+   install -m 600 "$S/recovery-b-hub-fallback-2026-10-30/qualified-fallback.json" "$S/recovery/qualified-fallback.json"
+   install -m 600 "$S/recovery-b-hub-fallback-2026-10-30/qualified-fallback-evidence.json" "$S/recovery/qualified-fallback-evidence.json"
+   sha256sum "$S"/recovery/qualified-fallback{,-evidence}.json   # must equal B's digests
+   ```
+
+3. **D → E18 dry run** (authorized shared-host dry run, executed by D's engine):
+
+   ```bash
+   ./deploy/hub/release.sh --dry-run hub-maintenance-2026-12-04-r18
+   ```
+
+   It must bind fallback B, plan no migration, and leave the checkout at D. Stop on any failure; nothing is
+   mutated.
+
+4. **D → E18 release.** Run `./deploy/hub/release.sh hub-maintenance-2026-12-04-r18`. The operator types D's
+   confirmation exactly:
+
+   ```text
+   RELEASE hub-maintenance-2026-12-04-r18 0efbf7c5fb8ea81f11183dc3d9a444442886e5fc
+   ```
+
+   That is D's `local expected="RELEASE ${TAG} ${TARGET_SHA}"`, which has no forward-fix suffix.
+   - A failure before cutover leaves r15.2 serving.
+   - A failure after cutover does **not** restart r15.2. D's engine marks every protocol-6 candidate
+     `RECOVERY_REQUIRED`, so `handle_failure` quiesces the E18 BFF and starts qualified fallback B. E18 applies no
+     migration, so the schema stays at `0014`.
+   - On any failure, stop the transition, keep B installed, and follow [rollback.md](./rollback.md).
+
+5. **Verify E18 is the deployed engine.**
+   - `git rev-parse HEAD` is E18, and `git describe --tags --exact-match` is `hub-maintenance-2026-12-04-r18`.
+   - The release evidence records E18, and the Hub is healthy.
+   - The next invocation (step 7) must record all of the following in its
+     `~/.local/state/thelemar-hub/releases/<id>/state.tsv`. These must not be inferred from the candidate.
+     - `release_engine_source_sha` = `0efbf7c5fb8ea81f11183dc3d9a444442886e5fc`
+     - `release_engine_script_sha256` = `4bc739e60831a6ce306dcbec933c02941bb46d054f277e555723497bec71491a`
+     - `release_engine_helper_sha256` = `94027b1793eadcaa39b992fa30b5677bac717ff61205ca012fe5266421bf4544`
+
+6. **Reinstall C.** Stop unless the active pair reports C's two digests:
+
+   ```bash
+   install -m 600 "$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback.json" "$S/recovery/qualified-fallback.json"
+   install -m 600 "$S/recovery-c-hub-fallback-2026-11-30/qualified-fallback-evidence.json" "$S/recovery/qualified-fallback-evidence.json"
+   sha256sum "$S"/recovery/qualified-fallback{,-evidence}.json   # must equal C's digests
+   ```
+
+7. **E18 → R dry run** (authorized shared-host dry run, executed by E18's engine), as step 8 of the r18 order:
+
+   ```bash
+   ./deploy/hub/release.sh --dry-run --accept-forward-fix=eaa97da2a52a56b4a2fdc1272557780263220ee0 hub-staging-2026-11-30-r18
+   ```
+
+   Check the engine identity fields from step 5. Stop on any failure or identity mismatch.
+
+8. **E18 → R release** (step 8's mutating release, after a fresh backup). Run
+   `./deploy/hub/release.sh --accept-forward-fix=eaa97da2a52a56b4a2fdc1272557780263220ee0
+   hub-staging-2026-11-30-r18`. The operator types the forward-fix confirmation exactly:
+
+   ```text
+   RELEASE hub-staging-2026-11-30-r18 eaa97da2a52a56b4a2fdc1272557780263220ee0 FORWARD-FIX
+   ```
+
+   That is R's `local expected="RELEASE ${TAG} ${TARGET_SHA}"` followed by `expected="${expected} FORWARD-FIX"`.
+   - A failure before the migrate step leaves `hub-maintenance-2026-12-04-r18` serving. E18 is D's application tree
+     on schema `0014`. A retry is a fresh decision.
+   - From the migrate step on, `0015`/`0016` may be applied, so follow
+     [the forward-fix release rules](#forward-fix-release-migrations-the-previous-application-cannot-run-against).
+     Recovery is fallback C under E18's engine. Here `CONTROL_SHA` is E18, which is also the executing engine's
+     source. r15.2 and E18 must never be restarted against that schema.
+
 ## Protocol-7 qualified fallback (ADR 0023)
 
 A protocol-7 candidate (named modifiers, migration 0016) is a new full-workflow fallback boundary. Before any
@@ -362,7 +542,9 @@ never run on the host (see its status in [backup-restore.md](./backup-restore.md
    After step 8 succeeds, the post-deploy repin in the same section adds the r18 drill target with C as its
    rollback leg.
 8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
-   `--dry-run --accept-forward-fix=<sha>`, then the mutating release.
+   `--dry-run --accept-forward-fix=<sha>`, then the mutating release. Step 8 runs only after the
+   [r18 release-engine transition](#r18-release-engine-transition) has made E18 the deployed engine, in the same
+   window. The deployed r15.2 engine cannot parse `--accept-forward-fix` and refuses protocol 7.
 9. The r18 candidate is C plus docs-only commits and the zlib1g CVE-2026-85091 image patch: `server/Dockerfile`
    installs `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` and rejects older revisions, and
    `.github/workflows/hub.yml` independently verifies it. That patch was reviewed for persisted-shape changes and
