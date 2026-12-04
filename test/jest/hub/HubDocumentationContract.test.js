@@ -262,6 +262,44 @@ describe("Campaign Hub documentation contract", () => {
 		expect(step8).toContain("Step 8 runs only after the\n   [r18 release-engine transition](#r18-release-engine-transition)");
 	});
 
+	it("documents the DM typed-actions enable/disable procedure and keeps fallbacks off", () => {
+		const operations = fs.readFileSync(path.join(DOCS_ROOT, "operations.md"), "utf8");
+		const switchStart = operations.indexOf("### DM typed-actions switch");
+		const procedure = operations.slice(switchStart, operations.indexOf("\n## ", switchStart));
+		expect(switchStart).toBeGreaterThan(-1);
+		for (const anchor of [
+			"HUB_DM_TYPED_ACTIONS_ENABLED=true",
+			"HUB_DM_TYPED_ACTIONS_ENABLED=false",
+			"$" + "{HUB_DM_TYPED_ACTIONS_ENABLED:-false}",
+			"`character.dm_typed_actions.v1`",
+			"**The first r19 release runs on r18's engine, which refuses `true`.**",
+			"./deploy/hub/release.sh --allow-redeploy <r19-tag>",
+			"refuses an ambient\n   `HUB_DM_TYPED_ACTIONS_ENABLED`",
+			"`recovery_fallback_dm_typed_actions=false`",
+			"Never use `--yes`",
+		]) expect(procedure).toContain(anchor);
+		expect(procedure.indexOf("The first r19 release runs on r18's engine"))
+			.toBeLessThan(procedure.indexOf("To enable it"));
+		expect(procedure.indexOf("To enable it")).toBeLessThan(procedure.indexOf("To disable it"));
+
+		const runbook = fs.readFileSync(path.join(DOCS_ROOT, "runbooks/deploy-promote.md"), "utf8");
+		const fallbackRow = runbook.split("\n").find(line => line.startsWith("| Qualified fallback B or C"));
+		expect(fallbackRow).toContain("always exports `false`");
+		expect(fallbackRow).toContain("`recovery_fallback_dm_typed_actions=false`");
+		const orderStart = runbook.indexOf("### r19 release order (DM typed actions)");
+		const order = runbook.slice(orderStart, runbook.indexOf("\n### ", orderStart + 1));
+		expect(orderStart).toBeGreaterThan(-1);
+		const releaseDryRun = order.indexOf("./deploy/hub/release.sh --dry-run hub-staging-2026-12-04-r19");
+		const enableDryRun = order.indexOf("./deploy/hub/release.sh --dry-run --allow-redeploy hub-staging-2026-12-04-r19");
+		const enable = order.indexOf("./deploy/hub/release.sh --allow-redeploy hub-staging-2026-12-04-r19");
+		expect(releaseDryRun).toBeGreaterThan(-1);
+		expect(releaseDryRun).toBeLessThan(enableDryRun);
+		expect(enableDryRun).toBeLessThan(enable);
+
+		const deployment = fs.readFileSync(path.join(DOCS_ROOT, "deployment.md"), "utf8");
+		expect(deployment).toContain("operations.md#dm-typed-actions-switch");
+	});
+
 	it("does not contain broken relative Markdown links", () => {
 		for (const file of getMarkdownFiles()) {
 			const markdown = fs.readFileSync(file, "utf8");

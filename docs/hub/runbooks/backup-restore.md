@@ -77,6 +77,17 @@ use the contract-derived decision `release.sh` applies when it starts a qualifie
 only when qualified with the switch on, `.env.hub` says exactly `true`, and, for the stash switch, the derived
 rules switch is on); see [rollback](rollback.md#qualified-fallback-switches-c-vs-b).
 
+**The DM typed-actions switch (r19 candidate drill script).** `restore-drill.sh` treats
+`HUB_DM_TYPED_ACTIONS_ENABLED` per leg too. `dm_typed_actions_for` gives a BFF leg `true` only when that release's
+`compose.hub.yml` interpolates `${HUB_DM_TYPED_ACTIONS_ENABLED` (the unreleased r19 candidate and later) **and**
+`.env.hub` says exactly `true`; r18 hard-pins it `"false"`, older releases do not interpolate it, and every
+qualified fallback leg (including fallback C in `fwd-prove`) runs it `false`. Preflight prints and records the decision for
+the release and rollback legs, and each leg checks that `/api/meta` advertises `character.dm_typed_actions.v1`
+exactly when its switch is on (`ok … /api/meta: character.dm_typed_actions.v1 advertised|not advertised …`). A
+drill started under the earlier script has no recorded decision (`no recorded HUB_DM_TYPED_ACTIONS_ENABLED
+decision …; start a new drill from preflight`) and must restart from preflight. See
+[operations](../operations.md#dm-typed-actions-switch).
+
 **No release is needed.** The drill tooling does not ship in a Hub release. It runs from a clean host checkout
 of one reviewed **pin commit**: the drill tooling plus the r15.2 image-ID pins, fetched from any pushed branch.
 Two programs need code newer than r15.2: the pre/post-fixture baseline and the private finalizer. Both run in a

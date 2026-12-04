@@ -260,18 +260,90 @@ Rollback and recovery:
 
 Rollback never restores a previous `.env.hub`. After any rollback or recovery, recheck `/api/meta`.
 
-### DM typed-actions switch (enabled in r19)
+### DM typed-actions switch
 
-`HUB_DM_TYPED_ACTIONS_ENABLED` gates DM-direct typed actions (`character.dm_typed_actions.v1`, the r18 counter
-pack's v2 `0016` rows). It stays off for all of r18:
+`HUB_DM_TYPED_ACTIONS_ENABLED` is the server gate for DM-direct typed actions: the ten
+[ADR 0023 counter-pack](adr/0023-typed-named-modifier-operations.md#counter-pack-r18) kinds (`hp.temp_set`,
+`inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
+`hit_dice.spend/restore`, `death_save.set`) stored as v2 rows under migration `0016`. It is on only when the value
+is exactly lowercase `true`. Then `/api/meta` and `/api/session` list `character.dm_typed_actions.v1`, the BFF
+admits those kinds on `/actions` for DMs/co-DMs, and the campaign page's DM effect form shows its **Counters**
+group. Without it, every counter kind gets the same `400 INVALID_REQUEST` as an unknown kind before any role or
+state check, nothing is written, and the Counters group stays hidden and disabled. The switch is global for the
+deployment; there is no per-campaign opt-in.
 
-- r18's `compose.hub.yml` hard-pins it to `"false"`; `.env.hub` is not passed through.
-- `deploy/hub/release.sh` preflight refuses an ambient value, and any `.env.hub` value other than absent or exactly
-  `false`, with a message naming r19. Leave the line out of `.env.hub`.
-- Neither qualified fallback B nor C was qualified with it. `release.sh` pins it `false` on every fallback start or
-  restore and records `recovery_fallback_dm_typed_actions=false`. See
+**Status.** r18 (`hub-staging-2026-11-30-r18`, deployed 2026-12-04) shipped the counter pack dark: its
+`compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED: "false"`, and its `release.sh` refuses any `.env.hub`
+value other than absent or exactly `false`. The r19 **candidate**, implemented locally on its branch, makes the
+switch operable: its `compose.hub.yml` passes `${HUB_DM_TYPED_ACTIONS_ENABLED:-false}` from `.env.hub` (default
+off), its preflight accepts the line absent, exactly `true` or exactly `false`, and the campaign page gains the
+DM Counters controls. r19 changes no SQL, route, store or protocol: it stays protocol 7 with migration `0016`
+required. r19 is not tagged, released, deployed or enabled, and has not been physically accepted. Whether the
+switch is on is host state: verify it on the host through `/api/meta`; do not infer it from merged source, the
+deployed tag or this document.
+
+**Unlike the stash switch, enabling it adds no rollback fence.** Counter-kind rows are already frozen in `0016`
+and readable by r18 and by fallback C, both of which carry the kinds dark (see Rollback and recovery below).
+
+**The first r19 release runs on r18's engine, which refuses `true`.** `release.sh` always runs from the deployed
+checkout, so the release that deploys r19 is executed by r18's `release.sh`. That engine still refuses
+`HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`. Release r19 first with the line absent or set to `false`, then
+enable it in a second, separate step run by r19's own engine:
+
+1. Release r19 through the normal [deploy and promote](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions)
+   procedure with the line absent from `.env.hub` (or exactly `HUB_DM_TYPED_ACTIONS_ENABLED=false`): the dry run
+   `./deploy/hub/release.sh --dry-run <r19-tag>`, then the live `./deploy/hub/release.sh <r19-tag>` with its typed
+   confirmation. It has no pending migration, so it is a plain release, not a forward fix.
+2. Verify that r19 is deployed (`/api/meta` reports protocol `7` and the release evidence names the r19 tag and
+   commit) and that `/api/meta` does **not** yet list `character.dm_typed_actions.v1`.
+
+To enable it, after explicit approval and only on an r19-or-later deployment:
+
+1. On the Oracle host, edit the protected deployment environment file `/home/ubuntu/ThelemarTools/.env.hub`
+   (owner-only `0600`, outside Git) and add exactly this line, or change an existing `false` to it:
+
+   ```text
+   HUB_DM_TYPED_ACTIONS_ENABLED=true
+   ```
+
+   The BFF compares the value with exactly lowercase `true`. r19's preflight accepts only the line absent, exactly
+   `true` or exactly `false`; any other spelling (`TRUE`, `1`, `yes`, empty) is refused rather than guessed. Do not
+   set or export it in the invoking shell: `deploy/hub/release.sh` refuses an ambient
+   `HUB_DM_TYPED_ACTIONS_ENABLED`, because Compose interpolation would let a shell value override the reviewed
+   `.env.hub`.
+2. Apply it with r19's own engine through the approved same-tag redeploy, which recreates the BFF (the BFF reads
+   the value only at startup): first the normal dry run, then
+   `./deploy/hub/release.sh --allow-redeploy <r19-tag>` with its human-typed confirmation. Never use `--yes`, raw
+   Compose, or `docker compose down`. A later immutable r19-or-later tag also applies it.
+3. Verify that `/api/meta` lists `character.dm_typed_actions.v1`. Record the release evidence's environment-file
+   hash, never the file contents. A DM or co-DM then sees **Counters** in the campaign page's DM effect form.
+
+To disable it, remove that line from `.env.hub` or change it to `HUB_DM_TYPED_ACTIONS_ENABLED=false`. Then use the
+same approved same-tag redeploy (`./deploy/hub/release.sh --allow-redeploy <deployed-tag>`, dry run first,
+typed confirmation) and verify that `character.dm_typed_actions.v1` is gone from `/api/meta`. Disabling stops new
+counter actions; it never undoes applied ones, and their events and owner notices stay in history.
+
+Rollback and recovery:
+
+- **Rollback from r19 to r18.** r18's `compose.hub.yml` hard-pins the switch `false`, so the rolled-back BFF runs
+  with it off and stops advertising the capability whatever `.env.hub` says. Counter-kind history written under
+  r19 stays readable: r18 contains the kinds, dark. r19 adds no migration, so this is an application-only
+  rollback. Whichever engine performs it, afterwards r18's checkout, and so r18's `release.sh`, is the deployed
+  one, and that engine **refuses `.env.hub` `true`**. Before any later invocation of r18's `release.sh` (a dry
+  run, release or redeploy), change the line back to `false` or remove it.
+- **Qualified fallbacks B and C.** Neither was qualified with the capability on. `release.sh` pins
+  `HUB_DM_TYPED_ACTIONS_ENABLED=false` whenever it starts the qualified fallback or restores an active fallback,
+  even when `.env.hub` says `true`, and records `recovery_fallback_dm_typed_actions=false`; you do not have to
+  remove the line first. Fallback C was qualified reading counter-kind history with the switch off: a replay of a
+  counter command gets the dark gate's `400 INVALID_REQUEST`, with no new events and unchanged state. See
   [qualified fallback switches](runbooks/deploy-promote.md#qualified-fallback-switches).
-- Verify after release, rollback or recovery that `/api/meta` does not list `character.dm_typed_actions.v1`.
+- **Restore drill.** Each BFF leg runs with the value its own release's `compose.hub.yml` would give it in
+  production: on only when that file interpolates the switch (r19 and later) and `.env.hub` says exactly `true`;
+  r18's hard pin and every fallback leg run it `false`. Each leg checks that `/api/meta` advertises
+  `character.dm_typed_actions.v1` exactly when its switch is on. A drill started under the earlier script has no
+  recorded decision and must restart from preflight.
+
+Rollback never restores a previous `.env.hub`. After any release, rollback or recovery, recheck `/api/meta`.
 
 ## Backup
 

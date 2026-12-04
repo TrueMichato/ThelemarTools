@@ -459,8 +459,10 @@ DMs/co-DMs grant temporary hit points with
 `{"kind":"hp.temp_grant","version":2,"arguments":{"amount":8}}`, `amount` an integer from 1 through 200.
 Temporary hit points do not stack: the pool becomes the larger of the current pool and `amount`, and a grant
 that is not larger returns `changed:false`.
-The r18 counter pack is frozen in the catalog and migration 0016 but **dark**: unless the server runs with
-`HUB_DM_TYPED_ACTIONS_ENABLED=true`, which advertises `character.dm_typed_actions.v1`, every counter kind returns
+The r18 counter pack is frozen in the catalog and migration 0016 but **dark** in r18, whose Compose file
+hard-pins the switch off (the unreleased r19 candidate passes it from `.env.hub`, default off): unless the server
+runs with `HUB_DM_TYPED_ACTIONS_ENABLED=true`, which advertises `character.dm_typed_actions.v1` in `/api/meta` and
+session capabilities, every counter kind returns
 the same `400 INVALID_REQUEST` as an unknown kind, and nothing is written. When the option is enabled, DMs/co-DMs
 submit direct version-2 `hp.temp_set {amount 0–200}` (an exact set; `0` clears), `inspiration.set {value}`,
 `exhaustion.adjust {delta −10–10, non-zero}` (clamped to the document's exhaustion cap),

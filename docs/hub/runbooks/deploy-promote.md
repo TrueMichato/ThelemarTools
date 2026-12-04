@@ -446,16 +446,24 @@ turns a switch on. Evidence records `recovery_fallback_switch_source`, `recovery
 `recovery_fallback_stash_withdraw`. The plain previous-release application rollback (no qualified fallback
 involved) pins neither switch: that release's own `compose.hub.yml` decides, as before.
 
-**DM typed actions stay off in r18 (enabled in r19).** `HUB_DM_TYPED_ACTIONS_ENABLED` gates
-`character.dm_typed_actions.v1`, which neither r18 nor any qualified fallback was qualified with:
+**DM typed actions: from `.env.hub` on a release, always off on a fallback.** `HUB_DM_TYPED_ACTIONS_ENABLED` gates
+`character.dm_typed_actions.v1`. r18 shipped it dark; the r19 candidate (implemented locally, not yet tagged,
+released or deployed) makes it operable from `.env.hub` for the release itself. No qualified fallback was
+qualified with it on, so every fallback path still pins it off:
 
 | Path | `HUB_DM_TYPED_ACTIONS_ENABLED` | Evidence |
 |---|---|---|
-| r18 candidate | hard-pinned `"false"` in `compose.hub.yml` (not interpolated, so `.env.hub` cannot reach the BFF) | — |
-| r18 preflight | refused when set in the invoking environment, or when `.env.hub` holds anything other than absent or exactly `false` (`true`, `TRUE`, `1`, empty …), naming r19 | refusal before any backup, migration or service change |
-| Qualified fallback B or C, started or restored | `apply_qualified_fallback_switches` always exports `false` (contract and `default-off` alike) | `recovery_fallback_dm_typed_actions=false` |
+| r18 (deployed) `compose.hub.yml` | hard-pinned `"false"` (not interpolated, so `.env.hub` cannot reach the BFF) | — |
+| r18 (deployed) preflight | refused when set in the invoking environment, or when `.env.hub` holds anything other than absent or exactly `false` (`true`, `TRUE`, `1`, empty …), naming r19 | refusal before any backup, migration or service change |
+| r19 candidate `compose.hub.yml` | `${HUB_DM_TYPED_ACTIONS_ENABLED:-false}` from `.env.hub`; the BFF is on only for exactly `true` | `.env.hub` hash in the release evidence |
+| r19 candidate preflight (`assert_dm_typed_actions_config`) | refused when set in the invoking environment; `.env.hub` must hold the line absent, exactly `true` or exactly `false` (`TRUE`, `1`, `yes`, empty … refused, as is an unreadable value) | refusal before any backup, migration or service change |
+| Qualified fallback B or C, started or restored (any engine) | `apply_qualified_fallback_switches` always exports `false` (contract and `default-off` alike), even when `.env.hub` says `true` | `recovery_fallback_dm_typed_actions=false` |
+| Plain previous-release application rollback | not pinned: that release's own `compose.hub.yml` decides (r18 hard-pins `"false"`) | — |
 
-Leave the line out of `.env.hub` (or set it to exactly `false`) until the r19 release enables it.
+Because a release runs the deployed checkout's engine, r19 must be released by r18's engine with the line absent
+or `false`, and enabled afterwards by r19's own engine; see
+[r19 release order](#r19-release-order-dm-typed-actions) and
+[operations](../operations.md#dm-typed-actions-switch).
 
 ### Forward-fix release: migrations the previous application cannot run against
 
@@ -563,6 +571,50 @@ release) was performed on 2026-12-04 (evidence `20261204T111149Z-hub-staging-202
    C. C's qualified fallback images still carry `zlib1g` `1:1.2.13.dfsg-1`, which Node cannot reach (it bundles
    its own zlib), and those images run only during recovery. Any further code delta between C and the candidate needs a new
    review for persisted-shape changes and, if one exists, a new qualification.
+
+### r19 release order (DM typed actions)
+
+r19 is a plain protocol-7 release on top of r18: no SQL, route, store or protocol change (protocol `7`, required
+migration `0016`, no pending migration), so it needs no `--accept-forward-fix` (which is refused when no pending
+migration needs it), keeps fallback C (`hub-fallback-2026-11-30`) as the bound protocol-7 fallback, and its
+automatic post-cutover rollback target is the r18 application. It adds the operable DM typed-actions switch and
+the campaign page's DM **Counters** controls. **Status:** implemented locally on the r19 candidate branch; not
+tagged, released, deployed or enabled, and not physically accepted. The proposed tag is
+`hub-staging-2026-12-04-r19` (following the `hub-staging-YYYY-MM-DD-rN` convention); it has not been created.
+Create it only through [Prepare the tag](#prepare-the-tag-on-the-local-machine), with approval for the exact tag
+and commit.
+
+The engine that runs a release is the deployed checkout's `release.sh`. Until r19 is deployed that is r18's
+engine, which refuses `HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`. The order is therefore two separate,
+separately approved steps:
+
+1. **Release r19 with the switch off, on r18's engine.** Leave the line out of `.env.hub` (or set it to exactly
+   `false`). With the normal preconditions (fresh backup, restore-drill credit, fallback C bound), run the dry run
+   and then the live release:
+
+   ```bash
+   ./deploy/hub/release.sh --dry-run hub-staging-2026-12-04-r19
+   ./deploy/hub/release.sh hub-staging-2026-12-04-r19
+   ```
+
+   The operator types `RELEASE <tag> <full-sha>`; never use `--yes`. Verify that r19 is deployed and that
+   `/api/meta` reports protocol `7` and does **not** list `character.dm_typed_actions.v1`.
+2. **Enable it with r19's own engine.** After separate approval, set `HUB_DM_TYPED_ACTIONS_ENABLED=true` in
+   `.env.hub` and apply it with a same-tag redeploy, dry run first:
+
+   ```bash
+   ./deploy/hub/release.sh --dry-run --allow-redeploy hub-staging-2026-12-04-r19
+   ./deploy/hub/release.sh --allow-redeploy hub-staging-2026-12-04-r19
+   ```
+
+   Again the operator types the confirmation; never `--yes`. Verify that `/api/meta` lists
+   `character.dm_typed_actions.v1`.
+
+To disable it, set the line to `false` (or remove it) and repeat the same-tag redeploy; verify the capability is
+gone. If r19 is rolled back to r18, r18's compose runs the switch off; reset `.env.hub` to `false` or remove the
+line before r18's engine is invoked again (see
+[rollback](./rollback.md#qualified-fallback-switches-c-vs-b) and
+[operations](../operations.md#dm-typed-actions-switch)).
 
 ### Protocol-6 clients against a protocol-7 server
 

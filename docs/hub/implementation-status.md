@@ -33,7 +33,8 @@ r16 and r17 were never tagged separately; their work rides inside r18. See the
 Enabled capability is separate from deployment, and the r18 release changed none: multi-target operations
 (ADR 0020; HW/MHW/LoH healing workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other
 campaigns remain default-off. Party-stash self-service withdrawals remain off, and DM typed actions remain dark
-(`character.dm_typed_actions.v1` is not advertised). Verify any other switch, such as the campaign rules-policy
+(`character.dm_typed_actions.v1` is not advertised; the [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased)
+that makes it operable is not released). Verify any other switch, such as the campaign rules-policy
 switch, on the host (`/api/meta`), not from this record.
 
 The GD-FIND-010 disease-marker subset ships in the r18 tag and is therefore deployed with it.
@@ -53,6 +54,30 @@ in the repository; the host pin checkout update and recovery-driver rebuild are 
 [post-deploy repin](runbooks/backup-restore.md#post-deploy-repin-after-the-r18-schema-window-release-succeeded)).
 The next drill uses the r18 target with the C rollback leg and has no forward-copy leg. Physical retest and the
 private-launch GO/NO-GO (currently NO-GO) remain open.
+
+### r19 candidate — DM typed actions (local, unreleased)
+
+Implemented locally on the r19 candidate branch; **not tagged, released, deployed or enabled, and not physically
+accepted.** Nothing below describes production, which still runs r18 with the counter pack dark.
+
+- **Operable switch.** `compose.hub.yml` passes `HUB_DM_TYPED_ACTIONS_ENABLED: ${HUB_DM_TYPED_ACTIONS_ENABLED:-false}`
+  from `.env.hub` instead of r18's hard-pinned `"false"`; the BFF is on only for exactly `true`. `release.sh`
+  preflight (`assert_dm_typed_actions_config`) accepts the line absent, exactly `true` or exactly `false` and
+  refuses anything else, and still refuses a value in the invoking shell. Qualified fallbacks B and C stay pinned
+  `false` (`recovery_fallback_dm_typed_actions=false`) even when `.env.hub` says `true`.
+- **Restore drill.** `restore-drill.sh` gives each BFF leg the value its own release's `compose.hub.yml` would
+  (on only when it interpolates the switch and `.env.hub` says exactly `true`; r18 and every fallback leg off) and
+  checks `/api/meta` per leg. A drill started under the earlier script must restart from preflight.
+- **DM UI.** The campaign page's DM effect form gains a **Counters** group for all ten counter kinds, hidden and
+  disabled unless `/api/meta` advertises `character.dm_typed_actions.v1`, with client bounds mirroring the
+  server's, a resource picker over the target's feature uses and item charges, and exact-command retry as for
+  named modifiers. A Hub Playwright spec covers a DM counter flow; the E2E test server enables the switch.
+- **No SQL, route, store or protocol change.** Protocol stays `7` and the required migration stays `0016`.
+- **Two-step operator sequence.** r18's engine (the deployed one) refuses `.env.hub` `true`, so r19 is released
+  first with the line absent or `false`, then enabled by r19's own engine with a same-tag
+  `--allow-redeploy`; see [operations](operations.md#dm-typed-actions-switch) and
+  [r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions). The proposed tag
+  `hub-staging-2026-12-04-r19` has not been created.
 
 ### Current deployment — r15.2 (2026-11-29)
 
@@ -129,12 +154,13 @@ serves realtime protocol 7 and needs the migration ledger through `0016`. Over r
     rolled in the browser (advisory; [ADR 0024](adr/0024-critical-roll-authority.md)).
   - **Exhaustion (Wave D).** The Character Sheet, the Party Tracker and Hub projections share one exhaustion
     module.
-- **GD-FIND-010 DM counter pack (built in, dark until r19).**
+- **GD-FIND-010 DM counter pack (built in, dark in r18).**
   - Migration `0016` admits ten DM-direct typed actions: `hp.temp_set`, `inspiration.set`, `exhaustion.adjust`,
     `resource.spend/restore`, `pact_slot.spend/restore`, `hit_dice.spend/restore` and `death_save.set`.
   - r18 keeps them **off**. `compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED` to `"false"`, release
     preflight refuses any other value, and `character.dm_typed_actions.v1` is not advertised.
-  - The BFF answers these kinds with 400 as if they were unknown. The DM UI arrives in r19.
+  - The BFF answers these kinds with 400 as if they were unknown. The DM UI and an operable switch are on the
+    local [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased), which is not released.
 - **Structured-action replay (A2).** An exact retry of a structured action (same caller, same idempotency key)
   is checked against the caller's *current* seat, role and authority before the stored result is returned. The
   replay is also shaped by that current authority, in both stores. A caller who has since lost access no longer
@@ -187,7 +213,8 @@ r15, r14b or fallback B) can run against a database that has them:
    with the C rollback leg and no forward-copy leg.
 6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
-   DM typed actions stay dark until r19.
+   DM typed actions stay dark in r18; the operable switch is on the unreleased
+   [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased).
 
 **Player- and DM-visible caveats:**
 
@@ -221,7 +248,8 @@ r15, r14b or fallback B) can run against a database that has them:
   - only the DM-direct path evaluates it under the campaign settings, while the browser reconciler applies the
     character's own settings.
 
-  Players and DMs see none of this until r19.
+  Players and DMs see none of this in r18; the DM controls are on the unreleased
+  [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased).
 
 Operators: see [r18 qualification and release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c),
 the [forward-fix release](runbooks/deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
@@ -391,7 +419,7 @@ with `0015` and `0016` applied; see [Current deployment — r18](#current-deploy
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
-advertised by default), and the DM UI is r19. Protocol stays 7 and the migration requirement stays `0016`.
+advertised by default); the DM UI is on the unreleased r19 candidate. Protocol stays 7 and the migration requirement stays `0016`.
 No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
 Prior-application/schema compatibility and operator evidence remain separate gates.
 

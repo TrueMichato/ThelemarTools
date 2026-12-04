@@ -31,6 +31,14 @@ always starts B with it off, and starts C with it on only when C was qualified w
 campaign's catalog-2 opt-in, so the data-history fence still applies. See
 [operations](../operations.md#party-stash-self-service-withdraw-switch).
 
+DM typed-actions switch: likewise, rollback never restores a previous `.env.hub`. r18 and every older release run
+`HUB_DM_TYPED_ACTIONS_ENABLED` off (r18's `compose.hub.yml` hard-pins `"false"`), and every qualified fallback
+start or restore pins it off. Rolling the r19 candidate back to r18 needs no data fence: r19 adds no migration,
+and counter-kind history written under r19 stays readable by r18 and by fallback C, which carry the kinds dark.
+After that rollback r18's `release.sh` is the deployed engine, and it refuses `.env.hub`
+`HUB_DM_TYPED_ACTIONS_ENABLED=true`: set the line to `false` or remove it before invoking it. Recheck `/api/meta`
+afterwards. See [operations](../operations.md#dm-typed-actions-switch).
+
 1. Stop promotion.
 2. Record incident/request/build versions.
 3. Run `npm run hub:check-auth-rollback` with the exact providers supported by the target image and, only when
@@ -174,8 +182,10 @@ previous-release application rollback pins neither; that release's own Compose f
 - **DM typed actions (B and C):** neither fallback was qualified with `character.dm_typed_actions.v1`, so every
   start or restore of B or C pins `HUB_DM_TYPED_ACTIONS_ENABLED=false`, whatever `.env.hub` says, and records
   `recovery_fallback_dm_typed_actions=false`. r18's own `compose.hub.yml` hard-pins the switch to `"false"` and r18
-  preflight refuses an ambient value or any `.env.hub` value other than absent or exactly `false`; it is enabled in
-  r19.
+  preflight refuses an ambient value or any `.env.hub` value other than absent or exactly `false`. The r19
+  candidate (local, unreleased) passes it from `.env.hub` and accepts absent, exactly `true` or exactly `false`;
+  its fallback pin is unchanged. C was qualified reading counter-kind history with the switch off: replays get the
+  dark gate's `400 INVALID_REQUEST`, with no new events and unchanged state.
 
 ### Pre-rollback data-history fence (r15 to fallback B or r14)
 

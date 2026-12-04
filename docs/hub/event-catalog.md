@@ -164,7 +164,8 @@ The ten r18 counter-pack kinds (`hp.temp_set`, `inspiration.set`, `exhaustion.ad
 `resource.restore`, `pact_slot.spend`, `pact_slot.restore`, `hit_dice.spend`, `hit_dice.restore`,
 `death_save.set`) use the same applied event, the owner/DM/actor recipient set and the shared protocol-7 fence.
 They write no data marker. Their BFF admission stays dark until `character.dm_typed_actions.v1` is advertised,
-so in r18 such events exist only when a store is called directly.
+so in r18 such events exist only when a store is called directly. The unreleased r19 candidate lets an operator
+enable that capability from `.env.hub`; the events and their shape do not change.
 
 ## Snapshot/replay interaction
 

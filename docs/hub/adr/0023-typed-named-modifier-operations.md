@@ -1,6 +1,6 @@
 # ADR 0023: typed direct named-modifier operations
 
-Status: Accepted bounded product and storage contract, amended with curated effect groups; released in `hub-staging-2026-11-30-r18`, deployed 2026-12-04, which applied the schema (migration 0016); predecessor compatibility and operator review pending
+Status: Accepted bounded product and storage contract, amended with curated effect groups; released in `hub-staging-2026-11-30-r18`, deployed 2026-12-04, which applied the schema (migration 0016) with the counter pack dark; the counter-pack DM UI and operable switch are implemented on the local, unreleased r19 candidate; predecessor compatibility and operator review pending
 - **Date:** 2026-10-15
 - **Owner:** Campaign Hub maintainers
 
@@ -186,7 +186,11 @@ session capabilities only when that option is on.
 
 While the option is off, every counter kind is rejected before any role, CSRF, protocol or store check with the
 same `400 INVALID_REQUEST` an unknown kind receives, and nothing is written. The stores accept the kinds when
-called directly, so r19 can ship the DM controls by enabling the option, with no SQL change and no protocol bump.
+called directly, so a later release can ship the DM controls by enabling the option, with no SQL change and no
+protocol bump. The r19 candidate does exactly that (implemented locally; not tagged, released, deployed or
+enabled): its `compose.hub.yml` passes `HUB_DM_TYPED_ACTIONS_ENABLED` from `.env.hub` (default `false`), the
+campaign page's DM effect form gains a **Counters** group shown only when the capability is advertised, and
+qualified fallbacks stay pinned off. See [operations](../operations.md#dm-typed-actions-switch).
 The migration requirement stays 0016 and the protocol stays 7. While enabled, the BFF also re-runs the strict
 normalizer on the raw body, so schema coercion cannot turn `"true"` or `"5"` into an accepted value.
 
