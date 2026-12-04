@@ -496,9 +496,9 @@ or the Hub stays isolated for an [isolated-restore database rollback](./rollback
 
 r18 ships migrations `0015` and `0016` with protocol 7; r16 and r17 ride inside r18 rather than shipping
 separately. The order below is mandatory; each step depends on the previous ones. Steps 1 and 2 are merged on
-the r18 line. Steps 3 onward have not been performed. Step 7's DRILL-REPIN tooling (`restore-drill.sh`
-`fwd-migrate`, `fwd-prove` and `print-target-entry`) is written and unit-tested but not yet merged, and it has
-never run on the host (see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)).
+the r18 line. Step 7 (DRILL-REPIN) was completed on 2026-12-04 with credited drill `20261204T101555Z-5cc4d2`
+(see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)). Step 8 has not
+been performed.
 
 1. Merge the counter pack (its final closed `SEMANTIC_MODIFIER_OPERATION_KINDS` and final `0016` CHECK) and the
    r16/r17 work into the r18 line. *Merged:* `SEMANTIC_MODIFIER_OPERATION_KINDS` in
@@ -528,9 +528,9 @@ never run on the host (see its status in [backup-restore.md](./backup-restore.md
    `~/.local/state/thelemar-hub/recovery/` (operator).
 6. Run the read-only history preflight against production with C's descriptor to confirm C can read the
    current history.
-7. DRILL-REPIN, completed before the window: the current restore-drill credit expires about 2027-01-03 and
-   release preflight refuses an expired one. It needs step 5 done and the annotated r18 tag already created and
-   pushed, because the forward-copy leg builds its migrate image from that tag: tag r18, then DRILL-REPIN, then
+7. DRILL-REPIN, completed before the window. *Done 2026-12-04:* credited drill `20261204T101555Z-5cc4d2`; the
+   current restore-drill credit expires about 2027-01-08, and release preflight refuses an expired one. It needed
+   step 5 done and the annotated r18 tag already created and pushed, because the forward-copy leg builds its migrate image from that tag: tag r18, then DRILL-REPIN, then
    step 8. Follow the [DRILL-REPIN procedure](./backup-restore.md#drill-repin-for-r18-migration-0016): one
    credited drill of the deployed r15.2 release with the forward-copy leg (`./restore-drill.sh fwd-migrate
    --r18-tag <R18_TAG>`, then `./restore-drill.sh fwd-prove`) between its `baseline-after` and `cleanup`, so a
