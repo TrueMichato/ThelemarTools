@@ -963,21 +963,22 @@ describe("Campaign Hub deliberate release automation", () => {
 		expect(result.stdout).toBe("false");
 	});
 
-	it("rejects an ambient DM typed-actions switch, which r18 never enables", () => {
+	it("rejects an ambient DM typed-actions switch before Compose can override .env.hub", () => {
 		const result = spawnSync("bash", ["-c", [
 			`source ${JSON.stringify(releaseScript)}`,
 			"export HUB_DM_TYPED_ACTIONS_ENABLED=false",
 			"assert_no_dm_typed_actions_ambient_override",
 		].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv()});
 		expect(result.status).not.toBe(0);
-		expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED must not come from the invoking environment/);
+		expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED must be configured only in \.env\.hub, not the invoking environment/);
+		expect(result.stderr).not.toMatch(/r18|r19/);
 
 		const source = fs.readFileSync(releaseScript, "utf8");
 		const preflight = source.slice(source.indexOf("phase_preflight ()"), source.indexOf("assert_clean_root\n", source.indexOf("phase_preflight ()")));
 		expect(preflight).toContain("assert_no_dm_typed_actions_ambient_override");
 	});
 
-	describe("refuses a .env.hub that enables DM typed actions before r19", () => {
+	describe("accepts only absent, exactly true or exactly false DM typed actions in .env.hub", () => {
 		function runTypedActionsCheck (lines) {
 			const dir = makeTempDir();
 			try {
@@ -988,7 +989,7 @@ describe("Campaign Hub deliberate release automation", () => {
 					`HELPER=${JSON.stringify(helper)}`,
 					`ENV_FILE=${JSON.stringify(envFile)}`,
 					"unset HUB_DM_TYPED_ACTIONS_ENABLED",
-					"assert_dm_typed_actions_disabled_config",
+					"assert_dm_typed_actions_config",
 					"printf 'accepted\\n'",
 				].join("\n")], {encoding: "utf8", env: getIsolatedGitEnv(process.env)});
 			} finally {
@@ -999,6 +1000,7 @@ describe("Campaign Hub deliberate release automation", () => {
 		it.each([
 			["absent", []],
 			["false", ["HUB_DM_TYPED_ACTIONS_ENABLED=false"]],
+			["true", ["HUB_DM_TYPED_ACTIONS_ENABLED=true"]],
 		])("accepts the switch %s", (_label, lines) => {
 			const result = runTypedActionsCheck(["HUB_PUBLIC_DOMAIN=hub.example.test", ...lines]);
 			expect(result.stderr).toBe("");
@@ -1006,21 +1008,29 @@ describe("Campaign Hub deliberate release automation", () => {
 			expect(result.stdout).toBe("accepted\n");
 		});
 
-		it.each(["true", "TRUE", "1", "yes", ""])("refuses HUB_DM_TYPED_ACTIONS_ENABLED=%j", value => {
+		it.each(["TRUE", "True", "1", "yes", "on", "", "\" true\"", "'false '"])("refuses HUB_DM_TYPED_ACTIONS_ENABLED=%s", value => {
 			const result = runTypedActionsCheck([`HUB_DM_TYPED_ACTIONS_ENABLED=${value}`]);
 			expect(result.status).not.toBe(0);
 			expect(result.stdout).not.toContain("accepted");
-			expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED must be absent or exactly false in \.env\.hub/);
+			expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED in \.env\.hub must be absent, exactly true or exactly false/);
 			expect(result.stderr).toMatch(/character\.dm_typed_actions\.v1/);
-			expect(result.stderr).toMatch(/enabled in r19/);
+			expect(result.stderr).not.toMatch(/r18|r19/);
+		});
+
+		it("refuses an unreadable .env.hub instead of treating the switch as absent", () => {
+			const result = runTypedActionsCheck(["not a dotenv line"]);
+			expect(result.status).not.toBe(0);
+			expect(result.stdout).not.toContain("accepted");
+			expect(result.stderr).toMatch(/HUB_DM_TYPED_ACTIONS_ENABLED/);
 		});
 
 		it("runs once .env.hub exists, before the release reads any other release file", () => {
 			const source = fs.readFileSync(releaseScript, "utf8");
 			const start = source.indexOf("phase_preflight ()");
 			const preflight = source.slice(start, source.indexOf("\tlocal required\n", start));
-			expect(preflight).toContain("assert_dm_typed_actions_disabled_config");
-			expect(preflight.indexOf("assert_dm_typed_actions_disabled_config"))
+			expect(source).not.toContain("assert_dm_typed_actions_disabled_config");
+			expect(preflight).toContain("assert_dm_typed_actions_config");
+			expect(preflight.indexOf("assert_dm_typed_actions_config"))
 				.toBeGreaterThan(preflight.indexOf("[[ -f \"$ENV_FILE\" ]] || fail \".env.hub is missing\""));
 		});
 	});

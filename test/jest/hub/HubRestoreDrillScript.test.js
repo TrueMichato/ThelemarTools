@@ -526,7 +526,7 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(getFunctionBody("write_bff_env")).toContain(`"HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$stash_withdraw"`);
 
 		const preflight = getFunctionBody("phase_preflight");
-		expect(preflight).toContain("HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED; do");
+		expect(preflight).toContain("HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED; do");
 		expect(preflight).toContain(`DRILL_STASH_WITHDRAW="$(stash_withdraw_for "$DRILL_SOURCE_SHA")"`);
 		expect(preflight).toContain(`PRIOR_STASH_WITHDRAW="$(stash_withdraw_for "$PRIOR_SHA")"`);
 		expect(preflight).toContain(`save_var DRILL_STASH_WITHDRAW "$DRILL_STASH_WITHDRAW"; save_var PRIOR_STASH_WITHDRAW "$PRIOR_STASH_WITHDRAW"`);
@@ -539,6 +539,114 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(rollback).toContain(`assert_stash_withdraw "prior $PRIOR_LABEL BFF" "$PRIOR_STASH_WITHDRAW" "$PRIOR_RULES_POLICY"`);
 		expect(rollback).toContain(`assert_stash_withdraw "exact $RELEASE_LABEL BFF (return)" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"`);
 		expect(rollback.indexOf("mark rollback unknown-prior-stash-withdraw")).toBeLessThan(rollback.indexOf("docker rm -f"));
+	});
+
+	// r18's compose.hub.yml carries HUB_DM_TYPED_ACTIONS_ENABLED hard-pinned to "false"; r19's is the first to pass it
+	// through from .env.hub. Each leg follows its own Compose file, so a plain key match must not turn r18 on, and a
+	// qualified fallback (never qualified with DM typed actions) always runs it off.
+	it("gives each BFF leg the DM typed-actions switch its own release's Compose file gives it in production", () => {
+		const compose = fs.readFileSync(path.join(repoRoot, "compose.hub.yml"), "utf8");
+		const passthrough = /^[ \t]+HUB_DM_TYPED_ACTIONS_ENABLED: \$\{HUB_DM_TYPED_ACTIONS_ENABLED:-false\}\n/m;
+		expect(compose).toMatch(passthrough);
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-dm-typed-actions-"));
+		const git = (...args) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], {encoding: "utf8", env: isolatedGitEnv()});
+		const commit = body => {
+			fs.writeFileSync(path.join(dir, "compose.hub.yml"), body);
+			git("add", "compose.hub.yml");
+			git("commit", "-q", "-m", "c");
+			return git("rev-parse", "HEAD").stdout.trim();
+		};
+		const fn = name => `${name} () {\n${getFunctionBody(name)}`;
+		try {
+			git("init", "-q");
+			const r19 = commit(compose);
+			const r18 = commit(compose.replace(passthrough, "      HUB_DM_TYPED_ACTIONS_ENABLED: \"false\"\n"));
+			const r18Quoted = commit(compose.replace(passthrough, "      HUB_DM_TYPED_ACTIONS_ENABLED: 'false'\n"));
+			const withoutSwitch = commit(compose.replace(passthrough, ""));
+			const prodEnv = /^prod_env \(\) \{.*\}$/m.exec(script)[0];
+			const run = (sha, envBody) => {
+				const envFile = path.join(dir, "env.hub");
+				if (envBody == null) fs.rmSync(envFile, {force: true});
+				else fs.writeFileSync(envFile, envBody, {mode: 0o600});
+				return spawnSync("bash", ["-c", `set -euo pipefail\n${fn("env_get")}\n${prodEnv}\n${fn("dm_typed_actions_for")}\ndm_typed_actions_for "$1"`, "x", sha], {
+					encoding: "utf8",
+					env: {PATH: process.env.PATH, HUB_ROOT: dir, HUB_ENV_FILE: path.join(dir, "env.hub"), LANG: "C"},
+				});
+			};
+			for (const [sha, envBody, expected] of [
+				[r19, "HUB_DM_TYPED_ACTIONS_ENABLED=true\n", "true"],
+				[r19, "HUB_DM_TYPED_ACTIONS_ENABLED=false\n", "false"],
+				[r19, "HUB_DM_TYPED_ACTIONS_ENABLED=TRUE\n", "false"],
+				[r19, "HUB_DM_TYPED_ACTIONS_ENABLED=1\n", "false"],
+				[r19, "HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true\n", "false"],
+				[r19, null, "false"],
+				[r18, "HUB_DM_TYPED_ACTIONS_ENABLED=true\n", "false"],
+				[r18Quoted, "HUB_DM_TYPED_ACTIONS_ENABLED=true\n", "false"],
+				[withoutSwitch, "HUB_DM_TYPED_ACTIONS_ENABLED=true\n", "false"],
+			]) {
+				const result = run(sha, envBody);
+				expect({sha, envBody, status: result.status, stdout: result.stdout}).toEqual({sha, envBody, status: 0, stdout: expected});
+			}
+			const missing = run("f".repeat(40), "HUB_DM_TYPED_ACTIONS_ENABLED=true\n");
+			expect(missing.status).not.toBe(0);
+			expect(missing.stdout).toBe("");
+
+			// The BFF advertises the capability on the switch alone (server/src/app.js).
+			const meta = path.join(dir, "meta-source.json");
+			const assertMeta = (caps, want) => {
+				fs.mkdirSync(path.join(dir, "tmp"), {recursive: true});
+				fs.writeFileSync(meta, JSON.stringify({capabilities: caps}));
+				return spawnSync("bash", ["-c", [
+					`die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }`,
+					`ok () { printf 'ok %s\\n' "$*"; }`,
+					`edge_url () { printf '%s' "$1"; }`,
+					`edge_curl () { local out; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -w) shift 2 ;; *) shift ;; esac; done; cp "$META" "$out"; printf 200; }`,
+					fn("assert_dm_typed_actions"),
+					`assert_dm_typed_actions "leg" "$1"`,
+				].join("\n"), "x", want], {encoding: "utf8", env: {PATH: process.env.PATH, DIR: dir, META: meta, LANG: "C"}});
+			};
+			const cap = "character.dm_typed_actions.v1";
+			expect(assertMeta([cap], "true").stdout)
+				.toContain("ok leg /api/meta: character.dm_typed_actions.v1 advertised (switch true, as in production)");
+			expect(assertMeta([], "false").stdout)
+				.toContain("ok leg /api/meta: character.dm_typed_actions.v1 not advertised (switch false, as in production)");
+			const leaked = assertMeta([cap], "false");
+			expect(leaked.status).toBe(1);
+			expect(leaked.stderr).toContain("advertises character.dm_typed_actions.v1=true, but production runs it with HUB_DM_TYPED_ACTIONS_ENABLED=false");
+			expect(assertMeta([], "true").status).toBe(1);
+		} finally {
+			fs.rmSync(dir, {recursive: true, force: true});
+		}
+
+		const bffEnv = spawnSync("bash", ["-c", `die () { printf 'STOP: %s\\n' "$*" >&2; exit 1; }\nwrite_env () { echo WROTE; }\n${fn("write_bff_env")}\nwrite_bff_env f false false false ""`], {encoding: "utf8"});
+		expect(bffEnv.status).toBe(1);
+		expect(bffEnv.stdout).not.toContain("WROTE");
+		expect(bffEnv.stderr).toContain("no recorded HUB_DM_TYPED_ACTIONS_ENABLED decision for this BFF");
+		expect(getFunctionBody("write_bff_env")).toContain(`"HUB_DM_TYPED_ACTIONS_ENABLED=$dm_typed_actions"`);
+
+		const preflight = getFunctionBody("phase_preflight");
+		expect(preflight).toContain("HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED; do");
+		expect(preflight).toContain(`DRILL_DM_TYPED_ACTIONS="$(dm_typed_actions_for "$DRILL_SOURCE_SHA")"`);
+		expect(preflight).toContain(`PRIOR_DM_TYPED_ACTIONS="$(dm_typed_actions_for "$PRIOR_SHA")"`);
+		expect(preflight).toContain(`save_var DRILL_DM_TYPED_ACTIONS "$DRILL_DM_TYPED_ACTIONS"; save_var PRIOR_DM_TYPED_ACTIONS "$PRIOR_DM_TYPED_ACTIONS"`);
+		expect(getFunctionBody("preflight_fallback_rollback")).toContain("PRIOR_DM_TYPED_ACTIONS=false");
+		const validate = getFunctionBody("phase_validate");
+		expect(validate).toContain(`"\${DRILL_STASH_WITHDRAW:-}" "\${DRILL_DM_TYPED_ACTIONS:-}"`);
+		expect(validate).toContain(`assert_dm_typed_actions "exact $RELEASE_LABEL BFF" "$DRILL_DM_TYPED_ACTIONS"`);
+		const rollback = getFunctionBody("phase_rollback");
+		expect(rollback).toContain("mark rollback unknown-prior-dm-typed-actions");
+		expect(rollback).toContain(`write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW" "$PRIOR_DM_TYPED_ACTIONS"`);
+		expect(rollback).not.toContain(`printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\\n'`);
+		expect(rollback).toContain(`assert_dm_typed_actions "prior $PRIOR_LABEL BFF" "$PRIOR_DM_TYPED_ACTIONS"`);
+		expect(rollback).toContain(`assert_dm_typed_actions "exact $RELEASE_LABEL BFF (return)" "$DRILL_DM_TYPED_ACTIONS"`);
+		expect(rollback.indexOf("mark rollback unknown-prior-dm-typed-actions")).toBeLessThan(rollback.indexOf("docker rm -f"));
+		// A qualified-fallback prior leg is never qualified with DM typed actions, whatever .env.hub says.
+		expect(rollback).toMatch(/qualified-fallback[\s\S]*PRIOR_DM_TYPED_ACTIONS" != false[\s\S]*die/);
+		const prove = getFunctionBody("phase_fwd_prove");
+		expect(prove).toContain(`write_bff_env "$DIR/bff-fwd.env" false "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW" false`);
+		expect(prove).not.toContain(`printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\\n'`);
+		expect(prove).toContain(`assert_dm_typed_actions "fallback $FB_TAG BFF" false`);
+		expect(prove).toContain(`"dmTypedActions": False`);
 	});
 
 	// No reviewed rollback target since r9 enforces the legacy HUB_ALLOWED_OAUTH_SUBJECTS allowlist, which production
@@ -1376,19 +1484,19 @@ describe("Campaign Hub restore-drill protocol-7 targets (rollback leg = qualifie
 		expect(getFunctionBody("phase_preflight")).toMatch(/if \[ "\$T_ROLLBACK_KIND" = qualified-fallback \]; then\n\t\tpreflight_fallback_rollback\n/);
 		const rollback = getFunctionBody("phase_rollback");
 		expect(rollback.indexOf("require_protocol7_for_forwarded_schema")).toBeLessThan(rollback.indexOf("docker"));
-		expect(rollback).toContain(`printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\\n' >>"$DIR/bff-prior.env"`);
+		expect(rollback).toContain(`write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW" "$PRIOR_DM_TYPED_ACTIONS"`);
 		const repo = makeForwardRepo();
 		const manifestDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-manifest-"));
 		const manifest = path.join(manifestDir, "qualified-fallback.json");
 		fs.writeFileSync(manifest, getFallbackManifest(repo), {mode: 0o600});
 		const docker = `docker () { [ "$1 $2" = "image inspect" ] || return 1; case "$4" in *revision*) printf '%s' "${repo.cSha}" ;; *) printf '%s' "$5" ;; esac; }`;
 		const run = pins => runFunctions(["env_get", "rules_policy_for", "stash_withdraw_for", "read_fallback_manifest", "fallback_switches", "preflight_fallback_rollback"],
-			`T_TAG=${R99}; T_MIGRATION=0016; T_PRIOR_TAG=${FALLBACK_TAG}; T_PRIOR_SHA=${repo.cSha}; ${pins}; preflight_fallback_rollback; printf '%s|' "$PRIOR_BFF_ID" "$PRIOR_STATIC_ID" "$PRIOR_SHA" "$PRIOR_PIN_SOURCE" "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"`,
+			`T_TAG=${R99}; T_MIGRATION=0016; T_PRIOR_TAG=${FALLBACK_TAG}; T_PRIOR_SHA=${repo.cSha}; ${pins}; preflight_fallback_rollback; printf '%s|' "$PRIOR_BFF_ID" "$PRIOR_STATIC_ID" "$PRIOR_SHA" "$PRIOR_PIN_SOURCE" "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW" "$PRIOR_DM_TYPED_ACTIONS"`,
 			{env: {HUB_ROOT: repo.dir, FALLBACK_MANIFEST: manifest, HUB_ENV_FILE: "/nonexistent"}, docker});
 		try {
 			const good = run(`T_PRIOR_BFF=${FB_BFF}; T_PRIOR_STATIC=${FB_STATIC}`);
 			expect(good.stderr).toBe("");
-			expect(good.stdout).toContain(`${FB_BFF}|${FB_STATIC}|${repo.cSha}|qualified-fallback|false|false|`);
+			expect(good.stdout).toContain(`${FB_BFF}|${FB_STATIC}|${repo.cSha}|qualified-fallback|false|false|false|`);
 			const mismatch = run(`T_PRIOR_BFF=${FB_OPS}; T_PRIOR_STATIC=${FB_STATIC}`);
 			expect(mismatch.status).toBe(1);
 			expect(mismatch.stderr).toContain("differs from the qualified-fallback manifest");
@@ -1400,7 +1508,7 @@ describe("Campaign Hub restore-drill protocol-7 targets (rollback leg = qualifie
 
 	it("never rolls a 0015+ copy back to a protocol-6 previous release", () => {
 		const result = runDrillPhase(["rollback"], {
-			vars: {EXPECTED_MIGRATION: "0016", PROTOCOL_VERSION: "7", PRIOR_KIND: "previous-release", PRIOR_BFF_ID: FB_BFF, PRIOR_STATIC_ID: FB_STATIC, PRIOR_RULES_POLICY: "false", PRIOR_STASH_WITHDRAW: "false"},
+			vars: {EXPECTED_MIGRATION: "0016", PROTOCOL_VERSION: "7", PRIOR_KIND: "previous-release", PRIOR_BFF_ID: FB_BFF, PRIOR_STATIC_ID: FB_STATIC, PRIOR_RULES_POLICY: "false", PRIOR_STASH_WITHDRAW: "false", PRIOR_DM_TYPED_ACTIONS: "false"},
 			phases: ["preflight=ok", "import=ok", "validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed"],
 		});
 		expect(result.status).toBe(1);

@@ -203,6 +203,21 @@ stash_withdraw_for () {
 	fi
 }
 
+# HUB_DM_TYPED_ACTIONS_ENABLED (character.dm_typed_actions.v1) the same way, except that r18's compose.hub.yml
+# carries the key hard-pinned to "false": only a compose.hub.yml that interpolates it from .env.hub (r19 source and
+# later) gives the BFF the .env.hub value (default false; only exactly "true" enables). r18, older releases and
+# every qualified fallback run it off. Prints true|false; fails when that release's compose.hub.yml is unreadable.
+dm_typed_actions_for () {
+	local compose
+	compose="$(git -C "$HUB_ROOT" show "$1:compose.hub.yml" 2>/dev/null)" || return 1
+	if grep -Eq '^[[:space:]]+HUB_DM_TYPED_ACTIONS_ENABLED:[[:space:]]*["'"'"']?\$\{HUB_DM_TYPED_ACTIONS_ENABLED' <<<"$compose" \
+		&& [ "$(prod_env HUB_DM_TYPED_ACTIONS_ENABLED false)" = "true" ]; then
+		printf true
+	else
+		printf false
+	fi
+}
+
 json_get () { python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."):
@@ -525,10 +540,10 @@ start_edge () {
 }
 
 # Production-shaped BFF environment: drill-only secrets/DB, production auth/admission configuration, and the
-# rules-policy and self-service stash withdraw switches preflight recorded for this leg's release
-# (rules_policy_for, stash_withdraw_for).
+# rules-policy, self-service stash withdraw and DM typed-actions switches preflight recorded for this leg's release
+# (rules_policy_for, stash_withdraw_for, dm_typed_actions_for; false on a qualified fallback).
 write_bff_env () {
-	local f="$1" admission="$2" rules_policy="$3" stash_withdraw="$4"
+	local f="$1" admission="$2" rules_policy="$3" stash_withdraw="$4" dm_typed_actions="$5"
 	case "$rules_policy" in
 		true|false) ;;
 		*) die "no recorded HUB_CAMPAIGN_RULES_POLICY_ENABLED decision for this BFF ('$rules_policy'); start a new drill from preflight" ;;
@@ -536,6 +551,10 @@ write_bff_env () {
 	case "$stash_withdraw" in
 		true|false) ;;
 		*) die "no recorded HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED decision for this BFF ('$stash_withdraw'); start a new drill from preflight" ;;
+	esac
+	case "$dm_typed_actions" in
+		true|false) ;;
+		*) die "no recorded HUB_DM_TYPED_ACTIONS_ENABLED decision for this BFF ('$dm_typed_actions'); start a new drill from preflight" ;;
 	esac
 	write_env "$f" \
 		"HUB_APP_ORIGIN=$ORIGIN" "HUB_HOST=0.0.0.0" "HUB_PORT=5052" \
@@ -552,6 +571,7 @@ write_bff_env () {
 		"HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS=$(prod_env HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS)" \
 		"HUB_CAMPAIGN_RULES_POLICY_ENABLED=$rules_policy" \
 		"HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$stash_withdraw" \
+		"HUB_DM_TYPED_ACTIONS_ENABLED=$dm_typed_actions" \
 		"DATABASE_URL=postgresql://hub_runtime:$(secret RUNTIME_PW)@$DB_CT:5432/hub" \
 		"HUB_DATABASE_SSL=false" "HUB_TRUST_PROXY=$EDGE_IP" \
 		"GITHUB_CLIENT_ID=$(prod_env GITHUB_CLIENT_ID)" "GITHUB_CLIENT_SECRET=$(prod_env GITHUB_CLIENT_SECRET)" \
@@ -618,6 +638,20 @@ print("true" if "party_stash.self_service_withdraw.v1" in caps else "false")' "$
 	[ "$got" = "$want" ] \
 		|| die "$leg advertises party_stash.self_service_withdraw.v1=$got, but production runs it with HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$want_stash and HUB_CAMPAIGN_RULES_POLICY_ENABLED=$want_rules"
 	ok "$leg /api/meta: party_stash.self_service_withdraw.v1 $( [ "$want" = true ] && printf advertised || printf 'not advertised') (stash switch $want_stash, rules switch $want_rules, as in production)"
+}
+# /api/meta advertises character.dm_typed_actions.v1 exactly when the running BFF has HUB_DM_TYPED_ACTIONS_ENABLED
+# on (server/src/app.js); releases without the feature never advertise it.
+assert_dm_typed_actions () {
+	local leg="$1" want="$2" out="$DIR/tmp/meta.json" code got
+	code="$(edge_curl -o "$out" -w '%{http_code}' "$(edge_url /api/meta)")"
+	[ "$code" = "200" ] || die "$leg /api/meta returned $code"
+	got="$(python3 -c 'import json, sys
+caps = json.load(open(sys.argv[1])).get("capabilities") or []
+print("true" if "character.dm_typed_actions.v1" in caps else "false")' "$out")" || die "$leg /api/meta is not JSON"
+	rm -f "$out"
+	[ "$got" = "$want" ] \
+		|| die "$leg advertises character.dm_typed_actions.v1=$got, but production runs it with HUB_DM_TYPED_ACTIONS_ENABLED=$want"
+	ok "$leg /api/meta: character.dm_typed_actions.v1 $( [ "$want" = true ] && printf advertised || printf 'not advertised') (switch $want, as in production)"
 }
 assert_static () {
 	local code
@@ -806,7 +840,7 @@ PY
 # Fallback C's switches exactly as release.sh's qualified-fallback recovery runs them
 # (apply_qualified_fallback_switches): what C's own compose.hub.yml passes through from .env.hub, and on only when
 # C was qualified with that switch on. The stash switch needs the rules-policy switch. DM typed actions are
-# always off on a fallback (callers append HUB_DM_TYPED_ACTIONS_ENABLED=false).
+# always off on a fallback, whatever .env.hub says (callers pass false to write_bff_env).
 fallback_switches () {
 	local rp sw
 	rp="$(rules_policy_for "$FB_SHA")" \
@@ -839,7 +873,7 @@ preflight_fallback_rollback () {
 	fallback_switches
 	PRIOR_BFF_ID="$FB_BFF"; PRIOR_STATIC_ID="$FB_STATIC"; PRIOR_SHA="$FB_SHA"
 	PRIOR_PIN_SOURCE=qualified-fallback; PRIOR_KIND=qualified-fallback; PRIOR_PROTOCOL_VERSION=7
-	PRIOR_RULES_POLICY="$FB_RULES_POLICY"; PRIOR_STASH_WITHDRAW="$FB_STASH_WITHDRAW"
+	PRIOR_RULES_POLICY="$FB_RULES_POLICY"; PRIOR_STASH_WITHDRAW="$FB_STASH_WITHDRAW"; PRIOR_DM_TYPED_ACTIONS=false
 	if [ "$(image_id "$FB_BFF" || true)" = "$FB_BFF" ] && [ "$(image_id "$FB_STATIC" || true)" = "$FB_STATIC" ] \
 		&& [ "$(image_rev "$FB_BFF" || true)" = "$FB_SHA" ]; then
 		PRIOR_PRESENT=yes
@@ -1016,7 +1050,7 @@ phase_preflight () {
 	# Non-secret rollout fields (for the fallback qualification). Only these exact keys are read.
 	for k in HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS HUB_AUTH_PROVIDERS \
 		HUB_AUTH_EMERGENCY_DISABLED_PROVIDERS HUB_IDENTITY_RETENTION_REQUIRED_PROVIDERS HUB_CAMPAIGN_RULES_POLICY_ENABLED \
-		HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED; do
+		HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED HUB_DM_TYPED_ACTIONS_ENABLED; do
 		printf '  env  %s=%s\n' "$k" "$(env_get "$HUB_ENV_FILE" "$k" 2>/dev/null || printf '<unset>')"
 	done
 	[ -n "$RELEASE_ID" ] || RELEASE_ID="$(find_release_dir)"
@@ -1110,6 +1144,12 @@ phase_preflight () {
 			PRIOR_STASH_WITHDRAW=""
 			warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
 		fi
+		if PRIOR_DM_TYPED_ACTIONS="$(dm_typed_actions_for "$PRIOR_SHA")"; then
+			ok "$PRIOR_LABEL rollback leg: HUB_DM_TYPED_ACTIONS_ENABLED=$PRIOR_DM_TYPED_ACTIONS (as its compose.hub.yml runs it)"
+		else
+			PRIOR_DM_TYPED_ACTIONS=""
+			warn "cannot read compose.hub.yml of $PRIOR_LABEL $PRIOR_SHA in $HUB_ROOT (git fetch origin first); the rollback leg will stop and report"
+		fi
 	fi
 	# Each BFF leg runs with the rules-policy switch its own release's Compose file would give it in production.
 	DRILL_RULES_POLICY="$(rules_policy_for "$DRILL_SOURCE_SHA")" \
@@ -1119,6 +1159,10 @@ phase_preflight () {
 	DRILL_STASH_WITHDRAW="$(stash_withdraw_for "$DRILL_SOURCE_SHA")" \
 		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
 	ok "$RELEASE_LABEL BFF legs: HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=$DRILL_STASH_WITHDRAW (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
+	# And DM typed actions (character.dm_typed_actions.v1): on only when this release's Compose file interpolates it.
+	DRILL_DM_TYPED_ACTIONS="$(dm_typed_actions_for "$DRILL_SOURCE_SHA")" \
+		|| die "cannot read compose.hub.yml of $DRILL_SOURCE_SHA in $HUB_ROOT"
+	ok "$RELEASE_LABEL BFF legs: HUB_DM_TYPED_ACTIONS_ENABLED=$DRILL_DM_TYPED_ACTIONS (as its compose.hub.yml runs it with $HUB_ENV_FILE)"
 
 	# Production DB container and private network (discovered, never hard-coded).
 	local dbs; dbs="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
@@ -1209,6 +1253,7 @@ PY
 	save_var PRIOR_KIND "$PRIOR_KIND"; save_var PRIOR_PROTOCOL_VERSION "$PRIOR_PROTOCOL_VERSION"
 	save_var DRILL_RULES_POLICY "$DRILL_RULES_POLICY"; save_var PRIOR_RULES_POLICY "$PRIOR_RULES_POLICY"
 	save_var DRILL_STASH_WITHDRAW "$DRILL_STASH_WITHDRAW"; save_var PRIOR_STASH_WITHDRAW "$PRIOR_STASH_WITHDRAW"
+	save_var DRILL_DM_TYPED_ACTIONS "$DRILL_DM_TYPED_ACTIONS"; save_var PRIOR_DM_TYPED_ACTIONS "$PRIOR_DM_TYPED_ACTIONS"
 	save_var PG_IMAGE "$pg_image"; save_var PG_VER "$pg_ver"
 	save_var PROD_DB "$prod_db"; save_var PROD_NETWORK "$prod_net"
 	save_var MIGRATE_IMAGE "${ids[0]}"; save_var GRANT_IMAGE "${ids[1]}"; save_var BFF_IMAGE "${ids[2]}"
@@ -1376,7 +1421,7 @@ phase_validate () {
 	start_static "$STATIC_IMAGE"
 	start_edge; save_var EDGE_IP "$EDGE_IP"
 	write_bff_env "$DIR/bff.env" "$(prod_env HUB_INVITE_ACCOUNT_ADMISSION_ENABLED false)" "${DRILL_RULES_POLICY:-}" \
-		"${DRILL_STASH_WITHDRAW:-}"
+		"${DRILL_STASH_WITHDRAW:-}" "${DRILL_DM_TYPED_ACTIONS:-}"
 	start_bff "$BFF_IMAGE" "$DIR/bff.env"
 	wait_ready "exact $RELEASE_LABEL BFF"
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$BFF_IMAGE" ] || die "drill BFF is not the exact $RELEASE_LABEL image"
@@ -1387,6 +1432,7 @@ phase_validate () {
 	assert_test_auth_off
 	assert_rules_policy "exact $RELEASE_LABEL BFF" "$DRILL_RULES_POLICY"
 	assert_stash_withdraw "exact $RELEASE_LABEL BFF" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"
+	assert_dm_typed_actions "exact $RELEASE_LABEL BFF" "$DRILL_DM_TYPED_ACTIONS"
 	assert_static
 	save_var EDGE_IMAGE_ID "$(image_id "$EDGE_IMAGE")"
 	mark validate ok
@@ -1504,6 +1550,15 @@ phase_rollback () {
 		*) mark rollback unknown-prior-stash-withdraw
 			die "preflight could not determine how production runs $PRIOR_LABEL's HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED (its compose.hub.yml was unreadable). Do not guess: report this to the coordinator." ;;
 	esac
+	case "${PRIOR_DM_TYPED_ACTIONS:-}" in
+		true|false) ;;
+		*) mark rollback unknown-prior-dm-typed-actions
+			die "preflight could not determine how production runs $PRIOR_LABEL's HUB_DM_TYPED_ACTIONS_ENABLED (its compose.hub.yml was unreadable). Do not guess: report this to the coordinator." ;;
+	esac
+	if [ "${PRIOR_KIND:-}" = qualified-fallback ] && [ "$PRIOR_DM_TYPED_ACTIONS" != false ]; then
+		mark rollback unknown-prior-dm-typed-actions
+		die "qualified fallback $PRIOR_LABEL was never qualified with DM typed actions, but the drill recorded HUB_DM_TYPED_ACTIONS_ENABLED=$PRIOR_DM_TYPED_ACTIONS for it. Do not guess: start a new drill from preflight."
+	fi
 	[ "$(docker inspect --format '{{.Image}}' "$BFF_CT")" = "$(image_id "$TEST_IMAGE")" ] || die "the test BFF from 'harness' is not running"
 
 	# Probe data written through the test harness, readable afterwards with the same signed sessions.
@@ -1531,10 +1586,10 @@ phase_rollback () {
 	# Previous release: admission forced off (rollback.md), the rules-policy switch as its own Compose file runs it
 	# (the .env.hub value for r14 and later, so r15; off for r13 and older), the self-service stash withdraw switch
 	# likewise (the .env.hub value for r16 and later; off for r15.2 and older), same drill secrets, same restored DB.
+	# DM typed actions likewise (on only for a release whose Compose file interpolates them, r19 and later).
 	# A qualified-fallback leg (C) starts as release.sh recovers to it: switches from C's own contract (preflight)
-	# and DM typed actions pinned off (C was never qualified with them).
-	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW"
-	if [ "${PRIOR_KIND:-}" = qualified-fallback ]; then printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\n' >>"$DIR/bff-prior.env"; fi
+	# and DM typed actions pinned off (C was never qualified with them), whatever .env.hub says.
+	write_bff_env "$DIR/bff-prior.env" false "$PRIOR_RULES_POLICY" "$PRIOR_STASH_WITHDRAW" "$PRIOR_DM_TYPED_ACTIONS"
 	start_static "$PRIOR_STATIC_ID"
 	start_bff "$PRIOR_BFF_ID" "$DIR/bff-prior.env"
 	wait_ready "prior $PRIOR_LABEL BFF"
@@ -1543,6 +1598,7 @@ phase_rollback () {
 	assert_test_auth_off
 	assert_rules_policy "prior $PRIOR_LABEL BFF" "$PRIOR_RULES_POLICY"
 	assert_stash_withdraw "prior $PRIOR_LABEL BFF" "$PRIOR_STASH_WITHDRAW" "$PRIOR_RULES_POLICY"
+	assert_dm_typed_actions "prior $PRIOR_LABEL BFF" "$PRIOR_DM_TYPED_ACTIONS"
 	assert_static
 	probe_reads "$PRIOR_LABEL"
 	local ledger; ledger="$(psql_db -c "SELECT max(version) FROM hub.schema_migrations")"
@@ -1558,6 +1614,7 @@ phase_rollback () {
 	assert_test_auth_off
 	assert_rules_policy "exact $RELEASE_LABEL BFF (return)" "$DRILL_RULES_POLICY"
 	assert_stash_withdraw "exact $RELEASE_LABEL BFF (return)" "$DRILL_STASH_WITHDRAW" "$DRILL_RULES_POLICY"
+	assert_dm_typed_actions "exact $RELEASE_LABEL BFF (return)" "$DRILL_DM_TYPED_ACTIONS"
 	assert_static
 	probe_reads "$RELEASE_LABEL"
 	save_var EXACT_RELEASE_RETURNED_AT "$(iso_ms)"
@@ -1851,8 +1908,7 @@ phase_fwd_prove () {
 	# C exactly as release.sh's qualified-fallback recovery starts it: admission off, contract-derived switches,
 	# DM typed actions off.
 	start_edge
-	write_bff_env "$DIR/bff-fwd.env" false "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW"
-	printf 'HUB_DM_TYPED_ACTIONS_ENABLED=false\n' >>"$DIR/bff-fwd.env"
+	write_bff_env "$DIR/bff-fwd.env" false "$FB_RULES_POLICY" "$FB_STASH_WITHDRAW" false
 	start_static "$FB_STATIC"
 	start_bff "$FB_BFF" "$DIR/bff-fwd.env"
 	wait_ready "qualified fallback $FB_TAG BFF"
@@ -1861,6 +1917,7 @@ phase_fwd_prove () {
 	assert_test_auth_off
 	assert_rules_policy "fallback $FB_TAG BFF" "$FB_RULES_POLICY"
 	assert_stash_withdraw "fallback $FB_TAG BFF" "$FB_STASH_WITHDRAW" "$FB_RULES_POLICY"
+	assert_dm_typed_actions "fallback $FB_TAG BFF" false
 	assert_static
 	local out="$DIR/tmp/meta.json" code protocol
 	code="$(edge_curl -o "$out" -w '%{http_code}' "$(edge_url /api/meta)")"

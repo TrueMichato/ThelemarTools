@@ -201,25 +201,31 @@ pin_qualified_fallback_stash_withdraw_off () {
 	export HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=false
 }
 
-# r18 never qualified the DM typed-actions capability (character.dm_typed_actions.v1); it is enabled in r19. The
-# candidate's compose.hub.yml hard-pins HUB_DM_TYPED_ACTIONS_ENABLED to "false", and preflight refuses any ambient
-# value or any .env.hub value other than absent or exactly false so an operator's attempt fails loudly.
+# The DM typed-actions capability (character.dm_typed_actions.v1) is operated from the reviewed .env.hub alone, like
+# the other capability switches: compose.hub.yml passes HUB_DM_TYPED_ACTIONS_ENABLED through with a false default,
+# preflight refuses any value from the invoking shell (it would override .env.hub interpolation), and the .env.hub
+# value must be absent, exactly true or exactly false so a typo fails loudly instead of silently running it off.
 assert_no_dm_typed_actions_ambient_override () {
 	if [[ "${HUB_DM_TYPED_ACTIONS_ENABLED+set}" == "set" ]]; then
-		fail "HUB_DM_TYPED_ACTIONS_ENABLED must not come from the invoking environment; r18 runs with DM typed actions off (enabled in r19)"
+		fail "HUB_DM_TYPED_ACTIONS_ENABLED must be configured only in .env.hub, not the invoking environment"
 	fi
 }
 
-assert_dm_typed_actions_disabled_config () {
+assert_dm_typed_actions_config () {
 	local value status=0
 	value="$(env_value HUB_DM_TYPED_ACTIONS_ENABLED 2>/dev/null)" || status=$?
-	if (( status == 2 )) || [[ "$status" == "0" && "$value" == "false" ]]; then
+	if (( status == 2 )); then
 		return 0
 	fi
-	fail "HUB_DM_TYPED_ACTIONS_ENABLED must be absent or exactly false in .env.hub: r18 and every qualified fallback run without character.dm_typed_actions.v1, which is enabled in r19"
+	(( status == 0 )) || fail "cannot read HUB_DM_TYPED_ACTIONS_ENABLED from .env.hub"
+	if [[ "$value" == "true" || "$value" == "false" ]]; then
+		return 0
+	fi
+	fail "HUB_DM_TYPED_ACTIONS_ENABLED in .env.hub must be absent, exactly true or exactly false (character.dm_typed_actions.v1); refusing to guess what another spelling means"
 }
 
-# Neither qualified fallback was qualified with DM typed actions, so every fallback start pins the switch off.
+# Neither qualified fallback was qualified with DM typed actions, so every fallback start pins the switch off even
+# when .env.hub enables it for the release.
 pin_qualified_fallback_dm_typed_actions_off () {
 	export HUB_DM_TYPED_ACTIONS_ENABLED=false
 }
@@ -228,7 +234,7 @@ pin_qualified_fallback_dm_typed_actions_off () {
 # preflight) AND the bound fallback was qualified with it on; stash self-service also requires the rules policy.
 # The binding is the helper's recovery-manifest or recovery-state output. Protocol 6 (fallback B) and a missing,
 # unparsable or malformed qualified_switches block start the fallback with both off; the environment alone never
-# turns a switch on.
+# turns a switch on. DM typed actions are always pinned off here, whatever .env.hub says.
 apply_qualified_fallback_switches () {
 	local binding="$1"
 	local protocol switches env_rules env_stash decision=""
@@ -1811,7 +1817,7 @@ phase_preflight () {
 	mode="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || stat -f '%Lp' "$ENV_FILE")"
 	(( (8#$mode & 077) == 0 )) || fail ".env.hub must not be group/world accessible"
 	assert_account_entitlement_config
-	assert_dm_typed_actions_disabled_config
+	assert_dm_typed_actions_config
 
 	local required
 	for required in \
