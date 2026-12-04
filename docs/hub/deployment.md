@@ -286,6 +286,6 @@ Phase 6F exports the already-scanned x86 production image as `hub-bff-image.tar`
 source/lockfile SHAs, versions, and SBOMs in `hub-ci-provenance.json`. The ARM Oracle path instead builds from
 the verified release tag as recorded by ADR 0008/0010; annotated release `hub-staging-2026-09-10-r7` at
 `77d955c053dcdfe949235620db93f7eba477af34` was the first baseline promoted this way, and
-`hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` is currently deployed. The archive SHA-256 is not labeled as an
+`hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` is currently deployed (2026-12-04). The archive SHA-256 is not labeled as an
 OCI digest. CI loads the x86 archive, derives the test-auth layer from it, and separately requires the
 unmodified image's production entry point to become healthy. See [CI and provenance](ci-and-provenance.md).

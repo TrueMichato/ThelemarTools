@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"defaultTarget": "hub-staging-2026-11-29-r15.2",
+	"defaultTarget": "hub-staging-2026-11-30-r18",
 	"legacyTarget": "hub-staging-2026-10-12-r11f",
 	"targets": [
 		{
@@ -73,6 +73,26 @@
 				"releaseSourceSha": "0978db25405fc26512ec5b785cd6a5bd5e5a5e61",
 				"bffImageId": "sha256:514dba581a3b248ddab07d34a4eaacc847b6909fccee0eed0a67316e1f0b4880",
 				"staticImageId": "sha256:223bfc5d752517c74441fa94a8fc8d258871d4a0e753695500265793c06a11c2"
+			}
+		},
+		{
+			"releaseTag": "hub-staging-2026-11-30-r18",
+			"label": "r18",
+			"releaseSourceSha": "eaa97da2a52a56b4a2fdc1272557780263220ee0",
+			"protocolVersion": 7,
+			"requiredMigrationVersion": "0016",
+			"appliedMigrationVersions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016"],
+			"migrationLedgerSha256": "8dfeb6c9137561d82cda3e0a263be1ae04e8be9d4b0082c4872e72b001b91ba6",
+			"bffImageId": "sha256:3474715b6017abfd846f8ad875f68205dd013af373a56b71421ca8aa4844802c",
+			"staticImageId": "sha256:5fdf16a9df33379a183affa2b5cf615a175c9d034aa943c567ae2464585bc652",
+			"rollbackFallback": {
+				"kind": "qualified-fallback",
+				"releaseTag": "hub-fallback-2026-11-30",
+				"label": "C",
+				"releaseSourceSha": "7d690301b6ce66eada8c3930ed6cbc13dadadd69",
+				"protocolVersion": 7,
+				"bffImageId": "sha256:6cc9e87d80e1d4ff7e74c46428e667e3cd5dc4df992a350a78dca37468ac3c00",
+				"staticImageId": "sha256:5288005fefc111d54efb8fc0ea798ec75023321463fd918e87905257e197ef23"
 			}
 		}
 	]

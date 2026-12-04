@@ -1,6 +1,6 @@
 # Campaign Hub migration guide
 
-> **Status:** Deployed/applied schema remains migration 0014; source includes proposed, unapplied migrations 0015 and 0016
+> **Status:** Deployed/applied schema is migrations 0001-0016 since the r18 release (2026-12-04); 0015 and 0016 are not previous-app compatible, so no protocol-6 application may run against them
 > **Last verified:** 2026-11-27 (source records only; no database application)
 > **Owner:** Campaign Hub maintainers
 
@@ -126,7 +126,8 @@ Current migrations:
   volatile per-row UUID default may rewrite/lock `hub.memberships`; assess populated-table duration and the
   maintenance window before application. It adds no identity ledger, campaign event, outbox, or provider-facing
   data. The source migration is not applied or operator-approved; its previous-app compatibility classification
-  is **PROPOSED** and must be independently verified before any release or application.
+  is **PROPOSED** and must be independently verified before any release or application. (Superseded
+  2026-12-04: the r18 forward-fix release applied it as `previousAppCompatible: false`.)
 - 0016 named-modifier semantic operations. It relaxes the v1-only operation-version constraint only for applied,
   direct, closed `named_modifier.add/update/remove` v2 records with supported modifier types and closed argument
   shapes. It keeps all v1 records and peer/source-cost/multi-target forms intact. The new constraint is `NOT
@@ -190,8 +191,8 @@ A2's immutable migration 0010 (`0010_source_cost_binding_identity.sql`) precedes
 `0011_multi_target_semantic_operations.sql`; A3's bounded participant recovery adds
 `0012_multi_target_participant_recovery.sql`, followed by validator repair
 `0013_multi_target_source_owned_lifecycle.sql`. The event-reference lookup repair follows as
-`0014_semantic_event_reference_indexes.sql`. Migrations 0015 and 0016 are newer source-only proposals, not
-evidence that any database has applied them.
+`0014_semantic_event_reference_indexes.sql`. Migrations 0015 and 0016 followed; the r18 release applied both to
+production on 2026-12-04.
 The policy phase is `expand` and `previousAppCompatible: true` describes only schema-before-use: a true pre-0011
 binary is operationally compatible only while the singleton `hub.semantic_multi_target_usage` marker is absent
 and normalized history counts remain zero. The first

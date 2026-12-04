@@ -1,21 +1,28 @@
 # Runbook: Oracle host operations for the Campaign Hub
 
-> **Status:** r15.2 deployed (2026-11-29); V1-G1 operations complete
+> **Status:** r18 deployed (2026-12-04); V1-G1 operations complete
 > **Last drilled:** isolated restore 2026-12-04 (next due by 2027-01-08); V1-G1 operations 2026-09-13
-> **Last reviewed:** 2026-11-29
+> **Last reviewed:** 2026-12-04
 > **Owner:** Campaign Hub operator
 
 This procedure adds scheduled maintenance, encrypted backups, off-machine copies, and five-minute health
 checks without stopping or resizing the Oracle instance. The host is now dedicated to the Campaign Hub after
 Foundry was intentionally decommissioned.
 
-The current deployment is annotated tag `hub-staging-2026-11-29-r15.2` (tag object
-`19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006` (protocol 6,
-migrations through `0014`), with `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61`
-preserved as its previous release, as recorded by the credited restore drill below. The earlier r13
-(`f5ea711ab`) was promoted 2026-11-27 06:19Z; r14 and r15.1 were tagged but never deployed.
+The current deployment is annotated tag `hub-staging-2026-11-30-r18` (tag object
+`874003fc5fd898f701eb9745c807fb3ca18d3151`) at `eaa97da2a52a56b4a2fdc1272557780263220ee0` (protocol 7,
+migrations through `0016`), deployed 2026-12-04 through the two-hop
+[r18 release-engine transition](deploy-promote.md#r18-release-engine-transition) (evidence
+`20261204T110513Z-hub-maintenance-2026-12-04-r18-404724`, then
+`20261204T111149Z-hub-staging-2026-11-30-r18-411965`). Fallback C (`hub-fallback-2026-11-30`) is the active
+qualified fallback and rollback target. The previous release, `hub-staging-2026-11-29-r15.2` at
+`d60b1a9a03d71c47306c06934e8e9d501ea92006` (protocol 6), and every other protocol-6 binary must never be restarted
+against schema `0015` or later. The earlier r13 (`f5ea711ab`) was promoted 2026-11-27 06:19Z; r14 and r15.1 were
+tagged but never deployed.
 The latest isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s, RPO
-28,391 s), which also completed the pre-deploy DRILL-REPIN r18 forward-copy leg; `monitor-host.sh` (also run by
+28,391 s), which also completed the pre-deploy DRILL-REPIN r18 forward-copy leg. The next drill uses the r18
+target with the fallback C rollback leg; its registry entry is pinned in the repository, and the host pin checkout
+update and recovery-driver rebuild are pending. `monitor-host.sh` (also run by
 `release.sh`) fails when restore-drill age exceeds 35 days, so schedule the next drill before 2027-01-08, or
 earlier after a material recovery-path change such as a new migration.
 

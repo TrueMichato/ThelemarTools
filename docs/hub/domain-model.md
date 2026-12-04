@@ -4,8 +4,8 @@
 > **Last verified:** 2026-10-15 (source only; migrations 0015-0016 unapplied)
 > **Owner:** Campaign Hub maintainers
 
-The authoritative schema is `server/migrations/0001_hub_core.sql` plus immutable migrations through 0014 (deployed)
-and the proposed, unapplied source migrations 0015 and 0016; the currently verified runtime schema remains
+The authoritative schema is `server/migrations/0001_hub_core.sql` plus immutable migrations through 0016 (0015 and
+0016 applied by the r18 release on 2026-12-04); the currently verified runtime schema remains
 separately determined by its migration ledger. The PostgreSQL authority is
 `server/src/postgres-hub-store.js`; `MemoryHubStore` is a deterministic test double, not a production
 security boundary.

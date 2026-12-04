@@ -10,6 +10,8 @@ const scriptPath = path.join(repoRoot, "deploy/hub/restore-drill.sh");
 const script = fs.readFileSync(scriptPath, "utf8");
 const lines = script.split("\n");
 const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, "server/src/restore-drill-targets.json"), "utf8"));
+const R18 = "hub-staging-2026-11-30-r18";
+const FALLBACK_C = "hub-fallback-2026-11-30";
 const R15_2 = "hub-staging-2026-11-29-r15.2";
 const R15_1 = "hub-staging-2026-11-29-r15.1";
 const R15 = "hub-staging-2026-11-28-r15";
@@ -240,10 +242,40 @@ describe("Campaign Hub restore-drill operator script", () => {
 			expect(hm).toBeLessThan(to);
 		}
 	});
-	it("defaults to the reviewed r15.2 registry target with its exact image pins and preserved r15 rollback images", () => {
-		expect(registry.defaultTarget).toBe(R15_2);
-		expect(runScript([]).stdout).toContain(R15_2);
+	it("defaults to the reviewed r18 registry target with its exact image pins and the qualified fallback C rollback leg", () => {
+		expect(registry.defaultTarget).toBe(R18);
+		expect(runScript([]).stdout).toContain("default: the registry's defaultTarget");
 		const target = runScript(["target"]);
+		expect(target.stderr).toBe("");
+		expect(target.status).toBe(0);
+		expect(target.stdout).toContain(`restore drill target ${R18} (r18)`);
+		expect(target.stdout).toContain("source eaa97da2a52a56b4a2fdc1272557780263220ee0, protocol 7, migrations 0001..0016");
+		expect(target.stdout).toContain(`ok   migration ledger sha256 ${drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256}`);
+		expect(target.stdout).toContain("ok   BFF image sha256:3474715b6017abfd846f8ad875f68205dd013af373a56b71421ca8aa4844802c; static image sha256:5fdf16a9df33379a183affa2b5cf615a175c9d034aa943c567ae2464585bc652");
+		expect(target.stdout).toContain(`ok   rollback fallback ${FALLBACK_C} (7d690301b6ce66eada8c3930ed6cbc13dadadd69, protocol 7, qualified fallback): BFF sha256:6cc9e87d80e1d4ff7e74c46428e667e3cd5dc4df992a350a78dca37468ac3c00, static sha256:5288005fefc111d54efb8fc0ea798ec75023321463fd918e87905257e197ef23`);
+		expect(target.stdout).not.toContain("previous release");
+		expect(target.stdout).toContain("ok   every pin the drill and finalizer require is reviewed");
+		expect(target.isDockerCalled).toBe(false);
+		expect(target.homeEntries).toEqual([]);
+
+		// An environment value may only restate a reviewed pin, never replace it.
+		const contradicted = runScript(["preflight"], {EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		expect(contradicted.status).toBe(1);
+		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
+		expect(contradicted.isDockerCalled).toBe(false);
+		expect(contradicted.homeEntries).toEqual([]);
+		// Neither may an override name the protocol-6 0014 schema of the previous default for an r18 drill.
+		for (const [name, value] of [["PROTOCOL_VERSION", "6"], ["EXPECTED_MIGRATION", "0014"]]) {
+			const stale = runScript(["preflight"], {[name]: value});
+			expect(stale.status).toBe(1);
+			expect(stale.stderr).toContain(`${name}='${value}' differs from the reviewed ${R18} value`);
+			expect(stale.isDockerCalled).toBe(false);
+			expect(stale.homeEntries).toEqual([]);
+		}
+	});
+
+	it("keeps the previous default r15.2 target selectable with its exact image pins and preserved r15 rollback images", () => {
+		const target = runScript(["target"], {RESTORE_DRILL_TARGET: R15_2});
 		expect(target.status).toBe(0);
 		expect(target.stdout).toContain("source d60b1a9a03d71c47306c06934e8e9d501ea92006, protocol 6, migrations 0001..0014");
 		expect(target.stdout).toContain("ok   BFF image sha256:fcc6fd2461564bc2e7d2d755976425d1c621aedd61245707750787fa2e0430c7; static image sha256:cea3e19fd564d8505460202105802802e176f07c3bb2e043bba99085252569ad");
@@ -252,8 +284,7 @@ describe("Campaign Hub restore-drill operator script", () => {
 		expect(target.isDockerCalled).toBe(false);
 		expect(target.homeEntries).toEqual([]);
 
-		// An environment value may only restate a reviewed pin, never replace it.
-		const contradicted = runScript(["preflight"], {EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
+		const contradicted = runScript(["preflight"], {RESTORE_DRILL_TARGET: R15_2, EXPECTED_BFF_ID: `sha256:${"0".repeat(64)}`});
 		expect(contradicted.status).toBe(1);
 		expect(contradicted.stderr).toContain("EXPECTED_BFF_ID");
 		expect(contradicted.isDockerCalled).toBe(false);
@@ -315,19 +346,22 @@ describe("Campaign Hub restore-drill operator script", () => {
 	it("takes every pin from the registry instead of hard-coding release identities", () => {
 		for (const target of registry.targets) {
 			const pins = [target.releaseSourceSha, target.migrationLedgerSha256, target.bffImageId, target.staticImageId,
-				target.previousRelease?.releaseSourceSha, target.previousRelease?.bffImageId, target.previousRelease?.staticImageId];
+				target.previousRelease?.releaseSourceSha, target.previousRelease?.bffImageId, target.previousRelease?.staticImageId,
+				target.rollbackFallback?.releaseSourceSha, target.rollbackFallback?.bffImageId, target.rollbackFallback?.staticImageId];
 			for (const pin of pins.filter(Boolean)) expect(script).not.toContain(pin.replace(/^sha256:/, ""));
 		}
 		expect(script).not.toMatch(/sha256:[0-9a-f]{64}/);
 	});
 
 	it("refuses the 0009-only migration-window phases for a later archive before touching Docker", () => {
-		for (const args of [["mw-expose"], ["mw-close", "passed"]]) {
-			const result = runScript(args);
-			expect(result.status).toBe(1);
-			expect(result.stderr).toContain(`is only for a 0009 archive (the 0010-0014 migration-window measurement); ${R15_2} restores a 0014 archive`);
-			expect(result.isDockerCalled).toBe(false);
-			expect(result.homeEntries).toEqual([]);
+		for (const [extraEnv, tag, migration] of [[{}, R18, "0016"], [{RESTORE_DRILL_TARGET: R15_2}, R15_2, "0014"]]) {
+			for (const args of [["mw-expose"], ["mw-close", "passed"]]) {
+				const result = runScript(args, extraEnv);
+				expect(result.status).toBe(1);
+				expect(result.stderr).toContain(`is only for a 0009 archive (the 0010-0014 migration-window measurement); ${tag} restores a ${migration} archive`);
+				expect(result.isDockerCalled).toBe(false);
+				expect(result.homeEntries).toEqual([]);
+			}
 		}
 		expect(getFunctionBody("phase_mw_expose")).toMatch(/^\s*require_mw_archive mw-expose\n/);
 		expect(getFunctionBody("phase_mw_close")).toMatch(/^\s*require_mw_archive mw-close\n/);
@@ -925,6 +959,31 @@ function runFunctions (names, body, {env = {}, docker = "docker () { return 1; }
 describe("Campaign Hub restore-drill r18 forward-copy leg (DRILL-REPIN)", () => {
 	const credited = ["preflight=ok", "import=ok", "validate=ok", "baseline-before=ok", "harness=ok", "playwright=passed", "rollback=ok", "baseline-after=ok"];
 	const creditedVars = {EXPECTED_MIGRATION: "0014", PROTOCOL_VERSION: "6", DRILL_SOURCE_SHA: registry.targets.find(t => t.releaseTag === R15_2).releaseSourceSha};
+	// The forward-copy leg ran pre-deploy, while r15.2 was the registry defaultTarget. After the post-deploy r18 repin
+	// no registry target is both the default and a protocol-6 0014 copy, so the leg's own guards are exercised
+	// against a copy of the reviewed registry with the pre-repin default.
+	let preRepinDir;
+	let preRepin;
+	beforeAll(() => {
+		preRepinDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-restore-drill-pre-repin-"));
+		const file = path.join(preRepinDir, "restore-drill-targets.json");
+		fs.writeFileSync(file, JSON.stringify({...registry, defaultTarget: R15_2}));
+		preRepin = {RESTORE_DRILL_TARGETS_FILE: file};
+	});
+	afterAll(() => fs.rmSync(preRepinDir, {recursive: true, force: true}));
+
+	it("refuses the forward-copy leg on an r15.2 drill once the registry default is the deployed r18 target", () => {
+		const result = runDrillPhase(["fwd-migrate", "--r18-tag", R18_TAG], {vars: creditedVars, phases: credited});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(`fwd-migrate runs only on the credited drill of the registry defaultTarget (${R18}), not ${R15_2}`);
+		expect(result.dockerCalls).toEqual([]);
+		expect(result.drillFiles).not.toContain("schema-forwarded");
+		// An r18 drill is protocol 7 / 0016: it has no forward-copy leg either.
+		const r18 = runDrillPhase(["fwd-migrate", "--r18-tag", R18_TAG], {vars: {EXPECTED_MIGRATION: "0016", PROTOCOL_VERSION: "7", RESTORE_DRILL_TARGET: R18}, phases: credited});
+		expect(r18.status).toBe(1);
+		expect(r18.stderr).toContain("protocol-6 0014");
+		expect(r18.dockerCalls).toEqual([]);
+	});
 
 	it("reads the 0016 ledger constant from the validator source instead of hard-coding it", () => {
 		expect(drillTargets.SOURCE_0016_MIGRATION_LEDGER_SHA256).toMatch(/^[0-9a-f]{64}$/);
@@ -956,7 +1015,7 @@ describe("Campaign Hub restore-drill r18 forward-copy leg (DRILL-REPIN)", () => 
 			[{vars: creditedVars, phases: credited, extraFiles: {"schema-forwarded": "1700000000\n"}}, "schema-forwarded"],
 		];
 		for (const [options, message] of refused) {
-			const result = runDrillPhase(["fwd-migrate", "--r18-tag", R18_TAG], options);
+			const result = runDrillPhase(["fwd-migrate", "--r18-tag", R18_TAG], {...options, extraEnv: preRepin});
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain(message);
 			expect(result.dockerCalls).toEqual([]);

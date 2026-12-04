@@ -3,7 +3,7 @@
 #
 # Implements docs/hub/runbooks/backup-restore.md, rollback.md and oracle-operations.md section 5 for one
 # reviewed target in server/src/restore-drill-targets.json (default: the registry's defaultTarget,
-# hub-staging-2026-11-29-r15.2). It never writes production data: the `restore_drill` freshness row is
+# hub-staging-2026-11-30-r18). It never writes production data: the `restore_drill` freshness row is
 # recorded only by the separately approved record-restore-drill.sh (finalize-restore-drill.mjs
 # --record-operational; backup-restore.md).
 #

@@ -52,8 +52,19 @@ const SUPERSEDED_R14_SOURCE_SHA = "33059ad4bf031d910f9e758fc16f8f2e8a116bac";
 // r15.1 was tagged but never deployed (r15.2 superseded it) and must never be a drill target either.
 const UNDEPLOYED_R15_1_TAG = "hub-staging-2026-11-29-r15.1";
 const UNDEPLOYED_R15_1_SOURCE_SHA = "c2911260e6c672a61dc4a6037037044b4258cf06";
+// The deployed r18 (protocol 7, 0001-0016) as printed on the host by `restore-drill.sh print-target-entry`; its
+// rollback leg is the protocol-7 qualified fallback C, never a protocol-6 previous release.
+const R18_TAG = "hub-staging-2026-11-30-r18";
+const R18_SOURCE_SHA = "eaa97da2a52a56b4a2fdc1272557780263220ee0";
+const R18_BFF_IMAGE_ID = "sha256:3474715b6017abfd846f8ad875f68205dd013af373a56b71421ca8aa4844802c";
+const R18_STATIC_IMAGE_ID = "sha256:5fdf16a9df33379a183affa2b5cf615a175c9d034aa943c567ae2464585bc652";
+const FALLBACK_C_TAG = "hub-fallback-2026-11-30";
+const FALLBACK_C_SOURCE_SHA = "7d690301b6ce66eada8c3930ed6cbc13dadadd69";
+const FALLBACK_C_BFF_IMAGE_ID = "sha256:6cc9e87d80e1d4ff7e74c46428e667e3cd5dc4df992a350a78dca37468ac3c00";
+const FALLBACK_C_STATIC_IMAGE_ID = "sha256:5288005fefc111d54efb8fc0ea798ec75023321463fd918e87905257e197ef23";
 // r14 through r15.2 added no migrations: r13, r14b, r15 and r15.2 all apply exactly 0001-0014 with the same ledger.
 const MIGRATION_VERSIONS_0014 = Array.from({length: 14}, (_, index) => String(index + 1).padStart(4, "0"));
+const MIGRATION_VERSIONS_0016 = Array.from({length: 16}, (_, index) => String(index + 1).padStart(4, "0"));
 const R11F_MIGRATIONS = [
 	["0001", "0001_hub_core.sql", "52a76455ec4a6ecc9706a5c18f9b2ea53f8c3621f89ac0b7b95186e097c833f2"],
 	["0002", "0002_lifecycle_administration.sql", "6e9c57cbe25767d0e1eee3f3e8844dd08f834fca642f4e6e21627aaec8435f47"],
@@ -838,9 +849,11 @@ describe("Campaign Hub recovery evidence", () => {
 		}
 	});
 
-	it("resolves the pinned r15.2 default and r14b targets for a baseline and only then queries the database", () => {
+	it("resolves the pinned r18 default, r15.2 and r14b targets for a baseline and only then queries the database", () => {
 		for (const [target, args] of [
 			[null, []],
+			[R18_TAG, []],
+			[null, ["--target", R18_TAG]],
 			[R15_2_TAG, []],
 			[null, ["--target", R15_2_TAG]],
 			[R14B_TAG, []],
@@ -862,12 +875,37 @@ describe("Campaign Hub recovery evidence", () => {
 });
 
 describe("Campaign Hub restore drill target registry", () => {
-	it("defaults new drills to r15.2 (r15 preserved), keeps r14b and r13 selectable and legacy evidence pinned to r11f", () => {
-		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R15_2_TAG);
+	it("defaults new drills to r18 (fallback C rollback leg), keeps r15.2, r14b and r13 selectable and legacy evidence pinned to r11f", () => {
+		expect(DEFAULT_RESTORE_DRILL_TARGET).toBe(R18_TAG);
 		expect(LEGACY_RESTORE_DRILL_TARGET).toBe(R11F_TAG);
-		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG, R14B_TAG, R15_2_TAG]);
+		expect(getRestoreDrillTargetTags()).toEqual([R11F_TAG, R13_TAG, R14B_TAG, R15_2_TAG, R18_TAG]);
 		expect(getRestoreDrillTarget(R11F_TAG).migrationLedgerSha256).toBe(R11F_MIGRATION_LEDGER_SHA256);
-		// The reviewed host-captured r15.2 images and the r15 images release.sh preserved for its rollback.
+		// The host-printed r18 entry: exact deployed images, the 0001-0016 source ledger, and fallback C as its only
+		// rollback leg (never the protocol-6 r15.2 it replaced).
+		const r18 = requireRestoreDrillTargetPins(getRestoreDrillTarget(R18_TAG));
+		expect(r18).toEqual({
+			releaseTag: R18_TAG,
+			label: "r18",
+			releaseSourceSha: R18_SOURCE_SHA,
+			protocolVersion: 7,
+			requiredMigrationVersion: "0016",
+			appliedMigrationVersions: MIGRATION_VERSIONS_0016,
+			migrationLedgerSha256: SOURCE_0016_MIGRATION_LEDGER_SHA256,
+			bffImageId: R18_BFF_IMAGE_ID,
+			staticImageId: R18_STATIC_IMAGE_ID,
+			rollbackFallback: {
+				kind: "qualified-fallback",
+				releaseTag: FALLBACK_C_TAG,
+				label: "C",
+				releaseSourceSha: FALLBACK_C_SOURCE_SHA,
+				protocolVersion: 7,
+				bffImageId: FALLBACK_C_BFF_IMAGE_ID,
+				staticImageId: FALLBACK_C_STATIC_IMAGE_ID,
+			},
+		});
+		expect(r18).not.toHaveProperty("previousRelease");
+		expect(Object.isFrozen(r18.rollbackFallback)).toBe(true);
+		// The previous default r15.2 stays selectable with its host-captured images and preserved r15 rollback images.
 		expect(getRestoreDrillTarget(R15_2_TAG)).toMatchObject({
 			label: "r15.2",
 			releaseSourceSha: R15_2_SOURCE_SHA,
@@ -935,8 +973,9 @@ describe("Campaign Hub restore drill target registry", () => {
 			for (const tag of getRestoreDrillTargetTags()) {
 				const target = getRestoreDrillTarget(tag);
 				expect([tag, target.releaseSourceSha]).not.toEqual([tag, neverSha]);
-				expect([tag, target.previousRelease.releaseTag]).not.toEqual([tag, neverTag]);
-				expect([tag, target.previousRelease.releaseSourceSha]).not.toEqual([tag, neverSha]);
+				const rollbackLeg = target.previousRelease ?? target.rollbackFallback;
+				expect([tag, rollbackLeg.releaseTag]).not.toEqual([tag, neverTag]);
+				expect([tag, rollbackLeg.releaseSourceSha]).not.toEqual([tag, neverSha]);
 			}
 			expect(() => validateCompletedRestoreDrill({evidence: {...drill, releaseTag: neverTag}, now, registry}))
 				.toThrow(`Unknown restore drill target "${neverTag}"`);
@@ -984,6 +1023,7 @@ describe("Campaign Hub restore drill target registry", () => {
 		const migrations = getMigrationFiles({migrationsDir: path.join(repoRoot, "server/migrations")}).slice(0, 16);
 		expect(migrations.map(migration => migration.version)).toEqual(Array.from({length: 16}, (_, index) => String(index + 1).padStart(4, "0")));
 		expect(SOURCE_0016_MIGRATION_LEDGER_SHA256).toBe(getMigrationLedgerSha256(migrations));
+		expect(getRestoreDrillTarget(R18_TAG).migrationLedgerSha256).toBe(SOURCE_0016_MIGRATION_LEDGER_SHA256);
 	});
 
 	it("requires a protocol-7 / 0015+ target to roll back to a pinned qualified fallback, never a previous release", () => {

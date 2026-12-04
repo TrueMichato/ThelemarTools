@@ -189,7 +189,8 @@ The switch is global for the deployment, but it enables nothing by itself. Each 
 
 r15 and r15.2 BFFs read the variable, but their `compose.hub.yml` does not pass it through. Production therefore
 ran with it off whatever `.env.hub` said. Starting with r16, `compose.hub.yml` passes it to the BFF with a default
-of `false`, so deploying r16 alone changes nothing. Whether it is on is host state. Verify it on the host; do not
+of `false`, so deploying r16 alone changes nothing; r16 shipped inside r18, deployed 2026-12-04 with the switch
+off. Whether it is on is host state. Verify it on the host; do not
 infer it from merged source, the deployed tag, or this document.
 
 **Rollback fence: read this before enabling.** Once the switch is on, the first DM who turns *Self-service stash
@@ -238,8 +239,11 @@ self-service for one campaign only, its DM turns the rule Off and publishes agai
 
 Rollback and recovery:
 
-- **Rollback to r15.2, r15 or older.** Those releases' `compose.hub.yml` does not pass the switch, so the
-  rolled-back BFF runs with it off whatever `.env.hub` says. r15 and r15.2 still read catalog-2 rules versions.
+- **Rollback to r15.2, r15 or older.** Not available since r18 applied `0015` (2026-12-04): no protocol-6
+  release may run against schema `0015` or later, and r18's rollback target is fallback C (see
+  [rollback](runbooks/rollback.md#r18-recovery-decision-forward-fix-only)). Before then, those releases'
+  `compose.hub.yml` did not pass the switch, so a rolled-back BFF ran with it off whatever `.env.hub` said, and
+  r15 and r15.2 still read catalog-2 rules versions.
 - **Rollback to B, r14 or r14b.** Blocked by the catalog-2 fence above once any campaign has opted in. Run the
   [pre-rollback data-history fence](runbooks/rollback.md#pre-rollback-data-history-fence-r15-to-fallback-b-or-r14).
 - **Qualified fallback B.** B predates ADR 0021 and does not read the variable. `release.sh` still pins

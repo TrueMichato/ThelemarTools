@@ -1,7 +1,7 @@
 # Campaign Hub staging plan
 
-> **Status:** r15.2 deployed (protocol 6, schema `0014`); multi-target operations enrolled for one campaign; physical retest of the r13-onward healing fixes open; private launch **NO-GO**
-> **Last reviewed:** 2026-11-29
+> **Status:** r18 deployed 2026-12-04 (protocol 7, schema `0016`, fallback C active); multi-target operations enrolled for one campaign; physical retest of the r13-onward healing fixes open; private launch **NO-GO**
+> **Last reviewed:** 2026-12-04
 > **Owner:** Campaign Hub maintainers
 
 The [prioritized game-day backlog](game-day-backlog.md) records the 2026-09-28 r10 findings, focused
@@ -44,7 +44,12 @@ a rules-replay authority fix. `hub-staging-2026-11-29-r15.1` was tagged but neve
 `hub-staging-2026-11-29-r15.2` (tag object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at
 `d60b1a9a03d71c47306c06934e8e9d501ea92006` carries r15.1's browser fixes, a finalize deadlock fix and E2E/test
 flake fixes, with no protocol or migration change; the credited 2026-11-29 restore drill records it as deployed
-with r15 preserved as the previous release. The GD-FIND-016 fixes have no physical retest yet.
+with r15 preserved as the previous release. Annotated `hub-staging-2026-11-30-r18` (tag object
+`874003fc5fd898f701eb9745c807fb3ca18d3151`) at `eaa97da2a52a56b4a2fdc1272557780263220ee0`, carrying the r16 and
+r17 work, was deployed on 2026-12-04 through the two-hop
+[release-engine transition](runbooks/deploy-promote.md#r18-release-engine-transition); it applied migrations
+`0015` and `0016` (protocol 7), so r15.2 and every other protocol-6 release must never be restarted against that
+schema. The GD-FIND-016 fixes have no physical retest yet.
 
 ## Objectives
 
@@ -58,9 +63,11 @@ environment and must not use copied production characters.
 - The host is Hub-only. Foundry was intentionally decommissioned and port 30000 is not a release prerequisite.
 - Caddy terminates public HTTPS and keeps the static site, API, OAuth, and WebSocket routes on one origin.
 - GitHub OAuth, PostgreSQL, campaign creation, and the basic deployment smoke checks pass.
-- The deployed source is annotated `hub-staging-2026-11-29-r15.2` at
-  `d60b1a9a03d71c47306c06934e8e9d501ea92006` (previous release `hub-staging-2026-11-28-r15`, per the credited
-  2026-11-29 restore drill), with protocol 6 and migrations through `0014`. Multi-target operations are enrolled only for
+- The deployed source is annotated `hub-staging-2026-11-30-r18` at
+  `eaa97da2a52a56b4a2fdc1272557780263220ee0` (deployed 2026-12-04; evidence
+  `20261204T111149Z-hub-staging-2026-11-30-r18-411965`), with protocol 7 and migrations through `0016`. Fallback C
+  (`hub-fallback-2026-11-30`) is the active qualified fallback; r15.2 is the previous protocol-6 release and must
+  never be restarted against schema `0015` or later. Multi-target operations are enrolled only for
   campaign `0c149cf8…`. Phase 6G is complete. Recheck live identity/capability before the next scenario or
   promotion.
 - The latest isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s, RPO

@@ -1,6 +1,6 @@
 # ADR 0022: member-consented provider-label disclosure
 
-Status: Accepted product/privacy boundary; source independently reviewed and locally integrated (merged onto the r13 line locally, 2026-11-27); migration 0015 proposed and unapplied; publication, compatibility and delivery pending
+Status: Accepted product/privacy boundary; source independently reviewed and locally integrated (merged onto the r13 line locally, 2026-11-27); delivered in `hub-staging-2026-11-30-r18`, deployed 2026-12-04, which applied migration 0015; real-provider/device acceptance pending
 - **Date:** 2026-10-15
 - **Owner:** Campaign Hub maintainers
 

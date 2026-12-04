@@ -5,16 +5,18 @@ Signed-out character sheets, homebrew, and DM screens remain supported and do no
 
 > **Implementation:** Wave A protocol-6/schema-0014 gameplay and the 2026-11-26 play-test fixes are
 > released; inventory Wave B has started with shared status/recovery wording.
-> **Deployment:** annotated `hub-staging-2026-11-29-r15.2` (tag object
-> `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with
-> `hub-staging-2026-11-28-r15` preserved as its previous release, per the credited 2026-11-29 restore drill;
-> protocol 6, migrations through `0014`. Multi-target operations are enrolled for one campaign (`0c149cf8…`) only;
-> private launch remains **NO-GO**. See [current deployment](roadmap.md#current-baseline).
-> **Integration branch (not deployed):** GD-FIND-010 disease markers, ADR 0022 provider-label consent
-> (migration `0015`, `previousAppCompatible: false`) and the source-only witnessed E recovery tooling are merged
-> on the r18 integration line only, together with ADR 0023 named modifiers (protocol 7, migration `0016`); they
-> are tagged as `hub-staging-2026-11-30-r18` (CI run `46475354564` green) but not deployed.
-> **Last reviewed:** 2026-11-29
+> **Deployment:** annotated `hub-staging-2026-11-30-r18` (tag object
+> `874003fc5fd898f701eb9745c807fb3ca18d3151`) at `eaa97da2a52a56b4a2fdc1272557780263220ee0`, deployed 2026-12-04
+> through the two-hop release-engine transition; protocol 7, migrations through `0016`, with fallback C
+> (`hub-fallback-2026-11-30`) as the active qualified fallback. `hub-staging-2026-11-29-r15.2` is the previous
+> protocol-6 release and must never be restarted against schema `0015` or later. Multi-target operations are
+> enrolled for one campaign (`0c149cf8…`) only; private launch remains **NO-GO**. See
+> [current deployment](roadmap.md#current-baseline).
+> **Deployed in r18:** GD-FIND-010 disease markers, ADR 0022 provider-label consent (migration `0015`,
+> `previousAppCompatible: false`) and ADR 0023 named modifiers (protocol 7, migration `0016`) ship in
+> `hub-staging-2026-11-30-r18` (CI run `46475354564` green). The witnessed E recovery tooling is in the tag as
+> source only and is not operationally admitted.
+> **Last reviewed:** 2026-12-04
 > **Owner:** Campaign Hub maintainers
 
 ## Start here
@@ -125,18 +127,18 @@ second character or apply the move twice. Local character JSON does not gain Hub
 - [ADR 0018: invite-gated first account access](adr/0018-invite-gated-first-access.md)
 - [ADR 0019: provider-neutral account entitlements and reauthentication](adr/0019-provider-neutral-account-entitlements.md)
 - [ADR 0020: consented multi-target semantic operations](adr/0020-consented-multi-target-operations.md) —
-  accepted; Wave A authority and Sheet workflow deployed (r12, carried by r15.2), default-off and enrolled only for
+  accepted; Wave A authority and Sheet workflow deployed (r12, carried by r15.2 and r18), default-off and enrolled only for
   campaign `0c149cf8…`
 - [ADR 0021: opted-in self-service party stash withdrawals](adr/0021-opted-in-self-service-stash-withdrawals.md) —
   accepted product/authority boundary; implemented behind the default-off capability
   `party_stash.self_service_withdraw.v1` (`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED`), not deployed or enabled;
   existing approvals unchanged
 - [ADR 0022: member-consented provider-label disclosure](adr/0022-member-provider-disclosure-consent.md) —
-  accepted product/privacy boundary; implemented and merged on the r18 integration line (migration 0015 proposed, unapplied, not deployed), default off
+  accepted product/privacy boundary; implemented and deployed in r18 on 2026-12-04 (migration 0015 applied), default off
 - [ADR 0023: typed direct named-modifier operations](adr/0023-typed-named-modifier-operations.md) —
-  accepted bounded contract; merged on the r18 integration line (protocol 7, migration 0016 authored but unapplied,
-  not deployed) together with its forward-fix release gate and protocol-7 fallback-qualification harness; fallback
-  C's qualification run and operator review pending
+  accepted bounded contract; deployed in r18 on 2026-12-04 (protocol 7, migration 0016 applied) together with its
+  forward-fix release gate and protocol-7 fallback-qualification harness; fallback C is qualified and is the
+  active fallback
 - [ADR 0024: critical-roll authority model](adr/0024-critical-roll-authority.md) — tier 1 (shared TGTT crit
   calculation, Advisory) accepted and implemented in r17; server roll evidence and authoritative dice not planned
 
@@ -161,12 +163,12 @@ Wave A includes normalized migration 0011 after A2's migration 0010, recovery/li
 event-reference indexes 0014, protocol-6 routes/events, both stores, the A4 Sheet workflow and reviewed A5
 healing templates. The capability remains default-off except for explicit exact-campaign enrollment.
 Publication alone did not change the then-deployed r11f or enroll a campaign. The gameplay was later tagged as
-`hub-staging-2026-10-30-r12` and is carried by r13 and the deployed r15.2; since 2026-11-04 only campaign `0c149cf8…` is
+`hub-staging-2026-10-30-r12` and is carried by r13, r15.2 and the deployed r18; since 2026-11-04 only campaign `0c149cf8…` is
 enrolled through `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS`.
 ADR 0022 accepts per-membership, default-off disclosure of fixed provider labels to current DMs/co-DMs only;
-its schema (migration 0015), API, projector and browser controls are implemented and merged on the r18
-integration line, not deployed; publication, prior-application compatibility (`previousAppCompatible: false`)
-and release remain open.
+its schema (migration 0015), API, projector and browser controls are implemented and were deployed in r18 on
+2026-12-04 with migration 0015 applied; `previousAppCompatible: false` means no protocol-6 application may run
+against that schema again.
 
 ## Local BFF setup
 

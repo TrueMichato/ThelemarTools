@@ -283,7 +283,7 @@ exhaustion is an explicit 503, not hidden missing history. This capability is de
   private address and `X-Forwarded-For` is trusted from that hop alone. It is re-enabled only if a managed
   provider that injects its own header is adopted.
 
-## Implemented on the r18 line, not deployed: provider-label disclosure
+## Deployed in r18: provider-label disclosure
 
 ADR 0022 permits only per-campaign-membership opt-in to fixed provider labels for current DMs/co-DMs. This
 does not authorize exposing handles, display names, email, provider subjects/identifiers, identity-row ids,
@@ -294,9 +294,9 @@ references, never user-visible history or provider details. DM authorization and
 current state at projection time, and leave/removal transitions clear consent and rotate the opaque
 membership-lifetime context used by outstanding commands.
 Opt-out and no linked labels are indistinguishable in the DM roster. The source implements this on the r18
-integration line only: the self-only `PUT /api/campaigns/:campaignId/provider-label-consent` route, the
-own-membership consent checkbox on the campaign member list, and migration `0015`, which is unapplied. Nothing is
-tagged, released or deployed, and no live identity configuration, release or deployment authority is implied.
+line: the self-only `PUT /api/campaigns/:campaignId/provider-label-consent` route, the own-membership consent
+checkbox on the campaign member list, and migration `0015`. It ships in `hub-staging-2026-11-30-r18`, deployed
+2026-12-04, which applied `0015`; consent still defaults false, and no live identity configuration changed.
 
 ## Content restrictions
 

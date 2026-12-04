@@ -7,8 +7,8 @@
 
 This document describes what exists in the repository. It is not the delivery plan, and repository implementation
 must not be confused with target-environment promotion. Oracle runs annotated release
-`hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` (protocol 6, migrations through
-`0014`), as recorded by the credited 2026-11-29 restore drill; later repository changes are not deployed evidence until separately promoted. Start here when changing Hub behavior, then follow the linked
+`hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` (protocol 7, migrations through
+`0016`), deployed 2026-12-04 with fallback C as the active qualified fallback; later repository changes are not deployed evidence until separately promoted. Start here when changing Hub behavior, then follow the linked
 domain, protocol, security, operations, and
 [living roadmap](roadmap.md) references.
 
@@ -73,7 +73,7 @@ flowchart LR
 The repository contains a dedicated BFF OCI image and a PostgreSQL/migrator/role-grant/BFF/static/same-origin-
 edge Compose topology verified locally and deployed on Oracle. Phase 6G was proven with release
 `hub-staging-2026-09-10-r7` at `77d955c053dcdfe949235620db93f7eba477af34`; the private staging environment
-now runs `hub-staging-2026-11-29-r15.2` (see [Deployment status](#deployment-status)).
+now runs `hub-staging-2026-11-30-r18` (see [Deployment status](#deployment-status)).
 
 ## Character persistence
 
@@ -320,14 +320,17 @@ limits, and WebSocket context; live ingress spoofing evidence is still required.
 
 ## Deployment status
 
-Oracle currently runs annotated release `hub-staging-2026-11-29-r15.2` (tag object
-`19044975e92cef9d4e85e0d777b0c6b298b4cfd9`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`), with
-`hub-staging-2026-11-28-r15` (`0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) preserved as its previous release, as
-recorded by the credited 2026-11-29 restore drill. It serves realtime protocol 6 with the migration ledger through
-`0014`. The line since `hub-staging-2026-10-30-r12` is r13 (2026-11-26 play-test fixes, promoted 2026-11-27) →
-r14 (tagged, never deployed) → r14b → r15 → r15.1 (tagged, never deployed) → r15.2; see
-[implementation status](implementation-status.md#current-deployment--r152-2026-11-29). Multi-target operations
-are enrolled only for campaign `0c149cf8…` (since 2026-11-04). The latest isolated restore drill is
+Oracle currently runs annotated release `hub-staging-2026-11-30-r18` (tag object
+`874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`), deployed
+2026-12-04 through the two-hop release-engine transition (evidence
+`20261204T111149Z-hub-staging-2026-11-30-r18-411965`). It serves realtime protocol 7 with the migration ledger
+through `0016`; fallback C (`hub-fallback-2026-11-30`) is the active qualified fallback and rollback target. The
+line since `hub-staging-2026-10-30-r12` is r13 (2026-11-26 play-test fixes, promoted 2026-11-27) → r14 (tagged,
+never deployed) → r14b → r15 → r15.1 (tagged, never deployed) → r15.2 (see
+[its record](implementation-status.md#current-deployment--r152-2026-11-29)) → r18; see
+[implementation status](implementation-status.md#current-deployment--r18-2026-12-04). r15.2 and every other
+protocol-6 release must never be restarted against schema `0015` or later. Multi-target operations
+are enrolled only for campaign `0c149cf8…` (since 2026-11-04); r18 changed no capability. The latest isolated restore drill is
 `20261204T101555Z-5cc4d2` (credited 2026-12-04 10:25Z); the next is due by 2027-01-08, or earlier after a
 material recovery-path change such as a new migration. Private
 launch remains NO-GO; see the [living roadmap](roadmap.md#current-baseline).

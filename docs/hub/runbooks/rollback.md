@@ -137,6 +137,13 @@ It ships only as an acknowledged
 [forward-fix release](./deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
 bound to a qualified protocol-7 fallback C. Evidence keeps `rollback_compatible=false`.
 
+> **Current state (2026-12-04).** r18 is deployed (evidence
+> `20261204T111149Z-hub-staging-2026-11-30-r18-411965`) with `0015` and `0016` applied, so production schema is
+> `0001`–`0016` (protocol 7). The first table row below is cutover history. Fallback C (`hub-fallback-2026-11-30`)
+> is the active qualified fallback and the current rollback target: rollback means C (see the "Later incident"
+> row), never an r15.2 restart. r15.2, E18 and every other protocol-6 binary (r15, r14b, B) must never be
+> restarted against schema `0015` or later.
+
 | Situation | Recovery | Not available |
 |---|---|---|
 | Failure before migrate (preflight, plan, backup) | Nothing changed; r15.2 keeps serving | — |

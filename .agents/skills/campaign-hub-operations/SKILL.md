@@ -103,17 +103,24 @@ at `8f181712453e048f62abe53b14200886fa965c21`. Since then V1-G1 host-operations 
 and returned **NO-GO** with twenty findings, followed by a remediation wave. Whether the gate has since been
 re-run, and what is deployed today, must come from the host and `docs/hub/roadmap.md`, not from this paragraph.
 
-Latest repository record (the credited 2026-12-04 restore drill `20261204T101555Z-5cc4d2`, not live host
-evidence): annotated `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` is deployed
-with protocol 6 and migrations `0001`–`0014`, and `hub-staging-2026-11-28-r15` at
-`0978db25405fc26512ec5b785cd6a5bd5e5a5e61` is its preserved previous release. `hub-staging-2026-11-29-r15.1` was
-tagged but never deployed. Mass Healing Word multi-target operation is enabled for one campaign through the
-exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist. The r18 integration line additionally carries
-migration `0015` (ADR 0022 provider-label consent) and `0016` (ADR 0023 named modifiers) with protocol 7; both ship
-in the tagged `hub-staging-2026-11-30-r18`, which is not deployed, so production has neither applied (DRILL-REPIN
-applied them only to that drill's isolated restored copy). `0015` is `previousAppCompatible: false`, so a deployed
-protocol-6 application must not be run against schema `0015` or later. The GD-FIND-010 disease-marker
-subset is likewise merged on r18 and not deployed. The recorded private-launch verdict remains NO-GO.
+Latest repository record (the 2026-12-04 r18 deployment, not live host evidence): annotated
+`hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` was deployed at about 11:12Z through the
+two-hop release-engine transition in `docs/hub/runbooks/deploy-promote.md`: the `hub-maintenance-2026-12-04-r18`
+engine hop (evidence `20261204T110513Z-hub-maintenance-2026-12-04-r18-404724`, no migrations), then the r18
+forward-fix release under that engine (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`), which
+applied migrations `0015` (ADR 0022 provider-label consent) and `0016` (ADR 0023 named modifiers). Production
+therefore records protocol 7 and migrations `0001`–`0016`, and fallback C `hub-fallback-2026-11-30` is the active
+qualified fallback and rollback target. `hub-staging-2026-11-29-r15.2` at
+`d60b1a9a03d71c47306c06934e8e9d501ea92006` is the previous protocol-6 release: `0015` is
+`previousAppCompatible: false`, so r15.2, the maintenance engine, and every other protocol-6 binary must never be
+restarted against schema `0015` or later; rollback means fallback C. The release changed no capability
+configuration: the party-stash switch and DM typed actions stay disabled/absent, and the previously recorded
+single-campaign exact-UUID `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist was not touched (verify any
+switch on the host before relying on it).
+The GD-FIND-010 disease-marker subset ships in r18 and is deployed with it. The latest credited restore drill is
+`20261204T101555Z-5cc4d2` (r15.2 plus the DRILL-REPIN r18 forward-copy leg), next due by 2027-01-08; the r18
+drill target is pinned in the repository, with its host pin checkout and recovery-driver rebuild pending. The
+recorded private-launch verdict remains NO-GO.
 
 Beware two staleness traps that have misled agents here: a local branch can lag its remote tip by an entire wave
 of merged work, and a working tree can lag its own branch ref so that files present in the branch are missing

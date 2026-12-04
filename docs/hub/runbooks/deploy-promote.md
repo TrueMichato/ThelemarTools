@@ -1,8 +1,9 @@
 # Runbook: deploy and promote
 
 > **Status:** Oracle one-command release and live induced-failure drill verified for r7; current deployed
-> release `hub-staging-2026-11-29-r15.2` at `d60b1a9a03d71c47306c06934e8e9d501ea92006` (2026-11-29, per the
-> credited restore drill)
+> release `hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` (2026-12-04, protocol 7,
+> migrations `0001`–`0016`, active fallback C; evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`).
+> r15.2 is the previous protocol-6 release and must never be restarted against schema `0015` or later.
 > **Owner:** Campaign Hub operator
 
 ## Preconditions
@@ -162,11 +163,18 @@ The second use of the maintenance-tag exception above, with the same rules. It m
 run, or promotion is authorized by this text. Never override `HUB_RELEASE_EXPECTED_BRANCH`. A human types every
 confirmation; never use `--yes`.
 
+> **Executed 2026-12-04.** Hop 1 released `hub-maintenance-2026-12-04-r18` (E18) under r15.2's engine, bound
+> to fallback B, with no migrations (evidence `20261204T110513Z-hub-maintenance-2026-12-04-r18-404724`). Hop 2
+> released r18 as a forward fix under E18's engine, bound to fallback C, applying `0015` and `0016` after a
+> verified pre-release backup (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`); `/api/meta`
+> reports protocol 7, the containers are healthy and no fallback is active. The text below is the procedure as
+> it was run. E18 and r15.2 must never be restarted against schema `0015` or later.
+
 ### Why r15.2 cannot promote r18 directly
 
 `release.sh` derives `ROOT` from its own location (`SCRIPT_DIR/../..`) and requires it to be
 `/home/ubuntu/ThelemarTools`. The engine that runs a release is therefore always the deployed checkout's engine,
-which today is r15.2's. That engine cannot promote r18:
+which before this transition was r15.2's. That engine cannot promote r18:
 
 - it has no `--accept-forward-fix` option. `parse_arguments` fails `unknown option: --accept-forward-fix=…`
   before taking the lock or writing evidence. The exit status is 1, not the `exit 2` in the source, because
@@ -182,7 +190,7 @@ the deployed checkout's engine, through a release that changes nothing else.
 
 | Name | Identity |
 |---|---|
-| **D** (deployed) | `hub-staging-2026-11-29-r15.2`, annotated object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`; protocol 6, migrations `0001`–`0014` |
+| **D** (deployed before the transition) | `hub-staging-2026-11-29-r15.2`, annotated object `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`, commit `d60b1a9a03d71c47306c06934e8e9d501ea92006`; protocol 6, migrations `0001`–`0014` |
 | **E18** (engine maintenance) | commit `0efbf7c5fb8ea81f11183dc3d9a444442886e5fc`, sole parent D |
 | **R** (candidate) | `hub-staging-2026-11-30-r18`, annotated object `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`; protocol 7, pending `0015` and `0016` (`previousAppCompatible: false`) |
 | **Merge** | `306449e28f83603b95da1e594be06f92b014fc45`, parents `5c2725a74ee44b4c65a0880457c993405487807c` and E18; its tree equals `5c2725a74`'s tree, and it makes E18 reachable from `multiplayer-hub` |
@@ -497,8 +505,8 @@ or the Hub stays isolated for an [isolated-restore database rollback](./rollback
 r18 ships migrations `0015` and `0016` with protocol 7; r16 and r17 ride inside r18 rather than shipping
 separately. The order below is mandatory; each step depends on the previous ones. Steps 1 and 2 are merged on
 the r18 line. Step 7 (DRILL-REPIN) was completed on 2026-12-04 with credited drill `20261204T101555Z-5cc4d2`
-(see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)). Step 8 has not
-been performed.
+(see its status in [backup-restore.md](./backup-restore.md#drill-repin-for-r18-migration-0016)). Step 8 (the
+release) was performed on 2026-12-04 (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`).
 
 1. Merge the counter pack (its final closed `SEMANTIC_MODIFIER_OPERATION_KINDS` and final `0016` CHECK) and the
    r16/r17 work into the r18 line. *Merged:* `SEMANTIC_MODIFIER_OPERATION_KINDS` in
@@ -532,7 +540,7 @@ been performed.
    current restore-drill credit expires about 2027-01-08, and release preflight refuses an expired one. It needed
    step 5 done and the annotated r18 tag already created and pushed, because the forward-copy leg builds its migrate image from that tag: tag r18, then DRILL-REPIN, then
    step 8. Follow the [DRILL-REPIN procedure](./backup-restore.md#drill-repin-for-r18-migration-0016): one
-   credited drill of the deployed r15.2 release with the forward-copy leg (`./restore-drill.sh fwd-migrate
+   credited drill of the then-deployed r15.2 release with the forward-copy leg (`./restore-drill.sh fwd-migrate
    --r18-tag <R18_TAG>`, then `./restore-drill.sh fwd-prove`) between its `baseline-after` and `cleanup`, so a
    fresh credit covers the window and the weeks after it, and `0016` on a restored copy has been applied from the
    r18 source and served by C's exact protocol-7 images, never a protocol-6 binary. The migrate image is a
@@ -540,11 +548,14 @@ been performed.
    (annotated object `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit
    `eaa97da2a52a56b4a2fdc1272557780263220ee0`): C plus documentation and the zlib1g image patch reviewed in step 9.
    After step 8 succeeds, the post-deploy repin in the same section adds the r18 drill target with C as its
-   rollback leg.
+   rollback leg. *Post-deploy repin:* the r18 registry entry is pinned in the repository (repin commit); the host
+   pin checkout update and recovery-driver rebuild (recipe steps 3–4) are pending.
 8. SCHEMA-WINDOW, on or before **2026-12-27**: fresh backup, an authorized shared-host
    `--dry-run --accept-forward-fix=<sha>`, then the mutating release. Step 8 runs only after the
    [r18 release-engine transition](#r18-release-engine-transition) has made E18 the deployed engine, in the same
-   window. The deployed r15.2 engine cannot parse `--accept-forward-fix` and refuses protocol 7.
+   window. r15.2's engine, deployed until then, cannot parse `--accept-forward-fix` and refuses protocol 7.
+   *Done 2026-12-04:* fresh backup verified, r18 released under E18's engine as a forward fix bound to fallback C,
+   `0015` and `0016` applied (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`).
 9. The r18 candidate is C plus docs-only commits and the zlib1g CVE-2026-85091 image patch: `server/Dockerfile`
    installs `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` and rejects older revisions, and
    `.github/workflows/hub.yml` independently verifies it. That patch was reviewed for persisted-shape changes and
@@ -731,8 +742,8 @@ mutation, not a normal reachable release flow. It preserves the current database
 
 ### r15 rollback fence: forward-fix once new history exists
 
-r15 is tagged `hub-staging-2026-11-28-r15` (protocol 6, migrations through `0014`) and is carried by the deployed
-r15.2; see its [release notes](../implementation-status.md#r15-release-notes-deployed-as-r152). The release
+r15 is tagged `hub-staging-2026-11-28-r15` (protocol 6, migrations through `0014`) and is carried by r15.2 and the
+deployed r18; see its [release notes](../implementation-status.md#r15-release-notes-deployed-as-r152). The release
 script cannot see this fence, because r15, r14, r14b and fallback B share the same protocol and schema.
 
 - **Deploying r15 is reversible.** Until new history exists, rolling back to r14b or fallback B is safe.
@@ -743,7 +754,7 @@ script cannot see this fence, because r15, r14, r14b and fallback B share the sa
 - **Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` unset or off for r15.** Turning it on lets a DM turn
   stash self-service withdrawals On, which is another point of no return. r15's and r15.2's `compose.hub.yml`
   does not pass it through, so it is off there whatever `.env.hub` says. The r16 work (shipped only inside r18,
-  tagged `hub-staging-2026-11-30-r18` but not yet deployed) is the first that passes it (default `false`). Enabling it after an
+  tagged `hub-staging-2026-11-30-r18` and deployed 2026-12-04) is the first that passes it (default `false`). Enabling it after an
   r16-or-later deployment is a separate approved decision; follow
   [operations](../operations.md#party-stash-self-service-withdraw-switch).
 

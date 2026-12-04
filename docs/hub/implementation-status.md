@@ -1,16 +1,70 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-11-30
+> **Last updated:** 2026-12-04
 > **Owner:** Campaign Hub maintainers
 
 ## Status
 
+### Current deployment — r18 (2026-12-04)
+
+Oracle runs annotated release `hub-staging-2026-11-30-r18` (tag object
+`874003fc5fd898f701eb9745c807fb3ca18d3151`) at `eaa97da2a52a56b4a2fdc1272557780263220ee0`, deployed at about
+11:12Z on 2026-12-04 through the two-hop
+[r18 release-engine transition](runbooks/deploy-promote.md#r18-release-engine-transition):
+
+1. **Engine hop.** `hub-maintenance-2026-12-04-r18` (E18, `0efbf7c5fb8ea81f11183dc3d9a444442886e5fc`) was
+   released by r15.2's engine, bound to fallback B, with no migrations (evidence
+   `20261204T110513Z-hub-maintenance-2026-12-04-r18-404724`).
+2. **r18 forward-fix release.** r18 was released by E18's engine (`release_engine_source_sha` `0efbf7c5…`,
+   script sha256 `4bc739e6…`, helper sha256 `94027b17…`), bound to fallback C `hub-fallback-2026-11-30`
+   (protocol 7, schema-compatible through `0016`), after a verified pre-release backup; it applied migrations
+   `0015` and `0016` (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`). `/api/meta` reports
+   `protocolVersion` 7, the containers are healthy and no fallback is active. BFF image
+   `sha256:3474715b6017abfd846f8ad875f68205dd013af373a56b71421ca8aa4844802c`, static image
+   `sha256:5fdf16a9df33379a183affa2b5cf615a175c9d034aa943c567ae2464585bc652`.
+
+Production now serves realtime protocol 7 with the migration ledger `0001`–`0016`. Fallback C
+(`hub-fallback-2026-11-30`) is the active qualified fallback and the current rollback target. r15.2, E18 and every
+other protocol-6 binary (r15, r14b, fallback B) must never be restarted against schema `0015` or later; rollback
+means fallback C, not an r15.2 restart (see the [r18 recovery decision](runbooks/rollback.md#r18-recovery-decision-forward-fix-only)).
+r16 and r17 were never tagged separately; their work rides inside r18. See the
+[r18 release notes](#r18-release-notes-deployed-2026-12-04).
+
+Enabled capability is separate from deployment, and the r18 release changed none: multi-target operations
+(ADR 0020; HW/MHW/LoH healing workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other
+campaigns remain default-off. Party-stash self-service withdrawals remain off, and DM typed actions remain dark
+(`character.dm_typed_actions.v1` is not advertised). Verify any other switch, such as the campaign rules-policy
+switch, on the host (`/api/meta`), not from this record.
+
+The GD-FIND-010 disease-marker subset ships in the r18 tag and is therefore deployed with it.
+
+GD-FIND-016 (an r13 play-test report that Mass Healing Word could be cast but regained no HP, and that Lay on
+Hands might still be broken): its fix lane (`31a9cf0b4`) shipped in r14b and is carried by r15.2 and the deployed
+r18. The source may finalize a multi-target operation once one leg is approved, the Sheet's Apply step is
+prominent, and the favourites Lay on Hands **Use** goes through Hub healing (see the
+[backlog](game-day-backlog.md#prioritized-findings)). Physical retest remains open, so the finding is not
+physically closed.
+
+The latest credited isolated restore drill is `20261204T101555Z-5cc4d2` (r15.2 with prior r15, plus the
+DRILL-REPIN r18 forward-copy leg; RTO 325 s, RPO 28,391 s; acknowledged 2026-12-04 10:25Z). The next is due by
+2027-01-08 under the 35-day restore-drill limit, and earlier after a material recovery-path change such as a new
+migration. The post-deploy repin has pinned the r18 registry entry (default target r18, rollback leg fallback C)
+in the repository; the host pin checkout update and recovery-driver rebuild are pending (see
+[post-deploy repin](runbooks/backup-restore.md#post-deploy-repin-after-the-r18-schema-window-release-succeeded)).
+The next drill uses the r18 target with the C rollback leg and has no forward-copy leg. Physical retest and the
+private-launch GO/NO-GO (currently NO-GO) remain open.
+
 ### Current deployment — r15.2 (2026-11-29)
 
-Oracle runs annotated release `hub-staging-2026-11-29-r15.2` (tag object
+> **Historical (superseded 2026-12-04).** r18 replaced r15.2; see
+> [Current deployment — r18](#current-deployment--r18-2026-12-04). r15.2 is the previous protocol-6 release and
+> must never be restarted against schema `0015` or later. This section describes r15.2 while it was deployed; the
+> heading is kept so existing links resolve.
+
+Oracle ran annotated release `hub-staging-2026-11-29-r15.2` (tag object
 `19044975e92cef9d4e85e0d777b0c6b298b4cfd9`) at `d60b1a9a03d71c47306c06934e8e9d501ea92006`, with
 `hub-staging-2026-11-28-r15` (`0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) as its preserved previous release, as
-recorded by the credited 2026-11-29 restore drill. It serves realtime protocol 6 with the migration ledger
+recorded by the credited 2026-11-29 restore drill. It served realtime protocol 6 with the migration ledger
 through `0014`; no later migration exists on this line. r15.2 is r15 plus the r15.1 browser fixes (sign-out
 fence and bfcache/failed-logout recovery, navigation-teardown error suppression, transfer-authority and balance
 recovery), the multi-target finalize deadlock fix (character locks taken in id order on event replay) and E2E/test
@@ -28,30 +82,13 @@ Release history since r13, all protocol 6 with no migration after `0014`:
   failed only in its Playwright step and was never credited.
 - `hub-staging-2026-11-28-r15` (`0978db254`) — deployed; preserved as r15.2's previous release.
 - `hub-staging-2026-11-29-r15.1` (`c2911260e`) — tagged, **never deployed**: superseded by r15.2.
-- `hub-staging-2026-11-29-r15.2` (`d60b1a9a0`) — current.
+- `hub-staging-2026-11-29-r15.2` (`d60b1a9a0`) — deployed 2026-11-29; replaced by r18 on 2026-12-04 (see
+  [Current deployment — r18](#current-deployment--r18-2026-12-04)).
 
-Enabled capability is separate from deployment: multi-target operations (ADR 0020; HW/MHW/LoH healing
-workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other campaigns remain default-off.
-Party-stash self-service withdrawals are off: neither r15's nor r15.2's `compose.hub.yml` passes
-`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through. Verify any other switch, such as the campaign
-rules-policy switch, on the host (`/api/meta`), not from this record.
+While r15.2 was deployed, party-stash self-service withdrawals were off: neither r15's nor r15.2's
+`compose.hub.yml` passes `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through.
 
-GD-FIND-016 (an r13 play-test report that Mass Healing Word could be cast but regained no HP, and that Lay on
-Hands might still be broken): its fix lane (`31a9cf0b4`) shipped in r14b and is in deployed r15.2. The source
-may finalize a multi-target operation once one leg is approved, the Sheet's Apply step is prominent, and the
-favourites Lay on Hands **Use** goes through Hub healing (see the [backlog](game-day-backlog.md#prioritized-findings)).
-Physical retest remains open, so the finding is not physically closed.
-
-The latest credited isolated restore drill is `20261204T101555Z-5cc4d2` (r15.2 with prior r15, plus the
-DRILL-REPIN r18 forward-copy leg; RTO 325 s, RPO 28,391 s; acknowledged 2026-12-04 10:25Z). The next is due by
-2027-01-08 under the 35-day restore-drill limit, and earlier after a material recovery-path change such as a new
-migration. Physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
-
-**Next release (r18; tagged, not deployed):** r16 and r17 were never tagged separately; their
-work rides inside r18, which moves to realtime protocol 7 and migrations `0015` and `0016`. See the
-[r18 release notes](#r18-release-notes-tagged-not-deployed).
-
-### r18 release notes (tagged; not deployed)
+### r18 release notes (deployed 2026-12-04)
 
 r18's recovery fallback **C** is commit `7d690301b6ce66eada8c3930ed6cbc13dadadd69`: the frozen r18 feature tree
 plus a qualification-harness-only fix, with runtime files unchanged. C is tagged `hub-fallback-2026-11-30`
@@ -62,7 +99,7 @@ equal to the host's. The qualified-fallback manifest (SHA-256
 `892bc030642476c4930a5252d7422c9e2b0a2acc7101339c7e4bd9bd471accc1`) and its evidence are installed on the host at
 mode `600`, C's images are loaded there with matching IDs, and a read-only history preflight with C's descriptor
 returned compatible (exit 0, no blockers). The credited DRILL-REPIN forward-copy drill is done
-(`20261204T101555Z-5cc4d2`, 2026-12-04), so the remaining release steps are the window: backup, dry run and release
+(`20261204T101555Z-5cc4d2`, 2026-12-04), and the release window (backup, dry run and release) ran on 2026-12-04
 (see the [release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c)). The release
 candidate is that commit plus documentation-only commits and one base-OS package patch: the zlib1g CVE-2026-85091
 image patch, which makes the BFF image install `zlib1g` at least `1:1.2.13.dfsg-1+deb12u1` (HIGH finding in the
@@ -72,9 +109,9 @@ not require requalifying C. Images built from C, the ones C's qualification bind
 `1:1.2.13.dfsg-1`: Node bundles its own zlib and does not load the system library, and those images run only
 during recovery. The release candidate is tagged: annotated `hub-staging-2026-11-30-r18` (tag object
 `874003fc5fd898f701eb9745c807fb3ca18d3151`, commit `eaa97da2a52a56b4a2fdc1272557780263220ee0`) is created and
-pushed, and its CI run `46475354564` was green on all four jobs. It is not deployed: nothing here is deployed, r16
-and r17 have no tags of their own, and r15.2 above remains the running release. r18 serves realtime protocol 7 and needs the migration
-ledger through `0016`. Over r15.2 it adds:
+pushed, and its CI run `46475354564` was green on all four jobs. It was deployed on 2026-12-04 (see
+[Current deployment — r18](#current-deployment--r18-2026-12-04)); r16 and r17 have no tags of their own. r18
+serves realtime protocol 7 and needs the migration ledger through `0016`. Over r15.2 it adds:
 
 - **r16 maintenance.**
   - `compose.hub.yml` now passes `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED` through, default `false`.
@@ -126,7 +163,7 @@ r15, r14b or fallback B) can run against a database that has them:
 **Rollback decision: forward-fix only.** Plainly:
 
 1. **Before migrations run, nothing has changed.** A failure in preflight, planning or backup leaves r15.2
-   serving.
+   serving. (This was the 2026-12-04 cutover position; r18 is now deployed with `0015`/`0016` applied.)
 2. **Once `0015` is applied, there is no way back to protocol 6.** r15.2, r15, r14b and fallback B must never
    run against the migrated database again.
 3. **Recovery is to qualified fallback C, not B.** If the release fails after migrating, `release.sh` stops the
@@ -135,15 +172,19 @@ r15, r14b or fallback B) can run against a database that has them:
 4. **The operator must acknowledge this.** Pass `--accept-forward-fix=<full sha>` and type the
    `FORWARD-FIX` confirmation; do not use `--yes`.
 5. **Timing.** Release in a maintenance window (SCHEMA-WINDOW) on or before **2026-12-27**. The current drill
-   credit lapses about **2027-01-08**.
+   credit lapses about **2027-01-08**. **The window ran on 2026-12-04:** r18 was released, `0015` and `0016` were
+   applied, and fallback C is the active rollback target (see
+   [Current deployment — r18](#current-deployment--r18-2026-12-04)).
    **DRILL-REPIN is complete (2026-12-04).** `restore-drill.sh`'s forward-copy leg
    (`fwd-migrate --r18-tag <tag>`, `fwd-prove`), merged at `5c2725a74`, ran in credited drill
-   `20261204T101555Z-5cc4d2` of deployed r15.2: on the restored copy it applied exactly `0015`/`0016` from
+   `20261204T101555Z-5cc4d2` of then-deployed r15.2: on the restored copy it applied exactly `0015`/`0016` from
    `hub-staging-2026-11-30-r18` with a migrate image rebuilt from the tag's source (not the image `release.sh`
    deploys), leaving semantic-operation history unchanged at version 1, and fallback C's exact images served
-   protocol 7 against it with the ledger unchanged. The post-deploy repin is still pending:
-   `server/src/restore-drill-targets.json` has no r18 target or repinned default until, after the r18 release,
-   `print-target-entry` prints that target (with C as `rollbackFallback`) for review.
+   protocol 7 against it with the ledger unchanged. **Post-deploy repin:** after the r18 release,
+   `print-target-entry --release-tag hub-staging-2026-11-30-r18` printed the r18 target on the host, and the
+   registry is pinned in the repository (repin commit: default target r18, C as `rollbackFallback`); the host pin
+   checkout update and recovery-driver rebuild (recipe steps 3–4) are pending. The next drill uses the r18 target
+   with the C rollback leg and no forward-copy leg.
 6. **Switches after r18.** Stash self-service withdrawals stay **off** until enabled separately: `.env.hub`, the
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
    DM typed actions stay dark until r19.
@@ -204,7 +245,7 @@ refresh-churn fix — plus an apt/PAM security patch to the Hub BFF image. State
 ### r15 release notes (deployed as r15.2)
 
 r15 was tagged as annotated `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61` and
-deployed; its content is carried by the deployed r15.2 (see [Current deployment](#current-deployment--r152-2026-11-29)).
+deployed; its content is carried by r15.2 (see [its record](#current-deployment--r152-2026-11-29)) and the deployed r18.
 It serves realtime protocol 6, and its migration ledger still ends at `0014`. It builds on annotated
 `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b` (`4883bde0a`). Over r14
 it adds:
@@ -238,7 +279,7 @@ it adds:
    unset or off. If it were on, the first DM to turn stash self-service withdrawals **On** would also store a
    catalog-2 rules version, which is another point of no return. r15's `compose.hub.yml` does not pass the flag
    through, so it stays off in r15 and r15.2 whatever `.env.hub` says. The r16 work, which ships inside the r18
-   release, tagged `hub-staging-2026-11-30-r18` but not deployed, passes it through (default `false`);
+   release (`hub-staging-2026-11-30-r18`, deployed 2026-12-04), passes it through (default `false`);
    see [operations](operations.md#party-stash-self-service-withdraw-switch).
 
 Operators: see the [deploy and promote fence](runbooks/deploy-promote.md#r15-rollback-fence-forward-fix-once-new-history-exists)
@@ -259,7 +300,7 @@ recovery and event-sequence barrier before casting. It changes no product author
 The sharing follow-up composes draft #289's outer disclosure with r11f's nested controls,
 preserving drafts, focus, both entry paths and saved peer projections. Combined independent review passed;
 the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of r13
-(`f5ea711ab`, 2026-11-27) and of the deployed r15.2, and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
+(`f5ea711ab`, 2026-11-27) and of r15.2 and the deployed r18, and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
 selection and failing exit statuses after an observed open-handle pre-commit hang.
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
@@ -267,7 +308,7 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
 `5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
 [CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
-It is an ancestor of r13 (`f5ea711ab`, 2026-11-27) and of the deployed r15.2. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+It is an ancestor of r13 (`f5ea711ab`, 2026-11-27) and of r15.2 and the deployed r18. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 **B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
 proof covers:
@@ -280,7 +321,7 @@ proof covers:
 Three store bugs were fixed red-first with mutants: PostgreSQL stash order, the PostgreSQL
 resolve-existence oracle, and resolve key-reuse disclosure after removal in both stores. There is no
 migration, and the protocol stays `"6"`. At this record nothing was published, deployed or enabled; B4 later
-shipped in r15 and is carried by the deployed r15.2. Physical acceptance is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
+shipped in r15 and is carried by r15.2 and the deployed r18. Physical acceptance is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
@@ -344,7 +385,9 @@ bound to that fallback, and derives the fallback's switches from its
 only). The protocol-7 qualification harness (all sixteen `0016` kinds) and the r18 counter pack below have landed
 on this line. The DRILL-REPIN tooling (forward-copy leg and `rollbackFallback` drill targets) is merged at
 `5c2725a74`, and its forward-copy leg passed on the host in credited drill `20261204T101555Z-5cc4d2`; the r18
-restore-drill entry (added after the r18 deploy) is still pending.
+restore-drill entry (added after the r18 deploy) is now pinned in the repository, with the host pin checkout
+update and recovery-driver rebuild pending. (Superseded: r18 shipped this work and was deployed on 2026-12-04
+with `0015` and `0016` applied; see [Current deployment — r18](#current-deployment--r18-2026-12-04).)
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
@@ -463,11 +506,11 @@ now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2
 disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
 explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report
 (GD-FIND-016) says Mass Healing Word still regains no HP and Lay on Hands may still be broken. Its fix lane
-`31a9cf0b4` shipped in r14b and is in the deployed r15.2: early source finalize once any leg is
+`31a9cf0b4` shipped in r14b and is carried by r15.2 and the deployed r18: early source finalize once any leg is
 approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
 binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
 **Group 1 reviewed peer spells** (user-approved 2026-11-27; merged into the r15 integration candidate as one
-droppable merge, shipped in r15 and carried by the deployed r15.2): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
+droppable merge, shipped in r15 and carried by r15.2 and the deployed r18): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
 floor, XPHB Prayer without modifier), Heal (singular 70 HP +10 per slot level above 6) and Lesser/Greater
 Restoration (singular `condition.remove` of Blinded/Deafened/Paralyzed/Poisoned and Charmed/Petrified, one
 template id per condition, derived from the target's stored condition source at application). They reuse the
@@ -491,8 +534,8 @@ acceptance privately fails without spending or changing either canonical documen
 applied/revisionless target no-ops. A5 and the A6 composition review are complete and published.
 Deployment, enrollment, enablement and live migration approvals remain separate.
 
-The current private invite-only release is `hub-staging-2026-11-29-r15.2` (see
-[Current deployment](#current-deployment--r152-2026-11-29)) on the reused, Hub-only Oracle Always Free ARM
+The current private invite-only release is `hub-staging-2026-11-30-r18` (see
+[Current deployment](#current-deployment--r18-2026-12-04)) on the reused, Hub-only Oracle Always Free ARM
 instance. Before r12, the last independently verified release was `hub-staging-2026-10-12-r11f` at
 `4578c8671a7b05066fb9a19411cb8a31cdd753ef`. Foundry was intentionally decommissioned and is not a release prerequisite. The same-origin HTTPS,
 PostgreSQL, static site, BFF, API, WebSocket, and served service-worker checks passed r11f post-release
@@ -769,7 +812,7 @@ than registry digest, because the free tier is ARM while CI runners are x86 (ADR
 The guarded `do-connecting-ip` adapter and 25-second WebSocket heartbeat are implemented and pass the full
 real-stack gate; the adapter stays disabled on Oracle, where Caddy is the sole ingress. At the time of this
 record, release `hub-staging-2026-10-01-r11e` at `cf9b09f1a8df99e47167528aa37aa2cdfe766e9f` was the last
-verified Oracle source identity; the current deployment is r15.2. Genuine daily timer and recovery evidence remain recorded; the approved
+verified Oracle source identity; the current deployment is r18. Genuine daily timer and recovery evidence remain recorded; the approved
 Campaign A-only same-tag configuration redeploy passed independent rollout checks and its release-time
 encrypted off-machine backup matched Oracle. A bounded later host check passed after the participant-reported
 physical canary; the next scenario requires a fresh backup comparison. Tested physical paths do not
@@ -831,7 +874,7 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   metadata, a bounded note, advisory privacy-shaped carry previews, carry invalidation, deterministic audit/event
   ordering, stash conservation, and live Character Sheet reconciliation are implemented without changing local
   sheets.
-- B3 award-to-party-stash destination (lane `196394db7`, shipped in r14b and carried by the deployed r15.2): an award may instead target the authoritative campaign party inventory, merging one stack
+- B3 award-to-party-stash destination (lane `196394db7`, shipped in r14b and carried by r15.2 and the deployed r18): an award may instead target the authoritative campaign party inventory, merging one stack
   atomically with the same receipt/idempotency contract, source/edition content admission, metadata-only
   `party_inventory.invalidated` and an actor-only `item.award_committed` recovery fact. The browser offers it
   only when `/api/meta` and `/api/session` advertise `item_award.party_stash.v1` with `itemAwardTargets`

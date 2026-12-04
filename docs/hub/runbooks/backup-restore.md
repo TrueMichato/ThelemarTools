@@ -6,6 +6,15 @@
 
 ## Next drill: r15.2 isolated restore drill — step-by-step operator procedure
 
+> **Superseded as the next drill (2026-12-04).** r18 (`hub-staging-2026-11-30-r18`,
+> `eaa97da2a52a56b4a2fdc1272557780263220ee0`) is now deployed with `0015` and `0016` applied, and fallback C
+> (`hub-fallback-2026-11-30`) is the active rollback target. The r15.2 procedure below is the record of credited
+> drill `20261204T101555Z-5cc4d2`; r15.2 must never be restarted against schema `0015` or later. The next drill
+> uses the r18 target with the C rollback leg and no forward-copy leg, once the
+> [post-deploy repin](#post-deploy-repin-after-the-r18-schema-window-release-succeeded) host steps 3–4 are done:
+> the registry entry is pinned in the repository (repin commit); the host pin checkout update and recovery-driver
+> rebuild are pending. It is due by 2027-01-08.
+
 > **Start here once r15.2 is deployed.** This procedure assumes `hub-staging-2026-11-29-r15.2`
 > (`d60b1a9a03d71c47306c06934e8e9d501ea92006`) has been promoted with `release.sh` and is the running release,
 > so r15 (`hub-staging-2026-11-28-r15`, `0978db25405fc26512ec5b785cd6a5bd5e5a5e61`) is its preserved previous
@@ -1017,8 +1026,9 @@ never-deployed. M/FULL-B, activation, physical acceptance, and private-launch ho
 programme OPEN / private-launch NO-GO.
 
 This tooling describes no current deployment state and is merged on the r18 integration line as source only;
-it is not part of any tagged or deployed release. The current drill procedure above targets the protocol-6
-r15.2 release (ledger `0001`-`0014`). Confirm the real deployed identity on the host before any operation.
+it is not part of any tagged or deployed release. The drill procedure above targets the protocol-6 r15.2
+release (ledger `0001`-`0014`); since 2026-12-04 the deployed release is r18 (protocol 7, ledger `0001`-`0016`).
+Confirm the real deployed identity on the host before any operation.
 
 The tooling's pinned application boundary is the historical D/r11f source
 `4578c8671a7b05066fb9a19411cb8a31cdd753ef`, protocol 5, required migration `0009`, and the BFF/static
@@ -1147,7 +1157,13 @@ operator script, `restore-drill-baseline.mjs`, and `finalize-restore-drill.mjs` 
 `releaseTag` in the evidence for the finalizer) and stop on an unknown tag. Evidence without `releaseTag` is the historical r11f record and is
 validated against the r11f entry exactly as before.
 
-The default target is `hub-staging-2026-11-29-r15.2` (`d60b1a9a03d71c47306c06934e8e9d501ea92006`, protocol 6,
+> **Post-deploy repin (2026-12-04).** r18 is deployed. The r18 entry printed on the host by
+> `./restore-drill.sh print-target-entry --release-tag hub-staging-2026-11-30-r18` is pinned in the registry in
+> the repository (repin commit), with `defaultTarget` r18 and `rollbackFallback` fallback C
+> (`hub-fallback-2026-11-30`); the host pin checkout update and recovery-driver rebuild (recipe steps 3–4) are
+> pending. The r15.2 paragraph below describes the default before that repin.
+
+The default target was `hub-staging-2026-11-29-r15.2` (`d60b1a9a03d71c47306c06934e8e9d501ea92006`, protocol 6,
 migrations `0001`-`0014`; ledger SHA-256 pinned from the migration files and re-derived by a unit test). Its
 BFF/static image IDs exist only on the Oracle host, so they were captured read-only (step 1) and landed in a
 reviewed pin commit (step 2), together with the r15 (`hub-staging-2026-11-28-r15`,
@@ -1162,7 +1178,7 @@ The previous default, `hub-staging-2026-11-28-r14b` (`4883bde0a79fa3afa72a386f9d
 same ledger), stays in the registry with its reviewed pins, and `hub-staging-2026-11-27-r13`
 (`f5ea711ab1a6645090e6bb431e785ce95d1475f5`, r12 preserved, same ledger) stays unpinned and failing closed. Either
 is selectable with `RESTORE_DRILL_TARGET=<release-tag>`, but only for a drill while that release is the running
-one, which neither is since r15.2 was deployed.
+one, which neither has been since r15.2 was deployed.
 
 `hub-staging-2026-11-29-r15.1` (`c2911260e6c672a61dc4a6037037044b4258cf06`) is **not** a target: it was tagged but
 superseded by r15.2 before deployment. `hub-staging-2026-11-27-r14` (`33059ad4bf031d910f9e758fc16f8f2e8a116bac`)
@@ -1229,8 +1245,10 @@ reviewed`.
 > (ledger `0001`-`0016` SHA-256 `8dfeb6c9…1ba6`, semantic-operation history unchanged, all version 1) and
 > `fwd-prove` served protocol 7 from fallback C's exact images with the ledger unchanged. Credit expires about
 > **2027-01-08**; see the [2026-12-04 evidence](#2026-12-04-oracle-evidence-r152-drill-with-drill-repin). The
-> [post-deploy repin](#post-deploy-repin-after-the-r18-schema-window-release-succeeded) is still **pending**
-> until r18 is deployed. The procedure below is kept as the reusable recipe for any rerun.
+> r18 was deployed on 2026-12-04 (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`). For the
+> [post-deploy repin](#post-deploy-repin-after-the-r18-schema-window-release-succeeded), the registry entry is
+> pinned in the repository (repin commit); the host pin checkout update and recovery-driver rebuild (recipe
+> steps 3–4) are **pending**. The procedure below is kept as the reusable recipe for any rerun.
 
 r18 applies migrations `0015` and `0016` (protocol 7) as a
 [forward-fix release](deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
@@ -1253,11 +1271,14 @@ What DRILL-REPIN must prove:
    protocol-7 binary (the qualified fallback C, with the contract-derived switches), not the protocol-6 previous
    release.
 
-Status: **pre-deploy leg performed and credited; post-deploy repin pending.** `restore-drill.sh` carries the
+Status: **pre-deploy leg performed and credited; post-deploy repin registry pinned, host steps pending.**
+`restore-drill.sh` carries the
 forward-copy leg (`fwd-migrate`, `fwd-prove`), the `rollbackFallback` registry shape and the read-only
 `print-target-entry` described below, with unit tests. That tooling is merged and pushed at `5c2725a74`, and its
-forward-copy leg ran on the Oracle host in credited drill `20261204T101555Z-5cc4d2`. `print-target-entry` has
-not run yet, and the registry still has no r18 entry: both wait for the r18 release. Any rerun needs a reviewed,
+forward-copy leg ran on the Oracle host in credited drill `20261204T101555Z-5cc4d2`. After the 2026-12-04 r18
+release, `print-target-entry` ran on the host and produced the r18 entry, which is pinned in the registry in the
+repository (repin commit); the host pin checkout update and recovery-driver rebuild (recipe steps 3–4) are
+pending. Any rerun needs a reviewed,
 pushed pin commit (`<PIN_SHA>` below) and explicit operator approval. Do not improvise any part of it with raw
 Compose, `docker run` or an ad hoc migration command.
 
@@ -1277,7 +1298,7 @@ The order is: tag r18 → DRILL-REPIN (pre-deploy) → SCHEMA-WINDOW release →
 - **Fallback C on the host first.** [deploy-promote step 5](deploy-promote.md#r18-qualification-and-release-order-fallback-c)
   (C's exact images and the mode-0600 `qualified-fallback.json` in `~/.local/state/thelemar-hub/recovery/`) must be
   done. `fwd-migrate` and `fwd-prove` stop without them.
-- **DRILL-REPIN is deploy-promote step 7.** It is one **credited** drill of the deployed r15.2 target (protocol 6,
+- **DRILL-REPIN is deploy-promote step 7.** It is one **credited** drill of the then-deployed r15.2 target (protocol 6,
   `0001`-`0014`), run with the [step-by-step procedure](#next-drill-r152-isolated-restore-drill--step-by-step-operator-procedure),
   credited **before 2026-12-27** and late enough that its 35-day credit covers the window and the weeks until the
   first post-r18 drill. The forward-copy leg is inserted between step 15 (`baseline-after`) and step 16
@@ -1400,7 +1421,13 @@ nothing and may be retried once the reported problem is fixed.
 #### Post-deploy repin (after the r18 SCHEMA-WINDOW release succeeded)
 
 After r18 is the running release, the registry gets its r18 target. Its rollback leg is the protocol-7 qualified
-fallback C (`rollbackFallback`), never the protocol-6 previous release:
+fallback C (`rollbackFallback`), never the protocol-6 previous release.
+
+> **Status (2026-12-04).** r18 is the running release. Steps 1 and 2 are done: the entry printed on the host is
+> pinned in the repository (repin commit) with `defaultTarget` r18 and `rollbackFallback` fallback C. Steps 3–4
+> (push, host pin checkout update and recovery-driver rebuild) are pending.
+
+The registry rules:
 
 - A protocol-7 or `0015`+ target **must** have `rollbackFallback` (`kind: "qualified-fallback"`, C's tag, label,
   source SHA, protocol 7, BFF/static image IDs) and **must not** have `previousRelease`; older targets the

@@ -1,6 +1,6 @@
 # ADR 0023: typed direct named-modifier operations
 
-Status: Accepted bounded product and storage contract, amended (unreleased) with curated effect groups; schema authored, not applied; predecessor compatibility and operator review pending
+Status: Accepted bounded product and storage contract, amended with curated effect groups; released in `hub-staging-2026-11-30-r18`, deployed 2026-12-04, which applied the schema (migration 0016); predecessor compatibility and operator review pending
 - **Date:** 2026-10-15
 - **Owner:** Campaign Hub maintainers
 
