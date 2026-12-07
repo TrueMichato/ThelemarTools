@@ -80,9 +80,9 @@ Since 2026-12-04 production `.env.hub` has the stash switch `true` (enabled by a
 of the r18 target runs its r18 legs with it on, and its fallback C rollback leg (the r18 target's `rollbackFallback`)
 with it on as well, because C is qualified with it on and the rules switch is on.
 
-**The DM typed-actions switch (r19 candidate drill script).** `restore-drill.sh` treats
+**The DM typed-actions switch (r19 drill script).** `restore-drill.sh` treats
 `HUB_DM_TYPED_ACTIONS_ENABLED` per leg too. `dm_typed_actions_for` gives a BFF leg `true` only when that release's
-`compose.hub.yml` interpolates `${HUB_DM_TYPED_ACTIONS_ENABLED` (the unreleased r19 candidate and later) **and**
+`compose.hub.yml` interpolates `${HUB_DM_TYPED_ACTIONS_ENABLED` (r19, deployed 2026-12-04, and later) **and**
 `.env.hub` says exactly `true`; r18 hard-pins it `"false"`, older releases do not interpolate it, and every
 qualified fallback leg (including fallback C in `fwd-prove`) runs it `false`. Preflight prints and records the decision for
 the release and rollback legs, and each leg checks that `/api/meta` advertises `character.dm_typed_actions.v1`
@@ -1041,7 +1041,8 @@ programme OPEN / private-launch NO-GO.
 
 This tooling describes no current deployment state and is merged on the r18 integration line as source only;
 it is not part of any tagged or deployed release. The drill procedure above targets the protocol-6 r15.2
-release (ledger `0001`-`0014`); since 2026-12-04 the deployed release is r18 (protocol 7, ledger `0001`-`0016`).
+release (ledger `0001`-`0014`); r18 (protocol 7, ledger `0001`-`0016`) was deployed on 2026-12-04 and r19 (same protocol and ledger) replaced it
+the same day.
 Confirm the real deployed identity on the host before any operation.
 
 The tooling's pinned application boundary is the historical D/r11f source
@@ -1171,11 +1172,15 @@ operator script, `restore-drill-baseline.mjs`, and `finalize-restore-drill.mjs` 
 `releaseTag` in the evidence for the finalizer) and stop on an unknown tag. Evidence without `releaseTag` is the historical r11f record and is
 validated against the r11f entry exactly as before.
 
-> **Post-deploy repin (2026-12-04).** r18 is deployed. The r18 entry printed on the host by
+> **Post-deploy repin (2026-12-04).** r18 was deployed. The r18 entry printed on the host by
 > `./restore-drill.sh print-target-entry --release-tag hub-staging-2026-11-30-r18` is pinned in the registry in
 > the repository (repin commit), with `defaultTarget` r18 and `rollbackFallback` fallback C
 > (`hub-fallback-2026-11-30`); the host pin checkout update and recovery-driver rebuild (recipe steps 3–4) are
 > pending. The r15.2 paragraph below describes the default before that repin.
+>
+> **r19 (2026-12-04).** r19 (`hub-staging-2026-12-04-r19`) is deployed (typed actions enabled 2026-12-05), but the
+> registry has no r19 entry and `defaultTarget` is still r18. An r19 post-deploy repin has not been decided or
+> done; until it is, the next drill (due by 2027-01-08) targets r18 unless this decision is made first.
 
 The default target was `hub-staging-2026-11-29-r15.2` (`d60b1a9a03d71c47306c06934e8e9d501ea92006`, protocol 6,
 migrations `0001`-`0014`; ledger SHA-256 pinned from the migration files and re-derived by a unit test). Its
@@ -1915,7 +1920,7 @@ second run. A separate authorized readback may be used to resolve an uncertain a
   `private-v1-character-campaigns.spec.ts:219`, a console 404 on `/api/characters/<id>/projection-policy` after
   a terminal-delete race). A diagnostic rerun passed the inventory spec 2/2 and the delete-race spec 1/2. It was
   marked `playwright-failed`, cleaned up with production unchanged, and its failure evidence SHA-256 begins
-  `930062a4`. Tracked for r19 in the [backlog](../game-day-backlog.md#prioritized-findings).
+  `930062a4`. Tracked for r19, which shipped without a fix, in the [backlog](../game-day-backlog.md#prioritized-findings).
 
 ## Alerts
 

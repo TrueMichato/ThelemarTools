@@ -35,11 +35,13 @@ rollback to r18 or a C start keeps it on while `.env.hub` still says `true`. See
 
 DM typed-actions switch: likewise, rollback never restores a previous `.env.hub`. r18 and every older release run
 `HUB_DM_TYPED_ACTIONS_ENABLED` off (r18's `compose.hub.yml` hard-pins `"false"`), and every qualified fallback
-start or restore pins it off. Rolling the r19 candidate back to r18 needs no data fence: r19 adds no migration,
+start or restore pins it off. r19 (`hub-staging-2026-12-04-r19`) is deployed and production `.env.hub` has held
+`HUB_DM_TYPED_ACTIONS_ENABLED=true` since 2026-12-05. Rolling r19 back to r18 needs no data fence: r19 adds no migration,
 and counter-kind history written under r19 stays readable by r18 and by fallback C, which carry the kinds dark.
 After that rollback r18's `release.sh` is the deployed engine, and it refuses `.env.hub`
-`HUB_DM_TYPED_ACTIONS_ENABLED=true`: set the line to `false` or remove it before invoking it. Recheck `/api/meta`
-afterwards. See [operations](../operations.md#dm-typed-actions-switch).
+`HUB_DM_TYPED_ACTIONS_ENABLED=true`: set the line to `false` or remove it before invoking it (keep
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true`). Recheck `/api/meta` afterwards: the typed-actions
+capability is gone and the stash capability stays. See [operations](../operations.md#dm-typed-actions-switch).
 
 1. Stop promotion.
 2. Record incident/request/build versions.
@@ -147,10 +149,14 @@ It ships only as an acknowledged
 [forward-fix release](./deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
 bound to a qualified protocol-7 fallback C. Evidence keeps `rollback_compatible=false`.
 
-> **Current state (2026-12-04).** r18 is deployed (evidence
-> `20261204T111149Z-hub-staging-2026-11-30-r18-411965`) with `0015` and `0016` applied, so production schema is
-> `0001`–`0016` (protocol 7). The first table row below is cutover history. Fallback C (`hub-fallback-2026-11-30`)
-> is the active qualified fallback and the current rollback target: rollback means C (see the "Later incident"
+> **Current state (2026-12-07).** r19 (`hub-staging-2026-12-04-r19`) is deployed (evidence
+> `20261204T134532Z-hub-staging-2026-12-04-r19-470361`, then the typed-actions enable redeploy
+> `20261205T172932Z-hub-staging-2026-12-04-r19-987473`). r19 added no migration, so production schema is still
+> `0001`–`0016` (protocol 7), and r18 is the application-only rollback target (see the DM typed-actions note
+> above before running r18's engine). No fallback is active. The rest of this note and the table describe the r18
+> cutover, deployed 2026-12-04 (evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`) with `0015` and
+> `0016` applied; "while r18 is healthy" now also covers r19. The first table row below is cutover history. Fallback C (`hub-fallback-2026-11-30`)
+> is the bound qualified fallback and the rollback target below r18: rollback past r18 means C (see the "Later incident"
 > row), never an r15.2 restart. r15.2, E18 and every other protocol-6 binary (r15, r14b, B) must never be
 > restarted against schema `0015` or later.
 
@@ -182,10 +188,10 @@ Evidence records `recovery_fallback_rules_policy` and `recovery_fallback_stash_w
 previous-release application rollback pins neither; that release's own Compose file decides.
 
 - **DM typed actions (B and C):** neither fallback was qualified with `character.dm_typed_actions.v1`, so every
-  start or restore of B or C pins `HUB_DM_TYPED_ACTIONS_ENABLED=false`, whatever `.env.hub` says, and records
+  start or restore of B or C pins `HUB_DM_TYPED_ACTIONS_ENABLED=false`, whatever `.env.hub` says (production says `true` since 2026-12-05), and records
   `recovery_fallback_dm_typed_actions=false`. r18's own `compose.hub.yml` hard-pins the switch to `"false"` and r18
-  preflight refuses an ambient value or any `.env.hub` value other than absent or exactly `false`. The r19
-  candidate (local, unreleased) passes it from `.env.hub` and accepts absent, exactly `true` or exactly `false`;
+  preflight refuses an ambient value or any `.env.hub` value other than absent or exactly `false`. r19
+  (deployed 2026-12-04) passes it from `.env.hub` and accepts absent, exactly `true` or exactly `false`;
   its fallback pin is unchanged. C was qualified reading counter-kind history with the switch off: replays get the
   dark gate's `400 INVALID_REQUEST`, with no new events and unchanged state.
 

@@ -1,13 +1,63 @@
 # Campaign Hub implementation status
 
-> **Last updated:** 2026-12-04
+> **Last updated:** 2026-12-07
 > **Owner:** Campaign Hub maintainers
 
 ## Status
 
+### Current deployment — r19 (2026-12-04)
+
+Oracle runs annotated release `hub-staging-2026-12-04-r19` (tag object
+`5235295629b93f10af31e5570f7ba009c2d1b97e`) at `fcad68d86ba027e0b7e411080809d4ba4daa7dfe`, the tip of
+`origin/multiplayer-hub`. It was released in the two separately approved steps of the
+[r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions):
+
+1. **Release with the switch off (2026-12-04).** r18's engine (deployed checkout `eaa97da2a`) released r19 with
+   the `HUB_DM_TYPED_ACTIONS_ENABLED` line absent from `.env.hub` or exactly `false` (the only values that engine
+   accepts): dry run
+   `20261204T134409Z-hub-staging-2026-12-04-r19-467626`, then the live release
+   `20261204T134532Z-hub-staging-2026-12-04-r19-470361` (status `succeeded`, `previous_tag`
+   `hub-staging-2026-11-30-r18`). There were no pending migrations, so it was a plain release, not a forward fix,
+   and fallback C `hub-fallback-2026-11-30` stayed bound (manifest sha256 `892bc030…`, qualification
+   `db6e5cf6…`).
+2. **DM typed actions enabled (2026-12-05).** `HUB_DM_TYPED_ACTIONS_ENABLED=true` was added to `.env.hub`
+   (environment-file sha256 prefix `37c808aea90d4a93` → `9e9b7a2abbb8d0b8`) and applied by r19's own engine: dry
+   run `20261204T141632Z-…-483132`, then the same-tag `--allow-redeploy hub-staging-2026-12-04-r19` release
+   `20261205T172932Z-hub-staging-2026-12-04-r19-987473` (status `succeeded`, `release_engine_source_sha`
+   `fcad68d86…`).
+
+Production serves realtime protocol 7 with the migration ledger `0001`–`0016` (r19 added none), and no fallback
+is active. `/api/meta` lists `character.dm_typed_actions.v1`, `party_stash.self_service_withdraw.v1` and
+`campaign.rules_policy.v1`, plus the earlier capabilities. DMs and co-DMs now see the **Counters** group in the
+campaign page's DM effect form (see the [r19 release notes](#r19-release-notes--dm-typed-actions-deployed-2026-12-04-enabled-2026-12-05)).
+Multi-target operations stay enrolled only for campaign `0c149cf8…`, and each campaign stays on DM-approved stash
+Request until its DM opts in to self-service withdrawals. Verify any switch on the host (`/api/meta`), not from
+this record.
+
+**Rollback.** r18 (`hub-staging-2026-11-30-r18`) is the previous release and the application-only rollback
+target (r19 adds no migration); fallback C stays the bound qualified fallback and runs DM typed actions off.
+r18's `compose.hub.yml` hard-pins the switch off and r18's engine refuses `.env.hub`
+`HUB_DM_TYPED_ACTIONS_ENABLED=true`, so before any r18-engine dry run, release or redeploy, reset that line to
+`false` or remove it. Keep `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` and
+`HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`. r15.2 and every other protocol-6 binary must never be restarted against
+schema `0015` or later (see [rollback](runbooks/rollback.md#r18-recovery-decision-forward-fix-only) and
+[operations](operations.md#dm-typed-actions-switch)).
+
+**Outstanding.** The Counters UI has **not** been physically accepted: a physical DM game-day acceptance is still
+due, so GD-FIND-010's counter slice is deployed and enabled but not physically closed. No r19 restore-drill
+target is pinned yet: the registry's default target is still r18, and an r19 post-deploy repin (as was done for
+r18) has not been decided or done. The latest credited restore drill remains `20261204T101555Z-5cc4d2`, next due
+by 2027-01-08. GD-FIND-016 physical retest and the private-launch GO/NO-GO (currently NO-GO) remain open.
+
 ### Current deployment — r18 (2026-12-04)
 
-Oracle runs annotated release `hub-staging-2026-11-30-r18` (tag object
+> **Historical (superseded 2026-12-04).** r19 replaced r18 at about 13:45Z the same day; see
+> [Current deployment — r19](#current-deployment--r19-2026-12-04). r18 is the previous release and the
+> application-only rollback target. This section describes r18 while it was deployed; the heading is kept so
+> existing links resolve. Fallback C, the party-stash enablement and the credited restore drill below still hold;
+> the next drill's target is an open item under r19 (see its **Outstanding** paragraph).
+
+Oracle ran annotated release `hub-staging-2026-11-30-r18` (tag object
 `874003fc5fd898f701eb9745c807fb3ca18d3151`) at `eaa97da2a52a56b4a2fdc1272557780263220ee0`, deployed at about
 11:12Z on 2026-12-04 through the two-hop
 [r18 release-engine transition](runbooks/deploy-promote.md#r18-release-engine-transition):
@@ -23,8 +73,9 @@ Oracle runs annotated release `hub-staging-2026-11-30-r18` (tag object
    `sha256:3474715b6017abfd846f8ad875f68205dd013af373a56b71421ca8aa4844802c`, static image
    `sha256:5fdf16a9df33379a183affa2b5cf615a175c9d034aa943c567ae2464585bc652`.
 
-Production now serves realtime protocol 7 with the migration ledger `0001`–`0016`. Fallback C
-(`hub-fallback-2026-11-30`) is the active qualified fallback and the current rollback target. r15.2, E18 and every
+Production then served realtime protocol 7 with the migration ledger `0001`–`0016` (unchanged under r19).
+Fallback C (`hub-fallback-2026-11-30`) became the active qualified fallback and rollback target (it stays the
+bound qualified fallback under r19). r15.2, E18 and every
 other protocol-6 binary (r15, r14b, fallback B) must never be restarted against schema `0015` or later; rollback
 means fallback C, not an r15.2 restart (see the [r18 recovery decision](runbooks/rollback.md#r18-recovery-decision-forward-fix-only)).
 r16 and r17 were never tagged separately; their work rides inside r18. See the
@@ -32,8 +83,9 @@ r16 and r17 were never tagged separately; their work rides inside r18. See the
 
 Enabled capability is separate from deployment, and the r18 release itself changed none: multi-target operations
 (ADR 0020; HW/MHW/LoH healing workflow) are enrolled only for campaign `0c149cf8…` since 2026-11-04; other
-campaigns remain default-off. DM typed actions remain dark (`character.dm_typed_actions.v1` is not advertised; the
-[r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased) that makes it operable is not released).
+campaigns remain default-off. DM typed actions stayed dark under r18 (`character.dm_typed_actions.v1` was not
+advertised); r19 made the switch operable and it was enabled on 2026-12-05 (see
+[Current deployment — r19](#current-deployment--r19-2026-12-04)).
 
 **Party-stash self-service withdrawals enabled (2026-12-04).** After the r18 deployment,
 `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` was added to `.env.hub` (environment-file sha256 prefix
@@ -48,8 +100,8 @@ through *Campaign rules* → *Self-service stash withdrawals* (see
 The GD-FIND-010 disease-marker subset ships in the r18 tag and is therefore deployed with it.
 
 GD-FIND-016 (an r13 play-test report that Mass Healing Word could be cast but regained no HP, and that Lay on
-Hands might still be broken): its fix lane (`31a9cf0b4`) shipped in r14b and is carried by r15.2 and the deployed
-r18. The source may finalize a multi-target operation once one leg is approved, the Sheet's Apply step is
+Hands might still be broken): its fix lane (`31a9cf0b4`) shipped in r14b and is carried by r15.2, r18 and the
+deployed r19. The source may finalize a multi-target operation once one leg is approved, the Sheet's Apply step is
 prominent, and the favourites Lay on Hands **Use** goes through Hub healing (see the
 [backlog](game-day-backlog.md#prioritized-findings)). Physical retest remains open, so the finding is not
 physically closed.
@@ -63,10 +115,12 @@ in the repository; the host pin checkout update and recovery-driver rebuild are 
 The next drill uses the r18 target with the C rollback leg and has no forward-copy leg. Physical retest and the
 private-launch GO/NO-GO (currently NO-GO) remain open.
 
-### r19 candidate — DM typed actions (local, unreleased)
+### r19 release notes — DM typed actions (deployed 2026-12-04, enabled 2026-12-05)
 
-Implemented locally on the r19 candidate branch; **not tagged, released, deployed or enabled, and not physically
-accepted.** Nothing below describes production, which still runs r18 with the counter pack dark.
+Tagged `hub-staging-2026-12-04-r19` (tag object `5235295629b93f10af31e5570f7ba009c2d1b97e`, commit
+`fcad68d86ba027e0b7e411080809d4ba4daa7dfe`), **deployed 2026-12-04 and enabled 2026-12-05** (see
+[Current deployment — r19](#current-deployment--r19-2026-12-04)), but **not yet physically accepted**: the DM
+game-day acceptance of the Counters UI is outstanding. Over r18 it adds:
 
 - **Operable switch.** `compose.hub.yml` passes `HUB_DM_TYPED_ACTIONS_ENABLED: ${HUB_DM_TYPED_ACTIONS_ENABLED:-false}`
   from `.env.hub` instead of r18's hard-pinned `"false"`; the BFF is on only for exactly `true`. `release.sh`
@@ -81,15 +135,15 @@ accepted.** Nothing below describes production, which still runs r18 with the co
   server's, a resource picker over the target's feature uses and item charges, and exact-command retry as for
   named modifiers. A Hub Playwright spec covers a DM counter flow; the E2E test server enables the switch.
 - **No SQL, route, store or protocol change.** Protocol stays `7` and the required migration stays `0016`.
-- **Two-step operator sequence.** r18's engine (the deployed one) refuses `.env.hub` `true`, so r19 is released
-  first with the line absent or `false`, then enabled by r19's own engine with a same-tag
-  `--allow-redeploy`; see [operations](operations.md#dm-typed-actions-switch) and
-  [r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions). The proposed tag
-  `hub-staging-2026-12-04-r19` has not been created.
-- **Party stash stays on.** Party-stash self-service withdrawals have been enabled in production since 2026-12-04
+- **Two-step operator sequence (done).** r18's engine (then deployed) refuses `.env.hub` `true`, so r19 was
+  released first with the line absent or `false` (2026-12-04, evidence `20261204T134532Z-hub-staging-2026-12-04-r19-470361`),
+  then enabled by r19's own engine with a same-tag `--allow-redeploy` (2026-12-05, evidence
+  `20261205T172932Z-hub-staging-2026-12-04-r19-987473`); see [operations](operations.md#dm-typed-actions-switch)
+  and [r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions).
+- **Party stash stayed on.** Party-stash self-service withdrawals have been enabled in production since 2026-12-04
   (see [Current deployment — r18](#current-deployment--r18-2026-12-04)), so
-  `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) must stay in
-  `.env.hub` across the r19 release and the enable redeploy. This changes no r19 qualification assumption: both
+  `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (with `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) stayed in
+  `.env.hub` across the r19 release and the enable redeploy, and must stay across later releases. This changes no r19 qualification assumption: both
   engines accept that line from `.env.hub`, r19 changes no stash code, and fallback C is qualified with the stash
   switch both off and on.
 
@@ -173,8 +227,9 @@ serves realtime protocol 7 and needs the migration ledger through `0016`. Over r
     `resource.spend/restore`, `pact_slot.spend/restore`, `hit_dice.spend/restore` and `death_save.set`.
   - r18 keeps them **off**. `compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED` to `"false"`, release
     preflight refuses any other value, and `character.dm_typed_actions.v1` is not advertised.
-  - The BFF answers these kinds with 400 as if they were unknown. The DM UI and an operable switch are on the
-    local [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased), which is not released.
+  - The BFF answers these kinds with 400 as if they were unknown. The DM UI and an operable switch shipped in
+    [r19](#r19-release-notes--dm-typed-actions-deployed-2026-12-04-enabled-2026-12-05), deployed 2026-12-04
+    and enabled 2026-12-05.
 - **Structured-action replay (A2).** An exact retry of a structured action (same caller, same idempotency key)
   is checked against the caller's *current* seat, role and authority before the stored result is returned. The
   replay is also shaped by that current authority, in both stores. A caller who has since lost access no longer
@@ -229,8 +284,9 @@ r15, r14b or fallback B) can run against a database that has them:
    rules policy on, and the DM's rule (see [operations](operations.md#party-stash-self-service-withdraw-switch)).
    The operator switch was enabled on 2026-12-04 by a same-tag r18 redeploy (release evidence
    `20261204T123749Z-hub-staging-2026-11-30-r18-444239`); each campaign still needs its DM's opt-in.
-   DM typed actions stay dark in r18; the operable switch is on the unreleased
-   [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased).
+   DM typed actions stayed dark in r18; the operable switch shipped in
+   [r19](#r19-release-notes--dm-typed-actions-deployed-2026-12-04-enabled-2026-12-05), and production enabled it
+   on 2026-12-05.
 
 **Player- and DM-visible caveats:**
 
@@ -256,7 +312,7 @@ r15, r14b or fallback B) can run against a database that has them:
 - **Tabs cached from r15.2 must reload.** A protocol-6 tab keeps working until it touches named-modifier
   version-2 state. Then it gets 426 `PROTOCOL_UPDATE_REQUIRED`, or its socket closes with code 4001, and the
   player must reload.
-- **DM exhaustion actions are not live in r18.** The server-side `exhaustion.adjust` rules are built but dark:
+- **DM exhaustion actions were not live in r18.** The server-side `exhaustion.adjust` rules are built but dark:
   - an over-cap stored level clamps instead of failing (stored 8, +1 under 2024 gives 6);
   - campaign rules govern the cap (Thelemar from the campaign gives 10; TGTT off caps a personal Thelemar
     choice at 6);
@@ -264,8 +320,9 @@ r15, r14b or fallback B) can run against a database that has them:
   - only the DM-direct path evaluates it under the campaign settings, while the browser reconciler applies the
     character's own settings.
 
-  Players and DMs see none of this in r18; the DM controls are on the unreleased
-  [r19 candidate](#r19-candidate--dm-typed-actions-local-unreleased).
+  Players and DMs saw none of this in r18. The DM controls shipped in
+  [r19](#r19-release-notes--dm-typed-actions-deployed-2026-12-04-enabled-2026-12-05) and are live in production
+  since 2026-12-05 (not yet physically accepted).
 
 Operators: see [r18 qualification and release order](runbooks/deploy-promote.md#r18-qualification-and-release-order-fallback-c),
 the [forward-fix release](runbooks/deploy-promote.md#forward-fix-release-migrations-the-previous-application-cannot-run-against)
@@ -289,7 +346,7 @@ refresh-churn fix — plus an apt/PAM security patch to the Hub BFF image. State
 ### r15 release notes (deployed as r15.2)
 
 r15 was tagged as annotated `hub-staging-2026-11-28-r15` at `0978db25405fc26512ec5b785cd6a5bd5e5a5e61` and
-deployed; its content is carried by r15.2 (see [its record](#current-deployment--r152-2026-11-29)) and the deployed r18.
+deployed; its content is carried by r15.2 (see [its record](#current-deployment--r152-2026-11-29)), r18 and the deployed r19.
 It serves realtime protocol 6, and its migration ledger still ends at `0014`. It builds on annotated
 `hub-staging-2026-11-27-r14` (`33059ad4b`) and annotated `hub-staging-2026-11-28-r14b` (`4883bde0a`). Over r14
 it adds:
@@ -344,7 +401,7 @@ recovery and event-sequence barrier before casting. It changes no product author
 The sharing follow-up composes draft #289's outer disclosure with r11f's nested controls,
 preserving drafts, focus, both entry paths and saved peer projections. Combined independent review passed;
 the follow-up was published as `339ddf24c39317312a6ae8eb91408ae7f942cf0d`. It is an ancestor of r13
-(`f5ea711ab`, 2026-11-27) and of r15.2 and the deployed r18, and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
+(`f5ea711ab`, 2026-11-27) and of r15.2, r18 and the deployed r19, and does not change #289's PR state. The commit also bounds completed hook Jest runs with `--forceExit`, preserving test
 selection and failing exit statuses after an observed open-handle pre-commit hang.
 Wave B's B0 shared transfer wording and truthful terminal-outcome/failed-refresh recovery are published.
 B1/B2 is locally committed at `281b505b48a5405092cec26d823e31fad80c8de7` and adds a role-adaptive Hub workspace and one owned-Sheet composer over the existing
@@ -352,7 +409,7 @@ ledger and approval rules. Independent correctness review and complete local qua
 including controlled acknowledgement/revalidation recovery. It was published in documentation descendant
 `5b6c1a7dff2ae96ff23c82b491c0189979d07487`; all four exact-source jobs passed in
 [CI run 38717590042](https://github.com/TrueMichato/ThelemarTools/actions/runs/38717590042).
-It is an ancestor of r13 (`f5ea711ab`, 2026-11-27) and of r15.2 and the deployed r18. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
+It is an ancestor of r13 (`f5ea711ab`, 2026-11-27) and of r15.2, r18 and the deployed r19. B3 atomic award/stash extensions, ADR 0021 self-service authority and broader
 B4 completion remain pending. Wave D remains unstarted.
 **B4 is locally proven** on branch `truemichato-hub-b3-awards-and-stash`, on top of B3 and ADR 0021. The
 proof covers:
@@ -365,7 +422,7 @@ proof covers:
 Three store bugs were fixed red-first with mutants: PostgreSQL stash order, the PostgreSQL
 resolve-existence oracle, and resolve key-reuse disclosure after removal in both stores. There is no
 migration, and the protocol stays `"6"`. At this record nothing was published, deployed or enabled; B4 later
-shipped in r15 and is carried by r15.2 and the deployed r18. Physical acceptance is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
+shipped in r15 and is carried by r15.2, r18 and the deployed r19. Physical acceptance is not measured. See [B4 evidence](testing.md#b4-inventory-acceptance-local-evidence).
 B0 was published as `32e876239`; its four-job CI passed with 57 first-attempt browser passes and one Lay on
 Hands acquisition retry, not 58 clean first attempts. The retained failure led to a separately reproduced
 focused-name draft-loss bug: a late render erased the edit before blur could save. Source fix `54cc1fa37`
@@ -435,7 +492,7 @@ with `0015` and `0016` applied; see [Current deployment — r18](#current-deploy
 The r18 counter pack adds ten DM-direct v2 kinds to the same catalog and to the amended `0016`: `hp.temp_set`,
 `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`, `pact_slot.spend/restore`,
 `hit_dice.spend/restore` and `death_save.set`. Its BFF admission is dark (`character.dm_typed_actions.v1` is not
-advertised by default); the DM UI is on the unreleased r19 candidate. Protocol stays 7 and the migration requirement stays `0016`.
+advertised by default); the DM UI shipped in r19 (deployed 2026-12-04; enabled in production 2026-12-05). Protocol stays 7 and the migration requirement stays `0016`.
 No live migration, publication, release selection, deployment, enablement or participant acceptance is implied.
 Prior-application/schema compatibility and operator evidence remain separate gates.
 
@@ -550,11 +607,11 @@ now accepts exactly XPHB or TGTT Paladin hosts on both client and server. PHB (2
 disease/poison, stays outside this template. These play-test corrections, and Healing Word/Mass Healing Word now
 explaining an unprepared-spell rejection, were released and deployed in r13; an open r13 play-test report
 (GD-FIND-016) says Mass Healing Word still regains no HP and Lay on Hands may still be broken. Its fix lane
-`31a9cf0b4` shipped in r14b and is carried by r15.2 and the deployed r18: early source finalize once any leg is
+`31a9cf0b4` shipped in r14b and is carried by r15.2, r18 and the deployed r19: early source finalize once any leg is
 approved, a prominent Sheet Apply step, the favourites Lay on Hands **Use** routed through Hub healing, and
 binding-repair detection that ignores PostgreSQL jsonb key order. Physical retest remains open.
 **Group 1 reviewed peer spells** (user-approved 2026-11-27; merged into the r15 integration candidate as one
-droppable merge, shipped in r15 and carried by r15.2 and the deployed r18): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
+droppable merge, shipped in r15 and carried by r15.2, r18 and the deployed r19): PHB/XPHB Prayer of Healing and Mass Cure Wounds (multi-target, caps 6 / XPHB Prayer 5 / 6, shared d8 roll, Cure Wounds `max(1, …)`
 floor, XPHB Prayer without modifier), Heal (singular 70 HP +10 per slot level above 6) and Lesser/Greater
 Restoration (singular `condition.remove` of Blinded/Deafened/Paralyzed/Poisoned and Charmed/Petrified, one
 template id per condition, derived from the target's stored condition source at application). They reuse the
@@ -578,8 +635,8 @@ acceptance privately fails without spending or changing either canonical documen
 applied/revisionless target no-ops. A5 and the A6 composition review are complete and published.
 Deployment, enrollment, enablement and live migration approvals remain separate.
 
-The current private invite-only release is `hub-staging-2026-11-30-r18` (see
-[Current deployment](#current-deployment--r18-2026-12-04)) on the reused, Hub-only Oracle Always Free ARM
+The current private invite-only release is `hub-staging-2026-12-04-r19` (see
+[Current deployment](#current-deployment--r19-2026-12-04)) on the reused, Hub-only Oracle Always Free ARM
 instance. Before r12, the last independently verified release was `hub-staging-2026-10-12-r11f` at
 `4578c8671a7b05066fb9a19411cb8a31cdd753ef`. Foundry was intentionally decommissioned and is not a release prerequisite. The same-origin HTTPS,
 PostgreSQL, static site, BFF, API, WebSocket, and served service-worker checks passed r11f post-release
@@ -856,7 +913,7 @@ than registry digest, because the free tier is ARM while CI runners are x86 (ADR
 The guarded `do-connecting-ip` adapter and 25-second WebSocket heartbeat are implemented and pass the full
 real-stack gate; the adapter stays disabled on Oracle, where Caddy is the sole ingress. At the time of this
 record, release `hub-staging-2026-10-01-r11e` at `cf9b09f1a8df99e47167528aa37aa2cdfe766e9f` was the last
-verified Oracle source identity; the current deployment is r18. Genuine daily timer and recovery evidence remain recorded; the approved
+verified Oracle source identity; the current deployment is r19. Genuine daily timer and recovery evidence remain recorded; the approved
 Campaign A-only same-tag configuration redeploy passed independent rollout checks and its release-time
 encrypted off-machine backup matched Oracle. A bounded later host check passed after the participant-reported
 physical canary; the next scenario requires a fresh backup comparison. Tested physical paths do not
@@ -918,7 +975,7 @@ reverse the private-launch NO-GO. The [backlog](game-day-backlog.md) owns the re
   metadata, a bounded note, advisory privacy-shaped carry previews, carry invalidation, deterministic audit/event
   ordering, stash conservation, and live Character Sheet reconciliation are implemented without changing local
   sheets.
-- B3 award-to-party-stash destination (lane `196394db7`, shipped in r14b and carried by r15.2 and the deployed r18): an award may instead target the authoritative campaign party inventory, merging one stack
+- B3 award-to-party-stash destination (lane `196394db7`, shipped in r14b and carried by r15.2, r18 and the deployed r19): an award may instead target the authoritative campaign party inventory, merging one stack
   atomically with the same receipt/idempotency contract, source/edition content admission, metadata-only
   `party_inventory.invalidated` and an actor-only `item.award_committed` recovery fact. The browser offers it
   only when `/api/meta` and `/api/session` advertise `item_award.party_stash.v1` with `itemAwardTargets`

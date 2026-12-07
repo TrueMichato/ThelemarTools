@@ -460,7 +460,8 @@ DMs/co-DMs grant temporary hit points with
 Temporary hit points do not stack: the pool becomes the larger of the current pool and `amount`, and a grant
 that is not larger returns `changed:false`.
 The r18 counter pack is frozen in the catalog and migration 0016 but **dark** in r18, whose Compose file
-hard-pins the switch off (the unreleased r19 candidate passes it from `.env.hub`, default off): unless the server
+hard-pins the switch off (r19, deployed 2026-12-04, passes it from `.env.hub`, default off; production enabled it on
+2026-12-05): unless the server
 runs with `HUB_DM_TYPED_ACTIONS_ENABLED=true`, which advertises `character.dm_typed_actions.v1` in `/api/meta` and
 session capabilities, every counter kind returns
 the same `400 INVALID_REQUEST` as an unknown kind, and nothing is written. When the option is enabled, DMs/co-DMs

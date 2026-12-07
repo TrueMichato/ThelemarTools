@@ -452,21 +452,23 @@ rules and stash, so a C start or restore takes the `true` / `true` row. Verify t
 `/api/meta` before relying on this.
 
 **DM typed actions: from `.env.hub` on a release, always off on a fallback.** `HUB_DM_TYPED_ACTIONS_ENABLED` gates
-`character.dm_typed_actions.v1`. r18 shipped it dark; the r19 candidate (implemented locally, not yet tagged,
-released or deployed) makes it operable from `.env.hub` for the release itself. No qualified fallback was
-qualified with it on, so every fallback path still pins it off:
+`character.dm_typed_actions.v1`. r18 shipped it dark; r19 (`hub-staging-2026-12-04-r19`, deployed 2026-12-04)
+makes it operable from `.env.hub` for the release itself, and production `.env.hub` has held exactly `true` since
+the 2026-12-05 same-tag redeploy (evidence `20261205T172932Z-hub-staging-2026-12-04-r19-987473`). No qualified
+fallback was qualified with it on, so every fallback path still pins it off:
 
 | Path | `HUB_DM_TYPED_ACTIONS_ENABLED` | Evidence |
 |---|---|---|
-| r18 (deployed) `compose.hub.yml` | hard-pinned `"false"` (not interpolated, so `.env.hub` cannot reach the BFF) | — |
-| r18 (deployed) preflight | refused when set in the invoking environment, or when `.env.hub` holds anything other than absent or exactly `false` (`true`, `TRUE`, `1`, empty …), naming r19 | refusal before any backup, migration or service change |
-| r19 candidate `compose.hub.yml` | `${HUB_DM_TYPED_ACTIONS_ENABLED:-false}` from `.env.hub`; the BFF is on only for exactly `true` | `.env.hub` hash in the release evidence |
-| r19 candidate preflight (`assert_dm_typed_actions_config`) | refused when set in the invoking environment; `.env.hub` must hold the line absent, exactly `true` or exactly `false` (`TRUE`, `1`, `yes`, empty … refused, as is an unreadable value) | refusal before any backup, migration or service change |
+| r18 (previous release, rollback target) `compose.hub.yml` | hard-pinned `"false"` (not interpolated, so `.env.hub` cannot reach the BFF) | — |
+| r18 (previous release, rollback target) preflight | refused when set in the invoking environment, or when `.env.hub` holds anything other than absent or exactly `false` (`true`, `TRUE`, `1`, empty …), naming r19 | refusal before any backup, migration or service change |
+| r19 (deployed) `compose.hub.yml` | `${HUB_DM_TYPED_ACTIONS_ENABLED:-false}` from `.env.hub`; the BFF is on only for exactly `true` | `.env.hub` hash in the release evidence |
+| r19 (deployed) preflight (`assert_dm_typed_actions_config`) | refused when set in the invoking environment; `.env.hub` must hold the line absent, exactly `true` or exactly `false` (`TRUE`, `1`, `yes`, empty … refused, as is an unreadable value) | refusal before any backup, migration or service change |
 | Qualified fallback B or C, started or restored (any engine) | `apply_qualified_fallback_switches` always exports `false` (contract and `default-off` alike), even when `.env.hub` says `true` | `recovery_fallback_dm_typed_actions=false` |
 | Plain previous-release application rollback | not pinned: that release's own `compose.hub.yml` decides (r18 hard-pins `"false"`) | — |
 
-Because a release runs the deployed checkout's engine, r19 must be released by r18's engine with the line absent
-or `false`, and enabled afterwards by r19's own engine; see
+Because a release runs the deployed checkout's engine, r19 had to be released by r18's engine with the line
+absent or `false`, and was enabled afterwards by r19's own engine; any future r18-engine run (after a rollback to
+r18) again needs the line `false` or absent. See
 [r19 release order](#r19-release-order-dm-typed-actions) and
 [operations](../operations.md#dm-typed-actions-switch).
 
@@ -583,13 +585,15 @@ r19 is a plain protocol-7 release on top of r18: no SQL, route, store or protoco
 migration `0016`, no pending migration), so it needs no `--accept-forward-fix` (which is refused when no pending
 migration needs it), keeps fallback C (`hub-fallback-2026-11-30`) as the bound protocol-7 fallback, and its
 automatic post-cutover rollback target is the r18 application. It adds the operable DM typed-actions switch and
-the campaign page's DM **Counters** controls. **Status:** implemented locally on the r19 candidate branch; not
-tagged, released, deployed or enabled, and not physically accepted. The proposed tag is
-`hub-staging-2026-12-04-r19` (following the `hub-staging-YYYY-MM-DD-rN` convention); it has not been created.
-Create it only through [Prepare the tag](#prepare-the-tag-on-the-local-machine), with approval for the exact tag
-and commit.
+the campaign page's DM **Counters** controls. **Status: done — deployed 2026-12-04, enabled 2026-12-05.** The
+annotated tag `hub-staging-2026-12-04-r19` (tag object `5235295629b93f10af31e5570f7ba009c2d1b97e`) points at
+`fcad68d86ba027e0b7e411080809d4ba4daa7dfe`, the tip of `origin/multiplayer-hub`. Both steps below completed;
+`/api/meta` (protocol 7) now lists `character.dm_typed_actions.v1`, `party_stash.self_service_withdraw.v1` and
+`campaign.rules_policy.v1`, schema is `0016`, no fallback is active and fallback C stays bound. A physical DM
+game-day acceptance of the Counters UI is outstanding. The steps are kept as the record and as the procedure for
+re-enabling after a disable or a rollback to r18.
 
-**Party stash stays on.** Party-stash self-service withdrawals were enabled in production on 2026-12-04 by a
+**Party stash stayed on.** Party-stash self-service withdrawals were enabled in production on 2026-12-04 by a
 same-tag r18 redeploy (release evidence `20261204T123749Z-hub-staging-2026-11-30-r18-444239`). Keep
 `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true` in `.env.hub`
 across both steps below: removing either would disable the stash for every campaign. This does not change r19's
@@ -597,7 +601,7 @@ qualification: r18's and r19's engines both accept the stash line from `.env.hub
 shell, r19 changes no stash code, and fallback C is qualified with the stash switch both off and on. After each
 step, also verify that `/api/meta` still lists `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`.
 
-The engine that runs a release is the deployed checkout's `release.sh`. Until r19 is deployed that is r18's
+The engine that runs a release is the deployed checkout's `release.sh`. Until r19 was deployed that was r18's
 engine, which refuses `HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`. The order is therefore two separate,
 separately approved steps:
 
@@ -612,6 +616,11 @@ separately approved steps:
 
    The operator types `RELEASE <tag> <full-sha>`; never use `--yes`. Verify that r19 is deployed and that
    `/api/meta` reports protocol `7` and does **not** list `character.dm_typed_actions.v1`.
+
+   **Done 2026-12-04** on r18's engine (deployed checkout `eaa97da2a`, typed-actions line absent): dry run
+   `20261204T134409Z-hub-staging-2026-12-04-r19-467626`, then live
+   `20261204T134532Z-hub-staging-2026-12-04-r19-470361`, succeeded; `previous_tag` `hub-staging-2026-11-30-r18`,
+   no pending migrations, fallback C bound (manifest `892bc030…`, qualification `db6e5cf6…`).
 2. **Enable it with r19's own engine.** After separate approval, set `HUB_DM_TYPED_ACTIONS_ENABLED=true` in
    `.env.hub` and apply it with a same-tag redeploy, dry run first. Leave every other line as it is; in particular
    `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` stays (see above):
@@ -624,9 +633,13 @@ separately approved steps:
    Again the operator types the confirmation; never `--yes`. Verify that `/api/meta` lists
    `character.dm_typed_actions.v1`.
 
+   **Done 2026-12-05** on r19's engine: `.env.hub` gained `HUB_DM_TYPED_ACTIONS_ENABLED=true` (env SHA-256 prefix
+   `37c808aea90d4a93` → `9e9b7a2abbb8d0b8`); dry run `20261204T141632Z-…-483132`, then live
+   `20261205T172932Z-hub-staging-2026-12-04-r19-987473`, succeeded (`release_engine_source_sha` `fcad68d86`).
+
 To disable it, set the line to `false` (or remove it) and repeat the same-tag redeploy; verify the capability is
 gone. If r19 is rolled back to r18, r18's compose runs the switch off; reset `.env.hub` to `false` or remove the
-line before r18's engine is invoked again (see
+line before r18's engine is invoked again, keeping the stash line `true` (see
 [rollback](./rollback.md#qualified-fallback-switches-c-vs-b) and
 [operations](../operations.md#dm-typed-actions-switch)).
 
@@ -808,8 +821,8 @@ mutation, not a normal reachable release flow. It preserves the current database
 
 ### r15 rollback fence: forward-fix once new history exists
 
-r15 is tagged `hub-staging-2026-11-28-r15` (protocol 6, migrations through `0014`) and is carried by r15.2 and the
-deployed r18; see its [release notes](../implementation-status.md#r15-release-notes-deployed-as-r152). The release
+r15 is tagged `hub-staging-2026-11-28-r15` (protocol 6, migrations through `0014`) and is carried by r15.2, r18 and the
+deployed r19; see its [release notes](../implementation-status.md#r15-release-notes-deployed-as-r152). The release
 script cannot see this fence, because r15, r14, r14b and fallback B share the same protocol and schema.
 
 - **Deploying r15 is reversible.** Until new history exists, rolling back to r14b or fallback B is safe.

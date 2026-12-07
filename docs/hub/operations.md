@@ -289,40 +289,61 @@ group. Without it, every counter kind gets the same `400 INVALID_REQUEST` as an 
 state check, nothing is written, and the Counters group stays hidden and disabled. The switch is global for the
 deployment; there is no per-campaign opt-in.
 
-**Status.** r18 (`hub-staging-2026-11-30-r18`, deployed 2026-12-04) shipped the counter pack dark: its
-`compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED: "false"`, and its `release.sh` refuses any `.env.hub`
-value other than absent or exactly `false`. The r19 **candidate**, implemented locally on its branch, makes the
+**Status: enabled in production since 2026-12-05.** r18 (`hub-staging-2026-11-30-r18`, deployed 2026-12-04)
+shipped the counter pack dark: its `compose.hub.yml` hard-pins `HUB_DM_TYPED_ACTIONS_ENABLED: "false"`, and its
+`release.sh` refuses any `.env.hub` value other than absent or exactly `false`. r19 (`hub-staging-2026-12-04-r19`,
+tag object `5235295629b93f10af31e5570f7ba009c2d1b97e`, commit `fcad68d86ba027e0b7e411080809d4ba4daa7dfe`) makes the
 switch operable: its `compose.hub.yml` passes `${HUB_DM_TYPED_ACTIONS_ENABLED:-false}` from `.env.hub` (default
 off), its preflight accepts the line absent, exactly `true` or exactly `false`, and the campaign page gains the
 DM Counters controls. r19 changes no SQL, route, store or protocol: it stays protocol 7 with migration `0016`
-required. r19 is not tagged, released, deployed or enabled, and has not been physically accepted. Whether the
-switch is on is host state: verify it on the host through `/api/meta`; do not infer it from merged source, the
-deployed tag or this document.
+required. r19 was deployed on 2026-12-04 with the switch off (release evidence
+`20261204T134532Z-hub-staging-2026-12-04-r19-470361`) and enabled on 2026-12-05 by a same-tag r19 redeploy
+(release evidence `20261205T172932Z-hub-staging-2026-12-04-r19-987473`; environment-file sha256 prefix
+`37c808aea90d4a93` → `9e9b7a2abbb8d0b8`). `/api/meta` (protocol 7) now lists `character.dm_typed_actions.v1`
+alongside `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`, and no fallback is active. The
+Counters UI has **not** been physically accepted: a physical DM game-day acceptance is still outstanding.
+Whether the switch is on is host state: verify it on the host through `/api/meta`; do not infer it from merged
+source, the deployed tag or this document.
 
 **Unlike the stash switch, enabling it adds no rollback fence.** Counter-kind rows are already frozen in `0016`
 and readable by r18 and by fallback C, both of which carry the kinds dark (see Rollback and recovery below).
 
-**Party stash stays enabled across r19.** Party-stash self-service withdrawals have been enabled in production since
-2026-12-04 ([status](#party-stash-self-service-withdraw-switch)). Keep
-`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) in `.env.hub`
-across both the r19 release and the DM typed-actions enable redeploy; edit only the
-`HUB_DM_TYPED_ACTIONS_ENABLED` line. Both r18's and r19's engines accept the stash line from `.env.hub` (and refuse
-it from the invoking shell), and fallback C is qualified with it on, so it changes nothing below. After each step,
-`/api/meta` must still list `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`.
+**Party stash stayed enabled across r19.** Party-stash self-service withdrawals have been enabled in production
+since 2026-12-04 ([status](#party-stash-self-service-withdraw-switch)).
+`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true`) stayed in
+`.env.hub` across both the r19 release and the DM typed-actions enable redeploy, and must stay across any later
+disable, re-enable or rollback: edit only the `HUB_DM_TYPED_ACTIONS_ENABLED` line. Both r18's and r19's engines
+accept the stash line from `.env.hub` (and refuse it from the invoking shell), and fallback C is qualified with it
+on, so it changes nothing below. After each step, `/api/meta` must still list
+`party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`.
 
-**The first r19 release runs on r18's engine, which refuses `true`.** `release.sh` always runs from the deployed
-checkout, so the release that deploys r19 is executed by r18's `release.sh`. That engine still refuses
-`HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`. Release r19 first with the line absent or set to `false`, then
-enable it in a second, separate step run by r19's own engine:
+**The first r19 release ran on r18's engine, which refuses `true` (done).** `release.sh` always runs from the
+deployed checkout, so the release that deployed r19 was executed by r18's `release.sh` (deployed checkout
+`eaa97da2a`). That engine refuses `HUB_DM_TYPED_ACTIONS_ENABLED=true` in `.env.hub`, so r19 was released with the
+line absent, and the switch was enabled in a second, separate step run by r19's own engine (see the
+[r19 release order](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions) for both steps' evidence):
 
-1. Release r19 through the normal [deploy and promote](runbooks/deploy-promote.md#r19-release-order-dm-typed-actions)
-   procedure with the line absent from `.env.hub` (or exactly `HUB_DM_TYPED_ACTIONS_ENABLED=false`): the dry run
-   `./deploy/hub/release.sh --dry-run <r19-tag>`, then the live `./deploy/hub/release.sh <r19-tag>` with its typed
-   confirmation. It has no pending migration, so it is a plain release, not a forward fix.
-2. Verify that r19 is deployed (`/api/meta` reports protocol `7` and the release evidence names the r19 tag and
-   commit) and that `/api/meta` does **not** yet list `character.dm_typed_actions.v1`.
+1. **Done 2026-12-04.** r19 was released through the normal deploy and promote procedure with the line absent
+   from `.env.hub`: the dry run `./deploy/hub/release.sh --dry-run <r19-tag>`
+   (`20261204T134409Z-hub-staging-2026-12-04-r19-467626`), then the live `./deploy/hub/release.sh <r19-tag>` with
+   its typed confirmation (`20261204T134532Z-hub-staging-2026-12-04-r19-470361`, `succeeded`, `previous_tag`
+   `hub-staging-2026-11-30-r18`). It had no pending migration, so it was a plain release, not a forward fix, and
+   fallback C stayed bound.
+2. **Done 2026-12-05.** After the line was added (below), r19's engine applied it: dry run
+   `20261204T141632Z-…-483132`, then the same-tag redeploy `20261205T172932Z-hub-staging-2026-12-04-r19-987473`
+   (`succeeded`, `release_engine_source_sha` `fcad68d86…`).
 
-To enable it, after explicit approval and only on an r19-or-later deployment:
+To disable it, after explicit approval:
+
+1. On the Oracle host, remove the line from `.env.hub` or change it to `HUB_DM_TYPED_ACTIONS_ENABLED=false`. Leave
+   every other line, including the stash and rules lines, as it is.
+2. Apply it through the approved same-tag redeploy (`./deploy/hub/release.sh --allow-redeploy <deployed-tag>`,
+   normal dry run first, human-typed confirmation; never `--yes`).
+3. Verify that `character.dm_typed_actions.v1` is gone from `/api/meta` and that the stash and rules capabilities
+   are still listed. Disabling stops new counter actions; it never undoes applied ones, and their events and owner
+   notices stay in history.
+
+To enable it again (as was done on 2026-12-05), after explicit approval and only on an r19-or-later deployment:
 
 1. On the Oracle host, edit the protected deployment environment file `/home/ubuntu/ThelemarTools/.env.hub`
    (owner-only `0600`, outside Git) and add exactly this line, or change an existing `false` to it:
@@ -343,19 +364,16 @@ To enable it, after explicit approval and only on an r19-or-later deployment:
 3. Verify that `/api/meta` lists `character.dm_typed_actions.v1`. Record the release evidence's environment-file
    hash, never the file contents. A DM or co-DM then sees **Counters** in the campaign page's DM effect form.
 
-To disable it, remove that line from `.env.hub` or change it to `HUB_DM_TYPED_ACTIONS_ENABLED=false`. Then use the
-same approved same-tag redeploy (`./deploy/hub/release.sh --allow-redeploy <deployed-tag>`, dry run first,
-typed confirmation) and verify that `character.dm_typed_actions.v1` is gone from `/api/meta`. Disabling stops new
-counter actions; it never undoes applied ones, and their events and owner notices stay in history.
-
 Rollback and recovery:
 
-- **Rollback from r19 to r18.** r18's `compose.hub.yml` hard-pins the switch `false`, so the rolled-back BFF runs
+- **Rollback from r19 to r18.** r19 is deployed and r18 is the previous release and application-only rollback
+  target. r18's `compose.hub.yml` hard-pins the switch `false`, so the rolled-back BFF runs
   with it off and stops advertising the capability whatever `.env.hub` says. Counter-kind history written under
   r19 stays readable: r18 contains the kinds, dark. r19 adds no migration, so this is an application-only
   rollback. Whichever engine performs it, afterwards r18's checkout, and so r18's `release.sh`, is the deployed
   one, and that engine **refuses `.env.hub` `true`**. Before any later invocation of r18's `release.sh` (a dry
-  run, release or redeploy), change the line back to `false` or remove it.
+  run, release or redeploy), change the line back to `false` or remove it. Production's `.env.hub` holds `true`
+  since 2026-12-05, so this reset is required. Keep the stash line `true`: r18 passes it through.
 - **Qualified fallbacks B and C.** Neither was qualified with the capability on. `release.sh` pins
   `HUB_DM_TYPED_ACTIONS_ENABLED=false` whenever it starts the qualified fallback or restores an active fallback,
   even when `.env.hub` says `true`, and records `recovery_fallback_dm_typed_actions=false`; you do not have to

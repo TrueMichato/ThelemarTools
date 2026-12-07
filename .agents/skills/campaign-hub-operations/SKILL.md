@@ -103,7 +103,22 @@ at `8f181712453e048f62abe53b14200886fa965c21`. Since then V1-G1 host-operations 
 and returned **NO-GO** with twenty findings, followed by a remediation wave. Whether the gate has since been
 re-run, and what is deployed today, must come from the host and `docs/hub/roadmap.md`, not from this paragraph.
 
-Latest repository record (the 2026-12-04 r18 deployment, not live host evidence): annotated
+Latest repository record (the r19 deployment, not live host evidence): annotated `hub-staging-2026-12-04-r19`
+(tag object `5235295629b93f10af31e5570f7ba009c2d1b97e`) at `fcad68d86ba027e0b7e411080809d4ba4daa7dfe` was released
+on 2026-12-04 by r18's engine with DM typed actions off (dry run
+`20261204T134409Z-hub-staging-2026-12-04-r19-467626`, live `20261204T134532Z-hub-staging-2026-12-04-r19-470361`,
+succeeded; no pending migrations; fallback C bound). DM typed actions were then enabled: `.env.hub` gained
+`HUB_DM_TYPED_ACTIONS_ENABLED=true` (environment sha256 prefix `37c808aea90d4a93` → `9e9b7a2abbb8d0b8`) and an r19
+same-tag `--allow-redeploy` (dry run `20261204T141632Z-…-483132`, live
+`20261205T172932Z-hub-staging-2026-12-04-r19-987473`, succeeded) made `/api/meta` (protocol 7) list
+`character.dm_typed_actions.v1`, `party_stash.self_service_withdraw.v1` and `campaign.rules_policy.v1`. Schema stays
+`0001`–`0016`, no fallback is active, and fallback C stays bound. r18 is the previous release and the
+application-only rollback target; r18's engine refuses `.env.hub` `HUB_DM_TYPED_ACTIONS_ENABLED=true`, so before
+any r18-engine run reset that line to `false` or remove it, keeping the stash line `true`. Physical DM game-day
+acceptance of the Counters UI is outstanding, and the restore-drill registry has no r19 entry yet (its default
+target is still r18; an r19 repin is not decided or done).
+
+Previous record (the 2026-12-04 r18 deployment): annotated
 `hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` was deployed at about 11:12Z through the
 two-hop release-engine transition in `docs/hub/runbooks/deploy-promote.md`: the `hub-maintenance-2026-12-04-r18`
 engine hop (evidence `20261204T110513Z-hub-maintenance-2026-12-04-r18-404724`, no migrations), then the r18
@@ -114,7 +129,7 @@ qualified fallback and rollback target. `hub-staging-2026-11-29-r15.2` at
 `d60b1a9a03d71c47306c06934e8e9d501ea92006` is the previous protocol-6 release: `0015` is
 `previousAppCompatible: false`, so r15.2, the maintenance engine, and every other protocol-6 binary must never be
 restarted against schema `0015` or later; rollback means fallback C. The release itself changed no capability
-configuration: DM typed actions stay disabled, and the previously recorded single-campaign exact-UUID
+configuration: DM typed actions stayed disabled in r18, and the previously recorded single-campaign exact-UUID
 `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` allowlist was not touched. Afterwards, party-stash self-service
 withdrawals were enabled: `.env.hub` gained `HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` (environment
 sha256 prefix `37c808aea90d4a93`) and a same-tag r18 redeploy (dry run `20261204T123708Z-…-442435`, release

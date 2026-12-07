@@ -262,7 +262,7 @@ describe("Campaign Hub documentation contract", () => {
 		expect(step8).toContain("Step 8 runs only after the\n   [r18 release-engine transition](#r18-release-engine-transition)");
 	});
 
-	it("documents the DM typed-actions enable/disable procedure and keeps fallbacks off", () => {
+	it("documents the DM typed-actions disable/re-enable procedure and keeps fallbacks off", () => {
 		const operations = fs.readFileSync(path.join(DOCS_ROOT, "operations.md"), "utf8");
 		const switchStart = operations.indexOf("### DM typed-actions switch");
 		const procedure = operations.slice(switchStart, operations.indexOf("\n## ", switchStart));
@@ -272,18 +272,18 @@ describe("Campaign Hub documentation contract", () => {
 			"HUB_DM_TYPED_ACTIONS_ENABLED=false",
 			"$" + "{HUB_DM_TYPED_ACTIONS_ENABLED:-false}",
 			"`character.dm_typed_actions.v1`",
-			"**The first r19 release runs on r18's engine, which refuses `true`.**",
+			"**The first r19 release ran on r18's engine, which refuses `true` (done).**",
 			"./deploy/hub/release.sh --allow-redeploy <r19-tag>",
 			"refuses an ambient\n   `HUB_DM_TYPED_ACTIONS_ENABLED`",
 			"`recovery_fallback_dm_typed_actions=false`",
 			"Never use `--yes`",
 		]) expect(procedure).toContain(anchor);
-		expect(procedure).toContain("**Party stash stays enabled across r19.**");
-		expect(procedure.indexOf("Party stash stays enabled across r19"))
-			.toBeLessThan(procedure.indexOf("The first r19 release runs on r18's engine"));
-		expect(procedure.indexOf("The first r19 release runs on r18's engine"))
-			.toBeLessThan(procedure.indexOf("To enable it"));
-		expect(procedure.indexOf("To enable it")).toBeLessThan(procedure.indexOf("To disable it"));
+		expect(procedure).toContain("**Party stash stayed enabled across r19.**");
+		expect(procedure.indexOf("Party stash stayed enabled across r19"))
+			.toBeLessThan(procedure.indexOf("The first r19 release ran on r18's engine"));
+		expect(procedure.indexOf("The first r19 release ran on r18's engine"))
+			.toBeLessThan(procedure.indexOf("To disable it"));
+		expect(procedure.indexOf("To disable it")).toBeLessThan(procedure.indexOf("To enable it again"));
 
 		const runbook = fs.readFileSync(path.join(DOCS_ROOT, "runbooks/deploy-promote.md"), "utf8");
 		const fallbackRow = runbook.split("\n").find(line => line.startsWith("| Qualified fallback B or C"));
@@ -296,13 +296,51 @@ describe("Campaign Hub documentation contract", () => {
 		const enableDryRun = order.indexOf("./deploy/hub/release.sh --dry-run --allow-redeploy hub-staging-2026-12-04-r19");
 		const enable = order.indexOf("./deploy/hub/release.sh --allow-redeploy hub-staging-2026-12-04-r19");
 		expect(order).toContain("`HUB_PARTY_STASH_SELF_SERVICE_WITHDRAW_ENABLED=true` and `HUB_CAMPAIGN_RULES_POLICY_ENABLED=true` in `.env.hub`");
-		expect(order.indexOf("**Party stash stays on.**")).toBeLessThan(releaseDryRun);
+		expect(order.indexOf("**Party stash stayed on.**")).toBeGreaterThan(-1);
+		expect(order.indexOf("**Party stash stayed on.**")).toBeLessThan(releaseDryRun);
 		expect(releaseDryRun).toBeGreaterThan(-1);
 		expect(releaseDryRun).toBeLessThan(enableDryRun);
 		expect(enableDryRun).toBeLessThan(enable);
 
 		const deployment = fs.readFileSync(path.join(DOCS_ROOT, "deployment.md"), "utf8");
 		expect(deployment).toContain("operations.md#dm-typed-actions-switch");
+	});
+
+	it("records r19 as deployed with DM typed actions enabled and physical acceptance outstanding", () => {
+		const r19Live = "20261204T134532Z-hub-staging-2026-12-04-r19-470361";
+		const enableLive = "20261205T172932Z-hub-staging-2026-12-04-r19-987473";
+		const status = fs.readFileSync(path.join(DOCS_ROOT, "implementation-status.md"), "utf8");
+		const currentStart = status.indexOf("### Current deployment — r19 (2026-12-04)");
+		expect(currentStart).toBeGreaterThan(-1);
+		const current = status.slice(currentStart, status.indexOf("\n### ", currentStart + 1));
+		for (const anchor of [
+			"`hub-staging-2026-12-04-r19`",
+			"`5235295629b93f10af31e5570f7ba009c2d1b97e`",
+			r19Live,
+			enableLive,
+			"`character.dm_typed_actions.v1`",
+		]) expect(current).toContain(anchor);
+		expect(current).toMatch(/physical DM game-day acceptance[^.]*outstanding|Outstanding[\s\S]*physical DM/);
+
+		const operations = fs.readFileSync(path.join(DOCS_ROOT, "operations.md"), "utf8");
+		const switchStart = operations.indexOf("### DM typed-actions switch");
+		const procedure = operations.slice(switchStart, operations.indexOf("\n## ", switchStart));
+		expect(procedure).toContain("**Status: enabled in production since 2026-12-05.**");
+		expect(procedure).toContain(enableLive);
+
+		const runbook = fs.readFileSync(path.join(DOCS_ROOT, "runbooks/deploy-promote.md"), "utf8");
+		const orderStart = runbook.indexOf("### r19 release order (DM typed actions)");
+		const order = runbook.slice(orderStart, runbook.indexOf("\n### ", orderStart + 1));
+		expect(order).toContain("**Status: done — deployed 2026-12-04, enabled 2026-12-05.**");
+		expect(order.indexOf(r19Live)).toBeGreaterThan(order.indexOf("./deploy/hub/release.sh hub-staging-2026-12-04-r19"));
+		expect(order.indexOf(enableLive)).toBeGreaterThan(order.indexOf("./deploy/hub/release.sh --allow-redeploy hub-staging-2026-12-04-r19"));
+		expect(order).toContain("A physical DM\ngame-day acceptance of the Counters UI is outstanding");
+
+		for (const file of ["README.md", "roadmap.md", "staging-plan.md", "current-system.md"]) {
+			const doc = fs.readFileSync(path.join(DOCS_ROOT, file), "utf8");
+			expect(doc).toContain("hub-staging-2026-12-04-r19");
+			expect(doc).not.toMatch(/r19 candidate|unreleased r19|local r19/);
+		}
 	});
 
 	it("does not contain broken relative Markdown links", () => {

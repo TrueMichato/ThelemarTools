@@ -34,8 +34,8 @@ in the same family, DM/co-DM only, and an apply that would re-derive a hand-ente
 The r18 counter-pack kinds (`hp.temp_set`, `inspiration.set`, `exhaustion.adjust`, `resource.spend/restore`,
 `pact_slot.spend/restore`, `hit_dice.spend/restore`, `death_save.set`) are also DM/co-DM-only, protocol-7 and
 frozen by exact 0016 argument checks. BFF admission is dark by default (`HUB_DM_TYPED_ACTIONS_ENABLED`, exactly
-`true` only; hard-pinned off in r18, from the host `.env.hub` on the unreleased r19 candidate, never from the
-invoking shell, and always off on a qualified fallback): a
+`true` only; hard-pinned off in r18, from the host `.env.hub` since r19 (set `true` in production since 2026-12-05),
+never from the invoking shell, and always off on a qualified fallback): a
 counter request gets the same non-enumerating `400 INVALID_REQUEST` as an unknown kind before any role or state
 check. A missing or ambiguous resource binding and a malformed pool return one bounded `409
 OPERATION_STATE_INVALID`, without saying which predicate failed. Owner notices name only the DM's arguments,

@@ -1,7 +1,7 @@
 # Campaign Hub staging plan
 
-> **Status:** r18 deployed 2026-12-04 (protocol 7, schema `0016`, fallback C active); multi-target operations enrolled for one campaign; physical retest of the r13-onward healing fixes open; private launch **NO-GO**
-> **Last reviewed:** 2026-12-04
+> **Status:** r19 deployed 2026-12-04 with DM typed actions enabled 2026-12-05 (protocol 7, schema `0016`, no fallback active, fallback C bound); multi-target operations enrolled for one campaign; physical retest of the r13-onward healing fixes open; private launch **NO-GO**
+> **Last reviewed:** 2026-12-07
 > **Owner:** Campaign Hub maintainers
 
 The [prioritized game-day backlog](game-day-backlog.md) records the 2026-09-28 r10 findings, focused
@@ -63,12 +63,16 @@ environment and must not use copied production characters.
 - The host is Hub-only. Foundry was intentionally decommissioned and port 30000 is not a release prerequisite.
 - Caddy terminates public HTTPS and keeps the static site, API, OAuth, and WebSocket routes on one origin.
 - GitHub OAuth, PostgreSQL, campaign creation, and the basic deployment smoke checks pass.
-- The deployed source is annotated `hub-staging-2026-11-30-r18` at
-  `eaa97da2a52a56b4a2fdc1272557780263220ee0` (deployed 2026-12-04; evidence
-  `20261204T111149Z-hub-staging-2026-11-30-r18-411965`), with protocol 7 and migrations through `0016`. Fallback C
-  (`hub-fallback-2026-11-30`) is the active qualified fallback; r15.2 is the previous protocol-6 release and must
+- The deployed source is annotated `hub-staging-2026-12-04-r19` at
+  `fcad68d86ba027e0b7e411080809d4ba4daa7dfe` (deployed 2026-12-04, evidence
+  `20261204T134532Z-hub-staging-2026-12-04-r19-470361`; DM typed actions enabled 2026-12-05 by a same-tag redeploy,
+  evidence `20261205T172932Z-hub-staging-2026-12-04-r19-987473`), with protocol 7 and migrations through `0016`.
+  The previous release is `hub-staging-2026-11-30-r18` at `eaa97da2a52a56b4a2fdc1272557780263220ee0` (deployed
+  2026-12-04; evidence `20261204T111149Z-hub-staging-2026-11-30-r18-411965`), the application-only rollback
+  target. No fallback is active; fallback C (`hub-fallback-2026-11-30`) is the bound qualified fallback; r15.2 is the previous protocol-6 release and must
   never be restarted against schema `0015` or later. Multi-target operations are enrolled only for
-  campaign `0c149cf8…`. Phase 6G is complete. Recheck live identity/capability before the next scenario or
+  campaign `0c149cf8…`. Party-stash self-service withdrawals (2026-12-04) and DM typed actions (2026-12-05) are
+  enabled; physical DM acceptance of the Counters UI is outstanding. Phase 6G is complete. Recheck live identity/capability before the next scenario or
   promotion.
 - The latest isolated restore drill is `20261204T101555Z-5cc4d2`, credited 2026-12-04 10:25Z (RTO 325 s, RPO
   28,391 s). Because the restore-drill age limit is 35 days, the next drill is due by 2027-01-08 (earlier after
