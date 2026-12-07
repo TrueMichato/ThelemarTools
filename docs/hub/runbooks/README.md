@@ -1,7 +1,7 @@
 # Campaign Hub runbooks
 
 > **Status:** Current portable and Oracle operations runbooks
-> **Last reviewed:** 2026-09-13
+> **Last reviewed:** 2026-12-07
 > **Owner:** Campaign Hub maintainers
 
 Runbooks are executable operational procedures. Each final runbook must contain:
@@ -36,7 +36,9 @@ Runbooks are executable operational procedures. Each final runbook must contain:
 - [Authentication provider registry and rollback](auth-provider-registry.md)
 - [Peer source-cost campaign rollout](peer-source-cost-rollout.md)
 - [Campaign ownership recovery](campaign-ownership-recovery.md)
-- [Private one-DM/two-player game day](private-game-day.md)
+- [Private one-DM/two-player game day](private-game-day.md) — refreshed 2026-12-07 for the V1-G2 rerun on
+  `hub-staging-2026-12-04-r19`: newcomer quick start, read-only preflight, DM Counters, stash self-service,
+  rules policy and GD-FIND retest scenarios
 
 ## Historical reference
 
@@ -47,3 +49,5 @@ Runbooks are executable operational procedures. Each final runbook must contain:
 The Oracle units, manual jobs, external monitor, off-machine backup, isolated restore, and exact-release rollback
 were drilled on 2026-09-12. Genuine scheduled maintenance/backup executions passed on 2026-09-13, completing
 V1-G1. Private launch still requires the physical one-DM/two-player game day and explicit go/no-go.
+As of 2026-12-07 the V1-G2 verdict from the r10 run (2026-09-28) remains NO-GO; the refreshed
+[game-day runbook](private-game-day.md) governs the rerun.

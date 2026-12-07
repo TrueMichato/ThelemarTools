@@ -420,6 +420,10 @@ remain untested or insufficiently evidenced unless the private report explicitly
    GD-R10-01/02/04/07/08/09/11/12 checks, including roles/devices/browsers, privacy, inventory contention,
    offline convergence, and the previously reported P2 findings. Record each result or explicit skip and
    refresh operational preflight. Only the decision owner can replace the final NO-GO with a new GO.
+6. **Runbook for the rerun (2026-12-07).** The [private game-day runbook](runbooks/private-game-day.md) was
+   refreshed in place for the deployed `hub-staging-2026-12-04-r19`. Its retest matrix maps every finding above
+   to a scenario (DM Counters for GD-FIND-010, stash self-service for GD-FIND-008, provider labels for
+   GD-FIND-002, multi-target healing for GD-FIND-016). New findings from the rerun continue at `GD-FIND-017`.
 
 The original A0-A6 integration/publication hold was lifted by subsequent explicit decisions; engineering
 completion does not lift A7's live gates. To physically test **new** Wave A capabilities, first qualify the

@@ -90,6 +90,8 @@ environment and must not use copied production characters.
 - The [living roadmap](roadmap.md) retains an explicit private-launch decision before pilot expansion.
   R11f's physical [game-day](runbooks/private-game-day.md) retest was waived for engineering continuation,
   without relabeling historical gaps as PASS or lifting gameplay holds; a physical retest of the r13-onward healing fixes remains open.
+  On 2026-12-07 the game-day runbook was refreshed for the deployed `hub-staging-2026-12-04-r19` rerun,
+  including physical DM acceptance of the Counters UI; the V1-G2 verdict stays NO-GO until that run's decision.
 
 ## Environment requirements
 
