@@ -3,6 +3,18 @@ In general all bugs refer to TGTT classes unless otherwise specified.
 
 ## Open Bugs
 
+### Round 73 - Resource synchronization and magical weapon channeling
+
+| Track | Reported bug | Ownership and acceptance |
+|---|---|---|
+| S1 | 1: Spending a resource in Overview does not update Combat, and vice versa. | Own resource mutation/refresh paths in Page, Features and Combat, plus focused resource tests and `docs/charactersheet/04-state-management.md`. Reproduce the actual controls in both directions, including generic pool Use/restore and Combat pips, and verify persisted remaining uses. Check specialized resources without changing unrelated mechanics. Do not edit channeling or attack classification. |
+| S2 | 2: Magical weapons cannot channel Booming Blade. | Own weapon-channel eligibility, weapon attack production if causally necessary, channel tests and `docs/charactersheet/06-combat-system.md`. Compare real-catalog mundane and magical versions through inventory/attack production and both channel entrypoints. Preserve ranged, thrown, spell, unarmed and natural-attack exclusions and Doubleshot's use of the shared predicate. Do not edit resource refresh paths or the Combat render call-list. |
+
+The orchestrator alone owns this tracker. Both tracks start from
+`f7821a4e81459c885f11c6a29d972b7bfcd5c832`; changes are integrated in the
+coordinator's isolated worktree and gated before merging to
+`character-sheet-wip`. Existing open bugs below remain independent.
+
 ### Round 72 - Creature transformations - Species deferred
 
 Planning starts from published `d14b7b8764293899609f8b7cd41a744eb99e1686`,
