@@ -6346,8 +6346,8 @@ class CharacterSheetCombat {
 	/* -------------------------------------------------------------------------- */
 
 	/**
-	 * Whether an attack is a melee weapon attack eligible to channel a blade cantrip.
-	 * (Spell attacks, ranged-only weapons and thrown ranges are excluded.)
+	 * Legacy non-thrown melee predicate used by Doubleshot.
+	 * Channeling separately allows melee attacks with an optional thrown range.
 	 * @returns {boolean}
 	 */
 	_isMeleeWeaponAttack (attack) {
@@ -6359,6 +6359,13 @@ class CharacterSheetCombat {
 		return attack.isMelee || attack.type === "melee" || attack.range === "melee" || (rangeStr !== "" && !rangeStr.includes("/")) || rangeStr === "";
 	}
 
+	_canChannelSpellThroughAttack (attack) {
+		if (!attack || attack.isSpell || attack.isSpellAttack || attack.abilityMod === "spellcasting"
+			|| attack.isUnarmedStrike || attack.isNaturalWeapon) return false;
+		// Preserve legacy/manual melee rows, while canonical melee mode can carry a thrown range.
+		return this._isMeleeWeaponAttack(attack) || this._getAttackRollKind(attack).isMelee;
+	}
+
 	/**
 	 * Render the per-weapon "✨ Channel" button shown on melee weapon attacks when the
 	 * character knows at least one weapon-channel cantrip. Empty string otherwise.
@@ -6367,7 +6374,7 @@ class CharacterSheetCombat {
 	_renderChannelSpellButton (attack) {
 		const cantrips = this._channelCantripsCache || [];
 		if (!cantrips.length) return "";
-		if (!this._isMeleeWeaponAttack(attack)) return "";
+		if (!this._canChannelSpellThroughAttack(attack)) return "";
 		const label = cantrips.length === 1 ? cantrips[0].spell.name : "Channel Spell";
 		return `<button class="ve-btn ve-btn-sm ve-btn-default charsheet__attack-channel-spell" title="Cast ${label} through this weapon: roll the attack, then arm its on-hit spell damage">
 			<span aria-hidden="true">✨</span> Channel
@@ -6413,7 +6420,7 @@ class CharacterSheetCombat {
 		if (!choice?.spell || !choice?.spellData) return false;
 		if (!this._cachedAttacks?.length) this.renderAttacks();
 
-		const eligibleAttacks = (this._cachedAttacks || []).filter(attack => this._isMeleeWeaponAttack(attack));
+		const eligibleAttacks = (this._cachedAttacks || []).filter(attack => this._canChannelSpellThroughAttack(attack));
 		if (!eligibleAttacks.length) {
 			JqueryUtil.doToast({
 				type: "warning",

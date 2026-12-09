@@ -99,6 +99,27 @@ async _pShowAttackModal(existingAttack = null) {
 }
 ```
 
+### Channeling Blade Cantrips
+
+The per-weapon **Channel** button and the Spells-tab cast picker share channel
+eligibility. Booming Blade and Green-Flame Blade can use a melee weapon's melee
+attack even when the item also lists an optional thrown range, such as a
+Dagger or Dwarven Thrower. A `20/60` range on the item does not by itself make
+that attack ranged. Explicit ranged/thrown attack modes, ranged weapons, spell
+attacks, Unarmed Strikes, and natural weapons cannot channel these cantrips.
+The button appears only when a blade cantrip is known.
+
+Channeling rolls the ordinary weapon attack, retaining the weapon's magic
+attack and damage bonuses, then arms the cantrip's on-hit rider for the next
+matching damage roll. The rider is consumed once. Green-Flame Blade uses the
+same route with its fire rider.
+
+`_canChannelSpellThroughAttack()` preserves legacy/manual melee attack shapes
+and uses the shared attack classification to recognize melee mode on
+thrown-capable weapons. Doubleshot retains its separate, existing interpretation
+of thrown-range attacks; changing channel eligibility does not change that
+combat method.
+
 ### Quick Weapon Selection
 
 Players can quickly add attacks from their equipped weapons:
