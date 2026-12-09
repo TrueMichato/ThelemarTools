@@ -9980,10 +9980,7 @@ class CharacterSheetPage {
 					if (current > 0) {
 						this._state.setStaminaCurrent(current - 1);
 						this._saveCurrentCharacter();
-						this._renderResources();
-						this._renderActiveStates(); // Refresh active states to update Activate button states
-						if (this._features) this._features._renderResources();
-						if (this._combat) this._combat._updateStaminaDisplay();
+						this._refreshResourceDisplays();
 					}
 				});
 
@@ -9992,10 +9989,7 @@ class CharacterSheetPage {
 					if (current < staminaMax) {
 						this._state.setStaminaCurrent(current + 1);
 						this._saveCurrentCharacter();
-						this._renderResources();
-						this._renderActiveStates(); // Refresh active states to update Activate button states
-						if (this._features) this._features._renderResources();
-						if (this._combat) this._combat._updateStaminaDisplay();
+						this._refreshResourceDisplays();
 					}
 				});
 
@@ -10041,9 +10035,7 @@ class CharacterSheetPage {
 				if (resource.current < resource.max) {
 					this._state.setResourceCurrent(resource.id, resource.current + 1);
 					this._saveCurrentCharacter();
-					this._renderResources();
-					this._renderActiveStates(); // Refresh active states to update Activate button states
-					if (this._features) this._features._renderResources();
+					this._refreshResourceDisplays();
 				}
 			});
 
@@ -10056,8 +10048,6 @@ class CharacterSheetPage {
 		customLimited.forEach(({ability, uses}) => {
 			const canUse = this._state.canUseCustomAbility?.(ability.id) ?? uses.current > 0;
 			const canRestore = uses.current < uses.max;
-			const isStaminaLinked = ability.resourceSource?.type === "linked" && ability.resourceSource?.resourceId === "stamina";
-
 			const row = e_({outer: `
 				<div class="charsheet__resource-row charsheet__resource-row--custom" data-ability-id="${ability.id}">
 					<span class="charsheet__resource-icon mr-1">${ability.icon || "⚡"}</span>
@@ -10075,27 +10065,33 @@ class CharacterSheetPage {
 			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => {
 				if (this._state.useCustomAbility(ability.id)) {
 					this._saveCurrentCharacter();
-					this._renderResources();
-					this._renderActiveStates();
-					if (this._features) this._features._renderResources();
-					if (this._customAbilities) this._customAbilities.render?.();
-					if (isStaminaLinked && this._combat) this._combat._updateStaminaDisplay();
+					this._refreshResourceDisplays();
 				}
 			});
 
 			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => {
 				if (this._state.restoreCustomAbilityUse(ability.id)) {
 					this._saveCurrentCharacter();
-					this._renderResources();
-					this._renderActiveStates();
-					if (this._features) this._features._renderResources();
-					if (this._customAbilities) this._customAbilities.render?.();
-					if (isStaminaLinked && this._combat) this._combat._updateStaminaDisplay();
+					this._refreshResourceDisplays();
 				}
 			});
 
 			container.append(row);
 		});
+	}
+
+	_refreshResourceDisplays () {
+		this._renderResources();
+		this._features?._renderResources?.();
+		this._renderActiveStates();
+		// Combat.render() clears an armed spell rider; resource corrections must
+		// refresh its counters and availability without ending the attack flow.
+		this._combat?.renderCombatResources?.();
+		this._combat?.renderCombatFighter?.();
+		this._combat?.renderCombatActions?.();
+		this._combat?._updateStaminaDisplay?.();
+		this._customAbilities?.render?.();
+		if (this._state.getViewMode?.() === "play") this._playMode?.render?.();
 	}
 
 	_renderOverviewMetamagic () {
@@ -14934,9 +14930,7 @@ class CharacterSheetPage {
 			);
 		} else {
 			await this._saveCurrentCharacter?.();
-			this._renderResources();
-			this._renderActiveStates();
-			this._features?._renderResources?.();
+			this._refreshResourceDisplays();
 		}
 		return true;
 	}

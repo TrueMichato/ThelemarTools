@@ -101,16 +101,14 @@ describe("_onResourcePipClick — persists computed value for every pip", () => 
 				if (res) res.current = val;
 			},
 		};
-		combat._page = {_renderResources: jest.fn(), _features: {_renderResources: jest.fn()}};
-		combat.renderCombatResources = jest.fn();
+		combat._page = {saveCharacter: jest.fn(), _refreshResourceDisplays: jest.fn()};
 	});
 
 	it("uses one when clicking the rightmost filled pip (index 2)", () => {
 		combat._onResourcePipClick("r1", 2);
 		expect(setCalls).toEqual([["r1", 2]]);
-		expect(combat.renderCombatResources).toHaveBeenCalledTimes(1);
-		expect(combat._page._renderResources).toHaveBeenCalledTimes(1);
-		expect(combat._page._features._renderResources).toHaveBeenCalledTimes(1);
+		expect(combat._page.saveCharacter).toHaveBeenCalledTimes(1);
+		expect(combat._page._refreshResourceDisplays).toHaveBeenCalledTimes(1);
 	});
 
 	it("each pip index routes to the correct new value (all pips alive)", () => {
@@ -128,13 +126,15 @@ describe("_onResourcePipClick — persists computed value for every pip", () => 
 		// index === max (3) is out of range → computed equals current → no-op
 		combat._onResourcePipClick("r1", 3);
 		expect(setCalls).toEqual([]);
-		expect(combat.renderCombatResources).not.toHaveBeenCalled();
+		expect(combat._page._refreshResourceDisplays).not.toHaveBeenCalled();
+		expect(combat._page.saveCharacter).not.toHaveBeenCalled();
 	});
 
 	it("no-ops for an unknown resource id", () => {
 		combat._onResourcePipClick("does-not-exist", 0);
 		expect(setCalls).toEqual([]);
-		expect(combat.renderCombatResources).not.toHaveBeenCalled();
+		expect(combat._page._refreshResourceDisplays).not.toHaveBeenCalled();
+		expect(combat._page.saveCharacter).not.toHaveBeenCalled();
 	});
 });
 
