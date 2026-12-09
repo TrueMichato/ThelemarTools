@@ -2891,10 +2891,8 @@ class CharacterSheetFeatures {
 					const current = this._state.getStaminaCurrent() || 0;
 					if (current > 0) {
 						this._state.setStaminaCurrent(current - 1);
-						this._renderResources();
-						if (this._page?._combat) {
-							this._page._combat._updateStaminaDisplay();
-						}
+						this._page?._saveCurrentCharacter?.();
+						this._page?._refreshResourceDisplays?.();
 					}
 				});
 
@@ -2904,10 +2902,8 @@ class CharacterSheetFeatures {
 					const max = this._state.getStaminaMax() || 0;
 					if (current < max) {
 						this._state.setStaminaCurrent(current + 1);
-						this._renderResources();
-						if (this._page?._combat) {
-							this._page._combat._updateStaminaDisplay();
-						}
+						this._page?._saveCurrentCharacter?.();
+						this._page?._refreshResourceDisplays?.();
 					}
 				});
 
@@ -2970,7 +2966,8 @@ class CharacterSheetFeatures {
 			row.querySelector(".charsheet__resource-restore-btn").addEventListener("click", () => {
 				if (resource.current < resource.max) {
 					this._state.setResourceCurrent(resource.id, resource.current + 1);
-					this._renderResources();
+					this._page?._saveCurrentCharacter?.();
+					this._page?._refreshResourceDisplays?.();
 				}
 			});
 
@@ -3011,25 +3008,15 @@ class CharacterSheetFeatures {
 
 			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => {
 				if (this._state.useCustomAbility(ability.id)) {
-					this._renderResources();
-					if (this._page) {
-						this._page._saveCurrentCharacter?.();
-						this._page._renderResources?.();
-						this._page._renderActiveStates?.();
-						this._page._customAbilities?.render?.();
-					}
+					this._page?._saveCurrentCharacter?.();
+					this._page?._refreshResourceDisplays?.();
 				}
 			});
 
 			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => {
 				if (this._state.restoreCustomAbilityUse(ability.id)) {
-					this._renderResources();
-					if (this._page) {
-						this._page._saveCurrentCharacter?.();
-						this._page._renderResources?.();
-						this._page._renderActiveStates?.();
-						this._page._customAbilities?.render?.();
-					}
+					this._page?._saveCurrentCharacter?.();
+					this._page?._refreshResourceDisplays?.();
 				}
 			});
 

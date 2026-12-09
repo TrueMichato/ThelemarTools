@@ -10657,12 +10657,8 @@ class CharacterSheetCombat {
 
 		if (this._state.useCustomAbility(ability.id)) {
 			this._consumeActionType(actionType);
-			// Re-render
-			this.renderCombatActions();
-			this.renderCombatResources();
-			this._page?._renderResources?.();
-			this._page?._customAbilities?.render?.();
 			this._page?._saveCurrentCharacter?.();
+			this._page?._refreshResourceDisplays?.();
 
 			JqueryUtil.doToast({type: "success", content: `Used ${ability.name}!`});
 		}
@@ -13669,10 +13665,8 @@ class CharacterSheetCombat {
 		const next = this._computeResourcePipClickCurrent(resource, pipIndex);
 		if (next === resource.current) return;
 		this._state.setResourceCurrent(resourceId, next);
-		this.renderCombatResources();
-		// Also update the main resources display
-		this._page._renderResources?.();
-		this._page._features?._renderResources?.();
+		this._page.saveCharacter?.();
+		this._page._refreshResourceDisplays?.();
 	}
 
 	/**
@@ -13707,10 +13701,7 @@ class CharacterSheetCombat {
 		if (next === resource.current) return;
 		if (!this._state.setSyntheticCombatResourceRemaining?.(kind, next)) return;
 		this._page.saveCharacter?.();
-		this.renderCombatResources();
-		this.renderCombatFighter?.();
-		this._page._renderResources?.();
-		this._page._features?._renderResources?.();
+		this._page._refreshResourceDisplays?.();
 	}
 
 	/**
@@ -16444,8 +16435,7 @@ class CharacterSheetCombat {
 			return result;
 		}
 
-		this._updateStaminaDisplay();
-		this._page?._features?._renderResources?.();
+		this._page?._refreshResourceDisplays?.();
 		if (result.outcome && result.message) JqueryUtil.doToast({type: "success", content: result.message});
 		if (btn) {
 			btn.classList.add("ve-btn-success");
@@ -16893,12 +16883,10 @@ class CharacterSheetCombat {
 		const current = this._state.getStaminaCurrent() || 0;
 		const max = this._state.getStaminaMax() || 0;
 		const newValue = Math.max(0, Math.min(max, current + delta));
+		if (newValue === current) return;
 		this._state.setStaminaCurrent(newValue);
-		this._updateStaminaDisplay();
-		// Also update resources section
-		if (this._page?._features) {
-			this._page._features._renderResources();
-		}
+		this._page?._saveCurrentCharacter?.();
+		this._page?._refreshResourceDisplays?.();
 	}
 
 	_updateStaminaDisplay () {

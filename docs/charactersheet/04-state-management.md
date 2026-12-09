@@ -76,6 +76,31 @@ unrelated new selection.
 
 All character information is stored in a private `_data` object. Understanding this structure is essential for working with the state.
 
+### Resource mutations and manual rendering
+
+Overview, Features, and Combat read the same canonical resource state; their
+counters are not separate balances. Generic pools use `setResourceCurrent`,
+synthetic Fighter pips use `setSyntheticCombatResourceRemaining`, Stamina uses
+`setStaminaCurrent`, and custom limited abilities use their own use/restore APIs.
+Keep those writers intact so linked feature uses and resource mirrors stay in
+sync.
+
+After a successful counter mutation, save through the Page controller, then call
+`Page._refreshResourceDisplays()`. This shared, render-only path updates the
+Overview and Features rows, activation availability, Combat resource/Fighter/
+action displays, Stamina number, custom-ability panel, and the active Play Mode
+view. It does not spend, save, or recursively call the full character renderer.
+The Combat method wrapper also uses it after its transaction has already saved,
+without saving a second time. Invalid pips and clamped Stamina adjustments do
+neither.
+
+Do not replace this targeted refresh with `Combat.render()`: that full renderer
+clears an armed spell rider and can dismiss a pending post-attack offer. Resource
+corrections must preserve the ongoing attack flow. Augmented resource Use still
+goes through the existing resource-use transaction and feature activation path;
+cancellation spends and saves nothing. Pending state-end saves retain their
+separate resolution, persistence, and full-render lifecycle.
+
 ### Progression History
 
 `levelHistory` is a versioned decision ledger, not only a list of sparse receipts.
