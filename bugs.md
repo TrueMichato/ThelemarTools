@@ -3,18 +3,6 @@ In general all bugs refer to TGTT classes unless otherwise specified.
 
 ## Open Bugs
 
-### Round 73 - Resource synchronization and magical weapon channeling
-
-| Track | Reported bug | Ownership and acceptance |
-|---|---|---|
-| S1 | 1: Spending a resource in Overview does not update Combat, and vice versa. | Own resource mutation/refresh paths in Page, Features and Combat, plus focused resource tests and `docs/charactersheet/04-state-management.md`. Reproduce the actual controls in both directions, including generic pool Use/restore and Combat pips, and verify persisted remaining uses. Check specialized resources without changing unrelated mechanics. Do not edit channeling or attack classification. |
-| S2 | 2: Magical weapons cannot channel Booming Blade. | Own weapon-channel eligibility, weapon attack production if causally necessary, channel tests and `docs/charactersheet/06-combat-system.md`. Compare real-catalog mundane and magical versions through inventory/attack production and both channel entrypoints. Preserve ranged, thrown, spell, unarmed and natural-attack exclusions and Doubleshot's use of the shared predicate. Do not edit resource refresh paths or the Combat render call-list. |
-
-The orchestrator alone owns this tracker. Both tracks start from
-`f7821a4e81459c885f11c6a29d972b7bfcd5c832`; changes are integrated in the
-coordinator's isolated worktree and gated before merging to
-`character-sheet-wip`. Existing open bugs below remain independent.
-
 ### Round 72 - Creature transformations - Species deferred
 
 Planning starts from published `d14b7b8764293899609f8b7cd41a744eb99e1686`,
@@ -469,6 +457,38 @@ artifacts; the combined full-repository gates are scheduled by the orchestrator.
   Preserve this distinction if the original symptom recurs.
 
 ## Closed Bugs
+
+### Round 73 - Resource synchronization and magical weapon channeling
+
+- **Resource synchronization** (`b0229bb25`): Overview, Features and Combat
+  already shared canonical balances, but resource controls refreshed incomplete
+  sets of panels and some omitted persistence. A Page-owned targeted refresh
+  now synchronizes resource counts and dependent action availability after the
+  existing save boundary. Stamina, custom limited-use counters and actual
+  combat-method payment are covered. Plain Combat generic pips already updated
+  Overview numbers; their fixes cover persistence and activation availability.
+  Resource corrections preserve armed blade-cantrip riders and post-attack
+  offers rather than calling a full Combat render.
+- **Magical melee weapon channeling** (`d709915d7`): Channel eligibility rejected
+  every slash-separated range, including the optional throwing range on a
+  melee-mode Dwarven Thrower. Both Combat and Spells now use channel-specific
+  eligibility backed by canonical attack classification, preserving magic
+  bonuses, one-shot Booming Blade/Green-Flame Blade riders, legacy manual
+  attacks and Doubleshot behavior. Real PHB/DMG and XPHB/XDMG catalog regressions
+  reproduce the mundane Warhammer versus magical Thrower differential.
+  Ordinary +1 Longswords already worked; the original reported item was not
+  supplied, so this closes the confirmed optional-thrown-range defect rather
+  than claiming every magical weapon previously failed.
+
+Both branches merge without conflicts. The combined resource/channel regression
+selection passes four suites/83 tests; each branch also passed the full Character
+Sheet selection. Private NPC-save corpora are absent, so their existing skips
+are not counted as coverage. Unrelated open bugs above remain unchanged.
+
+The user separately approved a minimal integration-gate correction:
+`6e5982bfd` makes the crafting generator emit committed statblock-reference key
+ordering. The baseline freshness failure was byte ordering only; generated
+`data/crafting.json` is unchanged byte-for-byte, with no crafting value changes.
 
 ### Round 72 - Complete default Template automation
 

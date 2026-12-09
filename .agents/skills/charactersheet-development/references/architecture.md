@@ -323,6 +323,19 @@ User action → Module event handler → state.setX() → module.render() → pa
 
 No reactive system — renders are explicit. Related modules re-render together (e.g., adding a feature triggers combat + features re-render).
 
+Resource controls use `state` mutation → existing save boundary →
+`page._refreshResourceDisplays()`. This render-only helper synchronizes Overview,
+Features, Combat resources/actions, stamina and dependent custom counters, plus
+active Play Mode. Do not substitute `_renderCharacter()` or `Combat.render()`:
+full Combat rendering clears an armed blade-cantrip rider and post-attack offer.
+Keep persistence outside the helper so existing transactions do not save twice.
+
+Blade-cantrip buttons and the Spells cast bridge share Combat's
+`_canChannelSpellThroughAttack()`. It accepts canonical melee mode even when the
+weapon also lists a thrown range, while preserving legacy manual rows and
+excluding actual ranged/spell/unarmed/natural attacks. Doubleshot retains its
+separate existing `_isMeleeWeaponAttack()` interpretation.
+
 ### Page-owned character lifecycle
 
 New/no-character initialization and unresolved URL IDs open a pristine,
