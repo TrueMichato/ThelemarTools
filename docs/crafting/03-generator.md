@@ -41,6 +41,9 @@ The generator **fails loudly** if a book cannot be fetched or if its `_meta.sour
 contains the expected source code — that is the signal that an upstream shape change needs
 attention rather than silent data loss.
 
+Embedded statblock references use the committed `type`, `tag`, `source`, `name` key order.
+Upstream property ordering therefore cannot create a byte-only freshness mismatch.
+
 ## Pipeline
 
 ```

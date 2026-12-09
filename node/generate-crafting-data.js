@@ -106,6 +106,13 @@ class GenCrafting {
 			draconicResonance: draconicResonances,
 		};
 
+		// Match committed reference-key ordering regardless of upstream book formatting.
+		MiscUtil.getWalker().walk(output, {
+			object: obj => obj.type === "statblock"
+				? {type: obj.type, tag: obj.tag, source: obj.source, name: obj.name, ...obj}
+				: obj,
+		});
+
 		// Written via `CleanUtil` so `npm run clean-jsons` is a no-op on this file
 		fs.writeFileSync(OUT_PATH, CleanUtil.getCleanJson(output), "utf-8");
 
