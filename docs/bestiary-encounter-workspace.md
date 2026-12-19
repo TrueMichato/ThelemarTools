@@ -67,10 +67,21 @@ The choice is a view preference for this browser. It is stored in `localStorage`
 For developers: a theme is the `data-ewc-theme` attribute on `#ew-cockpit` (`js/encounterworkspace/cockpit/theme-model.js`, picker in `features/theme.js`). It overrides **only** `--ewc-*` custom properties, in `scss/includes/encounterworkspace-cockpit-themes.scss`. That file is `@use`d last in `scss/encounterworkspace.scss`, so its day blocks beat the base night tokens. Components must use tokens and never hardcode colours. Inks on filled grounds come from `--ewc-on-ind`, `--ewc-on-bad`, `--ewc-on-bad-fill` and `--ewc-gold-tag-ink`. Overlays use `--ewc-scrim`, `--ewc-shade` and `--ewc-shadow-sheet`. To add a theme:
 1. Add a `.ewc[data-ewc-theme="id"]` block and a `.ve-night-mode .ewc[data-ewc-theme="id"]` block that declare the same token set.
 2. Add the `--ewc-sw-*` swatch colours for both.
-3. Add an entry to `COCKPIT_THEMES`.
-4. Add the id to the theme list in `test/e2e/specs/encounter-cockpit-themes.spec.ts`.
+3. Add an entry to `PAGE_THEMES` in `js/shared/page-themes.js` (`COCKPIT_THEMES` re-exports it).
+4. Add the palette's day and night swatches to `$palettes` in `scss/includes/_page-themes.scss`.
+5. Add the id to the theme list in `test/e2e/specs/encounter-cockpit-themes.spec.ts`.
 
 `test/jest/EncounterCockpitThemes.test.js` fails if the day and night blocks drift apart or a theme lacks a swatch. The E2E spec contrast-scans every theme in day and night.
+
+#### Shared page themes
+
+The seven palettes are shared with other pages (the Journey Tracker page first). Each page remembers its own choice.
+
+- **JS:** `js/shared/page-themes.js` holds the palette list (`PAGE_THEMES`, `isPageTheme`, `getPageThemeMeta`) and `createPageThemeModel({storageKey, datasetKey})`. The factory returns `getStored`, `setStored` and `apply`, bound to that page's `localStorage` key and `data-*` attribute. Invalid ids fall back to Default, and choosing Default removes the key. `theme-model.js` is a thin wrapper that binds `ewc-theme` / `ewcTheme`, so the cockpit's exports are unchanged. A new page binds its own pair, for example `jt-theme` / `jtTheme`.
+- **SCSS:** `scss/includes/_page-themes.scss` maps each palette to a small set of day and night swatches: base, surface, elevated, hover, text ×3, border ×2, accent ×3 and scheme. A page maps those swatches onto its own custom properties with `@include page-themes.themes($root, $attribute, $names)`. Include it after the page's base tokens. Default night is then overridden by each theme's day, and each theme's night overrides its day.
+- **EW stays literal.** The cockpit has about 60 tokens per theme, far more than the shared swatches. `EncounterCockpitThemes.test.js` also reads the literal blocks in the SCSS source. For both reasons, the cockpit's theme file is not generated from the map. Its accents and grounds are the reference the map was derived from. Keep the two in step when you retune a palette.
+
+`test/jest/PageThemes.test.js` checks that the factory keeps pages separate. It also checks that the Sass map has every JS palette, with matching day and night swatch sets.
 
 ## Loading and the older view
 
