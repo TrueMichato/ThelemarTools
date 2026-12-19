@@ -23,7 +23,7 @@ import {DmMapper} from "./dmscreen-panelapp-mapper.js";
 import {DmScreenPanelAppYouTube} from "./dmscreen-panelapp-youtube.js";
 import {DiceCalculator} from "../dmscreen-dicecalculator.js";
 import {PartyTracker} from "../partytracker/dmscreen-partytracker.js";
-import {JourneyTracker} from "../dmscreen-journeytracker.js";
+import {JourneyTrackerSignpost} from "../dmscreen-journeytracker-signpost.js";
 import {CustomRandomTable} from "../dmscreen-customrandomtable.js";
 import {ItemBuilderPanel} from "../itembuilder/dmscreen-itembuilder.js";
 import {NpcTracker} from "../npctracker/dmscreen-npctracker.js";
@@ -373,6 +373,10 @@ export class PanelContentManager_PartyTracker extends _PanelContentManager {
 	}
 }
 
+/**
+ * Retired panel: the Journey Tracker moved to `journeytracker.html`. Kept registered so old boards load a
+ * signpost (and keep the saved state byte-for-byte) instead of failing; it is no longer offered in the add menu.
+ */
 export class PanelContentManager_JourneyTracker extends _PanelContentManager {
 	static _PANEL_TYPE = PANEL_TYP_JOURNEY_TRACKER;
 	static _TITLE = "Journey Tracker";
@@ -380,7 +384,7 @@ export class PanelContentManager_JourneyTracker extends _PanelContentManager {
 	static _ = this._register();
 
 	_getPanelApp ({state}) {
-		return JourneyTracker.getPanelApp({board: this._board, savedState: state});
+		return JourneyTrackerSignpost.getPanelApp({board: this._board, savedState: state});
 	}
 }
 
