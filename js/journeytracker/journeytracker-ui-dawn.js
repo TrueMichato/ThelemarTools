@@ -81,7 +81,7 @@ function restCard () {
 	});
 	items.push(h("li", {class: "rplan__seg rplan__seg--camp"}, h("strong", {}, "Camp"), h("span", {class: "muted"}, "night")));
 	const warn = r.count % 3 === 2 && r.nextLoss;
-	return card("dw-rest", "Rest stops", "A short pause: heroes take camp jobs (Cook, Rest, Repair…). No Risk roll — its Risk carries into the next roll. Every 3 stops cost one travel segment.",
+	return card("dw-rest", "Rest stops", "A short pause: heroes take camp jobs (Cook, Pray, Tend…). No Risk roll — its Risk carries into the next roll. Every 3 stops cost one travel segment.",
 		h("ol", {class: "rplan"}, items),
 		h("p", {class: `dawn__plain${warn || r.lost ? " tone-text-warning" : ""}`, role: "status"},
 			rl ? `${rl.text}. ` : "No rest stops planned. ",
@@ -128,7 +128,7 @@ function routeCard () {
 				id: "dw-route-in",
 				"data-fk": "dawn-route",
 				value: e.dawn.route || "",
-				placeholder: "e.g. Follow the old toll road to Brackwater ford",
+				placeholder: "e.g. The old toll road to the ford",
 				onchange: (ev) => setDawnRoute(ev.target.value.trim()),
 				onkeydown: (ev) => { if (ev.key === "Enter") ev.target.blur(); }})),
 		h("p", {class: "dawn__plain"}, "Area: ", h("button", {class: "linkish", "data-fk": "dw-area", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "dw-area")}, e.s.area.name || "Set the area"), ` · base DC ${e.s.area.baseDc}`));

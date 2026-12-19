@@ -133,7 +133,7 @@
 	}
 
 	#jt-root .next__lead {
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 	}
 
 	#jt-root .next__hint {
@@ -347,7 +347,7 @@
 	#jt-root .spot__title {
 		font-size: var(--jt-f-m);
 		font-weight: 700;
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 	}
 
 	#jt-root .spot__count {
@@ -540,7 +540,7 @@
 
 	#jt-root .sfact--need dt,
 	#jt-root .sfact--need .sfact__v {
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 	}
 
 	#jt-root .sfact--need .sfact__v {

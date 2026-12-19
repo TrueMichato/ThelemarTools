@@ -333,12 +333,12 @@ export const PACE_OPTIONS = [
 		tips: "Standard speed \u00b7 Area Nav DC \u00b7 No stealth"},
 	{id: "fast",
 		label: "Fast",
-		moveMult: "1.3\u00d7",
+		moveMult: "1\u2153\u00d7",
 		navDc: 2,
 		stealth: "No",
 		passivePerc: "\u22125 / Disadv. active",
 		activities: "Disadv. Scout \u00b7 No Map/Forage/Track",
-		tips: "1.3\u00d7 speed \u00b7 Nav DC +2 \u00b7 No stealth \u00b7 Disadv. Scout \u00b7 No Map/Forage"},
+		tips: "1\u2153\u00d7 speed \u00b7 Nav DC +2 \u00b7 No stealth \u00b7 Disadv. Scout \u00b7 No Map/Forage"},
 ];
 
 /* ---------------------------------------------------------------------------------------------- */

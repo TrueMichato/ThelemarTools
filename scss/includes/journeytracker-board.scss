@@ -39,7 +39,7 @@
 		background: none;
 		border: 0;
 		padding: 0;
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 		cursor: pointer;
 		text-decoration: underline;
 		text-underline-offset: 3px;
@@ -242,7 +242,7 @@
 
 	#jt-root .rail__step.is-active .rail__status,
 	#jt-root .rail__step.is-reopened .rail__status {
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 	}
 
 	#jt-root .rail__cond {
@@ -262,7 +262,7 @@
 	#jt-root .rail__norisk {
 		grid-column: 1 / -1;
 		font-size: var(--jt-f-s);
-		color: var(--jt-text-3);
+		color: var(--jt-text-2);
 	}
 
 	#jt-root .rail__norisk:empty {

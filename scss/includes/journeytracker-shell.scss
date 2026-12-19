@@ -66,14 +66,18 @@ $day: "html:not(.ve-night-mode) #{$root}";
 		--jt-z-toast: 60;
 
 		// Semantic scale: safe / mild / caution / danger. Indigo (accent) is interaction only.
-		--jt-safe: #3dd6a8;
+		// Each tone is its hue mixed toward the palette's own ink, so tone text keeps ≥4.5:1 on its tint, on every
+		// palette and on the camp grounds (raw hues failed on warm and dimmed grounds). Tints keep the raw hue.
+		--jt-safe: color-mix(in srgb, #3dd6a8 86%, var(--jt-p-text));
 		--jt-safe-tint: rgb(61 214 168 / 14%);
-		--jt-mild: #e3c55a;
+		--jt-mild: color-mix(in srgb, #e3c55a 90%, var(--jt-p-text));
 		--jt-mild-tint: rgb(227 197 90 / 13%);
-		--jt-caution: #f5a524;
+		--jt-caution: color-mix(in srgb, #f5a524 80%, var(--jt-p-text));
 		--jt-caution-tint: rgb(245 165 36 / 15%);
-		--jt-danger: #f46b6b;
+		--jt-danger: color-mix(in srgb, #f46b6b 62%, var(--jt-p-text));
 		--jt-danger-tint: rgb(244 107 107 / 15%);
+		// Accent as text (links, "Next:", the current rail step): the palette accent nudged toward ink for the same reason.
+		--jt-accent-text: color-mix(in srgb, var(--jt-accent) 74%, var(--jt-p-text));
 		--jt-info: var(--jt-safe);
 		--jt-info-tint: var(--jt-safe-tint);
 		--jt-ok: var(--jt-safe);
@@ -106,6 +110,9 @@ $day: "html:not(.ve-night-mode) #{$root}";
 
 		position: relative;
 		isolation: isolate;
+		/* The site's .viewport-wrapper is a flex column and the real scroller: without this the root shrinks to the
+		   viewport and the page background stops partway down a long board. */
+		flex: 1 0 auto;
 		min-height: calc(100vh - 120px);
 		background: var(--jt-bg-base);
 		color: var(--jt-text);
@@ -119,14 +126,15 @@ $day: "html:not(.ve-night-mode) #{$root}";
 	}
 
 	#{$day} {
-		--jt-safe: #047a63;
+		--jt-safe: color-mix(in srgb, #047a63 66%, var(--jt-p-text));
 		--jt-safe-tint: rgb(4 122 99 / 10%);
-		--jt-mild: #7d6300;
+		--jt-mild: color-mix(in srgb, #7d6300 74%, var(--jt-p-text));
 		--jt-mild-tint: rgb(170 135 0 / 12%);
-		--jt-caution: #a84f06;
+		--jt-caution: color-mix(in srgb, #a84f06 70%, var(--jt-p-text));
 		--jt-caution-tint: rgb(196 98 10 / 11%);
-		--jt-danger: #c01c1c;
+		--jt-danger: color-mix(in srgb, #c01c1c 74%, var(--jt-p-text));
 		--jt-danger-tint: rgb(200 30 30 / 8%);
+		--jt-accent-text: color-mix(in srgb, var(--jt-accent) 85%, var(--jt-p-text));
 		--jt-shadow-pop: 0 12px 32px rgb(15 23 42 / 18%);
 		--jt-camp-base: color-mix(in srgb, var(--jt-p-base) 86%, #34427a);
 		--jt-camp-surface: color-mix(in srgb, var(--jt-p-surface) 94%, #34427a);
@@ -249,7 +257,7 @@ $day: "html:not(.ve-night-mode) #{$root}";
 	}
 
 	#{$root} a {
-		color: var(--jt-accent);
+		color: var(--jt-accent-text);
 	}
 
 	#{$root} table {
