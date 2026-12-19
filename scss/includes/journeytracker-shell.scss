@@ -12,6 +12,18 @@ $root: "#jt-root";
 $day: "html:not(.ve-night-mode) #{$root}";
 
 @layer vetools {
+	// Cinzel (SIL OFL 1.1, fonts/Cinzel-OFL.txt): the display face for the page title, hero names and big numerals.
+	// Shipped locally like the site's other woff2 fonts (latin subset, variable weight) so it works offline.
+	@font-face {
+		font-family: Cinzel;
+		font-style: normal;
+		font-weight: 400 900;
+		font-display: swap;
+		src:
+			local("Cinzel"),
+			url("../fonts/Cinzel-Variable.woff2") format("woff2");
+	}
+
 	#{$root} {
 		// Type scale (px; the mockup's rem × 16).
 		--jt-f-2xs: 11px;

@@ -1,10 +1,10 @@
 /* ==============================================================================================
  * Journey Tracker — constants + pure rule logic.
  *
- * This module is intentionally DOM-free (no `ee`, no rendering) and has no hard import-time
- * dependencies, so the travel/camp/tracking rules can be unit-tested in isolation
- * (see test/jest/JourneyTrackerRules.test.js). `CryptUtil` is only referenced at call-time
- * (inside factory functions), mirroring the dmscreen-initiativetracker-consts.js precedent.
+ * This module is intentionally DOM-free (no `ee`, no rendering) and has no dependencies at all, not
+ * even site globals such as `CryptUtil`, so the travel/camp/tracking rules can be unit-tested in
+ * isolation (see test/jest/JourneyTrackerRules.test.js). The journey's state shape and its defaults
+ * live in journeytracker-engine.js.
  * ============================================================================================== */
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -406,26 +406,6 @@ export const WEATHER_TABLE_PRESETS = {
 		]},
 };
 
-export const RANGE_COLORS = {
-	empty: {cls: "dm-journey__badge--empty", label: "Empty"},
-	mild: {cls: "dm-journey__badge--mild", label: "Mild"},
-	moderate: {cls: "dm-journey__badge--moderate", label: "Moderate"},
-	intense: {cls: "dm-journey__badge--intense", label: "Intense"},
-};
-
-export const DEFAULT_AREA = () => ({
-	areaName: "",
-	baseDc: 10,
-	numSegments: 3,
-	segmentNames: ["Morning", "Midday", "Afternoon"],
-	riskRanges: {
-		mild: {min: 1, max: 4},
-		moderate: {min: 5, max: 10},
-		intense: {min: 11, max: 12},
-	},
-	weatherTable: DEFAULT_WEATHER_TABLE(),
-});
-
 export const SKILL_TO_ABILITY = {
 	athletics: "str",
 	acrobatics: "dex",
@@ -459,51 +439,6 @@ export const ACTIVITY_TOOL_KEYWORDS = {
 	research: ["calligrapher", "forgery"],
 	entertain: ["instrument", "gaming"],
 };
-
-export const DEFAULT_SUPPLIES = () => [
-	{id: CryptUtil.uid(), name: "Rations", count: 0, dailyBurn: 0, unit: "days", isDefault: true},
-	{id: CryptUtil.uid(), name: "Water", count: 0, dailyBurn: 0, unit: "gallons", isDefault: true},
-	{id: CryptUtil.uid(), name: "Torches", count: 0, dailyBurn: 0, unit: "", isDefault: true},
-];
-
-export const DEFAULT_STATE = () => ({
-	tab: 0,
-	riskModifier: 0,
-	travelPace: "normal",
-	rollMode: "raw",
-	players: [],
-	area: DEFAULT_AREA(),
-	journey: {segments: []},
-	camp: {
-		campfireActive: false,
-		siteDescription: "",
-		activities: {},
-		activityGroupRm: {},
-		guardSlots: [],
-		riskRoll: null,
-		riskRollTotal: null,
-		riskRollOverride: null,
-		rmAtRoll: 0,
-		encounterResolved: false,
-	},
-	weather: {
-		current: "clear",
-		perSegment: false,
-		segmentWeather: [],
-		customTypes: [],
-	},
-	supplies: {
-		items: DEFAULT_SUPPLIES(),
-		autoDeplete: true,
-	},
-	timeline: {
-		days: [],
-		currentDayIndex: 0,
-		journeyName: "",
-		startDate: "",
-	},
-	log: [],
-});
 
 /* ---------------------------------------------------------------------------------------------- */
 /*  Tracking sub-system (DMG-style, system-neutral)                                                */

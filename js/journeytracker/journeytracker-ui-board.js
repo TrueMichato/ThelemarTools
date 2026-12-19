@@ -286,13 +286,13 @@ function renderBoardHead (i, compact) {
 	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).length) : 0;
 	const src = i === "camp" ? null : carrySource(i);
 	const anySlots = Object.keys(e.seg(i).slots).length > 0;
-	const wxBits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `+${w.rmMod} Risk each segment (proposed rule)` : null, ...w.effects].filter(Boolean);
+	const wxBits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...w.effects].filter(Boolean);
 	return h("div", {class: "boardhead"},
 		h("div", {class: "boardhead__title"},
 			h("h2", {id: "board-h", class: "boardhead__h"}, i === "camp" ? "Camp board" : e.isRest(i) ? `${segName(i)} · a short pause` : `${segName(i)} board`),
 			h("span", {class: "chip tone-neutral"}, frozen ? "🔒 Frozen · " : "", `${PACE[c.pace].label} · ${w.icon} ${w.label}`),
 			compact ? h("span", {class: "boardhead__note"}, "Summary while the spotlight is open") : null),
-		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No weather Risk and no Risk roll — any Risk change here carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`)
+		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No Risk roll here — any Risk change carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`)
 			: !compact && wxBits.length ? h("p", {class: "boardhead__plain"}, h("strong", {}, `${w.label}: `), wxBits.join(" · ")) : null,
 		ed && (!e.seg(i).risk || pend) ? h("div", {class: "boardhead__actions"},
 			src != null && !e.seg(i).risk ? h("button", {class: "btn btn--sm", "data-fk": "carry", onclick: carry}, `Copy ${segName(src)}'s jobs`, h("kbd", {class: "kbd"}, "C")) : null,
@@ -645,8 +645,8 @@ function renderFire (compact) {
 				onclick: () => chooseFire(pid)},
 			p ? [disc(p, "sm"), h("span", {class: "display"}, p.short), h("span", {class: "pick__b num"}, bonusStr(b))] : "No campfire");
 		})),
-	compact ? null : h("p", {class: "fire__sub", id: "fire-sub"}, "Proposed rule: building the fire is a Survival or Nature roll (DC ", h("strong", {class: "num"}, e.fireDc().dc), "), rolled first. Any lit fire is ",
-		h("span", {class: "delta delta--up"}, "+1 Risk"), " and makes Hide Camp harder; a crit fail is ", h("span", {class: "delta delta--up"}, "+2 Risk"), " and nobody can Cook."));
+	compact ? null : h("p", {class: "fire__sub", id: "fire-sub"}, "Building the fire is a Survival or Nature roll (DC ", h("strong", {class: "num"}, e.fireDc().dc), "), made before the other camp jobs. A lit fire adds ",
+		h("span", {class: "delta delta--up"}, "+1 Risk"), " and makes Hide Camp harder, even if the roll fails. A critical failure adds ", h("span", {class: "delta delta--up"}, "+2 Risk"), " instead, and nobody can Cook."));
 }
 
 /* After the Night Risk roll the night plays one watch at a time: passed · current · still to come. */

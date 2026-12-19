@@ -30,7 +30,7 @@ function paceCard () {
 
 function weatherCard () {
 	const w = wx(e.s.weather);
-	const bits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `+${w.rmMod} Risk each segment` : null, ...(w.effects || [])].filter(Boolean);
+	const bits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...(w.effects || [])].filter(Boolean);
 	return card("dw-wx", "Today's weather", "Roll on the area's table, or pick what you rolled at the table.",
 		h("div", {class: "dawn__row"},
 			h("select", {class: "select", "data-fk": "dw-wx", "aria-labelledby": "dw-wx-h", onchange: (ev) => setWeather(ev.target.value)},

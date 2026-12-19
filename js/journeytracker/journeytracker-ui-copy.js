@@ -29,7 +29,7 @@ export const GUIDE = [
 		list: "ul",
 		items: [
 			"Add one before the Morning (an extra morning hour) or between segments (a midday pause), at Dawn or with the “+ rest” buttons on the rail.",
-			"Heroes take any camp job (Cook, Rest, Repair, Hide Camp…), plus <b>Campfire</b> and <b>Guard</b> as ordinary jobs, or just banter. The one difference from camp: <b>no weather Risk</b> at a stop. There is no separate Risk roll — any Risk change carries into the next segment's roll.",
+			"Heroes take any camp job (Cook, Rest, Repair, Hide Camp…), plus <b>Campfire</b> and <b>Guard</b> as ordinary jobs, or just banter. The one difference from camp: there is <b>no Risk roll</b> at a stop — any Risk change carries into the next segment's roll.",
 			"Cook still needs a fire: put someone on Campfire (a lit fire is +1 Risk), or press “Cook without fire…” for an ability or item. A lookout who crit-fails here adds no Risk — the stop is short.",
 			"<b>Every 3 rest stops cost one travel segment</b> — the last one still to come (usually the Afternoon). The rail warns you ahead: “2 of 3 — one more stop costs the Afternoon”. The day's distance drops with each stop.",
 		]},
