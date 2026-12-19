@@ -1,156 +1,91 @@
-# Party–Journey Integration
+# Party Integration & Migration
 
-The Party Tracker and Journey Tracker communicate through the DM Screen board event system. This document describes how character data flows between the two panels.
+How the Journey Tracker gets its heroes (the Party Tracker roster, or a manual party), and how journeys from the retired DM Screen panel get onto the page.
 
-## Event System
+Source of truth: `js/journeytracker/journeytracker-party.js` (party adapter), `js/journeytracker/journeytracker-migrate.js` (converter), the import flow in `js/journeytracker.js` (`pImportDmScreen`), and `js/dmscreen/dmscreen-journeytracker-signpost.js`.
 
-### Board Events
+## The Party Roster Contract
 
-The DM Screen `board` object provides a pub/sub event mechanism:
+The Party Tracker **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else.
 
-```javascript
-// Party Tracker fires on every data change:
-this._board.fireBoardEvent({type: "partyTrackerUpdate"});
+| | |
+|---|---|
+| Storage | Raw `localStorage` key **`partyRoster.v1`** — JSON, synchronous (not `StorageUtil`) |
+| Envelope | `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters: […]}` — anything that isn't `v: 1` with a `characters` array is ignored |
+| Live updates | `BroadcastChannel("party-roster")` messages `{type: "roster", envelope}`; the window `storage` event on that key is the fallback (it also catches the key being removed) |
 
-// Journey Tracker listens in its panel app class:
-class JourneyTracker extends DmScreenPanelAppBase {
-    onBoardEvent ({type}) {
-        if (type === "partyTrackerUpdate") {
-            this._comp?.syncPartyCharacters();
-        }
-    }
-}
-```
+All roster-field access lives in `journeytracker-party.js`; the engine and views only ever see the engine's player shape. The reader is two small functions (`readRosterRaw`, `subscribeRoster`) so they can be swapped for `PartyRosterStore.get()/.subscribe()` (`js/partytracker/partytracker-roster.js`) once that module lands — it implements exactly this transport.
 
-### Event Triggers
+### Fields the Journey Tracker reads
 
-The `partyTrackerUpdate` event fires when:
-- A character is added
-- A character is removed
-- Any character field is updated (abilities, skills, name, etc.)
-- Settings change (TGTT toggle, exhaustion rules, etc.)
+| Roster field | Becomes | Used for |
+|---|---|---|
+| `id`, `name` (required — characters without them are skipped) | `id`, `name`, `short`, `initials` | Tokens, labels |
+| `classes[{name, source, level}]` | `classes` | Level → proficiency bonus |
+| `abilities` | `abilities` | Skill bonuses when no explicit bonus is given |
+| `profBonus` | `profBonus` | Critical-forage rations, tool bonuses |
+| `skillProficiencies{key: 0\|1\|2}` | `skillProficiencies` | Skill bonuses; "already proficient?" for tool bonuses |
+| `skillBonuses{key: total}` | `overrides.skillBonuses` | Read first — wins over computed bonuses |
+| `passives.perception` | `passivePerception` | Display |
+| `toolProficiencies[]` | `toolProficiencies` | Tool bonuses ([02](./02-journey-activities.md#tool-bonuses)) |
+| `journeyActions` (1–4) | `journeyActions` (default 1) | Tokens per step |
+| `hp{current, max, temp}`, `exhaustion`, `conditions[{name}]` | `status` | Read-only party status at Dawn |
 
-## Character Sync
+**Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `settings.exhaustionRules`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional field stays absent — it is never read as zero.
 
-### Initial Sync
+### Live behaviour
 
-When the Journey Tracker first renders (`_doInitialPartySync()`):
+- `createPartyAdapter({store, …})` loads the roster (or the manual party), subscribes, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. Players are never saved in the journey and are never part of undo.
+- Switching journeys gives the new journey the same party (`setEngine`).
+- The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
+- The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
+- The "Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js` — currently `dmscreen.html`, until a standalone Party Tracker page exists.
 
-1. Calls `DmScreenUtil.getPartyTrackerCharacters({board})` to get all Party Tracker characters
-2. If characters exist and none are already marked as Party Tracker-sourced, imports them all
-3. Logs the sync event: `"Initial sync: added N character(s) from Party Tracker"`
+> **On this branch nothing writes `partyRoster.v1` yet.** The DM Screen Party Tracker still only fires its own `partyTrackerUpdate` board event, which nothing consumes any more. Until a roster writer lands, the Journey Tracker always runs on the manual party.
 
-### Ongoing Sync
+## The Manual Party
 
-`syncPartyCharacters()` runs on every `partyTrackerUpdate` event:
+Used whenever there is no roster. Edited in **Setup → Party** and saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey).
 
-1. Gets current Party Tracker characters
-2. **Adds** new characters not yet in the Journey Tracker player list
-3. **Updates** names of existing synced characters
-4. **Removes** synced characters that are no longer in the Party Tracker
-5. Logs the sync: `"Party synced: added X; removed Y"`
-6. Re-renders the current tab
+- Record shape: `{id, name, level, journeyActions, skillBonuses}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
+- First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.
+- New heroes get ids like `m-<time>-<seq>`.
 
-### Sync Rules
+## Migrating from the DM Screen Panel
 
-| Scenario | Behavior |
-|----------|----------|
-| New PT character | Added with `isFromPartyTracker: true` |
-| PT character removed | Removed from Journey Tracker if `isFromPartyTracker: true` |
-| PT character name changed | Updated in Journey Tracker |
-| Manual player added | Never removed by sync (`isFromPartyTracker: false`) |
-| PT not present on board | No sync — Journey Tracker operates in "manual mode" |
+The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved its journeys inside the DM Screen's board state. The page reads that save (`StorageUtil` key `VeCt.STORAGE_DMSCREEN`) and **never writes it**.
 
-## Data Mapping
+### When it happens
 
-### What the Journey Tracker Receives
+- **Automatically, once:** on load, if `journeyTracker.v1.dmImport` doesn't say `offered`, the page looks for old journeys.
+- **On demand:** Journeys popover → **Import from DM Screen…**.
 
-`DmScreenUtil.getPartyTrackerCharacters()` returns the full character data objects from the Party Tracker. The Journey Tracker uses:
+`planImport` decides how:
 
-| Field | Usage |
-|-------|-------|
-| `id` | Unique identifier for player/activity mapping |
-| `name` | Display name in activity tables |
-| `abilities` | Ability modifiers for skill bonus calculation |
-| `skillProficiencies` | Proficiency levels (0/1/2) for skill checks |
-| `toolProficiencies` | Tool name strings for tool bonus detection |
-| `classes` | Class levels for proficiency bonus calculation |
-| `journeyActions` | Number of activity slots per segment (1–4) |
+| Mode | When | What happens |
+|---|---|---|
+| `none` | No used panels (or all already imported) | Nothing; on demand, a toast explains why |
+| `silent` | Exactly one | Imported without asking |
+| `picker` | Several | A dialog lets the DM pick; "Not now" still counts as offered |
 
-### What the Journey Tracker Does NOT Use
+- Panels that were never used are skipped, so an empty leftover panel never triggers an import.
+- Already-imported panels are remembered by their **source path** in the board (for example `sls/1/ps/0/a/2` — slot, panel, tab) in `journeyTracker.v1.dmImport.imported`, so nothing is imported twice.
+- If the current journey is still pristine, the first import replaces it instead of adding a new journey.
+- If a roster is live, its heroes are passed to the converter (to turn raw d20s into totals).
+- A report banner lists what came over, where from, notes, and anything that couldn't be mapped.
 
-The Journey Tracker ignores: AC, speed, senses, conditions, diseases, counters, carry capacity, exhaustion level, combat traditions, and all TGTT-specific calculated values. It computes its own skill bonuses from the raw ability/proficiency data.
+### What the converter does (`migrateJourney`)
 
-## Bonus Calculation in Journey Tracker
+`extractDmScreenJourneys` walks the board's slots, panels, tabs and exiled panels (and legacy saves without slots). For each journey, `migrateJourney` builds a fresh new-format state:
 
-When displaying a player's bonus for an activity, the Journey Tracker:
+- **Players:** Party Tracker heroes and manual heroes are carried over; manual ones are matched into the new manual party by id, then by name (`adoptManualPlayers`), and the untouched default party is replaced.
+- **Rolls:** "total" mode rolls are kept as totals. "Raw d20" rolls get the hero's bonus from a live roster; without one they're kept as the d20 only and listed as unmapped ("enter the total again").
+- **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which). Assignments for heroes who are no longer in the party are dropped.
+- **Weather:** built-in weather maps directly; custom weather is kept with DC clamped to ±10 and Risk to ±5, with a note that Risk is now a suggestion only. Planned per-segment weather is kept. Weather-table rows that point at missing custom types are dropped.
+- **Supplies:** old daily burns become per-person or flat amounts.
+- **Timeline:** past days come over with what was used (gains on past days are not shown).
+- **Risk:** `reconcileImportedRisk` adds one ledger entry, **"Risk carried over from the DM Screen"** (id `import-dmscreen`), for any part of the old Risk Modifier that today's rolls don't explain — so Risk reads the same as it did on the DM Screen.
 
-1. Determines the activity's allowed skills (`skills[]`); for multi-skill
-   activities it auto-picks the character's **best** allowed skill (highest total),
-   unless the DM has overridden it via the per-slot `skillChoice` dropdown
-2. Maps skill → ability via `SKILL_TO_ABILITY` (e.g., survival → WIS)
-3. Calculates: `abilityMod + (profLevel × profBonus)`
-4. Checks for tool proficiency bonus:
-   - Matches `ACTIVITY_TOOL_KEYWORDS[activityId]` against `toolProficiencies[]` (case-insensitive substring)
-   - If matched **and** not already skill-proficient: adds proficiency bonus
-   - Shown with 🔧 icon
-5. Displays the total bonus next to the roll input
+## The DM Screen Signpost
 
-### Tool Proficiency Keywords
-
-```javascript
-const ACTIVITY_TOOL_KEYWORDS = {
-    navigate: ["navigator"],
-    map: ["cartographer"],
-    cook: ["cook"],
-    forage: ["herbalism"],
-    tend: ["healer", "herbalism"],
-    track: ["navigator"],
-    campfire: ["tinker"],
-    research: ["calligrapher", "forgery"],
-};
-```
-
-Matching is case-insensitive and uses `includes()` — so `"Navigator's Tools"` matches `"navigator"`.
-
-## Journey Actions Slots
-
-The `journeyActions` field (1–4) on each character controls how many activity slots they get per journey segment or camp phase. By default, each character gets 1 action. The Party Tracker's expanded form has an input for this value.
-
-In the Journey Tracker's activity table, characters with 2+ journey actions get multiple rows, each with its own activity selector and roll input.
-
-## Manual Mode
-
-If no Party Tracker panel exists on the DM Screen board, the Journey Tracker operates in **manual mode**:
-
-- Sync status shows "Manual mode"
-- The DM adds players manually via the "Add Player" button (prompts for name)
-- Manual players are never affected by Party Tracker sync events
-- All bonus calculations are unavailable (no underlying character data)
-
-## Sync Status Display
-
-The sync status indicator shows in the Journey Tracker header:
-
-| Status | Display | Class |
-|--------|---------|-------|
-| Synced | `"Synced (N chars)"` | `dm-journey__sync-status--active` |
-| Manual | `"Manual mode"` | `dm-journey__sync-status--manual` |
-
-## Lifecycle Sequence
-
-```
-1. DM Screen loads → both panels initialize from localStorage
-2. Party Tracker renders characters
-3. Journey Tracker renders → calls _doInitialPartySync()
-   └─ Imports all PT characters if none exist yet
-4. User edits character in Party Tracker
-   └─ PT fires "partyTrackerUpdate"
-   └─ JT.onBoardEvent → syncPartyCharacters()
-   └─ JT updates player list + re-renders current tab
-5. User adds character in Party Tracker
-   └─ Same flow — new player appears in JT
-6. User removes character in Party Tracker
-   └─ Same flow — player removed from JT (if synced)
-7. Both panels save state independently to localStorage
-```
+`js/dmscreen/dmscreen-journeytracker-signpost.js` (`JourneyTrackerSignpost`) replaces the old panel. It is registered as `PanelContentManager_JourneyTracker` (type 23) so saved boards still load, but it is no longer in the DM Screen's add-panel menu. It shows "The Journey Tracker has moved to its own page", explains that the journey will be imported automatically and nothing has been deleted, and links to `journeytracker.html`. Its `getState()` returns the loaded state unchanged, so the old journey stays importable. The page is also linked from the site navigation (DM category).

@@ -1,380 +1,147 @@
-# Journey Activities
-
-The Journey Tracker defines 8 journey activities and 11 camp activities. Each activity has one or more allowed skills, RM effects on various outcomes, and descriptive text for the DM. This document catalogs all activities and their mechanical effects.
-
-## Activity Structure
-
-Every activity object follows this shape:
-
-```javascript
-{
-  id: string,              // Unique identifier (e.g., "navigate", "scout")
-  label: string,           // Display name
-  skill: string|null,      // Legacy single skill (kept for back-compat / default)
-  skills: string[],        // Allowed skills — the character's BEST is auto-picked (dual/multi-skill)
-  isTracking: boolean,     // If true, uses the Track terrain-DC + Degrees-of-Success sub-system
-  rmOnSuccess: number,     // RM delta on success
-  rmOnCritSuccess: number, // RM delta on critical success
-  rmOnFail: number,        // RM delta on failure
-  rmOnCritFail: number,    // RM delta on critical failure
-  rmAlways: number,        // RM delta applied always (regardless of roll)
-  critSuccessPerPlayer: boolean, // If true, crit success RM applies per player (Scout)
-  desc: string,            // Activity description
-  successText: string,     // What happens on success
-  critSuccessText: string, // What happens on crit success
-  failureText: string,     // What happens on failure
-  critFailText: string,    // What happens on crit failure
-  restrictionText: string  // Pace/interaction restrictions
-}
-```
-
-### Dual / multi-skill activities
-
-Several activities allow the player to use one of a few skills. The activity's
-`skills[]` array lists every allowed skill; the tracker auto-selects the
-character's **best allowed** skill (highest bonus, including any matching tool
-proficiency). A small skill dropdown in each activity row lets the DM override
-the auto-pick. The chosen skill is persisted per slot in `skillChoice`
-(`null` = auto).
-
-| Activity | Allowed skills |
-|----------|----------------|
-| Scout | Perception, Survival |
-| Forage (journey) | Survival, Nature |
-| Hide Tracks | Survival, Stealth |
-| Campfire | Survival, Nature |
-| Forage (camp) | Survival, Nature |
-| Research | Arcana, Nature, Religion, Investigation |
-| Hide Camp | Survival, Stealth |
-| Scout (camp) | Perception, Survival |
-
-Single-skill activities (Navigate, Map, Entertain, Pray, Tend, Guard, Track)
-have a one-element `skills[]` and no dropdown. Custom activities have an empty
-`skills[]` (DM adjudicates).
-
-## Journey Activities (8)
-
-### Navigate
-| Field | Value |
-|-------|-------|
-| Skill | Survival |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Fast Pace: DC +2. Slow Pace: DC −2 |
-
-Essential navigation activity. Success continues travel; failure causes lost time (1d6 hours). Crit fail may lead into dangerous territory.
-
-### Scout
-| Field | Value |
-|-------|-------|
-| Skills | Perception *or* Survival (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | −1 / −1 / 0 / +1 |
-| RM Always | 0 |
-| Crit Success Per Player | Yes |
-| Restrictions | Fast Pace: Disadvantage. Slow Pace: Advantage (active Perception). +2 DC to Hide Tracks per scout |
-
-Scouting reduces RM on success. Critical success applies −1 RM **per party member** taking this activity. Fast pace imposes disadvantage; slow pace grants advantage on the active Perception check. Each scout increases Hide Tracks DC by +2.
-
-### Map
-| Field | Value |
-|-------|-------|
-| Skill | Investigation |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Not possible at Fast Pace |
-
-No RM effect. Success grants advantage on next Navigation check; crit success grants advantage for the rest of the journey phase. Crit fail imposes disadvantage on next Navigation.
-
-### Forage (Journey)
-| Field | Value |
-|-------|-------|
-| Skills | Survival *or* Nature (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / +1 |
-| RM Always | 0 |
-| Restrictions | Not possible at Fast Pace. +2 DC to Hide Tracks per forager |
-
-Success finds 1d4 rations; crit success finds 1d4 + proficiency bonus. Crit fail adds +1 RM. Each forager increases Hide Tracks DC by +2.
-
-### Hide Tracks
-| Field | Value |
-|-------|-------|
-| Skills | Survival *or* Stealth (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | −1 / −2 / 0 / +1 |
-| RM Always | 0 |
-| Restrictions | Fast Pace: DC +2. Slow Pace: DC −2. Per Scout/Forage/Entertain: DC +2 each |
-
-Effective RM reducer. DC is heavily influenced by other party activities — each Scout, Forager, and Entertainer adds +2 to the DC.
-
-### Entertain
-| Field | Value |
-|-------|-------|
-| Skill | Performance |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / +2 |
-| RM Always | +1 |
-| Restrictions | Always +1 RM (noise). May prevent stealth-based actions |
-
-**Always increases RM** by 1 (noise). Success grants Heroic Inspiration to all allies. Crit fail adds +2 more RM. The +1 RM is applied immediately when the activity is selected, before any roll.
-
-### Track
-| Field | Value |
-|-------|-------|
-| Skill | Survival (`isTracking: true`) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Normal Pace: Disadvantage. Fast Pace: Not possible |
-
-Track replaces Navigation for pursuit segments and uses a dedicated **terrain-DC
-+ Degrees-of-Success** sub-system instead of the generic pass/fail model.
-
-**Terrain DC** (picked per Track slot, persisted in `trackTerrain`, default `common`):
-
-| Terrain | DC | Examples |
-|---------|----|----------|
-| Soft Surface | 10 | Fresh snow, thick mud, wet sand |
-| Common Terrain | 15 | Dirt, grass, forest floor, dusty floor |
-| Hard Surface | 20 | Rocky ground, ice, bare wood floor |
-| Barren Surface | 25 | Scrubbed stone, flowing water, magic-affected tiles |
-
-**Degrees of Success** (by margin of total over the terrain DC):
-
-| Margin | Degree | Reveals |
-|--------|--------|---------|
-| ≥ +15 | Master — *The Unseen* | Minute details (encumbered / wounded / rider); identify known individuals |
-| ≥ +10 | Expert — *The Story* | Time of passage (within 1 hour) and specific species |
-| ≥ +5 | Solid — *The Quarry* | Creature type, exact number, and pace |
-| ≥ 0 | Success — *The Path* | Find and follow the tracks for one segment; general direction |
-| < 0 | Lost | No trail; search again (10 min confined / 1 hour outdoors) |
-
-Advisory **circumstance modifiers** (poor weather, larger group, older tracks,
-etc.) are surfaced in an info popover for the DM to adjudicate — they are *not*
-auto-applied to the roll. Fast pace makes tracking impossible (handled upstream);
-normal pace is flagged as disadvantage.
-
-### Custom (Journey)
-| Field | Value |
-|-------|-------|
-| Skill | null (DM chooses) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-
-Freeform activity with a custom name field. DM adjudicates all effects.
-
-## Camp Activities (11)
-
-### Campfire
-| Field | Value |
-|-------|-------|
-| Skills | Survival *or* Nature (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / +2 |
-| RM Always | 0 |
-| Restrictions | +1 RM while active (toggled separately). Required for light-dependent activities |
-
-The campfire is a **separate toggle** in the camp Setup phase, not just an activity. Success provides a stable fire for the night. Crit success gives advantage on Cook checks. Crit fail adds +2 RM.
-
-### Forage (Camp)
-| Field | Value |
-|-------|-------|
-| Skills | Survival *or* Nature (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / +1 |
-| RM Always | +1 |
-| Restrictions | +1 RM (leaving camp). May require Campfire to process finds |
-
-**Always +1 RM** because the forager leaves camp. Same gathering results as journey forage.
-
-### Cook
-| Field | Value |
-|-------|-------|
-| Skill | null (DM chooses — typically Cooking Tools) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Requires light (typically Campfire). Chef feat may improve effects |
-
-No RM effect. Success reduces 1 level of Exhaustion for each creature who eats. Costs 1 ration + 1 water per person.
-
-### Pray
-| Field | Value |
-|-------|-------|
-| Skill | Religion |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Special components (incense, sacrifice, chanting) add +1 RM each |
-
-No inherent RM effect, but ritual components may increase RM at DM discretion.
-
-### Tend
-| Field | Value |
-|-------|-------|
-| Skill | Medicine |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-
-No RM effect. Benefits depend on the specific tending action (healing wounds, meditation, etc.).
-
-### Entertain (Camp)
-Identical to Journey Entertain — always +1 RM, crit fail +2 RM, success grants Heroic Inspiration.
-
-### Scout (Camp)
-| Field | Value |
-|-------|-------|
-| Skills | Perception *or* Survival (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | −1 / −1 / 0 / +1 |
-| RM Always | 0 |
-| Restrictions | +2 DC to Hide Camp per scout |
-
-Camp version — crit success also grants advantage on all Guard perception checks until camp breaks.
-
-### Research
-| Field | Value |
-|-------|-------|
-| Skills | Arcana, Nature, Religion, *or* Investigation (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / 0 |
-| RM Always | 0 |
-| Restrictions | Requires light. Some experiments may add RM |
-
-No inherent RM effect. Covers studying, experimenting, crafting, ritual practice.
-
-### Hide Camp
-| Field | Value |
-|-------|-------|
-| Skills | Survival *or* Stealth (best auto-picked) |
-| RM on Success/Crit/Fail/CritFail | −1 / −2 / 0 / +1 |
-| RM Always | 0 |
-| Restrictions | Campfire present: DC +2. Per Scout/Forage: DC +2 each. Beginning of camp only |
-
-Camp equivalent of Hide Tracks. An active campfire adds +2 to the Hide Camp DC.
-
-### Guard
-| Field | Value |
-|-------|-------|
-| Skill | Perception |
-| RM on Success/Crit/Fail/CritFail | 0 / 0 / 0 / +2 |
-| RM Always | 0 |
-| Restrictions | Can be done alongside low-intensity tasks (Banter). Multiple Guards act in shifts |
-
-Guard duty uses dedicated **guard slots** separate from the activity table. Success prevents surprise; crit success grants advantage on initiative. Crit fail adds +2 RM (guard falls asleep).
-
-### Custom (Camp)
-Same as Journey Custom — freeform with custom name, no inherent effects.
-
-## Activity Interactions
-
-The `_getActivityInteractions()` function analyzes cross-activity effects:
-
-| Interaction | Effect |
-|------------|--------|
-| Scout + Hide Tracks/Camp | +2 DC per scout |
-| Forage + Hide Tracks/Camp | +2 DC per forager |
-| Entertain + Hide Tracks/Camp | +2 DC per entertainer |
-| Scout at Fast Pace | Disadvantage |
-| Scout at Slow Pace | Advantage (active Perception) |
-| Map at Fast Pace | Impossible |
-| Forage (Journey) at Fast Pace | Impossible |
-| Navigate at Fast Pace | DC +2 |
-| Navigate at Slow Pace | DC −2 |
-| Entertain (any) | Always +N RM where N = number of entertainers |
-| Camp Forage | Always +N RM where N = number of foragers |
-
-These interactions are displayed as warning notes in the RM summary section.
-
-## Tool Proficiency Detection
-
-The Journey Tracker detects tool proficiency bonuses via keyword matching against the character's `toolProficiencies[]` array:
-
-| Activity | Tool Keywords |
-|----------|--------------|
-| Navigate | `"navigator"` |
-| Map | `"cartographer"` |
-| Cook | `"cook"` |
-| Forage | `"herbalism"` |
-| Tend | `"healer"`, `"herbalism"` |
-| Track | `"navigator"` |
-| Campfire | `"tinker"` |
-| Research | `"calligrapher"`, `"forgery"` |
-
-If a character has a matching tool proficiency and is **not** already proficient in the activity's skill, they get a tool proficiency bonus (= proficiency bonus) added to their roll. Indicated with a 🔧 icon in the UI.
-
-## RM Delta Application
-
-When a player rolls for an activity:
-
-1. **rmAlways** is applied when the activity is selected (before rolling). Tracked in `_rmAlwaysApplied` to avoid double-application on re-render.
-2. On roll result, the system classifies the outcome as success/crit success/fail/crit fail.
-3. The corresponding `rmOn*` delta is applied and tracked in `_rmRollApplied`.
-4. If a `_critOverride` is set (total roll mode), it overrides the automatic crit detection.
-
-The RM summary section then displays the net RM change from all activities in that segment/camp phase.
-
-## Crit Detection
-
-### Raw Mode (d20)
-- **Nat 20** → Critical Success
-- **Nat 1** → Critical Failure
-- Otherwise: compare total (d20 + bonus) against DC
-
-### Total Mode (pre-calculated)
-Since the raw d20 is unknown, the system estimates:
-- If `total - bonus ≥ 20` → likely Nat 20 → Critical Success
-- If `total - bonus ≤ 1` → likely Nat 1 → Critical Failure
-- A manual crit override button lets the DM force crit status
+# Journey & Camp Activities
+
+Every hero has one or more **journey actions** (tokens) per step — the number comes from the Party Tracker roster (`journeyActions`, 1–4) or the manual party. Each token goes on one job. This page lists every job the tracker knows, what it rolls, how it moves **Risk**, and how pace, weather and other jobs change its DC.
+
+Source of truth: `js/journeytracker/journeytracker-rules.js` (`JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, `computeEffectiveDc`, `evaluateGroupCheck`, `computeActivityGroupRm`) and the engine's `advantage()`, `dc()` and `segmentEntries()` in `journeytracker-engine.js`. If this page and the code disagree, the code wins — please fix the page.
+
+## How a Job Is Rolled
+
+- **DC** = the area's base DC (default 10) + the weather's DC modifier + any job-specific modifier below.
+- **Bonus** = the hero's skill bonus for the chosen skill (the job's first skill by default; jobs with several skills offer a choice). A matching **tool** proficiency adds the proficiency bonus **only if the hero isn't already proficient** in that skill (see [Tool bonuses](#tool-bonuses)).
+- **Outcome:** total ≥ DC passes. A pass with a **natural 20** is a critical success; a fail with a **natural 1** is a critical failure. When the DM types a total, they can flag the nat 20 / nat 1 themselves.
+- **Advantage / disadvantage** come from pace and weather (see each job). If a job has both, they cancel.
+- **Impossible** jobs (for example Map at fast pace) show why and are never rolled.
+- **Custom…** has no roll and no Risk — name it and adjudicate it yourself. Use it for things like resting or repairing gear.
+
+## Journey Activities (travel segments)
+
+| Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |
+|---|---|---|---|---|---|---|---|
+| 🧭 Navigate | Survival | 0 | 0 | 0 | 0 | — | Fast +2 DC · Slow −2 DC |
+| 👁 Scout | Perception, Survival | **−1 per scout** | −1 | 0 | +1 | — | Slow: advantage · Fast, fog, rain, heavy rain: disadvantage |
+| 🗺 Map | Investigation | 0 | 0 | 0 | 0 | — | Impossible at fast pace or in a blizzard |
+| 🌿 Forage | Survival, Nature | 0 | 0 | 0 | +1 | — | Impossible at fast pace or in a blizzard |
+| 👣 Hide Tracks | Survival, Stealth | −2 | −1 | 0 | +1 | — | +2 DC per hero Scouting, Foraging or Entertaining · Fast +2 · Slow −2 |
+| 🎵 Entertain | Performance | 0 | 0 | 0 | +2 | **+1 each** | Noise: +1 Risk per entertainer, rolled or not |
+| 🐾 Track | Survival | — | — | — | — | — | Terrain DC (below) · Normal pace: disadvantage · Fast: impossible · never changes Risk |
+| ✎ Custom… | — | — | — | — | — | — | No roll |
+
+What success *means* (all text-only — the DM applies it):
+
+- **Navigate:** success = on course; crit = a shortcut or a hazard avoided; fail = no progress or off course (+1d6 hours); crit fail = badly lost.
+- **Map:** success = advantage on the next Navigation check here; crit = on all of them this journey; crit fail = the next one at disadvantage.
+- **Forage:** success = **1d4 rations**; crit = **1d4 + proficiency bonus** (2 if unknown). These are rolled automatically and added to Rations when the segment finishes.
+- **Hide Tracks:** a critical success also gives trackers disadvantage for 24 hours.
+- **Entertain:** success grants Heroic Inspiration to all allies.
+
+## Camp Activities
+
+At **Camp**, Campfire and Guard are not jobs — they are part of camp setup (pick a fire-builder or "No campfire"; put guards on the night bar). Every other camp job is a token job.
+
+| Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |
+|---|---|---|---|---|---|---|---|
+| 🔥 Campfire *(setup)* | Survival, Nature | 0 | 0 | 0 | **+2** (smoke, fire fails) | — | A lit fire adds **+1 Risk** ("Campfire is lit"); a plain failure still lights it (sputters after an hour) |
+| 🌿 Forage | Survival, Nature | 0 | 0 | 0 | +1 | **+1 each** | Leaving camp: +1 Risk per forager · blizzard: impossible (pace doesn't block it at camp) |
+| 🍲 Cook | — (no roll) | — | — | — | — | — | Needs a lit fire, unless "Cook without fire" is switched on for an ability or item |
+| 🙏 Pray | Religion | 0 | 0 | 0 | 0 | — | Ritual components may add Risk (DM, via Adjust Risk) |
+| 🩹 Tend | Medicine | 0 | 0 | 0 | 0 | — | DM adjudicates the benefit |
+| 🎵 Entertain | Performance | 0 | 0 | 0 | +2 | **+1 each** | |
+| 👁 Scout | Perception, Survival | **−1 per scout** | −1 | 0 | +1 | — | A critical camp Scout gives every guard advantage tonight |
+| 📖 Research | Arcana, Nature, Religion, Investigation | 0 | 0 | 0 | 0 | — | DM may add Risk for loud experiments |
+| ⛺ Hide Camp | Survival, Stealth | −2 | −1 | 0 | +1 | — | +2 DC per Scout/Forage/Entertain · +2 if a campfire is set |
+| 🛡 Guard *(setup)* | Perception | — | — | — | — | — | **Never changes Risk** — decides surprise only (below) |
+
+A critical-success campfire gives Cook advantage in the rules text, but Cook has no roll in the tracker, so this is informational.
+
+### Guards and the night
+
+Guards roll Perception (area DC + weather) one watch at a time, after the Night Risk roll. Rain, heavy rain and fog give disadvantage; a critical camp Scout gives advantage. The result only matters if the night's event lands on their watch:
+
+| Guard result | If something comes on their watch |
+|---|---|
+| Critical success | The party gains advantage on initiative |
+| Success | The party is not surprised |
+| Fail | The party is surprised |
+| Critical failure | The guard fell asleep — enemies get a free round |
+
+The rules data still lists `rmOnCritFail: 2` for Guard; the engine deliberately ignores it.
+
+## Rest Stop Activities
+
+A rest stop offers every camp job **plus** Campfire and Guard (as a "lookout") as ordinary token jobs. There is no Risk roll at a rest stop: its Risk changes carry into the next segment's roll.
+
+- A lit rest-stop fire adds **+1** ("A fire is lit"); its roll results count like any other job (crit fail +2).
+- The lookout's critical failure adds **no** Risk ("dozes off; anything that comes gets a free round").
+- Forage at a rest stop is the camp version (+1 Risk each) and its rations are added when the rest stop finishes.
+- Cook needs the rest stop's fire, with the same "Cook without fire" override.
 
 ## Group Checks
 
-When 2+ players select the same activity in a segment, their rolls resolve as a
-single **group check** using the locked hybrid model:
+When two or more heroes take the same job in the same step, they make a **group check** once everyone has rolled:
 
-- **All members pass** → **Critical Success** (uses the activity's crit-success RM).
-- **All members fail** → **Critical Failure** (uses the activity's crit-fail RM).
-- **Otherwise** → standard 5e: if at least half succeed, group **Success**; else
-  group **Failure** (using the activity's success / fail RM).
-- If `critSuccessPerPlayer` is set (Scout), crit-success RM applies per player.
+| Group result | Condition |
+|---|---|
+| Critical success | Everyone passed |
+| Success | At least half passed (`passes ≥ ceil(n/2)`) |
+| Fail | Fewer than half passed |
+| Critical failure | Everyone failed |
 
-`evaluateGroupCheck(rolls)` in the consts module implements this and returns
-`{outcome, passes, count}`.
+- The job's Risk change applies **once** for the group — except Scout's critical success, which is −1 **per scout**.
+- While only some have rolled, the board shows an interim sum of each individual result; it settles when the last hero rolls.
+- `rmAlways` (Entertain, camp Forage) always counts per hero.
 
-## Stealth (special segment Group Check)
+## Party Stealth
 
-Stealth is **not** a per-player activity row — per the rules it is *always* a
-Group Check and is only available at **slow pace**. The tracker collects each
-hider's Stealth result in a dedicated stealth panel and resolves them once per
-segment:
+On a travel segment at **slow pace**, the DM can switch on party stealth: every hero rolls Stealth against the area's **base DC** (no weather modifier). The group result, once everyone has rolled: all pass **−2**, at least half **−1**, under half **±0**, all fail **+2**.
 
-- All hiders pass → Critical Success → **−2 RM**
-- Mixed (≥ half pass) → Success → **−1 RM**
-- Mixed (< half pass) → Failure → **0 RM**
-- All hiders fail → Critical Failure → **+2 RM**
+## Pace
 
-The net RM change is applied a single time per segment and persisted in
-`seg.stealthGroupRm`, so re-rendering or editing individual rolls re-computes the
-group result without double-applying RM.
+| Pace | Speed | Navigate DC | Effects |
+|---|---|---|---|
+| Slow | ⅔× (2 mph) | −2 | Scouts at advantage · party stealth possible · Hide Tracks/Camp −2 |
+| Normal | 1× (3 mph) | +0 | Track at disadvantage |
+| Fast | 1⅓× (4 mph) | +2 | Scouts at disadvantage · no Map, Forage or Track · Hide Tracks/Camp +2 |
 
-## Camp phase: Setup → Rest
+Snow and Blizzard force Slow pace. Distance on the board assumes 8 travel hours split over 3 segments.
 
-The Camp tab is split into two phases:
+## Weather
 
-1. **Setup** — Select-Site description (free text, persisted in
-   `camp.siteDescription`), the Campfire toggle, and a Hide Camp concealment note.
-2. **Rest** — the camp activity table, guard watches, the RM summary, and the
-   camp risk roll.
+Weather changes DCs (all jobs), advantage (Scout, Guard) and what is possible (Blizzard: no Map or Forage). It never adds Risk on its own — see [Weather](./01-journey-tracker.md#weather) for the table and the suggestion-only Risk.
 
-## RM reset after an Intense-Range encounter
+## Tracking
 
-Per the rules the Risk Modifier resets to 0 after a long rest **or** after an
-Intense-Range encounter. When a segment/camp risk roll lands in the Intense
-range, the risk section surfaces an **"Encounter resolved → reset RM to 0"**
-button. Clicking it sets RM to 0, logs the reset, and records
-`encounterResolved: true` on the risk object (so the button becomes a
-confirmation once used). A long rest / New Day also resets RM as before.
+Track replaces Navigation for the segment and uses a terrain DC instead of the area's base DC (no weather modifier). Pick the terrain on the token:
 
-## Serialized fields (backward-compatible)
+| Terrain | DC | Examples |
+|---|---|---|
+| Soft surface | 10 | Fresh snow, thick mud, wet sand |
+| Common terrain | 15 | Dirt, grass, forest floor |
+| Hard surface | 20 | Rocky ground, ice, bare wood |
+| Barren surface | 25 | Scrubbed stone, flowing water |
 
-New per-slot / per-segment / per-camp fields, each defaulted in `deserialize()`:
+Degrees of success, by how much the total beats the DC:
 
-| Field | Location | Default | Purpose |
-|-------|----------|---------|---------|
-| `skillChoice` | activity slot | `null` | DM skill override (`null` = auto best skill) |
-| `trackTerrain` | Track slot | `"common"` | Terrain DC key for the Track sub-system |
-| `stealthGroupRm` | segment | `0` | Net RM applied once by the stealth group check |
-| `encounterResolved` | segment & camp risk | `false` | Intense-encounter RM reset was applied |
-| `camp.siteDescription` | camp | `""` | Select-Site free-text description |
+| Margin | Degree | You learn |
+|---|---|---|
+| +15 | Master — *The Unseen* | Minute details; known individuals |
+| +10 | Expert — *The Story* | Time of passage (±1 hour), species |
+| +5 | Solid — *The Quarry* | Creature type, exact number, pace |
+| +0 | Success — *The Path* | Direction; follow for a segment |
+| < 0 | Lost | Search 10 min (confined) / 1 hour (outdoors) to retry |
 
-Old saves load unchanged — missing fields fall back to these defaults.
+Circumstance modifiers (crowd, blood trail, quarry hiding, age of trail, weather since passage, poor visibility, over-tracked area) are listed as advice; the DM applies them.
+
+## Tool Bonuses
+
+A hero's `toolProficiencies` are matched case-insensitively against these fragments. A match adds the proficiency bonus only if the hero isn't proficient in the job's skill.
+
+| Job | Tool keyword(s) |
+|---|---|
+| Navigate, Track | navigator |
+| Map | cartographer |
+| Forage | herbalism |
+| Tend | healer, herbalism |
+| Campfire | tinker |
+| Research | calligrapher, forgery |
+| Entertain | instrument, gaming |
+| Cook | cook (no roll in the tracker, so informational) |

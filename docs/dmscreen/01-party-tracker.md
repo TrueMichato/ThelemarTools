@@ -33,13 +33,13 @@ User input → PartyTrackerCharacter._data → _doUpdate() callback
               board.doSaveStateDebounced()   board.fireBoardEvent("partyTrackerUpdate")
                       │                       │
                       ▼                       ▼
-                localStorage              JourneyTracker.syncPartyCharacters()
+                localStorage              (no listener today)
 ```
 
 1. User edits a field in the expanded character form
 2. The `change` event handler updates `this._data`, then calls `this._doUpdate()` → `onUpdate()`
 3. `PartyTrackerRoot` saves state and fires a board event
-4. The Journey Tracker (if present) receives the event and syncs player data
+4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster yet.
 
 ## Panel Lifecycle
 
@@ -132,7 +132,7 @@ The Party Tracker fires one event type:
 this._board.fireBoardEvent({type: "partyTrackerUpdate"});
 ```
 
-This fires on: character add, character remove, character data update, and settings change. The Journey Tracker listens for this event via `onBoardEvent({type})` to synchronize its player list.
+This fires on: character add, character remove, character data update, and settings change. No panel listens for it today (the retired Journey Tracker panel used to sync its players from it); other panels read the characters on demand through `DmScreenUtil.getPartyTrackerCharacters()`.
 
 ## Character List UI
 

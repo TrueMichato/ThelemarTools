@@ -1,51 +1,57 @@
 ---
 name: dmscreen-development
-description: "Develop, debug, and extend the 5etools DM Screen panels — Party Tracker (js/dmscreen/partytracker/) and Journey Tracker (js/dmscreen/dmscreen-journeytracker.js). Covers character data model, ability calculations, carry capacity, jump distances, exhaustion rules, DC probability engine, group checks, Risk Modifier system, journey/camp activities, travel pace, risk rolls, area configuration, weather system (rolling, custom types, area weather tables), supply tracking, day timeline, party-journey sync, tool proficiency detection, HP tracking, character sheet import, TGTT/Thelemar homebrew settings, SCSS styling, night mode. Use for any task mentioning DM Screen, dmscreen, party tracker, journey tracker, DC calculator, risk modifier, journey activities, camp activities, carry capacity, group check, stealth rolls, travel pace, weather system, supply tracker, or day timeline."
+description: "Develop, debug, and extend the 5etools DM Screen Party Tracker (js/dmscreen/partytracker/) and the standalone Journey Tracker page (journeytracker.html, js/journeytracker/ — formerly a DM Screen panel, now a signpost). Covers character data model, ability calculations, carry capacity, jump distances, exhaustion rules, DC probability engine, group checks, Risk system, journey/camp/rest-stop activities, Next-driven day flow, night watches, travel pace, risk rolls, area configuration, weather system (rolling, custom types, area weather tables), supply tracking, day timeline, journey switcher/import, Party roster contract, page themes, tool proficiency detection, HP tracking, character sheet import, TGTT/Thelemar homebrew settings, SCSS styling, night mode. Use for any task mentioning DM Screen, dmscreen, party tracker, journey tracker, journeytracker, DC calculator, risk modifier, journey activities, camp activities, carry capacity, group check, stealth rolls, travel pace, weather system, supply tracker, or day timeline."
 ---
 
-# DM Screen Development (Party Tracker & Journey Tracker)
+# DM Screen Party Tracker & Journey Tracker Page
 
 ## System Overview
 
-The DM Screen (`dmscreen.html`) hosts panel apps for DM tools. Two custom panels manage party data and overland travel:
+- **Party Tracker** — a DM Screen panel (`dmscreen.html`): 5 modules in `js/dmscreen/partytracker/` managing character stats, HP tracking, derived calculations, DC probabilities, character sheet import, and TGTT homebrew. Extends `DmScreenPanelAppBase`, persists via `board.doSaveStateDebounced()` → localStorage. Fires a `partyTrackerUpdate` board event (no listener today).
+- **Journey Tracker** — a **standalone page** (`journeytracker.html`, `js/journeytracker.js` + `js/journeytracker/`), not a DM Screen panel. The old panel type 23 renders a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) and keeps its saved state for the page's "Import from DM Screen…". The page has its own engine, Jest + Playwright tests, styles and themes — read [Journey Tracker](./references/journey-tracker.md) and `.github/instructions/journeytracker.instructions.md` before touching it.
 
-- **Party Tracker** — 5 modules in `js/dmscreen/partytracker/` managing character stats, HP tracking, derived calculations, DC probabilities, character sheet import, and TGTT homebrew
-- **Journey Tracker** — 1 large module (`js/dmscreen/dmscreen-journeytracker.js`, ~3100 lines) managing travel segments, activities, Risk Modifier, camp phases, weather system, supply tracking, and day timeline
+### Party Tracker Key Facts
 
-Both extend `DmScreenPanelAppBase` and persist state via `board.doSaveStateDebounced()` → localStorage. The Party Tracker fires `partyTrackerUpdate` board events that the Journey Tracker consumes for automatic character sync.
-
-### Key Facts
-
-- **No unit tests** — both trackers are integration-tested via browser only
+- **No dedicated unit tests** — the Party Tracker is integration-tested via browser only
 - **No reactive framework** — vanilla DOM via `ee` tagged templates, `appendTo()`, `.onn()`, `.empty()`, `.css()`, `.val()`, `.prop()`, `.toggleClass()`
 - **`.text()` does NOT work** — use `.textContent` or `.txt()` for setting text
 - DOM is the output of `render()` calls; re-rendering replaces entire sections
-- TGTT homebrew is only in the Party Tracker; Journey Tracker is system-neutral
+- TGTT homebrew lives in the Party Tracker; the Journey Tracker page only uses what the roster's `settings.enableTgtt` unlocks
 - Settings dropdown uses click-outside listener for dismissal
 - State is deeply cloned on save/load to prevent reference sharing
+
+### Journey Tracker Key Facts
+
+- Engine (`journeytracker-engine.js`) is pure (no DOM; storage/rng/dice injected); rules (`journeytracker-rules.js`) are dependency-free — no `CryptUtil` or other site globals.
+- UI: `h()` hyperscript + `data-fk` focus keys + manual `schedule()` re-render. One **Next** button (N) drives Dawn → segments (+ rest stops) → Camp → night watches → Day's end; Undo (Z).
+- Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather Risk is **suggestion only**.
+- Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`); localStorage `jt-theme`, `jt-help-seen`.
+- Party: reads `partyRoster.v1` + `BroadcastChannel("party-roster")` only in `journeytracker-party.js`; nothing writes the roster yet, so a manual party is the usual path.
+- Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`.
 
 ### Module Map
 
 | File | Class(es) | Lines | Role |
 |------|-----------|-------|------|
-| `partytracker/dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | ~300 | Panel app + controller |
-| `partytracker/dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | ~960 | Data model, calculations, rendering |
-| `partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | ~260 | Serialization, static data maps |
-| `partytracker/dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | ~450 | DC probability engine |
-| `partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter` | ~160 | Character sheet JSON import |
-| `dmscreen-journeytracker.js` | `JourneyTracker`, `JourneyTrackerRoot` | ~3100 | Journey/camp/weather/supply/timeline |
-| `dmscreen-panels.js` | `PanelContentManager_*` | — | Panel registration |
-| `dmscreen-panelapp-base.js` | `DmScreenPanelAppBase` | — | Base class for panel apps |
-| `dmscreen-util.js` | `DmScreenUtil` | — | Cross-panel utilities |
+| `js/dmscreen/partytracker/dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | ~300 | Panel app + controller |
+| `js/dmscreen/partytracker/dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | ~960 | Data model, calculations, rendering |
+| `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | ~260 | Serialization, static data maps |
+| `js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | ~450 | DC probability engine |
+| `js/dmscreen/partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter` | ~160 | Character sheet JSON import |
+| `js/dmscreen/dmscreen-journeytracker-signpost.js` | `JourneyTrackerSignpost` | — | Retired JT panel → link card |
+| `js/dmscreen/panels/dmscreen-panels.js` | `PanelContentManager_*` | — | Panel registration |
+| `js/dmscreen/panels/dmscreen-panelapp-base.js` | `DmScreenPanelAppBase` | — | Base class for panel apps |
+| `js/dmscreen/dmscreen-util.js` | `DmScreenUtil` | — | Cross-panel utilities |
+| `js/journeytracker.js` + `js/journeytracker/*.js` | `JourneyEngine`, UI modules | — | Journey Tracker page (see reference) |
 
 ### SCSS
 
 | File | Prefix | Contents |
 |------|--------|----------|
 | `scss/includes/dmscreen-party-tracker.scss` | `.dm-party__` | Party Tracker + DC Calculator |
-| `scss/includes/dmscreen-journey-tracker.scss` | `.dm-journey__` | Journey Tracker |
+| `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` | (page-scoped under `#jt-root`) | Journey Tracker page |
 
-Build: `npx sass scss/dmscreen.scss css/dmscreen.css`
+Build: `npx sass scss/dmscreen.scss css/dmscreen.css` (DM Screen) · `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css` (Journey Tracker)
 
 ## Before You Start
 
@@ -55,29 +61,29 @@ Read the reference that matches your task:
 |------|-----------|
 | Understanding module roles, data flow, state shapes | [Architecture](./references/architecture.md) |
 | Character data model, calculations, serialization | [Party Tracker](./references/party-tracker.md) |
-| Journey/camp activities, RM system, risk rolls | [Journey Tracker](./references/journey-tracker.md) |
+| Journey Tracker page: modules, storage, day flow, Risk, jobs, party roster, tests | [Journey Tracker](./references/journey-tracker.md) |
 
-Also consult the project docs in `docs/dmscreen/` for narrative explanations.
+Also consult the project docs in `docs/dmscreen/` (Party Tracker) and `docs/journeytracker/` (Journey Tracker page) for narrative explanations.
 
 ## Procedure
 
 ### 1. Identify the Layer
 
 Work falls into:
-- **Panel App** (`PartyTracker` / `JourneyTracker`) — thin wrappers, rarely edited
-- **Controller** (`PartyTrackerRoot` / `JourneyTrackerRoot`) — rendering, state management, settings
+- **Panel App** (`PartyTracker`) — thin wrapper, rarely edited
+- **Controller** (`PartyTrackerRoot`) — rendering, state management, settings
 - **Data Model** (`PartyTrackerCharacter`) — calculations, derived values
 - **Serialization** (`PartyTrackerCharacterSerializer`) — data shape, static maps, settings
 - **DC Calculator** (`PartyTrackerDcCalc`) — probability math
 - **SCSS** — styling, colors, night mode
+- **Journey Tracker page** — separate layering (engine / rules / party / migrate / UI); follow `references/journey-tracker.md`
 
 ### 2. Understand the Save Path
 
 ```
 User input → data model update → _doUpdate() callback
-  → PartyTrackerRoot: doSave() + fireBoardEvent("partyTrackerUpdate")
+  → PartyTrackerRoot: doSave() + fireBoardEvent("partyTrackerUpdate")   (no listener today)
     → board.doSaveStateDebounced() → localStorage
-    → JourneyTracker.syncPartyCharacters() (if present)
 ```
 
 New fields must be added to: data model, serializer (serialize + deserialize + defaults), and any UI that displays them.
@@ -87,7 +93,7 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 - All TGTT logic lives in the Party Tracker, gated by `settings.enableTgtt`
 - Sub-toggles: `thelemar_carryWeight`, `thelemar_jumping`, `thelemar_linguisticsBonus`, `thelemar_criticalRolls`
 - Exhaustion rules: `"thelemar"` (max 10, d20 & DC penalty), `"2024"` (max 6, d20 & speed penalty), `"standard"` (max 6, no auto penalties)
-- Journey Tracker never checks TGTT — it uses raw ability/skill/tool data from Party Tracker
+- The Journey Tracker page never checks TGTT settings itself — it maps whatever the `partyRoster.v1` roster provides (TGTT skills only when the roster's `settings.enableTgtt` is on)
 
 ### 4. Adding a New Field
 
@@ -104,5 +110,5 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 - **`.text()` doesn't work** — use `.textContent` or the `txt()` method
 - **Re-rendering is manual** — after state change, must call render method or re-render section
 - **Board save is debounced** — multiple rapid changes are batched
-- **Journey Tracker won't sync without Party Tracker** — falls back to manual mode
+- **Journey Tracker page shows a manual party** — nothing writes `partyRoster.v1` yet, so it falls back to manual heroes (4 placeholders on first use)
 - **Settings dropdown needs click-outside handler** — or it stays open forever

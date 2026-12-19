@@ -115,7 +115,7 @@ expect(state.getFeatureCalculations().rageUses).toBe(3);
 **Fix**: After every state mutation, call the appropriate render method. Common methods:
 - `_renderActiveStates()`, `_renderSpells()`, `_renderInventory()`
 - `_refreshAll()` (Party Tracker)
-- `_reRenderCurrentTab()` (Journey Tracker)
+- `schedule()` (Journey Tracker page — microtask-batched full render)
 
 ### B3. Save/Load Migration — New Fields Break Old Saves
 
@@ -594,25 +594,57 @@ window.addEventListener("pagehide", () => this._autoSave());
 
 **Symptom**: Old saved panels crash or show missing data after code changes.
 
-**Root Cause**: Party Tracker and Journey Tracker use compressed keys (`n`=name, `cl`=classes, `ab`=abilities). New fields need defaults in `deserialize()`.
+**Root Cause**: The Party Tracker uses compressed keys (`n`=name, `cl`=classes, `ab`=abilities). New fields need defaults in `deserialize()`.
 
 **Fix**: Always add defaults for new fields in the deserialization path.
 
-### H2. Board Event Sync Issues
+### H2. Journey Tracker Doesn't Show Party Tracker Changes
 
-**Symptom**: Journey Tracker doesn't reflect Party Tracker changes.
+**Symptom**: The Journey Tracker page shows placeholder heroes (Hero 1–4) or a stale party after editing the DM Screen Party Tracker.
 
-**Root Cause**: Party Tracker fires `partyTrackerUpdate` board event. Journey Tracker listens and syncs. If the event isn't fired or the listener is broken, sync fails.
+**Root Cause**: The Journey Tracker is no longer a DM Screen panel, so the `partyTrackerUpdate` board event no longer reaches it (nothing listens to it today). The page reads the shared roster — raw localStorage `partyRoster.v1` plus `BroadcastChannel("party-roster")` — in `js/journeytracker/journeytracker-party.js`, and **nothing writes that roster on this branch yet**, so the page uses its manual party.
 
-**Fix**: Verify `board.doSaveStateDebounced()` is called after changes, and that the event name matches exactly.
+**Fix**: Edit the party in the Journey Tracker's manual party, or make the Party Tracker publish the roster following the contract in `docs/journeytracker/03-party-integration.md`. Don't add a second reader — keep roster access inside `journeytracker-party.js`.
 
 ### H3. TGTT Feature Gating
 
 **Symptom**: TGTT homebrew features appear when they shouldn't (or don't appear when they should).
 
-**Root Cause**: TGTT is gated by `settings.enableTgtt` and sub-toggles (`thelemar_carryWeight`, `thelemar_linguistics`, etc.). Journey Tracker is system-neutral — no TGTT references.
+**Root Cause**: TGTT is gated by `settings.enableTgtt` and sub-toggles (`thelemar_carryWeight`, `thelemar_linguistics`, etc.). The Journey Tracker page never checks TGTT settings itself; it only maps TGTT skills when the roster's `settings.enableTgtt` is on.
 
-**Fix**: Check `settings.enableTgtt` before rendering any TGTT-specific UI. Journey Tracker should never reference TGTT.
+**Fix**: Check `settings.enableTgtt` before rendering any TGTT-specific UI. Don't add TGTT rules to the Journey Tracker engine.
+
+### H4. Journey Tracker — `ReferenceError: CryptUtil is not defined`
+
+**Symptom**: Jest (`JourneyTrackerRules`/`JourneyTrackerEngine` tests) or the page fails with `CryptUtil is not defined` (or another site global).
+
+**Root Cause**: `js/journeytracker/journeytracker-rules.js` must stay **dependency-free** — no imports, no site globals — because Jest loads it bare and the pure engine imports it.
+
+**Fix**: Generate ids in the engine (`this._uid()`) or the UI, not in the rules module. Keep the rules module to data + pure functions.
+
+### H5. Journey Tracker — Page Error "Could not get loadable URL … GrimHollowPG24"
+
+**Symptom**: Opening `journeytracker.html` (or other pages) with homebrew installed shows a page error `Could not get loadable URL for {"key": …, "value": "GrimHollowPG24"}` (thrown by `DataUtil` in `js/utils.js`).
+
+**Root Cause**: Not a Journey Tracker bug — the brew's `_meta.includes` names props (`itemMastery`/`itemProperty`/`itemType`) the site loader couldn't resolve.
+
+**Fix**: Tracked by PR #414 ("Fix brew _meta.includes for itemMastery/itemProperty/itemType"). Don't work around it in Journey Tracker code; in E2E runs, ignore or filter that specific page error until the loader fix lands.
+
+### H6. Journey Tracker — Background Stops / Root Shorter Than Content
+
+**Symptom**: The page background or palette ends partway down a long board; content overflows below `#jt-root`.
+
+**Root Cause**: The site's `.viewport-wrapper` is a scrolling flex column, so `#jt-root` shrinks to the viewport unless told to grow.
+
+**Fix**: `#jt-root` needs `flex: 1 0 auto` (see `scss/includes/journeytracker-shell.scss`). Rebuild with `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.
+
+### H7. Journey Tracker — Next Button "Stuck" on "Pick the first idle hero" in Automation
+
+**Symptom**: A Playwright/automation run clicks Next repeatedly and the day never advances; the label stays "Pick the first idle hero" (or "Pick a fire-builder" at camp).
+
+**Root Cause**: On an empty plan, Next only **selects** the first idle hero's token — it never assigns a job.
+
+**Fix**: Click the hero token, then the job station (`[data-fk="add-<activityId>"]`, e.g. `add-navigate`), or press the job's number key. Then Next moves on to rolls.
 
 ---
 

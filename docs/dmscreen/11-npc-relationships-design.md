@@ -63,7 +63,7 @@ The proposal follows the current NPC Manager architecture documented in [10-npc-
 - [`dmscreen-npctracker-detail.js`](../../js/dmscreen/npctracker/dmscreen-npctracker-detail.js) owns the selected NPC's command header and roleplay/statblock views.
 - NPC instances use `CryptUtil.uid()` IDs and are independent even when they share the same monster snapshot.
 - Party Tracker characters expose their persisted `id` and current `name` through `PartyTracker.getCharacters()`, flattened by `DmScreenUtil.getPartyTrackerCharacters({board})`.
-- Party Tracker emits `partyTrackerUpdate` after character changes. Journey Tracker demonstrates the intended cross-panel consumption pattern in `onBoardEvent({type})`.
+- Party Tracker emits `partyTrackerUpdate` after character changes. Nothing consumes it today: the retired DM Screen Journey Tracker panel used to, via `onBoardEvent({type})` (the Journey Tracker is now a standalone page that reads the shared Party roster instead).
 - Rendering is imperative. Relationship mutations must re-render the affected detail or ledger surface explicitly.
 - UI uses `ee` templates, `.onn()`, `.appendTo()`, `.empty()`, `.txt()`, or `textContent`. `.text()` must not be used.
 
@@ -358,7 +358,7 @@ A node-link graph is stretch work only. Dense campaign graphs become unreadable 
 
 ### Party Tracker
 
-Add `NpcTracker.onBoardEvent({type})`, following Journey Tracker's pattern:
+Add `NpcTracker.onBoardEvent({type})` (the pattern the retired Journey Tracker panel used):
 
 ```text
 partyTrackerUpdate

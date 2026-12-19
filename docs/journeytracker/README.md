@@ -1,0 +1,66 @@
+# Journey Tracker
+
+The Journey Tracker is a standalone page (`journeytracker.html`) for running overland travel: who does what on the road, the rolls, the **Risk** number that decides whether something happens, camp and the night watches, weather, supplies, and a day-by-day timeline.
+
+It used to be a DM Screen panel. That panel is retired: the DM Screen now shows a small signpost card that links here, and the page imports old DM Screen journeys for you (see [Party integration & migration](./03-party-integration.md#migrating-from-the-dm-screen-panel)).
+
+## Quick Navigation
+
+| Document | What it covers |
+|---|---|
+| [Journey Tracker](./01-journey-tracker.md) | Page architecture, module map, engine state, storage keys, the day flow, Risk, weather, supplies, timeline, themes, testing |
+| [Journey Activities](./02-journey-activities.md) | All 8 journey + 11 camp activities, Risk changes, DCs, pace and weather interactions, group checks, tool bonuses, tracking |
+| [Party integration & migration](./03-party-integration.md) | The Party Tracker roster contract (`partyRoster.v1` + BroadcastChannel), the manual party, importing old DM Screen journeys, the signpost |
+
+## The System at a Glance
+
+```
+          Party Tracker (writes)                      DM Screen save (read-only)
+   localStorage "partyRoster.v1" + BroadcastChannel     old Journey Tracker panels
+                    │ "party-roster"                              │
+                    ▼                                             ▼
+   journeytracker-party.js ── players ──▶ JourneyEngine ◀── journeytracker-migrate.js
+   (manual party when there is no roster)  (pure state,         (one-time offer + "Import
+                                            Risk ledger, undo)    from DM Screen…")
+                                                 │
+                                   StorageUtil "journeyTracker.v1[.<id>]"
+                                                 │
+                                                 ▼
+             journeytracker-ui-* views  ──  Board + Spotlight, one "Next" button
+             Dawn → Morning → Midday → Afternoon (+ rest stops) → Camp → Night watches → Day's end
+```
+
+## File Layout
+
+| Path | Contains |
+|---|---|
+| `journeytracker.html` | Page template: `#jt-root` (themed root, hidden until the theme is applied) › `#jt-app` (the board) |
+| `js/journeytracker.js` | Entry point: storage, journey index/switcher, export/import, DM Screen import, party adapter wiring, boot |
+| `js/journeytracker/journeytracker-engine.js` | `JourneyEngine` — pure state + rules of the day (no DOM): Risk ledger, rolls, rest stops, camp, night, day end, undo |
+| `js/journeytracker/journeytracker-rules.js` | Activity, pace, weather, tracking data + pure rule helpers. **No dependencies at all** (not even site globals) |
+| `js/journeytracker/journeytracker-party.js` | Party adapter: reads the Party Tracker roster, manual party fallback |
+| `js/journeytracker/journeytracker-migrate.js` | Pure converter for old DM Screen panel journeys |
+| `js/journeytracker/journeytracker-ui-core.js` | UI state (`ui`), `schedule()` render, `nextStep()`/`doNext()`, actions, themes, drawers, `PARTY_TRACKER_HREF` |
+| `js/journeytracker/journeytracker-ui-dom.js` | `h(tag, attrs, ...kids)` hyperscript helper (the only DOM builder) |
+| `js/journeytracker/journeytracker-ui-render.js` | Render loop, focus restore by `data-fk`, keyboard map, drawer/popover chrome |
+| `js/journeytracker/journeytracker-ui-board.js` | Header, rail, beat strip, board stations, camp setup, night bar, stealth, supplies |
+| `js/journeytracker/journeytracker-ui-spot.js` | The spotlight (one roll at a time) and the night-event card |
+| `js/journeytracker/journeytracker-ui-risk.js` | Risk column: number, range bar and odds, Roll Risk, adjustments, breakdown |
+| `js/journeytracker/journeytracker-ui-dawn.js` / `-ui-dayend.js` | Dawn plan and Day's-end summary |
+| `js/journeytracker/journeytracker-ui-setup.js` | Setup drawer (area, weather, manual party) and the Journeys popover |
+| `js/journeytracker/journeytracker-ui-look.js` / `-ui-copy.js` / `-ui-import.js` | Look popover (day/night + palette), Help copy + keyboard map, DM Screen import picker + report |
+| `js/shared/page-themes.js` + `scss/includes/_page-themes.scss` | Shared 7-palette theme set (also used by the Encounter Workspace) |
+| `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` | Styles (`shell`, `base`, `board`, `spotlight`, `refine`, `night`, `setup`) → `css/journeytracker.css` |
+| `fonts/Cinzel-Variable.woff2` (+ `Cinzel-OFL.txt`) | Display font (OFL), page-scoped `@font-face`, used only for the title, hero names and big numerals |
+| `js/dmscreen/dmscreen-journeytracker-signpost.js` | The DM Screen's retired panel: a signpost card linking to this page |
+| `test/jest/JourneyTracker{Engine,Rules,Party,Migrate}.test.js` | Unit tests |
+| `test/e2e/specs/journeytracker-dm-import.spec.ts`, `test/e2e/specs/journey-tracker.spec.ts` | Playwright: DM Screen import, full-day run |
+
+## Known Gaps
+
+- **No Party Tracker writer on this branch yet.** The Journey Tracker reads `partyRoster.v1`, but the DM Screen Party Tracker does not write it yet (it still only fires its own `partyTrackerUpdate` board event, which nothing listens to any more). Until the standalone Party Tracker page lands, the page runs on its **manual party**. `PARTY_TRACKER_HREF` still points at `dmscreen.html`.
+- **Weather Risk is a suggestion only.** A weather's `rmMod` is shown ("suggests +N Risk — add it under Adjust Risk if you use it"); the engine never adds it.
+- **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
+- **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).
+- **Night guards never change Risk, by design.** `GUARD_DEF.rmOnCritFail: 2` in the rules is unused at night: a watch's Perception roll only decides surprise (the night card says so). Rest-stop guards use `REST_GUARD_DEF` with `rmOnCritFail: 0`.
+- Map's "advantage on the next Navigation check" and Track's circumstance modifiers are advisory — the DM applies them.
