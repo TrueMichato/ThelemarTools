@@ -1,0 +1,180 @@
+// Shared page colour themes: one palette per id in js/shared/page-themes.js (PAGE_THEMES), each with a day and a
+// night set of page-neutral swatches. A page maps the swatches onto its own custom properties with the `themes`
+// mixin; the theme id is a `data-*` attribute on the page root, and day/night follows the site's `.ve-night-mode`.
+
+//   @use "includes/page-themes";
+//   @layer vetools {
+//     @include page-themes.themes(".jt", "data-jt-theme", (base: --jt-bg-base, text: --jt-text, accent: --jt-accent));
+//   }
+
+// Relationship to the Encounter Workspace: these palettes were derived from EW's cockpit themes
+// (encounterworkspace-cockpit-themes.scss) and use the same ids, labels and character. EW does NOT read this map —
+// its ~60 `--ewc-*` tokens are hand-tuned per cockpit component against a WCAG matrix and stay literal in that file.
+// When retuning a palette's ground or accent, check both files.
+
+// Swatches: base (page ground), surface (cards), elevated (popovers, raised rows), hover, text / text-2 / text-3
+// (primary → tertiary ink), border / border-strong (hairlines), accent (text, outlines and focus on the ground),
+// accent-fill (fills behind white text), accent-tint (soft selected/active wash), scheme (`color-scheme`).
+
+@use "sass:map";
+
+$default: "default";
+
+$palettes: (
+	"default": (
+		"night": (
+			base: #0f172a, surface: #1e293b, elevated: #334155, hover: #2a3a52,
+			text: #f1f5f9, text-2: #b4c0d0, text-3: #98a5b8,
+			border: rgb(255 255 255 / 10%), border-strong: rgb(255 255 255 / 20%),
+			accent: #7681f5, accent-fill: #4f46e5, accent-tint: rgb(118 129 245 / 16%),
+			scheme: dark,
+		),
+		"day": (
+			base: #eef1f6, surface: #fff, elevated: #f4f6fb, hover: #e6eaf2,
+			text: #0f172a, text-2: #3b4757, text-3: #5b6675,
+			border: rgb(15 23 42 / 12%), border-strong: rgb(15 23 42 / 24%),
+			accent: #4f46e5, accent-fill: #4f46e5, accent-tint: rgb(79 70 229 / 10%),
+			scheme: light,
+		),
+	),
+	"thelemar": (
+		"night": (
+			base: #0b1a1c, surface: #12272a, elevated: #1c3a3e, hover: #173236,
+			text: #eaf4f2, text-2: #b3cbc8, text-3: #93aeab,
+			border: rgb(160 230 225 / 11%), border-strong: rgb(160 230 225 / 22%),
+			accent: #4fd1c5, accent-fill: #00727b, accent-tint: rgb(79 209 197 / 15%),
+			scheme: dark,
+		),
+		"day": (
+			base: #eef3f2, surface: #f9fbfa, elevated: #e5eceb, hover: #dae3e2,
+			text: #10201f, text-2: #283b3a, text-3: #435756,
+			border: rgb(10 50 55 / 12%), border-strong: rgb(10 50 55 / 24%),
+			accent: #005e66, accent-fill: #005e66, accent-tint: rgb(0 94 102 / 10%),
+			scheme: light,
+		),
+	),
+	"parchment": (
+		"night": (
+			base: #1b1610, surface: #262016, elevated: #3a3022, hover: #312819,
+			text: #f3ead8, text-2: #cfc2a6, text-3: #b0a385,
+			border: rgb(240 220 170 / 12%), border-strong: rgb(240 220 170 / 24%),
+			accent: #d9b257, accent-fill: #80600f, accent-tint: rgb(217 178 87 / 15%),
+			scheme: dark,
+		),
+		"day": (
+			base: #f1e7d0, surface: #faf4e6, elevated: #ece0c4, hover: #e6d8b8,
+			text: #2a1e0e, text-2: #4c3c22, text-3: #63532f,
+			border: rgb(70 50 20 / 15%), border-strong: rgb(70 50 20 / 30%),
+			accent: #1f4e8c, accent-fill: #1f4e8c, accent-tint: rgb(31 78 140 / 10%),
+			scheme: light,
+		),
+	),
+	"forest": (
+		"night": (
+			base: #0d1610, surface: #15231a, elevated: #213528, hover: #1b2d21,
+			text: #e8f1e6, text-2: #b4c8b0, text-3: #95ab91,
+			border: rgb(180 230 170 / 11%), border-strong: rgb(180 230 170 / 22%),
+			accent: #8fd16a, accent-fill: #3a7023, accent-tint: rgb(143 209 106 / 15%),
+			scheme: dark,
+		),
+		"day": (
+			base: #e9efe4, surface: #f8fbf5, elevated: #e0e8d9, hover: #d6e0cd,
+			text: #132013, text-2: #2f402d, text-3: #4b5c48,
+			border: rgb(20 50 20 / 13%), border-strong: rgb(20 50 20 / 26%),
+			accent: #2e6b1f, accent-fill: #2e6b1f, accent-tint: rgb(46 107 31 / 10%),
+			scheme: light,
+		),
+	),
+	"arcane": (
+		"night": (
+			base: #130f22, surface: #1d1733, elevated: #2c2449, hover: #251e3f,
+			text: #efeafc, text-2: #c2b8de, text-3: #a398c4,
+			border: rgb(200 180 255 / 12%), border-strong: rgb(200 180 255 / 24%),
+			accent: #b392ff, accent-fill: #6a3fd0, accent-tint: rgb(179 146 255 / 16%),
+			scheme: dark,
+		),
+		"day": (
+			base: #eeeaf7, surface: #fbfaff, elevated: #e5dff3, hover: #dcd4ee,
+			text: #1a1230, text-2: #3a2f58, text-3: #574c75,
+			border: rgb(40 20 90 / 13%), border-strong: rgb(40 20 90 / 26%),
+			accent: #5b2fc0, accent-fill: #5b2fc0, accent-tint: rgb(91 47 192 / 9%),
+			scheme: light,
+		),
+	),
+	"forge": (
+		"night": (
+			base: #141210, surface: #1f1b18, elevated: #302a25, hover: #29231f,
+			text: #f5ece4, text-2: #cdbfb2, text-3: #ad9f92,
+			border: rgb(255 210 170 / 11%), border-strong: rgb(255 210 170 / 22%),
+			accent: #ff8a4c, accent-fill: #b0421a, accent-tint: rgb(255 138 76 / 15%),
+			scheme: dark,
+		),
+		"day": (
+			base: #efebe7, surface: #fbf9f7, elevated: #e6e0da, hover: #ddd5ce,
+			text: #1d1612, text-2: #43362d, text-3: #62544a,
+			border: rgb(60 30 10 / 13%), border-strong: rgb(60 30 10 / 26%),
+			accent: #a83c10, accent-fill: #a83c10, accent-tint: rgb(168 60 16 / 9%),
+			scheme: light,
+		),
+	),
+	"contrast": (
+		"night": (
+			base: #000, surface: #0a0a0a, elevated: #1a1a1a, hover: #222,
+			text: #fff, text-2: #ececec, text-3: #d4d4d4,
+			border: rgb(255 255 255 / 45%), border-strong: rgb(255 255 255 / 75%),
+			accent: #9cc0ff, accent-fill: #1d4ed8, accent-tint: rgb(156 192 255 / 20%),
+			scheme: dark,
+		),
+		"day": (
+			base: #fff, surface: #fff, elevated: #f0f0f0, hover: #e6e6e6,
+			text: #000, text-2: #141414, text-3: #2b2b2b,
+			border: rgb(0 0 0 / 50%), border-strong: rgb(0 0 0 / 85%),
+			accent: #1d4ed8, accent-fill: #1d4ed8, accent-tint: rgb(29 78 216 / 10%),
+			scheme: light,
+		),
+	),
+);
+
+/// One swatch value, e.g. for a picker pie: `page-themes.color("forest", "night", "accent")`.
+@function color($palette, $mode, $swatch) {
+	@if not map.has-key($palettes, $palette, $mode, $swatch) {
+		@error "page-themes: no swatch #{$swatch} for #{$palette} (#{$mode})";
+	}
+	@return map.get($palettes, $palette, $mode, $swatch);
+}
+
+/// Declarations for one palette and mode. `$names` maps swatch → the page's custom property name; `scheme` (if
+/// mapped to anything truthy) emits `color-scheme` instead of a custom property.
+@mixin tokens ($palette, $mode, $names) {
+	@each $swatch, $prop in $names {
+		@if $swatch == scheme {
+			@if $prop {
+				color-scheme: color($palette, $mode, scheme);
+			}
+		} @else {
+			#{$prop}: color($palette, $mode, $swatch);
+		}
+	}
+}
+
+/// Every palette, day and night, scoped to `$root` and its theme attribute. The default palette carries no attribute.
+/// Emitted in the order the cascade needs: each theme's day block (0,2,0) ties with the default night block
+/// `.ve-night-mode $root` (0,2,0) and must win by coming later, so include this after the page's own base tokens.
+@mixin themes ($root, $attribute, $names, $night: ".ve-night-mode", $include-default: true) {
+	@each $id, $modes in $palettes {
+		@if $id != $default or $include-default {
+			$sel: "#{$root}[#{$attribute}=\"#{$id}\"]";
+			@if $id == $default {
+				$sel: $root;
+			}
+
+			#{$sel} {
+				@include tokens($id, "day", $names);
+			}
+
+			#{$night} #{$sel} {
+				@include tokens($id, "night", $names);
+			}
+		}
+	}
+}
