@@ -12,6 +12,7 @@ import {renderDayEnd} from "./journeytracker-ui-dayend.js";
 import {lookPop} from "./journeytracker-ui-look.js";
 import {setupBody, journeysPop} from "./journeytracker-ui-setup.js";
 import {GUIDE, HELP_KEYS} from "./journeytracker-ui-copy.js";
+import {renderImportReport} from "./journeytracker-ui-import.js";
 
 let scrim, drawer, popLayer;
 let drawerShown = null;
@@ -233,8 +234,9 @@ function render () {
 	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
 	app.replaceChildren(
 		renderHeader(), renderRail(), renderFlow(),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderDawn()), renderRiskCol()) : h("div", {class: "layout"},
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn()), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
+				renderImportReport(),
 				renderBanner(bi),
 				dayEnd ? renderDayEnd() : null,
 				renderNightEvent(),
@@ -365,6 +367,8 @@ function trapPopTab (ev) {
 function onKeyDown (ev) {
 	if (ev.defaultPrevented) return;
 	const tgt = ev.target;
+	/* A modal <dialog> (the DM Screen import picker) handles its own keys; Esc there must not also close the drawer behind it. */
+	if (tgt.closest?.("dialog[open]")) return;
 	const typing = !!tgt.matches?.("input:not([type='file']), textarea, select, [contenteditable]");
 	if (ev.key === "Tab" && ui.pop && trapPopTab(ev)) return;
 	if (ev.key === "Escape") {

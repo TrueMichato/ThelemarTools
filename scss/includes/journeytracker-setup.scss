@@ -331,6 +331,152 @@
 		flex-wrap: wrap;
 	}
 
+	#jt-root .jr__dm {
+		justify-self: start;
+	}
+
+	// ---- DM Screen import: the picker dialog and the report banner ----
+	// A native modal <dialog> inside #jt-root, so it gets the page's tokens, the browser's focus trap and inert page.
+	#jt-root .imp {
+		width: min(560px, calc(100vw - 2 * var(--jt-s-4)));
+		max-height: calc(100vh - 2 * var(--jt-s-5));
+		padding: 0;
+		border: 1px solid var(--jt-border-strong);
+		border-radius: var(--jt-r-lg);
+		background: var(--jt-bg-surface);
+		color: var(--jt-text);
+		box-shadow: var(--jt-shadow-pop);
+		font-size: var(--jt-f-base);
+	}
+
+	#jt-root .imp::backdrop {
+		background: var(--jt-scrim);
+	}
+
+	#jt-root .imp__form {
+		display: grid;
+		gap: var(--jt-s-3);
+		padding: var(--jt-s-5);
+	}
+
+	#jt-root .imp__h {
+		margin: 0;
+		font-family: var(--jt-font-display);
+		font-size: var(--jt-f-xl);
+		font-weight: 700;
+		line-height: 1.25;
+	}
+
+	#jt-root .imp__lede,
+	#jt-root .imp__note {
+		margin: 0;
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .imp__note {
+		font-size: var(--jt-f-sm);
+	}
+
+	#jt-root .imp__list {
+		display: grid;
+		gap: var(--jt-s-2);
+		max-height: 320px;
+		margin: 0;
+		padding: 0;
+		overflow-y: auto;
+		list-style: none;
+	}
+
+	#jt-root .imp__item {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--jt-s-3);
+		padding: var(--jt-s-3);
+		border: 1px solid var(--jt-border);
+		border-radius: var(--jt-r-md);
+		background: var(--jt-bg-elevated);
+	}
+
+	#jt-root .imp__item:has(.imp__check:checked) {
+		border-color: var(--jt-accent);
+		background: var(--jt-accent-tint);
+	}
+
+	#jt-root .imp__check {
+		flex-shrink: 0;
+		width: 18px;
+		height: 18px;
+		margin: 3px 0 0;
+		accent-color: var(--jt-accent);
+	}
+
+	#jt-root .imp__label {
+		display: grid;
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+		font-weight: 400;
+		cursor: pointer;
+	}
+
+	#jt-root .imp__name {
+		overflow-wrap: anywhere;
+		font-size: var(--jt-f-md);
+		font-weight: 600;
+	}
+
+	#jt-root .imp__meta {
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-sm);
+	}
+
+	#jt-root .imp__btns {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .imp-report {
+		align-items: flex-start;
+		border-color: color-mix(in srgb, var(--jt-ok) 45%, transparent);
+		background: var(--jt-ok-tint);
+	}
+
+	#jt-root .imp-report__body {
+		display: grid;
+		flex: 1;
+		gap: var(--jt-s-2);
+		min-width: 0;
+	}
+
+	#jt-root .imp-report__details > summary {
+		width: max-content;
+		color: var(--jt-text);
+		font-size: var(--jt-f-sm);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	#jt-root .imp-report__list {
+		display: grid;
+		gap: var(--jt-s-1);
+		max-height: 240px;
+		margin: var(--jt-s-2) 0 0;
+		padding-left: var(--jt-s-5);
+		overflow-y: auto;
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-sm);
+	}
+
+	#jt-root .imp-report__gap {
+		color: var(--jt-text);
+	}
+
+	#jt-root .imp-report__gap::marker {
+		color: var(--jt-warn);
+	}
+
 	// ---- Timeline drawer ----
 	#jt-root .tl__actions {
 		display: flex;

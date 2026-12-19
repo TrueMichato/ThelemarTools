@@ -240,5 +240,6 @@ export function journeysPop () {
 						const f = ev.target.files?.[0];
 						if (f) act(J.pImport(f), "journey-btn");
 					}}))),
-		h("p", {class: "pop__note muted"}, "Journeys are saved in this browser. Export one to keep a copy or move it to another device.")];
+		J.pImportDmScreen ? h("button", {class: "btn btn--sm btn--ghost jr__dm", "data-fk": "jr-dm-import", onclick: () => act(J.pImportDmScreen(), "journey-btn")}, "Import from DM Screen…") : null,
+		h("p", {class: "pop__note muted"}, "Journeys are saved in this browser. Export one to keep a copy or move it to another device. Importing from the DM Screen only reads it, and skips journeys already brought over.")];
 }

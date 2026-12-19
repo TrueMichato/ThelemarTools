@@ -4,9 +4,11 @@ import {JourneyEngine, STATE_VERSION, createJourneyState} from "../../js/journey
 import {
 	DMSCREEN_JOURNEY_PANEL_TYPE,
 	IMPORTED_RISK_LABEL,
+	adoptManualPlayers,
 	extractDmScreenJourneys,
 	migrateJourney,
 	planImport,
+	reconcileImportedRisk,
 } from "../../js/journeytracker/journeytracker-migrate.js";
 
 /* Fixtures are literals in this file, so every array is created in the test realm. */
@@ -180,32 +182,82 @@ describe("migrateJourney — area, weather and days", () => {
 		expect(m.state.area.segmentNames).toEqual(["A", "Segment 2", "Segment 3", "Segment 4"]);
 	});
 
-	it("matches the area's weather table to a preset, or notes a custom one", () => {
+	it("matches the area's weather table to a preset", () => {
 		const desert = [{weatherKey: "extremeHeat", weight: 3}, {weatherKey: "clear", weight: 4}, {weatherKey: "overcast", weight: 1}, {weatherKey: "wind", weight: 2}];
-		expect(migrateJourney(oldState({area: {weatherTable: desert}})).state.area.weatherTablePreset).toBe("desert");
-		const m = migrateJourney(oldState({area: {weatherTable: [{weatherKey: "fog", weight: 9}]}}));
-		expect(m.state.area.weatherTablePreset).toBe("temperate");
-		expect(m.unmapped.map(u => u.key)).toContain("customWeatherTable");
+		const area = migrateJourney(oldState({area: {weatherTable: desert}})).state.area;
+		expect(area.weatherTablePreset).toBe("desert");
+		expect(area.weatherTable).toBeUndefined();
 	});
 
-	it("keeps built-in weather and pace; custom weather becomes Clear and is listed", () => {
-		const m = migrateJourney(oldState({travelPace: "slow", weather: {current: "acid", customTypes: [{key: "acid", label: "Acid Rain"}, {key: "ash", label: "Ash"}]}}));
+	it("keeps a custom weather table as the area's own rows, with custom keys remapped and the closest preset", () => {
+		const m = migrateJourney(oldState({
+			area: {weatherTable: [{weatherKey: "snow", weight: 6}, {weatherKey: "blizzard", weight: 30}, {weatherKey: "custom_ash1", weight: 2}, {weatherKey: "custom_gone", weight: 1}]},
+			weather: {current: "clear", customTypes: [{key: "custom_ash1", label: "Ashfall", icon: "🌋", dcMod: 2, rmMod: 1, paceRestrict: "slow", effects: ["Disadvantage on Perception"]}]},
+		}));
+		expect(m.state.area.weatherTable).toEqual([{weatherKey: "snow", weight: 6}, {weatherKey: "blizzard", weight: 30}, {weatherKey: "custom-ash1", weight: 2}]);
+		expect(m.state.area.weatherTablePreset).toBe("arctic");
+		expect(m.unmapped.filter(u => u.key === "customWeatherTable").map(u => u.label)).toEqual(["1 row of the area's weather table"]);
+		const e = engineFor(m);
+		expect(e.weatherTable()).toEqual(m.state.area.weatherTable);
+	});
+
+	it("carries custom weather types over as the journey's own weather", () => {
+		const m = migrateJourney(oldState({travelPace: "slow",
+			weather: {current: "custom_acid",
+				customTypes: [
+					{key: "custom_acid", label: "Acid Rain", icon: "🧪", dcMod: 10, rmMod: 8, paceRestrict: "slow", effects: ["1d4 acid per hour", " "]},
+					{key: "custom_ash", label: "", icon: "", dcMod: -5, rmMod: -5, paceRestrict: null, effects: []},
+				]}}));
 		expect(m.state.pace).toBe("slow");
-		expect(m.state.weather).toBe("clear");
-		expect(m.unmapped.filter(u => u.key === "customWeatherType").map(u => u.label)).toEqual(["Custom weather “Acid Rain”", "Custom weather “Ash”"]);
+		expect(m.state.weather).toBe("custom-acid");
+		expect(m.state.customWeather).toEqual([
+			{key: "custom-acid", label: "Acid Rain", icon: "🧪", dcMod: 10, rmMod: 5, paceRestrict: "slow", effects: ["1d4 acid per hour"], custom: true},
+			{key: "custom-ash", label: "Custom weather", icon: "\u2753", dcMod: -5, rmMod: -5, paceRestrict: null, effects: [], custom: true},
+		]);
+		expect(m.unmapped.filter(u => u.key === "customWeatherType")).toEqual([]);
+		expect(m.notes.join(" ")).toMatch(/capped to the new limits .* Acid Rain/);
+		const e = engineFor(m);
+		expect(e.wx("custom-acid").label).toBe("Acid Rain");
+		const plain = engineFor(migrateJourney(oldState({travelPace: "slow"})));
+		expect(e.dc(0, "navigate").dc).toBe(plain.dc(0, "navigate").dc + 10);
 		expect(migrateJourney(oldState({weather: {current: "fog"}})).state.weather).toBe("fog");
 	});
 
-	it("freezes finished segments under their per-segment weather and lists weather planned ahead", () => {
+	it("shows weather whose custom type is missing from the save as Clear, and lists it", () => {
+		const m = migrateJourney(oldState({weather: {current: "custom_gone", customTypes: []}}));
+		expect(m.state.weather).toBe("clear");
+		expect(m.unmapped.filter(u => u.key === "customWeatherType").map(u => u.label)).toEqual(["Weather “custom_gone”"]);
+	});
+
+	it("freezes finished segments under their per-segment weather and plans the weather of later ones", () => {
 		const m = migrateJourney(oldState({
-			weather: {current: "clear", perSegment: true, segmentWeather: ["rain", "fog", "snow"]},
-			journey: {segments: [{riskRoll: 3, rmAtRoll: 0}, {riskRoll: 4, rmAtRoll: 0}, {}]},
+			players: [{...P1}, {...P2}],
+			weather: {current: "clear", perSegment: true, segmentWeather: ["rain", "fog", "custom_x"], customTypes: [{key: "custom_x", label: "Ash"}]},
+			area: {numSegments: 4, segmentNames: ["A", "B", "C", "D"]},
+			journey: {segments: [{riskRoll: 3, rmAtRoll: 0}, {riskRoll: 4, rmAtRoll: 0}, {}, {}]},
 		}));
 		expect(m.state.cursor).toBe(1);
 		expect(m.state.segments[0]).toMatchObject({status: "resolved", cond: {pace: "normal", weather: "rain"}});
 		expect(m.state.segments[1].status).toBe("active");
 		expect(m.state.weather).toBe("fog");
-		expect(m.unmapped.map(u => u.key)).toContain("perSegmentWeather");
+		expect(m.state.segments[2].plannedWeather).toBe("custom-x");
+		/* Segment D had no weather of its own: the old panel used today's (clear) weather for it. */
+		expect(m.state.segments[3].plannedWeather).toBe("clear");
+		expect(m.unmapped.map(u => u.key)).not.toContain("perSegmentWeather");
+		const e = engineFor(m);
+		e.goTo(2);
+		expect(e.s.weather).toBe("custom-x");
+	});
+
+	it("at dawn, the first segment's weather is today's and later segments are planned only where it changes", () => {
+		const m = migrateJourney(oldState({
+			riskModifier: 0,
+			timeline: {journeyName: "Road"},
+			weather: {current: "clear", perSegment: true, segmentWeather: ["rain", "rain", "snow"]},
+		}));
+		expect(m.state.phase).toBe("dawn");
+		expect(m.state.weather).toBe("rain");
+		expect(m.state.segments.map(sg => sg.plannedWeather ?? null)).toEqual([null, null, "snow"]);
 	});
 
 	it("carries finished days into the timeline and sets the current day", () => {
@@ -460,6 +512,72 @@ describe("migrateJourney — Risk matches the old panel (old _reconcileRm cases)
 		expect(Object.keys(seg.slots)).toEqual(["p1"]);
 		expect(seg.stealth).toEqual({on: true, rolls: {}});
 		expect(m.notes.join(" ")).toMatch(/Dropped 2 assignments/);
+	});
+});
+
+/* ---------- Players and Risk on the page ---------- */
+
+describe("adoptManualPlayers", () => {
+	const camped = () => migrateJourney(oldState({
+		players: [{...P1}, {...P2}, {id: "pt", name: "Cara", isFromPartyTracker: true}],
+		journey: {segments: [{activities: {p2: [{activity: "navigate", rollResult: "12"}]}, stealthSlots: [{playerId: "p2", rollResult: "9"}]}]},
+		camp: {campfireActive: true, siteDescription: "Hill", activities: {p2: [{activity: "campfire", rollResult: "13"}, {activity: "cook", rollResult: "11"}]}, guardSlots: [{playerId: "p2", rollResult: "14"}]},
+	}));
+	const mine = () => [{id: "m1", name: "Ann", level: 3, journeyActions: 2, skillBonuses: {}}, {id: "m9", name: "bo", level: 5, journeyActions: 2, skillBonuses: {}}];
+
+	it("matches by id, then by name, and moves a name match's assignments to the manual hero", () => {
+		const m = camped();
+		const before = JSON.stringify(m.state);
+		const {state, manual, added} = adoptManualPlayers(m.state, m.players, [{id: "p1", name: "Someone", level: 2, journeyActions: 2, skillBonuses: {}}, mine()[1]]);
+		expect(JSON.stringify(m.state)).toBe(before);
+		expect(manual.map(r => r.id)).toEqual(["p1", "m9", "pt"]);
+		expect(added).toEqual(["Cara"]);
+		expect(manual[2]).toEqual({id: "pt", name: "Cara", level: 1, journeyActions: 1, skillBonuses: {}});
+		expect(Object.keys(state.segments[0].slots)).toEqual(["m9"]);
+		expect(Object.keys(state.segments[0].stealth.rolls)).toEqual(["m9"]);
+		expect(state.camp.fire.by).toBe("m9");
+		expect(state.camp.guards).toEqual(["m9"]);
+		expect(Object.keys(state.camp.guardRolls)).toEqual(["m9"]);
+		expect(Object.keys(state.camp.slots)).toEqual(["m9"]);
+	});
+
+	it("appends to an edited party, and replaces the untouched default party", () => {
+		const m = camped();
+		expect(adoptManualPlayers(m.state, m.players, [mine()[0]]).manual.map(r => r.name)).toEqual(["Ann", "Bo", "Cara"]);
+		const def = adoptManualPlayers(m.state, m.players, [{id: "m1", name: "Hero 1"}], {isDefault: true});
+		expect(def.manual.map(r => r.id)).toEqual(["p1", "p2", "pt"]);
+		expect(def.added).toEqual(["Ann", "Bo", "Cara"]);
+	});
+});
+
+describe("reconcileImportedRisk", () => {
+	const hide = () => oldState({travelPace: "slow",
+		riskModifier: 99,
+		journey: {segments: [{activities: {
+			p1: [{activity: "hideTracks", rollResult: "15"}],
+			p2: [{activity: "hideTracks", rollResult: "5"}],
+		}}]}});
+
+	it("replaces the carry-over entry rather than adding another, so Risk reads the given value", () => {
+		const m = migrateJourney(hide());
+		reconcileImportedRisk(m.state, 5, engineFor(m).players);
+		reconcileImportedRisk(m.state, 5, engineFor(m).players);
+		expect(m.state.rmManual.filter(r => r.id === "import-dmscreen")).toEqual([expect.objectContaining({value: 6, label: IMPORTED_RISK_LABEL})]);
+		expect(engineFor(m).rmNow()).toBe(5);
+	});
+
+	it("drops the entry when the rolls alone explain the Risk", () => {
+		const m = migrateJourney(hide());
+		reconcileImportedRisk(m.state, -1, engineFor(m).players);
+		expect(carryEntry(m.state)).toBeUndefined();
+		expect(engineFor(m).rmNow()).toBe(-1);
+	});
+
+	it("follows the players: assignments of heroes the page doesn't have stop counting", () => {
+		const m = migrateJourney(hide());
+		const onlyBo = [{id: "p2", name: "Bo", short: "Bo"}];
+		reconcileImportedRisk(m.state, 99, onlyBo);
+		expect(engineFor(m, onlyBo).rmNow()).toBe(99);
 	});
 });
 
