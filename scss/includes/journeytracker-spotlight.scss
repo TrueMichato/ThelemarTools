@@ -535,7 +535,9 @@
 	}
 
 	#jt-root .sfact--need {
-		background: var(--jt-accent-tint);
+		/* The tint is translucent and the grid's 1px dividers are its border-coloured background, so lay the tint over
+		   the cell's own ground; on its own it lets the divider colour through (grey cells in the contrast palette). */
+		background: linear-gradient(var(--jt-accent-tint), var(--jt-accent-tint)), var(--jt-bg-base);
 	}
 
 	#jt-root .sfact--need dt,

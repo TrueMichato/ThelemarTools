@@ -132,7 +132,7 @@ $day: "html:not(.ve-night-mode) #{$root}";
 		--jt-mild-tint: rgb(170 135 0 / 12%);
 		--jt-caution: color-mix(in srgb, #a84f06 70%, var(--jt-p-text));
 		--jt-caution-tint: rgb(196 98 10 / 11%);
-		--jt-danger: color-mix(in srgb, #c01c1c 74%, var(--jt-p-text));
+		--jt-danger: color-mix(in srgb, #c01c1c 62%, var(--jt-p-text));
 		--jt-danger-tint: rgb(200 30 30 / 8%);
 		--jt-accent-text: color-mix(in srgb, var(--jt-accent) 85%, var(--jt-p-text));
 		--jt-shadow-pop: 0 12px 32px rgb(15 23 42 / 18%);
