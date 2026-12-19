@@ -1,0 +1,279 @@
+// Journey Tracker — ported from the approved Design D mockup (round 5: stepwise night, evening fold, one-line rows, Look popover). Scoped under #jt-root; sizes in px (the site
+// root is 10px). Order matters: later files refine earlier ones, as the mockup's rounds did.
+
+@layer vetools {
+	#jt-root .watch.is-passed {
+		opacity: 0.78;
+	}
+
+	#jt-root .watch.is-passed .watch__mean {
+		color: var(--jt-text-3);
+	}
+
+	#jt-root .watch.is-current {
+		box-shadow: inset 0 0 0 2px var(--jt-accent), 0 0 0 4px var(--jt-accent-tint);
+		opacity: 1;
+	}
+
+	#jt-root .watch.is-future {
+		opacity: 0.6;
+	}
+
+	#jt-root .watch.is-fated {
+		opacity: 0.9;
+		outline: 2px dashed var(--jt-warn);
+		outline-offset: 2px;
+	}
+
+	#jt-root .watch.is-current.is-hit {
+		box-shadow: inset 0 0 0 2px var(--jt-accent);
+	}
+
+	#jt-root .watch__now {
+		color: var(--jt-accent);
+		font-weight: 700;
+	}
+
+	#jt-root .watch__next {
+		align-self: flex-start;
+		margin-top: 2px;
+	}
+
+	#jt-root .board.is-night .board__evening {
+		margin-bottom: var(--jt-s-3);
+	}
+
+	#jt-root .board__evening {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2) var(--jt-s-3);
+		flex-wrap: wrap;
+		padding: var(--jt-s-2) var(--jt-s-3);
+		border: 1px solid var(--jt-border);
+		border-radius: var(--jt-r-md);
+		background: color-mix(in srgb, var(--jt-bg-surface) 80%, transparent);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .board__evelbl {
+		font-weight: 700;
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .board__evetxt {
+		flex: 1 1 16em;
+		min-width: 0;
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .board__evening > .btn {
+		margin-left: auto;
+	}
+
+	#jt-root .board__evewrap {
+		display: grid;
+		gap: var(--jt-s-3);
+		flex-basis: 100%;
+	}
+
+	#jt-root .ledger__group--fold {
+		display: grid;
+		gap: var(--jt-s-1);
+	}
+
+	#jt-root .ledger__group--fold .ledger__where {
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .ledger__unfold {
+		justify-self: start;
+	}
+
+	#jt-root .place {
+		flex-wrap: nowrap;
+	}
+
+	#jt-root .place__meta {
+		flex-wrap: nowrap;
+		flex: 0 1 auto;
+		overflow: hidden;
+	}
+
+	#jt-root .place__meta .select--sm {
+		min-width: 0;
+		max-width: 12em;
+		text-overflow: ellipsis;
+	}
+
+	#jt-root .place__bonus,
+	#jt-root .place__tool {
+		white-space: nowrap;
+	}
+
+	#jt-root .place .token {
+		flex: none;
+	}
+
+	#jt-root .stations .station {
+		min-width: 0;
+	}
+
+	#jt-root .stations:not(.stations--compact) {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr));
+	}
+
+	#jt-root .station__head > * {
+		min-width: 0;
+	}
+
+	#jt-root .place {
+		min-width: 0;
+	}
+
+	#jt-root .place__meta {
+		flex: 1 1 auto;
+	}
+
+	#jt-root .place__meta .select--sm {
+		flex: 0 1 auto;
+	}
+
+	#jt-root .place__bonus {
+		display: inline-flex;
+		gap: 0.3em;
+		min-width: 0;
+	}
+
+	#jt-root .place__skill {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#jt-root .place__bonus strong {
+		flex: none;
+	}
+
+	#jt-root .place .token__name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#jt-root .place__res {
+		flex: none;
+	}
+
+	#jt-root .place__res .pill {
+		white-space: nowrap;
+	}
+
+	#jt-root .rroll__typed {
+		flex-wrap: nowrap;
+		white-space: nowrap;
+	}
+
+	#jt-root .rroll__typed .input--num {
+		width: 4em;
+		flex: none;
+	}
+
+	#jt-root .rroll__typed .btn {
+		flex: none;
+	}
+
+	#jt-root .look-btn {
+		gap: var(--jt-s-1);
+	}
+
+	#jt-root .look__dn {
+		display: inline-flex;
+	}
+
+	#jt-root .look__lbl {
+		margin-top: var(--jt-s-1);
+	}
+
+	#jt-root .look__pals {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(13.5em, 1fr));
+		gap: var(--jt-s-1);
+	}
+
+	#jt-root .look__pal {
+		display: grid;
+		grid-template-columns: 26px minmax(0, 1fr);
+		grid-template-rows: auto auto;
+		column-gap: var(--jt-s-2);
+		align-items: center;
+		padding: var(--jt-s-1) var(--jt-s-2);
+		border: 1px solid var(--jt-border);
+		border-radius: var(--jt-r-md);
+		background: var(--jt-bg-base);
+		color: var(--jt-text);
+		cursor: pointer;
+		text-align: left;
+	}
+
+	#jt-root .look__pal:hover {
+		border-color: var(--jt-border-strong);
+		background: var(--jt-bg-hover);
+	}
+
+	#jt-root .look__pal[aria-checked="true"] {
+		border-color: var(--jt-accent);
+		box-shadow: inset 0 0 0 1px var(--jt-accent);
+		background: var(--jt-accent-tint);
+	}
+
+	#jt-root .look__sw {
+		grid-row: span 2;
+		width: 26px;
+		height: 26px;
+		border-radius: 50%;
+		border: 1px solid var(--jt-border-strong);
+		background: linear-gradient(135deg, var(--jt-sw-g) 0 50%, var(--jt-sw-a) 50% 100%);
+	}
+
+	#jt-root .look__name {
+		font-size: var(--jt-f-m);
+		font-weight: 600;
+		line-height: 1.25;
+	}
+
+	#jt-root .look__desc {
+		font-size: var(--jt-f-s);
+		color: var(--jt-text-2);
+		line-height: 1.3;
+	}
+
+	@media (width <= 560px) {
+		#jt-root .look__pals {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+	}
+
+	#jt-root .poplayer .popover.popover--look {
+		max-width: min(480px, calc(100vw - 24px));
+	}
+
+	#jt-root .watch__res .rpill {
+		white-space: normal;
+		text-align: left;
+		line-height: 1.25;
+		padding-block: 4px;
+		border-radius: var(--jt-r-md);
+		overflow: visible;
+	}
+
+	#jt-root .watch__res .rpill__lbl {
+		min-width: 0;
+	}
+
+	@media (width <= 1199px) {
+		#jt-root .sheet__grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+	}
+}

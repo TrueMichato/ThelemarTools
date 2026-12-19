@@ -1,0 +1,200 @@
+// Journey Tracker page — the spotlight (one roll at a time) and the night-event card.
+import {OUTCOME, RANGE, signed} from "./journeytracker-engine.js";
+import {h} from "./journeytracker-ui-dom.js";
+import {e, ui, reduceMotion, FLASH_MS, schedule, ap, bonusStr, dcls, segName, boardIdx, editable, callModel, walkKind, liveCalls, pendingOf,
+	openSpot, closeSpot, holdFlash, commitCall, autoCall, changeCall, peekNext, advanceSpot, stepSpot, rollAllHere, setShift, rerollShift, outcomeRows, pl} from "./journeytracker-ui-core.js";
+import {rtone, outcomePop} from "./journeytracker-ui-board.js";
+
+/* ================================ SPOTLIGHT ================================ */
+function needText (m) {
+	if (m.tracking) return {v: "Terrain", n: "The trail's terrain sets the DC — the result tells you how far they follow it."};
+	const need = m.dc - m.bonus;
+	const roll = m.adv.mode === "adv" ? "the higher d20" : m.adv.mode === "dis" ? "the lower d20" : "the d20";
+	if (need <= 1) return {v: "Any", n: `passes on anything but a natural 1 (total ${m.dc}+)`};
+	if (need > 20) return {v: "20", n: `only a natural 20 can save it (needs ${m.dc})`};
+	return {v: `${need}+`, n: `${need} or more on ${roll} · a total of ${m.dc}+`};
+}
+function advFact (adv) {
+	if (adv.mode === "adv") return {v: h("span", {class: "chip tone-good"}, "▲ Advantage"), n: adv.adv.join(" · ")};
+	if (adv.mode === "dis") return {v: h("span", {class: "chip tone-warning"}, "▼ Disadvantage"), n: adv.dis.join(" · ")};
+	if (adv.adv.length && adv.dis.length) return {v: "Normal", n: `Advantage (${adv.adv.join(", ")}) and disadvantage (${adv.dis.join(", ")}) cancel out`};
+	return {v: "Normal", n: "One d20"};
+}
+const howText = (m) => (m.mode === "auto" ? `🎲 d20${m.dice?.length > 1 ? ` (${m.dice.join(", ")})` : ""} → ${m.d20} ${m.bonus < 0 ? "−" : "+"} ${Math.abs(m.bonus)}` : m.mode === "typed" || m.done ? `typed${m.nat ? ` · natural ${m.nat}` : ""}` : "");
+
+function stakesRow (m) {
+	const hit = m.outcome?.key;
+	const kids = [h("span", {class: "stakes__lead"}, m.stakesLead || "At stake:")];
+	if (m.stakes.length) {
+		kids.push(...m.stakes.map(s => {
+			const O = OUTCOME[s.key];
+			const on = hit === s.key;
+			return h("span", {class: `stake${on ? ` is-hit tone-${O.tone}` : ""}`},
+				h("span", {"aria-hidden": "true"}, O.icon), h("span", {class: "stake__k"}, O.short || O.label),
+				s.text ? h("span", {class: "stake__t"}, `· ${s.text}`) : null,
+				s.delta ? h("span", {class: `delta ${dcls(s.delta)}`}, `${signed(s.delta)} Risk${s.why ? ` (${s.why})` : ""}`) : null);
+		}));
+	} else kids.push(h("span", {class: "muted"}, "No Risk change either way — it's about what they find."));
+	if (m.always) kids.push(h("span", {class: "stake"}, h("span", {class: `delta ${dcls(m.always)}`}, `Always ${signed(m.always)} Risk`), h("span", {class: "stake__t"}, "(noise)")));
+	return h("div", {class: "stakes"}, kids);
+}
+
+export function renderSpot () {
+	const key = ui.spot;
+	const m = key && callModel(key);
+	if (!m) return null;
+	const kind = walkKind(key);
+	const list = liveCalls(m.i, kind);
+	const idx = list.findIndex(x => x.key === key);
+	const flashing = ui.flash?.key === key;
+	const editing = ui.editing === key;
+	const showResult = m.done && !editing;
+	const nx = peekNext(key);
+	const riskDone = !!e.seg(m.i).risk;
+	const entering = !ui.spotWasOpen;
+	const swapped = ui.spotWasOpen && ui.lastSpotKey !== key;
+	const adv = advFact(m.adv); const need = needText(m);
+	const err = ui.err?.key === key ? ui.err.text : null;
+	const natOn = ui.natFor === key ? ui.nat : null;
+	const title = kind === "stealth" ? "Party stealth" : kind === "guards" ? "The night" : m.i === "camp" ? "Camp rolls" : `${segName(m.i)} rolls`;
+	const nxLabel = nx ? `Next: ${nx.p.short} · ${nx.act}` : riskDone ? "Close the spotlight" : kind === "stealth" ? "All in — on to the Risk roll" : "All rolls in — continue";
+
+	const bar = h("div", {class: "spot__bar"},
+		h("span", {class: "spot__title"}, h("span", {"aria-hidden": "true"}, "◉ "), title),
+		h("ol", {class: "dots", "aria-label": "Rolls in this step"}, list.map((x, n) => h("li", {}, h("button", {
+			class: `dot${x.key === key ? " is-current" : ""}${x.done ? ` is-done tone-${x.outcome?.tone || "neutral"}` : ""}`,
+			"data-fk": `dot-${x.key}`,
+			"aria-current": x.key === key ? "true" : null,
+			"aria-label": `${n + 1}. ${x.p.short} · ${x.act}${x.done ? `: ${x.total}${x.outcome ? `, ${x.outcome.word}` : ""}` : ": not rolled"}`,
+			title: `${x.p.short} · ${x.act}`,
+			onclick: () => openSpot(x.key),
+		}, x.p.initials)))),
+		h("span", {class: "spot__count num"}, `${idx + 1} of ${list.length}`),
+		h("span", {class: "spot__nav"},
+			h("button", {class: "btn btn--icon btn--ghost", "data-fk": "spot-prev", "aria-label": "Previous roll", title: "Previous roll (←)", disabled: idx <= 0, onclick: () => stepSpot(-1)}, "←"),
+			h("button", {class: "btn btn--icon btn--ghost", "data-fk": "spot-nextbtn", "aria-label": "Next roll", title: "Next roll (→)", disabled: idx >= list.length - 1, onclick: () => stepSpot(1)}, "→"),
+			(!riskDone || kind === "guards") && pendingOf(m.i, kind).length > 1 ? h("button", {class: "btn btn--sm btn--ghost", "data-fk": "spot-rollall", onclick: () => rollAllHere(m.i)}, `🎲 Roll all remaining (${pendingOf(m.i, kind).length})`) : null,
+			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "spot-close", "aria-label": "Close the spotlight (Esc)", onclick: () => closeSpot()}, "✕ Close", h("kbd", {class: "kbd"}, "Esc"))));
+
+	const who = h("div", {class: "spot__who"},
+		h("span", {class: "spot__disc", "aria-hidden": "true"}, m.p.initials),
+		h("div", {class: "spot__whotxt"},
+			h("h2", {class: "spot__name display", id: "spot-h"}, m.p.short),
+			h("p", {class: "spot__what"}, h("span", {"aria-hidden": "true"}, m.icon), h("strong", {}, m.act),
+				outcomePop(outcomeRows(m.i, kind === "stealth" ? "stealth" : m.actId === "campfire" ? "fire" : m.actId), {title: m.act, fk: "oc-spot", label: "what each result does"})),
+			m.skill || m.multi ? h("p", {class: "spot__sub"}, [m.skill, m.multi].filter(Boolean).join(" · ")) : null,
+			m.group ? h("p", {class: "spot__group"}, `Group check with ${m.group.join(" & ")} — one result for the group`) : null,
+			m.watch ? h("p", {class: "spot__group num"}, `🌙 ${m.watch.label}`) : null));
+
+	const facts = h("dl", {class: "sfacts"},
+		h("div", {class: "sfact"}, h("dt", {}, "DC"), h("dd", {class: "sfact__v num"}, m.tracking ? "Terrain" : m.dc),
+			h("dd", {class: "sfact__n"}, m.dcNotes.length ? m.dcNotes.join(" · ") : (e.s.area.name ? `Base DC of ${e.s.area.name}` : "The area's base DC"))),
+		h("div", {class: "sfact"}, h("dt", {}, "Their bonus"), h("dd", {class: "sfact__v num"}, bonusStr(m.bonus)),
+			h("dd", {class: "sfact__n"}, [m.skill, m.tool ? "🛠 tool proficiency" : null].filter(Boolean).join(" · "))),
+		h("div", {class: "sfact"}, h("dt", {}, "Roll with"), h("dd", {class: "sfact__v sfact__v--ui"}, adv.v), h("dd", {class: "sfact__n"}, adv.n)),
+		h("div", {class: "sfact sfact--need"}, h("dt", {}, "To pass"), h("dd", {class: "sfact__v num"}, need.v), h("dd", {class: "sfact__n"}, need.n)));
+
+	let entry;
+	if (showResult) {
+		const o = m.outcome;
+		entry = h("div", {class: "spot__res"},
+			h("div", {class: `result tone-${o ? o.tone : "neutral"}`},
+				h("span", {class: "result__icon", "aria-hidden": "true"}, o ? o.icon : "•"),
+				h("div", {class: "result__txt"},
+					h("span", {class: "result__word"}, o ? o.word : "Recorded"),
+					o?.sub ? h("span", {class: "result__sub"}, o.sub) : null,
+					o && (o.delta || o.deltaNote) ? h("span", {class: "result__delta"},
+						o.delta != null ? h("span", {class: `delta ${dcls(o.delta)}`}, o.delta ? `${signed(o.delta)} Risk` : "±0 Risk") : null,
+						o.deltaNote ? h("span", {class: "muted"}, `${o.delta != null ? " · " : ""}${o.deltaNote}`) : null) : null),
+				h("div", {class: "result__num"}, h("span", {class: "result__total display num"}, m.total), h("span", {class: "result__how"}, howText(m)))),
+			flashing && !ui.flash.hold ? h("div", {class: "autobar", "aria-hidden": "true", style: {"--flash": `${FLASH_MS}ms`}}, h("i")) : null,
+			h("div", {class: "spot__actions"},
+				h("button", {class: "btn btn--primary", "data-fk": "spot-next", onclick: () => advanceSpot(key)}, nxLabel, h("kbd", {class: "kbd"}, "Enter")),
+				flashing && !ui.flash.hold ? h("button", {class: "btn btn--ghost", "data-fk": "spot-hold", onclick: holdFlash}, "Stay here")
+					: h("button", {class: "btn btn--ghost", "data-fk": "spot-change", onclick: () => changeCall(key)}, "Change this result"),
+				h("span", {class: "muted spot__hint"}, flashing && !ui.flash.hold ? "Moves on by itself." : "The board shows this result too.")));
+	} else {
+		entry = h("div", {class: "spot__entry"},
+			h("form", {class: "entry", onsubmit: (ev) => { ev.preventDefault(); commitCall(key, ev.target.elements.total.value); }},
+				h("label", {class: "entry__lbl", for: "spot-in"}, `${m.p.short}'s total`),
+				h("div", {class: "entry__row"},
+					h("input", {class: "big-input num",
+						id: "spot-in",
+						name: "total",
+						type: "text",
+						inputmode: "numeric",
+						autocomplete: "off",
+						"data-fk": "spot-input",
+						value: editing ? String(m.total) : "",
+						placeholder: "—",
+						"aria-invalid": err ? "true" : null,
+						"aria-describedby": err ? "spot-err" : "spot-hint",
+						onkeydown: (ev) => {
+							if (ev.key === " ") { ev.preventDefault(); autoCall(key); } else if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && !ev.target.value) { ev.preventDefault(); stepSpot(ev.key === "ArrowLeft" ? -1 : 1); }
+						}}),
+					h("button", {class: "btn entry__ok", type: "submit"}, "Enter ↵"),
+					m.natAllowed ? h("div", {class: "entry__nat", role: "group", "aria-label": "Was it a natural 20 or 1?"}, [20, 1].map(n => h("button", {
+						type: "button",
+						class: `btn btn--sm nat nat--${n}`,
+						"aria-pressed": ap(natOn === n),
+						"data-fk": `nat-${n}`,
+						onclick: () => { ui.nat = natOn === n ? null : n; ui.natFor = key; ui.focusNext = "spot-input"; schedule(); },
+					}, `Natural ${n}`))) : null),
+				err ? h("p", {class: "err", id: "spot-err", role: "alert"}, err) : h("p", {class: "entry__hint", id: "spot-hint"}, editing ? `Currently ${m.total} — type a new total, or roll again.` : "Type what they called out, then Enter.")),
+			h("div", {class: "entry__or"},
+				h("span", {class: "entry__lbl"}, "…or let the tracker roll"),
+				h("button", {type: "button", class: "btn btn--primary btn--lg roll-btn", "data-fk": "spot-roll", onclick: () => autoCall(key)}, `🎲 Roll for ${m.p.short}`, h("kbd", {class: "kbd"}, "Space")),
+				h("span", {class: "entry__hint mono"}, `${m.adv.mode ? `2d20 keep ${m.adv.mode === "adv" ? "higher" : "lower"}` : "d20"} ${m.bonus < 0 ? "−" : "+"} ${Math.abs(m.bonus)}`),
+				editing ? h("button", {type: "button", class: "btn btn--ghost btn--sm", "data-fk": "spot-cancel", onclick: () => { ui.editing = null; ui.focusNext = "spot-next"; schedule(); }}, "Keep the current result") : null));
+	}
+
+	return h("section", {class: `spot card${entering && !reduceMotion ? " is-entering" : ""}`, "aria-labelledby": "spot-h", "data-fk": "spot"},
+		bar,
+		h("div", {class: `spot__card${swapped && !reduceMotion ? " is-swap" : ""}`},
+			h("div", {class: "spot__grid"}, who, facts, entry),
+			stakesRow(m),
+			m.note ? h("p", {class: "spot__note muted"}, m.note) : null));
+}
+
+/* ================================ NIGHT EVENT ================================ */
+export function renderNightEvent () {
+	const r = e.seg("camp").risk;
+
+	if (!r || boardIdx() !== "camp") return null;
+	const ev = e.nightEvent();
+	if (!ev) return null;
+	const ed = editable("camp");
+	const RG = RANGE[ev.range];
+	const w = ev.watch;
+	const n = e.s.camp.guards.length;
+	return h("section", {class: `nightev tone-${ev.pending ? "warning" : ev.tone}`, "aria-labelledby": "nightev-h", tabindex: "-1", "data-fk": "night-card"},
+		h("div", {class: "nightev__main"},
+			h("span", {class: "nightev__icon", "aria-hidden": "true"}, "⚡"),
+			h("div", {class: "nightev__txt"},
+				h("h2", {class: "nightev__h", id: "nightev-h"}, ev.reached ? "Something comes in the night " : "Something will come tonight ", h("span", {class: `chip tone-${rtone(ev.range)}`}, RG.icon, " ", RG.label)),
+				h("p", {class: "nightev__when"}, w.unwatched
+					? ["Nobody is on watch ", h("span", {class: "num"}, `(${w.label})`), "."]
+					: ["During ", h("strong", {}, `watch ${w.idx + 1} of ${w.n}`), " ", h("span", {class: "num"}, `(${w.label})`), " — ", h("strong", {}, `${pl(w.pid).short}'s watch`), "."]),
+				h("p", {class: `nightev__out${ev.pending ? " is-pending" : ""}`}, ev.pending && ev.pid ? [h("span", {class: "nightev__spin", "aria-hidden": "true"}, "◌ "), `Waiting for ${pl(ev.pid).short}'s Perception — it decides whether the party is surprised.`] : ev.text),
+				ev.outcome ? h("p", {class: "muted"}, "A guard's roll only decides surprise — it never changes Risk.") : null)),
+		h("div", {class: "nightev__side"},
+			ev.pid && ev.reached && !ev.outcome && ed ? h("button", {class: "btn btn--primary", "data-fk": "night-roll", onclick: () => openSpot(`guard:${ev.pid}`)}, `🎲 Roll ${pl(ev.pid).short}'s Perception`) : null,
+			h("p", {class: "nightev__die"}, `Which watch: 1d${ev.die} → `, h("strong", {class: "num"}, ev.rolledShift), ev.by === "typed" ? " · typed" : " · rolled by the tracker"),
+			ed && n > 1 ? h("form", {class: "nightev__form", onsubmit: (evt) => { evt.preventDefault(); setShift(evt.target.elements.shift.value); }},
+				h("label", {for: "shift-in", class: "nightev__lbl"}, "Rolled it at the table? Watch"),
+				h("input", {class: "input input--num",
+					id: "shift-in",
+					name: "shift",
+					type: "number",
+					min: "1",
+					max: String(n),
+					inputmode: "numeric",
+					placeholder: `1–${n}`,
+					"data-fk": "shift-in",
+					"aria-invalid": ui.shiftErr ? "true" : null,
+					"aria-describedby": ui.shiftErr ? "shift-err" : null}),
+				h("button", {class: "btn btn--sm", type: "submit"}, "Use"),
+				h("button", {class: "btn btn--sm btn--ghost", type: "button", "data-fk": "shift-reroll", onclick: rerollShift}, "🎲 Reroll")) : null,
+			ui.shiftErr ? h("p", {class: "err", id: "shift-err", role: "alert"}, ui.shiftErr) : null,
+			ed && n <= 1 ? h("p", {class: "muted"}, n ? "Only one watch, so it lands there." : "Add guards next time — nobody was watching.") : null));
+}

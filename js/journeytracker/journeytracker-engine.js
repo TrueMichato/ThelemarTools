@@ -192,6 +192,7 @@ export function createJourneyState ({journeyName = "", startDate = "", dateLabel
 		log: [],
 		forageLog: [],
 		dawn: {route: ""},
+		customWeather: [],
 	};
 }
 
@@ -220,6 +221,7 @@ function normaliseState (s) {
 	s.forageLog ||= [];
 	s.dawn ||= {route: ""};
 	s.forageFound ??= 0;
+	s.customWeather ||= [];
 	return s;
 }
 
@@ -266,6 +268,7 @@ export class JourneyEngine {
 			if (isThenable(saved)) saved = null; // async backend: use JourneyEngine.pCreate
 		}
 		this.s = saved?.v === STATE_VERSION ? normaliseState(clone(saved)) : createJourneyState();
+		if (!this.s.dateLabel) this.s.dateLabel = this._formatDate(this.s.day, this.s) || "";
 	}
 
 	/* --- plumbing --- */
@@ -335,6 +338,38 @@ export class JourneyEngine {
 		return {d20, dice: mode ? [a, b] : [a], nat: d20 === 20 ? 20 : d20 === 1 ? 1 : null};
 	}
 
+	/* --- journey & area settings --- */
+	setJourneyName (name) {
+		return this._do("Journey name", s => { s.journeyName = String(name || "").trim(); });
+	}
+	/**
+	 * Change the area. `segmentNames` renames today's travel segments that have not started; a different number of
+	 * segments takes effect from the next day (today's plan, rest stops and rolls are left alone).
+	 * @param {{name?:string, baseDc?:number, segmentNames?:string[], riskRanges?:object}} patch
+	 */
+	setArea (patch = {}) {
+		return this._do("Area", s => {
+			const a = s.area;
+			if (patch.name != null) a.name = String(patch.name).trim();
+			if (patch.baseDc != null) a.baseDc = Math.max(1, Math.min(30, Math.round(Number(patch.baseDc)) || 10));
+			if (Array.isArray(patch.segmentNames)) {
+				const names = patch.segmentNames.map((n, i) => String(n || "").trim() || `Segment ${i + 1}`).slice(0, 6);
+				if (names.length) {
+					a.segmentNames = names;
+					const travel = s.segments.filter(sg => sg.kind !== "rest");
+					travel.forEach((sg, i) => { if (names[i] && sg.status === "upcoming") sg.name = names[i]; });
+				}
+			}
+			if (patch.riskRanges) {
+				const rr = patch.riskRanges;
+				const mild = Math.max(1, Math.round(rr.mild?.min ?? a.riskRanges.mild.min));
+				const moderate = Math.max(mild + 1, Math.round(rr.moderate?.min ?? a.riskRanges.moderate.min));
+				const intense = Math.max(moderate + 1, Math.round(rr.intense?.min ?? a.riskRanges.intense.min));
+				a.riskRanges = {mild: {min: mild, max: moderate - 1}, moderate: {min: moderate, max: intense - 1}, intense: {min: intense, max: 99}};
+			}
+		});
+	}
+
 	/* --- party --- */
 	/** @returns {JourneyPlayer[]} */
 	get players () { return this._players; }
@@ -359,10 +394,13 @@ export class JourneyEngine {
 	isRest (i) { return i !== "camp" && this.s.segments[i]?.kind === "rest"; }
 	/** Camp-style step: camp itself or a rest stop (camp jobs, one job each). */
 	campish (i) { return i === "camp" || this.isRest(i); }
-	/** Conditions a segment is graded under: frozen copy if resolved, otherwise the live ones. */
+	/** Conditions a segment is graded under: frozen copy if resolved, otherwise the live ones (or its planned weather, if it hasn't started). */
 	cond (i) {
 		const seg = this.seg(i);
-		return seg?.cond || {pace: this.s.pace, weather: this.s.weather};
+		if (seg?.cond) return seg.cond;
+		const planned = seg?.status === "upcoming" ? seg.plannedWeather : null;
+		if (planned && planned !== this.s.weather) return {pace: this.wx(planned).paceRestrict || this.s.pace, weather: planned};
+		return {pace: this.s.pace, weather: this.s.weather};
 	}
 	activeIndex () { return this.isCamp ? "camp" : this.s.cursor; }
 	_where () { return this.isDawn ? "Dawn" : this.isCamp ? "Camp" : this.s.segments[this.s.cursor]?.name; }
@@ -460,7 +498,7 @@ export class JourneyEngine {
 			if (pace === "slow") adv.push("slow pace");
 			if (pace === "fast") dis.push("fast pace");
 			if (weather === "fog") dis.push("fog");
-			if (["rain", "heavyRain"].includes(weather)) dis.push(WEATHER[weather].label.toLowerCase());
+			if (["rain", "heavyRain"].includes(weather)) dis.push(this.wx(weather).label.toLowerCase());
 		}
 		if (actId === "track" && pace === "normal") dis.push("normal pace");
 		if (this.campish(i) && actId === "cook" && this.fireAt(i).outcome?.key === "critSuccess") adv.push("a well-built fire");
@@ -488,7 +526,7 @@ export class JourneyEngine {
 			pace,
 			baseDc: this.s.area.baseDc,
 			weatherKey: weather,
-			weatherPreset: WEATHER[weather],
+			weatherPreset: this.wx(weather),
 			campfireActive: this.campish(i) && actId !== "campfire" && this.fireSetAt(i),
 			isCamp: this.campish(i),
 		});
@@ -703,8 +741,31 @@ export class JourneyEngine {
 			}
 			let j = i + 1;
 			while (j < s.segments.length && s.segments[j].dropped) j++;
-			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; } else { s.phase = "camp"; s.camp.status = "active"; }
+			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; this._applyPlannedWeather(s, j); } else { s.phase = "camp"; s.camp.status = "active"; }
 		});
+	}
+	/**
+	 * Weather planned ahead for an upcoming segment (`segments[i].plannedWeather`, a weather key). It becomes the
+	 * day's weather when that segment begins; until then it only previews that segment's DC. `null` clears it.
+	 */
+	planSegmentWeather (i, key) {
+		const seg = this.s.segments[i];
+		if (!seg || seg.status !== "upcoming") return null;
+		const k = key && this.weatherTypes()[key] ? key : null;
+		return this._do(k ? `Plan ${seg.name}: ${this.wx(k).label}` : `Clear ${seg.name} weather plan`, s => {
+			if (k) s.segments[i].plannedWeather = k; else delete s.segments[i].plannedWeather;
+		});
+	}
+	_applyPlannedWeather (s, j) {
+		const seg = s.segments[j];
+		const k = seg?.plannedWeather;
+		if (!k) return;
+		delete seg.plannedWeather;
+		if (k === s.weather) return;
+		const w = this.wx(k);
+		s.weather = k;
+		if (w.paceRestrict) s.pace = w.paceRestrict;
+		s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: `Weather → ${w.label} (planned)${w.paceRestrict ? ` — forces ${PACE[w.paceRestrict].label} pace` : ""}`});
 	}
 	_forageFound (i) {
 		const list = [];
@@ -728,6 +789,7 @@ export class JourneyEngine {
 			});
 			if (i === "camp") { s.phase = "camp"; s.camp.status = "active"; return; }
 			s.phase = "journey"; s.cursor = i; s.segments[i].status = "active"; s.camp.status = "upcoming";
+			this._applyPlannedWeather(s, i);
 		});
 	}
 
@@ -739,15 +801,83 @@ export class JourneyEngine {
 		});
 	}
 	setWeather (key) {
-		const w = WEATHER[key];
+		const w = this.wx(key);
 		return this._do(`Weather → ${w.label}`, s => {
 			s.weather = key;
 			if (w.paceRestrict && s.pace !== w.paceRestrict) s.pace = w.paceRestrict;
 			s.log.unshift({t: `Day ${s.day} · ${this._where()}`, text: `Weather → ${w.label}${w.paceRestrict ? " (forces Slow pace)" : ""}`});
 		});
 	}
+	/** A weather type by key: the DM's custom types first, then the built-ins; unknown keys read as Clear. */
+	wx (key) {
+		return this.s.customWeather.find(w => w.key === key) || WEATHER[key] || WEATHER.clear;
+	}
+	/** Every weather type the DM can pick: built-ins, then custom ones. Keyed by weather key. */
+	weatherTypes () {
+		return {...WEATHER, ...Object.fromEntries(this.s.customWeather.map(w => [w.key, w]))};
+	}
+	/** The table rolled for weather: the area's own rows if the DM edited them, otherwise its preset. */
 	weatherTable () {
+		const own = this.s.area.weatherTable;
+		if (Array.isArray(own) && own.some(r => r.weight > 0)) return own.filter(r => r.weight > 0);
 		return R.WEATHER_TABLE_PRESETS[this.s.area.weatherTablePreset]?.table || R.DEFAULT_WEATHER_TABLE();
+	}
+	/** Pick a preset table; this drops any hand-edited rows. */
+	setWeatherPreset (preset) {
+		if (!R.WEATHER_TABLE_PRESETS[preset]) return;
+		return this._do(`Weather table → ${R.WEATHER_TABLE_PRESETS[preset].label}`, s => {
+			s.area.weatherTablePreset = preset;
+			delete s.area.weatherTable;
+		});
+	}
+	/** Replace the weather table with hand-edited rows ({weatherKey, weight}); an empty list returns to the preset. */
+	setWeatherTable (rows) {
+		const types = this.weatherTypes();
+		const clean = (rows || [])
+			.filter(r => types[r.weatherKey])
+			.map(r => ({weatherKey: r.weatherKey, weight: Math.max(0, Math.min(99, Math.round(Number(r.weight) || 0)))}));
+		return this._do("Weather table", s => {
+			if (clean.length) s.area.weatherTable = clean;
+			else delete s.area.weatherTable;
+		});
+	}
+	/**
+	 * Add or update a custom weather type. Returns its key.
+	 * @param {{key?:string, label:string, icon?:string, dcMod?:number, rmMod?:number, paceRestrict?:string|null, effects?:string[]}} def
+	 */
+	saveCustomWeather (def) {
+		const label = String(def?.label || "").trim();
+		if (!label) return null;
+		const key = def.key && !WEATHER[def.key] ? def.key : `custom-${this._uid()}`;
+		const w = {
+			key,
+			label,
+			icon: String(def.icon || "").trim() || "\u2753",
+			dcMod: Math.max(-10, Math.min(10, Math.round(Number(def.dcMod) || 0))),
+			rmMod: Math.max(-5, Math.min(5, Math.round(Number(def.rmMod) || 0))),
+			paceRestrict: PACE[def.paceRestrict] ? def.paceRestrict : null,
+			effects: (def.effects || []).map(x => String(x).trim()).filter(Boolean),
+			custom: true,
+		};
+		this._do(`Weather type: ${label}`, s => {
+			const at = s.customWeather.findIndex(x => x.key === key);
+			if (at >= 0) s.customWeather[at] = w; else s.customWeather.push(w);
+		});
+		return key;
+	}
+	/** Remove a custom weather type; today's weather and table rows that used it fall back to Clear / drop out. */
+	removeCustomWeather (key) {
+		const w = this.s.customWeather.find(x => x.key === key);
+		if (!w) return;
+		return this._do(`Remove weather type: ${w.label}`, s => {
+			s.customWeather = s.customWeather.filter(x => x.key !== key);
+			if (s.weather === key) s.weather = "clear";
+			for (const seg of s.segments) if (seg.plannedWeather === key) delete seg.plannedWeather;
+			if (s.area.weatherTable) {
+				s.area.weatherTable = s.area.weatherTable.filter(r => r.weatherKey !== key);
+				if (!s.area.weatherTable.length) delete s.area.weatherTable;
+			}
+		});
 	}
 	rollWeatherKey () {
 		const t = this.weatherTable();
@@ -784,7 +914,7 @@ export class JourneyEngine {
 			pace,
 			baseDc: this.s.area.baseDc,
 			weatherKey: weather,
-			weatherPreset: WEATHER[weather],
+			weatherPreset: this.wx(weather),
 			campfireActive: this.s.camp.campfire,
 			isCamp: true});
 	}
@@ -849,7 +979,7 @@ export class JourneyEngine {
 		const adv = []; const dis = [];
 		for (const [pid, arr] of Object.entries(this.s.camp.slots)) arr.forEach((sl, k) => { if (sl.activity === "scout" && this.outcome("camp", pid, k)?.key === "critSuccess") adv.push(`${this._short(pid)}'s critical scouting`); });
 		if (weather === "fog") dis.push("fog");
-		if (["rain", "heavyRain"].includes(weather)) dis.push(WEATHER[weather].label.toLowerCase());
+		if (["rain", "heavyRain"].includes(weather)) dis.push(this.wx(weather).label.toLowerCase());
 		return {mode: adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null, adv, dis};
 	}
 	guardOutcome (pid) { const c = this.s.camp; return c.guards.includes(pid) ? this._classify(c.guardRolls[pid], this.guardDc().dc) : null; }
@@ -951,8 +1081,8 @@ export class JourneyEngine {
 			let j = 0;
 			while (s.segments[j]?.dropped) j++;
 			s.phase = "journey";
-			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; } else { s.phase = "camp"; s.camp.status = "active"; }
 			s.log.unshift({t: `Day ${s.day}`, text: `Set out${s.dawn?.route ? ` — ${s.dawn.route}` : ""} at ${PACE[s.pace].label} pace`});
+			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; this._applyPlannedWeather(s, j); } else { s.phase = "camp"; s.camp.status = "active"; }
 		});
 	}
 	_restSeg () { return {...newSegment("Rest stop"), kind: "rest", cookNoFire: {on: false, reason: ""}}; }
@@ -1119,21 +1249,23 @@ export class JourneyEngine {
 			s.phase = "dawn"; s.cursor = 0; s.rmManual = []; s.forageFound = 0;
 			s.dawn = {route: ""};
 			s.weather = w;
-			if (WEATHER[w].paceRestrict) s.pace = WEATHER[w].paceRestrict;
-			s.log.unshift({t: `Day ${s.day}`, text: `New day — weather ${WEATHER[w].label}, Risk reset to 0`});
+			if (this.wx(w).paceRestrict) s.pace = this.wx(w).paceRestrict;
+			s.log.unshift({t: `Day ${s.day}`, text: `New day — weather ${this.wx(w).label}, Risk reset to 0`});
 		});
 	}
 
 	/* --- timeline export --- */
 	timelineMarkdown () {
 		const s = this.s;
-		const lines = [`# ${s.journeyName}`, `*${s.area.name} · started ${s.startDate}*`, ""];
+		const sub = [s.area.name, s.startDate ? `started ${s.startDate}` : ""].filter(Boolean).join(" · ");
+		const lines = [`# ${s.journeyName || "Untitled journey"}`, ...(sub ? [`*${sub}*`] : []), ""];
 		for (const d of s.timeline) {
-			lines.push(`## Day ${d.day}${d.date ? ` — ${d.date}` : ""}`);
+			// A date label that only restates the day number (the default formatDate) adds nothing to the heading.
+			lines.push(`## Day ${d.day}${d.date && d.date !== `Day ${d.day}` ? ` — ${d.date}` : ""}`);
 			for (const seg of d.segments) {
 				lines.push(seg.dropped ? `- ~~${seg.name}~~ · lost to rest stops`
 					: seg.kind === "rest" ? `- *Rest stop* · Risk carries into the next segment`
-						: `- **${seg.name}** · ${PACE[seg.pace].label} · ${WEATHER[seg.weather].label} · ${seg.range ? `${RANGE[seg.range].label} (${seg.total})` : "no roll"}`);
+						: `- **${seg.name}** · ${PACE[seg.pace].label} · ${this.wx(seg.weather).label} · ${seg.range ? `${RANGE[seg.range].label} (${seg.total})` : "no roll"}`);
 			}
 			if (d.camp) lines.push(`- **Camp** · ${RANGE[d.camp.range].label} (${d.camp.total})`);
 			for (const u of d.unresolved || []) lines.push(`- ⚠ Unresolved encounter · ${u.where}${u.watch != null ? `, watch ${u.watch + 1}` : ""}`);

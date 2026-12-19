@@ -13,6 +13,7 @@ import {
 	DEFAULT_STORAGE_KEY,
 	STATE_VERSION,
 	FIRE_DEF,
+	R,
 } from "../../js/journeytracker/journeytracker-engine.js";
 
 /* ---------- Fixtures (literals, so arrays live in the test realm) ---------- */
@@ -115,6 +116,16 @@ describe("new journey", () => {
 		expect(e.s.segments[0].status).toBe("active");
 		expect(e.startDay()).toBeNull();
 	});
+
+	test("timeline markdown drops empty header parts and a date that only restates the day", () => {
+		const blank = new JourneyEngine({formatDate: (d) => `Day ${d}`});
+		blank.newDay({nextWeather: "clear"});
+		expect(blank.timelineMarkdown()).toMatch(/^# Untitled journey\n\n## Day 1\n/);
+
+		const named = makeEngine({formatDate: () => "15 Leafturn"});
+		named.newDay({nextWeather: "clear"});
+		expect(named.timelineMarkdown()).toMatch(/^# Road to Vel Anor\n\*.+ · started 14 Leafturn\*\n\n## Day 1 — 15 Leafturn\n/);
+	});
 });
 
 /* ---------- Dice injection ---------- */
@@ -159,6 +170,35 @@ describe("weather adds no Risk", () => {
 		e.advance();
 		e.advance();
 		expect(e.ledger().some(x => /weather|rain|blizzard/i.test(x.label))).toBe(false);
+	});
+});
+
+describe("weather planned for later segments", () => {
+	test("previews on the upcoming segment, then becomes the day's weather when it begins", () => {
+		const e = makeEngine();
+		e.planSegmentWeather(2, "rain");
+		expect(e.cond(2).weather).toBe("rain");
+		expect(e.cond(1).weather).toBe("clear");
+		e.startDay();
+		e.advance();
+		expect(e.s.weather).toBe("clear");
+		e.advance();
+		expect(e.s.weather).toBe("rain");
+		expect(e.s.segments[2].plannedWeather).toBeUndefined();
+		expect(e.s.segments[1].cond.weather).toBe("clear");
+		expect(e.s.log[0].text).toMatch(/Rain \(planned\)/);
+	});
+	test("only upcoming segments take a plan; clearing and removing the custom type drop it", () => {
+		const e = makeEngine();
+		e.startDay();
+		expect(e.planSegmentWeather(0, "rain")).toBeNull();
+		const key = e.saveCustomWeather({label: "Ashfall", dcMod: 2});
+		e.planSegmentWeather(1, key);
+		e.planSegmentWeather(2, "snow");
+		e.planSegmentWeather(2, null);
+		expect(e.s.segments[2].plannedWeather).toBeUndefined();
+		e.removeCustomWeather(key);
+		expect(e.s.segments[1].plannedWeather).toBeUndefined();
 	});
 });
 
@@ -767,5 +807,66 @@ describe("supplies and day summary", () => {
 		e.newDay({nextWeather: "clear"});
 		expect(e.s.supplies.items.find(x => x.id === "rations").count).toBe(15);
 		expect(e.s.timeline[0].used).toMatchObject({rations: 5, water: 5, torches: 2});
+	});
+});
+
+/* ---------- Setup drawer: journey, area and weather settings ---------- */
+
+describe("journey, area and weather settings", () => {
+	test("setArea clamps the DC and renames only today's segments that have not started", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.advance(); // Morning done, Midday active
+		e.setArea({name: "  Saltmarsh  ", baseDc: 99, segmentNames: ["Dawn road", "", "Ridge"]});
+		expect(e.s.area).toMatchObject({name: "Saltmarsh", baseDc: 30, segmentNames: ["Dawn road", "Segment 2", "Ridge"]});
+		expect(e.s.segments.map(s => s.name)).toEqual(["Morning", "Midday", "Ridge"]);
+		e.setArea({baseDc: "nonsense"});
+		expect(e.s.area.baseDc).toBe(10);
+		e.undo();
+		e.undo();
+		expect(e.s.area.name).not.toBe("Saltmarsh");
+	});
+
+	test("setJourneyName trims and is undoable", () => {
+		const e = makeEngine();
+		e.setJourneyName("  The Long Road ");
+		expect(e.s.journeyName).toBe("The Long Road");
+		e.undo();
+		expect(e.s.journeyName).toBe("Road to Vel Anor");
+	});
+
+	test("a preset table replaces hand-edited rows; edited rows drop unknown weather and clamp weights", () => {
+		const e = makeEngine();
+		e.setWeatherTable([{weatherKey: "rain", weight: 500}, {weatherKey: "nope", weight: 3}, {weatherKey: "fog", weight: -2}]);
+		expect(e.s.area.weatherTable).toEqual([{weatherKey: "rain", weight: 99}, {weatherKey: "fog", weight: 0}]);
+		expect(e.weatherTable()).toEqual([{weatherKey: "rain", weight: 99}]);
+		expect(e.rollWeatherKey()).toBe("rain");
+		e.setWeatherPreset("desert");
+		expect(e.s.area).not.toHaveProperty("weatherTable");
+		expect(e.weatherTable()).toBe(R.WEATHER_TABLE_PRESETS.desert.table);
+		e.setWeatherPreset("atlantis");
+		expect(e.s.area.weatherTablePreset).toBe("desert");
+		e.setWeatherTable([]);
+		expect(e.s.area).not.toHaveProperty("weatherTable");
+	});
+
+	test("custom weather: saved, rollable, editable, and removing it falls back to Clear", () => {
+		const e = makeEngine();
+		expect(e.saveCustomWeather({label: "  "})).toBeNull();
+		const key = e.saveCustomWeather({label: "Ash fall", dcMod: 40, rmMod: 2, paceRestrict: "slow", effects: ["Lungs burn", " "]});
+		expect(e.wx(key)).toMatchObject({label: "Ash fall", dcMod: 10, rmMod: 2, paceRestrict: "slow", effects: ["Lungs burn"], custom: true});
+		expect(e.saveCustomWeather({key: "rain", label: "Not rain"})).not.toBe("rain");
+		expect(e.wx("rain").label).toBe("Rain");
+		e.saveCustomWeather({key, label: "Ash storm"});
+		expect(e.s.customWeather.filter(w => w.key === key)).toHaveLength(1);
+		expect(e.wx(key).label).toBe("Ash storm");
+		e.setWeatherTable([{weatherKey: key, weight: 5}]);
+		e.setWeather(key);
+		e.removeCustomWeather(key);
+		expect(e.s.weather).toBe("clear");
+		expect(e.s.area).not.toHaveProperty("weatherTable");
+		expect(e.wx(key).label).toBe("Clear");
+		e.undo();
+		expect(e.wx(key).label).toBe("Ash storm");
 	});
 });
