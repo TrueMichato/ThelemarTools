@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+
+{{> "head" }}
+
+<body>
+
+{{> "overlayNoise" }}
+
+<a class="pt-skip" href="#pt-app">Skip to the party</a>
+
+<div class="viewport-wrapper">
+	{{> "adLeaderboard" }}
+	{{> "navbar" }}
+
+	<div id="pt-root" hidden>
+		<main id="pt-app" tabindex="-1" aria-label="Party Tracker">
+			<p class="muted" role="status">Loading the party…</p>
+		</main>
+	</div>
+</div>
+
+{{> "adFooter" }}
+{{> "scripts" }}
+
+</body>
+</html>
