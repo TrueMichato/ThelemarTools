@@ -28,6 +28,8 @@ export class PartyTrackerCharacterSerializer {
 			dis: char.diseases?.map(d => ({n: d.name, s: d.source})),
 			ctr: char.counters,
 			csid: char.characterSheetId || undefined,
+			pl: char.player || undefined,
+			ds: char.deathSaves?.success || char.deathSaves?.fail ? {s: char.deathSaves.success || 0, f: char.deathSaves.fail || 0} : undefined,
 		};
 	}
 
@@ -90,7 +92,15 @@ export class PartyTrackerCharacterSerializer {
 			counters: raw.ctr?.map(c => ({name: c.name || "", current: c.current ?? 0, max: c.max ?? 0})) || [],
 			/** Id of the Character Sheet this character was imported from (re-import matches on it); null if none. */
 			characterSheetId: typeof raw.csid === "string" && raw.csid ? raw.csid : null,
+			/** Who plays this character (free text, shown under the name); "" if unset. */
+			player: typeof raw.pl === "string" ? raw.pl : "",
+			/** Death saves while at 0 HP, each 0–3. */
+			deathSaves: {success: PartyTrackerCharacterSerializer._clampSave(raw.ds?.s), fail: PartyTrackerCharacterSerializer._clampSave(raw.ds?.f)},
 		};
+	}
+
+	static _clampSave (v) {
+		return Math.max(0, Math.min(3, Math.round(Number(v) || 0)));
 	}
 
 	static getDefaultCharacter () {
