@@ -33,10 +33,11 @@ description: "Develop, debug, and extend the 5etools DM Screen Party Tracker (js
 
 | File | Class(es) | Lines | Role |
 |------|-----------|-------|------|
-| `js/dmscreen/partytracker/dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | ~300 | Panel app + controller |
-| `js/dmscreen/partytracker/dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | ~960 | Data model, calculations, rendering |
-| `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | ~260 | Serialization, static data maps |
-| `js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | ~450 | DC probability engine |
+| `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` | ~630 | Pure maths (no DOM): skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP |
+| `js/dmscreen/partytracker/dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | ~380 | Panel app + controller |
+| `js/dmscreen/partytracker/dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | ~960 | Data model, engine wrappers, rendering |
+| `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | ~190 | Serialization (skill maps alias the engine's) |
+| `js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | ~280 | DC calculator UI (odds from the engine) |
 | `js/dmscreen/partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter` | ~160 | Character sheet JSON import |
 | `js/dmscreen/dmscreen-journeytracker-signpost.js` | `JourneyTrackerSignpost` | — | Retired JT panel → link card |
 | `js/dmscreen/panels/dmscreen-panels.js` | `PanelContentManager_*` | — | Panel registration |
@@ -92,7 +93,8 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 
 - All TGTT logic lives in the Party Tracker, gated by `settings.enableTgtt`
 - Sub-toggles: `thelemar_carryWeight`, `thelemar_jumping`, `thelemar_linguisticsBonus`, `thelemar_criticalRolls`
-- Exhaustion rules: `"thelemar"` (max 10, d20 & DC penalty), `"2024"` (max 6, d20 & speed penalty), `"standard"` (max 6, no auto penalties)
+- Exhaustion rules: `"thelemar"` (max 10, −level to d20 & DC), `"2024"` (max 6, −2×level d20, −5 ft×level speed), `"standard"` (2014, max 6, disadvantage + speed halving/zeroing)
+- All Party Tracker maths lives in the pure engine `js/partytracker/partytracker-engine.js` (`PartyTrackerEngine`), tested in `test/jest/partytracker/`. Ability checks and saves are never clamped to 5–95%
 - The Journey Tracker page never checks TGTT settings itself — it maps whatever the `partyRoster.v1` roster provides (TGTT skills only when the roster's `settings.enableTgtt` is on)
 
 ### 4. Adding a New Field

@@ -1,6 +1,6 @@
 # DC Calculator
 
-`PartyTrackerDcCalc` is a probability engine embedded in the Party Tracker that calculates each character's success chance against a given DC. It supports skill checks, saving throws, combat DC checks (TGTT), advantage/disadvantage, Thelemar critical roll rules, and group check mode.
+`PartyTrackerDcCalc` is the Party Tracker panel that shows each character's success chance against a given DC. It supports skill checks, saving throws, combat DC checks (TGTT), advantage/disadvantage, Thelemar critical roll rules, and group check mode.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ PartyTrackerDcCalc
   └─ Summary row (average or group check probabilities)
 ```
 
-The DC Calculator is instantiated by `PartyTrackerRoot._renderDcCalcSection()` and receives a `getCharacters()` and `getSettings()` callback pair. It creates temporary `PartyTrackerCharacter` instances for each character to compute bonuses, so it always reflects the latest data.
+The DC Calculator is instantiated by `PartyTrackerRoot._renderDcCalcSection()` and receives a `getCharacters()` and `getSettings()` callback pair. It reads the latest character data on every render and does no maths itself: every bonus, probability and group-check distribution comes from the pure **Party Tracker engine**, `js/partytracker/partytracker-engine.js` (`PartyTrackerEngine`, unit-tested in `test/jest/partytracker/`).
 
 ## State
 
@@ -47,33 +47,31 @@ When the check type changes, the skill/ability selector rebuilds. If the previou
 
 ## Probability Math
 
-### Standard (Non-TGTT)
+All odds come from `PartyTrackerEngine.pD20Success(dc, bonus, {mode, kind, tgttCrits})`; per-character rows use `PartyTrackerEngine.getRollOdds(char, settings, {kind, key, dc, mode})`, which also applies exhaustion (below).
 
-**Normal roll:**
+### Normal roll
+
+A face succeeds when `face + bonus ≥ DC`, so:
+
 ```
 target = DC - bonus
-if target ≤ 1   → 95%  (Nat 1 still fails)
-if target ≥ 21  → 5%   (Nat 20 still succeeds)
-else            → (21 - target) / 20
-Always clamped to [5%, 95%]
+p = clamp((21 - target) / 20, 0, 1)
 ```
 
-**Advantage:**
+**Ability checks and saving throws are not clamped to 5%/95%.** A natural 1 or 20 has no special meaning for them in 5e — a +10 bonus against DC 5 is a certain success (100%), and a +0 bonus against DC 25 is impossible (0%). Only **attack rolls** (`kind: "attack"`) treat a natural 20 as an automatic hit and a natural 1 as an automatic miss.
+
+### Advantage / disadvantage
+
 ```
-failSingle = 1 - successNormal
-successAdv = 1 - failSingle²
+successAdv = 1 - (1 - p)²
+successDis = p²
 ```
 
-**Disadvantage:**
-```
-successDis = successNormal²
-```
-
-Both clamped to [5%, 95%].
+These are exact because success is monotone in the die face (a higher face never turns a success into a failure), including under the TGTT critical rule.
 
 ### TGTT Critical Roll Rules
 
-When `enableTgtt` and `thelemar_criticalRolls` are both enabled, probability is calculated face-by-face using `_calcFaceByFace(dc, bonus, mode)`:
+When `enableTgtt` and `thelemar_criticalRolls` are both enabled, a natural 20 counts as `+5` and a natural 1 counts as `−5` on checks and saves:
 
 | d20 Face | Effective Total |
 |----------|----------------|
@@ -81,15 +79,23 @@ When `enableTgtt` and `thelemar_criticalRolls` are both enabled, probability is 
 | Nat 20 | `20 + 5 + bonus = bonus + 25` |
 | Others | `face + bonus` |
 
-The function iterates all faces (or all 400 face pairs for advantage/disadvantage) and counts how many meet or exceed the DC, returning `successes / total`.
+### Exhaustion
 
-**Key difference**: No 5%/95% floor/ceiling. Under TGTT rules, 0% and 100% are possible.
+`getRollOdds` applies the active `exhaustionRules` variant (`PartyTrackerEngine.getExhaustionEffects`):
+
+| Variant | Effect on the roll |
+|---------|--------------------|
+| Thelemar | `−level` to the d20 roll |
+| 2024 | `−2 × level` to the d20 roll |
+| Standard (2014) | Disadvantage on ability checks from level 1, and on saving throws from level 3 (it cancels with chosen advantage) |
+
+A character who has died of exhaustion has a 0% chance. The **Bonus** column shows the bonus actually added to the roll (skill or save bonus plus any exhaustion penalty); hover it to see the breakdown.
 
 ### Combat DC Mode
 
 In `combatDc` mode, the display is inverted:
 - Each character row shows their **Combat Method DC** and the **target number** the opponent needs to roll
-- The bar shows the **fail percentage** for the target (i.e., how likely the target is to fail the save)
+- The bar shows the **fail percentage** for the target (i.e., how likely the target is to fail the save against the character's DC, `1 − pD20Success(dc, targetSave, {kind: "save"})`); higher is better for the party, so a high fail % is green
 - Characters without a combat DC (non-TGTT) show "No combat DC"
 
 ## Results Display
@@ -137,7 +143,7 @@ A group check succeeds if **at least half** of the participants succeed (ceil(N/
 
 ### Dynamic Programming Algorithm
 
-`_calcGroupCheckProbabilities(probs)` uses exact DP (not binomial — each character has a different success probability):
+`PartyTrackerEngine.groupCheckDistribution(ps)` uses exact DP (not binomial — each character has a different success probability). It returns `{n, threshold, dist, pPass, pAllPass, pAllFail}`, where `dist[k]` is the probability that exactly `k` characters pass and `threshold` is `getGroupCheckThreshold(n)` = `ceil(n / 2)`. An empty group has `dist = [1]` and all probabilities 0.
 
 ```javascript
 // dp[j] = probability that exactly j characters have succeeded so far

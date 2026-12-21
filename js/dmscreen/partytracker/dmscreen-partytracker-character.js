@@ -1,4 +1,5 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
+import {PartyTrackerEngine as E} from "../../partytracker/partytracker-engine.js";
 
 export class PartyTrackerCharacter {
 	constructor (data, settings) {
@@ -16,138 +17,35 @@ export class PartyTrackerCharacter {
 	//  Derived Calculations
 	/* -------------------------------------------- */
 
-	getTotalLevel () {
-		return this._data.classes.reduce((sum, c) => sum + (c.level || 0), 0) || 1;
-	}
+	// All rules math lives in the pure engine (js/partytracker/partytracker-engine.js); these are thin
+	// wrappers bound to this character's data and the tracker settings.
 
-	getProficiencyBonus () {
-		if (this._data.overrides?.proficiencyBonus != null) return this._data.overrides.proficiencyBonus;
-		return Math.floor((this.getTotalLevel() - 1) / 4) + 2;
-	}
+	getTotalLevel () { return E.getTotalLevel(this._data); }
+	getProficiencyBonus () { return E.getProficiencyBonus(this._data); }
+	getAbilityMod (ability) { return E.getAbilityMod(this._data, ability); }
 
-	getAbilityMod (ability) {
-		const score = this._data.abilities?.[ability] ?? 10;
-		return Math.floor((score - 10) / 2);
-	}
+	/** Displayed skill bonus. Exhaustion is NOT included — it applies to rolls only (see `E.getRollOdds`). */
+	getSkillBonus (skill) { return E.getSkillBonus(this._data, this._settings, skill); }
+	/** Displayed save bonus. Exhaustion is NOT included — it applies to rolls only. */
+	getSaveBonus (ability) { return E.getSaveBonus(this._data, ability); }
+	getPassiveScore (skill) { return E.getPassiveScore(this._data, this._settings, skill); }
+	getLinguisticsBonus () { return E.getLinguisticsBonus(this._data); }
+	getSkillBonusRaw (skill) { return E.getSkillBonusRaw(this._data, skill); }
 
-	getSkillBonus (skill) {
-		if (this._data.overrides?.skillBonuses?.[skill] != null) return this._data.overrides.skillBonuses[skill];
-		const ability = PartyTrackerCharacterSerializer.SKILL_TO_ABILITY[skill];
-		if (!ability) return 0;
-		const mod = this.getAbilityMod(ability);
-		const profLevel = this._data.skillProficiencies?.[skill] || 0;
-		const profBonus = this.getProficiencyBonus();
-		let bonus = mod + (profLevel * profBonus);
-		if (skill === "linguistics" && this._settings?.enableTgtt && this._settings?.thelemar_linguisticsBonus) {
-			bonus += this.getLinguisticsBonus();
-		}
-		// Note: exhaustion is intentionally NOT baked into the displayed skill bonus.
-		// Consistent with character sheet behavior — exhaustion only applies to rolls,
-		// not the "pure" bonus shown in the UI.
-		bonus += this._data.bonuses?.skills?.[skill] || 0;
-		return bonus;
-	}
+	getCarryCapacity () { return E.getCarryCapacity(this._data, this._settings); }
+	getLoadInfo () { return E.getLoadInfo(this._data, this._settings); }
+	getJumpDistances () { return E.getJumpDistances(this._data, this._settings); }
 
-	getSaveBonus (ability) {
-		if (this._data.overrides?.saveBonuses?.[ability] != null) return this._data.overrides.saveBonuses[ability];
-		const mod = this.getAbilityMod(ability);
-		const hasProficiency = this._data.saveProficiencies?.[ability] || false;
-		let bonus = mod + (hasProficiency ? this.getProficiencyBonus() : 0);
-		// Note: exhaustion is intentionally NOT baked into the displayed save bonus.
-		// Consistent with character sheet behavior — exhaustion only applies to rolls.
-		bonus += this._data.bonuses?.saves?.[ability] || 0;
-		return bonus;
-	}
+	getCombatMethodDc () { return E.getCombatMethodDc(this._data, this._settings); }
+	getStaminaMax () { return E.getStaminaMax(this._data, this._settings); }
 
-	getPassiveScore (skill) {
-		return 10 + this.getSkillBonus(skill) + (this._data.bonuses?.passives?.[skill] || 0);
-	}
+	getExhaustion () { return E.getCharExhaustion(this._data, this._settings); }
+	getExhaustionD20Penalty () { return E.getExhaustionD20Penalty(this._data, this._settings); }
+	getExhaustionDcPenalty () { return E.getExhaustionDcPenalty(this._data, this._settings); }
+	getExhaustionSpeedPenalty () { return E.getExhaustionSpeedPenalty(this._data, this._settings); }
+	getMaxExhaustion () { return E.getMaxExhaustion(this._settings); }
 
-	getLinguisticsBonus () {
-		const languages = this._data.languages || [];
-		const nonCommon = languages.filter(l => l.toLowerCase() !== "common");
-		return nonCommon.length;
-	}
-
-	getCarryCapacity () {
-		if (this._data.overrides?.carryCapacity != null) return this._data.overrides.carryCapacity;
-		const mult = this._data.powerfulBuild ? 2 : 1;
-		if (this._settings?.enableTgtt && this._settings?.thelemar_carryWeight) {
-			const passiveMight = this.getPassiveScore("might");
-			return passiveMight * 10 * mult;
-		}
-		return (this._data.abilities?.str ?? 10) * 15 * mult;
-	}
-
-	getSkillBonusRaw (skill) {
-		const ability = PartyTrackerCharacterSerializer.SKILL_TO_ABILITY[skill];
-		if (!ability) return 0;
-		const mod = this.getAbilityMod(ability);
-		const profLevel = this._data.skillProficiencies?.[skill] || 0;
-		return mod + (profLevel * this.getProficiencyBonus());
-	}
-
-	getJumpDistances () {
-		if (this._settings?.enableTgtt && this._settings?.thelemar_jumping) {
-			const athleticsMod = this.getSkillBonusRaw("athletics");
-			return {
-				longRunning: 8 + athleticsMod,
-				longStanding: Math.floor((8 + athleticsMod) / 2),
-				highRunning: Math.floor(2 + athleticsMod * 0.5),
-				highStanding: Math.floor((2 + athleticsMod * 0.5) / 2),
-			};
-		}
-		const str = this._data.abilities?.str ?? 10;
-		const strMod = this.getAbilityMod("str");
-		return {
-			longRunning: str,
-			longStanding: Math.floor(str / 2),
-			highRunning: 3 + strMod,
-			highStanding: Math.floor((3 + strMod) / 2),
-		};
-	}
-
-	getCombatMethodDc () {
-		if (!this._settings?.enableTgtt) return null;
-		if (this._data.overrides?.combatMethodDc != null) return this._data.overrides.combatMethodDc;
-		const strMod = this.getAbilityMod("str");
-		const dexMod = this.getAbilityMod("dex");
-		return 8 + this.getProficiencyBonus() + Math.max(strMod, dexMod) + this.getExhaustionDcPenalty();
-	}
-
-	getStaminaMax () {
-		if (!this._settings?.enableTgtt) return 0;
-		return 2 * this.getProficiencyBonus();
-	}
-
-	getExhaustionD20Penalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "thelemar" || rules === "2024") return -level;
-		return 0;
-	}
-
-	getExhaustionDcPenalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "thelemar") return -level;
-		return 0;
-	}
-
-	getExhaustionSpeedPenalty () {
-		const level = this._data.exhaustionLevel || 0;
-		if (level === 0) return 0;
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		if (rules === "2024") return -5 * level;
-		return 0;
-	}
-
-	getMaxExhaustion () {
-		const rules = this._settings?.exhaustionRules || "thelemar";
-		return rules === "thelemar" ? 10 : 6;
-	}
+	getSpeedInfo () { return E.getSpeedInfo(this._data, this._settings); }
 
 	/* -------------------------------------------- */
 	//  UI Rendering
@@ -204,10 +102,8 @@ export class PartyTrackerCharacter {
 		const hpTitle = hpMax > 0 ? `HP: ${hpCurrent}${hpTemp > 0 ? ` (+${hpTemp} temp)` : ""} / ${hpMax} (${Math.max(0, hpPct)}%)` : "HP not set";
 
 		/* ----- Personal stats for collapsed row ----- */
-		const carry = this.getCarryCapacity();
-		const curWeight = this._data.currentWeight || 0;
-		const carryPct = carry > 0 ? Math.round((curWeight / carry) * 100) : 0;
-		const carryClass = carryPct > 100 ? "dm-party__char-stat--danger" : carryPct > 75 ? "dm-party__char-stat--warn" : "";
+		const {weight: curWeight, capacity: carry, pct: carryPct, level: carryLevel} = this.getLoadInfo();
+		const carryClass = carryLevel === "danger" ? "dm-party__char-stat--danger" : carryLevel === "warn" ? "dm-party__char-stat--warn" : "";
 
 		const exhaustion = this._data.exhaustionLevel || 0;
 
@@ -441,7 +337,7 @@ export class PartyTrackerCharacter {
 		/* ----- Speed & Senses ----- */
 		const wrpSpeed = this._renderSpeedInputs();
 		const wrpSenses = this._renderSensesInputs();
-		const speedPenalty = this.getExhaustionSpeedPenalty();
+		const speedExhaustionNotes = this.getSpeedInfo().reasons.filter(r => r.kind === "exhaustion").map(r => r.label);
 
 		/* ----- TGTT: Combat Traditions ----- */
 		let wrpTgtt = "";
@@ -569,7 +465,7 @@ export class PartyTrackerCharacter {
 			<div class="dm-party__section">
 				<div class="dm-party__section-title">Speed</div>
 				${wrpSpeed}
-				${speedPenalty ? ee`<span class="ve-muted ve-small">(Exhaustion: ${speedPenalty} ft)</span>` : ""}
+				${speedExhaustionNotes.length ? ee`<span class="ve-muted ve-small">(${speedExhaustionNotes.join("; ")})</span>` : ""}
 			</div>
 
 			<div class="dm-party__section">

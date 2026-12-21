@@ -3,6 +3,7 @@ import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js
 import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
 import {PartyTrackerDcCalc} from "./dmscreen-partytracker-dccalc.js";
 import {PartyTrackerImporter} from "./dmscreen-partytracker-import.js";
+import {PartyTrackerEngine} from "../../partytracker/partytracker-engine.js";
 
 export class PartyTracker extends DmScreenPanelAppBase {
 	constructor (...args) {
@@ -228,18 +229,13 @@ class PartyTrackerRoot {
 			return;
 		}
 
-		let totalCapacity = 0;
-		let totalWeight = 0;
+		const datas = this._characters.map(c => c.data || c.getSaveableData());
 		let totalLevel = 0;
 		let totalHpCurrent = 0;
 		let totalHpMax = 0;
 		let anyHpSet = false;
-		for (const c of this._characters) {
-			const data = c.data || c.getSaveableData();
-			const calc = new PartyTrackerCharacter(data, this._settings);
-			totalLevel += calc.getTotalLevel();
-			totalCapacity += calc.getCarryCapacity();
-			totalWeight += data.currentWeight || 0;
+		for (const data of datas) {
+			totalLevel += PartyTrackerEngine.getTotalLevel(data);
 			if (data.hp?.max > 0) {
 				totalHpCurrent += data.hp.current || 0;
 				totalHpMax += data.hp.max || 0;
@@ -247,7 +243,7 @@ class PartyTrackerRoot {
 			}
 		}
 		const avgLevel = Math.round((totalLevel / n) * 10) / 10;
-		const carryPct = totalCapacity > 0 ? Math.round((totalWeight / totalCapacity) * 100) : 0;
+		const {weight: totalWeight, capacity: totalCapacity, pct: carryPct} = PartyTrackerEngine.getPartyLoad(datas, this._settings);
 
 		const hpStr = anyHpSet ? ` \u00b7 HP: ${totalHpCurrent}/${totalHpMax}` : "";
 		this._eleSummary.textContent = `${n} char${n !== 1 ? "s" : ""} \u00b7 Lv ${avgLevel}${hpStr} \u00b7 Carry: ${totalWeight}/${totalCapacity} lb (${carryPct}%)`;
