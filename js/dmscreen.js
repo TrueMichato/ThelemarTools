@@ -10,7 +10,6 @@ import {
 	PanelContentManager_InitiativeTrackerPlayerViewV0,
 	PanelContentManager_InitiativeTrackerPlayerViewV1,
 	PanelContentManager_ItemBuilder,
-	PanelContentManager_JourneyTracker,
 	PanelContentManager_MoneyConverter,
 	PanelContentManager_NpcTracker,
 	PanelContentManager_NoteBox,
@@ -1587,14 +1586,6 @@ class AddMenuSpecialTab extends AddMenuTab {
 			const btnTimeTracker = veT`<button class="ve-btn ve-btn-primary ve-btn-sm">Add</button>`.vee.appendTo(wrpTimeTracker);
 			btnTimeTracker.vee.onn("click", async () => {
 				const pcm = new PanelContentManager_TimeTracker({board: this._board, panel: this.menu.pnl});
-				await pcm.pDoPopulate();
-				this.menu.doClose();
-			});
-
-			const wrpJourneyTracker = veT`<div class="ve-ui-modal__row"><span>Journey & Camp Tracker</span></div>`.vee.appendTo(eleTab);
-			const btnJourneyTracker = veT`<button class="ve-btn ve-btn-primary ve-btn-sm">Add</button>`.vee.appendTo(wrpJourneyTracker);
-			btnJourneyTracker.vee.onn("click", async () => {
-				const pcm = new PanelContentManager_JourneyTracker({board: this._board, panel: this.menu.pnl});
 				await pcm.pDoPopulate();
 				this.menu.doClose();
 			});

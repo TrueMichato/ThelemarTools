@@ -3,7 +3,7 @@
  *
  * This module is intentionally DOM-free (no `ee`, no rendering) and has no hard import-time
  * dependencies, so the travel/camp/tracking rules can be unit-tested in isolation
- * (see test/jest/DmScreenJourneyTracker.test.js). `CryptUtil` is only referenced at call-time
+ * (see test/jest/JourneyTrackerRules.test.js). `CryptUtil` is only referenced at call-time
  * (inside factory functions), mirroring the dmscreen-initiativetracker-consts.js precedent.
  * ============================================================================================== */
 
