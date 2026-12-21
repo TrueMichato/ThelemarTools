@@ -1,6 +1,8 @@
 # Party Tracker
 
-The Party Tracker is a DM Screen panel for managing a party of D&D 5e characters. It provides at-a-glance stats, a DC success calculator, and optional Thelemar (TGTT) homebrew integration.
+The Party Tracker manages a party of D&D 5e characters: at-a-glance stats, a DC success calculator, and optional Thelemar (TGTT) homebrew integration. It now lives on its own page, `partytracker.html`. That page owns the party and is the only writer of the shared roster, `partyRoster.v1`.
+
+The DM Screen keeps a **"Party Tracker" panel**, but it is now a compact, read-only view of that roster (see [DM Screen panel](#dm-screen-panel-read-only)). The editing UI described further down (toolbar summary, settings, character list) is the old panel's, and moves to the page.
 
 ## Architecture
 
@@ -8,44 +10,54 @@ The Party Tracker is a DM Screen panel for managing a party of D&D 5e characters
 
 ```
 DmScreenPanelAppBase
- └─ PartyTracker              (panel app — thin wrapper)
-     └─ PartyTrackerRoot      (controller — rendering, state, settings)
-         ├─ PartyTrackerCharacter[]   (data model + per-character UI)
-         └─ PartyTrackerDcCalc        (DC success panel)
+ └─ PartyTracker              (DM Screen panel — read-only roster view)
 
-PartyTrackerEngine  (js/partytracker/partytracker-engine.js — pure maths, no DOM;
-                     used by all of the above)
+PartyTrackerStore    (js/partytracker/partytracker-store.js — the single writer, used by the page)
+PartyRosterStore     (js/partytracker/partytracker-roster.js — partyRoster.v1 transport, read by the panel)
+PartyTrackerEngine   (js/partytracker/partytracker-engine.js — pure maths, no DOM)
 ```
 
 ### Module Map
 
-| File | Class | Role | Approx. Lines |
-|------|-------|------|---------------|
-| `dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | Panel entry point + main controller | ~290 |
-| `dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | Character model, calculations, rendering | ~760 |
-| `dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | Serialization, static data constants | ~260 |
-| `dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | DC calculator UI (odds from the engine) | ~280 |
-| `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` | Pure calculations: modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP | ~630 |
+| File | Class | Role |
+|------|-------|------|
+| `dmscreen-partytracker.js` | `PartyTracker` | DM Screen panel: subscribes to the roster, renders it, passes the legacy save through |
+| `dmscreen-partytracker-view.js` | `getRosterPanelModel`, `getRosterPanelHtml`, `getHpTier` | Pure, DOM-free view model and HTML for the panel |
+| `dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | Serialization (compressed keys), static data constants; reused by the store |
+| `dmscreen-partytracker-import.js` | `PartyTrackerImporter` | Character Sheet JSON → Party Tracker data; reused by the store |
+| `dmscreen-partytracker-character.js`, `dmscreen-partytracker-dccalc.js` | `PartyTrackerCharacter`, `PartyTrackerDcCalc` | The old editing panel's UI. No longer used by the panel |
+| `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` | Pure calculations: modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP |
 
-The engine lives outside `js/dmscreen/` because it is shared: it has no DOM or site-global dependencies, is an ES module (named exports plus a frozen `PartyTrackerEngine` object, also set on `globalThis`), and is unit-tested in `test/jest/partytracker/` (`npm run test:unit -- test/jest/partytracker/`).
+The `js/partytracker/` modules have no DOM or site-global dependencies. They are ES modules (also set on `globalThis`) and are unit-tested in `test/jest/partytracker/` (`npm run test:unit -- test/jest/partytracker/`).
 
-### Data Flow
+## DM Screen panel (read-only)
 
 ```
-User input → PartyTrackerCharacter._data → _doUpdate() callback
-                                              │
-                      ┌───────────────────────┤
-                      ▼                       ▼
-              board.doSaveStateDebounced()   board.fireBoardEvent("partyTrackerUpdate")
-                      │                       │
-                      ▼                       ▼
-                localStorage              (no listener today)
+partytracker.html ── PartyTrackerStore.publish ──► localStorage "partyRoster.v1"
+                                                   + BroadcastChannel("party-roster")
+                                                          │
+                          PartyRosterStore.subscribe ◄────┘
+                                   │
+                                   ▼
+        PartyTracker._onRosterChange ──► re-render
+                                   └──► board.fireBoardEvent({type: "partyTrackerUpdate", payload: {roster}})
 ```
 
-1. User edits a field in the expanded character form
-2. The `change` event handler updates `this._data`, then calls `this._doUpdate()` → `onUpdate()`
-3. `PartyTrackerRoot` saves state and fires a board event
-4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster; the standalone page's store (below) will.
+- **What it shows.** A summary line (characters, total HP, how many are down), then one row per character: name, class line, HP `current/max` with `+temp`, AC, an exhaustion marker, condition pills (with the Conditions & Diseases hover), and an HP bar coloured by tier (above 50 % green, above 25 % yellow, above 10 % orange, else red). A character at 0 HP gets a "Down" badge.
+- **"Open Party Tracker".** A link in the toolbar, and in every empty state, opens `partytracker.html` in a new tab.
+- **Empty states.** No roster → "No party yet". No roster but the panel holds old characters → it says how many, and that they are imported the first time the page opens. A roster with no characters → "The party is empty".
+- **Live updates.** The panel subscribes to `PartyRosterStore` when it is built and unsubscribes in `onDestroy()`. The subscription does not fire on subscribe, so the panel reads `get()` once to render the first time.
+- **Nothing is editable** here; all edits happen on the page.
+
+### Legacy saved state is passed through
+
+The old, editable panel saved `{settings, characters}` in the DM Screen save (`DMSCREEN_STORAGE`). The page's first-launch migration reads those characters (see [First-run migration](#first-run-migration)), and old panel data is never deleted. So the read-only panel's `getState()` returns the state it was loaded with, **unchanged**: a board save writes the old characters back exactly as they were. A new panel saves `{}`.
+
+`getLegacyCharacterCount()` and `getLegacyCharacters()` (deserialized with `PartyTrackerCharacterSerializer`) expose that state read-only.
+
+### Board event
+
+`partyTrackerUpdate` fires whenever the roster changes, with `payload: {roster}` (the envelope, or `null` when the roster is cleared). It fires once per change per board: several panels, or the BroadcastChannel and the `storage` event reporting the same write, are de-duplicated by the envelope's `updatedAt`. Building a panel does not fire it. Nothing in the codebase listens to it today.
 
 ## Standalone Store, Roster and Migration
 
@@ -89,47 +101,13 @@ The Party Tracker is moving to its own page, `partytracker.html`. Its data layer
 
 ### Other panels
 
-`DmScreenUtil.getPartyTrackerCharacters({board})` returns the characters of the legacy panels when any Party Tracker panel is on the board. Otherwise it returns `PartyRosterStore.get()?.characters`, which use the roster's contract shape. The Initiative Tracker's "Import from Party Tracker" only reads `name`, so it works with either source.
+`DmScreenUtil.getPartyTrackerCharacters({board})` returns `PartyRosterStore.get().characters` whenever a roster exists, even an empty one: the roster is the source of truth. Only when there is no roster does it fall back to the legacy characters saved in the board's Party Tracker panels (`getLegacyCharacters()`). The Initiative Tracker's "Import from Party Tracker" only reads `name`, so it works with either shape.
 
-## Panel Lifecycle
+## Legacy editing UI
 
-### Initialization
+The sections below describe the old, editable DM Screen panel. Its UI moves to `partytracker.html`; the settings and serialization formats still apply, because the store keeps the panel's compressed format.
 
-```javascript
-// dmscreen-panels.js registers the panel type
-class PanelContentManager_PartyTracker extends _PanelContentManager { ... }
-
-// When the DM Screen loads the panel:
-PartyTracker._getPanelElement(board, savedState)
-  → new PartyTrackerRoot(board, wrpPanel)
-  → root.setStateFrom(savedState)   // deserialize characters + settings
-  → root.render(wrpPanel)           // build entire DOM tree
-```
-
-### Rendering
-
-`PartyTrackerRoot.render()` builds:
-
-1. **Toolbar** — Add Character button, DC Calc toggle, summary text, Settings gear
-2. **Character list** — `<div role="list">` with one `PartyTrackerCharacter` per entry
-3. **DC Calculator section** — toggled by the DC Calc button
-
-Each character starts in collapsed (summary row) mode. Clicking the expand button renders the full editing form. Collapsing re-renders the summary row.
-
-### State Persistence
-
-```javascript
-getSaveableState() → {
-  settings: PartyTrackerCharacterSerializer.serializeSettings(this._settings),
-  characters: this._characters.map(c =>
-    PartyTrackerCharacterSerializer.serialize(c.getSaveableData())
-  )
-}
-```
-
-State is saved to localStorage via `board.doSaveStateDebounced()` on every character add/remove/update and every settings change. See [Character Model](./02-party-tracker-character.md) for the full serialization format.
-
-## Toolbar Summary
+### Toolbar Summary
 
 The summary line in the toolbar displays:
 
@@ -173,16 +151,6 @@ serializeSettings(settings) → {
   exr: exhaustionRules
 }
 ```
-
-## Board Events
-
-The Party Tracker fires one event type:
-
-```javascript
-this._board.fireBoardEvent({type: "partyTrackerUpdate"});
-```
-
-This fires on: character add, character remove, character data update, and settings change. No panel listens for it today (the retired Journey Tracker panel used to sync its players from it); other panels read the characters on demand through `DmScreenUtil.getPartyTrackerCharacters()`.
 
 ## Character List UI
 

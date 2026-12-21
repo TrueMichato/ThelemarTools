@@ -187,10 +187,10 @@ The **Journey Tracker is no longer a DM Screen panel** — it is the standalone 
 ### Critical Facts
 
 - DOM via `ee` tagged templates, `.onn()`, `.appendTo()`, `.empty()`. **`.text()` does NOT work** — use `.textContent` or `.txt()`.
-- Party Tracker still fires a `partyTrackerUpdate` board event, but nothing listens to it today. The panel never writes the shared `partyRoster.v1` roster the Journey Tracker page reads. Its only writer is `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), through `PartyRosterStore`. No page creates the store yet, so nothing writes the roster at runtime.
+- The DM Screen Party Tracker panel is now a **read-only view** of the shared `partyRoster.v1` roster, with an "Open Party Tracker" link to `partytracker.html`. Its `getState()` passes the old panel's saved state through unchanged (the page's migration reads it; never delete it). It fires `partyTrackerUpdate` with `payload: {roster}` on each roster change, but nothing listens today. The panel never writes the roster. Its only writer is `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), through `PartyRosterStore`. No page creates the store yet, so nothing writes the roster at runtime.
 - Serialization uses compressed keys (`n`=name, `cl`=classes, `ab`=abilities, etc.). New fields need defaults in `deserialize()`.
 - TGTT homebrew is gated by `settings.enableTgtt` and sub-toggles (carry, jumping, linguistics, critical rolls, exhaustion rules).
-- `DmScreenUtil.getPartyTrackerCharacters({board})` flattens Party Tracker characters for other panels (e.g. Initiative Tracker). With no panel on the board it falls back to the roster's characters.
+- `DmScreenUtil.getPartyTrackerCharacters({board})` returns the roster's characters for other panels (e.g. Initiative Tracker). Only when there is no roster does it fall back to the panels' legacy saved characters.
 
 ### File Layout
 
