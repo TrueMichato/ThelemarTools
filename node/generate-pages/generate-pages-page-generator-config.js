@@ -75,6 +75,17 @@ class _PageGeneratorJourneyTracker extends PageGeneratorGeneric {
 	_scriptsModules = ["journeytracker.js"];
 }
 
+class _PageGeneratorPartyTracker extends PageGeneratorGeneric {
+	_filename = "page/template-page-partytracker.hbs";
+	_page = "partytracker.html";
+
+	_pageTitle = "Party Tracker";
+	_navbarDescription = "Keep the whole party on one table: HP, defences, senses, skills and conditions at a glance.";
+
+	_stylesheets = ["partytracker"];
+	_scriptsModules = ["partytracker.js"];
+}
+
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
 	_filename = "page/template-page-blocklist.hbs";
 	_page = "blocklist.html";
@@ -425,6 +436,7 @@ export const PAGE_GENERATORS = 	[
 	new _PageGeneratorDmscreen(),
 	new _PageGeneratorEncounterWorkspace(),
 	new _PageGeneratorJourneyTracker(),
+	new _PageGeneratorPartyTracker(),
 	new _PageGeneratorBlocklist(),
 	new _PageGeneratorChangelog(),
 	new _PageGeneratorConverter(),
