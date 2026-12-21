@@ -187,10 +187,10 @@ The **Journey Tracker is no longer a DM Screen panel** — it is the standalone 
 ### Critical Facts
 
 - DOM via `ee` tagged templates, `.onn()`, `.appendTo()`, `.empty()`. **`.text()` does NOT work** — use `.textContent` or `.txt()`.
-- Party Tracker still fires a `partyTrackerUpdate` board event, but nothing listens to it today. It does **not** yet write the shared `partyRoster.v1` roster the Journey Tracker page reads.
+- Party Tracker still fires a `partyTrackerUpdate` board event, but nothing listens to it today. The panel never writes the shared `partyRoster.v1` roster the Journey Tracker page reads. Its only writer is `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), through `PartyRosterStore`. No page creates the store yet, so nothing writes the roster at runtime.
 - Serialization uses compressed keys (`n`=name, `cl`=classes, `ab`=abilities, etc.). New fields need defaults in `deserialize()`.
 - TGTT homebrew is gated by `settings.enableTgtt` and sub-toggles (carry, jumping, linguistics, critical rolls, exhaustion rules).
-- `DmScreenUtil.getPartyTrackerCharacters({board})` flattens Party Tracker characters for other panels (e.g. Initiative Tracker).
+- `DmScreenUtil.getPartyTrackerCharacters({board})` flattens Party Tracker characters for other panels (e.g. Initiative Tracker). With no panel on the board it falls back to the roster's characters.
 
 ### File Layout
 
@@ -201,7 +201,10 @@ The **Journey Tracker is no longer a DM Screen panel** — it is the standalone 
 |`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`|`PartyTrackerCharacterSerializer` (serialization, static data maps)|
 |`js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`|`PartyTrackerDcCalc` (DC calculator UI, group checks)|
 |`js/partytracker/partytracker-engine.js`|`PartyTrackerEngine` — pure, DOM-free maths (modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP); tested in `test/jest/partytracker/`|
-|`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data)|
+|`js/partytracker/partytracker-store.js`|`PartyTrackerStore` — the single writer for the standalone page: `PARTY_TRACKER_STORAGE`, undo, change events, debounced roster publish, first-run DM Screen migration (`chooseParty`)|
+|`js/partytracker/partytracker-roster.js`|`PartyRosterStore` — the `partyRoster.v1` contract: `get`/`subscribe`/`publish`, `toRosterCharacter`|
+|`js/partytracker/partytracker-migrate.js`|Read-only walker that finds the legacy Party Tracker panels in a DM Screen save (`findLegacyParties`)|
+|`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data; keeps `characterSheetId` for re-import de-duplication)|
 |`js/dmscreen/dmscreen-journeytracker-signpost.js`|`JourneyTrackerSignpost` — retired JT panel, now a link card to `journeytracker.html`|
 |`scss/includes/dmscreen-party-tracker.scss`|Party Tracker styles (`.dm-party__*`)|
 
@@ -227,7 +230,7 @@ Root: `.agents/skills/dmscreen-development/references/`
 - **Risk roll = d12 + Risk**. Default ranges Quiet ≤0, Mild 1–4, Moderate 5–10, Intense 11+. Intense = encounter; DM resolves (Risk → 0 with a ledger entry) or steps past (stays flagged unresolved).
 - **Weather Risk is a suggestion only** — the engine never adds a weather's `rmMod` automatically.
 - **Storage** (`StorageUtil`): `journeyTracker.v1` (current journey), `journeyTracker.v1.<id>` (others), `.index`, `.dmImport`, `.manualParty`. localStorage `jt-theme`, `jt-help-seen`. New state fields need normalisation defaults on load.
-- **Party roster contract**: reads raw localStorage `partyRoster.v1` = `{v:1, updatedAt, settings, characters}` + `BroadcastChannel("party-roster")` (`storage` event fallback), only inside `journeytracker-party.js`. No roster → manual party (4 placeholder heroes on first use). Nothing writes the roster on this branch yet.
+- **Party roster contract**: reads raw localStorage `partyRoster.v1` = `{v:1, updatedAt, settings, characters}` + `BroadcastChannel("party-roster")` (`storage` event fallback), only inside `journeytracker-party.js`. No roster → manual party (4 placeholder heroes on first use). The writer (`PartyTrackerStore`) exists, but no page creates it yet, so in practice there is no roster.
 - **Migration**: offered once on first load, then on demand from the journey switcher ("Import from DM Screen…"); reads (never writes) the DM Screen save and converts type-23 panels via `journeytracker-migrate.js`.
 - **UI**: `h(tag, attrs, ...kids)` hyperscript, `data-fk` focus keys (focus is restored across re-renders), manual `schedule()` re-render — no framework.
 - **Styling**: site root font-size is 10px → use the `--jt-f-*` px type scale. 7 shared palettes (`js/shared/page-themes.js` + `scss/includes/_page-themes.scss`) → `data-jt-theme` on `#jt-root`; day/night follows site `.ve-night-mode`. Cinzel (`fonts/Cinzel-Variable.woff2`) only for title/hero names/big numerals. Rebuild: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.

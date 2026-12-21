@@ -183,21 +183,15 @@ class PartyTrackerRoot {
 			return;
 		}
 
-		// Check for existing character with same name
-		const existingIx = charData.name
-			? this._characters.findIndex(c => (c.data?.name || "").toLowerCase() === charData.name.toLowerCase())
-			: -1;
+		// The same sheet (by Character Sheet id) updates silently; a name-only match asks first
+		const match = PartyTrackerImporter.findReimportMatch(this._characters.map(c => c.data), charData);
 
-		if (~existingIx) {
-			const doUpdate = confirm(`"${charData.name}" already exists in the party. Update existing? (Cancel to add as new)`);
+		if (match) {
+			const doUpdate = match.matchedBy === "characterSheetId"
+				|| confirm(`"${charData.name}" already exists in the party. Update existing? (Cancel to add as new)`);
 			if (doUpdate) {
-				const existing = this._characters[existingIx];
-				// Preserve PT-only fields
-				charData.counters = existing.data.counters || [];
-				charData.notes = existing.data.notes || "";
-				charData.bonuses = existing.data.bonuses || {skills: {}, saves: {}, passives: {}};
-				charData.id = existing.data.id;
-				existing.data = charData;
+				const existing = this._characters[match.index];
+				existing.data = PartyTrackerImporter.mergeReimport(existing.data, charData);
 				existing.eleRow?.remove();
 				this._renderCharacter(existing, this._wrpChars);
 				JqueryUtil.doToast({content: `Updated "${charData.name}"`, type: "success"});

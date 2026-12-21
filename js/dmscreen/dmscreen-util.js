@@ -1,4 +1,5 @@
 import {PANEL_TYP_PARTY_TRACKER} from "./dmscreen-consts.js";
+import {PartyRosterStore} from "../partytracker/partytracker-roster.js";
 
 export class DmScreenUtil {
 	static getPanelApps ({board, type}) {
@@ -6,9 +7,16 @@ export class DmScreenUtil {
 			.flatMap(it => it.tabDatas.filter(td => td.type === type).map(td => td.panelApp));
 	}
 
-	static getPartyTrackerCharacters ({board}) {
-		return this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER})
-			.flatMap(app => app.getCharacters?.() || []);
+	/**
+	 * The party, for other panels (e.g. the Initiative Tracker's "Import from Party Tracker").
+	 * A legacy Party Tracker panel on the board wins; without one, the characters come from the shared
+	 * `partyRoster.v1` roster the standalone Party Tracker page publishes. Callers use `name` (both shapes
+	 * have it); roster characters are the contract shape, not the panel's.
+	 */
+	static getPartyTrackerCharacters ({board, roster = PartyRosterStore}) {
+		const apps = this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER});
+		if (apps.length) return apps.flatMap(app => app.getCharacters?.() || []);
+		return roster?.get()?.characters || [];
 	}
 
 	/* -------------------------------------------- */

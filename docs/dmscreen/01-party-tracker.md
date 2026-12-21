@@ -45,7 +45,51 @@ User input → PartyTrackerCharacter._data → _doUpdate() callback
 1. User edits a field in the expanded character form
 2. The `change` event handler updates `this._data`, then calls `this._doUpdate()` → `onUpdate()`
 3. `PartyTrackerRoot` saves state and fires a board event
-4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster yet.
+4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster; the standalone page's store (below) will.
+
+## Standalone Store, Roster and Migration
+
+The Party Tracker is moving to its own page, `partytracker.html`. Its data layer lives in `js/partytracker/`. All three modules are DOM-free ES modules, also set on `globalThis`, and tested in `test/jest/partytracker/`. **No page instantiates the store yet**; the page wiring is a later phase. Until then nothing writes `partyRoster.v1` at runtime.
+
+| File | Export | Role |
+|------|--------|------|
+| `partytracker-store.js` | `PartyTrackerStore`, `PARTY_TRACKER_STORAGE` | The **single writer**: party state, persistence, undo, change events, roster publishing, first-run migration |
+| `partytracker-roster.js` | `PartyRosterStore`, `createPartyRosterStore()`, `toRosterCharacter()`, `buildEnvelope()` | The shared `partyRoster.v1` contract: transport plus the character projection |
+| `partytracker-migrate.js` | `findLegacyParties()`, `defaultChooseParty()` | Reads the old Party Tracker panels out of a DM Screen save; read only |
+
+### `PartyTrackerStore`
+
+- **Persistence.** It saves to `StorageUtil` key `PARTY_TRACKER_STORAGE` (`VeCt.STORAGE_PARTY_TRACKER`) as `{v: 1, settings, characters}` in the panel's compressed format, so old panel-shaped data loads too. Saves coalesce: at most one write is in flight at a time, and the last state wins.
+- **Reads.** `getCharacters()`, `getCharacter(id)`, `getSettings()` and `getSaveableState()` all return copies.
+- **Edits.**
+  - Characters: `addCharacter`, `updateCharacter(id, patch | fn)`, `removeCharacter`, `moveCharacter`.
+  - HP: `setHp`, `applyDamage` (temp HP absorbs first; current HP stops at 0), `applyHealing` (capped at max).
+  - Conditions: `addCondition` (de-duplicated by name), `removeCondition`.
+  - Exhaustion: `setExhaustion`, clamped to the rules' maximum.
+  - Settings: `setSettings(patch)`.
+- **Undo.** Delete, damage (any `setHp` or `applyDamage` that lowers current or temp HP), condition removal, re-import and legacy party import are undoable. Use `canUndo()`, `peekUndo()` and `undo()`; each returns `{type, label, id}`. The stack keeps 50 entries.
+- **Events.** `addChangeListener(fn)` returns an unsubscribe function. Each event has a `type`: `load`, `add`, `update`, `remove`, `move`, `settings`, `import`, `undo` or `saveError`.
+- **Roster.** After every change, the roster is published, debounced by 250 ms; `pFlush()` publishes immediately. An empty party clears the key, so readers fall back to their own party. Re-publishing identical data is skipped.
+- **Character Sheet import.** `importCharacterSheet(csData, {replaceNameMatch})` returns `{id, status: "added"|"updated", matchedBy}`.
+  - A match on `characterSheetId` updates that member in place.
+  - A name-only match updates only when `replaceNameMatch` is set; otherwise it adds a new member. `findImportMatch(csData)` lets the UI ask the user first.
+
+### First-run migration
+
+`pInit()` loads the store. When the store has never been saved, it looks for Party Tracker panels in `DMSCREEN_STORAGE`. It searches every save slot, board and exiled panels, and tabs.
+
+- Panels holding the same characters count as one party. Panels with no characters are ignored.
+- With **one** party, that party is imported.
+- With **several**, the store awaits the injectable `chooseParty(candidates)`. It may return a candidate, a candidate `id`, or `null` to decline. The default chooser picks the largest party.
+- Each candidate is `{id, label, names, count, characters, settings, panels}`.
+- A decline is saved as an empty party, so the question is not asked again. `pGetLegacyParties()` and `importLegacyParty(candidate)` (undoable) offer the import later.
+- The DM Screen save is **never** modified.
+
+`pInit()` returns `{status: "loaded"|"migrated"|"declined"|"empty", candidate?, candidates?}`.
+
+### Other panels
+
+`DmScreenUtil.getPartyTrackerCharacters({board})` returns the characters of the legacy panels when any Party Tracker panel is on the board. Otherwise it returns `PartyRosterStore.get()?.characters`, which use the roster's contract shape. The Initiative Tracker's "Import from Party Tracker" only reads `name`, so it works with either source.
 
 ## Panel Lifecycle
 

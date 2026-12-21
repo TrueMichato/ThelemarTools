@@ -43,6 +43,9 @@ Compressed reference for `PartyTrackerCharacter`, `PartyTrackerCharacterSerializ
 | bonuses | bon | journeyActions | ja |
 | notes | nt | conditions | cnd |
 | diseases | dis | counters | ctr |
+| characterSheetId | csid | | |
+
+`csid` = the Character Sheet export's `id` (default `null`, omitted when null). `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`.
 
 Settings: `et`=enableTgtt, `tcw`=carryWeight, `tj`=jumping, `tlb`=linguisticsBonus, `tcr`=criticalRolls, `exr`=exhaustionRules
 

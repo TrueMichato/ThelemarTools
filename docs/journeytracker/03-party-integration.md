@@ -14,7 +14,7 @@ The Party Tracker **writes** a roster and the Journey Tracker **reads** it. The 
 | Envelope | `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters: […]}` — anything that isn't `v: 1` with a `characters` array is ignored |
 | Live updates | `BroadcastChannel("party-roster")` messages `{type: "roster", envelope}`; the window `storage` event on that key is the fallback (it also catches the key being removed) |
 
-All roster-field access lives in `journeytracker-party.js`; the engine and views only ever see the engine's player shape. The reader is two small functions (`readRosterRaw`, `subscribeRoster`) so they can be swapped for `PartyRosterStore.get()/.subscribe()` (`js/partytracker/partytracker-roster.js`) once that module lands — it implements exactly this transport.
+All roster-field access lives in `journeytracker-party.js`; the engine and views only ever see the engine's player shape. The reader is two small functions (`readRosterRaw`, `subscribeRoster`) so they can be swapped for `PartyRosterStore.get()/.subscribe()` (`js/partytracker/partytracker-roster.js`). That module now exists and implements exactly this transport, along with the writer side (`publish`, `toRosterCharacter`); see [Party Tracker: Standalone Store, Roster and Migration](../dmscreen/01-party-tracker.md#standalone-store-roster-and-migration). Its tests parse every published envelope with this file's `parseEnvelope`/`mapRoster`.
 
 ### Fields the Journey Tracker reads
 
@@ -31,7 +31,7 @@ All roster-field access lives in `journeytracker-party.js`; the engine and views
 | `journeyActions` (1–4) | `journeyActions` (default 1) | Tokens per step |
 | `hp{current, max, temp}`, `exhaustion`, `conditions[{name}]` | `status` | Read-only party status at Dawn |
 
-**Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `settings.exhaustionRules`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional field stays absent — it is never read as zero.
+**Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `ac`, `initiativeBonus`, `characterSheetId`, `settings.exhaustionRules`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional field stays absent — it is never read as zero.
 
 ### Live behaviour
 
@@ -41,7 +41,7 @@ All roster-field access lives in `journeytracker-party.js`; the engine and views
 - The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
 - The "Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js` — currently `dmscreen.html`, until a standalone Party Tracker page exists.
 
-> **On this branch nothing writes `partyRoster.v1` yet.** The DM Screen Party Tracker still only fires its own `partyTrackerUpdate` board event, which nothing consumes any more. Until a roster writer lands, the Journey Tracker always runs on the manual party.
+> **Nothing writes `partyRoster.v1` at runtime yet.** The writer, `PartyTrackerStore` in `js/partytracker/partytracker-store.js`, exists, but no page creates it until the standalone Party Tracker page is wired up. The DM Screen Party Tracker panel only fires its own `partyTrackerUpdate` board event, which nothing consumes. Until then, the Journey Tracker always runs on the manual party.
 
 ## The Manual Party
 
