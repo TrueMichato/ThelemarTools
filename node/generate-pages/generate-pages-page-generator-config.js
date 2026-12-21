@@ -64,6 +64,17 @@ class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
 	_scriptsModules = ["encounterworkspace.js"];
 }
 
+class _PageGeneratorJourneyTracker extends PageGeneratorGeneric {
+	_filename = "page/template-page-journeytracker.hbs";
+	_page = "journeytracker.html";
+
+	_pageTitle = "Journey Tracker";
+	_navbarDescription = "Run overland travel: the day's segments, jobs, Risk, camp and the night watch.";
+
+	_stylesheets = ["journeytracker"];
+	_scriptsModules = ["journeytracker.js"];
+}
+
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
 	_filename = "page/template-page-blocklist.hbs";
 	_page = "blocklist.html";
@@ -413,6 +424,7 @@ export const PAGE_GENERATORS = 	[
 	new _PageGeneratorMaps(),
 	new _PageGeneratorDmscreen(),
 	new _PageGeneratorEncounterWorkspace(),
+	new _PageGeneratorJourneyTracker(),
 	new _PageGeneratorBlocklist(),
 	new _PageGeneratorChangelog(),
 	new _PageGeneratorConverter(),

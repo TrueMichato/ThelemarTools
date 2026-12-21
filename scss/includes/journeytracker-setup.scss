@@ -1,0 +1,396 @@
+// Journey Tracker — classes the mockup didn't have: the journey switcher, the Next bar's step-past button, a hero who
+// left the party, the day-end "left flagged" note, the setup drawer (area / weather / manual party) and the timeline.
+// Built only on the shell tokens.
+
+@layer vetools {
+	// The mockup's Cinzel isn't shipped (the site works offline, so no web fonts); small caps on the serif fallback keep
+	// the display face's engraved feel.
+	#jt-root .display {
+		font-variant-caps: small-caps;
+	}
+
+	// ---- Header: the journey name is the switcher ----
+	// The name keeps its width (up to 32ch, then ellipsis); the pace/weather group wraps under it instead.
+	#jt-root .top__id {
+		flex-shrink: 0;
+		max-width: 100%;
+	}
+
+	#jt-root .top__journey {
+		display: inline-flex;
+		align-items: baseline;
+		gap: var(--jt-s-2);
+		// The negative margin hangs the hover padding outside the column, so the cap must give that width back.
+		max-width: calc(100% + var(--jt-s-1));
+		padding: 0 var(--jt-s-1);
+		margin-left: calc(-1 * var(--jt-s-1));
+		border: 0;
+		border-radius: var(--jt-r-sm);
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	#jt-root .top__journey-name {
+		min-width: 0;
+		max-width: 32ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	#jt-root .top__journey:hover {
+		background: var(--jt-bg-hover);
+	}
+
+	#jt-root .top__caret {
+		font-family: var(--jt-font-ui);
+		font-size: var(--jt-f-m);
+		color: var(--jt-text-3);
+	}
+
+	#jt-root .sync--manual .sync__dot {
+		color: var(--jt-text-3);
+	}
+
+	// ---- Next bar: the step-past button sits left of the primary; when space runs out the buttons wrap under the text
+	// rather than squeezing it to a word per line ----
+	#jt-root .next {
+		flex-wrap: wrap;
+	}
+
+	#jt-root .next__txt {
+		flex: 1 1 240px;
+	}
+
+	#jt-root .next__btns {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		flex-shrink: 0;
+	}
+
+	#jt-root .next__alt {
+		white-space: nowrap;
+	}
+
+	// ---- A hero who left the party mid-day ----
+	#jt-root .token.is-gone .token__main {
+		border-style: dashed;
+		opacity: 0.7;
+	}
+
+	#jt-root .token__gone {
+		color: var(--jt-caution);
+		font-style: italic;
+	}
+
+	// ---- Day's end: encounters stepped past ----
+	#jt-root .sheet__flagged {
+		display: grid;
+		gap: var(--jt-s-2);
+		padding: var(--jt-s-2) var(--jt-s-3);
+		margin-bottom: var(--jt-s-3);
+		border: 1px solid color-mix(in srgb, var(--jt-danger) 45%, transparent);
+		border-radius: var(--jt-r-md);
+		background: var(--jt-danger-tint);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .sheet__flagged .sheet__bh,
+	#jt-root .sheet__flagged p {
+		margin: 0;
+	}
+
+	#jt-root .sheet__flagged li {
+		grid-template-columns: minmax(80px, auto) minmax(0, 1fr) auto;
+		align-items: center;
+	}
+
+	#jt-root .sheet__short {
+		color: var(--jt-danger);
+		font-weight: 600;
+	}
+
+	// ---- Form fields (setup drawer, journeys popover) ----
+	#jt-root .field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-1);
+		min-width: 0;
+	}
+
+	#jt-root .field__label {
+		font-size: var(--jt-f-s);
+		font-weight: 600;
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .field__hint {
+		font-size: var(--jt-f-s);
+		line-height: 1.4;
+	}
+
+	#jt-root .field__err {
+		font-size: var(--jt-f-s);
+		color: var(--jt-danger);
+	}
+
+	#jt-root .input[aria-invalid="true"] {
+		border-color: var(--jt-danger);
+	}
+
+	#jt-root .input--xs {
+		width: 64px;
+		min-width: 0;
+	}
+
+	#jt-root textarea.input {
+		min-height: 56px;
+		padding-block: var(--jt-s-2);
+		resize: vertical;
+	}
+
+	// ---- Setup drawer ----
+	#jt-root .setup__sec {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-3);
+	}
+
+	#jt-root .setup__grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: var(--jt-s-3);
+		align-items: end;
+	}
+
+	#jt-root .setup__span {
+		grid-column: 1 / -1;
+		margin: 0;
+	}
+
+	#jt-root .setup__grid--hero {
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+	}
+
+	#jt-root .setup__row {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+		flex-wrap: wrap;
+	}
+
+	#jt-root .setup__segs {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-2);
+		padding: 0;
+		list-style: none;
+	}
+
+	#jt-root .setup__segs li {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .setup__rr {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: var(--jt-s-2) var(--jt-s-3);
+	}
+
+	#jt-root .setup__rr > * {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .setup__rrin {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--jt-s-1);
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-s);
+	}
+
+	#jt-root .setup__wxt {
+		width: 100%;
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .setup__wxt :is(th, td) {
+		padding: var(--jt-s-1) var(--jt-s-2);
+		border-bottom: 1px solid var(--jt-border);
+		text-align: left;
+		vertical-align: middle;
+	}
+
+	#jt-root .setup__wxt th {
+		font-size: var(--jt-f-s);
+		font-weight: 600;
+		color: var(--jt-text-3);
+	}
+
+	#jt-root .setup__cwl li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--jt-s-2);
+		padding-block: var(--jt-s-1);
+	}
+
+	#jt-root .setup__cwbtns {
+		display: inline-flex;
+		gap: var(--jt-s-1);
+		flex-shrink: 0;
+	}
+
+	#jt-root .setup__form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-3);
+	}
+
+	#jt-root .setup__form .setup__grid {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
+
+	#jt-root .setup__banner {
+		padding: var(--jt-s-2) var(--jt-s-3);
+		border: 1px solid var(--jt-border-strong);
+		border-radius: var(--jt-r-md);
+		background: var(--jt-accent-tint);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .setup__party {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-2);
+		padding: 0;
+		list-style: none;
+	}
+
+	#jt-root .setup__hero {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .setup__del {
+		align-self: end;
+	}
+
+	#jt-root .setup__skills > summary {
+		display: list-item;
+		font-size: var(--jt-f-s);
+		color: var(--jt-text-2);
+		cursor: pointer;
+	}
+
+	#jt-root .setup__skillgrid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+		gap: var(--jt-s-1) var(--jt-s-3);
+		margin-top: var(--jt-s-2);
+	}
+
+	#jt-root .setup__skill {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--jt-s-2);
+		font-size: var(--jt-f-s);
+	}
+
+	// ---- Journeys popover ----
+	#jt-root .jr__list {
+		max-height: 240px;
+		overflow-y: auto;
+	}
+
+	#jt-root .jr__item {
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .jr__item > :first-child {
+		flex: 1;
+		min-width: 0;
+	}
+
+	#jt-root .jr__btns {
+		flex-wrap: wrap;
+	}
+
+	// ---- Timeline drawer ----
+	#jt-root .tl__actions {
+		display: flex;
+		gap: var(--jt-s-2);
+		flex-wrap: wrap;
+	}
+
+	#jt-root .tl__md {
+		width: 100%;
+		font-family: var(--jt-font-mono);
+		font-size: var(--jt-f-s);
+	}
+
+	#jt-root .tl__log,
+	#jt-root .tl__segs {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-1);
+		padding: 0;
+		list-style: none;
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .tl__log {
+		max-height: 260px;
+		overflow-y: auto;
+	}
+
+	#jt-root .tl__segs li {
+		display: grid;
+		grid-template-columns: minmax(0, 9em) minmax(0, 1fr) auto;
+		gap: var(--jt-s-2);
+		align-items: baseline;
+	}
+
+	#jt-root .tl__day {
+		display: flex;
+		flex-direction: column;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .tl__dh {
+		font-family: var(--jt-font-display);
+		font-size: var(--jt-f-lg);
+	}
+
+	#jt-root .tl__sn {
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .tl__meta {
+		font-size: var(--jt-f-s);
+	}
+
+	#jt-root .tl__note {
+		padding: var(--jt-s-2) var(--jt-s-3);
+		border-radius: var(--jt-r-sm);
+		background: var(--jt-bg-elevated);
+		color: var(--jt-text-2);
+		font-style: italic;
+	}
+}

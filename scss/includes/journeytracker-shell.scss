@@ -1,0 +1,280 @@
+// Journey Tracker shell: every design token, the shared page themes, the camp-night grounds and the resets that keep
+// the site's Bootstrap/main.css from leaking into the page. The other journeytracker-* includes only consume tokens.
+// - The site root is 10px, so sizes are px and type uses the `--jt-f-*` scale below (never rem).
+// - Palettes come from the shared page-themes map as raw `--jt-p-*` tokens; `--jt-bg-*`/`--jt-text*`/`--jt-border*`
+//   are derived from them so camp night can swap them for `--jt-camp-*` grounds (themselves mixed from `--jt-p-*`)
+//   on the same element without a custom-property cycle.
+// - Day/night follows the site's `.ve-night-mode` on <html>; the palette lives in `data-jt-theme` on #jt-root.
+@use "sass:map";
+@use "page-themes";
+
+$root: "#jt-root";
+$day: "html:not(.ve-night-mode) #{$root}";
+
+@layer vetools {
+	#{$root} {
+		// Type scale (px; the mockup's rem × 16).
+		--jt-f-2xs: 11px;
+		--jt-f-xs: 12px;
+		--jt-f-s: 13px;
+		--jt-f-sm: 14px;
+		--jt-f-m: 15px;
+		--jt-f-base: 16px;
+		--jt-f-md: 17px;
+		--jt-f-lg: 18px;
+		--jt-f-xl: 22px;
+		--jt-f-2xl: 24px;
+		--jt-f-3xl: 26px;
+		--jt-f-4xl: 28px;
+		--jt-f-5xl: 32px;
+		--jt-f-6xl: 36px;
+		--jt-f-7xl: 40px;
+		--jt-f-hero: 64px;
+		--jt-font-ui: inter, -apple-system, blinkmacsystemfont, "Segoe UI", roboto, sans-serif;
+		--jt-font-display: cinzel, georgia, "Times New Roman", serif;
+		--jt-font-mono: "JetBrains Mono", "Fira Code", ui-monospace, sfmono-regular, menlo, monospace;
+		--jt-r-sm: 6px;
+		--jt-r-md: 10px;
+		--jt-r-lg: 16px;
+		--jt-r-xl: 24px;
+		--jt-r-full: 9999px;
+		--jt-s-1: 4px;
+		--jt-s-2: 8px;
+		--jt-s-3: 12px;
+		--jt-s-4: 16px;
+		--jt-s-5: 24px;
+		--jt-s-6: 32px;
+		--jt-s-7: 48px;
+		--jt-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+		--jt-dur: 180ms;
+		--jt-scrim: rgb(0 0 0 / 50%);
+		--jt-z-sticky: 20;
+		--jt-z-drawer: 40;
+		--jt-z-popover: 50;
+		--jt-z-toast: 60;
+
+		// Semantic scale: safe / mild / caution / danger. Indigo (accent) is interaction only.
+		--jt-safe: #3dd6a8;
+		--jt-safe-tint: rgb(61 214 168 / 14%);
+		--jt-mild: #e3c55a;
+		--jt-mild-tint: rgb(227 197 90 / 13%);
+		--jt-caution: #f5a524;
+		--jt-caution-tint: rgb(245 165 36 / 15%);
+		--jt-danger: #f46b6b;
+		--jt-danger-tint: rgb(244 107 107 / 15%);
+		--jt-info: var(--jt-safe);
+		--jt-info-tint: var(--jt-safe-tint);
+		--jt-ok: var(--jt-safe);
+		--jt-ok-tint: var(--jt-safe-tint);
+		--jt-warn: var(--jt-caution);
+		--jt-warn-tint: var(--jt-caution-tint);
+		--jt-shadow-pop: 0 12px 32px rgb(0 0 0 / 45%);
+
+		// Live grounds: the palette, unless camp night swaps them below.
+		--jt-bg-base: var(--jt-p-base);
+		--jt-bg-surface: var(--jt-p-surface);
+		--jt-bg-elevated: var(--jt-p-elevated);
+		--jt-bg-hover: var(--jt-p-hover);
+		--jt-text: var(--jt-p-text);
+		--jt-text-2: var(--jt-p-text-2);
+		--jt-text-3: var(--jt-p-text-3);
+		--jt-border: var(--jt-p-border);
+		--jt-border-strong: var(--jt-p-border-strong);
+
+		// Camp grounds, computed from the active palette so every theme gets its own night.
+		--jt-camp-base: color-mix(in srgb, var(--jt-p-base) 55%, #02040c);
+		--jt-camp-surface: color-mix(in srgb, var(--jt-p-surface) 62%, #050a18);
+		--jt-camp-elevated: color-mix(in srgb, var(--jt-p-elevated) 66%, #0a1020);
+		--jt-camp-hover: color-mix(in srgb, var(--jt-p-hover) 66%, #0a1020);
+		--jt-camp-text: var(--jt-p-text);
+		--jt-camp-text-2: var(--jt-p-text-2);
+		--jt-camp-text-3: var(--jt-p-text-3);
+		--jt-camp-border: var(--jt-p-border);
+		--jt-camp-border-strong: var(--jt-p-border-strong);
+
+		position: relative;
+		isolation: isolate;
+		min-height: calc(100vh - 120px);
+		background: var(--jt-bg-base);
+		color: var(--jt-text);
+		font-family: var(--jt-font-ui);
+		font-size: var(--jt-f-base);
+		font-weight: 400;
+		line-height: 1.55;
+		font-feature-settings: "cv11", "ss01";
+		-webkit-font-smoothing: antialiased;
+		transition: background-color 600ms var(--jt-ease);
+	}
+
+	#{$day} {
+		--jt-safe: #047a63;
+		--jt-safe-tint: rgb(4 122 99 / 10%);
+		--jt-mild: #7d6300;
+		--jt-mild-tint: rgb(170 135 0 / 12%);
+		--jt-caution: #a84f06;
+		--jt-caution-tint: rgb(196 98 10 / 11%);
+		--jt-danger: #c01c1c;
+		--jt-danger-tint: rgb(200 30 30 / 8%);
+		--jt-shadow-pop: 0 12px 32px rgb(15 23 42 / 18%);
+		--jt-camp-base: color-mix(in srgb, var(--jt-p-base) 86%, #34427a);
+		--jt-camp-surface: color-mix(in srgb, var(--jt-p-surface) 94%, #34427a);
+		--jt-camp-elevated: color-mix(in srgb, var(--jt-p-elevated) 90%, #34427a);
+		--jt-camp-hover: color-mix(in srgb, var(--jt-p-hover) 88%, #34427a);
+	}
+
+	@include page-themes.themes($root, "data-jt-theme", (
+		base: --jt-p-base,
+		surface: --jt-p-surface,
+		elevated: --jt-p-elevated,
+		hover: --jt-p-hover,
+		text: --jt-p-text,
+		text-2: --jt-p-text-2,
+		text-3: --jt-p-text-3,
+		border: --jt-p-border,
+		border-strong: --jt-p-border-strong,
+		accent: --jt-accent,
+		accent-fill: --jt-accent-fill,
+		accent-tint: --jt-accent-tint,
+		scheme: true,
+	));
+
+	// The default palette keeps its hand-tuned camp night.
+	#{$root}:not([data-jt-theme]) {
+		--jt-camp-base: #070b17;
+		--jt-camp-surface: #0f1729;
+		--jt-camp-elevated: #1a2440;
+		--jt-camp-hover: #1d2947;
+		--jt-camp-text: #e8eefb;
+		--jt-camp-text-2: #b3c0d8;
+		--jt-camp-text-3: #97a5c0;
+		--jt-camp-border: rgb(170 190 255 / 11%);
+		--jt-camp-border-strong: rgb(170 190 255 / 22%);
+	}
+
+	#{$day}:not([data-jt-theme]) {
+		--jt-camp-base: #dde3ef;
+		--jt-camp-surface: #f7f9fd;
+		--jt-camp-elevated: #eaeef7;
+		--jt-camp-hover: #dfe5f1;
+		--jt-camp-text: #0d1526;
+		--jt-camp-text-2: #34405a;
+		--jt-camp-text-3: #4f5b73;
+		--jt-camp-border: rgb(20 32 70 / 14%);
+		--jt-camp-border-strong: rgb(20 32 70 / 26%);
+	}
+
+	.ve-night-mode #{$root}[data-jt-theme="contrast"] {
+		--jt-camp-base: #000;
+		--jt-camp-surface: #050812;
+		--jt-camp-elevated: #121a2e;
+		--jt-camp-hover: #18223a;
+	}
+
+	#{$day}[data-jt-theme="contrast"] {
+		--jt-camp-base: #e4e8f2;
+		--jt-camp-surface: #fff;
+		--jt-camp-elevated: #eef1f8;
+		--jt-camp-hover: #e2e7f2;
+	}
+
+	// Look popover swatch dots: a palette's surface and accent, in the current mode.
+	@each $id, $_ in page-themes.$palettes {
+		#{$root} .look__sw--#{$id} {
+			--jt-sw-g: #{page-themes.color($id, "day", "surface")};
+			--jt-sw-a: #{page-themes.color($id, "day", "accent")};
+		}
+
+		.ve-night-mode #{$root} .look__sw--#{$id} {
+			--jt-sw-g: #{page-themes.color($id, "night", "surface")};
+			--jt-sw-a: #{page-themes.color($id, "night", "accent")};
+		}
+	}
+
+	// Camp sky + fire glow. Scoped to the page box (absolute, not fixed) so it never covers the site navbar.
+	#{$root}::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 600ms var(--jt-ease);
+	}
+
+	#{$root} #jt-app {
+		position: relative;
+		max-width: 1680px;
+		margin: 0 auto;
+		padding: var(--jt-s-4) var(--jt-s-5) var(--jt-s-7);
+	}
+
+	// ---- Resets against the site's Bootstrap 3 + main.css (both also in @layer vetools; the #id wins) ----
+	#{$root} :is(h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote) {
+		margin: 0;
+	}
+
+	#{$root} :is(h1, h2, h3, h4) {
+		font-family: inherit;
+		line-height: 1.25;
+		color: inherit;
+	}
+
+	#{$root} label {
+		margin-bottom: 0;
+		font-weight: inherit;
+		max-width: none;
+	}
+
+	// Bootstrap's `.label` badge (white, centred, padded) collides with the mockup's eyebrow label.
+	#{$root} .label {
+		display: inline;
+		padding: 0;
+		border-radius: 0;
+		line-height: inherit;
+		white-space: normal;
+		text-align: inherit;
+		vertical-align: baseline;
+	}
+
+	#{$root} a {
+		color: var(--jt-accent);
+	}
+
+	#{$root} table {
+		border-collapse: collapse;
+	}
+
+	#{$root} input[type="number"] {
+		line-height: normal;
+	}
+
+	// Skip link: hidden until focused.
+	.jt-skip {
+		position: absolute;
+		left: 8px;
+		top: -100px;
+		z-index: 1000;
+		padding: 8px 14px;
+		border-radius: 6px;
+		background: #4f46e5;
+		color: #fff;
+		font-size: 14px;
+		font-weight: 600;
+
+		&:focus {
+			top: 8px;
+			color: #fff;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		#{$root} *,
+		#{$root} *::before,
+		#{$root} *::after,
+		#{$root}::before {
+			animation-duration: 1ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 1ms !important;
+		}
+	}
+}

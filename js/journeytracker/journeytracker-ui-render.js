@@ -1,0 +1,441 @@
+// Journey Tracker page — the page chrome (drawer, popover layer), the render loop, focus handling and the keyboard map.
+import {R, PACE} from "./journeytracker-engine.js";
+import {h} from "./journeytracker-ui-dom.js";
+import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, fmt, ord, boardIdx, editable, callModel, callSeg, beatOf, riskTarget, stationIds, actName,
+	tokensFor, place, carry, doNext, doUndo, doRiskRoll, closeSpot, advanceSpot, autoCall, stepSpot, peekNext, changeCall, relTime, plain,
+	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY} from "./journeytracker-ui-core.js";
+import {appEl, renderHeader, renderRail, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
+import {renderDawn} from "./journeytracker-ui-dawn.js";
+import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
+import {renderRiskCol} from "./journeytracker-ui-risk.js";
+import {renderDayEnd} from "./journeytracker-ui-dayend.js";
+import {lookPop} from "./journeytracker-ui-look.js";
+import {setupBody, journeysPop} from "./journeytracker-ui-setup.js";
+import {GUIDE, HELP_KEYS} from "./journeytracker-ui-copy.js";
+
+let scrim, drawer, popLayer;
+let drawerShown = null;
+const rootEl = () => document.getElementById("jt-root");
+
+/* ================================ DRAWERS ================================ */
+const todayLog = (s) => s.log.filter(l => l.t === `Day ${s.day}` || l.t.startsWith(`Day ${s.day} ·`)).slice(0, 12);
+
+/* GUIDE items are static, trusted copy with <b>/<kbd> markup — never user text — so innerHTML is safe here. */
+function guideSection (sec) {
+	let list = null;
+	if (sec.items) {
+		list = h(sec.list, {class: "about__list"});
+		sec.items.forEach(x => { const li = h("li"); li.innerHTML = x; list.append(li); });
+	}
+	return h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, sec.h),
+		sec.body ? sec.body.map(p => { const el = h("p"); el.innerHTML = p; return el; }) : null,
+		list);
+}
+
+function helpBody () {
+	return [
+		h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, "Keyboard"),
+			h("dl", {class: "keys"}, HELP_KEYS.map(([k, d]) => [h("dt", {}, h("kbd", {class: "kbd"}, k)), h("dd", {}, d)])),
+			h("p", {class: "muted"}, "Shortcuts are ignored while you type in a field.")),
+		h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, "Three ways to place a hero"),
+			h("ol", {class: "about__list"},
+				h("li", {}, "Drag a hero onto a job — one in play, or one from “Available jobs”."),
+				h("li", {}, "Click a hero (it lights up), then click a job or press its number. The next idle hero is selected for you."),
+				h("li", {}, "Click an available job (or “+ Place a hero” on a job in play) and pick from the list."))),
+		h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, "What each result does"),
+			h("p", {}, "Every job, the campfire, the watch and the spotlight have an ⓘ button. Hover it or Tab to it to see what a crit success, success, fail and crit fail each do, with their Risk changes.")),
+		h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, "Two ways to enter a roll"),
+			h("p", {}, "In the spotlight, type the total the player called out and press Enter (mark Natural 20 or Natural 1 if it was one), or press Space to let the tracker roll d20 plus that hero's bonus. Advantage and disadvantage are applied for you.")),
+		...GUIDE.map(guideSection),
+	];
+}
+
+function timelineBody () {
+	const s = e.s;
+	const md = e.timelineMarkdown();
+	const log = todayLog(s);
+	const usedText = (used) => Object.entries(used || {}).map(([k, v]) => `${v} ${k}`).join(", ") || "nothing";
+	return [
+		h("div", {class: "tl__actions"},
+			h("button", {class: "btn btn--primary",
+				"data-fk": "copy-md",
+				onclick: () => {
+					(navigator.clipboard?.writeText(md) || Promise.reject(new Error("no clipboard"))).then(() => toast("Timeline copied as Markdown")).catch(() => { ui.mdFallback = true; schedule(); });
+				}}, "Copy as Markdown"),
+			h("button", {class: "btn btn--ghost", "data-fk": "dl-md", onclick: () => downloadText(md, `${(s.journeyName || "journey").replace(/[^\w-]+/g, "-")}-timeline.md`, "text/markdown")}, "Download .md")),
+		ui.mdFallback ? h("textarea", {class: "input tl__md", readonly: true, rows: "8", "aria-label": "Timeline Markdown — select and copy"}, md) : null,
+		h("section", {class: "about__sec"}, h("h3", {class: "about__h"}, `Today so far · Day ${s.day}`),
+			h("ul", {class: "tl__log"}, (log.length ? log : [{t: "", text: "Nothing logged yet today."}]).map(l => h("li", {}, h("span", {class: "muted"}, l.t.replace(/^Day \d+ · /, "")), " ", plain(l.text))))),
+		s.timeline.length ? null : h("p", {class: "muted"}, "Finished days appear here, newest first."),
+		...[...s.timeline].reverse().map(d => h("section", {class: "tl__day inset"},
+			h("h3", {class: "tl__dh"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
+			h("ul", {class: "tl__segs"},
+				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
+					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
+						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${wx(sg.weather).label || ""}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
+				d.camp ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span"), riskChip(d.camp)) : null),
+			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
+			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
+			d.note ? h("blockquote", {class: "tl__note"}, d.note) : null)),
+	];
+}
+
+export function downloadText (text, filename, type = "application/json") {
+	const url = URL.createObjectURL(new Blob([text], {type}));
+	const a = h("a", {href: url, download: filename});
+	document.body.append(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const DRAWER_TITLE = {help: "Shortcuts & help", setup: "Setup", timeline: "Timeline"};
+const DRAWER_BODY = {help: helpBody, setup: setupBody, timeline: timelineBody};
+
+function renderDrawer () {
+	const open = !!ui.drawer;
+	scrim.classList.toggle("is-open", open);
+	drawer.classList.toggle("is-open", open);
+	drawer.inert = !open;
+	if (!open) { drawerShown = null; return; }
+	const body = drawer.querySelector(".drawer__body");
+	const keep = drawerShown === ui.drawer && body ? body.scrollTop : 0;
+	drawer.replaceChildren(
+		h("div", {class: "drawer__head"}, h("h2", {class: "drawer__h", id: "drawer-h"}, DRAWER_TITLE[ui.drawer]),
+			h("button", {class: "btn btn--icon btn--ghost", "data-fk": "drawer-close", "aria-label": "Close", onclick: closeDrawer}, "✕")),
+		h("div", {class: `drawer__body drawer__body--${ui.drawer}`}, (DRAWER_BODY[ui.drawer] || (() => []))()));
+	drawer.querySelector(".drawer__body").scrollTop = keep;
+	drawerShown = ui.drawer;
+}
+
+/* ================================ POPOVERS ================================ */
+function supplyPop (P) {
+	const it = e.s.supplies.items.find(x => x.id === P.id);
+	if (!it) return null;
+	const need = e.dailyNeed(it);
+	const commit = (v) => { const n = parseInt(v, 10); if (!Number.isNaN(n) && n !== it.count) { e.setSupply(it.id, n); toast(`${it.name}: ${Math.max(0, n)}`, {undo: true}); } };
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, it.name),
+		h("div", {class: "pop__row"},
+			h("button", {class: "btn btn--icon", "aria-label": `One less ${it.name}`, "data-fk": "sup-minus", onclick: () => e.setSupply(it.id, it.count - 1)}, "−"),
+			h("label", {class: "sr-only", for: "sup-in"}, `${it.name} count`),
+			h("input", {class: "input input--num",
+				id: "sup-in",
+				type: "number",
+				min: "0",
+				value: it.count,
+				"data-fk": "sup-in",
+				onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); commit(ev.target.value); } },
+				onchange: (ev) => commit(ev.target.value)}),
+			h("button", {class: "btn btn--icon", "aria-label": `One more ${it.name}`, "data-fk": "sup-plus", onclick: () => e.setSupply(it.id, it.count + 1)}, "+"),
+			h("span", {class: "muted"}, it.unit)),
+		h("p", {class: "muted pop__note"}, `Uses ${need} a day${it.heatDoubles ? " (double in Extreme Heat)" : ""} → about ${e.daysLeft(it)} days.`),
+		h("button", {class: "btn btn--sm", "data-fk": "pop-done", onclick: closePop}, "Done")];
+}
+
+function syncPop () {
+	const st = party.status();
+	const roster = st.source === "roster";
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, roster ? "Party Tracker link" : "Manual party"),
+		roster
+			? h("p", {class: "pop__note"}, h("span", {class: "sync__dot", "aria-hidden": "true"}, "● "), `Synced ${relTime(e.s.party.syncedAt)} · ${e.players.length} heroes. Changes on the Party Tracker show up here automatically.`)
+			: h("p", {class: "pop__note"}, `Using a manual party of ${e.players.length}. When the Party Tracker has a party, it takes over here automatically.`),
+		roster && e.s.party.notice ? h("p", {class: "pop__note"}, h("strong", {}, "Last change: "), e.s.party.notice) : null,
+		h("div", {class: "pop__row"},
+			h("a", {class: "btn btn--sm", href: PARTY_TRACKER_HREF, "data-fk": "open-pt"}, "Open Party Tracker"),
+			roster ? null : h("button", {class: "btn btn--sm btn--ghost", "data-fk": "edit-manual", onclick: () => openDrawer("setup", "sync-btn")}, "Edit the party"))];
+}
+
+function placePop (P) {
+	const i = P.i;
+	const toks = e.players.flatMap(p => tokensFor(i, p.id));
+	toks.sort((a, b) => (!!a.slot - !!b.slot));
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, `Who goes to ${actName(i, P.act)}?`),
+		toks.length ? null : h("p", {class: "pop__note muted"}, "No heroes in the party yet — add some in Setup."),
+		h("ul", {class: "pop__list"}, toks.map(t => {
+			const p = pl(t.pid);
+			const here = t.slot?.activity === P.act;
+			const multi = i !== "camp" && e.actionsFor(t.pid) > 1;
+			return h("li", {}, h("button", {class: "pop__pick", disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
+				disc(p, "sm"),
+				h("span", {class: "display"}, p.short), multi ? h("span", {class: "muted"}, `${ord(t.k)} action`) : null,
+				h("span", {class: "muted pop__where"}, here ? "already here" : t.slot ? `move from ${actName(i, t.slot.activity)}` : "idle")));
+		}))];
+}
+
+const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop};
+
+function renderPop () {
+	popLayer.replaceChildren();
+	const P = ui.pop;
+	if (!P) return;
+	const anchor = appEl().querySelector(`[data-fk="${CSS.escape(P.anchor)}"]`);
+	const content = anchor ? POP_BODY[P.type]?.(P) : null;
+	if (!content) { ui.pop = null; return; }
+	const pop = h("div", {class: `popover popover--${P.type}`, role: "dialog", "aria-labelledby": "pop-h"}, content);
+	popLayer.append(pop);
+	const r = anchor.getBoundingClientRect();
+	const w = pop.offsetWidth; const hgt = pop.offsetHeight;
+	const left = Math.min(Math.max(8, r.left), innerWidth - w - 8);
+	let top = r.bottom + 6;
+	if (top + hgt > innerHeight - 8) top = Math.max(8, r.top - hgt - 6);
+	Object.assign(pop.style, {left: `${left}px`, top: `${top}px`});
+}
+
+/* ================================ RENDER ================================ */
+/* The flow strip is sticky; the Risk column sticks just below it. */
+function syncFlowH () {
+	const app = appEl();
+	const f = app.querySelector(".flow");
+	app.style.setProperty("--jt-flow-h", `${f && getComputedStyle(f).position === "sticky" ? f.offsetHeight : 0}px`);
+}
+function validateUi () {
+	if (ui.view != null) {
+		const st = ui.view === "camp" ? e.s.camp.status : e.s.segments[ui.view]?.status;
+		if (!st || st === "upcoming" || ui.view === e.activeIndex()) ui.view = null;
+	}
+	const bi = boardIdx();
+	if (ui.sel && (!editable(bi) || !e.player(ui.sel.pid))) ui.sel = null;
+	if (ui.sel) { const max = bi === "camp" ? 1 : Math.max(e.actionsFor(ui.sel.pid), e.slots(bi, ui.sel.pid).length); if (ui.sel.k >= max) ui.sel = null; }
+	if (ui.spot) {
+		const m = callModel(ui.spot);
+		if (!m || m.impossible || !editable(m.i) || callSeg(ui.spot) !== bi) { ui.spot = null; ui.flash = null; ui.editing = null; }
+	}
+	if (ui.editing && ui.editing !== ui.spot) ui.editing = null;
+}
+
+function render () {
+	const app = appEl();
+	if (!app || !e) return;
+	const bi0 = ui.lastBi;
+	const oldRects = new Map();
+	app.querySelectorAll("[data-tok]").forEach(el => oldRects.set(el.dataset.tok, el.getBoundingClientRect()));
+	const ae = document.activeElement;
+	const fkEl = ae?.closest?.("[data-fk]");
+	const focus = fkEl ? {fk: fkEl.dataset.fk, value: ae.matches("input, textarea") ? ae.value : null} : null;
+	const riskScroll = app.querySelector(".riskcol")?.scrollTop || 0;
+
+	validateUi();
+	const bi = boardIdx();
+	const isCamp = bi === "camp";
+	const dawn = e.isDawn;
+	const dayEnd = !dawn && isCamp && editable("camp") && beatOf("camp") === "dayend";
+	const spot = dawn ? null : renderSpot();
+	const compact = !!spot || dayEnd;
+	/* Camp is night: a distinct ground, with a firelight glow that follows the fire's state. */
+	const fs = e.fireState();
+	const night = !dawn && isCamp;
+	const root = rootEl();
+	root.classList.toggle("is-camp-night", night);
+	root.classList.toggle("is-dawn", dawn);
+	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
+	app.replaceChildren(
+		renderHeader(), renderRail(), renderFlow(),
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderDawn()), renderRiskCol()) : h("div", {class: "layout"},
+			h("div", {class: "maincol"},
+				renderBanner(bi),
+				dayEnd ? renderDayEnd() : null,
+				renderNightEvent(),
+				renderStealth(bi),
+				spot,
+				renderBoard(bi, {compact}),
+				renderSupplies()),
+			renderRiskCol()));
+	renderDrawer();
+	renderPop();
+	const rc = app.querySelector(".riskcol");
+	if (rc) rc.scrollTop = riskScroll;
+	syncFlowH();
+	ui.spotWasOpen = !!spot;
+	ui.lastSpotKey = ui.spot;
+
+	/* focus */
+	const fk = ui.focusNext;
+	ui.focusNext = null;
+	let target = null;
+	if (fk === "pop-first") target = popLayer.querySelector("input, select, button:not(:disabled), a[href], [tabindex='0']");
+	else if (fk === "drawer-close") target = drawer.querySelector("[data-fk='drawer-close']");
+	else if (fk) target = document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+	if (target && !target.disabled) {
+		target.focus({preventScroll: true});
+		if (target.matches("input:not([type='file'])")) target.select?.();
+		const fl = app.querySelector(".flow");
+		const under = fl && getComputedStyle(fl).position === "sticky" ? fl.getBoundingClientRect().bottom + 12 : 0;
+		const spotEl = target.closest(".spot");
+		const behavior = reduceMotion ? "auto" : "smooth";
+		if (target.closest(".drawer, .popover")) {
+			target.scrollIntoView?.({block: "nearest", behavior});
+		} else if (spotEl) {
+			/* Keep the whole spotlight (incl. its roll strip) just below the sticky flow bar. */
+			const sr = spotEl.getBoundingClientRect();
+			if (sr.top < under || sr.top > innerHeight * 0.45) scrollBy({top: sr.top - under, behavior});
+		} else if (rc && rc.contains(target)) {
+			/* Inside the Risk column: nudge only that column, and only as far as needed, so the big Risk number stays in view. */
+			const cr = rc.getBoundingClientRect(); const r = target.getBoundingClientRect();
+			if (r.bottom > cr.bottom) rc.scrollBy({top: r.bottom - cr.bottom + 12, behavior});
+			else if (r.top < cr.top) rc.scrollBy({top: r.top - cr.top - 12, behavior});
+		} else {
+			const r = target.getBoundingClientRect();
+			if (r.top < under || r.bottom > innerHeight) scrollBy({top: r.top - (under + innerHeight) / 2 + r.height / 2, behavior});
+		}
+	} else if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
+		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`);
+		if (el && !el.disabled) {
+			el.focus({preventScroll: true});
+			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && el.type !== "number") el.value = focus.value;
+		}
+	}
+
+	/* token FLIP: tokens that changed station glide into place */
+	const now = new Map();
+	app.querySelectorAll(".board [data-tok]").forEach(el => {
+		const [pid, k] = el.dataset.tok.split(":");
+		now.set(el.dataset.tok, e.slots(bi, pid)[+k]?.activity || "idle");
+	});
+	if (!reduceMotion && bi0 === bi && ui.placementsBi === bi) {
+		app.querySelectorAll(".board [data-tok]").forEach(el => {
+			const tok = el.dataset.tok;
+			const before = ui.placements.get(tok);
+			if (before == null || before === now.get(tok)) return;
+			const o = oldRects.get(tok);
+			if (!o) return;
+			const n = el.getBoundingClientRect();
+			const dx = o.left - n.left; const dy = o.top - n.top;
+			if (Math.abs(dx) + Math.abs(dy) < 2) return;
+			el.animate([{transform: `translate(${dx}px, ${dy}px) scale(1.04)`}, {transform: "none"}], {duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)"});
+		});
+	}
+	ui.placements = now; ui.placementsBi = bi;
+
+	/* Risk number tick */
+	const numEl = app.querySelector(".risk__num");
+	const t = riskTarget();
+	if (numEl) {
+		const to = +numEl.dataset.risk;
+		const from = ui.riskShown;
+		if (from != null && ui.riskShownT === t && from !== to && !reduceMotion) {
+			numEl.classList.add(to > from ? "is-up" : "is-down");
+			const t0 = performance.now();
+			numEl.textContent = fmt(from);
+			const step = (tt) => {
+				const p = Math.min(1, (tt - t0) / 260);
+				numEl.textContent = fmt(Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))));
+				if (p < 1) requestAnimationFrame(step);
+				else setTimeout(() => numEl.classList.remove("is-up", "is-down"), 600);
+			};
+			requestAnimationFrame(step);
+		}
+		ui.riskShown = to; ui.riskShownT = t;
+	}
+	/* marker + ghost slide from their previous position */
+	app.querySelectorAll("[data-anim]").forEach(el => {
+		const k = el.dataset.anim;
+		const left = +el.dataset.left; const width = el.dataset.width != null ? +el.dataset.width : null;
+		const prev = ui.animPrev[k];
+		if (prev && !reduceMotion) {
+			el.style.left = `${prev.left}%`;
+			if (width != null) el.style.width = `${prev.width}%`;
+			void el.offsetWidth;
+		}
+		el.style.left = `${left}%`;
+		if (width != null) el.style.width = `${width}%`;
+		ui.animPrev[k] = {left, width};
+	});
+	ui.justResolved.clear();
+	ui.lastBi = bi;
+}
+
+/* ================================ KEYBOARD ================================ */
+/* Popovers are small non-modal dialogs: Tab cycles inside them; Esc (or a click outside) returns to the opener. */
+function trapPopTab (ev) {
+	const pop = popLayer.querySelector(".popover");
+	if (!pop || !pop.contains(ev.target)) return false;
+	const items = [...pop.querySelectorAll("button:not(:disabled), input:not([type='file']), select, textarea, a[href], [tabindex='0'], input[type='file']")]
+		.filter(el => (el.tabIndex >= 0 && el.offsetParent !== null) || el.matches("input[type='file']"));
+	if (!items.length) return false;
+	const at = items.indexOf(ev.target);
+	const next = ev.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1);
+	ev.preventDefault();
+	items[next].focus();
+	return true;
+}
+
+function onKeyDown (ev) {
+	if (ev.defaultPrevented) return;
+	const tgt = ev.target;
+	const typing = !!tgt.matches?.("input:not([type='file']), textarea, select, [contenteditable]");
+	if (ev.key === "Tab" && ui.pop && trapPopTab(ev)) return;
+	if (ev.key === "Escape") {
+		if (ui.pop) { closePop(); ev.preventDefault(); return; }
+		if (ui.drawer) { closeDrawer(); ev.preventDefault(); return; }
+		if (ui.sel) { ui.sel = null; schedule(); return; }
+		if (ui.spot) { ev.preventDefault(); closeSpot(); return; }
+		if (typing) tgt.blur();
+		return;
+	}
+	if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z") {
+		if (typing) return;
+		ev.preventDefault(); doUndo(); return;
+	}
+	if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+	if (ev.key === "?") { ev.preventDefault(); if (ui.drawer === "help") closeDrawer(); else openDrawer("help"); return; }
+	if (ui.drawer || ui.pop) return;
+	if (ev.shiftKey) return; /* Shift+letters belong to the browser and the site, not to the tracker */
+	if (!rootEl()?.contains(tgt) && tgt !== document.body) return;
+	const k = ev.key.toLowerCase();
+	const onBtn = !!tgt.closest?.("button, a, [role='radio']");
+	if (ui.spot) {
+		if (ev.key === " " && !onBtn) { ev.preventDefault(); if (ui.flash) advanceSpot(ui.flash.key); else if (!callModel(ui.spot)?.done || ui.editing) autoCall(ui.spot); return; }
+		if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); stepSpot(ev.key === "ArrowLeft" ? -1 : 1); return; }
+		if (/^[0-9-]$/.test(ev.key) && !ui.sel) {
+			const m = callModel(ui.spot);
+			ev.preventDefault();
+			if (ui.flash && !ui.flash.hold && peekNext(ui.flash.key)) advanceSpot(ui.flash.key);
+			else if (m?.done && !ui.editing) changeCall(ui.spot);
+			let inp = document.querySelector("[data-fk='spot-input']");
+			if (!inp || !inp.isConnected || ui.focusNext) { ui.focusNext = "spot-input"; render(); inp = document.querySelector("[data-fk='spot-input']"); }
+			if (inp) { inp.focus(); inp.value = ev.key; }
+			return;
+		}
+	}
+	if (k === "r") { ev.preventDefault(); doRiskRoll(); } else if (k === "n") { ev.preventDefault(); doNext(); } else if (k === "c") { ev.preventDefault(); carry(); } else if (k === "z") { ev.preventDefault(); doUndo(); } else if (/^[1-9]$/.test(ev.key)) {
+		const bi = boardIdx();
+		const id = stationIds(bi)[+ev.key - 1];
+		if (!id || !editable(bi)) return;
+		ev.preventDefault();
+		if (!ui.sel) { toast("Select a hero token first: click it, or press N."); return; }
+		place(bi, ui.sel.pid, ui.sel.k, id);
+	}
+}
+
+/* ================================ INIT ================================ */
+/** Build the drawer and popover layer, wire global listeners and draw the first frame. Call once, after the engine is set. */
+export function initChrome () {
+	const root = rootEl();
+	scrim = h("div", {class: "drawer-scrim", onclick: closeDrawer});
+	drawer = h("aside", {class: "drawer", role: "dialog", "aria-modal": "false", "aria-labelledby": "drawer-h"});
+	drawer.inert = true;
+	popLayer = h("div", {class: "poplayer"});
+	root.append(scrim, drawer, popLayer);
+	hooks.render = render;
+
+	document.addEventListener("pointerdown", (ev) => {
+		if (!ui.pop) return;
+		if (ev.target.closest(".popover")) return;
+		const anchor = appEl().querySelector(`[data-fk="${CSS.escape(ui.pop.anchor)}"]`);
+		if (anchor && anchor.contains(ev.target)) return;
+		ui.pop = null; schedule();
+	});
+	addEventListener("resize", () => { syncFlowH(); if (ui.pop) schedule(); });
+	document.addEventListener("keydown", onKeyDown);
+
+	let seen = true;
+	try { seen = !!localStorage.getItem(HELP_SEEN_KEY); } catch { /* storage blocked: don't nag */ }
+	if (!seen) openDrawer("help", "help-btn");
+	render();
+	setInterval(() => { if (!ui.pop && !ui.spot && !ui.drawer && !document.activeElement?.matches?.("input, textarea, select")) schedule(); }, 60000);
+}
+
+export {R};

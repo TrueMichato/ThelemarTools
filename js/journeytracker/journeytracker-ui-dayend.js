@@ -1,0 +1,68 @@
+// Journey Tracker page — Day's end: how the day went, encounters still flagged, supplies, tomorrow's weather, the note.
+import {h} from "./journeytracker-ui-dom.js";
+import {PACE} from "./journeytracker-engine.js";
+import {e, ui, schedule, fmt, condText, setBeat, startNewDay, wx, pl, resolveEnc, editable} from "./journeytracker-ui-core.js";
+import {riskChip} from "./journeytracker-ui-board.js";
+
+/* An Intense roll never blocks the day; anything not marked resolved is listed here so it isn't forgotten. */
+function unresolvedBlock (list) {
+	if (!list.length) return null;
+	return h("div", {class: "sheet__flagged", role: "status"},
+		h("h3", {class: "sheet__bh"}, h("span", {"aria-hidden": "true"}, "⚡ "), list.length === 1 ? "Encounter left flagged" : `${list.length} encounters left flagged`),
+		h("ul", {class: "sheet__list"}, list.map(u => h("li", {},
+			h("span", {class: "sheet__name"}, u.where),
+			h("span", {class: "muted"}, [`Intense ${u.total}`, u.watchLabel ? `watch ${u.watch + 1} (${u.watchLabel})` : null, u.pid ? `${pl(u.pid).short} on watch` : null].filter(Boolean).join(" · ")),
+			editable(u.index) ? h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, onclick: () => resolveEnc(u.index)}, "Mark resolved") : h("span", {class: "chip tone-warning"}, "flagged")))),
+		h("p", {class: "muted"}, "You can still start the next day — the timeline keeps the flag."));
+}
+
+/* Used, foraged — and "short N" when the party needed more than it had (0 → 0 is not "−4 used"). */
+function supplyDelta (it) {
+	const have = it.count + it.gained; const short = Math.max(0, it.used - have);
+	const parts = [it.used - short ? `−${it.used - short} used` : null, it.gained ? `+${it.gained} foraged` : null].filter(Boolean);
+	return h("span", {class: "muted num"}, parts.join(" · ") || (short ? null : "no change"),
+		short ? h("span", {class: "sheet__short"}, `${parts.length ? " · " : ""}short ${short}`) : null);
+}
+
+export function renderDayEnd () {
+	const sum = e.daySummary();
+	const w = wx(sum.nextWeather);
+	const fs = e.fireState();
+	const ev = e.nightEvent();
+	const where = [e.s.dateLabel && e.s.dateLabel !== `Day ${sum.day}` ? e.s.dateLabel : null, e.s.area.name || null].filter(Boolean).join(" · ");
+	return h("section", {class: "sheet card", "aria-labelledby": "sheet-h"},
+		h("div", {class: "sheet__head"},
+			h("h2", {id: "sheet-h", class: "sheet__h"}, `Day ${sum.day} is done`),
+			h("p", {class: "muted"}, `${where ? `${where}. ` : ""}Check the day, add a note, then start Day ${sum.day + 1}.`)),
+		unresolvedBlock(sum.unresolvedEncounters),
+		h("div", {class: "sheet__grid"},
+			h("div", {class: "sheet__block"},
+				h("h3", {class: "sheet__bh"}, "How the day went"),
+				h("ul", {class: "sheet__list"},
+					sum.segments.map(sg => sg.dropped ? h("li", {class: "is-dropped"}, h("span", {class: "sheet__name"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "Lost to rest stops"), h("span"))
+						: sg.kind === "rest" ? h("li", {}, h("span", {class: "sheet__name"}, "⛺ Rest stop"), h("span", {class: "muted"}, "camp-style jobs"), h("span", {class: "muted"}, "Risk carried on"))
+							: h("li", {}, h("span", {class: "sheet__name"}, sg.name), h("span", {class: "muted"}, condText(sg.cond)), sg.risk ? riskChip(sg.risk) : h("span", {class: "muted"}, "No Risk roll"))),
+					h("li", {}, h("span", {class: "sheet__name"}, "Camp"), h("span", {class: "muted"}, fs.text), sum.camp ? riskChip(sum.camp) : h("span", {class: "muted"}, "No Risk roll"))),
+				ev ? h("p", {class: "sheet__ev"}, h("span", {"aria-hidden": "true"}, "⚡ "), `Night: watch ${ev.rolledShift} of ${ev.die}. ${ev.text}`) : null,
+				h("p", {class: "sheet__facts"},
+					h("span", {}, "Encounters: ", h("strong", {class: "num"}, sum.encounters)),
+					h("span", {}, "Risk at day's end: ", h("strong", {class: "num"}, fmt(sum.rmEnd)), " → resets to 0"))),
+			h("div", {class: "sheet__block"},
+				h("h3", {class: "sheet__bh"}, "Supplies"),
+				h("ul", {class: "sheet__list"}, sum.supplies.map(it => h("li", {},
+					h("span", {class: "sheet__name"}, it.name),
+					h("span", {class: "num"}, `${it.count} → `, h("strong", {}, it.after), it.unit ? ` ${it.unit}` : ""),
+					supplyDelta(it)))),
+				h("h3", {class: "sheet__bh"}, `Weather for Day ${sum.day + 1}`),
+				h("div", {class: "sheet__wx"},
+					h("span", {class: "sheet__wxname"}, `${w.icon} ${w.label}`),
+					h("button", {class: "btn btn--sm", "data-fk": "reroll-wx", onclick: () => { e.rerollPreviewWeather(); schedule(); }}, "🎲 Reroll")),
+				h("p", {class: "muted sheet__wxfx"}, [w.dcMod ? `DCs ${w.dcMod > 0 ? "+" : "\u2212"}${Math.abs(w.dcMod)}` : "No DC change", w.paceRestrict ? `forces ${PACE[w.paceRestrict]?.label || w.paceRestrict} pace` : null, ...(w.effects || [])].filter(Boolean).join(" · "))),
+			h("div", {class: "sheet__block sheet__block--wide"},
+				h("label", {class: "sheet__bh", for: "day-note"}, "Note for the timeline"),
+				h("textarea", {class: "input sheet__note", id: "day-note", "data-fk": "day-note", rows: "3", placeholder: "What happened today? (optional)", oninput: (ev2) => { ui.note = ev2.target.value; }}, ui.note))),
+		h("div", {class: "sheet__actions"},
+			h("button", {class: "btn btn--primary btn--lg", "data-fk": "start-day", onclick: startNewDay}, `Start Day ${sum.day + 1}`),
+			h("button", {class: "btn btn--ghost", "data-fk": "back-camp", onclick: () => { setBeat("camp", "risk"); ui.focusNext = "next-btn"; }}, "Back to the Night Risk"),
+			h("span", {class: "muted"}, `Day ${sum.day + 1} opens at Dawn: pace, weather, rest stops and supplies first.`)));
+}

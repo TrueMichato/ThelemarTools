@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+
+{{> "head" }}
+
+<body>
+
+{{> "overlayNoise" }}
+
+<a class="jt-skip" href="#jt-app">Skip to the journey</a>
+
+<div class="viewport-wrapper">
+	{{> "adLeaderboard" }}
+	{{> "navbar" }}
+
+	<div id="jt-root" hidden>
+		<main id="jt-app" tabindex="-1" aria-label="Journey Tracker">
+			<p class="muted" role="status">Loading the journey…</p>
+		</main>
+	</div>
+</div>
+
+{{> "adFooter" }}
+{{> "scripts" }}
+
+</body>
+</html>
