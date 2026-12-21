@@ -224,18 +224,19 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 		/* Only `min` decides a range. The old Intense max (12) was a display cap; keep the engine's open end. */
 		if (min != null) area.riskRanges[k] = {min, max: k === "intense" ? area.riskRanges[k].max : max ?? area.riskRanges[k].max};
 	}
-	area.weatherTablePreset = _matchWeatherTable(oArea.weatherTable, unmap);
 
 	/* --- weather + pace --- */
 	const oWeather = asObj(old.weather);
-	const customTypes = asArr(oWeather.customTypes).filter(isObj);
-	const customLabel = (key) => customTypes.find(ct => ct.key === key)?.label || key;
-	const usedCustom = new Set();
+	const customWeather = _migrateCustomWeather(oWeather.customTypes, notes);
+	const customKey = new Map(customWeather.map(w => [w.oldKey, w.def.key]));
+	const missingCustom = new Set();
 	const toWeather = (key) => {
 		if (typeof key === "string" && R.WEATHER_PRESETS[key]) return key;
-		if (key) usedCustom.add(key);
+		if (customKey.has(key)) return customKey.get(key);
+		if (key) missingCustom.add(key);
 		return "clear";
 	};
+	Object.assign(area, _migrateWeatherTable(oArea.weatherTable, customKey, unmap));
 	const segWeatherRaw = (i) => (oWeather.perSegment && asArr(oWeather.segmentWeather)[i]) || oWeather.current || "clear";
 	const pace = ["slow", "normal", "fast"].includes(old.travelPace) ? old.travelPace : "normal";
 
@@ -245,6 +246,7 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	const name = journeyName || (area.name.trim() ? `${area.name.trim()} journey` : "Imported journey");
 
 	const state = createJourneyState({journeyName: name, startDate: asStr(oTimeline.startDate), area});
+	state.customWeather = customWeather.map(w => w.def);
 	state.pace = pace;
 	state.weather = toWeather(oWeather.current);
 
@@ -410,10 +412,17 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 		});
 		if (state.phase === "journey") state.weather = toWeather(segWeatherRaw(state.cursor));
 	}
-	if (oWeather.perSegment) {
-		const later = state.phase === "dawn" ? 0 : state.phase === "camp" ? state.segments.length : state.cursor + 1;
-		const planned = asArr(oWeather.segmentWeather).slice(later, state.segments.length).filter(Boolean);
-		if (planned.length) unmap("perSegmentWeather", "Weather planned for later segments", "The new tracker sets weather as the day goes; finished segments keep theirs.");
+	/* Per-segment weather: the segment about to run takes it as today's weather; later ones get it as planned weather, which the engine applies when each starts. */
+	if (oWeather.perSegment && state.phase !== "camp") {
+		if (state.phase === "dawn") state.weather = toWeather(segWeatherRaw(0));
+		let prev = state.weather;
+		let planned = 0;
+		for (let i = state.phase === "dawn" ? 1 : state.cursor + 1; i < state.segments.length; i++) {
+			const w = toWeather(segWeatherRaw(i));
+			if (w !== prev) { state.segments[i].plannedWeather = w; planned++; }
+			prev = w;
+		}
+		if (planned) notes.push(`Weather planned for ${planned} later segment${planned > 1 ? "s" : ""} was kept; it changes when that segment starts.`);
 	}
 
 	/* --- supplies --- */
@@ -458,16 +467,10 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 
 	/* --- Risk: carry the old Risk Modifier over exactly --- */
 	const enginePlayers = players.map(p => ({id: p.id, name: p.name, short: p.name, journeyActions: 2, ...(rosterPlayer(p.id) || {})}));
-	const derived = new JourneyEngine({state, players: enginePlayers, now: () => 0}).rmNow();
-	if (oldRm !== derived) {
-		state.rmManual.push({id: "import-dmscreen", at: state.phase === "camp" ? "camp" : `seg:${state.cursor}`, value: oldRm - derived, label: IMPORTED_RISK_LABEL, kind: "manual"});
-	}
+	reconcileImportedRisk(state, oldRm, enginePlayers);
 
 	/* --- notes for everything not carried over --- */
-	for (const key of usedCustom) unmap("customWeatherType", `Custom weather “${customLabel(key)}”`, "Shown as Clear; the new tracker only has the built-in weather.");
-	for (const ct of customTypes) {
-		if (!usedCustom.has(ct.key)) unmap("customWeatherType", `Custom weather “${ct.label || ct.key}”`, "Not imported; the new tracker only has the built-in weather.");
-	}
+	for (const key of missingCustom) unmap("customWeatherType", `Weather “${key}”`, "Shown as Clear; its custom weather type was no longer in the save.");
 	if (unknownActs.size) unmap("unknownActivity", `Unknown activities: ${[...unknownActs].join(", ")}`, "Not imported.");
 	if (rawWithoutBonus) unmap("rawRollWithoutBonus", `${rawWithoutBonus} raw d20 roll${rawWithoutBonus > 1 ? "s" : ""} for Party Tracker heroes`, "Kept as the d20 only; enter the total again (the hero's bonus was not available).");
 	if (damagedBanter) unmap("banterFlag", "Some Banter ticks", "Not imported; an old save bug made them unreadable. Tick Banter again where needed.");
@@ -495,14 +498,143 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	};
 }
 
-function _matchWeatherTable (table, unmap) {
+/**
+ * Old custom weather types (`custom_<uid>`, DC −5..+10, Risk −5..+10, pace null|"slow") → engine
+ * `customWeather` entries (`custom-<uid>`, DC −10..+10, Risk −5..+5). Returns `[{oldKey, def}]`.
+ */
+function _migrateCustomWeather (types, notes) {
+	const out = [];
+	const used = new Set();
+	const clamped = [];
+	let withRisk = 0;
+	for (const ct of asArr(types).filter(isObj)) {
+		const oldKey = asStr(ct.key);
+		if (!oldKey || R.WEATHER_PRESETS[oldKey] || out.some(w => w.oldKey === oldKey)) continue;
+		const label = asStr(ct.label).trim() || "Custom weather";
+		const base = `custom-${oldKey.replace(/^custom[_-]?/, "").replace(/[^\w-]+/g, "-") || "weather"}`;
+		let key = base;
+		for (let n = 2; used.has(key); n++) key = `${base}-${n}`;
+		used.add(key);
+		const dc = asInt(ct.dcMod) ?? 0;
+		const rm = asInt(ct.rmMod) ?? 0;
+		const def = {
+			key,
+			label,
+			icon: asStr(ct.icon).trim() || "\u2753",
+			dcMod: Math.max(-10, Math.min(10, dc)),
+			rmMod: Math.max(-5, Math.min(5, rm)),
+			paceRestrict: ["slow", "normal", "fast"].includes(ct.paceRestrict) ? ct.paceRestrict : null,
+			effects: asArr(ct.effects).map(x => asStr(x).trim()).filter(Boolean),
+			custom: true,
+		};
+		if (def.dcMod !== dc || def.rmMod !== rm) clamped.push(label);
+		if (def.rmMod) withRisk++;
+		out.push({oldKey, def});
+	}
+	if (out.length) notes.push(`Custom weather kept: ${out.map(w => w.def.label).join(", ")}.`);
+	if (clamped.length) notes.push(`Weather modifiers were capped to the new limits (DC ±10, Risk ±5) for ${clamped.join(", ")}.`);
+	if (withRisk) notes.push("The new tracker shows a weather's Risk change but does not add it on its own; add it to the Risk ledger when it applies.");
+	return out;
+}
+
+/**
+ * The old area weather table → `{weatherTablePreset}` when it equals a preset, else the closest preset
+ * plus the table itself as `weatherTable` (custom keys remapped, weights clamped to 0..99).
+ */
+function _migrateWeatherTable (table, customKey, unmap) {
 	const rows = asArr(table).filter(r => isObj(r) && r.weatherKey);
-	if (!rows.length) return "temperate";
+	if (!rows.length) return {weatherTablePreset: "temperate"};
 	const sig = (t) => t.map(r => `${r.weatherKey}:${r.weight}`).sort().join("|");
 	const s = sig(rows);
-	for (const [key, preset] of Object.entries(R.WEATHER_TABLE_PRESETS)) if (sig(preset.table) === s) return key;
-	unmap("customWeatherTable", "The area's custom weather table", "Replaced by the Temperate table; pick the closest preset in the area settings.");
-	return "temperate";
+	for (const [key, preset] of Object.entries(R.WEATHER_TABLE_PRESETS)) if (sig(preset.table) === s) return {weatherTablePreset: key};
+
+	const own = [];
+	let dropped = 0;
+	for (const r of rows) {
+		const k = R.WEATHER_PRESETS[r.weatherKey] ? r.weatherKey : customKey.get(r.weatherKey);
+		if (!k) { dropped++; continue; }
+		if (own.some(x => x.weatherKey === k)) continue;
+		own.push({weatherKey: k, weight: Math.max(0, Math.min(99, asInt(r.weight) ?? 0))});
+	}
+	if (dropped) unmap("customWeatherTable", `${dropped} row${dropped > 1 ? "s" : ""} of the area's weather table`, "Dropped; their custom weather type was no longer in the save.");
+	/* Closest preset (shared share of weight), so "pick a preset" in Setup starts somewhere sensible. */
+	const share = (t) => { const sum = t.reduce((a, r) => a + Math.max(0, r.weight), 0) || 1; return new Map(t.map(r => [r.weatherKey, Math.max(0, r.weight) / sum])); };
+	const mine = share(own);
+	let best = "temperate";
+	let bestScore = -1;
+	for (const [key, preset] of Object.entries(R.WEATHER_TABLE_PRESETS)) {
+		const theirs = share(preset.table);
+		const score = [...mine].reduce((a, [k, v]) => a + Math.min(v, theirs.get(k) || 0), 0);
+		if (score > bestScore) { best = key; bestScore = score; }
+	}
+	return own.length ? {weatherTablePreset: best, weatherTable: own} : {weatherTablePreset: best};
+}
+
+/**
+ * Make the imported journey's Risk read exactly `riskModifier` with these players: the engine derives
+ * Risk from the rolls, and one ledger entry ({@link IMPORTED_RISK_LABEL}) holds the rest. Call it again
+ * whenever the players the page will use differ from those given to {@link migrateJourney}.
+ * Mutates and returns `state`.
+ *
+ * @param {object} state Engine v1 state from {@link migrateJourney}.
+ * @param {number} riskModifier The old panel's Risk Modifier (`MigratedJourney.riskModifier`).
+ * @param {object[]} players Engine players ({@link JourneyPlayer}).
+ */
+export function reconcileImportedRisk (state, riskModifier, players) {
+	state.rmManual = asArr(state.rmManual).filter(r => r?.id !== "import-dmscreen");
+	const derived = new JourneyEngine({state, players: asArr(players), now: () => 0}).rmNow();
+	if ((riskModifier || 0) !== derived) {
+		state.rmManual.push({id: "import-dmscreen", at: state.phase === "camp" ? "camp" : `seg:${state.cursor}`, value: (riskModifier || 0) - derived, label: IMPORTED_RISK_LABEL, kind: "manual"});
+	}
+	return state;
+}
+
+/* ---------- Players ---------- */
+
+const PID_KEYED = (s) => [...asArr(s.segments).flatMap(seg => [seg.slots, seg.banter, seg.stealth?.rolls]), s.camp?.slots, s.camp?.guardRolls].filter(isObj);
+
+/**
+ * Bring an imported journey's heroes into the page's manual party (used when no Party Tracker party is
+ * linked). Each old hero is matched to a manual hero by id, then by name (case-insensitive); a name
+ * match renames the hero's assignments in the state to the manual hero's id. Heroes with no match are
+ * added. The untouched default party ("Hero 1".."Hero 4") is replaced rather than added to.
+ * Pure: returns copies.
+ *
+ * @param {object} state Engine v1 state from {@link migrateJourney}.
+ * @param {MigratedPlayer[]} oldPlayers The old roster (`MigratedJourney.players`).
+ * @param {object[]} manualParty The page's manual records ({id, name, level, journeyActions, skillBonuses}).
+ * @param {{isDefault?: boolean}} [opts] `isDefault`: the manual party is still the untouched default.
+ * @returns {{state: object, manual: object[], added: string[]}} `added`: names of heroes newly added.
+ */
+export function adoptManualPlayers (state, oldPlayers, manualParty, {isDefault = false} = {}) {
+	const s = clone(state);
+	const manual = isDefault ? [] : asArr(manualParty).filter(isObj).map(r => ({...r}));
+	const added = [];
+	const rename = new Map();
+	for (const op of asArr(oldPlayers).filter(isObj)) {
+		const id = asStr(op.id);
+		const name = asStr(op.name).trim() || "Hero";
+		if (!id) continue;
+		if (manual.some(r => `${r.id}` === id)) continue;
+		const byName = manual.find(r => asStr(r.name).trim().toLowerCase() === name.toLowerCase());
+		if (byName) { rename.set(id, `${byName.id}`); continue; }
+		manual.push({id, name, level: 1, journeyActions: 1, skillBonuses: {}});
+		added.push(name);
+	}
+	if (rename.size) {
+		for (const obj of PID_KEYED(s)) {
+			for (const [from, to] of rename) {
+				if (!(from in obj)) continue;
+				if (!(to in obj)) obj[to] = obj[from];
+				delete obj[from];
+			}
+		}
+		if (s.camp) {
+			s.camp.guards = [...new Set(asArr(s.camp.guards).map(g => rename.get(g) || g))];
+			if (s.camp.fire?.by && rename.has(s.camp.fire.by)) s.camp.fire.by = rename.get(s.camp.fire.by);
+		}
+	}
+	return {state: s, manual, added};
 }
 
 /** Old supplies (`dailyBurn` per day, party-size sync for default Rations/Water) → engine items. */

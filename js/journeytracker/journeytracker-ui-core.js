@@ -81,6 +81,7 @@ export const ui = {
 	wxDraft: null,
 	wxErr: null,
 	skillsOpen: null,
+	importReport: null,
 };
 
 /* ---------- small helpers ---------- */
@@ -948,7 +949,8 @@ export function resetUi () {
 		riskShown: null,
 		animPrev: {},
 		editing: null,
-		dayendBoard: false});
+		dayendBoard: false,
+		importReport: null});
 	ui.why.clear();
 }
 

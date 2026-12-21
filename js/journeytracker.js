@@ -4,11 +4,15 @@
 //   - the colour theme goes on #jt-root before the page is shown, so it never paints in the default first;
 //   - every journey is one engine saved through StorageUtil (IndexedDB via localforage, as the Encounter Workspace and
 //     the DM Screen do) — journeys can be large, and localStorage is shared with the rest of the site's 5 MB budget;
-//   - the party comes from the Party Tracker's roster, or the manual party when there is none (journeytracker-party.js).
-import {JourneyEngine, DEFAULT_STORAGE_KEY, STATE_VERSION} from "./journeytracker/journeytracker-engine.js";
+//   - the party comes from the Party Tracker's roster, or the manual party when there is none (journeytracker-party.js);
+//   - journeys from the DM Screen's old Journey Tracker panel are offered once, and on demand from the journey switcher
+//     (journeytracker-migrate.js converts them; the DM Screen save is only ever read).
+import {JourneyEngine, DEFAULT_STORAGE_KEY, STATE_VERSION, createJourneyState} from "./journeytracker/journeytracker-engine.js";
 import {setEngine, party, hooks, schedule, toast, themeModel, themeRoot, e as liveEngine} from "./journeytracker/journeytracker-ui-core.js";
 import {initChrome, downloadText} from "./journeytracker/journeytracker-ui-render.js";
-import {createPartyAdapter} from "./journeytracker/journeytracker-party.js";
+import {createPartyAdapter, mapManual, defaultManualParty} from "./journeytracker/journeytracker-party.js";
+import {extractDmScreenJourneys, planImport, reconcileImportedRisk, adoptManualPlayers} from "./journeytracker/journeytracker-migrate.js";
+import {pPickImports, setImportReport} from "./journeytracker/journeytracker-ui-import.js";
 
 const root = themeRoot();
 themeModel.apply(root, themeModel.getStored());
@@ -30,6 +34,34 @@ export const normaliseIndex = (raw) => {
 };
 
 const getErrorMessage = (err) => err?.message || String(err);
+
+/* ---------- Bringing journeys over from the DM Screen ---------- */
+
+/** `{offered, imported: {[sourcePath]: journeyId}}`: whether the one-time offer was made, and what came from where. */
+export const DM_IMPORT_KEY = `${DEFAULT_STORAGE_KEY}.dmImport`;
+export const DMSCREEN_STORAGE_KEY = "DMSCREEN_STORAGE";
+
+export const normaliseImportRecord = (raw) => ({
+	offered: raw?.offered === true,
+	imported: raw?.imported && typeof raw.imported === "object" && !Array.isArray(raw.imported)
+		? Object.fromEntries(Object.entries(raw.imported).filter(([, id]) => typeof id === "string"))
+		: {},
+});
+
+/** Journeys in the save that are not already here: a source whose imported journey still exists is skipped. */
+export const freshRefs = (refs, record, ids) => refs.filter(r => !ids.some(j => j.id === record.imported[r.sourcePath]));
+
+/** A journey nobody has touched yet (no name, day 1 dawn, default area and party-free state) can take an import's place. */
+export const isPristine = (state, formatDateFn = formatDate) => {
+	const norm = (st) => {
+		const {party: _p, ...rest} = new JourneyEngine({state: st, formatDate: formatDateFn}).s;
+		return JSON.stringify(rest);
+	};
+	return norm(state) === norm(createJourneyState());
+};
+
+const sameManual = (a, b) => JSON.stringify(a.map(r => ({id: r.id, name: r.name, level: r.level, journeyActions: r.journeyActions, skillBonuses: r.skillBonuses || {}}))) ===
+	JSON.stringify(b.map(r => ({id: r.id, name: r.name, level: r.level, journeyActions: r.journeyActions, skillBonuses: r.skillBonuses || {}})));
 
 async function pBoot () {
 	const store = globalThis.StorageUtil;
@@ -110,9 +142,111 @@ async function pBoot () {
 		},
 	};
 
+	/* ---- DM Screen import ---- */
+	let importBusy = false;
+	const pReadImportRecord = async () => {
+		try { return normaliseImportRecord(await store.pGet(DM_IMPORT_KEY)); } catch { return normaliseImportRecord(null); }
+	};
+
+	/**
+	 * Fit one converted journey to this page's party, then save it as a journey of its own (or in place of the
+	 * untouched current one). Returns the journey id and report lines.
+	 */
+	const pAddImported = async (item, {reuseId}) => {
+		const {journey} = item;
+		let state = journey.state;
+		const notes = [];
+		if (party.status().source === "roster") {
+			const roster = liveEngine.players;
+			reconcileImportedRisk(state, journey.riskModifier, roster);
+			const missing = journey.players.filter(p => !roster.some(r => r.id === p.id)).map(p => p.name);
+			if (missing.length) notes.push(`Not in the Party Tracker's party: ${missing.join(", ")}. Their assignments are kept but hidden until they're back.`);
+		} else {
+			const current = party.manualList();
+			const adopted = adoptManualPlayers(state, journey.players, current, {isDefault: sameManual(current, defaultManualParty())});
+			state = adopted.state;
+			if (adopted.added.length || !sameManual(current, adopted.manual)) party.setManual(adopted.manual);
+			reconcileImportedRisk(state, journey.riskModifier, adopted.manual.map(mapManual));
+			if (adopted.added.length) notes.push(`Added to the manual party: ${adopted.added.join(", ")}.`);
+		}
+		/* The untouched journey on screen is replaced through its live engine, so nothing it saves later (a party
+		   change, say) can write the blank journey back over the import. */
+		if (reuseId) {
+			liveEngine.load(state);
+			return {id: reuseId, notes};
+		}
+		const id = `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+		index.ids.push({id, name: state.journeyName || ""});
+		await store.pSet(journeyKey(id), state);
+		return {id, notes};
+	};
+
+	/**
+	 * Read the DM Screen save (never write it) and bring its old Journey Tracker journeys over.
+	 * `auto`: the one-time offer on load — quiet when there is nothing to bring.
+	 */
+	const pImportDmScreen = async ({auto = false} = {}) => {
+		if (importBusy) return;
+		importBusy = true;
+		try {
+			const record = await pReadImportRecord();
+			let save;
+			try {
+				save = await store.pGet(globalThis.VeCt?.STORAGE_DMSCREEN || DMSCREEN_STORAGE_KEY);
+			} catch (err) {
+				if (!auto) toast(`Couldn't read the DM Screen save (${getErrorMessage(err)}).`);
+				return;
+			}
+			const all = extractDmScreenJourneys(save);
+			const refs = freshRefs(all, record, index.ids);
+			const players = party.status().source === "roster" ? liveEngine.players : null;
+			const plan = planImport(refs, players ? {players} : {});
+			const markOffered = () => store.pSet(DM_IMPORT_KEY, {...record, offered: true}).catch(onStorageError);
+
+			if (plan.mode === "none") {
+				await markOffered();
+				if (!auto) toast(all.length > refs.length ? "Everything from the DM Screen is already here." : "There are no Journey Tracker journeys in the DM Screen to import.");
+				return;
+			}
+			let items = plan.items;
+			if (plan.mode === "picker") {
+				const chosen = await pPickImports(items);
+				/* Asking counts as offering: "Not now" is an answer, and the switcher can bring them later. */
+				if (!chosen) { await markOffered(); return; }
+				items = items.filter(it => chosen.includes(it.sourcePath));
+				if (!items.length) { await markOffered(); return; }
+			}
+
+			let reuseId = isPristine(liveEngine.s) ? index.current : null;
+			const done = [];
+			for (const item of items) {
+				const {id, notes} = await pAddImported(item, {reuseId});
+				reuseId = null;
+				record.imported[item.sourcePath] = id;
+				done.push({item, id, notes});
+			}
+			record.offered = true;
+			await Promise.all([store.pSet(DM_IMPORT_KEY, record), pSaveIndex()]);
+
+			if (done[0].id !== index.current) await pOpen(done[0].id);
+			const names = done.map(d => d.item.name);
+			setImportReport({
+				names,
+				from: done.map(d => `“${d.item.name}” came from ${d.item.label}${d.item.dayCount > 1 ? ` (Day ${d.item.dayCount})` : ""}.`),
+				notes: [...new Set(done.flatMap(d => [...d.notes, ...d.item.journey.notes]))],
+				unmapped: done.flatMap(d => d.item.journey.unmapped.map(u => (done.length > 1 ? {...u, label: `${d.item.name}: ${u.label}`} : u))),
+			});
+			toast(done.length === 1 ? `Imported “${names[0]}” from the DM Screen.` : `Imported ${done.length} journeys from the DM Screen.`);
+		} finally {
+			importBusy = false;
+		}
+	};
+	hooks.journeys.pImportDmScreen = () => pImportDmScreen();
+
 	await pOpen(index.current);
 	globalThis.styleSwitcher?.addFnOnChangeTheme(schedule);
 	initChrome();
+	if (!(await pReadImportRecord()).offered) await pImportDmScreen({auto: true}).catch(err => setTimeout(() => { throw err; }));
 }
 
 const pWhenLoaded = () => (document.readyState === "complete"
