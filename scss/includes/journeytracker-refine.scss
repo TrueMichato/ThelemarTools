@@ -583,7 +583,6 @@
 		top: calc(100% + 8px);
 		right: 0;
 		width: min(400px, 80vw);
-		display: grid;
 		gap: var(--jt-s-2);
 		padding: var(--jt-s-3) var(--jt-s-4);
 		background: var(--jt-bg-elevated);
@@ -596,20 +595,25 @@
 		text-align: left;
 		white-space: normal;
 		line-height: 1.45;
+		/* Hidden with display:none, not visibility: a closed popover near the bottom of a long board would otherwise
+		   still stretch the page's scroll area into an empty band below the tracker. The fade survives through
+		   @starting-style and a discrete display transition (browsers without them just open instantly). */
+		display: none;
 		opacity: 0;
-		visibility: hidden;
 		transform: translateY(-4px);
-		pointer-events: none;
-		transition: opacity 150ms var(--jt-ease), transform 150ms var(--jt-ease), visibility 0s linear 150ms;
+		transition: opacity 150ms var(--jt-ease), transform 150ms var(--jt-ease), display 150ms allow-discrete;
 	}
 
 	#jt-root .oc:hover .oc__pop,
 	#jt-root .oc:focus-within .oc__pop {
+		display: grid;
 		opacity: 1;
-		visibility: visible;
 		transform: none;
-		pointer-events: auto;
-		transition-delay: 0s;
+
+		@starting-style {
+			opacity: 0;
+			transform: translateY(-4px);
+		}
 	}
 
 	#jt-root .oc.is-left .oc__pop {
@@ -1042,7 +1046,7 @@
 	}
 
 	#jt-root .rplan__seg--camp {
-		background: color-mix(in srgb, #0b1020 45%, var(--jt-bg-base));
+		background: var(--jt-camp-elevated);
 	}
 
 	#jt-root .rplan__seg.is-dropped {

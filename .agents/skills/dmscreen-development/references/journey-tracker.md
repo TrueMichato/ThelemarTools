@@ -1,238 +1,91 @@
 # Journey Tracker Reference
 
-Compressed reference for `JourneyTrackerRoot`, activities, RM system, and state persistence.
+Compressed agent reference for the **standalone Journey Tracker page** (`journeytracker.html`). It is **not** a DM Screen panel any more: the old panel (`PANEL_TYP_JOURNEY_TRACKER` = 23) only renders a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) and keeps its saved state untouched for import.
 
-> **Pure logic lives in `js/dmscreen/dmscreen-journeytracker-consts.js`** (DOM-free
-> constants + functions: `classifyRiskRange`, `classifySingleRoll`,
-> `evaluateGroupCheck`, `rmDeltaForOutcome`, `computeEffectiveDc`,
-> `classifyTrackingDegree`, `computeActivityBonus`, `getActivitySkills`, …).
-> It is unit-tested by `test/jest/DmScreenJourneyTracker.test.js`. Prefer adding
-> new rule logic there (testable) and keep `dmscreen-journeytracker.js` for DOM.
+Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `01-journey-tracker.md` (page & engine), `02-journey-activities.md` (every job), `03-party-integration.md` (roster, manual party, migration). Rules for edits: `.github/instructions/journeytracker.instructions.md`. **If this file and the code disagree, the code wins.**
 
-## Constants
+## Module Map
 
-### Journey Activities (8)
+| File | Role |
+|---|---|
+| `journeytracker.html` | Page shell: `#jt-root` (hidden until the palette is applied) → `#jt-app` |
+| `js/journeytracker.js` | Entry: StorageUtil wiring, journey index/switcher, export/import JSON, DM Screen import (offered once + on demand), party adapter, boot on `load` |
+| `js/journeytracker/journeytracker-engine.js` | `JourneyEngine` — pure state machine: `createJourneyState()`, `normaliseState()`, `_do(label, fn)` undo steps (60 kept), `batch()`, `nextAction()`, Risk ledger (`rmNow`, `rmThrough`), supplies, timeline, `timelineMarkdown()`. Storage, rng, dice, clock injected |
+| `js/journeytracker/journeytracker-rules.js` | Data + pure helpers: `JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, weather presets/tables, pace, tracking, `computeEffectiveDc`, `computeActivityBonus`, `evaluateGroupCheck`, `classifyRiskRange`. **No imports, no site globals** |
+| `js/journeytracker/journeytracker-party.js` | `createPartyAdapter` — the only reader of `partyRoster.v1` / `BroadcastChannel("party-roster")`; `mapRoster`, manual party (`defaultManualParty`: Hero 1–4) |
+| `js/journeytracker/journeytracker-migrate.js` | Pure DM Screen converter: `extractDmScreenJourneys`, `migrateJourney`, `planImport`, `reconcileImportedRisk`, `adoptManualPlayers` |
+| `js/journeytracker/journeytracker-ui-core.js` | `ui` state, every action, `doNext`, `schedule()`, `themeModel`, `HELP_SEEN_KEY`, `PARTY_TRACKER_HREF` |
+| `js/journeytracker/journeytracker-ui-dom.js` | `h(tag, attrs, ...kids)` — the only DOM builder |
+| `js/journeytracker/journeytracker-ui-{render,board,spot,risk,dawn,dayend,setup,look,copy,import}.js` | Views: chrome/drawers/popovers, board & stations, spotlight rolls, Risk column, Dawn plan, Day's end, Setup drawer, Look popover, UI copy, import picker |
+| `js/shared/page-themes.js` + `scss/includes/_page-themes.scss` | 7 shared palettes (default, thelemar, parchment, forest, arcane, forge, contrast) |
+| `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` | Styles → `css/journeytracker.css` |
 
-Activities carry a `skills[]` array (allowed skills; best auto-picked, with a DM
-override dropdown). `skill` is retained as a legacy default. Track sets
-`isTracking: true`.
+## Storage
 
-| ID | Label | Skills | RM: S/CS/F/CF/Always | Notes |
-|----|-------|--------|---------------------|-------|
-| navigate | Navigate | survival | 0/0/0/0/0 | DC ±2 by pace |
-| scout | Scout | perception, survival | −1/−1/0/+1/0 | critSuccessPerPlayer; fast=disadv, slow=adv; +2 DC to Hide Tracks |
-| map | Map | investigation | 0/0/0/0/0 | Not possible at fast pace |
-| forage | Forage | survival, nature | 0/0/0/+1/0 | Not possible at fast, +2 DC HideTracks |
-| hideTracks | Hide Tracks | survival, stealth | −1/−2/0/+1/0 | DC += 2×(scouts+foragers+entertainers) |
-| entertain | Entertain | performance | 0/0/0/+2/+1 | Always +1 RM (noise) |
-| track | Track | survival | 0/0/0/0/0 | `isTracking`; terrain DC + Degrees; Normal=disadv, Fast=impossible |
-| custom | Custom | (none) | 0/0/0/0/0 | Freeform |
+| Key | Backend | Contents |
+|---|---|---|
+| `journeyTracker.v1` | StorageUtil | Main journey state (`v: 1`) |
+| `journeyTracker.v1.<id>` | StorageUtil | Other journeys |
+| `journeyTracker.v1.index` | StorageUtil | `{ids: [{id, name}], current}` |
+| `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` |
+| `journeyTracker.v1.manualParty` | StorageUtil | Manual party records |
+| `partyRoster.v1` | localStorage (read only) | `{v:1, updatedAt, settings, characters}` |
+| `jt-theme`, `jt-help-seen` | localStorage | Palette id; Help seen flag |
 
-### Camp Activities (11)
+New state fields: default in `createJourneyState()` **and** repair in `normaliseState()`; do not bump `STATE_VERSION` (1) without a migration.
 
-| ID | Label | Skills | RM: S/CS/F/CF/Always | Notes |
-|----|-------|--------|---------------------|-------|
-| campfire | Campfire | survival, nature | 0/0/0/+2/0 | Separate Setup toggle, +1 RM while active |
-| forage | Forage | survival, nature | 0/0/0/+1/+1 | Always +1 RM (leaves camp) |
-| cook | Cook | (none) | 0/0/0/0/0 | Requires light, reduces exhaustion |
-| pray | Pray | religion | 0/0/0/0/0 | Components may add RM |
-| tend | Tend | medicine | 0/0/0/0/0 | DM adjudicates |
-| entertain | Entertain | performance | 0/0/0/+2/+1 | Same as journey |
-| scout | Scout | perception, survival | −1/−1/0/+1/0 | +2 DC Hide Camp per scout |
-| research | Research | arcana, nature, religion, investigation | 0/0/0/0/0 | Requires light |
-| hideCamp | Hide Camp | survival, stealth | −1/−2/0/+1/0 | Campfire: +2 DC, per scout/forage: +2 DC |
-| guard | Guard | perception | 0/0/0/+2/0 | Uses dedicated guard slots |
-| custom | Custom | (none) | 0/0/0/0/0 | Freeform |
-
-### Tracking sub-system (Track activity)
-
-Terrain DCs (`TRACKING_TERRAINS`, per-slot `trackTerrain`, default `common`):
-Soft 10 / Common 15 / Hard 20 / Barren 25. Degrees of success by margin
-(`classifyTrackingDegree`): ≥+15 Master · ≥+10 Expert · ≥+5 Solid · ≥0 Success ·
-<0 Lost. `TRACKING_MODIFIERS` are advisory circumstance mods shown in an info
-popover (DM adjudicates — not auto-applied).
-
-### Pace Options
-
-| ID | Navigation DC | Stealth | Scout | Map/Forage |
-|----|--------------|---------|-------|-----------|
-| slow | −2 | Possible (group check) | Advantage | Normal |
-| normal | Base DC | No | Normal | Normal |
-| fast | +2 | No | Disadvantage | Impossible |
-
-### Weather Presets (10 built-in)
-
-| Key | Label | DC Mod | RM Mod | Pace Restrict | Effects |
-|-----|-------|--------|--------|---------------|----------|
-| clear | Clear | 0 | 0 | — | — |
-| overcast | Overcast | 0 | 0 | — | — |
-| rain | Rain | +2 | 0 | — | Disadv Perception (sight), extinguishes flames |
-| heavyRain | Heavy Rain | +3 | +1 | — | Heavily obscured 100ft+, Disadv Perception, −2 Nav |
-| fog | Fog | +2 | 0 | — | Heavily obscured 30ft+, Disadv Scout |
-| snow | Snow | +2 | 0 | Force Slow | Difficult terrain, visible tracks |
-| blizzard | Blizzard | +5 | +2 | Force Slow | Heavily obscured, Extreme Cold, no Forage/Map |
-| extremeHeat | Extreme Heat | +2 | 0 | — | CON save or exhaustion, water doubled |
-| extremeCold | Extreme Cold | +2 | 0 | — | CON save or exhaustion |
-| wind | Strong Wind | +1 | 0 | — | Disadv ranged attacks, Disadv Perception (hearing) |
-
-### Weather Table Presets (6 area types)
-
-Temperate, Desert, Arctic, Tropical, Coastal, Mountain — each defines a weighted distribution of weather types for the 🎲 Roll Weather feature.
-
-### Custom Weather Types
-
-DMs can create custom weather types with: icon, label, dcMod, rmMod, paceRestrict, effects[]. Custom types integrate into all weather selectors and the weather table.
-
-### Tool Proficiency Keywords
+## Day Flow (one Next button — N; Undo Z)
 
 ```
-navigate → ["navigator"], map → ["cartographer"], cook → ["cook"],
-forage → ["herbalism"], tend → ["healer","herbalism"], track → ["navigator"],
-campfire → ["tinker"], research → ["calligrapher","forgery"]
+Dawn (pace, weather, rest stops, supplies, route)
+  → Morning → [rest stop]* → Midday → [rest stop]* → Afternoon      (each: plan → rolls → [stealth] → Risk roll → move on)
+  → Camp (fire-builder, camp jobs, guards) → fire roll → job rolls → Night Risk roll → watches
+  → Day's end (summary, supply depletion, next weather, note) → Start Day N+1 (timeline entry) → Dawn
 ```
 
-Match: case-insensitive `includes()` against `toolProficiencies[]`. Adds prof bonus only if **not** already skill-proficient.
+- **Next on an empty plan only selects the first idle hero's token** ("Pick the first idle hero"). Assign a job by clicking the token, then the station `data-fk="add-<activityId>"` (or number keys 1–9). `C` copies the previous segment's jobs (no rolls).
+- **Rest stops**: camp jobs + Campfire + lookout as ordinary jobs; **no Risk roll** (Risk carries into the next roll); lit fire +1; lookout crit fail adds 0; every 3 rest stops drop the last upcoming travel segment.
+- **Night**: 10 pm–6 am split between guards; if the Night roll isn't Quiet, shift die `1d(max(1, guards))` picks the watch. Guard Perception decides **surprise only** (crit = advantage on initiative, pass = not surprised, fail = surprised, crit fail = asleep/free round; no guards = surprised).
 
-## Activity Slot Shape
+## Risk
 
-```javascript
-{ activity: string, rollResult: string, customName: string,
-  skillChoice: string|null,   // DM skill override (null = auto best skill)
-  trackTerrain: string,       // Track only: terrain DC key (default "common")
-  _rmAlwaysApplied: number, _rmRollApplied: number, _critOverride: string|null }
+- Risk = sum of visible ledger entries (job outcomes, `rmAlways`, stealth group, campfire, DM adjustments, resets). Resets to 0 each new day.
+- **Risk roll = d12 + Risk**. Default ranges: Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+ (editable per area).
+- **Intense = encounter**: resolve → ledger entry "Encounter resolved — Risk reset" (`kind: "reset"`), or step past → stays flagged `unresolved` (Day's end + timeline).
+- **Weather `rmMod` is a suggestion only** ("suggests +N Risk …"); the engine never adds it.
+- Group checks (2+ heroes on one job): all pass = crit success, ≥ ceil(n/2) = success, fewer = fail, all fail = crit fail. Delta applied once, except Scout crit (−1 per scout). Party stealth (slow pace only, base DC): −2 / −1 / 0 / +2.
+
+## Jobs (Risk deltas: crit / success / fail / crit fail / always)
+
+Journey: Navigate 0/0/0/0 (Fast +2 DC, Slow −2) · Scout −1 each/−1/0/+1 · Map 0 (no fast/blizzard) · Forage 0/0/0/+1 (1d4 rations; crit 1d4+PB; no fast/blizzard) · Hide Tracks −2/−1/0/+1 (+2 DC per scout/forager/entertainer) · Entertain 0/0/0/+2, **+1 each always** · Track (terrain DC 10/15/20/25, degrees +0/+5/+10/+15; normal = disadv, fast = impossible; never Risk) · Custom… (no roll).
+
+Camp: Campfire *(setup)* crit fail +2 & no fire, lit +1 · Forage +1 crit fail, **+1 each always** · Cook (no roll; needs a lit fire unless `cookNoFire`) · Pray 0 · Tend 0 · Entertain as journey · Scout as journey (crit → guards advantage) · Research 0 · Hide Camp −2/−1/0/+1 (+2 DC with campfire) · Guard *(setup)* never Risk.
+
+Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.md`.
+
+## Weather & Supplies
+
+- 10 built-in types (Clear, Overcast, Rain, Heavy Rain, Fog, Snow, Blizzard, Extreme Heat, Extreme Cold, Strong Wind) + custom (`custom-<uid>`). They change DC, advantage and pace (Snow/Blizzard force Slow), never Risk. Area tables: Temperate, Desert, Arctic, Tropical, Coastal, Mountain, custom.
+- Supplies (Rations, Water, Torches): with `autoDeplete`, Day's end subtracts `perPerson × party size` (Water ×2 in Extreme Heat) or `flat` (Torches 2); foraged rations are added; never below 0.
+
+## Party
+
+- Roster read only in `journeytracker-party.js`: raw localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback. `settings.enableTgtt` unlocks TGTT skills.
+- **Nothing writes the roster on this branch yet** (DM Screen Party Tracker only fires `partyTrackerUpdate`, which has no listener). Without a roster the page uses a manual party (4 placeholder heroes on first use).
+- The Party Tracker link is `PARTY_TRACKER_HREF` (`dmscreen.html` until a `partytracker.html` exists).
+
+## UI Conventions
+
+- `h()` hyperscript only (no `ee`, no `innerHTML` for user text). Unique `data-fk` on every focusable control; focus restored by key after each render (`ui.focusNext` to move it). Re-render via `schedule()` (microtask-batched).
+- Site root font-size is 10px → `--jt-f-*` px type scale. `data-jt-theme` on `#jt-root` (`themeModel` bound to `{storageKey: "jt-theme", datasetKey: "jtTheme"}`); day/night follows `.ve-night-mode` on `<html>`. Cinzel only for title, hero names, big numerals.
+- Rebuild CSS: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.
+
+## Tests
+
+```bash
+npm run test:unit -- test/jest/JourneyTrackerEngine.test.js test/jest/JourneyTrackerRules.test.js \
+  test/jest/JourneyTrackerParty.test.js test/jest/JourneyTrackerMigrate.test.js   # plain `npx jest` fails
+PW_PORT=<fresh> npx playwright test test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/journeytracker-dm-import.spec.ts
 ```
 
-Arbitrary slot fields survive migration — `_migrateActivities`/`_cloneActivities`
-spread `{...slot}`, so `skillChoice`/`trackTerrain` persist automatically.
-
-## Risk Modifier (RM) Flow
-
-```
-Activities set RM deltas → RM accumulates → feeds Risk Roll
-  rmAlways: applied on activity selection (tracked in _rmAlwaysApplied)
-  rmOn*: applied on roll result (tracked in _rmRollApplied)
-```
-
-RM badge colors: low (≤2) = green, mid (3–6) = yellow, high (≥7) = red
-
-## Risk Roll
-
-```
-Roll d12 + current RM → classify by area risk ranges:
-  Default: mild 1-4, moderate 5-10, intense 11-12
-  Supports: riskRollOverride for manual testing
-Result logged to event log
-```
-
-A **risk threshold bar** (`_renderRiskThresholdBar`) visualizes the Empty/Mild/
-Moderate/Intense spans with the rolled total marked. On an **Intense** result the
-section shows an "Encounter resolved → reset RM to 0" button
-(`_renderIntenseReset`) — clicking sets RM to 0, logs it, and stores
-`encounterResolved: true` on the risk object (rules: RM resets after a long rest
-OR an Intense-Range encounter).
-
-## Group Check (Activities & Stealth)
-
-Locked hybrid model (`evaluateGroupCheck(rolls)` → `{outcome, passes, count}`):
-- **All pass** → Critical Success (activity crit-success RM)
-- **All fail** → Critical Failure (activity crit-fail RM)
-- **Mixed** → standard 5e: ≥ half succeed → Success, else Failure
-
-**Stealth** is not an activity row — it is *always* a segment-level Group Check,
-slow-pace only. Hiders' rolls resolve once per segment via `_computeStealthGroup`;
-the net RM (−2 / −1 / 0 / +2) is applied a single time and persisted in
-`seg.stealthGroupRm` (recomputed idempotently on edit/re-render).
-
-## Roll Mode
-
-- **raw**: User enters d20 face. System adds bonus. Nat 1/20 detected directly.
-- **total**: User enters final number. System estimates crit by comparing `total - bonus` to 1/20 range. Manual `_critOverride` available.
-
-## State Persistence
-
-```javascript
-setStateFrom(toLoad):
-  Deep copy all fields with defaults
-  _migrateActivities(): convert single-object → array format (backward compat)
-
-getSaveableState():
-  Deep clone all state fields
-  Clone activities via _cloneActivities() static method
-```
-
-New backward-compatible fields (defaulted in `setStateFrom`/`_makeEmptySegment`):
-
-| Field | Location | Default |
-|-------|----------|---------|
-| `skillChoice` | activity slot | `null` |
-| `trackTerrain` | Track slot | `"common"` |
-| `stealthGroupRm` | segment | `0` |
-| `encounterResolved` | segment & camp risk | `false` |
-| `camp.siteDescription` | camp | `""` |
-
-## Party Sync
-
-```javascript
-syncPartyCharacters():
-  1. Get PT characters via DmScreenUtil.getPartyTrackerCharacters({board})
-  2. Add new PT chars (isFromPartyTracker: true)
-  3. Update names of existing synced chars
-  4. Remove departed PT chars (only if isFromPartyTracker)
-  5. Manual players never removed
-  6. Log sync event, re-render current tab
-```
-
-Sync status: "Synced (N chars)" or "Manual mode"
-
-## Tab Rendering
-
-| Tab | Index | Renders | Key Method |
-|-----|-------|---------|-----------|
-| Journey | 0 | Segment cards (collapsible) → activities + stealth **group check** + RM summary + risk roll (+ threshold bar / intense reset) | `_renderJourney()` |
-| Camp | 1 | **Setup** (site description, campfire toggle, hide-camp concealment) → **Rest** (activities + guard slots + RM summary + risk roll) | `_renderCamp()` |
-| Area Config | 2 | Area name, base DC, weather (selector + roll + table + custom types), segment count/names, risk ranges | `_renderArea()` |
-| Log | 3 | Event log (newest first), add note, clear all | `_renderLog()` |
-| 📅 Timeline | 4 | Journey name/date, running totals, current day indicator, day cards (reverse chrono), copy markdown | `_renderTimeline()` |
-
-## New Day Reset
-
-Snapshots current day to timeline (weather, pace, risk rolls, RM start/end, supplies consumed, notes), then resets:
-- RM → 0, all activities → cleared, campfire → off, stealth/guard slots → cleared
-- Auto-depletes supplies if enabled (Extreme Heat doubles water consumption)
-
-Preserves: players, area config, weather, supplies, timeline, log (adds reset entry).
-
-## Supply Tracker
-
-Tracks consumable supplies (default: Rations, Water, Torches):
-- Per-item: count, dailyBurn rate, unit label
-- Auto-depletion on New Day (with Extreme Heat water doubling)
-- Party sync auto-sets burn rates to match party size
-- Forage success adds rations via `+🍖` button
-- Color-coded counts: green (>3 days), yellow (1-3 days), red (<1 day)
-
-## Weather System
-
-- **Current weather**: Global selector + per-segment toggle for different weather per segment
-- **🎲 Roll Weather**: Header button + Area Config button roll random weather from area's weighted table
-- **Weather Table**: Per-area weighted distribution. 6 presets (Temperate/Desert/Arctic/Tropical/Coastal/Mountain). DM can add/remove types, adjust weights. Visual probability bars.
-- **Custom Types**: DM-created weather with icon, label, DC mod, RM mod, pace restriction, effects
-- **DC Integration**: Weather DC modifier applied via `_getEffectiveDc()` with per-segment support
-- **Pace Restriction**: Snow/Blizzard force slow pace automatically
-- **Blizzard**: Makes Forage/Map impossible
-
-## Day Timeline
-
-- Journey name & start date (optional metadata)
-- Running totals: total days, risk rolls, average RM
-- Current day indicator with weather/pace/RM
-- Reverse-chronological day cards with: weather, pace, RM delta, risk rolls per segment, supply changes, editable notes
-- 📋 Copy Timeline exports all days as markdown
-
-## Activity Interaction Analysis
-
-`_getActivityInteractions(activities, allPlayers, activityList, pace)`:
-- Counts scouts, foragers, entertainers
-- Generates DC modifier notes for Hide Tracks/Hide Camp
-- Flags impossible activities at current pace
-- Returns string[] of warning notes displayed in RM summary
+Common failures: see `.agents/skills/troubleshooting/references/common-errors.md` (Journey Tracker entries).

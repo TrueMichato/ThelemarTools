@@ -178,26 +178,19 @@ Root: `.agents/skills/charactersheet-development/references/`
 |TGTT Thelemar homebrew system|[docs/charactersheet/13-tgtt-thelemar-homebrew.md](docs/charactersheet/13-tgtt-thelemar-homebrew.md)|
 |Thelemar item materials — the 72 `itemMaterial` entities, six axes, read-time projection, damage die ladder, picker/custom-item/craft entry points|[docs/charactersheet/21-item-materials.md](docs/charactersheet/21-item-materials.md)|
 
-## DM Screen — Party Tracker & Journey Tracker
+## DM Screen — Party Tracker
 
-The DM Screen (`dmscreen.html`) hosts panel apps for DM tools. Two custom panels are documented:
+The DM Screen (`dmscreen.html`) hosts panel apps for DM tools. The documented custom panel is the **Party Tracker**: 5 modules in `js/dmscreen/partytracker/` for party character stats, HP tracking, character sheet import, DC probabilities, and TGTT homebrew settings. It extends `DmScreenPanelAppBase` and persists via `board.doSaveStateDebounced()` → localStorage.
 
-- **Party Tracker** — 5 modules in `js/dmscreen/partytracker/` for managing party character stats, HP tracking, character sheet import, DC probabilities, and TGTT homebrew settings
-- **Journey Tracker** — 1 module (`js/dmscreen/dmscreen-journeytracker.js`, ~3100 lines) for overland travel segments, activities, Risk Modifier, camp phases, weather system, supply tracking, and day timeline
-
-Both extend `DmScreenPanelAppBase`, persist via `board.doSaveStateDebounced()` → localStorage, and communicate through board events. No unit tests exist yet.
+The **Journey Tracker is no longer a DM Screen panel** — it is the standalone `journeytracker.html` page (next section). The old panel type (23) now only renders a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) linking to the page; it keeps its saved state untouched so the page can import it.
 
 ### Critical Facts
 
 - DOM via `ee` tagged templates, `.onn()`, `.appendTo()`, `.empty()`. **`.text()` does NOT work** — use `.textContent` or `.txt()`.
-- Party Tracker fires `partyTrackerUpdate` board event → Journey Tracker syncs players automatically.
+- Party Tracker still fires a `partyTrackerUpdate` board event, but nothing listens to it today. It does **not** yet write the shared `partyRoster.v1` roster the Journey Tracker page reads.
 - Serialization uses compressed keys (`n`=name, `cl`=classes, `ab`=abilities, etc.). New fields need defaults in `deserialize()`.
 - TGTT homebrew is gated by `settings.enableTgtt` and sub-toggles (carry, jumping, linguistics, critical rolls, exhaustion rules).
-- Journey Tracker is system-neutral — no TGTT references. It gets character data via `DmScreenUtil.getPartyTrackerCharacters()`.
-- 8 journey activities + 11 camp activities, each with skill, RM deltas (success/crit/fail/critFail/always).
-- Weather system: 10 built-in types + custom types. Area weather tables with 6 presets. 🎲 Roll Weather button. Per-segment weather. DC/RM/pace modifiers.
-- Supply tracker: auto-depletion on New Day, party-size sync, Extreme Heat doubles water.
-- Day timeline: snapshots each day on New Day, reverse-chronological cards, markdown export.
+- `DmScreenUtil.getPartyTrackerCharacters({board})` flattens Party Tracker characters for other panels (e.g. Initiative Tracker).
 
 ### File Layout
 
@@ -208,9 +201,8 @@ Both extend `DmScreenPanelAppBase`, persist via `board.doSaveStateDebounced()` �
 |`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`|`PartyTrackerCharacterSerializer` (serialization, static data maps)|
 |`js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`|`PartyTrackerDcCalc` (DC probability engine, group checks)|
 |`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data)|
-|`js/dmscreen/dmscreen-journeytracker.js`|`JourneyTracker` + `JourneyTrackerRoot` (full journey/camp/weather/supply/timeline implementation)|
+|`js/dmscreen/dmscreen-journeytracker-signpost.js`|`JourneyTrackerSignpost` — retired JT panel, now a link card to `journeytracker.html`|
 |`scss/includes/dmscreen-party-tracker.scss`|Party Tracker styles (`.dm-party__*`)|
-|`scss/includes/dmscreen-journey-tracker.scss`|Journey Tracker styles (`.dm-journey__*`)|
 
 ### Detailed Reference Docs — Read Before Editing DM Screen Code
 
@@ -220,12 +212,35 @@ Root: `.agents/skills/dmscreen-development/references/`
 |---|---|
 |Module roles, class hierarchy, data flow, DOM toolkit, event system|[architecture.md](.agents/skills/dmscreen-development/references/architecture.md)|
 |Character data shape, serialization keys, calculation formulas, exhaustion rules|[party-tracker.md](.agents/skills/dmscreen-development/references/party-tracker.md)|
-|Journey/camp activities, RM system, risk rolls, tool proficiency, party sync|[journey-tracker.md](.agents/skills/dmscreen-development/references/journey-tracker.md)|
 |Panel architecture, settings, toolbar, state persistence, collapsed row stats|[docs/dmscreen/01-party-tracker.md](docs/dmscreen/01-party-tracker.md)|
 |DC probability math, group check DP algorithm, TGTT critical rules|[docs/dmscreen/03-dc-calculator.md](docs/dmscreen/03-dc-calculator.md)|
-|All 19 activities with RM deltas, pace interactions, crit detection|[docs/dmscreen/05-journey-activities.md](docs/dmscreen/05-journey-activities.md)|
-|Board event sync, player data mapping, manual mode|[docs/dmscreen/06-party-journey-integration.md](docs/dmscreen/06-party-journey-integration.md)|
 |SCSS class hierarchy, color conventions, night mode|[docs/dmscreen/07-styling-guide.md](docs/dmscreen/07-styling-guide.md)|
+
+## Journey Tracker Page
+
+`journeytracker.html` is a standalone overland-travel tracker ("Board + Spotlight"). Entry `js/journeytracker.js` + ES modules in `js/journeytracker/`: `-engine.js` (pure state/dice/ledger, no DOM), `-rules.js` (activities, weather, pace data — **dependency-free**: no `CryptUtil`/site globals), `-party.js` (roster reader + manual party), `-migrate.js` (DM Screen import), `-ui-*.js` (core = UI state, `doNext` flow, `schedule()`, `PARTY_TRACKER_HREF`; dom = `h()` builder; board, spot, risk, dawn, dayend, setup, look, copy, import, render). Styles `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` → `css/journeytracker.css`.
+
+### Critical Facts
+
+- **Day flow, one Next button (N; Undo Z)**: Dawn (pace, weather, rest stops, supplies, route) → Morning / Midday / Afternoon (optional rest stops between; 3 rest stops cost one segment; rest stops have no Risk roll) → Camp (campfire, camp jobs, guards → Night Risk roll → watches; shift die `1d(guards)`; guard Perception decides surprise only) → Day's end (summary, supply depletion, next weather) → next Dawn.
+- **Risk roll = d12 + Risk**. Default ranges Quiet ≤0, Mild 1–4, Moderate 5–10, Intense 11+. Intense = encounter; DM resolves (Risk → 0 with a ledger entry) or steps past (stays flagged unresolved).
+- **Weather Risk is a suggestion only** — the engine never adds a weather's `rmMod` automatically.
+- **Storage** (`StorageUtil`): `journeyTracker.v1` (current journey), `journeyTracker.v1.<id>` (others), `.index`, `.dmImport`, `.manualParty`. localStorage `jt-theme`, `jt-help-seen`. New state fields need normalisation defaults on load.
+- **Party roster contract**: reads raw localStorage `partyRoster.v1` = `{v:1, updatedAt, settings, characters}` + `BroadcastChannel("party-roster")` (`storage` event fallback), only inside `journeytracker-party.js`. No roster → manual party (4 placeholder heroes on first use). Nothing writes the roster on this branch yet.
+- **Migration**: offered once on first load, then on demand from the journey switcher ("Import from DM Screen…"); reads (never writes) the DM Screen save and converts type-23 panels via `journeytracker-migrate.js`.
+- **UI**: `h(tag, attrs, ...kids)` hyperscript, `data-fk` focus keys (focus is restored across re-renders), manual `schedule()` re-render — no framework.
+- **Styling**: site root font-size is 10px → use the `--jt-f-*` px type scale. 7 shared palettes (`js/shared/page-themes.js` + `scss/includes/_page-themes.scss`) → `data-jt-theme` on `#jt-root`; day/night follows site `.ve-night-mode`. Cinzel (`fonts/Cinzel-Variable.woff2`) only for title/hero names/big numerals. Rebuild: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.
+- **Tests**: `npm run test:unit -- test/jest/JourneyTracker*.test.js` (plain `npx jest` fails); Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts` (use a fresh `PW_PORT`).
+
+### Detailed Reference Docs — Read Before Editing Journey Tracker Code
+
+|When to read|File|
+|---|---|
+|Index, at-a-glance diagram, file layout, known gaps|[docs/journeytracker/README.md](docs/journeytracker/README.md)|
+|Architecture, engine state, storage, day flow, Risk, weather, supplies, themes, testing|[docs/journeytracker/01-journey-tracker.md](docs/journeytracker/01-journey-tracker.md)|
+|Every journey / camp / rest-stop job with DCs and Risk deltas, guards, pace|[docs/journeytracker/02-journey-activities.md](docs/journeytracker/02-journey-activities.md)|
+|Party roster contract, manual party, DM Screen migration, signpost|[docs/journeytracker/03-party-integration.md](docs/journeytracker/03-party-integration.md)|
+|Compressed agent reference|[.agents/skills/dmscreen-development/references/journey-tracker.md](.agents/skills/dmscreen-development/references/journey-tracker.md)|
 
 ## Crafting & Harvesting Hub
 

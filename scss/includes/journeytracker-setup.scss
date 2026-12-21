@@ -3,12 +3,6 @@
 // Built only on the shell tokens.
 
 @layer vetools {
-	// The mockup's Cinzel isn't shipped (the site works offline, so no web fonts); small caps on the serif fallback keep
-	// the display face's engraved feel.
-	#jt-root .display {
-		font-variant-caps: small-caps;
-	}
-
 	// ---- Header: the journey name is the switcher ----
 	// The name keeps its width (up to 32ch, then ellipsis); the pace/weather group wraps under it instead.
 	#jt-root .top__id {

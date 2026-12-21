@@ -29,7 +29,7 @@ Load the detailed reference for the error category you're dealing with:
 | UI/DOM: .text() vs .txt(), jQuery vs vanilla, imperative rendering | [Common Errors §E](./references/common-errors.md#e-ui--dom-errors) |
 | Parser/detection: d100 tables, spell choice types, dialect confusion | [Common Errors §F](./references/common-errors.md#f-parser--feature-detection-errors) |
 | Builder/LevelUp/QuickBuild: duplicated logic, missing fields, crashes | [Common Errors §G](./references/common-errors.md#g-builder--levelup--quickbuild-errors) |
-| DM Screen: serialization, board events, TGTT gating | [Common Errors §H](./references/common-errors.md#h-dm-screen-errors) |
+| DM Screen: serialization, board events, TGTT gating; Journey Tracker page (party roster, CryptUtil in rules, page-height, Next in automation) | [Common Errors §H](./references/common-errors.md#h-dm-screen-errors) |
 | TGTT homebrew: source gating, combat traditions, specialties | [Common Errors §I](./references/common-errors.md#i-tgtt-homebrew-errors) |
 | Renderer: unhandled tags, array errors, style hints, cross-refs, dice | [Common Errors §J](./references/common-errors.md#j-renderer--site-code-errors) |
 | Data loading: strategy not found, reference resolution, orphan subraces | [Common Errors §K](./references/common-errors.md#k-data-loading-errors) |

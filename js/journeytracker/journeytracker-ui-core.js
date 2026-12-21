@@ -564,7 +564,7 @@ function nextStepInner (ignoreEnc) {
 	const restDone = {kind: "advance", i: a, text: pend.length ? "Finish the rest stop" : "The rest stop is done", hint: `No Risk roll at a rest stop — its Risk changes carry into ${nextName(a)}'s roll.`, label: `Move on to ${nextName(a)}`};
 	if (beat === "plan") {
 		if (!assignedCount(a)) {
-			if (isRest) return {...restDone, text: "A quiet rest stop", hint: `Give heroes a job (Cook, Rest, Repair…) or just move on. ${restDone.hint}`};
+			if (isRest) return {...restDone, text: "A quiet rest stop", hint: `Give heroes a job (Cook, Pray, Tend…) or just move on. ${restDone.hint}`};
 			return {kind: "assign",
 				i: a,
 				text: isCamp ? "Set up camp" : `Who does what this ${name.toLowerCase()}?`,

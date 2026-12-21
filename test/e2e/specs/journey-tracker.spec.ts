@@ -1,0 +1,228 @@
+import {expect, test, type Locator, type Page} from "@playwright/test";
+
+/*
+ * Journey Tracker page (journeytracker.html) — one full day through the real UI, driven by the Next button the way a
+ * DM would: Dawn (supplies + a rest stop) → Morning → rest stop → Midday → Afternoon → Camp (fire, guards, jobs) →
+ * an Intense Night Risk at a chosen watch → each guard's Perception → step past the unresolved encounter → Day's end →
+ * Day 2's Dawn. Asserts outcomes, not just presence: Risk moves and resets, typed d12 totals, the guard roll's
+ * result, supplies dropping at day end, the timeline entry, and the theme + journey surviving a reload.
+ *
+ * Math.random is seeded so the tracker's own rolls (hero checks, guard Perception) are repeatable; every roll that an
+ * assertion depends on is typed instead (d12 faces, the watch the event falls on).
+ */
+
+type Win = typeof globalThis & {StorageUtil: {pGet: (key: string) => Promise<unknown>}};
+
+const fk = (page: Page, key: string): Locator => page.locator(`[data-fk='${key}']`);
+const nextBtn = (page: Page) => fk(page, "next-btn");
+const nextText = async (page: Page) => (await nextBtn(page).innerText()).replace(/\s+/g, " ");
+const boardHead = (page: Page) => page.locator("#board-h");
+const riskNow = (page: Page) => page.locator(".risk__num");
+/** #jt-root's background once its 600ms colour fade has settled. */
+const settledBg = (root: Locator) => root.evaluate(async el => {
+	await Promise.all(el.getAnimations().map(a => a.finished.catch(() => null)));
+	return getComputedStyle(el).backgroundColor;
+});
+
+/** Page errors and console errors, minus known noise. */
+const watchErrors = (page: Page) => {
+	const errs: string[] = [];
+	const known = (msg: string) => /sw-injector|Failed to load resource/.test(msg)
+		// GrimHollowPG24 itemMastery loader error — fixed by #414, which may not be on this branch yet.
+		|| /GrimHollowPG24/.test(msg);
+	page.on("pageerror", e => { if (!known(e.message)) errs.push(`pageerror: ${e.message}`); });
+	page.on("console", m => { if (m.type() === "error" && !known(m.text())) errs.push(`console: ${m.text()}`); });
+	return errs;
+};
+
+const boot = async (page: Page) => {
+	await page.addInitScript(() => {
+		localStorage.setItem("jt-help-seen", "1");
+		let s = 7;
+		Math.random = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+	});
+	await page.goto("/journeytracker.html");
+	await expect(nextBtn(page)).toBeVisible();
+};
+
+/** Give every idle hero on the active board a job: click the hero token, then a job. */
+const assignJobs = async (page: Page) => {
+	const jobs = await page.locator("[data-fk^='add-']:visible").evaluateAll(els => els.map(e => (e as HTMLElement).dataset.fk!)
+		.filter(k => !/custom|track|map/.test(k)));
+	const toks = await page.locator("[data-fk^='tok-']:visible").evaluateAll(els => els.map(e => (e as HTMLElement).dataset.fk!));
+	expect(jobs.length, "the board offers jobs").toBeGreaterThan(0);
+	for (const [i, tok] of toks.entries()) {
+		const t = fk(page, tok);
+		if (!await t.isVisible()) continue;
+		await t.click();
+		await fk(page, jobs[i % jobs.length]).click();
+	}
+};
+
+const setSupply = async (page: Page, id: string, n: number) => {
+	await fk(page, `dw-sup-${id}`).click();
+	await fk(page, "sup-in").fill(String(n));
+	await fk(page, "sup-in").press("Enter");
+	await fk(page, "pop-done").click();
+};
+
+const typeD12 = async (page: Page, face: number) => {
+	await fk(page, "d12-in").fill(String(face));
+	await fk(page, "d12-in").press("Enter");
+};
+
+/** Press Next through the current travel segment until its Risk roll is due, assigning jobs on the way. */
+const toRiskRoll = async (page: Page) => {
+	for (let n = 0; n < 20; n++) {
+		const t = await nextText(page);
+		if (/^Roll Risk/.test(t)) return;
+		if (/idle hero/.test(t)) await assignJobs(page);
+		else await nextBtn(page).click();
+	}
+	throw new Error(`Risk roll never came due (Next: "${await nextText(page)}")`);
+};
+
+test.describe("Journey Tracker — a full day", () => {
+	test("dawn → travel + rest stop → camp → Intense night → day end → next dawn", async ({page}) => {
+		test.setTimeout(120_000);
+		const errs = watchErrors(page);
+		await boot(page);
+
+		/* ---- Dawn: stock supplies and add a rest stop after the Morning. ---- */
+		await expect(page.getByRole("heading", {name: /Dawn · Day 1/i})).toBeVisible();
+		await setSupply(page, "rations", 10);
+		await setSupply(page, "water", 10);
+		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText("10");
+		await fk(page, "dw-rest-1").click();
+		await expect(page.locator(".rail")).toContainText(/Rest/);
+
+		await nextBtn(page).click(); // Start the day
+		await expect(boardHead(page)).toHaveText(/Morning/);
+
+		/* ---- Morning: jobs, rolls, then a manual Risk nudge and a typed d12. ---- */
+		await toRiskRoll(page);
+		const r0 = Number(await riskNow(page).getAttribute("data-risk"));
+		await fk(page, "adj-why").fill("Tracks of a big cat");
+		await fk(page, "adj-up").click();
+		await expect(riskNow(page)).toHaveAttribute("data-risk", String(r0 + 1));
+		await typeD12(page, 1);
+		const res = page.locator(".rres");
+		await expect(res.locator(".rres__num")).toHaveText(String(1 + r0 + 1));
+		await expect(res.locator(".rres__f")).toContainText("d12 1");
+		await expect(res).toContainText("typed");
+
+		/* ---- Rest stop: no Risk roll, then on to the Midday. ---- */
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toHaveText(/Rest stop/);
+		await expect(page.locator(".rroll__h")).toHaveText("No Risk roll here");
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toHaveText(/Midday/);
+
+		/* ---- Midday: an Intense roll, resolved — Risk resets to 0. ---- */
+		await toRiskRoll(page);
+		await typeD12(page, 12);
+		await expect(res.locator(".rres__range")).toContainText("Intense");
+		await fk(page, "enc-resolve").click();
+		await expect(riskNow(page)).toHaveAttribute("data-risk", "0");
+		await expect(page.locator(".enc-done")).toContainText("Risk reset to 0");
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toHaveText(/Afternoon/);
+
+		/* ---- Afternoon: a Quiet-or-Mild typed roll, then Camp. ---- */
+		await toRiskRoll(page);
+		await typeD12(page, 1);
+		await expect(res.locator(".rres__num")).not.toHaveText("");
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toHaveText(/Camp/);
+
+		/* ---- Camp: a fire-builder, three guards, camp jobs, rolls. ---- */
+		await expect(nextBtn(page)).toContainText("fire-builder");
+		await fk(page, "fire-m2").click();
+		for (const g of ["g-add-m1", "g-add-m2", "g-add-m3"]) await fk(page, g).click();
+		await expect(page.locator(".watch")).toHaveCount(3);
+		await toRiskRoll(page).catch(async () => { /* camp says "On to Night Risk" instead of "Roll Risk" */ });
+		for (let n = 0; n < 20 && !await fk(page, "d12-in").isVisible(); n++) {
+			if (/idle hero/.test(await nextText(page))) await assignJobs(page);
+			else await nextBtn(page).click();
+		}
+
+		/* ---- Night Risk: a typed 12 is Intense; put it on watch 2. ---- */
+		await typeD12(page, 12);
+		await expect(res.locator(".rres__range")).toContainText("Intense");
+		await expect(fk(page, "night-card")).toBeVisible();
+		await fk(page, "shift-in").fill("2");
+		await fk(page, "shift-in").press("Enter");
+		await expect(fk(page, "night-card")).toContainText("watch 2 of 3");
+
+		/* ---- The night: each guard rolls Perception in turn; their result replaces the DC pill. ---- */
+		const watch1 = page.locator(".watch").nth(0);
+		await expect(watch1.locator(".watch__res")).toContainText("Perception · DC");
+		for (let n = 0; n < 6 && !/Encounter resolved/.test(await nextText(page)); n++) await nextBtn(page).click();
+		await expect(watch1.locator(".watch__res")).not.toContainText("Perception · DC");
+		await expect(watch1.locator(".watch__res")).toContainText(/initiative|surprised|Asleep/i);
+		await expect(fk(page, "night-card")).toContainText(/party is (not )?surprised|initiative|asleep/i);
+
+		/* ---- Step past the encounter: it stays flagged. ---- */
+		await expect(fk(page, "next-alt")).toContainText("Step past");
+		await fk(page, "next-alt").click();
+		for (let n = 0; n < 8 && !/Start Day 2/.test(await nextText(page)); n++) await nextBtn(page).click();
+		await expect(nextBtn(page)).toContainText("Start Day 2");
+
+		/* ---- Day's end: the flag and the supplies the day will use (4 heroes × 1). ---- */
+		await expect(page.getByText("Encounter left flagged")).toBeVisible();
+		const supRow = (name: string) => page.getByRole("listitem").filter({hasText: new RegExp(`^${name}\\s*\\d`)});
+		await expect(supRow("Rations")).toHaveText(/^Rations\s*10\s*→\s*6\b.*−4 used/);
+		await expect(supRow("Water")).toHaveText(/^Water\s*10\s*→\s*6\b.*−4 used/);
+
+		await nextBtn(page).click(); // Start Day 2
+		await expect(page.getByRole("heading", {name: /Dawn · Day 2/i})).toBeVisible();
+		await expect(riskNow(page)).toHaveAttribute("data-risk", "0");
+		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText("6");
+
+		/* ---- Timeline: Day 1 is there, with its Intense camp and the encounters. ---- */
+		await fk(page, "open-timeline").click();
+		const day1 = page.locator(".tl__day").filter({has: page.locator(".tl__dh", {hasText: /^Day 1/})});
+		await expect(day1).toHaveCount(1);
+		await expect(day1).toContainText("Rest stop");
+		await expect(day1.locator("li", {hasText: "Camp"})).toContainText("Intense");
+		await expect(day1.locator(".tl__meta").first()).toContainText("Encounters 2");
+		await expect(day1.locator(".tl__meta").nth(1)).toContainText("Left flagged: Camp");
+		await page.keyboard.press("Escape");
+
+		/* ---- It all survives a reload. ---- */
+		const saved = await page.evaluate(() => (globalThis as Win).StorageUtil.pGet("journeyTracker.v1"));
+		expect(JSON.stringify(saved)).toContain("\"day\":2");
+		await page.reload();
+		await expect(page.getByRole("heading", {name: /Dawn · Day 2/i})).toBeVisible();
+		await fk(page, "open-timeline").click();
+		await expect(page.locator(".tl__day .tl__dh", {hasText: /^Day 1/})).toBeVisible();
+
+		expect(errs).toEqual([]);
+	});
+
+	test("palette and night mode persist across a reload", async ({page}) => {
+		const errs = watchErrors(page);
+		await boot(page);
+		const root = page.locator("#jt-root");
+		await expect(root).not.toHaveAttribute("data-jt-theme", /./); // the default palette sets no attribute
+		const bgBefore = await settledBg(root);
+
+		await fk(page, "theme-btn").click();
+		await fk(page, "pal-forest").click();
+		await expect(root).toHaveAttribute("data-jt-theme", "forest");
+		expect(await settledBg(root)).not.toBe(bgBefore);
+		await fk(page, "look-night").click();
+		await expect(page.locator("html")).toHaveClass(/ve-night-mode/);
+		const bgForestNight = await settledBg(root);
+
+		await page.reload();
+		await expect(nextBtn(page)).toBeVisible();
+		await expect(root).toHaveAttribute("data-jt-theme", "forest");
+		await expect(page.locator("html")).toHaveClass(/ve-night-mode/);
+		expect(await settledBg(root)).toBe(bgForestNight);
+		await fk(page, "theme-btn").click();
+		await expect(fk(page, "pal-forest")).toHaveAttribute("aria-checked", "true");
+
+		expect(errs).toEqual([]);
+	});
+});

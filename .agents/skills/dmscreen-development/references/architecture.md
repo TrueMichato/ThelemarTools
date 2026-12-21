@@ -1,13 +1,16 @@
 # DM Screen Architecture Reference
 
-Compressed reference for Party Tracker and Journey Tracker module structure, class hierarchy, and data flow.
+Compressed reference for the Party Tracker module structure, class hierarchy, and data flow.
+
+> **The Journey Tracker is no longer a DM Screen panel.** It is the standalone `journeytracker.html` page — see [journey-tracker.md](./journey-tracker.md) and `docs/journeytracker/`. The old panel type is now a signpost card (below).
 
 ## Panel Registration
 
 ```
 dmscreen-panels.js:
   PanelContentManager_PartyTracker  → creates PartyTracker panel app
-  PanelContentManager_JourneyTracker → creates JourneyTracker panel app
+  PanelContentManager_JourneyTracker → JourneyTrackerSignpost (retired panel; link card only,
+                                       not in the add menu; getState() returns the saved state unchanged)
 ```
 
 Panel apps extend `DmScreenPanelAppBase` which provides:
@@ -24,8 +27,7 @@ DmScreenPanelAppBase
 │       ├── PartyTrackerCharacter[]  (dmscreen-partytracker-character.js)
 │       └── PartyTrackerDcCalc       (dmscreen-partytracker-dccalc.js)
 │
-└── JourneyTracker                  (js/dmscreen/dmscreen-journeytracker.js)
-    └── JourneyTrackerRoot           (private, same file)
+└── JourneyTrackerSignpost          (js/dmscreen/dmscreen-journeytracker-signpost.js — retired JT panel)
 ```
 
 ## Party Tracker State
@@ -47,22 +49,7 @@ Full settings:
 
 ## Journey Tracker State
 
-```javascript
-{
-  tab: 0-4,                    // Journey | Camp | Area Config | Log | Timeline
-  riskModifier: number,        // Central RM value
-  travelPace: "slow"|"normal"|"fast",
-  rollMode: "raw"|"total",
-  players: [{ id, name, isFromPartyTracker }],
-  area: { areaName, baseDc, numSegments, segmentNames, riskRanges, weatherTable },
-  journey: { segments: [{ activities, stealthSlots, riskRoll, riskRollTotal, riskRollOverride, rmAtRoll, _collapsed }] },
-  camp: { campfireActive, activities, guardSlots, riskRoll, riskRollTotal, riskRollOverride, rmAtRoll },
-  weather: { current, perSegment, segmentWeather, customTypes },
-  supplies: { items: [{ id, name, count, dailyBurn, unit, isDefault }], autoDeplete },
-  timeline: { days, currentDayIndex, journeyName, startDate },
-  log: [{ timestamp, type, message }]
-}
-```
+Not stored on the DM Screen any more. Old boards keep their type-23 panel state untouched so the Journey Tracker page can import it (`js/journeytracker/journeytracker-migrate.js`). The page's own state shape is in `docs/journeytracker/01-journey-tracker.md`.
 
 ## Data Flow
 
@@ -71,16 +58,12 @@ Full settings:
   User edits field → PartyTrackerCharacter._data updated
     → _doUpdate() → PartyTrackerRoot.onUpdate callback
       → board.doSaveStateDebounced()
-      → board.fireBoardEvent({type: "partyTrackerUpdate"})
-        → [Journey Tracker] JourneyTracker.onBoardEvent()
-          → JourneyTrackerRoot.syncPartyCharacters()
-            → Adds/removes/updates players in JT state
-            → Re-renders current tab
+      → board.fireBoardEvent({type: "partyTrackerUpdate"})   (no listener today)
 ```
 
 ## DOM Toolkit
 
-Both trackers use the 5etools vanilla DOM toolkit:
+The Party Tracker uses the 5etools vanilla DOM toolkit:
 - `ee\`<div>...\`` — tagged template for element creation
 - `.appendTo(parent)` — append to parent
 - `.empty()` — clear children
@@ -95,12 +78,11 @@ Both trackers use the 5etools vanilla DOM toolkit:
 
 ## Rendering Pattern
 
-Both trackers follow the same pattern:
+The Party Tracker follows this pattern:
 1. `render(eleParent)` — builds full DOM tree, appends to parent
 2. Section-level re-render: clear section → rebuild → append
-3. `_reRenderCurrentTab()` — Journey Tracker: re-renders the active tab only
-4. `_refreshAll()` — Party Tracker: full re-render of entire panel
-5. `_renderSummaryRow()` / `_renderExpandedForm()` — Per-character toggle
+3. `_refreshAll()` — full re-render of entire panel
+4. `_renderSummaryRow()` / `_renderExpandedForm()` — Per-character toggle
 
 No reactive binding — all UI updates are imperative.
 
@@ -111,7 +93,9 @@ Only one board event exists currently:
 ```javascript
 board.fireBoardEvent({type: "partyTrackerUpdate"})
 // Fired by: Party Tracker on any character/settings change
-// Consumed by: Journey Tracker → syncPartyCharacters()
+// Consumed by: nothing today (the retired Journey Tracker panel used to sync from it).
+// The Journey Tracker page reads the shared `partyRoster.v1` roster instead
+// (docs/journeytracker/03-party-integration.md); the Party Tracker does not write it yet.
 ```
 
 Access party data from other panels:

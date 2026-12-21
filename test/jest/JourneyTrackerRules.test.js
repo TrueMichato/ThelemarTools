@@ -1,12 +1,10 @@
-import "../../js/parser.js";
-import "../../js/utils.js";
+// No site globals are loaded here on purpose: the rules module must not depend on CryptUtil, Parser or utils.js.
 import {
 	JOURNEY_ACTIVITIES,
 	CAMP_ACTIVITIES,
 	PACE_OPTIONS,
 	TRACKING_TERRAINS,
 	TRACKING_DEGREES,
-	DEFAULT_STATE,
 	classifyRiskRange,
 	classifySingleRoll,
 	evaluateGroupCheck,
@@ -57,13 +55,6 @@ describe("Journey Tracker constants", () => {
 	it("provides tracking terrains with ascending DCs", () => {
 		const dcs = TRACKING_TERRAINS.map(t => t.dc);
 		expect(dcs).toEqual([10, 15, 20, 25]);
-	});
-
-	it("DEFAULT_STATE seeds new serialized fields with backward-compatible defaults", () => {
-		const s = DEFAULT_STATE();
-		expect(s.camp.siteDescription).toBe("");
-		expect(s.camp.encounterResolved ?? false).toBe(false);
-		expect(s.camp.activityGroupRm).toEqual({});
 	});
 });
 

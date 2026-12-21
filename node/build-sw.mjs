@@ -63,6 +63,7 @@ const workboxPrecacheBuildResult = await injectManifest({
 		"fonts/glyphicons-halflings-regular.woff2",
 		"fonts/Convergence-Regular.woff2",
 		"fonts/Roboto-Regular.woff2",
+		"fonts/Cinzel-Variable.woff2",
 		// we need to cache the sw-injector or we won't be injected
 		"sw-injector.js",
 	],

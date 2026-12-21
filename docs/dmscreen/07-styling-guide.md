@@ -1,15 +1,16 @@
 # Styling Guide
 
-Both the Party Tracker and Journey Tracker use SCSS with BEM-like naming under the `@layer vetools` scope. This document catalogs the CSS class hierarchy, color conventions, and night mode overrides.
+The Party Tracker uses SCSS with BEM-like naming under the `@layer vetools` scope. This document catalogs the CSS class hierarchy, color conventions, and night mode overrides.
+
+> The Journey Tracker is no longer a DM Screen panel, and its old `.dm-journey__*` styles (`scss/includes/dmscreen-journey-tracker.scss`) were deleted. The standalone page is styled by `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` → `css/journeytracker.css`; see [the Journey Tracker docs](../journeytracker/01-journey-tracker.md#themes-and-daynight). The DM Screen signpost card has no stylesheet of its own (site utility classes only).
 
 ## File Locations
 
 | File | Prefix | Scope |
 |------|--------|-------|
 | `scss/includes/dmscreen-party-tracker.scss` | `.dm-party__` | Party Tracker |
-| `scss/includes/dmscreen-journey-tracker.scss` | `.dm-journey__` | Journey Tracker |
 
-Both are `@use`-imported by `scss/dmscreen.scss` and compiled to `css/dmscreen.css`.
+It is `@use`-imported by `scss/dmscreen.scss` and compiled to `css/dmscreen.css`.
 
 ## Party Tracker Classes
 
@@ -97,117 +98,16 @@ Both are `@use`-imported by `scss/dmscreen.scss` and compiled to `css/dmscreen.c
 | `.dm-party__dc-group-crit--pass` | Crit pass (✨) styling |
 | `.dm-party__dc-group-crit--fail` | Crit fail (💀) styling |
 
-## Journey Tracker Classes
-
-### Layout & Structure
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__root` | Panel root container |
-| `.dm-journey__header` | Top header (RM, pace, controls) |
-| `.dm-journey__body` | Scrollable content area |
-| `.dm-journey__tab-bar` | Tab button bar |
-| `.dm-journey__tab-btn` | Individual tab button |
-| `.dm-journey__tab-content` | Tab content wrapper |
-
-### Risk Modifier
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__rm-section` | RM controls group |
-| `.dm-journey__rm-label` | "RM" label |
-| `.dm-journey__rm-badge` | RM value badge |
-| `.dm-journey__rm-badge--low` | Green badge (RM ≤ 2) |
-| `.dm-journey__rm-badge--mid` | Yellow badge (3–6) |
-| `.dm-journey__rm-badge--high` | Red badge (RM ≥ 7) |
-| `.dm-journey__rm-input` | RM numeric input |
-| `.dm-journey__rm-btn` | RM +/− buttons |
-
-### Pace & Controls
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__pace-section` | Pace radio group |
-| `.dm-journey__pace-label` | Individual pace option label |
-| `.dm-journey__sync-section` | Sync status + add player + new day |
-| `.dm-journey__sync-status` | Sync status text |
-| `.dm-journey__sync-status--active` | Green "Synced" state |
-| `.dm-journey__sync-status--manual` | Gray "Manual mode" state |
-| `.dm-journey__roll-mode-btn` | d20/Total toggle button |
-
-### Segment Cards
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__segment-card` | Collapsible segment container |
-| `.dm-journey__segment-header` | Segment name + collapse toggle |
-| `.dm-journey__segment-name` | Segment name text |
-| `.dm-journey__collapse-btn` | Collapse/expand triangle button |
-| `.dm-journey__section-title` | Section heading within segment |
-
-### Activity Table
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__activity-table` | Activity grid container |
-| `.dm-journey__activity-header` | Table header row |
-| `.dm-journey__activity-row` | Individual player activity row |
-| `.dm-journey__activity-row--impossible` | Red border + strikethrough for impossible activities |
-| `.dm-journey__activity-name` | Player name cell |
-| `.dm-journey__activity-selector` | Activity dropdown cell |
-| `.dm-journey__activity-roll` | Roll input cell |
-| `.dm-journey__activity-result` | Roll result display |
-| `.dm-journey__activity-rm` | RM delta display |
-| `.dm-journey__activity-banter` | Banter/inspiration column |
-
-### Roll Results
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__roll-result--pass` | Green success |
-| `.dm-journey__roll-result--crit-pass` | Bold green critical success |
-| `.dm-journey__roll-result--fail` | Red failure |
-| `.dm-journey__roll-result--crit-fail` | Bold red critical failure |
-
-### Risk Roll & Badges
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__badge--empty` | Gray "Empty" result |
-| `.dm-journey__badge--mild` | Green "Mild" result |
-| `.dm-journey__badge--moderate` | Yellow "Moderate" result |
-| `.dm-journey__badge--intense` | Red "Intense" result |
-| `.dm-journey__risk-section` | Risk roll area container |
-
-### Popover
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__popover` | Activity info popover container |
-| `.dm-journey__popover-title` | Popover heading |
-| `.dm-journey__popover-body` | Popover content area |
-
-### Other
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-journey__stealth-section` | Stealth slots container |
-| `.dm-journey__stealth-section--disabled` | Grayed out (non-slow pace) |
-| `.dm-journey__guard-section` | Guard slots container |
-| `.dm-journey__camp-fire-toggle` | Campfire on/off toggle area |
-| `.dm-journey__log-entry` | Individual log entry |
-| `.dm-journey__note` | Informational note text |
-
 ## Color Conventions
 
 ### Probability / Success Colors
 
 | Level | Color | Hex (Light) | Usage |
 |-------|-------|-------------|-------|
-| High | Green | `#28a745` | ≥75% success, crit pass, mild encounter |
-| Medium | Yellow | `#ffc107` | ≥50%, warn carry, moderate encounter |
+| High | Green | `#28a745` | ≥75% success, crit pass |
+| Medium | Yellow | `#ffc107` | ≥50%, warn carry |
 | Low | Orange | `#fd7e14` | ≥25%, approaching danger |
-| Fail | Red | `#dc3545` | <25%, danger carry, crit fail, intense encounter |
+| Fail | Red | `#dc3545` | <25%, danger carry, crit fail |
 
 ### Stat Color Modifiers
 
@@ -229,7 +129,7 @@ Night mode overrides are scoped under `.night-mode` selectors. Key changes:
 | DC bar backgrounds | Standard colors | Slightly muted variants |
 | Group check text | Standard colors | Brighter variants for contrast |
 
-Both SCSS files include explicit `.night-mode` blocks at the bottom for their respective elements.
+The SCSS file includes explicit `.night-mode` blocks at the bottom.
 
 ## Build
 
@@ -237,4 +137,4 @@ Both SCSS files include explicit `.night-mode` blocks at the bottom for their re
 npx sass scss/dmscreen.scss css/dmscreen.css
 ```
 
-Both tracker SCSS files are automatically included via `@use` imports in `scss/dmscreen.scss`.
+The Party Tracker SCSS file is included via an `@use` import in `scss/dmscreen.scss`.
