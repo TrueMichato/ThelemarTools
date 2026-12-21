@@ -5660,7 +5660,10 @@ globalThis.DataUtil = class {
 			case "item":
 			case "itemGroup":
 			case "baseitem":
-			case "magicvariant": {
+			case "magicvariant":
+			case "itemType":
+			case "itemProperty":
+			case "itemMastery": {
 				const data = await DataUtil.item.loadRawJSON();
 				if (SourceUtil.isSiteSource(source)) return data;
 				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
@@ -7504,6 +7507,12 @@ globalThis.DataUtil = class {
 					itemGroup: MiscUtil.copyFast(dataItems.itemGroup),
 					magicvariant: MiscUtil.copyFast(dataVariants.magicvariant),
 					baseitem: MiscUtil.copyFast(dataItemsBase.baseitem),
+					itemType: MiscUtil.copyFast(dataItemsBase.itemType),
+					itemProperty: MiscUtil.copyFast(dataItemsBase.itemProperty),
+					itemMastery: MiscUtil.copyFast(dataItemsBase.itemMastery),
+					itemEntry: MiscUtil.copyFast(dataItemsBase.itemEntry),
+					itemTypeAdditionalEntries: MiscUtil.copyFast(dataItemsBase.itemTypeAdditionalEntries),
+					linkedLootTables: MiscUtil.copyFast(dataVariants.linkedLootTables),
 				};
 			})();
 			await DataUtil.item._pLoadingRawJson;
