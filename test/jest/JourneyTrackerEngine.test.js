@@ -1,0 +1,771 @@
+/**
+ * Journey Tracker engine (js/journeytracker/journeytracker-engine.js) — the "Design D" rules.
+ *
+ * Ports the mockup regression scripts (jt-eng-test Part 2, jt-guard-test) and adds a focused case for
+ * every new rule: weather adds no Risk, failed fires still light, the camp order, one guard per watch,
+ * banter on top of a job, the Party sneak tally, Dawn planning, rest stops, non-blocking Intense
+ * encounters, and undo.
+ */
+
+import {
+	JourneyEngine,
+	createJourneyState,
+	DEFAULT_STORAGE_KEY,
+	STATE_VERSION,
+	FIRE_DEF,
+} from "../../js/journeytracker/journeytracker-engine.js";
+
+/* ---------- Fixtures (literals, so arrays live in the test realm) ---------- */
+
+const lvl5 = (name) => [{name, level: 5}];
+const player = (id, name, cls, journeyActions, abilities, skillProficiencies, toolProficiencies, passivePerception) => ({
+	id,
+	name,
+	short: name.split(" ")[0],
+	initials: name.split(" ").map(w => w[0]).join(""),
+	journeyActions,
+	profBonus: 3,
+	passivePerception,
+	abilities,
+	classes: lvl5(cls),
+	skillProficiencies,
+	toolProficiencies,
+	overrides: {},
+});
+
+const makeParty = () => [
+	player("kaelen", "Kaelen Thorn", "Ranger", 2, {str: 12, dex: 16, con: 14, int: 10, wis: 16, cha: 8}, {survival: 1, perception: 1, stealth: 1, nature: 1, animalHandling: 1}, ["Cartographer's Tools"], 16),
+	player("mirela", "Mirela Vance", "Bard", 1, {str: 8, dex: 14, con: 12, int: 12, wis: 12, cha: 18}, {performance: 2, persuasion: 1, perception: 1, stealth: 1, history: 1}, ["Musical Instrument (Lute)"], 14),
+	player("osric", "Osric Hale", "Cleric", 1, {str: 14, dex: 10, con: 14, int: 12, wis: 18, cha: 12}, {religion: 1, medicine: 1, insight: 1, history: 1}, ["Herbalism Kit"], 14),
+	player("tamsin", "Tamsin Reed", "Rogue", 1, {str: 10, dex: 18, con: 12, int: 14, wis: 13, cha: 12}, {stealth: 2, investigation: 2, perception: 1, sleightOfHand: 1, acrobatics: 1}, ["Thieves' Tools", "Navigator's Tools"], 14),
+	player("gorrik", "Gorrik Stone", "Fighter", 1, {str: 18, dex: 12, con: 16, int: 8, wis: 12, cha: 10}, {athletics: 1, survival: 1, intimidation: 1}, ["Cook's Utensils"], 11),
+];
+
+const AREA = {
+	name: "Thornwood Marches",
+	baseDc: 12,
+	segmentNames: ["Morning", "Midday", "Afternoon"],
+	riskRanges: {mild: {min: 1, max: 4}, moderate: {min: 5, max: 10}, intense: {min: 11, max: 99}},
+	weatherTablePreset: "temperate",
+};
+
+/** Seeded LCG so un-queued rolls are still deterministic. */
+const lcg = (seed = 12345) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+
+/** In-memory storage that records every write. */
+const memStorage = (initial = {}) => {
+	const data = {...initial};
+	const writes = [];
+	return {data, writes, get: (k) => data[k] ?? null, set: (k, v) => { data[k] = v; writes.push([k, v]); }};
+};
+
+/**
+ * An engine with the demo party, a fixed clock, a seeded RNG and a dice queue: `e.queue(20, 3)` makes
+ * the next dice return 20 then 3, whatever their size. Un-queued dice fall back to the seeded RNG.
+ */
+const makeEngine = (opts = {}) => {
+	const rng = lcg(opts.seed);
+	const queue = [];
+	let t = 1_700_000_000_000;
+	const e = new JourneyEngine({
+		state: createJourneyState({journeyName: "Road to Vel Anor", startDate: "14 Leafturn", area: AREA}),
+		players: makeParty(),
+		rng,
+		dice: (n) => (queue.length ? queue.shift() : 1 + Math.floor(rng() * n)),
+		now: () => t++,
+		...opts,
+	});
+	e.queue = (...vals) => { queue.push(...vals); return e; };
+	return e;
+};
+
+/** Dawn → Morning → Midday → Afternoon → Camp. */
+const toCamp = (e) => { e.startDay(); e.advance(); e.advance(); e.advance(); return e; };
+
+/** Camp with Osric on the fire, Kaelen scouting and three guards, as in the mockup's guard script. */
+const campWithGuards = (e) => {
+	toCamp(e);
+	e.setFireKeeper("osric");
+	e.assignNext("camp", "kaelen", "scout");
+	["tamsin", "mirela", "gorrik"].forEach(p => e.toggleGuard(p));
+	return e;
+};
+
+/* ---------- New journey ---------- */
+
+describe("new journey", () => {
+	test("opens on Dawn of Day 1 with no demo data", () => {
+		const e = new JourneyEngine();
+		expect(e.s.v).toBe(STATE_VERSION);
+		expect(e.s.phase).toBe("dawn");
+		expect(e.s.day).toBe(1);
+		expect(e.players).toEqual([]);
+		expect(e.s.segments.every(x => x.status === "upcoming" && !Object.keys(x.slots).length)).toBe(true);
+		expect(e.s.timeline).toEqual([]);
+		expect(e.nextAction().kind).toBe("startDay");
+		expect(e.ledger()).toEqual([]);
+		expect(e.nudgeRisk(1)).toBeNull();
+	});
+
+	test("startDay opens the Morning and is a no-op once the day has started", () => {
+		const e = makeEngine();
+		e.startDay();
+		expect(e.s.phase).toBe("journey");
+		expect(e.s.cursor).toBe(0);
+		expect(e.s.segments[0].status).toBe("active");
+		expect(e.startDay()).toBeNull();
+	});
+});
+
+/* ---------- Dice injection ---------- */
+
+describe("injected dice", () => {
+	test("a queued natural 20 is a critical success", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.queue(20).rollFor(0, "kaelen", 0);
+		const sl = e.slots(0, "kaelen")[0];
+		expect(sl.nat).toBe(20);
+		expect(sl.dice).toEqual([20]);
+		expect(e.outcome(0, "kaelen", 0).key).toBe("critSuccess");
+	});
+
+	test("advantage rolls two dice and keeps the higher", () => {
+		const e = makeEngine();
+		e.setPace("slow");
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		expect(e.advantage(0, "scout").mode).toBe("adv");
+		e.queue(4, 17).rollFor(0, "kaelen", 0);
+		const sl = e.slots(0, "kaelen")[0];
+		expect(sl.dice).toEqual([4, 17]);
+		expect(sl.d20).toBe(17);
+	});
+});
+
+/* ---------- Weather ---------- */
+
+describe("weather adds no Risk", () => {
+	test.each(["heavyRain", "blizzard"])("%s puts nothing in the ledger", (key) => {
+		const e = makeEngine();
+		e.setWeather(key);
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.setTotal(0, "kaelen", 0, 20);
+		expect(e.ledger()).toEqual([]);
+		expect(e.rmNow()).toBe(0);
+		e.advance();
+		e.advance();
+		e.advance();
+		expect(e.ledger().some(x => /weather|rain|blizzard/i.test(x.label))).toBe(false);
+	});
+});
+
+/* ---------- Campfire + cook ---------- */
+
+describe("campfire", () => {
+	test("undecided, then No campfire is a decision of its own", () => {
+		const e = toCamp(makeEngine());
+		expect(e.isCamp).toBe(true);
+		expect(e.fireState().text).toMatch(/not decided/i);
+		e.setFireKeeper(null);
+		expect(e.s.camp.fire.none).toBe(true);
+		expect(e.fireState().text).toMatch(/no campfire/i);
+		expect(e.ledger()).toEqual([]);
+	});
+
+	test("cook without a fire needs the override", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper(null);
+		e.assignNext("camp", "osric", "cook");
+		expect(e.dc("camp", "cook").impossible).toBe(true);
+		e.setCookNoFire(true, "Heat Metal pan");
+		expect(e.dc("camp", "cook").impossible).toBe(false);
+		expect(e.s.camp.cookNoFire.reason).toBe("Heat Metal pan");
+		expect(e.fireState().text).toMatch(/anyway \(override\)/);
+		e.setCookNoFire(false);
+		expect(e.dc("camp", "cook").impossible).toBe(true);
+		expect(e.s.camp.cookNoFire.reason).toBe("");
+	});
+
+	test("a failed campfire still lights: +1 Risk and Cook can go ahead", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper("osric");
+		e.assignNext("camp", "gorrik", "cook");
+		e.setFireTotal(2);
+		expect(e.fireOutcome().key).toBe("fail");
+		expect(e.fireState().lit).toBe(true);
+		expect(e.ledger()).toEqual([expect.objectContaining({label: "Campfire is lit", value: 1})]);
+		expect(e.dc("camp", "cook").impossible).toBe(false);
+	});
+
+	test("a critically failed campfire is out: +2 flare, no +1, Cook blocked", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper("osric");
+		e.assignNext("camp", "gorrik", "cook");
+		e.setFireTotal(1, 1);
+		expect(e.fireOutcome().key).toBe("critFail");
+		expect(e.fireState().lit).toBe(false);
+		const ledger = e.ledger();
+		expect(ledger.some(x => x.label === "Campfire is lit")).toBe(false);
+		expect(ledger).toEqual([expect.objectContaining({value: FIRE_DEF.rmOnCritFail})]);
+		expect(e.rmNow()).toBe(2);
+		expect(e.dc("camp", "cook")).toMatchObject({impossible: true, notes: ["The campfire failed"]});
+	});
+
+	test("an excellent fire gives Cook advantage", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper("osric");
+		e.setFireTotal(25, 20);
+		expect(e.advantage("camp", "cook").mode).toBe("adv");
+	});
+});
+
+/* ---------- Camp order + the night ---------- */
+
+describe("camp order and night watches", () => {
+	test("fire → camp rolls → Risk → each guard on their own watch → day end", () => {
+		const e = campWithGuards(makeEngine());
+		expect(e.nextAction().kind).toBe("fire");
+		e.setFireTotal(25);
+		expect(e.nextAction().kind).toBe("roll");
+		e.rollAllRemaining("camp");
+		expect(e.nextAction().kind).toBe("risk");
+		expect(e.s.camp.guardRolls).toEqual({});
+
+		e.queue(1).rollRisk("camp", 4);
+		expect(e.seg("camp").risk.range).not.toBe("intense");
+		const order = [];
+		for (let n = 0; n < 10 && e.nextAction().kind !== "newday"; n++) {
+			const a = e.nextAction();
+			order.push(a.kind === "guard" ? `guard:${a.pid}` : a.kind);
+			if (a.kind === "guard") e.setGuardTotal(a.pid, 15);
+			else if (a.kind === "watch") e.nextWatch();
+			else if (a.kind === "encounter") e.resolveEncounter("camp");
+		}
+		expect(order).toEqual(["guard:tamsin", "watch", "guard:mirela", "watch", "guard:gorrik", "watch"]);
+		expect(e.nightDone()).toBe(true);
+	});
+
+	test("the Risk roll picks the event's watch with a die sized to the guard count", () => {
+		const e = campWithGuards(makeEngine());
+		e.setFireTotal(25);
+		e.rollAllRemaining("camp");
+		e.queue(3).rollRisk("camp", 8);
+		expect(e.s.camp.risk).toMatchObject({shiftDie: 3, shift: 2, shiftBy: "auto"});
+		expect(e.nightEvent().watch.pid).toBe("gorrik");
+		expect(e.watches().map(w => !!w.event)).toEqual([false, false, true]);
+		e.queue(1).rerollNightShift();
+		expect(e.nightEvent().watch.pid).toBe("tamsin");
+	});
+
+	test("a Quiet night has no event watch and no shift die", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper(null);
+		e.toggleGuard("tamsin");
+		e.rollRisk("camp", 0);
+		expect(e.s.camp.risk.range).toBe("empty");
+		expect(e.s.camp.risk.shift).toBeUndefined();
+		expect(e.nightEvent()).toBeNull();
+	});
+
+	test("guards decide surprise only (ported jt-guard-test)", () => {
+		const e = campWithGuards(makeEngine());
+		e.setFireTotal(25);
+		e.rollAllRemaining("camp");
+		e.rollRisk("camp", 12);
+		expect(e.seg("camp").risk.range).toBe("intense");
+
+		e.setNightShift(0);
+		const ev0 = e.nightEvent();
+		expect(ev0.pending).toBe(true);
+		expect(ev0.text).toMatch(/Waiting for .+'s Perception…/);
+		expect(e.nextAction()).toMatchObject({kind: "guard", pid: "tamsin"});
+
+		e.setNightShift(1);
+		expect(e.nightEvent()).toMatchObject({pid: "mirela", pending: false, reached: false});
+		expect(e.nightEvent().text).toMatch(/It comes during watch 2 — Mirela's watch/);
+
+		const rmBefore = e.rmNow();
+		e.setGuardTotal("tamsin", 20);
+		expect(e.nextAction().kind).toBe("watch");
+		e.nextWatch();
+		expect(e.nightAt()).toBe(1);
+		expect(e.nightEvent().pending).toBe(true);
+		expect(e.nextAction().pid).toBe("mirela");
+
+		e.setGuardTotal("mirela", 2, 1);
+		expect(e.guardOutcome("mirela").key).toBe("critFail");
+		expect(e.rmNow()).toBe(rmBefore);
+		expect(e.ledger().some(x => /asleep|guard|watch/i.test(x.label))).toBe(false);
+		expect(e.nightEvent().text).toMatch(/asleep — enemies get a free round/);
+		expect(e.nightEvent().pending).toBe(false);
+	});
+
+	test("finishNight rolls every watch still to come; clearing the Risk roll restarts the night", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper(null);
+		["tamsin", "mirela"].forEach(p => e.toggleGuard(p));
+		expect(e.finishNight()).toBe(0);
+		e.rollRisk("camp", 1);
+		expect(e.finishNight()).toBe(2);
+		expect(e.nightDone()).toBe(true);
+		expect(Object.keys(e.s.camp.guardRolls).sort()).toEqual(["mirela", "tamsin"]);
+		e.clearRisk("camp");
+		expect(e.nightAt()).toBe(0);
+	});
+
+	test("no guards: the event finds nobody on watch", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper(null);
+		e.rollRisk("camp", 6);
+		expect(e.nightDone()).toBe(true);
+		expect(e.nightEvent().text).toMatch(/No one is on watch/);
+	});
+});
+
+/* ---------- Intense encounters never block ---------- */
+
+describe("Intense encounters are suggested, never blocking", () => {
+	const intenseNightAtWatch2 = () => {
+		const e = campWithGuards(makeEngine());
+		e.setFireTotal(25);
+		e.rollAllRemaining("camp");
+		e.rollRisk("camp", 12);
+		e.setNightShift(1);
+		e.setGuardTotal("tamsin", 20);
+		e.nextWatch();
+		e.setGuardTotal("mirela", 2, 1);
+		return e;
+	};
+
+	test("at the event's watch the DM may step on without resolving", () => {
+		const e = intenseNightAtWatch2();
+		expect(e.nextAction()).toMatchObject({kind: "encounter", watch: 1, canContinue: true});
+		expect(e.nextWatch()).toBeUndefined();
+		expect(e.nightAt()).toBe(2);
+		expect(e.nextAction()).toMatchObject({kind: "guard", pid: "gorrik"});
+		expect(e.watches()[1]).toMatchObject({event: true, unresolved: true});
+	});
+
+	test("the unresolved encounter stays flagged through the night, the summary and the timeline", () => {
+		const e = intenseNightAtWatch2();
+		e.nextWatch();
+		e.setGuardTotal("gorrik", 15);
+		expect(e.nextAction().text).toMatch(/Dawn/);
+		e.nextWatch();
+		expect(e.nightDone()).toBe(true);
+		expect(e.nextAction()).toMatchObject({kind: "encounter", canContinue: true});
+
+		const unresolved = e.daySummary().unresolvedEncounters;
+		expect(unresolved).toEqual([expect.objectContaining({at: "camp", where: "Camp", watch: 1, pid: "mirela"})]);
+
+		e.newDay({nextWeather: "clear"});
+		expect(e.s.phase).toBe("dawn");
+		expect(e.s.timeline[0].unresolved).toEqual([{where: "Camp", watch: 1}]);
+		expect(e.timelineMarkdown()).toMatch(/⚠ Unresolved encounter · Camp, watch 2/);
+	});
+
+	test("finishNight is not blocked by an unresolved encounter", () => {
+		const e = intenseNightAtWatch2();
+		expect(e.finishNight()).toBe(1);
+		expect(e.nightDone()).toBe(true);
+		expect(e.unresolvedEncounters()).toHaveLength(1);
+	});
+
+	test("resolving it clears the flag and resets Risk to 0 with a visible entry", () => {
+		const e = intenseNightAtWatch2();
+		e.nudgeRisk(2);
+		expect(e.rmNow()).not.toBe(0);
+		e.resolveEncounter("camp");
+		expect(e.unresolvedEncounters()).toEqual([]);
+		expect(e.rmNow()).toBe(0);
+		expect(e.ledger().at(-1)).toMatchObject({kind: "reset"});
+		expect(e.nextAction().kind).toBe("watch");
+	});
+
+	test("an Intense travel segment can be left unresolved", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.setTotal(0, "kaelen", 0, 20);
+		e.rollRisk(0, 12);
+		expect(e.seg(0).risk.range).toBe("intense");
+		expect(e.nextAction()).toMatchObject({kind: "encounter", canContinue: true});
+		e.advance();
+		expect(e.s.cursor).toBe(1);
+		expect(e.unresolvedEncounters()).toEqual([expect.objectContaining({at: "seg:0", where: "Morning"})]);
+	});
+});
+
+/* ---------- Banter + Party sneak ---------- */
+
+describe("banter and Party sneak", () => {
+	test("banter sits on top of a job, and a banter-only hero is not idle", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.assignNext(0, "mirela", "map");
+		e.toggleBanter(0, "mirela");
+		e.toggleBanter(0, "osric");
+		expect(e.slots(0, "mirela")).toHaveLength(1);
+		expect(e.s.segments[0].banter).toEqual({mirela: true, osric: true});
+		expect(e.nextAction().hint).toMatch(/2 heroes idle/);
+		e.toggleBanter(0, "osric");
+		expect(e.nextAction().hint).toMatch(/3 heroes idle/);
+	});
+
+	test("Party sneak is a slow-pace group Stealth tally", () => {
+		const e = makeEngine();
+		e.startDay();
+		expect(e.stealthAvailable(0)).toBe(false);
+		e.setPace("slow");
+		expect(e.stealthAvailable(0)).toBe(true);
+		e.toggleStealth(0);
+
+		[["kaelen", 15], ["mirela", 12], ["osric", 5], ["tamsin", 20]].forEach(([pid, t]) => e.setStealthRoll(0, pid, t));
+		expect(e.stealthGroup(0)).toMatchObject({count: 4, of: 5, passes: 3, complete: false, rm: 0});
+		expect(e.ledger()).toEqual([]);
+
+		e.setStealthRoll(0, "gorrik", 3);
+		expect(e.stealthGroup(0)).toMatchObject({count: 5, of: 5, passes: 3, fails: 2, outcome: "success", rm: -1, complete: true});
+		expect(e.ledger()).toEqual([expect.objectContaining({label: "Party stealth — Success", value: -1})]);
+
+		e.setStealthRoll(0, "osric", 14);
+		e.setStealthRoll(0, "gorrik", 14);
+		expect(e.stealthGroup(0)).toMatchObject({outcome: "critSuccess", rm: -2});
+
+		e.setPace("normal");
+		expect(e.ledger()).toEqual([]);
+	});
+
+	test("rollStealthFor adds the hero's Stealth bonus to the die", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.setPace("slow");
+		e.queue(10).rollStealthFor(0, "tamsin");
+		// Dex 18 (+4) + expertise (2 × 3)
+		expect(e.s.segments[0].stealth.rolls.tamsin).toBe(20);
+	});
+});
+
+/* ---------- Dawn ---------- */
+
+describe("Dawn sets the day's plan", () => {
+	test("pace and weather set at Dawn apply to the day and freeze on each finished segment", () => {
+		const e = makeEngine();
+		e.setPace("fast");
+		e.setWeather("rain");
+		e.startDay();
+		expect(e.cond(0)).toEqual({pace: "fast", weather: "rain"});
+		e.advance();
+		e.setWeather("clear");
+		expect(e.s.segments[0].cond).toEqual({pace: "fast", weather: "rain"});
+		expect(e.cond(1)).toEqual({pace: "fast", weather: "clear"});
+	});
+
+	test("weather with a pace restriction forces Slow", () => {
+		const e = makeEngine();
+		e.setWeather("snow");
+		expect(e.s.pace).toBe("slow");
+	});
+
+	test("newDay lands on Dawn with tomorrow's weather, an empty ledger and the injected date", () => {
+		const e = makeEngine({formatDate: (day) => `${13 + day} Leafturn`});
+		e.startDay();
+		e.nudgeRisk(3);
+		e.advance(); e.advance(); e.advance();
+		e.setFireKeeper(null);
+		e.rollRisk("camp", 1);
+		e.newDay({nextWeather: "blizzard", note: "Cold night"});
+		expect(e.s).toMatchObject({phase: "dawn", day: 2, weather: "blizzard", pace: "slow", dateLabel: "15 Leafturn", rmManual: []});
+		expect(e.nextAction().kind).toBe("startDay");
+		expect(e.rmNow()).toBe(0);
+		expect(e.ledger()).toEqual([]);
+		expect(e.s.timeline[0]).toMatchObject({day: 1, note: "Cold night", rmEnd: 3});
+		expect(e.s.camp.fire.none).toBe(false);
+	});
+
+	test("the Dawn route is logged when the day starts", () => {
+		const e = makeEngine();
+		e.setDawnRoute("To the Old Ford");
+		e.startDay();
+		expect(e.s.log[0].text).toMatch(/Set out — To the Old Ford/);
+	});
+});
+
+/* ---------- Rest stops ---------- */
+
+describe("rest stops", () => {
+	test("planning at Dawn: every third stop drops the last travel segment (ported jt-eng-test)", () => {
+		const e = makeEngine();
+		expect(e.addRestStop(0)).toBe(true);
+		expect(e.s.segments[0].kind).toBe("rest");
+		e.addRestStop(2);
+		let ri = e.restInfo();
+		expect(ri).toMatchObject({count: 2, untilLoss: 1, nextLoss: "Afternoon"});
+		const before = e.travelPlan();
+		e.addRestStop(4);
+		ri = e.restInfo();
+		expect(ri.count).toBe(3);
+		expect(ri.dropped).toEqual(["Afternoon"]);
+		expect(ri.hoursLost).toBeCloseTo(8 / 3);
+		expect(e.travelPlan().miles).toBeLessThan(before.fullMiles);
+		e.removeRestStop(4);
+		expect(e.s.segments.find(x => x.name === "Afternoon").dropped).toBe(false);
+	});
+
+	test("a single stop shortens the day by a third of a segment", () => {
+		const e = makeEngine();
+		expect(e.travelPlan()).toEqual({miles: 24, fullMiles: 24, lost: 0});
+		e.addRestStop(1);
+		expect(e.travelPlan()).toEqual({miles: 21, fullMiles: 24, lost: 3});
+	});
+
+	test("a dropped segment is skipped and cannot be jumped to", () => {
+		const e = makeEngine();
+		e.addRestStop(0); e.addRestStop(2); e.addRestStop(4);
+		const aft = e.s.segments.findIndex(x => x.name === "Afternoon");
+		expect(e.goTo(aft)).toBeNull();
+		e.startDay();
+		while (!e.isCamp) e.advance();
+		expect(e.s.segments[aft].status).toBe("upcoming");
+		expect(e.daySummary().segments.find(x => x.name === "Afternoon").dropped).toBe(true);
+	});
+
+	test("rest stops can't be added behind the cursor or at camp", () => {
+		const e = makeEngine();
+		e.startDay();
+		expect(e.canAddRestAt(0)).toBe(false);
+		expect(e.addRestStop(1)).toBe(true);
+		expect(e.s.cursor).toBe(0);
+		while (!e.isCamp) e.advance();
+		expect(e.canAddRestAt(1)).toBe(false);
+	});
+
+	test("a stop's jobs, per-stop cook override, +1 fire, no Risk roll, Risk carries (ported jt-eng-test)", () => {
+		const e = makeEngine();
+		e.addRestStop(0);
+		e.setDawnRoute("To the Old Ford");
+		e.startDay();
+		const i = e.s.cursor;
+		expect(e.s.segments[i]).toMatchObject({kind: "rest", status: "active"});
+		expect(e.nextAction().kind).toBe("advance");
+
+		e.assignNext(i, "osric", "cook");
+		expect(e.dc(i, "cook").impossible).toBe(true);
+		e.setCookNoFire(true, "Heat Metal", i);
+		expect(e.dc(i, "cook").impossible).toBe(false);
+		expect(e.cookNoFireAt("camp").on).toBe(false);
+		e.setCookNoFire(false, "", i);
+
+		e.assignNext(i, "kaelen", "campfire");
+		expect(e.dc(i, "cook").impossible).toBe(false);
+		expect(e.segmentEntries(i)).toContainEqual(expect.objectContaining({label: "A fire is lit", value: 1}));
+
+		e.assignNext(i, "mirela", "entertain");
+		expect(e.actDef(i, "guard").rmOnCritFail).toBe(0);
+		expect(e.actDef(i, "hideCamp")).toBeTruthy();
+		expect(e.nextAction().kind).toBe("roll");
+		e.rollAllRemaining(i);
+		expect(e.nextAction()).toMatchObject({kind: "advance", hint: expect.stringMatching(/No Risk roll/)});
+
+		const restRm = e.segmentEntries(i).reduce((a, x) => a + x.value, 0);
+		e.advance();
+		expect(e.s.segments[e.s.cursor].name).toBe("Morning");
+		expect(e.rmBefore(e.s.cursor)).toBe(restRm);
+		expect(JSON.stringify(e.daySummary().segments)).toMatch(/Rest stop/);
+	});
+
+	test("a stop in bad weather adds no weather Risk", () => {
+		const e = makeEngine();
+		e.setWeather("heavyRain");
+		e.addRestStop(1);
+		e.startDay();
+		e.advance();
+		expect(e.isRest(e.s.cursor)).toBe(true);
+		expect(e.segmentEntries(e.s.cursor)).toEqual([]);
+	});
+
+	test("one job each at a stop: assignNext replaces it", () => {
+		const e = makeEngine();
+		e.addRestStop(0);
+		e.startDay();
+		e.assignNext(0, "kaelen", "forage");
+		e.assignNext(0, "kaelen", "scout");
+		expect(e.slots(0, "kaelen").map(x => x.activity)).toEqual(["scout"]);
+	});
+});
+
+/* ---------- Travel segments ---------- */
+
+describe("travel segments", () => {
+	test("carryForward copies jobs but not rolls; foraged rations are logged on advance", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "osric", "forage");
+		e.setTotal(0, "osric", 0, 30);
+		e.queue(3).advance();
+		expect(e.s.forageFound).toBe(3);
+		e.carryForward(1);
+		expect(e.slots(1, "osric")).toEqual([expect.objectContaining({activity: "forage", total: null})]);
+	});
+
+	test("a two-action hero fills both actions before replacing", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "kaelen", "map");
+		expect(e.slots(0, "kaelen").map(x => x.activity)).toEqual(["navigate", "map"]);
+	});
+});
+
+/* ---------- Undo, batch, subscribe ---------- */
+
+describe("undo", () => {
+	test("undo restores the previous state and returns its label", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		expect(e.undoLabel()).toBe("Kaelen → Navigate");
+		expect(e.undo()).toBe("Kaelen → Navigate");
+		expect(e.slots(0, "kaelen")).toEqual([]);
+		e.undo();
+		expect(e.isDawn).toBe(true);
+		expect(e.undo()).toBeNull();
+	});
+
+	test("keeps the last 60 steps", () => {
+		const e = makeEngine();
+		for (let n = 0; n < 61; n++) e.setSite(`site ${n}`);
+		expect(e.undoDepth()).toBe(60);
+		while (e.canUndo()) e.undo();
+		expect(e.s.camp.site).toBe("site 0");
+	});
+
+	test("batch is one undo step and one notification", () => {
+		const e = makeEngine();
+		const seen = [];
+		e.subscribe(s => seen.push(s.phase));
+		e.batch("Start and assign", (eng) => {
+			eng.startDay();
+			eng.assignNext(0, "kaelen", "navigate");
+			eng.assignNext(0, "mirela", "map");
+		});
+		expect(seen).toEqual(["journey"]);
+		expect(e.undoDepth()).toBe(1);
+		expect(e.undo()).toBe("Start and assign");
+		expect(e.isDawn).toBe(true);
+	});
+
+	test("setPlayers is not an undo step and survives undo", () => {
+		const e = makeEngine();
+		e.setSite("Ford");
+		e.setPlayers(makeParty().slice(0, 2), {source: "partyRoster.v1"});
+		expect(e.undoDepth()).toBe(1);
+		e.undo();
+		expect(e.players.map(p => p.id)).toEqual(["kaelen", "mirela"]);
+		expect(e.s.party.source).toBe("partyRoster.v1");
+		expect(e.s.party.syncedAt).toEqual(expect.any(Number));
+	});
+
+	test("load replaces the state and clears undo", () => {
+		const e = makeEngine();
+		e.setSite("Ford");
+		e.load(createJourneyState({journeyName: "Other"}));
+		expect(e.s.journeyName).toBe("Other");
+		expect(e.canUndo()).toBe(false);
+	});
+});
+
+describe("subscribe", () => {
+	test("listeners hear every change until they unsubscribe", () => {
+		const e = makeEngine();
+		let n = 0;
+		const off = e.subscribe(() => n++);
+		e.setSite("A");
+		e.setSite("B");
+		off();
+		e.setSite("C");
+		expect(n).toBe(2);
+	});
+});
+
+/* ---------- Storage ---------- */
+
+describe("storage adapter", () => {
+	test("every change is written under journeyTracker.v1 as a v1 plain object", () => {
+		const storage = memStorage();
+		const e = new JourneyEngine({storage, players: makeParty()});
+		e.setSite("Ford");
+		expect(storage.writes).toHaveLength(1);
+		const [key, value] = storage.writes[0];
+		expect(key).toBe(DEFAULT_STORAGE_KEY);
+		expect(value).toMatchObject({v: 1, camp: {site: "Ford"}});
+		expect(value).not.toBe(e.s);
+		expect(value.party.roster).toBeUndefined();
+	});
+
+	test("a saved journey is restored, and a custom key is honoured", () => {
+		const saved = createJourneyState({journeyName: "Saved"});
+		saved.day = 4;
+		const e = new JourneyEngine({storage: memStorage({jt: saved}), key: "jt"});
+		expect(e.s).toMatchObject({journeyName: "Saved", day: 4});
+	});
+
+	test("an unknown version starts a fresh journey", () => {
+		const e = new JourneyEngine({storage: memStorage({[DEFAULT_STORAGE_KEY]: {v: 0, day: 9}})});
+		expect(e.s).toMatchObject({v: 1, day: 1, phase: "dawn"});
+	});
+
+	test("older v1 saves gain the fields they lack", () => {
+		const saved = createJourneyState();
+		delete saved.dawn;
+		delete saved.camp.cookNoFire;
+		saved.party.roster = [{id: "x"}];
+		const e = new JourneyEngine({state: saved});
+		expect(e.dawn).toEqual({route: ""});
+		expect(e.s.camp.cookNoFire).toEqual({on: false, reason: ""});
+		expect(e.s.party.roster).toBeUndefined();
+	});
+
+	test("pCreate waits for an async backend", async () => {
+		const saved = createJourneyState({journeyName: "Async"});
+		const writes = [];
+		const storage = {get: async () => saved, set: async (k, v) => { writes.push(v); }};
+		const e = await JourneyEngine.pCreate({storage});
+		expect(e.s.journeyName).toBe("Async");
+		e.setSite("Hill");
+		expect(writes[0].camp.site).toBe("Hill");
+	});
+
+	test("storage errors are reported, not thrown", () => {
+		const errors = [];
+		const storage = {get: () => { throw new Error("read"); }, set: () => { throw new Error("write"); }};
+		const e = new JourneyEngine({storage, onStorageError: (err) => errors.push(err.message)});
+		e.setSite("Ford");
+		expect(errors).toEqual(["read", "write"]);
+		expect(e.s.camp.site).toBe("Ford");
+	});
+});
+
+/* ---------- Supplies + day summary ---------- */
+
+describe("supplies and day summary", () => {
+	test("daily needs scale with the party; Extreme Heat doubles water; newDay depletes", () => {
+		const e = makeEngine();
+		e.setSupply("rations", 20);
+		e.setSupply("water", 20);
+		const water = e.s.supplies.items.find(x => x.id === "water");
+		expect(e.dailyNeed(water)).toBe(5);
+		expect(e.dailyNeed(water, "extremeHeat")).toBe(10);
+		toCamp(e);
+		e.setFireKeeper(null);
+		e.rollRisk("camp", 1);
+		e.newDay({nextWeather: "clear"});
+		expect(e.s.supplies.items.find(x => x.id === "rations").count).toBe(15);
+		expect(e.s.timeline[0].used).toMatchObject({rations: 5, water: 5, torches: 2});
+	});
+});
