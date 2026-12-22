@@ -95,7 +95,8 @@ export function createHover ({root, store, table, onConditions}) {
 
 	const skillTable = (k) => {
 		const check = table.getCheck();
-		const dc = check && Number.isFinite(check.dc) ? check.dc : null;
+		// A Combat Method check's number is the target's save bonus, not a DC.
+		const dc = check && check.kind !== "method" && Number.isFinite(check.dc) ? check.dc : null;
 		const mode = check?.mode || ROLL_MODES.NORMAL;
 		const rows = chars().map(c => {
 			const down = isDowned(c);

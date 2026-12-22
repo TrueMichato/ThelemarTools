@@ -512,27 +512,62 @@ export function pD20Success (dc, bonus, {mode = ROLL_MODES.NORMAL, kind = "check
 /** True when TGTT critical-roll rules (natural 1 −5, natural 20 +5 on non-attacks) are active. */
 export const isTgttCritsOn = settings => isTgttOn(settings) && !!settings?.thelemar_criticalRolls;
 
+/** Conditions that make a creature fail Strength and Dexterity saving throws outright. */
+const AUTO_FAIL_STR_DEX_SAVES = Object.freeze(["Paralyzed", "Petrified", "Stunned", "Unconscious"]);
+/** Conditions that impose disadvantage on ability checks (skill or raw ability). */
+const CHECK_DISADVANTAGE = Object.freeze(["Poisoned", "Frightened"]);
+
 /**
- * A character's odds on a skill check or saving throw, with exhaustion applied: the variant's flat
- * d20 penalty (2024, TGTT) or disadvantage (2014: checks at level 1+, saves at level 3+), combined
- * with `mode`. A character dead from exhaustion has 0%.
+ * What a character's conditions do to one roll: an automatic failure (STR / DEX saves while Paralyzed,
+ * Petrified, Stunned or Unconscious) or disadvantage (checks while Poisoned or Frightened, DEX saves while
+ * Restrained). Each is the name of the condition responsible, or null.
+ * @param {object} char
+ * @param {{kind: "skill"|"ability"|"save", key: string}} roll
+ * @returns {{autoFail: string|null, disadvantage: string|null}}
+ */
+export function getConditionRollEffects (char, {kind, key}) {
+	const names = new Set((char?.conditions || []).map(x => String(x?.name || "").toLowerCase()));
+	const first = list => list.find(n => names.has(n.toLowerCase())) || null;
+	const out = {autoFail: null, disadvantage: null};
+	if (kind === "save") {
+		if (key === "str" || key === "dex") out.autoFail = first(AUTO_FAIL_STR_DEX_SAVES);
+		if (key === "dex" && !out.autoFail) out.disadvantage = first(["Restrained"]);
+	} else if (kind === "skill" || kind === "ability") {
+		out.disadvantage = first(CHECK_DISADVANTAGE);
+	}
+	return out;
+}
+
+/**
+ * A character's odds on a skill check, a raw ability check or a saving throw, with conditions and exhaustion
+ * applied:
+ * - conditions (see `getConditionRollEffects`): an automatic failure gives 0%; disadvantage combines with `mode`;
+ * - exhaustion: the variant's flat d20 penalty (2024, TGTT) or disadvantage (2014: checks at level 1+, saves at
+ *   level 3+), combined with `mode`. A character dead from exhaustion has 0%.
  * @param {object} char
  * @param {object} settings
- * @param {{kind: "skill"|"save", key: string, dc: number, mode?: string}} opts
- *   `key` is a skill key for "skill" or an ability for "save".
- * @returns {{p: number, bonus: number, rollBonus: number, mode: string, exhaustion: object, isDead: boolean}}
- *   `bonus` is the displayed bonus; `rollBonus` adds the exhaustion penalty; `mode` is the effective roll mode.
+ * @param {{kind: "skill"|"ability"|"save", key: string, dc: number, mode?: string}} opts
+ *   `key` is a skill key for "skill", or an ability for "ability" and "save".
+ * @returns {{p: number, bonus: number, rollBonus: number, mode: string, exhaustion: object, isDead: boolean,
+ *   autoFail: string|null, disadvantage: string[]}}
+ *   `bonus` is the displayed bonus; `rollBonus` adds the exhaustion penalty; `mode` is the effective roll mode;
+ *   `autoFail` names the condition that fails the roll; `disadvantage` lists every cause of disadvantage
+ *   (condition names, "Exhaustion N").
  */
 export function getRollOdds (char, settings, {kind, key, dc, mode = ROLL_MODES.NORMAL}) {
-	const bonus = kind === "save" ? getSaveBonus(char, key) : getSkillBonus(char, settings, key);
+	const bonus = kind === "save" ? getSaveBonus(char, key)
+		: kind === "ability" ? getAbilityMod(char, key)
+			: getSkillBonus(char, settings, key);
 	const exhaustion = getCharExhaustion(char, settings);
+	const cond = getConditionRollEffects(char, {kind, key});
 	const rollBonus = bonus + exhaustion.d20Penalty;
 	const exhDis = kind === "save" ? exhaustion.disadvantage.saves : exhaustion.disadvantage.checks;
-	const effMode = combineRollModes(mode, exhDis ? ROLL_MODES.DISADVANTAGE : null);
-	const p = exhaustion.isDead
+	const disadvantage = [cond.disadvantage, exhDis ? `Exhaustion ${exhaustion.level}` : null].filter(Boolean);
+	const effMode = combineRollModes(mode, disadvantage.length ? ROLL_MODES.DISADVANTAGE : null);
+	const p = exhaustion.isDead || cond.autoFail
 		? 0
 		: pD20Success(dc, rollBonus, {mode: effMode, kind: kind === "save" ? "save" : "check", tgttCrits: isTgttCritsOn(settings)});
-	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead};
+	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead, autoFail: cond.autoFail, disadvantage};
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -622,6 +657,7 @@ export const PartyTrackerEngine = Object.freeze({
 	combineRollModes,
 	d20FaceSucceeds,
 	pD20Success,
+	getConditionRollEffects,
 	getRollOdds,
 
 	getGroupCheckThreshold,

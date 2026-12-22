@@ -10,8 +10,10 @@
  * caret in an editor and CSS transitions survive every store change.
  *
  * Extension points for later phases (see the returned API):
- * - `setCheckColumn({header, cell, sortVal})` — the odds column (Phase 5).
- * - `setCheck` / `getCheck` / `onCheckChange` — the current check (`{kind, key, dc, mode}`), shared with the check bar.
+ * - `setCheckColumn({title, header, cell, sortVal, rowClass})` — the odds column (Phase 5).
+ * - `setCheck` / `getCheck` / `onCheckChange` — the current check (`{kind, key, dc, mode, group}`), shared with the
+ *   check bar. A `setCheck` that omits `dc` / `mode` / `group` keeps the current ones, else `setCheckDefaults`'s.
+ *   `kind` is skill / ability / save / method; for "method" `dc` holds the target's save bonus.
  * - `highlight(id)` / `showRow(id)` / `focusRow(id)` — row linking for the glance band (Phase 6).
  * - `hooks.onOpen(id)` — open the edit drawer (Phase 7).
  */
@@ -19,6 +21,7 @@ import {iconHtml as icon, esc} from "./partytracker-dom.js";
 import {morphHtml, cssEscape} from "./partytracker-morph.js";
 import {
 	ABILITIES,
+	ROLL_MODES,
 	SPEED_MODES,
 	getLoadInfo,
 	getMaxExhaustion,
@@ -108,6 +111,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 	const ui = readUi(storage);
 	let check = null;
 	let checkCol = null;
+	let checkDefaults = {mode: "normal", group: false, dc: null};
 	let activeRowId = null;
 	let hpEdit = null;
 	let loadEdit = null;
@@ -266,6 +270,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const cls = ["row",
 			isDowned(c) && st !== "dead" ? "is-down" : "", st === "dead" ? "is-dead" : "",
 			hooks.isOpen?.(c.id) ? "is-open" : "",
+			checkCol?.rowClass && check ? checkCol.rowClass(c, check) || "" : "",
 			flashes.has(c.id) ? "flash" : "",
 			linkId === c.id ? "is-linked" : ""].filter(Boolean).join(" ");
 		const cells = cols.map(col => {
@@ -611,7 +616,17 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 
 	const setCheck = (next) => {
 		const prev = check;
-		check = next ? {kind: next.kind || "skill", key: next.key, dc: Number.isFinite(next.dc) ? next.dc : (prev?.dc ?? DEFAULT_DC), mode: next.mode || "normal"} : null;
+		const base = prev || checkDefaults;
+		const kind = next?.kind || "skill";
+		// A Combat Method check's number is the target's save bonus, so a DC is never carried across that line.
+		const prevDc = prev && (prev.kind === "method") === (kind === "method") ? prev.dc : null;
+		check = next ? {
+			kind,
+			key: next.key,
+			dc: Number.isFinite(next.dc) ? next.dc : (prevDc ?? (kind === "method" ? 0 : (checkDefaults.dc ?? DEFAULT_DC))),
+			mode: [next.mode, base.mode].find(m => Object.values(ROLL_MODES).includes(m)) || ROLL_MODES.NORMAL,
+			group: !!(next.group ?? base.group),
+		} : null;
 		render();
 		checkListeners.forEach(fn => fn(check, prev));
 	};
@@ -905,7 +920,12 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		setCheck,
 		pickSkill,
 		onCheckChange: (fn) => { checkListeners.add(fn); return () => checkListeners.delete(fn); },
-		/** Phase 5: the odds column. `{title(check)?, header(check), cell(char, check), sortVal?(char, check)}` returning markup; null removes it. */
+		/** What a check started from the table (a Skills-lens header, the hover) uses for an omitted `mode` / `group`. */
+		setCheckDefaults: (d) => { checkDefaults = {...checkDefaults, ...d}; },
+		/**
+		 * Phase 5: the odds column. `{title(check)?, header(check), cell(char, check), sortVal?(char, check),
+		 * rowClass?(char, check)}` returning markup (`rowClass` a class name for the row); null removes it.
+		 */
 		setCheckColumn: (def) => { checkCol = def || null; render(); },
 		onRender: (fn) => { renderListeners.add(fn); return () => renderListeners.delete(fn); },
 		getSkillFilter: () => effectiveSkillFilter(ui.skillFilter, S()),

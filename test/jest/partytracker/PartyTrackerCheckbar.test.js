@@ -1,0 +1,277 @@
+/**
+ * @jest-environment jsdom
+ */
+/**
+ * Party Tracker check bar and odds column (js/partytracker/partytracker-view-checkbar.js): the bar and the table
+ * share one check, the odds cells and the readout come from the engine, the Thelemar options follow TGTT, and the
+ * DC field keeps focus while everything around it re-renders.
+ */
+
+import {PartyTrackerStore} from "../../../js/partytracker/partytracker-store.js";
+import {createPartyRosterStore} from "../../../js/partytracker/partytracker-roster.js";
+import {createTable} from "../../../js/partytracker/partytracker-view-table.js";
+import {mountCheckbar} from "../../../js/partytracker/partytracker-view-checkbar.js";
+import E from "../../../js/partytracker/partytracker-engine.js";
+
+let uidN = 0;
+globalThis.CryptUtil = {uid: () => `uid-${++uidN}`};
+
+class FakeStorageUtil {
+	constructor () { this.map = new Map(); }
+	async pGet (k) { return this.map.has(k) ? JSON.parse(this.map.get(k)) : null; }
+	async pSet (k, v) { this.map.set(k, JSON.stringify(v)); }
+}
+class FakeLs {
+	constructor () { this.map = new Map(); }
+	getItem (k) { return this.map.has(k) ? this.map.get(k) : null; }
+	setItem (k, v) { this.map.set(k, `${v}`); }
+	removeItem (k) { this.map.delete(k); }
+}
+
+const pct = p => `${Math.round(p * 100)}%`;
+const base = {classes: [{name: "Fighter", level: 5}], hp: {current: 30, max: 40, temp: 0}};
+
+const setup = async ({lens = "combat", settings = null} = {}) => {
+	document.body.innerHTML = `<div id="pt-root"><div id="pt-checkbar" hidden></div><div id="pt-table"></div></div>`;
+	const roster = createPartyRosterStore({localStorage: new FakeLs(), BroadcastChannel: null, win: null});
+	const store = new PartyTrackerStore({storage: new FakeStorageUtil(), roster, publishDelayMs: 10_000});
+	await store.pInit();
+	if (settings) store.setSettings(settings);
+	const ids = {
+		kira: store.addCharacter({...base, name: "Kira", abilities: {str: 18, dex: 12, con: 14, int: 10, wis: 10, cha: 10}, skillProficiencies: {athletics: 1}}),
+		bram: store.addCharacter({...base, name: "Bram", abilities: {str: 10, dex: 16, con: 12, int: 10, wis: 14, cha: 10}}),
+		vex: store.addCharacter({...base, name: "Vex", abilities: {str: 8, dex: 14, con: 10, int: 16, wis: 10, cha: 12}}),
+	};
+	let curLens = lens;
+	const lensFns = new Set();
+	const shell = {getLens: () => curLens, onLensChange: (fn) => { lensFns.add(fn); return () => lensFns.delete(fn); }};
+	const root = document.getElementById("pt-root");
+	const table = createTable({root, mount: document.getElementById("pt-table"), store, shell, storage: new FakeLs()});
+	table.render();
+	const mount = document.getElementById("pt-checkbar");
+	const bar = mountCheckbar({root, store, engine: E, shell, table, mount});
+	const q = sel => mount.querySelector(sel);
+	const dc = () => q("[data-fk='ck-dc']");
+	const typeDc = (v) => {
+		dc().value = String(v);
+		dc().dispatchEvent(new Event("input", {bubbles: true}));
+	};
+	const cell = id => root.querySelector(`tr.row[data-id="${id}"] td.c-check`);
+	return {store, table, bar, mount, root, ids, q, dc, typeDc, cell};
+};
+
+afterEach(() => { document.body.innerHTML = ""; });
+
+describe("one check, two views", () => {
+	test("the bar drives the table's check: typing a DC starts it, mode and roll type change it, the DC carries", async () => {
+		const {table, q, typeDc, root} = await setup();
+		expect(table.getCheck()).toBeNull();
+		expect(root.querySelector("td.c-check")).toBeNull();
+
+		typeDc(14);
+		expect(table.getCheck()).toEqual({kind: "skill", key: "athletics", dc: 14, mode: "normal", group: true});
+		expect(root.querySelector("table.grid.has-check")).not.toBeNull();
+
+		q("[data-ck-mode='advantage']").click();
+		expect(table.getCheck().mode).toBe("advantage");
+		q("[data-ck-kind='save']").click();
+		expect(table.getCheck()).toMatchObject({kind: "save", key: "dex", dc: 14, mode: "advantage"});
+		expect(q("[data-ck-kind='save']").getAttribute("aria-pressed")).toBe("true");
+	});
+
+	test("a Skills-lens header click shows in the bar; clicking it again clears the number but keeps the skill", async () => {
+		const {table, q, dc, root} = await setup({lens: "skills"});
+		root.querySelector("[data-act='skill-pick'][data-skill='stealth']").click();
+		expect(table.getCheck()).toMatchObject({kind: "skill", key: "stealth", dc: 15});
+		expect(q("[data-fk='ck-key']").value).toBe("stealth");
+		expect(dc().value).toBe("15");
+		expect(q("[data-ck-clear]").hidden).toBe(false);
+
+		root.querySelector("[data-act='skill-pick'][data-skill='stealth']").click();
+		expect(table.getCheck()).toBeNull();
+		expect(dc().value).toBe("");
+		expect(q("[data-fk='ck-key']").value).toBe("stealth");
+		expect(q("[data-ck-clear]").hidden).toBe(true);
+		expect(q("#pt-ck-sum").textContent).toMatch(/Set a DC/);
+	});
+
+	test("clearing (Esc runs table.setCheck(null)) keeps the roll mode and group choice for the next check", async () => {
+		const {table, q, typeDc} = await setup();
+		typeDc(12);
+		q("[data-ck-mode='disadvantage']").click();
+		q("[data-ck-group]").click();
+		table.setCheck(null);
+		table.pickSkill("perception");
+		expect(table.getCheck()).toEqual({kind: "skill", key: "perception", dc: 15, mode: "disadvantage", group: false});
+	});
+
+	test("an unknown roll mode never reaches the bar: setCheck keeps the last valid mode, else normal", async () => {
+		const {table, q} = await setup();
+		table.setCheck({kind: "skill", key: "stealth", dc: 13, mode: "adv"});
+		expect(table.getCheck().mode).toBe("normal");
+		expect(q("[data-ck-mode='normal']").getAttribute("aria-pressed")).toBe("true");
+		q("[data-ck-mode='advantage']").click();
+		table.setCheck({kind: "skill", key: "stealth", dc: 13, mode: "adv"});
+		expect(table.getCheck().mode).toBe("advantage");
+		expect(q("[data-ck-mode='advantage']").getAttribute("aria-pressed")).toBe("true");
+	});
+});
+
+describe("odds column", () => {
+	test("each cell is the engine's chance, with the bonus it rolls", async () => {
+		const {store, table, typeDc, cell, ids, q} = await setup();
+		q("[data-ck-kind='ability']").click();
+		q("[data-fk='ck-key']").value = "str";
+		q("[data-fk='ck-key']").dispatchEvent(new Event("change", {bubbles: true}));
+		typeDc(13);
+		const check = table.getCheck();
+		expect(check).toMatchObject({kind: "ability", key: "str", dc: 13});
+		for (const c of store.getCharacters()) {
+			const odds = E.getRollOdds(c, store.getSettings(), check);
+			expect(cell(c.id).querySelector(".ck__p").textContent).toBe(pct(odds.p));
+		}
+		expect(cell(ids.kira).querySelector(".ck__b").textContent).toBe("+4");
+	});
+
+	test("the notes name the cause: a condition's disadvantage, an auto-fail, the exhaustion penalty", async () => {
+		const {store, typeDc, cell, ids, q} = await setup();
+		store.addCondition(ids.bram, "Poisoned");
+		store.setSettings({exhaustionRules: "2024"});
+		store.setExhaustion(ids.vex, 2);
+		typeDc(12);
+		expect(cell(ids.bram).querySelector(".ck__note.warn").textContent).toBe("Disadvantage · Poisoned");
+		expect(cell(ids.vex).querySelector(".ck__note.warn").textContent).toBe("−4 exhaustion");
+		expect(cell(ids.kira).querySelector(".ck__note")).toBeNull();
+
+		q("[data-ck-mode='advantage']").click();
+		expect(cell(ids.bram).querySelector(".ck__note").textContent).toBe("Adv cancelled · Poisoned");
+
+		store.addCondition(ids.kira, "Stunned");
+		q("[data-ck-kind='save']").click();
+		q("[data-fk='ck-key']").value = "str";
+		q("[data-fk='ck-key']").dispatchEvent(new Event("change", {bubbles: true}));
+		expect(cell(ids.kira).querySelector(".ck__note.bad").textContent).toBe("Auto-fails · Stunned");
+		expect(cell(ids.kira).querySelector(".ck__p").textContent).toBe("0%");
+	});
+
+	test("downed and dead characters do not roll and drop out of the group", async () => {
+		const {store, table, typeDc, cell, ids, q} = await setup();
+		store.setHp(ids.vex, {current: 0});
+		store.setHp(ids.bram, {current: 0});
+		store.setDeathSaves(ids.bram, {fail: 3});
+		typeDc(10);
+		expect(cell(ids.vex).textContent).toBe("Down · not rolling");
+		expect(cell(ids.bram).textContent).toBe("Dead");
+		expect(q("#pt-ck-sum").textContent).toContain("1 of 1 pass");
+		const kira = store.getCharacters().find(c => c.id === ids.kira);
+		expect(q(".st--hero b").textContent).toBe(pct(E.getRollOdds(kira, store.getSettings(), table.getCheck()).p));
+	});
+
+	test("the best roller's row is marked", async () => {
+		const {root, typeDc, ids} = await setup();
+		typeDc(15);
+		const best = [...root.querySelectorAll("tr.row.is-best")];
+		expect(best.map(tr => tr.dataset.id)).toEqual([ids.kira]);
+		expect(best[0].querySelector(".tag--best")).not.toBeNull();
+	});
+});
+
+describe("readout", () => {
+	test("group check: k of n pass and All pass / All fail come from groupCheckDistribution", async () => {
+		const {store, table, typeDc, q} = await setup();
+		typeDc(13);
+		const s = store.getSettings();
+		const g = E.groupCheckDistribution(store.getCharacters().map(c => E.getRollOdds(c, s, table.getCheck()).p));
+		expect(q(".st--hero .st__l").textContent).toBe(`${g.threshold} of ${g.n} pass`);
+		expect(q(".st--hero b").textContent).toBe(pct(g.pPass));
+		const pair = [...q(".st--pair").querySelectorAll("b")].map(b => b.textContent);
+		expect(pair).toEqual([pct(g.pAllPass), pct(g.pAllFail)]);
+		expect(q(".spark").querySelectorAll("i")).toHaveLength(g.n + 1);
+		expect(q(".spark").querySelectorAll("i.pass")).toHaveLength(g.n + 1 - g.threshold);
+
+		q("[data-ck-group]").click();
+		expect(table.getCheck().group).toBe(false);
+		expect(q(".st--hero .st__l").textContent).toBe("Best · Kira");
+		expect(q(".st--big b").textContent).toBe(pct(1 - g.pAllFail));
+	});
+});
+
+describe("TGTT", () => {
+	test("the Thelemar optgroup and the Method roll type appear only with TGTT on", async () => {
+		const {store, q} = await setup();
+		const groups = () => [...q("[data-fk='ck-key']").querySelectorAll("optgroup")].map(g => g.label);
+		expect(groups()).toEqual(["Core"]);
+		expect(q("[data-ck-kind='method']")).toBeNull();
+
+		store.setSettings({enableTgtt: true});
+		expect(groups()).toEqual(["Core", "Thelemar (homebrew)"]);
+		const thelemar = [...q("optgroup[label='Thelemar (homebrew)']").querySelectorAll("option")].map(o => o.value).sort();
+		expect(thelemar).toEqual([...E.TGTT_SKILLS].sort());
+		expect(q("[data-ck-kind='method']")).not.toBeNull();
+	});
+
+	test("Method: the number is the target's save bonus, never inherited from or leaked into the DC", async () => {
+		const {store, table, q, dc, typeDc, cell, ids} = await setup({settings: {enableTgtt: true}});
+		typeDc(14);
+		q("[data-ck-kind='method']").click();
+		expect(table.getCheck()).toBeNull();
+		expect(dc().value).toBe("");
+		expect(q("[data-ck-group]").disabled).toBe(true);
+
+		typeDc(3);
+		expect(table.getCheck()).toMatchObject({kind: "method", key: "con", dc: 3, group: false});
+		const kira = store.getCharacters().find(c => c.id === ids.kira);
+		const mdc = E.getCombatMethodDc(kira, store.getSettings());
+		const p = 1 - E.pD20Success(mdc, 3, {kind: "save", tgttCrits: E.isTgttCritsOn(store.getSettings())});
+		expect(cell(ids.kira).querySelector(".ck__p").textContent).toBe(pct(p));
+		expect(cell(ids.kira).querySelector(".ck__note").textContent).toBe(`Method DC ${mdc}`);
+
+		q("[data-ck-kind='skill']").click();
+		expect(table.getCheck()).toMatchObject({kind: "skill", dc: 14});
+	});
+
+	test("turning TGTT off under a Thelemar skill falls back to a core skill", async () => {
+		const {store, table, q, typeDc} = await setup({settings: {enableTgtt: true}});
+		q("[data-fk='ck-key']").value = "might";
+		q("[data-fk='ck-key']").dispatchEvent(new Event("change", {bubbles: true}));
+		typeDc(12);
+		expect(table.getCheck().key).toBe("might");
+		store.setSettings({enableTgtt: false});
+		expect(table.getCheck()).toMatchObject({kind: "skill", key: "athletics", dc: 12});
+		expect(q("[data-fk='ck-key']").value).toBe("athletics");
+	});
+});
+
+describe("focus and keys", () => {
+	test("the DC field keeps focus (same node) while typing re-renders the bar and the table", async () => {
+		const {store, dc, typeDc, ids} = await setup();
+		const inp = dc();
+		inp.focus();
+		typeDc(16);
+		store.setHp(ids.bram, {current: 12});
+		expect(document.activeElement).toBe(inp);
+		expect(dc()).toBe(inp);
+		expect(inp.value).toBe("16");
+	});
+
+	test("the stepper button keeps focus across its own re-render, and steps from 10 when empty", async () => {
+		const {table, q} = await setup();
+		const up = q("[data-ck-step='1']");
+		up.focus();
+		up.click();
+		expect(table.getCheck().dc).toBe(10);
+		up.click();
+		expect(table.getCheck().dc).toBe(11);
+		expect(document.activeElement).toBe(q("[data-ck-step='1']"));
+	});
+
+	test("/ and d focus the DC; other keys pass through", async () => {
+		const {bar, dc} = await setup();
+		expect(bar.handleKey(new KeyboardEvent("keydown", {key: "x"}))).toBe(false);
+		expect(bar.handleKey(new KeyboardEvent("keydown", {key: "/"}))).toBe(true);
+		expect(document.activeElement).toBe(dc());
+		dc().blur();
+		expect(bar.handleKey(new KeyboardEvent("keydown", {key: "d"}))).toBe(true);
+		expect(document.activeElement).toBe(dc());
+	});
+});

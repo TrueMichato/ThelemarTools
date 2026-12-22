@@ -1,0 +1,389 @@
+// Party Tracker check bar and odds column (Phase 5): the roll controls above the table, the readout, and the
+// `.ck` cells the table's sticky last column renders through `table.setCheckColumn`.
+// Ported from the Command Table mockup (rem × 16 → px; the site root is 10px). Colours come from
+// partytracker-themes.scss; the shared controls (.seg, .sel, .switch, .btn, .tag, kbd) from the shell and table.
+
+$root: "#pt-root";
+
+@layer vetools {
+	#{$root} .checkbar-slot {
+		flex: none;
+		min-width: 0;
+	}
+
+	#{$root} .checkbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 10px 16px;
+		padding: 10px 10px 10px 16px;
+		background: var(--pt-surface);
+		border: 1px solid var(--a-frame);
+		border-radius: var(--pt-r-lg);
+		box-shadow: var(--a-elev);
+
+		fieldset {
+			display: contents;
+			border: 0;
+			margin: 0;
+			padding: 0;
+		}
+	}
+
+	#{$root} .cf {
+		display: grid;
+		gap: 4px;
+
+		> .lbl,
+		> label {
+			margin: 0;
+			font-size: var(--pt-f-xs);
+			font-weight: 600;
+			color: var(--pt-ink-2);
+			letter-spacing: 0.02em;
+		}
+	}
+
+	// 26px + the .seg frame = 34px, the height of .sel and .stepper, so the labels above line up.
+	#{$root} .seg--sm button {
+		height: 26px;
+		padding: 0 10px;
+	}
+
+	#{$root} .seg button:focus-visible,
+	#{$root} .checkbar .switch:focus-visible,
+	#{$root} .checkbar .sel:focus-visible,
+	#{$root} .stepper button:focus-visible {
+		outline: 2px solid var(--a-focus);
+		outline-offset: 1px;
+	}
+
+	// ---------- DC stepper ----------
+	#{$root} .stepper {
+		display: inline-flex;
+		align-items: stretch;
+		height: 34px;
+		border-radius: var(--pt-r-sm);
+		border: 1px solid var(--pt-border-strong);
+		background: var(--pt-sunken);
+		overflow: hidden;
+
+		&:focus-within {
+			outline: 2px solid var(--a-focus);
+			outline-offset: 1px;
+		}
+
+		button {
+			display: grid;
+			place-items: center;
+			width: 32px;
+			border: 0;
+			background: transparent;
+			color: var(--pt-ink-2);
+		}
+
+		button:hover:not(:disabled) {
+			background: var(--pt-recessed);
+			color: var(--pt-ink);
+		}
+
+		input {
+			width: 52px;
+			border: 0;
+			border-inline: 1px solid var(--pt-border);
+			background: transparent;
+			color: var(--pt-ink);
+			text-align: center;
+			font-size: var(--pt-f-base);
+			font-weight: 600;
+			font-variant-numeric: tabular-nums;
+			appearance: textfield;
+
+			&::-webkit-outer-spin-button,
+			&::-webkit-inner-spin-button {
+				appearance: none;
+				margin: 0;
+			}
+
+			&::placeholder {
+				color: var(--pt-ink-3);
+				font-weight: 400;
+			}
+
+			&:focus-visible {
+				outline: none;
+			}
+		}
+	}
+
+	#{$root} .l-short {
+		display: none;
+	}
+
+	// ---------- Readout: a recessed instrument window, so results read as output rather than more controls ----------
+	#{$root} .sum {
+		flex: 1 1 auto;
+		min-width: 0;
+		display: flex;
+		align-items: flex-end;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
+	#{$root} .sum__txt {
+		display: flex;
+		align-items: stretch;
+		white-space: nowrap;
+		min-height: 56px;
+		padding: 6px 4px;
+		border-radius: var(--pt-r-md);
+		background: var(--pt-sunken);
+		box-shadow: var(--a-well);
+		border: 1px solid var(--pt-border);
+
+		&:has(.sum__empty) {
+			background: transparent;
+			box-shadow: none;
+			border-color: transparent;
+			padding: 0;
+			min-height: 0;
+		}
+	}
+
+	#{$root} .sum__empty {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 34px;
+		font-size: var(--pt-f-sm);
+		color: var(--pt-ink-3);
+		white-space: normal;
+		text-align: right;
+	}
+
+	#{$root} .st {
+		display: grid;
+		grid-template-rows: auto 1fr;
+		gap: 2px;
+		text-align: right;
+		padding: 0 14px;
+
+		& + .st {
+			border-left: 1px solid var(--pt-border);
+		}
+	}
+
+	#{$root} .st__l {
+		font-size: var(--pt-f-xs);
+		font-weight: 600;
+		color: var(--pt-ink-2);
+		letter-spacing: 0.02em;
+	}
+
+	#{$root} .st__v {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 10px;
+		font-size: var(--pt-f-base);
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		color: var(--pt-ink);
+	}
+
+	#{$root} .st--hero .st__v,
+	#{$root} .st--big .st__v {
+		font-family: var(--pt-font-display);
+		font-size: 24px;
+		font-weight: 700;
+		line-height: 1;
+		letter-spacing: 0;
+	}
+
+	#{$root} .st--hero .st__v {
+		color: var(--pt-accent-text);
+	}
+
+	#{$root} .st--pair {
+		grid-template-rows: none;
+		align-content: center;
+		gap: 2px;
+		min-width: 104px;
+
+		> div {
+			display: flex;
+			align-items: baseline;
+			justify-content: space-between;
+			gap: 12px;
+		}
+
+		b {
+			font-size: var(--pt-f-base);
+			font-weight: 700;
+			font-variant-numeric: tabular-nums;
+			color: var(--pt-ink);
+		}
+	}
+
+	#{$root} .spark {
+		display: inline-flex;
+		align-items: flex-end;
+		gap: 2px;
+		height: 24px;
+		padding-bottom: 1px;
+		border-bottom: 1px solid var(--pt-border-strong);
+
+		i {
+			display: block;
+			width: 7px;
+			height: 22px;
+			background: color-mix(in srgb, var(--pt-ink) 22%, transparent);
+			transform-origin: bottom;
+		}
+
+		i.pass {
+			background: var(--a-bar);
+		}
+	}
+
+	// ---------- Odds cells ----------
+	#{$root} .ck {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	#{$root} .ck__b {
+		width: 3ch;
+		text-align: right;
+		color: var(--pt-ink-2);
+		font-size: var(--pt-f-xs);
+		font-weight: 600;
+	}
+
+	#{$root} .meter {
+		flex: none;
+		width: 72px;
+		height: 6px;
+		border-radius: var(--pt-r-full);
+		background: var(--a-ring-track);
+		overflow: hidden;
+
+		> span {
+			display: block;
+			width: 100%;
+			height: 100%;
+			border-radius: var(--pt-r-full);
+			background: var(--a-bar);
+			transition: transform 420ms var(--a-out);
+		}
+	}
+
+	#{$root} .ck__p {
+		min-width: 4ch;
+		text-align: right;
+		font-size: var(--pt-f-base);
+		font-weight: 600;
+		color: var(--pt-ink);
+	}
+
+	#{$root} .is-best .ck__p {
+		color: var(--pt-accent-text);
+	}
+
+	#{$root} .tag--best {
+		height: 20px;
+		padding: 0 7px;
+		background: transparent;
+		color: var(--pt-accent-text);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pt-accent) 50%, transparent);
+	}
+
+	#{$root} .ck__note {
+		display: block;
+		margin-top: 2px;
+		font-size: var(--pt-f-xs);
+		color: var(--pt-ink-2);
+		white-space: nowrap;
+
+		&.warn {
+			color: var(--pt-gold);
+		}
+
+		&.bad {
+			color: var(--pt-red);
+		}
+	}
+
+	#{$root} .ck--off {
+		color: var(--pt-ink-3);
+	}
+
+	// The Skills matrix trades the answer column's width for skill columns: a shorter meter, notes wrap.
+	#{$root} .grid.is-skills .meter {
+		width: 40px;
+	}
+
+	#{$root} .grid.is-skills .ck__note {
+		white-space: normal;
+	}
+
+	// ---------- Responsive ----------
+	@media (width <= 1359px) {
+		#{$root} .checkbar {
+			gap: 12px;
+		}
+
+		#{$root} .checkbar .l-full,
+		#pt-ck-grp-txt,
+		#{$root} .spark {
+			display: none;
+		}
+
+		#{$root} .checkbar .l-short {
+			display: inline;
+		}
+	}
+
+	@media (width <= 1279px) {
+		#{$root} .checkbar .sel {
+			min-width: 128px;
+			width: 144px;
+		}
+
+		#{$root} .st {
+			padding: 0 10px;
+		}
+
+		#{$root} .st--pair {
+			min-width: 92px;
+		}
+	}
+
+	// Narrow windows: the answer column drops its meter (the percentage stays) and wraps its notes,
+	// so the table's fit logic can keep it beside the names without scrolling sideways.
+	@media (width <= 1099px) {
+		#{$root} .grid .c-check {
+			min-width: 120px;
+		}
+
+		#{$root} .ck {
+			gap: 8px;
+		}
+
+		#{$root} .ck .meter {
+			display: none;
+		}
+
+		#{$root} .ck__note {
+			white-space: normal;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		#{$root} .meter > span {
+			transition: none;
+		}
+	}
+}
