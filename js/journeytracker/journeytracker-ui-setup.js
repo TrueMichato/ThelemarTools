@@ -1,9 +1,9 @@
 // Journey Tracker page — the Setup drawer (area, weather, manual party) and the Journeys popover.
 // Every field commits on `change` (blur / Enter) through an undoable engine setter, so typing never re-renders
 // mid-word; the render loop restores focus by `data-fk`, so each field carries a unique one.
-import {R, PACE, SKILL_LABEL} from "./journeytracker-engine.js";
+import {R, PACE, SKILL_LABEL, MAX_EXTRA} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
-import {PARTY_TRACKER_HREF, e, ui, toast, schedule, party, hooks, wx, closePop} from "./journeytracker-ui-core.js";
+import {PARTY_TRACKER_HREF, e, ui, toast, schedule, party, hooks, wx, closePop, setStandingExtraA} from "./journeytracker-ui-core.js";
 
 const num = (v, d = 0) => { const n = parseInt(v, 10); return Number.isNaN(n) ? d : n; };
 const field = (label, id, input, hint = null) => h("div", {class: "field"},
@@ -166,7 +166,7 @@ function partySection () {
 					max: "20",
 					value: p.level,
 					onchange: (ev) => upd(i, {level: Math.max(1, Math.min(20, num(ev.target.value, p.level)))})})),
-				field("Actions", `set-p-act-${p.id}`, h("input", {class: "input input--num input--xs",
+				field("Road actions", `set-p-act-${p.id}`, h("input", {class: "input input--num input--xs",
 					id: `set-p-act-${p.id}`,
 					"data-fk": `set-p-act-${p.id}`,
 					type: "number",
@@ -200,8 +200,33 @@ function partySection () {
 			}}, "+ Add a hero"));
 }
 
+/* Standing extra actions: on every travel segment, or at every camp and rest stop, for the whole journey. */
+function extraSection () {
+	if (!e.players.length) return null;
+	const input = (p, kind, label) => {
+		const id = `set-x-${kind === "journey" ? "j" : "c"}-${p.id}`;
+		return h("label", {class: "setup__xa", for: id}, h("span", {class: "muted"}, label),
+			h("input", {class: "input input--num input--xs",
+				id,
+				"data-fk": id,
+				type: "number",
+				min: "0",
+				max: String(MAX_EXTRA),
+				value: e.standingExtra(p.id, kind),
+				"aria-label": `${p.name}: extra ${kind === "journey" ? "road" : "camp and rest-stop"} actions for the whole journey`,
+				onchange: (ev) => setStandingExtraA(p.id, kind, num(ev.target.value))}));
+	};
+	return sec("Extra actions",
+		h("p", {class: "muted"}, "For a feature or spell that lasts the whole journey. For one step only, use ＋ Extra action on the board. Lowering a number drops jobs that no longer fit on steps not yet rolled."),
+		h("ul", {class: "setup__xalist"}, e.players.map(p => h("li", {class: "setup__xarow"},
+			h("span", {class: "display setup__xaname"}, p.short),
+			h("span", {class: "muted setup__xabase"}, `${p.journeyActions || 1} on the road`),
+			input(p, "journey", "+ road"),
+			input(p, "camp", "+ camp")))));
+}
+
 export function setupBody () {
-	return [areaSection(), weatherSection(), partySection()];
+	return [areaSection(), weatherSection(), partySection(), extraSection()];
 }
 
 /* ================================ JOURNEYS popover ================================ */

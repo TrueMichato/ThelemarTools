@@ -75,12 +75,13 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
     name, status: "upcoming"|"active"|"resolved"|"reopened",
     cond: null | {pace, weather},                               // frozen when the segment finishes
     slots: {[pid]: [slot]}, banter: {[pid]: …},
+    extra: {[pid]: 1–3},                                         // this step only (＋ Extra action); absent = 0
     stealth: {on, rolls: {[pid]: total}},
     risk: null | {d12, rm, total, range, by},
     encounterResolved,
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
-  camp: {status, campfire, site, slots, guards: [pid], guardRolls, fire: {by, roll, none},
+  camp: {status, campfire, site, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
          cookNoFire: {on, reason}, nightAt, risk, encounterResolved},
   rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"}],
   supplies: {autoDeplete: true, items: [
@@ -88,6 +89,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
     {id: "water",   name: "Water",   count: 0, unit: "gallons", perPerson: 1, heatDoubles: true},
     {id: "torches", name: "Torches", count: 0, unit: "", flat: 2},
   ]},
+  extraActions: {[pid]: {journey?: 1–3, camp?: 1–3}},          // standing extras for the whole journey
   forageFound: 0, forageLog: [],
   party: {source, syncedAt, notice},
   timeline: [], log: [],
@@ -95,6 +97,8 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   customWeather: [],
 }
 ```
+
+Both extra-action fields are optional: a journey saved before they existed loads with none (`normaliseState()` fills `extraActions: {}` and drops bad `extra` values), so `STATE_VERSION` stays 1.
 
 A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice}`. A roll is either automatic (d20, or 2d20 keep high/low for advantage/disadvantage, plus the bonus) or a typed total, with an optional natural 20 / natural 1 flag.
 
@@ -112,7 +116,7 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
 3. **Rest stops** (optional, added at Dawn or with "+ rest" on the rail) — inserted before any upcoming travel segment. Heroes take camp jobs (plus Campfire and Guard as ordinary jobs, one job each). There is **no Risk roll**; their Risk changes carry into the next segment's roll. A lit fire is +1; a lookout who crit-fails adds no Risk. **Every 3 rest stops cost one travel segment** — the last upcoming one is marked `dropped`. Distance: 8 travel hours over 3 segments at 2 / 3 / 4 mph (slow / normal / fast); each rest stop costs a third of a segment.
 4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → **Night Risk roll** → the night.
 5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain/heavy rain/fog give guards disadvantage; a critical camp Scout gives advantage.
-6. **Day's end** — summary of the day, encounters still flagged, supply use, tomorrow's weather (rerollable) and a note. **Start Day N+1** writes a timeline entry and opens the next Dawn.
+6. **Day's end** — summary of the day, encounters still flagged, **who did what** (every hero's jobs per step, with results), supply use, tomorrow's weather (rerollable) and a note. **Start Day N+1** writes a timeline entry and opens the next Dawn.
 
 ## Risk
 
@@ -169,9 +173,20 @@ Rations, Water and Torches by default. When `autoDeplete` is on, Day's end subtr
 
 Rations found by foraging on travel segments and rest stops (`forageFound`, added when the step finishes) are added back. Counts never go below 0. The board shows days left per item.
 
+## Extra Actions
+
+A hero normally has `journeyActions` tokens per step (1 for a manual hero; the roster's value otherwise). A feature, a spell or a DM ruling can give more:
+
+- **For one step** — **＋ Extra action** on the board head opens a popover with a −/+ per hero (0–3 extra, `seg.extra[pid]`). The new token joins the idle heroes, already selected, so the next click on a job places it. The count on the button is the number of extra actions granted at this step. Extras for one step reset on a new day and are not copied forward.
+- **For the whole journey** — Setup → **Extra actions**: `+ road` (travel segments) and `+ camp` (camp **and** rest stops), 0–3 each (`extraActions[pid]`). They apply to every step of that kind, every day, until changed.
+- **Capacity** at a step = `journeyActions` + the standing extra for that kind + the step extra (`actionsAt(i, pid)`). **Building the fire uses the builder's camp action**, so their job capacity at camp is one less (`jobCapacity`); an extra camp action gives the fire-builder a camp job too. Guarding is not a job and costs nothing.
+- **Lowering** a number drops the hero's last jobs that no longer fit — on the current step for the popover, on every step that hasn't rolled Risk yet for Setup. Finished steps keep their record. Each change is one undo step; a −/+ that changes nothing is not.
+- Each token rolls on its own; Risk counts each job once, as usual — two jobs can move Risk twice (e.g. Scout −1 and a Forage crit fail +1).
+- Tokens read "Hero 1 · 2nd action" to screen readers, and a small number marks which of a hero's tokens is which.
+
 ## Timeline
 
-Each **Start Day** pushes `{day, date, note, segments: [{name, pace, weather, range, total, kind?, dropped?}], camp, rmEnd, used, encounters, unresolved}` onto `timeline`. The Timeline drawer lists the days newest first; `timelineMarkdown()` exports the whole journey as Markdown.
+Each **Start Day** pushes `{day, date, note, segments: [{name, pace, weather, range, total, jobs, kind?, dropped?}], camp, campJobs, fire, rmEnd, used, encounters, unresolved}` onto `timeline`. `jobs` / `campJobs` are `[{who, act, result}]` with hero **names** (the party can change later); `fire` is a past-tense line ("Bo built the fire — lit"). The Timeline drawer lists the days newest first, each with a folded **Who did what**; `timelineMarkdown()` exports the whole journey as Markdown with one `  - Bo: Navigate (Pass), Scout · Lyra: Forage` line under each step. Days recorded before jobs were kept simply have none.
 
 ## Themes and Day/Night
 

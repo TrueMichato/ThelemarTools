@@ -1,9 +1,9 @@
 // Journey Tracker page — the page chrome (drawer, popover layer), the render loop, focus handling and the keyboard map.
-import {R, PACE} from "./journeytracker-engine.js";
+import {R, PACE, MAX_EXTRA, jobsText} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
-import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, fmt, ord, boardIdx, editable, callModel, callSeg, beatOf, riskTarget, stationIds, actName,
+import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, fmt, boardIdx, editable, callModel, callSeg, beatOf, riskTarget, stationIds, actName,
 	tokensFor, place, carry, doNext, doUndo, doRiskRoll, closeSpot, advanceSpot, autoCall, stepSpot, peekNext, changeCall, relTime, plain,
-	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY} from "./journeytracker-ui-core.js";
+	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY, actionLabel, grantActionA, segName} from "./journeytracker-ui-core.js";
 import {appEl, renderHeader, renderRail, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
 import {renderDawn} from "./journeytracker-ui-dawn.js";
 import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
@@ -51,6 +51,15 @@ function helpBody () {
 	];
 }
 
+/* A finished day's jobs, one line per step (older saves have none). */
+function tlJobs (d) {
+	const rows = [...d.segments.filter(sg => !sg.dropped && sg.jobs?.length).map(sg => [sg.kind === "rest" ? "Rest stop" : sg.name, sg.jobs]),
+		...(d.campJobs?.length ? [["Camp", d.campJobs]] : [])];
+	if (!rows.length) return null;
+	return h("details", {class: "tl__jobs"}, h("summary", {}, "Who did what"),
+		h("ul", {}, rows.map(([name, jobs]) => h("li", {}, h("span", {class: "tl__sn"}, name), " ", jobsText(jobs)))));
+}
+
 function timelineBody () {
 	const s = e.s;
 	const md = e.timelineMarkdown();
@@ -74,7 +83,8 @@ function timelineBody () {
 				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
 					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
 						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${wx(sg.weather).label || ""}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
-				d.camp ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span"), riskChip(d.camp)) : null),
+				d.camp || d.fire ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span", {class: "muted"}, d.fire || ""), d.camp ? riskChip(d.camp) : h("span", {class: "muted"}, "no roll")) : null),
+			tlJobs(d),
 			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
 			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
 			d.note ? h("blockquote", {class: "tl__note"}, d.note) : null)),
@@ -158,15 +168,39 @@ function placePop (P) {
 		h("ul", {class: "pop__list"}, toks.map(t => {
 			const p = pl(t.pid);
 			const here = t.slot?.activity === P.act;
-			const multi = i !== "camp" && e.actionsFor(t.pid) > 1;
+			const multi = actionLabel(i, t.pid, t.k);
 			return h("li", {}, h("button", {class: "pop__pick", disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
 				disc(p, "sm"),
-				h("span", {class: "display"}, p.short), multi ? h("span", {class: "muted"}, `${ord(t.k)} action`) : null,
+				h("span", {class: "display"}, p.short), multi ? h("span", {class: "muted"}, multi) : null,
 				h("span", {class: "muted pop__where"}, here ? "already here" : t.slot ? `move from ${actName(i, t.slot.activity)}` : "idle")));
 		}))];
 }
 
-const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop};
+/* Extra actions for one step: a feature, a spell or a DM ruling gives a hero another action here. */
+function extraPop (P) {
+	const i = P.i;
+	if (!e.seg(i) || !editable(i)) return null;
+	const kind = e.actionKind(i);
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, `Extra actions · ${segName(i)}`),
+		h("p", {class: "pop__note muted"}, "A feature, a spell or your ruling gives a hero another action. Their new token joins the idle heroes; taking one back drops their last job."),
+		h("ul", {class: "pop__list xa"}, e.players.map(p => {
+			const n = e.actionsAt(i, p.id); const step = e.stepExtra(i, p.id); const stand = e.standingExtra(p.id, kind);
+			const fire = i === "camp" && e.s.camp.fire?.by === p.id;
+			const why = [stand ? `+${stand} all journey` : null, step ? `+${step} here` : null, fire ? "fire uses one" : null].filter(Boolean).join(" · ");
+			return h("li", {class: "xa__row"},
+				disc(p, "sm"),
+				h("span", {class: "xa__who"}, h("span", {class: "display"}, p.short), why ? h("span", {class: "muted xa__why"}, why) : null),
+				h("button", {class: "btn btn--icon btn--sm", "data-fk": `xa-minus-${p.id}`, "aria-label": `One less action for ${p.short}`, disabled: !step, onclick: () => grantActionA(i, p.id, -1)}, "−"),
+				h("span", {class: "xa__n num", "aria-live": "polite", "aria-label": `${p.short}: ${n} action${n === 1 ? "" : "s"}`}, `${n} action${n === 1 ? "" : "s"}`),
+				h("button", {class: "btn btn--icon btn--sm", "data-fk": `xa-plus-${p.id}`, "aria-label": `One more action for ${p.short}`, disabled: step >= MAX_EXTRA, onclick: () => grantActionA(i, p.id, 1)}, "+"));
+		})),
+		h("div", {class: "pop__row"},
+			h("button", {class: "btn btn--sm", "data-fk": "pop-done", onclick: closePop}, "Done"),
+			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "xa-setup", onclick: () => openDrawer("setup", "extra-btn")}, "Every step? Set it in Setup"))];
+}
+
+const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop};
 
 function renderPop () {
 	popLayer.replaceChildren();
@@ -199,7 +233,7 @@ function validateUi () {
 	}
 	const bi = boardIdx();
 	if (ui.sel && (!editable(bi) || !e.player(ui.sel.pid))) ui.sel = null;
-	if (ui.sel) { const max = bi === "camp" ? 1 : Math.max(e.actionsFor(ui.sel.pid), e.slots(bi, ui.sel.pid).length); if (ui.sel.k >= max) ui.sel = null; }
+	if (ui.sel && ui.sel.k >= Math.max(e.jobCapacity(bi, ui.sel.pid), e.slots(bi, ui.sel.pid).length)) ui.sel = null;
 	if (ui.spot) {
 		const m = callModel(ui.spot);
 		if (!m || m.impossible || !editable(m.i) || callSeg(ui.spot) !== bi) { ui.spot = null; ui.flash = null; ui.editing = null; }

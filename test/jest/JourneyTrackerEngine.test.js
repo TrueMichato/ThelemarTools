@@ -13,7 +13,9 @@ import {
 	DEFAULT_STORAGE_KEY,
 	STATE_VERSION,
 	FIRE_DEF,
+	MAX_EXTRA,
 	R,
+	jobsText,
 } from "../../js/journeytracker/journeytracker-engine.js";
 
 /* ---------- Fixtures (literals, so arrays live in the test realm) ---------- */
@@ -628,13 +630,226 @@ describe("rest stops", () => {
 		expect(e.segmentEntries(e.s.cursor)).toEqual([]);
 	});
 
-	test("one job each at a stop: assignNext replaces it", () => {
+	test("one job each at a stop by default: assignNext replaces it", () => {
 		const e = makeEngine();
 		e.addRestStop(0);
 		e.startDay();
 		e.assignNext(0, "kaelen", "forage");
 		e.assignNext(0, "kaelen", "scout");
 		expect(e.slots(0, "kaelen").map(x => x.activity)).toEqual(["scout"]);
+	});
+});
+
+/* ---------- Extra actions ---------- */
+
+describe("extra actions", () => {
+	test("old saves gain empty extras and every hero keeps their usual actions", () => {
+		const saved = createJourneyState();
+		delete saved.extraActions;
+		saved.segments.forEach(seg => delete seg.extra);
+		delete saved.camp.extra;
+		const e = makeEngine({state: saved});
+		expect(e.s.extraActions).toEqual({});
+		expect(e.s.segments.every(seg => seg.extra && !Object.keys(seg.extra).length)).toBe(true);
+		expect(e.s.camp.extra).toEqual({});
+		expect(e.actionsAt(0, "kaelen")).toBe(2);
+		expect(e.actionsAt(0, "mirela")).toBe(1);
+		expect(e.actionsAt("camp", "kaelen")).toBe(1);
+	});
+
+	test("a step extra lets a hero hold a second job, and undo takes it back", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "mirela", "navigate");
+		expect(e.grantAction(0, "mirela", 1)).toBe(true); // the UI reads a falsy return as "nothing changed"
+		expect(e.actionsAt(0, "mirela")).toBe(2);
+		e.assignNext(0, "mirela", "scout");
+		expect(e.slots(0, "mirela").map(x => x.activity)).toEqual(["navigate", "scout"]);
+		expect(e.actionsAt(1, "mirela")).toBe(1);
+		e.undo();
+		e.undo();
+		expect(e.actionsAt(0, "mirela")).toBe(1);
+		expect(e.slots(0, "mirela").map(x => x.activity)).toEqual(["navigate"]);
+	});
+
+	test("step extras are clamped to 0–MAX_EXTRA; a no-op is not an undo step", () => {
+		const e = makeEngine();
+		e.startDay();
+		expect(e.grantAction(0, "osric", -1)).toBeNull();
+		for (let n = 0; n < MAX_EXTRA + 2; n++) e.grantAction(0, "osric", 1);
+		expect(e.stepExtra(0, "osric")).toBe(MAX_EXTRA);
+		expect(e.grantAction(0, "osric", 1)).toBeNull();
+	});
+
+	test("taking an action back drops the hero's newest job", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.grantAction(0, "osric", 1);
+		e.assignNext(0, "osric", "forage");
+		e.assignNext(0, "osric", "scout");
+		e.grantAction(0, "osric", -1);
+		expect(e.slots(0, "osric").map(x => x.activity)).toEqual(["forage"]);
+	});
+
+	test("both jobs count toward Risk", () => {
+		const one = makeEngine();
+		one.startDay();
+		one.assignNext(0, "tamsin", "scout");
+		one.setTotal(0, "tamsin", 0, 30);
+		const base = one.rmNow();
+
+		const two = makeEngine();
+		two.startDay();
+		two.grantAction(0, "tamsin", 1);
+		two.assignNext(0, "tamsin", "scout");
+		two.assignNext(0, "tamsin", "forage");
+		two.setTotal(0, "tamsin", 0, 30);
+		expect(two.rmNow()).toBe(base);
+		two.setTotal(0, "tamsin", 1, 1, 1);
+		expect(two.rmNow()).toBe(base + 1);
+		expect(two.outcome(0, "tamsin", 1)).toBeTruthy();
+	});
+
+	test("standing extras apply to every road step, or every camp and rest stop, and survive a new day", () => {
+		const e = makeEngine();
+		e.addRestStop(1);
+		expect(e.setStandingExtra("gorrik", "journey", 1)).toBe(true);
+		e.setStandingExtra("osric", "camp", 2);
+		e.s.segments.forEach((seg, i) => {
+			expect(e.actionsAt(i, "gorrik")).toBe(e.isRest(i) ? 1 : 2);
+			expect(e.actionsAt(i, "osric")).toBe(e.isRest(i) ? 3 : 1);
+		});
+		expect(e.actionsAt("camp", "osric")).toBe(3);
+		toCamp(e);
+		e.setFireKeeper(null);
+		e.rollRisk("camp", 1);
+		e.newDay({nextWeather: "clear"});
+		expect(e.actionsAt(0, "gorrik")).toBe(2);
+		expect(e.actionsAt("camp", "osric")).toBe(3);
+	});
+
+	test("lowering a standing extra trims open steps only", () => {
+		const e = makeEngine();
+		e.setStandingExtra("mirela", "journey", 1);
+		e.startDay();
+		e.assignNext(0, "mirela", "navigate");
+		e.assignNext(0, "mirela", "scout");
+		e.rollAllRemaining(0);
+		e.rollRisk(0, 1);
+		e.advance();
+		e.assignNext(1, "mirela", "navigate");
+		e.assignNext(1, "mirela", "scout");
+		e.setStandingExtra("mirela", "journey", 0);
+		expect(e.slots(0, "mirela")).toHaveLength(2);
+		expect(e.slots(1, "mirela").map(x => x.activity)).toEqual(["navigate"]);
+		expect(e.setStandingExtra("mirela", "journey", 0)).toBeNull();
+		expect(e.s.extraActions).toEqual({});
+	});
+
+	test("building the fire uses the builder's camp action; an extra action gives them a job too", () => {
+		const e = toCamp(makeEngine());
+		e.assignNext("camp", "osric", "cook");
+		e.setFireKeeper("osric");
+		expect(e.jobCapacity("camp", "osric")).toBe(0);
+		expect(e.slots("camp", "osric")).toEqual([]);
+		expect(e.assignNext("camp", "osric", "cook")).toBeNull();
+		e.grantAction("camp", "osric", 1);
+		expect(e.jobCapacity("camp", "osric")).toBe(1);
+		e.assignNext("camp", "osric", "cook");
+		expect(e.slots("camp", "osric").map(x => x.activity)).toEqual(["cook"]);
+		expect(e.nextAction().kind).toBe("fire");
+	});
+
+	test("carryForward copies the step's extra actions", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.grantAction(0, "mirela", 1);
+		e.assignNext(0, "mirela", "navigate");
+		e.assignNext(0, "mirela", "scout");
+		e.rollAllRemaining(0);
+		e.rollRisk(0, 1);
+		e.advance();
+		e.carryForward(1);
+		expect(e.stepExtra(1, "mirela")).toBe(1);
+		expect(e.slots(1, "mirela").map(x => x.activity)).toEqual(["navigate", "scout"]);
+	});
+
+	test("a hero with no job room does not count as idle", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper("osric");
+		["kaelen", "mirela", "tamsin", "gorrik"].forEach(p => e.assignNext("camp", p, "rest"));
+		expect(e.nextAction().kind).not.toBe("assign");
+	});
+});
+
+/* ---------- What everyone did ---------- */
+
+describe("who did what", () => {
+	test("jobsAt lists every action in party order, with the fire first at camp", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.grantAction(0, "mirela", 1);
+		e.assignNext(0, "mirela", "navigate");
+		e.assignNext(0, "mirela", "scout");
+		e.assignNext(0, "kaelen", "forage");
+		e.setTotal(0, "mirela", 0, 30);
+		expect(e.jobsAt(0)).toEqual([
+			{pid: "kaelen", who: "Kaelen", act: expect.any(String), result: null},
+			{pid: "mirela", who: "Mirela", act: expect.any(String), result: expect.any(String)},
+			{pid: "mirela", who: "Mirela", act: expect.any(String), result: null},
+		]);
+		toCamp(e);
+		e.setFireKeeper("gorrik");
+		e.assignNext("camp", "kaelen", "scout");
+		expect(e.jobsAt("camp").map(j => [j.who, j.act])[0]).toEqual(["Gorrik", "Campfire"]);
+	});
+
+	test("the fire summary is past tense, so an unrolled fire is not an instruction", () => {
+		const e = toCamp(makeEngine());
+		expect(e.fireSummary()).toBe("No campfire chosen");
+		e.setFireKeeper("osric");
+		expect(e.fireSummary()).toBe("Osric built the fire — not rolled");
+		e.setFireTotal(25);
+		expect(e.fireSummary()).toBe(e.fireState().text);
+		e.setFireKeeper(null);
+		expect(e.fireSummary()).toMatch(/no campfire/i);
+	});
+
+	test("jobsText groups one hero's jobs together", () => {
+		expect(jobsText([
+			{who: "Bo", act: "Navigate", result: "success"},
+			{who: "Lyra", act: "Forage", result: null},
+			{who: "Bo", act: "Scout", result: null},
+		])).toMatch(/^Bo: Navigate \(.+\), Scout · Lyra: Forage$/);
+		expect(jobsText([])).toBe("");
+	});
+
+	test("the day summary, the timeline and the Markdown export keep every job", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.grantAction(0, "mirela", 1);
+		e.assignNext(0, "mirela", "navigate");
+		e.assignNext(0, "mirela", "scout");
+		e.advance(); e.advance(); e.advance();
+		e.setFireKeeper("osric");
+		e.grantAction("camp", "osric", 1);
+		e.assignNext("camp", "osric", "cook");
+		expect(e.daySummary().segments[0].jobs).toHaveLength(2);
+		expect(e.daySummary().campJobs.map(j => j.act)).toEqual(["Campfire", expect.any(String)]);
+		expect(e.daySummary().fire).toBe("Osric built the fire — not rolled");
+		e.rollRisk("camp", 1);
+		e.newDay({nextWeather: "clear"});
+		const d = e.s.timeline[0];
+		expect(d.segments[0].jobs).toEqual([expect.objectContaining({who: "Mirela"}), expect.objectContaining({who: "Mirela"})]);
+		expect(d.segments[0].jobs[0].pid).toBeUndefined();
+		expect(d.campJobs).toHaveLength(2);
+		expect(d.fire).toMatch(/Osric built the fire/);
+		const md = e.timelineMarkdown();
+		expect(md).toMatch(/\n {2}- Mirela: [^\n]+, [^\n]+/);
+		expect(md).toMatch(/- \*\*Camp\*\* · Osric built the fire — not rolled · /);
+		expect(md).toMatch(/\n {2}- Osric: Campfire, /);
+		// The new day starts with no step extras.
+		expect(e.stepExtra(0, "mirela")).toBe(0);
 	});
 });
 

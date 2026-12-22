@@ -82,6 +82,15 @@ const toRiskRoll = async (page: Page) => {
 	throw new Error(`Risk roll never came due (Next: "${await nextText(page)}")`);
 };
 
+/** Nudge Risk up (with the Adjust Risk control) until a typed d12 of 12 lands Intense, whatever the job rolls did. */
+const riskForIntense = async (page: Page) => {
+	for (let n = 0; n < 6 && 12 + Number(await riskNow(page).getAttribute("data-risk")) < 11; n++) {
+		const r = await riskNow(page).getAttribute("data-risk");
+		await fk(page, "adj-up").click();
+		await expect(riskNow(page)).not.toHaveAttribute("data-risk", r!);
+	}
+};
+
 test.describe("Journey Tracker — a full day", () => {
 	test("dawn → travel + rest stop → camp → Intense night → day end → next dawn", async ({page}) => {
 		test.setTimeout(120_000);
@@ -120,6 +129,7 @@ test.describe("Journey Tracker — a full day", () => {
 
 		/* ---- Midday: an Intense roll, resolved — Risk resets to 0. ---- */
 		await toRiskRoll(page);
+		await riskForIntense(page);
 		await typeD12(page, 12);
 		await expect(res.locator(".rres__range")).toContainText("Intense");
 		await fk(page, "enc-resolve").click();
@@ -147,6 +157,7 @@ test.describe("Journey Tracker — a full day", () => {
 		}
 
 		/* ---- Night Risk: a typed 12 is Intense; put it on watch 2. ---- */
+		await riskForIntense(page);
 		await typeD12(page, 12);
 		await expect(res.locator(".rres__range")).toContainText("Intense");
 		await expect(fk(page, "night-card")).toBeVisible();
@@ -171,20 +182,22 @@ test.describe("Journey Tracker — a full day", () => {
 		/* ---- Day's end: the flag and the supplies the day will use (4 heroes × 1). ---- */
 		await expect(page.getByText("Encounter left flagged")).toBeVisible();
 		const supRow = (name: string) => page.getByRole("listitem").filter({hasText: new RegExp(`^${name}\\s*\\d`)});
-		await expect(supRow("Rations")).toHaveText(/^Rations\s*10\s*→\s*6\b.*−4 used/);
-		await expect(supRow("Water")).toHaveText(/^Water\s*10\s*→\s*6\b.*−4 used/);
+		// 4 used; foragers may add some back, so the rations left is read from the sheet.
+		await expect(supRow("Rations")).toHaveText(/^Rations\s*10\s*→\s*\d+\b.*−4 used/);
+		await expect(supRow("Water")).toHaveText(/^Water\s*10\s*→\s*\d+\b.*−4 used/);
+		const rationsLeft = (await supRow("Rations").innerText()).match(/→\s*(\d+)/)![1];
 
 		await nextBtn(page).click(); // Start Day 2
 		await expect(page.getByRole("heading", {name: /Dawn · Day 2/i})).toBeVisible();
 		await expect(riskNow(page)).toHaveAttribute("data-risk", "0");
-		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText("6");
+		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText(rationsLeft);
 
 		/* ---- Timeline: Day 1 is there, with its Intense camp and the encounters. ---- */
 		await fk(page, "open-timeline").click();
 		const day1 = page.locator(".tl__day").filter({has: page.locator(".tl__dh", {hasText: /^Day 1/})});
 		await expect(day1).toHaveCount(1);
 		await expect(day1).toContainText("Rest stop");
-		await expect(day1.locator("li", {hasText: "Camp"})).toContainText("Intense");
+		await expect(day1.locator(".tl__segs > li", {hasText: "Camp"})).toContainText("Intense");
 		await expect(day1.locator(".tl__meta").first()).toContainText("Encounters 2");
 		await expect(day1.locator(".tl__meta").nth(1)).toContainText("Left flagged: Camp");
 		await page.keyboard.press("Escape");
@@ -223,6 +236,124 @@ test.describe("Journey Tracker — a full day", () => {
 		await fk(page, "theme-btn").click();
 		await expect(fk(page, "pal-forest")).toHaveAttribute("aria-checked", "true");
 
+		expect(errs).toEqual([]);
+	});
+});
+
+test.describe("Journey Tracker — extra actions", () => {
+	/** Place the hero's token `k` (clicking it if it isn't already the auto-selected one) on a job. */
+	const place = async (page: Page, pid: string, k: number, act: string) => {
+		await fk(page, `tok-${pid}-${k}`).click();
+		await expect(fk(page, `tok-${pid}-${k}`)).toHaveAttribute("aria-pressed", "true");
+		await fk(page, `add-${act}`).click();
+	};
+	const toNextSegment = async (page: Page) => { await toRiskRoll(page); await typeD12(page, 1); await nextBtn(page).click(); };
+
+	test("a second road job, a camp job for the fire-builder, standing extras in Setup, and who did what", async ({page}) => {
+		test.setTimeout(120_000);
+		const errs = watchErrors(page);
+		await boot(page);
+		await nextBtn(page).click(); // Start the day
+		await expect(boardHead(page)).toHaveText(/Morning/);
+
+		/* ---- After a job is placed the next idle hero is picked for you; clicking them keeps them picked. ---- */
+		await place(page, "m1", 0, "navigate");
+		await expect(fk(page, "tok-m2-0")).toHaveAttribute("aria-pressed", "true");
+		await fk(page, "tok-m2-0").click();
+		await expect(fk(page, "tok-m2-0")).toHaveAttribute("aria-pressed", "true");
+
+		/* ---- ＋ Extra action: Hero 1 gets a second action this Morning only. ---- */
+		await fk(page, "extra-btn").click();
+		const row1 = page.locator(".xa__row", {has: fk(page, "xa-plus-m1")});
+		await expect(row1.locator(".xa__n")).toHaveText("1 action");
+		await fk(page, "xa-plus-m1").click();
+		await expect(row1.locator(".xa__n")).toHaveText("2 actions");
+		await expect(page.locator(".next__notice")).toContainText("Hero 1 gets an extra action · Morning");
+		await fk(page, "pop-done").click();
+		await expect(fk(page, "extra-btn")).toContainText("1");
+		await expect(fk(page, "tok-m1-1")).toHaveAttribute("aria-label", /2nd action, idle/);
+		await place(page, "m1", 1, "scout");
+		await expect(page.locator(".station", {has: fk(page, "tok-m1-1")})).toContainText("Scout");
+		await expect(page.locator(".station", {has: fk(page, "tok-m1-0")})).toContainText("Navigate");
+		for (const pid of ["m2", "m3", "m4"]) await place(page, pid, 0, "forage");
+
+		await toNextSegment(page);
+		await expect(boardHead(page)).toHaveText(/Midday/);
+		await expect(fk(page, "tok-m1-1")).toHaveCount(0); // the extra was for the Morning only
+		await toNextSegment(page);
+		await toNextSegment(page);
+		await expect(boardHead(page)).toHaveText(/Camp/);
+
+		/* ---- The day's travel folds into one ledger line whose button shows its whole label. ---- */
+		const unfold = fk(page, "ledger-day");
+		if (!await unfold.isVisible()) await page.locator("[aria-controls='ledger-body']").click();
+		await expect(unfold).toBeVisible();
+		expect(await unfold.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.clientWidth > 40)).toBe(true);
+
+		/* ---- Camp: building the fire is Hero 2's camp action; an extra action gives them a job too. ---- */
+		await fk(page, "fire-m2").click();
+		await expect(fk(page, "tok-m2-0")).toHaveCount(0);
+		await fk(page, "extra-btn").click();
+		await fk(page, "xa-plus-m2").click();
+		await fk(page, "pop-done").click();
+		await expect(fk(page, "tok-m2-0")).toHaveAttribute("aria-label", /2nd action/);
+		await place(page, "m2", 0, "cook");
+		await expect(page.locator(".station", {has: fk(page, "tok-m2-0")})).toContainText("Cook");
+
+		/* ---- Setup: Hero 3 has an extra road action for the whole journey. ---- */
+		await fk(page, "open-setup").click();
+		await fk(page, "set-x-j-m3").fill("1");
+		await fk(page, "set-x-j-m3").press("Tab");
+		await page.keyboard.press("Escape");
+
+		for (let n = 0; n < 30 && !/Start Day 2/.test(await nextText(page)); n++) {
+			const t = await nextText(page);
+			if (/idle hero/.test(t)) await assignJobs(page);
+			else if (await fk(page, "d12-in").isVisible()) await typeD12(page, 1);
+			else await nextBtn(page).click();
+		}
+		await expect(nextBtn(page)).toContainText("Start Day 2");
+
+		/* ---- Day's end: who did what, with both of Hero 1's Morning jobs and Hero 2's fire + Cook. ---- */
+		const jobs = page.locator(".sheet__jobs");
+		await expect(jobs.locator("li", {hasText: "Morning"})).toContainText(/Hero 1\s*Navigate.*Scout/);
+		await expect(jobs.locator("li", {hasText: "Camp"})).toContainText(/Hero 2\s*Campfire.*Cook/);
+
+		await nextBtn(page).click(); // Start Day 2
+		await nextBtn(page).click(); // Dawn → Morning
+		await expect(boardHead(page)).toHaveText(/Morning/);
+		await expect(fk(page, "tok-m3-1")).toBeVisible(); // the standing extra carries into Day 2
+		await expect(fk(page, "tok-m1-1")).toHaveCount(0);
+
+		/* ---- Timeline + Markdown keep the jobs. ---- */
+		await fk(page, "open-timeline").click();
+		const day1 = page.locator(".tl__day").filter({has: page.locator(".tl__dh", {hasText: /^Day 1/})});
+		await day1.locator(".tl__jobs summary").first().click();
+		await expect(day1.locator(".tl__jobs").first()).toContainText(/Hero 1: Navigate.*Scout/);
+		await page.keyboard.press("Escape");
+		const md = await page.evaluate(async () => (await import("/js/journeytracker/journeytracker-ui-core.js")).e.timelineMarkdown());
+		expect(md).toMatch(/\n {2}- Hero 1: Navigate[^\n]*, Scout/);
+
+		expect(errs).toEqual([]);
+	});
+
+	test("the Next bar stays on screen at 390px and compact at 1280×720", async ({page}) => {
+		const errs = watchErrors(page);
+		await page.setViewportSize({width: 390, height: 844});
+		await boot(page);
+		await nextBtn(page).click();
+		await place(page, "m1", 0, "navigate");
+		for (const b of await page.locator(".next .btn").all()) {
+			const box = (await b.boundingBox())!;
+			expect(box.x + box.width).toBeLessThanOrEqual(390);
+		}
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+		await page.setViewportSize({width: 1280, height: 720});
+		await place(page, "m2", 0, "scout"); // shows the "✓ … Undo" notice in the bar
+		await expect(page.locator(".next__notice")).toBeVisible();
+		const h = (await page.locator(".next").boundingBox())!.height;
+		expect(h).toBeLessThan(110);
 		expect(errs).toEqual([]);
 	});
 });

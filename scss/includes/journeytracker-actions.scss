@@ -1,0 +1,205 @@
+// Journey Tracker — extra actions (board popover, Setup rows, Day's end "Who did what") and the Next-bar height fixes.
+// Loaded last: it refines the bar rules in -spotlight / -refine / -setup.
+
+@layer vetools {
+	// ---- Next bar: one line of notice, never wider than the screen ----
+	// The confirmation notice used to wrap to three lines and the beat meta to two, so the sticky bar grew to ~190px
+	// at 1280×720 and covered the board; at 390px the button row ran ~180px off the right edge.
+	// .next__txt is a grid: without a minmax(0) track the nowrap notice's min-content width would push the text under
+	// the button instead of ellipsing.
+	#jt-root .next__txt {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	#jt-root .next__notice {
+		flex-wrap: nowrap;
+		justify-content: flex-end;
+		min-width: 0;
+	}
+
+	#jt-root .next__noticetxt {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		overflow-wrap: normal;
+	}
+
+	#jt-root .next__undo {
+		flex: none;
+	}
+
+	#jt-root .next__btns {
+		flex-shrink: 1;
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	// Only the current beat keeps its detail line when space is tight; the others stay readable to screen readers.
+	@media (width <= 1399px) {
+		#jt-root .beat:not([aria-current]) .beat__meta {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+
+	@media (width <= 519px) {
+		#jt-root .next__txt {
+			flex-basis: 100%;
+		}
+
+		#jt-root .next__btns {
+			width: 100%;
+		}
+
+		#jt-root .next__btns > .btn {
+			flex: 1 1 auto;
+			justify-content: center;
+		}
+
+		#jt-root .next__alt {
+			white-space: normal;
+		}
+	}
+
+	// ---- Extra actions popover: one row per hero, a −/+ stepper and the running total ----
+	#jt-root .xa {
+		gap: var(--jt-s-1);
+	}
+
+	#jt-root .xa__row {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto 6.5em auto;
+		align-items: center;
+		gap: var(--jt-s-2);
+		min-height: 36px;
+	}
+
+	#jt-root .xa__who {
+		display: grid;
+		min-width: 0;
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .xa__why {
+		font-size: var(--jt-f-s);
+	}
+
+	#jt-root .xa__n {
+		text-align: center;
+		font-size: var(--jt-f-m);
+		font-weight: 600;
+		color: var(--jt-text);
+	}
+
+	#jt-root .popover--extra {
+		max-width: 360px;
+	}
+
+	#jt-root .popover--extra .pop__row {
+		flex-wrap: wrap;
+	}
+
+	// ---- Setup: standing extra actions ----
+	#jt-root .setup__xalist {
+		display: grid;
+		gap: var(--jt-s-1);
+		padding: 0;
+		margin: 0;
+		list-style: none;
+	}
+
+	#jt-root .setup__xarow {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		align-items: center;
+		gap: var(--jt-s-3);
+		padding: var(--jt-s-1) 0;
+		border-bottom: 1px solid var(--jt-border);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .setup__xaname {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	#jt-root .setup__xabase {
+		font-size: var(--jt-f-s);
+	}
+
+	#jt-root .setup__xa {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--jt-s-1);
+		font-size: var(--jt-f-s);
+	}
+
+	@media (width <= 519px) {
+		#jt-root .setup__xarow {
+			grid-template-columns: minmax(0, 1fr) auto auto;
+		}
+
+		#jt-root .setup__xabase {
+			display: none;
+		}
+	}
+
+	// ---- Day's end + timeline: who did what ----
+	#jt-root .sheet__jobs {
+		display: grid;
+		gap: var(--jt-s-1);
+		padding: 0;
+		margin: 0;
+		list-style: none;
+	}
+
+	#jt-root .sheet__jobs li {
+		display: grid;
+		grid-template-columns: 7em minmax(0, 1fr);
+		gap: var(--jt-s-3);
+		align-items: baseline;
+		padding: var(--jt-s-1) 0;
+		border-bottom: 1px solid var(--jt-border);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .sheet__jobline {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--jt-s-1) var(--jt-s-4);
+		min-width: 0;
+	}
+
+	#jt-root .sheet__job strong {
+		font-weight: 600;
+	}
+
+	#jt-root .sheet__res {
+		background: none;
+		font-weight: 700;
+	}
+
+	#jt-root .tl__jobs {
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .tl__jobs summary {
+		cursor: pointer;
+		color: var(--jt-text-2);
+	}
+
+	#jt-root .tl__jobs ul {
+		display: grid;
+		gap: var(--jt-s-1);
+		padding: var(--jt-s-1) 0 0;
+		margin: 0;
+		list-style: none;
+	}
+}
