@@ -122,9 +122,21 @@ describe("undo", () => {
 
 	test("nothing to undo after plain edits", () => {
 		store.updateCharacter(a, {notes: "hi"});
-		store.applyHealing(a, 1);
+		store.applyHealing(a, 1); // already at max: no change, nothing to undo
 		expect(store.canUndo()).toBe(false);
 		expect(store.undo()).toBeNull();
+	});
+
+	test("healing is undoable, including the death saves it reset", () => {
+		store.applyDamage(a, 25);
+		store.setDeathSaves(a, {success: 1, fail: 2});
+		store.applyHealing(a, 6);
+		expect(store.getCharacter(a).hp.current).toBe(6);
+		expect(store.getCharacter(a).deathSaves).toEqual({success: 0, fail: 0});
+		expect(store.peekUndo()).toEqual({type: "heal", label: "6 healing to Aria", id: a});
+		store.undo();
+		expect(store.getCharacter(a).hp).toEqual({current: 0, max: 20, temp: 0});
+		expect(store.getCharacter(a).deathSaves).toEqual({success: 1, fail: 2});
 	});
 
 	test("delete → undo restores the character at its position", () => {

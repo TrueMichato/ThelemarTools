@@ -278,6 +278,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 		openSettings,
 		closeSettings,
 		isSettingsOpen,
+		isHelpOpen: () => !help.hidden,
 		toggleHelp,
 		destroy: () => {
 			doc.removeEventListener("keydown", onKeyDown);

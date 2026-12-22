@@ -257,7 +257,7 @@ export class PartyTrackerStore {
 		return true;
 	}
 
-	/** Healing: raises current HP, up to max (when max is set). */
+	/** Healing: raises current HP, up to max (when max is set). Undoable. */
 	applyHealing (id, amount) {
 		const char = this._find(id);
 		const heal = Math.max(0, Math.round(Number(amount) || 0));
@@ -265,6 +265,7 @@ export class PartyTrackerStore {
 		const cur = char.hp.current || 0;
 		const next = char.hp.max > 0 ? Math.min(char.hp.max, cur + heal) : cur + heal;
 		if (next === cur) return false;
+		this._pushHpUndo(char, {...char.hp}, `${next - cur} healing to ${char.name || "character"}`, {...char.deathSaves}, "heal");
 		char.hp = {...char.hp, current: next};
 		// Back on their feet: death saves reset.
 		if (!cur) char.deathSaves = {success: 0, fail: 0};
@@ -482,10 +483,10 @@ export class PartyTrackerStore {
 		return true;
 	}
 
-	_pushHpUndo (char, prevHp, label, prevDeathSaves = null) {
+	_pushHpUndo (char, prevHp, label, prevDeathSaves = null, type = "damage") {
 		const id = char.id;
 		this._pushUndo({
-			type: "damage",
+			type,
 			label,
 			id,
 			revert: () => {
