@@ -293,4 +293,61 @@ test.describe("Encounter cockpit prep mode (?ew=2)", () => {
 
 		expect(errors).toEqual([]);
 	});
+
+	test("Shift+A → Party adds the whole Party Tracker roster, then refreshes HP and AC from it", async ({page}) => {
+		const errors = trackConsoleErrors(page);
+		await seed(page);
+		await page.evaluate(() => localStorage.removeItem("partyRoster.v1"));
+		await openCockpit(page);
+		const badgeWord = page.locator('[data-ewc-act="difficulty"] .ewc-badge__w');
+		await expect(badgeWord).toHaveCount(0);
+
+		// No roster yet: the action is there but disabled, with a way to the Party Tracker.
+		await page.keyboard.press("Shift+A");
+		const dialog = page.locator("dialog.ewc-add");
+		await fk(page, "add-tab-party").click();
+		await expect(dialog.locator('[data-ewc-add-pt="empty"]')).toContainText("No party from the Party Tracker yet");
+		await expect(fk(page, "add-pt-go")).toBeDisabled();
+		await expect(fk(page, "add-pt-open")).toHaveAttribute("href", "partytracker.html");
+
+		// The Party Tracker publishes through the real roster writer; the open dialog picks it up live.
+		const publish = (chars: object[], agoMin: number) => page.evaluate(async ({chars, agoMin}) => {
+			const {PartyRosterStore} = await import(new URL("js/partytracker/partytracker-roster.js", location.href).href);
+			PartyRosterStore.publish(chars, {enableTgtt: false}, {now: Date.now() - agoMin * 60_000});
+		}, {chars, agoMin});
+		const bram = {id: "pc1", name: "Bram", classes: [{name: "Cleric", level: 5}], abilities: {dex: 14, wis: 16}, skillProficiencies: {perception: 1}, hp: {current: 20, max: 38, temp: 0}, ac: 18};
+		const cara = {id: "pc2", name: "Cara", classes: [{name: "Rogue", level: 5}], abilities: {dex: 18}, hp: {current: 31, max: 31, temp: 0}, ac: 15};
+		await publish([bram, cara], 5);
+		const block = dialog.locator('[data-ewc-add-pt="ready"]');
+		await expect(block).toContainText("2 characters");
+		await expect(block).toContainText("updated 5 min ago");
+		await expect(block).toContainText("Cleric 5 · AC 18 · 20/38 HP");
+		await fk(page, "add-pt-go").click();
+		await expect(dialog).toBeHidden();
+		await expect(page.locator(".ewc-row")).toHaveCount(6);
+		const bramRow = page.locator(".ewc-row").filter({hasText: "Bram"});
+		await expect(bramRow.locator(".ewc-row__hp")).toContainText("20");
+		await expect(bramRow.locator(".ewc-row__ac")).toContainText("18");
+		await expect(page.locator(".ewc-toast").last()).toContainText("Bram, Cara join the fight");
+		// Roster levels rate the encounter (no saved character sheets are linked).
+		await expect(badgeWord).toBeVisible();
+
+		// Everyone is in: adding again is disabled; refresh copies HP and AC, leaving initiative alone.
+		const initBefore = await bramRow.locator(".ewc-row__init").textContent();
+		await publish([{...bram, hp: {current: 7, max: 38, temp: 0}, ac: 20}, cara], 0);
+		await page.keyboard.press("Shift+A");
+		await fk(page, "add-tab-party").click();
+		await expect(block).toContainText("2 already in the fight");
+		await expect(block).toContainText("updated just now");
+		await expect(fk(page, "add-pt-go")).toBeDisabled();
+		await fk(page, "add-pt-refresh").click();
+		await expect(dialog).toBeHidden();
+		await expect(page.locator(".ewc-toast").last()).toContainText("Refreshed Bram from the Party Tracker");
+		await expect(bramRow.locator(".ewc-row__hp")).toContainText("7");
+		await expect(bramRow.locator(".ewc-row__ac")).toContainText("20");
+		await expect(bramRow.locator(".ewc-row__init")).toHaveText(initBefore || "");
+		await expect(page.locator(".ewc-row")).toHaveCount(6);
+
+		expect(errors).toEqual([]);
+	});
 });
