@@ -1,5 +1,5 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
-import {PartyTrackerCharacter} from "./dmscreen-partytracker-character.js";
+import {PartyTrackerEngine as E} from "../../partytracker/partytracker-engine.js";
 
 export class PartyTrackerDcCalc {
 	constructor ({getCharacters, getSettings}) {
@@ -114,7 +114,7 @@ export class PartyTrackerDcCalc {
 			return;
 		}
 
-		const useTgttCrit = settings.enableTgtt && settings.thelemar_criticalRolls;
+		const useTgttCrit = E.isTgttCritsOn(settings);
 
 		/* ----- Headers ----- */
 		if (this._checkType === "combatDc") {
@@ -139,10 +139,8 @@ export class PartyTrackerDcCalc {
 		const individualPcts = [];
 
 		for (const charData of characters) {
-			const calc = new PartyTrackerCharacter(charData, settings);
-
 			if (this._checkType === "combatDc") {
-				const dc = calc.getCombatMethodDc();
+				const dc = E.getCombatMethodDc(charData, settings);
 				if (dc == null) {
 					ee`<div class="dm-party__dc-row" role="row">
 						<span class="dm-party__dc-col-name">${charData.name || "?"}</span>
@@ -152,15 +150,16 @@ export class PartyTrackerDcCalc {
 				}
 				const targetSaveBonus = typeof this._selectedSkillOrAbility === "number" ? this._selectedSkillOrAbility : 0;
 				const targetNeeds = dc - targetSaveBonus;
-				const failPct = this._calcSuccessPercent(dc, targetSaveBonus, useTgttCrit);
+				// Chance the TARGET fails its save against this character's Combat Method DC (higher is better for the party).
+				const failPct = 1 - E.pD20Success(dc, targetSaveBonus, {mode: this._rollMode, kind: "save", tgttCrits: useTgttCrit});
 				const failPctDisplay = Math.round(failPct * 100);
-				const barClass = failPctDisplay >= 75 ? "dm-party__dc-bar--success-fail" : failPctDisplay >= 50 ? "dm-party__dc-bar--success-low" : failPctDisplay >= 25 ? "dm-party__dc-bar--success-med" : "dm-party__dc-bar--success-high";
+				const barClass = this._getBarClass(failPct);
 
 				ee`<div class="dm-party__dc-row" role="row">
 					<span class="dm-party__dc-col-name">${charData.name || "?"}</span>
 					<span class="dm-party__dc-col-bonus">${dc}</span>
-					<span class="dm-party__dc-col-pct">${targetNeeds}+</span>
-					<div class="dm-party__dc-bar-wrap">
+					<span class="dm-party__dc-col-pct" title="The target saves on a d20 roll of ${targetNeeds} or higher">${targetNeeds}+</span>
+					<div class="dm-party__dc-bar-wrap" title="Chance the target fails its save">
 						<div class="dm-party__dc-bar ${barClass}" style="width: ${failPctDisplay}%;"></div>
 						<span class="ve-small">${failPctDisplay}%</span>
 					</div>
@@ -168,25 +167,25 @@ export class PartyTrackerDcCalc {
 				continue;
 			}
 
-			let bonus;
-			if (this._checkType === "skill") {
-				bonus = calc.getSkillBonus(this._selectedSkillOrAbility);
-			} else {
-				bonus = calc.getSaveBonus(this._selectedSkillOrAbility);
-			}
-
-			const pct = this._calcSuccessPercent(this._dc, bonus, useTgttCrit);
+			const odds = E.getRollOdds(charData, settings, {
+				kind: this._checkType === "save" ? "save" : "skill",
+				key: this._selectedSkillOrAbility,
+				dc: this._dc,
+				mode: this._rollMode,
+			});
+			const pct = odds.p;
 			const pctDisplay = Math.round(pct * 100);
-			const bonusStr = bonus >= 0 ? `+${bonus}` : `${bonus}`;
+			const bonusStr = odds.rollBonus >= 0 ? `+${odds.rollBonus}` : `${odds.rollBonus}`;
+			const bonusTitle = this._getBonusTitle(odds);
 			if (pct >= 0.5) succeedCount++;
 			totalPct += pct;
 			individualPcts.push(pct);
 
-			const barClass = pct >= 0.75 ? "dm-party__dc-bar--success-high" : pct >= 0.5 ? "dm-party__dc-bar--success-med" : pct >= 0.25 ? "dm-party__dc-bar--success-low" : "dm-party__dc-bar--success-fail";
+			const barClass = this._getBarClass(pct);
 
 			ee`<div class="dm-party__dc-row" role="row">
 				<span class="dm-party__dc-col-name">${charData.name || "?"}</span>
-				<span class="dm-party__dc-col-bonus">${bonusStr}</span>
+				<span class="dm-party__dc-col-bonus" ${bonusTitle ? `title="${bonusTitle}"` : ""}>${bonusStr}</span>
 				<span class="dm-party__dc-col-pct">${pctDisplay}%</span>
 				<div class="dm-party__dc-bar-wrap">
 					<div class="dm-party__dc-bar ${barClass}" style="width: ${pctDisplay}%;"></div>
@@ -215,46 +214,25 @@ export class PartyTrackerDcCalc {
 	/* -------------------------------------------- */
 
 	/**
-	 * Calculate group check probabilities using dynamic programming.
-	 * Group check passes if >= ceil(N/2) of N characters succeed.
+	 * Group check odds (passes when at least ceil(N/2) of N characters succeed). See
+	 * `PartyTrackerEngine.groupCheckDistribution` for the exact DP.
 	 * @param {number[]} probs - Array of individual success probabilities [0..1]
 	 * @returns {{pPass: number, pAllPass: number, pAllFail: number}}
 	 */
 	_calcGroupCheckProbabilities (probs) {
-		const n = probs.length;
-		const threshold = Math.ceil(n / 2);
-
-		// dp[j] = probability that exactly j characters have succeeded so far
-		let dp = new Array(n + 1).fill(0);
-		dp[0] = 1;
-		for (let i = 0; i < n; i++) {
-			const p = probs[i];
-			const next = new Array(n + 1).fill(0);
-			for (let j = 0; j <= i; j++) {
-				if (dp[j] === 0) continue;
-				next[j + 1] += dp[j] * p; // character i succeeds
-				next[j] += dp[j] * (1 - p); // character i fails
-			}
-			dp = next;
-		}
-
-		let pPass = 0;
-		for (let j = threshold; j <= n; j++) pPass += dp[j];
-		const pAllPass = dp[n];
-		const pAllFail = dp[0];
-
+		const {pPass, pAllPass, pAllFail} = E.groupCheckDistribution(probs);
 		return {pPass, pAllPass, pAllFail};
 	}
 
 	_renderGroupCheckSummary (individualPcts, useTgttCrit) {
 		const {pPass, pAllPass, pAllFail} = this._calcGroupCheckProbabilities(individualPcts);
 		const n = individualPcts.length;
-		const threshold = Math.ceil(n / 2);
+		const threshold = E.getGroupCheckThreshold(n);
 		const passPctDisplay = Math.round(pPass * 100);
 		const allPassDisplay = Math.round(pAllPass * 100);
 		const allFailDisplay = Math.round(pAllFail * 100);
 
-		const passBarClass = pPass >= 0.75 ? "dm-party__dc-bar--success-high" : pPass >= 0.5 ? "dm-party__dc-bar--success-med" : pPass >= 0.25 ? "dm-party__dc-bar--success-low" : "dm-party__dc-bar--success-fail";
+		const passBarClass = this._getBarClass(pPass);
 
 		const tgttLabel = useTgttCrit ? " (Thelemar)" : "";
 
@@ -275,79 +253,28 @@ export class PartyTrackerDcCalc {
 	}
 
 	/* -------------------------------------------- */
-	//  Probability Math
+	//  Helpers
 	/* -------------------------------------------- */
 
+	/** Bar colour for a probability that is good for the party when high. */
+	_getBarClass (p) {
+		if (p >= 0.75) return "dm-party__dc-bar--success-high";
+		if (p >= 0.5) return "dm-party__dc-bar--success-med";
+		if (p >= 0.25) return "dm-party__dc-bar--success-low";
+		return "dm-party__dc-bar--success-fail";
+	}
+
+	_getBonusTitle (odds) {
+		const {exhaustion} = odds;
+		if (odds.isDead) return `Dead (exhaustion ${exhaustion.level})`;
+		const parts = [];
+		if (exhaustion.d20Penalty) parts.push(`Exhaustion ${exhaustion.level}: ${exhaustion.d20Penalty} to the roll (bonus ${odds.bonus >= 0 ? "+" : ""}${odds.bonus})`);
+		if (odds.mode !== this._rollMode) parts.push(`Exhaustion ${exhaustion.level}: rolled with ${odds.mode === "normal" ? "no advantage (disadvantage cancels it)" : odds.mode}`);
+		return parts.join("; ");
+	}
+
+	/** Chance a single d20 check meets `dc` with `bonus` under the current roll mode (no automatic success/failure). */
 	_calcSuccessPercent (dc, bonus, useTgttCrit = false) {
-		if (this._rollMode === "normal") {
-			return this._calcSuccessNormal(dc, bonus, useTgttCrit);
-		} else if (this._rollMode === "advantage") {
-			return this._calcSuccessAdvantage(dc, bonus, useTgttCrit);
-		} else {
-			return this._calcSuccessDisadvantage(dc, bonus, useTgttCrit);
-		}
-	}
-
-	_calcSuccessNormal (dc, bonus, useTgttCrit) {
-		if (useTgttCrit) return this._calcFaceByFace(dc, bonus, 1);
-
-		const target = dc - bonus;
-		if (target <= 1) return 0.95;
-		if (target >= 21) return 0.05;
-		return Math.max(0.05, Math.min(0.95, (21 - target) / 20));
-	}
-
-	_calcSuccessAdvantage (dc, bonus, useTgttCrit) {
-		if (useTgttCrit) return this._calcFaceByFace(dc, bonus, 2);
-
-		const failSingle = 1 - this._calcSuccessNormal(dc, bonus, false);
-		return Math.max(0.05, Math.min(0.95, 1 - failSingle * failSingle));
-	}
-
-	_calcSuccessDisadvantage (dc, bonus, useTgttCrit) {
-		if (useTgttCrit) return this._calcFaceByFace(dc, bonus, 3);
-
-		const successSingle = this._calcSuccessNormal(dc, bonus, false);
-		return Math.max(0.05, Math.min(0.95, successSingle * successSingle));
-	}
-
-	/**
-	 * Face-by-face calculation for Thelemar critical roll rules.
-	 * Nat 1: effective = face - 5 + bonus = -4 + bonus
-	 * Nat 20: effective = face + 5 + bonus = 25 + bonus
-	 * Others: effective = face + bonus
-	 * @param {number} dc - Difficulty class
-	 * @param {number} bonus - Total modifier
-	 * @param {number} mode - 1=normal, 2=advantage, 3=disadvantage
-	 */
-	_calcFaceByFace (dc, bonus, mode) {
-		let successes = 0;
-		const total = mode === 1 ? 20 : 400;
-
-		if (mode === 1) {
-			for (let face = 1; face <= 20; face++) {
-				const effective = face + bonus + (face === 1 ? -5 : face === 20 ? 5 : 0);
-				if (effective >= dc) successes++;
-			}
-		} else if (mode === 2) {
-			for (let f1 = 1; f1 <= 20; f1++) {
-				for (let f2 = 1; f2 <= 20; f2++) {
-					const best = Math.max(f1, f2);
-					const worstFace = Math.min(f1, f2);
-					const effective = best + bonus + (best === 1 ? -5 : best === 20 ? 5 : 0);
-					if (effective >= dc) successes++;
-				}
-			}
-		} else {
-			for (let f1 = 1; f1 <= 20; f1++) {
-				for (let f2 = 1; f2 <= 20; f2++) {
-					const worst = Math.min(f1, f2);
-					const effective = worst + bonus + (worst === 1 ? -5 : worst === 20 ? 5 : 0);
-					if (effective >= dc) successes++;
-				}
-			}
-		}
-
-		return successes / total;
+		return E.pD20Success(dc, bonus, {mode: this._rollMode, kind: "check", tgttCrits: useTgttCrit});
 	}
 }

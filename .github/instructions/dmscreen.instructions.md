@@ -44,7 +44,7 @@ description: "Instructions for DM Screen panel development — Party Tracker, DC
 
 ## Testing
 
-The Party Tracker has no dedicated unit tests yet (other DM Screen panels have Jest suites under `test/jest/DmScreen*.test.js` and `test/jest/dmscreen/`). Validate changes by:
-1. Syntax check: `node --check <file.js>`
+Party Tracker maths lives in the pure engine `js/partytracker/partytracker-engine.js` and is unit-tested in `test/jest/partytracker/` — any change to a calculation needs a test there. Run it with `npm run test:unit -- test/jest/partytracker/` (plain `npx jest` fails on ESM). Other DM Screen panels have Jest suites under `test/jest/DmScreen*.test.js` and `test/jest/dmscreen/`. Also validate changes by:
+1. Syntax check: `node --check <file.js>` (ESLint disables `no-undef`)
 2. SCSS build: `npx sass scss/dmscreen.scss css/dmscreen.css`
 3. Browser verification at `localhost:8080/dmscreen.html`

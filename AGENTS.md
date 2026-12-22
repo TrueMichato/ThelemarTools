@@ -199,7 +199,8 @@ The **Journey Tracker is no longer a DM Screen panel** — it is the standalone 
 |`js/dmscreen/partytracker/dmscreen-partytracker.js`|`PartyTracker` + `PartyTrackerRoot` (panel app + controller)|
 |`js/dmscreen/partytracker/dmscreen-partytracker-character.js`|`PartyTrackerCharacter` (data model, calculations, rendering)|
 |`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`|`PartyTrackerCharacterSerializer` (serialization, static data maps)|
-|`js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`|`PartyTrackerDcCalc` (DC probability engine, group checks)|
+|`js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`|`PartyTrackerDcCalc` (DC calculator UI, group checks)|
+|`js/partytracker/partytracker-engine.js`|`PartyTrackerEngine` — pure, DOM-free maths (modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP); tested in `test/jest/partytracker/`|
 |`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data)|
 |`js/dmscreen/dmscreen-journeytracker-signpost.js`|`JourneyTrackerSignpost` — retired JT panel, now a link card to `journeytracker.html`|
 |`scss/includes/dmscreen-party-tracker.scss`|Party Tracker styles (`.dm-party__*`)|

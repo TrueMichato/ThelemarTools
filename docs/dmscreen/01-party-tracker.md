@@ -11,7 +11,10 @@ DmScreenPanelAppBase
  └─ PartyTracker              (panel app — thin wrapper)
      └─ PartyTrackerRoot      (controller — rendering, state, settings)
          ├─ PartyTrackerCharacter[]   (data model + per-character UI)
-         └─ PartyTrackerDcCalc        (DC probability engine)
+         └─ PartyTrackerDcCalc        (DC success panel)
+
+PartyTrackerEngine  (js/partytracker/partytracker-engine.js — pure maths, no DOM;
+                     used by all of the above)
 ```
 
 ### Module Map
@@ -21,7 +24,10 @@ DmScreenPanelAppBase
 | `dmscreen-partytracker.js` | `PartyTracker`, `PartyTrackerRoot` | Panel entry point + main controller | ~290 |
 | `dmscreen-partytracker-character.js` | `PartyTrackerCharacter` | Character model, calculations, rendering | ~760 |
 | `dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` | Serialization, static data constants | ~260 |
-| `dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | Probability math, group checks | ~450 |
+| `dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` | DC calculator UI (odds from the engine) | ~280 |
+| `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` | Pure calculations: modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP | ~630 |
+
+The engine lives outside `js/dmscreen/` because it is shared: it has no DOM or site-global dependencies, is an ES module (named exports plus a frozen `PartyTrackerEngine` object, also set on `globalThis`), and is unit-tested in `test/jest/partytracker/` (`npm run test:unit -- test/jest/partytracker/`).
 
 ### Data Flow
 
@@ -91,7 +97,7 @@ N chars · Lv X · Carry: Y/Z lb (P%)
 - **Lv X** — average level across all characters (rounded to 1 decimal)
 - **Carry** — sum of `currentWeight` / sum of `getCarryCapacity()` with percentage
 
-Calculation in `_updateSummary()` iterates all characters, instantiating temporary `PartyTrackerCharacter` objects to compute carry capacity.
+Calculation in `_updateSummary()` uses `PartyTrackerEngine.getTotalLevel()` and `PartyTrackerEngine.getPartyLoad()` over the raw character data.
 
 ## Settings
 
@@ -106,7 +112,7 @@ Settings are accessed via the gear icon button, which opens a positioned dropdow
 | Jump Distances | `thelemar_jumping` | `true` | Athletics-based jump instead of STR-based |
 | Linguistics Bonus | `thelemar_linguisticsBonus` | `true` | +1 per non-Common language to Linguistics |
 | Critical Rolls | `thelemar_criticalRolls` | `true` | Nat 1: −5 effective, Nat 20: +5 effective |
-| Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10), `"2024"` (max 6), `"standard"` (2014, max 6) |
+| Exhaustion Rules | `exhaustionRules` | `"thelemar"` | Rule set: `"thelemar"` (max 10; −level to d20 and Combat Method DC), `"2024"` (max 6; −2 × level to d20, −5 ft × level speed), `"standard"` (2014, max 6; disadvantage and speed halving/zeroing). See [Exhaustion Effects](02-party-tracker-character.md#exhaustion-effects) |
 
 TGTT sub-toggles are only visible when the master `enableTgtt` toggle is on. Changing any setting triggers `_refreshAll()` which re-renders the entire panel.
 

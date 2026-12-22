@@ -1,6 +1,8 @@
 # Party Tracker — Character Model
 
-`PartyTrackerCharacter` is the data model and UI renderer for individual characters in the Party Tracker. It stores all character fields, computes derived values (ability mods, skill bonuses, carry capacity, jump distances), and renders both collapsed summary rows and expanded editing forms.
+`PartyTrackerCharacter` is the data model and UI renderer for individual characters in the Party Tracker. It stores all character fields, exposes derived values (ability mods, skill bonuses, carry capacity, jump distances, speeds), and renders both collapsed summary rows and expanded editing forms.
+
+The derived-value methods below are thin wrappers: the maths lives in the pure, DOM-free **Party Tracker engine**, `js/partytracker/partytracker-engine.js` (`PartyTrackerEngine`; ES module, also on `globalThis`). Each method `getX()` calls `PartyTrackerEngine.getX(this._data, this._settings, ...)`. New calculations belong in the engine, with a test in `test/jest/partytracker/`.
 
 ## Character Data Shape
 
@@ -115,12 +117,13 @@ getSkillBonus(skill)
   ability = SKILL_TO_ABILITY[skill]
   bonus = abilityMod + (proficiencyLevel × proficiencyBonus)
   if skill === "linguistics" && TGTT enabled && linguisticsBonus → bonus += linguisticsBonus
-  bonus += exhaustionD20Penalty
   bonus += bonuses.skills[skill]
   return bonus
 ```
 
 **Linguistics Bonus** (TGTT): +1 per non-Common language in the character's language list.
+
+Skill and save bonuses **exclude exhaustion**, matching the character sheet: exhaustion applies to the roll, and the DC Calculator adds it through `PartyTrackerEngine.getRollOdds` (see [DC Calculator](03-dc-calculator.md#exhaustion)).
 
 ### Save Bonus
 
@@ -128,7 +131,6 @@ getSkillBonus(skill)
 getSaveBonus(ability)
   if overrides.saveBonuses[ability] != null → return override
   bonus = abilityMod + (hasProficiency ? proficiencyBonus : 0)
-  bonus += exhaustionD20Penalty
   bonus += bonuses.saves[ability]
   return bonus
 ```
@@ -177,21 +179,27 @@ getStaminaMax() = 2 × proficiencyBonus
 
 Three exhaustion rule variants are supported, controlled by the `exhaustionRules` setting.
 
-### Exhaustion Penalties
+### Exhaustion Effects
 
-| Rule Set | Max Level | D20 Penalty (per level) | DC Penalty (per level) | Speed Penalty (per level) |
-|----------|-----------|------------------------|----------------------|--------------------------|
-| Thelemar | 10 | −1 | −1 | None |
-| 2024 | 6 | −1 | None | −5 ft |
-| Standard (2014) | 6 | None | None | None |
+`PartyTrackerEngine.getExhaustionEffects(level, variant)` describes everything a level does; `getExhaustionRules(variant)` gives `{maxLevel, deathAt}`.
 
-**D20 Penalty** (`getExhaustionD20Penalty()`): Applies to skill checks and save bonuses. Thelemar and 2024 rules subtract the exhaustion level from all d20 rolls.
+| Rule Set | Max Level | Death | D20 Penalty | DC Penalty | Speed |
+|----------|-----------|-------|-------------|------------|-------|
+| Thelemar | 10 | above 10 | −level | −level (Combat Method DC) | Unaffected |
+| 2024 | 6 | at 6 | −2 × level | None | −5 ft × level |
+| Standard (2014) | 6 | at 6 | None (disadvantage instead) | None | Halved from level 2, 0 from level 5 |
 
-**DC Penalty** (`getExhaustionDcPenalty()`): Only Thelemar — subtracts exhaustion level from Combat Method DC.
+**D20 Penalty** (`getExhaustionD20Penalty()`): applied to the d20 roll by the DC Calculator, not to the displayed skill/save bonus.
 
-**Speed Penalty** (`getExhaustionSpeedPenalty()`): Only 2024 — subtracts `5 × level` from speed.
+**DC Penalty** (`getExhaustionDcPenalty()`): only Thelemar — subtracts the exhaustion level from the Combat Method DC.
 
-Note: The 2014 "Standard" exhaustion system uses discrete levels with specific effects (disadvantage at level 1, halved speed at level 2, etc.) that are too complex to model numerically, so no automatic penalties are applied.
+**Speed Penalty** (`getExhaustionSpeedPenalty()`): only 2024 — `5 × level` ft off every speed the character has.
+
+**2014 Standard** levels are modelled as discrete effects: disadvantage on ability checks (1+), speed halved (2+), disadvantage on attacks and saves (3+), HP maximum halved (4+), speed 0 (5+), death (6). The DC Calculator turns the disadvantage into the roll mode (cancelling with chosen advantage).
+
+### Speed
+
+`getSpeedInfo()` → `{base, effective, isStopped, reasons}` (`PartyTrackerEngine.getSpeedInfo`). It applies, in order: the flat 2024 exhaustion penalty, multipliers (2014 exhaustion halving, TGTT *Slowed*), then anything that stops movement (2014 exhaustion 5+, speed-0 conditions, 0 HP). A mode with base 0 stays 0. Speed-0 conditions follow the condition's own `source` (PHB, XPHB, TGTT), falling back to the exhaustion variant's ruleset: Grappled, Restrained, Paralyzed, Petrified, Unconscious, and Stunned except under 2024 rules. The expanded form's speed note lists the exhaustion reasons, e.g. `(Exhaustion 2: -10 ft)` or `(Exhaustion 2: speed halved)`.
 
 ## Static Data Maps
 

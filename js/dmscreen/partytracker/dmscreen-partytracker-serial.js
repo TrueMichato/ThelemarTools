@@ -1,3 +1,5 @@
+import {PartyTrackerEngine} from "../../partytracker/partytracker-engine.js";
+
 export class PartyTrackerCharacterSerializer {
 	static serialize (char) {
 		return {
@@ -99,68 +101,13 @@ export class PartyTrackerCharacterSerializer {
 		return out;
 	}
 
-	static STANDARD_SKILLS = [
-		"athletics",
-		"acrobatics",
-		"sleightOfHand",
-		"stealth",
-		"arcana",
-		"history",
-		"investigation",
-		"nature",
-		"religion",
-		"animalHandling",
-		"insight",
-		"medicine",
-		"perception",
-		"survival",
-		"deception",
-		"intimidation",
-		"performance",
-		"persuasion",
-	];
+	// Skill lists and the skill → ability map live in the pure engine; aliased here for existing callers.
+	// They are frozen — copy before mutating (`[...STANDARD_SKILLS]`).
+	static STANDARD_SKILLS = PartyTrackerEngine.STANDARD_SKILLS;
 
-	static TGTT_SKILLS = [
-		"cooking",
-		"culture",
-		"endurance",
-		"engineering",
-		"harvesting",
-		"linguistics",
-		"might",
-	];
+	static TGTT_SKILLS = PartyTrackerEngine.TGTT_SKILLS;
 
-	static SKILL_TO_ABILITY = {
-		// Standard 18
-		athletics: "str",
-		acrobatics: "dex",
-		sleightOfHand: "dex",
-		stealth: "dex",
-		arcana: "int",
-		history: "int",
-		investigation: "int",
-		nature: "int",
-		religion: "int",
-		animalHandling: "wis",
-		insight: "wis",
-		medicine: "wis",
-		perception: "wis",
-		survival: "wis",
-		deception: "cha",
-		intimidation: "cha",
-		performance: "cha",
-		persuasion: "cha",
-		// TGTT 7
-		cooking: "wis",
-		culture: "wis",
-		endurance: "con",
-		engineering: "int",
-		// Dexterity per Arcadia 11 — must match the character sheet's own mapping, or a
-		// character's Harvesting modifier differs between the sheet and the DC calculator.
-		harvesting: "dex",
-		linguistics: "wis",
-		might: "str",
-	};
+	static SKILL_TO_ABILITY = PartyTrackerEngine.SKILL_TO_ABILITY;
 
 	static SKILL_DISPLAY_NAMES = {
 		athletics: "Athletics",

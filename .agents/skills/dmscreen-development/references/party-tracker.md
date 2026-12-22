@@ -48,6 +48,8 @@ Settings: `et`=enableTgtt, `tcw`=carryWeight, `tj`=jumping, `tlb`=linguisticsBon
 
 ## Calculation Formulas
 
+All formulas live in the pure engine `js/partytracker/partytracker-engine.js` (`PartyTrackerEngine`; ES module + `globalThis`, no DOM). `PartyTrackerCharacter.getX()` wraps `PartyTrackerEngine.getX(data, settings, ...)`; `PartyTrackerDcCalc` and `_updateSummary()` call the engine directly. Add or change maths there, with a test in `test/jest/partytracker/` (`npm run test:unit -- test/jest/partytracker/`).
+
 ### Core
 
 ```
@@ -63,9 +65,10 @@ getSkillBonus(skill):
   override → return
   base = abilityMod + (profLevel × profBonus)
   if linguistics + TGTT: += linguisticsBonus  (count of non-"common" languages)
-  += exhaustionD20Penalty
   += bonuses.skills[skill]
 ```
+
+Skill and save bonuses EXCLUDE exhaustion (it applies to the roll — `getRollOdds`).
 
 ### Save Bonus
 
@@ -73,7 +76,7 @@ getSkillBonus(skill):
 getSaveBonus(ab):
   override → return
   base = abilityMod + (hasProficiency ? profBonus : 0)
-  += exhaustionD20Penalty + bonuses.saves[ab]
+  += bonuses.saves[ab]
 ```
 
 ### Passive
@@ -86,8 +89,10 @@ getPassiveScore(skill) = 10 + getSkillBonus(skill) + bonuses.passives[skill]
 
 ```
 Standard:   STR × 15
-TGTT:       max(50, 50 + 25 × getSkillBonusRaw("might"))
+TGTT:       getPassiveScore("might") × 10
 Override:   overrides.carryCapacity
+Powerful Build doubles Standard/TGTT.
+Load: getLoadInfo() → {weight, capacity, pct, level}; level "warn" > 75%, "danger" > 100%
 ```
 
 ### Jump Distances
@@ -112,28 +117,35 @@ getStaminaMax()     = 2 × profBonus
 
 ## Exhaustion Rules
 
-| Rule Set | Max | D20 Penalty | DC Penalty | Speed Penalty |
-|----------|-----|-------------|-----------|--------------|
-| thelemar | 10 | −level | −level | none |
-| 2024 | 6 | −level | none | −5×level ft |
-| standard | 6 | none | none | none |
+| Rule Set | Max | Death | D20 Penalty | DC Penalty | Speed |
+|----------|-----|-------|-------------|-----------|-------|
+| thelemar | 10 | > 10 | −level | −level | unaffected |
+| 2024 | 6 | at 6 | −2×level | none | −5×level ft |
+| standard (2014) | 6 | at 6 | none — disadvantage on checks (1+), attacks & saves (3+) | none | ×½ (2+), 0 (5+); HP max ½ (4+) |
+
+`getExhaustionEffects(level, variant)` returns all of this. `getSpeedInfo()` applies flat 2024 penalty → multipliers (2014 halving, TGTT Slowed) → stops (2014 exh 5+, speed-0 conditions, 0 HP).
 
 ## DC Calculator
 
 ### Probability (Standard)
 
 ```
-normal:  target = DC - bonus → (21 - target) / 20, clamped [5%, 95%]
+pD20Success(dc, bonus, {mode, kind, tgttCrits})
+normal:  target = DC - bonus → clamp((21 - target) / 20, 0, 1)
+         NO 5%/95% clamp for checks/saves; only kind "attack" has nat 20 hit / nat 1 miss
 advantage:  1 - (1-pNormal)²
 disadvantage: pNormal²
+getRollOdds(char, settings, {kind, key, dc, mode}) adds exhaustion: −level (thelemar),
+  −2×level (2024), disadvantage folded into mode (2014); dead → 0
 ```
 
 ### Probability (TGTT Critical Rolls)
 
-Face-by-face: Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. No 5%/95% clamp.
-Advantage: iterate 400 pairs, take max face. Disadvantage: take min face.
+Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. Adv/dis use the same 1−(1−p)² / p² formulas (exact: success is monotone in the face).
 
 ### Group Check DP
+
+`groupCheckDistribution(ps)` → `{n, threshold, dist, pPass, pAllPass, pAllFail}`; `threshold = getGroupCheckThreshold(n) = ceil(n/2)`.
 
 ```
 dp[0] = 1
