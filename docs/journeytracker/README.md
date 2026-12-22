@@ -15,7 +15,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 ## The System at a Glance
 
 ```
-          Party Tracker (writes)                      DM Screen save (read-only)
+   Party Tracker page (writes)                        DM Screen save (read-only)
    localStorage "partyRoster.v1" + BroadcastChannel     old Journey Tracker panels
                     │ "party-roster"                              │
                     ▼                                             ▼
@@ -58,7 +58,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 
 ## Known Gaps
 
-- **No Party Tracker writer on this branch yet.** The Journey Tracker reads `partyRoster.v1`, but the DM Screen Party Tracker does not write it yet (it still only fires its own `partyTrackerUpdate` board event, which nothing listens to any more). Until the standalone Party Tracker page lands, the page runs on its **manual party**. `PARTY_TRACKER_HREF` still points at `dmscreen.html`.
+- **The roster reader is still the page's own.** `partytracker.html` now writes `partyRoster.v1`, and the Journey Tracker reads it through `readRosterRaw` / `subscribeRoster` in `journeytracker-party.js`. Switching those to `PartyRosterStore` and pointing `PARTY_TRACKER_HREF` (still `dmscreen.html`) at `partytracker.html` is planned. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
 - **Weather Risk is a suggestion only.** A weather's `rmMod` is shown ("suggests +N Risk — add it under Adjust Risk if you use it"); the engine never adds it.
 - **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
 - **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).

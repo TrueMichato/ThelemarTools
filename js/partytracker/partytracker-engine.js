@@ -10,7 +10,7 @@
  *
  * Conventions
  * - Functions take plain data: `char` is a Party Tracker character object (the deserialized shape
- *   from `PartyTrackerCharacterSerializer`, see docs/dmscreen/02-party-tracker-character.md) and
+ *   from `PartyTrackerCharacterSerializer`, see docs/partytracker/06-engine.md) and
  *   `settings` is the Party Tracker settings object (`enableTgtt`, `thelemar_*`, `exhaustionRules`).
  *   Missing fields fall back to sensible defaults; nothing is mutated.
  * - Probabilities are numbers in [0, 1].

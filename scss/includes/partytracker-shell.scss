@@ -479,10 +479,6 @@ $root: "#pt-root";
 		margin-top: 8px;
 	}
 
-	#{$root} .empty__note {
-		max-width: 400px;
-	}
-
 	#{$root} .hint {
 		margin: 0;
 		font-size: var(--pt-f-xs);

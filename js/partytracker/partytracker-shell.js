@@ -138,7 +138,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	const lensSeg = h("div", {class: "seg", id: "pt-lens", role: "group", "aria-label": "Lens: which stat columns to show"});
 	const helpBtn = h("button", {type: "button", class: "btn btn--ghost btn--icon", id: "pt-help-btn", "aria-label": "Tips (?)", title: "Tips (?)", "aria-keyshortcuts": "?", "aria-expanded": "false", "aria-controls": MOUNTS.help, onclick: () => toggleHelp()}, icon("help"));
 	const settingsBtn = h("button", {type: "button", class: "btn", id: "pt-settings-btn", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": MOUNTS.settings, onclick: () => (isSettingsOpen() ? closeSettings() : openSettings())}, icon("sliders"), "Settings");
-	const addBtn = h("button", {type: "button", class: "btn btn--primary", id: "pt-add-btn", disabled: !actions.onAdd, title: actions.onAdd ? null : "Adding characters arrives with the party table", onclick: () => actions.onAdd?.()}, icon("plus"), "Add character");
+	const addBtn = h("button", {type: "button", class: "btn btn--primary", id: "pt-add-btn", disabled: !actions.onAdd, onclick: () => actions.onAdd?.()}, icon("plus"), "Add character");
 	const header = h("header", {class: "top", id: "pt-top"},
 		h("div", {class: "top__id"}, h("h1", {}, "Party"), meta, downSlot),
 		h("span", {class: "top__spacer"}),
@@ -298,15 +298,13 @@ function buildEmpty (actions) {
 			evt.target.value = "";
 			if (file) actions.onImportFile?.(file);
 		}});
-	const comingSoon = !actions.onAdd && !actions.onImportFile && !actions.onImportDmScreen;
 	return h("div", {class: "empty", id: MOUNTS.empty},
 		h("h2", {}, "No one at the table yet"),
 		h("p", {}, "Add your players by hand, or bring them in from their Character Sheet exports."),
 		h("div", {class: "empty__acts"},
 			h("button", {type: "button", class: "btn btn--primary", disabled: !actions.onAdd, onclick: () => actions.onAdd?.()}, icon("plus"), "Add character"),
 			h("label", {class: `btn filebtn${actions.onImportFile ? "" : " is-disabled"}`}, icon("upload"), "Import from Character Sheet (JSON)", fileInput),
-			h("button", {type: "button", class: "btn btn--ghost", disabled: !actions.onImportDmScreen, onclick: () => actions.onImportDmScreen?.()}, "Import from the DM Screen")),
-		comingSoon ? h("p", {class: "hint empty__note", role: "note"}, "This page is being built in stages: adding and importing characters arrive with the party table in the next update.") : null);
+			h("button", {type: "button", class: "btn btn--ghost", disabled: !actions.onImportDmScreen, onclick: () => actions.onImportDmScreen?.()}, "Import from the DM Screen")));
 }
 
 function buildThemeSection ({themes, themeModel, root, storage}) {

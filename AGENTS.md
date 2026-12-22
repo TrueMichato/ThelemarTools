@@ -180,33 +180,28 @@ Root: `.agents/skills/charactersheet-development/references/`
 
 ## DM Screen — Party Tracker
 
-The DM Screen (`dmscreen.html`) hosts panel apps for DM tools. The documented custom panel is the **Party Tracker**: 5 modules in `js/dmscreen/partytracker/` for party character stats, HP tracking, character sheet import, DC probabilities, and TGTT homebrew settings. It extends `DmScreenPanelAppBase` and persists via `board.doSaveStateDebounced()` → localStorage.
+The DM Screen (`dmscreen.html`) hosts panel apps for DM tools. The **Party Tracker is no longer edited on the DM Screen** — it is the standalone `partytracker.html` page (next section). The DM Screen keeps a **read-only Party Tracker panel** (type 22, `js/dmscreen/partytracker/`) that shows the shared `partyRoster.v1` roster with an "Open Party Tracker" link.
 
-The **Journey Tracker is no longer a DM Screen panel** — it is the standalone `journeytracker.html` page (next section). The old panel type (23) now only renders a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) linking to the page; it keeps its saved state untouched so the page can import it.
+The **Journey Tracker is no longer a DM Screen panel** — it is the standalone `journeytracker.html` page. The old panel type (23) now only renders a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) linking to the page; it keeps its saved state untouched so the page can import it.
 
 ### Critical Facts
 
 - DOM via `ee` tagged templates, `.onn()`, `.appendTo()`, `.empty()`. **`.text()` does NOT work** — use `.textContent` or `.txt()`.
-- The DM Screen Party Tracker panel is now a **read-only view** of the shared `partyRoster.v1` roster, with an "Open Party Tracker" link to `partytracker.html`. Its `getState()` passes the old panel's saved state through unchanged (the page's migration reads it; never delete it). It fires `partyTrackerUpdate` with `payload: {roster}` on each roster change, but nothing listens today. The panel never writes the roster. Its only writer is `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), through `PartyRosterStore`. The standalone `partytracker.html` page (`js/partytracker.js`) creates the store, so the roster is written whenever that page has a party.
-- Serialization uses compressed keys (`n`=name, `cl`=classes, `ab`=abilities, etc.). New fields need defaults in `deserialize()`.
-- TGTT homebrew is gated by `settings.enableTgtt` and sub-toggles (carry, jumping, linguistics, critical rolls, exhaustion rules).
+- Party Tracker panel = read-only roster view: subscribes to `PartyRosterStore`, unsubscribes in `onDestroy()` (closing a DM Screen tab now calls its app's `onDestroy()`, `js/dmscreen/dmscreen-panel.js`). Its `getState()` passes the old editable panel's `{settings, characters}` through unchanged — the page's first-run migration reads it; never delete it. It fires `partyTrackerUpdate` `{roster}` once per roster change per board; nothing listens. It never writes the roster.
+- `PartyTrackerCharacterSerializer` (`-serial.js`, compressed keys `n`=name, `cl`=classes, `ab`=abilities…) and `PartyTrackerImporter` (`-import.js`) stay in `js/dmscreen/partytracker/` because the page's store reuses them. New fields need defaults in `deserialize()`.
 - `DmScreenUtil.getPartyTrackerCharacters({board})` returns the roster's characters for other panels (e.g. Initiative Tracker). Only when there is no roster does it fall back to the panels' legacy saved characters.
+- Test fixtures: only **tabbed** panels may carry `r` in a seeded DM Screen save — `r` on a plain panel crashes `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`) and the failed load wipes the seeded board.
 
 ### File Layout
 
 |Path|Contains|
 |---|---|
-|`js/dmscreen/partytracker/dmscreen-partytracker.js`|`PartyTracker` + `PartyTrackerRoot` (panel app + controller)|
-|`js/dmscreen/partytracker/dmscreen-partytracker-character.js`|`PartyTrackerCharacter` (data model, calculations, rendering)|
-|`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`|`PartyTrackerCharacterSerializer` (serialization, static data maps)|
-|`js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js`|`PartyTrackerDcCalc` (DC calculator UI, group checks)|
-|`js/partytracker/partytracker-engine.js`|`PartyTrackerEngine` — pure, DOM-free maths (modifiers, skills, passives, carry/load, jump, speed, exhaustion, d20 odds, group-check DP); tested in `test/jest/partytracker/`|
-|`js/partytracker/partytracker-store.js`|`PartyTrackerStore` — the single writer for the standalone page: `PARTY_TRACKER_STORAGE`, undo, change events, debounced roster publish, first-run DM Screen migration (`chooseParty`)|
-|`js/partytracker/partytracker-roster.js`|`PartyRosterStore` — the `partyRoster.v1` contract: `get`/`subscribe`/`publish`, `toRosterCharacter`|
-|`js/partytracker/partytracker-migrate.js`|Read-only walker that finds the legacy Party Tracker panels in a DM Screen save (`findLegacyParties`)|
-|`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data; keeps `characterSheetId` for re-import de-duplication)|
+|`js/dmscreen/partytracker/dmscreen-partytracker.js`|`PartyTracker` — read-only roster panel (legacy state pass-through, board event)|
+|`js/dmscreen/partytracker/dmscreen-partytracker-view.js`|Pure view model + HTML for the panel (`getRosterPanelModel`, `getRosterPanelHtml`, `getHpTier`)|
+|`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`|`PartyTrackerCharacterSerializer` (saved format, static data maps; reused by the page)|
+|`js/dmscreen/partytracker/dmscreen-partytracker-import.js`|`PartyTrackerImporter` (character sheet JSON → Party Tracker data; keeps `characterSheetId` for re-import de-duplication; reused by the page)|
 |`js/dmscreen/dmscreen-journeytracker-signpost.js`|`JourneyTrackerSignpost` — retired JT panel, now a link card to `journeytracker.html`|
-|`scss/includes/dmscreen-party-tracker.scss`|Party Tracker styles (`.dm-party__*`)|
+|`scss/includes/dmscreen-party-tracker.scss`|Read-only panel styles (`.dm-party__*`)|
 
 ### Detailed Reference Docs — Read Before Editing DM Screen Code
 
@@ -215,10 +210,38 @@ Root: `.agents/skills/dmscreen-development/references/`
 |When to read|File|
 |---|---|
 |Module roles, class hierarchy, data flow, DOM toolkit, event system|[architecture.md](.agents/skills/dmscreen-development/references/architecture.md)|
-|Character data shape, serialization keys, calculation formulas, exhaustion rules|[party-tracker.md](.agents/skills/dmscreen-development/references/party-tracker.md)|
-|Panel architecture, settings, toolbar, state persistence, collapsed row stats|[docs/dmscreen/01-party-tracker.md](docs/dmscreen/01-party-tracker.md)|
-|DC probability math, group check DP algorithm, TGTT critical rules|[docs/dmscreen/03-dc-calculator.md](docs/dmscreen/03-dc-calculator.md)|
-|SCSS class hierarchy, color conventions, night mode|[docs/dmscreen/07-styling-guide.md](docs/dmscreen/07-styling-guide.md)|
+|Party Tracker panel + page at a glance, roster contract, serialization keys|[party-tracker.md](.agents/skills/dmscreen-development/references/party-tracker.md)|
+|Read-only panel: empty states, live updates, legacy pass-through, fixture gotcha|[docs/dmscreen/01-party-tracker.md](docs/dmscreen/01-party-tracker.md)|
+|Panel SCSS classes, HP tier colours, night mode|[docs/dmscreen/07-styling-guide.md](docs/dmscreen/07-styling-guide.md)|
+
+## Party Tracker Page
+
+`partytracker.html` is the standalone party tracker ("Command Table": the party is one table; a check bar above, a glance band below, an edit drawer beside). Entry `js/partytracker.js` (boot, `registerArea`/`AREAS`, page keyboard, import wiring) + ES modules in `js/partytracker/`: `-engine.js` (pure maths, no DOM), `-store.js` (single writer), `-roster.js` (`partyRoster.v1` transport), `-migrate.js` (DM Screen import), `-glance.js` (pure glance facts), `-morph.js` (keyed DOM patching), `-shell.js`, `-theme-model.js`, `-view-*.js` (table, columns, checkbar, glance, drawer, import, settings, hover, popover, tooltip, toasts, chooser). Styles `scss/partytracker.scss` + `scss/includes/partytracker-*.scss` → `css/partytracker.css`.
+
+### Critical Facts
+
+- **Single writer**: every edit goes through `PartyTrackerStore` (`StorageUtil` `PARTY_TRACKER_STORAGE` = `{v:1, settings, characters}` in the serializer's compressed format). It publishes `partyRoster.v1` debounced 250 ms; an **empty party clears the roster**; identical data is not republished. Undo: delete, damage, condition removal, re-import, legacy import (Ctrl/Cmd+Z or the toast). Healing is not undoable.
+- **Roster contract** `partyRoster.v1` = raw localStorage `{v:1, updatedAt, settings:{enableTgtt, exhaustionRules}, characters}` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}` (`storage` event fallback). No contract changes without updating every reader. **Readers**: the DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), the **Encounter Workspace** (Add dialog's Party member tab + difficulty badge, live via `PartyRosterStore.subscribe`), and the Journey Tracker (own reader today; switch to `PartyRosterStore` planned).
+- **Ids must stay stable**: an Encounter Workspace member's `characterId` is the roster character's `characterSheetId`, else `pt:<roster id>`. Changing either breaks existing encounters.
+- **First run**: with no saved party, the store imports the old DM Screen panel's party (chooser dialog when several); the DM Screen save is never modified. Settings → "Import from the DM Screen" re-offers it.
+- **Five lenses** (keys 1–5): Combat, Exploration, Social, Travel, Skills (TGTT ◆ skills under TGTT). Rows split Needs attention / Standing. `?` Tips, `/` or `D` focus the DC, E/Enter drawer, H HP editor, C conditions. One capture-phase `keydown` runs the Escape chain (hover → tooltip → pinned → popover → editors → areas → Settings → check → Tips).
+- **Re-render = `morphHtml`** keyed by `data-fk` (rows `row:<id>`): focus, caret and typed text survive store edits. New areas plug in via `registerArea(name, mount)` returning `{handleKey?, handleEscape?}`.
+- **Drop zone listens in the capture phase** on `document` — the site homebrew loader (`js/utils-brew/utils-brew-base.js`) installs any `.json` dropped on `document.body`.
+- **Styling**: root font-size is 10px → use the `--pt-f-*` px scale. 7 shared palettes (`js/shared/page-themes.js`) → `data-pt-theme` on `#pt-root`, key `partyTracker.theme`; **Lamp-lit** default; day/night follows `.ve-night-mode`. Character names use the UI font (not Cinzel). Rebuild: `npx sass --style=compressed --no-source-map scss/partytracker.scss css/partytracker.css`.
+- **Tests**: `npm run test:unit -- test/jest/partytracker/` (plain `npx jest` fails); Playwright `test/e2e/specs/party-tracker-shell.spec.ts`, `test/e2e/specs/partytracker*.spec.ts` (use a fresh `PW_PORT`).
+
+### Detailed Reference Docs — Read Before Editing Party Tracker Code
+
+|When to read|File|
+|---|---|
+|Index, at-a-glance diagram, file layout, known gaps|[docs/partytracker/README.md](docs/partytracker/README.md)|
+|Boot order, shell mounts, `registerArea`, toasts, morph|[docs/partytracker/01-overview.md](docs/partytracker/01-overview.md)|
+|Lenses, columns, groups, HP editor, chips, hover windows, fit-to-width|[docs/partytracker/02-table-and-lenses.md](docs/partytracker/02-table-and-lenses.md)|
+|Check bar, odds, Combat Method, glance band|[docs/partytracker/03-checkbar-and-glance.md](docs/partytracker/03-checkbar-and-glance.md)|
+|Edit drawer, Character Sheet import, drop zone, Settings|[docs/partytracker/04-drawer-import-settings.md](docs/partytracker/04-drawer-import-settings.md)|
+|`partyRoster.v1` contract, readers, id stability, store, migration|[docs/partytracker/05-roster-and-store.md](docs/partytracker/05-roster-and-store.md)|
+|Engine rules: modifiers, passives, carry, jump, speed, exhaustion, d20 odds, TGTT crits, group-check DP|[docs/partytracker/06-engine.md](docs/partytracker/06-engine.md)|
+|Themes, fonts, type scale, keyboard map, Escape chain|[docs/partytracker/07-themes-and-keyboard.md](docs/partytracker/07-themes-and-keyboard.md)|
 
 ## Journey Tracker Page
 
@@ -230,7 +253,7 @@ Root: `.agents/skills/dmscreen-development/references/`
 - **Risk roll = d12 + Risk**. Default ranges Quiet ≤0, Mild 1–4, Moderate 5–10, Intense 11+. Intense = encounter; DM resolves (Risk → 0 with a ledger entry) or steps past (stays flagged unresolved).
 - **Weather Risk is a suggestion only** — the engine never adds a weather's `rmMod` automatically.
 - **Storage** (`StorageUtil`): `journeyTracker.v1` (current journey), `journeyTracker.v1.<id>` (others), `.index`, `.dmImport`, `.manualParty`. localStorage `jt-theme`, `jt-help-seen`. New state fields need normalisation defaults on load.
-- **Party roster contract**: reads raw localStorage `partyRoster.v1` = `{v:1, updatedAt, settings, characters}` + `BroadcastChannel("party-roster")` (`storage` event fallback), only inside `journeytracker-party.js`. No roster → manual party (4 placeholder heroes on first use). The writer is `PartyTrackerStore`, created by `partytracker.html`, so a roster exists once the DM has opened that page with a party.
+- **Party roster contract**: reads raw localStorage `partyRoster.v1` = `{v:1, updatedAt, settings, characters}` + `BroadcastChannel("party-roster")` (`storage` event fallback), only inside `journeytracker-party.js` (switching to `PartyRosterStore` is planned). No roster → manual party (4 placeholder heroes on first use). The writer is `PartyTrackerStore`, created by `partytracker.html`, so a roster exists once the DM has opened that page with a party.
 - **Migration**: offered once on first load, then on demand from the journey switcher ("Import from DM Screen…"); reads (never writes) the DM Screen save and converts type-23 panels via `journeytracker-migrate.js`.
 - **UI**: `h(tag, attrs, ...kids)` hyperscript, `data-fk` focus keys (focus is restored across re-renders), manual `schedule()` re-render — no framework.
 - **Styling**: site root font-size is 10px → use the `--jt-f-*` px type scale. 7 shared palettes (`js/shared/page-themes.js` + `scss/includes/_page-themes.scss`) → `data-jt-theme` on `#jt-root`; day/night follows site `.ve-night-mode`. Cinzel (`fonts/Cinzel-Variable.woff2`) only for title/hero names/big numerals. Rebuild: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.

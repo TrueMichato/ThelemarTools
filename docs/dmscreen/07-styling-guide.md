@@ -1,6 +1,8 @@
 # Styling Guide
 
-The Party Tracker uses SCSS with BEM-like naming under the `@layer vetools` scope. This document catalogs the CSS class hierarchy, color conventions, and night mode overrides.
+The DM Screen's Party Tracker panel uses SCSS with BEM-like `.dm-party__*` names inside `@layer vetools`. This document lists the panel's classes, its colour conventions and its night-mode overrides.
+
+> **The Party Tracker page has its own styles.** `partytracker.html` is styled by `scss/partytracker.scss` + `scss/includes/partytracker-*.scss` → `css/partytracker.css` (`.pt-*` classes, shared themes). See [Themes & keyboard](../partytracker/07-themes-and-keyboard.md#themes). The old editable panel's classes (expanded card, settings dropdown, DC calculator) were removed with that panel.
 
 > The Journey Tracker is no longer a DM Screen panel, and its old `.dm-journey__*` styles (`scss/includes/dmscreen-journey-tracker.scss`) were deleted. The standalone page is styled by `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` → `css/journeytracker.css`; see [the Journey Tracker docs](../journeytracker/01-journey-tracker.md#themes-and-daynight). The DM Screen signpost card has no stylesheet of its own (site utility classes only).
 
@@ -8,133 +10,69 @@ The Party Tracker uses SCSS with BEM-like naming under the `@layer vetools` scop
 
 | File | Prefix | Scope |
 |------|--------|-------|
-| `scss/includes/dmscreen-party-tracker.scss` | `.dm-party__` | Party Tracker |
+| `scss/includes/dmscreen-party-tracker.scss` | `.dm-party__` | Read-only Party Tracker panel |
 
-It is `@use`-imported by `scss/dmscreen.scss` and compiled to `css/dmscreen.css`.
+It is `@use`-imported by `scss/dmscreen.scss` and compiled to `css/dmscreen.css`. The markup comes from `js/dmscreen/partytracker/dmscreen-partytracker-view.js` (root: `dmscreen-partytracker.js`).
 
-## Party Tracker Classes
+## Party Tracker Panel Classes
 
-### Layout & Structure
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-party__root` | Panel root container |
-| `.dm-party__toolbar` | Top toolbar (add button, summary, settings) |
-| `.dm-party__summary` | Summary text (char count, avg level, carry) |
-| `.dm-party__body` | Scrollable character list container |
-| `.dm-party__card` | Expanded character card |
-| `.dm-party__section` | Section within expanded card |
-| `.dm-party__section-title` | Section heading |
-| `.dm-party__settings` | Settings dropdown panel |
-| `.dm-party__settings-title` | Settings panel heading |
-| `.dm-party__settings-group` | Settings sub-toggle container |
-| `.dm-party__settings-row` | Individual setting row |
-
-### Character Row (Collapsed)
+### Layout
 
 | Class | Purpose |
 |-------|---------|
-| `.dm-party__char-row` | Collapsed row container (flexbox) |
-| `.dm-party__char-name` | Character name (truncatable) |
-| `.dm-party__char-meta` | Race and class info |
-| `.dm-party__char-stat` | Individual stat element (AC, passives, carry, etc.) |
-| `.dm-party__char-stat--warn` | Yellow warning state (carry > 75%) |
-| `.dm-party__char-stat--danger` | Red danger state (carry > 100% or exhaustion) |
-| `.dm-party__char-tgtt-stat` | TGTT-specific stat (stamina, combat DC) |
-| `.dm-party__conditions-summary` | Condition/disease pills container |
-| `.dm-party__condition-pill` | Individual condition pill |
-| `.dm-party__condition-pill--disease` | Disease-specific pill variant |
+| `.dm-party__root` | Panel root (flex column) |
+| `.dm-party__root--ro` | Read-only variant |
+| `.dm-party__toolbar` | Top bar: summary and the "Open Party Tracker" link. Right padding clears the panel control bar |
+| `.dm-party__summary` | Summary text (characters, total HP, down count) |
+| `.dm-party__body` | Scrollable list of rows |
+| `.dm-party__ro-empty` | Centred empty-state card |
 
-### Expanded Form
+### Character Rows
 
 | Class | Purpose |
 |-------|---------|
-| `.dm-party__abilities-grid` | 6-column ability score grid |
-| `.dm-party__ability-item` | Individual ability cell |
-| `.dm-party__ability-mod` | Modifier display below score |
-| `.dm-party__skills-grid` | 2-column skill grid |
-| `.dm-party__skill-name--tgtt` | TGTT skill name styling |
-| `.dm-party__senses-grid` | Senses input grid |
-| `.dm-party__sense-item` | Individual sense input group |
-| `.dm-party__derived-bar` | Derived stats bar (carry, jump) |
-| `.dm-party__field-label` | Input field label |
+| `.dm-party__char-row-wrap` | One character: the row plus its HP bar |
+| `.dm-party__ro-row` | Read-only row wrapper (rows wrap on narrow panels) |
+| `.dm-party__ro-row--down` | Character at 0 HP: the name is struck through |
+| `.dm-party__char-row` | Row container (flexbox) |
+| `.dm-party__char-name` | Character name (truncated) |
+| `.dm-party__char-meta` | Class line |
+| `.dm-party__char-stat` | Stat chip (HP, AC, exhaustion) |
+| `.dm-party__char-stat--danger` | Red chip: exhaustion, "Down" |
+| `.dm-party__ro-temp` | Temp HP figure (`+N`) |
+| `.dm-party__conditions-summary` | Condition pills container |
+| `.dm-party__condition-pill` | One condition pill (grey by default; standard conditions get an inline colour from `Parser.CONDITION_TO_COLOR`) |
+| `.dm-party__ro-cond` | Condition pill hook. With `[data-pt-cond]` it shows the help cursor and the Conditions & Diseases hover |
 
-### DC Calculator
-
-| Class | Purpose |
-|-------|---------|
-| `.dm-party__dc-calc` | DC calculator container |
-| `.dm-party__dc-title` | "DC Success Calculator" heading |
-| `.dm-party__dc-controls` | Controls bar (DC input, type, skill, roll mode, group) |
-| `.dm-party__dc-control-group` | Individual control group |
-| `.dm-party__dc-label` | Control label text |
-| `.dm-party__dc-results` | Results grid container |
-| `.dm-party__dc-row-header` | Header row |
-| `.dm-party__dc-row` | Per-character result row |
-| `.dm-party__dc-row-summary` | Summary/average row |
-| `.dm-party__dc-col-name` | Name column |
-| `.dm-party__dc-col-bonus` | Bonus column |
-| `.dm-party__dc-col-pct` | Percentage column |
-| `.dm-party__dc-bar-wrap` | Probability bar wrapper |
-| `.dm-party__dc-bar` | Probability bar (inner, colored) |
-| `.dm-party__dc-bar--success-high` | Green (≥ 75%) |
-| `.dm-party__dc-bar--success-med` | Yellow (≥ 50%) |
-| `.dm-party__dc-bar--success-low` | Orange (≥ 25%) |
-| `.dm-party__dc-bar--success-fail` | Red (< 25%) |
-
-### DC Group Check
+### Hit Points
 
 | Class | Purpose |
 |-------|---------|
-| `.dm-party__dc-group-result` | Group check result container |
-| `.dm-party__dc-group-row` | Group result row |
-| `.dm-party__dc-group-row--main` | Main group pass row |
-| `.dm-party__dc-group-row--detail` | Crit pass/fail detail row |
-| `.dm-party__dc-group-label` | "Group Check (≥N/M pass)" label |
-| `.dm-party__dc-group-pct` | Percentage display |
-| `.dm-party__dc-group-pct--pass` | Green text (≥ 50%) |
-| `.dm-party__dc-group-pct--fail` | Red text (< 50%) |
-| `.dm-party__dc-group-crit` | Crit pass/fail display |
-| `.dm-party__dc-group-crit--pass` | Crit pass (✨) styling |
-| `.dm-party__dc-group-crit--fail` | Crit fail (💀) styling |
+| `.dm-party__hp-stat--green` / `--yellow` / `--orange` / `--red` | HP tier on the HP chip and on the bar fill |
+| `.dm-party__hp-bar` | 3px track under the row |
+| `.dm-party__hp-bar-fill` | Fill, width = HP % |
 
 ## Color Conventions
 
-### Probability / Success Colors
+HP tiers come from `getHpTier()` in the view module:
 
-| Level | Color | Hex (Light) | Usage |
-|-------|-------|-------------|-------|
-| High | Green | `#28a745` | ≥75% success, crit pass |
-| Medium | Yellow | `#ffc107` | ≥50%, warn carry |
-| Low | Orange | `#fd7e14` | ≥25%, approaching danger |
-| Fail | Red | `#dc3545` | <25%, danger carry, crit fail |
+| Tier | HP % | Fill (day) | Fill (night) |
+|------|------|-----------|--------------|
+| Green | above 50 | `#28a745` | `#4caf50` |
+| Yellow | above 25 | `#ffc107` | `#ffc107` |
+| Orange | above 10 | `#fd7e14` | `#fd7e14` |
+| Red | 10 or less | `#dc3545` | `#ff6b6b` |
 
-### Stat Color Modifiers
-
-| Class | Background | Text | Usage |
-|-------|-----------|------|-------|
-| `--warn` | `rgba(255,193,7,0.2)` | `#856404` | Carry > 75% capacity |
-| `--danger` | `rgba(220,53,69,0.15)` | `#dc3545` | Carry > 100% or exhaustion > 0 |
+`--danger` chips use `rgb(220 53 69 / 12%)` on `#dc3545` by day, and `rgb(255 107 107 / 20%)` on `#ff6b6b` at night.
 
 ## Night Mode
 
-Night mode overrides are scoped under `.night-mode` selectors. Key changes:
+Night overrides sit under `.ve-night-mode`, in one block at the bottom of the file. They lighten the summary, meta and stat text, tint the hover, the toolbar rule and the HP track, and brighten the HP tiers and the temp HP colour.
 
-| Element | Light Mode | Night Mode |
-|---------|-----------|------------|
-| `--warn` background | `rgba(255,193,7,0.2)` | `rgba(255,193,7,0.15)` |
-| `--warn` text | `#856404` | `#ffc107` |
-| `--danger` background | `rgba(220,53,69,0.15)` | `rgba(255,107,107,0.15)` |
-| `--danger` text | `#dc3545` | `#ff6b6b` |
-| DC bar backgrounds | Standard colors | Slightly muted variants |
-| Group check text | Standard colors | Brighter variants for contrast |
-
-The SCSS file includes explicit `.night-mode` blocks at the bottom.
+Under `prefers-reduced-motion: reduce`, the row and HP bar transitions are switched off.
 
 ## Build
 
 ```bash
 npx sass scss/dmscreen.scss css/dmscreen.css
 ```
-
-The Party Tracker SCSS file is included via an `@use` import in `scss/dmscreen.scss`.

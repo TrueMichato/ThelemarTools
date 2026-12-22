@@ -62,7 +62,7 @@ The proposal follows the current NPC Manager architecture documented in [10-npc-
 - [`dmscreen-npctracker-roster.js`](../../js/dmscreen/npctracker/dmscreen-npctracker-roster.js) owns the roster toolbar and grouped NPC list.
 - [`dmscreen-npctracker-detail.js`](../../js/dmscreen/npctracker/dmscreen-npctracker-detail.js) owns the selected NPC's command header and roleplay/statblock views.
 - NPC instances use `CryptUtil.uid()` IDs and are independent even when they share the same monster snapshot.
-- Party Tracker characters expose their persisted `id` and current `name` through `PartyTracker.getCharacters()`, flattened by `DmScreenUtil.getPartyTrackerCharacters({board})`.
+- Party Tracker characters expose their persisted `id` and current `name` through `DmScreenUtil.getPartyTrackerCharacters({board})`. It returns the shared `partyRoster.v1` roster written by the standalone [Party Tracker page](../partytracker/05-roster-and-store.md), and falls back to legacy panel data only when no roster exists.
 - Party Tracker emits `partyTrackerUpdate` after character changes. Nothing consumes it today: the retired DM Screen Journey Tracker panel used to, via `onBoardEvent({type})` (the Journey Tracker is now a standalone page that reads the shared Party roster instead).
 - Rendering is imperative. Relationship mutations must re-render the affected detail or ledger surface explicitly.
 - UI uses `ee` templates, `.onn()`, `.appendTo()`, `.empty()`, `.txt()`, or `textContent`. `.text()` must not be used.
@@ -241,7 +241,7 @@ If relinking would create a duplicate directed pair, V1 should block the action 
 
 ### Multiple Party Tracker panels
 
-`DmScreenUtil.getPartyTrackerCharacters()` currently flattens all Party Tracker panels and exposes character IDs but not source-panel identity. `CryptUtil.uid()` collisions are unlikely, but imported state can duplicate an existing character ID.
+`DmScreenUtil.getPartyTrackerCharacters()` returns the single roster when one exists. Without one, it flattens the legacy data of all Party Tracker panels and exposes character IDs but not source-panel identity. `CryptUtil.uid()` collisions are unlikely, but imported state can duplicate an existing character ID.
 
 V1 should:
 
