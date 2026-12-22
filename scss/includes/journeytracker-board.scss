@@ -29,8 +29,12 @@
 		min-height: 32px;
 	}
 
-	#jt-root .btn--xs {
+	// Square only for icon buttons — a text .btn--xs (the ledger's "Show N entries") must size to its label.
+	#jt-root .btn--icon.btn--xs {
 		width: 32px;
+	}
+
+	#jt-root .btn--xs {
 		min-height: 32px;
 		font-size: var(--jt-f-s);
 	}

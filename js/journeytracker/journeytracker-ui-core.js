@@ -187,12 +187,13 @@ export function outcomeRows (i, id) {
 export const actAlways = (i, id) => e.actDef(i, id)?.rmAlways || 0;
 
 /* ---------- tokens ---------- */
+/** One token per job the hero can hold here (their actions, less one for the camp fire-builder). */
 export function tokensFor (i, pid) {
-	if (i === "camp" && camp().fire.by === pid) return [];
 	const cur = e.slots(i, pid);
-	const max = e.campish(i) ? 1 : e.actionsFor(pid);
-	return Array.from({length: Math.max(max, cur.length)}, (_, k) => ({pid, k, slot: cur[k] || null}));
+	return Array.from({length: Math.max(e.jobCapacity(i, pid), cur.length)}, (_, k) => ({pid, k, slot: cur[k] || null}));
 }
+/** "2nd action" when the hero has more than one action here, else null. */
+export const actionLabel = (i, pid, k) => (e.actionsAt(i, pid) > 1 ? `${ord(k + (i === "camp" && camp().fire.by === pid ? 1 : 0))} action` : null);
 export const idleTokens = (i) => e.players.flatMap(p => tokensFor(i, p.id).filter(t => !t.slot));
 export const canBanter = (i) => i !== "camp";
 export function firstIdle (i) {
@@ -202,7 +203,7 @@ export function firstIdle (i) {
 }
 export function idleHeroes (i) {
 	const seg = e.seg(i);
-	return e.players.filter(p => !e.slots(i, p.id).length && !(canBanter(i) && seg.banter?.[p.id]) && !(i === "camp" && camp().fire.by === p.id));
+	return e.players.filter(p => !e.slots(i, p.id).length && !(canBanter(i) && seg.banter?.[p.id]) && e.jobCapacity(i, p.id) > 0);
 }
 export function assignedCount (i) {
 	const n = Object.keys(e.seg(i).slots).length;
@@ -321,7 +322,7 @@ export function callModel (key) {
 			done: sl.total != null,
 			outcome,
 			natAllowed: !d.tracking,
-			multi: !e.campish(i) && e.actionsFor(pid) > 1 ? `${ord(k)} action` : null,
+			multi: actionLabel(i, pid, k),
 			commit: (v, nat) => e.setTotal(i, pid, k, v, nat),
 			auto: () => e.rollFor(i, pid, k),
 			clear: () => e.setTotal(i, pid, k, null),
@@ -610,7 +611,8 @@ export function place (i, pid, k, act) {
 		if (cur[k]?.activity === act) { ui.sel = null; schedule(); return; }
 		if (cur.some((sl, j) => j !== k && sl?.activity === act)) { toast(`${p.short} is already on ${actName(i, act)}.`); return; }
 		e.assign(i, pid, Math.min(k, cur.length), act);
-		ui.sel = firstIdle(i);
+		const nx = firstIdle(i);
+		ui.sel = nx && {...nx, auto: true}; // picked for the DM: clicking it keeps it selected
 		toast(`${p.short} → ${actName(i, act)}${ui.sel ? ` · next: ${pname(ui.sel.pid)}` : ""}`, {undo: true});
 		if (ui.sel) ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`;
 	} else {
@@ -620,7 +622,37 @@ export function place (i, pid, k, act) {
 		toast(`${p.short} back to Idle`, {undo: true});
 	}
 }
-export function toggleSel (t) { ui.sel = ui.sel && ui.sel.pid === t.pid && ui.sel.k === t.k ? null : {pid: t.pid, k: t.k}; schedule(); }
+export function toggleSel (t) {
+	const same = ui.sel && ui.sel.pid === t.pid && ui.sel.k === t.k;
+	ui.sel = same && !ui.sel.auto ? null : {pid: t.pid, k: t.k};
+	schedule();
+}
+
+/* ---- extra actions ---- */
+/** +1 / −1 action for one hero at one step (a feature, a spell, a DM ruling). */
+export function grantActionA (i, pid, delta) {
+	if (!editable(i)) return;
+	const had = e.slots(i, pid).length;
+	if (!e.grantAction(i, pid, delta)) { toast(delta > 0 ? `${pname(pid)} already has the most extra actions here.` : `${pname(pid)} has no extra action here to remove.`); return; }
+	const lost = had - e.slots(i, pid).length;
+	const where = segName(i);
+	if (delta > 0) {
+		const k = e.slots(i, pid).length;
+		ui.sel = k < e.jobCapacity(i, pid) ? {pid, k, auto: true} : ui.sel;
+		if (ui.sel?.pid === pid) ui.focusNext = `tok-${pid}-${k}`;
+		toast(`${pname(pid)} gets an extra action · ${where} — pick a job`, {undo: true});
+	} else {
+		if (ui.sel?.pid === pid && ui.sel.k >= e.jobCapacity(i, pid)) ui.sel = null;
+		toast(`${pname(pid)}: extra action removed · ${where}${lost ? " — last job dropped" : ""}`, {undo: true});
+	}
+	schedule();
+}
+/** Standing extra actions for the whole journey; kind is "journey" or "camp" (camp + rest stops). */
+export function setStandingExtraA (pid, kind, n) {
+	if (!e.setStandingExtra(pid, kind, n)) return;
+	const v = e.standingExtra(pid, kind);
+	toast(`${pname(pid)}: ${v ? `+${v}` : "no"} extra ${kind} action${v === 1 ? "" : "s"} for the journey`, {undo: true});
+}
 export function placeSel (i, act) { if (ui.sel) place(i, ui.sel.pid, ui.sel.k, act); }
 
 /* The nearest earlier step of the same kind (travel ↔ travel, rest ↔ rest) — mirrors the engine's carryForward. */
@@ -650,8 +682,7 @@ export function chooseFire (pid) {
 	const f = camp().fire;
 	if (pid ? f.by === pid : f.none) return;
 	batch(pid ? `${pname(pid)} builds the fire` : "No campfire", () => {
-		if (pid && e.slots("camp", pid).length) e.assign("camp", pid, 0, null);
-		e.setFireKeeper(pid || null);
+		e.setFireKeeper(pid || null); // trims their camp jobs to the actions left after the fire
 	});
 	if (ui.spot === "fire") closeSpot(false);
 	toast(pid ? `${pname(pid)} builds the fire — +1 Risk while it burns` : `No campfire tonight — ${camp().cookNoFire.on ? "Cook still allowed (override)" : "nobody can Cook"}`, {undo: true});

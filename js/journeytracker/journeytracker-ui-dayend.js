@@ -1,6 +1,6 @@
 // Journey Tracker page — Day's end: how the day went, encounters still flagged, supplies, tomorrow's weather, the note.
 import {h} from "./journeytracker-ui-dom.js";
-import {PACE} from "./journeytracker-engine.js";
+import {PACE, OUTCOME} from "./journeytracker-engine.js";
 import {e, ui, schedule, fmt, condText, setBeat, startNewDay, wx, pl, resolveEnc, editable} from "./journeytracker-ui-core.js";
 import {riskChip} from "./journeytracker-ui-board.js";
 
@@ -24,10 +24,24 @@ function supplyDelta (it) {
 		short ? h("span", {class: "sheet__short"}, `${parts.length ? " · " : ""}short ${short}`) : null);
 }
 
+/* Who did what, step by step — one line per hero, every action in order (heroes can hold several). */
+export function jobsBlock (rows) {
+	const steps = rows.filter(r => r.jobs.length);
+	if (!steps.length) return null;
+	const heroLine = (jobs) => {
+		const by = new Map();
+		for (const j of jobs) { if (!by.has(j.who)) by.set(j.who, []); by.get(j.who).push(j); }
+		return [...by].map(([who, js]) => h("span", {class: "sheet__job"}, h("strong", {}, who), " ",
+			js.map((j, n) => [n ? ", " : "", j.act, j.result ? h("span", {class: `sheet__res tone-${OUTCOME[j.result].tone}`, title: OUTCOME[j.result].label}, ` ${OUTCOME[j.result].icon}`) : null])));
+	};
+	return h("div", {class: "sheet__block sheet__block--wide"},
+		h("h3", {class: "sheet__bh"}, "Who did what"),
+		h("ul", {class: "sheet__jobs"}, steps.map(r => h("li", {}, h("span", {class: "sheet__name"}, r.name), h("span", {class: "sheet__jobline"}, heroLine(r.jobs))))));
+}
+
 export function renderDayEnd () {
 	const sum = e.daySummary();
 	const w = wx(sum.nextWeather);
-	const fs = e.fireState();
 	const ev = e.nightEvent();
 	const where = [e.s.dateLabel && e.s.dateLabel !== `Day ${sum.day}` ? e.s.dateLabel : null, e.s.area.name || null].filter(Boolean).join(" · ");
 	return h("section", {class: "sheet card", "aria-labelledby": "sheet-h"},
@@ -42,7 +56,7 @@ export function renderDayEnd () {
 					sum.segments.map(sg => sg.dropped ? h("li", {class: "is-dropped"}, h("span", {class: "sheet__name"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "Lost to rest stops"), h("span"))
 						: sg.kind === "rest" ? h("li", {}, h("span", {class: "sheet__name"}, "⛺ Rest stop"), h("span", {class: "muted"}, "camp-style jobs"), h("span", {class: "muted"}, "Risk carried on"))
 							: h("li", {}, h("span", {class: "sheet__name"}, sg.name), h("span", {class: "muted"}, condText(sg.cond)), sg.risk ? riskChip(sg.risk) : h("span", {class: "muted"}, "No Risk roll"))),
-					h("li", {}, h("span", {class: "sheet__name"}, "Camp"), h("span", {class: "muted"}, fs.text), sum.camp ? riskChip(sum.camp) : h("span", {class: "muted"}, "No Risk roll"))),
+					h("li", {}, h("span", {class: "sheet__name"}, "Camp"), h("span", {class: "muted"}, sum.fire), sum.camp ? riskChip(sum.camp) : h("span", {class: "muted"}, "No Risk roll"))),
 				ev ? h("p", {class: "sheet__ev"}, h("span", {"aria-hidden": "true"}, "⚡ "), `Night: watch ${ev.rolledShift} of ${ev.die}. ${ev.text}`) : null,
 				h("p", {class: "sheet__facts"},
 					h("span", {}, "Encounters: ", h("strong", {class: "num"}, sum.encounters)),
@@ -58,6 +72,7 @@ export function renderDayEnd () {
 					h("span", {class: "sheet__wxname"}, `${w.icon} ${w.label}`),
 					h("button", {class: "btn btn--sm", "data-fk": "reroll-wx", onclick: () => { e.rerollPreviewWeather(); schedule(); }}, "🎲 Reroll")),
 				h("p", {class: "muted sheet__wxfx"}, [w.dcMod ? `DCs ${w.dcMod > 0 ? "+" : "\u2212"}${Math.abs(w.dcMod)}` : "No DC change", w.paceRestrict ? `forces ${PACE[w.paceRestrict]?.label || w.paceRestrict} pace` : null, ...(w.effects || [])].filter(Boolean).join(" · "))),
+			jobsBlock([...sum.segments.filter(sg => !sg.dropped).map(sg => ({name: sg.kind === "rest" ? "⛺ Rest stop" : sg.name, jobs: sg.jobs})), {name: "Camp", jobs: sum.campJobs}]),
 			h("div", {class: "sheet__block sheet__block--wide"},
 				h("label", {class: "sheet__bh", for: "day-note"}, "Note for the timeline"),
 				h("textarea", {class: "input sheet__note", id: "day-note", "data-fk": "day-note", rows: "3", placeholder: "What happened today? (optional)", oninput: (ev2) => { ui.note = ev2.target.value; }}, ui.note))),

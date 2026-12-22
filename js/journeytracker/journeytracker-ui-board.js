@@ -230,7 +230,7 @@ function hintOrNotice (hint) {
 	const n = ui.notice;
 	if (!n) return h("p", {class: "next__hint"}, hint);
 	return h("p", {class: "next__hint next__notice"},
-		h("span", {class: "next__noticetxt"}, h("span", {"aria-hidden": "true"}, "✓ "), n.msg),
+		h("span", {class: "next__noticetxt", title: n.msg}, h("span", {"aria-hidden": "true"}, "✓ "), n.msg),
 		n.undo && e.canUndo() ? h("button", {class: "btn btn--ghost btn--sm next__undo", "data-fk": "notice-undo", onclick: () => doUndo()}, "Undo", h("kbd", {class: "kbd"}, "Z")) : null);
 }
 
@@ -277,6 +277,8 @@ export function renderFlow () {
 }
 
 /* ================================ BOARD ================================ */
+/** Extra actions in play at this step (standing + this step), across the party. */
+const extraCount = (i) => e.players.reduce((n, p) => n + e.actionsAt(i, p.id) - e.baseActionsAt(i, p.id), 0);
 const nextIdx = (i) => { let j = i + 1; while (e.s.segments[j]?.dropped) j++; return e.s.segments[j] ? j : "camp"; };
 function renderBoardHead (i, compact) {
 	const c = e.cond(i); const w = wx(c.weather);
@@ -297,6 +299,13 @@ function renderBoardHead (i, compact) {
 		ed && (!e.seg(i).risk || pend) ? h("div", {class: "boardhead__actions"},
 			src != null && !e.seg(i).risk ? h("button", {class: "btn btn--sm", "data-fk": "carry", onclick: carry}, `Copy ${segName(src)}'s jobs`, h("kbd", {class: "kbd"}, "C")) : null,
 			pend ? h("button", {class: "btn btn--sm", "data-fk": "roll-all", onclick: () => rollAllHere(i)}, kind === "guards" ? "🎲 Roll the rest of the night" : `🎲 Roll all remaining (${pend})`) : null,
+			!compact && !e.seg(i).risk && e.players.length ? h("button", {class: "btn btn--sm btn--ghost",
+				"data-fk": "extra-btn",
+				"aria-haspopup": "dialog",
+				"aria-expanded": ap(ui.pop?.type === "extra"),
+				title: "A feature, a spell or a ruling gives a hero another action here",
+				onclick: () => (ui.pop?.type === "extra" ? closePop() : openPop("extra", "extra-btn", {i}))},
+			h("span", {"aria-hidden": "true"}, "＋ "), "Extra action", extraCount(i) ? h("span", {class: "tray__count num"}, extraCount(i)) : null) : null,
 			!compact && !e.seg(i).risk ? h("button", {class: "btn btn--sm btn--ghost", "data-fk": "clear-board", disabled: !anySlots, onclick: () => { e.clearAssignments(i); ui.sel = null; toast(`Cleared the ${segName(i)} board`, {undo: true}); }}, "Clear board") : null) : null);
 }
 
@@ -322,7 +331,8 @@ function renderBanner (i) {
 function tokenEl (i, t, {small = false} = {}) {
 	const p = pl(t.pid);
 	const ed = editable(i) && !p.gone;
-	const multi = (e.campish(i) ? 1 : e.actionsFor(t.pid)) > 1 || t.k > 0;
+	const nth = t.k + (i === "camp" && e.s.camp.fire?.by === t.pid ? 1 : 0); // the fire is their 1st camp action
+	const multi = e.actionsAt(i, t.pid) > 1 || t.k > 0;
 	const sel = !!ui.sel && ui.sel.pid === t.pid && ui.sel.k === t.k;
 	/* Banter is an "also": one toggle per hero, on their first token — idle (banter-only) or on top of a job. */
 	const bOn = canBanter(i) && t.k === 0 && !!e.seg(i).banter?.[t.pid];
@@ -337,12 +347,12 @@ function tokenEl (i, t, {small = false} = {}) {
 			"aria-pressed": ap(sel),
 			disabled: !ed,
 			draggable: ed ? "true" : null,
-			"aria-label": `${p.name}${p.gone ? " (left the party)" : ""}${multi ? `, ${ord(t.k)} action` : ""}, ${t.slot ? `on ${actName(i, t.slot.activity)}` : e.campish(i) ? "no job" : "idle"}${bOn ? ", also bantering" : ""}${duty ? ` (${duty.replace(/[🔥🌙] /gu, "")})` : ""}. ${sel ? "Selected — pick a job." : "Select to move."}`,
+			"aria-label": `${p.name}${p.gone ? " (left the party)" : ""}${multi ? `, ${ord(nth)} action` : ""}, ${t.slot ? `on ${actName(i, t.slot.activity)}` : e.campish(i) ? "no job" : "idle"}${bOn ? ", also bantering" : ""}${duty ? ` (${duty.replace(/[🔥🌙] /gu, "")})` : ""}. ${sel ? "Selected — pick a job." : "Select to move."}`,
 			onclick: (ev) => { ev.stopPropagation(); toggleSel(t); },
 			ondragstart: (ev) => dragStart(ev, `tok:${t.pid}:${t.k}`),
 			ondragend: dragEnd,
 		},
-		h("span", {class: "token__disc", "aria-hidden": "true"}, p.initials, multi ? h("span", {class: "token__nth"}, t.k + 1) : null),
+		h("span", {class: "token__disc", "aria-hidden": "true"}, p.initials, multi ? h("span", {class: "token__nth"}, nth + 1) : null),
 		h("span", {class: "token__name display"}, p.short),
 		p.gone ? h("span", {class: "token__duty token__gone"}, "left the party") : duty ? h("span", {class: "token__duty"}, duty) : null),
 		showBanter ? h("button", {
@@ -859,7 +869,7 @@ export function renderBoard (i, {compact}) {
 		nightPhase && !ui.eveningOpen ? null : nightPhase ? renderFire(true) : null,
 		nightPhase ? null : renderTray(i, compact),
 		nightPhase && !ui.eveningOpen ? null : renderStations(i, past),
-		isCamp && !past ? h("p", {class: "muted board__foot"}, "Guards and the fire-builder can also take a camp job — the watch is at night, the jobs are in the evening.") : null,
+		isCamp && !past ? h("p", {class: "muted board__foot"}, "Guards also take a camp job — the watch is at night, the jobs are in the evening. Building the fire is the builder's camp action; ＋ Extra action gives them a job too.") : null,
 		e.isRest(i) && !compact ? h("p", {class: "muted board__foot"}, "A rest stop has every camp job plus Campfire and Guard. Cook needs someone on Campfire (or the override).") : null);
 }
 export {renderBanner, renderStealth, assignedCount, callsFor};

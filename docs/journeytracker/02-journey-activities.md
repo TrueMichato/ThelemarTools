@@ -1,6 +1,6 @@
 # Journey & Camp Activities
 
-Every hero has one or more **journey actions** (tokens) per step — the number comes from the Party Tracker roster (`journeyActions`, 1–4) or the manual party. Each token goes on one job. This page lists every job the tracker knows, what it rolls, how it moves **Risk**, and how pace, weather and other jobs change its DC.
+Every hero has one or more **journey actions** (tokens) per step — the number comes from the Party Tracker roster (`journeyActions`, 1–4) or the manual party, plus any **extra actions** the DM grants for one step (＋ Extra action on the board) or for the whole journey (Setup → Extra actions; see [Extra Actions](./01-journey-tracker.md#extra-actions)). Each token goes on one job, and a hero may hold different jobs with different tokens. This page lists every job the tracker knows, what it rolls, how it moves **Risk**, and how pace, weather and other jobs change its DC.
 
 Source of truth: `js/journeytracker/journeytracker-rules.js` (`JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, `computeEffectiveDc`, `evaluateGroupCheck`, `computeActivityGroupRm`) and the engine's `advantage()`, `dc()` and `segmentEntries()` in `journeytracker-engine.js`. If this page and the code disagree, the code wins — please fix the page.
 
@@ -36,7 +36,7 @@ What success *means* (all text-only — the DM applies it):
 
 ## Camp Activities
 
-At **Camp**, Campfire and Guard are not jobs — they are part of camp setup (pick a fire-builder or "No campfire"; put guards on the night bar). Every other camp job is a token job.
+At **Camp**, Campfire and Guard are not jobs — they are part of camp setup (pick a fire-builder or "No campfire"; put guards on the night bar). Every other camp job is a token job. Building the fire uses the builder's camp action — give them an extra camp action and they also take a camp job. Guarding costs no action.
 
 | Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |
 |---|---|---|---|---|---|---|---|

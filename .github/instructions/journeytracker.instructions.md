@@ -21,6 +21,7 @@ The Journey Tracker is a standalone page, **not** a DM Screen panel. The old pan
 - Risk roll = d12 + Risk; Intense results must be resolved (Risk → 0 with a visible ledger entry) or stay flagged unresolved.
 - Weather `rmMod` is a **suggestion** shown to the DM. Never add weather Risk automatically.
 - Guard Perception decides surprise only; it never changes Risk. Rest stops never roll Risk.
+- A hero's tokens per step come from `actionsAt()` (roster `journeyActions` + `extraActions` + `seg.extra`); never assume one job per hero. Engine mutators whose callers check the result must `return true` from the `_do` callback (no-ops return `null` so they aren't undo steps).
 - Keep the tracker system-neutral apart from what the roster's `settings.enableTgtt` unlocks.
 
 ## State & Storage

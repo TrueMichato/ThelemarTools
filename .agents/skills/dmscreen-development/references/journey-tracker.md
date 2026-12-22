@@ -44,6 +44,7 @@ Dawn (pace, weather, rest stops, supplies, route)
 ```
 
 - **Next on an empty plan only selects the first idle hero's token** ("Pick the first idle hero"). Assign a job by clicking the token, then the station `data-fk="add-<activityId>"` (or number keys 1–9). `C` copies the previous segment's jobs (no rolls).
+- **Extra actions**: tokens per step = `journeyActions` + standing extra (`extraActions[pid].journey|camp`, Setup, 0–3, `camp` also covers rest stops) + step extra (`seg.extra[pid]`, board "＋ Extra action" popover `extra-btn` / `xa-plus-<pid>`, 0–3, reset each day). `actionsAt()` / `jobCapacity()` (fire-builder −1 at camp). `grantAction` / `setStandingExtra` return `true`, or `null` for a no-op (not an undo step); lowering trims jobs on steps with no Risk roll yet. Tokens `tok-<pid>-<k>`. Day's end "Who did what", timeline `jobs`/`campJobs`/`fire`, Markdown job lines.
 - **Rest stops**: camp jobs + Campfire + lookout as ordinary jobs; **no Risk roll** (Risk carries into the next roll); lit fire +1; lookout crit fail adds 0; every 3 rest stops drop the last upcoming travel segment.
 - **Night**: 10 pm–6 am split between guards; if the Night roll isn't Quiet, shift die `1d(max(1, guards))` picks the watch. Guard Perception decides **surprise only** (crit = advantage on initiative, pass = not surprised, fail = surprised, crit fail = asleep/free round; no guards = surprised).
 

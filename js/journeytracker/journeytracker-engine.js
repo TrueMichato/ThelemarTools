@@ -21,6 +21,8 @@ export {R};
 export const STATE_VERSION = 1;
 export const DEFAULT_STORAGE_KEY = "journeyTracker.v1";
 const UNDO_LIMIT = 60;
+/** Most extra actions a hero can get, per layer (standing or one step). */
+export const MAX_EXTRA = 3;
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -34,7 +36,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
  * @property {string} name Full name.
  * @property {string} short Short name for labels and the log.
  * @property {string} initials Avatar initials.
- * @property {number} journeyActions Actions per travel segment (1 or 2).
+ * @property {number} journeyActions Actions per travel segment (1–4). Camp and rest stops give one; extra actions
+ *   (`state.extraActions`, a step's `extra`) add to either.
  * @property {number} profBonus Proficiency bonus (crit forage adds it).
  * @property {number} passivePerception
  * @property {{str:number, dex:number, con:number, int:number, wis:number, cha:number}} abilities
@@ -143,6 +146,19 @@ export const WEATHER = R.WEATHER_PRESETS;
 /** Party sneak (slow pace): the group check's Risk change by outcome. */
 export const STEALTH_RM = {critSuccess: -2, success: -1, fail: 0, critFail: 2};
 
+/** A day record keeps names, not ids — the party can change later. */
+const stripJobs = (jobs) => (jobs || []).map(({who, act, result}) => ({who, act, result}));
+/** "Bo: Navigate (Pass), Scout · Lyra: Forage (Crit)" — one hero's jobs together, in order. */
+export function jobsText (jobs) {
+	const by = new Map();
+	for (const j of jobs || []) {
+		const r = j.result ? ` (${OUTCOME[j.result]?.short || j.result})` : "";
+		if (!by.has(j.who)) by.set(j.who, []);
+		by.get(j.who).push(`${j.act}${r}`);
+	}
+	return [...by].map(([who, acts]) => `${who}: ${acts.join(", ")}`).join(" · ");
+}
+
 export const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `\u2212${Math.abs(n)}` : "\u00b10");
 
 /* ---------- Fresh state ---------- */
@@ -162,8 +178,8 @@ export const DEFAULT_SUPPLIES = () => [
 ];
 
 const slot = (activity, extra = {}) => ({activity, skill: null, mode: null, d20: null, total: null, nat: null, terrain: "common", customName: "", ...extra});
-const newSegment = (name) => ({name, status: "upcoming", cond: null, slots: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
-const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
+const newSegment = (name) => ({name, status: "upcoming", cond: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
+const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
 
 /**
  * A clean new journey, opening on Dawn of Day 1.
@@ -193,6 +209,7 @@ export function createJourneyState ({journeyName = "", startDate = "", dateLabel
 		forageLog: [],
 		dawn: {route: ""},
 		customWeather: [],
+		extraActions: {},
 	};
 }
 
@@ -206,8 +223,10 @@ function normaliseState (s) {
 	c.cookNoFire ||= {on: false, reason: ""};
 	c.nightAt ??= 0;
 	c.slots ||= {};
+	c.extra ||= {};
 	for (const seg of s.segments || []) {
 		seg.slots ||= {};
+		seg.extra ||= {};
 		seg.banter ||= {};
 		seg.stealth ||= {on: false, rolls: {}};
 		if (seg.kind === "rest") seg.cookNoFire ||= {on: false, reason: ""};
@@ -222,6 +241,7 @@ function normaliseState (s) {
 	s.dawn ||= {route: ""};
 	s.forageFound ??= 0;
 	s.customWeather ||= [];
+	s.extraActions ||= {};
 	return s;
 }
 
@@ -392,7 +412,7 @@ export class JourneyEngine {
 	seg (i) { return i === "camp" ? this.s.camp : this.s.segments[i]; }
 	/** A rest stop is a short pause inserted between travel segments. */
 	isRest (i) { return i !== "camp" && this.s.segments[i]?.kind === "rest"; }
-	/** Camp-style step: camp itself or a rest stop (camp jobs, one job each). */
+	/** Camp-style step: camp itself or a rest stop (camp jobs, one action each unless a hero has extra actions). */
 	campish (i) { return i === "camp" || this.isRest(i); }
 	/** Conditions a segment is graded under: frozen copy if resolved, otherwise the live ones (or its planned weather, if it hasn't started). */
 	cond (i) {
@@ -427,6 +447,64 @@ export class JourneyEngine {
 	slots (i, pid) { return this.seg(i).slots[pid] || []; }
 	actionsFor (pid) { return this.player(pid)?.journeyActions || 1; }
 
+	/* --- extra actions ---
+	 * A feature, a spell or a DM ruling can give a hero more than their usual actions. Two layers, both added to the
+	 * base (journeyActions on the road, 1 at camp or a rest stop):
+	 *   s.extraActions[pid] = {journey, camp}  standing extras for the whole journey ("camp" covers rest stops too)
+	 *   seg.extra[pid] = n                     one step only (this morning, tonight's camp…) */
+	/** "journey" for a travel segment, "camp" for camp and rest stops. */
+	actionKind (i) { return this.campish(i) ? "camp" : "journey"; }
+	standingExtra (pid, kind) { return this.s.extraActions?.[pid]?.[kind] || 0; }
+	stepExtra (i, pid) { return this.seg(i)?.extra?.[pid] || 0; }
+	baseActionsAt (i, pid) { return this.campish(i) ? 1 : this.actionsFor(pid); }
+	/** Every action the hero has at this step. At camp, building the fire uses one of them. */
+	actionsAt (i, pid) { return this.baseActionsAt(i, pid) + this.standingExtra(pid, this.actionKind(i)) + this.stepExtra(i, pid); }
+	/** How many jobs (tokens) the hero can hold here: their actions, less one for the camp fire-builder. */
+	jobCapacity (i, pid) { return Math.max(0, this.actionsAt(i, pid) - (i === "camp" && this.s.camp.fire?.by === pid ? 1 : 0)); }
+	/** Drop jobs past the hero's capacity (newest first). Used inside a mutation. */
+	_trimSlots (seg, i, pid) {
+		const arr = seg.slots[pid];
+		if (!arr) return;
+		const cap = this.jobCapacity(i, pid);
+		if (arr.length > cap) arr.length = cap;
+		if (!arr.length) delete seg.slots[pid];
+	}
+	/**
+	 * Give (+1) or take back (−1) an extra action for one step. Taking one back drops the hero's last job if it no
+	 * longer fits. Step extras run 0–3.
+	 */
+	grantAction (i, pid, delta = 1) {
+		const cur = this.stepExtra(i, pid);
+		const next = Math.max(0, Math.min(MAX_EXTRA, cur + delta));
+		if (next === cur) return null;
+		return this._do(`${this._short(pid)}: ${next > cur ? "extra action" : "extra action removed"}`, s => {
+			const seg = i === "camp" ? s.camp : s.segments[i];
+			seg.extra ||= {};
+			if (next) seg.extra[pid] = next; else delete seg.extra[pid];
+			this._trimSlots(seg, i, pid);
+			return true;
+		});
+	}
+	/**
+	 * Standing extra actions for the whole journey (0–3). `kind` is "journey" (travel segments) or "camp" (camp and
+	 * rest stops). Lowering it drops jobs that no longer fit on steps that are still open; finished steps keep theirs.
+	 */
+	setStandingExtra (pid, kind, n) {
+		const next = Math.max(0, Math.min(MAX_EXTRA, Math.round(Number(n)) || 0));
+		if (next === this.standingExtra(pid, kind)) return null;
+		return this._do(`${this._short(pid)}: ${next} extra ${kind} action${next === 1 ? "" : "s"}`, s => {
+			s.extraActions ||= {};
+			const rec = {...(s.extraActions[pid] || {}), [kind]: next};
+			if (!rec.journey) delete rec.journey;
+			if (!rec.camp) delete rec.camp;
+			if (Object.keys(rec).length) s.extraActions[pid] = rec; else delete s.extraActions[pid];
+			const open = (seg) => seg.status !== "resolved" && !seg.risk;
+			s.segments.forEach((seg, i) => { if (this.actionKind(i) === kind && open(seg)) this._trimSlots(seg, i, pid); });
+			if (kind === "camp" && open(s.camp)) this._trimSlots(s.camp, "camp", pid);
+			return true;
+		});
+	}
+
 	/** Players assigned to an activity in a segment: [{pid, slotIdx, slot}] */
 	participants (i, actId) {
 		const out = [];
@@ -449,7 +527,8 @@ export class JourneyEngine {
 	/** Add the activity to the player's first free action, or replace their last one. */
 	assignNext (i, pid, actId) {
 		const cur = this.slots(i, pid);
-		const max = this.campish(i) ? 1 : this.actionsFor(pid);
+		const max = this.jobCapacity(i, pid);
+		if (!max) return null;
 		const k = cur.length < max ? cur.length : max - 1;
 		return this.assign(i, pid, k, actId);
 	}
@@ -477,6 +556,7 @@ export class JourneyEngine {
 			seg.slots = {};
 			for (const [pid, arr] of Object.entries(prev.slots)) seg.slots[pid] = arr.map(sl => slot(sl.activity, {skill: sl.skill, terrain: sl.terrain, customName: sl.customName}));
 			seg.banter = clone(prev.banter || {});
+			seg.extra = clone(prev.extra || {});
 		});
 	}
 	clearAssignments (i) {
@@ -929,7 +1009,10 @@ export class JourneyEngine {
 	fireOutcome () { const c = this.s.camp; return c.fire.by ? this._classify(c.fire.roll, this.fireDc().dc) : null; }
 	/** Who builds the fire (null = no fire tonight). Choosing a keeper lights it. */
 	setFireKeeper (pid) {
-		return this._do(pid ? `${this._short(pid)} builds the fire` : "No campfire", s => { s.camp.fire = {by: pid || null, roll: null, none: !pid}; s.camp.campfire = !!pid; });
+		return this._do(pid ? `${this._short(pid)} builds the fire` : "No campfire", s => {
+			s.camp.fire = {by: pid || null, roll: null, none: !pid}; s.camp.campfire = !!pid;
+			if (pid) this._trimSlots(s.camp, "camp", pid); // building the fire uses one of their camp actions
+		});
 	}
 	/** Back to "not decided yet". */
 	clearFireChoice () { return this._do("Campfire undecided", s => { s.camp.fire = {by: null, roll: null, none: false}; s.camp.campfire = false; }); }
@@ -1183,7 +1266,7 @@ export class JourneyEngine {
 				if (sl.total == null && this.needsRoll(i, sl) && !this.dc(i, sl.activity, sl).impossible) pending.push({pid, k, sl});
 			});
 		}
-		const unassigned = this.players.filter(p => !seg.slots[p.id] && !(i !== "camp" && seg.banter?.[p.id]));
+		const unassigned = this.players.filter(p => !seg.slots[p.id] && this.jobCapacity(i, p.id) > 0 && !(i !== "camp" && seg.banter?.[p.id]));
 		if (pending.length) {
 			const p = pending[0];
 			return {kind: "roll", where, pid: p.pid, slotIdx: p.k, text: `${this._short(p.pid)}'s ${ACT_LABEL(p.sl.activity, this.campish(i))} check`, hint: `${pending.length} roll${pending.length > 1 ? "s" : ""} left${unassigned.length ? ` · ${unassigned.length} hero${unassigned.length > 1 ? "es" : ""} idle` : ""}`, pending};
@@ -1201,6 +1284,35 @@ export class JourneyEngine {
 		return {kind: "advance", where, text: `Move on to ${restNext()}`, hint: `Freezes ${where}'s pace and weather.`};
 	}
 
+	/* --- what everyone did --- */
+	/**
+	 * Every job at a step, one row per action, in party order (heroes who left the party last). At camp the fire comes
+	 * first. `result` is an OUTCOME key, or null when it was not rolled or needs no roll.
+	 * @returns {{pid:string, who:string, act:string, result:string|null}[]}
+	 */
+	jobsAt (i) {
+		const seg = this.seg(i);
+		if (!seg) return [];
+		const out = [];
+		if (i === "camp" && seg.fire?.by) out.push({pid: seg.fire.by, who: this._short(seg.fire.by), act: "Campfire", result: this.fireOutcome()?.key || null});
+		const order = [...this._players.map(p => p.id), ...Object.keys(seg.slots).filter(pid => !this.player(pid))];
+		for (const pid of order) {
+			this.slots(i, pid).forEach((sl, k) => {
+				if (!sl) return;
+				const act = sl.activity === "custom" ? (sl.customName || "Custom") : ACT_LABEL(sl.activity, this.campish(i));
+				out.push({pid, who: this._short(pid), act, result: this.outcome(i, pid, k)?.key || null});
+			});
+		}
+		return out;
+	}
+	/** The camp fire for the day's record — past tense, so an unrolled fire doesn't read as an instruction. */
+	fireSummary () {
+		const c = this.s.camp;
+		if (c.fire.by && !this.fireOutcome()) return `${this._short(c.fire.by)} built the fire — not rolled`;
+		if (!c.fire.by && !c.campfire && !c.fire.none) return "No campfire chosen";
+		return this.fireState().text;
+	}
+
 	/* --- New Day --- */
 	/** The day-end summary. Rolls (and caches) tomorrow's weather preview on first call. */
 	daySummary () {
@@ -1210,8 +1322,10 @@ export class JourneyEngine {
 		for (const it of s.supplies.items) used[it.id] = this.dailyNeed(it);
 		return {
 			day: s.day,
-			segments: s.segments.map((seg, i) => ({name: seg.name, cond: this.cond(i), risk: seg.risk, ...(seg.kind ? {kind: seg.kind} : {}), ...(seg.dropped ? {dropped: true} : {})})),
+			segments: s.segments.map((seg, i) => ({name: seg.name, cond: this.cond(i), risk: seg.risk, jobs: this.jobsAt(i), ...(seg.kind ? {kind: seg.kind} : {}), ...(seg.dropped ? {dropped: true} : {})})),
 			camp: s.camp.risk,
+			campJobs: this.jobsAt("camp"),
+			fire: this.fireSummary(),
 			rmEnd: this.rmNow(),
 			encounters: [...s.segments, s.camp].filter(x => x.risk?.range === "intense").length,
 			unresolvedEncounters: this.unresolvedEncounters(),
@@ -1234,8 +1348,10 @@ export class JourneyEngine {
 				day: s.day,
 				date: s.dateLabel,
 				note,
-				segments: sum.segments.map(x => ({name: x.name, pace: x.cond.pace, weather: x.cond.weather, range: x.risk?.range || null, total: x.risk?.total ?? null, ...(x.kind ? {kind: x.kind} : {}), ...(x.dropped ? {dropped: true} : {})})),
+				segments: sum.segments.map(x => ({name: x.name, pace: x.cond.pace, weather: x.cond.weather, range: x.risk?.range || null, total: x.risk?.total ?? null, jobs: stripJobs(x.jobs), ...(x.kind ? {kind: x.kind} : {}), ...(x.dropped ? {dropped: true} : {})})),
 				camp: s.camp.risk ? {range: s.camp.risk.range, total: s.camp.risk.total} : null,
+				campJobs: stripJobs(sum.campJobs),
+				fire: sum.fire,
 				rmEnd: sum.rmEnd,
 				used: Object.fromEntries(sum.supplies.map(x => [x.id, x.used])),
 				encounters: sum.encounters,
@@ -1262,12 +1378,17 @@ export class JourneyEngine {
 		for (const d of s.timeline) {
 			// A date label that only restates the day number (the default formatDate) adds nothing to the heading.
 			lines.push(`## Day ${d.day}${d.date && d.date !== `Day ${d.day}` ? ` — ${d.date}` : ""}`);
+			const jobLine = (jobs) => { if (jobs?.length) lines.push(`  - ${jobsText(jobs)}`); };
 			for (const seg of d.segments) {
 				lines.push(seg.dropped ? `- ~~${seg.name}~~ · lost to rest stops`
 					: seg.kind === "rest" ? `- *Rest stop* · Risk carries into the next segment`
 						: `- **${seg.name}** · ${PACE[seg.pace].label} · ${this.wx(seg.weather).label} · ${seg.range ? `${RANGE[seg.range].label} (${seg.total})` : "no roll"}`);
+				if (!seg.dropped) jobLine(seg.jobs);
 			}
-			if (d.camp) lines.push(`- **Camp** · ${RANGE[d.camp.range].label} (${d.camp.total})`);
+			if (d.camp || d.campJobs?.length || d.fire) {
+				lines.push(`- **Camp** · ${[d.fire, d.camp ? `${RANGE[d.camp.range].label} (${d.camp.total})` : "no roll"].filter(Boolean).join(" · ")}`);
+				jobLine(d.campJobs);
+			}
 			for (const u of d.unresolved || []) lines.push(`- ⚠ Unresolved encounter · ${u.where}${u.watch != null ? `, watch ${u.watch + 1}` : ""}`);
 			if (d.note) lines.push("", `> ${d.note}`);
 			lines.push("");
