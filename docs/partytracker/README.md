@@ -2,7 +2,7 @@
 
 The Party Tracker is a standalone page (`partytracker.html`, listed under the DM category in the site navigation). The DM keeps the party in front of them at the table there: HP, conditions and death saves, the stats each kind of scene needs, and everyone's odds on a check. Its design is **"Command Table"**. The party is one table, and everything else plugs into that table: a check bar above it, a glance band below it and an edit drawer beside it.
 
-The page owns the party. It is the **only writer** of the shared roster `partyRoster.v1`. The DM Screen and the Encounter Workspace read the roster, and so does the Journey Tracker, through its own reader for now.
+The page owns the party. It is the **only writer** of the shared roster `partyRoster.v1`. The DM Screen, the Encounter Workspace and the Journey Tracker read the roster.
 
 The tracker used to be a DM Screen panel. That panel is now a read-only view of the roster with an "Open Party Tracker" link (see [the DM Screen panel docs](../dmscreen/01-party-tracker.md)). The first time the page opens, it imports the old panel's party.
 
@@ -32,8 +32,8 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
                 │                   ┌─────────────────┬───────┴──────────────┬──────────────────────┐
                 ▼                   ▼                 ▼                      ▼                      ▼
      partytracker.html views   DM Screen panel   DmScreenUtil.          Encounter Workspace    Journey Tracker page
-     (PartyTrackerEngine)      (read-only)       getPartyTrackerChars   (Add dialog party tab, (own reader today;
-                                                 (Initiative Tracker)   difficulty badge)      PartyRosterStore planned)
+     (PartyTrackerEngine)      (read-only)       getPartyTrackerChars   (Add dialog party tab, (PartyRosterStore)
+                                                 (Initiative Tracker)   difficulty badge)
 
      #pt-root ─ header (lens 1–5, Tips, Settings, Add character)
               ├─ check bar   (AREAS.checkbar)
@@ -84,7 +84,6 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 ## Known Gaps
 
 - **Initiative can show two numbers.** The table's Combat-lens Initiative column and the drawer's "Init" show the Dex modifier only. The glance band's initiative order and the roster's `initiativeBonus` add `bonuses.initiative`. Nothing in the UI or the importer sets `bonuses.initiative`, so the two only differ for hand-edited data.
-- **The Journey Tracker does not use `PartyRosterStore` yet.** It reads the same key and channel through its own adapter. Switching it over, and pointing its `PARTY_TRACKER_HREF` at `partytracker.html`, is planned. See [Party integration](../journeytracker/03-party-integration.md).
 - **Counters and diseases** survive in the saved format (`ctr`, `dis`) and through re-import, but the page has no UI for them.
 - **The `partyTrackerUpdate` board event** still fires from the DM Screen panel, but nothing listens to it.
 - **The party lives on one device.** Storage is local (`StorageUtil` and `localStorage`). There is no sync between browsers beyond Character Sheet re-import.

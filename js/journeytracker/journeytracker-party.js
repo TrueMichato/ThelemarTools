@@ -6,9 +6,9 @@
  * file: the views and the engine only ever see the engine's player shape (JourneyPlayer).
  *
  * Roster contract (Party Tracker, v1):
- *   Transport  raw localStorage key "partyRoster.v1" (JSON, synchronous, not StorageUtil); live
- *              updates on BroadcastChannel("party-roster") as {type:"roster", envelope}, with the
- *              window `storage` event on that key as the fallback.
+ *   Transport  read through PartyRosterStore (js/partytracker/partytracker-roster.js): `get()` for the
+ *              current envelope, `subscribe()` for live updates. It owns the raw localStorage key
+ *              "partyRoster.v1", BroadcastChannel("party-roster") and the `storage` event fallback.
  *   Envelope   {v:1, updatedAt, settings:{enableTgtt, exhaustionRules}, characters:[…]}
  *
  * Roster fields this adapter reads (and nothing else — unknown fields are ignored; a missing optional
@@ -32,9 +32,9 @@
  * ============================================================================================== */
 
 import {SKILL_TO_ABILITY} from "./journeytracker-rules.js";
+import {PartyRosterStore, ROSTER_KEY, ROSTER_CHANNEL} from "../partytracker/partytracker-roster.js";
 
-export const ROSTER_KEY = "partyRoster.v1";
-export const ROSTER_CHANNEL = "party-roster";
+export {ROSTER_KEY, ROSTER_CHANNEL};
 export const MANUAL_KEY = "journeyTracker.v1.manualParty";
 export const TGTT_SKILLS = Object.freeze(["might", "harvesting", "endurance", "engineering", "cooking", "culture", "linguistics"]);
 
@@ -151,28 +151,10 @@ export function rosterNotice (prev, next) {
 
 /* ---------- transport ---------- */
 
-/* The roster reader. Switch these two to PartyRosterStore.get()/.subscribe() (js/partytracker/partytracker-roster.js)
-   when that module lands on main — it implements exactly this transport. */
-function readRosterRaw (ls) {
-	try { return parseEnvelope(ls?.getItem(ROSTER_KEY)); } catch { return null; }
-}
-function subscribeRoster (fn, {ls, win, BC}) {
-	const offs = [];
-	let bc = null;
-	if (typeof BC === "function") {
-		try {
-			bc = new BC(ROSTER_CHANNEL);
-			bc.onmessage = (ev) => { if (ev?.data?.type === "roster") fn(parseEnvelope(ev.data.envelope)); };
-			offs.push(() => bc.close());
-		} catch { bc = null; }
-	}
-	/* `storage` fires in other tabs on every write, so it also covers clears (key removed → no roster). */
-	if (win?.addEventListener) {
-		const onStorage = (ev) => { if (ev.key === ROSTER_KEY || ev.key === null) fn(readRosterRaw(ls)); };
-		win.addEventListener("storage", onStorage);
-		offs.push(() => win.removeEventListener("storage", onStorage));
-	}
-	return () => offs.forEach(f => f());
+/* The roster is read through the Party Tracker's own reader, so the two pages share one transport. Its envelope is
+   parsed again here: this file's parseEnvelope is what the mapping relies on, whatever the store accepts. */
+function readRoster (rosterStore) {
+	try { return parseEnvelope(rosterStore?.get()); } catch { return null; }
 }
 
 /* ---------- adapter ---------- */
@@ -180,12 +162,12 @@ function subscribeRoster (fn, {ls, win, BC}) {
 /**
  * @param {object} opts
  * @param {{pGet:(k:string)=>Promise<any>, pSet:(k:string,v:any)=>Promise<void>}} opts.store Where the manual party is kept.
- * @param {Storage} [opts.localStorage] Defaults to globalThis.localStorage.
- * @param {Window} [opts.win] Defaults to globalThis (for the `storage` event).
- * @param {typeof BroadcastChannel} [opts.BroadcastChannel] Defaults to globalThis.BroadcastChannel.
+ * @param {{get:() => object|null, subscribe:(fn:(env:object|null) => void) => () => void}} [opts.rosterStore]
+ *   The roster reader; defaults to the Party Tracker's PartyRosterStore. Tests pass a fake, or a
+ *   createPartyRosterStore() bound to fake storage, channel and window.
  * @param {() => void} [opts.onChange] Called after players change (e.g. to re-render).
  */
-export function createPartyAdapter ({store, localStorage: ls = globalThis.localStorage, win = globalThis, BroadcastChannel: BC = globalThis.BroadcastChannel, onChange = () => {}} = {}) {
+export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}} = {}) {
 	let engine = null;
 	let env = null;
 	let manual = null;
@@ -206,7 +188,7 @@ export function createPartyAdapter ({store, localStorage: ls = globalThis.localS
 	function onRoster (next) {
 		const prev = engine?.players || [];
 		const wasRoster = !!env;
-		env = next;
+		env = parseEnvelope(next);
 		if (!engine) return;
 		const players = mapPlayers(env, manual);
 		const notice = env && wasRoster ? rosterNotice(prev, players)
@@ -219,15 +201,18 @@ export function createPartyAdapter ({store, localStorage: ls = globalThis.localS
 		/** Load the roster or manual party, start listening, and give the players to this engine. */
 		async pStart (eng) {
 			engine = eng;
-			env = readRosterRaw(ls);
+			env = readRoster(rosterStore);
 			let saved = null;
 			try { saved = await store?.pGet(MANUAL_KEY); } catch { saved = null; }
 			manual = Array.isArray(saved) ? saved.filter(isObj) : defaultManualParty();
-			if (!unsub) unsub = subscribeRoster(onRoster, {ls, win, BC});
+			if (!unsub) {
+				try { unsub = rosterStore?.subscribe(onRoster) || null; } catch { unsub = null; }
+			}
 			apply();
 		},
 		/** A different journey (engine) is now showing; it gets the same party. */
 		setEngine (eng) { engine = eng; apply(); },
+		/** Stop listening (page teardown). pStart() again resumes, re-reading the roster. */
 		stop () { unsub?.(); unsub = null; },
 		status: () => ({source: env ? "roster" : "manual", count: engine?.players.length || 0, updatedAt: env?.updatedAt ?? null}),
 		/** Name of anyone who has been in the party this session (so a hero who left still has a name). */

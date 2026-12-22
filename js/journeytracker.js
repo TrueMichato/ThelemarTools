@@ -92,6 +92,10 @@ async function pBoot () {
 
 	let unsubName = null;
 	let started = false;
+	/* Close the roster channel when the page goes away; a page restored from the back/forward cache
+	   re-reads the roster (it may have changed meanwhile) and listens again. */
+	globalThis.addEventListener?.("pagehide", () => adapter.stop());
+	globalThis.addEventListener?.("pageshow", (ev) => { if (ev.persisted && started) adapter.pStart(liveEngine); });
 	const pOpen = async (id) => {
 		const eng = await JourneyEngine.pCreate({storage, key: journeyKey(id), formatDate, onStorageError});
 		index.current = id;

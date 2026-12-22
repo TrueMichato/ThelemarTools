@@ -12,7 +12,7 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
                                                                │
        ┌───────────────────────────┬────────────────────┬──────┴─────────────────────┐
   DM Screen panel          DmScreenUtil.             Journey Tracker         Encounter Workspace
-  (read-only view)   getPartyTrackerCharacters  (planned, Phase 10)     (Add dialog + difficulty badge)
+  (read-only view)   getPartyTrackerCharacters  (PartyRosterStore)       (Add dialog + difficulty badge)
 ```
 
 ## `partyRoster.v1` (`js/partytracker/partytracker-roster.js`)
@@ -93,7 +93,7 @@ Anything that regenerates ids, or drops `characterSheetId`, breaks the link with
 | **DM Screen Party Tracker panel** (`js/dmscreen/partytracker/dmscreen-partytracker.js`) | A read-only table of the roster, with an "Open Party Tracker" link. It subscribes while open and unsubscribes in `onDestroy` (see [the panel doc](../dmscreen/01-party-tracker.md)). |
 | **`DmScreenUtil.getPartyTrackerCharacters({board})`** (`js/dmscreen/dmscreen-util.js`) | Used by DM Screen panels such as the Initiative Tracker import. If a roster envelope exists, it returns the envelope's characters (even `[]`). Otherwise it falls back to legacy panel data. |
 | **Encounter Workspace** (Phase 11, PR #427) | Two places, both live via `subscribe`: the **Party Tracker block** in the Add dialog's Party member tab, and the **difficulty badge**, which uses roster levels for members with no linked sheet. |
-| **Journey Tracker** | *Planned for Phase 10.* Today `journeytracker-party.js` reads the raw key and channel itself. Phase 10 switches its `createPartyAdapter` to `PartyRosterStore`. See [party integration](../journeytracker/03-party-integration.md). |
+| **Journey Tracker** (`js/journeytracker/journeytracker-party.js`) | `createPartyAdapter` reads `PartyRosterStore.get()` and `subscribe()`, re-validates with `parseEnvelope`, and maps characters to its own player shape (heroes, skills, tools, HP, exhaustion, conditions). It unsubscribes on `pagehide`. With no roster it uses its manual party. Live cross-tab sync is covered by `test/e2e/specs/partytracker-journey.spec.ts`. See [party integration](../journeytracker/03-party-integration.md). |
 
 ### Encounter Workspace behaviour
 
@@ -103,7 +103,7 @@ Full details are in the [Encounter Workspace doc](../bestiary-encounter-workspac
 - **Refresh HP & AC** copies current, max and temp HP and AC only. It never touches initiative or combat state, and it is undoable.
 - With no roster, **Add whole party** is disabled and an **Open Party Tracker** link is shown.
 
-So publishing a party powers both the Journey Tracker (once Phase 10 lands) and the Encounter Workspace.
+So publishing a party powers both the Journey Tracker and the Encounter Workspace.
 
 ## `PartyTrackerStore` (`js/partytracker/partytracker-store.js`)
 

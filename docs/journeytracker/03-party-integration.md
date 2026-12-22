@@ -16,9 +16,9 @@ The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey
 
 All roster-field access lives in `journeytracker-party.js`. The engine and the views only ever see the engine's player shape.
 
-The reader is two small functions, `readRosterRaw` and `subscribeRoster`, that implement this transport directly. The Party Tracker side ships the same transport as `PartyRosterStore` (`js/partytracker/partytracker-roster.js`), with `get()`, `subscribe()` and the writer side (`publish`, `toRosterCharacter`). Its tests parse every published envelope with this file's `parseEnvelope` and `mapRoster`.
+The page does not implement this transport itself. It reads the roster through the Party Tracker's own reader, `PartyRosterStore` (`js/partytracker/partytracker-roster.js`): `get()` for the current envelope and `subscribe()` for live changes. `journeytracker-party.js` imports it (and re-exports its `ROSTER_KEY` / `ROSTER_CHANNEL`), so both pages share one transport and one set of constants. The adapter still runs every envelope it receives through its own `parseEnvelope`, so a bad value is "no roster" here too. The Party Tracker's tests parse every published envelope with this file's `parseEnvelope` and `mapRoster`.
 
-**Planned (Phase 10):** swap the two reader functions for `PartyRosterStore.get()` and `.subscribe()`, and point `PARTY_TRACKER_HREF` at `partytracker.html`. Neither change has happened yet; the Journey Tracker still uses its own reader.
+`createPartyAdapter` takes a `rosterStore` option (default `PartyRosterStore`). Tests pass a fake (`{get, subscribe}`) or `createPartyRosterStore({localStorage, BroadcastChannel, win})` with injected globals.
 
 ### Fields the Journey Tracker reads
 
@@ -39,11 +39,13 @@ The reader is two small functions, `readRosterRaw` and `subscribeRoster`, that i
 
 ### Live behaviour
 
-- `createPartyAdapter({store, …})` loads the roster (or the manual party), subscribes, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. Players are never saved in the journey and are never part of undo.
+- `createPartyAdapter({store, rosterStore, onChange})` → `pStart(engine)` gets the roster (or the manual party), subscribes once, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. Players are never saved in the journey and are never part of undo.
+- `stop()` unsubscribes. The page calls it on `pagehide` and calls `pStart` again on `pageshow` when the page comes back from the back/forward cache, which re-reads the roster.
 - Switching journeys gives the new journey the same party (`setEngine`).
 - The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
 - The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
-- The "Open Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`. It is still `dmscreen.html`, which now only shows the read-only panel. Pointing it at `partytracker.html` is part of the planned Phase 10 change.
+- The "Open Party Tracker" links (sync popover, Setup → Party banner) use `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`, which is `partytracker.html`.
+- `test/e2e/specs/partytracker-journey.spec.ts` opens both pages in one browser and checks that HP, a condition, a skill proficiency, adding and removing a character on the Party Tracker reach the open Journey page live, and that an emptied party puts it back on the manual party.
 
 > **Only the Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster, debounced, whenever the party changes, and clears it when the party is empty. The DM Screen Party Tracker panel is a read-only view of the same roster. Until the DM opens the page with a party, the Journey Tracker runs on the manual party. The page's first run imports the party from the old DM Screen panel, so a DM who used the panel gets a roster as soon as they open the page.
 

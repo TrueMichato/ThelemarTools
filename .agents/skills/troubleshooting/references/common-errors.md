@@ -600,11 +600,11 @@ window.addEventListener("pagehide", () => this._autoSave());
 
 ### H2. Journey Tracker Doesn't Show Party Tracker Changes
 
-**Symptom**: The Journey Tracker page shows placeholder heroes (Hero 1–4) or a stale party after editing the DM Screen Party Tracker.
+**Symptom**: The Journey Tracker page shows placeholder heroes (Hero 1–4) or a stale party after editing the party.
 
-**Root Cause**: The Journey Tracker is no longer a DM Screen panel, so the `partyTrackerUpdate` board event no longer reaches it (nothing listens to it today). The page reads the shared roster — raw localStorage `partyRoster.v1` plus `BroadcastChannel("party-roster")` — in `js/journeytracker/journeytracker-party.js`, and **nothing writes that roster on this branch yet**, so the page uses its manual party.
+**Root Cause**: The Journey Tracker is no longer a DM Screen panel, so the `partyTrackerUpdate` board event no longer reaches it (nothing listens to it today). The page reads the shared roster `partyRoster.v1` through `PartyRosterStore` in `js/journeytracker/journeytracker-party.js`. Only `partytracker.html` writes it, and the DM Screen panel is read-only — so until the DM opens the Party Tracker page with a party (or after the party is emptied, which clears the roster) the page uses its manual party.
 
-**Fix**: Edit the party in the Journey Tracker's manual party, or make the Party Tracker publish the roster following the contract in `docs/journeytracker/03-party-integration.md`. Don't add a second reader — keep roster access inside `journeytracker-party.js`.
+**Fix**: Edit the party on `partytracker.html` (the Journey page's "Open Party Tracker" link goes there); it publishes within ~250 ms. Without one, edit the Journey Tracker's manual party. Don't add a second reader — keep roster access inside `journeytracker-party.js`.
 
 ### H3. TGTT Feature Gating
 
