@@ -85,11 +85,10 @@ A single `keydown` listener on `document`, in the **capture phase** (`js/partytr
 5. The conditions popover.
 6. The table's HP or load editor (`table.handleEscape`).
 7. The registered areas' `handleEscape`, in registration order: check bar, glance, drawer. The drawer stands down while Settings is open, or while another dialog has focus.
-8. If Settings is open, the page lets the event through, and the shell's own (bubble-phase) handler closes Settings.
+8. If Settings or Tips are open, the page lets the event through, and the shell's own (bubble-phase) handler closes Settings, or else Tips.
 9. The active check: Esc clears it.
-10. Otherwise the shell closes Tips if they are showing.
 
-> Because step 9 runs before step 10, with Tips open and a check set the first Escape clears the check and the second closes Tips.
+> With Tips open and a check set, the first Escape closes Tips and the second clears the check.
 
 Every handler returns `true` when it acted. The page then calls `preventDefault()` and `stopPropagation()`, so a single Escape never closes two things.
 

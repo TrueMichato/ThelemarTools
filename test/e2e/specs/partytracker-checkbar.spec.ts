@@ -67,6 +67,24 @@ test.describe("Party Tracker page: check bar", () => {
 		expect(errs).toEqual([]);
 	});
 
+	test("Esc with Tips open closes Tips first, then clears the check", async ({page}) => {
+		const errs = watchErrors(page);
+		await openTracker(page, {chars: PARTY, tips: true});
+		const help = page.locator("#pt-help");
+		await expect(help).toBeVisible();
+		await page.locator("#pt-ck-dc").fill("12");
+		await expect(page.locator("td.c-check").first()).toBeVisible();
+		await page.locator("#pt-ck-dc").blur();
+
+		await page.keyboard.press("Escape");
+		await expect(help).toBeHidden();
+		await expect(page.locator("td.c-check").first()).toBeVisible();
+
+		await page.keyboard.press("Escape");
+		await expect(page.locator("td.c-check")).toHaveCount(0);
+		expect(errs).toEqual([]);
+	});
+
 	test("/ and d focus the DC; skill header and skill hover pick the skill", async ({page}) => {
 		const errs = watchErrors(page);
 		await openTracker(page, {chars: PARTY.slice(0, 2)});

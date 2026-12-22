@@ -83,7 +83,7 @@ Click the HP cell, or press **H** on a row, to open the inline editor. Focus mov
 - **Enter** applies and **Escape** closes. Either way, focus returns to the HP button.
 - Clicking away closes the editor without applying.
 - A bad entry keeps the editor open with an error hint ("Try 7, −7, +5 or t6").
-- **Damage is undoable.** An Undo toast appears, and Ctrl/Cmd+Z works too.
+- **Damage and healing are undoable.** An Undo toast appears, and Ctrl/Cmd+Z works too.
 - Quick buttons apply −5/−1/+1/+5 directly and keep focus on the button.
 
 The editor survives store changes from elsewhere (another view, a re-import), because the table re-renders with `morphHtml` and the focused input keeps its typed text.
