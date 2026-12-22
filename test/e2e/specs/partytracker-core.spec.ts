@@ -46,6 +46,21 @@ test.describe("Party Tracker page: core table", () => {
 		await expect(row(page, id).locator(`[data-fk="hp:${id}"]`)).toHaveAttribute("aria-label", /HP 30 of 30/);
 		expect((await getChars(page)).find(c => c.id === id).hp.current).toBe(30);
 
+		// Healing ("+N") gets the same Undo toast as damage.
+		const hpAt = (n: number) => expect(row(page, id).locator(`[data-fk="hp:${id}"]`)).toHaveAttribute("aria-label", new RegExp(`HP ${n} of 30`));
+		for (const v of ["10", "+4"]) {
+			await row(page, id).locator(`[data-fk="hp:${id}"]`).click();
+			await page.locator(`[data-fk="hp-input:${id}"]`).fill(v);
+			await page.locator(`[data-fk="hp-input:${id}"]`).press("Enter");
+		}
+		await hpAt(24);
+		const healToast = page.locator("#pt-toasts .toast").filter({hasText: "4 healing to Brianna"});
+		await expect(healToast).toBeVisible();
+		await healToast.locator('[data-t="undo"]').click();
+		await hpAt(20);
+		await page.keyboard.press("ControlOrMeta+z");
+		await hpAt(30);
+
 		expect(errs).toEqual([]);
 	});
 

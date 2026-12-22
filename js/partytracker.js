@@ -190,7 +190,7 @@ const onKeyDownCapture = (evt) => {
 		if (popover.isOpen()) { popover.close(true); return done(); }
 		if (table.handleEscape()) return done();
 		for (const a of areas.values()) if (a.handleEscape?.(evt)) return done();
-		if (shell.isSettingsOpen()) return; // the shell closes it
+		if (shell.isSettingsOpen() || shell.isHelpOpen()) return; // the shell closes them
 		if (table.getCheck()) { table.setCheck(null); return done(); }
 		return;
 	}
