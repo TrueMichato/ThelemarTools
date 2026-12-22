@@ -2,6 +2,8 @@
 
 Compressed reference for `PartyTrackerCharacter`, `PartyTrackerCharacterSerializer`, and `PartyTrackerDcCalc`.
 
+> **The DM Screen panel is now read-only.** `PartyTracker` renders the shared `partyRoster.v1` roster through the pure `dmscreen-partytracker-view.js` (`getRosterPanelModel` / `getRosterPanelHtml`): name, classes, HP `cur/max` + temp, AC, exhaustion, condition pills, a "Down" badge, and an "Open Party Tracker" link to `partytracker.html`. Three empty states: no roster, legacy characters awaiting import, empty party. Its `getState()` returns the legacy `{settings, characters}` unchanged so the page's migration can read it. The editing classes below (`PartyTrackerCharacter`, `PartyTrackerDcCalc`) are no longer used by the panel; the data shape and serializer still are (by `PartyTrackerStore`).
+
 ## Character Data Shape
 
 ```javascript

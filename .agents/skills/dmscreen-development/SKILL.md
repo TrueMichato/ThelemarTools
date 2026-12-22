@@ -12,7 +12,7 @@ description: "Develop, debug, and extend the 5etools DM Screen Party Tracker (js
 
 ### Party Tracker Key Facts
 
-- **No dedicated unit tests** — the Party Tracker is integration-tested via browser only
+- **The DM Screen panel is read-only** — it renders the `partyRoster.v1` roster (`dmscreen-partytracker-view.js`, pure) and links to `partytracker.html`; `getState()` passes the legacy save through unchanged. Tests: `test/jest/partytracker/`
 - **No reactive framework** — vanilla DOM via `ee` tagged templates, `appendTo()`, `.onn()`, `.empty()`, `.css()`, `.val()`, `.prop()`, `.toggleClass()`
 - **`.text()` does NOT work** — use `.textContent` or `.txt()` for setting text
 - DOM is the output of `render()` calls; re-rendering replaces entire sections
@@ -82,10 +82,11 @@ Work falls into:
 ### 2. Understand the Save Path
 
 ```
-User input → data model update → _doUpdate() callback
-  → PartyTrackerRoot: doSave() + fireBoardEvent("partyTrackerUpdate")   (no listener today)
-    → board.doSaveStateDebounced() → localStorage
+partytracker.html → PartyTrackerStore → PartyRosterStore.publish → partyRoster.v1
+  → DM Screen PartyTracker panel (subscribe) → re-render + fireBoardEvent("partyTrackerUpdate", {roster})
 ```
+
+The DM Screen panel saves nothing of its own: a board save writes back the legacy `{settings, characters}` it loaded with.
 
 New fields must be added to: data model, serializer (serialize + deserialize + defaults), and any UI that displays them.
 

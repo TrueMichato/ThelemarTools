@@ -15,7 +15,7 @@
 		display: flex;
 		align-items: center;
 		padding: 6px 8px;
-		padding-right: 44px;
+		padding-right: 52px;
 		/* clear panel-control-bar overlay */
 		border-bottom: 1px solid vars.$rgb-border-grey;
 		gap: 6px;
@@ -112,6 +112,53 @@
 		background: rgb(220 53 69 / 12%);
 		color: #dc3545;
 		font-weight: 600;
+	}
+
+	/* ================================ */
+	/*  Read-only roster view           */
+	/* ================================ */
+
+	.dm-party__root--ro {
+		overflow: hidden;
+	}
+
+	.dm-party__ro-row {
+		flex: none;
+
+		.dm-party__char-row {
+			flex-wrap: wrap;
+			row-gap: 3px;
+		}
+	}
+
+	.dm-party__ro-row--down .dm-party__char-name {
+		text-decoration: line-through;
+		opacity: 0.7;
+	}
+
+	.dm-party__ro-cond {
+		cursor: default;
+
+		&[data-pt-cond] {
+			cursor: help;
+		}
+	}
+
+	.dm-party__ro-temp {
+		color: #1f7a99;
+		font-weight: 600;
+	}
+
+	.dm-party__ro-empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		flex: 1;
+		padding: 16px;
+		text-align: center;
+		max-width: 360px;
+		margin: 0 auto;
 	}
 
 	/* ================================ */
@@ -958,6 +1005,10 @@
 
 		.dm-party__toolbar {
 			border-bottom-color: rgb(255 255 255 / 12%);
+		}
+
+		.dm-party__ro-temp {
+			color: #6cc6e6;
 		}
 
 		.dm-party__hp-stat--green {

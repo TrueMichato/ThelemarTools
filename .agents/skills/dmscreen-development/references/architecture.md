@@ -22,10 +22,8 @@ Panel apps extend `DmScreenPanelAppBase` which provides:
 
 ```
 DmScreenPanelAppBase
-├── PartyTracker                    (js/dmscreen/partytracker/dmscreen-partytracker.js)
-│   └── PartyTrackerRoot            (private, same file)
-│       ├── PartyTrackerCharacter[]  (dmscreen-partytracker-character.js)
-│       └── PartyTrackerDcCalc       (dmscreen-partytracker-dccalc.js)
+├── PartyTracker                    (js/dmscreen/partytracker/dmscreen-partytracker.js — read-only roster view;
+│                                    view model/HTML in dmscreen-partytracker-view.js)
 │
 └── JourneyTrackerSignpost          (js/dmscreen/dmscreen-journeytracker-signpost.js — retired JT panel)
 ```
@@ -54,11 +52,11 @@ Not stored on the DM Screen any more. Old boards keep their type-23 panel state 
 ## Data Flow
 
 ```
-[Party Tracker]
-  User edits field → PartyTrackerCharacter._data updated
-    → _doUpdate() → PartyTrackerRoot.onUpdate callback
-      → board.doSaveStateDebounced()
-      → board.fireBoardEvent({type: "partyTrackerUpdate"})   (no listener today)
+[Party Tracker panel — read-only]
+  PartyRosterStore.subscribe(envelope)
+    → PartyTracker._onRosterChange → re-render
+      → board.fireBoardEvent({type: "partyTrackerUpdate", payload: {roster}})   (once per change per board; no listener today)
+  getState() → the legacy saved state, unchanged (read by the page's first-launch migration)
 ```
 
 ## DOM Toolkit
@@ -92,13 +90,13 @@ Only one board event exists currently:
 
 ```javascript
 board.fireBoardEvent({type: "partyTrackerUpdate"})
-// Fired by: Party Tracker on any character/settings change
+// Fired by: the read-only Party Tracker panel on each roster change, payload {roster}
 // Consumed by: nothing today (the retired Journey Tracker panel used to sync from it).
 // The Journey Tracker page reads the shared `partyRoster.v1` roster instead
-// (docs/journeytracker/03-party-integration.md); the Party Tracker does not write it yet.
+// (docs/journeytracker/03-party-integration.md); the DM Screen panel only reads it.
 ```
 
 Access party data from other panels:
 ```javascript
-DmScreenUtil.getPartyTrackerCharacters({board}) → character data array
+DmScreenUtil.getPartyTrackerCharacters({board}) → roster characters; legacy panel characters only when there is no roster
 ```

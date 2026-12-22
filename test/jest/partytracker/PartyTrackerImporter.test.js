@@ -1,6 +1,6 @@
 /**
  * PartyTrackerImporter re-import identity (js/dmscreen/partytracker/dmscreen-partytracker-import.js) and
- * DmScreenUtil.getPartyTrackerCharacters' fallback from a legacy panel to the shared roster.
+ * DmScreenUtil.getPartyTrackerCharacters' preference for the shared roster over legacy panels.
  */
 
 import {PartyTrackerImporter as Imp} from "../../../js/dmscreen/partytracker/dmscreen-partytracker-import.js";
@@ -78,13 +78,18 @@ describe("DmScreenUtil.getPartyTrackerCharacters", () => {
 	});
 	const roster = {get: () => ({v: 1, characters: [{id: "r1", name: "Roster Kira"}]})};
 
-	test("a legacy panel on the board wins", () => {
-		const app = {getCharacters: () => [{id: "a", name: "Panel Aria"}]};
-		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster}).map(c => c.name)).toEqual(["Panel Aria"]);
+	const app = {getLegacyCharacters: () => [{id: "a", name: "Panel Aria"}]};
+
+	test("the shared roster wins over a legacy panel on the board", () => {
+		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster}).map(c => c.name)).toEqual(["Roster Kira"]);
 	});
 
-	test("no panel → the shared roster; no roster → empty", () => {
-		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([]), roster}).map(c => c.name)).toEqual(["Roster Kira"]);
+	test("a roster with no characters still wins: the page is the source of truth", () => {
+		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster: {get: () => ({v: 1, characters: []})}})).toEqual([]);
+	});
+
+	test("no roster → the legacy panels' saved characters; neither → empty", () => {
+		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster: {get: () => null}}).map(c => c.name)).toEqual(["Panel Aria"]);
 		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([]), roster: {get: () => null}})).toEqual([]);
 	});
 });
