@@ -86,7 +86,7 @@ Ties name every tied character.
 
 | Lens | Facts |
 |---|---|
-| **Combat** | **Initiative order** (Dex mod + `bonuses.initiative`, ties broken by Dex score, then name) · **Concentrating** · **Lowest AC** |
+| **Combat** | **Initiative order** (`getInitiativeBonus`: Dex mod + `bonuses.initiative`; ties broken by Dex score, then name) · **Concentrating** · **Lowest AC** |
 | **Exploration** | **Best passives**: Perception, Investigation and Insight, each with the lowest when it differs · **Darkvision**: who has it, and "Needs light:" for who doesn't; shown only if someone's senses list darkvision · **Slowest walker** |
 | **Social** | **Best voices**: Insight, Persuasion and Deception · **Languages**: the shared ones marked "everyone", then the rest by how many speak them |
 | **Travel** | **Sets the pace** (slowest walker) · **Party load**: total carried / capacity, % and level, with a stacked bar of who carries what · **Closest to limit** (hidden when nobody carries anything) · **Exhaustion**, by level, with the d20 penalty |
@@ -99,9 +99,4 @@ Ties name every tied character.
 
 The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
 
-Initiative is calculated in two different ways:
-
-- **The glance** adds `bonuses.initiative`, using the same formula as the roster's `initiativeBonus`.
-- **The Combat lens column and the drawer's "Init"** show the Dex modifier only.
-
-The two agree unless a character has a flat initiative bonus (see [Known gaps](./README.md#known-gaps)).
+Initiative has one formula, `getInitiativeBonus` (Dex mod + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band's order, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it, so they always show the same number. The band's label says so: "Initiative order · Dex + bonus".

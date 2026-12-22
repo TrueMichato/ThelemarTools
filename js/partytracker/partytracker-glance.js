@@ -14,14 +14,14 @@
  *
  * Ties: every fact that names a best or worst character names all of the tied characters.
  */
-import {getAbilityMod, getCharExhaustion, getLoadInfo, getPartyLoad, getPassiveScore, getSkillBonus, getSpeedInfo, isDowned} from "./partytracker-engine.js";
+import {getCharExhaustion, getInitiativeBonus, getLoadInfo, getPartyLoad, getPassiveScore, getSkillBonus, getSpeedInfo, isDowned} from "./partytracker-engine.js";
 import {hpState, isHomebrewSkill, matrixSkills} from "./partytracker-view-columns.js";
 
 export const GLANCE_PASSIVES = Object.freeze([["Perception", "perception"], ["Investigation", "investigation"], ["Insight", "insight"]]);
 export const GLANCE_VOICES = Object.freeze([["Insight", "insight"], ["Persuasion", "persuasion"], ["Deception", "deception"]]);
 
-/** Initiative bonus: Dex mod plus any flat bonus. The same formula as the roster's `initiativeBonus`. */
-export const initiativeOf = c => getAbilityMod(c, "dex") + (Number(c?.bonuses?.initiative) || 0);
+/** Initiative bonus (Dex mod + `bonuses.initiative`): the engine's `getInitiativeBonus`, shared with the table, drawer and roster. */
+export const initiativeOf = getInitiativeBonus;
 
 export const liveOf = chars => (chars || []).filter(c => hpState(c) !== "dead");
 export const upOf = live => live.filter(c => !isDowned(c));
@@ -74,7 +74,7 @@ const rankRows = (pool, defs, f) => defs.map(([label, key]) => ({key, label, ...
 function combatFacts (live) {
 	const order = [...live].sort(byInitiative);
 	return [
-		{id: "init", kind: "order", label: "Initiative order", note: "by Dex", grow: true, rows: order.map(c => ({c, v: initiativeOf(c)}))},
+		{id: "init", kind: "order", label: "Initiative order", note: "Dex + bonus", grow: true, rows: order.map(c => ({c, v: initiativeOf(c)}))},
 		{id: "conc", kind: "people", label: "Concentrating", who: live.filter(isConcentrating), empty: "No one"},
 		{id: "ac", kind: "big", label: "Lowest AC", ...extreme(live, c => Number(c.ac) || 0)},
 	];

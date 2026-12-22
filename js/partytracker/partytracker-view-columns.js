@@ -7,9 +7,9 @@ import {
 	SKILL_TO_ABILITY,
 	STANDARD_SKILLS,
 	TGTT_SKILLS,
-	getAbilityMod,
 	getCharExhaustion,
 	getCombatMethodDc,
+	getInitiativeBonus,
 	getJumpDistances,
 	getLoadInfo,
 	getMaxExhaustion,
@@ -167,7 +167,7 @@ const ft = v => (v ? `${v} ft` : "—");
  */
 export const LENS_COLS = Object.freeze({
 	combat: [
-		{id: "init", label: "Initiative", get: c => signed(getAbilityMod(c, "dex"))},
+		{id: "init", label: "Initiative", get: c => signed(getInitiativeBonus(c))},
 		{id: "speed", label: "Speed", kind: "speed"},
 		{id: "saves", label: "Saving throws", kind: "saves"},
 		{id: "cdc", label: "Combat Method DC", tgtt: true, get: (c, s) => getCombatMethodDc(c, s) ?? "—"},

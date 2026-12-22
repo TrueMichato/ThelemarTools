@@ -77,13 +77,27 @@ describe("Party Tracker stylesheet", () => {
 		}
 	});
 
-	test("each theme sets its own title face and atmosphere", () => {
+	test("each theme sets its own display face and atmosphere", () => {
 		for (const {id} of PAGE_THEMES.filter(t => t.id !== "default")) {
 			const block = blockFor(`:where(#pt-root, #pt-root .pt-thm-pv)[data-pt-theme=${id}]`);
-			expect(block).toMatch(/--a-title:/);
+			expect(block).toMatch(/--a-display:/);
 			expect(block).toMatch(/--pt-atmos:/);
 		}
 		expect(blockFor(`:where(#pt-root, #pt-root .pt-thm-pv)[data-pt-theme=contrast]`)).toMatch(/--pt-atmos:\s*none/);
+	});
+
+	test("headings and big numerals follow the theme's display face; no rule hard-codes a font family", () => {
+		const outsideFontFace = css.replace(/@font-face\s*\{[^}]*\}/g, "");
+		const families = [...outsideFontFace.matchAll(/font-family:\s*([^;]+);/g)].map(m => m[1].trim());
+		expect(families.filter(f => !/^(var\(--[\w-]+\)|inherit)$/.test(f))).toEqual([]);
+		// Every rule whose selector ends in `sel` (so `.hero__hp small` doesn't count as `.hero__hp`) and sets a family.
+		const familiesOf = sel => [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+			.filter(([, selector, body]) => selector.split(",").some(x => x.trim().endsWith(sel)) && /font-family:/.test(body))
+			.map(([, , body]) => body.match(/font-family:\s*([^;]+);/)[1].trim());
+		for (const sel of [".top h1", ".pt-thm-pv__h", ".dr__head h2", ".hero__hp", ".st--big .st__v", ".gf__big", ".hwin__name"]) {
+			expect({sel, families: familiesOf(sel)}).toEqual({sel, families: ["var(--a-display)"]});
+		}
+		expect(css).not.toMatch(/--a-title:/);
 	});
 
 	test("the atmosphere layer is switched off under reduced motion", () => {

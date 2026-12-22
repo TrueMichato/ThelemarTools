@@ -41,18 +41,18 @@ related_targets: ["js/partytracker.js","scss/partytracker.scss"]
 - **Themes:** the seven shared palette ids, each with a day and a night version. Day and night follow the site's night mode.
   - **Lamp-lit** is the default.
   - The other six are Thelemar, Parchment, Forest, Arcane, Forge and High contrast.
-  - Each theme owns its surfaces, rules, accent, title face and a page-only atmosphere layer.
-- **Title face per theme:**
+  - Each theme owns its surfaces, rules, accent, display face and a page-only atmosphere layer.
+- **Display face per theme** (`--a-display`, used by the title and everything below):
 
-  | Theme | Title face |
+  | Theme | Display face |
   |---|---|
-  | Thelemar, Arcane | Cinzel |
+  | Lamp-lit, Thelemar, Arcane | Cinzel |
   | Parchment | Palatino |
   | Forest | Georgia |
   | Forge | Uppercase Inter |
-  | Lamp-lit, High contrast | Inter (UI font) |
+  | High contrast | Inter (UI font), 800 |
 
-- **Typography rule:** character names in the table use the body/UI font, **not Cinzel**. The character sheet's "Cinzel for names" rule does not apply here. The display face is reserved for:
+- **Typography rule:** character names in the table use the body/UI font, **not Cinzel**. The character sheet's "Cinzel for names" rule does not apply here. The theme's display face, `var(--a-display)`, is used for the following (no rule hard-codes a font family):
   - the page title (per theme);
   - hover-window titles;
   - the drawer heading;
@@ -62,8 +62,8 @@ related_targets: ["js/partytracker.js","scss/partytracker.scss"]
 
 The DM types a DC, and every row grows a live odds column. Meanwhile the check bar gives the group check: how many of the party pass, and the odds that enough do. The answer to "can we make it?" is on screen before the players finish asking.
 
-## Unresolved decisions
+## Resolved decisions
 
-1. **Display-face font.** The drawer heading and big numerals are hard-wired to Cinzel (`--pt-font-display`), even in Forge and High contrast, where the title is Inter. Decide whether they should follow the theme's `--a-display` instead.
-2. **Lamp-lit's page title.** The title uses Inter, but the plan reserved the display face for it. Decide whether Lamp-lit's title should be Cinzel.
-3. **Initiative.** The Combat column and the drawer show the Dex modifier only. The glance band and the roster add `bonuses.initiative`, which no UI sets. Decide between one initiative figure and an editor.
+1. **Display-face font. Resolved: follow each theme's display font.** The page title, drawer heading, hover-window names and every big numeral use `var(--a-display)`. Nothing hard-codes Cinzel.
+2. **Lamp-lit's page title. Resolved: Cinzel.** It is Lamp-lit's `--a-display`, set at weight 700 with 0.02em tracking.
+3. **Initiative. Resolved: an editable Initiative bonus, with Dex + bonus shown everywhere.** The drawer's Adjustments › Initiative bonus (`bonuses.initiative`) feeds one engine helper, `getInitiativeBonus`, which the table column, the drawer's "Init", the glance order and the roster all use.

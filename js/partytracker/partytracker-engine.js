@@ -194,6 +194,20 @@ export function getSaveBonus (char, ability) {
 	return getAbilityMod(char, ability) + (isProf ? getProficiencyBonus(char) : 0) + (char?.bonuses?.saves?.[ability] || 0);
 }
 
+/** The flat initiative bonus the drawer edits (`bonuses.initiative`); 0 when unset or not a number. */
+export function getInitiativeFlatBonus (char) {
+	const flat = Number(char?.bonuses?.initiative);
+	return Number.isFinite(flat) ? Math.round(flat) : 0;
+}
+
+/**
+ * Total initiative bonus: Dex mod + `bonuses.initiative`. The single source for the table's Initiative column, the
+ * drawer, the glance band's initiative order and the roster's `initiativeBonus`.
+ */
+export function getInitiativeBonus (char) {
+	return getAbilityMod(char, "dex") + getInitiativeFlatBonus(char);
+}
+
 /** 10 + skill bonus + `bonuses.passives[skill]`. */
 export function getPassiveScore (char, settings, skill) {
 	return 10 + getSkillBonus(char, settings, skill) + (char?.bonuses?.passives?.[skill] || 0);
@@ -630,6 +644,8 @@ export const PartyTrackerEngine = Object.freeze({
 	getSkillBonusRaw,
 	getSkillBonus,
 	getSaveBonus,
+	getInitiativeFlatBonus,
+	getInitiativeBonus,
 	getPassiveScore,
 
 	getCarryCapacity,

@@ -416,7 +416,7 @@
 		place-items: center;
 		background: radial-gradient(circle at 50% 28%, color-mix(in srgb, var(--pt-ink) 9%, var(--pt-recessed)), var(--pt-recessed) 70%);
 		box-shadow: inset 0 0 0 1px var(--a-ring), inset 0 1px 0 color-mix(in srgb, #fff 7%, transparent);
-		font-family: var(--pt-font-display);
+		font-family: var(--a-display);
 		font-size: var(--pt-f-sm);
 		font-weight: 700;
 		letter-spacing: 0.04em;
@@ -2179,7 +2179,7 @@
 		height: 22px;
 		flex: none;
 		border-radius: 50%;
-		font-family: var(--pt-font-display);
+		font-family: var(--a-display);
 		font-size: var(--pt-f-xs);
 		font-weight: 700;
 		color: var(--pt-ink);

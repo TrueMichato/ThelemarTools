@@ -53,7 +53,7 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
 | `exhaustion` | Level |
 | `speed` | `{walk, fly, swim, climb, burrow}`, **effective** (after exhaustion, conditions and 0 HP) |
 | `currentWeight`, `carryCapacity` | lb |
-| `ac`, `initiativeBonus` | `initiativeBonus` = Dex mod + `bonuses.initiative` (0 when unset). The Party Tracker stores no initiative score of its own. |
+| `ac`, `initiativeBonus` | `initiativeBonus` = `getInitiativeBonus`: Dex mod + `bonuses.initiative` (0 when unset), the same number the page shows. The Party Tracker stores no initiative score of its own. |
 | `characterSheetId` | The linked Character Sheet's id, or `null` |
 
 **Skill keys.** The 18 core camelCase keys are always present. The 7 TGTT keys are added only while `settings.enableTgtt` is on.

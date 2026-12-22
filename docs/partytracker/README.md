@@ -83,7 +83,7 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 
 ## Known Gaps
 
-- **Initiative can show two numbers.** The table's Combat-lens Initiative column and the drawer's "Init" show the Dex modifier only. The glance band's initiative order and the roster's `initiativeBonus` add `bonuses.initiative`. Nothing in the UI or the importer sets `bonuses.initiative`, so the two only differ for hand-edited data.
+- **Imported initiative is partial.** A Character Sheet export carries no computed initiative. The importer reads only the sheet's custom initiative modifiers (`customModifiers.initiative`). Jack of All Trades, feature and item bonuses and active states are not included, so set the rest by hand in the drawer's Adjustments › Initiative bonus.
 - **Counters and diseases** survive in the saved format (`ctr`, `dis`) and through re-import, but the page has no UI for them.
 - **The `partyTrackerUpdate` board event** still fires from the DM Screen panel, but nothing listens to it.
 - **The party lives on one device.** Storage is local (`StorageUtil` and `localStorage`). There is no sync between browsers beyond Character Sheet re-import.

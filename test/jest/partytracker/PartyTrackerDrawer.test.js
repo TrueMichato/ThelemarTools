@@ -8,7 +8,9 @@
  */
 
 import {PartyTrackerStore} from "../../../js/partytracker/partytracker-store.js";
-import {createPartyRosterStore} from "../../../js/partytracker/partytracker-roster.js";
+import {createPartyRosterStore, toRosterCharacter} from "../../../js/partytracker/partytracker-roster.js";
+import {glanceFacts} from "../../../js/partytracker/partytracker-glance.js";
+import {getColumns} from "../../../js/partytracker/partytracker-view-columns.js";
 import {createTable} from "../../../js/partytracker/partytracker-view-table.js";
 import {createToasts} from "../../../js/partytracker/partytracker-view-toasts.js";
 import {mountDrawer, parseIntIn} from "../../../js/partytracker/partytracker-view-drawer.js";
@@ -211,6 +213,32 @@ describe("edits round-trip through the store", () => {
 		expect(store.getCharacter(kira).bonuses.saves.wis).toBe(2);
 		commit(fld(mount, "bonSave:wis"), "0");
 		expect("wis" in store.getCharacter(kira).bonuses.saves).toBe(false);
+	});
+
+	test("Initiative bonus: stored in bonuses.initiative; table, drawer, glance band and roster all show Dex + bonus", async () => {
+		const {store, drawer, mount, root, kira} = await mkPage();
+		drawer.open(kira);
+		const initAt = getColumns({chars: store.getCharacters(), settings: store.getSettings(), lens: "combat"}).findIndex(col => col.id === "init");
+		const initCell = () => root.querySelector(`tr[data-id="${kira}"]`).children[initAt].textContent.trim();
+		const heroInit = () => [...mount.querySelectorAll(".hero .stat")].find(s => s.textContent.endsWith("Init")).querySelector("b").textContent;
+		expect(fld(mount, "bonInit").value).toBe("0");
+		expect(initCell()).toBe("+3");
+
+		commit(fld(mount, "bonInit"), "2");
+		const c = store.getCharacter(kira);
+		expect(c.bonuses.initiative).toBe(2);
+		expect(heroInit()).toBe("+5");
+		expect(initCell()).toBe("+5");
+		const order = glanceFacts(store.getCharacters(), store.getSettings(), "combat").find(f => f.id === "init");
+		expect(order.rows.find(r => r.c.id === kira).v).toBe(5);
+		expect(toRosterCharacter(c, store.getSettings()).initiativeBonus).toBe(5);
+
+		commit(fld(mount, "bonInit"), "150");
+		expect(store.getCharacter(kira).bonuses.initiative).toBe(99);
+		expect(fld(mount, "bonInit").value).toBe("99");
+		commit(fld(mount, "bonInit"), "0");
+		expect("initiative" in store.getCharacter(kira).bonuses).toBe(false);
+		expect(initCell()).toBe("+3");
 	});
 
 	test("parseIntIn rejects blanks and words, rounds and clamps numbers", () => {

@@ -8,8 +8,8 @@
  *
  * Sections: summary, Identity (name, player, race, classes), Vitals (HP, AC, exhaustion, carried weight, journey
  * activities, speeds), Senses, Ability scores, Saving throws, Skills (click to cycle 0 → 1 → 2), Languages & tools,
- * Thelemar (only while TGTT is on: combat traditions, Combat Method DC, Powerful Build), Adjustments (extra bonuses,
- * collapsed), Notes, and Remove from party (undoable).
+ * Thelemar (only while TGTT is on: combat traditions, Combat Method DC, Powerful Build), Adjustments (flat bonuses to
+ * initiative, saves, passives and skills, collapsed), Notes, and Remove from party (undoable).
  */
 import {iconHtml as icon, esc} from "./partytracker-dom.js";
 import {morphHtml} from "./partytracker-morph.js";
@@ -22,6 +22,8 @@ import {
 	getSkillKeys,
 	getSkillBonus,
 	getSaveBonus,
+	getInitiativeBonus,
+	getInitiativeFlatBonus,
 	getPassiveScore,
 	getCarryCapacity,
 	getCombatMethodDc,
@@ -119,6 +121,17 @@ export function getField (name) {
 				}),
 			};
 		}
+		case "bonInit": return {
+			get: c => getInitiativeFlatBonus(c),
+			set: patchFn((raw, c) => {
+				const n = String(raw ?? "").trim() === "" ? 0 : parseIntIn(raw, -99, 99);
+				if (n == null) return undefined;
+				const bonuses = {...c.bonuses};
+				if (n) bonuses.initiative = n;
+				else delete bonuses.initiative;
+				return {bonuses};
+			}),
+		};
 		case "hp": return {
 			get: c => c.hp?.[arg] || 0,
 			set: (store, id, raw, c) => {
@@ -168,7 +181,7 @@ function heroHtml (c, s) {
 		<div class="hero__stats">
 			<span class="stat"><b>${c.ac}</b><span>AC</span></span>
 			<span class="stat"><b>${signed(getProficiencyBonus(c))}</b><span>Prof</span></span>
-			<span class="stat"><b>${signed(getAbilityMod(c, "dex"))}</b><span>Init</span></span>
+			<span class="stat"><b>${signed(getInitiativeBonus(c))}</b><span>Init</span></span>
 			<span class="stat"><b>${walk}</b><span>Speed</span></span>
 			${isTgttOn(s) ? `<span class="stat"><b>${getCombatMethodDc(c, s)}</b><span>CM DC</span></span>` : ""}
 		</div></div></section>`;
@@ -246,7 +259,8 @@ function tgttHtml (c, s) {
 }
 
 function adjustmentsHtml (c, s, isOpen) {
-	const n = Object.values(c.bonuses?.saves || {}).filter(Boolean).length
+	const n = (getInitiativeFlatBonus(c) ? 1 : 0)
+		+ Object.values(c.bonuses?.saves || {}).filter(Boolean).length
 		+ Object.values(c.bonuses?.skills || {}).filter(Boolean).length
 		+ Object.values(c.bonuses?.passives || {}).filter(Boolean).length;
 	const num = (f, label, value) => fld({label, f, value, type: "number", attrs: "min=\"-99\" max=\"99\""});
@@ -254,6 +268,7 @@ function adjustmentsHtml (c, s, isOpen) {
 	return `<section class="dr__sec" data-key="sec:adj"><details class="dr__more" data-dr-details="adj"${isOpen ? " open" : ""}>
 		<summary data-fk="adj">Adjustments <span class="hint">${n ? `${n} set` : "magic items, feats, blessings"}</span></summary>
 		<p class="hint">Flat bonuses on top of the calculated values. Leave at 0 for none.</p>
+		<h4>Initiative</h4><div class="fgrid fgrid--3">${num("bonInit", `Initiative bonus <span class="hint">total ${signed(getInitiativeBonus(c))}</span>`, getInitiativeFlatBonus(c))}</div>
 		<h4>Saving throws</h4><div class="fgrid fgrid--6">${ABILITIES.map(a => num(`bonSave:${a}`, ABILITY_SHORT[a], c.bonuses?.saves?.[a] || 0)).join("")}</div>
 		<h4>Passive scores</h4><div class="fgrid fgrid--3">${PASSIVE_SKILLS.map(k => num(`bonPas:${k}`, `${skillName(k)} <span class="hint">${getPassiveScore(c, s, k)}</span>`, c.bonuses?.passives?.[k] || 0)).join("")}</div>
 		<h4>Skills</h4><div class="fgrid fgrid--3">${keys.map(k => num(`bonSkill:${k}`, esc(skillName(k)), c.bonuses?.skills?.[k] || 0)).join("")}</div>

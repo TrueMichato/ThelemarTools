@@ -15,7 +15,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 | Section | Fields |
 |---|---|
-| **Summary** | HP (`current / max · +temp`) with the HP state, then AC, Prof, Init (Dex mod), Speed, and CM DC (TGTT) |
+| **Summary** | HP (`current / max · +temp`) with the HP state, then AC, Prof, Init (Dex mod + initiative bonus), Speed, and CM DC (TGTT) |
 | **Identity** | Name, Player, Race / species, and the classes: name, level 1–20 and, with TGTT, a source (PHB/TGTT). Up to 6 classes, with Add class and per-class × |
 | **Vitals** | Current, Max and Temp HP, AC, Exhaustion (0–the variant's max), Journey activities (1–4), Carried weight (with the capacity as a hint), the five speeds, and **Powerful Build** (capacity × 2) |
 | **Senses** | Darkvision, Blindsight, Tremorsense, Truesight (ft) |
@@ -24,7 +24,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 | **Skills** | Each click cycles not proficient → proficient → expertise. TGTT skills are tagged. |
 | **Languages & tools** | Comma-separated lists |
 | **Thelemar** (TGTT only) | The Combat Method DC with its formula, and combat tradition toggles (`PartyTrackerCharacterSerializer.COMBAT_TRADITIONS`) |
-| **Adjustments** (collapsed `<details>`) | Flat bonuses for saves, passives (Perception, Investigation, Insight) and skills. The summary counts how many are set. |
+| **Adjustments** (collapsed `<details>`) | Flat bonuses for initiative, saves, passives (Perception, Investigation, Insight) and skills. The summary counts how many are set. **Initiative bonus** (`bonuses.initiative`, −99 to 99; blank or 0 clears it) is added to the Dex modifier everywhere initiative is shown. |
 | **Notes** | Free text |
 | **Remove from party** | Removes the character, with an Undo toast. Focus moves to the next row, or to the empty state. |
 
@@ -59,6 +59,8 @@ The import goes through these steps:
 4. **Show.** The row is shown, flashed and focused.
 
 The mapping itself is `PartyTrackerImporter.mapCharacterSheetData` (`js/dmscreen/partytracker/dmscreen-partytracker-import.js`). It keeps the sheet's `characterSheetId`, which is what makes a re-import update in place.
+
+**Initiative bonus.** The export has no computed initiative, so the importer maps only the sheet's custom initiative modifiers (`customModifiers.initiative`, clamped to ±99) into `bonuses.initiative`. With none, it leaves the bonus unset (0). Jack of All Trades, feature and item bonuses and active states are not in the export, so they are not imported. On re-import, a nonzero sheet value replaces the stored bonus. A zero value keeps the bonus you set by hand.
 
 ### Drop zone and the capture-phase gotcha
 
