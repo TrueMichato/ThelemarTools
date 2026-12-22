@@ -99,4 +99,4 @@ Ties name every tied character.
 
 The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
 
-Initiative has one formula, `getInitiativeBonus` (Dex mod + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band's order, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it, so they always show the same number. The band's label says so: "Initiative order · Dex + bonus".
+Initiative has one formula, `getInitiativeBonus` (Dex mod + the imported Character Sheet's extra, `sheetBonuses.initiative`, + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band's order, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it, so they always show the same number. The band's label says so: "Initiative order · Dex + bonus".

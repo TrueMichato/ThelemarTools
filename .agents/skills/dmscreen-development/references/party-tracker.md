@@ -40,7 +40,8 @@ The store keeps characters as `PartyTrackerCharacterSerializer.deserialize()` pr
   exhaustionLevel, currentWeight: number, powerfulBuild: boolean,
   journeyActions: number,                              // 1-4
   overrides: { proficiencyBonus, skillBonuses, saveBonuses, carryCapacity, combatMethodDc },  // null = calculate
-  bonuses: { skills, saves, passives, initiative },    // flat extras (initiative = drawer's Initiative bonus)
+  bonuses: { skills, saves, passives, initiative },    // DM's flat extras (initiative = drawer's Initiative bonus)
+  sheetBonuses: { initiative, skills, saves, passives } | null, // imported sheet's extras beyond PT maths; replaced on re-import
   notes: string,
   conditions: [{ name, source }], diseases: [{ name, source }],
   counters: [{ name, current, max }],
@@ -64,13 +65,16 @@ The store keeps characters as `PartyTrackerCharacterSerializer.deserialize()` pr
 | hp | hp (`{c, m, t}`) | deathSaves | ds (`{s, f}`) |
 | conditions | cnd (`{n, s}`) | diseases | dis (`{n, s}`) |
 | counters | ctr | characterSheetId | csid |
+| sheetBonuses | sb | | |
 | player | pl | | |
 
 Settings: `et`=enableTgtt, `tcw`=thelemar_carryWeight, `tj`=thelemar_jumping, `tlb`=thelemar_linguisticsBonus, `tcr`=thelemar_criticalRolls, `exr`=exhaustionRules (default `"thelemar"`; the four `thelemar_*` default `true`).
 
 **New fields need a `serialize()` key and a `deserialize()` default** — the store round-trips every character through the serializer, so a field without one is dropped.
 
-Re-import: `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`; a nonzero incoming `bonuses.initiative` (mapped from the sheet's `customModifiers.initiative`, the only initiative the export carries) replaces the old one.
+Re-import: `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`; `sheetBonuses` comes from the incoming sheet (legacy: if the old character had no `sheetBonuses` and the sheet's initiative is nonzero, the old `bonuses.initiative` is dropped).
+
+Import derive: the page calls `pDeriveSheetValues(json)` (`js/partytracker/partytracker-cs-derive.js`), which lazily imports `charactersheet-state.js`, loads the export into a detached `CharacterSheetState` (exhaustion/conditions cleared) and reads its getters (AC, max HP, speeds, initiative, skills, saves, passives). `mapCharacterSheetData(json, {derived, settings})` takes AC/HP/speeds verbatim and stores the rest as deltas over PT maths in `sheetBonuses`. `derived = null` (load failed, console.warn) → static estimate: `_computeAc` mirrors the sheet's `getAc` (armor + capped Dex + shield + itemBonus + bonuses, or best AC formula), `customModifiers.initiative` → `sheetBonuses.initiative`. Sheet skill keys are normalised to camelCase; unknown ones dropped.
 
 ## Calculation Formulas
 
@@ -80,12 +84,12 @@ All in `PartyTrackerEngine`; views and the roster call it. Change maths there, w
 getTotalLevel         = sum(classes[].level) || 1
 getProficiencyBonus   = overrides.proficiencyBonus ?? floor((level - 1) / 4) + 2
 getAbilityMod(ab)     = floor((score - 10) / 2)          // missing score = 10
-getSkillBonus(skill)  = overrides.skillBonuses[skill] ?? (mod + profLevel × PB)
+getSkillBonus(skill)  = overrides.skillBonuses[skill] ?? (mod + profLevel × PB
                         + linguistics bonus (TGTT + thelemar_linguisticsBonus: +1 per non-Common language)
-                        + bonuses.skills[skill]
-getSaveBonus(ab)      = overrides.saveBonuses[ab] ?? (mod + (prof ? PB : 0) + bonuses.saves[ab])
-getPassiveScore(sk)   = 10 + getSkillBonus(sk) + bonuses.passives[sk]
-getInitiativeBonus    = DEX mod + bonuses.initiative   // the ONLY initiative formula: table, drawer, glance, roster
+                        + sheetBonuses.skills[skill] + bonuses.skills[skill])
+getSaveBonus(ab)      = overrides.saveBonuses[ab] ?? (mod + (prof ? PB : 0) + sheetBonuses.saves[ab] + bonuses.saves[ab])
+getPassiveScore(sk)   = 10 + getSkillBonus(sk) + sheetBonuses.passives[sk] + bonuses.passives[sk]
+getInitiativeBonus    = DEX mod + sheetBonuses.initiative + bonuses.initiative   // the ONLY initiative formula: table, drawer, glance, roster
 ```
 
 Skill and save bonuses EXCLUDE exhaustion — it applies to the roll (`getRollOdds`).

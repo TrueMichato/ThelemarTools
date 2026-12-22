@@ -1,5 +1,6 @@
+import {readFileSync} from "node:fs";
 import {expect, test} from "@playwright/test";
-import {dropFile, focusKey, getChars, openTracker, row, sheetExport, watchErrors} from "../utils/partyTracker";
+import {dropFile, flush, focusKey, getChars, openTracker, ROSTER_KEY, row, sheetExport, watchErrors} from "../utils/partyTracker";
 
 /*
  * Party Tracker page (partytracker.html), core table flows: adding a character, HP editing (focus stays put),
@@ -148,6 +149,37 @@ test.describe("Party Tracker page: core table", () => {
 		await page.locator("#pt-set-import-file").setInputFiles(file("brew.json", JSON.stringify({_meta: {sources: []}, monster: []})));
 		await expect(page.locator("#pt-toasts")).toContainText("brew.json isn't a Character Sheet export");
 		await expect(page.locator("tr.row")).toHaveCount(1);
+
+		expect(errs).toEqual([]);
+	});
+
+	test("real Character Sheet exports import with the sheet's own AC, speeds and skill totals", async ({page}) => {
+		const errs = watchErrors(page);
+		const warnings: string[] = [];
+		page.on("console", m => { if (m.type() === "warning" && /Party Tracker/.test(m.text())) warnings.push(m.text()); });
+		await openTracker(page);
+		const fixture = (name: string) => ({name, mimeType: "application/json", buffer: readFileSync(`test/jest/charactersheet/fixtures/${name}`)});
+
+		await page.locator("#pt-settings-btn").click();
+		await page.locator("#pt-set-import-file").setInputFiles(fixture("D_kaios_Petri_2_v2.json"));
+		await expect(page.locator("#pt-toasts")).toContainText("Added");
+		await page.locator("#pt-set-import-file").setInputFiles(fixture("lorian-tempest-cleric.json"));
+		await expect(page.locator("tr.row")).toHaveCount(2);
+
+		const chars = await getChars(page);
+		const petri = chars.find(c => /Petri/i.test(c.name));
+		const lorian = chars.find(c => /Lorian/i.test(c.name));
+		// Studded leather (12) + Dex 20: the importer used to give every character AC 10.
+		expect(petri.ac).toBe(17);
+		expect(lorian.ac).toBe(12);
+		// Only the Character Sheet's own maths gives these (climb from a feature, skill extras from feats/items).
+		expect(lorian.speed.climb).toBe(30);
+		expect(lorian.sheetBonuses.skills).toMatchObject({athletics: 4, arcana: 5, religion: 5});
+		expect(warnings).toEqual([]);
+
+		await flush(page);
+		const roster = await page.evaluate(k => JSON.parse(localStorage.getItem(k) || "null"), ROSTER_KEY);
+		expect(roster.characters.find(c => /Petri/i.test(c.name)).ac).toBe(17);
 
 		expect(errs).toEqual([]);
 	});

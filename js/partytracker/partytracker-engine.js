@@ -172,7 +172,8 @@ export function getSkillBonusRaw (char, skill) {
 
 /**
  * The displayed skill bonus: `overrides.skillBonuses[skill]` if set, otherwise the raw bonus, plus
- * the TGTT Linguistics bonus (when `thelemar_linguisticsBonus` is on) and `bonuses.skills[skill]`.
+ * the TGTT Linguistics bonus (when `thelemar_linguisticsBonus` is on), the imported Character Sheet's extra
+ * (`sheetBonuses.skills[skill]`) and the DM's flat `bonuses.skills[skill]`.
  * Exhaustion is deliberately NOT included — it applies to rolls (see `getRollOdds`), matching the
  * character sheet.
  */
@@ -182,16 +183,22 @@ export function getSkillBonus (char, settings, skill) {
 	if (!SKILL_TO_ABILITY[skill]) return 0;
 	let bonus = getSkillBonusRaw(char, skill);
 	if (skill === "linguistics" && isTgttOn(settings) && settings?.thelemar_linguisticsBonus) bonus += getLinguisticsBonus(char);
+	bonus += char?.sheetBonuses?.skills?.[skill] || 0;
 	bonus += char?.bonuses?.skills?.[skill] || 0;
 	return bonus;
 }
 
-/** The displayed saving throw bonus (override, else mod + PB if proficient, plus `bonuses.saves`). Excludes exhaustion. */
+/**
+ * The displayed saving throw bonus: the override, else mod + PB if proficient, plus `sheetBonuses.saves` and
+ * `bonuses.saves`. Excludes exhaustion.
+ */
 export function getSaveBonus (char, ability) {
 	const override = char?.overrides?.saveBonuses?.[ability];
 	if (override != null) return override;
 	const isProf = !!char?.saveProficiencies?.[ability];
-	return getAbilityMod(char, ability) + (isProf ? getProficiencyBonus(char) : 0) + (char?.bonuses?.saves?.[ability] || 0);
+	return getAbilityMod(char, ability) + (isProf ? getProficiencyBonus(char) : 0)
+		+ (char?.sheetBonuses?.saves?.[ability] || 0)
+		+ (char?.bonuses?.saves?.[ability] || 0);
 }
 
 /** The flat initiative bonus the drawer edits (`bonuses.initiative`); 0 when unset or not a number. */
@@ -200,17 +207,25 @@ export function getInitiativeFlatBonus (char) {
 	return Number.isFinite(flat) ? Math.round(flat) : 0;
 }
 
-/**
- * Total initiative bonus: Dex mod + `bonuses.initiative`. The single source for the table's Initiative column, the
- * drawer, the glance band's initiative order and the roster's `initiativeBonus`.
- */
-export function getInitiativeBonus (char) {
-	return getAbilityMod(char, "dex") + getInitiativeFlatBonus(char);
+/** The imported Character Sheet's initiative extra beyond Dex (`sheetBonuses.initiative`); 0 when unset. */
+export function getInitiativeSheetBonus (char) {
+	const n = Number(char?.sheetBonuses?.initiative);
+	return Number.isFinite(n) ? Math.round(n) : 0;
 }
 
-/** 10 + skill bonus + `bonuses.passives[skill]`. */
+/**
+ * Total initiative bonus: Dex mod + `sheetBonuses.initiative` + `bonuses.initiative`. The single source for the
+ * table's Initiative column, the drawer, the glance band's initiative order and the roster's `initiativeBonus`.
+ */
+export function getInitiativeBonus (char) {
+	return getAbilityMod(char, "dex") + getInitiativeSheetBonus(char) + getInitiativeFlatBonus(char);
+}
+
+/** 10 + skill bonus + `sheetBonuses.passives[skill]` + `bonuses.passives[skill]`. */
 export function getPassiveScore (char, settings, skill) {
-	return 10 + getSkillBonus(char, settings, skill) + (char?.bonuses?.passives?.[skill] || 0);
+	return 10 + getSkillBonus(char, settings, skill)
+		+ (char?.sheetBonuses?.passives?.[skill] || 0)
+		+ (char?.bonuses?.passives?.[skill] || 0);
 }
 
 /* ---------------------------------------------------------------------------------------------- */

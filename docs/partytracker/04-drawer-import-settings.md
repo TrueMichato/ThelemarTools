@@ -15,7 +15,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 | Section | Fields |
 |---|---|
-| **Summary** | HP (`current / max · +temp`) with the HP state, then AC, Prof, Init (Dex mod + initiative bonus), Speed, and CM DC (TGTT) |
+| **Summary** | HP (`current / max · +temp`) with the HP state, then AC, Prof, Init (Dex mod + imported sheet bonus + initiative bonus), Speed, and CM DC (TGTT) |
 | **Identity** | Name, Player, Race / species, and the classes: name, level 1–20 and, with TGTT, a source (PHB/TGTT). Up to 6 classes, with Add class and per-class × |
 | **Vitals** | Current, Max and Temp HP, AC, Exhaustion (0–the variant's max), Journey activities (1–4), Carried weight (with the capacity as a hint), the five speeds, and **Powerful Build** (capacity × 2) |
 | **Senses** | Darkvision, Blindsight, Tremorsense, Truesight (ft) |
@@ -24,7 +24,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 | **Skills** | Each click cycles not proficient → proficient → expertise. TGTT skills are tagged. |
 | **Languages & tools** | Comma-separated lists |
 | **Thelemar** (TGTT only) | The Combat Method DC with its formula, and combat tradition toggles (`PartyTrackerCharacterSerializer.COMBAT_TRADITIONS`) |
-| **Adjustments** (collapsed `<details>`) | Flat bonuses for initiative, saves, passives (Perception, Investigation, Insight) and skills. The summary counts how many are set. **Initiative bonus** (`bonuses.initiative`, −99 to 99; blank or 0 clears it) is added to the Dex modifier everywhere initiative is shown. |
+| **Adjustments** (collapsed `<details>`) | Flat bonuses for initiative, saves, passives (Perception, Investigation, Insight) and skills. The summary counts how many are set. **Initiative bonus** (`bonuses.initiative`, −99 to 99; blank or 0 clears it) is added to the Dex modifier (and any imported sheet bonus) everywhere initiative is shown. |
 | **Notes** | Free text |
 | **Remove from party** | Removes the character, with an Undo toast. Focus moves to the next row, or to the empty state. |
 
@@ -39,7 +39,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ## Character Sheet import (`partytracker-view-import.js`)
 
-`createImporter({store, table, toasts, confirmNameMatch})` returns `{importFile, importJson}`.
+`createImporter({store, table, toasts, confirmNameMatch, pDerive})` returns `{importFile, importJson}`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub.
 
 Imports can come from:
 
@@ -50,17 +50,27 @@ Imports can come from:
 The import goes through these steps:
 
 1. **Read and parse.** Files over 20 MB, empty files, non-JSON and non-Character-Sheet JSON each get a plain-language error toast (`IMPORT_ERRORS`), never a stack trace.
-2. **Match.** `store.findImportMatch(json)` looks for the same sheet:
+2. **Ask the Character Sheet.** `pDeriveSheetValues(json)` lazily imports `js/charactersheet/charactersheet-state.js`, loads a copy of the export into a detached `CharacterSheetState` (exhaustion and conditions cleared, since the Party Tracker tracks those itself) and reads the sheet's own totals: AC, max HP, the five speeds, initiative, every skill and save, and the three passives. If that fails, it logs `[Party Tracker] Couldn't read the export with the Character Sheet; using the static estimate.` and returns `null`; the import still goes ahead with the static estimate below.
+3. **Match.** `store.findImportMatch(json)` looks for the same sheet:
    - by `characterSheetId` first;
    - else by name, in which case the page asks with `confirm()` (OK replaces; Cancel adds as new).
-3. **Import.** `store.importCharacterSheet(json, {replaceNameMatch})` either:
+4. **Import.** `store.importCharacterSheet(json, {replaceNameMatch, derived})` either:
    - **adds** a character (toast "Added X"), or
    - **updates** the match in place (toast "Updated X", sub-line "Notes, bonuses and counters are kept", with Undo). The Party Tracker's own fields (id, counters, notes, bonuses, overrides, journey actions) are kept.
-4. **Show.** The row is shown, flashed and focused.
+5. **Show.** The row is shown, flashed and focused.
 
 The mapping itself is `PartyTrackerImporter.mapCharacterSheetData` (`js/dmscreen/partytracker/dmscreen-partytracker-import.js`). It keeps the sheet's `characterSheetId`, which is what makes a re-import update in place.
 
-**Initiative bonus.** The export has no computed initiative, so the importer maps only the sheet's custom initiative modifiers (`customModifiers.initiative`, clamped to ±99) into `bonuses.initiative`. With none, it leaves the bonus unset (0). Jack of All Trades, feature and item bonuses and active states are not in the export, so they are not imported. On re-import, a nonzero sheet value replaces the stored bonus. A zero value keeps the bonus you set by hand.
+**What comes from the Character Sheet.** An export stores inputs (armor, ability scores, feats, items, modifiers), not finished totals. So `mapCharacterSheetData(json, {derived, settings})` works in two ways:
+
+- **With `derived`** (the normal case on the page): AC, max HP and speeds are the sheet's numbers. For initiative, skills, saves and passives, whatever the sheet adds beyond the Party Tracker's own maths (ability mod + proficiency × PB, under the current Party Tracker settings) is stored as `sheetBonuses` (`{initiative, skills{}, saves{}, passives{}}`, serializer key `sb`). The engine adds `sheetBonuses` to its formulas, so the totals match the sheet: feat, item, feature and Jack of All Trades bonuses all come through.
+- **Without `derived`** (the sheet could not load): a static estimate. AC follows the sheet's rules (worn armor + Dex up to the armor's cap + shield + `itemBonus` + `bonuses`, or the best AC formula such as Unarmored Defense, or a Monk's 10 + Dex + Wis without a shield). Initiative takes `customModifiers.initiative` (±99) into `sheetBonuses.initiative`. Feature-derived skill and save bonuses are missed.
+
+Skill proficiency keys are normalised from the sheet's spelling (`sleightofhand`, `animal handling`, …) to the Party Tracker's camelCase keys; unknown keys (custom lore skills) are dropped.
+
+`sheetBonuses` is separate from the DM's own `bonuses` (the drawer's Adjustments), so the two never overwrite each other. Overrides still win over both. On **re-import**, `sheetBonuses` is replaced with the new sheet values and the DM's `bonuses` are kept. One migration: a character imported before `sheetBonuses` existed had its sheet initiative stored in `bonuses.initiative`; when such a character is re-imported with a nonzero sheet initiative, that old `bonuses.initiative` is dropped so it isn't counted twice.
+
+**Limits.** The sheet values are frozen at import: changing a Party Tracker setting later (the Linguistics bonus, a proficiency-bonus override) moves the totals without asking the sheet again. Active states saved in the export (Rage, Mage Armor, …) count as the sheet showed them. Re-import to refresh.
 
 ### Drop zone and the capture-phase gotcha
 

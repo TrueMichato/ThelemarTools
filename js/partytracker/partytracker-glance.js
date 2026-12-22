@@ -20,7 +20,7 @@ import {hpState, isHomebrewSkill, matrixSkills} from "./partytracker-view-column
 export const GLANCE_PASSIVES = Object.freeze([["Perception", "perception"], ["Investigation", "investigation"], ["Insight", "insight"]]);
 export const GLANCE_VOICES = Object.freeze([["Insight", "insight"], ["Persuasion", "persuasion"], ["Deception", "deception"]]);
 
-/** Initiative bonus (Dex mod + `bonuses.initiative`): the engine's `getInitiativeBonus`, shared with the table, drawer and roster. */
+/** Initiative bonus (Dex mod + `sheetBonuses.initiative` + `bonuses.initiative`): the engine's `getInitiativeBonus`, shared with the table, drawer and roster. */
 export const initiativeOf = getInitiativeBonus;
 
 export const liveOf = chars => (chars || []).filter(c => hpState(c) !== "dead");
