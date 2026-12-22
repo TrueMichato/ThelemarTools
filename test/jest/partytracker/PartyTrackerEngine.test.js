@@ -325,6 +325,50 @@ describe("getRollOdds applies exhaustion", () => {
 	});
 });
 
+describe("getRollOdds: raw ability checks and conditions", () => {
+	const c = mkChar();
+	const cond = (...names) => mkChar({conditions: names.map(name => ({name, source: "XPHB"}))});
+
+	test("an ability check rolls the bare modifier, without save proficiency", () => {
+		const odds = E.getRollOdds(c, STD_2024, {kind: "ability", key: "str", dc: 13});
+		expect(odds.bonus).toBe(3);
+		expect(odds.p).toBeCloseTo(E.pD20Success(13, 3), 10);
+		expect(E.getRollOdds(c, STD_2024, {kind: "save", key: "str", dc: 13}).bonus).toBe(6);
+	});
+
+	test("Stunned, Paralyzed, Petrified and Unconscious fail STR and DEX saves outright, not CON saves", () => {
+		for (const name of ["Stunned", "Paralyzed", "Petrified", "Unconscious"]) {
+			const odds = E.getRollOdds(cond(name), STD_2024, {kind: "save", key: "dex", dc: 2});
+			expect(odds.autoFail).toBe(name);
+			expect(odds.p).toBe(0);
+		}
+		const con = E.getRollOdds(cond("Stunned"), STD_2024, {kind: "save", key: "con", dc: 10});
+		expect(con.autoFail).toBeNull();
+		expect(con.p).toBeGreaterThan(0);
+	});
+
+	test("Poisoned and Frightened give disadvantage on checks; Restrained on DEX saves only", () => {
+		for (const name of ["Poisoned", "Frightened"]) {
+			const odds = E.getRollOdds(cond(name), STD_2024, {kind: "skill", key: "athletics", dc: 13});
+			expect(odds.mode).toBe("disadvantage");
+			expect(odds.disadvantage).toEqual([name]);
+			expect(E.getRollOdds(cond(name), STD_2024, {kind: "ability", key: "wis", dc: 13}).mode).toBe("disadvantage");
+			expect(E.getRollOdds(cond(name), STD_2024, {kind: "save", key: "wis", dc: 13}).mode).toBe("normal");
+		}
+		expect(E.getRollOdds(cond("Restrained"), STD_2024, {kind: "save", key: "dex", dc: 13}).disadvantage).toEqual(["Restrained"]);
+		expect(E.getRollOdds(cond("Restrained"), STD_2024, {kind: "save", key: "str", dc: 13}).mode).toBe("normal");
+	});
+
+	test("a condition's disadvantage cancels chosen advantage, and stacks with 2014 exhaustion as one cause list", () => {
+		const cancelled = E.getRollOdds(cond("Poisoned"), STD_2024, {kind: "skill", key: "athletics", dc: 13, mode: "advantage"});
+		expect(cancelled.mode).toBe("normal");
+		expect(cancelled.p).toBeCloseTo(E.pD20Success(13, 3), 10);
+		const both = E.getRollOdds({...cond("Poisoned"), exhaustionLevel: 1}, STD_2014, {kind: "skill", key: "athletics", dc: 13});
+		expect(both.disadvantage).toEqual(["Poisoned", "Exhaustion 1"]);
+		expect(both.mode).toBe("disadvantage");
+	});
+});
+
 describe("group check distribution", () => {
 	test("threshold is ceil(n / 2)", () => {
 		expect([1, 2, 3, 4, 5].map(E.getGroupCheckThreshold)).toEqual([1, 1, 2, 2, 3]);

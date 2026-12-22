@@ -18,6 +18,7 @@ import {createConditionsPopover} from "./partytracker/partytracker-view-popover.
 import {createTooltip} from "./partytracker/partytracker-view-tooltip.js";
 import {createHover} from "./partytracker/partytracker-view-hover.js";
 import {triageOrder} from "./partytracker/partytracker-view-columns.js";
+import {mountCheckbar} from "./partytracker/partytracker-view-checkbar.js";
 
 /** The page areas later phases fill. Each is a shell mount id plus a slot in the keyboard map. */
 export const AREAS = Object.freeze({
@@ -180,7 +181,7 @@ export function registerArea (name, mount) {
 	return api;
 }
 
-// ── Phase 5 plugs in here: registerArea(AREAS.checkbar, mountCheckbar)
+registerArea(AREAS.checkbar, mountCheckbar);
 // ── Phase 6 plugs in here: registerArea(AREAS.glance, mountGlance)
 // ── Phase 7 plugs in here: registerArea(AREAS.drawer, mountDrawer)
 
