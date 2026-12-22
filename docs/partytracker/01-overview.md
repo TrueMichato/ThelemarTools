@@ -68,7 +68,7 @@ The shell API:
 
 - **Lens:** `getLens()`, `setLens(id)`, `onLensChange(fn)` (returns an unsubscribe function).
 - **Header:** `setSummary({count, avgLevel, down})`.
-- **Settings and Tips:** `openSettings()`, `closeSettings({restoreFocus})`, `isSettingsOpen()`, `toggleHelp(show?)`.
+- **Settings and Tips:** `openSettings()`, `closeSettings({restoreFocus})`, `isSettingsOpen()`, `isHelpOpen()`, `toggleHelp(show?)`.
 - **Teardown:** `destroy()`.
 
 The shell has its own `keydown` listener (bubble phase). It handles Escape for the Settings overlay and the Tips, `?` to toggle the Tips, and the lens keys `1`–`5`. Clicking outside the Settings overlay closes it, without moving focus.

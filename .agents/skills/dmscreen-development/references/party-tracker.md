@@ -129,7 +129,7 @@ pPass = sum(dp[threshold..N]); pAllPass = dp[N]; pAllFail = dp[0]
 
 - StorageUtil `PARTY_TRACKER_STORAGE` = `{v: 1, settings, characters}` (compressed keys). Coalesced writes; `saveError` event on failure.
 - Events via `addChangeListener(fn)`: `load`, `add`, `update`, `remove`, `move`, `settings`, `import`, `undo`, `saveError`.
-- Undoable (stack of 50): delete, HP loss (damage / lowering current or temp), condition removal, re-import, DM Screen party import. **Healing is not undoable.**
+- Undoable (stack of 50): delete, damage, healing (undo also restores reset death saves), lowering current or temp HP via `setHp`, condition removal, re-import, DM Screen party import.
 - First run (empty storage): read-only `findLegacyParties` over the DM Screen save → none / one / chooser for several → `migrated` | `declined` (saves an empty party) | `empty`.
 
 ## Roster Contract (`partyRoster.v1`)

@@ -146,7 +146,7 @@ Views re-render on these events; there is no framework.
 |---|---|
 | Read | `getCharacters()`, `getCharacter(id)`, `getSettings()`, `getSaveableState()`, `isLoaded` (getter) |
 | Characters | `addCharacter(data, {index})` → id; `updateCharacter(id, patch \| fn)` (the id never changes); `removeCharacter(id)` ↶; `moveCharacter(id, toIndex)` |
-| HP | `setHp(id, {current, max, temp})` (↶ when it lowers current or temp HP); `applyDamage(id, n)` ↶ (temp HP first, stops at 0; damage at 0 HP adds a failed death save); `applyHealing(id, n)` (capped at max, and rising from 0 resets death saves); `setDeathSaves(id, {success, fail})` |
+| HP | `setHp(id, {current, max, temp})` (↶ when it lowers current or temp HP); `applyDamage(id, n)` ↶ (temp HP first, stops at 0; damage at 0 HP adds a failed death save); `applyHealing(id, n)` ↶ (capped at max, and rising from 0 resets death saves; undo restores them); `setDeathSaves(id, {success, fail})` |
 | Conditions | `addCondition(id, {name, source} \| name)` (no duplicates by name); `removeCondition(id, name)` ↶; `setExhaustion(id, level)` (clamped to the variant's maximum) |
 | Settings | `setSettings(patch)` (`enableTgtt`, `thelemar_*`, `exhaustionRules`, normalised) |
 | Import | `findImportMatch(json)`; `importCharacterSheet(json, {replaceNameMatch})` (↶ on update); `pGetLegacyParties()`; `importLegacyParty(candidate)` ↶ |
