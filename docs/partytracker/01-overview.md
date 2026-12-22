@@ -1,0 +1,152 @@
+# Overview & Page Anatomy
+
+← [Party Tracker docs](./README.md)
+
+## Who it's for
+
+The DM, during a session, with the party in front of them. The page is built to be operated, not read. A typical session goes:
+
+1. Open the page, which shows the party as one table.
+2. During combat, apply damage, add conditions and track death saves.
+3. When a skill check comes up, set a DC and see everyone's odds.
+4. Between scenes, flip the lens to see the columns that scene needs.
+
+Data entry happens rarely, in the edit drawer, or by dropping a Character Sheet export onto the page.
+
+## What the page publishes
+
+The page is the party's only editor. Whenever the party changes, `PartyTrackerStore` publishes it as the shared **`partyRoster.v1`** roster (see [Roster & store](./05-roster-and-store.md)). Other pages read the roster live:
+
+- **Encounter Workspace.** Uses it for "Add whole party" and "Refresh HP & AC" in the Add dialog's Party member tab, and for the difficulty badge's levels.
+- **DM Screen.** The read-only Party Tracker panel shows it, and the Initiative Tracker imports from it.
+- **Journey Tracker.** Will read it through `PartyRosterStore` in Phase 10. Today it reads the same key directly.
+
+Opening this page with a party is what makes those features work. An empty party clears the roster.
+
+## Boot order (`js/partytracker.js`)
+
+1. **Theme first.** `themeModel.apply(root, themeModel.getStored())` sets `data-pt-theme` on `#pt-root` before `root.hidden = false`, so the page never paints in the wrong theme.
+2. **Store.** `new PartyTrackerStore({chooseParty})`, with the migration chooser dialog as `chooseParty`. Loading (`pInit()`) happens last.
+3. **Shell.** `createShell({root, themeModel, themes: PT_THEMES, storage, actions})` builds the header, the mounts, the Settings overlay, the Tips and the empty state. `actions` connects Add character, Import file, Import from the DM Screen and the down pill.
+4. **Views.** These are created in order:
+   - toasts (`createToasts`);
+   - the table (`createTable`, with `hooks.onOpen`, `onConditions`, `onHideHover` and `isOpen`);
+   - the importer (`createImporter`);
+   - the conditions popover;
+   - the tooltip;
+   - the hover windows.
+5. **Areas.** `registerArea` runs for `checkbar`, `glance` and `drawer`.
+6. **Settings rows and drop zone.** `mountSettings(...)` adds the rules sections below the theme picker. `installDropZone(...)` adds page-wide drag and drop, and is blocked while a dialog is open.
+7. **Keyboard.** One `keydown` listener on `document` in the **capture** phase (see [the keyboard map](./07-themes-and-keyboard.md#keyboard)).
+8. **Fit.** `--pt-fit-top` is measured from `#pt-app`'s top, on load and on resize. With a party loaded, `#pt-app` fills the window below the site navbar, and the table body scrolls, so the glance band stays on screen.
+9. **Load.** `store.pInit()` loads the party. On a first-run migration a toast says "Brought N characters over from your DM Screen". A load failure shows an error toast.
+
+The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the `pInit` promise), `table`, `toasts`, `popover`, `hover` and `tooltip`. Tests and later phases use these.
+
+## Shell (`partytracker-shell.js`)
+
+`createShell` builds this structure inside `main#pt-app`:
+
+```
+header#pt-top      h1 "Party" · #pt-meta (count, avg level) · #pt-down (down pill)
+                   · #pt-lens (lens tabs 1–5) · #pt-help-btn · #pt-settings-btn · #pt-add-btn
+#pt-checkbar       check bar slot (hidden until mounted)
+#pt-stage
+  section#pt-board
+    #pt-table      the table (hidden when the party is empty)
+    #pt-glance     the glance band (hidden when the party is empty)
+    #pt-empty      the empty state
+  aside#pt-drawer  the edit drawer
+aside#pt-settings  Settings overlay (role="dialog"), body #pt-settings-body
+aside#pt-help      Tips
+#pt-toasts         toasts (aria-live="polite")
+```
+
+`MOUNTS` maps names to these ids: `checkbar`, `board`, `table`, `glance`, `empty`, `drawer`, `settings`, `settingsBody`, `help` and `toasts`. `shell.mounts[name]` is the element.
+
+The shell API:
+
+- **Lens:** `getLens()`, `setLens(id)`, `onLensChange(fn)` (returns an unsubscribe function).
+- **Header:** `setSummary({count, avgLevel, down})`.
+- **Settings and Tips:** `openSettings()`, `closeSettings({restoreFocus})`, `isSettingsOpen()`, `isHelpOpen()`, `toggleHelp(show?)`.
+- **Teardown:** `destroy()`.
+
+The shell has its own `keydown` listener (bubble phase). It handles Escape for the Settings overlay and the Tips, `?` to toggle the Tips, and the lens keys `1`–`5`. Clicking outside the Settings overlay closes it, without moving focus.
+
+### Header
+
+- **Summary.** `#pt-meta` reads "N characters · avg level X". The average leaves out characters without a class level. With no party it reads "No characters".
+- **Down pill.** "N down" (`.down-pill`) appears while anyone is at 0 HP. Clicking it scrolls to, flashes and focuses the first downed character in triage order (most failed death saves first).
+- **Lens bar.** Combat 1, Exploration 2, Social 3, Travel 4, Skills 5. Each tab carries `aria-pressed` and `aria-keyshortcuts`. The lens is saved to `localStorage["partyTracker.lens"]` (default `combat`) and mirrored as `data-pt-lens` on `#pt-root`. Changing lens dispatches a `pt:lens` CustomEvent on the root.
+- **Add character.** Adds "New character" and opens it in the drawer, with the name selected.
+
+### Empty state
+
+"No one at the table yet" has three actions:
+
+- Add character;
+- Import from Character Sheet (JSON), a file input;
+- Import from the DM Screen.
+
+The table and glance band are hidden while the party is empty, and `#pt-root` gets `.is-empty`.
+
+### Tips
+
+`#pt-help` is a short coach card (`HELP_TIPS`). It opens automatically on the first visit, until `localStorage["partyTracker.helpSeen"]` is set; closing it sets that key. `?` or the header's help button toggles it.
+
+### Settings overlay
+
+`#pt-settings` is a non-modal dialog that sits just below the header (`--pt-overlay-top`). It opens on the header button, with focus moving to its title. Closing it (Esc, ×, or a click outside) returns focus to whatever opened it. The theme picker is the first section. `partytracker-view-settings.js` mounts the rules sections after it (see [Settings](./04-drawer-import-settings.md#settings)).
+
+### First-run chooser (`partytracker-view-chooser.js`)
+
+`chooseParty({root, candidates, title?, intro?, declineLabel?})` is a modal dialog (`.dlg-scrim` › `#pt-chooser`, `aria-modal`) with a radio list of parties and their member names. Focus is trapped inside it.
+
+- Escape or "Start empty" resolves `null`.
+- "Use this party" resolves the picked candidate.
+
+The store calls it on first run when the DM Screen holds more than one party. The page reuses it, titled "Import which party?", for Import from the DM Screen. While a `.dlg-scrim` is in the DOM, the page keyboard handler and the drop zone stand down.
+
+## Areas: `registerArea(name, mount)`
+
+The check bar, glance band and drawer plug into the page in the same way.
+
+```js
+registerArea(AREAS.drawer, (ctx) => {
+	// ctx = {root, store, engine, shell, table, toasts, popover, hover, tooltip, mount}
+	return {open(id, opts), isOpen(id), handleEscape(evt), handleKey(evt), destroy()}; // all optional
+});
+```
+
+- `name` must be one of `AREAS`: `checkbar`, `glance` or `drawer`. Any other name throws.
+- `ctx.mount` is the area's shell mount (`#pt-checkbar`, `#pt-glance`, `#pt-drawer`).
+- Registering an area that already exists calls the old one's `destroy()` first.
+- `handleEscape` and `handleKey` return `true` when they handled the key. They join the page keyboard map in registration order: check bar, glance, drawer.
+- The table's `hooks.onOpen(id)` opens the drawer when the drawer area has `open`. Without it, it opens the HP editor instead.
+- Registering the drawer re-renders the table, so open rows get `.is-open`.
+
+## Toasts (`partytracker-view-toasts.js`)
+
+`toasts.show({msg, sub?, kind?, onUndo?})` returns a handle, and `toasts.dismiss(handle)` removes it.
+
+- At most three toasts show at once; the oldest goes first.
+- `kind: "error"` styles an error.
+- `onUndo` adds an Undo button.
+
+The table's `offerUndo()` keeps only the newest Undo toast up, and its Undo only reverts the action it names (it checks `store.peekUndo()` first). Ctrl/Cmd+Z calls `table.undo()`, which shows "Undone: …", or "Nothing to undo" when the stack is empty.
+
+A store `saveError` event shows "Couldn't save the party".
+
+## Rows, focus and morph
+
+Every view renders its area to markup and patches the live DOM with `morphHtml` (`partytracker-morph.js`).
+
+- **Matching.** Children are matched by `data-key`, else `data-fk`, else by position and tag.
+- **Focus.** Elements are reused, so the focused control, an input's caret and typed text, scroll positions and CSS transitions (HP bars, the HP ring) survive every store change.
+- **Inputs.** A focused input keeps what the user typed.
+- **Opting out.** `data-morph-keep` leaves an element's children alone.
+- **Number ticks.** `onText` is called for elements marked `data-tick`, which animates the HP numbers.
+
+Focus keys (`data-fk`) name every focusable control: `row:<id>`, `hp:<id>`, `hp-input:<id>`, `cond-add:<id>`, `ds:<id>:<kind>:<i>`, `open:<id>`, `sort:<col>`, and so on. After a change that re-renders, the view sets a pending focus key and focuses that control. If the control is gone, focus falls back to the row (`row:<id>`).
+
+`test/jest/partytracker/PartyTrackerTable.test.js` checks that `document.activeElement` survives store edits.

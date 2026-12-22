@@ -1,0 +1,312 @@
+// Party Tracker glance band (Phase 6): lens facts under the table, person-chips that light up their row, and the
+// Skills lens's coverage. Ported from the mockup of record (rem × 16 → px; the site root is 10px).
+// The band sits below the table inside .board. In fit mode the board fills the viewport, so the band takes its own
+// height (capped, and scrolling past the cap) and the table's .wrap shrinks and scrolls instead.
+
+@layer vetools {
+	#pt-root .board__glance {
+		flex: none;
+		max-height: 38vh;
+		overflow: hidden auto;
+		overscroll-behavior: contain;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	#pt-root .glance {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: stretch;
+		overflow: hidden;
+		border-top: 1px solid var(--pt-border-strong);
+	}
+
+	// Hairlines on every fact, pulled under the clip edge so wrapped rows never start with a stray divider. Every fact
+	// grows a little so one that wraps alone fills its row (its divider spans the band); --grow takes nearly all the slack.
+	#pt-root .gf {
+		display: grid;
+		align-content: start;
+		gap: 6px;
+		flex: 1 1 auto;
+		min-width: 0;
+		margin: -1px 0 0 -1px;
+		padding: 12px 20px 14px;
+		border-top: 1px solid var(--pt-border);
+		border-left: 1px solid var(--pt-border);
+	}
+
+	#pt-root .gf--grow {
+		flex-grow: 100;
+	}
+
+	#pt-root .gf__l {
+		font-size: var(--pt-f-xs);
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--pt-ink-2);
+		white-space: nowrap;
+	}
+
+	#pt-root .gf__v {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 10px;
+		font-size: var(--pt-f-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--pt-ink-2);
+	}
+
+	#pt-root .gf__big {
+		font-family: var(--pt-font-display);
+		font-size: var(--pt-f-lg);
+		font-weight: 700;
+		line-height: 1;
+		color: var(--pt-ink);
+
+		small {
+			margin-left: 3px;
+			font-family: var(--pt-font-ui);
+			font-size: var(--pt-f-xs);
+			font-weight: 600;
+			color: var(--pt-ink-2);
+		}
+	}
+
+	#pt-root .gf__muted {
+		color: var(--pt-ink-3);
+	}
+
+	// The missing-skill list flows as text, so each comma sits right after its skill.
+	#pt-root .gl-gaps {
+		display: inline;
+		line-height: 1.7;
+	}
+
+	#pt-root .gf__sep {
+		padding: 0 4px;
+		color: var(--pt-ink-3);
+	}
+
+	// The table's load label pushes itself to the row's end; in the band it follows the number.
+	#pt-root .glance .ld-lvl {
+		margin-left: 0;
+		padding-left: 0;
+	}
+
+	// ---------- Person-chip: a mini HP-state token and the short name ----------
+
+	#pt-root .gl-p {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 28px;
+		margin: -2px 0;
+		padding: 0 9px 0 3px;
+		border: 1px solid var(--pt-border);
+		border-radius: var(--pt-r-full);
+		background: color-mix(in srgb, var(--pt-ink) 4%, transparent);
+		font-family: var(--pt-font-ui);
+		font-size: var(--pt-f-sm);
+		font-weight: 600;
+		color: var(--pt-ink);
+		white-space: nowrap;
+		vertical-align: middle;
+		cursor: pointer;
+		transition: background-color var(--pt-dur) var(--pt-ease), border-color var(--pt-dur) var(--pt-ease);
+
+		&:hover,
+		&:focus-visible {
+			border-color: color-mix(in srgb, var(--pt-accent) 60%, transparent);
+			background: var(--pt-accent-tint);
+		}
+
+		&.is-down {
+			color: var(--pt-red);
+		}
+	}
+
+	#pt-root .gl-tok {
+		--sc: var(--pt-green);
+
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		background: color-mix(in srgb, var(--sc) 16%, var(--pt-surface));
+		box-shadow: inset 0 0 0 1.5px var(--sc);
+		font-family: var(--pt-font-display);
+		font-size: var(--pt-f-xs);
+		font-weight: 700;
+		line-height: 1;
+		letter-spacing: 0;
+		color: var(--pt-ink);
+
+		&.s-bloodied {
+			--sc: var(--pt-gold);
+		}
+
+		&.s-critical,
+		&.s-down,
+		&.s-dead {
+			--sc: var(--pt-red);
+		}
+
+		&.s-stable {
+			--sc: var(--pt-ink-3);
+		}
+	}
+
+	#pt-root .gl-item {
+		white-space: nowrap;
+	}
+
+	// ---------- Combat: initiative order ----------
+
+	#pt-root .gl-init {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+
+		li {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+
+		li + li::before {
+			content: "";
+			align-self: center;
+			width: 10px;
+			height: 1px;
+			margin-right: 2px;
+			background: var(--pt-border-strong);
+		}
+	}
+
+	#pt-root .gl-ord {
+		font-size: var(--pt-f-xs);
+		font-weight: 600;
+		color: var(--pt-accent-text);
+	}
+
+	// ---------- Exploration / Social: best-of ranks ----------
+
+	#pt-root .gl-rank {
+		display: grid;
+		grid-template-columns: auto auto auto 1fr;
+		align-items: center;
+		gap: 6px 12px;
+		margin: 0;
+		font-size: var(--pt-f-sm);
+
+		dt {
+			grid-column: 1;
+			font-size: var(--pt-f-xs);
+			font-weight: 600;
+			color: var(--pt-ink-2);
+		}
+
+		dd {
+			margin: 0;
+			font-variant-numeric: tabular-nums;
+		}
+
+		dd.n {
+			text-align: right;
+			font-weight: 600;
+			color: var(--pt-ink);
+		}
+
+		dd.lo {
+			padding-left: 4px;
+			font-size: var(--pt-f-xs);
+			white-space: nowrap;
+			color: var(--pt-ink-3);
+
+			.pt-num {
+				font-weight: 600;
+				color: var(--pt-ink-2);
+			}
+		}
+	}
+
+	#pt-root .gl-lang {
+		white-space: nowrap;
+		color: var(--pt-ink);
+
+		i {
+			margin-left: 3px;
+			font-size: var(--pt-f-xs);
+			font-style: normal;
+			color: var(--pt-ink-3);
+		}
+	}
+
+	// ---------- Travel: who carries the party's load ----------
+
+	#pt-root .ld-stack {
+		display: flex;
+		gap: 1px;
+		width: 220px;
+		max-width: 100%;
+		height: 8px;
+		border-radius: var(--pt-r-full);
+		background: var(--a-ring-track);
+		overflow: hidden;
+
+		span {
+			display: block;
+			height: 100%;
+			background: color-mix(in srgb, var(--pt-ink) 42%, transparent);
+		}
+
+		span.lv-warn {
+			background: var(--pt-gold);
+		}
+
+		span.lv-danger {
+			background: var(--pt-red);
+		}
+	}
+
+	// ---------- Skills: the skills nobody is trained in ----------
+
+	#pt-root .gl-sk {
+		padding: 0 2px;
+		border: 0;
+		border-radius: var(--pt-r-sm);
+		background: transparent;
+		font: inherit;
+		color: var(--pt-ink);
+		text-decoration: underline dotted color-mix(in srgb, var(--pt-ink) 45%, transparent);
+		text-underline-offset: 3px;
+		cursor: pointer;
+
+		&:hover,
+		&:focus-visible {
+			color: var(--pt-accent-text);
+			text-decoration-color: currentcolor;
+		}
+	}
+
+	#pt-root .glance.lens-in .gf {
+		animation: pt-lensin 280ms var(--a-out) both;
+	}
+
+	@media (forced-colors: active) {
+		#pt-root .gl-p,
+		#pt-root .gl-tok {
+			forced-color-adjust: auto;
+			border: 1px solid CanvasText;
+		}
+	}
+}

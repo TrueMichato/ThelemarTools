@@ -71,8 +71,8 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 ## Party
 
 - Roster read only in `journeytracker-party.js`: raw localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback. `settings.enableTgtt` unlocks TGTT skills.
-- **Only `partytracker.html` writes the roster.** Its `PartyTrackerStore` (`js/partytracker/partytracker-store.js`) publishes through `PartyRosterStore` (`partytracker-roster.js`, the same transport) whenever it has a party. The DM Screen panel only fires `partyTrackerUpdate`, which has no listener. Without a roster the page uses a manual party (4 placeholder heroes on first use).
-- The Party Tracker link is `PARTY_TRACKER_HREF` (`dmscreen.html` until a `partytracker.html` exists).
+- **Only `partytracker.html` writes the roster.** Its `PartyTrackerStore` (`js/partytracker/partytracker-store.js`) publishes through `PartyRosterStore` (`partytracker-roster.js`, the same transport) whenever it has a party, and clears it when the party is empty. The DM Screen panel only reads it (and fires `partyTrackerUpdate`, which has no listener). Without a roster the page uses a manual party (4 placeholder heroes on first use). Contract and other readers (DM Screen panel, Encounter Workspace): `docs/partytracker/05-roster-and-store.md`.
+- The Party Tracker link is `PARTY_TRACKER_HREF`, still `dmscreen.html`. **Planned (Phase 10):** point it at `partytracker.html` and switch `createPartyAdapter` to `PartyRosterStore`.
 
 ## UI Conventions
 

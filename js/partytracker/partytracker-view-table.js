@@ -556,7 +556,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		if (r.temp != null) store.setHp(id, {temp: r.temp});
 		else if (r.delta < 0) {
 			if (store.applyDamage(id, -r.delta)) offerUndo();
-		} else store.applyHealing(id, r.delta);
+		} else if (store.applyHealing(id, r.delta)) offerUndo();
 		if (pendingFocus) render();
 		if (wasUp && isDowned(byId(id))) flash(id);
 	};
@@ -747,7 +747,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const n = Math.round(Number(form.querySelector("input")?.value));
 		if (!(n >= 1)) { form.querySelector("input")?.focus(); return; }
 		pendingFocus = `hp:${id}`;
-		store.applyHealing(id, n);
+		if (store.applyHealing(id, n)) offerUndo();
 		if (pendingFocus) render();
 		flash(id);
 	};

@@ -1,6 +1,8 @@
 # DM Screen Architecture Reference
 
-Compressed reference for the Party Tracker module structure, class hierarchy, and data flow.
+Compressed reference for the DM Screen panel structure, class hierarchy, and data flow, with the read-only Party Tracker panel as the worked example.
+
+> **The Party Tracker is no longer edited on the DM Screen.** It is the standalone `partytracker.html` page — see [party-tracker.md](./party-tracker.md), `docs/partytracker/` and `.github/instructions/partytracker.instructions.md`. The DM Screen panel only shows the shared `partyRoster.v1` roster.
 
 > **The Journey Tracker is no longer a DM Screen panel.** It is the standalone `journeytracker.html` page — see [journey-tracker.md](./journey-tracker.md) and `docs/journeytracker/`. The old panel type is now a signpost card (below).
 
@@ -18,34 +20,32 @@ Panel apps extend `DmScreenPanelAppBase` which provides:
 - `getState()` → return saveable state object
 - `onBoardEvent({type})` → receive board-level events
 
+Optional `onDestroy()` (not on the base class; called only if the app defines it) → release subscriptions/listeners. `js/dmscreen/dmscreen-panel.js` calls it when the panel is destroyed **and** when one of its tabs is closed.
+
+Test fixtures: only **tabbed** panels may carry `r` in a seeded DM Screen save; an `r` on a plain panel crashes `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`) and the failed load wipes the board.
+
 ## Class Hierarchy
 
 ```
 DmScreenPanelAppBase
-├── PartyTracker                    (js/dmscreen/partytracker/dmscreen-partytracker.js)
-│   └── PartyTrackerRoot            (private, same file)
-│       ├── PartyTrackerCharacter[]  (dmscreen-partytracker-character.js)
-│       └── PartyTrackerDcCalc       (dmscreen-partytracker-dccalc.js)
+├── PartyTracker                    (js/dmscreen/partytracker/dmscreen-partytracker.js — read-only roster view;
+│                                    view model/HTML in dmscreen-partytracker-view.js)
 │
 └── JourneyTrackerSignpost          (js/dmscreen/dmscreen-journeytracker-signpost.js — retired JT panel)
 ```
 
 ## Party Tracker State
 
+The panel saves nothing of its own. `getState()` returns the legacy `{settings, characters}` it was loaded with, unchanged, so the page's first-run migration (`js/partytracker/partytracker-migrate.js`) can read it:
+
 ```javascript
-getSaveableState() → {
-  settings: { et, tcw, tj, tlb, tcr, exr },    // compressed setting keys
-  characters: [                                  // array of compressed characters
-    { id, n, r, cl, ab, sv, sp, tp, lng, ac, spd, sns, ct, exh, cw, ov, bon, ja, nt, cnd, dis, ctr }
-  ]
+{
+  settings: { et, tcw, tj, tlb, tcr, exr },     // compressed setting keys
+  characters: [ { id, n, r, cl, ab, … } ]        // PartyTrackerCharacterSerializer format
 }
 ```
 
-Full settings:
-```javascript
-{ enableTgtt, thelemar_carryWeight, thelemar_jumping,
-  thelemar_linguisticsBonus, thelemar_criticalRolls, exhaustionRules }
-```
+The page stores its own party under StorageUtil `PARTY_TRACKER_STORAGE` in the same compressed format; key list in [party-tracker.md](./party-tracker.md#serialization-keys).
 
 ## Journey Tracker State
 
@@ -54,16 +54,16 @@ Not stored on the DM Screen any more. Old boards keep their type-23 panel state 
 ## Data Flow
 
 ```
-[Party Tracker]
-  User edits field → PartyTrackerCharacter._data updated
-    → _doUpdate() → PartyTrackerRoot.onUpdate callback
-      → board.doSaveStateDebounced()
-      → board.fireBoardEvent({type: "partyTrackerUpdate"})   (no listener today)
+[Party Tracker panel — read-only]
+  PartyRosterStore.subscribe(envelope)
+    → PartyTracker._onRosterChange → re-render
+      → board.fireBoardEvent({type: "partyTrackerUpdate", payload: {roster}})   (once per change per board; no listener today)
+  getState() → the legacy saved state, unchanged (read by the page's first-launch migration)
 ```
 
 ## DOM Toolkit
 
-The Party Tracker uses the 5etools vanilla DOM toolkit:
+DM Screen panels use the 5etools vanilla DOM toolkit:
 - `ee\`<div>...\`` — tagged template for element creation
 - `.appendTo(parent)` — append to parent
 - `.empty()` — clear children
@@ -78,13 +78,7 @@ The Party Tracker uses the 5etools vanilla DOM toolkit:
 
 ## Rendering Pattern
 
-The Party Tracker follows this pattern:
-1. `render(eleParent)` — builds full DOM tree, appends to parent
-2. Section-level re-render: clear section → rebuild → append
-3. `_refreshAll()` — full re-render of entire panel
-4. `_renderSummaryRow()` / `_renderExpandedForm()` — Per-character toggle
-
-No reactive binding — all UI updates are imperative.
+The read-only Party Tracker panel builds its HTML in a pure module (`dmscreen-partytracker-view.js`: `getRosterPanelModel(envelope, {legacyCount})` → `getRosterPanelHtml(model)`) and replaces the panel body on each roster change. Other panels follow the same imperative pattern: clear a section → rebuild → append. No reactive binding — all UI updates are imperative.
 
 ## Event System
 
@@ -92,13 +86,13 @@ Only one board event exists currently:
 
 ```javascript
 board.fireBoardEvent({type: "partyTrackerUpdate"})
-// Fired by: Party Tracker on any character/settings change
+// Fired by: the read-only Party Tracker panel on each roster change, payload {roster}
 // Consumed by: nothing today (the retired Journey Tracker panel used to sync from it).
-// The Journey Tracker page reads the shared `partyRoster.v1` roster instead
-// (docs/journeytracker/03-party-integration.md); the Party Tracker does not write it yet.
+// The shared `partyRoster.v1` roster (written only by partytracker.html's PartyTrackerStore) is read by
+// the DM Screen panel, the Encounter Workspace and the Journey Tracker page — see docs/partytracker/05-roster-and-store.md.
 ```
 
 Access party data from other panels:
 ```javascript
-DmScreenUtil.getPartyTrackerCharacters({board}) → character data array
+DmScreenUtil.getPartyTrackerCharacters({board}) → roster characters; legacy panel characters only when there is no roster
 ```

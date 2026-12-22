@@ -1,31 +1,50 @@
 # Party Tracker Reference
 
-Compressed reference for `PartyTrackerCharacter`, `PartyTrackerCharacterSerializer`, and `PartyTrackerDcCalc`.
+Compressed reference for the Party Tracker: the standalone page `partytracker.html`, its data shape, engine, store and the `partyRoster.v1` roster contract, plus the read-only DM Screen panel. Full docs: `docs/partytracker/` (page) and `docs/dmscreen/01-party-tracker.md` (panel). Page rules: `.github/instructions/partytracker.instructions.md`.
+
+## Where things live
+
+| Layer | File | Notes |
+|---|---|---|
+| Page entry | `js/partytracker.js` | Theme first, store `pInit()`, shell, views; `AREAS` + `registerArea(name, mount)`; the capture-phase keydown map |
+| Engine | `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` — pure, no DOM. Every rule below |
+| Store | `js/partytracker/partytracker-store.js` | `PartyTrackerStore` — the single writer: persistence, undo, change events, debounced roster publish, first-run migration |
+| Roster | `js/partytracker/partytracker-roster.js` | `PartyRosterStore` — the `partyRoster.v1` contract |
+| Migration | `js/partytracker/partytracker-migrate.js` | `findLegacyParties` — read-only walk of the DM Screen save |
+| Views | `js/partytracker/partytracker-view-*.js` | table, columns, checkbar, glance, drawer, import, settings, hover, popover, tooltip, toasts, chooser |
+| Helpers | `partytracker-shell.js`, `-morph.js`, `-dom.js`, `-glance.js`, `-skill-info.js`, `-theme-model.js` | Shell/mounts, `morphHtml` keyed by `data-fk`, glance facts, skill hover text, themes |
+| Serializer | `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` — reused by the store |
+| Importer | `js/dmscreen/partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter` — Character Sheet JSON → character; reused by the store |
+| DM Screen panel | `js/dmscreen/partytracker/dmscreen-partytracker.js` + `-view.js` | Read-only roster view (below) |
+| Styles | `scss/partytracker.scss` + `scss/includes/partytracker-*.scss` → `css/partytracker.css` | Page. The panel keeps `scss/includes/dmscreen-party-tracker.scss` (`.dm-party__*`) |
+| Tests | `test/jest/partytracker/`; `test/e2e/specs/party-tracker-shell.spec.ts`, `partytracker*.spec.ts` | `npm run test:unit -- test/jest/partytracker/` |
 
 ## Character Data Shape
 
+The store keeps characters as `PartyTrackerCharacterSerializer.deserialize()` produces them:
+
 ```javascript
 {
-  id, name, race: string,
+  id, name, race, player: string,
   classes: [{ name, level (1-20), source }],
-  abilities: { str, dex, con, int, wis, cha },     // default 10
+  abilities: { str, dex, con, int, wis, cha },       // default 10
   saveProficiencies: { str..cha: boolean },
-  skillProficiencies: { [skill]: 0|1|2 },           // 0=none, 1=prof, 2=expertise
-  toolProficiencies: string[],
-  languages: string[],
-  ac: number,                                        // default 10
-  speed: { walk, fly, swim, climb, burrow },         // default walk=30
-  senses: { darkvision, blindsight, tremorsense, truesight }, // default 0
-  combatTraditions: string[],                        // TGTT tradition codes
-  exhaustionLevel: number,
-  currentWeight: number,
-  journeyActions: number,                            // 1-4, activity slots
-  overrides: { proficiencyBonus, skillBonuses, saveBonuses, carryCapacity, combatMethodDc },
-  bonuses: { skills, saves, passives },
+  skillProficiencies: { [skill]: 0|1|2 },             // all 25 keys; 2 = expertise
+  toolProficiencies: string[], languages: string[],
+  ac: number,                                          // default 10
+  hp: { current, max, temp },                          // max 0 = HP not tracked
+  deathSaves: { success, fail },                       // 0-3 each
+  speed: { walk, fly, swim, climb, burrow },           // walk 30, others 0
+  senses: { darkvision, blindsight, tremorsense, truesight },
+  combatTraditions: string[],                          // TGTT codes
+  exhaustionLevel, currentWeight: number, powerfulBuild: boolean,
+  journeyActions: number,                              // 1-4
+  overrides: { proficiencyBonus, skillBonuses, saveBonuses, carryCapacity, combatMethodDc },  // null = calculate
+  bonuses: { skills, saves, passives },                // flat extras
   notes: string,
-  conditions: [{ name, source }],
-  diseases: [{ name, source }],
-  counters: [{ name, current, max }]
+  conditions: [{ name, source }], diseases: [{ name, source }],
+  counters: [{ name, current, max }],
+  characterSheetId: string|null,
 }
 ```
 
@@ -35,140 +54,103 @@ Compressed reference for `PartyTrackerCharacter`, `PartyTrackerCharacterSerializ
 |------|-------|------|-------|
 | name | n | abilities | ab |
 | race | r | saveProficiencies | sv |
-| classes | cl | skillProficiencies | sp |
+| classes | cl (`{n, l, s}`) | skillProficiencies | sp |
 | toolProficiencies | tp | languages | lng |
 | speed | spd | senses | sns |
 | combatTraditions | ct | exhaustionLevel | exh |
-| currentWeight | cw | overrides | ov |
-| bonuses | bon | journeyActions | ja |
-| notes | nt | conditions | cnd |
-| diseases | dis | counters | ctr |
-| characterSheetId | csid | | |
+| currentWeight | cw | powerfulBuild | pb |
+| overrides | ov | bonuses | bon |
+| journeyActions | ja | notes | nt |
+| hp | hp (`{c, m, t}`) | deathSaves | ds (`{s, f}`) |
+| conditions | cnd (`{n, s}`) | diseases | dis (`{n, s}`) |
+| counters | ctr | characterSheetId | csid |
+| player | pl | | |
 
-`csid` = the Character Sheet export's `id` (default `null`, omitted when null). `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`.
+Settings: `et`=enableTgtt, `tcw`=thelemar_carryWeight, `tj`=thelemar_jumping, `tlb`=thelemar_linguisticsBonus, `tcr`=thelemar_criticalRolls, `exr`=exhaustionRules (default `"thelemar"`; the four `thelemar_*` default `true`).
 
-Settings: `et`=enableTgtt, `tcw`=carryWeight, `tj`=jumping, `tlb`=linguisticsBonus, `tcr`=criticalRolls, `exr`=exhaustionRules
+**New fields need a `serialize()` key and a `deserialize()` default** — the store round-trips every character through the serializer, so a field without one is dropped.
+
+Re-import: `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`.
 
 ## Calculation Formulas
 
-All formulas live in the pure engine `js/partytracker/partytracker-engine.js` (`PartyTrackerEngine`; ES module + `globalThis`, no DOM). `PartyTrackerCharacter.getX()` wraps `PartyTrackerEngine.getX(data, settings, ...)`; `PartyTrackerDcCalc` and `_updateSummary()` call the engine directly. Add or change maths there, with a test in `test/jest/partytracker/` (`npm run test:unit -- test/jest/partytracker/`).
-
-### Core
+All in `PartyTrackerEngine`; views and the roster call it. Change maths there, with a test in `test/jest/partytracker/`. Full tables: `docs/partytracker/06-engine.md`.
 
 ```
-getTotalLevel()      = sum(classes[].level) || 1
-getProficiencyBonus() = override ?? floor((totalLevel - 1) / 4) + 2
-getAbilityMod(ab)    = floor((abilities[ab] - 10) / 2)
+getTotalLevel         = sum(classes[].level) || 1
+getProficiencyBonus   = overrides.proficiencyBonus ?? floor((level - 1) / 4) + 2
+getAbilityMod(ab)     = floor((score - 10) / 2)          // missing score = 10
+getSkillBonus(skill)  = overrides.skillBonuses[skill] ?? (mod + profLevel × PB)
+                        + linguistics bonus (TGTT + thelemar_linguisticsBonus: +1 per non-Common language)
+                        + bonuses.skills[skill]
+getSaveBonus(ab)      = overrides.saveBonuses[ab] ?? (mod + (prof ? PB : 0) + bonuses.saves[ab])
+getPassiveScore(sk)   = 10 + getSkillBonus(sk) + bonuses.passives[sk]
 ```
 
-### Skill Bonus
+Skill and save bonuses EXCLUDE exhaustion — it applies to the roll (`getRollOdds`).
 
-```
-getSkillBonus(skill):
-  override → return
-  base = abilityMod + (profLevel × profBonus)
-  if linguistics + TGTT: += linguisticsBonus  (count of non-"common" languages)
-  += bonuses.skills[skill]
-```
-
-Skill and save bonuses EXCLUDE exhaustion (it applies to the roll — `getRollOdds`).
-
-### Save Bonus
-
-```
-getSaveBonus(ab):
-  override → return
-  base = abilityMod + (hasProficiency ? profBonus : 0)
-  += bonuses.saves[ab]
-```
-
-### Passive
-
-```
-getPassiveScore(skill) = 10 + getSkillBonus(skill) + bonuses.passives[skill]
-```
-
-### Carry Capacity
-
-```
-Standard:   STR × 15
-TGTT:       getPassiveScore("might") × 10
-Override:   overrides.carryCapacity
-Powerful Build doubles Standard/TGTT.
-Load: getLoadInfo() → {weight, capacity, pct, level}; level "warn" > 75%, "danger" > 100%
-```
-
-### Jump Distances
-
-```
-Standard:
-  longRunning  = STR score       longStanding  = floor(STR / 2)
-  highRunning  = 3 + strMod      highStanding  = floor((3 + strMod) / 2)
-
-TGTT:
-  ath = getSkillBonusRaw("athletics")
-  longRunning  = 8 + ath         longStanding  = floor((8 + ath) / 2)
-  highRunning  = floor(2 + ath×0.5)  highStanding = floor((2 + ath×0.5) / 2)
-```
-
-### TGTT-Only
-
-```
-getCombatMethodDc() = 8 + profBonus + max(strMod, dexMod) + exhaustionDcPenalty
-getStaminaMax()     = 2 × profBonus
-```
+- **Carry**: `overrides.carryCapacity`, else TGTT (`thelemar_carryWeight`) passive Might × 10, else STR × 15; Powerful Build doubles either. Load level `"warn"` > 75%, `"danger"` > 100% (strictly greater, on the rounded pct).
+- **Jump** (standing = floor(running / 2)): 5e long = STR score, high = 3 + STR mod; TGTT (`thelemar_jumping`, raw Athletics A) long = 8 + A, high = floor(2 + A × 0.5).
+- **TGTT**: `getCombatMethodDc` = `overrides.combatMethodDc` ?? 8 + PB + max(STR, DEX mod) + exhaustion DC penalty (null with TGTT off); `getStaminaMax` = 2 × PB.
+- **Speed** `getSpeedInfo` → `{base, effective, isStopped, reasons}`: 2024 flat −5 ft × level → multipliers (2014 exhaustion 2+ halves, TGTT Slowed halves) → stops (2014 exhaustion 5+ or death, a speed-0 condition, 0 HP while HP is tracked). Speed-0 conditions follow the condition's own source ruleset; Stunned stops movement under 2014/TGTT, not 2024.
 
 ## Exhaustion Rules
 
-| Rule Set | Max | Death | D20 Penalty | DC Penalty | Speed |
-|----------|-----|-------|-------------|-----------|-------|
-| thelemar | 10 | > 10 | −level | −level | unaffected |
-| 2024 | 6 | at 6 | −2×level | none | −5×level ft |
-| standard (2014) | 6 | at 6 | none — disadvantage on checks (1+), attacks & saves (3+) | none | ×½ (2+), 0 (5+); HP max ½ (4+) |
+| Rule set | Max | Death | d20 | DC | Speed |
+|---|---|---|---|---|---|
+| `thelemar` (default) | 10 | > 10 | −level | −level | unaffected |
+| `2024` | 6 | at 6 | −2×level | none | −5 ft × level |
+| `standard` (2014) | 6 | at 6 | none — disadvantage on checks (1+), attacks & saves (3+) | none | ×½ (2+), 0 (5+); HP max ½ (4+) |
 
-`getExhaustionEffects(level, variant)` returns all of this. `getSpeedInfo()` applies flat 2024 penalty → multipliers (2014 halving, TGTT Slowed) → stops (2014 exh 5+, speed-0 conditions, 0 HP).
-
-## DC Calculator
-
-### Probability (Standard)
+## d20 Odds & Group Checks
 
 ```
-pD20Success(dc, bonus, {mode, kind, tgttCrits})
-normal:  target = DC - bonus → clamp((21 - target) / 20, 0, 1)
-         NO 5%/95% clamp for checks/saves; only kind "attack" has nat 20 hit / nat 1 miss
-advantage:  1 - (1-pNormal)²
-disadvantage: pNormal²
-getRollOdds(char, settings, {kind, key, dc, mode}) adds exhaustion: −level (thelemar),
-  −2×level (2024), disadvantage folded into mode (2014); dead → 0
+d20FaceSucceeds(face, dc, bonus, {kind, tgttCrits})
+  attacks: nat 20 hits, nat 1 misses; checks/saves: no auto success/fail (never clamped to 5–95%)
+  TGTT crits (enableTgtt + thelemar_criticalRolls): nat 1 counts −5, nat 20 counts +5
+pD20Success: count succeeding faces → p; advantage 1 − (1−p)², disadvantage p² (exact)
+combineRollModes: any advantage + any disadvantage = normal
+getRollOdds(char, settings, {kind, key, dc, mode}) → {p, bonus, rollBonus, mode, exhaustion, isDead, autoFail, disadvantage[]}
+  rollBonus = bonus + exhaustion d20 penalty; disadvantage from conditions or 2014 exhaustion; dead/autoFail → p = 0
+getConditionRollEffects: STR/DEX saves auto-fail while Paralyzed/Petrified/Stunned/Unconscious;
+  DEX saves disadvantage while Restrained; checks disadvantage while Poisoned or Frightened
+Method mode (TGTT check bar): p = 1 − pD20Success(methodDc, targetSaveBonus, {kind: "save", mode})
 ```
 
-### Probability (TGTT Critical Rolls)
-
-Nat 1 effective = 1−5+bonus, Nat 20 effective = 20+5+bonus. Adv/dis use the same 1−(1−p)² / p² formulas (exact: success is monotone in the face).
-
-### Group Check DP
-
-`groupCheckDistribution(ps)` → `{n, threshold, dist, pPass, pAllPass, pAllFail}`; `threshold = getGroupCheckThreshold(n) = ceil(n/2)`.
+Group check: `getGroupCheckThreshold(n) = ceil(n/2)`; `groupCheckDistribution(ps)` → `{n, threshold, dist, pPass, pAllPass, pAllFail}` by exact DP:
 
 ```
 dp[0] = 1
-for each player i:
-  next[j+1] += dp[j] × p[i]     // success
-  next[j]   += dp[j] × (1-p[i]) // failure
-pPass = sum(dp[ceil(N/2)..N])
-pAllPass = dp[N], pAllFail = dp[0]
+for each player i: next[j+1] += dp[j] × p[i]; next[j] += dp[j] × (1 − p[i])
+pPass = sum(dp[threshold..N]); pAllPass = dp[N]; pAllFail = dp[0]
 ```
+
+## Store (`PartyTrackerStore`)
+
+- StorageUtil `PARTY_TRACKER_STORAGE` = `{v: 1, settings, characters}` (compressed keys). Coalesced writes; `saveError` event on failure.
+- Events via `addChangeListener(fn)`: `load`, `add`, `update`, `remove`, `move`, `settings`, `import`, `undo`, `saveError`.
+- Undoable (stack of 50): delete, damage, healing (undo also restores reset death saves), lowering current or temp HP via `setHp`, condition removal, re-import, DM Screen party import.
+- First run (empty storage): read-only `findLegacyParties` over the DM Screen save → none / one / chooser for several → `migrated` | `declined` (saves an empty party) | `empty`.
+
+## Roster Contract (`partyRoster.v1`)
+
+- Raw `localStorage["partyRoster.v1"]` = `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters: RosterCharacter[]}`; live on `BroadcastChannel("party-roster")` as `{type: "roster", envelope}` (`null` on clear), `storage` event fallback.
+- RosterCharacter: `id, name, classes, abilities, abilityMods, profBonus, skillProficiencies, skillBonuses, passives, toolProficiencies, journeyActions, hp, conditions, exhaustion, speed (effective), currentWeight, carryCapacity, ac, initiativeBonus, characterSheetId`. 18 core skill keys always; 7 TGTT keys only with `enableTgtt`.
+- **Writer: `PartyTrackerStore` only**, through `PartyRosterStore.publish` — debounced 250 ms, no re-publish of identical data, an **empty party clears** the key.
+- **Readers**: DM Screen panel (`subscribe`); `DmScreenUtil.getPartyTrackerCharacters({board})` (roster-first, legacy panels only when no roster; used by Initiative Tracker import); Encounter Workspace (Add dialog Party member tab + difficulty badge, both live via `subscribe`); Journey Tracker (own raw reader in `journeytracker-party.js` today; switch to `PartyRosterStore` planned for Phase 10).
+- **Id stability**: an Encounter Workspace member's `characterId` is the roster character's `characterSheetId`, or `pt:<roster id>`. Never regenerate ids or drop `characterSheetId`.
+- Compatibility: add fields under `v: 1`; renaming/removing bumps the version.
+
+## DM Screen Panel (read-only)
+
+`PartyTracker` renders the roster through the pure `dmscreen-partytracker-view.js` (`getRosterPanelModel` / `getRosterPanelHtml`): name, classes, HP `cur/max` + temp, AC, exhaustion, condition pills, a "Down" badge, and an "Open Party Tracker" link. Three empty states: no roster, legacy characters awaiting import, empty party. It subscribes on render and unsubscribes in `onDestroy()` (also called when its DM Screen tab closes). `getState()` returns the legacy `{settings, characters}` unchanged for the page's migration. Fires `partyTrackerUpdate` `{roster}` per change per board (no listener).
 
 ## Skills Map
 
 **Standard 18**: athletics(STR) acrobatics(DEX) sleightOfHand(DEX) stealth(DEX) arcana(INT) history(INT) investigation(INT) nature(INT) religion(INT) animalHandling(WIS) insight(WIS) medicine(WIS) perception(WIS) survival(WIS) deception(CHA) intimidation(CHA) performance(CHA) persuasion(CHA)
 
-**TGTT 7**: cooking(WIS) culture(INT) endurance(CON) engineering(INT) harvesting(WIS) linguistics(INT) might(STR)
+**TGTT 7**: cooking(WIS) culture(WIS) endurance(CON) engineering(INT) harvesting(DEX — Arcadia 11, matches the Character Sheet) linguistics(WIS) might(STR)
 
 ## Combat Traditions (17)
 
 AM=Adamant Mountain, AK=Arcane Knight, BU=Beast Unity, BZ=Biting Zephyr, CJ=Comedic Jabs, EB=Eldritch Blackguard, GH=Gallant Heart, MG=Mirror's Glint, MS=Mist and Shade, RC=Rapid Current, RE=Razor's Edge, SK=Sanguine Knot, SS=Spirited Steed, TI=Tempered Iron, TC=Tooth and Claw, UW=Unending Wheel, UH=Unerring Hawk
-
-## Collapsed Row Elements
-
-`name | race | classes | 🛡AC | 👁PPerc | 🔍PInv | 💡PIns | 🗣PLing(TGTT) | 🏋carry(warn/danger) | 👀senses | ➡⬆jump | 💤exh(danger) | conditions | TGTT stats | remove`

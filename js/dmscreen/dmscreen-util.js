@@ -9,14 +9,16 @@ export class DmScreenUtil {
 
 	/**
 	 * The party, for other panels (e.g. the Initiative Tracker's "Import from Party Tracker").
-	 * A legacy Party Tracker panel on the board wins; without one, the characters come from the shared
-	 * `partyRoster.v1` roster the standalone Party Tracker page publishes. Callers use `name` (both shapes
-	 * have it); roster characters are the contract shape, not the panel's.
+	 * The shared `partyRoster.v1` roster, written by the standalone Party Tracker page, is the source of
+	 * truth whenever it exists (even with no characters). Only without a roster do the characters saved in
+	 * legacy Party Tracker panels on the board stand in. Callers use `name`, which both shapes have;
+	 * roster characters are the contract shape, legacy ones the old panel's.
 	 */
 	static getPartyTrackerCharacters ({board, roster = PartyRosterStore}) {
-		const apps = this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER});
-		if (apps.length) return apps.flatMap(app => app.getCharacters?.() || []);
-		return roster?.get()?.characters || [];
+		const envelope = roster?.get() ?? null;
+		if (envelope) return envelope.characters || [];
+		return this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER})
+			.flatMap(app => app.getLegacyCharacters?.() || []);
 	}
 
 	/* -------------------------------------------- */

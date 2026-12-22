@@ -6,7 +6,7 @@ Source of truth: `js/journeytracker/journeytracker-party.js` (party adapter), `j
 
 ## The Party Roster Contract
 
-The Party Tracker **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else.
+The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else. The Encounter Workspace is another reader of the same roster. The full contract, including the writer's rules and every reader, is in [Roster & store](../partytracker/05-roster-and-store.md).
 
 | | |
 |---|---|
@@ -14,7 +14,11 @@ The Party Tracker **writes** a roster and the Journey Tracker **reads** it. The 
 | Envelope | `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters: […]}` — anything that isn't `v: 1` with a `characters` array is ignored |
 | Live updates | `BroadcastChannel("party-roster")` messages `{type: "roster", envelope}`; the window `storage` event on that key is the fallback (it also catches the key being removed) |
 
-All roster-field access lives in `journeytracker-party.js`; the engine and views only ever see the engine's player shape. The reader is two small functions (`readRosterRaw`, `subscribeRoster`) so they can be swapped for `PartyRosterStore.get()/.subscribe()` (`js/partytracker/partytracker-roster.js`). That module now exists and implements exactly this transport, along with the writer side (`publish`, `toRosterCharacter`); see [Party Tracker: Standalone Store, Roster and Migration](../dmscreen/01-party-tracker.md#standalone-store-roster-and-migration). Its tests parse every published envelope with this file's `parseEnvelope`/`mapRoster`.
+All roster-field access lives in `journeytracker-party.js`. The engine and the views only ever see the engine's player shape.
+
+The reader is two small functions, `readRosterRaw` and `subscribeRoster`, that implement this transport directly. The Party Tracker side ships the same transport as `PartyRosterStore` (`js/partytracker/partytracker-roster.js`), with `get()`, `subscribe()` and the writer side (`publish`, `toRosterCharacter`). Its tests parse every published envelope with this file's `parseEnvelope` and `mapRoster`.
+
+**Planned (Phase 10):** swap the two reader functions for `PartyRosterStore.get()` and `.subscribe()`, and point `PARTY_TRACKER_HREF` at `partytracker.html`. Neither change has happened yet; the Journey Tracker still uses its own reader.
 
 ### Fields the Journey Tracker reads
 
@@ -39,9 +43,13 @@ All roster-field access lives in `journeytracker-party.js`; the engine and views
 - Switching journeys gives the new journey the same party (`setEngine`).
 - The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
 - The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
-- The "Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js` — currently `dmscreen.html`, until a standalone Party Tracker page exists.
+- The "Open Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`. It is still `dmscreen.html`, which now only shows the read-only panel. Pointing it at `partytracker.html` is part of the planned Phase 10 change.
 
-> **Only the standalone Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster whenever it has a party. The DM Screen Party Tracker panel only fires its own `partyTrackerUpdate` board event, which nothing consumes. Until the DM opens that page with a party, the Journey Tracker runs on the manual party.
+> **Only the Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster, debounced, whenever the party changes, and clears it when the party is empty. The DM Screen Party Tracker panel is a read-only view of the same roster. Until the DM opens the page with a party, the Journey Tracker runs on the manual party. The page's first run imports the party from the old DM Screen panel, so a DM who used the panel gets a roster as soon as they open the page.
+
+### Other readers
+
+The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters()` (the Initiative Tracker's import) and the **Encounter Workspace** read the same roster. The Encounter Workspace uses it in the Add dialog's Party member tab and for the difficulty badge's levels. See [Readers](../partytracker/05-roster-and-store.md#readers) and [the Encounter Workspace docs](../bestiary-encounter-workspace.md).
 
 ## The Manual Party
 

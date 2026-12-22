@@ -6,54 +6,55 @@ Developer documentation for custom panels in the 5etools DM Screen (`dmscreen.ht
 
 | Document | Description |
 |----------|-------------|
-| [Party Tracker](./01-party-tracker.md) | Panel architecture, classes, settings, toolbar, state persistence |
-| [Character Model](./02-party-tracker-character.md) | `PartyTrackerCharacter` data shape, ability calculations, serialization, exhaustion variants, carry/jump formulas |
-| [DC Calculator](./03-dc-calculator.md) | Probability engine, group check math, roll modes, TGTT critical rules |
-| [Styling Guide](./07-styling-guide.md) | Party Tracker SCSS class hierarchy, color coding, night mode |
+| [Party Tracker panel](./01-party-tracker.md) | The read-only roster view, its empty states, live updates and teardown, legacy state pass-through, `getPartyTrackerCharacters()` |
+| [Styling Guide](./07-styling-guide.md) | Party Tracker panel SCSS classes, HP tier colours, night mode |
 | [Initiative Tracker — Multi-Select HP](./08-initiative-tracker-multi-select-hp.md) | Bulk-apply HP workflow (Fireball / save-for-half), selection state, `UiUtil.getStrNumericModified` |
 | [Item Builder](./09-item-builder.md) | Build and export custom magic items from the DM Screen |
 | [NPC Manager](./10-npc-manager.md) | NPC roster, roleplay detail, persistent groups, and batch rolling |
 | [Bestiary Quick Actions](../bestiary-quick-actions.md) | Temporary creature overrides shared with statblock panels and the Initiative Tracker creature viewer |
 
+> **Party Tracker has moved.** It is now a standalone page (`partytracker.html`): see [the Party Tracker docs](../partytracker/README.md). The page owns the party and writes the shared `partyRoster.v1` roster; the DM Screen's Party Tracker panel (type 22) is a read-only view of that roster. The character model and DC calculator docs (02, 03) were folded into [the engine doc](../partytracker/06-engine.md).
+
 > **Journey Tracker has moved.** It is now a standalone page (`journeytracker.html`) — see [the Journey Tracker docs](../journeytracker/README.md). The DM Screen's old Journey Tracker panel (type 23) is now only a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) that links to the page; boards that contain it still load, and the page imports their journeys. Docs 04–06 moved to `docs/journeytracker/`.
 
 ## System at a Glance
 
-The Party Tracker is a DM Screen panel app extending `DmScreenPanelAppBase`. It persists state via `board.doSaveStateDebounced()` → localStorage and still fires a `partyTrackerUpdate` board event on every change (nothing consumes it since the Journey Tracker panel was retired). Other panels read its characters through `DmScreenUtil.getPartyTrackerCharacters()` (the Initiative Tracker does).
+The Party Tracker panel is a DM Screen panel app extending `DmScreenPanelAppBase`. It reads the shared roster through `PartyRosterStore` and re-renders when the roster changes. It fires a `partyTrackerUpdate` board event once per change (nothing consumes it today). Other panels read the party through `DmScreenUtil.getPartyTrackerCharacters()` (the Initiative Tracker does).
 
 ```
-┌──────────────────────────────────────────────┐
-│  DM Screen (dmscreen.html)                   │
-│  ┌──────────────────┐                        │
-│  │  Party Tracker   │ ─ partyTrackerUpdate ─▶ (no listener)
-│  │  (5 JS modules)  │                        │
-│  └──────────────────┘                        │
-│          │                                   │
-│          ▼                                   │
-│  board.doSaveStateDebounced() → localStorage │
+partytracker.html ──▶ localStorage "partyRoster.v1" + BroadcastChannel "party-roster"
+                                   │
+┌──────────────────────────────────┼───────────┐
+│  DM Screen (dmscreen.html)       ▼           │
+│  ┌──────────────────────────────────┐        │
+│  │  Party Tracker panel (read-only) │ ─ partyTrackerUpdate ─▶ (no listener)
+│  │  "Open Party Tracker" link       │        │
+│  └──────────────────────────────────┘        │
+│  DmScreenUtil.getPartyTrackerCharacters()    │
+│    └─▶ Initiative Tracker import             │
 │                                              │
 │  [Journey Tracker signpost] ──▶ journeytracker.html
 └──────────────────────────────────────────────┘
 ```
 
+The panel's own saved state is the old editable panel's `{settings, characters}`, passed through unchanged so the page can import it.
+
 ## File Layout
 
 | Path | Contents |
 |------|----------|
-| `js/dmscreen/partytracker/dmscreen-partytracker.js` | `PartyTracker` (panel app) + `PartyTrackerRoot` (controller) |
-| `js/dmscreen/partytracker/dmscreen-partytracker-character.js` | `PartyTrackerCharacter` — data model, calculations, rendering |
-| `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer` — serialize/deserialize, static data maps |
-| `js/dmscreen/partytracker/dmscreen-partytracker-dccalc.js` | `PartyTrackerDcCalc` — DC probability calculator |
-| `js/dmscreen/partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter` — character sheet JSON import |
+| `js/dmscreen/partytracker/dmscreen-partytracker.js` | `PartyTracker`: the read-only roster panel |
+| `js/dmscreen/partytracker/dmscreen-partytracker-view.js` | Pure view model and HTML for the panel |
+| `js/dmscreen/partytracker/dmscreen-partytracker-serial.js` | `PartyTrackerCharacterSerializer`: saved character format (reused by the page's store) |
+| `js/dmscreen/partytracker/dmscreen-partytracker-import.js` | `PartyTrackerImporter`: Character Sheet JSON import (reused by the page's store) |
 | `js/dmscreen/dmscreen-journeytracker-signpost.js` | `JourneyTrackerSignpost` — retired Journey Tracker panel, links to `journeytracker.html` |
 | `js/dmscreen/panels/dmscreen-panels.js` | Panel registration (`PanelContentManager_PartyTracker`, `PanelContentManager_JourneyTracker` → signpost) |
 | `js/dmscreen/panels/dmscreen-panelapp-base.js` | `DmScreenPanelAppBase` — parent class for panel apps |
 | `js/dmscreen/dmscreen-util.js` | `DmScreenUtil` — cross-panel utilities (e.g., `getPartyTrackerCharacters()`) |
-| `scss/includes/dmscreen-party-tracker.scss` | Party Tracker styles (`.dm-party__*`) |
+| `scss/includes/dmscreen-party-tracker.scss` | Party Tracker panel styles (`.dm-party__*`) |
 
 ## Known Gaps
 
-- **No unit tests** for the Party Tracker panel yet — it is integration-tested manually through the browser. (The Journey Tracker page has Jest and Playwright coverage; see its docs.)
-- **Initiative Tracker, Time Tracker, Mapper** — other DM Screen panels are not covered by this documentation.
-- **TGTT-specific logic** lives in the Party Tracker; the Journey Tracker page is system-neutral.
-- **The Party Tracker does not write the shared roster (`partyRoster.v1`) yet**, so the Journey Tracker page runs on its manual party. See [Party integration](../journeytracker/03-party-integration.md).
+- **Initiative Tracker, Time Tracker, Mapper**: other DM Screen panels are not covered by this documentation.
+- **The Party Tracker panel cannot edit.** All edits happen on `partytracker.html`.
+- **The Journey Tracker still reads the roster through its own adapter.** Moving it to `PartyRosterStore` is planned. See [Party integration](../journeytracker/03-party-integration.md).
