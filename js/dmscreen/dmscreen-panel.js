@@ -1415,8 +1415,11 @@ export class Panel {
 			const ixPos = Math.abs(ix + 1);
 			const td = this.tabDatas[ixPos];
 			if (td) {
+				const wasDeleted = td.isDeleted;
 				td.isDeleted = true;
 				if (td.tabButton) td.tabButton.vee.detach();
+				// A closed tab's app is gone for good, so let it release subscriptions now rather than when the panel goes
+				if (!wasDeleted) td.panelApp?.onDestroy?.();
 			}
 		} else {
 			const btnOld = (this.tabDatas[ix] || {}).tabButton; // preserve tab button
@@ -1515,7 +1518,7 @@ export class Panel {
 		if (this.type === PANEL_TYP_ROLLBOX) Renderer.dice.unbindDmScreenPanel();
 
 		const fnsOnDestroy = this.tabDatas
-			.filter(tabData => tabData?.panelApp?.onDestroy)
+			.filter(tabData => !tabData?.isDeleted && tabData?.panelApp?.onDestroy)
 			.map(tabData => tabData.panelApp.onDestroy.bind(tabData.panelApp));
 
 		if (this.pnl) this.pnl.remove();
