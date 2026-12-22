@@ -16,6 +16,7 @@ export class PartyTrackerImporter {
 		if (!name && !classes.some(c => c.name)) throw new Error("Character has no name or class");
 
 		return PartyTrackerCharacterSerializer.deserialize({
+			csid: typeof csData.id === "string" && csData.id ? csData.id : undefined,
 			n: name,
 			r: this._mapRace(csData),
 			cl: classes.map(c => ({n: c.name, l: c.level, s: c.source})),
@@ -36,6 +37,49 @@ export class PartyTrackerImporter {
 			nt: "",
 			ctr: [],
 		});
+	}
+
+	/**
+	 * Find the party member a freshly imported character replaces. The Character Sheet id is the identity:
+	 * a match on it is certain. Without one (an old save, or a sheet without an id), fall back to a
+	 * case-insensitive name match, which callers should confirm with the user.
+	 * @param {Array<object>} existing Deserialized party characters.
+	 * @param {object} incoming Output of `mapCharacterSheetData`.
+	 * @returns {{index: number, matchedBy: "characterSheetId"|"name"}|null}
+	 */
+	static findReimportMatch (existing, incoming) {
+		const list = existing || [];
+		const csid = incoming?.characterSheetId;
+		if (csid) {
+			const ix = list.findIndex(c => c?.characterSheetId === csid);
+			if (~ix) return {index: ix, matchedBy: "characterSheetId"};
+		}
+		const name = (incoming?.name || "").toLowerCase();
+		if (!name) return null;
+		const ix = list.findIndex(c => (c?.name || "").toLowerCase() === name && (!csid || !c?.characterSheetId));
+		return ~ix ? {index: ix, matchedBy: "name"} : null;
+	}
+
+	/**
+	 * Re-import: the sheet's data replaces the old member's, but the Party Tracker's own fields survive —
+	 * its id (the roster id), counters, notes, flat bonuses, manual overrides, journey actions and diseases
+	 * (none of which a Character Sheet export carries).
+	 * @param {object} existingData Deserialized character being replaced.
+	 * @param {object} incomingData Output of `mapCharacterSheetData`.
+	 * @returns {object} The merged character.
+	 */
+	static mergeReimport (existingData, incomingData) {
+		return {
+			...incomingData,
+			id: existingData.id,
+			counters: existingData.counters || [],
+			notes: existingData.notes || "",
+			bonuses: existingData.bonuses || {skills: {}, saves: {}, passives: {}},
+			overrides: existingData.overrides || incomingData.overrides,
+			journeyActions: existingData.journeyActions ?? incomingData.journeyActions,
+			diseases: existingData.diseases || [],
+			characterSheetId: incomingData.characterSheetId || existingData.characterSheetId || null,
+		};
 	}
 
 	/**

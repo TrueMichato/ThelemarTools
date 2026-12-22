@@ -26,7 +26,7 @@ description: "Develop, debug, and extend the 5etools DM Screen Party Tracker (js
 - UI: `h()` hyperscript + `data-fk` focus keys + manual `schedule()` re-render. One **Next** button (N) drives Dawn → segments (+ rest stops) → Camp → night watches → Day's end; Undo (Z).
 - Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather Risk is **suggestion only**.
 - Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`); localStorage `jt-theme`, `jt-help-seen`.
-- Party: reads `partyRoster.v1` + `BroadcastChannel("party-roster")` only in `journeytracker-party.js`; nothing writes the roster yet, so a manual party is the usual path.
+- Party: reads `partyRoster.v1` + `BroadcastChannel("party-roster")` only in `journeytracker-party.js`; its writer, `PartyTrackerStore` (`js/partytracker/`), isn't created by any page yet, so a manual party is the usual path.
 - Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`.
 
 ### Module Map
@@ -112,5 +112,5 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 - **`.text()` doesn't work** — use `.textContent` or the `txt()` method
 - **Re-rendering is manual** — after state change, must call render method or re-render section
 - **Board save is debounced** — multiple rapid changes are batched
-- **Journey Tracker page shows a manual party** — nothing writes `partyRoster.v1` yet, so it falls back to manual heroes (4 placeholders on first use)
+- **Journey Tracker page shows a manual party** — nothing writes `partyRoster.v1` at runtime yet (`PartyTrackerStore` isn't created by any page), so it falls back to manual heroes (4 placeholders on first use)
 - **Settings dropdown needs click-outside handler** — or it stays open forever

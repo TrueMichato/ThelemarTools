@@ -88,6 +88,9 @@ The derived-value methods below are thin wrappers: the maths lives in the pure, 
 | `conditions` | `cnd` | array | Each: `{n: name, s: source}` |
 | `diseases` | `dis` | array | Each: `{n: name, s: source}` |
 | `counters` | `ctr` | array | |
+| `characterSheetId` | `csid` | string\|null | The Character Sheet's own `id` when imported from a sheet export; omitted when `null`. Re-importing the same sheet updates this character instead of adding a duplicate. |
+
+`bonuses` may also hold `initiative` (a number). The shared roster's `initiativeBonus` is Dex mod + `bonuses.initiative` (0 when unset).
 
 Deserialization provides defaults for every field, ensuring backward compatibility when new fields are added.
 

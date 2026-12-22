@@ -33,7 +33,7 @@ description: "Instructions for DM Screen panel development — Party Tracker, DC
 
 - The Journey Tracker is now the standalone `journeytracker.html` page — see `.github/instructions/journeytracker.instructions.md` and `docs/journeytracker/`. Do not add journey features to the DM Screen.
 - Panel type 23 (`PANEL_TYP_JOURNEY_TRACKER`) is kept only so old boards load: `js/dmscreen/dmscreen-journeytracker-signpost.js` renders a link card and `getState()` must return the saved state **unchanged** — the page's "Import from DM Screen…" reads it.
-- Party Tracker still fires `partyTrackerUpdate` (no listener today). The Journey Tracker page reads the shared `partyRoster.v1` roster instead; if you make the Party Tracker publish it, follow the contract in `docs/journeytracker/03-party-integration.md`.
+- Party Tracker still fires `partyTrackerUpdate` (no listener today). The Journey Tracker page reads the shared `partyRoster.v1` roster instead. Its only writer is `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), through `PartyRosterStore` (`partytracker-roster.js`). Never write the key directly, and keep the contract fields in `toRosterCharacter()` matching `docs/journeytracker/03-party-integration.md`. `DmScreenUtil.getPartyTrackerCharacters()` falls back to the roster when no Party Tracker panel is on the board.
 
 ## Styling Rules
 
