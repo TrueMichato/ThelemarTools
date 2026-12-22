@@ -100,10 +100,29 @@ The Party Tracker is moving to its own page, `partytracker.html`. Its data layer
 | `partytracker-view-chooser.js` | The migration chooser dialog |
 | `partytracker-morph.js` | `morphHtml`: keyed in-place DOM patching that keeps focus, caret and half-typed input across re-renders |
 | `partytracker-skill-info.js` | Skill descriptions for the skill hover |
+| `partytracker-view-drawer.js` | The edit drawer (`mountDrawer`), registered as `AREAS.drawer` |
+| `partytracker-view-import.js` | Character Sheet import: `createImporter` (toasts, Undo, error copy in `IMPORT_ERRORS`) and `installDropZone` (page-wide drag and drop) |
+| `partytracker-view-settings.js` | The Settings rows below the theme picker: TGTT switches, exhaustion variant and Import (`mountSettings`) |
 
 Rows are keyed `data-fk="row:<id>"` and patched in place, never rebuilt. `test/jest/partytracker/PartyTrackerTable.test.js` (jsdom) checks that `document.activeElement` survives store edits.
 
 The table fits its width in three steps. It first collapses lens columns from the end, then shows one fewer chip per row, and only then lets the chips wrap. A `ResizeObserver` re-runs the fit. The check bar, glance band and drawer plug in with `registerArea(name, mount)` from `js/partytracker.js`.
+
+#### Edit drawer
+
+E or Enter on a row, or a click on its name, opens the drawer beside the table. Below 1080px it floats over the table instead. Its sections are Identity (name, player, species, classes and levels), Vitals (HP, AC, speeds, carried weight), Senses, Ability scores, Saving throw proficiencies, Skills (click cycles none → proficient → expertise), Languages & tools, Thelemar and Notes. The Thelemar section only shows while TGTT is on.
+
+Every edit is written through the store (`updateCharacter` and friends) and the drawer re-renders with `morphHtml` on every store change, so focus and half-typed input survive. Two morph quirks are handled in the drawer. A select the user has changed ignores its options' `selected` attribute, so the drawer sets `value` from `data-val` after each morph. The `<details open>` state is tracked in JS. Esc or × closes the drawer and focus returns to the row's name button. **Remove** deletes the character with an Undo toast (`table.offerUndo()`).
+
+#### Import
+
+Drop a Character Sheet JSON export anywhere on the page, or use Settings → Import (or the empty-state button). `store.importCharacterSheet` matches by `characterSheetId`, then by name. The toast says **Added X**, or **Updated X** with Undo. A name-only match asks before replacing. Bad files get a friendly error toast: not JSON, not a character export, more than one file, or an empty file.
+
+The drop zone listens in the **capture phase** on `document` and stops propagation. The site's homebrew loader (`js/utils-brew/utils-brew-base.js`) has its own `drop` handler on `document.body`. That handler installs any dropped `.json` as homebrew and may reload the page, so a bubble-phase listener never sees the file. Any future page-level drop target on a site page needs the same capture-phase approach.
+
+#### Settings
+
+Settings writes through `store.setSettings` and patches its rows in place, so changing a setting keeps focus and scroll. TGTT has a master switch (`enableTgtt`) and four sub-switches: `thelemar_carryWeight`, `thelemar_jumping`, `thelemar_linguisticsBonus` and `thelemar_criticalRolls`. The exhaustion variant (`exhaustionRules`) uses the engine and roster ids `standard`, `2024` and `thelemar`. The first two have 6 levels; Thelemar has 10.
 
 ### Other panels
 

@@ -37,21 +37,24 @@ export const MOUNTS = Object.freeze({
 	toasts: "pt-toasts",
 });
 
+/** Exhaustion rule variants. Ids are the engine's `EXHAUSTION_RULES` values (and the roster contract's). */
 export const EXHAUSTION_VARIANTS = Object.freeze([
-	Object.freeze({id: "2014", label: "2014 · six levels, escalating effects"}),
+	Object.freeze({id: "standard", label: "2014 · six levels, escalating effects"}),
 	Object.freeze({id: "2024", label: "2024 · −2 per level to d20 tests"}),
 	Object.freeze({id: "thelemar", label: "Thelemar · ten levels, −1 per level"}),
 ]);
 
+/** The TGTT sub-rules. `key` is the settings field the store keeps (`thelemar_*`). */
 export const TGTT_SUB_OPTIONS = Object.freeze([
-	Object.freeze({id: "carry", label: "Might-based carrying"}),
-	Object.freeze({id: "jumping", label: "Athletics-based jumping"}),
-	Object.freeze({id: "linguistics", label: "Languages boost Linguistics"}),
-	Object.freeze({id: "criticalRolls", label: "Critical checks"}),
+	Object.freeze({id: "carry", key: "thelemar_carryWeight", label: "Might-based carrying", desc: "Carry capacity = passive Might × 10"}),
+	Object.freeze({id: "jumping", key: "thelemar_jumping", label: "Athletics-based jumping", desc: "Jump distance scales with Athletics"}),
+	Object.freeze({id: "linguistics", key: "thelemar_linguisticsBonus", label: "Languages boost Linguistics", desc: "+1 per known language beyond Common"}),
+	Object.freeze({id: "criticalRolls", key: "thelemar_criticalRolls", label: "Critical checks", desc: "Natural 20 counts +5, natural 1 counts −5"}),
 ]);
 
 export const HELP_TIPS = Object.freeze([
 	"The party is one table. Press 1–5 (or use the tabs at the top) to swap the stat columns for Combat, Exploration, Social, Travel or Skills.",
+	"Click a name (or press E on a row) to edit that character in the side panel. Drop a Character Sheet export anywhere on the page to add someone, or to update them if they're already here.",
 	"Settings holds the colour theme (with live previews) and the table's rules. Themes are saved on this device and follow the site's Day/Night mode.",
 	"Press ? to open or close these tips, and Esc to close Settings or this panel.",
 ]);
@@ -158,7 +161,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 			h("button", {type: "button", class: "btn btn--ghost btn--icon", "aria-label": "Close panel (Esc)", title: "Close (Esc)", onclick: () => closeSettings()}, icon("x"))),
 		settingsBody);
 	const themeSection = buildThemeSection({themes, themeModel, root, storage});
-	settingsBody.append(themeSection.el, buildTgttSection(), buildExhaustionSection());
+	settingsBody.append(themeSection.el); // the rules sections are mounted after it by partytracker-view-settings.js
 
 	/* Help */
 	const help = h("aside", {class: "coach", id: MOUNTS.help, "aria-labelledby": "pt-help-title", hidden: true},
@@ -371,30 +374,4 @@ function buildPreview (id) {
 				tok("K"),
 				h("span", {class: "pt-thm-pv__lines"}, h("span", {class: "pt-thm-pv__ln", style: {width: "52%"}}), h("span", {class: "pt-thm-pv__bar"}, h("i", {style: {width: "38%"}}))),
 				h("span", {class: "pt-thm-pv__chip"}, "Hidden"))));
-}
-
-const LATER = "Wired up with the party table in a coming update.";
-
-function switchRow (label, {sub = false} = {}) {
-	return h("button", {type: "button", class: "switch", role: "switch", "aria-checked": "false", disabled: true, "data-setting": sub ? "tgtt-sub" : "tgtt"},
-		h("span", {class: "switch__track", "aria-hidden": "true"}), label);
-}
-
-function buildTgttSection () {
-	return h("section", {class: "dr__sec", "data-settings-section": "tgtt"},
-		h("h3", {}, "Thelemar (TGTT) homebrew"),
-		h("div", {class: "set-row"},
-			h("div", {class: "set-row__t"}, h("b", {}, "Use TGTT rules"), h("span", {}, "Thelemar skills, carrying, jumping and critical checks")),
-			switchRow("Use TGTT rules")),
-		h("div", {class: "set-sub"}, TGTT_SUB_OPTIONS.map(o => switchRow(o.label, {sub: true}))),
-		h("p", {class: "hint"}, LATER));
-}
-
-function buildExhaustionSection () {
-	return h("section", {class: "dr__sec", "data-settings-section": "exhaustion"},
-		h("h3", {}, "Exhaustion"),
-		h("div", {class: "fld"},
-			h("label", {for: "pt-set-exhaustion"}, "Rules variant"),
-			h("select", {class: "sel", id: "pt-set-exhaustion", disabled: true}, EXHAUSTION_VARIANTS.map(v => h("option", {value: v.id}, v.label)))),
-		h("p", {class: "hint"}, LATER));
 }

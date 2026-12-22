@@ -506,7 +506,7 @@ $root: "#pt-root";
 	// Floats so opening it never reflows the table. `--pt-overlay-top` is set on open to sit under the page header.
 	#{$root} .drawer--overlay {
 		position: fixed;
-		z-index: var(--pt-z-panel);
+		z-index: calc(var(--pt-z-panel) + 1);
 		top: var(--pt-overlay-top, 72px);
 		right: max(24px, calc((100vw - 1680px) / 2 + 24px));
 		bottom: 24px;
