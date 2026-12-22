@@ -41,7 +41,7 @@ All roster-field access lives in `journeytracker-party.js`; the engine and views
 - The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
 - The "Party Tracker" link uses `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js` — currently `dmscreen.html`, until a standalone Party Tracker page exists.
 
-> **Nothing writes `partyRoster.v1` at runtime yet.** The writer, `PartyTrackerStore` in `js/partytracker/partytracker-store.js`, exists, but no page creates it until the standalone Party Tracker page is wired up. The DM Screen Party Tracker panel only fires its own `partyTrackerUpdate` board event, which nothing consumes. Until then, the Journey Tracker always runs on the manual party.
+> **Only the standalone Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster whenever it has a party. The DM Screen Party Tracker panel only fires its own `partyTrackerUpdate` board event, which nothing consumes. Until the DM opens that page with a party, the Journey Tracker runs on the manual party.
 
 ## The Manual Party
 

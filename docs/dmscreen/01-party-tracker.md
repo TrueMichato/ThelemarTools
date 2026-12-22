@@ -45,11 +45,11 @@ User input → PartyTrackerCharacter._data → _doUpdate() callback
 1. User edits a field in the expanded character form
 2. The `change` event handler updates `this._data`, then calls `this._doUpdate()` → `onUpdate()`
 3. `PartyTrackerRoot` saves state and fires a board event
-4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster; the standalone page's store (below) will.
+4. Nothing consumes the event today. It used to drive the DM Screen Journey Tracker panel, which is retired: the Journey Tracker is now a standalone page that reads the shared Party roster (`partyRoster.v1`) instead — see [Party integration](../journeytracker/03-party-integration.md). The Party Tracker panel does not write that roster; the standalone page's store (below) does.
 
 ## Standalone Store, Roster and Migration
 
-The Party Tracker is moving to its own page, `partytracker.html`. Its data layer lives in `js/partytracker/`. All three modules are DOM-free ES modules, also set on `globalThis`, and tested in `test/jest/partytracker/`. **No page instantiates the store yet**; the page wiring is a later phase. Until then nothing writes `partyRoster.v1` at runtime.
+The Party Tracker is moving to its own page, `partytracker.html`. Its data layer lives in `js/partytracker/`. All three modules are DOM-free ES modules, also set on `globalThis`, and tested in `test/jest/partytracker/`. The page (`js/partytracker.js`) creates the store on load, so opening `partytracker.html` writes `partyRoster.v1` (see [Page views](#page-views)).
 
 | File | Export | Role |
 |------|--------|------|
@@ -86,6 +86,24 @@ The Party Tracker is moving to its own page, `partytracker.html`. Its data layer
 - The DM Screen save is **never** modified.
 
 `pInit()` returns `{status: "loaded"|"migrated"|"declined"|"empty", candidate?, candidates?}`.
+
+### Page views
+
+`js/partytracker.js` wires the store to the page shell (`partytracker-shell.js`). It passes the migration chooser dialog as `chooseParty`, and connects Add, Import file, Import from DM Screen, the summary, the down pill, the toasts and Undo (toast button or Ctrl/Cmd+Z). Each view is its own module in `js/partytracker/`:
+
+| File | Role |
+|------|------|
+| `partytracker-view-table.js` | The party table. It has Needs attention and Standing groups, the HP editor, chips, the death-save row and the five lenses (Skills includes the TGTT ◆ skills and the All · Core · Thelemar filter). It also holds the current check, plus `highlight` / `focusRow` / `setCheckColumn` for later phases. |
+| `partytracker-view-columns.js` | Per-lens column definitions, the skill filters and the condition chip split (`chipItems`, `splitChips`) |
+| `partytracker-view-popover.js`, `-hover.js`, `-tooltip.js` | Conditions picker, the skill hover ("At the table" ranking, Check / pin) and the small text tooltips. Condition names use the site's `Renderer.hover`. |
+| `partytracker-view-toasts.js` | Notices, at most three, with an optional Undo |
+| `partytracker-view-chooser.js` | The migration chooser dialog |
+| `partytracker-morph.js` | `morphHtml`: keyed in-place DOM patching that keeps focus, caret and half-typed input across re-renders |
+| `partytracker-skill-info.js` | Skill descriptions for the skill hover |
+
+Rows are keyed `data-fk="row:<id>"` and patched in place, never rebuilt. `test/jest/partytracker/PartyTrackerTable.test.js` (jsdom) checks that `document.activeElement` survives store edits.
+
+The table fits its width in three steps. It first collapses lens columns from the end, then shows one fewer chip per row, and only then lets the chips wrap. A `ResizeObserver` re-runs the fit. The check bar, glance band and drawer plug in with `registerArea(name, mount)` from `js/partytracker.js`.
 
 ### Other panels
 

@@ -233,8 +233,10 @@ export class PartyTrackerStore {
 		next.temp = Math.max(0, Math.round(Number(next.temp) || 0));
 		next.current = Math.max(0, Math.round(Number(next.current) || 0));
 		if (next.current === prev.current && next.max === prev.max && next.temp === prev.temp) return false;
-		if (next.current < prev.current || next.temp < prev.temp) this._pushHpUndo(char, prev, "HP change");
+		const prevDs = {...char.deathSaves};
+		if (next.current < prev.current || next.temp < prev.temp) this._pushHpUndo(char, prev, "HP change", prevDs);
 		char.hp = next;
+		if (!prev.current && next.current > 0) char.deathSaves = {success: 0, fail: 0};
 		this._changed({type: "update", id});
 		return true;
 	}
@@ -245,9 +247,12 @@ export class PartyTrackerStore {
 		const dmg = Math.max(0, Math.round(Number(amount) || 0));
 		if (!char || !dmg) return false;
 		const prev = {...char.hp};
+		const prevDs = {...char.deathSaves};
 		const fromTemp = Math.min(prev.temp || 0, dmg);
 		char.hp = {...prev, temp: (prev.temp || 0) - fromTemp, current: Math.max(0, (prev.current || 0) - (dmg - fromTemp))};
-		this._pushHpUndo(char, prev, `${dmg} damage to ${char.name || "character"}`);
+		// Damage taken while already at 0 HP is a failed death save (PHB / XPHB "Damage at 0 Hit Points").
+		if (!prev.current && dmg > fromTemp && char.hp.max > 0) char.deathSaves = {...prevDs, fail: Math.min(3, (prevDs.fail || 0) + 1)};
+		this._pushHpUndo(char, prev, `${dmg} damage to ${char.name || "character"}`, prevDs);
 		this._changed({type: "update", id});
 		return true;
 	}
@@ -261,6 +266,8 @@ export class PartyTrackerStore {
 		const next = char.hp.max > 0 ? Math.min(char.hp.max, cur + heal) : cur + heal;
 		if (next === cur) return false;
 		char.hp = {...char.hp, current: next};
+		// Back on their feet: death saves reset.
+		if (!cur) char.deathSaves = {success: 0, fail: 0};
 		this._changed({type: "update", id});
 		return true;
 	}
@@ -475,7 +482,7 @@ export class PartyTrackerStore {
 		return true;
 	}
 
-	_pushHpUndo (char, prevHp, label) {
+	_pushHpUndo (char, prevHp, label, prevDeathSaves = null) {
 		const id = char.id;
 		this._pushUndo({
 			type: "damage",
@@ -483,9 +490,28 @@ export class PartyTrackerStore {
 			id,
 			revert: () => {
 				const c = this._find(id);
-				if (c) c.hp = {...prevHp};
+				if (!c) return;
+				c.hp = {...prevHp};
+				if (prevDeathSaves) c.deathSaves = {...prevDeathSaves};
 			},
 		});
+	}
+
+	/* ---------- death saves ---------- */
+
+	/**
+	 * Set death saves (`{success, fail}`, each clamped 0–3); omitted keys keep their value. Not undoable
+	 * (a pip toggles straight back).
+	 */
+	setDeathSaves (id, {success, fail} = {}) {
+		const char = this._find(id);
+		if (!char) return false;
+		const clamp = v => Math.max(0, Math.min(3, Math.round(Number(v) || 0)));
+		const next = {success: clamp(success ?? char.deathSaves.success), fail: clamp(fail ?? char.deathSaves.fail)};
+		if (next.success === char.deathSaves.success && next.fail === char.deathSaves.fail) return false;
+		char.deathSaves = next;
+		this._changed({type: "update", id});
+		return true;
 	}
 
 	_pushUndo (entry) {

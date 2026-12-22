@@ -62,8 +62,8 @@ export class PartyTrackerImporter {
 
 	/**
 	 * Re-import: the sheet's data replaces the old member's, but the Party Tracker's own fields survive —
-	 * its id (the roster id), counters, notes, flat bonuses, manual overrides, journey actions and diseases
-	 * (none of which a Character Sheet export carries).
+	 * its id (the roster id), counters, notes, flat bonuses, manual overrides, journey actions, diseases, player
+	 * name and death saves (none of which a Character Sheet export carries).
 	 * @param {object} existingData Deserialized character being replaced.
 	 * @param {object} incomingData Output of `mapCharacterSheetData`.
 	 * @returns {object} The merged character.
@@ -79,6 +79,8 @@ export class PartyTrackerImporter {
 			journeyActions: existingData.journeyActions ?? incomingData.journeyActions,
 			diseases: existingData.diseases || [],
 			characterSheetId: incomingData.characterSheetId || existingData.characterSheetId || null,
+			player: existingData.player || incomingData.player || "",
+			deathSaves: existingData.deathSaves || incomingData.deathSaves,
 		};
 	}
 
