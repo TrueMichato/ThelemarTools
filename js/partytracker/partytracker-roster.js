@@ -23,9 +23,8 @@
  *
  * Skill keys: the 18 core camelCase keys always; the 7 TGTT keys only while settings.enableTgtt.
  *
- * initiativeBonus = Dex modifier + `bonuses.initiative` (a Party Tracker flat bonus, 0 when unset).
- * The Party Tracker stores no initiative score of its own today, so for an unmodified character this
- * is just the Dex modifier.
+ * initiativeBonus = the engine's `getInitiativeBonus`: Dex modifier + `bonuses.initiative` (the drawer's
+ * "Initiative bonus", 0 when unset). The table, the drawer and the glance band show the same number.
  *
  * Compatibility: adding fields keeps v: 1; renaming or removing a field bumps the version. Readers
  * ignore unknown fields.
@@ -122,7 +121,7 @@ export function toRosterCharacter (char, settings) {
 		carryCapacity: E.getCarryCapacity(char, settings),
 
 		ac: num(char?.ac, 10),
-		initiativeBonus: E.getAbilityMod(char, "dex") + num(char?.bonuses?.initiative, 0),
+		initiativeBonus: E.getInitiativeBonus(char),
 		characterSheetId: typeof char?.characterSheetId === "string" && char.characterSheetId ? char.characterSheetId : null,
 	};
 }

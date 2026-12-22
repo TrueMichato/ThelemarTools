@@ -172,7 +172,7 @@ $root: "#pt-root";
 		padding-inline: 4px;
 
 		h1 {
-			font-family: var(--a-title);
+			font-family: var(--a-display);
 			font-size: var(--pt-f-lg);
 			font-weight: var(--a-title-wt);
 			text-transform: var(--a-title-tt);
@@ -740,7 +740,7 @@ $root: "#pt-root";
 	}
 
 	#{$root} .pt-thm-pv__h {
-		font-family: var(--a-title);
+		font-family: var(--a-display);
 		font-weight: var(--a-title-wt);
 		text-transform: var(--a-title-tt);
 		letter-spacing: var(--a-title-ls);

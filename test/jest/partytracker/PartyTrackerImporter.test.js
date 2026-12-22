@@ -70,6 +70,23 @@ describe("PartyTrackerImporter — characterSheetId", () => {
 	});
 });
 
+describe("PartyTrackerImporter — initiative bonus", () => {
+	test("the sheet's stored custom initiative modifier becomes bonuses.initiative; none → unset (0)", () => {
+		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}})).bonuses.initiative).toBe(5);
+		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: -1}})).bonuses.initiative).toBe(-1);
+		for (const over of [{}, {customModifiers: {}}, {customModifiers: {initiative: 0}}, {customModifiers: {initiative: "x"}}]) {
+			expect(Imp.mapCharacterSheetData(cs(over)).bonuses).toEqual({skills: {}, saves: {}, passives: {}});
+		}
+	});
+
+	test("re-import: a sheet bonus replaces the old one; without one, the Party Tracker value survives", () => {
+		const old = {...Imp.mapCharacterSheetData(cs()), id: "r", bonuses: {skills: {stealth: 1}, saves: {}, passives: {}, initiative: 2}};
+		expect(Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}}))).bonuses)
+			.toEqual({skills: {stealth: 1}, saves: {}, passives: {}, initiative: 5});
+		expect(Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs())).bonuses).toEqual(old.bonuses);
+	});
+});
+
 describe("DmScreenUtil.getPartyTrackerCharacters", () => {
 	const board = apps => ({
 		getPanelsByType: type => (type === PANEL_TYP_PARTY_TRACKER && apps.length

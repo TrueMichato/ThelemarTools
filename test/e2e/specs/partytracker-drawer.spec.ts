@@ -1,5 +1,5 @@
 import {expect, test} from "@playwright/test";
-import {focusKey, getChars, getSettings, openTracker, row, seed, watchErrors} from "../utils/partyTracker";
+import {flush, focusKey, getChars, getSettings, openTracker, ROSTER_KEY, row, seed, watchErrors} from "../utils/partyTracker";
 
 /*
  * Party Tracker edit drawer and Settings (Phase 7): opening the drawer, field edits round-tripping to the store
@@ -69,6 +69,36 @@ test.describe("Party Tracker page: drawer and settings", () => {
 		// Narrow screens: the drawer floats over the table.
 		await page.setViewportSize({width: 1000, height: 800});
 		await expect.poll(() => drawer.evaluate(el => getComputedStyle(el).position)).toBe("fixed");
+
+		expect(errs).toEqual([]);
+	});
+
+	test("Initiative bonus: set in the drawer, then the table, the glance band and the roster all show Dex + bonus", async ({page}) => {
+		const errs = watchErrors(page);
+		const [ann] = await openTracker(page, {chars: [{...ANN, abilities: {dex: 14}}, {name: "Bo"}]});
+		const initCell = page.locator(`tr.row[data-id="${ann}"] > *`).nth(await page.evaluate(async () => {
+			const m = await import("/js/partytracker.js");
+			const {getColumns} = await import("/js/partytracker/partytracker-view-columns.js");
+			return getColumns({chars: m.store.getCharacters(), settings: m.store.getSettings(), lens: "combat"}).findIndex(c => c.id === "init");
+		}));
+		const glanceInit = page.locator(`#pt-glance .gf[data-gf="init"] li:has([data-fk="gl:init:${ann}"]) .gl-ord`);
+		await expect(initCell).toHaveText("+2");
+		await expect(glanceInit).toHaveText("+2");
+
+		await page.locator(`[data-fk="open:${ann}"]`).click();
+		await page.locator('#pt-drawer summary[data-fk="adj"]').click();
+		const field = page.locator("#pt-dr-bonInit");
+		await expect(field).toHaveValue("0");
+		await field.fill("3");
+		await field.press("Enter");
+
+		await expect.poll(async () => (await charOf(page, ann)).bonuses.initiative).toBe(3);
+		await expect(initCell).toHaveText("+5");
+		await expect(glanceInit).toHaveText("+5");
+		await expect(page.locator("#pt-drawer .hero .stat").filter({hasText: "Init"}).locator("b")).toHaveText("+5");
+		await flush(page);
+		const roster = await page.evaluate(k => JSON.parse(localStorage.getItem(k) || "null"), ROSTER_KEY);
+		expect(roster.characters.find(c => c.id === ann).initiativeBonus).toBe(5);
 
 		expect(errs).toEqual([]);
 	});

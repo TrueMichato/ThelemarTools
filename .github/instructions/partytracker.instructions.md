@@ -35,7 +35,7 @@ The Party Tracker is a standalone page, **not** a DM Screen panel. The DM Screen
 - Sources: `scss/partytracker.scss` + `scss/includes/partytracker-*.scss`. Rebuild and commit the output: `npx sass --style=compressed --no-source-map scss/partytracker.scss css/partytracker.css`.
 - The site root font-size is 10px. Use the `--pt-f-*` px type scale, not `rem`.
 - Colours come from the theme tokens in `partytracker-themes.scss` (the seven shared ids from `js/shared/page-themes.js`, `data-pt-theme` on `#pt-root`, default **Lamp-lit**). Day and night follow the site's `.ve-night-mode`. Add a token to every theme, in both day and night; never hard-code colours.
-- Character names use the UI font. Cinzel (`--pt-font-display`) is for big numerals, the drawer heading and the themes that choose it as their title or display face.
+- Character names use the UI font. Headings and big numerals use the theme's display face, `var(--a-display)` (Cinzel in Lamp-lit, Thelemar and Arcane; Inter in Forge and High contrast). Never hard-code a font family; a theme changes faces by setting `--a-display`.
 
 ## Testing
 

@@ -11,8 +11,10 @@ $root: "#pt-root";
 		max-height: 100%;
 
 		.dr__head h2 {
-			font-family: var(--pt-font-display);
-			letter-spacing: var(--a-display-ls, normal);
+			font-family: var(--a-display);
+			font-weight: var(--a-display-wt);
+			text-transform: var(--a-display-tt);
+			letter-spacing: var(--a-display-ls);
 		}
 	}
 
@@ -40,7 +42,7 @@ $root: "#pt-root";
 	}
 
 	#{$root} .hero__hp {
-		font-family: var(--pt-font-display);
+		font-family: var(--a-display);
 		font-size: 40px;
 		font-weight: 700;
 		line-height: 1;

@@ -12,22 +12,22 @@ The page uses the seven **shared page palettes** (`js/shared/page-themes.js`), a
   - `PT_THEMES` holds the picker copy and the day and night preview swatches.
 - **Default.** Choosing the default removes the key, and the attribute is then absent.
 - **First paint.** The entry point applies the stored theme before the first paint.
-- **Colours.** The colours live in `scss/includes/partytracker-themes.scss`. Each theme has a night and a day version, with its own surfaces, rules, title face and a page-only atmosphere layer (`--pt-atmos`).
+- **Colours.** The colours live in `scss/includes/partytracker-themes.scss`. Each theme has a night and a day version, with its own surfaces, rules, display face and a page-only atmosphere layer (`--pt-atmos`).
 - **Day and night.** These follow the site's night mode (`.ve-night-mode` on `<html>`, from `js/styleswitch.js`). They are not part of the theme.
 
-| Id | Name | Page title (`--a-title`) | Display face (`--a-display`) |
+| Id | Name | Display face (`--a-display`) | Page title (`--a-title-wt/-tt/-ls`) |
 |---|---|---|---|
-| `default` | **Lamp-lit** (default): warm umber and parchment under one indigo hand | UI font (Inter, 600) | Cinzel |
-| `thelemar` | Thelemar: sea-teal and gilt, with Illrigger crimson | Cinzel | Cinzel |
-| `parchment` | Parchment: vellum and iron-gall ink, lapis and gilt | Palatino | Palatino |
-| `forest` | Forest: pine and leaf on lichen | Georgia | Georgia |
-| `arcane` | Arcane: grimoire violet with a teal ward-glow | Cinzel | Cinzel |
-| `forge` | Forge: ember on cold iron | Inter, uppercase, 800 | Inter, uppercase, 800 |
-| `contrast` | High contrast: pure grounds, heavy rules | Inter, 800 | Inter, 800 |
+| `default` | **Lamp-lit** (default): warm umber and parchment under one indigo hand | Cinzel | 700, tracking 0.02em |
+| `thelemar` | Thelemar: sea-teal and gilt, with Illrigger crimson | Cinzel | 700, 0.04em |
+| `parchment` | Parchment: vellum and iron-gall ink, lapis and gilt | Palatino | 700, 0.01em |
+| `forest` | Forest: pine and leaf on lichen | Georgia | 700 |
+| `arcane` | Arcane: grimoire violet with a teal ward-glow | Cinzel | 700, 0.03em |
+| `forge` | Forge: ember on cold iron | Inter, uppercase, 800 | 800, uppercase, 0.08em |
+| `contrast` | High contrast: pure grounds, heavy rules | Inter, 800 | 800, −0.01em |
 
-- `--a-title` sets the header `h1` and the settings preview headings.
-- `--a-display` sets the hover-window names.
-- The drawer heading, the drawer's big HP figure, the check bar's hero figures, the glance band's big numbers and the small round numerals (AC and similar) always use `--pt-font-display` (Cinzel).
+- **One face per theme.** `--a-display` sets the header `h1`, the settings preview headings, the hover-window names, the drawer heading, the drawer's big HP figure, the check bar's hero figures, the glance band's big numbers and the small round numerals (AC and similar).
+- `--a-title-wt/-tt/-ls` tune only the page title's weight, case and tracking. `--a-display-wt/-tt/-ls` do the same for the drawer heading. There is no separate title family.
+- **No rule hard-codes a font family.** Outside `@font-face` every `font-family` is a `var(--…)` or `inherit`, and a theme changes faces by setting `--a-display`. `PartyTrackerThemeModel.test.js` enforces both.
 - **Character names in the table use the UI font in every theme.** The Character Sheet's "Cinzel for names" rule does not apply here.
 - Cinzel ships locally (`fonts/Cinzel-Variable.woff2`, SIL OFL), declared in `partytracker-shell.scss`.
 

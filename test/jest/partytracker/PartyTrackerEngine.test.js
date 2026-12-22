@@ -57,6 +57,18 @@ describe("modifiers, skills and passives", () => {
 		expect(E.getPassiveScore(c, {}, "perception")).toBe(10 + 6 + 5);
 	});
 
+	test("initiative: Dex mod + the flat bonus; a missing or non-numeric bonus counts as 0", () => {
+		expect(E.getInitiativeBonus(mkChar())).toBe(2);
+		expect(E.getInitiativeFlatBonus(mkChar())).toBe(0);
+		const c = mkChar({bonuses: {skills: {}, saves: {}, passives: {}, initiative: 3}});
+		expect(E.getInitiativeFlatBonus(c)).toBe(3);
+		expect(E.getInitiativeBonus(c)).toBe(2 + 3);
+		expect(E.getInitiativeBonus(mkChar({abilities: {dex: 8}, bonuses: {initiative: -2}}))).toBe(-1 - 2);
+		expect(E.getInitiativeBonus(mkChar({bonuses: {initiative: "5"}}))).toBe(2 + 5);
+		expect(E.getInitiativeBonus(mkChar({bonuses: {initiative: "lots"}}))).toBe(2);
+		expect(E.getInitiativeBonus({})).toBe(0);
+	});
+
 	test("save bonus excludes exhaustion", () => {
 		const c = mkChar({exhaustionLevel: 3});
 		expect(E.getSaveBonus(c, "str")).toBe(3 + 3);

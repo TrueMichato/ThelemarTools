@@ -82,6 +82,20 @@ describe("persistence", () => {
 		expect(again.getSettings()).toMatchObject({enableTgtt: true, exhaustionRules: "2024"});
 	});
 
+	test("the initiative bonus survives a save and a reload (serializer round trip)", async () => {
+		const {store, storage} = mkStore();
+		await store.pInit();
+		const id = store.addCharacter({name: "Aria", abilities: {dex: 16}});
+		store.updateCharacter(id, {bonuses: {...store.getCharacter(id).bonuses, initiative: 4}});
+		await store.pFlush();
+		expect(storage.raw(PARTY_TRACKER_STORAGE).characters[0].bon).toMatchObject({initiative: 4});
+
+		const {store: again} = mkStore({storage});
+		await again.pInit();
+		expect(again.getCharacter(id).bonuses).toMatchObject({initiative: 4, skills: {}, saves: {}, passives: {}});
+		expect(Ser.deserialize(Ser.serialize(again.getCharacter(id))).bonuses.initiative).toBe(4);
+	});
+
 	test("loads an old panel-shaped save (no v, no csid) with defaults", async () => {
 		const storage = new FakeStorageUtil({[PARTY_TRACKER_STORAGE]: {settings: {et: false}, characters: [{id: "x", n: "Old"}, {id: "x", n: "Dup id"}]}});
 		const {store} = mkStore({storage});

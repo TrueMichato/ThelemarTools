@@ -12,6 +12,7 @@ export class PartyTrackerImporter {
 		const abilities = this._computeAbilities(csData);
 		const classes = this._mapClasses(csData);
 		const name = csData.name || "";
+		const initiative = this._mapInitiativeBonus(csData);
 
 		if (!name && !classes.some(c => c.name)) throw new Error("Character has no name or class");
 
@@ -36,6 +37,7 @@ export class PartyTrackerImporter {
 			dis: [],
 			nt: "",
 			ctr: [],
+			bon: initiative ? {initiative} : undefined,
 		});
 	}
 
@@ -63,7 +65,8 @@ export class PartyTrackerImporter {
 	/**
 	 * Re-import: the sheet's data replaces the old member's, but the Party Tracker's own fields survive —
 	 * its id (the roster id), counters, notes, flat bonuses, manual overrides, journey actions, diseases, player
-	 * name and death saves (none of which a Character Sheet export carries).
+	 * name and death saves (none of which a Character Sheet export carries). The one exception is the initiative
+	 * bonus: when the sheet carries one, it replaces the old value; otherwise the old value survives.
 	 * @param {object} existingData Deserialized character being replaced.
 	 * @param {object} incomingData Output of `mapCharacterSheetData`.
 	 * @returns {object} The merged character.
@@ -74,7 +77,7 @@ export class PartyTrackerImporter {
 			id: existingData.id,
 			counters: existingData.counters || [],
 			notes: existingData.notes || "",
-			bonuses: existingData.bonuses || {skills: {}, saves: {}, passives: {}},
+			bonuses: this._mergeReimportBonuses(existingData.bonuses, incomingData.bonuses),
 			overrides: existingData.overrides || incomingData.overrides,
 			journeyActions: existingData.journeyActions ?? incomingData.journeyActions,
 			diseases: existingData.diseases || [],
@@ -82,6 +85,11 @@ export class PartyTrackerImporter {
 			player: existingData.player || incomingData.player || "",
 			deathSaves: existingData.deathSaves || incomingData.deathSaves,
 		};
+	}
+
+	static _mergeReimportBonuses (existing, incoming) {
+		const out = existing || {skills: {}, saves: {}, passives: {}};
+		return incoming?.initiative ? {...out, initiative: incoming.initiative} : out;
 	}
 
 	/**
@@ -130,6 +138,17 @@ export class PartyTrackerImporter {
 			level: c.level || 1,
 			source: c.source || null,
 		}));
+	}
+
+	/**
+	 * The sheet's stored custom initiative modifier (`customModifiers.initiative`: named modifiers such as Alert or
+	 * an item, plus the manual adjustment). Bonuses the sheet only derives when it shows initiative (Jack of All
+	 * Trades, class features, item materials, active states) are not in the export, so they are not imported.
+	 * @returns {number} A whole number; 0 when the export has none.
+	 */
+	static _mapInitiativeBonus (csData) {
+		const v = Number(csData.customModifiers?.initiative);
+		return Number.isFinite(v) ? Math.max(-99, Math.min(99, Math.round(v))) : 0;
 	}
 
 	static _mapRace (csData) {
