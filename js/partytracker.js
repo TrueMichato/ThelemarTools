@@ -14,6 +14,7 @@ import {PartyTrackerEngine as engine, getTotalLevel, isDowned} from "./partytrac
 import {chooseParty} from "./partytracker/partytracker-view-chooser.js";
 import {createToasts} from "./partytracker/partytracker-view-toasts.js";
 import {createTable} from "./partytracker/partytracker-view-table.js";
+import {mountGlance} from "./partytracker/partytracker-view-glance.js";
 import {createConditionsPopover} from "./partytracker/partytracker-view-popover.js";
 import {createTooltip} from "./partytracker/partytracker-view-tooltip.js";
 import {createHover} from "./partytracker/partytracker-view-hover.js";
@@ -182,7 +183,7 @@ export function registerArea (name, mount) {
 }
 
 registerArea(AREAS.checkbar, mountCheckbar);
-// ── Phase 6 plugs in here: registerArea(AREAS.glance, mountGlance)
+registerArea(AREAS.glance, mountGlance);
 // ── Phase 7 plugs in here: registerArea(AREAS.drawer, mountDrawer)
 
 /* ---------- Keyboard map ---------- */
