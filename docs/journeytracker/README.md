@@ -54,11 +54,11 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | `fonts/Cinzel-Variable.woff2` (+ `Cinzel-OFL.txt`) | Display font (OFL), page-scoped `@font-face`, used only for the title, hero names and big numerals |
 | `js/dmscreen/dmscreen-journeytracker-signpost.js` | The DM Screen's retired panel: a signpost card linking to this page |
 | `test/jest/JourneyTracker{Engine,Rules,Party,Migrate}.test.js` | Unit tests |
-| `test/e2e/specs/journeytracker-dm-import.spec.ts`, `test/e2e/specs/journey-tracker.spec.ts` | Playwright: DM Screen import, full-day run |
+| `test/e2e/specs/journeytracker-dm-import.spec.ts`, `test/e2e/specs/journey-tracker.spec.ts`, `test/e2e/specs/partytracker-journey.spec.ts` | Playwright: DM Screen import, full-day run, live roster sync with `partytracker.html` |
 
 ## Known Gaps
 
-- **The roster reader is still the page's own.** `partytracker.html` now writes `partyRoster.v1`, and the Journey Tracker reads it through `readRosterRaw` / `subscribeRoster` in `journeytracker-party.js`. Switching those to `PartyRosterStore` and pointing `PARTY_TRACKER_HREF` (still `dmscreen.html`) at `partytracker.html` is planned. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
+- **No roster, no live party.** `partytracker.html` writes `partyRoster.v1`, and the Journey Tracker reads it through `PartyRosterStore`. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
 - **Weather Risk is a suggestion only.** A weather's `rmMod` is shown ("suggests +N Risk — add it under Adjust Risk if you use it"); the engine never adds it.
 - **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
 - **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).

@@ -201,7 +201,7 @@ npm run test:unit -- test/jest/JourneyTrackerEngine.test.js test/jest/JourneyTra
   test/jest/JourneyTrackerParty.test.js test/jest/JourneyTrackerMigrate.test.js
 
 # Playwright (use a fresh PW_PORT so you don't collide with another server)
-PW_PORT=5123 npx playwright test test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/journey-tracker.spec.ts
+PW_PORT=5123 npx playwright test test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/partytracker-journey.spec.ts
 
 # Styles
 npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css

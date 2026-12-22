@@ -6,7 +6,7 @@ import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
 /** The Party Tracker currently lives in the DM Screen; switch to its own page when partytracker.html ships. */
-export const PARTY_TRACKER_HREF = "dmscreen.html";
+export const PARTY_TRACKER_HREF = "partytracker.html";
 
 /** @type {import("./journeytracker-engine.js").JourneyEngine} */
 export let e = null;

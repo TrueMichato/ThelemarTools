@@ -12,7 +12,7 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 | `js/journeytracker.js` | Entry: StorageUtil wiring, journey index/switcher, export/import JSON, DM Screen import (offered once + on demand), party adapter, boot on `load` |
 | `js/journeytracker/journeytracker-engine.js` | `JourneyEngine` — pure state machine: `createJourneyState()`, `normaliseState()`, `_do(label, fn)` undo steps (60 kept), `batch()`, `nextAction()`, Risk ledger (`rmNow`, `rmThrough`), supplies, timeline, `timelineMarkdown()`. Storage, rng, dice, clock injected |
 | `js/journeytracker/journeytracker-rules.js` | Data + pure helpers: `JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, weather presets/tables, pace, tracking, `computeEffectiveDc`, `computeActivityBonus`, `evaluateGroupCheck`, `classifyRiskRange`. **No imports, no site globals** |
-| `js/journeytracker/journeytracker-party.js` | `createPartyAdapter` — the only reader of `partyRoster.v1` / `BroadcastChannel("party-roster")`; `mapRoster`, manual party (`defaultManualParty`: Hero 1–4) |
+| `js/journeytracker/journeytracker-party.js` | `createPartyAdapter` — the only reader of `partyRoster.v1`, via `PartyRosterStore` (injectable `rosterStore`); `mapRoster`, manual party (`defaultManualParty`: Hero 1–4) |
 | `js/journeytracker/journeytracker-migrate.js` | Pure DM Screen converter: `extractDmScreenJourneys`, `migrateJourney`, `planImport`, `reconcileImportedRisk`, `adoptManualPlayers` |
 | `js/journeytracker/journeytracker-ui-core.js` | `ui` state, every action, `doNext`, `schedule()`, `themeModel`, `HELP_SEEN_KEY`, `PARTY_TRACKER_HREF` |
 | `js/journeytracker/journeytracker-ui-dom.js` | `h(tag, attrs, ...kids)` — the only DOM builder |
@@ -70,9 +70,9 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 
 ## Party
 
-- Roster read only in `journeytracker-party.js`: raw localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback. `settings.enableTgtt` unlocks TGTT skills.
+- Roster read only in `journeytracker-party.js`, through the Party Tracker's `PartyRosterStore` (`get()` + `subscribe()`; transport: localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback). Envelopes are re-validated with `parseEnvelope`. `createPartyAdapter({store, rosterStore, onChange})`; `stop()` unsubscribes (page `pagehide`), `pStart` resumes (`pageshow` from bfcache). `settings.enableTgtt` unlocks TGTT skills.
 - **Only `partytracker.html` writes the roster.** Its `PartyTrackerStore` (`js/partytracker/partytracker-store.js`) publishes through `PartyRosterStore` (`partytracker-roster.js`, the same transport) whenever it has a party, and clears it when the party is empty. The DM Screen panel only reads it (and fires `partyTrackerUpdate`, which has no listener). Without a roster the page uses a manual party (4 placeholder heroes on first use). Contract and other readers (DM Screen panel, Encounter Workspace): `docs/partytracker/05-roster-and-store.md`.
-- The Party Tracker link is `PARTY_TRACKER_HREF`, still `dmscreen.html`. **Planned (Phase 10):** point it at `partytracker.html` and switch `createPartyAdapter` to `PartyRosterStore`.
+- The Party Tracker link is `PARTY_TRACKER_HREF` = `partytracker.html`. Cross-tab E2E: `test/e2e/specs/partytracker-journey.spec.ts`.
 
 ## UI Conventions
 
@@ -85,7 +85,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 ```bash
 npm run test:unit -- test/jest/JourneyTrackerEngine.test.js test/jest/JourneyTrackerRules.test.js \
   test/jest/JourneyTrackerParty.test.js test/jest/JourneyTrackerMigrate.test.js   # plain `npx jest` fails
-PW_PORT=<fresh> npx playwright test test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/journeytracker-dm-import.spec.ts
+PW_PORT=<fresh> npx playwright test test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/partytracker-journey.spec.ts
 ```
 
 Common failures: see `.agents/skills/troubleshooting/references/common-errors.md` (Journey Tracker entries).

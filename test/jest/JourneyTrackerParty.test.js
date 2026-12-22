@@ -1,7 +1,8 @@
 /**
- * Journey Tracker party adapter (js/journeytracker/journeytracker-party.js): the Party Tracker roster
- * (raw localStorage "partyRoster.v1" + BroadcastChannel "party-roster") mapped into engine players,
- * with a manual party when there is no roster.
+ * Journey Tracker party adapter (js/journeytracker/journeytracker-party.js): the Party Tracker roster, read through
+ * PartyRosterStore (raw localStorage "partyRoster.v1" + BroadcastChannel "party-roster"), mapped into engine players,
+ * with a manual party when there is no roster. The adapter's `rosterStore` option is the seam: most tests pass a real
+ * createPartyRosterStore() bound to fake storage, channel and window; the seam tests pass a bare fake.
  */
 
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../js/journeytracker/journeytracker-party.js";
 import {jest} from "@jest/globals";
 import {JourneyEngine, createJourneyState} from "../../js/journeytracker/journeytracker-engine.js";
+import {createPartyRosterStore, PartyRosterStore} from "../../js/partytracker/partytracker-roster.js";
 
 /* ---------- Fixtures (literals, so arrays live in the test realm) ---------- */
 
@@ -75,7 +77,8 @@ const setup = async ({roster = null, manual} = {}) => {
 	const win = makeWin();
 	const store = makeStore(manual ? {[MANUAL_KEY]: manual} : {});
 	const onChange = jest.fn();
-	const party = createPartyAdapter({store, localStorage: ls, win, BroadcastChannel: BC, onChange});
+	const rosterStore = createPartyRosterStore({localStorage: ls, win, BroadcastChannel: BC});
+	const party = createPartyAdapter({store, rosterStore, onChange});
 	const e = makeEngine();
 	await party.pStart(e);
 	const sender = new BC(ROSTER_CHANNEL);
@@ -206,7 +209,7 @@ describe("createPartyAdapter", () => {
 	test("an invalid roster is ignored in favour of the saved manual party", async () => {
 		const ls = new FakeStorage({[ROSTER_KEY]: JSON.stringify({v: 2, characters: [kira()]})});
 		const store = makeStore({[MANUAL_KEY]: [{id: "m1", name: "Solo", level: 3, journeyActions: 1}]});
-		const party = createPartyAdapter({store, localStorage: ls, win: makeWin(), BroadcastChannel: makeBC()});
+		const party = createPartyAdapter({store, rosterStore: createPartyRosterStore({localStorage: ls, win: makeWin(), BroadcastChannel: makeBC()})});
 		const e = makeEngine();
 		await party.pStart(e);
 		expect(e.players.map(p => p.name)).toEqual(["Solo"]);
@@ -283,5 +286,112 @@ describe("createPartyAdapter", () => {
 		party.stop();
 		broadcast(envelope([bram()]));
 		expect(e2.players.map(p => p.id)).toEqual(["c-kira"]);
+	});
+});
+
+/* ---------- The rosterStore seam ---------- */
+
+/** A bare roster reader: `get()` returns `env`; `push(env)` plays a live update to every subscriber. */
+const fakeRoster = (env = null) => {
+	const subs = new Set();
+	const r = {
+		env,
+		get: jest.fn(() => r.env),
+		subscribe: jest.fn((fn) => { subs.add(fn); return jest.fn(() => subs.delete(fn)); }),
+		push (next) { r.env = next; subs.forEach(fn => fn(next)); },
+		get listeners () { return subs.size; },
+	};
+	return r;
+};
+const startWith = async (rosterStore, manual) => {
+	const party = createPartyAdapter({store: makeStore(manual ? {[MANUAL_KEY]: manual} : {}), rosterStore});
+	const e = makeEngine();
+	await party.pStart(e);
+	return {party, e};
+};
+
+describe("createPartyAdapter — rosterStore seam", () => {
+	test("defaults to the Party Tracker's PartyRosterStore", async () => {
+		const get = jest.spyOn(PartyRosterStore, "get").mockReturnValue(envelope([bram()]));
+		const off = jest.fn();
+		const sub = jest.spyOn(PartyRosterStore, "subscribe").mockReturnValue(off);
+		try {
+			const {party, e} = await startWith(undefined);
+			expect(get).toHaveBeenCalled();
+			expect(sub).toHaveBeenCalledTimes(1);
+			expect(e.players.map(p => p.id)).toEqual(["c-bram"]);
+			party.stop();
+			expect(off).toHaveBeenCalledTimes(1);
+		} finally {
+			get.mockRestore();
+			sub.mockRestore();
+		}
+	});
+
+	test("initial get: the store's envelope becomes the party", async () => {
+		const roster = fakeRoster(envelope([kira(), bram()]));
+		const {e, party} = await startWith(roster);
+		expect(roster.get).toHaveBeenCalledTimes(1);
+		expect(e.players.map(p => p.id)).toEqual(["c-kira", "c-bram"]);
+		expect(party.status()).toEqual({source: "roster", count: 2, updatedAt: 1_700_000_000_000});
+	});
+
+	test("a subscribe update replaces the party live, with a notice", async () => {
+		const roster = fakeRoster(envelope([kira()]));
+		const {e} = await startWith(roster);
+		expect(roster.subscribe).toHaveBeenCalledTimes(1);
+		roster.push(envelope([{...kira(), hp: {current: 3, max: 44, temp: 0}}, bram()]));
+		expect(e.players.map(p => p.id)).toEqual(["c-kira", "c-bram"]);
+		expect(e.player("c-kira").status.hp).toEqual({current: 3, max: 44, temp: 0});
+		expect(e.s.party.notice).toBe("Bram joined · Kira updated");
+	});
+
+	test("a null roster means the manual party, before and after a live roster", async () => {
+		const roster = fakeRoster(null);
+		const {e, party} = await startWith(roster, [{id: "m1", name: "Solo", level: 2}]);
+		expect(e.players.map(p => p.name)).toEqual(["Solo"]);
+		expect(party.status().source).toBe("manual");
+		roster.push(envelope([kira()]));
+		expect(party.status().source).toBe("roster");
+		roster.push(null);
+		expect(e.players.map(p => p.name)).toEqual(["Solo"]);
+		expect(e.s.party.notice).toBe("The Party Tracker's party is gone — using the manual party");
+	});
+
+	test("an envelope with no characters is still the roster (an empty party), not the manual one", async () => {
+		const {e, party} = await startWith(fakeRoster(envelope([])));
+		expect(party.status()).toMatchObject({source: "roster", count: 0});
+		expect(e.players).toEqual([]);
+	});
+
+	test("whatever the store hands over is validated again: a non-v1 value is no roster", async () => {
+		const roster = fakeRoster({v: 2, characters: [kira()]});
+		const {party} = await startWith(roster);
+		expect(party.status().source).toBe("manual");
+		roster.push({v: 1, characters: "nope"});
+		expect(party.status().source).toBe("manual");
+	});
+
+	test("teardown unsubscribes once; pStart again resumes from a fresh get", async () => {
+		const roster = fakeRoster(envelope([kira()]));
+		const {e, party} = await startWith(roster);
+		const off = roster.subscribe.mock.results[0].value;
+		expect(roster.listeners).toBe(1);
+		party.stop();
+		party.stop();
+		expect(off).toHaveBeenCalledTimes(1);
+		expect(roster.listeners).toBe(0);
+		roster.push(envelope([bram()]));
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		await party.pStart(e);
+		expect(roster.listeners).toBe(1);
+		expect(e.players.map(p => p.id)).toEqual(["c-bram"]);
+	});
+
+	test("starting twice subscribes once", async () => {
+		const roster = fakeRoster(envelope([kira()]));
+		const {e, party} = await startWith(roster);
+		await party.pStart(e);
+		expect(roster.subscribe).toHaveBeenCalledTimes(1);
 	});
 });

@@ -19,7 +19,7 @@ The page is the party's only editor. Whenever the party changes, `PartyTrackerSt
 
 - **Encounter Workspace.** Uses it for "Add whole party" and "Refresh HP & AC" in the Add dialog's Party member tab, and for the difficulty badge's levels.
 - **DM Screen.** The read-only Party Tracker panel shows it, and the Initiative Tracker imports from it.
-- **Journey Tracker.** Will read it through `PartyRosterStore` in Phase 10. Today it reads the same key directly.
+- **Journey Tracker.** Reads it through `PartyRosterStore` for its heroes, skills and the Dawn party status, and links back here.
 
 Opening this page with a party is what makes those features work. An empty party clears the roster.
 

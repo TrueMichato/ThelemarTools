@@ -15,7 +15,7 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 
 - **Engine** (`partytracker-engine.js`, `PartyTrackerEngine`) is pure — every rule (skills, passives, carry/load, jump, speed, exhaustion, d20 odds, TGTT crits, group-check DP) lives there. Ability checks and saves are never clamped to 5–95%.
 - **Store** (`partytracker-store.js`, `PartyTrackerStore`) is the single writer: StorageUtil `PARTY_TRACKER_STORAGE` (serializer's compressed keys), undo stack, change events, roster publish debounced 250 ms (empty party clears the roster), first-run read-only migration from the DM Screen save.
-- **Roster readers**: DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), Encounter Workspace, Journey Tracker (own reader today; `PartyRosterStore` planned). Keep character ids and `characterSheetId` stable — the Encounter Workspace links members by them.
+- **Roster readers**: DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), Encounter Workspace, Journey Tracker (via `PartyRosterStore`). Keep character ids and `characterSheetId` stable — the Encounter Workspace links members by them.
 - **Views** re-render with `morphHtml` keyed by `data-fk` (focus and caret survive); new areas plug in via `registerArea`; one capture-phase keydown map in `js/partytracker.js`.
 - **Styling**: `--pt-f-*` px type scale (site root is 10px); seven shared themes via `data-pt-theme` on `#pt-root`, default Lamp-lit; character names use the UI font.
 - **DM Screen panel**: renders the roster via the pure `dmscreen-partytracker-view.js`; unsubscribes in `onDestroy()` (called on tab close too); `getState()` passes the legacy save through unchanged. Vanilla DOM (`ee`, `.onn()`, `.empty()`); **`.text()` does NOT work** — use `.textContent` or `.txt()`.
@@ -28,7 +28,7 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 - Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather Risk is **suggestion only**.
 - Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`); localStorage `jt-theme`, `jt-help-seen`.
 - Party: reads `partyRoster.v1` + `BroadcastChannel("party-roster")` only in `journeytracker-party.js`; the writer is `partytracker.html` (`PartyTrackerStore`). No roster → manual party.
-- Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`.
+- Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`, `partytracker-journey.spec.ts` (cross-tab roster sync).
 
 ### Module Map
 

@@ -57,4 +57,3 @@ The panel's own saved state is the old editable panel's `{settings, characters}`
 
 - **Initiative Tracker, Time Tracker, Mapper**: other DM Screen panels are not covered by this documentation.
 - **The Party Tracker panel cannot edit.** All edits happen on `partytracker.html`.
-- **The Journey Tracker still reads the roster through its own adapter.** Moving it to `PartyRosterStore` is planned. See [Party integration](../journeytracker/03-party-integration.md).

@@ -19,7 +19,7 @@ The Party Tracker is a standalone page, **not** a DM Screen panel. The DM Screen
 ## Roster Contract (`partyRoster.v1`)
 
 - Transport: raw localStorage `partyRoster.v1` = `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters}` + `BroadcastChannel("party-roster")` `{type: "roster", envelope}`, with the `storage` event as fallback. Only `partytracker-roster.js` touches the key or the channel. Only `PartyTrackerStore` publishes.
-- Readers: the DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), the Encounter Workspace (Add dialog Party member tab, difficulty badge) and the Journey Tracker (its own reader today; `PartyRosterStore` planned). A contract change must stay **backward compatible** for all of them. Add fields; never rename or drop them. Update `docs/partytracker/05-roster-and-store.md` and `docs/journeytracker/03-party-integration.md`.
+- Readers: the DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), the Encounter Workspace (Add dialog Party member tab, difficulty badge) and the Journey Tracker (`createPartyAdapter` via `PartyRosterStore`; live sync covered by `test/e2e/specs/partytracker-journey.spec.ts`). A contract change must stay **backward compatible** for all of them. Add fields; never rename or drop them. Update `docs/partytracker/05-roster-and-store.md` and `docs/journeytracker/03-party-integration.md`.
 - **Character ids and `characterSheetId` must stay stable.** The Encounter Workspace links a member as `characterSheetId`, or `pt:<roster id>` when there is none.
 - An empty party clears the roster, so readers fall back to their own party.
 
