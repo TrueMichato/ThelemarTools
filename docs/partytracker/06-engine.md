@@ -40,7 +40,8 @@ The store keeps characters in the shape produced by `PartyTrackerCharacterSerial
 | `journeyActions` | `ja` | 1 (1–4) |
 | `combatTraditions` | `ct` | TGTT codes, e.g. `"AM"`, `"BZ"` (`PartyTrackerCharacterSerializer.COMBAT_TRADITIONS`, 17 entries) |
 | `overrides` | `ov` | `proficiencyBonus`, `skillBonuses{}`, `saveBonuses{}`, `carryCapacity`, `combatMethodDc`. `null` or missing means "calculate". |
-| `bonuses` | `bon` | Flat bonuses on top: `skills{}`, `saves{}`, `passives{}`, and `initiative` (the drawer's Initiative bonus; the importer fills it from the sheet's `customModifiers.initiative`). |
+| `bonuses` | `bon` | The DM's flat bonuses on top: `skills{}`, `saves{}`, `passives{}`, and `initiative` (the drawer's Initiative bonus). Import never writes them. |
+| `sheetBonuses` | `sb` | What the imported Character Sheet adds beyond the Party Tracker's own maths: `{initiative, skills{}, saves{}, passives{}}` (nonzero integers only). `null` when not imported. Replaced on re-import. See [import](./04-drawer-import-settings.md#character-sheet-import-partytracker-view-importjs). |
 | `conditions`, `diseases` | `cnd`, `dis` (`{n, s}`) | `[{name, source}]` |
 | `counters` | `ctr` | `[{name, current, max}]` |
 | `notes` | `nt` | `""` |
@@ -92,11 +93,12 @@ TGTT skill abilities:
 | `isTgttOn(settings)` | `!!settings.enableTgtt` |
 | `getSkillKeys(settings)` | The 18 core skills, plus the 7 TGTT skills when TGTT is on |
 | `getSkillBonusRaw(char, skill)` | Ability mod + proficiency level × PB. No overrides, no bonuses. |
-| `getSkillBonus(char, settings, skill)` | `overrides.skillBonuses[skill]` if set, else the raw bonus, plus the **Linguistics bonus** (TGTT with `thelemar_linguisticsBonus`: +1 per known language other than Common, via `getLinguisticsBonus`) and `bonuses.skills[skill]` |
-| `getSaveBonus(char, ab)` | `overrides.saveBonuses[ab]` if set, else mod + PB (if proficient) + `bonuses.saves[ab]` |
-| `getPassiveScore(char, settings, skill)` | `10 + getSkillBonus + bonuses.passives[skill]` |
+| `getSkillBonus(char, settings, skill)` | `overrides.skillBonuses[skill]` if set, else the raw bonus, plus the **Linguistics bonus** (TGTT with `thelemar_linguisticsBonus`: +1 per known language other than Common, via `getLinguisticsBonus`), `sheetBonuses.skills[skill]` and `bonuses.skills[skill]` |
+| `getSaveBonus(char, ab)` | `overrides.saveBonuses[ab]` if set, else mod + PB (if proficient) + `sheetBonuses.saves[ab]` + `bonuses.saves[ab]` |
+| `getPassiveScore(char, settings, skill)` | `10 + getSkillBonus + sheetBonuses.passives[skill] + bonuses.passives[skill]` |
 | `getInitiativeFlatBonus(char)` | `bonuses.initiative`, rounded; 0 when unset or not a finite number |
-| `getInitiativeBonus(char)` | Dex mod + `getInitiativeFlatBonus`. The **only** initiative formula: the table column, the drawer's "Init", the glance order and the roster's `initiativeBonus` all use it. |
+| `getInitiativeSheetBonus(char)` | `sheetBonuses.initiative`, rounded; 0 when unset |
+| `getInitiativeBonus(char)` | Dex mod + `getInitiativeSheetBonus` + `getInitiativeFlatBonus`. The **only** initiative formula: the table column, the drawer's "Init", the glance order and the roster's `initiativeBonus` all use it. |
 
 Skill and save bonuses **exclude exhaustion**, matching the Character Sheet. Exhaustion applies to the roll instead (see [d20 odds](#d20-odds)).
 

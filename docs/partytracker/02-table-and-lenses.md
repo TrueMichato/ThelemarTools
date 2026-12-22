@@ -20,7 +20,7 @@ The lens decides the rest. Columns marked TGTT appear only while TGTT is on.
 
 | Lens (key) | Lens columns |
 |---|---|
-| **Combat** (1) | Initiative (Dex mod + initiative bonus, `getInitiativeBonus`), Speed, Saving throws (all six; a dot marks a proficient save), Combat Method DC (TGTT) |
+| **Combat** (1) | Initiative (Dex mod + imported sheet bonus + initiative bonus, `getInitiativeBonus`), Speed, Saving throws (all six; a dot marks a proficient save), Combat Method DC (TGTT) |
 | **Exploration** (2) | Passive Investigation and Passive Insight (Passive Perception joins the "Passive" span), Speed, Darkvision, Stealth, Survival, Long / high jump |
 | **Social** (3) | Passive Insight, Persuasion, Deception, Intimidation, Linguistics (TGTT), Languages |
 | **Travel** (4) | Speed, Load (carried / capacity, editable), Endurance (TGTT), Survival, Exhaustion (`level/max`), Journey actions |

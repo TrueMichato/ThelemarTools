@@ -21,6 +21,7 @@ export class PartyTrackerCharacterSerializer {
 			pb: char.powerfulBuild,
 			ov: char.overrides,
 			bon: char.bonuses,
+			sb: char.sheetBonuses || undefined,
 			ja: char.journeyActions,
 			nt: char.notes,
 			hp: char.hp ? {c: char.hp.current, m: char.hp.max, t: char.hp.temp} : undefined,
@@ -85,6 +86,12 @@ export class PartyTrackerCharacterSerializer {
 				passives: {},
 				...(raw.bon || {}),
 			},
+			/**
+			 * What the imported Character Sheet adds beyond the Party Tracker's own maths (feats, items, class
+			 * features …), so totals match the sheet: `{initiative, skills, saves, passives}`. Replaced on every
+			 * re-import; the DM's `bonuses` are separate. `null` for a character never imported this way.
+			 */
+			sheetBonuses: PartyTrackerCharacterSerializer._deserializeSheetBonuses(raw.sb),
 			hp: {current: raw.hp?.c ?? 0, max: raw.hp?.m ?? 0, temp: raw.hp?.t ?? 0},
 			notes: raw.nt || "",
 			conditions: (raw.cnd || []).map(c => typeof c === "string" ? {name: c, source: null} : {name: c.n || c.name || "", source: c.s || c.source || null}),
@@ -97,6 +104,16 @@ export class PartyTrackerCharacterSerializer {
 			/** Death saves while at 0 HP, each 0–3. */
 			deathSaves: {success: PartyTrackerCharacterSerializer._clampSave(raw.ds?.s), fail: PartyTrackerCharacterSerializer._clampSave(raw.ds?.f)},
 		};
+	}
+
+	static _deserializeSheetBonuses (sb) {
+		if (!sb || typeof sb !== "object") return null;
+		const num = v => {
+			const n = Number(v);
+			return Number.isFinite(n) ? Math.round(n) : 0;
+		};
+		const bag = obj => Object.fromEntries(Object.entries(obj && typeof obj === "object" ? obj : {}).map(([k, v]) => [k, num(v)]).filter(([, v]) => v));
+		return {initiative: num(sb.initiative), skills: bag(sb.skills), saves: bag(sb.saves), passives: bag(sb.passives)};
 	}
 
 	static _clampSave (v) {

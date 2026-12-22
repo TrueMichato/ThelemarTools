@@ -83,7 +83,7 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 
 ## Known Gaps
 
-- **Imported initiative is partial.** A Character Sheet export carries no computed initiative. The importer reads only the sheet's custom initiative modifiers (`customModifiers.initiative`). Jack of All Trades, feature and item bonuses and active states are not included, so set the rest by hand in the drawer's Adjustments › Initiative bonus.
+- **Imported totals are a snapshot.** Character Sheet import asks the Character Sheet itself for AC, HP, speeds, initiative, skills, saves and passives, and stores what the sheet adds as `sheetBonuses`. Those extras are frozen at import: later Party Tracker setting changes (Linguistics bonus, PB override) are not re-checked against the sheet, and active states in the export count as saved. Re-import to refresh. If the sheet can't load, a static estimate is used that misses feature-derived skill and save bonuses.
 - **Counters and diseases** survive in the saved format (`ctr`, `dis`) and through re-import, but the page has no UI for them.
 - **The `partyTrackerUpdate` board event** still fires from the DM Screen panel, but nothing listens to it.
 - **The party lives on one device.** Storage is local (`StorageUtil` and `localStorage`). There is no sync between browsers beyond Character Sheet re-import.

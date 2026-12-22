@@ -53,7 +53,7 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
 | `exhaustion` | Level |
 | `speed` | `{walk, fly, swim, climb, burrow}`, **effective** (after exhaustion, conditions and 0 HP) |
 | `currentWeight`, `carryCapacity` | lb |
-| `ac`, `initiativeBonus` | `initiativeBonus` = `getInitiativeBonus`: Dex mod + `bonuses.initiative` (0 when unset), the same number the page shows. The Party Tracker stores no initiative score of its own. |
+| `ac`, `initiativeBonus` | `initiativeBonus` = `getInitiativeBonus`: Dex mod + `sheetBonuses.initiative` (from the Character Sheet import) + `bonuses.initiative` (0 when unset), the same number the page shows. The Party Tracker stores no initiative score of its own. |
 | `characterSheetId` | The linked Character Sheet's id, or `null` |
 
 **Skill keys.** The 18 core camelCase keys are always present. The 7 TGTT keys are added only while `settings.enableTgtt` is on.
@@ -149,7 +149,7 @@ Views re-render on these events; there is no framework.
 | HP | `setHp(id, {current, max, temp})` (↶ when it lowers current or temp HP); `applyDamage(id, n)` ↶ (temp HP first, stops at 0; damage at 0 HP adds a failed death save); `applyHealing(id, n)` ↶ (capped at max, and rising from 0 resets death saves; undo restores them); `setDeathSaves(id, {success, fail})` |
 | Conditions | `addCondition(id, {name, source} \| name)` (no duplicates by name); `removeCondition(id, name)` ↶; `setExhaustion(id, level)` (clamped to the variant's maximum) |
 | Settings | `setSettings(patch)` (`enableTgtt`, `thelemar_*`, `exhaustionRules`, normalised) |
-| Import | `findImportMatch(json)`; `importCharacterSheet(json, {replaceNameMatch})` (↶ on update); `pGetLegacyParties()`; `importLegacyParty(candidate)` ↶ |
+| Import | `findImportMatch(json, {derived})`; `importCharacterSheet(json, {replaceNameMatch, derived})` (↶ on update; `derived` = `pDeriveSheetValues` output or `null`); `pGetLegacyParties()`; `importLegacyParty(candidate)` ↶ |
 | Undo | `canUndo()`, `peekUndo()` → `{type, label, id}`, `undo()` |
 
 ↶ = undoable. The undo stack keeps the last **50** entries (`undoLimit`), and `pInit()` clears it.

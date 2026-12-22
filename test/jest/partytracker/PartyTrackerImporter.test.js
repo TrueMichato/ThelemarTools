@@ -71,19 +71,31 @@ describe("PartyTrackerImporter — characterSheetId", () => {
 });
 
 describe("PartyTrackerImporter — initiative bonus", () => {
-	test("the sheet's stored custom initiative modifier becomes bonuses.initiative; none → unset (0)", () => {
-		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}})).bonuses.initiative).toBe(5);
-		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: -1}})).bonuses.initiative).toBe(-1);
+	test("the sheet's stored custom initiative modifier becomes sheetBonuses.initiative, not the DM's bonus", () => {
+		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}})).sheetBonuses.initiative).toBe(5);
+		expect(Imp.mapCharacterSheetData(cs({customModifiers: {initiative: -1}})).sheetBonuses.initiative).toBe(-1);
 		for (const over of [{}, {customModifiers: {}}, {customModifiers: {initiative: 0}}, {customModifiers: {initiative: "x"}}]) {
-			expect(Imp.mapCharacterSheetData(cs(over)).bonuses).toEqual({skills: {}, saves: {}, passives: {}});
+			const c = Imp.mapCharacterSheetData(cs(over));
+			expect(c.sheetBonuses.initiative).toBe(0);
+			expect(c.bonuses).toEqual({skills: {}, saves: {}, passives: {}});
 		}
 	});
 
-	test("re-import: a sheet bonus replaces the old one; without one, the Party Tracker value survives", () => {
-		const old = {...Imp.mapCharacterSheetData(cs()), id: "r", bonuses: {skills: {stealth: 1}, saves: {}, passives: {}, initiative: 2}};
-		expect(Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}}))).bonuses)
-			.toEqual({skills: {stealth: 1}, saves: {}, passives: {}, initiative: 5});
-		expect(Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs())).bonuses).toEqual(old.bonuses);
+	test("re-import: the sheet's bonus is replaced; the DM's bonus survives", () => {
+		const old = {...Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 3}})), id: "r", bonuses: {skills: {stealth: 1}, saves: {}, passives: {}, initiative: 2}};
+		const merged = Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}})));
+		expect(merged.bonuses).toEqual(old.bonuses);
+		expect(merged.sheetBonuses.initiative).toBe(5);
+		expect(Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs())).sheetBonuses.initiative).toBe(0);
+	});
+
+	test("re-import of a character imported before sheetBonuses: its old sheet-sourced initiative moves out of bonuses", () => {
+		const legacy = {...Imp.mapCharacterSheetData(cs()), id: "r", sheetBonuses: null, bonuses: {skills: {}, saves: {}, passives: {}, initiative: 5}};
+		const merged = Imp.mergeReimport(legacy, Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 5}})));
+		expect(merged.bonuses).toEqual({skills: {}, saves: {}, passives: {}});
+		expect(merged.sheetBonuses.initiative).toBe(5);
+		// A sheet without an initiative bonus leaves the old value alone (it may be the DM's own).
+		expect(Imp.mergeReimport(legacy, Imp.mapCharacterSheetData(cs())).bonuses.initiative).toBe(5);
 	});
 });
 

@@ -23,8 +23,9 @@
  *
  * Skill keys: the 18 core camelCase keys always; the 7 TGTT keys only while settings.enableTgtt.
  *
- * initiativeBonus = the engine's `getInitiativeBonus`: Dex modifier + `bonuses.initiative` (the drawer's
- * "Initiative bonus", 0 when unset). The table, the drawer and the glance band show the same number.
+ * initiativeBonus = the engine's `getInitiativeBonus`: Dex modifier + `sheetBonuses.initiative` (the imported
+ * Character Sheet's extra) + `bonuses.initiative` (the drawer's "Initiative bonus", 0 when unset). The table,
+ * the drawer and the glance band show the same number.
  *
  * Compatibility: adding fields keeps v: 1; renaming or removing a field bumps the version. Readers
  * ignore unknown fields.

@@ -1,27 +1,46 @@
 import {PartyTrackerCharacterSerializer} from "./dmscreen-partytracker-serial.js";
+import {
+	STANDARD_SKILLS,
+	TGTT_SKILLS,
+	getAbilityMod,
+	getSaveBonus,
+	getSkillBonus,
+} from "../../partytracker/partytracker-engine.js";
+
+const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
+
+/** The Character Sheet stores skill keys lowercase without spaces; the Party Tracker uses camelCase. */
+const SKILL_KEY_FROM_SHEET = Object.fromEntries([...STANDARD_SKILLS, ...TGTT_SKILLS].map(k => [k.toLowerCase(), k]));
 
 export class PartyTrackerImporter {
 	/**
 	 * Map a Character Sheet export JSON to Party Tracker character data.
+	 *
+	 * With `derived` (the Character Sheet's own totals, from `pDeriveSheetValues` in
+	 * `js/partytracker/partytracker-cs-derive.js`), AC, max HP, speeds and ability scores are the sheet's, and
+	 * whatever the sheet adds to initiative, saves, skills and passives beyond the Party Tracker's own maths is kept
+	 * in `sheetBonuses`, so every total matches the sheet. Without it (the sheet couldn't be loaded), the export's
+	 * stored inputs are read directly: a close estimate that misses feature-derived bonuses.
+	 *
 	 * @param {object} csData — raw Character Sheet `toJson()` output
+	 * @param {{derived?: object|null, settings?: object|null}} [opts] `settings` = the Party Tracker settings the
+	 *   totals are compared under (TGTT Linguistics).
 	 * @returns {object} — deserialized Party Tracker character data
 	 */
-	static mapCharacterSheetData (csData) {
+	static mapCharacterSheetData (csData, {derived = null, settings = null} = {}) {
 		if (!csData || typeof csData !== "object") throw new Error("Invalid character sheet data");
 
-		const abilities = this._computeAbilities(csData);
 		const classes = this._mapClasses(csData);
 		const name = csData.name || "";
-		const initiative = this._mapInitiativeBonus(csData);
 
 		if (!name && !classes.some(c => c.name)) throw new Error("Character has no name or class");
 
-		return PartyTrackerCharacterSerializer.deserialize({
+		const char = PartyTrackerCharacterSerializer.deserialize({
 			csid: typeof csData.id === "string" && csData.id ? csData.id : undefined,
 			n: name,
 			r: this._mapRace(csData),
 			cl: classes.map(c => ({n: c.name, l: c.level, s: c.source})),
-			ab: abilities,
+			ab: this._computeAbilities(csData),
 			sv: this._mapSaveProficiencies(csData),
 			sp: this._mapSkillProficiencies(csData),
 			tp: this._mapToolProficiencies(csData),
@@ -37,8 +56,45 @@ export class PartyTrackerImporter {
 			dis: [],
 			nt: "",
 			ctr: [],
-			bon: initiative ? {initiative} : undefined,
 		});
+
+		if (derived) this._applyDerived(char, derived, settings);
+		else {
+			const initiative = this._mapInitiativeBonus(csData);
+			char.sheetBonuses = {initiative, skills: {}, saves: {}, passives: {}};
+		}
+		return char;
+	}
+
+	/**
+	 * Take the Character Sheet's totals: AC, max HP, speeds and scores directly; for initiative, saves, skills and
+	 * passives, store the difference from the Party Tracker's own maths in `sheetBonuses`.
+	 */
+	static _applyDerived (char, derived, settings) {
+		const isNum = v => typeof v === "number" && Number.isFinite(v);
+		for (const a of ABILITIES) if (isNum(derived.abilities?.[a])) char.abilities[a] = Math.max(1, Math.min(30, derived.abilities[a]));
+		if (isNum(derived.ac)) char.ac = derived.ac;
+		if (isNum(derived.hpMax) && derived.hpMax > 0) {
+			char.hp.max = derived.hpMax;
+			char.hp.current = Math.min(char.hp.current, derived.hpMax);
+		}
+		for (const [t, v] of Object.entries(derived.speed || {})) if (t in char.speed && isNum(v)) char.speed[t] = v;
+
+		const sb = {initiative: 0, skills: {}, saves: {}, passives: {}};
+		if (isNum(derived.initiative)) sb.initiative = derived.initiative - getAbilityMod(char, "dex");
+		for (const a of ABILITIES) {
+			if (!isNum(derived.saves?.[a])) continue;
+			const d = derived.saves[a] - getSaveBonus(char, a);
+			if (d) sb.saves[a] = d;
+		}
+		for (const [k, total] of Object.entries(derived.skills || {})) {
+			if (!isNum(total)) continue;
+			const d = total - getSkillBonus(char, settings, k);
+			if (d) sb.skills[k] = d;
+			const passive = derived.passives?.[k];
+			if (isNum(passive) && passive - 10 - total) sb.passives[k] = passive - 10 - total;
+		}
+		char.sheetBonuses = sb;
 	}
 
 	/**
@@ -64,9 +120,13 @@ export class PartyTrackerImporter {
 
 	/**
 	 * Re-import: the sheet's data replaces the old member's, but the Party Tracker's own fields survive —
-	 * its id (the roster id), counters, notes, flat bonuses, manual overrides, journey actions, diseases, player
-	 * name and death saves (none of which a Character Sheet export carries). The one exception is the initiative
-	 * bonus: when the sheet carries one, it replaces the old value; otherwise the old value survives.
+	 * its id (the roster id), counters, notes, the DM's flat `bonuses`, manual overrides, journey actions, diseases,
+	 * player name and death saves (none of which a Character Sheet export carries). `sheetBonuses` always comes
+	 * from the new sheet.
+	 *
+	 * Migration: before `sheetBonuses` existed, the sheet's initiative modifier was imported into
+	 * `bonuses.initiative` and replaced on each re-import. A character imported that way (no `sheetBonuses`) whose
+	 * new sheet carries an initiative bonus drops that old value, since the sheet's now lives in `sheetBonuses`.
 	 * @param {object} existingData Deserialized character being replaced.
 	 * @param {object} incomingData Output of `mapCharacterSheetData`.
 	 * @returns {object} The merged character.
@@ -77,7 +137,7 @@ export class PartyTrackerImporter {
 			id: existingData.id,
 			counters: existingData.counters || [],
 			notes: existingData.notes || "",
-			bonuses: this._mergeReimportBonuses(existingData.bonuses, incomingData.bonuses),
+			bonuses: this._mergeReimportBonuses(existingData, incomingData),
 			overrides: existingData.overrides || incomingData.overrides,
 			journeyActions: existingData.journeyActions ?? incomingData.journeyActions,
 			diseases: existingData.diseases || [],
@@ -87,9 +147,11 @@ export class PartyTrackerImporter {
 		};
 	}
 
-	static _mergeReimportBonuses (existing, incoming) {
-		const out = existing || {skills: {}, saves: {}, passives: {}};
-		return incoming?.initiative ? {...out, initiative: incoming.initiative} : out;
+	static _mergeReimportBonuses (existingData, incomingData) {
+		const out = existingData.bonuses || {skills: {}, saves: {}, passives: {}};
+		if (existingData.sheetBonuses || !incomingData.sheetBonuses?.initiative || out.initiative == null) return out;
+		const {initiative: _, ...rest} = out;
+		return rest;
 	}
 
 	/**
@@ -110,7 +172,7 @@ export class PartyTrackerImporter {
 
 	static _computeAbilities (csData) {
 		const out = {};
-		for (const ability of ["str", "dex", "con", "int", "wis", "cha"]) {
+		for (const ability of ABILITIES) {
 			const base = csData.abilities?.[ability] || 10;
 			const racial = csData.abilityBonuses?.[ability] || 0;
 			const feature = csData.customModifiers?.abilityScores?.[ability] || 0;
@@ -141,7 +203,7 @@ export class PartyTrackerImporter {
 	}
 
 	/**
-	 * The sheet's stored custom initiative modifier (`customModifiers.initiative`: named modifiers such as Alert or
+	 * Static estimate only (no `derived`): the sheet's stored custom initiative modifier (`customModifiers.initiative`: named modifiers such as Alert or
 	 * an item, plus the manual adjustment). Bonuses the sheet only derives when it shows initiative (Jack of All
 	 * Trades, class features, item materials, active states) are not in the export, so they are not imported.
 	 * @returns {number} A whole number; 0 when the export has none.
@@ -170,9 +232,15 @@ export class PartyTrackerImporter {
 		return out;
 	}
 
+	/** Skill proficiency levels under Party Tracker keys. Sheet-only skills (custom lore skills) are dropped. */
 	static _mapSkillProficiencies (csData) {
 		if (!csData.skillProficiencies || typeof csData.skillProficiencies !== "object") return {};
-		return {...csData.skillProficiencies};
+		const out = {};
+		for (const [k, v] of Object.entries(csData.skillProficiencies)) {
+			const key = SKILL_KEY_FROM_SHEET[String(k).toLowerCase().replace(/\s+/g, "")];
+			if (key) out[key] = Math.max(out[key] || 0, Number(v) || 0);
+		}
+		return out;
 	}
 
 	static _mapToolProficiencies (csData) {
@@ -186,17 +254,53 @@ export class PartyTrackerImporter {
 		return [];
 	}
 
+	/**
+	 * Static AC estimate from the export's stored inputs, following the Character Sheet's `getAc`: worn armor plus
+	 * Dex (full for light, capped for medium, none for heavy); unarmored, the best of 10 + Dex, AC formulas and
+	 * Barbarian/Monk Unarmored Defense; then shield, item bonus, custom modifier and listed bonuses. Active states
+	 * (Mage Armor, Shield …) and conditional item effects are not in the export, so they are missed. Only used when
+	 * the Character Sheet itself can't load the export.
+	 */
 	static _computeAc (csData) {
 		if (typeof csData.ac === "number") return csData.ac;
-		if (csData.ac && typeof csData.ac === "object") {
-			let total = csData.ac.base ?? 10;
-			total += csData.ac.itemBonus || 0;
-			if (Array.isArray(csData.ac.bonuses)) {
-				for (const b of csData.ac.bonuses) total += b.value || 0;
-			}
-			return total;
+		const acData = csData.ac && typeof csData.ac === "object" ? csData.ac : {};
+		const abilities = this._computeAbilities(csData);
+		const mod = a => Math.floor(((abilities[a] ?? 10) - 10) / 2);
+		const dex = mod("dex");
+		const armor = acData.armor && typeof acData.armor === "object" ? acData.armor : null;
+		const classNames = (csData.classes || []).map(c => String(c?.name || "").toLowerCase());
+
+		let bestFormula = null;
+		for (const f of Array.isArray(csData.acFormulas) ? csData.acFormulas : []) {
+			if (!f || f.conditional || (f.requireUnarmored && armor)) continue;
+			const v = (f.base || 10) + (f.addDex && !f.noDex ? dex : 0) + (f.secondAbility ? mod(f.secondAbility) : 0);
+			if (!bestFormula || v > bestFormula.ac) bestFormula = {formula: f, ac: v};
 		}
-		return 10;
+
+		let ac;
+		const isMonkUnarmored = !armor && classNames.includes("monk");
+		if (armor) {
+			ac = Number(armor.ac) || 10;
+			if (armor.type === "light") ac += dex;
+			else if (armor.type === "medium") ac += Math.min(armor.dexterityMax ?? 2, dex);
+			if (bestFormula && bestFormula.ac > ac) ac = bestFormula.ac;
+		} else {
+			const unarmored = [10 + dex, bestFormula?.ac || 0];
+			if (classNames.includes("barbarian")) unarmored.push(10 + dex + mod("con"));
+			if (isMonkUnarmored && !acData.shield) unarmored.push(10 + dex + mod("wis"));
+			ac = Math.max(...unarmored);
+		}
+
+		const shield = acData.shield;
+		const formulaForbidsShield = bestFormula?.formula?.formulaType === "unarmoredDefense" && bestFormula.ac > 10 + dex;
+		if (shield && !isMonkUnarmored && !formulaForbidsShield) {
+			ac += typeof shield === "object" ? (Number(shield.ac ?? 2) || 0) + (Number(shield.bonus) || 0) : 2;
+		}
+
+		ac += Number(acData.itemBonus) || 0;
+		ac += Number(csData.customModifiers?.ac) || 0;
+		for (const b of Array.isArray(acData.bonuses) ? acData.bonuses : []) ac += Number(b?.value) || 0;
+		return ac;
 	}
 
 	static _mapSpeed (csData) {

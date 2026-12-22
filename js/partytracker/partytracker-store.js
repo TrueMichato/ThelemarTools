@@ -333,10 +333,12 @@ export class PartyTrackerStore {
 	/**
 	 * Which party member a Character Sheet export would replace, without changing anything — so the page
 	 * can ask before a name-only match. Throws on an invalid export.
+	 * @param {object} csData The export.
+	 * @param {{derived?: object|null}} [opts] As for `importCharacterSheet`.
 	 * @returns {{id: string, name: string, matchedBy: "characterSheetId"|"name"}|null}
 	 */
-	findImportMatch (csData) {
-		const incoming = this._mapImport(csData);
+	findImportMatch (csData, {derived = null} = {}) {
+		const incoming = this._mapImport(csData, derived);
 		const m = PartyTrackerImporter.findReimportMatch(this._characters, incoming);
 		return m ? {id: this._characters[m.index].id, name: this._characters[m.index].name, matchedBy: m.matchedBy} : null;
 	}
@@ -346,10 +348,13 @@ export class PartyTrackerStore {
 	 * place, keeping the Party Tracker's own fields (id, counters, notes, bonuses, overrides, journey
 	 * actions). A name-only match updates only with `replaceNameMatch`; otherwise it is added as new.
 	 * An update is undoable. Throws on an invalid export.
+	 * @param {object} csData The export.
+	 * @param {{replaceNameMatch?: boolean, derived?: object|null}} [opts] `derived` = the Character Sheet's own
+	 *   totals for this export (`pDeriveSheetValues`); without it the importer estimates them from the export.
 	 * @returns {{id: string, status: "added"|"updated", matchedBy: "characterSheetId"|"name"|null}}
 	 */
-	importCharacterSheet (csData, {replaceNameMatch = false} = {}) {
-		const incoming = this._mapImport(csData);
+	importCharacterSheet (csData, {replaceNameMatch = false, derived = null} = {}) {
+		const incoming = this._mapImport(csData, derived);
 		const m = PartyTrackerImporter.findReimportMatch(this._characters, incoming);
 		if (m && (m.matchedBy === "characterSheetId" || replaceNameMatch)) {
 			const prev = this._characters[m.index];
@@ -403,10 +408,10 @@ export class PartyTrackerStore {
 		return Ser.deserialize({...raw, id: raw.id || this._uid()});
 	}
 
-	_mapImport (csData) {
+	_mapImport (csData, derived = null) {
 		const v = PartyTrackerImporter.validate(csData);
 		if (!v.valid) throw new Error(v.reason);
-		return PartyTrackerImporter.mapCharacterSheetData(csData);
+		return PartyTrackerImporter.mapCharacterSheetData(csData, {derived, settings: this._settings});
 	}
 
 	/** Load a stored (compressed) state; ids are made unique. Never aliases the input. */

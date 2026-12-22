@@ -5,7 +5,14 @@
  * Re-importing the same sheet updates its character in place (matched by Character Sheet id, or by name once the
  * DM confirms), so the toast says either "Added X" or "Updated X" — the update with an Undo. Anything that is not a
  * Character Sheet export gets a plain-language error instead of a stack trace.
+ *
+ * A file is first read by the Character Sheet itself (`pDeriveSheetValues`, loaded on demand) so AC, HP, speeds,
+ * initiative, saves, skills and passives match what the sheet shows; if that fails the importer's static estimate
+ * is used.
  */
+
+import {PartyTrackerImporter} from "../dmscreen/partytracker/dmscreen-partytracker-import.js";
+import {pDeriveSheetValues} from "./partytracker-cs-derive.js";
 
 /** Friendly copy for a file that could not be imported. */
 export const IMPORT_ERRORS = Object.freeze({
@@ -25,20 +32,21 @@ const readText = async file => (typeof file.text === "function" ? file.text() : 
  * @param {{showRow?(id: string): boolean, undo?(): unknown}} [o.table]
  * @param {{show(t: object): unknown}} [o.toasts]
  * @param {(match: {id: string, name: string}) => boolean} [o.confirmNameMatch] Asked before a name-only match replaces a character.
- * @returns {{importFile(file: File|Blob & {name?: string}): Promise<{status: string, id?: string}>, importJson(json: unknown, name?: string): {status: string, id?: string}}}
+ * @param {(json: object) => Promise<object|null>} [o.pDerive] Reads the Character Sheet's own totals for an export.
+ * @returns {{importFile(file: File|Blob & {name?: string}): Promise<{status: string, id?: string}>, importJson(json: unknown, name?: string, opts?: {derived?: object|null}): {status: string, id?: string}}}
  */
-export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false}) {
+export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false, pDerive = pDeriveSheetValues}) {
 	const fail = (kind, name) => {
 		toasts?.show({kind: "error", ...IMPORT_ERRORS[kind](name)});
 		return {status: "error", reason: kind};
 	};
 
-	const importJson = (json, fileName = "That file") => {
+	const importJson = (json, fileName = "That file", {derived = null} = {}) => {
 		let res;
 		try {
-			const match = store.findImportMatch(json);
+			const match = store.findImportMatch(json, {derived});
 			const replaceNameMatch = match?.matchedBy === "name" ? !!confirmNameMatch(match) : false;
-			res = store.importCharacterSheet(json, {replaceNameMatch});
+			res = store.importCharacterSheet(json, {replaceNameMatch, derived});
 		} catch {
 			return fail("notSheet", fileName);
 		}
@@ -77,7 +85,9 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 		} catch {
 			return fail("notJson", name);
 		}
-		return importJson(json, name);
+		if (!PartyTrackerImporter.validate(json).valid) return fail("notSheet", name);
+		const derived = await pDerive(json).catch(() => null);
+		return importJson(json, name, {derived});
 	};
 
 	return {importFile, importJson};

@@ -51,12 +51,12 @@ const mkStore = async () => {
 	return store;
 };
 
-const mkImport = async ({confirmNameMatch} = {}) => {
+const mkImport = async ({confirmNameMatch, pDerive = async () => null} = {}) => {
 	document.body.innerHTML = `<div id="pt-root"><div id="pt-toasts"></div></div>`;
 	const store = await mkStore();
 	const toasts = createToasts({mount: document.getElementById("pt-toasts")});
 	const table = {showRow: jest.fn(), undo: jest.fn(() => store.undo())};
-	const importer = createImporter({store, table, toasts, confirmNameMatch});
+	const importer = createImporter({store, table, toasts, confirmNameMatch, pDerive});
 	const toastText = () => [...document.querySelectorAll("#pt-toasts .toast")].map(t => t.textContent);
 	return {store, toasts, table, importer, toastText};
 };
@@ -82,6 +82,17 @@ describe("Character Sheet import", () => {
 		updated.querySelector(`[data-t="undo"]`).click();
 		expect(table.undo).toHaveBeenCalledTimes(1);
 		expect(store.getCharacter(first.id).hp.max).toBe(40);
+	});
+
+	test("a file is read by the Character Sheet first, and its totals are what the character gets", async () => {
+		const pDerive = jest.fn(async () => ({ac: 17, hpMax: 44, initiative: 6, speed: {climb: 30}}));
+		const {store, importer} = await mkImport({pDerive});
+		const {id} = await importer.importFile(fakeFile("kira.json", JSON.stringify(csExport())));
+		expect(pDerive).toHaveBeenCalledWith(csExport());
+		expect(store.getCharacter(id)).toMatchObject({ac: 17, hp: {max: 44}, speed: {climb: 30}, sheetBonuses: {initiative: 3}});
+		// Not a sheet: never handed to the Character Sheet.
+		await importer.importFile(fakeFile("x.json", JSON.stringify({hello: 1})));
+		expect(pDerive).toHaveBeenCalledTimes(1);
 	});
 
 	test("the update's Undo does nothing once something else has been done since", async () => {
