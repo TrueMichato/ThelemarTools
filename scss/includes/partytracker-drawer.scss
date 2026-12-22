@@ -1,0 +1,448 @@
+// Party Tracker edit drawer (partytracker-view-drawer.js), the Settings rules sections (partytracker-view-settings.js)
+// and the drag-and-drop import overlay (partytracker-view-import.js). The drawer frame, .dr__head/.dr__body/.dr__sec,
+// .fld, .sel, .switch and .set-row come from partytracker-shell.scss; this file adds what goes inside the edit drawer.
+// - The site root is 10px, so sizes are px (the mockup's rem × 16), never rem.
+
+$root: "#pt-root";
+
+@layer vetools {
+	// ---------- Docked edit drawer ----------
+	#{$root} .drawer--edit {
+		max-height: 100%;
+
+		.dr__head h2 {
+			font-family: var(--pt-font-display);
+			letter-spacing: var(--a-display-ls, normal);
+		}
+	}
+
+	// ---------- Summary ----------
+	#{$root} .hero {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 12px 20px;
+
+		.hint {
+			margin-top: 4px;
+		}
+
+		.st-bloodied,
+		.st-critical {
+			color: var(--pt-gold);
+		}
+
+		.st-down,
+		.st-dead {
+			color: var(--pt-red);
+			font-weight: 600;
+		}
+	}
+
+	#{$root} .hero__hp {
+		font-family: var(--pt-font-display);
+		font-size: 40px;
+		font-weight: 700;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
+
+		small {
+			font-family: var(--pt-font-ui);
+			font-size: var(--pt-f-base);
+			font-weight: 500;
+			color: var(--pt-ink-2);
+		}
+	}
+
+	#{$root} .hero__stats {
+		display: flex;
+		gap: 16px;
+		margin-left: auto;
+	}
+
+	#{$root} .stat {
+		display: grid;
+		text-align: right;
+
+		b {
+			font-size: var(--pt-f-base);
+			font-weight: 600;
+			font-variant-numeric: tabular-nums;
+		}
+
+		span {
+			font-size: var(--pt-f-xs);
+			color: var(--pt-ink-2);
+		}
+	}
+
+	// ---------- Field grids and inputs ----------
+	#{$root} .fgrid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+	}
+
+	#{$root} .fgrid--3 {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	#{$root} .fgrid--4 {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 8px;
+	}
+
+	#{$root} .fgrid--5 {
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 6px;
+	}
+
+	#{$root} .fgrid--6 {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+		gap: 6px;
+	}
+
+	#{$root} .fld--wide {
+		grid-column: 1 / -1;
+	}
+
+	#{$root} .fld__hint {
+		white-space: nowrap;
+	}
+
+	#{$root} .inp {
+		width: 100%;
+		height: 36px;
+		padding: 0 10px;
+		border-radius: var(--pt-r-sm);
+		border: 1px solid var(--pt-border-strong);
+		background: var(--pt-sunken);
+		color: var(--pt-ink);
+		font-size: var(--pt-f-base);
+
+		&[type="number"] {
+			font-variant-numeric: tabular-nums;
+		}
+
+		&:hover {
+			border-color: color-mix(in srgb, var(--pt-ink) 30%, transparent);
+		}
+
+		&:focus-visible {
+			outline: 2px solid var(--a-focus, var(--pt-accent));
+			outline-offset: 0;
+			border-color: var(--pt-accent);
+		}
+
+		&::placeholder {
+			color: var(--pt-ink-3);
+		}
+	}
+
+	#{$root} textarea.inp {
+		height: auto;
+		min-height: 88px;
+		padding: 8px 10px;
+		resize: vertical;
+		line-height: 1.45;
+	}
+
+	#{$root} .drawer--edit .sel {
+		width: 100%;
+		min-width: 0;
+		height: 36px;
+	}
+
+	// ---------- Classes ----------
+	#{$root} .cls-list {
+		display: grid;
+		gap: 8px;
+	}
+
+	#{$root} .cls-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 72px auto;
+		align-items: end;
+		gap: 8px;
+	}
+
+	#{$root} .cls-row--src {
+		grid-template-columns: minmax(0, 1fr) 64px 88px auto;
+	}
+
+	#{$root} .cls-row__x {
+		margin-bottom: 4px;
+	}
+
+	// ---------- Abilities, saves, toggles ----------
+	#{$root} .abil {
+		text-align: center;
+
+		.inp {
+			padding: 0 4px;
+			text-align: center;
+			font-weight: 600;
+		}
+
+		.mod {
+			font-size: var(--pt-f-xs);
+			color: var(--pt-ink-2);
+			font-variant-numeric: tabular-nums;
+		}
+	}
+
+	#{$root} .toggles {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	#{$root} .tg {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 32px;
+		padding: 0 10px;
+		border-radius: var(--pt-r-full);
+		border: 1px solid var(--pt-border-strong);
+		background: transparent;
+		color: var(--pt-ink-2);
+		font-size: var(--pt-f-sm);
+		font-weight: 500;
+		transition:
+			background var(--pt-dur) var(--pt-ease),
+			color var(--pt-dur) var(--pt-ease);
+
+		&:hover {
+			color: var(--pt-ink);
+			background: var(--pt-recessed);
+		}
+
+		&[aria-pressed="true"] {
+			background: var(--pt-accent-tint);
+			border-color: color-mix(in srgb, var(--pt-accent) 50%, transparent);
+			color: var(--pt-accent-text);
+		}
+
+		.pt-num {
+			color: inherit;
+			font-weight: 600;
+		}
+	}
+
+	// ---------- Skills: click to cycle 0 → 1 (filled) → 2 (ringed) ----------
+	#{$root} .skl {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 2px 12px;
+	}
+
+	#{$root} .sk {
+		display: grid;
+		grid-template-columns: 18px minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 8px;
+		min-height: 32px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--pt-r-sm);
+		background: transparent;
+		color: var(--pt-ink);
+		text-align: left;
+		font-size: var(--pt-f-sm);
+
+		&:hover {
+			background: var(--pt-recessed);
+		}
+	}
+
+	#{$root} .sk__ind {
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		border: 2px solid var(--pt-border-strong);
+	}
+
+	#{$root} .sk[data-lvl="1"] .sk__ind {
+		background: var(--pt-accent);
+		border-color: var(--pt-accent);
+	}
+
+	#{$root} .sk[data-lvl="2"] .sk__ind {
+		background: var(--pt-accent);
+		border-color: var(--pt-accent);
+		box-shadow:
+			0 0 0 2px var(--pt-surface),
+			0 0 0 4px var(--pt-accent);
+	}
+
+	#{$root} .sk__n {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	#{$root} .sk__tg {
+		margin-left: 4px;
+		font-size: var(--pt-f-xs);
+		color: var(--pt-ink-3);
+	}
+
+	#{$root} .sk__v {
+		font-variant-numeric: tabular-nums;
+		color: var(--pt-ink-2);
+	}
+
+	#{$root} .sk[data-lvl="1"] .sk__v,
+	#{$root} .sk[data-lvl="2"] .sk__v {
+		color: var(--pt-ink);
+		font-weight: 600;
+	}
+
+	// ---------- Adjustments (collapsed) ----------
+	#{$root} .dr__more {
+		display: grid;
+		gap: 10px;
+
+		summary {
+			display: flex;
+			align-items: baseline;
+			gap: 8px;
+			cursor: pointer;
+			font-size: var(--pt-f-xs);
+			font-weight: 600;
+			letter-spacing: 0.06em;
+			text-transform: uppercase;
+			color: var(--pt-ink-2);
+			border-radius: var(--pt-r-sm);
+
+			.hint {
+				text-transform: none;
+				letter-spacing: 0;
+				font-weight: 400;
+			}
+
+			&:hover {
+				color: var(--pt-ink);
+			}
+		}
+
+		&[open] summary {
+			margin-bottom: 4px;
+		}
+
+		h4 {
+			margin: 6px 0 0;
+			font-size: var(--pt-f-xs);
+			font-weight: 600;
+			color: var(--pt-ink-2);
+		}
+	}
+
+	// ---------- Footer ----------
+	#{$root} .dr__foot {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	#{$root} .btn--danger {
+		background: transparent;
+		border-color: color-mix(in srgb, var(--pt-red) 55%, transparent);
+		color: var(--pt-red);
+
+		&:hover:not(:disabled) {
+			background: var(--pt-red-tint);
+		}
+	}
+
+	// ---------- Settings: rules sections ----------
+	#{$root} .set-sub .set-row {
+		justify-self: stretch;
+
+		&.is-off .set-row__t {
+			opacity: 0.6;
+		}
+	}
+
+	#{$root} .set-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	// ---------- Drag-and-drop import overlay ----------
+	#{$root} .pt-drop {
+		position: fixed;
+		inset: 0;
+		z-index: var(--pt-z-overlay);
+		display: grid;
+		place-items: center;
+		padding: 24px;
+		background: var(--pt-scrim);
+		pointer-events: none;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	#{$root} .pt-drop__card {
+		display: grid;
+		gap: 6px;
+		max-width: 420px;
+		padding: 28px 32px;
+		border: 2px dashed var(--pt-accent);
+		border-radius: var(--pt-r-lg);
+		background: var(--a-pop, var(--pt-surface));
+		box-shadow: var(--pt-shadow-lg);
+		text-align: center;
+
+		b {
+			font-size: var(--pt-f-lg);
+			font-weight: 600;
+		}
+
+		span {
+			color: var(--pt-ink-2);
+			font-size: var(--pt-f-sm);
+		}
+	}
+
+	// ---------- Narrow: the edit drawer floats over the table instead of squeezing it ----------
+	@media (width <= 1079px) {
+		#{$root} .stage.has-drawer {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		// One above the help panel, which shares the panel layer and would otherwise cover the form.
+		#{$root} .drawer--edit {
+			position: fixed;
+			z-index: calc(var(--pt-z-panel) + 1);
+			top: 12px;
+			right: 12px;
+			bottom: 12px;
+			width: min(440px, calc(100vw - 24px));
+			max-height: none;
+			background: var(--a-pop, var(--pt-surface));
+			border-color: var(--pt-border-strong);
+			box-shadow: var(--pt-shadow-lg);
+		}
+	}
+
+	@media (width <= 479px) {
+		#{$root} .fgrid--3,
+		#{$root} .fgrid--4 {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		#{$root} .fgrid--5,
+		#{$root} .fgrid--6 {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		#{$root} .skl {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+}

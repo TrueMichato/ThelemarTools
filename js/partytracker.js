@@ -18,6 +18,9 @@ import {createConditionsPopover} from "./partytracker/partytracker-view-popover.
 import {createTooltip} from "./partytracker/partytracker-view-tooltip.js";
 import {createHover} from "./partytracker/partytracker-view-hover.js";
 import {triageOrder} from "./partytracker/partytracker-view-columns.js";
+import {mountDrawer} from "./partytracker/partytracker-view-drawer.js";
+import {mountSettings} from "./partytracker/partytracker-view-settings.js";
+import {createImporter, installDropZone} from "./partytracker/partytracker-view-import.js";
 
 /** The page areas later phases fill. Each is a shell mount id plus a slot in the keyboard map. */
 export const AREAS = Object.freeze({
@@ -53,10 +56,7 @@ let toasts = null;
 let table = null;
 const areas = new Map();
 
-const readJsonFile = async (file) => {
-	const text = typeof file.text === "function" ? await file.text() : await new Response(file).text();
-	return JSON.parse(text);
-};
+let importer = null;
 
 const confirmNameMatch = (match) => {
 	const ask = globalThis.confirm;
@@ -72,24 +72,7 @@ const actions = {
 		else table?.focusRow(id, {scroll: true});
 		toasts?.show({msg: "Added New character", sub: drawer?.open ? null : "Import a Character Sheet export to fill in the details"});
 	},
-	onImportFile: async (file) => {
-		let json;
-		try { json = await readJsonFile(file); } catch {
-			toasts?.show({kind: "error", msg: `Couldn't read ${file?.name || "that file"}`, sub: "It isn't valid JSON."});
-			return;
-		}
-		try {
-			const match = store.findImportMatch(json);
-			const replaceNameMatch = match?.matchedBy === "name" ? confirmNameMatch(match) : false;
-			const res = store.importCharacterSheet(json, {replaceNameMatch});
-			const name = store.getCharacter(res.id)?.name || "character";
-			if (res.status === "updated") table?.offerUndo();
-			else toasts?.show({msg: `Imported ${name}`});
-			table?.showRow(res.id);
-		} catch (e) {
-			toasts?.show({kind: "error", msg: "That isn't a Character Sheet export", sub: e?.message || null});
-		}
-	},
+	onImportFile: file => importer?.importFile(file),
 	onImportDmScreen: async () => {
 		const candidates = await store.pGetLegacyParties();
 		if (!candidates.length) {
@@ -134,13 +117,14 @@ table = createTable({
 		onOpen: (id) => {
 			const drawer = areas.get(AREAS.drawer);
 			if (drawer?.open) drawer.open(id);
-			else table.openHpEditor(id); // Phase 7 replaces this with the edit drawer.
+			else table.openHpEditor(id);
 		},
 		onConditions: openConditions,
 		onHideHover: () => hover?.hide(),
 		isOpen: id => !!areas.get(AREAS.drawer)?.isOpen?.(id),
 	},
 });
+importer = createImporter({store, table, toasts, confirmNameMatch});
 popover = createConditionsPopover({root, store, table});
 const tooltip = createTooltip({root, store});
 hover = createHover({root, store, table, onConditions: openConditions});
@@ -182,7 +166,12 @@ export function registerArea (name, mount) {
 
 // ── Phase 5 plugs in here: registerArea(AREAS.checkbar, mountCheckbar)
 // ── Phase 6 plugs in here: registerArea(AREAS.glance, mountGlance)
-// ── Phase 7 plugs in here: registerArea(AREAS.drawer, mountDrawer)
+registerArea(AREAS.drawer, mountDrawer);
+
+/* ---------- Settings (rules) and import by drag-and-drop ---------- */
+
+mountSettings({store, mount: shell.mounts.settingsBody, onImportFile: actions.onImportFile, onImportDmScreen: actions.onImportDmScreen});
+installDropZone({root, toasts, onFile: actions.onImportFile, isBlocked: () => !!root.ownerDocument.querySelector(".dlg-scrim")});
 
 /* ---------- Keyboard map ---------- */
 
