@@ -1,16 +1,18 @@
 /**
  * Top bar — the difficulty badge. Rates the foes still fighting against the party with the Encounter Builder's own
  * budgets (2014 DMG, or 2024 DMG under PHB 2024 condition rules) and opens a popover with Total / Earned XP.
- * Party levels come from the saved Character Sheet characters the party members are linked to.
+ * Party levels come from the saved Character Sheet characters the party members are linked to, then from the Party
+ * Tracker roster (`partyRoster.v1`) for members added from it.
  */
 import {h} from "../dom.js";
-import {getEncounterCharacterLevel, pGetEncounterSavedCharacters} from "../../encounterworkspace-party.js";
+import {getEncounterCharacterLevel, getEncounterRosterLevels, pGetEncounterSavedCharacters} from "../../encounterworkspace-party.js";
+import {PartyRosterStore} from "../../../partytracker/partytracker-roster.js";
 import {getCockpitDifficulty, getCockpitDifficultyAriaLabel} from "../topbar-model.js";
 import {installCockpitThemePicker} from "./theme.js";
 
 const REASON_NOTES = {
 	"no-party": "Add the party (Prep → Add → Party) to rate the difficulty.",
-	"no-levels": "Link party members to saved characters to rate the difficulty.",
+	"no-levels": "Link party members to saved characters, or add them from the Party Tracker, to rate the difficulty.",
 	"unrated": "No foe still fighting has a rated CR.",
 	"no-foes": "Every foe is defeated.",
 };
@@ -32,15 +34,22 @@ function installDifficulty (api) {
 
 	const pLoadLevels = async key => {
 		loadedKey = key;
+		let levels;
 		try {
 			const saved = await pGetEncounterSavedCharacters();
-			levelsByCharacterId = new Map(saved.filter(it => it.characterId).map(it => [it.characterId, getEncounterCharacterLevel(it.character)]));
+			levels = new Map(saved.filter(it => it.characterId).map(it => [it.characterId, getEncounterCharacterLevel(it.character)]));
 		} catch {
 			// Unreadable saved characters only cost the rating; the badge falls back to plain XP.
-			levelsByCharacterId = new Map();
+			levels = new Map();
 		}
+		// A saved sheet is the more direct source, so the roster only fills the gaps (members added from the Party Tracker).
+		for (const [id, level] of getEncounterRosterLevels(PartyRosterStore.get())) if (!levels.get(id)) levels.set(id, level);
+		levelsByCharacterId = levels;
 		if (loadedKey === key) api.render();
 	};
+
+	// A roster change (levels gained in the Party Tracker) re-reads the levels on the next render.
+	PartyRosterStore.subscribe(() => { loadedKey = null; api.render(); });
 
 	api.setDifficultyProvider((state, ctx) => {
 		if (!state.instances.length) return null;

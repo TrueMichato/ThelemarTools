@@ -3,14 +3,20 @@ import "../../js/utils.js";
 import {EncounterWorkspaceState, getEncounterEffectiveMonster} from "../../js/encounterworkspace/encounterworkspace-state.js";
 import {getEncounterMonsterXp} from "../../js/encounterworkspace/encounterworkspace-assessment.js";
 import {
+	ENCOUNTER_PARTY_DEFAULTS,
 	getEncounterCombatSummary,
+	getEncounterPartyFromRoster,
 	getEncounterPartyStatsFromCharacter,
+	getEncounterRosterAgeText,
+	getEncounterRosterLevels,
 	pGetEncounterSavedCharacters,
 	withEncounterAppliedCr,
 	withEncounterCombatEnded,
 	withEncounterPartyMembers,
+	withEncounterPartyRefreshedFromRoster,
 	withoutEncounterAppliedCr,
 } from "../../js/encounterworkspace/encounterworkspace-party.js";
+import {buildEnvelope} from "../../js/partytracker/partytracker-roster.js";
 import {byId, pGetCockpitState} from "./encounter-cockpit-fixtures.js";
 
 // Shape of a raw `CharacterSheetState#toJson()` record as stored under "charsheet-characters".
@@ -28,6 +34,21 @@ const getCharacter = (overrides = {}) => ({
 	skillProficiencies: {perception: 2},
 	...overrides,
 });
+
+// Party Tracker characters (the deserialized store shape) → a real `partyRoster.v1` envelope, as the page publishes it.
+const getPtCharacter = (overrides = {}) => ({
+	id: "pc1",
+	name: "Bram",
+	classes: [{name: "Cleric", source: "XPHB", level: 3}, {name: "Fighter", source: "XPHB", level: 2}],
+	abilities: {str: 12, dex: 14, con: 14, int: 10, wis: 16, cha: 8},
+	skillProficiencies: {perception: 1},
+	bonuses: {initiative: 1},
+	hp: {current: 20, max: 38, temp: 2},
+	ac: 18,
+	characterSheetId: null,
+	...overrides,
+});
+const getRoster = (chars, {now = 1_000_000} = {}) => buildEnvelope(chars, {enableTgtt: false}, {now});
 
 const newIds = () => {
 	let ix = 0;
@@ -127,5 +148,123 @@ describe("Encounter Cockpit party", () => {
 		state = withoutEncounterAppliedCr(state, {ids: ["c1"]}).state;
 		expect(xp("c1")).toBe(50);
 		expect(() => withEncounterAppliedCr(state, {ids: ["c1"], cr: "banana"})).toThrow("valid challenge rating");
+	});
+
+	describe("Party Tracker roster", () => {
+		it("maps a published roster to encounter stats, linking by sheet id or pt:<id>", () => {
+			const [bram, cara] = getEncounterPartyFromRoster(getRoster([getPtCharacter(), getPtCharacter({id: "pc2", name: "Cara", characterSheetId: "char-cara"})]));
+			// dex 14 (+2) + 1 initiative bonus; passive 10 + wis 16 (+3) + PB 3 (level 5).
+			expect(bram).toEqual({
+				characterId: "pt:pc1",
+				name: "Bram",
+				level: 5,
+				classLine: "Cleric 3 / Fighter 2",
+				ac: 18,
+				hpMax: 38,
+				hpCurrent: 20,
+				hpTemp: 2,
+				speed: 30,
+				initBonus: 3,
+				passive: 16,
+				missing: [],
+			});
+			expect(cara.characterId).toBe("char-cara");
+		});
+
+		it("falls back to encounter defaults for fields an old or partial roster lacks", async () => {
+			const [blank, oldRoster] = getEncounterPartyFromRoster({v: 1,
+				characters: [
+					{id: "x", name: "  ", hp: {max: 0}},
+					{id: "y", name: "Old", abilityMods: {dex: 2}, ac: 15, hp: {current: 99, max: 12}, speed: {walk: 25}, passives: {perception: 13}},
+				]});
+			const D = ENCOUNTER_PARTY_DEFAULTS;
+			expect(blank).toMatchObject({characterId: "pt:x", name: "Unnamed Character", level: null, classLine: "", ac: D.ac, hpMax: D.hpMax, hpCurrent: null, hpTemp: 0, speed: D.speed, initBonus: D.initBonus, passive: D.passive});
+			expect(blank.missing.sort()).toEqual(["ac", "hpMax", "hpTemp", "initBonus", "passive", "speed"]);
+			// No `initiativeBonus` (written before it was added): the Dex modifier stands in. Current HP is clamped.
+			expect(oldRoster).toMatchObject({initBonus: 2, hpCurrent: 12, hpMax: 12, speed: 25, passive: 13, missing: ["hpTemp"]});
+
+			const added = withEncounterPartyMembers(await pGetCockpitState([]), {members: [blank, oldRoster], fnUid: newIds()});
+			expect(added.addedIds).toEqual(["p1", "p2"]);
+			expect(byId(added.state, "p1")).toMatchObject({hp: {current: 1, max: 1, temp: 0}, party: {characterId: "pt:x", ac: 10, passive: 10, speed: 30, initBonus: 0}});
+		});
+
+		it("is empty without a roster, and an empty roster adds nobody", () => {
+			for (const envelope of [null, undefined, {}, {v: 1, characters: "junk"}, {v: 1, characters: [null, 3]}]) {
+				expect(getEncounterPartyFromRoster(envelope)).toEqual([]);
+				expect(getEncounterRosterLevels(envelope).size).toBe(0);
+			}
+		});
+
+		it("adds the whole party as valid party instances and skips members already in the encounter", async () => {
+			const roster = getRoster([getPtCharacter(), getPtCharacter({id: "pc2", name: "Cara", characterSheetId: "char-aria"})]);
+			let state = await pGetCockpitState([["Goblin", 1]]);
+			// Cara's sheet is already in the fight as Aria: the roster entry is the same character.
+			state = withEncounterPartyMembers(state, {members: [getEncounterPartyStatsFromCharacter(getCharacter())], fnUid: () => "s1"}).state;
+			const result = withEncounterPartyMembers(state, {members: getEncounterPartyFromRoster(roster), fnUid: newIds()});
+			expect(result.addedIds).toEqual(["p1"]);
+			expect(result.skipped).toEqual([{name: "Cara", reason: "already in the encounter"}]);
+			expect(byId(result.state, "p1")).toMatchObject({
+				kind: "party",
+				hash: "party:pt:pc1",
+				hp: {current: 20, max: 38, temp: 2},
+				party: {characterId: "pt:pc1", ac: 18, passive: 16, speed: 30, initBonus: 3, classLine: "Cleric 3 / Fighter 2"},
+			});
+			expect(getEncounterEffectiveMonster(byId(result.state, "p1"))).toMatchObject({name: "Bram", ac: [18]});
+			expect(() => EncounterWorkspaceState.validate(result.state)).not.toThrow();
+
+			const again = withEncounterPartyMembers(result.state, {members: getEncounterPartyFromRoster(roster), fnUid: newIds()});
+			expect(again.addedIds).toEqual([]);
+			expect(again.skipped.map(it => it.name)).toEqual(["Bram", "Cara"]);
+		});
+
+		it("rates party levels from the roster and describes its age", () => {
+			const levels = getEncounterRosterLevels(getRoster([getPtCharacter(), getPtCharacter({id: "pc2", classes: [{name: "Wizard", level: 25}]}), getPtCharacter({id: "pc3", classes: []})]));
+			expect([...levels]).toEqual([["pt:pc1", 5], ["pt:pc2", 20]]);
+
+			const now = 10 * 86_400_000;
+			const ago = ms => getEncounterRosterAgeText(now - ms, {now});
+			expect([ago(5_000), ago(5 * 60_000), ago(3 * 3_600_000), ago(86_400_000), ago(3 * 86_400_000)])
+				.toEqual(["just now", "5 min ago", "3 h ago", "1 day ago", "3 days ago"]);
+			expect(getEncounterRosterAgeText(null)).toBeNull();
+			expect(getEncounterRosterAgeText(now + 60_000, {now})).toBe("just now");
+		});
+
+		it("refreshes HP, temp HP and AC without touching initiative or combat state", async () => {
+			let state = await pGetCockpitState([["Goblin", 1]]);
+			state = withEncounterPartyMembers(state, {members: getEncounterPartyFromRoster(getRoster([getPtCharacter()])), fnUid: newIds()}).state;
+			state = EncounterWorkspaceState.validate({
+				...state,
+				instances: state.instances.map(it => it.id === "p1" ? {...it, initiative: 17, conditions: ["Prone"], deathSaves: {successes: 1, failures: 2, stable: false, dead: false}} : it),
+			});
+			const before = byId(state, "p1");
+
+			const roster = getRoster([getPtCharacter({hp: {current: 7, max: 40, temp: 4}, ac: 20, bonuses: {initiative: 5}})]);
+			const {state: next, updated} = withEncounterPartyRefreshedFromRoster(state, roster);
+			expect(updated).toEqual([{id: "p1",
+				name: "Bram",
+				changes: [
+					{key: "hpCurrent", before: 20, after: 7},
+					{key: "hpMax", before: 38, after: 40},
+					{key: "hpTemp", before: 2, after: 4},
+					{key: "ac", before: 18, after: 20},
+				]}]);
+			const after = byId(next, "p1");
+			expect(after.hp).toMatchObject({current: 7, max: 40, temp: 4});
+			expect(after.party).toEqual({...before.party, ac: 20});
+			expect(getEncounterEffectiveMonster(after).ac).toEqual([20]);
+			expect(after).toMatchObject({initiative: 17, conditions: before.conditions, deathSaves: before.deathSaves});
+			expect(next.turn).toEqual(state.turn);
+			expect(next.combat).toEqual(state.combat);
+			expect(byId(next, "c1")).toEqual(byId(state, "c1"));
+
+			// Fields the roster lacks are kept; nothing to change returns the same state.
+			const partial = {v: 1, characters: [{id: "pc1", name: "Bram", hp: {current: 5}}]};
+			const kept = withEncounterPartyRefreshedFromRoster(next, partial);
+			expect(byId(kept.state, "p1").hp).toMatchObject({current: 5, max: 40, temp: 4});
+			expect(byId(kept.state, "p1").party.ac).toBe(20);
+			const same = withEncounterPartyRefreshedFromRoster(kept.state, partial);
+			expect(same).toEqual({state: kept.state, updated: []});
+			expect(withEncounterPartyRefreshedFromRoster(kept.state, null).state).toBe(kept.state);
+		});
 	});
 });

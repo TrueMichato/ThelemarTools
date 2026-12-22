@@ -1,7 +1,8 @@
 /**
  * P3b — adding to the fight: the prep Add tab ("+1 Goblin", open bestiary / party) and the Add dialog (⇧A), which
- * searches the full site bestiary or adds party members from saved characters or a quick form. New monsters join
- * their kind's group (sharing its initiative) and roll initiative once combat order exists.
+ * searches the full site bestiary or adds party members: the whole Party Tracker roster (`partyRoster.v1`) at once,
+ * saved characters, or a quick form. New monsters join their kind's group (sharing its initiative) and roll
+ * initiative once combat order exists.
  */
 
 import {h, kbd, replaceKeepingFocus} from "../dom.js";
@@ -9,10 +10,14 @@ import {EncounterWorkspaceState, getEncounterInstanceV8Defaults} from "../../enc
 import {getEncounterResourceDefaults} from "../../encounterworkspace-resources.js";
 import {withEncounterAutoGroup, withEncounterGroupInitiative} from "../../encounterworkspace-groups-v8.js";
 import {
+	getEncounterPartyFromRoster,
 	getEncounterPartyStatsFromCharacter,
+	getEncounterRosterAgeText,
 	pGetEncounterSavedCharacters,
 	withEncounterPartyMembers,
+	withEncounterPartyRefreshedFromRoster,
 } from "../../encounterworkspace-party.js";
+import {PartyRosterStore} from "../../../partytracker/partytracker-roster.js";
 import {
 	PREP_CR_BANDS,
 	PREP_MAX_QUANTITY,
@@ -28,6 +33,8 @@ import {
 	validatePrepManualPc,
 } from "./prep-model.js";
 import {acts, btn, field, getErrorText, input, lbl, plural, seg, tip} from "./prep-ui.js";
+
+const PARTY_TRACKER_HREF = "partytracker.html";
 
 const PC_DEFAULTS = Object.freeze({name: "", ac: "14", hp: "30", init: "2", passive: "12"});
 
@@ -135,20 +142,51 @@ async function pAddOneMore (api, kind) {
 	return pAddPrepMonsters(api, source.monster, {qty: 1});
 }
 
-async function pAddPartyMembers (api, members, {isApprox = false} = {}) {
+async function pAddPartyMembers (api, members, {isApprox = false, label = null, note = null} = {}) {
 	let result = null;
 	const names = members.map(it => it.name).join(", ");
-	const next = await api.pCommit(`Add ${names}`, state => {
-		assertPrepRoom(state, members.length);
+	const next = await api.pCommit(label || `Add ${names}`, state => {
 		result = withEncounterPartyMembers(state, {members, fnUid: () => CryptUtil.uid()});
 		if (!result.addedIds.length) throw new Error(result.skipped.map(it => `${it.name} is ${it.reason}`).join("; ") || "Nobody to add");
+		assertPrepRoom(state, result.addedIds.length);
 		return result.state;
 	});
 	if (!next) return null;
 	api.view(result.addedIds[0]);
 	await pRollNewcomers(api, result.addedIds);
-	api.toast(`${names} join${members.length === 1 ? "s" : ""} the fight${isApprox ? " (some stats approximate — check their sheet)" : ""}.`, {isUndo: true});
+	const added = result.addedIds.map(id => next.instances.find(it => it.id === id)?.monster?.name).filter(Boolean);
+	const skipped = result.skipped.length ? ` Skipped ${result.skipped.map(it => `${it.name} (${it.reason})`).join(", ")}.` : "";
+	api.toast(`${added.join(", ")} join${added.length === 1 ? "s" : ""} the fight${note ? ` (${note})` : isApprox ? " (some stats approximate — check their sheet)" : ""}.${skipped}`, {isUndo: true});
 	return result.addedIds;
+}
+
+/** Everyone in the Party Tracker's roster; members already in the encounter are skipped with a reason. */
+export async function pAddPrepRosterParty (api, envelope = PartyRosterStore.get()) {
+	const members = getEncounterPartyFromRoster(envelope);
+	if (!members.length) {
+		api.toast("The Party Tracker has no party yet — open it and add your characters.", {kind: "error"});
+		return null;
+	}
+	const note = members.some(it => it.missing.some(key => key !== "hpTemp")) ? "the Party Tracker is missing some stats — defaults used" : null;
+	return pAddPartyMembers(api, members, {label: "Add party from Party Tracker", note});
+}
+
+/** Copy HP, temp HP and AC from the roster onto matching party members; initiative and combat state stay put. */
+export async function pRefreshPrepRosterParty (api, envelope = PartyRosterStore.get()) {
+	if (!withEncounterPartyRefreshedFromRoster(api.getState(), envelope).updated.length) {
+		api.toast("The party already matches the Party Tracker.");
+		return [];
+	}
+	let updated = [];
+	const next = await api.pCommit("Refresh party from Party Tracker", state => {
+		const result = withEncounterPartyRefreshedFromRoster(state, envelope);
+		updated = result.updated;
+		if (!updated.length) throw new Error("The party already matches the Party Tracker");
+		return result.state;
+	});
+	if (!next) return null;
+	api.toast(`Refreshed ${updated.map(it => it.name).join(", ")} from the Party Tracker.`, {isUndo: true});
+	return updated;
 }
 
 /* -------------------------------------------- Prep Add tab -------------------------------------------- */
@@ -192,6 +230,8 @@ export class PrepAddDialog {
 			onclose: () => { this._A.saved = null; },
 		});
 		api.getRegion("layer").append(this._dlg);
+		// The Party Tracker page may publish while this dialog is open (another tab): keep its block current.
+		PartyRosterStore.subscribe(() => { if (this._dlg.open && this._A.tab === "party") this._render(); });
 	}
 
 	get isOpen () { return this._dlg.open; }
@@ -390,6 +430,54 @@ export class PrepAddDialog {
 		return [body, foot];
 	}
 
+	/** "From the Party Tracker": the whole roster in one click, or a refresh of the members already here. */
+	_renderRoster (state) {
+		const envelope = PartyRosterStore.get();
+		const members = getEncounterPartyFromRoster(envelope);
+		const openLink = h("a.ewc-btn.ewc-btn--sm.ewc-btn--ghost", {href: PARTY_TRACKER_HREF, target: "_blank", rel: "noopener", dataset: {ewcFk: "add-pt-open"}}, "Open Party Tracker");
+		if (!members.length) {
+			return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "empty"}},
+				lbl("Party Tracker"),
+				h("p.ewc-muted", null, envelope
+					? "The Party Tracker's party is empty. Add characters there and they appear here."
+					: "No party from the Party Tracker yet. Open it, add your characters, and they appear here."),
+				h("div.ewc-add__ptacts", null,
+					btn("Add whole party", null, {key: "add-pt-go", kind: "primary", disabled: true}),
+					openLink,
+				),
+			);
+		}
+		const have = new Set(state.instances.map(it => it.party?.characterId).filter(Boolean));
+		const isIn = it => !!it.characterId && have.has(it.characterId);
+		const fresh = members.filter(it => !isIn(it));
+		const here = members.length - fresh.length;
+		const age = getEncounterRosterAgeText(envelope.updatedAt);
+		const updated = Number.isFinite(envelope.updatedAt) ? new Date(envelope.updatedAt).toLocaleString() : null;
+		const close = fn => async () => { this.close(); await fn(this._api, envelope); };
+		return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "ready"}},
+			lbl("Party Tracker"),
+			h("p.ewc-add__ptsum", null,
+				h("b", null, plural(members.length, "character")),
+				age ? h("span.ewc-muted", {title: updated ? `Last changed ${updated}` : null, dataset: {ewcAddPtAge: ""}}, ` · updated ${age}`) : null,
+				here ? h("span.ewc-muted", null, ` · ${here} already in the fight`) : null,
+			),
+			h("ul.ewc-add__ptlist", null, members.map(it => h("li", {class: isIn(it) ? "ewc-add__ptin" : null},
+				h("b", null, it.name),
+				h("small", null, [it.classLine, `AC ${it.ac}`, `${it.hpCurrent ?? it.hpMax}/${it.hpMax} HP`, isIn(it) ? "in the fight" : null].filter(Boolean).join(" · ")),
+			))),
+			h("div.ewc-add__ptacts", null,
+				btn(fresh.length === members.length ? "Add whole party" : `Add ${plural(fresh.length, "missing member")}`, close(pAddPrepRosterParty), {
+					key: "add-pt-go",
+					kind: "primary",
+					disabled: !fresh.length,
+					title: fresh.length ? "Add everyone in the Party Tracker; members already in the fight are skipped." : "Everyone in the Party Tracker is already in the fight.",
+				}),
+				here ? btn("Refresh HP & AC", close(pRefreshPrepRosterParty), {key: "add-pt-refresh", title: "Copy current, max and temp HP and AC from the Party Tracker onto the members already here. Initiative and combat state are left alone."}) : null,
+				openLink,
+			),
+		);
+	}
+
 	_renderParty () {
 		const A = this._A;
 		const state = this._api.getState();
@@ -426,6 +514,7 @@ export class PrepAddDialog {
 		};
 		const onKeydown = evt => { if (evt.key === "Enter") { evt.preventDefault(); submit(); } };
 		const body = [
+			this._renderRoster(state),
 			lbl("Saved characters"),
 			saved,
 			h("p.ewc-muted.ewc-prep__tip", null, "≈ marks numbers worked out from the sheet — check them against the player's."),

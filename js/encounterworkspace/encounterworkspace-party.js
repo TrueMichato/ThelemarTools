@@ -19,6 +19,9 @@ import {getEncounterAbilityMod} from "./encounterworkspace-rollbreakdown.js";
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const toInt = (value, fallback) => Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : fallback;
 
+/** What a party member gets for a stat nobody supplied. */
+export const ENCOUNTER_PARTY_DEFAULTS = Object.freeze({ac: 10, hpMax: 1, speed: 30, initBonus: 0, passive: 10});
+
 const getSlug = name => `${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
 
 /** Ability scores as the sheet totals them: base + racial + feature + direct + item bonus, raised by any "set to" scores. */
@@ -119,7 +122,7 @@ export async function pGetEncounterSavedCharacters ({storage = globalThis.Storag
  * Build a party instance from stats ({name, ac, hpMax, hpCurrent?, hpTemp?, speed, initBonus, passive, characterId?, classLine?}),
  * from a saved character or from manual entry. The hash is `party:<characterId>` or `party:<slug>`; `id` is required.
  */
-export function createEncounterPartyInstance ({id, name, ac = 10, hpMax = 1, hpCurrent = null, hpTemp = 0, speed = 30, initBonus = 0, passive = 10, characterId = null, initiative = null, classLine = null}) {
+export function createEncounterPartyInstance ({id, name, ac = ENCOUNTER_PARTY_DEFAULTS.ac, hpMax = ENCOUNTER_PARTY_DEFAULTS.hpMax, hpCurrent = null, hpTemp = 0, speed = ENCOUNTER_PARTY_DEFAULTS.speed, initBonus = ENCOUNTER_PARTY_DEFAULTS.initBonus, passive = ENCOUNTER_PARTY_DEFAULTS.passive, characterId = null, initiative = null, classLine = null}) {
 	if (typeof id !== "string" || !id) throw new Error("A party member needs an id.");
 	const stats = {ac: toInt(ac, 10), speed: Math.max(0, toInt(speed, 30)), initBonus: toInt(initBonus, 0), passive: toInt(passive, 10)};
 	const max = Math.max(1, toInt(hpMax, 1));
@@ -173,6 +176,134 @@ export function withEncounterPartyMembers (state, {members, fnUid, group = "Part
 		addedIds: added.map(it => it.id),
 		skipped,
 	};
+}
+
+/* ----- Party Tracker roster (`partyRoster.v1`, js/partytracker/partytracker-roster.js) ----- */
+
+/** A roster character without a Character Sheet id is linked as `pt:<roster id>`. */
+export const ENCOUNTER_ROSTER_ID_PREFIX = "pt:";
+
+const isNum = value => typeof value === "number" && Number.isFinite(value);
+
+/** The `party.characterId` a roster character maps to: its Character Sheet id, else `pt:<roster id>`, else null. */
+export function getEncounterRosterCharacterId (rosterCharacter) {
+	const sheetId = rosterCharacter?.characterSheetId;
+	if (typeof sheetId === "string" && sheetId) return sheetId;
+	const id = rosterCharacter?.id;
+	return (typeof id === "string" || isNum(id)) && `${id}` ? `${ENCOUNTER_ROSTER_ID_PREFIX}${id}` : null;
+}
+
+/** Total class level of a roster character, or null when it lists no levelled class. */
+function getRosterLevel (rosterCharacter) {
+	const classes = Array.isArray(rosterCharacter?.classes) ? rosterCharacter.classes : [];
+	const level = classes.reduce((sum, it) => sum + (isNum(it?.level) && it.level > 0 ? Math.trunc(it.level) : 0), 0);
+	return level ? Math.min(20, level) : null;
+}
+
+/**
+ * Encounter stats (the shape `withEncounterPartyMembers` takes) from one roster character. The roster's numbers are
+ * the Party Tracker's own, so nothing is estimated; a field the roster lacks falls back to `ENCOUNTER_PARTY_DEFAULTS`
+ * (temp HP: 0) and is listed in `missing`. A roster without `initiativeBonus` (written before it was added) uses the
+ * Dex modifier.
+ * Returns {characterId, name, level, classLine, ac, hpMax, hpCurrent, hpTemp, speed, initBonus, passive, missing}.
+ */
+export function getEncounterPartyStatsFromRoster (rosterCharacter) {
+	const rc = rosterCharacter && typeof rosterCharacter === "object" ? rosterCharacter : {};
+	const missing = [];
+	const pick = (key, value, fallback = ENCOUNTER_PARTY_DEFAULTS[key]) => {
+		if (isNum(value)) return Math.trunc(value);
+		missing.push(key);
+		return fallback;
+	};
+	const hpMax = isNum(rc.hp?.max) && rc.hp.max >= 1 ? Math.trunc(rc.hp.max) : pick("hpMax", null);
+	return {
+		characterId: getEncounterRosterCharacterId(rc),
+		name: `${rc.name ?? ""}`.trim() || "Unnamed Character",
+		level: getRosterLevel(rc),
+		classLine: getEncounterCharacterClassLine(rc),
+		ac: pick("ac", rc.ac),
+		hpMax,
+		hpCurrent: isNum(rc.hp?.current) && !missing.includes("hpMax") ? Math.max(0, Math.min(hpMax, Math.trunc(rc.hp.current))) : null,
+		hpTemp: Math.max(0, pick("hpTemp", rc.hp?.temp, 0)),
+		speed: Math.max(0, pick("speed", rc.speed?.walk)),
+		initBonus: pick("initBonus", isNum(rc.initiativeBonus) ? rc.initiativeBonus : rc.abilityMods?.dex),
+		passive: pick("passive", rc.passives?.perception),
+		missing,
+	};
+}
+
+/** Every roster character as encounter stats (empty for no roster). */
+export function getEncounterPartyFromRoster (envelope) {
+	return (Array.isArray(envelope?.characters) ? envelope.characters : [])
+		.filter(it => it && typeof it === "object")
+		.map(getEncounterPartyStatsFromRoster);
+}
+
+/** Map characterId → level for the difficulty rating, for roster characters with a levelled class. */
+export function getEncounterRosterLevels (envelope) {
+	return new Map(getEncounterPartyFromRoster(envelope)
+		.filter(it => it.characterId && it.level != null)
+		.map(it => [it.characterId, it.level]));
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago" for the roster's `updatedAt` (epoch ms); null when unknown. */
+export function getEncounterRosterAgeText (updatedAt, {now = Date.now()} = {}) {
+	if (!isNum(updatedAt) || updatedAt <= 0) return null;
+	const min = Math.max(0, Math.floor((now - updatedAt) / 60000));
+	if (min < 1) return "just now";
+	if (min < 60) return `${min} min ago`;
+	const hours = Math.floor(min / 60);
+	if (hours < 24) return `${hours} h ago`;
+	const days = Math.floor(hours / 24);
+	return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * "Refresh from Party Tracker": copy current HP, max HP, temp HP and AC from the roster onto the party members it
+ * matches (by `party.characterId`). Fields the roster lacks are left alone, and nothing else — initiative, conditions,
+ * death saves, effects, the turn — is touched.
+ * Returns {state, updated: [{id, name, changes: [{key, before, after}]}]}.
+ */
+export function withEncounterPartyRefreshedFromRoster (state, envelope) {
+	const byCharacterId = new Map();
+	for (const raw of Array.isArray(envelope?.characters) ? envelope.characters : []) {
+		if (!raw || typeof raw !== "object") continue;
+		const stats = getEncounterPartyStatsFromRoster(raw);
+		if (stats.characterId) byCharacterId.set(stats.characterId, {stats, rawCurrent: raw.hp?.current});
+	}
+	const updated = [];
+	const instances = state.instances.map(inst => {
+		const match = inst.kind === "party" && inst.party?.characterId ? byCharacterId.get(inst.party.characterId) : null;
+		if (!match) return inst;
+		const {stats, rawCurrent} = match;
+		const has = key => !stats.missing.includes(key);
+		const max = has("hpMax") ? stats.hpMax : inst.hp.max;
+		// Without a roster max, a roster current HP still applies, clamped to the encounter's max.
+		const current = stats.hpCurrent ?? (isNum(rawCurrent) ? Math.trunc(rawCurrent) : inst.hp.current ?? max);
+		const hp = {
+			max,
+			current: Math.max(0, Math.min(current, max)),
+			temp: has("hpTemp") ? stats.hpTemp : inst.hp.temp ?? 0,
+		};
+		const ac = has("ac") ? stats.ac : inst.party.ac;
+		const changes = [
+			["hpCurrent", inst.hp.current, hp.current],
+			["hpMax", inst.hp.max, hp.max],
+			["hpTemp", inst.hp.temp ?? 0, hp.temp],
+			["ac", inst.party.ac, ac],
+		].filter(([, before, after]) => before !== after).map(([key, before, after]) => ({key, before, after}));
+		if (!changes.length) return inst;
+		updated.push({id: inst.id, name: inst.label || inst.monster.name, changes});
+		const party = {...inst.party, ac};
+		return {
+			...inst,
+			party,
+			monster: getEncounterPartyMonster({name: inst.monster.name, ac, hpMax: max, speed: party.speed, initBonus: party.initBonus}),
+			hp: {...inst.hp, ...hp},
+		};
+	});
+	if (!updated.length) return {state, updated};
+	return {state: EncounterWorkspaceState.validate({...state, instances}), updated};
 }
 
 /* ----- Combat summary / XP ----- */
