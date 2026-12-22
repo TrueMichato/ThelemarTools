@@ -112,5 +112,5 @@ New fields must be added to: data model, serializer (serialize + deserialize + d
 - **`.text()` doesn't work** — use `.textContent` or the `txt()` method
 - **Re-rendering is manual** — after state change, must call render method or re-render section
 - **Board save is debounced** — multiple rapid changes are batched
-- **Journey Tracker page shows a manual party** — nothing writes `partyRoster.v1` at runtime yet (`PartyTrackerStore` isn't created by any page), so it falls back to manual heroes (4 placeholders on first use)
+- **Journey Tracker page shows a manual party** — `partyRoster.v1` is only written by `partytracker.html` (its `PartyTrackerStore`); until the DM opens that page with a party, it falls back to manual heroes (4 placeholders on first use)
 - **Settings dropdown needs click-outside handler** — or it stays open forever

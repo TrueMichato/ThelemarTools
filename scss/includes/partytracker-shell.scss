@@ -195,6 +195,7 @@ $root: "#pt-root";
 
 	#{$root} .top__id {
 		display: flex;
+		flex-shrink: 0;
 		align-items: baseline;
 		gap: 12px;
 		min-width: 0;
@@ -921,7 +922,8 @@ $root: "#pt-root";
 		}
 	}
 
-	@media (width <= 899px) {
+	// The header needs ~1000px on one line once the down pill shows; wrap the lens tabs below before that.
+	@media (width <= 1079px) {
 		#{$root} .top {
 			flex-wrap: wrap;
 		}

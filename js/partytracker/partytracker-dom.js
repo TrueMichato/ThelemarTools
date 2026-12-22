@@ -33,6 +33,20 @@ export const ICONS = Object.freeze({
 	help: `<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.7.3-1.2.9-1.2 1.6v.4M12 17.3v.1"/>`,
 	upload: `<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14"/>`,
 	check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
+	minus: `<path d="M5 12h14"/>`,
+	search: `<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>`,
+	sort: `<path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4"/>`,
+	up: `<path d="m7 14 5-5 5 5"/>`,
+	down: `<path d="m7 10 5 5 5-5"/>`,
+	trash: `<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13"/>`,
+	heart: `<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>`,
+	fly: `<path d="M20 4C11 4 6 9 5 20"/><path d="M5 20c7-1 12-6 15-16M9 14h5M11 10h6"/>`,
+	swim: `<path d="M3 10c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0M3 16c2-1.6 4-1.6 6 0s4 1.6 6 0 4-1.6 6 0"/>`,
+	climb: `<path d="M3 19 9.5 8l4 6 2.5-3.5L21 19z"/>`,
+	burrow: `<path d="M3 17h18M12 4v9M8.5 9.5 12 13l3.5-3.5"/>`,
+	locate: `<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>`,
+	popout: `<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>`,
+	pin: `<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>`,
 });
 
 export const icon = (name) => {
@@ -43,3 +57,9 @@ export const icon = (name) => {
 	svg.innerHTML = ICONS[name] || "";
 	return svg;
 };
+
+/** The same icon as markup, for the template-rendered views (constant markup only). */
+export const iconHtml = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+
+/** Escape text for HTML templates (element content and quoted attribute values). */
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]));
