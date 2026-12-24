@@ -55,6 +55,7 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
 | `currentWeight`, `carryCapacity` | lb |
 | `ac`, `initiativeBonus` | `initiativeBonus` = `getInitiativeBonus`: Dex mod + `sheetBonuses.initiative` (from the Character Sheet import) + `bonuses.initiative` (0 when unset), the same number the page shows. The Party Tracker stores no initiative score of its own. |
 | `characterSheetId` | The linked Character Sheet's id, or `null` |
+| `importStatus` | `calculated` for detached sheet totals, `estimated` for the static fallback, `unknown` for manual characters and older saves. Treat a missing field in older rosters as `unknown`, not proof of calculation. |
 
 **Skill keys.** The 18 core camelCase keys are always present. The 7 TGTT keys are added only while `settings.enableTgtt` is on.
 
@@ -117,6 +118,7 @@ The store owns the page's characters and settings. Reads return copies, and ever
 - **Conflicts.** For example, two tabs load Rowan/Mira at 54/31. A saves 47/31. B's attempted 54/26 is rejected, not merged. The stored party and roster stay 47/31. B can inspect its draft, reload and reapply Mira's damage to get 47/26.
 - **Storage dumps.** The revision travels with the party through the normal site export/import path. Comparison includes the **whole record**, not just the revision: a restore can reuse a revision, roll it back, replace a legacy save or remove the key. A changed record forces a reload. Even a change in JSON key order may conservatively require a reload. This is coordination between cooperating Party writers, not a database transaction with older tabs, site-wide restores or direct storage writes. Close other editing tabs before restoring; reload afterward.
 - **Normalising.** Every character is round-tripped through the serializer (`_normalize`), so defaults are filled in and unknown fields are dropped. **A new character field needs a default in `deserialize()`.**
+- **Import provenance.** `ist` records the last import path, not whether a DM has edited the character since. Only an estimate keeps `ish`, a checksum of the parsed export for [retry](./04-drawer-import-settings.md#retry-an-estimate). Neither the original export nor the checksum is published to the roster. Older saves used `sb` for both paths, so its presence cannot distinguish them.
 
 ### Editing control and recovery
 
@@ -180,7 +182,8 @@ Views re-render on these events; there is no framework.
 | HP | `setHp(id, {current, max, temp})` (↶ when it lowers current or temp HP); `applyDamage(id, n)` ↶ (temp HP first, stops at 0; damage at 0 HP adds a failed death save); `applyHealing(id, n)` ↶ (capped at max, and rising from 0 resets death saves; undo restores them); `setDeathSaves(id, {success, fail})` |
 | Conditions | `addCondition(id, {name, source} \| name)` (no duplicates by name); `removeCondition(id, name)` ↶; `setExhaustion(id, level)` (clamped to the variant's maximum) |
 | Settings | `setSettings(patch)` (`enableTgtt`, `thelemar_*`, `exhaustionRules`, normalised) |
-| Import | `findImportMatch(json, {derived})`; `importCharacterSheet(json, {replaceNameMatch, derived})` (↶ on update; `derived` = `pDeriveSheetValues` output or `null`); `pGetLegacyParties()`; `importLegacyParty(candidate)` ↶ |
+| Import | `findImportMatch(json, {derived})`; `importCharacterSheet(json, {replaceNameMatch, derived})` (`added`, `updated` ↶ or `kept`); `retryCalculation(id, json, {derived})` (`calculated` ↶, `estimated` or `mismatch`); `derived` = `pDeriveSheetValues` output or `null` |
+| DM Screen | `pGetLegacyParties()`; `importLegacyParty(candidate)` ↶ |
 | Undo | `canUndo()`, `peekUndo()` → `{type, label, id}`, `undo()` |
 
 ↶ = undoable. The undo stack keeps the last **50** entries (`undoLimit`), and `pInit()` clears it.

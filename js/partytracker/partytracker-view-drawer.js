@@ -280,7 +280,7 @@ const notesHtml = c => `<section class="dr__sec" data-key="sec:notes"><h3>Notes<
 const footHtml = () => `<section class="dr__sec" data-key="sec:foot"><div class="dr__foot"><button type="button" class="btn btn--danger" data-dr="remove" data-fk="dr-remove">${icon("trash")}Remove from party</button></div><p class="hint">You can undo this from the notification.</p></section>`;
 
 export function drawerHtml (c, s, {adjOpen = false} = {}) {
-	const sub = [classLine(c), c.race, c.player ? `played by ${c.player}` : ""].filter(Boolean).join(" · ");
+	const sub = [c.importStatus === "estimated" ? "Estimated" : "", classLine(c), c.race, c.player ? `played by ${c.player}` : ""].filter(Boolean).join(" · ");
 	return `<div class="dr__head" data-key="head"><div><h2 id="pt-dr-title" class="display" tabindex="-1" data-fk="dr-title">${esc(c.name || "Unnamed")}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</div>`
 		+ `<button type="button" class="btn btn--ghost btn--icon" data-dr="close" data-fk="dr-close" aria-label="Close panel (Esc)" title="Close (Esc)">${icon("x")}</button></div>`
 		+ `<div class="dr__body" data-key="body">${heroHtml(c, s)}${identityHtml(c, s)}${vitalsHtml(c, s)}${sensesHtml(c)}${abilitiesHtml(c)}${savesHtml(c)}${skillsHtml(c, s)}${langsHtml(c)}${tgttHtml(c, s)}${adjustmentsHtml(c, s, adjOpen)}${notesHtml(c)}${footHtml()}</div>`;

@@ -28,6 +28,8 @@ The lens decides the rest. Columns marked TGTT appear only while TGTT is on.
 
 Stamina is not stored on the Party Tracker character, so the Combat lens leaves it out.
 
+**Estimated · Retry calculation** appears under the name in every lens, including on phones, if the Character Sheet couldn't calculate an import. The warning survives reloads. Only the editing tab can [retry the calculation](./04-drawer-import-settings.md#retry-an-estimate).
+
 - **Speed cells** show the effective walking speed. When it is reduced, the cell is styled `.is-slow` and its tooltip gives the reasons (exhaustion, conditions, 0 HP). Fly, swim, climb and burrow badges appear when the character has them.
 - **Load cells** show a bar coloured by load level: `lv-warn` (Encumbered, over 75 %) and `lv-danger` (Over limit, over 100 %). `LOAD_THRESHOLDS` holds the two thresholds.
 - **Header clicks sort.** Each click cycles first direction → the other direction → unsorted. Names and HP sort ascending first; numbers sort descending first. The sort, and the Skills filter, are saved in `localStorage["partyTracker.table"]` as `{sort: {col, dir}, skillFilter}`.

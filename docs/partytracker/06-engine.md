@@ -42,6 +42,7 @@ The store keeps characters in the shape produced by `PartyTrackerCharacterSerial
 | `overrides` | `ov` | `proficiencyBonus`, `skillBonuses{}`, `saveBonuses{}`, `carryCapacity`, `combatMethodDc`. `null` or missing means "calculate". |
 | `bonuses` | `bon` | The DM's flat bonuses on top: `skills{}`, `saves{}`, `passives{}`, and `initiative` (the drawer's Initiative bonus). Import never writes them. |
 | `sheetBonuses` | `sb` | What the imported Character Sheet adds beyond the Party Tracker's own maths: `{initiative, skills{}, saves{}, passives{}}` (nonzero integers only). `null` when not imported. Replaced on re-import. See [import](./04-drawer-import-settings.md#character-sheet-import-partytracker-view-importjs). |
+| `importStatus`, `estimateHash` | `ist`, `ish` | `calculated`, `estimated` or `unknown` (default). Only estimates keep a local checksum for [retry](./04-drawer-import-settings.md#retry-an-estimate); otherwise `null`. |
 | `conditions`, `diseases` | `cnd`, `dis` (`{n, s}`) | `[{name, source}]` |
 | `counters` | `ctr` | `[{name, current, max}]` |
 | `notes` | `nt` | `""` |

@@ -67,6 +67,12 @@ export const flush = (page: Page) => page.evaluate(async () => {
 	await m.store.pFlush();
 });
 
+/** Read the actual public projection, not the editable draft. */
+export const getPublishedParty = async (page: Page) => {
+	await flush(page);
+	return page.evaluate(key => JSON.parse(localStorage.getItem(key) || "null").characters, ROSTER_KEY);
+};
+
 /** The table row for a character. */
 export const row = (page: Page, id: string) => page.locator(`tr.row[data-id="${id}"]`);
 

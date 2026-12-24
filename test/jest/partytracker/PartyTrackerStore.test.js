@@ -5,12 +5,11 @@
  */
 
 import {jest} from "@jest/globals";
+import "../../../js/parser.js";
+import "../../../js/utils.js";
 import {PartyTrackerStore, PARTY_TRACKER_LOCK, PARTY_TRACKER_STORAGE} from "../../../js/partytracker/partytracker-store.js";
 import {createPartyRosterStore, ROSTER_KEY} from "../../../js/partytracker/partytracker-roster.js";
 import {PartyTrackerCharacterSerializer as Ser} from "../../../js/dmscreen/partytracker/dmscreen-partytracker-serial.js";
-
-let uidN = 0;
-globalThis.CryptUtil = {uid: () => `uid-${++uidN}`};
 
 /* ---------- fakes ---------- */
 
@@ -744,6 +743,89 @@ describe("migration from the DM Screen", () => {
 });
 
 describe("Character Sheet import", () => {
+	test("a retry refreshes only calculated values, preserving the live character and edits through save and undo", async () => {
+		const {store, storage, roster} = mkStore();
+		await store.pInit();
+		const sheet = csExport({inventory: [{name: "Not in the party save", weight: 2}]});
+		const {id} = store.importCharacterSheet(sheet);
+		await store.pFlush();
+		const saved = storage.raw(PARTY_TRACKER_STORAGE);
+		expect(JSON.stringify(saved)).not.toContain("Not in the party save");
+		expect(saved.characters[0]).toMatchObject({ist: "estimated", ish: expect.stringMatching(/^[a-f0-9]{32}$/)});
+		expect(roster.get().characters[0]).toMatchObject({importStatus: "estimated", id, characterSheetId: sheet.id});
+		expect(roster.get().characters[0]).not.toHaveProperty("estimateHash");
+
+		await store.pInit();
+		store.setHp(id, {current: 0, temp: 6});
+		store.setDeathSaves(id, {success: 1, fail: 2});
+		store.addCondition(id, "Poisoned");
+		store.setExhaustion(id, 2);
+		store.updateCharacter(id, c => ({
+			...c,
+			name: "Kira at the table",
+			player: "P",
+			notes: "Owes Bram 5 gp",
+			journeyActions: 3,
+			currentWeight: 17,
+			powerfulBuild: true,
+			bonuses: {initiative: 2, skills: {survival: 1}},
+			overrides: {skillBonuses: {stealth: 8}},
+			diseases: [{name: "Fever"}],
+			counters: [{name: "Luck", current: 1, max: 3}],
+			speed: {...c.speed, walk: 20},
+			abilities: {...c.abilities, str: 18},
+		}));
+		const live = store.getCharacter(id);
+		const derived = {ac: 18, hpMax: 46, speed: {walk: 45, climb: 30}, abilities: {str: 17, dex: 18}, skills: {arcana: 5}};
+		expect(store.retryCalculation(id, sheet, {derived})).toEqual({id, status: "calculated"});
+		const expected = {
+			...live,
+			importStatus: "calculated",
+			estimateHash: null,
+			ac: 18,
+			hp: {...live.hp, max: 46},
+			speed: {...live.speed, climb: 30},
+			abilities: {...live.abilities, dex: 18},
+			sheetBonuses: {...live.sheetBonuses, skills: {arcana: 5}},
+		};
+		expect(store.getCharacter(id)).toEqual(expected);
+		await store.pFlush();
+		expect(storage.raw(PARTY_TRACKER_STORAGE).characters[0]).not.toHaveProperty("ish");
+		expect(roster.get().characters[0]).toMatchObject({id, characterSheetId: sheet.id, importStatus: "calculated", hp: expected.hp, skillBonuses: {arcana: 5}});
+		store.updateCharacter(id, {notes: "Newer note"});
+		store.undo();
+		expect(store.getCharacter(id)).toEqual({...live, notes: "Newer note"});
+	});
+
+	test("a retry cannot replace another snapshot or edited AC and max HP", async () => {
+		const {store} = mkStore();
+		await store.pInit();
+		const sheet = csExport({id: undefined});
+		const {id} = store.importCharacterSheet(sheet);
+		store.updateCharacter(id, {ac: 16});
+		store.setHp(id, {max: 37});
+		const derived = {ac: 19, hpMax: 46, speed: {climb: 30}};
+		expect(store.retryCalculation(id, {...sheet, abilities: {...sheet.abilities, dex: 18}}, {derived}).status).toBe("mismatch");
+		expect(store.getCharacter(id).importStatus).toBe("estimated");
+		expect(store.retryCalculation(id, sheet, {derived}).status).toBe("calculated");
+		expect(store.getCharacter(id)).toMatchObject({id, characterSheetId: null, ac: 16, hp: {max: 37}, speed: {climb: 30}});
+	});
+
+	test.each([undefined, "calculated", "bogus"])("a failed import cannot replace legacy or calculated data (ist: %s)", async ist => {
+		const char = {id: "roster", n: "Kira", csid: "cs-1", ist, ac: 19, sb: {skills: {arcana: 5}}, hp: {c: 12, m: 40}};
+		const {store, storage, roster} = mkStore({storage: new FakeStorageUtil({[PARTY_TRACKER_STORAGE]: {characters: [char]}})});
+		await store.pInit();
+		const before = store.getCharacter("roster");
+		expect(before.importStatus).toBe(ist === "calculated" ? "calculated" : "unknown");
+		expect(store.importCharacterSheet(csExport()).status).toBe("kept");
+		expect(store.importCharacterSheet(csExport({id: undefined}), {replaceNameMatch: true}).status).toBe("kept");
+		await store.pFlush();
+		expect(store.getCharacters()).toEqual([before]);
+		expect(store.canUndo()).toBe(false);
+		expect(storage.sets).toBe(0);
+		expect(roster.get().characters[0]).toMatchObject({importStatus: before.importStatus, ac: 19, skillBonuses: {arcana: 5}});
+	});
+
 	test("keeps the Character Sheet id; re-importing the same sheet updates in place and keeps PT fields", async () => {
 		const {store, roster} = mkStore();
 		await store.pInit();

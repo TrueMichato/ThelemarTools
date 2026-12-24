@@ -143,6 +143,8 @@ table = createTable({
 	storage,
 	hooks: {
 		getEditToken,
+		onRetryCalculation: id => importer.retryCalculation(id),
+		isRetrying: id => importer.isRetrying(id),
 		onOpen: (id) => {
 			const drawer = areas.get(AREAS.drawer);
 			if (drawer?.open) drawer.open(id);
@@ -204,7 +206,7 @@ const settings = mountSettings({store, canEdit, mount: shell.mounts.settingsBody
 const dropZone = installDropZone({root, toasts, onFile: actions.onImportFile, isBlocked: () => !canEdit() || !!root.ownerDocument.querySelector(".dlg-scrim")});
 
 // Morph replaces attributes on each render. Leave navigation, the read-only drawer and check controls live.
-const editSelector = "[data-act^=hp], [data-act^=load], [data-act^=cond-], [data-act=exh], [data-act=ds], [data-act=stabilize], [data-act=heal], .hp-edit";
+const editSelector = "[data-act^=hp], [data-act^=load], [data-act^=cond-], [data-act=exh], [data-act=ds], [data-act=stabilize], [data-act=heal], [data-act=retry-calculation], .hp-edit";
 table.onRender(() => {
 	if (canEdit()) return;
 	table.el.querySelectorAll("button, input").forEach(el => { if (el.closest(editSelector)) el.disabled = true; });
@@ -223,6 +225,7 @@ function syncControl (state) {
 	if (state.editable === wasEditable) return;
 	wasEditable = state.editable;
 	if (!state.editable) {
+		importer.clear();
 		dropZone.reset();
 		popover.close(false);
 		table.closeEditors();

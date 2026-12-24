@@ -467,18 +467,21 @@ export class PartyTrackerStore {
 	 * Import a Character Sheet export. The same sheet (same Character Sheet id) updates its character in
 	 * place, keeping the Party Tracker's own fields (id, counters, notes, bonuses, overrides, journey
 	 * actions). A name-only match updates only with `replaceNameMatch`; otherwise it is added as new.
+	 * An estimate never replaces a calculated or unclassified member, including a pre-provenance import.
 	 * An update is undoable. Throws on an invalid export.
 	 * @param {object} csData The export.
 	 * @param {{replaceNameMatch?: boolean, derived?: object|null}} [opts] `derived` = the Character Sheet's own
 	 *   totals for this export (`pDeriveSheetValues`); without it the importer estimates them from the export.
-	 * @returns {{id: string, status: "added"|"updated", matchedBy: "characterSheetId"|"name"|null}}
+	 * @returns {{id: string, status: "added"|"updated"|"kept", matchedBy: "characterSheetId"|"name"|null}}
 	 */
 	importCharacterSheet (csData, {replaceNameMatch = false, derived = null} = {}) {
 		this._assertEditable();
 		const incoming = this._mapImport(csData, derived);
+		if (!derived) incoming.estimateHash = CryptUtil.md5(JSON.stringify(csData));
 		const m = PartyTrackerImporter.findReimportMatch(this._characters, incoming);
 		if (m && (m.matchedBy === "characterSheetId" || replaceNameMatch)) {
 			const prev = this._characters[m.index];
+			if (!derived && prev.importStatus !== "estimated") return {id: prev.id, status: "kept", matchedBy: m.matchedBy};
 			const merged = this._normalize(PartyTrackerImporter.mergeReimport(prev, incoming));
 			this._characters[m.index] = merged;
 			this._pushUndo({
@@ -497,6 +500,30 @@ export class PartyTrackerStore {
 		this._characters.push(char);
 		this._changed({type: "import", id: char.id});
 		return {id: char.id, status: "added", matchedBy: null};
+	}
+
+	/** A retry is tied to this exact export, never a name match or a new snapshot of the same sheet. */
+	retryCalculation (id, csData, {derived} = {}) {
+		this._assertEditable();
+		const ix = this._indexOf(id);
+		const current = this._characters[ix];
+		if (current?.importStatus !== "estimated" || current.estimateHash !== CryptUtil.md5(JSON.stringify(csData))) return {id, status: "mismatch"};
+		if (!derived) return {id, status: "estimated"};
+
+		const estimate = this._mapImport(csData);
+		const calculated = this._mapImport(csData, derived);
+		this._characters[ix] = this._normalize(PartyTrackerImporter.mergeCalculation(current, estimate, calculated));
+		this._pushUndo({
+			type: "calculation",
+			label: `Recalculate ${current.name || "character"}`,
+			id,
+			revert: () => {
+				const index = this._indexOf(id);
+				if (~index) this._characters[index] = this._normalize(PartyTrackerImporter.mergeCalculation(this._characters[index], calculated, current));
+			},
+		});
+		this._changed({type: "import", id});
+		return {id, status: "calculated"};
 	}
 
 	/* ---------- undo ---------- */

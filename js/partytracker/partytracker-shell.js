@@ -264,7 +264,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 		lastRoster.hidden = hasRead || !failed || !roster?.characters.length;
 		if (!lastRoster.hidden) {
 			lastRoster.replaceChildren(h("h2", {}, "Last shared roster"), h("p", {}, "This summary may be out of date."),
-				...roster.characters.map(c => h("p", {}, `${c?.name || "Unnamed"} · HP ${c?.hp?.current ?? "?"}/${c?.hp?.max ?? "?"}`)));
+				...roster.characters.map(c => h("p", {}, `${c?.name || "Unnamed"}${c?.importStatus === "estimated" ? " · Estimated" : ""} · HP ${c?.hp?.current ?? "?"}/${c?.hp?.max ?? "?"}`)));
 		}
 	};
 

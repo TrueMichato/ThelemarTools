@@ -19,7 +19,7 @@
  *   journeyActions, abilityMods, profBonus, skillBonuses (final), passives (10 + bonus, same keys),
  *   hp{current, max, temp}, conditions[{name, source}], exhaustion,
  *   speed{walk, fly, swim, climb, burrow} (effective), currentWeight, carryCapacity,
- *   ac, initiativeBonus, characterSheetId (string|null).
+ *   ac, initiativeBonus, characterSheetId (string|null), importStatus (calculated|estimated|unknown).
  *
  * Skill keys: the 18 core camelCase keys always; the 7 TGTT keys only while settings.enableTgtt.
  *
@@ -124,6 +124,7 @@ export function toRosterCharacter (char, settings) {
 		ac: num(char?.ac, 10),
 		initiativeBonus: E.getInitiativeBonus(char),
 		characterSheetId: typeof char?.characterSheetId === "string" && char.characterSheetId ? char.characterSheetId : null,
+		importStatus: char?.importStatus ?? "unknown",
 	};
 }
 

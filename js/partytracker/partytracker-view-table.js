@@ -96,7 +96,7 @@ const runs = (cols, key) => cols.reduce((acc, col) => {
  * @param {{getLens: Function, onLensChange: Function}} o.shell
  * @param {{show: Function}} [o.toasts]
  * @param {Storage} [o.storage]
- * @param {{onOpen?: Function, onSkillPick?: Function, onConditions?: Function}} [o.hooks]
+ * @param {{onOpen?: Function, onRetryCalculation?: Function, isRetrying?: Function, onSkillPick?: Function, onConditions?: Function}} [o.hooks]
  */
 export function createTable ({root, mount, store, shell, toasts = null, storage = globalThis.localStorage, hooks = {}}) {
 	const doc = mount.ownerDocument;
@@ -153,11 +153,15 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const tag = isDowned(c) ? (st === "dead" ? `<span class="tag tag--dead">Dead</span>` : st === "stable" ? `<span class="tag tag--stable">Stable</span>` : `<span class="tag tag--dying">Dying</span>`) : "";
 		const name = c.name || "Unnamed";
 		const cl = classLine(c);
+		const busy = c.importStatus === "estimated" && hooks.isRetrying?.(c.id);
+		const estimate = c.importStatus === "estimated"
+			? `<button type="button" class="who__estimate" data-act="retry-calculation" data-fk="retry:${id}" tabindex="${rv}" aria-label="Estimated · Retry calculation for ${esc(name)}" title="Some speeds or bonuses may be missing. Choose the original export if prompted."${busy ? " aria-busy=\"true\" aria-disabled=\"true\"" : ""}>Estimated · <span>${busy ? "Calculating…" : "Retry calculation"}</span></button>`
+			: "";
 		if (lens() === "skills" && !compact) {
-			return `<th scope="row" class="c-name"><div class="who who--sk">${tokenHtml(c, st)}<div class="who__t"><span class="who__line"><button type="button" class="nm" data-act="open" data-fk="open:${id}" tabindex="${rv}" aria-haspopup="dialog" aria-label="${esc(name)}${cl ? `, ${esc(cl)}` : ""}. Open (E)" title="${esc(name)}${cl ? ` · ${esc(cl)}` : ""} (E opens)">${esc(shortName(c) || name)}</button></span>${tag ? `<span class="sub who__sub">${tag}</span>` : ""}</div></div></th>`;
+			return `<th scope="row" class="c-name"><div class="who who--sk">${tokenHtml(c, st)}<div class="who__t"><span class="who__line"><button type="button" class="nm" data-act="open" data-fk="open:${id}" tabindex="${rv}" aria-haspopup="dialog" aria-label="${esc(name)}${cl ? `, ${esc(cl)}` : ""}. Open (E)" title="${esc(name)}${cl ? ` · ${esc(cl)}` : ""} (E opens)">${esc(shortName(c) || name)}</button></span>${tag ? `<span class="sub who__sub">${tag}</span>` : ""}${estimate}</div></div></th>`;
 		}
 		const sub = [cl, c.player].filter(Boolean).join(" · ");
-		return `<th scope="row" class="c-name"><div class="who">${tokenHtml(c, st)}<div class="who__t"><span class="who__line"><button type="button" class="nm" data-act="open" data-fk="open:${id}" tabindex="${rv}" aria-haspopup="dialog" title="Open ${esc(name)} (E)">${esc(name)}</button></span><span class="sub${tag ? " who__sub" : ""}">${tag}${tag ? `<span>${esc(sub)}</span>` : esc(sub)}</span></div></div></th>`;
+		return `<th scope="row" class="c-name"><div class="who">${tokenHtml(c, st)}<div class="who__t"><span class="who__line"><button type="button" class="nm" data-act="open" data-fk="open:${id}" tabindex="${rv}" aria-haspopup="dialog" title="Open ${esc(name)} (E)">${esc(name)}</button></span><span class="sub${tag ? " who__sub" : ""}">${tag}${tag ? `<span>${esc(sub)}</span>` : esc(sub)}</span>${estimate}</div></div></th>`;
 	};
 
 	const hpEditHtml = (c) => {
@@ -705,6 +709,9 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 				break;
 			case "open":
 				hooks.onOpen?.(id);
+				break;
+			case "retry-calculation":
+				hooks.onRetryCalculation?.(id);
 				break;
 			case "hp":
 				if (hpEdit?.id === id) closeHpEdit(true);

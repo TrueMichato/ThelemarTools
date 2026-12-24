@@ -18,11 +18,26 @@ import {STANDARD_SKILLS, TGTT_SKILLS} from "./partytracker-engine.js";
 const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const SPEED_TYPES = ["walk", "fly", "swim", "climb", "burrow"];
 
-const pLoadCharacterSheetState = async () => (await import("../charactersheet/charactersheet-state.js")).CharacterSheetState;
+// Browsers can cache a rejected dynamic import for the life of the document. Only change the URL
+// after a module failure, so successful imports (and retries of bad data) reuse the loaded module.
+let loadAttempt = 0;
+const pLoadCharacterSheetState = async () => {
+	const attempt = loadAttempt;
+	try {
+		const mod = attempt
+			? await import(`../charactersheet/charactersheet-state.js?pt-retry=${attempt}`)
+			: await import("../charactersheet/charactersheet-state.js");
+		return mod.CharacterSheetState;
+	} catch (error) {
+		loadAttempt = attempt + 1;
+		throw error;
+	}
+};
 
 const toInt = v => {
 	const n = Number(v);
-	return Number.isFinite(n) ? Math.round(n) : null;
+	if (v == null || !Number.isFinite(n)) throw new Error("The Character Sheet returned an incomplete total.");
+	return Math.round(n);
 };
 
 /**
@@ -35,15 +50,13 @@ export function readSheetValues (state) {
 	const passives = {};
 	for (const key of [...STANDARD_SKILLS, ...TGTT_SKILLS]) {
 		const csKey = key.toLowerCase();
-		const mod = toInt(state.getSkillMod(csKey));
-		if (mod != null) skills[key] = mod;
-		const passive = toInt(state.getPassiveScore(csKey));
-		if (passive != null) passives[key] = passive;
+		skills[key] = toInt(state.getSkillMod(csKey));
+		passives[key] = toInt(state.getPassiveScore(csKey));
 	}
 	return {
 		ac: toInt(state.getAc()),
 		hpMax: toInt(state.getMaxHp()),
-		speed: Object.fromEntries(SPEED_TYPES.map(t => [t, Math.max(0, toInt(state.getSpeedByType(t)) ?? 0)])),
+		speed: Object.fromEntries(SPEED_TYPES.map(t => [t, Math.max(0, toInt(state.getSpeedByType(t)))])),
 		abilities: Object.fromEntries(ABILITIES.map(a => [a, toInt(state.getAbilityScore(a))])),
 		initiative: toInt(state.getInitiative()),
 		saves: Object.fromEntries(ABILITIES.map(a => [a, toInt(state.getSaveMod(a))])),
@@ -65,11 +78,11 @@ export async function pDeriveSheetValues (json, {pLoadState = pLoadCharacterShee
 		copy.exhaustion = 0;
 		copy.conditions = [];
 		const state = new CharacterSheetState({isDetached: true});
-		if (state.loadFromJson(copy) === false) return null;
+		if (state.loadFromJson(copy) === false) throw new Error("The Character Sheet rejected this export.");
 		return readSheetValues(state);
 	} catch (e) {
 		// eslint-disable-next-line no-console
-		console.warn("[Party Tracker] Couldn't read the export with the Character Sheet; using the static estimate.", e);
+		console.warn("[Party Tracker] Couldn't calculate totals with the Character Sheet.", e);
 		return null;
 	}
 }

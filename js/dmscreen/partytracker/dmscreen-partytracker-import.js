@@ -37,6 +37,7 @@ export class PartyTrackerImporter {
 
 		const char = PartyTrackerCharacterSerializer.deserialize({
 			csid: typeof csData.id === "string" && csData.id ? csData.id : undefined,
+			ist: derived ? "calculated" : "estimated",
 			n: name,
 			r: this._mapRace(csData),
 			cl: classes.map(c => ({n: c.name, l: c.level, s: c.source})),
@@ -95,6 +96,20 @@ export class PartyTrackerImporter {
 			if (isNum(passive) && passive - 10 - total) sb.passives[k] = passive - 10 - total;
 		}
 		char.sheetBonuses = sb;
+	}
+
+	/** Refresh only the sheet's calculated fields, leaving later edits (including individual speeds) intact. */
+	static mergeCalculation (current, from, to) {
+		const next = {...current, importStatus: to.importStatus, estimateHash: to.estimateHash, sheetBonuses: to.sheetBonuses};
+		if (current.ac === from.ac) next.ac = to.ac;
+		if (current.hp.max === from.hp.max && to.hp.max >= current.hp.current) next.hp = {...current.hp, max: to.hp.max};
+		for (const field of ["abilities", "speed"]) {
+			next[field] = {...current[field]};
+			for (const key of Object.keys(to[field])) {
+				if (current[field][key] === from[field][key]) next[field][key] = to[field][key];
+			}
+		}
+		return next;
 	}
 
 	/**

@@ -530,6 +530,38 @@
 		min-width: 0;
 	}
 
+	#pt-root .who__estimate {
+		justify-self: start;
+		min-width: 0;
+		min-height: 26px;
+		margin-top: 4px;
+		padding: 2px 0;
+		border: 0;
+		background: transparent;
+		font-size: var(--pt-f-sm);
+		font-weight: 600;
+		color: var(--pt-ink);
+		text-align: left;
+		white-space: normal;
+		overflow-wrap: anywhere;
+
+		span {
+			display: inline-block;
+			max-width: 100%;
+			color: var(--pt-accent-text);
+			text-decoration: underline;
+			text-underline-offset: 2px;
+		}
+
+		&:hover:not(:disabled) span {
+			text-decoration-thickness: 2px;
+		}
+
+		&[aria-busy] {
+			cursor: progress;
+		}
+	}
+
 	#pt-root .nm {
 		border: 0;
 		background: transparent;
@@ -1777,6 +1809,10 @@
 
 	#pt-root .grid.is-skills .who {
 		min-width: 0;
+
+		&:has(.who__estimate) {
+			min-width: 176px;
+		}
 	}
 
 	#pt-root .who--sk {
@@ -2556,6 +2592,10 @@
 			min-height: 44px;
 			margin: 0;
 			padding: 0;
+		}
+
+		.who__estimate {
+			min-height: 44px;
 		}
 
 		&.has-check .sub:not(.who__sub) {

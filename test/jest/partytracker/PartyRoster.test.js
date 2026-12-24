@@ -69,7 +69,7 @@ const CONTRACT_FIELDS = [
 	"abilityMods", "profBonus", "skillBonuses", "passives",
 	"hp", "conditions", "exhaustion",
 	"speed", "currentWeight", "carryCapacity",
-	"ac", "initiativeBonus", "characterSheetId",
+	"ac", "initiativeBonus", "characterSheetId", "importStatus",
 ];
 
 describe("toRosterCharacter — every contract field", () => {
@@ -106,6 +106,7 @@ describe("toRosterCharacter — every contract field", () => {
 		expect(rc.ac).toBe(15);
 		expect(rc.initiativeBonus).toBe(3); // Dex 2 + stored +1
 		expect(rc.characterSheetId).toBe("cs-kira-123");
+		expect(rc.importStatus).toBe("unknown");
 	});
 
 	test("the 18 core skill keys only while TGTT is off; derived maps share them", () => {

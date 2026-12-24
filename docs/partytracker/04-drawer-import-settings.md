@@ -40,7 +40,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ## Character Sheet import (`partytracker-view-import.js`)
 
-`createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken})` returns `{importFile, importJson}`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub. The page captures the editing token before reading a file. If control changes during reading, derivation or confirmation, the import cannot commit, even if the tab has since regained control.
+`createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken})` handles `importFile`, `importJson` and `retryCalculation`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub. The page captures the editing token before reading a file or asking for a retry file. If control changes during selection, reading, derivation or confirmation, that operation cannot commit, even if the tab has since regained control.
 
 Imports can come from:
 
@@ -51,14 +51,12 @@ Imports can come from:
 The import goes through these steps:
 
 1. **Read and parse.** Files over 20 MB, empty files, non-JSON and non-Character-Sheet JSON each get a plain-language error toast (`IMPORT_ERRORS`), never a stack trace.
-2. **Ask the Character Sheet.** `pDeriveSheetValues(json)` lazily imports `js/charactersheet/charactersheet-state.js`, loads a copy of the export into a detached `CharacterSheetState` (exhaustion and conditions cleared, since the Party Tracker tracks those itself) and reads the sheet's own totals: AC, max HP, the five speeds, initiative, every skill and save, and the three passives. If that fails, it logs `[Party Tracker] Couldn't read the export with the Character Sheet; using the static estimate.` and returns `null`; the import still goes ahead with the static estimate below.
+2. **Ask the Character Sheet.** `pDeriveSheetValues(json)` lazily imports `js/charactersheet/charactersheet-state.js`, loads a copy of the export into a detached `CharacterSheetState` (exhaustion and conditions cleared, since the Party Tracker tracks those itself) and reads the sheet's own totals: AC, max HP, the five speeds, abilities, initiative, skills, saves and passives. If the module or export fails to load or a total is missing, it logs a warning and returns `null` for the static estimate below.
 3. **Match.** `store.findImportMatch(json)` looks for the same sheet:
    - by `characterSheetId` first;
    - else by name, in which case the page asks with `confirm()` (OK replaces; Cancel adds as new).
-4. **Import.** `store.importCharacterSheet(json, {replaceNameMatch, derived})` either:
-   - **adds** a character (toast "Added X"), or
-   - **updates** the match in place (toast "Updated X", sub-line "Notes, bonuses and counters are kept", with Undo). The Party Tracker's own fields (id, counters, notes, bonuses, overrides, journey actions) are kept.
-5. **Show.** The row is shown, flashed and focused.
+4. **Import.** `store.importCharacterSheet(json, {replaceNameMatch, derived})` adds a character or updates a match in place with Undo. An estimate **cannot replace a calculated or unclassified character**, even on a confirmed name match. The store returns `kept` without editing, saving or adding an undo entry.
+5. **Show.** An addition or update flashes and focuses the row. Estimates get a warning rather than the usual success toast, and stay marked **Estimated** on the row and in the drawer.
 
 The mapping itself is `PartyTrackerImporter.mapCharacterSheetData` (`js/dmscreen/partytracker/dmscreen-partytracker-import.js`). It keeps the sheet's `characterSheetId`, which is what makes a re-import update in place.
 
@@ -72,6 +70,14 @@ Skill proficiency keys are normalised from the sheet's spelling (`sleightofhand`
 `sheetBonuses` is separate from the DM's own `bonuses` (the drawer's Adjustments), so the two never overwrite each other. Overrides still win over both. On **re-import**, `sheetBonuses` is replaced with the new sheet values and the DM's `bonuses` are kept. One migration: a character imported before `sheetBonuses` existed had its sheet initiative stored in `bonuses.initiative`; when such a character is re-imported with a nonzero sheet initiative, that old `bonuses.initiative` is dropped so it isn't counted twice.
 
 **Limits.** The sheet values are frozen at import: changing a Party Tracker setting later (the Linguistics bonus, a proficiency-bonus override) moves the totals without asking the sheet again. Active states saved in the export (Rage, Mage Armor, …) count as the sheet showed them. Re-import to refresh.
+
+### Retry an estimate
+
+Choose **Estimated · Retry calculation** under the character's name. Speeds and bonuses may be missing until the calculation succeeds. If the module failed to load, the next attempt uses a fresh module URL because browsers can remember failed imports. If it still fails, the row stays estimated and nothing is replaced. Check your connection or reload and retry.
+
+Keep the **original JSON export**. Only the editing tab holds it in memory, and only while needed for an estimate. After reload, handoff or undoing a successful retry, select that file again. The save contains a checksum, not the export. A different snapshot, even with the same sheet id, won't work as a retry.
+
+Retry updates the sheet bonuses and only those AC, max HP, ability and speed values that still match the estimate. It never lowers max HP below current HP. Current and temporary HP, conditions, exhaustion, death saves, ids, notes, DM adjustments, overrides, counters and all other table edits stay in place. **Undo** restores the estimate. A normal re-import of a different snapshot is separate and can replace combat data.
 
 ### Drop zone and the capture-phase gotcha
 

@@ -8,15 +8,14 @@
  */
 
 import {jest} from "@jest/globals";
+import "../../../js/parser.js";
+import "../../../js/utils.js";
 import {PartyTrackerStore} from "../../../js/partytracker/partytracker-store.js";
 import {createPartyRosterStore} from "../../../js/partytracker/partytracker-roster.js";
 import {createToasts} from "../../../js/partytracker/partytracker-view-toasts.js";
 import {createImporter, installDropZone} from "../../../js/partytracker/partytracker-view-import.js";
 import {mountSettings} from "../../../js/partytracker/partytracker-view-settings.js";
 import {EXHAUSTION_RULES} from "../../../js/partytracker/partytracker-engine.js";
-
-let uidN = 0;
-globalThis.CryptUtil = {uid: () => `uid-${++uidN}`};
 
 class FakeStorageUtil {
 	constructor () { this.map = new Map(); }
@@ -64,6 +63,45 @@ const mkImport = async ({confirmNameMatch, pDerive = async () => null, getEditTo
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("Character Sheet import", () => {
+	test("a failed retry keeps the estimate, a successful retry discards it, and Undo requires the file again", async () => {
+		const pDerive = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ac: 17});
+		const {importer, store, toastText} = await mkImport({pDerive});
+		const {id} = await importer.importFile(fakeFile("kira.json", JSON.stringify(csExport())));
+		const before = store.getCharacter(id);
+		expect(before.importStatus).toBe("estimated");
+		expect(toastText().at(-1)).toMatch(/Estimated/);
+		expect(await importer.retryCalculation(id)).toEqual({status: "estimated", id});
+		expect(store.getCharacter(id)).toEqual(before);
+		expect(store.canUndo()).toBe(false);
+		expect(await importer.retryCalculation(id)).toEqual({status: "calculated", id});
+		expect(store.getCharacter(id)).toMatchObject({importStatus: "calculated", ac: 17, estimateHash: null});
+		store.undo();
+		expect(store.getCharacter(id)).toEqual(before);
+		const pick = jest.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function () { this.dispatchEvent(new Event("cancel")); });
+		try {
+			expect(await importer.retryCalculation(id)).toEqual({status: "cancelled"});
+			expect(pick).toHaveBeenCalledTimes(1);
+			expect(pDerive).toHaveBeenCalledTimes(3);
+			expect(store.getCharacter(id)).toEqual(before);
+		} finally { pick.mockRestore(); }
+	});
+
+	test("retry rejects an aborted grant while the reselected file is being read", async () => {
+		const grant = new AbortController();
+		const {importer, store} = await mkImport({getEditToken: () => grant.signal});
+		const json = csExport();
+		const {id} = store.importCharacterSheet(json);
+		const before = store.getCharacter(id);
+		const pick = jest.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function () {
+			Object.defineProperty(this, "files", {value: [{name: "kira.json", text: async () => { grant.abort(); return JSON.stringify(json); }}]});
+			this.dispatchEvent(new Event("change"));
+		});
+		try {
+			expect(await importer.retryCalculation(id)).toMatchObject({status: "error", reason: "control"});
+			expect(store.getCharacter(id)).toEqual(before);
+		} finally { pick.mockRestore(); }
+	});
+
 	test("a file started under a previous editing grant cannot commit after derivation, even after reacquiring", async () => {
 		let token = {};
 		const {store, importer, toastText} = await mkImport({

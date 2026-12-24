@@ -7,8 +7,8 @@
  * Character Sheet export gets a plain-language error instead of a stack trace.
  *
  * A file is first read by the Character Sheet itself (`pDeriveSheetValues`, loaded on demand) so AC, HP, speeds,
- * initiative, saves, skills and passives match what the sheet shows; if that fails the importer's static estimate
- * is used.
+ * initiative, saves, skills and passives match what the sheet shows. A static estimate is labelled and can
+ * be recalculated without re-importing the character's combat state.
  */
 
 import {PartyTrackerImporter} from "../dmscreen/partytracker/dmscreen-partytracker-import.js";
@@ -21,65 +21,107 @@ export const IMPORT_ERRORS = Object.freeze({
 	tooMany: () => ({msg: "Drop one file at a time", sub: "Each Character Sheet export holds one character."}),
 	empty: name => ({msg: `${name} is empty`, sub: null}),
 	control: () => ({msg: "Import cancelled", sub: "Editing control changed. Import the file again in the editing tab."}),
+	mismatch: name => ({msg: `Couldn't retry for ${name}`, sub: "Choose the original export for this estimate. To use a newer file, import it separately."}),
 });
 
 const MAX_BYTES = 20 * 1024 * 1024;
 
 const readText = async file => (typeof file.text === "function" ? file.text() : new Response(file).text());
 
+const pickExport = () => new Promise(resolve => {
+	const input = document.createElement("input");
+	input.type = "file";
+	input.accept = ".json,application/json";
+	input.onchange = () => resolve(input.files[0]);
+	input.oncancel = () => resolve(null);
+	input.click();
+});
+
 /**
  * @param {object} o
  * @param {import("./partytracker-store.js").PartyTrackerStore} o.store
- * @param {{showRow?(id: string): boolean, undo?(): unknown}} [o.table]
+ * @param {{showRow?(id: string): boolean, undo?(): unknown, render?(): void}} [o.table]
  * @param {{show(t: object): unknown}} [o.toasts]
  * @param {(match: {id: string, name: string}) => boolean} [o.confirmNameMatch] Asked before a name-only match replaces a character.
  * @param {(json: object) => Promise<object|null>} [o.pDerive] Reads the Character Sheet's own totals for an export.
  * @param {Function} [o.getEditToken] A different token after a wait means this import is stale.
- * @returns {{importFile(file: File|Blob & {name?: string}): Promise<{status: string, id?: string}>, importJson(json: unknown, name?: string, opts?: {derived?: object|null, token?: object}): {status: string, id?: string}}}
  */
 export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false, pDerive = pDeriveSheetValues, getEditToken = () => store.canEdit ? store : null}) {
+	const inputs = new Map();
+	const pending = new Map();
+	const isCurrent = token => token && !token.aborted && token === getEditToken();
+	const clear = () => {
+		inputs.clear();
+		pending.clear();
+	};
+	store.addChangeListener(({type, id}) => {
+		if (type === "load" || (!id && (type === "import" || type === "undo"))) return clear();
+		if (!inputs.has(id)) return;
+		if (type === "remove" || type === "import") inputs.delete(id);
+		if (type === "undo" && inputs.get(id)?.hash !== store.getCharacter(id)?.estimateHash) inputs.delete(id);
+	});
+
 	const fail = (kind, name) => {
 		toasts?.show({kind: "error", ...IMPORT_ERRORS[kind](name)});
 		return {status: "error", reason: kind};
 	};
 
-	const importJson = (json, fileName = "That file", {derived = null, token = getEditToken()} = {}) => {
-		if (!token || token !== getEditToken()) return fail("control");
+	const importJson = (json, fileName = "That file", {derived = null, token = getEditToken(), retryId = null} = {}) => {
+		if (!isCurrent(token)) return fail("control");
 		let res;
 		try {
-			const match = store.findImportMatch(json, {derived});
-			const replaceNameMatch = match?.matchedBy === "name" ? !!confirmNameMatch(match) : false;
-			if (token !== getEditToken()) return fail("control");
-			res = store.importCharacterSheet(json, {replaceNameMatch, derived});
+			if (retryId) res = store.retryCalculation(retryId, json, {derived});
+			else {
+				const match = store.findImportMatch(json, {derived});
+				const replaceNameMatch = match?.matchedBy === "name" ? !!confirmNameMatch(match) : false;
+				if (!isCurrent(token)) return fail("control");
+				res = store.importCharacterSheet(json, {replaceNameMatch, derived});
+			}
 		} catch {
 			return fail("notSheet", fileName);
 		}
-		const name = store.getCharacter(res.id)?.name || "character";
-		if (res.status === "updated") {
-			const u = store.peekUndo();
-			toasts?.show({
-				kind: "ok",
-				msg: `Updated ${name}`,
-				sub: "From the Character Sheet. Notes, bonuses and counters are kept.",
-				onUndo: () => {
-					if (token !== getEditToken()) return;
-					// Only undo the re-import this toast names, never something done since.
-					const top = store.peekUndo();
-					if (!u || !top || top.label !== u.label || top.id !== u.id) return;
-					if (table?.undo) table.undo();
-					else store.undo();
-				},
-			});
-		} else {
-			toasts?.show({kind: "ok", msg: `Added ${name}`});
+		const member = store.getCharacter(res.id);
+		const name = member?.name || "character";
+		if (res.status === "mismatch") return fail("mismatch", name);
+		if (res.status === "kept") {
+			toasts?.show({kind: "warn", msg: `Kept ${name} unchanged`, sub: "The sheet could only be estimated. Reload and import the file again to calculate its totals."});
+			return res;
 		}
-		table?.showRow?.(res.id);
+		const estimated = member.importStatus === "estimated";
+		if (estimated) inputs.set(res.id, {json, hash: member.estimateHash});
+		if (res.status === "estimated") {
+			toasts?.show({kind: "warn", msg: `Still estimated: ${name}`, sub: "The Character Sheet couldn't calculate these totals. Check your connection or reload and choose the original export."});
+			return res;
+		}
+		const u = res.status === "added" ? null : store.peekUndo();
+		const verb = retryId ? "Recalculated" : res.status === "added" ? "Added" : "Updated";
+		toasts?.show({
+			kind: estimated ? "warn" : "ok",
+			msg: `${verb} ${name}${estimated ? " · Estimated" : ""}`,
+			sub: estimated
+				? "Speeds and bonuses may be missing. Retry calculation on the character's row."
+				: retryId ? "Current HP, conditions and DM edits are kept." : u ? "From the Character Sheet. Notes, bonuses and counters are kept." : null,
+			onUndo: u && (() => {
+				if (!isCurrent(token)) return;
+				const top = store.peekUndo();
+				if (!top || top.label !== u.label || top.id !== u.id) return;
+				if (table?.undo) table.undo();
+				else store.undo();
+			}),
+		});
+		if (!retryId) table?.showRow?.(res.id);
 		return {status: res.status, id: res.id};
 	};
 
-	const importFile = async (file) => {
-		const token = getEditToken();
-		if (!token) return fail("control");
+	const deriveAndImport = async (json, name, token, retryId) => {
+		if (!isCurrent(token)) return fail("control");
+		if (!PartyTrackerImporter.validate(json).valid) return fail("notSheet", name);
+		const derived = await pDerive(json);
+		return importJson(json, name, {derived, token, retryId});
+	};
+
+	const importFile = async (file, {token = getEditToken(), retryId = null} = {}) => {
+		if (!isCurrent(token)) return fail("control");
 		const name = file?.name || "That file";
 		if (!file) return fail("notSheet", name);
 		if (file.size === 0) return fail("empty", name);
@@ -92,13 +134,31 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 		} catch {
 			return fail("notJson", name);
 		}
-		if (token !== getEditToken()) return fail("control");
-		if (!PartyTrackerImporter.validate(json).valid) return fail("notSheet", name);
-		const derived = await pDerive(json).catch(() => null);
-		return importJson(json, name, {derived, token});
+		return deriveAndImport(json, name, token, retryId);
 	};
 
-	return {importFile, importJson};
+	const retryCalculation = async id => {
+		const token = getEditToken();
+		if (!isCurrent(token)) return fail("control");
+		if (pending.has(id)) return {status: "pending"};
+		pending.set(id, token);
+		table?.render?.();
+		try {
+			const input = inputs.get(id);
+			if (input) return await deriveAndImport(input.json, "That file", token, id);
+			const file = await pickExport();
+			if (!isCurrent(token)) return fail("control");
+			if (!file) return {status: "cancelled"};
+			return await importFile(file, {token, retryId: id});
+		} finally {
+			if (pending.get(id) === token) {
+				pending.delete(id);
+				table?.render?.();
+			}
+		}
+	};
+
+	return {importFile, importJson, retryCalculation, isRetrying: id => pending.has(id), clear};
 }
 
 const hasFiles = evt => [...(evt.dataTransfer?.types || [])].includes("Files");
