@@ -146,15 +146,14 @@ function partySection () {
 	const st = party.status();
 	if (st.source === "roster") {
 		return sec("Party",
-			h("p", {}, `${e.players.length} heroes come from the Party Tracker and update live.`),
-			h("p", {class: "muted"}, "Edit them there: bonuses, actions and conditions flow in from the next roll."));
+			h("p", {}, party.choice()?.pending ? "Using the last known party in this tab. Its stats are no longer live." : "Party Tracker is live in this browser. Changes apply from the next roll."),
+			h("a", {href: PARTY_TRACKER_HREF, class: "linkish", "data-fk": "setup-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker"));
 	}
 	const list = party.manualList();
 	const save = (next) => party.setManual(next);
 	const upd = (i, patch) => save(list.map((p, j) => (j === i ? {...p, ...patch} : p)));
 	return sec("Party",
-		h("p", {class: "setup__banner"}, "Using a manual party · ", h("a", {href: PARTY_TRACKER_HREF, class: "linkish"}, "Open Party Tracker"),
-			h("span", {class: "muted"}, " — once it has a party, it replaces this list.")),
+		h("p", {class: "setup__banner"}, "Manual party shared by journeys in this browser. ", h("a", {href: PARTY_TRACKER_HREF, class: "linkish", "data-fk": "setup-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker")),
 		list.length ? h("ul", {class: "setup__party"}, list.map((p, i) => h("li", {class: "setup__hero inset"},
 			h("div", {class: "setup__grid setup__grid--hero"},
 				field("Name", `set-p-name-${p.id}`, h("input", {class: "input", id: `set-p-name-${p.id}`, "data-fk": `set-p-name-${p.id}`, value: p.name, onchange: (ev) => upd(i, {name: ev.target.value.trim() || p.name})})),

@@ -207,7 +207,7 @@ export function createJourneyState ({journeyName = "", startDate = "", dateLabel
 		rmManual: [],
 		supplies: {autoDeplete: true, items: DEFAULT_SUPPLIES()},
 		forageFound: 0,
-		party: {source: null, syncedAt: null, notice: null},
+		party: {source: null, ids: null, preferManual: false, manualDefault: false, syncedAt: null, notice: null},
 		timeline: [],
 		log: [],
 		forageLog: [],
@@ -304,8 +304,15 @@ function normaliseState (s) {
 	}
 	s.rmManual ||= [];
 	s.supplies ||= {autoDeplete: true, items: DEFAULT_SUPPLIES()};
-	s.party ||= {source: null, syncedAt: null, notice: null};
-	delete s.party.roster;
+	const party = s.party;
+	s.party = {
+		source: ["roster", "manual"].includes(party?.source) ? party.source : null,
+		ids: Array.isArray(party?.ids) ? party.ids.filter(id => typeof id === "string" && id) : null,
+		preferManual: party?.source === "manual" && party.preferManual === true,
+		manualDefault: party?.source === "manual" && party.manualDefault === true,
+		syncedAt: Number.isFinite(party?.syncedAt) ? party.syncedAt : null,
+		notice: typeof party?.notice === "string" ? party.notice : null,
+	};
 	s.timeline ||= [];
 	s.log ||= [];
 	s.forageLog ||= [];
@@ -376,6 +383,7 @@ export class JourneyEngine {
 			if (isThenable(saved)) saved = null; // async backend: use JourneyEngine.pCreate
 		}
 		this.s = saved?.v === STATE_VERSION ? normaliseState(clone(saved)) : createJourneyState();
+		this._savedParty = saved ? this.s.party : null;
 		if (!this.s.dateLabel) this.s.dateLabel = this._formatDate(this.s.day, this.s) || "";
 	}
 
@@ -384,6 +392,7 @@ export class JourneyEngine {
 	_save () {
 		if (!this._storage) return;
 		try {
+			this._savedParty = this.s.party;
 			const out = this._storage.set(this._key, clone(this.s));
 			if (isThenable(out)) out.catch(e => this._onStorageError?.(e));
 		} catch (e) { this._onStorageError?.(e); }
@@ -430,7 +439,10 @@ export class JourneyEngine {
 	undo () {
 		const e = this._undo.pop();
 		if (!e) return null;
-		e.snap.party = this.s.party; // roster sync is not an undoable change
+		// Don't take a new Dawn's automatic fallback back into yesterday's camp.
+		const previous = e.snap.party;
+		if (e.snap.day === this.s.day || !previous.source) e.snap.party = this.s.party;
+		else if (previous.source !== this.s.party.source || previous.manualDefault !== this.s.party.manualDefault || !this._players.some(p => previous.ids?.includes(p.id))) this._players = [];
 		this.s = e.snap;
 		this._emit();
 		return e.label;
@@ -495,13 +507,42 @@ export class JourneyEngine {
 	/**
 	 * The party is live input, not a journey edit. A refresh must not write this tab's copy back.
 	 * @param {JourneyPlayer[]} list
-	 * @param {{source?:string|null, notice?:string|null}} [meta]
+	 * @param {{source?:string|null, notice?:string|null, manualDefault?:boolean}} [meta]
 	 */
-	setPlayers (list, {source = this.s.party.source, notice = null} = {}) {
+	setPlayers (list, {source = this.s.party.source, notice = null, manualDefault = false} = {}) {
+		this._setPlayers(list, {source, notice, manualDefault, preferManual: this.s.party.preferManual});
+		this._emit({save: false});
+	}
+	_setPlayers (list, {source, notice = null, preferManual, manualDefault}) {
 		for (const p of this._players) this._labels.set(p.id, p.short || p.name);
 		this._players = (list || []).map(p => ({...p}));
-		this.s.party = {source, syncedAt: this._now(), notice};
-		this._emit({save: false});
+		this.s.party = {
+			source,
+			ids: this._players.map(p => p.id),
+			preferManual: source === "manual" && preferManual,
+			manualDefault: source === "manual" && manualDefault,
+			syncedAt: this._now(),
+			notice,
+		};
+	}
+	_matchesSaved (saved) {
+		// A live refresh doesn't write. Compare against the last saved identity, not the latest membership.
+		if (!saved) return !this._savedParty;
+		const prev = new JourneyEngine({state: saved, formatDate: this._formatDate}).s;
+		return JSON.stringify(prev) === JSON.stringify({...this.s, party: this._savedParty});
+	}
+	/** A deliberate party choice saves identity, not characters, and stays outside game Undo. */
+	async pChooseParty (players, {source, manualDefault, isCurrent}) {
+		const revision = this._revision;
+		if (this._storage) {
+			let saved;
+			try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
+			if (!this._matchesSaved(saved)) return {error: "The saved journey changed. Reload before choosing a party."};
+		}
+		if (this._revision !== revision || !isCurrent()) return {error: "The journey or party changed. Review the current choices."};
+		this._setPlayers(players, {source, manualDefault, preferManual: source === "manual"});
+		this._emit();
+		return {applied: true};
 	}
 
 	/* --- segments & conditions --- */
@@ -1151,10 +1192,8 @@ export class JourneyEngine {
 				if (this._storage) {
 					let saved;
 					try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
-					// A roster refresh is deliberately not persisted. Compare journey data, not sync metadata.
-					const data = s => JSON.stringify({...s, party: null});
 					if (!valid()) return stale;
-					if (!saved || data(new JourneyEngine({state: saved, formatDate: this._formatDate}).s) !== data(this.s)) return {error: "The saved journey changed. Reload the page before correcting it."};
+					if (!saved || !this._matchesSaved(saved)) return {error: "The saved journey changed. Reload the page before correcting it."};
 				}
 				closed = true;
 				return this._do(`Correct ${this.seg(i).name}`, () => {

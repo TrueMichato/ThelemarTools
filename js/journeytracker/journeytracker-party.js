@@ -1,8 +1,8 @@
 /* ==============================================================================================
  * Journey Tracker — party adapter.
  *
- * Turns the Party Tracker's shared roster into the engine's players, keeps them live, and falls back
- * to a manual party (edited in Setup) when there is no roster. ALL roster-field access lives in this
+ * Turns the Party Tracker's shared roster into the engine's players, keeps them live, and checks
+ * before substituting a different party after Dawn. ALL roster-field access lives in this
  * file: the views and the engine only ever see the engine's player shape (JourneyPlayer).
  *
  * Roster contract (Party Tracker, v1):
@@ -130,8 +130,6 @@ export function distinctShorts (players) {
 	return players.map(p => (counts.get(p.short) > 1 ? {...p, short: p.name} : p));
 }
 
-const mapPlayers = (env, manual) => distinctShorts(env ? mapRoster(env) : (manual || []).map(mapManual));
-
 /** A manual record from Setup ({id, name, level, journeyActions, skillBonuses}) → a JourneyPlayer. */
 export function mapManual (rec) {
 	const name = `${rec?.name || ""}`.trim() || "Hero";
@@ -175,6 +173,19 @@ function readRoster (rosterStore) {
 
 /* ---------- adapter ---------- */
 
+// Pre-identity v1 saves can still identify today's heroes. Never infer a match from display names.
+function legacyIds (s) {
+	for (const step of [s.camp, ...s.segments.slice().reverse()]) {
+		const recorded = step.history?.participants.filter(p => !p.absent).map(p => p.id);
+		if (recorded?.length) return recorded;
+		const ids = [
+			...Object.keys(step.slots), ...Object.keys(step.stealth?.rolls || {}), ...(step.guards || []),
+		];
+		if (ids.length) return ids;
+	}
+	return [];
+}
+
 /**
  * @param {object} opts
  * @param {{pGet:(k:string)=>Promise<any>, pSet:(k:string,v:any)=>Promise<void>}} opts.store Where the manual party is kept.
@@ -186,58 +197,154 @@ function readRoster (rosterStore) {
 export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}} = {}) {
 	let engine = null;
 	let env = null;
-	let manual = null;
+	let roster = [];
+	let manual = [];
+	let manualDefault = false;
+	let choice = null;
 	let unsub = null;
+	let offEngine = null;
 	const names = new Map();
 	let seq = 0;
 
 	const remember = (players) => players.forEach(p => names.set(p.id, p.name));
+	const manualPlayers = () => distinctShorts(manual.map(mapManual));
+	const stale = {error: "The party changed. Review the current choices."};
 
-	function apply (notice = null) {
-		if (!engine) return;
-		const players = mapPlayers(env, manual);
+	function loadManual (saved) {
+		manualDefault = !Array.isArray(saved);
+		manual = manualDefault ? defaultManualParty() : saved.filter(isObj);
+	}
+
+	function apply (source, players, notice = null) {
 		remember(players);
-		engine.setPlayers(players, {source: env ? "roster" : "manual", notice});
+		engine.setPlayers(players, {source, notice, manualDefault});
+	}
+
+	function publishChoice ({pending = false, kept = false, paused = false} = {}) {
+		choice = {
+			pending,
+			kept,
+			paused,
+			roster: roster.map(p => p.name),
+			manual: manual.map(p => p.name),
+		};
 		onChange();
 	}
 
-	function onRoster (next) {
-		const prev = engine?.players || [];
-		const wasRoster = !!env;
-		env = parseEnvelope(next);
-		if (!engine) return;
-		const players = mapPlayers(env, manual);
-		const notice = env && wasRoster ? rosterNotice(prev, players)
-			: env ? "Linked to the Party Tracker"
-				: wasRoster ? "The Party Tracker's party is gone — using the manual party" : null;
-		apply(notice);
+	function reconcile ({initial = false, editedManual = false, kept = false} = {}) {
+		const prior = engine.s.party;
+		const paper = manualPlayers();
+		const live = !prior.preferManual && !!env && (engine.isDawn || roster.length > 0);
+		const source = live ? "roster" : "manual";
+		const players = live ? roster : paper;
+		const ids = new Set(prior.ids ?? legacyIds(engine.s));
+		const matches = (kind, list) => (!prior.source || kind === prior.source) && list.some(p => ids.has(p.id));
+		// Setup edits retain m1–m4. A missing manual save must not turn those heroes back into placeholders.
+		const sameManual = editedManual || ((!manualDefault || prior.manualDefault) && matches("manual", paper))
+			|| (prior.source === "manual" && !paper.length && !ids.size);
+		const pending = !engine.isDawn && !(live ? matches("roster", roster) : sameManual);
+		if (pending) {
+			// Restore a known manual party even when a live roster arrived while this journey was closed.
+			if (live && sameManual && (initial || editedManual)) apply("manual", paper);
+			const paused = !engine.players.length || (prior.source === "manual" && !sameManual);
+			publishChoice({pending, kept: kept && !paused, paused});
+			return;
+		}
+		const notice = initial || editedManual ? null
+			: live && prior.source === "roster" ? rosterNotice(engine.players, players)
+				: live ? "Linked to the Party Tracker"
+					: prior.source === "roster" ? "The Party Tracker's party is gone — using the manual party" : null;
+		if (initial || editedManual || !prior.preferManual) apply(source, players, notice);
+		publishChoice();
+	}
+
+	// Both transports may fire, in either order. Read the published value, not an older queued message.
+	function refreshRoster () {
+		const next = readRoster(rosterStore);
+		const players = distinctShorts(mapRoster(next));
+		const changed = (!!env !== !!next && engine.isDawn) || JSON.stringify(roster) !== JSON.stringify(players);
+		const kept = choice?.kept && players.some(p => roster.some(r => r.id === p.id));
+		env = next;
+		roster = players;
+		if (changed) reconcile({kept});
+	}
+
+	function setEngine (eng) {
+		offEngine?.();
+		engine = eng;
+		choice = null;
+		env = readRoster(rosterStore);
+		roster = distinctShorts(mapRoster(env));
+		let dawn = engine.isDawn;
+		offEngine = eng.subscribe(() => {
+			if (dawn === eng.isDawn) return;
+			dawn = eng.isDawn;
+			if (dawn || !eng.players.length) reconcile({initial: true});
+		});
+		reconcile({initial: true});
+	}
+
+	async function decide (proposal, action) {
+		if (!proposal || proposal !== choice) return stale;
+		const keep = action === "keep";
+		if (keep && (!choice.pending || choice.paused)) return stale;
+		const source = keep ? engine.s.party.source : action;
+		if (source === "manual" && store) {
+			let saved;
+			try { saved = await store.pGet(MANUAL_KEY); } catch (err) { return {error: `Couldn't check the manual party: ${err.message}`}; }
+			if (choice !== proposal) return stale;
+			const changed = Array.isArray(saved) ? manualDefault || JSON.stringify(saved.filter(isObj)) !== JSON.stringify(manual) : !manualDefault;
+			if (changed) {
+				loadManual(saved);
+				reconcile({initial: true});
+				return stale;
+			}
+		}
+		const players = keep ? engine.players : source === "manual" ? manualPlayers() : roster;
+		if (!["manual", "roster"].includes(source) || (!keep && source === "roster" && !players.length)) return stale;
+		const isCurrent = () => {
+			if (choice !== proposal) return false;
+			refreshRoster();
+			return choice === proposal;
+		};
+		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent});
+		if (result.applied && choice === proposal) {
+			remember(players);
+			const held = keep && source === "roster";
+			publishChoice({pending: held, kept: held});
+		}
+		return result;
 	}
 
 	return {
 		/** Load the roster or manual party, start listening, and give the players to this engine. */
 		async pStart (eng) {
-			engine = eng;
-			env = readRoster(rosterStore);
 			let saved = null;
 			try { saved = await store?.pGet(MANUAL_KEY); } catch { saved = null; }
-			manual = Array.isArray(saved) ? saved.filter(isObj) : defaultManualParty();
+			loadManual(saved);
+			setEngine(eng);
 			if (!unsub) {
-				try { unsub = rosterStore?.subscribe(onRoster) || null; } catch { unsub = null; }
+				try { unsub = rosterStore?.subscribe(refreshRoster) || null; } catch { unsub = null; }
 			}
-			apply();
 		},
-		/** A different journey (engine) is now showing; it gets the same party. */
-		setEngine (eng) { engine = eng; apply(); },
+		setEngine,
+		choice: () => choice,
+		decide,
 		/** Stop listening (page teardown). pStart() again resumes, re-reading the roster. */
-		stop () { unsub?.(); unsub = null; },
-		status: () => ({source: env ? "roster" : "manual", count: engine?.players.length || 0, updatedAt: env?.updatedAt ?? null}),
+		stop () { unsub?.(); unsub = null; offEngine?.(); offEngine = null; choice = null; },
+		status: () => ({
+			source: engine?.s.party.source,
+			count: engine?.players.length || 0,
+			updatedAt: !choice?.pending && engine?.s.party.source === "roster" ? env?.updatedAt ?? null : null,
+		}),
 		/** Name of anyone who has been in the party this session (so a hero who left still has a name). */
 		nameFor: (pid) => names.get(pid) ?? null,
 		manualList: () => (manual || []).map(r => ({...r, skillBonuses: {...(r.skillBonuses || {})}})),
 		setManual (list) {
 			manual = (list || []).filter(isObj).map(r => ({...r}));
+			manualDefault = false;
 			store?.pSet(MANUAL_KEY, manual)?.catch?.(() => {});
-			if (!env) apply();
+			if (engine) reconcile({editedManual: engine.s.party.source === "manual" && !choice?.paused});
 		},
 		newManualId: () => `m-${Date.now().toString(36)}-${(seq++).toString(36)}`,
 	};

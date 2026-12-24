@@ -82,7 +82,12 @@ const setup = async ({roster = null, manual} = {}) => {
 	const e = makeEngine();
 	await party.pStart(e);
 	const sender = new BC(ROSTER_CHANNEL);
-	return {ls, BC, win, store, party, e, onChange, broadcast: (env) => sender.postMessage({type: "roster", envelope: env})};
+	const broadcast = env => {
+		if (env) ls.setItem(ROSTER_KEY, JSON.stringify(env));
+		else ls.removeItem(ROSTER_KEY);
+		sender.postMessage({type: "roster", envelope: env});
+	};
+	return {ls, BC, win, store, party, e, onChange, broadcast};
 };
 
 /* ---------- Envelope ---------- */
@@ -317,6 +322,174 @@ const startWith = async (rosterStore, manual) => {
 	await party.pStart(e);
 	return {party, e};
 };
+
+describe("party changes after Dawn", () => {
+	const underway = async (roster = envelope([kira()])) => {
+		const rosterStore = fakeRoster(roster);
+		const store = makeStore();
+		const storage = {get: store.pGet, set: jest.fn(store.pSet)};
+		const party = createPartyAdapter({store, rosterStore});
+		const e = new JourneyEngine({storage});
+		await party.pStart(e);
+		e.startDay();
+		return {e, party, rosterStore, storage, store};
+	};
+
+	test("only real edits persist the latest overlapping membership; disconnect keeps the last projection", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		rosterStore.push(envelope([kira(), bram()]));
+		rosterStore.push(envelope([bram()]));
+		expect(e.players.map(p => p.id)).toEqual(["c-bram"]);
+		expect(storage.set).toHaveBeenCalledTimes(1);
+		const first = storage.set.mock.calls[0][1].party;
+		expect(first.ids).toEqual(["c-kira"]);
+		expect(JSON.stringify(first)).not.toMatch(/skillBonuses|hp|classes|Ashvale/);
+		e.setSite("Ford");
+		expect(storage.set.mock.calls[1][1].party.ids).toEqual(["c-bram"]);
+		rosterStore.push(null);
+		expect(e.players.map(p => p.name)).toEqual(["Bram"]);
+		const choice = party.choice();
+		expect(choice).toMatchObject({pending: true, paused: false, roster: []});
+		rosterStore.push(null);
+		expect(party.choice()).toBe(choice);
+		expect(storage.set).toHaveBeenCalledTimes(2);
+		expect(e.undoDepth()).toBe(2);
+		expect(await party.decide(choice, "keep")).toEqual({applied: true});
+		rosterStore.push(envelope([]));
+		expect(party.choice().kept).toBe(true);
+		rosterStore.push(envelope([{...bram(), name: "Renamed", hp: {current: 5, max: 20}}]));
+		expect(party.choice().pending).toBe(false);
+		expect(e.player("c-bram").status.hp.current).toBe(5);
+		expect(e.undoDepth()).toBe(2);
+	});
+
+	test("a new roster needs a current decision, even if names match; switching journeys invalidates the proposal", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		rosterStore.push(envelope([{...bram(), name: kira().name}]));
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		const stale = party.choice();
+		rosterStore.env = envelope([{id: "third", name: "Third"}]); // write won the race with the channel
+		expect(await party.decide(stale, "roster")).toHaveProperty("error");
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		const next = party.choice();
+		party.setEngine(makeEngine());
+		expect(await party.decide(next, "roster")).toHaveProperty("error");
+		const loaded = await JourneyEngine.pCreate({storage});
+		party.setEngine(loaded);
+		expect(loaded.players).toEqual([]);
+		expect(party.choice()).toMatchObject({paused: true, roster: ["Third"]});
+		expect(storage.set).toHaveBeenCalledTimes(1);
+		const current = party.choice();
+		expect(await party.decide(current, "roster")).toEqual({applied: true});
+		expect(await party.decide(current, "roster")).toHaveProperty("error");
+		expect(loaded.players.map(p => p.id)).toEqual(["third"]);
+		expect(storage.set).toHaveBeenCalledTimes(2);
+		expect(loaded.canUndo()).toBe(false);
+		const restored = await JourneyEngine.pCreate({storage});
+		party.setEngine(restored);
+		expect(restored.players.map(p => p.id)).toEqual(["third"]);
+	});
+
+	test("manual play can stay manual across a live arrival, edits and reload, then opt into live", async () => {
+		const {e, party, rosterStore, storage} = await underway(null);
+		rosterStore.push(envelope([bram()]));
+		expect(e.players[0].name).toBe("Hero 1");
+		expect(party.choice().pending).toBe(true);
+		await party.decide(party.choice(), "keep");
+		party.setManual([{id: "m1", name: "Finch"}]);
+		e.setSite("Ford");
+		const loaded = await JourneyEngine.pCreate({storage});
+		await party.pStart(loaded);
+		expect(loaded.players.map(p => p.name)).toEqual(["Finch"]);
+		expect(party.choice().pending).toBe(false);
+		await party.decide(party.choice(), "roster");
+		expect(loaded.players.map(p => p.name)).toEqual(["Bram"]);
+		rosterStore.push(envelope([]));
+		expect(loaded.players.map(p => p.name)).toEqual(["Bram"]);
+		await party.decide(party.choice(), "manual");
+		expect(loaded.players.map(p => p.name)).toEqual(["Finch"]);
+	});
+
+	test("losing a saved manual list cannot silently reuse its IDs for the four placeholders", async () => {
+		const {e, party, storage, store} = await underway(null);
+		party.setManual([{id: "m1", name: "Finch"}]);
+		e.setSite("Road");
+		delete store.data[MANUAL_KEY];
+		const loaded = await JourneyEngine.pCreate({storage});
+		await party.pStart(loaded);
+		expect(loaded.players).toEqual([]);
+		expect(party.choice().paused).toBe(true);
+		expect(await party.decide(party.choice(), "manual")).toEqual({applied: true});
+		expect(loaded.players.map(p => p.name)).toEqual(["Hero 1", "Hero 2", "Hero 3", "Hero 4"]);
+	});
+
+	test("a changed manual offer must be reviewed, and a duplicate decision only writes once", async () => {
+		const {e, party, rosterStore, storage, store} = await underway();
+		rosterStore.push(null);
+		store.data[MANUAL_KEY] = [{id: "m1", name: "Finch"}];
+		expect(await party.decide(party.choice(), "manual")).toHaveProperty("error");
+		expect(e.players[0].name).toBe("Kira Ashvale");
+		const current = party.choice();
+		expect(current.manual).toEqual(["Finch"]);
+		const results = await Promise.all([party.decide(current, "manual"), party.decide(current, "manual")]);
+		expect(results.filter(r => r.applied)).toHaveLength(1);
+		expect(e.players.map(p => p.name)).toEqual(["Finch"]);
+		expect(storage.set).toHaveBeenCalledTimes(2);
+	});
+
+	test("another tab's explicit choice blocks stale acceptance and a stale correction", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		e.advance();
+		const preview = e.reopen(0).preview({adjustment: 1});
+		rosterStore.push(envelope([bram()]));
+		const other = createPartyAdapter({rosterStore});
+		await other.pStart(await JourneyEngine.pCreate({storage}));
+		expect(await other.decide(other.choice(), "roster")).toEqual({applied: true});
+		expect((await party.decide(party.choice(), "keep")).error).toMatch(/saved journey changed/i);
+		expect((await preview.confirm("Check")).error).toMatch(/saved journey changed/i);
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		expect(storage.set).toHaveBeenCalledTimes(3);
+	});
+
+	test("Dawn releases the held party; Undo cannot take the fallback into the previous camp", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		e.goTo("camp");
+		rosterStore.push(null);
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		e.newDay({nextWeather: "clear"});
+		expect(e.players[0].name).toBe("Hero 1");
+		expect(party.choice().pending).toBe(false);
+		e.undo();
+		expect(e.isCamp).toBe(true);
+		expect(party.choice().paused).toBe(true);
+		expect(e.players).toEqual([]);
+		rosterStore.push(envelope([kira()]));
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		expect(party.choice().pending).toBe(false);
+		expect(storage.set).toHaveBeenCalledTimes(4);
+	});
+
+	test("older saves use recorded IDs, not names or guesses, and never rewrite history on attach", async () => {
+		const {party, rosterStore} = await underway();
+		const old = makeEngine();
+		old.setPlayers([mapCharacter(bram())]);
+		old.startDay();
+		old.advance();
+		delete old.s.party;
+		const loaded = new JourneyEngine({state: old.s});
+		party.setEngine(loaded);
+		expect(party.choice().paused).toBe(true);
+		rosterStore.push(envelope([bram()]));
+		expect(loaded.players.map(p => p.id)).toEqual(["c-bram"]);
+		expect(loaded.seg(0)).toEqual(old.seg(0));
+		const unknown = makeEngine();
+		unknown.startDay();
+		unknown.s.party = {source: "roster"};
+		rosterStore.push(null);
+		party.setEngine(new JourneyEngine({state: unknown.s}));
+		expect(party.choice().paused).toBe(true);
+	});
+});
 
 describe("createPartyAdapter — rosterStore seam", () => {
 	test("initial sync, roster changes and manual fallback notify without writing or taking undo", async () => {

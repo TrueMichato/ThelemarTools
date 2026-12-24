@@ -72,7 +72,7 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		const errors = [watchErrors(pt), watchErrors(jt)];
 		await openLegacyPair(pt);
 		await openJourney(jt);
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 2");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 2");
 		await closeMorning(jt);
 		await expect.poll(() => readJourney(jt)).toMatchObject({cursor: 1});
 		const closed = await readJourney(jt);
@@ -88,7 +88,7 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		const navigations = watchNavigations(jt);
 
 		await addCass(pt);
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 3");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 3");
 		await expectFrozenMorning(jt);
 		expect(navigations).toEqual([]);
 		expect(await readJourney(jt)).toEqual(closed);
@@ -167,7 +167,7 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		await openJourney(jt);
 
 		// The Journey page starts on the tracker's party.
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 2");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 2");
 		await expect(partyCard(jt)).toContainText("Read-only, from the Party Tracker.");
 		await expect(heroRow(jt, "Ann")).toContainText("30 / 30");
 		await expect(heroRow(jt, "Bo")).toContainText("12 / 12");
@@ -202,14 +202,14 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		// Add a character from the header, then name them in the drawer.
 		await addCass(pt);
 		await expect.poll(async () => (await getChars(pt)).map(c => c.name)).toEqual(["Ann", "Bo", "Cass"]);
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 3");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 3");
 		await expect(heroRow(jt, "Cass")).toHaveCount(1);
 
 		// Remove a character from the drawer.
 		await pt.locator(`[data-fk="open:${bo}"]`).click();
 		await pt.locator('#pt-drawer [data-dr="remove"]').click();
 		await expect(row(pt, bo)).toHaveCount(0);
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 2");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 2");
 		await expect(heroRow(jt, "Bo")).toHaveCount(0);
 		expect(await journeyPlayer(jt, "Bo")).toBeNull();
 		await expect(heroRow(jt, "Ann")).toContainText("23 / 30");
@@ -233,7 +233,7 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		const jt = await context.newPage();
 		const jtErrs = watchErrors(jt);
 		await openJourney(jt);
-		await expect(fk(jt, "sync-btn")).toContainText("Party synced · 1");
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 1");
 
 		await pt.locator(`[data-fk="open:${ann}"]`).click();
 		await pt.locator('#pt-drawer [data-dr="remove"]').click();

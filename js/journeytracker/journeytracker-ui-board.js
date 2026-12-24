@@ -45,6 +45,9 @@ export function renderHeader (narrow) {
 	const s = e.s;
 	const day = isDay();
 	const ps = party.status();
+	const choice = party.choice();
+	const live = ps.source === "roster" && !choice?.pending;
+	const label = choice?.paused ? "Party paused" : `${live ? "Live party" : ps.source === "roster" ? "Last known party" : "Manual party"} · ${ps.count}`;
 	return h("header", {class: "top"},
 		h("div", {class: "top__id"},
 			h("h1", {class: "display top__title"},
@@ -56,18 +59,18 @@ export function renderHeader (narrow) {
 					onclick: () => (ui.pop?.type === "journeys" ? closePop() : openPop("journeys", "journey-btn"))},
 				h("span", {class: "top__journey-name"}, s.journeyName || "Untitled journey"), h("span", {class: "top__caret", "aria-hidden": "true"}, "▾"))),
 			h("p", {class: "top__meta"}, h("strong", {}, `Day ${s.day}`), s.dateLabel && s.dateLabel !== `Day ${s.day}` ? ` · ${s.dateLabel}` : "", " · ",
-				h("button", {class: "linkish", "data-fk": "open-area", "aria-haspopup": "dialog", title: "Area, weather and party setup", onclick: () => openDrawer("setup", "open-area")}, s.area.name || "Set the area"))),
-		narrow ? null : renderConditions(),
+				choice?.paused ? segName(e.activeIndex()) : h("button", {class: "linkish", "data-fk": "open-area", "aria-haspopup": "dialog", title: "Area, weather and party setup", onclick: () => openDrawer("setup", "open-area")}, s.area.name || "Set the area"))),
+		narrow || choice?.paused ? null : renderConditions(),
 		h("div", {class: "top__tools"},
-			h("button", {class: `btn btn--ghost sync${ps.source === "roster" ? "" : " sync--manual"}`, "data-fk": "sync-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "sync"), onclick: () => (ui.pop?.type === "sync" ? closePop() : openPop("sync", "sync-btn"))},
-				h("span", {class: "sync__dot", "aria-hidden": "true"}, "●"), ps.source === "roster" ? `Party synced · ${e.players.length}` : `Manual party · ${e.players.length}`),
-			h("button", {class: "btn btn--ghost", "data-fk": "open-setup", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "open-setup")}, "Setup"),
+			h("button", {class: `btn btn--ghost sync${live ? "" : " sync--manual"}`, "data-fk": "sync-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "sync"), onclick: () => (ui.pop?.type === "sync" ? closePop() : openPop("sync", "sync-btn"))},
+				h("span", {class: "sync__dot", "aria-hidden": "true"}, "●"), label),
+			choice?.paused ? null : h("button", {class: "btn btn--ghost", "data-fk": "open-setup", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "open-setup")}, "Setup"),
 			h("button", {class: "btn btn--ghost", "data-fk": "open-timeline", "aria-haspopup": "dialog", onclick: () => openDrawer("timeline", "open-timeline")}, "Timeline"),
-			h("button", {class: "btn btn--ghost", "data-fk": "undo-btn", disabled: !e.canUndo(), "aria-label": e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", title: e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", onclick: doUndo}, "↶ Undo", h("kbd", {class: "kbd"}, "Z")),
+			h("button", {class: "btn btn--ghost", "data-fk": "undo-btn", disabled: choice?.paused || !e.canUndo(), "aria-label": e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", title: e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", onclick: doUndo}, "↶ Undo", h("kbd", {class: "kbd"}, "Z")),
 			h("button", {class: "btn btn--ghost look-btn", "data-fk": "theme-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "look"), "aria-label": `Look: ${day ? "day" : "night"}, ${PALETTES.find(x => x.id === getPalette())?.label || "Default"} theme`, onclick: () => (ui.pop?.type === "look" ? closePop() : openPop("look", "theme-btn"))},
 				h("span", {"aria-hidden": "true"}, day ? "☀" : "☾"), "Look"),
 			h("button", {class: "btn btn--icon", "data-fk": "help-btn", "aria-label": "Shortcuts and help", title: "Shortcuts and help (?)", onclick: () => openDrawer("help", "help-btn")}, "?")),
-		ui.firstVisit ? h("p", {class: "top__tip"}, "Check your party in Setup. Use ? for help.") : null);
+		ui.firstVisit && !choice?.paused ? h("p", {class: "top__tip"}, "Check your party in Setup. Use ? for help.") : null);
 }
 
 function renderConditions () {
@@ -393,7 +396,7 @@ function renderTray (i, compact) {
 	if (compact && !idle.length) return null;
 	const selPlaced = ui.sel && e.slots(i, ui.sel.pid)[ui.sel.k];
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
-	const notice = ed && e.s.party.notice && Date.now() - e.s.party.syncedAt < 15 * 60000 ? e.s.party.notice : null;
+	const notice = ed && !party.choice()?.pending && e.s.party.notice && Date.now() - e.s.party.syncedAt < 15 * 60000 ? e.s.party.notice : null;
 	const hint = !ed ? "Read-only. Reopen this step to change anything."
 		: i === "camp" ? "Pick a hero and a job, or drag to the fire or night bar."
 			: "Pick a hero, then a job. 💬 = banter.";
@@ -867,7 +870,7 @@ function renderStealth (i) {
 /* ================================ SUPPLIES ================================ */
 export function renderSupplies () {
 	return h("footer", {class: "supplies", "aria-label": "Supplies"},
-		h("span", {class: "label"}, "Supplies"),
+		h("span", {class: "label"}, "Expedition stock"),
 		e.s.supplies.items.map(it => {
 			const d = e.daysLeft(it);
 			const low = d <= 2;

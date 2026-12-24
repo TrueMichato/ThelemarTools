@@ -405,7 +405,7 @@ test.describe("Journey Tracker — current decisions", () => {
 			}));
 		});
 		await page.goto("/journeytracker.html");
-		await expect(fk(page, "sync-btn")).toContainText("Party synced · 4");
+		await expect(fk(page, "sync-btn")).toContainText("Live party · 4");
 		await expect(page.getByRole("button", {name: /Start the day/})).toHaveCount(1);
 		await expect(page.locator(".drawer")).toHaveAttribute("inert", "");
 		await expect(page.locator(".drawer")).not.toBeInViewport();

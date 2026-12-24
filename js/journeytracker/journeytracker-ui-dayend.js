@@ -64,7 +64,7 @@ export function renderDayEnd () {
 					h("span", {}, "Encounters: ", h("strong", {class: "num"}, sum.encounters)),
 					h("span", {}, "Risk at day's end: ", h("strong", {class: "num"}, fmt(sum.rmEnd)), " → resets to 0"))),
 			h("div", {class: "sheet__block"},
-				h("h3", {class: "sheet__bh"}, "Supplies"),
+				h("h3", {class: "sheet__bh"}, "Expedition stock"),
 				h("ul", {class: "sheet__list"}, sum.supplies.map(it => h("li", {},
 					h("span", {class: "sheet__name"}, it.name),
 					h("span", {class: "num"}, `${it.count} → `, h("strong", {}, it.after), it.unit ? ` ${it.unit}` : ""),

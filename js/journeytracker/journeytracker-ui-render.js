@@ -142,22 +142,74 @@ function supplyPop (P) {
 				onchange: (ev) => commit(ev.target.value)}),
 			h("button", {class: "btn btn--icon", "aria-label": `One more ${it.name}`, "data-fk": "sup-plus", onclick: () => e.setSupply(it.id, it.count + 1)}, "+"),
 			h("span", {class: "muted"}, it.unit)),
-		h("p", {class: "muted pop__note"}, `Uses ${need} a day${it.heatDoubles ? " (double in Extreme Heat)" : ""} → about ${e.daysLeft(it)} days.`),
+		h("p", {class: "muted pop__note"}, `Expedition stock only. Uses ${need} a day${it.heatDoubles ? " (double in Extreme Heat)" : ""} → about ${e.daysLeft(it)} days.`),
 		h("button", {class: "btn btn--sm", "data-fk": "pop-done", onclick: closePop}, "Done")];
 }
 
-function syncPop () {
-	const st = party.status();
-	const roster = st.source === "roster";
+const partyNames = names => names.length ? `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : "empty list";
+
+function partyOptions (choice, inPop = false) {
+	const manual = e.s.party.source === "manual" && !choice.paused;
+	const canKeep = choice.pending && !choice.paused && !choice.kept;
+	const canLink = choice.roster.length && (manual || choice.pending);
+	const choose = (action, text) => h("button", {class: "btn btn--sm",
+		"data-fk": `${inPop ? "sync" : "party"}-${action}`,
+		onclick: async ev => {
+			const current = e;
+			ev.currentTarget.disabled = true;
+			const result = await party.decide(choice, action);
+			if (current !== e) return;
+			if (result.error) {
+				ui.partyError = result.error;
+				schedule();
+				return;
+			}
+			ui.partyError = null;
+			if (action !== "keep") { ui.sel = null; closeSpot(false); }
+			ui.pop = null;
+			ui.focusNext = inPop ? "sync-btn" : "next-btn";
+			toast(action === "keep" ? "Kept the current party" : action === "manual" ? "Using the manual party" : "Using the live party");
+		}}, text);
 	return [
-		h("h3", {class: "pop__h", id: "pop-h"}, roster ? "Party Tracker link" : "Manual party"),
-		roster
-			? h("p", {class: "pop__note"}, h("span", {class: "sync__dot", "aria-hidden": "true"}, "● "), `Synced ${relTime(e.s.party.syncedAt)} · ${e.players.length} heroes. Changes on the Party Tracker show up here automatically.`)
-			: h("p", {class: "pop__note"}, `Using a manual party of ${e.players.length}. When the Party Tracker has a party, it takes over here automatically.`),
-		roster && e.s.party.notice ? h("p", {class: "pop__note"}, h("strong", {}, "Last change: "), e.s.party.notice) : null,
+		canLink ? h("p", {}, h("strong", {}, "Live in this browser: "), partyNames(choice.roster)) : null,
+		manual ? null : h("p", {}, h("strong", {}, "Manual party: "), partyNames(choice.manual)),
+		h("div", {class: "banner__actions"},
+			canKeep ? choose("keep", manual ? "Keep manual party" : "Keep current party") : null,
+			canLink ? choose("roster", "Use live party") : null,
+			manual ? null : choose("manual", "Use manual party"),
+			choice.paused && !inPop ? h("a", {class: "btn btn--sm btn--ghost", href: PARTY_TRACKER_HREF, "data-fk": "party-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker") : null),
+		ui.partyError ? h("p", {role: "alert"}, ui.partyError) : null,
+	];
+}
+
+function partyChange (choice) {
+	const manual = e.s.party.source === "manual";
+	const reason = choice.paused ? "Journey paused." : manual ? "A live party is available." : choice.roster.length ? "Party Tracker has a different party." : "The live party is unavailable.";
+	const detail = choice.paused ? manual ? "The saved manual party is missing or has changed. Choose a party to continue."
+		: "Journey can’t match the saved party. Restore it in Party Tracker or choose a party to continue."
+		: manual ? "Your manual party is still in play."
+			: `Still using ${partyNames(e.players.map(p => p.name))}. These stats are no longer live and won’t survive a reload or journey switch.`;
+	return h("section", {class: "banner banner--warn party-change", "aria-label": "Party change"},
+		h("p", {role: "status"}, h("strong", {}, reason), ` ${detail}`),
+		partyOptions(choice));
+}
+
+function syncPop () {
+	const choice = party.choice();
+	if (!choice) return null;
+	const roster = e.s.party.source === "roster";
+	const info = choice.paused ? "Play is paused until you restore or choose a party."
+		: !roster ? "Manual party. Edit heroes in Setup. This list is shared by journeys in this browser."
+			: choice.pending ? "Last known party in this tab. Stats are not live. Reloading or switching journeys will pause play if the party is still missing."
+				: `Live in this browser. Last read ${relTime(e.s.party.syncedAt)}. Party Tracker shares HP and skill bonuses. Journey applies status to Survival and Stealth only.`;
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, "Journey party"),
+		h("p", {class: "pop__note"}, info),
+		roster && !choice.pending && e.s.party.notice ? h("p", {class: "pop__note"}, h("strong", {}, "Last change: "), e.s.party.notice) : null,
+		partyOptions(choice, true),
 		h("div", {class: "pop__row"},
-			h("a", {class: "btn btn--sm", href: PARTY_TRACKER_HREF, "data-fk": "open-pt"}, "Open Party Tracker"),
-			roster ? null : h("button", {class: "btn btn--sm btn--ghost", "data-fk": "edit-manual", onclick: () => openDrawer("setup", "sync-btn")}, "Edit the party"))];
+			h("a", {class: "btn btn--sm", href: PARTY_TRACKER_HREF, "data-fk": "open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker"),
+			roster || choice.paused ? null : h("button", {class: "btn btn--sm btn--ghost", "data-fk": "edit-manual", onclick: () => openDrawer("setup", "sync-btn")}, "Edit the party"))];
 }
 
 function placePop (P) {
@@ -271,10 +323,13 @@ function render () {
 	root.classList.toggle("is-camp-night", night);
 	root.classList.toggle("is-dawn", dawn);
 	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
-	app.replaceChildren(
-		renderHeader(narrow), ...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
+	const choice = party.choice();
+	const banner = choice?.pending && !choice.kept ? partyChange(choice) : null;
+	const content = choice?.paused ? [renderImportReport(), banner] : [
+		...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
 		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
+				banner,
 				renderImportReport(),
 				renderBanner(bi),
 				dayEnd ? renderDayEnd() : null,
@@ -283,7 +338,9 @@ function render () {
 				spot,
 				renderBoard(bi, {compact, narrow}),
 				renderSupplies()),
-			renderRiskCol()));
+			renderRiskCol()),
+	];
+	app.replaceChildren(renderHeader(narrow), ...content.filter(Boolean));
 	renderDrawer();
 	renderPop();
 	const rc = app.querySelector(".riskcol");
@@ -420,6 +477,7 @@ function onKeyDown (ev) {
 		if (typing) tgt.blur();
 		return;
 	}
+	if (party.choice()?.paused) return;
 	if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z") {
 		if (typing) return;
 		ev.preventDefault(); doUndo(); return;

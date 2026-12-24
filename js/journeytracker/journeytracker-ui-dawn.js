@@ -89,7 +89,7 @@ export function restCard () {
 }
 
 function suppliesCard () {
-	return card("dw-sup", "Supplies check", `Select an item to edit stock.${e.s.weather === "extremeHeat" ? " Extreme Heat doubles water." : ""}`,
+	return card("dw-sup", "Expedition stock", `Select an item to edit. Player inventories stay unchanged.${e.s.weather === "extremeHeat" ? " Extreme Heat doubles water." : ""}`,
 		h("table", {class: "dtable"},
 			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Item"), h("th", {scope: "col"}, "Today"), h("th", {scope: "col"}, "Have"), h("th", {scope: "col"}, "After"))),
 			h("tbody", {}, e.s.supplies.items.map(it => {
@@ -106,7 +106,7 @@ function suppliesCard () {
 /* Read-only HP, exhaustion and conditions from the Party Tracker roster; a manual party has none of these. */
 function partyCard () {
 	const synced = party.status().source === "roster";
-	return card("dw-party", "Party status", synced ? "Read-only, from the Party Tracker." : "A manual party — HP and conditions appear here once the Party Tracker has a party.",
+	return card("dw-party", "Party status", synced ? "Live in this browser. Read-only, from the Party Tracker." : "Manual party. Edit heroes in Setup.",
 		h("table", {class: "dtable"},
 			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Hero"), h("th", {scope: "col"}, "HP"), h("th", {scope: "col"}, "Status"))),
 			h("tbody", {}, e.players.map(p => {

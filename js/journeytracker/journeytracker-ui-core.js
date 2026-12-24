@@ -5,7 +5,6 @@ import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, si
 import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
-/** The Party Tracker currently lives in the DM Screen; switch to its own page when partytracker.html ships. */
 export const PARTY_TRACKER_HREF = "partytracker.html";
 
 /** @type {import("./journeytracker-engine.js").JourneyEngine} */
@@ -22,6 +21,8 @@ export function setEngine (engine) {
 export const party = {
 	nameFor: (_pid) => null,
 	status: () => ({source: "manual", count: 0}),
+	choice: () => null,
+	decide: null,
 	manualList: () => [],
 	setManual: (_list) => {},
 	newManualId: () => `m-${Date.now().toString(36)}`,
@@ -80,6 +81,7 @@ export const ui = {
 	justResolved: new Set(),
 	dayendBoard: false,
 	notice: null,
+	partyError: null,
 	wxDraft: null,
 	wxErr: null,
 	skillsOpen: null,
@@ -1008,6 +1010,7 @@ export function resetUi () {
 		animPrev: {},
 		editing: null,
 		dayendBoard: false,
+		partyError: null,
 		importReport: null});
 	ui.why.clear();
 }

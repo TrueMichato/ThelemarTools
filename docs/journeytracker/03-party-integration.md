@@ -41,13 +41,24 @@ The page does not implement this transport itself. It reads the roster through t
 
 ### Live behaviour
 
-- `createPartyAdapter({store, rosterStore, onChange})` → `pStart(engine)` gets the roster (or the manual party), subscribes once, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. This notifies the page without saving the journey or adding an Undo step. Player documents stay outside the journey. [Completed steps](./01-journey-tracker.md#completed-travel-and-rest-steps) keep the participants, DCs, results and Risk entries recorded at the time.
-- `stop()` unsubscribes. The page calls it on `pagehide` and calls `pStart` again on `pageshow` when the page comes back from the back/forward cache, which re-reads the roster.
-- Switching journeys gives the new journey the same party (`setEngine`).
-- The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
-- The adapter remembers names for the session (`nameFor`). Closed steps use their own `history.participants` via `participantsAt(i)`, even after a hero leaves and the page reloads.
-- The "Open Party Tracker" links (sync popover, Setup → Party banner) use `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`, which is `partytracker.html`.
-- `test/e2e/specs/partytracker-journey.spec.ts` checks live HP, conditions, skills, arrivals, departures and manual fallback, including editor handoff, a same-revision restore and a closed Morning surviving a new arrival, a DC change and reload.
+**Live party** means read-only data from Party Tracker in this browser, not a live link to player sheets or every rule. Status affects Journey's Survival and Stealth checks; a called total is final. **Expedition stock** belongs to the journey. Foraging and daily use change that stock, never a player's inventory.
+
+At **Dawn** Journey follows the shared roster unless you explicitly chose manual play. If Party Tracker clears the roster, Dawn falls back to the manual list. After **Start the day**, through Camp and the night's review, Journey checks before replacing the party:
+
+| What changed | What the DM sees |
+|---|---|
+| At least one live member ID still matches | HP, conditions, bonuses, renames, arrivals and departures update automatically. A returning match reconnects a disconnected party. |
+| The live party disappears, becomes empty or has no IDs in common | **Last known party** keeps the previous stats in this tab. **Keep current party** dismisses the offer. Select the party button to reconsider, or choose **Use live party** (when available) or **Use manual party**. |
+| A roster arrives during manual play | The manual heroes stay on the board. **Keep manual party** keeps this journey manual across reloads and future Dawns until you select **Use live party**. |
+| Opening a saved day without a matching party | **Journey paused** replaces the play controls and stops roll/advance shortcuts. Restore the original party in Party Tracker or choose a replacement. Switching journeys and exporting still work. A last-known live party is not saved, so leaving the journey can lead here. |
+
+This is **ID overlap, not campaign identity**. Two groups sharing an ID count as continuous; identical names alone never match. A gradual turnover is automatic while each update overlaps the last. Reload compares with the last **saved** membership, so a turnover with no intervening journey edit may need confirmation. [Completed steps](./01-journey-tracker.md#completed-travel-and-rest-steps) keep their own participants, DCs, results, rolls and Risk entries, even after an explicit switch.
+
+`createPartyAdapter({store, rosterStore, onChange})` reads the current published value on notifications, so the channel and storage event for one update do not apply it twice. `pStart(engine)` subscribes once, `stop()` unsubscribes on `pagehide`, and `pageshow` from the back/forward cache reads again. `setEngine` checks the incoming journey's evidence rather than carrying over the previous board. `nameFor` remembers departed heroes for this session only.
+
+`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions recheck the proposal and saved journey before committing, not an atomic lock between Journey tabs. Undo does not undo a party choice.
+
+`test/e2e/specs/partytracker-journey.spec.ts` covers ordinary live edits, handoff, restore and Dawn fallback. `test/e2e/specs/journeytracker-party-change.spec.ts` covers cross-tab replacement, disappearance, manual play, keeping or accepting, reload, switching and unchanged closed history.
 
 > **Only the Party Tracker editor writes `partyRoster.v1`.** It shares a projection of the verified save, not the revisioned `PARTY_TRACKER_STORAGE` record. A saved empty party clears the roster. If Party says **Saved here, not shared**, Journey may still show the previous party until **Retry sharing** succeeds. Party viewers follow the full save independently.
 
@@ -57,7 +68,7 @@ The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.g
 
 ## The Manual Party
 
-Used whenever there is no roster. Edited in **Setup → Party** and saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey).
+Select the party button → **Use manual party** even if a roster is available. Edit heroes in **Setup → Party**. The list is saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey); the choice to use it belongs to each journey.
 
 - Record shape: `{id, name, level, journeyActions, skillBonuses}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
 - First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.
