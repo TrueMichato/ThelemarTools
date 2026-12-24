@@ -90,7 +90,7 @@ export function renderSpot () {
 		h("div", {class: "sfact"}, h("dt", {}, "DC"), h("dd", {class: "sfact__v num"}, m.tracking ? "Terrain" : m.dc),
 			h("dd", {class: "sfact__n"}, m.dcNotes.length ? m.dcNotes.join(" · ") : (e.s.area.name ? `Base DC of ${e.s.area.name}` : "The area's base DC"))),
 		h("div", {class: "sfact"}, h("dt", {}, "Their bonus"), h("dd", {class: "sfact__v num"}, bonusStr(m.bonus)),
-			h("dd", {class: "sfact__n"}, [m.skill, m.tool ? "🛠 tool proficiency" : null].filter(Boolean).join(" · "))),
+			h("dd", {class: "sfact__n"}, [m.skill, m.tool ? "🛠 tool proficiency" : null, m.weatherBonus ? `${signed(m.weatherBonus)} from ${e.weatherAt(m.i).label}` : null].filter(Boolean).join(" · "))),
 		h("div", {class: "sfact"}, h("dt", {}, "Roll with"), h("dd", {class: "sfact__v sfact__v--ui"}, adv.v), h("dd", {class: "sfact__n"}, adv.n)),
 		h("div", {class: "sfact sfact--need"}, h("dt", {}, "To pass"), h("dd", {class: "sfact__v num"}, need.v), h("dd", {class: "sfact__n"}, need.n)));
 
@@ -140,7 +140,7 @@ export function renderSpot () {
 						"data-fk": `nat-${n}`,
 						onclick: () => { ui.nat = natOn === n ? null : n; ui.natFor = key; ui.focusNext = "spot-input"; schedule(); },
 					}, `Natural ${n}`))) : null),
-				err ? h("p", {class: "err", id: "spot-err", role: "alert"}, err) : h("p", {class: "entry__hint", id: "spot-hint"}, editing ? `Currently ${m.total} — type a new total, or roll again.` : "Type what they called out, then Enter.")),
+				err ? h("p", {class: "err", id: "spot-err", role: "alert"}, err) : h("p", {class: "entry__hint", id: "spot-hint"}, m.weatherBonus ? "Enter the total including the weather adjustment shown above." : editing ? `Currently ${m.total} — type a new total, or roll again.` : "Type what they called out, then Enter.")),
 			h("div", {class: "entry__or"},
 				h("span", {class: "entry__lbl"}, "…or let the tracker roll"),
 				h("button", {type: "button", class: "btn btn--primary btn--lg roll-btn", "data-fk": "spot-roll", onclick: () => autoCall(key)}, `🎲 Roll for ${m.p.short}`, h("kbd", {class: "kbd"}, "Space")),

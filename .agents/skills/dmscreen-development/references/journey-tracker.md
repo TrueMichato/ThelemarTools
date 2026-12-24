@@ -53,7 +53,7 @@ Dawn (pace, weather, rest stops, supplies, route)
 - Risk = sum of visible ledger entries (job outcomes, `rmAlways`, stealth group, campfire, DM adjustments, resets). Resets to 0 each new day.
 - **Risk roll = d12 + Risk**. Default ranges: Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+ (editable per area).
 - **Intense = encounter**: resolve → ledger entry "Encounter resolved — Risk reset" (`kind: "reset"`), or step past → stays flagged `unresolved` (Day's end + timeline).
-- **Weather `rmMod` is a suggestion only** ("suggests +N Risk …"); the engine never adds it.
+- **Weather Risk**: explicit travel, fire-failure and hydration triggers appear as derived ledger entries. The legacy/custom `rmMod` remains advisory. Camp records whether the party drank before Night Risk if the day included Extreme Heat.
 - Group checks (2+ heroes on one job): all pass = crit success, ≥ ceil(n/2) = success, fewer = fail, all fail = crit fail. Delta applied once, except Scout crit (−1 per scout). Party stealth (slow pace only, base DC): −2 / −1 / 0 / +2.
 
 ## Jobs (Risk deltas: crit / success / fail / crit fail / always)

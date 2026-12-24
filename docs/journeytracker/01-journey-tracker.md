@@ -46,6 +46,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `journeyTracker.v1.index` | StorageUtil | `{ids: [{id, name}], current}` — the journey switcher |
 | `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` — DM Screen import record |
 | `journeyTracker.v1.manualParty` | StorageUtil | Manual party records (used when there is no roster) |
+| `journeyTracker.v1.displayNames` | StorageUtil | Journey Tracker display names by party source and hero ID |
 | `partyRoster.v1` | localStorage (read only) | The Party Tracker roster — see [03](./03-party-integration.md) |
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
 | `jt-help-seen` | localStorage | Set when the Help drawer has been opened; the drawer opens itself on the first visit |
@@ -73,7 +74,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   pace: "normal", weather: "clear",
   segments: [{
     name, status: "upcoming"|"active"|"resolved"|"reopened",
-    cond: null | {pace, weather},                               // frozen when the segment finishes
+    cond: null | {pace, weather, weatherDef?},                  // frozen on Risk roll or when the segment finishes
     slots: {[pid]: [slot]}, banter: {[pid]: …},
     extra: {[pid]: 1–3},                                         // this step only (＋ Extra action); absent = 0
     stealth: {on, rolls: {[pid]: total}},
@@ -81,7 +82,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
     encounterResolved,
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
-  camp: {status, campfire, site, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
+  camp: {status, campfire, site, cond?, waterDrank: null | boolean, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
          cookNoFire: {on, reason}, nightAt, risk, encounterResolved},
   rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"}],
   supplies: {autoDeplete: true, items: [
@@ -114,8 +115,8 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
    - **Risk roll** — `d12 + Risk`, classified by the area's ranges.
    - **Move on** — freezes the segment's pace and weather (`cond`), adds any forage, and opens the next step.
 3. **Rest stops** (optional, added at Dawn or with "+ rest" on the rail) — inserted before any upcoming travel segment. Heroes take camp jobs (plus Campfire and Guard as ordinary jobs, one job each). There is **no Risk roll**; their Risk changes carry into the next segment's roll. A lit fire is +1; a lookout who crit-fails adds no Risk. **Every 3 rest stops cost one travel segment** — the last upcoming one is marked `dropped`. Distance: 8 travel hours over 3 segments at 2 / 3 / 4 mph (slow / normal / fast); each rest stop costs a third of a segment.
-4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → **Night Risk roll** → the night.
-5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain/heavy rain/fog give guards disadvantage; a critical camp Scout gives advantage.
+4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
+5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
 6. **Day's end** — summary of the day, encounters still flagged, **who did what** (every hero's jobs per step, with results), supply use, tomorrow's weather (rerollable) and a note. **Start Day N+1** writes a timeline entry and opens the next Dawn.
 
 ## Risk
@@ -125,6 +126,7 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 - activity results (group checks collapse to one outcome — see [02](./02-journey-activities.md#group-checks)), and `rmAlways` per participant (Entertain, camp Forage);
 - party stealth's group result;
 - the campfire (lit fire +1; a plain failure still counts as lit; a critical failure is +2 smoke and no fire) and a lit rest-stop fire (+1);
+- automatic travel, fire-failure and hydration entries for the active weather rules;
 - DM adjustments (`nudgeRisk`, label "DM adjustment") from **Adjust Risk**;
 - reset entries.
 
@@ -139,36 +141,34 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 
 **Intense = encounter.** Run it, then mark it resolved: Risk resets to 0 through a visible ledger entry "Encounter resolved — Risk reset" (`kind: "reset"`). An Intense result **never blocks** the day: the DM can step past it, and it stays flagged on the Day's-end summary and in the timeline as `unresolved`.
 
-**Party stealth** (travel segments at slow pace only): everyone rolls Stealth against the area's base DC; the group result counts once everyone has rolled — all pass −2, at least half −1, under half ±0, all fail +2.
+**Party stealth** (travel segments at slow pace only): everyone rolls Stealth against the area's base DC with any applicable weather modifiers; the group result counts once everyone has rolled — all pass −2, at least half −1, under half ±0, all fail +2.
 
 Risk starts each new day at 0 (segments, camp and adjustments are reset).
 
 ## Weather
 
-Ten built-in types plus custom ones (Setup → Weather). Weather changes **DCs, advantage and pace — it never adds Risk.** A weather's `rmMod` is only shown as a suggestion ("suggests +N Risk (add it under Adjust Risk if you use it)").
+Weather can change between travel segments, rest stops, and Camp. **Mild** is atmospheric or minor, **Moderate** changes checks or travel, **Harsh** imposes substantial drawbacks, and **Extreme** can override normal rules. The displayed intensity describes the weather; the selected rules decide what actually happens.
 
-| Weather | DC | Suggested Risk | Pace | Notes |
-|---|---|---|---|---|
-| Clear | +0 | — | — | |
-| Overcast | +0 | — | — | |
-| Rain | +2 | — | — | Scouts and guards at disadvantage |
-| Heavy Rain | +3 | +1 | — | Scouts and guards at disadvantage |
-| Fog | +2 | — | — | Scouts and guards at disadvantage |
-| Snow | +2 | — | Forces Slow | |
-| Blizzard | +5 | +2 | Forces Slow | No Forage or Map |
-| Extreme Heat | +2 | — | — | Water use doubled |
-| Extreme Cold | +2 | — | — | |
-| Strong Wind | +1 | — | — | |
+| Weather | Intensity | Rules |
+|---|---|---|
+| Clear | Mild | No active modifiers |
+| Rain | Moderate | Scout −2, Stealth +2, Track −2, Campfire DC +2; +1 Risk if the fire check fails at Camp or a rest stop |
+| Storm | Harsh | Fast unavailable (an existing Fast plan runs at Normal); Scout disadvantage, Stealth advantage, Navigate DC +2; +1 Risk per travel segment, not per roll or at stops |
+| Fog | Moderate | Scout disadvantage, Stealth advantage, Navigate DC +2; Track unavailable |
+| Snow | Moderate | Distance uses one pace step slower, without granting the slower pace's check benefits; Forage −2; a successful campfire prevents cold hazards |
+| Blizzard | Extreme | Slow only, no Map or Forage, +5 DC, campfire needed as in Snow; +2 suggested Risk |
+| Extreme Heat | Harsh | Forage −5; +1 Risk per Fast travel segment; before Night Risk, record whether the party drank. If not, +2 Risk once and no water deducted |
+| Acid Rain | Extreme | Rain's checks and Risk; the DM resolves 1d6 acid damage per uncovered minute and destruction after two hours of exposure for cloth and other nonmagical materials with AC below 12 |
 
-- **Area weather tables** (weighted): Temperate (default), Desert, Arctic, Tropical, Coastal, Mountain, or a custom table. 🎲 rolls today's weather; Day's end previews tomorrow's.
-- **Custom weather:** label, icon, DC modifier (clamped ±10), suggested Risk (±5), optional pace restriction and effect notes; keys look like `custom-<uid>`.
-- **Per-segment weather:** an upcoming segment can be given planned weather; it takes over when that segment starts. A finished segment keeps the weather it was played under.
+- **Area weather tables:** weighted presets, with Storm in Temperate and Tropical. Pick Acid Rain directly or add it to a custom table. Day's end previews tomorrow's weather.
+- **Custom weather:** in **Setup → Weather → New weather type**, select a **Rules template** to inherit all of a built-in's effects. Customize the name, icon, intensity, additional DC modifier (±10), optional pace restriction and notes. `rmMod` (±5 for the additional adjustment) is a suggestion, separate from automatic Risk triggers.
+- **Per-segment weather:** plan a change at Dawn or change the live weather in the header before rolling Risk. Planned weather carries forward until another change. Clear the current Risk roll to revise its weather or pace; completed steps preserve their conditions.
 
 ## Supplies
 
 Rations, Water and Torches by default. When `autoDeplete` is on, Day's end subtracts each item's daily need:
 
-- `perPerson` items: party size × per-person amount (Water doubles in Extreme Heat);
+- `perPerson` items: party size × per-person amount. Water need doubles if the party encountered Extreme Heat that day, even if it clears before Camp. Reporting that the party did not drink prevents water depletion;
 - `flat` items: the flat amount (Torches: 2).
 
 Rations found by foraging on travel segments and rest stops (`forageFound`, added when the step finishes) are added back. Counts never go below 0. The board shows days left per item.

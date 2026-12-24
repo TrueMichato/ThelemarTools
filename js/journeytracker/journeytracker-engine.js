@@ -179,7 +179,7 @@ export const DEFAULT_SUPPLIES = () => [
 
 const slot = (activity, extra = {}) => ({activity, skill: null, mode: null, d20: null, total: null, nat: null, terrain: "common", customName: "", ...extra});
 const newSegment = (name) => ({name, status: "upcoming", cond: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
-const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
+const newCamp = () => ({status: "upcoming", campfire: false, site: "", waterDrank: null, slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
 
 /**
  * A clean new journey, opening on Dawn of Day 1.
@@ -220,6 +220,7 @@ function normaliseState (s) {
 	c.guardRolls ||= {};
 	c.fire ||= {by: null, roll: null, none: false};
 	c.fire.none ??= false;
+	c.waterDrank ??= null;
 	c.cookNoFire ||= {on: false, reason: ""};
 	c.nightAt ??= 0;
 	c.slots ||= {};
@@ -418,10 +419,26 @@ export class JourneyEngine {
 	cond (i) {
 		const seg = this.seg(i);
 		if (seg?.cond) return seg.cond;
-		const planned = seg?.status === "upcoming" ? seg.plannedWeather : null;
-		if (planned && planned !== this.s.weather) return {pace: this.wx(planned).paceRestrict || this.s.pace, weather: planned};
-		return {pace: this.s.pace, weather: this.s.weather};
+		let weather = this.s.weather;
+		if (i !== "camp" && seg?.status === "upcoming") {
+			for (let j = this.s.cursor; j <= i; ++j) {
+				const step = this.s.segments[j];
+				if (!step.dropped && step.plannedWeather) weather = step.plannedWeather;
+			}
+		}
+		return {pace: R.weatherPace(this.wx(weather), this.s.pace), weather};
 	}
+	weatherAt (i) { const c = this.cond(i); return c.weatherDef || this.wx(c.weather); }
+	_frozenCond (i) {
+		const c = this.cond(i); const w = this.weatherAt(i);
+		return w.custom ? {...c, weatherDef: w} : c;
+	}
+	speedPace (i) {
+		const pace = this.cond(i).pace;
+		const index = R.PACE_OPTIONS.findIndex(p => p.id === pace);
+		return R.PACE_OPTIONS[Math.max(0, index + (this.weatherAt(i).speedSteps || 0))].id;
+	}
+	get conditionsLocked () { return !this.isDawn && !!this.seg(this.activeIndex()).risk; }
 	activeIndex () { return this.isCamp ? "camp" : this.s.cursor; }
 	_where () { return this.isDawn ? "Dawn" : this.isCamp ? "Camp" : this.s.segments[this.s.cursor]?.name; }
 	/** Cheap check (no roll evaluation, so dc() can use it without recursion). */
@@ -515,6 +532,7 @@ export class JourneyEngine {
 	}
 
 	assign (i, pid, slotIdx, actId) {
+		if (this.weatherAt(i).checks?.[actId]?.blocked) return null;
 		return this._do(`${this._short(pid)} → ${actId ? ACT_LABEL(actId, this.campish(i)) : "nothing"}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.slots[pid] ||= [];
@@ -568,18 +586,20 @@ export class JourneyEngine {
 		const sl = this.slots(i, pid)[k];
 		const def = this.actDef(i, sl?.activity);
 		if (!def) return {total: 0, skill: null, hasToolProf: false};
-		return R.computeActivityBonus(this.player(pid), def, {skillChoice: sl.skill});
+		const bonus = R.computeActivityBonus(this.player(pid), def, {skillChoice: sl.skill});
+		return {...bonus, total: bonus.total + (this.weatherAt(i).checks?.[sl.activity]?.bonus || 0)};
 	}
 	/** Advantage / disadvantage from pace + weather, with reasons. */
 	advantage (i, actId) {
-		const {pace, weather} = this.cond(i);
+		const {pace} = this.cond(i);
 		const adv = []; const dis = [];
 		if (actId === "scout") {
 			if (pace === "slow") adv.push("slow pace");
 			if (pace === "fast") dis.push("fast pace");
-			if (weather === "fog") dis.push("fog");
-			if (["rain", "heavyRain"].includes(weather)) dis.push(this.wx(weather).label.toLowerCase());
 		}
+		const w = this.weatherAt(i);
+		const modeFromWeather = w.checks?.[actId]?.mode;
+		if (modeFromWeather) (modeFromWeather === "adv" ? adv : dis).push(w.label);
 		if (actId === "track" && pace === "normal") dis.push("normal pace");
 		if (this.campish(i) && actId === "cook" && this.fireAt(i).outcome?.key === "critSuccess") adv.push("a well-built fire");
 		const mode = adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null;
@@ -593,10 +613,12 @@ export class JourneyEngine {
 			if (!f.set) return {dc: null, impossible: true, notes: ["Needs a lit campfire"]};
 			if (!f.lit) return {dc: null, impossible: true, notes: ["The campfire failed"]};
 		}
-		const {pace, weather} = this.cond(i);
+		const {pace} = this.cond(i);
+		const w = this.weatherAt(i);
 		if (def?.isTracking) {
 			const terrain = R.TRACKING_TERRAINS.find(t => t.key === (sl?.terrain || "common")) || R.TRACKING_TERRAINS[0];
-			return {dc: terrain.dc, impossible: pace === "fast", notes: [terrain.label], tracking: true};
+			const weatherDc = w.dcMod || 0;
+			return {dc: terrain.dc + weatherDc, impossible: pace === "fast" || !!w.checks?.track?.blocked, notes: [terrain.label, ...(weatherDc ? [`${signed(weatherDc)} ${w.label}`] : [])], tracking: true};
 		}
 		return R.computeEffectiveDc({
 			activityId: actId,
@@ -605,8 +627,7 @@ export class JourneyEngine {
 			allPlayers: this.players,
 			pace,
 			baseDc: this.s.area.baseDc,
-			weatherKey: weather,
-			weatherPreset: this.wx(weather),
+			weatherPreset: w,
 			campfireActive: this.campish(i) && actId !== "campfire" && this.fireSetAt(i),
 			isCamp: this.campish(i),
 		});
@@ -618,6 +639,8 @@ export class JourneyEngine {
 	}
 	/** Auto-roll: the tracker rolls d20 (2d20 with adv/dis) + the character's bonus. */
 	rollFor (i, pid, k) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || this.dc(i, sl.activity, sl).impossible) return null;
 		const roll = this._autoRoll(i, pid, k);
 		return this._do(`${this._short(pid)} rolled`, s => {
 			Object.assign((i === "camp" ? s.camp : s.segments[i]).slots[pid][k], roll);
@@ -625,6 +648,8 @@ export class JourneyEngine {
 	}
 	/** Typed: the player rolled at the table and called out their total. nat = 20 | 1 | null. */
 	setTotal (i, pid, k, total, nat = null) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || (total != null && this.dc(i, sl.activity, sl).impossible)) return null;
 		return this._do(`${this._short(pid)} total ${total ?? "cleared"}`, s => {
 			const t = (i === "camp" ? s.camp : s.segments[i]).slots[pid][k];
 			if (total == null || Number.isNaN(total)) Object.assign(t, {mode: null, d20: null, total: null, nat: null, dice: null});
@@ -669,7 +694,7 @@ export class JourneyEngine {
 
 	/* --- Risk ledger --- */
 	/**
-	 * Risk entries a single segment (or camp) contributes, each labelled. Weather adds none; a lit fire
+	 * Risk entries a single segment (or camp) contributes, each labelled. A lit fire
 	 * adds +1 (a plain failed fire still lights); guards never change Risk (they only decide surprise).
 	 */
 	segmentEntries (i) {
@@ -677,6 +702,17 @@ export class JourneyEngine {
 		const out = [];
 		if (!seg || seg.dropped) return out;
 		const where = i === "camp" ? "Camp" : seg.name;
+		const w = this.weatherAt(i);
+		if (!this.campish(i)) {
+			if (w.travelRisk) out.push({where, label: `${w.label} · Travel segment`, value: w.travelRisk, kind: "weather"});
+			if (w.fastRisk && this.cond(i).pace === "fast") out.push({where, label: `${w.label} · Fast travel`, value: w.fastRisk, kind: "weather"});
+		} else if (w.fireFailRisk && ["fail", "critFail"].includes(this.fireAt(i).outcome?.key)) {
+			out.push({where, label: `${w.label} · Campfire failed`, value: w.fireFailRisk, kind: "weather"});
+		}
+		if (i === "camp" && seg.waterDrank === false) {
+			const heat = this.heatWeather();
+			if (heat) out.push({where, label: `${heat.label} · Party did not drink`, value: heat.noWaterRisk, kind: "weather"});
+		}
 		if (i === "camp") {
 			const fo = this.fireOutcome();
 			if (this.s.camp.campfire && fo?.key !== "critFail") out.push({where, label: "Campfire is lit", value: 1, kind: "setup"});
@@ -688,9 +724,10 @@ export class JourneyEngine {
 		for (const [actId, list] of Object.entries(groups)) {
 			const def = this.actDef(i, actId);
 			if (!def) continue;
-			if (def.rmAlways) for (const {pid} of list) out.push({where, label: `${this._short(pid)} · ${def.label} (always)`, value: def.rmAlways, kind: "always"});
 			const {dc, impossible, tracking} = this.dc(i, actId, list[0].sl);
-			if (impossible || dc == null || tracking) continue;
+			if (impossible) continue;
+			if (def.rmAlways) for (const {pid} of list) out.push({where, label: `${this._short(pid)} · ${def.label} (always)`, value: def.rmAlways, kind: "always"});
+			if (dc == null || tracking) continue;
 			const participantSlots = list.map(({sl}) => sl.total == null ? {rollNum: null, total: null} : {
 				rollNum: sl.total,
 				total: sl.total,
@@ -750,12 +787,14 @@ export class JourneyEngine {
 		});
 	}
 	rollStealthFor (i, pid) {
-		const b = R.getSkillBonusFromData(this.player(pid), "stealth");
-		return this.setStealthRoll(i, pid, this._dice(20) + b);
+		if (!this.stealthAvailable(i)) return null;
+		const r = this._d20(this.advantage(i, "stealth").mode);
+		return this.setStealthRoll(i, pid, r.d20 + this.stealthBonus(i, pid));
 	}
+	stealthBonus (i, pid) { return R.getSkillBonusFromData(this.player(pid), "stealth") + (this.weatherAt(i).checks?.stealth?.bonus || 0); }
 	stealthGroup (i) {
 		const seg = this.seg(i);
-		const dc = this.s.area.baseDc;
+		const dc = this.s.area.baseDc + (this.weatherAt(i).dcMod || 0);
 		const entries = Object.entries(seg.stealth.rolls);
 		const passes = entries.filter(([, t]) => t >= dc).length;
 		const outcome = R.evaluateGroupCheck(entries.map(([, t]) => t >= dc));
@@ -765,6 +804,8 @@ export class JourneyEngine {
 
 	/* --- Risk roll --- */
 	rollRisk (i, typedD12 = null) {
+		if (i === "camp" && this.needsWaterDecision()) return null;
+		const cond = this._frozenCond(i);
 		const d12 = typedD12 ?? this._dice(12);
 		const rm = this.rmThrough(i);
 		const total = d12 + rm;
@@ -773,6 +814,7 @@ export class JourneyEngine {
 		const shift = i === "camp" && range !== "empty" ? this._dice(shiftDie) - 1 : null;
 		this._do(`Risk roll ${total}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
+			seg.cond ||= cond;
 			seg.risk = {d12, rm, total, range, by: typedD12 == null ? "auto" : "typed"};
 			if (shift != null) Object.assign(seg.risk, {shiftDie, shift, shiftBy: "auto"});
 			if (i === "camp") s.camp.nightAt = 0;
@@ -781,7 +823,14 @@ export class JourneyEngine {
 		});
 		return this.seg(i).risk;
 	}
-	clearRisk (i) { return this._do("Clear risk roll", s => { (i === "camp" ? s.camp : s.segments[i]).risk = null; if (i === "camp") s.camp.nightAt = 0; }); }
+	clearRisk (i) {
+		return this._do("Clear risk roll", s => {
+			const seg = this.seg(i);
+			seg.risk = null;
+			if (i === "camp" || seg.status === "active") seg.cond = null;
+			if (i === "camp") s.camp.nightAt = 0;
+		});
+	}
 	/** After an Intense result is played out: reset Risk to 0 via a visible ledger entry. */
 	resolveEncounter (i) {
 		const now = this.rmThrough(i);
@@ -810,9 +859,10 @@ export class JourneyEngine {
 	advance () {
 		const i = this.s.cursor;
 		const found = this._forageFound(i);
+		const cond = this._frozenCond(i);
 		return this._do(`Finish ${this.s.segments[i].name}`, s => {
 			const seg = s.segments[i];
-			seg.cond = {pace: s.pace, weather: s.weather};
+			seg.cond = cond;
 			seg.status = "resolved";
 			if (found.total) {
 				s.forageFound += found.total;
@@ -844,8 +894,7 @@ export class JourneyEngine {
 		if (k === s.weather) return;
 		const w = this.wx(k);
 		s.weather = k;
-		if (w.paceRestrict) s.pace = w.paceRestrict;
-		s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: `Weather → ${w.label} (planned)${w.paceRestrict ? ` — forces ${PACE[w.paceRestrict].label} pace` : ""}`});
+		s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: `Weather → ${w.label} (planned)`});
 	}
 	_forageFound (i) {
 		const list = [];
@@ -865,7 +914,7 @@ export class JourneyEngine {
 		return this._do("Jump", s => {
 			s.segments.forEach((seg, j) => {
 				if (seg.status === "active") seg.status = (i === "camp" || j < i) ? "resolved" : "upcoming";
-				if ((i === "camp" || j < i) && !seg.cond && !seg.dropped) seg.cond = {pace: s.pace, weather: s.weather};
+				if ((i === "camp" || j < i) && !seg.cond && !seg.dropped) seg.cond = this._frozenCond(j);
 			});
 			if (i === "camp") { s.phase = "camp"; s.camp.status = "active"; return; }
 			s.phase = "journey"; s.cursor = i; s.segments[i].status = "active"; s.camp.status = "upcoming";
@@ -875,26 +924,39 @@ export class JourneyEngine {
 
 	/* --- pace & weather (apply to the active step onward only) --- */
 	setPace (pace) {
+		if (!Object.hasOwn(PACE, pace) || this.conditionsLocked || R.weatherPace(this.wx(this.s.weather), pace) !== pace) return null;
 		return this._do(`Pace → ${PACE[pace].label}`, s => {
 			s.pace = pace;
 			s.log.unshift({t: `Day ${s.day} · ${this._where()}`, text: `Pace set to ${PACE[pace].label} (finished segments unchanged)`});
+			return true;
 		});
 	}
 	setWeather (key) {
+		if (!Object.hasOwn(this.weatherTypes(), key) || this.conditionsLocked) return null;
 		const w = this.wx(key);
 		return this._do(`Weather → ${w.label}`, s => {
 			s.weather = key;
-			if (w.paceRestrict && s.pace !== w.paceRestrict) s.pace = w.paceRestrict;
-			s.log.unshift({t: `Day ${s.day} · ${this._where()}`, text: `Weather → ${w.label}${w.paceRestrict ? " (forces Slow pace)" : ""}`});
+			s.log.unshift({t: `Day ${s.day} · ${this._where()}`, text: `Weather → ${w.label}`});
+			return true;
 		});
 	}
 	/** A weather type by key: the DM's custom types first, then the built-ins; unknown keys read as Clear. */
 	wx (key) {
-		return this.s.customWeather.find(w => w.key === key) || WEATHER[key] || WEATHER.clear;
+		const w = this.s.customWeather.find(w => w.key === key);
+		if (!w) return Object.hasOwn(WEATHER, key) ? WEATHER[key] : WEATHER.clear;
+		const template = Object.hasOwn(WEATHER, w.template) ? WEATHER[w.template] : null;
+		if (!template) return w;
+		return {...template,
+			...w,
+			intensity: w.intensity || template.intensity,
+			dcMod: (template.dcMod || 0) + w.dcMod,
+			rmMod: (template.rmMod || 0) + w.rmMod,
+			paceRestrict: template.paceRestrict || (w.paceRestrict && R.weatherPace(template, w.paceRestrict)),
+			effects: [...template.effects, ...w.effects]};
 	}
 	/** Every weather type the DM can pick: built-ins, then custom ones. Keyed by weather key. */
 	weatherTypes () {
-		return {...WEATHER, ...Object.fromEntries(this.s.customWeather.map(w => [w.key, w]))};
+		return {...WEATHER, ...Object.fromEntries(this.s.customWeather.map(w => [w.key, this.wx(w.key)]))};
 	}
 	/** The table rolled for weather: the area's own rows if the DM edited them, otherwise its preset. */
 	weatherTable () {
@@ -923,7 +985,7 @@ export class JourneyEngine {
 	}
 	/**
 	 * Add or update a custom weather type. Returns its key.
-	 * @param {{key?:string, label:string, icon?:string, dcMod?:number, rmMod?:number, paceRestrict?:string|null, effects?:string[]}} def
+	 * @param {{key?:string, label:string, template?:string, intensity?:string, icon?:string, dcMod?:number, rmMod?:number, paceRestrict?:string|null, effects?:string[]}} def
 	 */
 	saveCustomWeather (def) {
 		const label = String(def?.label || "").trim();
@@ -932,7 +994,9 @@ export class JourneyEngine {
 		const w = {
 			key,
 			label,
-			icon: String(def.icon || "").trim() || "\u2753",
+			icon: String(def.icon || "").trim() || (Object.hasOwn(WEATHER, def.template) ? WEATHER[def.template].icon : "\u2753"),
+			...(Object.hasOwn(WEATHER, def.template) ? {template: def.template} : {}),
+			...(R.WEATHER_INTENSITIES.includes(def.intensity) ? {intensity: def.intensity} : {}),
 			dcMod: Math.max(-10, Math.min(10, Math.round(Number(def.dcMod) || 0))),
 			rmMod: Math.max(-5, Math.min(5, Math.round(Number(def.rmMod) || 0))),
 			paceRestrict: PACE[def.paceRestrict] ? def.paceRestrict : null,
@@ -986,15 +1050,14 @@ export class JourneyEngine {
 		});
 	}
 	_campDc (def) {
-		const {pace, weather} = this.cond("camp");
+		const {pace} = this.cond("camp");
 		return R.computeEffectiveDc({activityId: def.id,
 			actDef: def,
 			activities: this.s.camp.slots,
 			allPlayers: this.players,
 			pace,
 			baseDc: this.s.area.baseDc,
-			weatherKey: weather,
-			weatherPreset: this.wx(weather),
+			weatherPreset: this.weatherAt("camp"),
 			campfireActive: this.s.camp.campfire,
 			isCamp: true});
 	}
@@ -1058,11 +1121,8 @@ export class JourneyEngine {
 	guardDc () { return this._campDc(GUARD_DEF); }
 	guardBonus (pid) { return R.computeActivityBonus(this.player(pid), GUARD_DEF, {}); }
 	guardAdvantage () {
-		const {weather} = this.cond("camp");
-		const adv = []; const dis = [];
+		const {adv, dis} = this.advantage("camp", "guard");
 		for (const [pid, arr] of Object.entries(this.s.camp.slots)) arr.forEach((sl, k) => { if (sl.activity === "scout" && this.outcome("camp", pid, k)?.key === "critSuccess") adv.push(`${this._short(pid)}'s critical scouting`); });
-		if (weather === "fog") dis.push("fog");
-		if (["rain", "heavyRain"].includes(weather)) dis.push(this.wx(weather).label.toLowerCase());
 		return {mode: adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null, adv, dis};
 	}
 	guardOutcome (pid) { const c = this.s.camp; return c.guards.includes(pid) ? this._classify(c.guardRolls[pid], this.guardDc().dc) : null; }
@@ -1164,7 +1224,7 @@ export class JourneyEngine {
 			let j = 0;
 			while (s.segments[j]?.dropped) j++;
 			s.phase = "journey";
-			s.log.unshift({t: `Day ${s.day}`, text: `Set out${s.dawn?.route ? ` — ${s.dawn.route}` : ""} at ${PACE[s.pace].label} pace`});
+			s.log.unshift({t: `Day ${s.day}`, text: `Set out${s.dawn?.route ? ` — ${s.dawn.route}` : ""} at ${PACE[this.cond(s.cursor).pace].label} pace`});
 			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; this._applyPlannedWeather(s, j); } else { s.phase = "camp"; s.camp.status = "active"; }
 		});
 	}
@@ -1224,7 +1284,7 @@ export class JourneyEngine {
 	/** Rough day's distance: 8 travel hours in three segments; each rest stop costs a third of one. */
 	travelPlan () {
 		const MPH = {slow: 2, normal: 3, fast: 4}; const H = 8 / 3;
-		const miles = (j) => H * MPH[this.cond(j).pace];
+		const miles = (j) => H * MPH[this.speedPace(j)];
 		let full = 0; let now = 0; let lastLive = null;
 		this.s.segments.forEach((x, j) => { if (x.kind === "rest") return; full += miles(j); if (!x.dropped) { now += miles(j); lastLive = j; } });
 		const part = this.restInfo().count % 3;
@@ -1233,10 +1293,25 @@ export class JourneyEngine {
 	}
 
 	/* --- supplies --- */
-	dailyNeed (item, weather = this.s.weather) {
+	/** Heat encountered during play still matters if the weather clears before Camp. */
+	heatWeather () {
+		const steps = this.isDawn ? [] : this.s.segments.slice(0, this.isCamp ? undefined : this.s.cursor + 1);
+		const current = this.isCamp ? this.weatherAt("camp") : this.wx(this.s.weather);
+		return [current, ...steps.flatMap((seg, i) => seg.dropped ? [] : [this.weatherAt(i)])].find(w => w.noWaterRisk);
+	}
+	needsWaterDecision () { return this.isCamp && !!this.heatWeather() && this.s.camp.waterDrank == null && !this.s.camp.risk; }
+	setWaterDrank (drank) {
+		if (!this.isCamp || this.s.camp.risk || !this.heatWeather() || typeof drank !== "boolean" || drank === this.s.camp.waterDrank) return null;
+		return this._do(drank ? "Party drank water" : "Party did not drink water", s => { s.camp.waterDrank = drank; return true; });
+	}
+	coldHazardAt (i) {
+		if (!this.campish(i) || !this.weatherAt(i).needsFire) return false;
+		return !["success", "critSuccess"].includes(this.fireAt(i).outcome?.key);
+	}
+	dailyNeed (item) {
 		if (item.flat) return item.flat;
 		const n = this.players.length * (item.perPerson || 0);
-		return item.heatDoubles && weather === "extremeHeat" ? n * 2 : n;
+		return item.heatDoubles && this.heatWeather() ? n * 2 : n;
 	}
 	daysLeft (item) { const need = this.dailyNeed(item); return need ? Math.floor(item.count / need) : Infinity; }
 	setSupply (id, count) { return this._do("Supplies", s => { const it = s.supplies.items.find(x => x.id === id); if (it) it.count = Math.max(0, count); }); }
@@ -1278,6 +1353,7 @@ export class JourneyEngine {
 			if (ev && ev.watch.idx === w.idx && ev.unresolved) return {...encounter, watch: w.idx, canContinue: true, hint: "It struck during this watch. Mark it resolved to reset Risk to 0, or step on — it stays flagged."};
 			return {kind: "watch", where, watch: w.idx, text: w.idx + 1 < w.n ? `On to watch ${w.idx + 2}` : "Dawn comes", hint: "The next guard takes over."};
 		}
+		if (this.needsWaterDecision()) return {kind: "water", where, text: "Did the party drink water?", hint: "Record the answer before rolling Night Risk."};
 		if (!seg.risk) { const rm = this.rmThrough(i); return {kind: "risk", where, text: `Roll Risk for ${where}`, hint: `d12 ${rm < 0 ? "\u2212" : "+"} ${Math.abs(rm)} Risk`}; }
 		if (seg.risk.range === "intense" && !seg.encounterResolved) return {...encounter, canContinue: true};
 		if (i === "camp") return {kind: "newday", where, text: "End the day", hint: `Review the summary, then start Day ${this.s.day + 1}`};
@@ -1319,11 +1395,12 @@ export class JourneyEngine {
 		const s = this.s;
 		const nextWeather = this._previewWeather ??= this.rollWeatherKey();
 		const used = {};
-		for (const it of s.supplies.items) used[it.id] = this.dailyNeed(it);
+		for (const it of s.supplies.items) used[it.id] = it.id === "water" && s.camp.waterDrank === false ? 0 : this.dailyNeed(it);
 		return {
 			day: s.day,
 			segments: s.segments.map((seg, i) => ({name: seg.name, cond: this.cond(i), risk: seg.risk, jobs: this.jobsAt(i), ...(seg.kind ? {kind: seg.kind} : {}), ...(seg.dropped ? {dropped: true} : {})})),
 			camp: s.camp.risk,
+			waterDrank: s.camp.waterDrank,
 			campJobs: this.jobsAt("camp"),
 			fire: this.fireSummary(),
 			rmEnd: this.rmNow(),
@@ -1350,6 +1427,7 @@ export class JourneyEngine {
 				note,
 				segments: sum.segments.map(x => ({name: x.name, pace: x.cond.pace, weather: x.cond.weather, range: x.risk?.range || null, total: x.risk?.total ?? null, jobs: stripJobs(x.jobs), ...(x.kind ? {kind: x.kind} : {}), ...(x.dropped ? {dropped: true} : {})})),
 				camp: s.camp.risk ? {range: s.camp.risk.range, total: s.camp.risk.total} : null,
+				...(sum.waterDrank == null ? {} : {waterDrank: sum.waterDrank}),
 				campJobs: stripJobs(sum.campJobs),
 				fire: sum.fire,
 				rmEnd: sum.rmEnd,
@@ -1365,7 +1443,6 @@ export class JourneyEngine {
 			s.phase = "dawn"; s.cursor = 0; s.rmManual = []; s.forageFound = 0;
 			s.dawn = {route: ""};
 			s.weather = w;
-			if (this.wx(w).paceRestrict) s.pace = this.wx(w).paceRestrict;
 			s.log.unshift({t: `Day ${s.day}`, text: `New day — weather ${this.wx(w).label}, Risk reset to 0`});
 		});
 	}

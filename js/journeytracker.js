@@ -81,9 +81,16 @@ async function pBoot () {
 	}
 	const pSaveIndex = () => store.pSet(INDEX_KEY, index).catch(onStorageError);
 
-	const adapter = createPartyAdapter({store, onChange: schedule});
+	const adapter = createPartyAdapter({
+		store,
+		onChange: schedule,
+		onDisplayNamesLoadError: (err) => toast(`Could not load Journey Tracker display names (${getErrorMessage(err)}).`),
+	});
 	Object.assign(party, {
 		nameFor: adapter.nameFor,
+		shortFor: adapter.shortFor,
+		displayNameFor: adapter.displayNameFor,
+		setDisplayName: adapter.setDisplayName,
 		status: adapter.status,
 		manualList: adapter.manualList,
 		setManual: adapter.setManual,

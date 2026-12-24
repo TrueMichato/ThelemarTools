@@ -38,9 +38,26 @@ function renderRiskRoll (t, seg, rm) {
 		kids.push(h("p", {class: "muted"}, e.isDawn ? `The first Risk roll comes at the end of the ${nx}.` : `A rest stop has no Risk roll. Anything that changes Risk here carries into the ${nx} roll.`));
 		return h("section", {class: "rroll", "aria-labelledby": "rroll-h"}, kids);
 	}
+	const needsWater = isCamp && e.needsWaterDecision();
+	const heat = isCamp && e.heatWeather();
+	if (heat) {
+		const answer = e.s.camp.waterDrank;
+		kids.push(h("div", {class: "field"},
+			h("label", {class: "field__label", for: "heat-water"}, "Did the party drink enough water today?"),
+			h("select", {class: "select",
+				id: "heat-water",
+				"data-fk": "heat-water",
+				disabled: !ed || !!r,
+				onchange: (ev) => {
+					if (e.setWaterDrank(ev.target.value === "yes")) toast(ev.target.value === "yes" ? "Water consumption recorded." : `No water · +${heat.noWaterRisk} Risk`, {undo: true});
+				}},
+			h("option", {value: "", selected: answer == null, disabled: true}, "Choose before rolling"),
+			h("option", {value: "yes", selected: answer === true}, "Yes — the party drank"),
+			h("option", {value: "no", selected: answer === false}, `No — add +${heat.noWaterRisk} Risk`))));
+	}
 	if (!r) {
 		kids.push(
-			h("button", {class: "btn btn--primary btn--lg rroll__btn", "data-fk": "risk-roll", disabled: !ed, onclick: () => doRiskRoll()}, "🎲 Roll Risk", h("kbd", {class: "kbd"}, "R")),
+			h("button", {class: "btn btn--primary btn--lg rroll__btn", "data-fk": "risk-roll", disabled: !ed || needsWater, onclick: () => doRiskRoll()}, "🎲 Roll Risk", h("kbd", {class: "kbd"}, "R")),
 			h("form", {class: "rroll__typed",
 				onsubmit: (ev) => {
 					ev.preventDefault();
@@ -58,10 +75,10 @@ function renderRiskRoll (t, seg, rm) {
 				inputmode: "numeric",
 				placeholder: "1–12",
 				"data-fk": "d12-in",
-				disabled: !ed,
+				disabled: !ed || needsWater,
 				"aria-invalid": ui.d12Err ? "true" : null,
 				"aria-describedby": ui.d12Err ? "d12-err" : null}),
-			h("button", {class: "btn", type: "submit", disabled: !ed}, "Use")),
+			h("button", {class: "btn", type: "submit", disabled: !ed || needsWater}, "Use")),
 			ui.d12Err ? h("p", {class: "err", id: "d12-err", role: "alert"}, ui.d12Err) : null,
 			h("p", {class: "rroll__formula mono"}, `d12 ${rm < 0 ? "\u2212" : "+"} ${Math.abs(rm)} Risk`),
 			isCamp ? h("p", {class: "rroll__camp muted"}, e.s.camp.guards.length > 1 ? `If it isn't Quiet, a 1d${e.s.camp.guards.length} picks which watch it falls on.` : e.s.camp.guards.length ? "If it isn't Quiet, it falls on the only watch." : "If it isn't Quiet, it comes while nobody is on watch.") : null);
@@ -129,7 +146,7 @@ function renderLedger () {
 export function renderRiskCol () {
 	const t = riskTarget(); const a = e.activeIndex();
 	const seg = e.seg(t);
-	const rm = e.rmThrough(t);
+	const rm = e.isDawn ? 0 : e.rmThrough(t);
 	const c = spread(rm);
 	return h("aside", {class: "riskcol", "aria-label": "Risk"},
 		h("div", {class: "risk__numrow"},

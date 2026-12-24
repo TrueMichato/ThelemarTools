@@ -36,6 +36,7 @@ import {PartyRosterStore, ROSTER_KEY, ROSTER_CHANNEL} from "../partytracker/part
 
 export {ROSTER_KEY, ROSTER_CHANNEL};
 export const MANUAL_KEY = "journeyTracker.v1.manualParty";
+export const DISPLAY_NAMES_KEY = "journeyTracker.v1.displayNames";
 export const TGTT_SKILLS = Object.freeze(["might", "harvesting", "endurance", "engineering", "cooking", "culture", "linguistics"]);
 
 const STD_SKILLS = new Set(Object.keys(SKILL_TO_ABILITY));
@@ -110,11 +111,12 @@ export function mapRoster (env) {
 /** Chips show the short (first) name; where two heroes share one ("Hero 1", "Hero 2"), both show their full name. */
 export function distinctShorts (players) {
 	const counts = new Map();
-	players.forEach(p => counts.set(p.short, (counts.get(p.short) || 0) + 1));
-	return players.map(p => (counts.get(p.short) > 1 ? {...p, short: p.name} : p));
+	const key = p => p.short.toLowerCase();
+	players.forEach(p => counts.set(key(p), (counts.get(key(p)) || 0) + 1));
+	return players.map(p => counts.get(key(p)) > 1
+		? {...p, short: p.preferredName ? `${p.short} (${p.name})` : p.name}
+		: p);
 }
-
-const mapPlayers = (env, manual) => distinctShorts(env ? mapRoster(env) : (manual || []).map(mapManual));
 
 /** A manual record from Setup ({id, name, level, journeyActions, skillBonuses}) → a JourneyPlayer. */
 export function mapManual (rec) {
@@ -166,21 +168,28 @@ function readRoster (rosterStore) {
  *   The roster reader; defaults to the Party Tracker's PartyRosterStore. Tests pass a fake, or a
  *   createPartyRosterStore() bound to fake storage, channel and window.
  * @param {() => void} [opts.onChange] Called after players change (e.g. to re-render).
+ * @param {(err: Error) => void} [opts.onDisplayNamesLoadError] Called when the saved display names cannot be read.
  */
-export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}} = {}) {
+export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}, onDisplayNamesLoadError = () => {}} = {}) {
 	let engine = null;
 	let env = null;
 	let manual = null;
 	let unsub = null;
 	const names = new Map();
+	const shorts = new Map();
+	let displayNames = new Map();
 	let seq = 0;
 
-	const remember = (players) => players.forEach(p => names.set(p.id, p.name));
+	const displayKey = (pid) => `${env ? "roster" : "manual"}:${pid}`;
+	const playersWithDisplayNames = () => distinctShorts((env ? mapRoster(env) : (manual || []).map(mapManual)).map(p => {
+		const preferredName = displayNames.get(displayKey(p.id));
+		return preferredName ? {...p, preferredName, short: preferredName, initials: initialsOf(preferredName)} : p;
+	}));
 
 	function apply (notice = null) {
 		if (!engine) return;
-		const players = mapPlayers(env, manual);
-		remember(players);
+		const players = playersWithDisplayNames();
+		for (const p of players) { names.set(p.id, p.name); shorts.set(p.id, p.short); }
 		engine.setPlayers(players, {source: env ? "roster" : "manual", notice});
 		onChange();
 	}
@@ -190,7 +199,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		const wasRoster = !!env;
 		env = parseEnvelope(next);
 		if (!engine) return;
-		const players = mapPlayers(env, manual);
+		const players = playersWithDisplayNames();
 		const notice = env && wasRoster ? rosterNotice(prev, players)
 			: env ? "Linked to the Party Tracker"
 				: wasRoster ? "The Party Tracker's party is gone — using the manual party" : null;
@@ -205,6 +214,9 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 			let saved = null;
 			try { saved = await store?.pGet(MANUAL_KEY); } catch { saved = null; }
 			manual = Array.isArray(saved) ? saved.filter(isObj) : defaultManualParty();
+			let savedNames;
+			try { savedNames = await store?.pGet(DISPLAY_NAMES_KEY); } catch (err) { onDisplayNamesLoadError(err); }
+			displayNames = new Map(isObj(savedNames) ? Object.entries(savedNames).filter(([, value]) => typeof value === "string" && value.trim()) : []);
 			if (!unsub) {
 				try { unsub = rosterStore?.subscribe(onRoster) || null; } catch { unsub = null; }
 			}
@@ -217,6 +229,15 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		status: () => ({source: env ? "roster" : "manual", count: engine?.players.length || 0, updatedAt: env?.updatedAt ?? null}),
 		/** Name of anyone who has been in the party this session (so a hero who left still has a name). */
 		nameFor: (pid) => names.get(pid) ?? null,
+		shortFor: (pid) => shorts.get(pid) ?? null,
+		displayNameFor: (pid) => displayNames.get(displayKey(pid)) || "",
+		async setDisplayName (pid, value) {
+			const name = value.trim();
+			const key = displayKey(pid);
+			if (name) displayNames.set(key, name); else displayNames.delete(key);
+			apply();
+			await store?.pSet(DISPLAY_NAMES_KEY, Object.fromEntries(displayNames));
+		},
 		manualList: () => (manual || []).map(r => ({...r, skillBonuses: {...(r.skillBonuses || {})}})),
 		setManual (list) {
 			manual = (list || []).filter(isObj).map(r => ({...r}));

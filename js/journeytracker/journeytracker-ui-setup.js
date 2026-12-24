@@ -108,7 +108,8 @@ function weatherSection () {
 function customWeather () {
 	const list = e.s.customWeather;
 	const d = ui.wxDraft || null;
-	const blank = () => ({label: "", icon: "", dcMod: 0, paceRestrict: "", effects: ""});
+	const blank = () => ({label: "", icon: "", template: "", intensity: "", dcMod: 0, rmMod: 0, paceRestrict: "", effects: ""});
+	const template = d?.template ? R.WEATHER_PRESETS[d.template] : null;
 	const save = () => {
 		const def = {...d, effects: String(d.effects || "").split(/\n|;/)};
 		const key = e.saveCustomWeather(def);
@@ -119,19 +120,36 @@ function customWeather () {
 	return h("div", {class: "field setup__cw"},
 		h("p", {class: "field__label"}, "Your weather types"),
 		list.length ? h("ul", {class: "plain-list setup__cwl"}, list.map(w => h("li", {},
-			h("span", {}, `${w.icon} ${w.label}`),
-			h("span", {class: "muted"}, [w.dcMod ? `DC ${w.dcMod > 0 ? "+" : "\u2212"}${Math.abs(w.dcMod)}` : null, w.paceRestrict ? `forces ${PACE[w.paceRestrict]?.label}` : null].filter(Boolean).join(" · ") || "no modifiers"),
+			h("span", {}, R.weatherLabel(wx(w.key))),
+			h("span", {class: "muted"}, w.template ? `Uses ${R.WEATHER_PRESETS[w.template]?.label} rules` : "No rules template"),
 			h("span", {class: "setup__cwbtns"},
 				h("button", {class: "btn btn--sm btn--ghost", "data-fk": `set-cw-edit-${w.key}`, onclick: () => { ui.wxDraft = {...w, paceRestrict: w.paceRestrict || "", effects: (w.effects || []).join("\n")}; ui.focusNext = "set-cw-label"; schedule(); }}, "Edit"),
 				h("button", {class: "btn btn--sm btn--ghost", "data-fk": `set-cw-del-${w.key}`, onclick: () => { e.removeCustomWeather(w.key); toast(`Removed ${w.label}`, {undo: true}); }}, "Remove"))))) : null,
 		d ? h("div", {class: "setup__form inset", role: "group", "aria-label": d.key ? `Edit ${d.label}` : "New weather type"},
 			h("div", {class: "setup__grid"},
+				field("Rules template", "set-cw-template", h("select", {class: "select",
+					id: "set-cw-template",
+					"data-fk": "set-cw-template",
+					onchange: (ev) => {
+						d.template = ev.target.value;
+						if (!d.label) d.label = R.WEATHER_PRESETS[d.template]?.label || "";
+						ui.focusNext = "set-cw-template";
+						schedule();
+					}},
+				h("option", {value: "", selected: !template}, "None — start from scratch"),
+				Object.entries(R.WEATHER_PRESETS).map(([k, w]) => h("option", {value: k, selected: k === d.template}, R.weatherLabel(w)))),
+				"Copies check modifiers, pace limits, Risk triggers and hazards."),
+				field("Intensity", "set-cw-intensity", h("select", {class: "select", id: "set-cw-intensity", "data-fk": "set-cw-intensity", onchange: (ev) => { d.intensity = ev.target.value; }},
+					h("option", {value: "", selected: !d.intensity}, template ? `Same as template (${template.intensity})` : "Not set"),
+					R.WEATHER_INTENSITIES.map(level => h("option", {value: level, selected: d.intensity === level}, level)))),
 				field("Name", "set-cw-label", h("input", {class: "input", id: "set-cw-label", "data-fk": "set-cw-label", value: d.label, "aria-invalid": ui.wxErr ? "true" : null, oninput: (ev) => { d.label = ev.target.value; }})),
-				field("Icon", "set-cw-icon", h("input", {class: "input input--xs", id: "set-cw-icon", "data-fk": "set-cw-icon", value: d.icon, maxlength: "4", placeholder: "❓", oninput: (ev) => { d.icon = ev.target.value; }})),
-				field("DC change", "set-cw-dc", h("input", {class: "input input--num input--xs", id: "set-cw-dc", "data-fk": "set-cw-dc", type: "number", min: "-10", max: "10", value: d.dcMod, oninput: (ev) => { d.dcMod = num(ev.target.value); }})),
+				field("Icon", "set-cw-icon", h("input", {class: "input input--xs", id: "set-cw-icon", "data-fk": "set-cw-icon", value: d.icon, maxlength: "4", placeholder: template?.icon || "❓", oninput: (ev) => { d.icon = ev.target.value; }})),
+				field("Additional DC change", "set-cw-dc", h("input", {class: "input input--num input--xs", id: "set-cw-dc", "data-fk": "set-cw-dc", type: "number", min: "-10", max: "10", value: d.dcMod, oninput: (ev) => { d.dcMod = num(ev.target.value); }})),
+				field("Suggested Risk adjustment", "set-cw-rm", h("input", {class: "input input--num input--xs", id: "set-cw-rm", "data-fk": "set-cw-rm", type: "number", min: "-5", max: "5", value: d.rmMod || 0, oninput: (ev) => { d.rmMod = num(ev.target.value); }}), "A reminder only. The template’s Risk triggers still apply automatically."),
 				field("Pace", "set-cw-pace", h("select", {class: "select", id: "set-cw-pace", "data-fk": "set-cw-pace", onchange: (ev) => { d.paceRestrict = ev.target.value; }},
-					h("option", {value: "", selected: !d.paceRestrict}, "Any pace"),
-					R.PACE_OPTIONS.map(p => h("option", {value: p.id, selected: d.paceRestrict === p.id}, `Forces ${p.label}`))))),
+					h("option", {value: "", selected: !d.paceRestrict}, "No additional restriction"),
+					R.PACE_OPTIONS.filter(p => !template || R.weatherPace(template, p.id) === p.id).map(p => h("option", {value: p.id, selected: d.paceRestrict === p.id}, `Forces ${p.label}`))))),
+			template ? h("p", {class: "field__hint muted"}, R.weatherDetails(template).join(" · ") || "The template has no mechanical effects.") : null,
 			field("Effects (one per line)", "set-cw-fx", h("textarea", {class: "input", id: "set-cw-fx", "data-fk": "set-cw-fx", rows: "2", oninput: (ev) => { d.effects = ev.target.value; }}, d.effects)),
 			ui.wxErr ? h("p", {class: "field__err", role: "alert"}, ui.wxErr) : null,
 			h("div", {class: "setup__row"},
@@ -142,12 +160,24 @@ function customWeather () {
 
 /* ================================ PARTY (manual) ================================ */
 const SKILLS = Object.keys(R.SKILL_TO_ABILITY).filter(k => SKILL_LABEL[k]);
+function displayNameField (p) {
+	const id = `set-p-display-${p.id}`;
+	return field(`Display name for ${p.name}`, id, h("input", {class: "input",
+		id,
+		"data-fk": id,
+		value: party.displayNameFor(p.id),
+		placeholder: "Use the default name",
+		onchange: (ev) => party.setDisplayName(p.id, ev.target.value).catch(err => {
+			toast(`Display name could not be saved (${err?.message || err}). It may be lost on reload.`);
+		})}));
+}
 function partySection () {
 	const st = party.status();
 	if (st.source === "roster") {
 		return sec("Party",
 			h("p", {}, `${e.players.length} heroes come from the Party Tracker and update live.`),
-			h("p", {class: "muted"}, "Edit them there: bonuses, actions and conditions flow in from the next roll."));
+			h("p", {class: "muted"}, "Edit stats in the Party Tracker. Display names below only change what you see in Journey Tracker."),
+			h("div", {class: "setup__grid"}, e.players.map(displayNameField)));
 	}
 	const list = party.manualList();
 	const save = (next) => party.setManual(next);
@@ -175,6 +205,7 @@ function partySection () {
 					value: p.journeyActions,
 					onchange: (ev) => upd(i, {journeyActions: Math.max(1, Math.min(4, num(ev.target.value, p.journeyActions)))})})),
 				h("button", {class: "btn btn--sm btn--ghost setup__del", "data-fk": `set-p-del-${p.id}`, "aria-label": `Remove ${p.name}`, onclick: () => { save(list.filter((_, j) => j !== i)); toast(`Removed ${p.name}`); ui.focusNext = "set-p-add"; }}, "Remove")),
+			displayNameField(p),
 			h("details", {class: "setup__skills", open: ui.skillsOpen === p.id, ontoggle: (ev) => { ui.skillsOpen = ev.target.open ? p.id : (ui.skillsOpen === p.id ? null : ui.skillsOpen); }},
 				h("summary", {}, "Skill bonuses", h("span", {class: "muted"}, ` · ${Object.keys(p.skillBonuses || {}).length || "none"} set`)),
 				h("div", {class: "setup__skillgrid"}, SKILLS.map(k => h("label", {class: "setup__skill"},

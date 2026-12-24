@@ -1,6 +1,6 @@
 // Journey Tracker page — Day's end: how the day went, encounters still flagged, supplies, tomorrow's weather, the note.
 import {h} from "./journeytracker-ui-dom.js";
-import {PACE, OUTCOME} from "./journeytracker-engine.js";
+import {R, OUTCOME} from "./journeytracker-engine.js";
 import {e, ui, schedule, fmt, condText, setBeat, startNewDay, wx, pl, resolveEnc, editable} from "./journeytracker-ui-core.js";
 import {riskChip} from "./journeytracker-ui-board.js";
 
@@ -63,15 +63,16 @@ export function renderDayEnd () {
 					h("span", {}, "Risk at day's end: ", h("strong", {class: "num"}, fmt(sum.rmEnd)), " → resets to 0"))),
 			h("div", {class: "sheet__block"},
 				h("h3", {class: "sheet__bh"}, "Supplies"),
+				sum.waterDrank === false ? h("p", {class: "muted"}, "The party did not drink water; none was deducted.") : null,
 				h("ul", {class: "sheet__list"}, sum.supplies.map(it => h("li", {},
 					h("span", {class: "sheet__name"}, it.name),
 					h("span", {class: "num"}, `${it.count} → `, h("strong", {}, it.after), it.unit ? ` ${it.unit}` : ""),
 					supplyDelta(it)))),
 				h("h3", {class: "sheet__bh"}, `Weather for Day ${sum.day + 1}`),
 				h("div", {class: "sheet__wx"},
-					h("span", {class: "sheet__wxname"}, `${w.icon} ${w.label}`),
+					h("span", {class: "sheet__wxname"}, R.weatherLabel(w)),
 					h("button", {class: "btn btn--sm", "data-fk": "reroll-wx", onclick: () => { e.rerollPreviewWeather(); schedule(); }}, "🎲 Reroll")),
-				h("p", {class: "muted sheet__wxfx"}, [w.dcMod ? `DCs ${w.dcMod > 0 ? "+" : "\u2212"}${Math.abs(w.dcMod)}` : "No DC change", w.paceRestrict ? `forces ${PACE[w.paceRestrict]?.label || w.paceRestrict} pace` : null, ...(w.effects || [])].filter(Boolean).join(" · "))),
+				h("p", {class: "muted sheet__wxfx"}, R.weatherDetails(w).join(" · ") || "No active modifiers.")),
 			jobsBlock([...sum.segments.filter(sg => !sg.dropped).map(sg => ({name: sg.kind === "rest" ? "⛺ Rest stop" : sg.name, jobs: sg.jobs})), {name: "Camp", jobs: sum.campJobs}]),
 			h("div", {class: "sheet__block sheet__block--wide"},
 				h("label", {class: "sheet__bh", for: "day-note"}, "Note for the timeline"),

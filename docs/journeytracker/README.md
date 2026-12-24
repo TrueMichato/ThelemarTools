@@ -59,7 +59,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 ## Known Gaps
 
 - **No roster, no live party.** `partytracker.html` writes `partyRoster.v1`, and the Journey Tracker reads it through `PartyRosterStore`. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
-- **Weather Risk is a suggestion only.** A weather's `rmMod` is shown ("suggests +N Risk — add it under Adjust Risk if you use it"); the engine never adds it.
+- **Weather exposure is adjudicated at the table.** The tracker applies weather to checks, pace and Risk, but does not know who is under full cover, how long an individual was exposed, or what gear they carried.
 - **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
 - **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).
 - **Night guards never change Risk, by design.** `GUARD_DEF.rmOnCritFail: 2` in the rules is unused at night: a watch's Perception roll only decides surprise (the night card says so). Rest-stop guards use `REST_GUARD_DEF` with `rmOnCritFail: 0`.

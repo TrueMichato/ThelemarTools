@@ -55,7 +55,7 @@ A critical-success campfire gives Cook advantage in the rules text, but Cook has
 
 ### Guards and the night
 
-Guards roll Perception (area DC + weather) one watch at a time, after the Night Risk roll. Rain, heavy rain and fog give disadvantage; a critical camp Scout gives advantage. The result only matters if the night's event lands on their watch:
+Guards roll Perception (area DC + weather) one watch at a time, after the Night Risk roll. Rain, heavy rain, acid rain, storm and fog give disadvantage; a critical camp Scout gives advantage. The result only matters if the night's event lands on their watch:
 
 | Guard result | If something comes on their watch |
 |---|---|
@@ -92,7 +92,7 @@ When two or more heroes take the same job in the same step, they make a **group 
 
 ## Party Stealth
 
-On a travel segment at **slow pace**, the DM can switch on party stealth: every hero rolls Stealth against the area's **base DC** (no weather modifier). The group result, once everyone has rolled: all pass **−2**, at least half **−1**, under half **±0**, all fail **+2**.
+On a travel segment at **slow pace**, the DM can switch on party stealth: every hero rolls Stealth against the area's **base DC** plus any universal weather DC adjustment. Rain and Acid Rain add +2 to the roll; Storm and Fog grant advantage. The group result, once everyone has rolled: all pass **−2**, at least half **−1**, under half **±0**, all fail **+2**.
 
 ## Pace
 
@@ -106,11 +106,11 @@ Snow and Blizzard force Slow pace. Distance on the board assumes 8 travel hours 
 
 ## Weather
 
-Weather changes DCs (all jobs), advantage (Scout, Guard) and what is possible (Blizzard: no Map or Forage). It never adds Risk on its own — see [Weather](./01-journey-tracker.md#weather) for the table and the suggestion-only Risk.
+Weather can change the roll bonus, DC, advantage, availability or Risk. Entered totals should already include the listed weather bonus or penalty; automatic rolls apply it for you. See [Weather](./01-journey-tracker.md#weather) for the full rules.
 
 ## Tracking
 
-Track replaces Navigation for the segment and uses a terrain DC instead of the area's base DC (no weather modifier). Pick the terrain on the token:
+Track replaces Navigation for the segment and uses a terrain DC instead of the area's base DC, plus any universal weather DC adjustment. Fog blocks tracking, and Rain or Acid Rain subtract 2 from the roll. Pick the terrain on the token:
 
 | Terrain | DC | Examples |
 |---|---|---|

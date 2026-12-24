@@ -103,14 +103,14 @@ export const editable = (i) => !e.isDawn && (i === e.activeIndex() || status(i) 
 export const riskTarget = () => { const b = boardIdx(); return b !== e.activeIndex() && status(b) === "reopened" ? b : e.activeIndex(); };
 export const wx = (k) => e.wx(k);
 export const weatherTableLabel = () => e.s.area.weatherTable ? "custom" : (R.WEATHER_TABLE_PRESETS[e.s.area.weatherTablePreset]?.label || "default");
-export const condText = (c) => `${PACE[c.pace].label} · ${wx(c.weather).label}`;
+export const condText = (c) => `${PACE[c.pace].label} · ${(c.weatherDef || wx(c.weather)).label}`;
 export const stationIds = (i) => e.actList(i).map(d => d.id);
 export const actName = (i, id) => ACT_LABEL(id, e.campish(i));
 /* A hero who left the roster still owns old slots and rolls; `pl` returns a stand-in so nothing crashes. */
 export const pl = (pid) => e.player(pid) || ghost(pid);
 export const ghost = (pid) => {
 	const name = party.nameFor(pid) || "A former hero";
-	return {id: pid, name, short: name.split(/\s+/)[0], initials: "?", journeyActions: 1, gone: true, abilities: {}, classes: [], skillProficiencies: {}, toolProficiencies: []};
+	return {id: pid, name, short: party.shortFor(pid) || name, initials: "?", journeyActions: 1, gone: true, abilities: {}, classes: [], skillProficiencies: {}, toolProficiencies: []};
 };
 export const isGone = (pid) => !!pid && !e.player(pid);
 export const pname = (pid) => pl(pid).short;
@@ -171,7 +171,13 @@ export const GUARD_STAKES = {
 const ODEF_KEYS = [["critSuccess", "rmOnCritSuccess", "critSuccessText"], ["success", "rmOnSuccess", "successText"], ["fail", "rmOnFail", "failureText"], ["critFail", "rmOnCritFail", "critFailText"]];
 /** What each outcome of a job does, for the hover/focus popover. Rows: {key, text, delta}. */
 export function outcomeRows (i, id) {
-	if (id === "fire") return FIRE_STAKES.map(s => ({key: s.key, text: s.text, delta: s.delta, why: s.why}));
+	if (id === "fire" || id === "campfire") {
+		const w = e.weatherAt(i);
+		return FIRE_STAKES.map(s => {
+			const weatherRisk = s.key === "fail" || s.key === "critFail" ? w.fireFailRisk || 0 : 0;
+			return {key: s.key, text: s.text, delta: s.delta + weatherRisk, why: weatherRisk ? `${s.why} · +${weatherRisk} ${w.label} Risk` : s.why};
+		});
+	}
 	if (id === "guard") return Object.entries(GUARD_STAKES).map(([key, v]) => ({key, text: v.text, delta: 0}));
 	if (id === "stealth") return [{key: "critSuccess", text: "Everyone passes", delta: -2}, {key: "success", text: "At least half pass", delta: -1}, {key: "fail", text: "Fewer than half pass", delta: 0}, {key: "critFail", text: "Everyone fails", delta: 2}];
 	const def = e.actDef(i, id);
@@ -223,9 +229,10 @@ export function blockReason (i, id) {
 	}
 	const d = e.dc(i, id, null);
 	if (!d.impossible) return null;
-	const {pace, weather} = e.cond(i);
+	const {pace} = e.cond(i);
 	const verb = {map: "mapping", forage: "foraging", track: "tracking"}[id] || id;
-	if (weather === "blizzard" && (id === "forage" || id === "map")) return `No ${verb} in a Blizzard`;
+	const w = e.weatherAt(i);
+	if (w.checks?.[id]?.blocked) return `No ${verb} in ${w.label}`;
 	if (pace === "fast") return `No ${verb} at Fast pace`;
 	return "Not possible right now";
 }
@@ -314,6 +321,7 @@ export function callModel (key) {
 			tracking: !!d.tracking,
 			impossible: !!d.impossible,
 			bonus: bo.total,
+			weatherBonus: e.weatherAt(i).checks?.[id]?.bonus,
 			adv,
 			stakes,
 			always: def.rmAlways || 0,
@@ -333,7 +341,9 @@ export function callModel (key) {
 		if (!pid) return null;
 		const p = pl(pid); const d = e.fireDc(); const bo = e.fireBonus(pid); const o = e.fireOutcome();
 		const st = e.fireState();
-		const outcome = o ? {key: o.key, word: OUTCOME[o.key].label, sub: st.text, icon: OUTCOME[o.key].icon, tone: OUTCOME[o.key].tone, delta: o.key === "critFail" ? 2 : 1, deltaNote: o.key === "critFail" ? "smoke draws attention" : "lit fire"} : null;
+		const stakes = outcomeRows("camp", "fire");
+		const result = stakes.find(row => row.key === o?.key);
+		const outcome = o ? {key: o.key, word: OUTCOME[o.key].label, sub: st.text, icon: OUTCOME[o.key].icon, tone: OUTCOME[o.key].tone, delta: result.delta, deltaNote: result.why} : null;
 		return {
 			key,
 			type,
@@ -351,7 +361,7 @@ export function callModel (key) {
 			impossible: false,
 			bonus: bo.total,
 			adv: {mode: null, adv: [], dis: []},
-			stakes: FIRE_STAKES,
+			stakes,
 			always: 0,
 			note: "Any lit fire adds +1 Risk (light and smoke) and makes Hide Camp harder (DC +2). A crit fail adds +2 instead and nobody can Cook.",
 			group: null,
@@ -437,11 +447,12 @@ export function callModel (key) {
 			skill: SKILL_LABEL.stealth,
 			tool: false,
 			dc: g.dc,
-			dcNotes: [`Base DC of ${e.s.area.name}`],
+			dcNotes: e.weatherAt(i).dcMod ? [`Base DC adjusted by ${e.weatherAt(i).label}`] : [],
 			tracking: false,
-			impossible: !seg.stealth.on,
-			bonus: R.getSkillBonusFromData(p, "stealth"),
-			adv: {mode: null, adv: [], dis: []},
+			impossible: !seg.stealth.on || !e.stealthAvailable(i),
+			bonus: e.stealthBonus(i, pid),
+			weatherBonus: e.weatherAt(i).checks?.stealth?.bonus,
+			adv: e.advantage(i, "stealth"),
 			stakes: outcomeRows(i, "stealth"),
 			stakesLead: "Group result:",
 			always: 0,
@@ -469,7 +480,7 @@ export const BEAT_LABEL = {
 	rest: {plan: "Plan the stop", rolls: "Rolls", carry: "Move on"},
 };
 export const beatLabels = (i) => BEAT_LABEL[i === "camp" ? "camp" : e.isRest(i) ? "rest" : "seg"];
-export const needsStealthBeat = (i) => i !== "camp" && !e.isRest(i) && (e.stealthAvailable(i) || e.seg(i).stealth.on);
+export const needsStealthBeat = (i) => e.stealthAvailable(i);
 export function beatsFor (i) {
 	if (i === "camp") return ["plan", "rolls", "risk", "guards", "dayend"];
 	if (e.isRest(i)) return ["plan", "rolls", "carry"];
@@ -593,6 +604,7 @@ function nextStepInner (ignoreEnc) {
 		if (sp.length) return {kind: "roll", i: a, key: sp[0].key, text: `${sp[0].p.short} · Stealth`, hint: `${sp.length} of ${e.players.length} still to roll.`, label: ui.spot === sp[0].key ? `Roll for ${sp[0].p.short}` : `Open ${sp[0].p.short}'s Stealth`};
 		return {kind: "toBeat", beat: "risk", i: a, text: "Party stealth is done", hint: "Its group result is in the Risk breakdown.", label: "On to the Risk roll"};
 	}
+	if (isCamp && e.needsWaterDecision()) return {kind: "water", i: a, text: "Did the party drink water?", hint: "Extreme Heat adds +2 Risk if they did not. Record what happened before Night Risk.", label: "Record water consumption"};
 	const rm = e.rmThrough(a);
 	return {kind: "risk", i: a, text: `Roll Risk for ${name}`, hint: `d12 ${rm < 0 ? "\u2212" : "+"} ${Math.abs(rm)} Risk.${pend.length ? ` ${pend.length} roll${pend.length > 1 ? "s" : ""} still open.` : ""}${isCamp ? " Then the night plays out one watch at a time." : ""}`, label: "Roll Risk"};
 }
@@ -895,6 +907,12 @@ export function doRiskRoll (typed = null) {
 	if (e.seg(t).risk) { toast(`${segName(t)} already has a Risk roll. Clear it to roll again.`); return; }
 	clearFlash(); ui.spot = null; ui.d12Err = null;
 	const r = e.rollRisk(t, typed);
+	if (!r) {
+		toast("Record whether the party drank water before rolling Night Risk.");
+		ui.focusNext = "heat-water";
+		schedule();
+		return;
+	}
 	ui.beats[segKey(t)] = "risk";
 	let msg = `Risk roll: d12 ${r.d12} ${r.rm < 0 ? "\u2212" : "+"} ${Math.abs(r.rm)} = ${r.total} → ${RANGE[r.range].label}`;
 	const ev = t === "camp" ? e.nightEvent() : null;
@@ -1004,6 +1022,7 @@ export function doNext (step = null) {
 		case "toBeat": setBeat(a, ns.beat); ui.focusNext = ns.beat === "stealth" ? "stealth-yes" : ns.beat === "risk" ? "risk-roll" : ns.beat === "dayend" ? "start-day" : "next-btn"; break;
 		case "skipStealth": skipStealth(a); break;
 		case "risk": doRiskRoll(); break;
+		case "water": ui.focusNext = "heat-water"; break;
 		case "watch": nextWatchA(); break;
 		case "advance": advanceSeg(); break;
 		case "startDay": startNewDay(); break;
@@ -1020,14 +1039,14 @@ export function showStep (i) {
 }
 export function setPace (p) {
 	if (e.s.pace === p) return;
-	e.setPace(p);
+	if (!e.setPace(p)) { toast("That pace is unavailable for this step."); return; }
 	toast(e.isDawn ? `Today's pace → ${PACE[p].label}. Each segment can still change it.` : `Pace → ${PACE[p].label} from ${segName(e.activeIndex())} on. Finished segments keep theirs.`, {undo: true});
 }
 export function setWeather (k) {
 	if (e.s.weather === k) return;
-	e.setWeather(k);
+	if (!e.setWeather(k)) { toast("Clear this step’s Risk roll before changing its weather."); return; }
 	const w = wx(k);
-	toast(`Weather → ${w.label} from ${segName(e.activeIndex())} on${w.paceRestrict ? " (forces Slow pace)" : ""}. Finished segments keep theirs.`, {undo: true});
+	toast(`Weather → ${w.label} from ${segName(e.activeIndex())} on. Finished segments keep theirs.`, {undo: true});
 }
 /** Plan an upcoming segment's weather ("" clears it); it takes over when that segment begins. */
 export function planWeather (i, k) {

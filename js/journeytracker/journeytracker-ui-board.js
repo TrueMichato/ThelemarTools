@@ -42,9 +42,11 @@ function dropZone (accept, onDrop) {
 /* ================================ HEADER ================================ */
 export function renderHeader () {
 	const s = e.s;
-	const forced = wx(s.weather).paceRestrict;
+	const w = wx(s.weather);
 	const day = isDay();
 	const a = e.activeIndex();
+	const pace = e.cond(a).pace;
+	const locked = e.conditionsLocked;
 	const ps = party.status();
 	return h("header", {class: "top"},
 		h("div", {class: "top__id"},
@@ -63,18 +65,18 @@ export function renderHeader () {
 				h("span", {class: "label", id: "pace-lbl"}, "Pace"),
 				h("div", {class: "segctl__btns"}, R.PACE_OPTIONS.map(p => h("button", {
 					class: "segctl__btn",
-					"aria-pressed": ap(s.pace === p.id),
+					"aria-pressed": ap(pace === p.id),
 					"data-fk": `pace-${p.id}`,
 					title: PACE_PLAIN[p.id],
-					disabled: !!forced && p.id !== forced,
+					disabled: locked || R.weatherPace(w, p.id) !== p.id,
 					onclick: () => setPace(p.id),
 				}, p.label)))),
 			h("div", {class: "wx"},
 				h("label", {class: "label", for: "wx-sel"}, "Weather"),
-				h("select", {class: "select", id: "wx-sel", "data-fk": "wx-sel", onchange: (ev) => setWeather(ev.target.value)},
-					Object.entries(e.weatherTypes()).map(([k, w]) => h("option", {value: k, selected: k === s.weather}, `${w.icon} ${w.label}`))),
-				h("button", {class: "btn btn--icon", "aria-label": "Roll weather from the area table", title: "Roll weather from the area table", "data-fk": "wx-roll", onclick: rollWeather}, "🎲")),
-			h("p", {class: "top__plain"}, `${PACE[s.pace].label}: ${PACE_PLAIN[s.pace]}`)),
+				h("select", {class: "select", id: "wx-sel", "data-fk": "wx-sel", disabled: locked, onchange: (ev) => setWeather(ev.target.value)},
+					Object.entries(e.weatherTypes()).map(([k, type]) => h("option", {value: k, selected: k === s.weather}, R.weatherLabel(type)))),
+				h("button", {class: "btn btn--icon", "aria-label": "Roll weather from the area table", title: "Roll weather from the area table", "data-fk": "wx-roll", disabled: locked, onclick: rollWeather}, "🎲")),
+			h("p", {class: "top__plain"}, locked ? "Pace and weather are set for this Risk roll. Clear it to change them, or move on." : `${PACE[pace].label}: ${PACE_PLAIN[pace]}${w.speedSteps ? ` · ${w.label}: ${PACE[e.speedPace(a)].label} travel speed` : ""}`)),
 		h("div", {class: "top__tools"},
 			h("button", {class: `btn btn--ghost sync${ps.source === "roster" ? "" : " sync--manual"}`, "data-fk": "sync-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "sync"), onclick: () => (ui.pop?.type === "sync" ? closePop() : openPop("sync", "sync-btn"))},
 				h("span", {class: "sync__dot", "aria-hidden": "true"}, "●"), ps.source === "roster" ? `Party synced · ${e.players.length}` : `Manual party · ${e.players.length}`),
@@ -154,7 +156,7 @@ export function renderRail () {
 			},
 			h("span", {class: "rail__name"}, segName(i)),
 			h("span", {class: "rail__status"}, stText),
-			h("span", {class: "rail__cond"}, clickable ? [seg.cond ? "🔒 " : "", `${PACE[c.pace].label} · ${wx(c.weather).icon} ${wx(c.weather).label}`] : seg.plannedWeather ? `Not started · ${wx(seg.plannedWeather).icon} planned` : "Not started"),
+			h("span", {class: "rail__cond"}, clickable ? [seg.cond ? "🔒 " : "", `${PACE[c.pace].label} · ${R.weatherLabel(e.weatherAt(i))}`] : seg.plannedWeather ? `Not started · ${wx(seg.plannedWeather).icon} planned` : "Not started"),
 			seg.risk ? riskChip(seg.risk, seg.encounterResolved ? " · resolved" : "") : h("span", {class: "rail__norisk"}, clickable ? "No Risk roll yet" : ""))));
 	});
 	{
@@ -240,7 +242,7 @@ export function renderFlow () {
 		return h("section", {class: "flow", "aria-label": "Dawn"},
 			h("ol", {class: "beats"}, h("li", {class: "beats__li"}, h("button", {class: "beat", "aria-current": "step", "data-fk": "beat-dawn", onclick: () => { ui.focusNext = "dawn-route"; schedule(); }},
 				h("span", {class: "beat__title"}, h("span", {class: "beat__n", "aria-hidden": "true"}, "☀"), "Plan the day"),
-				h("span", {class: "beat__meta"}, `${PACE[e.s.pace].label} · ${wx(e.s.weather).icon} ${wx(e.s.weather).label}`)))),
+				h("span", {class: "beat__meta"}, `${PACE[e.cond(e.activeIndex()).pace].label} · ${R.weatherLabel(wx(e.s.weather))}`)))),
 			h("div", {class: "next", role: "status", "aria-live": "polite", "aria-atomic": "true"},
 				h("div", {class: "next__txt"}, h("p", {class: "next__text"}, h("span", {class: "next__lead"}, "Next: "), ns.text), hintOrNotice(ns.hint)),
 				h("button", {class: "btn btn--primary next__btn", "data-fk": "next-btn", onclick: () => doNext()}, ns.label, h("kbd", {class: "kbd"}, "N"))));
@@ -281,21 +283,22 @@ export function renderFlow () {
 const extraCount = (i) => e.players.reduce((n, p) => n + e.actionsAt(i, p.id) - e.baseActionsAt(i, p.id), 0);
 const nextIdx = (i) => { let j = i + 1; while (e.s.segments[j]?.dropped) j++; return e.s.segments[j] ? j : "camp"; };
 function renderBoardHead (i, compact) {
-	const c = e.cond(i); const w = wx(c.weather);
+	const c = e.cond(i); const w = e.weatherAt(i);
 	const frozen = !!e.seg(i).cond;
 	const ed = editable(i);
 	const kind = rollAllKind(i);
 	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).length) : 0;
 	const src = i === "camp" ? null : carrySource(i);
 	const anySlots = Object.keys(e.seg(i).slots).length > 0;
-	const wxBits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...w.effects].filter(Boolean);
+	const wxBits = R.weatherDetails(w);
 	return h("div", {class: "boardhead"},
 		h("div", {class: "boardhead__title"},
 			h("h2", {id: "board-h", class: "boardhead__h"}, i === "camp" ? "Camp board" : e.isRest(i) ? `${segName(i)} · a short pause` : `${segName(i)} board`),
-			h("span", {class: "chip tone-neutral"}, frozen ? "🔒 Frozen · " : "", `${PACE[c.pace].label} · ${w.icon} ${w.label}`),
+			h("span", {class: "chip tone-neutral"}, frozen ? "🔒 Frozen · " : "", `${PACE[c.pace].label} · ${R.weatherLabel(w)}`),
 			compact ? h("span", {class: "boardhead__note"}, "Summary while the spotlight is open") : null),
-		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No Risk roll here — any Risk change carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`)
-			: !compact && wxBits.length ? h("p", {class: "boardhead__plain"}, h("strong", {}, `${w.label}: `), wxBits.join(" · ")) : null,
+		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No Risk roll here — any Risk change carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`) : null,
+		(!compact || w.intensity === "Extreme") && wxBits.length ? h("p", {class: "boardhead__plain"}, h("strong", {}, `${w.label}: `), wxBits.join(" · ")) : null,
+		e.coldHazardAt(i) ? h("p", {class: "boardhead__plain tone-text-warning"}, "Cold hazard: without a successful campfire here, resolve cold exposure at the table.") : null,
 		ed && (!e.seg(i).risk || pend) ? h("div", {class: "boardhead__actions"},
 			src != null && !e.seg(i).risk ? h("button", {class: "btn btn--sm", "data-fk": "carry", onclick: carry}, `Copy ${segName(src)}'s jobs`, h("kbd", {class: "kbd"}, "C")) : null,
 			pend ? h("button", {class: "btn btn--sm", "data-fk": "roll-all", onclick: () => rollAllHere(i)}, kind === "guards" ? "🎲 Roll the rest of the night" : `🎲 Roll all remaining (${pend})`) : null,
@@ -801,8 +804,8 @@ function renderStealth (i) {
 	if (!avail && !seg.stealth.on) return null;
 	if (!avail) {
 		return h("div", {class: "banner banner--warn", role: "status"},
-			h("p", {}, h("strong", {}, "⚠ Party stealth is still on, but the pace is no longer Slow."), " Its result still counts toward Risk."),
-			ed ? h("button", {class: "btn", onclick: () => e.toggleStealth(i)}, "Turn party stealth off") : null);
+			h("p", {}, h("strong", {}, "⚠ Party stealth is unavailable unless the party travels at Slow pace."), " These rolls do not count toward Risk."),
+			ed ? h("button", {class: "btn", "data-fk": "stealth-unavailable-off", onclick: () => e.toggleStealth(i)}, "Turn party stealth off") : null);
 	}
 	const on = seg.stealth.on;
 	if (!on && beat !== "stealth") return null;

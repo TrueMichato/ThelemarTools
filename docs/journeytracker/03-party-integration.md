@@ -61,6 +61,8 @@ Used whenever there is no roster. Edited in **Setup → Party** and saved under 
 - First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.
 - New heroes get ids like `m-<time>-<seq>`.
 
+**Display names:** in **Setup → Party**, enter the middle name, surname or nickname each hero goes by. This works for synced and manual heroes and is saved for every journey on this browser. Clear the field to restore the default. It does not rename the character in the Party Tracker or change their assignments.
+
 ## Migrating from the DM Screen Panel
 
 The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved its journeys inside the DM Screen's board state. The page reads that save (`StorageUtil` key `VeCt.STORAGE_DMSCREEN`) and **never writes it**.

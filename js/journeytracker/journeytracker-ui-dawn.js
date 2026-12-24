@@ -16,25 +16,27 @@ function card (id, title, sub, ...body) {
 
 function paceCard () {
 	const forced = wx(e.s.weather).paceRestrict;
+	const w = wx(e.s.weather);
+	const pace = e.cond(e.activeIndex()).pace;
 	return card("dw-pace", "Pace for the day", "Pre-fills every segment. You can still change it for a single segment later.",
 		h("div", {class: "segctl", role: "group", "aria-labelledby": "dw-pace-h"},
 			h("div", {class: "segctl__btns"}, R.PACE_OPTIONS.map(p => h("button", {
 				class: "segctl__btn",
-				"aria-pressed": ap(e.s.pace === p.id),
+				"aria-pressed": ap(pace === p.id),
 				"data-fk": `dw-pace-${p.id}`,
-				disabled: !!forced && p.id !== forced,
+				disabled: R.weatherPace(w, p.id) !== p.id,
 				onclick: () => setPace(p.id)}, p.label)))),
-		h("p", {class: "dawn__plain"}, PACE_PLAIN[e.s.pace]),
-		forced ? h("p", {class: "dawn__plain tone-text-warning"}, `${wx(e.s.weather).label} forces ${PACE[forced].label} pace.`) : null);
+		h("p", {class: "dawn__plain"}, PACE_PLAIN[pace]),
+		forced || w.maxPace || w.speedSteps ? h("p", {class: "dawn__plain tone-text-warning"}, forced ? `${w.label} forces ${PACE[forced].label} pace.` : w.maxPace ? `${w.label} prevents Fast pace.` : `${w.label} reduces travel speed to ${PACE[e.speedPace(e.activeIndex())].label}.`) : null);
 }
 
 function weatherCard () {
 	const w = wx(e.s.weather);
-	const bits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...(w.effects || [])].filter(Boolean);
+	const bits = R.weatherDetails(w);
 	return card("dw-wx", "Today's weather", "Roll on the area's table, or pick what you rolled at the table.",
 		h("div", {class: "dawn__row"},
 			h("select", {class: "select", "data-fk": "dw-wx", "aria-labelledby": "dw-wx-h", onchange: (ev) => setWeather(ev.target.value)},
-				Object.entries(e.weatherTypes()).map(([k, x]) => h("option", {value: k, selected: k === e.s.weather}, `${x.icon} ${x.label}`))),
+				Object.entries(e.weatherTypes()).map(([k, x]) => h("option", {value: k, selected: k === e.s.weather}, R.weatherLabel(x)))),
 			h("button", {class: "btn", "data-fk": "dw-wx-roll", onclick: rollWeather}, "🎲 Roll weather")),
 		h("p", {class: "dawn__plain"}, bits.length ? bits.join(" · ") : "No effect on checks or Risk."),
 		laterWeather());
@@ -53,7 +55,7 @@ function laterWeather () {
 			h("label", {for: `dw-wx-plan-${j}`}, segName(j)),
 			h("select", {class: "select select--sm", id: `dw-wx-plan-${j}`, "data-fk": `dw-wx-plan-${j}`, onchange: (ev) => planWeather(j, ev.target.value)},
 				h("option", {value: "", selected: !sg.plannedWeather}, "Same as before"),
-				types.map(([k, x]) => h("option", {value: k, selected: k === sg.plannedWeather}, `${x.icon} ${x.label}`)))))));
+				types.map(([k, x]) => h("option", {value: k, selected: k === sg.plannedWeather}, R.weatherLabel(x))))))));
 }
 
 function restCard () {
@@ -85,11 +87,11 @@ function restCard () {
 		h("ol", {class: "rplan"}, items),
 		h("p", {class: `dawn__plain${warn || r.lost ? " tone-text-warning" : ""}`, role: "status"},
 			rl ? `${rl.text}. ` : "No rest stops planned. ",
-			h("strong", {}, `~${tp.miles} miles today`), tp.lost ? ` (${tp.lost} fewer than without stops)` : ` at ${PACE[e.s.pace].label} pace`));
+			h("strong", {}, `~${tp.miles} miles today`), tp.lost ? ` (${tp.lost} fewer than without stops)` : " at the planned pace and weather"));
 }
 
 function suppliesCard () {
-	return card("dw-sup", "Supplies check", `What ${e.players.length} heroes eat and drink today${e.s.weather === "extremeHeat" ? " — Extreme Heat doubles water" : ""}.`,
+	return card("dw-sup", "Supplies check", `What ${e.players.length} heroes eat and drink today${e.heatWeather() ? " — Extreme Heat doubles water" : ""}.`,
 		h("table", {class: "dtable"},
 			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Item"), h("th", {scope: "col"}, "Today"), h("th", {scope: "col"}, "Have"), h("th", {scope: "col"}, "After"))),
 			h("tbody", {}, e.s.supplies.items.map(it => {

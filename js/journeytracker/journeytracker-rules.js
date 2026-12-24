@@ -345,24 +345,52 @@ export const PACE_OPTIONS = [
 /*  Weather                                                                                        */
 /* ---------------------------------------------------------------------------------------------- */
 
-export const WEATHER_PRESETS = {
-	clear: {label: "Clear", dcMod: 0, rmMod: 0, icon: "\u2600\uFE0F", paceRestrict: null, effects: []},
-	overcast: {label: "Overcast", dcMod: 0, rmMod: 0, icon: "\u2601\uFE0F", paceRestrict: null, effects: []},
-	rain: {label: "Rain", dcMod: 2, rmMod: 0, icon: "\uD83C\uDF27\uFE0F", paceRestrict: null, effects: ["Disadvantage on Perception (sight)", "Extinguishes open flames"]},
-	heavyRain: {label: "Heavy Rain", dcMod: 3, rmMod: 1, icon: "\u26C8\uFE0F", paceRestrict: null, effects: ["Heavily obscured beyond 100ft", "Disadvantage on Perception", "\u22122 Navigation"]},
-	fog: {label: "Fog", dcMod: 2, rmMod: 0, icon: "\uD83C\uDF2B\uFE0F", paceRestrict: null, effects: ["Heavily obscured beyond 30ft", "Disadvantage on Scout"]},
-	snow: {label: "Snow", dcMod: 2, rmMod: 0, icon: "\u2744\uFE0F", paceRestrict: "slow", effects: ["Difficult terrain", "Tracks visible (+2 Track, \u22122 Hide Tracks)"]},
-	blizzard: {label: "Blizzard", dcMod: 5, rmMod: 2, icon: "\uD83C\uDF28\uFE0F", paceRestrict: "slow", effects: ["Heavily obscured", "Extreme Cold exposure", "No Forage/Map"]},
-	extremeHeat: {label: "Extreme Heat", dcMod: 2, rmMod: 0, icon: "\uD83D\uDD25", paceRestrict: null, effects: ["CON save DC 10+1/hour or 1 exhaustion", "Water consumption doubled"]},
-	extremeCold: {label: "Extreme Cold", dcMod: 2, rmMod: 0, icon: "\uD83E\uDD76", paceRestrict: null, effects: ["CON save DC 10+1/hour or 1 exhaustion without cold resistance"]},
-	wind: {label: "Strong Wind", dcMod: 1, rmMod: 0, icon: "\uD83D\uDCA8", paceRestrict: null, effects: ["Disadvantage on ranged attacks", "Disadvantage on Perception (hearing)"]},
+export const WEATHER_INTENSITIES = ["Mild", "Moderate", "Harsh", "Extreme"];
+
+const RAIN_RULES = {
+	checks: {scout: {bonus: -2}, stealth: {bonus: 2}, track: {bonus: -2}, campfire: {dc: 2}, guard: {mode: "dis"}},
+	fireFailRisk: 1,
+	effects: ["Scout −2 · Stealth +2 (sound masking) · Track −2", "Campfire DC +2; +1 Risk if it fails"],
 };
+const LOW_VISIBILITY = {scout: {mode: "dis"}, stealth: {mode: "adv"}, navigate: {dc: 2}, guard: {mode: "dis"}};
+const SNOW_RULES = {speedSteps: -1, needsFire: true};
+
+export const WEATHER_PRESETS = {
+	clear: {label: "Clear", intensity: "Mild", icon: "\u2600\uFE0F", effects: []},
+	overcast: {label: "Overcast", intensity: "Mild", icon: "\u2601\uFE0F", effects: []},
+	rain: {label: "Rain", intensity: "Moderate", icon: "\uD83C\uDF27\uFE0F", ...RAIN_RULES},
+	heavyRain: {label: "Heavy Rain", intensity: "Harsh", dcMod: 3, rmMod: 1, icon: "\uD83C\uDF27\uFE0F", checks: {scout: {mode: "dis"}, guard: {mode: "dis"}}, effects: ["Heavily obscured beyond 100 ft", "Scout and watch at disadvantage"]},
+	storm: {label: "Storm", intensity: "Harsh", icon: "\u26C8\uFE0F", maxPace: "normal", checks: LOW_VISIBILITY, travelRisk: 1, effects: ["No Fast pace", "Scout and watch at disadvantage · Stealth at advantage · Navigate DC +2", "+1 Risk per travel segment"]},
+	fog: {label: "Fog", intensity: "Moderate", icon: "\uD83C\uDF2B\uFE0F", checks: {...LOW_VISIBILITY, track: {blocked: true}}, effects: ["Heavily obscured beyond 30 ft", "Scout and watch at disadvantage · Stealth at advantage · Navigate DC +2", "Tracking is unavailable"]},
+	snow: {label: "Snow", intensity: "Moderate", icon: "\u2744\uFE0F", ...SNOW_RULES, checks: {forage: {bonus: -2}}, effects: ["Travel speed drops one pace step · Forage −2", "A successful campfire is needed to prevent cold hazards"]},
+	blizzard: {label: "Blizzard", intensity: "Extreme", dcMod: 5, rmMod: 2, icon: "\uD83C\uDF28\uFE0F", ...SNOW_RULES, paceRestrict: "slow", checks: {forage: {blocked: true}, map: {blocked: true}}, effects: ["Heavily obscured · no Forage or Map", "Slow travel only; a successful campfire is needed to prevent cold hazards"]},
+	extremeHeat: {label: "Extreme Heat", intensity: "Harsh", icon: "\uD83D\uDD25", checks: {forage: {bonus: -5}}, fastRisk: 1, noWaterRisk: 2, effects: ["Forage −5 · +1 Risk per Fast travel segment", "Water consumption doubled · +2 Risk at Camp if the party did not drink", "CON save DC 10 + 1/hour or 1 exhaustion (DM resolves)"]},
+	extremeCold: {label: "Extreme Cold", intensity: "Harsh", dcMod: 2, icon: "\uD83E\uDD76", effects: ["CON save DC 10+1/hour or 1 exhaustion without cold resistance"]},
+	wind: {label: "Strong Wind", intensity: "Mild", dcMod: 1, icon: "\uD83D\uDCA8", effects: ["Disadvantage on ranged attacks", "Disadvantage on Perception (hearing)"]},
+	acidRain: {label: "Acid Rain", intensity: "Extreme", icon: "\uD83C\uDF27\uFE0F", ...RAIN_RULES, effects: [...RAIN_RULES.effects, "DM resolves exposure: 1d6 acid damage each minute without full cover; cloth and other nonmagical materials with AC below 12 are damaged and destroyed after 2 hours"]},
+};
+
+export function weatherPace (weather, pace) {
+	return weather.paceRestrict || (pace === "fast" && weather.maxPace === "normal" ? "normal" : pace);
+}
+
+export const weatherLabel = (weather) => `${weather.icon} ${weather.label}${weather.intensity ? ` · ${weather.intensity}` : ""}`;
+
+export function weatherDetails (weather) {
+	return [
+		weather.dcMod ? `All applicable DCs ${weather.dcMod > 0 ? "+" : ""}${weather.dcMod}` : null,
+		weather.rmMod ? `Suggested Risk ${weather.rmMod > 0 ? "+" : ""}${weather.rmMod} (apply manually)` : null,
+		weather.paceRestrict ? `Forces ${PACE_OPTIONS.find(p => p.id === weather.paceRestrict)?.label} pace` : null,
+		...(weather.effects || []),
+	].filter(Boolean);
+}
 
 export const DEFAULT_WEATHER_TABLE = () => [
 	{weatherKey: "clear", weight: 3},
 	{weatherKey: "overcast", weight: 2},
 	{weatherKey: "rain", weight: 2},
 	{weatherKey: "heavyRain", weight: 1},
+	{weatherKey: "storm", weight: 1},
 	{weatherKey: "fog", weight: 1},
 	{weatherKey: "snow", weight: 1},
 	{weatherKey: "wind", weight: 1},
@@ -372,7 +400,7 @@ export const WEATHER_TABLE_PRESETS = {
 	temperate: {label: "Temperate",
 		table: [
 			{weatherKey: "clear", weight: 3}, {weatherKey: "overcast", weight: 2},
-			{weatherKey: "rain", weight: 2}, {weatherKey: "heavyRain", weight: 1},
+			{weatherKey: "rain", weight: 2}, {weatherKey: "heavyRain", weight: 1}, {weatherKey: "storm", weight: 1},
 			{weatherKey: "fog", weight: 1}, {weatherKey: "snow", weight: 1}, {weatherKey: "wind", weight: 1},
 		]},
 	desert: {label: "Desert",
@@ -388,7 +416,7 @@ export const WEATHER_TABLE_PRESETS = {
 		]},
 	tropical: {label: "Tropical",
 		table: [
-			{weatherKey: "rain", weight: 3}, {weatherKey: "heavyRain", weight: 2},
+			{weatherKey: "rain", weight: 3}, {weatherKey: "heavyRain", weight: 2}, {weatherKey: "storm", weight: 1},
 			{weatherKey: "extremeHeat", weight: 2}, {weatherKey: "clear", weight: 2},
 			{weatherKey: "fog", weight: 1}, {weatherKey: "overcast", weight: 1},
 		]},
@@ -613,6 +641,9 @@ export function sumContainerRm (container) {
  */
 export function computeEffectiveDc ({activityId, actDef, activities, allPlayers, pace, baseDc = 10, weatherKey = "clear", weatherPreset = null, campfireActive = false, isCamp = false}) {
 	if (!actDef?.skill && !actDef?.skills?.length) return {dc: null, impossible: false, notes: []};
+	const weather = weatherPreset || WEATHER_PRESETS[weatherKey];
+	const check = weather?.checks?.[activityId];
+	if (check?.blocked) return {dc: null, impossible: true, notes: [`Unavailable in ${weather.label}`]};
 
 	/* Track uses its own terrain DC — only surface the pace restriction here. */
 	if (actDef.isTracking) {
@@ -623,12 +654,11 @@ export function computeEffectiveDc ({activityId, actDef, activities, allPlayers,
 	let impossible = false;
 	const notes = [];
 
-	if (weatherPreset?.dcMod) {
-		dc += weatherPreset.dcMod;
-		notes.push(`${weatherPreset.dcMod > 0 ? "+" : ""}${weatherPreset.dcMod} ${weatherPreset.label}`);
+	const weatherDc = (weather?.dcMod || 0) + (check?.dc || 0);
+	if (weatherDc) {
+		dc += weatherDc;
+		notes.push(`${weatherDc > 0 ? "+" : ""}${weatherDc} ${weather.label}`);
 	}
-
-	if (weatherKey === "blizzard" && (activityId === "forage" || activityId === "map")) impossible = true;
 
 	if (activityId === "navigate") {
 		if (pace === "fast") { dc += 2; notes.push("+2 fast pace"); }

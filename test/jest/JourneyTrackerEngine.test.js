@@ -2,7 +2,7 @@
  * Journey Tracker engine (js/journeytracker/journeytracker-engine.js) — the "Design D" rules.
  *
  * Ports the mockup regression scripts (jt-eng-test Part 2, jt-guard-test) and adds a focused case for
- * every new rule: weather adds no Risk, failed fires still light, the camp order, one guard per watch,
+ * journey rules: weather adjustments, failed fires, the camp order, one guard per watch,
  * banter on top of a job, the Party sneak tally, Dawn planning, rest stops, non-blocking Intense
  * encounters, and undo.
  */
@@ -159,7 +159,7 @@ describe("injected dice", () => {
 
 /* ---------- Weather ---------- */
 
-describe("weather adds no Risk", () => {
+describe("weather mechanics", () => {
 	test.each(["heavyRain", "blizzard"])("%s puts nothing in the ledger", (key) => {
 		const e = makeEngine();
 		e.setWeather(key);
@@ -172,6 +172,112 @@ describe("weather adds no Risk", () => {
 		e.advance();
 		e.advance();
 		expect(e.ledger().some(x => /weather|rain|blizzard/i.test(x.label))).toBe(false);
+	});
+
+	test.each(["rain", "acidRain"])("%s adjusts individual checks and adds Risk only after a failed fire", (weather) => {
+		const e = makeEngine();
+		e.setPace("slow");
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "tamsin", "track");
+		const scout = e.bonus(0, "kaelen", 0).total;
+		const track = e.bonus(0, "tamsin", 0).total;
+		const stealth = e.stealthBonus(0, "tamsin");
+		e.setWeather(weather);
+		e.startDay();
+		expect(e.bonus(0, "kaelen", 0).total).toBe(scout - 2);
+		expect(e.bonus(0, "tamsin", 0).total).toBe(track - 2);
+		e.queue(10);
+		e.rollStealthFor(0, "tamsin");
+		expect(e.seg(0).stealth.rolls.tamsin).toBe(10 + stealth + 2);
+		expect(e.dc(0, "scout").dc).toBe(AREA.baseDc);
+		e.goTo("camp");
+		e.setFireKeeper("kaelen");
+		expect(e.fireDc().dc).toBe(AREA.baseDc + 2);
+		expect(e.ledger().filter(x => x.kind === "weather")).toEqual([]);
+		e.setFireTotal(AREA.baseDc + 1);
+		expect(e.ledger().filter(x => x.kind === "weather")).toEqual([expect.objectContaining({label: `${e.wx(weather).label} · Campfire failed`, value: 1})]);
+		e.setFireTotal(AREA.baseDc + 2);
+		expect(e.ledger().filter(x => x.kind === "weather")).toEqual([]);
+	});
+
+	test("Storm caps Fast, changes checks, and counts once per travel segment but not at a stop or Camp", () => {
+		const e = makeEngine();
+		e.setPace("fast");
+		e.setWeather("storm");
+		e.addRestStop(1);
+		e.startDay();
+		expect(e.setPace("fast")).toBeNull();
+		expect(e.cond(0).pace).toBe("normal");
+		expect(e.advantage(0, "scout").mode).toBe("dis");
+		expect(e.dc(0, "navigate").dc).toBe(AREA.baseDc + 2);
+		expect(e.rollRisk(0, 4)).toMatchObject({rm: 1, total: 5});
+		expect(e.setWeather("clear")).toBeNull();
+		e.advance();
+		expect(e.rmNow()).toBe(1);
+		e.advance();
+		expect(e.rmNow()).toBe(2);
+		e.setWeather("clear");
+		expect(e.cond(2).pace).toBe("fast");
+		expect(e.rmNow()).toBe(1);
+		e.goTo("camp");
+		expect(e.ledger().filter(x => x.kind === "weather").map(x => x.where)).toEqual(["Morning"]);
+	});
+
+	test("Fog blocks an existing Track job and makes the Stealth roll use the higher die", () => {
+		const e = makeEngine();
+		e.setPace("slow");
+		e.startDay();
+		e.assignNext(0, "tamsin", "track");
+		e.setWeather("fog");
+		expect(e.dc(0, "track").impossible).toBe(true);
+		expect(e.rollAllRemaining(0)).toBe(0);
+		expect(e.setTotal(0, "tamsin", 0, 30)).toBeNull();
+		e.queue(2, 19);
+		e.rollStealthFor(0, "tamsin");
+		expect(e.seg(0).stealth.rolls.tamsin).toBe(19 + e.stealthBonus(0, "tamsin"));
+	});
+
+	test("a hot Fast segment carries hydration into a clear Camp; undo restores the decision", () => {
+		const e = makeEngine();
+		e.assignNext(0, "kaelen", "forage");
+		const forage = e.bonus(0, "kaelen", 0).total;
+		e.setWeather("extremeHeat");
+		expect(e.bonus(0, "kaelen", 0).total).toBe(forage - 5);
+		e.setPace("fast");
+		e.startDay();
+		e.setSupply("water", 20);
+		e.advance();
+		e.setWeather("clear");
+		e.goTo("camp");
+		e.setFireKeeper(null);
+		expect(e.needsWaterDecision()).toBe(true);
+		expect(e.rollRisk("camp", 4)).toBeNull();
+		e.setWaterDrank(true);
+		expect(e.daySummary().supplies.find(x => x.id === "water").used).toBe(10);
+		e.setWaterDrank(false);
+		expect(e.daySummary().supplies.find(x => x.id === "water").used).toBe(0);
+		expect(e.rollRisk("camp", 4)).toMatchObject({rm: 3, total: 7});
+		e.undo();
+		e.undo();
+		expect(e.rmNow()).toBe(1);
+		expect(e.s.camp.waterDrank).toBe(true);
+	});
+
+	test("a custom Acid Rain template persists mechanics and freezes the rules used for finished steps", () => {
+		const e = makeEngine();
+		const storm = e.saveCustomWeather({label: "Aether squall", template: "storm", intensity: "Extreme"});
+		const acid = e.saveCustomWeather({label: "Caustic shower", template: "acidRain", dcMod: 1});
+		e.setWeather(storm);
+		e.startDay();
+		e.advance();
+		e.removeCustomWeather(storm);
+		e.setWeather(acid);
+		e.goTo("camp");
+		const reloaded = makeEngine({state: e.s});
+		expect(reloaded.weatherAt(0)).toMatchObject({label: "Aether squall", intensity: "Extreme", travelRisk: 1});
+		expect(reloaded.rmBefore("camp")).toBe(1);
+		expect(reloaded.fireDc().dc).toBe(AREA.baseDc + 3);
+		expect(reloaded.weatherAt("camp").effects.join(" ")).toMatch(/1d6 acid damage.*full cover.*after 2 hours/);
 	});
 });
 
@@ -507,10 +613,24 @@ describe("Dawn sets the day's plan", () => {
 		expect(e.cond(1)).toEqual({pace: "fast", weather: "clear"});
 	});
 
-	test("weather with a pace restriction forces Slow", () => {
+	test("Snow reduces travel speed one step without granting Slow pace benefits", () => {
 		const e = makeEngine();
+		const normalDistance = e.travelPlan().miles;
+		e.assignNext(0, "kaelen", "forage");
+		const forage = e.bonus(0, "kaelen", 0).total;
 		e.setWeather("snow");
-		expect(e.s.pace).toBe("slow");
+		expect(e.speedPace(0)).toBe("slow");
+		expect(e.stealthAvailable(0)).toBe(false);
+		expect(e.travelPlan().miles).toBeLessThan(normalDistance);
+		expect(e.bonus(0, "kaelen", 0).total).toBe(forage - 2);
+		e.setPace("fast");
+		expect(e.speedPace(0)).toBe("normal");
+		e.goTo("camp");
+		e.setFireKeeper("kaelen");
+		e.setFireTotal(e.fireDc().dc - 1);
+		expect(e.coldHazardAt("camp")).toBe(true);
+		e.setFireTotal(e.fireDc().dc);
+		expect(e.coldHazardAt("camp")).toBe(false);
 	});
 
 	test("newDay lands on Dawn with tomorrow's weather, an empty ledger and the injected date", () => {
@@ -521,7 +641,8 @@ describe("Dawn sets the day's plan", () => {
 		e.setFireKeeper(null);
 		e.rollRisk("camp", 1);
 		e.newDay({nextWeather: "blizzard", note: "Cold night"});
-		expect(e.s).toMatchObject({phase: "dawn", day: 2, weather: "blizzard", pace: "slow", dateLabel: "15 Leafturn", rmManual: []});
+		expect(e.s).toMatchObject({phase: "dawn", day: 2, weather: "blizzard", pace: "normal", dateLabel: "15 Leafturn", rmManual: []});
+		expect(e.cond(0).pace).toBe("slow");
 		expect(e.nextAction().kind).toBe("startDay");
 		expect(e.rmNow()).toBe(0);
 		expect(e.ledger()).toEqual([]);
@@ -1015,7 +1136,9 @@ describe("supplies and day summary", () => {
 		e.setSupply("water", 20);
 		const water = e.s.supplies.items.find(x => x.id === "water");
 		expect(e.dailyNeed(water)).toBe(5);
-		expect(e.dailyNeed(water, "extremeHeat")).toBe(10);
+		e.setWeather("extremeHeat");
+		expect(e.dailyNeed(water)).toBe(10);
+		e.setWeather("clear");
 		toCamp(e);
 		e.setFireKeeper(null);
 		e.rollRisk("camp", 1);

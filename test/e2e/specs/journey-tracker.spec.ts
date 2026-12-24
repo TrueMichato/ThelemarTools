@@ -91,6 +91,30 @@ const riskForIntense = async (page: Page) => {
 	}
 };
 
+test("custom weather inherits a rules template and preferred names survive reload", async ({page}) => {
+	const errs = watchErrors(page);
+	await page.setViewportSize({width: 390, height: 844});
+	await boot(page);
+	await fk(page, "open-setup").click();
+	await fk(page, "set-cw-new").click();
+	await fk(page, "set-cw-template").selectOption("acidRain");
+	await expect(fk(page, "set-cw-label")).toHaveValue("Acid Rain");
+	await fk(page, "set-cw-label").fill("Green Rain");
+	await fk(page, "set-cw-save").click();
+	await fk(page, "set-p-display-m1").fill("Silver");
+	await fk(page, "set-p-display-m1").press("Tab");
+	await page.keyboard.press("Escape");
+	await fk(page, "dw-wx").selectOption({label: "🌧️ Green Rain · Extreme"});
+	await expect(page.locator("#dw-wx-h").locator("..")).toContainText(/Campfire DC \+2.*1d6 acid damage/);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+	await page.reload();
+	await nextBtn(page).click();
+	await expect(fk(page, "tok-m1-0")).toContainText("Silver");
+	await expect(page.locator(".boardhead")).toContainText("Green Rain · Extreme");
+	expect(errs).toEqual([]);
+});
+
 test.describe("Journey Tracker — a full day", () => {
 	test("dawn → travel + rest stop → camp → Intense night → day end → next dawn", async ({page}) => {
 		test.setTimeout(120_000);

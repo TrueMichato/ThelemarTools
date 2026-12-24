@@ -226,6 +226,28 @@ describe("createPartyAdapter", () => {
 		expect(party.newManualId()).not.toBe(party.newManualId());
 	});
 
+	test("a preferred name follows a synced hero by ID across roster updates and reloads", async () => {
+		const {e, party, broadcast, store} = await setup({roster: envelope([kira()])});
+		await party.setDisplayName("c-kira", "  Captain Vale  ");
+		expect(e.player("c-kira")).toMatchObject({short: "Captain Vale", initials: "CV"});
+		broadcast(envelope([{...kira(), name: "Kira Silver Vale"}]));
+		expect(e.player("c-kira")).toMatchObject({name: "Kira Silver Vale", short: "Captain Vale"});
+		const next = makeEngine();
+		const reloaded = createPartyAdapter({store, rosterStore: {get: () => envelope([kira()]), subscribe: () => () => {}}});
+		await reloaded.pStart(next);
+		expect(next.player("c-kira").short).toBe("Captain Vale");
+		await reloaded.setDisplayName("c-kira", "");
+		expect(next.player("c-kira").short).toBe("Kira");
+	});
+
+	test("manual preferred names disambiguate repeated nicknames without changing party names", async () => {
+		const {e, party} = await setup();
+		await party.setDisplayName("m1", "Ace");
+		await party.setDisplayName("m2", "ace");
+		expect(e.player("m1")).toMatchObject({name: "Hero 1", short: "Ace (Hero 1)"});
+		expect(e.player("m2")).toMatchObject({name: "Hero 2", short: "ace (Hero 2)"});
+	});
+
 	test("a live roster arriving over BroadcastChannel replaces the manual party", async () => {
 		const {e, broadcast, onChange} = await setup();
 		broadcast(envelope([kira()]));
