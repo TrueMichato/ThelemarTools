@@ -25,6 +25,7 @@ import {mountCheckbar} from "./partytracker/partytracker-view-checkbar.js";
 import {mountDrawer} from "./partytracker/partytracker-view-drawer.js";
 import {mountSettings} from "./partytracker/partytracker-view-settings.js";
 import {createImporter, installDropZone} from "./partytracker/partytracker-view-import.js";
+import {chooseReimport} from "./partytracker/partytracker-view-reimport.js";
 
 /** The page areas later phases fill. Each is a shell mount id plus a slot in the keyboard map. */
 export const AREAS = Object.freeze({
@@ -66,13 +67,12 @@ const areas = new Map();
 
 let importer = null;
 
-const confirmNameMatch = (match) => {
-	const ask = globalThis.confirm;
-	if (typeof ask !== "function") return false;
-	return ask(`${match.name} is already at the table. Replace them with this sheet?\n\nOK replaces ${match.name}; Cancel adds the sheet as a new character.`);
-};
+const hasPendingInput = () => !!root.querySelector(".dlg-scrim, .chip--out")
+	|| areas.get(AREAS.drawer)?.hasPendingInput?.()
+	|| [...table.el.querySelectorAll(".hp-edit input, [data-act=heal] input")].some(el => el.value || el.validity.badInput);
 
 const actions = {
+	getEditToken,
 	onTakeOver: () => control.takeOver(),
 	onRetry: () => control.retry(),
 	onExport: () => DataUtil.userDownload(store.getPersistenceStatus().dirty ? "party-draft" : "party", store.getSaveableState(), {isSkipAdditionalMetadata: true}),
@@ -84,7 +84,14 @@ const actions = {
 		else table?.focusRow(id, {scroll: true});
 		toasts?.show({msg: "Added New character", sub: drawer?.open ? null : "Import a Character Sheet export to fill in the details"});
 	},
-	onImportFile: file => canEdit() && importer.importFile(file),
+	onImportFile: async (file, token = getEditToken()) => {
+		const res = await importer.importFile(file, {token});
+		if (!token || token.aborted || token !== getEditToken() || !["added", "updated"].includes(res.status)) return;
+		shell.closeSettings({restoreFocus: false});
+		const drawer = areas.get(AREAS.drawer);
+		if (drawer?.isOpen(res.id)) drawer.open(res.id);
+		else drawer?.close({restoreFocus: false});
+	},
 	onImportDmScreen: async () => {
 		const signal = getEditToken();
 		if (!signal) return;
@@ -121,9 +128,7 @@ const control = createPartyControl({
 	store,
 	storage,
 	onChange: state => syncControl(state),
-	hasPendingInput: () => !!root.querySelector(".dlg-scrim, .chip--out")
-		|| areas.get(AREAS.drawer)?.hasPendingInput?.()
-		|| [...table.el.querySelectorAll(".hp-edit input, [data-act=heal] input")].some(el => el.value || el.validity.badInput),
+	hasPendingInput,
 });
 
 let popover = null;
@@ -155,7 +160,7 @@ table = createTable({
 		isOpen: id => !!areas.get(AREAS.drawer)?.isOpen?.(id),
 	},
 });
-importer = createImporter({store, table, toasts, confirmNameMatch, getEditToken});
+importer = createImporter({store, table, toasts, getEditToken, hasPendingInput, chooseReimport: (match, signal) => chooseReimport({root, match, signal})});
 popover = createConditionsPopover({root, store, table});
 const tooltip = createTooltip({root, store});
 hover = createHover({root, store, table, onConditions: openConditions});
@@ -202,7 +207,7 @@ registerArea(AREAS.drawer, mountDrawer);
 
 /* ---------- Settings (rules) and import by drag-and-drop ---------- */
 
-const settings = mountSettings({store, canEdit, mount: shell.mounts.settingsBody, onImportFile: actions.onImportFile, onImportDmScreen: actions.onImportDmScreen});
+const settings = mountSettings({store, canEdit, getEditToken, mount: shell.mounts.settingsBody, onImportFile: actions.onImportFile, onImportDmScreen: actions.onImportDmScreen});
 const dropZone = installDropZone({root, toasts, onFile: actions.onImportFile, isBlocked: () => !canEdit() || !!root.ownerDocument.querySelector(".dlg-scrim")});
 
 // Morph replaces attributes on each render. Leave navigation, the read-only drawer and check controls live.

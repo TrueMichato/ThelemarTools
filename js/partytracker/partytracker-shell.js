@@ -124,7 +124,7 @@ export const getStoredLens = (storage) => {
  * @param {object} opts.themeModel  the page's `createPageThemeModel` binding
  * @param {ReadonlyArray<{id, name, desc}>} opts.themes
  * @param {Storage} [opts.storage]
- * @param {{onAdd?: Function, onImportFile?: Function, onImportDmScreen?: Function, onDownPill?: Function, onTakeOver?: Function, onRetry?: Function, onExport?: Function}} [opts.actions]
+ * @param {{onAdd?: Function, onImportFile?: Function, getEditToken?: Function, onImportDmScreen?: Function, onDownPill?: Function, onTakeOver?: Function, onRetry?: Function, onExport?: Function}} [opts.actions]
  */
 export const createShell = ({root, themeModel, themes, storage = globalThis.localStorage, actions = {}}) => {
 	const doc = root.ownerDocument;
@@ -319,6 +319,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	const onPointerDown = (evt) => {
 		if (!isSettingsOpen()) return;
 		if (settings.contains(evt.target) || settingsBtn.contains(evt.target)) return;
+		if (evt.target.closest?.(".dlg-scrim")) return;
 		closeSettings({restoreFocus: false});
 	};
 	doc.addEventListener("keydown", onKeyDown);
@@ -350,16 +351,25 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 
 /* ---------- Pieces ---------- */
 
-function buildEmpty (actions) {
-	const fileInput = h("input", {type: "file",
-		name: "pt-import-file",
+/** Keep the grant from opening the picker, not a possibly different one when the file arrives. */
+export function buildImportInput ({onImportFile, getEditToken}, attrs) {
+	let token;
+	return h("input", {type: "file",
+		...attrs,
 		accept: ".json,application/json",
-		disabled: !actions.onImportFile,
+		disabled: !onImportFile,
+		onclick: () => { token = getEditToken?.(); },
+		oncancel: () => { token = undefined; },
 		onchange: (evt) => {
 			const file = evt.target.files?.[0];
 			evt.target.value = "";
-			if (file) actions.onImportFile?.(file);
+			if (file) onImportFile?.(file, token);
+			token = undefined;
 		}});
+}
+
+function buildEmpty (actions) {
+	const fileInput = buildImportInput(actions, {name: "pt-import-file"});
 	return h("div", {class: "empty", id: MOUNTS.empty},
 		h("h2", {}, "No one at the table yet"),
 		h("p", {}, "Add your players by hand, or bring them in from their Character Sheet exports."),

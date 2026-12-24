@@ -7,7 +7,7 @@
  * settings change and lost both).
  */
 import {h, icon} from "./partytracker-dom.js";
-import {EXHAUSTION_VARIANTS, TGTT_SUB_OPTIONS} from "./partytracker-shell.js";
+import {buildImportInput, EXHAUSTION_VARIANTS, TGTT_SUB_OPTIONS} from "./partytracker-shell.js";
 import {isTgttOn, normalizeExhaustionRules, getMaxExhaustion} from "./partytracker-engine.js";
 
 const sw = ({id, label, desc, onToggle}) => {
@@ -24,11 +24,12 @@ const sw = ({id, label, desc, onToggle}) => {
  * @param {import("./partytracker-store.js").PartyTrackerStore} o.store
  * @param {HTMLElement} o.mount The Settings body (`#pt-settings-body`).
  * @param {() => boolean} [o.canEdit] Whether the page is accepting party edits.
- * @param {(file: File) => unknown} [o.onImportFile]
+ * @param {Function} [o.getEditToken]
+ * @param {(file: File, token?: AbortSignal|null) => unknown} [o.onImportFile]
  * @param {() => unknown} [o.onImportDmScreen]
  * @returns {{sync(): void, destroy(): void, el: HTMLElement[]}}
  */
-export function mountSettings ({store, mount, onImportFile = null, onImportDmScreen = null, canEdit = () => store.canEdit}) {
+export function mountSettings ({store, mount, onImportFile = null, onImportDmScreen = null, canEdit = () => store.canEdit, getEditToken}) {
 	const set = patch => { if (canEdit()) store.setSettings(patch); };
 
 	const master = sw({id: "pt-set-tgtt", label: "Use TGTT rules", desc: "Thelemar skills, Combat Method DC, combat traditions and the rules below", onToggle: on => set({enableTgtt: on})});
@@ -46,23 +47,14 @@ export function mountSettings ({store, mount, onImportFile = null, onImportDmScr
 		h("div", {class: "fld"}, h("label", {for: "pt-set-exhaustion"}, "Rules variant"), select),
 		exhHint);
 
-	const file = h("input", {type: "file",
-		accept: ".json,application/json",
-		class: "pt-sr-only",
-		id: "pt-set-import-file",
-		tabindex: "-1",
-		onchange: () => {
-			const f = file.files?.[0];
-			file.value = "";
-			if (f) onImportFile?.(f);
-		}});
+	const file = buildImportInput({onImportFile, getEditToken}, {class: "pt-sr-only", id: "pt-set-import-file", tabindex: "-1"});
 	const party = h("section", {class: "dr__sec", "data-settings-section": "party"},
 		h("h3", {}, "Party"),
 		h("div", {class: "set-actions"},
 			h("button", {type: "button", class: "btn", "data-setting": "import-file", onclick: () => file.click()}, icon("upload"), "Import from Character Sheet (JSON)"),
 			onImportDmScreen ? h("button", {type: "button", class: "btn btn--ghost", "data-setting": "import-dm", onclick: () => onImportDmScreen()}, "Import from the DM Screen") : null,
 			file),
-		h("p", {class: "hint"}, "You can also drop a Character Sheet export anywhere on the page. A character who's already here is updated, keeping their notes and bonuses."));
+		h("p", {class: "hint"}, "You can also drop a Character Sheet export anywhere on the page. Review combat changes before updating. Notes and bonuses stay with the character."));
 
 	const sections = [tgtt, exh, party];
 	mount.append(...sections);

@@ -21,6 +21,9 @@ export const IMPORT_ERRORS = Object.freeze({
 	tooMany: () => ({msg: "Drop one file at a time", sub: "Each Character Sheet export holds one character."}),
 	empty: name => ({msg: `${name} is empty`, sub: null}),
 	control: () => ({msg: "Import cancelled", sub: "Editing control changed. Import the file again in the editing tab."}),
+	pending: () => ({msg: "Import cancelled", sub: "Finish or cancel the open edit, then import the file again."}),
+	stale: () => ({msg: "Import cancelled", sub: "The character changed during review. Import the file again to compare the latest values."}),
+	needsHpChoice: () => ({msg: "Current HP exceeds the new maximum", sub: "Import again and confirm how to handle the extra HP."}),
 	mismatch: name => ({msg: `Couldn't retry for ${name}`, sub: "Choose the original export for this estimate. To use a newer file, import it separately."}),
 });
 
@@ -41,14 +44,16 @@ const pickExport = () => new Promise(resolve => {
  * @param {object} o
  * @param {import("./partytracker-store.js").PartyTrackerStore} o.store
  * @param {{showRow?(id: string): boolean, undo?(): unknown, render?(): void}} [o.table]
- * @param {{show(t: object): unknown}} [o.toasts]
- * @param {(match: {id: string, name: string}) => boolean} [o.confirmNameMatch] Asked before a name-only match replaces a character.
+ * @param {{show(t: object): unknown, dismiss(t: object): void}} [o.toasts]
+ * @param {Function} o.chooseReimport Resolves a name match and combat conflicts together, or null to cancel.
+ * @param {Function} [o.hasPendingInput] Do not displace an uncommitted edit with a dialog or row focus.
  * @param {(json: object) => Promise<object|null>} [o.pDerive] Reads the Character Sheet's own totals for an export.
  * @param {Function} [o.getEditToken] A different token after a wait means this import is stale.
  */
-export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false, pDerive = pDeriveSheetValues, getEditToken = () => store.canEdit ? store : null}) {
+export function createImporter ({store, table = null, toasts = null, chooseReimport, hasPendingInput = () => false, pDerive = pDeriveSheetValues, getEditToken = () => store.canEdit ? store : null}) {
 	const inputs = new Map();
 	const pending = new Map();
+	let undoToast = null;
 	const isCurrent = token => token && !token.aborted && token === getEditToken();
 	const clear = () => {
 		inputs.clear();
@@ -66,19 +71,33 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 		return {status: "error", reason: kind};
 	};
 
-	const importJson = (json, fileName = "That file", {derived = null, token = getEditToken(), retryId = null} = {}) => {
+	const importJson = async (json, fileName = "That file", {derived = null, token = getEditToken(), retryId = null} = {}) => {
 		if (!isCurrent(token)) return fail("control");
 		let res;
-		try {
-			if (retryId) res = store.retryCalculation(retryId, json, {derived});
-			else {
-				const match = store.findImportMatch(json, {derived});
-				const replaceNameMatch = match?.matchedBy === "name" ? !!confirmNameMatch(match) : false;
-				if (!isCurrent(token)) return fail("control");
-				res = store.importCharacterSheet(json, {replaceNameMatch, derived});
+		let match;
+		if (retryId) res = store.retryCalculation(retryId, json, {derived});
+		else {
+			if (hasPendingInput()) return fail("pending");
+			try {
+				match = store.findImportMatch(json, {derived});
+			} catch {
+				return fail("notSheet", fileName);
 			}
-		} catch {
-			return fail("notSheet", fileName);
+			let decision;
+			if (match?.matchedBy === "name" || (match?.canUpdate && match.hasConflict)) {
+				decision = await chooseReimport(match, token);
+				if (!isCurrent(token)) return fail("control");
+				if (!decision) return {status: "cancelled"};
+				if (hasPendingInput()) return fail("pending");
+			}
+			res = store.importCharacterSheet(json, {
+				derived,
+				expectedMatch: match,
+				replaceNameMatch: decision?.choice === "keep" || decision?.choice === "replace",
+				replaceCombat: decision?.choice === "replace",
+				reduceHp: decision?.reduceHp,
+			});
+			if (res.status === "stale" || res.status === "needsHpChoice") return fail(res.status);
 		}
 		const member = store.getCharacter(res.id);
 		const name = member?.name || "character";
@@ -93,14 +112,15 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 			toasts?.show({kind: "warn", msg: `Still estimated: ${name}`, sub: "The Character Sheet couldn't calculate these totals. Check your connection or reload and choose the original export."});
 			return res;
 		}
-		const u = res.status === "added" ? null : store.peekUndo();
+		const u = res.status === "added" && !match ? null : store.peekUndo();
 		const verb = retryId ? "Recalculated" : res.status === "added" ? "Added" : "Updated";
-		toasts?.show({
+		if (u && undoToast) toasts.dismiss(undoToast);
+		const toast = toasts?.show({
 			kind: estimated ? "warn" : "ok",
 			msg: `${verb} ${name}${estimated ? " · Estimated" : ""}`,
 			sub: estimated
 				? "Speeds and bonuses may be missing. Retry calculation on the character's row."
-				: retryId ? "Current HP, conditions and DM edits are kept." : u ? "From the Character Sheet. Notes, bonuses and counters are kept." : null,
+				: retryId ? "Current HP, conditions and DM edits are kept." : res.status === "updated" ? "From the Character Sheet. Notes, bonuses and counters are kept." : null,
 			onUndo: u && (() => {
 				if (!isCurrent(token)) return;
 				const top = store.peekUndo();
@@ -109,6 +129,7 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 				else store.undo();
 			}),
 		});
+		if (u) undoToast = toast;
 		if (!retryId) table?.showRow?.(res.id);
 		return {status: res.status, id: res.id};
 	};
@@ -129,6 +150,7 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 		let json;
 		try {
 			const text = await readText(file);
+			if (!isCurrent(token)) return fail("control");
 			if (!text.trim()) return fail("empty", name);
 			json = JSON.parse(text);
 		} catch {
@@ -183,7 +205,7 @@ export function installDropZone ({root, onFile, toasts = null, isBlocked = () =>
 	overlay.className = "pt-drop";
 	overlay.hidden = true;
 	overlay.setAttribute("aria-hidden", "true");
-	overlay.innerHTML = `<div class="pt-drop__card"><b>Drop a Character Sheet export</b><span>New characters are added; a sheet already at the table is updated.</span></div>`;
+	overlay.innerHTML = `<div class="pt-drop__card"><b>Drop a Character Sheet export</b><span>Review combat changes before updating a character.</span></div>`;
 	root.append(overlay);
 
 	let depth = 0;

@@ -450,17 +450,32 @@ export class PartyTrackerStore {
 
 	/* ---------- Character Sheet import ---------- */
 
-	/**
-	 * Which party member a Character Sheet export would replace, without changing anything — so the page
-	 * can ask before a name-only match. Throws on an invalid export.
-	 * @param {object} csData The export.
-	 * @param {{derived?: object|null}} [opts] As for `importCharacterSheet`.
-	 * @returns {{id: string, name: string, matchedBy: "characterSheetId"|"name"}|null}
-	 */
+	/** A detached comparison. Pass it back as `expectedMatch` after the DM has made a choice. */
 	findImportMatch (csData, {derived = null} = {}) {
-		const incoming = this._mapImport(csData, derived);
+		return this._getImportMatch(this._mapImport(csData, derived));
+	}
+
+	_getImportMatch (incoming) {
 		const m = PartyTrackerImporter.findReimportMatch(this._characters, incoming);
-		return m ? {id: this._characters[m.index].id, name: this._characters[m.index].name, matchedBy: m.matchedBy} : null;
+		if (!m) return null;
+		const prev = this._characters[m.index];
+		const combat = ({hp, exhaustionLevel, conditions}) => clone({hp, exhaustionLevel, conditions});
+		const live = combat(prev);
+		const file = combat(incoming);
+		return {
+			id: prev.id,
+			name: prev.name,
+			player: prev.player,
+			characterSheetId: prev.characterSheetId,
+			matchedBy: m.matchedBy,
+			fileName: incoming.name,
+			fileSheetId: incoming.characterSheetId,
+			isEstimate: incoming.importStatus === "estimated",
+			canUpdate: incoming.importStatus === "calculated" || prev.importStatus === "estimated",
+			live,
+			file,
+			hasConflict: JSON.stringify(live) !== JSON.stringify(file) || live.hp.current > file.hp.max,
+		};
 	}
 
 	/**
@@ -470,20 +485,24 @@ export class PartyTrackerStore {
 	 * An estimate never replaces a calculated or unclassified member, including a pre-provenance import.
 	 * An update is undoable. Throws on an invalid export.
 	 * @param {object} csData The export.
-	 * @param {{replaceNameMatch?: boolean, derived?: object|null}} [opts] `derived` = the Character Sheet's own
+	 * @param {{replaceNameMatch?: boolean, replaceCombat?: boolean, reduceHp?: boolean, expectedMatch?: object|null, derived?: object|null}} [opts] `derived` = the Character Sheet's own
 	 *   totals for this export (`pDeriveSheetValues`); without it the importer estimates them from the export.
-	 * @returns {{id: string, status: "added"|"updated"|"kept", matchedBy: "characterSheetId"|"name"|null}}
+	 * @returns {{id?: string, status: "added"|"updated"|"kept"|"stale"|"needsHpChoice", matchedBy?: "characterSheetId"|"name"|null}}
 	 */
-	importCharacterSheet (csData, {replaceNameMatch = false, derived = null} = {}) {
+	importCharacterSheet (csData, {replaceNameMatch = false, replaceCombat = false, reduceHp = false, expectedMatch, derived = null} = {}) {
 		this._assertEditable();
 		const incoming = this._mapImport(csData, derived);
+		const match = this._getImportMatch(incoming);
+		if (expectedMatch !== undefined && JSON.stringify(match) !== JSON.stringify(expectedMatch)) return {status: "stale"};
 		if (!derived) incoming.estimateHash = CryptUtil.md5(JSON.stringify(csData));
-		const m = PartyTrackerImporter.findReimportMatch(this._characters, incoming);
-		if (m && (m.matchedBy === "characterSheetId" || replaceNameMatch)) {
-			const prev = this._characters[m.index];
-			if (!derived && prev.importStatus !== "estimated") return {id: prev.id, status: "kept", matchedBy: m.matchedBy};
-			const merged = this._normalize(PartyTrackerImporter.mergeReimport(prev, incoming));
-			this._characters[m.index] = merged;
+		if (match && (match.matchedBy === "characterSheetId" || replaceNameMatch)) {
+			if (!match.canUpdate) return {id: match.id, status: "kept", matchedBy: match.matchedBy};
+			const index = this._indexOf(match.id);
+			const prev = this._characters[index];
+			const updated = PartyTrackerImporter.mergeReimport(prev, incoming, {replaceCombat, reduceHp});
+			if (!updated) return {status: "needsHpChoice"};
+			const merged = this._normalize(updated);
+			this._characters[index] = merged;
 			this._pushUndo({
 				type: "reimport",
 				label: `Re-import ${merged.name || "character"}`,
@@ -494,10 +513,23 @@ export class PartyTrackerStore {
 				},
 			});
 			this._changed({type: "import", id: merged.id});
-			return {id: merged.id, status: "updated", matchedBy: m.matchedBy};
+			return {id: merged.id, status: "updated", matchedBy: match.matchedBy};
 		}
+		if (match && incoming.hp.current > incoming.hp.max && !reduceHp) return {status: "needsHpChoice"};
+		if (reduceHp || derived?.hpMax > 0) incoming.hp.current = Math.min(incoming.hp.current, incoming.hp.max);
 		const char = this._normalize({...incoming, id: this._uid()});
 		this._characters.push(char);
+		if (match) {
+			this._pushUndo({
+				type: "addImport",
+				label: `Add ${char.name} as new`,
+				id: char.id,
+				revert: () => {
+					const ix = this._indexOf(char.id);
+					if (~ix) this._characters.splice(ix, 1);
+				},
+			});
+		}
 		this._changed({type: "import", id: char.id});
 		return {id: char.id, status: "added", matchedBy: null};
 	}

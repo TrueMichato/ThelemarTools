@@ -842,7 +842,7 @@ describe("Character Sheet import", () => {
 		expect(kira).toMatchObject({
 			id: first.id,
 			name: "Kira Ashvale",
-			hp: {current: 12, max: 45},
+			hp: {current: 30, max: 45},
 			notes: "Owes Bram 5 gp",
 			counters: [{name: "Luck", current: 1, max: 3}],
 			characterSheetId: "cs-1",
@@ -855,6 +855,76 @@ describe("Character Sheet import", () => {
 		expect(store.getCharacter(first.id).name).toBe("Kira");
 	});
 
+	test.each([false, true])("a confirmed import updates the build once and preserves DM fields (replaceCombat: %s)", async replaceCombat => {
+		const {store, roster, storage} = mkStore();
+		await store.pInit();
+		const sheet = csExport();
+		const {id} = store.importCharacterSheet(sheet, {derived: {ac: 13}});
+		store.updateCharacter(id, {
+			hp: {current: 23, max: 40, temp: 5},
+			conditions: [{name: "Poisoned", source: "PHB"}],
+			exhaustionLevel: 2,
+			deathSaves: {success: 1, fail: 2},
+			notes: "Owes Bram 5 gp",
+			player: "P",
+			powerfulBuild: true,
+			journeyActions: 3,
+			counters: [{name: "Luck", current: 1, max: 3}],
+			diseases: [{name: "Fever"}],
+			bonuses: {skills: {survival: 1}, initiative: 2},
+			overrides: {skillBonuses: {stealth: 8}},
+		});
+		await store.pFlush();
+		const live = store.getCharacter(id);
+		const writes = storage.sets;
+		const derived = {hpMax: 46, ac: 18, initiative: 6};
+		const expectedMatch = store.findImportMatch(sheet, {derived});
+		expect(expectedMatch).toMatchObject({id, live: {hp: live.hp}, file: {hp: {current: 30, max: 46}}, hasConflict: true});
+		expect(store.importCharacterSheet(sheet, {expectedMatch, derived, replaceCombat})).toMatchObject({id, status: "updated"});
+		const expected = {
+			...live,
+			ac: 18,
+			sheetBonuses: {...live.sheetBonuses, initiative: 3},
+			hp: {...(replaceCombat ? sheet.hp : live.hp), max: 46},
+			conditions: replaceCombat ? [] : live.conditions,
+			exhaustionLevel: replaceCombat ? 0 : 2,
+		};
+		expect(store.getCharacters()).toEqual([expected]);
+		await store.pFlush();
+		expect(storage.sets).toBe(writes + 1);
+		expect(roster.get().characters).toMatchObject([{id, hp: expected.hp, conditions: expected.conditions, exhaustion: expected.exhaustionLevel}]);
+		expect(store.undo()).toMatchObject({id, type: "reimport"});
+		expect(store.canUndo()).toBe(false);
+		expect(store.getCharacters()).toEqual([live]);
+		await store.pFlush();
+		expect(roster.get().characters).toMatchObject([{id, hp: live.hp, conditions: live.conditions, exhaustion: 2}]);
+	});
+
+	test("neither current HP nor the file's HP is silently capped at a lower derived max", async () => {
+		const {store, storage} = mkStore();
+		await store.pInit();
+		const sheet = csExport();
+		const {id} = store.importCharacterSheet(sheet);
+		store.updateCharacter(id, {hp: {current: 23, max: 40, temp: 4}});
+		await store.pFlush();
+		const before = store.getCharacter(id);
+		const writes = storage.sets;
+		const derived = {hpMax: 20};
+		const expectedMatch = store.findImportMatch(sheet, {derived});
+		expect(expectedMatch.file.hp).toEqual({current: 30, max: 20, temp: 0});
+		for (const replaceCombat of [false, true]) {
+			expect(store.importCharacterSheet(sheet, {derived, expectedMatch, replaceCombat}).status).toBe("needsHpChoice");
+		}
+		await store.pFlush();
+		expect(store.getCharacter(id)).toEqual(before);
+		expect(store.canUndo()).toBe(false);
+		expect(storage.sets).toBe(writes);
+		expect(store.importCharacterSheet(sheet, {derived, expectedMatch, reduceHp: true}).status).toBe("updated");
+		expect(store.getCharacter(id).hp).toEqual({current: 20, max: 20, temp: 4});
+		store.undo();
+		expect(store.getCharacter(id)).toEqual(before);
+	});
+
 	test("a different sheet with the same name is a new character unless a name match is confirmed", async () => {
 		const {store} = mkStore();
 		await store.pInit();
@@ -862,6 +932,8 @@ describe("Character Sheet import", () => {
 		expect(store.findImportMatch(csExport({id: "cs-2"}))).toMatchObject({matchedBy: "name", name: "Kira"});
 		expect(store.importCharacterSheet(csExport({id: "cs-2"})).status).toBe("added");
 		expect(store.getCharacters()).toHaveLength(2);
+		store.undo();
+		expect(store.getCharacters()).toMatchObject([{characterSheetId: null}]);
 
 		const {store: s2} = mkStore();
 		await s2.pInit();

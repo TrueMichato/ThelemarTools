@@ -50,14 +50,14 @@ const mkStore = async () => {
 	return store;
 };
 
-const mkImport = async ({confirmNameMatch, pDerive = async () => null, getEditToken} = {}) => {
+const mkImport = async ({chooseReimport = jest.fn(async () => ({choice: "keep"})), pDerive = async () => null, getEditToken} = {}) => {
 	document.body.innerHTML = `<div id="pt-root"><div id="pt-toasts"></div></div>`;
 	const store = await mkStore();
 	const toasts = createToasts({mount: document.getElementById("pt-toasts")});
 	const table = {showRow: jest.fn(), undo: jest.fn(() => store.undo())};
-	const importer = createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken});
+	const importer = createImporter({store, table, toasts, chooseReimport, pDerive, getEditToken});
 	const toastText = () => [...document.querySelectorAll("#pt-toasts .toast")].map(t => t.textContent);
-	return {store, toasts, table, importer, toastText};
+	return {store, toasts, table, importer, toastText, chooseReimport};
 };
 
 afterEach(() => { document.body.innerHTML = ""; });
@@ -65,7 +65,7 @@ afterEach(() => { document.body.innerHTML = ""; });
 describe("Character Sheet import", () => {
 	test("a failed retry keeps the estimate, a successful retry discards it, and Undo requires the file again", async () => {
 		const pDerive = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ac: 17});
-		const {importer, store, toastText} = await mkImport({pDerive});
+		const {importer, store, toastText, chooseReimport} = await mkImport({pDerive});
 		const {id} = await importer.importFile(fakeFile("kira.json", JSON.stringify(csExport())));
 		const before = store.getCharacter(id);
 		expect(before.importStatus).toBe("estimated");
@@ -74,6 +74,7 @@ describe("Character Sheet import", () => {
 		expect(store.getCharacter(id)).toEqual(before);
 		expect(store.canUndo()).toBe(false);
 		expect(await importer.retryCalculation(id)).toEqual({status: "calculated", id});
+		expect(chooseReimport).not.toHaveBeenCalled();
 		expect(store.getCharacter(id)).toMatchObject({importStatus: "calculated", ac: 17, estimateHash: null});
 		store.undo();
 		expect(store.getCharacter(id)).toEqual(before);
@@ -156,17 +157,77 @@ describe("Character Sheet import", () => {
 		expect(store.getCharacter(id).hp.max).toBe(45);
 	});
 
-	test("a name-only match asks first: declined adds a second character, accepted updates", async () => {
-		const confirm = jest.fn(() => false);
-		const {store, importer} = await mkImport({confirmNameMatch: confirm});
-		await importer.importFile(fakeFile("a.json", JSON.stringify(csExport({id: undefined}))));
-		expect((await importer.importFile(fakeFile("b.json", JSON.stringify(csExport({id: "cs-2"}))))).status).toBe("added");
-		expect(confirm).toHaveBeenCalledTimes(1);
-		expect(store.getCharacters()).toHaveLength(2);
+	test("by name, Cancel, Add as new and an explicit link are different choices even without combat changes", async () => {
+		const chooseReimport = jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({choice: "add"}).mockResolvedValueOnce({choice: "keep"});
+		const {store, importer} = await mkImport({chooseReimport});
+		const {id} = await importer.importJson(csExport({id: undefined}));
+		const before = store.getCharacter(id);
+		expect(await importer.importJson(csExport())).toEqual({status: "cancelled"});
+		expect(store.getCharacters()).toEqual([before]);
+		expect(store.canUndo()).toBe(false);
+		expect((await importer.importJson(csExport())).status).toBe("added");
+		expect(store.getCharacters()).toMatchObject([before, {characterSheetId: "cs-1"}]);
+		store.undo();
+		expect(await importer.importJson(csExport())).toEqual({id, status: "updated"});
+		expect(store.getCharacters()).toMatchObject([{id, characterSheetId: "cs-1"}]);
+		expect(chooseReimport).toHaveBeenCalledTimes(3);
+	});
 
-		confirm.mockReturnValue(true);
-		store.removeCharacter(store.getCharacters()[1].id);
-		expect((await importer.importFile(fakeFile("b.json", JSON.stringify(csExport({id: "cs-2"}))))).status).toBe("updated");
+	test.each([
+		["maximum HP", {hp: {current: 30, max: 44, temp: 0}}],
+		["temporary HP", {hp: {current: 30, max: 40, temp: 2}}],
+		["exhaustion", {exhaustionLevel: 2}],
+		["conditions", {conditions: [{name: "Poisoned", source: "PHB"}]}],
+	])("a difference in %s alone needs a decision; cancelling leaves the live state and Undo intact", async (_, patch) => {
+		const chooseReimport = jest.fn(async () => null);
+		const {store, importer, table} = await mkImport({chooseReimport});
+		const {id} = store.importCharacterSheet(csExport());
+		store.updateCharacter(id, patch);
+		const before = store.getSaveableState();
+		const change = jest.fn();
+		store.addChangeListener(change);
+		expect(await importer.importJson(csExport())).toEqual({status: "cancelled"});
+		expect(chooseReimport).toHaveBeenCalledTimes(1);
+		expect(store.getSaveableState()).toEqual(before);
+		expect(store.canUndo()).toBe(false);
+		expect(change).not.toHaveBeenCalled();
+		expect(table.showRow).not.toHaveBeenCalled();
+	});
+
+	test.each(["combat", "member", "grant"])("a stale decision cannot replace a changed %s", async kind => {
+		let grant = new AbortController();
+		const choice = Promise.withResolvers();
+		const chooseReimport = jest.fn(() => choice.promise);
+		const {store, importer} = await mkImport({chooseReimport, getEditToken: () => grant.signal});
+		const {id} = store.importCharacterSheet(csExport());
+		store.addCondition(id, "Poisoned");
+		const result = importer.importJson(csExport());
+		expect(chooseReimport).toHaveBeenCalledWith(expect.objectContaining({id}), grant.signal);
+		if (kind === "combat") store.applyDamage(id, 7);
+		if (kind === "member") {
+			store.removeCharacter(id);
+			store.importCharacterSheet(csExport({conditions: ["Poisoned"]}));
+		}
+		if (kind === "grant") {
+			grant.abort();
+			grant = new AbortController();
+		}
+		const before = store.getSaveableState();
+		const undo = store.peekUndo();
+		choice.resolve({choice: "replace"});
+		expect(await result).toEqual({status: "error", reason: kind === "grant" ? "control" : "stale"});
+		expect(store.getSaveableState()).toEqual(before);
+		expect(store.peekUndo()).toEqual(undo);
+	});
+
+	test("an unchanged combat snapshot updates directly; a failed calculation keeps the better member without prompting", async () => {
+		const {store, importer, chooseReimport} = await mkImport();
+		const {id} = store.importCharacterSheet(csExport());
+		expect(await importer.importJson(csExport(), "kira.json", {derived: {ac: 18}})).toEqual({id, status: "updated"});
+		store.applyDamage(id, 7);
+		expect(await importer.importJson(csExport())).toMatchObject({id, status: "kept"});
+		expect(store.getCharacter(id)).toMatchObject({ac: 18, hp: {current: 23}});
+		expect(chooseReimport).not.toHaveBeenCalled();
 	});
 
 	test.each([
@@ -254,12 +315,12 @@ describe("drag-and-drop zone", () => {
 });
 
 describe("Settings rules sections", () => {
-	const mkSettings = async () => {
+	const mkSettings = async (getEditToken) => {
 		document.body.innerHTML = `<div id="pt-settings-body"></div>`;
 		const store = await mkStore();
 		const onImportFile = jest.fn();
 		const body = document.getElementById("pt-settings-body");
-		const settings = mountSettings({store, mount: body, onImportFile});
+		const settings = mountSettings({store, mount: body, onImportFile, getEditToken});
 		const q = sel => body.querySelector(sel);
 		return {store, settings, body, q, onImportFile};
 	};
@@ -318,18 +379,21 @@ describe("Settings rules sections", () => {
 		expect([...body.querySelectorAll("*")]).toEqual(nodes);
 	});
 
-	test("the import button opens the file picker and passes the chosen file on", async () => {
-		const {q, onImportFile} = await mkSettings();
+	test("the picker passes the original grant even if editing was lost and regained during selection", async () => {
+		const original = new AbortController();
+		let token = original.signal;
+		const {q, onImportFile} = await mkSettings(() => token);
 		const input = q("#pt-set-import-file");
 		const clicked = jest.fn();
 		input.addEventListener("click", clicked);
 		q(`[data-setting="import-file"]`).click();
 		expect(clicked).toHaveBeenCalled();
-
+		original.abort();
+		token = new AbortController().signal;
 		const f = fakeFile("kira.json", "{}");
 		Object.defineProperty(input, "files", {value: [f], configurable: true});
 		input.dispatchEvent(new Event("change"));
-		expect(onImportFile).toHaveBeenCalledWith(f);
+		expect(onImportFile).toHaveBeenCalledWith(f, original.signal);
 	});
 
 	test("destroy removes the sections and stops listening", async () => {

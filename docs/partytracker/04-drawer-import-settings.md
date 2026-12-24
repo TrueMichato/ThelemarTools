@@ -40,7 +40,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ## Character Sheet import (`partytracker-view-import.js`)
 
-`createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken})` handles `importFile`, `importJson` and `retryCalculation`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub. The page captures the editing token before reading a file or asking for a retry file. If control changes during selection, reading, derivation or confirmation, that operation cannot commit, even if the tab has since regained control.
+`createImporter({store, table, toasts, chooseReimport, hasPendingInput, pDerive, getEditToken})` handles `importFile`, `importJson` and `retryCalculation`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub. The page captures the editing token when opening either file picker or receiving a drop. If control changes during selection, reading, derivation or confirmation, that operation cannot commit, even if the tab has since regained control.
 
 Imports can come from:
 
@@ -52,11 +52,22 @@ The import goes through these steps:
 
 1. **Read and parse.** Files over 20 MB, empty files, non-JSON and non-Character-Sheet JSON each get a plain-language error toast (`IMPORT_ERRORS`), never a stack trace.
 2. **Ask the Character Sheet.** `pDeriveSheetValues(json)` lazily imports `js/charactersheet/charactersheet-state.js`, loads a copy of the export into a detached `CharacterSheetState` (exhaustion and conditions cleared, since the Party Tracker tracks those itself) and reads the sheet's own totals: AC, max HP, the five speeds, abilities, initiative, skills, saves and passives. If the module or export fails to load or a total is missing, it logs a warning and returns `null` for the static estimate below.
-3. **Match.** `store.findImportMatch(json)` looks for the same sheet:
-   - by `characterSheetId` first;
-   - else by name, in which case the page asks with `confirm()` (OK replaces; Cancel adds as new).
-4. **Import.** `store.importCharacterSheet(json, {replaceNameMatch, derived})` adds a character or updates a match in place with Undo. An estimate **cannot replace a calculated or unclassified character**, even on a confirmed name match. The store returns `kept` without editing, saving or adding an undo entry.
-5. **Show.** An addition or update flashes and focuses the row. Estimates get a warning rather than the usual success toast, and stay marked **Estimated** on the row and in the drawer.
+3. **Match.** `store.findImportMatch(json, {derived})` checks `characterSheetId` first. Two different sheet IDs never match. If either ID is missing, a case-insensitive name match is only a suggestion.
+4. **Review.** A name match or conflicting combat values open [the comparison](#review-a-re-import). An exact ID with matching combat values updates without a prompt. An estimate **cannot replace a calculated or unclassified character**. A blocked update returns `kept` without editing, saving or adding an undo entry.
+5. **Import.** `store.importCharacterSheet(json, {expectedMatch, replaceNameMatch, replaceCombat, reduceHp, derived})` matches again before writing. If the member, link or combat values no longer match the preview, nothing is imported; select the file again. A successful import closes Settings and focuses the row, or refreshes the open drawer for that character. Estimates get a warning and stay marked **Estimated** on the row and in the drawer.
+
+### Review a re-import
+
+The comparison (`partytracker-view-reimport.js`) shows **Party now** and **File** side by side: current, maximum and temporary HP, exhaustion and conditions. The file's max HP is the **calculated build value** when available, not necessarily the number stored in the export.
+
+- **Update build, keep current combat** is recommended and selected for a matching sheet ID. It refreshes the build, including max HP, without healing, removing conditions or changing temporary HP or exhaustion.
+- **Replace from file** also takes current and temporary HP, exhaustion and conditions from the file.
+- **Add as new** is the default for a name-only match. It leaves the existing row untouched. Choosing an update instead links the file's ID to the existing row, or retains its existing link if the file has no ID.
+- **Cancel** or **Esc** returns to the previous control without adding, updating, saving or changing Undo. Arrow keys switch choices; Enter submits. Finish any uncommitted edit before importing. While the dialog is open it blocks further drops, page shortcuts and editing takeover.
+
+If the chosen current HP exceeds the new maximum, the update is disabled until you explicitly confirm the displayed reduction or choose a different source that fits. Switching choices clears that confirmation. Both updates keep the roster ID, player, notes, counters, DM bonuses, overrides, death saves, diseases, Powerful Build and journey actions. Each confirmed change has **one Undo**.
+
+For example, if Kira is **23/40 HP, Poisoned** and an older file says **30/40 HP, no conditions**, the recommended update keeps her at 23/40 and Poisoned. Replacing from the file gives her 30/40 and clears Poisoned. Undo restores 23/40 and Poisoned.
 
 The mapping itself is `PartyTrackerImporter.mapCharacterSheetData` (`js/dmscreen/partytracker/dmscreen-partytracker-import.js`). It keeps the sheet's `characterSheetId`, which is what makes a re-import update in place.
 
@@ -67,7 +78,7 @@ The mapping itself is `PartyTrackerImporter.mapCharacterSheetData` (`js/dmscreen
 
 Skill proficiency keys are normalised from the sheet's spelling (`sleightofhand`, `animal handling`, …) to the Party Tracker's camelCase keys; unknown keys (custom lore skills) are dropped.
 
-`sheetBonuses` is separate from the DM's own `bonuses` (the drawer's Adjustments), so the two never overwrite each other. Overrides still win over both. On **re-import**, `sheetBonuses` is replaced with the new sheet values and the DM's `bonuses` are kept. One migration: a character imported before `sheetBonuses` existed had its sheet initiative stored in `bonuses.initiative`; when such a character is re-imported with a nonzero sheet initiative, that old `bonuses.initiative` is dropped so it isn't counted twice.
+`sheetBonuses` is separate from the DM's own `bonuses` (the drawer's Adjustments), so the two never overwrite each other. Overrides still win over both. On **re-import**, `sheetBonuses` is replaced with the new sheet values and the DM's `bonuses` are kept. One migration: a linked character imported before `sheetBonuses` existed had its sheet initiative stored in `bonuses.initiative`; when such a character is re-imported with a nonzero sheet initiative, that old `bonuses.initiative` is dropped so it isn't counted twice. Linking a manual character by name does not remove the DM's initiative bonus.
 
 **Limits.** The sheet values are frozen at import: changing a Party Tracker setting later (the Linguistics bonus, a proficiency-bonus override) moves the totals without asking the sheet again. Active states saved in the export (Rage, Mage Armor, …) count as the sheet showed them. Re-import to refresh.
 
@@ -77,7 +88,7 @@ Choose **Estimated · Retry calculation** under the character's name. Speeds and
 
 Keep the **original JSON export**. Only the editing tab holds it in memory, and only while needed for an estimate. After reload, handoff or undoing a successful retry, select that file again. The save contains a checksum, not the export. A different snapshot, even with the same sheet id, won't work as a retry.
 
-Retry updates the sheet bonuses and only those AC, max HP, ability and speed values that still match the estimate. It never lowers max HP below current HP. Current and temporary HP, conditions, exhaustion, death saves, ids, notes, DM adjustments, overrides, counters and all other table edits stay in place. **Undo** restores the estimate. A normal re-import of a different snapshot is separate and can replace combat data.
+Retry goes straight to `store.retryCalculation` without a combat preview. It updates the sheet bonuses and only those AC, max HP, ability and speed values that still match the estimate. It never lowers max HP below current HP. Current and temporary HP, conditions, exhaustion, death saves, ids, notes, DM adjustments, overrides, counters and all other table edits stay in place. **Undo** restores the estimate.
 
 ### Drop zone and the capture-phase gotcha
 
