@@ -45,7 +45,7 @@ import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 
-const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
+const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, CollectionUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
 
 /**
  * Character Sheet - Main Controller
@@ -139,15 +139,11 @@ class CharacterSheetPage {
 		this._psionicsData = [];
 		this._combatMethodsData = [];
 		this._itemUpgradesData = [];
-		// `data/crafting.json` is ~2.5 MB, so it is fetched on first use rather than at load.
-		// See `pGetCraftingCatalog()`.
+		// Keep the generated projection separate from brew additions for the first-use comparison.
+		this._siteItemMaterials = null;
 		this._pCraftingCatalog = null;
 		this._craftingMaterialsBrewData = [];
-		// Homebrew-only brew catalogs (no site data file). `_pLoadData` also resets
-		// these before `_mergeBrewData` runs, but initialize them here too so the
-		// spreads in `_mergeBrewData` can never hit an undefined value (guards
-		// against `X is not iterable` if the merge is ever reached before the
-		// `_pLoadData` reset block).
+		// Initialize before any prerelease or brew merges.
 		this._itemMaterialsData = [];
 		this._brewMonstersData = [];
 		this._draconicResonancesData = [];
@@ -367,7 +363,12 @@ class CharacterSheetPage {
 			DataUtil.loadJSON("data/languages.json"),
 			DataUtil.combatmethod.loadJSON().catch(() => ({combatMethod: []})),
 			DataUtil.itemUpgrade.loadJSON().catch(() => ({itemUpgrade: []})),
-			DataUtil.itemMaterial.loadJSON().catch(() => ({itemMaterial: []})),
+			this._pLoadCraftingData({isMaterialsOnly: true}).catch(err => {
+				// eslint-disable-next-line no-console
+				console.warn("[CharSheet] Failed to load item materials and resonances:", err);
+				JqueryUtil.doToast({type: "warning", isAutoHide: false, content: "Could not load the item materials and resonances file. Equipment effects may be missing. Reload to retry."});
+				return null;
+			}),
 			// Load homebrew/prerelease data (for non-item entities)
 			PrereleaseUtil.pGetBrewProcessed(),
 			BrewUtil2.pGetBrewProcessed(),
@@ -397,10 +398,11 @@ class CharacterSheetPage {
 		this._combatMethodsData = (combatMethods.combatMethod || []).map(m => ({...m, _entityType: "combatMethod"}));
 		this._state.setCombatMethodCatalog(this._combatMethodsData);
 		this._itemUpgradesData = (itemUpgrades.itemUpgrade || []).map(u => ({...u, _entityType: "itemUpgrade"}));
-		this._itemMaterialsData = (itemMaterials.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
+		this._siteItemMaterials = itemMaterials;
+		this._itemMaterialsData = (itemMaterials?.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
 		// Feature-granted companion stat blocks are homebrew-only too.
 		this._brewMonstersData = [];
-		this._draconicResonancesData = (itemMaterials.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
+		this._draconicResonancesData = (itemMaterials?.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
 		// Divine Favor gods are homebrew-only (no site data file); the catalog starts
 		// empty and is populated from brew in _mergeBrewData.
 		this._divineFavorData = [];
@@ -24182,12 +24184,27 @@ class CharacterSheetPage {
 	getDraconicResonances () { return this._draconicResonancesData; }
 	getMaterialsModule () { return this._materials; }
 
+	async _pLoadCraftingData ({isMaterialsOnly = false} = {}) {
+		const path = isMaterialsOnly ? "data/generated/gendata-item-materials.json" : "data/crafting.json";
+		const url = `${Renderer.get().baseUrl}${path}`;
+		// Keep loadJSON's entity metadata, but let the sheet report failures without a deferred global throw.
+		const data = await DataUtil.loadRawJSON(url, {isSilent: true});
+		const shared = ["itemMaterial", "draconicResonance"];
+		for (const prop of isMaterialsOnly ? shared : [...shared, "craftingMaterial", "craftingRecipe", "craftingRule"]) {
+			const entries = data?.[prop];
+			if (!Array.isArray(entries) || !entries.length || entries.some(it => !it?.name || !it.source)) throw new Error(`Missing or invalid ${prop} in ${path}`);
+		}
+		await DataUtil.pDoMetaMerge(url, data);
+		if (!isMaterialsOnly && this._siteItemMaterials && shared.some(prop => !CollectionUtil.deepEquals(data[prop], this._siteItemMaterials[prop]))) {
+			throw new Error("Crafting data and item materials are from different versions. Reload the sheet to retry.");
+		}
+		return data;
+	}
+
 	/**
 	 * Fetch the crafting catalog (materials, craftables, rules) on first use.
 	 *
-	 * `data/crafting.json` is ~2.5 MB — an order of magnitude larger than anything else the sheet
-	 * loads — and most characters never harvest or craft, so it stays out of the initial
-	 * `Promise.all` and is fetched when a crafting surface first asks for it. The promise is
+	 * Startup only needs the generated item materials and resonances. The full catalog promise is
 	 * cached, so concurrent callers share one request and a failed load is not retried in a loop.
 	 *
 	 * Indexes are built once, here, and handed to the state so every crafting surface reads the
@@ -24200,12 +24217,12 @@ class CharacterSheetPage {
 
 		this._pCraftingCatalog = (async () => {
 			try {
-				const json = await DataUtil.loadJSON(`${Renderer.get().baseUrl}data/crafting.json`);
+				const json = await this._pLoadCraftingData();
 				this._state.setCraftingCatalog(this.constructor._getCraftingCatalogWithBrew(json, this._craftingMaterialsBrewData));
 				this._installCraftingResultItems(this._state.getCraftingCatalog());
 				return this._state.getCraftingCatalog();
 			} catch (e) {
-				// Non-fatal: the crafting surfaces show an empty state rather than breaking the sheet
+				// The crafting surfaces notify the player; the rest of the sheet remains usable.
 				// eslint-disable-next-line no-console
 				console.warn("[CharSheet] Failed to load the crafting catalog:", e);
 				return null;
