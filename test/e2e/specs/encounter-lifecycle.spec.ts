@@ -71,8 +71,9 @@ test("edited grouped monsters keep independent combat state through rolls, turns
 	if (!await page.locator("#ew-setup").evaluate(element => (element as HTMLDetailsElement).open)) {
 		await page.locator("#ew-setup > summary").click();
 	}
-	await page.locator("#ew-handoff-queue").click();
-	await expect(page.locator("#ew-handoff-status")).toContainText("Queued 2 monsters");
+	await expect(page.locator("#ew-setup")).toContainText("Later edits stay separate");
+	await page.getByRole("button", {name: "Queue 2 selected combatants"}).click();
+	await expect(page.locator("#ew-handoff-status")).toContainText("Queued 2 combatants");
 
 	const handoff = await page.evaluate(async () => {
 		const {EncounterWorkspaceHandoffStore} = await import("/js/encounterworkspace/encounterworkspace-handoff.js");

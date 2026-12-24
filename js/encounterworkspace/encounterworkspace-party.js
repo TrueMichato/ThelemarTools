@@ -201,11 +201,11 @@ function getRosterLevel (rosterCharacter) {
 }
 
 /**
- * Encounter stats (the shape `withEncounterPartyMembers` takes) from one roster character. The roster's numbers are
- * the Party Tracker's own, so nothing is estimated; a field the roster lacks falls back to `ENCOUNTER_PARTY_DEFAULTS`
+ * Encounter stats (the shape `withEncounterPartyMembers` takes) from one roster character. Only an explicit
+ * estimate is flagged; older rosters don't establish accuracy. A missing field falls back to `ENCOUNTER_PARTY_DEFAULTS`
  * (temp HP: 0) and is listed in `missing`. A roster without `initiativeBonus` (written before it was added) uses the
  * Dex modifier.
- * Returns {characterId, name, level, classLine, ac, hpMax, hpCurrent, hpTemp, speed, initBonus, passive, missing}.
+ * Returns {characterId, name, level, classLine, ac, hpMax, hpCurrent, hpTemp, speed, initBonus, passive, isEstimated, missing}.
  */
 export function getEncounterPartyStatsFromRoster (rosterCharacter) {
 	const rc = rosterCharacter && typeof rosterCharacter === "object" ? rosterCharacter : {};
@@ -228,6 +228,7 @@ export function getEncounterPartyStatsFromRoster (rosterCharacter) {
 		speed: Math.max(0, pick("speed", rc.speed?.walk)),
 		initBonus: pick("initBonus", isNum(rc.initiativeBonus) ? rc.initiativeBonus : rc.abilityMods?.dex),
 		passive: pick("passive", rc.passives?.perception),
+		isEstimated: rc.importStatus === "estimated",
 		missing,
 	};
 }

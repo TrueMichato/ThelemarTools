@@ -279,7 +279,7 @@ test.describe("Encounter cockpit handoffs (?ew=2)", () => {
 		expect(errors).toEqual([]);
 	});
 
-	test("Send to DM Screen queues the live encounter and the initiative tracker imports it once", async ({page}) => {
+	test("Send to DM Screen previews a separate initiative snapshot and the tracker imports it once", async ({page}) => {
 		test.setTimeout(150_000);
 		const errors = trackConsoleErrors(page);
 		await writeCockpitSave(page);
@@ -293,6 +293,18 @@ test.describe("Encounter cockpit handoffs (?ew=2)", () => {
 		await expect(row(page, "ew-3").locator(".ewc-row__hp")).toHaveAttribute("aria-label", /^5 of 7 hit points/);
 		const live = await cockpitState(page);
 
+		const menu = page.locator('[data-ewc-act="menu"]');
+		const send = page.getByRole("menuitem", {name: /Send to DM Screen/});
+		await row(page, "ew-3").locator(".ewc-row__chk input").check();
+		await menu.click();
+		await expect(send).toContainText("1 selected combatant");
+		await expect(send).toContainText("initiative snapshot");
+		await expect(send).toContainText("Shared turns, notes and roll effects stay here");
+		await expect(send).toContainText("Later edits stay separate");
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeFocused();
+		await row(page, "ew-3").locator(".ewc-row__chk input").uncheck();
+
 		// The elite template split Zombie #2 from its shared-turn group, so it has no initiative yet: sending is refused.
 		expect(live.instances.find(it => it.id === "ew-6")!.initiative).toBeNull();
 		await openMenuItem(page, "dmscreen");
@@ -302,9 +314,18 @@ test.describe("Encounter cockpit handoffs (?ew=2)", () => {
 		await row(page, "ew-6").locator(".ewc-row__initin").press("Enter");
 		await expect(row(page, "ew-6").locator(".ewc-row__init")).toHaveText("8");
 
-		await openMenuItem(page, "dmscreen");
-		const queued = toasts(page).locator(".ewc-toast").filter({hasText: "Queued 6 creatures for the DM Screen."});
-		await expect(queued).toBeVisible();
+		await page.setViewportSize({width: 390, height: 844});
+		await expect(menu).toBeInViewport({ratio: 1});
+		await menu.click();
+		await expect(send).toContainText("6 combatants still fighting");
+		await send.focus();
+		await expect(send).toBeInViewport({ratio: 1});
+		await send.click({trial: true});
+		await page.keyboard.press("Enter");
+		const queued = toasts(page).locator(".ewc-toast").filter({hasText: "Queued an initiative snapshot of 6 combatants."});
+		await expect(queued).toContainText("Later edits stay separate");
+		await expect(queued.getByRole("button", {name: "Open DM Screen"})).toBeInViewport();
+		await page.setViewportSize({width: 1280, height: 900});
 		await queued.getByRole("button", {name: "Open DM Screen"}).click();
 		await expect(page).toHaveURL(/dmscreen\.html$/, {timeout: TIMEOUT});
 
@@ -312,10 +333,12 @@ test.describe("Encounter cockpit handoffs (?ew=2)", () => {
 		await page.locator(".panel-addmenu-tab-head", {hasText: "Special"}).click();
 		await page.locator(".ve-ui-modal__row").filter({has: page.locator("span", {hasText: /^Initiative Tracker$/})}).getByRole("button", {name: "Add"}).click();
 		const handoff = page.locator('section[aria-label="Encounter Workspace handoff"]');
-		await expect(handoff.locator(".dm-init__handoff-summary")).toContainText("Encounter Workspace: Crypt ambush · 6 monsters", {timeout: TIMEOUT});
+		await expect(handoff.locator(".dm-init__handoff-summary")).toContainText("Encounter Workspace: Crypt ambush · 6 combatants", {timeout: TIMEOUT});
+		await expect(handoff.locator(".dm-init__handoff-summary")).toContainText("Later edits stay separate");
 		await handoff.getByRole("button", {name: "Import here"}).click();
+		await expect(page.getByText(/Add 6 combatants as separate rows/)).toBeVisible();
 		await page.getByRole("button", {name: /Import Here$/}).click();
-		await expect(handoff.locator(".dm-init__handoff-status")).toContainText("Imported 6 monsters into this panel.", {timeout: TIMEOUT});
+		await expect(handoff.locator(".dm-init__handoff-status")).toContainText("Imported 6 combatants into this panel.", {timeout: TIMEOUT});
 		await expect(handoff.getByRole("button", {name: "Import here"})).toBeDisabled();
 
 		const rows = page.locator(".dm-init__row");

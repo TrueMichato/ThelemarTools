@@ -99,9 +99,10 @@ Ties name every tied character.
 
 ### Linking
 
+- **Continue journey.** Press **4** for Travel. With a party, the first item opens [Journey Tracker](../../journeytracker.html) in a new tab. The count includes everyone in Party Tracker, not just those setting the pace. **Live in this browser** means Journey reads the shared roster, not a copy in the link. It does not mean every rule or inventory item transfers. While saving or sharing, or if either fails, the count is labelled **here**: Journey can still see the last shared roster or its manual party. Check the save status and retry in the editing tab before relying on a change.
 - **Person chips.** Hovering or focusing a person chip highlights that character's table row (`table.highlight(id)`, which dims the others). Clicking scrolls to the row, flashes it and focuses it (`table.showRow`).
 - **Gap skills.** Each gap skill under Party coverage is a button. Clicking it sets the check to that skill (`table.pickSkill`), so the next question can be "who has the best odds untrained?". Hovering or focusing one shows the skill hover window.
 
-The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
+The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. Travel also listens for persistence changes so it only calls a saved, successfully shared roster live. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
 
 Initiative has one formula, `getInitiativeBonus` (Dex mod + the imported Character Sheet's extra, `sheetBonuses.initiative`, + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it. The band ranks bonuses; it does not roll initiative or set turn order.
