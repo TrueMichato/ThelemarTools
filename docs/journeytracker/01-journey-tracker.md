@@ -72,19 +72,21 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   cursor: 0,                                                    // active segment index
   pace: "normal", weather: "clear",
   segments: [{
-    name, status: "upcoming"|"active"|"resolved"|"reopened",
+    name, status: "upcoming"|"active"|"resolved",
     cond: null | {pace, weather},                               // frozen when the segment finishes
     history: null | {participants, baseDc, weather, checks, stealth, entries, forage, uncertain?},
     slots: {[pid]: [slot]}, banter: {[pid]: …},
     extra: {[pid]: 1–3},                                         // this step only (＋ Extra action); absent = 0
     stealth: {on, rolls: {[pid]: total}, d20s?: {[pid]: face}},
     risk: null | {d12, rm, total, range, by},
+    riskContext: null | {ranges, manualIds},                     // ranges and adjustments present at roll time
+    riskReview: null | {rm, total, range} | {unknown: true},      // comparison only; never replaces risk
     encounterResolved,
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
   camp: {status, campfire, site, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
-         cookNoFire: {on, reason}, nightAt, risk, encounterResolved},
-  rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"}],
+         cookNoFire: {on, reason}, nightAt, risk, riskContext, riskReview, encounterResolved},
+  rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"|"ruling"}],
   supplies: {autoDeplete: true, items: [
     {id: "rations", name: "Rations", count: 0, unit: "days of food", perPerson: 1},
     {id: "water",   name: "Water",   count: 0, unit: "gallons", perPerson: 1, heatDoubles: true},
@@ -107,15 +109,27 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
 
 **Closing a step records what happened.** For example, two heroes who both pass Morning Stealth earn −2 Risk. A typed 11 stays Moderate (9) and Morning still contributes −2 if a third hero joins or the area DC changes at Midday. Midday uses the new party and DC. Camp remains live until the day ends.
 
-`advance()`, a forward `goTo()` (including steps it skips), `closeReopened()` and day rollover share `_closeSegment(i)`. Dropped steps contribute nothing. Jumping back is not a correction. The segment itself retains the inputs (`slots[pid][slotIndex]`, `stealth.rolls` and any raw dice), `cond`, the original `risk` roll and `encounterResolved`. Its `history` adds:
+`advance()`, a forward `goTo()` (including steps it skips), correction previews and day rollover share `_closeSegment(i)`. Dropped steps contribute nothing. Selecting a past step on the rail only views it; `goTo()` cannot move the live cursor back. The segment itself retains the inputs (`slots[pid][slotIndex]`, `stealth.rolls` and any raw dice), `cond`, the original `risk` roll and `encounterResolved`. Its `history` adds:
 
 - `participantsAt(i)` returns the ordered `{id, label, actions}` identities, including absent job owners. `history.checks[pid][slotIndex]` records the effective `difficulty`, individual `result` and optional tracking `degree`. `baseDc` and the weather label/DC modifier keep corrections independent of later setup changes.
 - `history.stealth` records the tally, denominator, DC, outcome and Risk. `history.entries` contains the step's **deltas**, including the actual manual adjustments and resets. The roll's `risk.rm` is the **cumulative modifier at roll time**, not another entry. A reset after an Intense roll therefore changes the running total without changing that roll.
 - `history.forage` records gains by hero and slot. The earned die and any critical bonus stay with the slot even when another job is removed. Closing again replaces that step's contribution to `forageFound` and `forageLog`, without rolling again for unchanged successes.
 
-Read completed work through `dc()`, `outcome()`, `stealthGroup()`, `jobsAt()` and `segmentEntries()`, not by matching to the live `players` list. `rmBefore()`, `rmThrough()`, `rmNow()` and `daySummary()` use those same results. **Reopen is still an in-place edit**, not a preview: `reopen(i)` enables corrections under the original grading context, and `closeReopened(i)` records the corrected results. Explicitly removing a manual adjustment updates its recorded entry too. Later stored dice are never automatically rerolled.
+Read completed work through `dc()`, `outcome()`, `stealthGroup()`, `jobsAt()` and `segmentEntries()`, not by matching to the live `players` list. `rmBefore()`, `rmThrough()`, `rmNow()` and `daySummary()` use those same results.
 
 **Older v1 saves and DM Screen imports:** `restoreLegacyHistory()` uses only recorded identities, rolls, unconditional effects, ledger evidence and forage. Missing labels fall back to IDs. A raw Party Tracker d20 from an earlier DM Screen step stays raw when its historical bonus is unknown; the current bonus is usable for an open step only. A saved cumulative modifier reconciles the earlier ledger and known changes up to the roll, not later resets. Old saves lack precise timing for manual changes, so the breakdown cannot always be reconstructed. With no checkpoint only known changes count. A labelled **Incomplete history** ledger row carries any unexplained difference (even zero), `history.uncertain` explains the gap, and the Markdown export repeats it. Missing check DCs, Stealth group size and outcomes stay unknown; reopening does not invent them or roll new forage.
+
+### Correcting a finished step
+
+Choose a finished **travel segment or rest stop from today** on the rail, then **Reopen to edit**. Old adjustment and encounter controls lead to the same dialog (`journeytracker-ui-correction.js`). The board and editor use the recorded names, actions, conditions, DCs and Stealth group size, even for a departed hero. The current party still determines the projected daily supply need. Archived days are read-only.
+
+1. Correct a job, total, natural roll or party Stealth result. You can remove a DM adjustment, add a new adjustment after the roll, or explicitly mark a flagged encounter resolved. **Preview correction** compares the saved and proposed results and ledger, Risk carried forward, encounters, forage and projected rations. It does not roll dice, generate weather, spend supplies, save or touch live Undo. **Back to edit** revises the proposal. **Cancel** or Escape discards it.
+2. An existing Forage success keeps its d4. A new success needs the actual d4 and a new critical bonus needs the original proficiency bonus. The tracker asks for missing values before offering confirmation. It never borrows today's proficiency. Rations are credited once to the day's forage, not directly to stock.
+3. A changed carry follows the ledger to the first reset or DM ruling. For example, if Morning changes by −1 and Midday reset +3 Risk to zero, the reset changes from −3 to −2; a +1 adjustment **after** that reset still leaves +1. Even a reset at zero is recorded. The preview marks affected rolls for **review**, including Camp. The original d12, result, watch and encounter stand. `riskReview` shows what the corrected Risk would imply, not a replacement roll. Old saves without `riskContext` never borrow today's ranges or assume the timing of a removed adjustment.
+4. **Incomplete history** (including a v1 save made during an old in-place edit) keeps the available evidence and locks ungradable checks. If the carry is uncertain, enter the cumulative Risk to carry forward. This creates a labelled `ruling` entry, not an invented party or check. Explicitly resolving a flagged encounter sets Risk to zero.
+5. Enter a reason and **Confirm correction**. The reason goes in today's log. One Undo restores the entire prior journey, including later ledger rows and forage, without rolling back the roster.
+
+Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, stealthOn, removeManual, adjustment, resolve, forage, carry})` builds an isolated, storage-free candidate from the original step. All edits are optional. Jobs use `{pid, k}` (original action index); supplied d4 results use `{pid, slotIdx, die, bonus}` on the proposed jobs. A preview returns `error`, `required` inputs, or `{before, after, steps, confirm}`. Only the latest proposal can commit via `await preview.confirm(reason)`. `draft.cancel()` invalidates it. A live edit, Undo, reload, intervening roster refresh after preview, or differing saved journey blocks a stale confirmation. The saved-state check is a read before the normal save, **not** an atomic cross-tab write lock.
 
 ## The Day Flow
 
@@ -141,7 +155,7 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 - party stealth's group result;
 - the campfire (lit fire +1; a plain failure still counts as lit; a critical failure is +2 smoke and no fire) and a lit rest-stop fire (+1);
 - DM adjustments (`nudgeRisk`, label "DM adjustment") from **Adjust Risk**;
-- reset entries.
+- reset entries and explicit rulings for uncertain carry.
 
 **Risk roll:** `d12 + Risk` (typed or rolled). Default ranges, editable per area in Setup:
 

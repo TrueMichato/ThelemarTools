@@ -2,11 +2,12 @@
 // and supplies.
 import {R, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, PACE_PLAIN, signed} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
+import {openCorrection} from "./journeytracker-ui-correction.js";
 import {e, ui, toast, schedule, ap, fmt, bonusStr, dcls, ord, segName, status, boardIdx, editable, condText, stationIds, actName, pname,
 	camp, ACT_GIST, riskGist, GUARD_STAKES, idleTokens, assignedCount, blockReason, stationEntries, callsFor, callModel, liveCalls, pendingOf,
 	beatLabels, beatsFor, beatOf, setBeat, nextStep, place, toggleSel, placeSel, carry, carrySource, chooseFire, undecideFire, setCookNoFireA, toggleGuardA, moveGuardTo, openSpot, rollAllHere, rollAllKind,
 	startStealth, skipStealth, doNext, doUndo, showStep, setPace, setWeather, rollWeather, getPalette, openDrawer, openPop, closePop,
-	outcomeRows, actAlways, canBanter, addRest, removeRest, nextWatchA, wx, pl, isDay, party, PALETTES} from "./journeytracker-ui-core.js";
+	outcomeRows, actAlways, canBanter, addRest, removeRest, nextWatchA, wx, weatherAt, pl, heroAt, heroesAt, stealthHeroes, isDay, party, PALETTES} from "./journeytracker-ui-core.js";
 
 /** The page's board root (the template's <main id="jt-app">). Read lazily: modules load before the DOM is final. */
 export const appEl = () => document.getElementById("jt-app");
@@ -127,7 +128,7 @@ export function renderRail () {
 			return;
 		}
 		const clickable = st !== "upcoming" && !e.isDawn;
-		const stText = {resolved: "✓ Done", active: "● Now", upcoming: "○ Later", reopened: "↺ Reopened"}[st];
+		const stText = {resolved: "✓ Done", active: "● Now", upcoming: "○ Later"}[st];
 		if (e.isRest(i)) {
 			items.push(h("li", {class: `rail__step rail__step--rest is-${st}${bi === i ? " is-shown" : ""}`},
 				h("button", {class: "rail__btn",
@@ -149,18 +150,18 @@ export function renderRail () {
 				"data-fk": `rail-${i}`,
 				"aria-current": bi === i ? "step" : null,
 				"aria-disabled": clickable ? null : "true",
-				"aria-label": `${segName(i)}: ${stText.slice(2)}${clickable ? `, ${condText(c)}` : ""}${seg.risk ? `, Risk roll ${RANGE[seg.risk.range].label} ${seg.risk.total}` : ""}${st === "resolved" ? ". Open to view." : ""}`,
+				"aria-label": `${segName(i)}: ${stText.slice(2)}${clickable ? `, ${condText(c, seg.history)}` : ""}${seg.risk ? `, Risk roll ${RANGE[seg.risk.range].label} ${seg.risk.total}` : ""}${st === "resolved" ? ". Open to view." : ""}`,
 				onclick: () => { if (clickable) showStep(i); else toast(`${segName(i)} comes later.`); },
 			},
 			h("span", {class: "rail__name"}, segName(i)),
 			h("span", {class: "rail__status"}, stText),
-			h("span", {class: "rail__cond"}, clickable ? [seg.cond ? "🔒 " : "", `${PACE[c.pace].label} · ${wx(c.weather).icon} ${wx(c.weather).label}`] : seg.plannedWeather ? `Not started · ${wx(seg.plannedWeather).icon} planned` : "Not started"),
-			seg.risk ? riskChip(seg.risk, seg.encounterResolved ? " · resolved" : "") : h("span", {class: "rail__norisk"}, clickable ? "No Risk roll yet" : ""))));
+			h("span", {class: "rail__cond"}, clickable ? [seg.cond ? "🔒 " : "", `${PACE[c.pace].label} · ${weatherAt(i).icon || ""} ${weatherAt(i).label}`] : seg.plannedWeather ? `Not started · ${wx(seg.plannedWeather).icon} planned` : "Not started"),
+			seg.risk ? riskChip(seg.risk, `${seg.encounterResolved ? " · resolved" : ""}${seg.riskReview ? " · review" : ""}`) : h("span", {class: "rail__norisk"}, clickable ? "No Risk roll yet" : ""))));
 	});
 	{
 		const st = status("camp"); const seg = e.seg("camp");
 		const clickable = st !== "upcoming" && !e.isDawn;
-		const stText = {resolved: "✓ Done", active: "● Now", upcoming: "○ Later", reopened: "↺ Reopened"}[st];
+		const stText = {resolved: "✓ Done", active: "● Now", upcoming: "○ Later"}[st];
 		items.push(h("li", {class: `rail__step rail__step--camp is-${st}${bi === "camp" ? " is-shown" : ""}`},
 			h("button", {class: "rail__btn",
 				"data-fk": "rail-camp",
@@ -185,8 +186,9 @@ export function renderRail () {
 function beatMeta (i, b) {
 	const seg = e.seg(i);
 	if (b === "plan") {
-		const n = i === "camp" ? e.players.filter(p => e.slots(i, p.id).length || e.s.camp.guards.includes(p.id) || camp().fire.by === p.id).length : e.players.filter(p => e.slots(i, p.id).length || seg.banter?.[p.id]).length;
-		return `${n} of ${e.players.length} heroes busy`;
+		const people = heroesAt(i);
+		const n = people.filter(p => e.slots(i, p.id).length || (i === "camp" ? e.s.camp.guards.includes(p.id) || camp().fire.by === p.id : seg.banter?.[p.id])).length;
+		return `${n} of ${people.length} heroes busy`;
 	}
 	if (b === "rolls") {
 		const all = liveCalls(i, "rolls"); const done = all.filter(m => m.done).length;
@@ -195,6 +197,8 @@ function beatMeta (i, b) {
 	if (b === "stealth") {
 		if (!seg.stealth.on) return "optional · Slow pace";
 		const g = e.stealthGroup(i);
+		if (g.of == null) return "Incomplete history";
+		if (!g.outcome && !g.of) return "No rolls";
 		return g.complete ? `${OUTCOME[g.outcome].label} · ${signed(g.rm)} Risk` : `${g.count} of ${g.of} rolled`;
 	}
 	if (b === "risk") return seg.risk ? `${RANGE[seg.risk.range].icon} ${RANGE[seg.risk.range].label} ${seg.risk.total}` : `d12 + Risk ${fmt(e.rmThrough(i))}`;
@@ -281,18 +285,18 @@ export function renderFlow () {
 const extraCount = (i) => e.players.reduce((n, p) => n + e.actionsAt(i, p.id) - e.baseActionsAt(i, p.id), 0);
 const nextIdx = (i) => { let j = i + 1; while (e.s.segments[j]?.dropped) j++; return e.s.segments[j] ? j : "camp"; };
 function renderBoardHead (i, compact) {
-	const c = e.cond(i); const w = wx(c.weather);
+	const c = e.cond(i); const w = weatherAt(i);
 	const frozen = !!e.seg(i).cond;
 	const ed = editable(i);
 	const kind = rollAllKind(i);
 	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).length) : 0;
 	const src = i === "camp" ? null : carrySource(i);
 	const anySlots = Object.keys(e.seg(i).slots).length > 0;
-	const wxBits = [w.dcMod ? `DCs +${w.dcMod}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...w.effects].filter(Boolean);
+	const wxBits = [w.dcMod ? `DCs ${signed(w.dcMod)}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...(w.effects || [])].filter(Boolean);
 	return h("div", {class: "boardhead"},
 		h("div", {class: "boardhead__title"},
 			h("h2", {id: "board-h", class: "boardhead__h"}, i === "camp" ? "Camp board" : e.isRest(i) ? `${segName(i)} · a short pause` : `${segName(i)} board`),
-			h("span", {class: "chip tone-neutral"}, frozen ? "🔒 Frozen · " : "", `${PACE[c.pace].label} · ${w.icon} ${w.label}`),
+			h("span", {class: "chip tone-neutral"}, frozen ? "🔒 Frozen · " : "", `${PACE[c.pace].label} · ${w.icon || ""} ${w.label}`),
 			compact ? h("span", {class: "boardhead__note"}, "Summary while the spotlight is open") : null),
 		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No Risk roll here — any Risk change carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`)
 			: !compact && wxBits.length ? h("p", {class: "boardhead__plain"}, h("strong", {}, `${w.label}: `), wxBits.join(" · ")) : null,
@@ -310,26 +314,18 @@ function renderBoardHead (i, compact) {
 }
 
 function renderBanner (i) {
-	if (i === e.activeIndex()) return null;
-	const st = status(i); const c = e.cond(i); const a = e.activeIndex();
-	const back = h("button", {class: "btn btn--ghost", "data-fk": "back-active", onclick: () => showStep(a)}, `Back to ${segName(a)}`);
-	if (st === "resolved") {
-		return h("div", {class: "banner", role: "status"},
-			h("p", {}, h("strong", {}, `You're looking at ${segName(i)}. It's finished and read-only.`), ` It stays graded under ${condText(c)}, whatever the weather does now.`),
-			h("div", {class: "banner__actions"},
-				h("button", {class: "btn", "data-fk": "reopen", onclick: () => { e.reopen(i); toast(`${segName(i)} reopened for corrections`, {undo: true}); }}, "↺ Reopen to edit"), back));
-	}
-	if (st === "reopened") {
-		return h("div", {class: "banner banner--open", role: "status"},
-			h("p", {}, h("strong", {}, `${segName(i)} is reopened.`), ` Changes are graded under its own ${condText(c)}. Risk changes here carry into later steps.`),
-			h("div", {class: "banner__actions"},
-				h("button", {class: "btn btn--primary", "data-fk": "close-reopen", onclick: () => { e.closeReopened(i); ui.view = null; ui.spot = null; toast(`${segName(i)} closed`, {undo: true}); }}, `✓ Done — close ${segName(i)}`), back));
-	}
-	return null;
+	const {history} = e.seg(i);
+	if (!history) return null;
+	const a = e.activeIndex();
+	return h("div", {class: `banner${history.uncertain ? " banner--warn" : ""}`, role: "status"},
+		h("p", {}, h("strong", {}, `${segName(i)} is finished. `), history.uncertain || `${condText(e.cond(i), history)} · Base DC ${history.baseDc}. Reopen to preview a correction.`),
+		h("div", {class: "banner__actions"},
+			h("button", {class: "btn", "data-fk": "reopen", "aria-haspopup": "dialog", onclick: () => openCorrection(i)}, "↺ Reopen to edit"),
+			h("button", {class: "btn btn--ghost", "data-fk": "back-active", onclick: () => showStep(a)}, `Back to ${segName(a)}`)));
 }
 
 function tokenEl (i, t, {small = false} = {}) {
-	const p = pl(t.pid);
+	const p = heroAt(i, t.pid) || pl(t.pid);
 	const ed = editable(i) && !p.gone;
 	const nth = t.k + (i === "camp" && e.s.camp.fire?.by === t.pid ? 1 : 0); // the fire is their 1st camp action
 	const multi = e.actionsAt(i, t.pid) > 1 || t.k > 0;
@@ -373,7 +369,7 @@ function renderTray (i, compact) {
 	const selPlaced = ui.sel && e.slots(i, ui.sel.pid)[ui.sel.k];
 	const n = stationIds(i).length;
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
-	const notice = e.s.party.notice && Date.now() - e.s.party.syncedAt < 15 * 60000 ? e.s.party.notice : null;
+	const notice = ed && e.s.party.notice && Date.now() - e.s.party.syncedAt < 15 * 60000 ? e.s.party.notice : null;
 	const hint = !ed ? "Read-only. Reopen this step to change anything."
 		: ui.sel ? [h("strong", {}, `${selName} is selected.`), ` Click a job or press 1–${Math.min(9, n)}. Esc cancels.`]
 			: i === "camp" ? "Drag a hero onto a job, the fire or the night bar — or click a hero, then a job."
@@ -420,7 +416,7 @@ export function resultPill (key, {label = null, short = false} = {}) {
 		"aria-label": `${who}: not rolled yet${m.dc != null ? `, DC ${m.dc}` : ""}. Open in the spotlight.`,
 		title: "Open in the spotlight",
 		onclick: (ev) => { ev.stopPropagation(); openSpot(key); }},
-	h("span", {"aria-hidden": "true"}, cur ? "◉" : "🎲"), label || (m.tracking ? (short ? "DC by terrain" : "Roll · DC by terrain") : short ? `DC ${m.dc}` : `Roll · DC ${m.dc}`));
+	h("span", {"aria-hidden": "true"}, cur ? "◉" : "🎲"), label || (m.dc == null ? "DC unknown" : m.tracking ? (short ? "DC by terrain" : "Roll · DC by terrain") : short ? `DC ${m.dc}` : `Roll · DC ${m.dc}`));
 }
 
 /* ---------- outcome popover (hover AND keyboard focus) ---------- */
@@ -523,7 +519,7 @@ function station (i, id, n, compact) {
 	const hasDc = d.dc != null || d.tracking;
 	const whyItems = d.tracking
 		? [...R.TRACKING_TERRAINS.map(t => `${t.label}: DC ${t.dc} (${t.examples.toLowerCase()})`), ...(adv.dis.length ? [`Disadvantage: ${adv.dis.join(", ")}`] : [])]
-		: [`Base DC ${e.s.area.baseDc} (${e.s.area.name})`, ...d.notes.map(x => String(x).replace(/\bRM\b/g, "Risk")), ...(adv.adv.length ? [`Advantage: ${adv.adv.join(", ")}`] : []), ...(adv.dis.length ? [`Disadvantage: ${adv.dis.join(", ")}`] : [])];
+		: [e.seg(i).history ? `Recorded base DC ${e.seg(i).history.baseDc}` : `Base DC ${e.s.area.baseDc} (${e.s.area.name})`, ...d.notes.map(x => String(x).replace(/\bRM\b/g, "Risk")), ...(adv.adv.length ? [`Advantage: ${adv.adv.join(", ")}`] : []), ...(adv.dis.length ? [`Disadvantage: ${adv.dis.join(", ")}`] : [])];
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
 
 	let groupLine = null;
@@ -561,7 +557,7 @@ function station (i, id, n, compact) {
 				"data-fk": `why-${id}`,
 				onclick: (ev) => { ev.stopPropagation(); open ? ui.why.delete(`${i}:${id}`) : ui.why.add(`${i}:${id}`); schedule(); }},
 			d.tracking ? "DC by terrain" : h("span", {}, "DC ", h("strong", {class: "num"}, d.dc)), h("span", {class: "dcbtn__why"}, open ? "hide" : "why?"))
-				: h("span", {class: "chip tone-neutral"}, "No roll"),
+				: h("span", {class: "chip tone-neutral"}, e.seg(i).history?.uncertain ? "DC unknown" : "No roll"),
 			adv.mode === "adv" ? h("span", {class: "chip tone-good"}, "▲ Advantage · ", adv.adv.join(", ")) : null,
 			adv.mode === "dis" ? h("span", {class: "chip tone-warning"}, "▼ Disadvantage · ", adv.dis.join(", ")) : null,
 			!adv.mode && adv.adv.length && adv.dis.length ? h("span", {class: "chip tone-neutral"}, "Advantage and disadvantage cancel") : null),
@@ -576,7 +572,7 @@ function station (i, id, n, compact) {
 }
 
 function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
-	const p = pl(pid); const def = e.actDef(i, id); const ed = editable(i) && !e.seg(i).risk;
+	const p = heroAt(i, pid) || pl(pid); const def = e.actDef(i, id); const ed = editable(i) && !e.seg(i).risk;
 	const needs = e.needsRoll(i, sl);
 	const b = needs ? e.bonus(i, pid, k) : null;
 	const skills = R.getActivitySkills(def);
@@ -601,6 +597,7 @@ function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 				onkeydown: (ev) => { if (ev.key === "Enter") ev.target.blur(); }}) : null,
 			b?.hasToolProf ? h("span", {class: "place__tool", title: "Tool proficiency applies"}, "🛠 Tool") : null) : null,
 		h("div", {class: "place__res"},
+			!ed && def.isTracking && e.dc(i, id, sl).dc != null ? h("span", {class: "muted"}, `DC ${e.dc(i, id, sl).dc}`) : null,
 			block ? h("span", {class: "place__warn"}, "⊘ move them") : needs ? resultPill(key, {short: showMeta}) : h("span", {class: "place__noroll"}, "No roll")),
 		ed && !compact ? h("button", {class: "btn btn--icon btn--ghost place__x", "data-fk": `x-${pid}-${k}`, "aria-label": `Return ${p.short} to Idle`, onclick: (ev) => { ev.stopPropagation(); place(i, pid, k, null); }}, "✕") : null);
 }
@@ -617,7 +614,7 @@ function renderStations (i, compact) {
 			h("h3", {class: "jobs__h"}, "Jobs in play", h("span", {class: "tray__count num"}, filled.length)),
 			filled.length ? h("div", {class: `stations${compact ? " stations--compact" : ""}`, role: "list", "aria-label": `${segName(i)} jobs in play`}, filled.map(id => station(i, id, ids.indexOf(id), compact)))
 				: h("p", {class: "jobs__empty"}, ed ? "No jobs yet — drop a hero on one of the available jobs below." : "Nobody had a job.")),
-		empty.length && (ed || !compact) ? h("div", {class: "avail"},
+		empty.length && !e.seg(i).history && (ed || !compact) ? h("div", {class: "avail"},
 			h("h3", {class: "jobs__h jobs__h--quiet"}, "Available jobs", h("span", {class: "muted avail__tip"}, compact ? "" : "drop a hero here · ⓘ shows what each result does")),
 			h("ul", {class: "avail__list", role: "list"}, empty.map(id => availItem(i, id, ids.indexOf(id), compact)))) : null);
 }
@@ -757,11 +754,10 @@ function renderCampSite (compact) {
 /* ================================ STEALTH ================================ */
 /* Party stealth is ONE group check: a live tally against the rule's thresholds. */
 const SNEAK_RM = {critSuccess: -2, success: -1, fail: 0, critFail: 2};
-function sneakTally (i, g) {
-	const N = g.of; const rolls = e.seg(i).stealth.rolls;
-	const pass = e.players.filter(p => rolls[p.id] != null && rolls[p.id] >= g.dc).length;
-	const fail = e.players.filter(p => rolls[p.id] != null && rolls[p.id] < g.dc).length;
-	const left = N - pass - fail;
+function sneakTally (g) {
+	const {of: N, passes: pass, fails: fail} = g;
+	if (!N) return null;
+	const left = Math.max(0, N - pass - fail);
 	const half = Math.ceil(N / 2);
 	const best = R.evaluateGroupCheck([...Array(pass + left).fill(true), ...Array(fail).fill(false)]);
 	const worst = R.evaluateGroupCheck([...Array(pass).fill(true), ...Array(fail + left).fill(false)]);
@@ -799,13 +795,14 @@ function renderStealth (i) {
 	const avail = e.stealthAvailable(i);
 	const beat = beatOf(i);
 	if (!avail && !seg.stealth.on) return null;
+	if (seg.history?.uncertain) return h("p", {class: "muted"}, "Party stealth · DC and party size unknown. ", stealthHeroes(i).map(p => `${p.short}: ${seg.stealth.rolls[p.id] ?? "unknown"}`).join(" · "));
 	if (!avail) {
 		return h("div", {class: "banner banner--warn", role: "status"},
 			h("p", {}, h("strong", {}, "⚠ Party stealth is still on, but the pace is no longer Slow."), " Its result still counts toward Risk."),
 			ed ? h("button", {class: "btn", onclick: () => e.toggleStealth(i)}, "Turn party stealth off") : null);
 	}
 	const on = seg.stealth.on;
-	if (!on && beat !== "stealth") return null;
+	if (!on && (!ed || beat !== "stealth")) return null;
 	const g = e.stealthGroup(i);
 	if (!on) {
 		return h("section", {class: "ask card", "aria-labelledby": "ask-h"},
@@ -822,10 +819,10 @@ function renderStealth (i) {
 			h("h3", {class: "sneak__h", id: "sneak-h"}, h("span", {"aria-hidden": "true"}, "🤫 "), "Party stealth"),
 			h("span", {class: "chip tone-neutral"}, `DC ${g.dc}`),
 			h("span", {class: "muted"}, "Group check"),
-			g.complete ? [h("span", {class: `chip tone-${OUTCOME[g.outcome].tone}`}, OUTCOME[g.outcome].icon, " ", OUTCOME[g.outcome].label), h("span", {class: `delta ${dcls(g.rm)}`}, deltaTxt(g.rm))] : null,
+			g.complete && g.outcome ? [h("span", {class: `chip tone-${OUTCOME[g.outcome].tone}`}, OUTCOME[g.outcome].icon, " ", OUTCOME[g.outcome].label), h("span", {class: `delta ${dcls(g.rm)}`}, deltaTxt(g.rm))] : null,
 			ed ? h("button", {class: "btn btn--sm btn--ghost sneak__off", "data-fk": "stealth-off", onclick: () => { e.toggleStealth(i); toast("Party stealth off", {undo: true}); }}, "Not sneaking") : null),
-		sneakTally(i, g),
-		h("ul", {class: "sneak__list"}, e.players.map(p => h("li", {class: "sneak__item"}, disc(p, "sm"), h("span", {class: "display"}, p.short), resultPill(`stealth:${i}:${p.id}`)))));
+		sneakTally(g),
+		h("ul", {class: "sneak__list"}, stealthHeroes(i).map(p => h("li", {class: "sneak__item"}, disc(p, "sm"), h("span", {class: "display"}, p.short), resultPill(`stealth:${i}:${p.id}`)))));
 }
 
 /* ================================ SUPPLIES ================================ */

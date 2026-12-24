@@ -82,8 +82,9 @@ function timelineBody () {
 			h("ul", {class: "tl__segs"},
 				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
 					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
-						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${wx(sg.weather).label || ""}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
+						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${sg.history?.weather?.label ?? wx(sg.weather).label}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
 				d.camp || d.fire ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span", {class: "muted"}, d.fire || ""), d.camp ? riskChip(d.camp) : h("span", {class: "muted"}, "no roll")) : null),
+			d.segments.some(sg => !sg.dropped && (!sg.history || sg.history.uncertain)) ? h("p", {class: "tl__meta"}, "Incomplete history · some original checks are unknown.") : null,
 			tlJobs(d),
 			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
 			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
@@ -401,8 +402,8 @@ function trapPopTab (ev) {
 function onKeyDown (ev) {
 	if (ev.defaultPrevented) return;
 	const tgt = ev.target;
-	/* A modal <dialog> (the DM Screen import picker) handles its own keys; Esc there must not also close the drawer behind it. */
-	if (tgt.closest?.("dialog[open]")) return;
+	/* Even when Tab moves focus to browser chrome, a modal must keep live shortcuts paused. */
+	if (tgt.closest?.("dialog[open]") || rootEl()?.querySelector("dialog[open]")) return;
 	const typing = !!tgt.matches?.("input:not([type='file']), textarea, select, [contenteditable]");
 	if (ev.key === "Tab" && ui.pop && trapPopTab(ev)) return;
 	if (ev.key === "Escape") {

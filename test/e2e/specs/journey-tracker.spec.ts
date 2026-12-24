@@ -240,6 +240,153 @@ test.describe("Journey Tracker — a full day", () => {
 	});
 });
 
+test.describe("Journey Tracker — correct a finished step", () => {
+	const morning = async (page: Page, job: string) => {
+		await boot(page);
+		await nextBtn(page).click();
+		await fk(page, "tok-m1-0").click();
+		await fk(page, `add-${job}`).click();
+		await fk(page, "rp-slot:0:m1:0").click();
+		await fk(page, "spot-input").fill("8");
+		await fk(page, "spot-input").press("Enter");
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		await fk(page, "adj-why").fill("Tracks");
+		await fk(page, "adj-up").click();
+		await typeD12(page, 8);
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toContainText("Midday");
+	};
+
+	test("review the changed carry through a resolved encounter, cancel, confirm, undo and reload", async ({page}) => {
+		const errs = watchErrors(page);
+		await morning(page, "scout");
+		await typeD12(page, 10);
+		await fk(page, "enc-resolve").click();
+		await fk(page, "adj-up").click();
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toContainText("Afternoon");
+		await fk(page, "open-setup").click();
+		await fk(page, "set-area-dc").fill("18");
+		await fk(page, "set-area-dc").press("Tab");
+		await fk(page, "set-p-del-m1").click();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("button", {name: "Remove “Tracks”"})).toHaveCount(0);
+		await fk(page, "rail-0").click();
+		await expect(fk(page, "why-scout")).toContainText("DC 10");
+		await expect(fk(page, "tok-m1-0")).toContainText("Hero 1");
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		const dialog = page.getByRole("dialog", {name: /Morning/});
+		const preview = async () => {
+			await fk(page, "reopen").click();
+			await expect(dialog).toContainText("Recorded DC 10");
+			await fk(page, "correct-total-m1-0").fill("12");
+			await fk(page, "correct-submit").click();
+			await expect(dialog).toContainText("Hero 1: Scout 12 vs DC 10 · Success");
+			await expect(dialog).toContainText("Keep d12 10 · Intense 11 · resolved");
+			await expect(dialog).toContainText("With corrected Risk: Moderate 10");
+			await expect(dialog).toContainText("Risk reset: −1 → ±0");
+			await expect(dialog).toContainText("Risk now: +1");
+			await expect(fk(page, "correct-submit")).toHaveText("Confirm correction");
+		};
+		const confirm = async () => {
+			await fk(page, "correct-reason").fill("Misheard the scout");
+			await fk(page, "correct-submit").click();
+			await expect(dialog).toHaveCount(0);
+			await expect(boardHead(page)).toContainText("Afternoon");
+			await expect(fk(page, "rail-1")).toContainText("Intense 11 · resolved · review");
+			await expect(riskNow(page)).toHaveAttribute("data-risk", "1");
+		};
+		await preview();
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "reopen")).toBeFocused();
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		await expect(fk(page, "rail-1")).not.toContainText("review");
+		await preview();
+		await confirm();
+		await fk(page, "undo-btn").click();
+		await fk(page, "rail-0").click();
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		await preview();
+		await confirm();
+		await page.reload();
+		await fk(page, "rail-0").click();
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Success");
+		await expect(page.locator(".rres")).toContainText("Moderate");
+		await nextBtn(page).click(); // "Back" must not invoke the current step's action.
+		await expect(boardHead(page)).toContainText("Afternoon");
+		await expect(fk(page, "tok-m2-0")).toHaveAttribute("aria-pressed", "false");
+		await fk(page, "open-timeline").click();
+		await expect(page.locator(".tl__log")).toContainText("Misheard the scout");
+		expect(errs).toEqual([]);
+	});
+
+	test("new Forage success needs a table die and previews the actual supply impact on a phone", async ({page}) => {
+		const errs = watchErrors(page);
+		await morning(page, "forage");
+		await page.setViewportSize({width: 390, height: 844});
+		await fk(page, "rail-0").click();
+		await fk(page, "reopen").click();
+		await fk(page, "correct-total-m1-0").fill("15");
+		await fk(page, "correct-submit").click();
+		const die = fk(page, "correct-die-m1-0");
+		await expect(die).toHaveValue("");
+		await die.fill("3");
+		await fk(page, "correct-submit").click();
+		const dialog = page.getByRole("dialog", {name: /Preview correction/});
+		await expect(dialog).toContainText("Rations found today: 0 → 3");
+		await expect(dialog).toContainText("Projected at day's end: 0 rations (4 needed)");
+		expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+		await fk(page, "correct-cancel").click();
+		await expect(page.locator(".supplies__note")).toHaveCount(0);
+		await page.reload();
+		await fk(page, "rail-0").click();
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		expect(errs).toEqual([]);
+	});
+
+	test("the original two Stealth rolls stay editable after a third hero joins and the DC changes", async ({page}) => {
+		const errs = watchErrors(page);
+		await boot(page);
+		await fk(page, "open-setup").click();
+		await fk(page, "set-p-del-m4").click();
+		await fk(page, "set-p-del-m3").click();
+		await page.keyboard.press("Escape");
+		await fk(page, "pace-slow").click();
+		await nextBtn(page).click();
+		await fk(page, "beat-stealth").click();
+		await fk(page, "stealth-yes").click();
+		for (const pid of ["m1", "m2"]) {
+			await fk(page, `rp-stealth:0:${pid}`).click();
+			await fk(page, "spot-input").fill("12");
+			await fk(page, "spot-input").press("Enter");
+		}
+		await typeD12(page, 11);
+		await nextBtn(page).click();
+		await fk(page, "open-setup").click();
+		await fk(page, "set-p-add").click();
+		await fk(page, "set-area-dc").fill("15");
+		await fk(page, "set-area-dc").press("Tab");
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "sync-btn")).toContainText("Manual party · 3");
+		await fk(page, "rail-0").click();
+		await expect(page.locator(".sneak__item")).toHaveCount(2);
+		await expect(page.locator(".tally__count")).toContainText("2 pass");
+		await fk(page, "reopen").click();
+		const dialog = page.getByRole("dialog", {name: /Morning/});
+		await expect(dialog).toContainText("Party stealth · DC 10 · 2 heroes");
+		await fk(page, "correct-stealth-m2").fill("7");
+		await fk(page, "correct-submit").click();
+		await expect(dialog).toContainText("Stealth · 1/2 pass · Success · −1 Risk");
+		await expect(dialog).toContainText("Keep d12 11 · Moderate 9");
+		await fk(page, "correct-reason").fill("Misheard the second total");
+		await fk(page, "correct-submit").click();
+		await expect(boardHead(page)).toContainText("Midday");
+		await expect(riskNow(page)).toHaveAttribute("data-risk", "-1");
+		await expect(fk(page, "rail-0")).toContainText("Moderate 9 · review");
+		expect(errs).toEqual([]);
+	});
+});
+
 test.describe("Journey Tracker — extra actions", () => {
 	/** Place the hero's token `k` (clicking it if it isn't already the auto-selected one) on a job. */
 	const place = async (page: Page, pid: string, k: number, act: string) => {

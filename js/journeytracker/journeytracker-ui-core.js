@@ -99,15 +99,21 @@ export const segName = (i) => {
 };
 export const status = (i) => (i === "camp" ? e.s.camp.status : e.s.segments[i].status);
 export const boardIdx = () => ui.view ?? e.activeIndex();
-export const editable = (i) => !e.isDawn && (i === e.activeIndex() || status(i) === "reopened");
-export const riskTarget = () => { const b = boardIdx(); return b !== e.activeIndex() && status(b) === "reopened" ? b : e.activeIndex(); };
+export const editable = (i) => !e.isDawn && i === e.activeIndex() && status(i) === "active";
+export const riskTarget = boardIdx;
 export const wx = (k) => e.wx(k);
+export const weatherAt = i => e.seg(i).history?.weather || wx(e.cond(i).weather);
 export const weatherTableLabel = () => e.s.area.weatherTable ? "custom" : (R.WEATHER_TABLE_PRESETS[e.s.area.weatherTablePreset]?.label || "default");
-export const condText = (c) => `${PACE[c.pace].label} · ${wx(c.weather).label}`;
+export const condText = (c, history) => `${PACE[c.pace].label} · ${history?.weather?.label ?? wx(c.weather).label}`;
 export const stationIds = (i) => e.actList(i).map(d => d.id);
 export const actName = (i, id) => ACT_LABEL(id, e.campish(i));
 /* A hero who left the roster still owns old slots and rolls; `pl` returns a stand-in so nothing crashes. */
 export const pl = (pid) => e.player(pid) || ghost(pid);
+export const heroesAt = i => e.seg(i).history?.participants.map(({id, label, absent}) => ({
+	id, short: label, name: label, initials: label.slice(0, 2), absent,
+})) ?? e.players;
+export const heroAt = (i, pid) => e.seg(i).history ? heroesAt(i).find(p => p.id === pid) : e.player(pid);
+export const stealthHeroes = i => heroesAt(i).filter(p => !p.absent || e.seg(i).stealth.rolls[p.id] != null);
 export const ghost = (pid) => {
 	const name = party.nameFor(pid) || "A former hero";
 	return {id: pid, name, short: name.split(/\s+/)[0], initials: "?", journeyActions: 1, gone: true, abilities: {}, classes: [], skillProficiencies: {}, toolProficiencies: []};
@@ -194,7 +200,7 @@ export function tokensFor (i, pid) {
 }
 /** "2nd action" when the hero has more than one action here, else null. */
 export const actionLabel = (i, pid, k) => (e.actionsAt(i, pid) > 1 ? `${ord(k + (i === "camp" && camp().fire.by === pid ? 1 : 0))} action` : null);
-export const idleTokens = (i) => e.players.flatMap(p => tokensFor(i, p.id).filter(t => !t.slot));
+export const idleTokens = (i) => heroesAt(i).flatMap(p => tokensFor(i, p.id).filter(t => !t.slot));
 export const canBanter = (i) => i !== "camp";
 export function firstIdle (i) {
 	const seg = e.seg(i);
@@ -244,7 +250,7 @@ export function spread (rm) {
  *   slot:<i>:<pid>:<k>   an activity roll       fire          the campfire roll
  *   guard:<pid>          a watch (Perception)   stealth:<i>:<pid>  one hero's party-stealth roll */
 export function callsFor (i, kind = "rolls") {
-	if (kind === "stealth") return i === "camp" || e.isRest(i) ? [] : e.players.map(p => `stealth:${i}:${p.id}`);
+	if (kind === "stealth") return i === "camp" || e.isRest(i) ? [] : stealthHeroes(i).map(p => `stealth:${i}:${p.id}`);
 	const isCamp = i === "camp";
 	/* The night is walked one watch at a time: watches already passed plus the current one. */
 	if (kind === "guards") {
@@ -254,7 +260,7 @@ export function callsFor (i, kind = "rolls") {
 	const out = [];
 	/* The fire first (it decides whether Cook can happen), then the camp jobs. */
 	if (isCamp && camp().fire.by) out.push("fire");
-	for (const p of e.players) e.slots(i, p.id).forEach((sl, k) => { if (sl && e.needsRoll(i, sl)) out.push(`slot:${i}:${p.id}:${k}`); });
+	for (const p of heroesAt(i)) e.slots(i, p.id).forEach((sl, k) => { if (sl && e.needsRoll(i, sl)) out.push(`slot:${i}:${p.id}:${k}`); });
 	return out;
 }
 const parseI = (s) => (s === "camp" ? "camp" : +s);
@@ -273,7 +279,7 @@ export function callModel (key) {
 	if (type === "slot") {
 		const i = parseI(a); const pid = b; const k = +c;
 		const sl = e.slots(i, pid)[k];
-		const p = e.player(pid);
+		const p = heroAt(i, pid);
 		if (!sl || !p || !e.needsRoll(i, sl)) return null;
 		const id = sl.activity; const def = e.actDef(i, id);
 		const d = e.dc(i, id, sl); const bo = e.bonus(i, pid, k); const adv = e.advantage(i, id); const o = e.outcome(i, pid, k);
@@ -317,7 +323,7 @@ export function callModel (key) {
 			adv,
 			stakes,
 			always: def.rmAlways || 0,
-			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => pname(x.pid)) : null,
+			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => heroAt(i, x.pid)?.short ?? pname(x.pid)) : null,
 			...rollBits(sl),
 			done: sl.total != null,
 			outcome,
@@ -413,12 +419,12 @@ export function callModel (key) {
 		};
 	}
 	if (type === "stealth") {
-		const i = parseI(a); const pid = b; const p = e.player(pid);
+		const i = parseI(a); const pid = b; const p = heroAt(i, pid);
 		if (!p || i === "camp") return null;
 		const seg = e.seg(i); const g = e.stealthGroup(i);
 		const total = seg.stealth.rolls[pid] ?? null;
 		const pass = total != null ? total >= g.dc : null;
-		const outcome = total != null ? {key: pass ? "success" : "fail",
+		const outcome = total != null && g.dc != null ? {key: pass ? "success" : "fail",
 			word: pass ? "Pass" : "Fail",
 			sub: "Counts toward the party's group result",
 			icon: pass ? OUTCOME.success.icon : OUTCOME.fail.icon,
@@ -437,10 +443,10 @@ export function callModel (key) {
 			skill: SKILL_LABEL.stealth,
 			tool: false,
 			dc: g.dc,
-			dcNotes: [`Base DC of ${e.s.area.name}`],
+			dcNotes: [seg.history ? "Recorded base DC" : `Base DC of ${e.s.area.name}`],
 			tracking: false,
 			impossible: !seg.stealth.on,
-			bonus: R.getSkillBonusFromData(p, "stealth"),
+			bonus: seg.history ? null : R.getSkillBonusFromData(p, "stealth"),
 			adv: {mode: null, adv: [], dis: []},
 			stakes: outcomeRows(i, "stealth"),
 			stakesLead: "Group result:",
@@ -663,7 +669,8 @@ export function carrySource (i) {
 	return null;
 }
 export function carry () {
-	const i = editable(boardIdx()) ? boardIdx() : e.activeIndex();
+	const i = boardIdx();
+	if (!editable(i)) return;
 	if (i === "camp") { toast("Camp has its own jobs — nothing to copy."); return; }
 	const src = carrySource(i);
 	if (src == null) { toast(`Nothing earlier today to copy into ${segName(i)}.`); return; }
@@ -919,7 +926,7 @@ export function nextWatchA () {
 	schedule();
 }
 export function resolveEnc (i) {
-	e.resolveEncounter(i);
+	if (!editable(i) || !e.resolveEncounter(i)) return;
 	toast("Encounter resolved — Risk reset to 0", {undo: true});
 	ui.focusNext = "next-btn";
 }
@@ -986,6 +993,7 @@ export function resetUi () {
 }
 
 export function doNext (step = null) {
+	if (ui.view != null) { showStep(e.activeIndex()); return; }
 	const ns = step?.kind ? step : nextStep();
 	const a = ns.i;
 	ui.view = null;

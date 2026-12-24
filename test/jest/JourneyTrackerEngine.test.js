@@ -595,7 +595,7 @@ describe("completed steps", () => {
 		expect(JSON.stringify([loaded.s, e.s])).not.toMatch(/abilities|skillProficiencies|toolProficiencies|passivePerception|classes|profBonus/);
 	});
 
-	test("a rest and a later reset are deltas, not a replay of the cumulative roll; reclose replaces forage once", () => {
+	test("a rest and a later reset are deltas, not a replay of the cumulative roll; corrections replace forage once", async () => {
 		const e = makeEngine();
 		e.addRestStop(1);
 		e.startDay();
@@ -620,48 +620,70 @@ describe("completed steps", () => {
 			["manual", 3], ["always", 1], ["always", 1], ["roll", 0], ["reset", -5], ["manual", 1],
 		]);
 		expect(e.rmNow()).toBe(1);
-		e.goTo(1);
-		e.advance();
+		expect(e.goTo(1)).toBeNull();
 		e.goTo("camp");
-		e.reopen(1);
-		e.closeReopened(1);
+		expect(e.reopen(1).preview().error).toMatch(/nothing changed/i);
 		expect(e.s.forageFound).toBe(9);
 		expect(e.s.forageLog.map(f => f.found)).toEqual([2, 7]);
-		e.reopen(1);
-		e.setTotal(1, "osric", 0, 1);
-		e.closeReopened(1);
+		const proposed = e.reopen(1).preview({jobs: [{pid: "osric", k: 0, total: 1}]});
+		expect(proposed.before.forage).toBe(9);
+		expect(proposed.after.rations).toMatchObject({gained: 7, after: 7});
+		expect(await proposed.confirm("Wrong Forage total")).toEqual({applied: true});
 		expect(e.s.forageFound).toBe(7);
 		expect(e.s.forageLog.map(f => f.found)).toEqual([7]);
 		e.undo();
 		expect(e.s.forageFound).toBe(9);
-		expect(e.seg(1).status).toBe("reopened");
-		e.closeReopened(1);
+		expect(e.seg(1).status).toBe("resolved");
+		expect(e.slots(1, "osric")[0].total).toBe(18);
+		await e.reopen(1).preview({jobs: [{pid: "osric", k: 0, total: 1}]}).confirm("Wrong Forage total");
 		e.newDay({nextWeather: "clear"});
 		expect(e.s.supplies.items.find(x => x.id === "rations").count).toBe(7);
 		expect(e.s.forageFound).toBe(0);
 	});
 
-	test("an explicit correction uses the original participants and DC; undo restores the frozen step", () => {
-		const e = closeMorning();
+	test("Reopen uses original Stealth facts, previews without a save, commits once and undoes as one edit", async () => {
+		const storage = memStorage();
+		const e = closeMorning(storage);
 		e.setArea({baseDc: 16});
-		e.setPlayers(makeParty());
+		const draft = e.reopen(0);
+		e.setPlayers([{...makeParty()[0], short: "Renamed"}, ...makeParty().slice(2)]);
 		const depth = e.undoDepth();
+		const writes = storage.writes.length;
+		const before = JSON.stringify(e.s);
 		e.setStealthRoll(0, "mirela", 1);
 		e.clearRisk(0);
+		expect(draft.preview({stealth: [{pid: "gorrik", total: 1}]}).error).toMatch(/original party/);
+		const edit = {stealth: [{pid: "mirela", total: 1}]};
+		const cancelled = draft.preview(edit);
+		draft.cancel();
+		expect((await cancelled.confirm("Too late")).error).toBeTruthy();
+		const report = e.reopen(0).preview(edit);
+		expect(report.before.risk).toBe(-2);
+		expect(report.after.history.stealth).toMatchObject({of: 2, dc: 10, passes: 1, rm: -1});
+		expect(report.steps[0]).toMatchObject({before: -2, after: -1, risk: {total: 9}, projected: {total: 10, range: "moderate"}});
+		expect((await report.confirm(" ")).error).toMatch(/reason/i);
+		expect(JSON.stringify(e.s)).toBe(before);
+		expect(storage.writes).toHaveLength(writes);
 		expect(e.undoDepth()).toBe(depth);
-		e.reopen(0);
-		e.clearRisk(0);
-		e.setStealthRoll(0, "mirela", 1);
-		expect(e.rollRisk(0, 11).total).toBe(10);
-		e.closeReopened(0);
+		const results = await Promise.all([report.confirm("Misheard Mirela"), report.confirm("Again")]);
+		expect(results.filter(r => r.applied)).toHaveLength(1);
+		expect(e.s.log[0].text).toContain("Misheard Mirela");
+		expect(e.undoDepth()).toBe(depth + 1);
+		expect(storage.writes).toHaveLength(writes + 1);
 		expect(e.rmNow()).toBe(-1);
-		while (e.undoDepth() > depth) e.undo();
-		expect(e.seg(0).risk.total).toBe(9);
+		const reloaded = await JourneyEngine.pCreate({storage, players: []});
+		expect(reloaded.rmNow()).toBe(-1);
+		expect(reloaded.seg(0).risk).toEqual({d12: 11, rm: -2, total: 9, range: "moderate", by: "typed"});
+		expect(reloaded.participantsAt(0).map(p => p.label)).toEqual(["Kaelen", "Mirela"]);
+		expect(reloaded.reopen(0).preview(edit).error).toMatch(/nothing changed/i);
+		e.undo();
+		expect(JSON.stringify(e.s)).toBe(before);
 		expect(e.rmNow()).toBe(-2);
-		expect(e.players).toHaveLength(5);
+		expect(e.players).toHaveLength(4);
+		expect((await report.confirm("Already used")).error).toBeTruthy();
 	});
 
-	test("a departed hero keeps their label and earned die when an earlier action is removed", () => {
+	test("a departed hero keeps their label and earned die when an earlier action is removed", async () => {
 		const e = makeEngine();
 		e.startDay();
 		e.assignNext(0, "kaelen", "scout");
@@ -671,17 +693,133 @@ describe("completed steps", () => {
 		e.setPlayers(makeParty().slice(1));
 		e.queue(4, 1).advance();
 		const id = e.segmentEntries(0).find(m => m.label === "Trail").id;
-		e.reopen(0);
-		e.assign(0, "kaelen", 0, null);
-		e.removeManual(id);
-		e.closeReopened(0);
+		expect(e.removeManual(id)).toBeNull();
+		expect(e.goTo(0)).toBeNull();
+		const plan = e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, activity: null}], removeManual: [id]});
+		expect(plan.after.forage).toBe(4);
+		await plan.confirm("Only foraged");
 		expect(e.jobsAt(0)).toEqual([{pid: "kaelen", who: "Kaelen", act: "Forage", result: "success"}]);
 		expect(e.rmNow()).toBe(0);
 		expect(e.s.forageLog).toEqual([{day: 1, seg: 0, who: "kaelen", slotIdx: 0, found: 4}]);
 		expect(e.rollRisk(1).d12).toBe(1);
 	});
 
-	test("a legacy rest without a checkpoint retains unconditional effects but never rolls new rations", () => {
+	test.each([0, 3])("a later reset at Risk %i absorbs corrected carry without rewriting the encounter, post-reset change or night", async initial => {
+		const e = makeEngine();
+		e.startDay();
+		e.nudgeRisk(2, "Tracks");
+		const id = e.s.rmManual[0].id;
+		e.rollRisk(0, 5);
+		e.advance();
+		e.nudgeRisk(initial - 2);
+		const recorded = e.rollRisk(1, 11);
+		e.resolveEncounter(1);
+		e.nudgeRisk(4, "Afterwards");
+		e.advance();
+		e.goTo("camp");
+		e.toggleGuard("osric");
+		e.rollRisk("camp", 10);
+		e.setGuardTotal("osric", 13);
+		const camp = JSON.stringify(e.s.camp);
+		e.setArea({riskRanges: {intense: {min: 20}}});
+		const plan = e.reopen(0).preview({removeManual: [id]});
+		expect(plan.steps).toHaveLength(2);
+		expect(plan.steps[1]).toMatchObject({index: 1,
+			before: 4,
+			after: 4,
+			review: true,
+			resolved: true,
+			reset: {after: 2 - initial},
+			projected: {total: 9 + initial, range: initial ? "intense" : "moderate"}});
+		expect(await plan.confirm("Tracks were old")).toEqual({applied: true});
+		expect(e.seg(1).risk).toEqual(recorded);
+		expect(e.seg(1).encounterResolved).toBe(true);
+		expect(e.rmNow()).toBe(4);
+		expect(e.s.rmManual.find(m => m.kind === "reset").value).toBe(2 - initial);
+		expect(e.segmentEntries(1).at(-1)).toMatchObject({value: 4, label: "Afterwards"});
+		expect(JSON.stringify(e.s.camp)).toBe(camp);
+		expect(new JourneyEngine({state: e.s}).rmNow()).toBe(4);
+	});
+
+	test("resolving a past encounter requires preview and preserves the later camp roll and watch", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.nudgeRisk(3);
+		e.rollRisk(0, 9);
+		e.nudgeRisk(1, "After roll");
+		e.goTo("camp");
+		e.toggleGuard("kaelen");
+		e.toggleGuard("osric");
+		const night = e.queue(2).rollRisk("camp", 7);
+		const before = JSON.stringify(e.s);
+		expect(e.resolveEncounter(0)).toBeNull();
+		expect(e.goTo(0)).toBeNull();
+		const report = e.reopen(0).preview({resolve: true});
+		expect(report.steps.at(-1)).toMatchObject({index: "camp", before: 4, after: 0, risk: {total: 11, shift: 1}, projected: {range: "moderate", total: 7}});
+		expect(report.after.encounters.map(x => x.at)).toEqual(["camp"]);
+		expect(JSON.stringify(e.s)).toBe(before);
+		await report.confirm("Played out at the bridge");
+		expect(e.s.camp.risk).toEqual(night);
+		expect(e.nightEvent()).toMatchObject({unresolved: true, pid: "osric"});
+		expect(e.rmNow()).toBe(0);
+		expect(e.reopen(0).preview({resolve: true}).error).toMatch(/flagged/);
+		e.undo();
+		expect(JSON.stringify(e.s)).toBe(before);
+	});
+
+	test("new forage requires the actual die and critical bonus; no randomness, weather or spend on preview", async () => {
+		const noRoll = () => { throw new Error("Unexpected roll"); };
+		const e = makeEngine({rng: noRoll, dice: noRoll});
+		e.startDay();
+		e.setSupply("rations", 12);
+		e.assignNext(0, "kaelen", "forage");
+		e.setTotal(0, "kaelen", 0, 7);
+		e.advance();
+		e.setPlayers([]);
+		const draft = e.reopen(0);
+		const jobs = [{pid: "kaelen", k: 0, total: 24, nat: 20}];
+		expect(draft.preview({jobs}).required[0]).toMatchObject({needDie: true, needBonus: true});
+		const forage = [{pid: "kaelen", slotIdx: 0, die: 5, bonus: 4}];
+		expect(draft.preview({jobs, forage}).required[0].needDie).toBe(true);
+		forage[0].die = 3;
+		const preview = draft.preview({jobs, forage});
+		expect(preview.after.rations).toMatchObject({count: 12, gained: 7, after: 19});
+		expect(e.s.forageLog).toHaveLength(0);
+		expect(e.s.forageFound).toBe(0);
+		expect(await preview.confirm("Natural 20")).toEqual({applied: true});
+		expect(e.s.supplies.items[0].count).toBe(12);
+		expect(e.s.forageFound).toBe(7);
+		expect(e.reopen(0).preview({jobs, forage}).error).toMatch(/nothing changed/i);
+		const change = e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 18, nat: null}]});
+		expect(change.after.forage).toBe(3);
+		await change.confirm("Not a critical success");
+		expect(e.s.forageLog).toHaveLength(1);
+		expect(e.s.forageFound).toBe(3);
+	});
+
+	test("a stale, replaced or cancelled preview cannot overwrite local or saved changes", async () => {
+		const storage = memStorage();
+		const e = closeMorning(storage);
+		const draft = e.reopen(0);
+		const old = draft.preview({adjustment: 1});
+		const latest = draft.preview({adjustment: 2});
+		expect((await old.confirm("Old preview")).error).toMatch(/changed/);
+		e.setPlayers([]);
+		expect((await latest.confirm("Stale supplies")).error).toMatch(/changed/);
+		const fresh = draft.preview({adjustment: 2});
+		e.nudgeRisk(3);
+		expect((await fresh.confirm("Stale journey")).error).toMatch(/changed/);
+		expect(e.rmNow()).toBe(1);
+		const other = await JourneyEngine.pCreate({storage});
+		const pending = e.reopen(0).preview({adjustment: 2});
+		other.setSupply("rations", 17);
+		const writes = storage.writes.length;
+		expect((await pending.confirm("Stale save")).error).toMatch(/changed/);
+		expect(storage.writes).toHaveLength(writes);
+		expect(storage.data[DEFAULT_STORAGE_KEY].supplies.items[0].count).toBe(17);
+	});
+
+	test("a legacy rest without a checkpoint needs a ruling and never rolls new rations", async () => {
 		const s = createJourneyState();
 		s.phase = "journey";
 		s.cursor = 1;
@@ -691,11 +829,75 @@ describe("completed steps", () => {
 			slots: {kaelen: [{activity: "campfire", total: 5}, {activity: "forage", total: 30}]},
 		});
 		const e = makeEngine({state: s, dice: () => { throw new Error("Cannot reroll history"); }});
-		e.reopen(0);
-		e.closeReopened(0);
+		const draft = e.reopen(0);
+		expect(draft.preview().required).toEqual([{index: 0, before: 2, label: "Morning"}]);
+		expect(draft.preview({jobs: [{pid: "kaelen", k: 0, total: 20}]}).error).toMatch(/unknown/i);
 		expect(e.rmNow()).toBe(2);
 		expect(e.s.forageFound).toBe(0);
 		expect(e.segmentEntries(0).map(x => x.kind)).toEqual(["always", "setup", "history"]);
+		await draft.preview({carry: {0: -3}}).confirm("DM notes say −3");
+		expect(e.rmNow()).toBe(-3);
+		expect(e.segmentEntries(0).at(-1)).toMatchObject({kind: "ruling", value: -5});
+		expect(e.s.forageFound).toBe(0);
+		const loaded = new JourneyEngine({state: e.s});
+		expect(loaded.reopen(0).preview({carry: {0: -3}}).error).toMatch(/nothing changed/i);
+		await loaded.reopen(0).preview({carry: {0: 2}}).confirm("Updated ruling");
+		expect(loaded.segmentEntries(0).filter(x => x.kind === "ruling")).toHaveLength(1);
+		expect(loaded.rmNow()).toBe(2);
+	});
+
+	test("missing downstream carry and old in-progress edits never resume as mutable history", async () => {
+		const source = closeMorning();
+		source.advance();
+		source.seg(1).status = "reopened";
+		source.seg(1).risk = {d12: null, rm: null, total: 11, range: "intense"};
+		const e = new JourneyEngine({state: source.s});
+		const before = JSON.stringify(e.s);
+		expect(e.seg(1).status).toBe("resolved");
+		expect(e.seg(1).history.uncertain).toMatch(/incomplete/i);
+		expect(e.clearRisk(1)).toBeNull();
+		const draft = e.reopen(0);
+		expect(draft.preview({adjustment: 2}).required[0].index).toBe(1);
+		const plan = draft.preview({adjustment: 2, carry: {1: 4}});
+		expect(plan.steps[1]).toMatchObject({index: 1, after: 4, projected: {unknown: true}});
+		expect(JSON.stringify(e.s)).toBe(before);
+		await plan.confirm("DM confirms Midday carry");
+		expect(e.rmNow()).toBe(4);
+		expect(e.unresolvedEncounters()[0]).toMatchObject({index: 1, total: 11});
+		expect(e.seg(1).risk).toEqual(source.seg(1).risk);
+	});
+
+	test("partial grading context keeps known deltas and cannot borrow a new area's DC", () => {
+		const source = closeMorning();
+		delete source.seg(0).history.baseDc;
+		source.setArea({baseDc: 28});
+		const loaded = new JourneyEngine({state: source.s, players: makeParty()});
+		expect(loaded.rmNow()).toBe(-2);
+		expect(loaded.seg(0).history.uncertain).toMatch(/incomplete/i);
+		expect(loaded.reopen(0).preview({stealth: [{pid: "mirela", total: 14}]}).error).toMatch(/unknown/i);
+		expect(loaded.reopen(0).preview({adjustment: 1}).required[0].index).toBe(0);
+	});
+
+	test("later adjustment removal does not regrade a saved roll; a changed pre-reset check rebalances the reset only", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "mirela", "scout");
+		e.setTotal(0, "mirela", 0, 3);
+		e.nudgeRisk(1);
+		e.rollRisk(0, 11);
+		e.resolveEncounter(0);
+		e.nudgeRisk(2);
+		const id = e.s.rmManual.at(-1).id;
+		e.advance();
+		const after = e.reopen(0).preview({removeManual: [id]});
+		expect(after.steps[0]).toMatchObject({before: 2, after: 0, review: false});
+		await after.confirm("Remove late change");
+		const check = e.reopen(0).preview({jobs: [{pid: "mirela", k: 0, total: 12}]});
+		expect(check.steps[0]).toMatchObject({before: 0, after: 0, review: true, projected: {total: 11}, reset: {before: -1, after: 0}});
+		await check.confirm("Corrected scout total");
+		expect(e.rmNow()).toBe(0);
+		expect(e.seg(0).risk.total).toBe(12);
+		expect(e.seg(0).encounterResolved).toBe(true);
 	});
 
 	test("older saves keep cumulative checkpoints, manual/reset rows and forage without borrowing current heroes or DCs", () => {
@@ -732,8 +934,7 @@ describe("completed steps", () => {
 		expect(e.jobsAt(0)).toEqual([{who: "kaelen", pid: "kaelen", act: "Forage", result: null}]);
 		expect(e.stealthGroup(0)).toMatchObject({count: 2, dc: null, complete: false, outcome: null});
 		expect(e.outcome(2, "osric", 0)).toBeNull();
-		e.reopen(0);
-		e.closeReopened(0);
+		expect(e.reopen(0).preview().required[0].index).toBe(0);
 		e.load(e.s);
 		e.setPlayers([]);
 		expect(e.rmNow()).toBe(3);

@@ -178,8 +178,8 @@ export const DEFAULT_SUPPLIES = () => [
 ];
 
 const slot = (activity, extra = {}) => ({activity, skill: null, mode: null, d20: null, total: null, nat: null, terrain: "common", customName: "", ...extra});
-const newSegment = (name) => ({name, status: "upcoming", cond: null, history: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
-const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
+const newSegment = (name) => ({name, status: "upcoming", cond: null, history: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, riskContext: null, riskReview: null, encounterResolved: false});
+const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, riskContext: null, riskReview: null, encounterResolved: false});
 
 /**
  * A clean new journey, opening on Dawn of Day 1.
@@ -214,6 +214,7 @@ export function createJourneyState ({journeyName = "", startDate = "", dateLabel
 }
 
 const riskSum = entries => entries.reduce((n, row) => n + row.value, 0);
+const riskBoundary = row => row.kind === "reset" || row.kind === "ruling";
 const manualEntries = (s, i) => s.rmManual
 	.filter(m => m.at === (i === "camp" ? "camp" : `seg:${i}`))
 	.map(m => ({where: i === "camp" ? "Camp" : s.segments[i].name, label: m.label, value: m.value, kind: m.kind || "manual", id: m.id}));
@@ -284,6 +285,10 @@ function normaliseState (s) {
 	c.nightAt ??= 0;
 	c.slots ||= {};
 	c.extra ||= {};
+	for (const step of [...(s.segments || []), c]) {
+		if (!step.risk || !Array.isArray(step.riskContext?.manualIds) || !step.riskContext.ranges) step.riskContext = null;
+		if (!step.risk || (!step.riskReview?.unknown && !Number.isFinite(step.riskReview?.total))) step.riskReview = null;
+	}
 	for (const seg of s.segments || []) {
 		seg.slots ||= {};
 		seg.extra ||= {};
@@ -312,6 +317,12 @@ function normaliseState (s) {
 		seg.cond ||= {pace: "normal", weather: "clear"};
 		const h = seg.history;
 		if (!Array.isArray(h?.entries) || !Array.isArray(h.participants) || !h.checks || !h.stealth || !Array.isArray(h.forage)) restoreLegacyHistory(s, i);
+		else if (!Number.isFinite(h.baseDc) || !h.weather || !Number.isInteger(h.stealth.of)) h.uncertain ||= "Incomplete history — some original grading conditions are unknown.";
+		// Older versions saved half-edited slots beside a still-frozen ledger. Never resume a live edit.
+		if (seg.status === "reopened") {
+			seg.status = "resolved";
+			seg.history.uncertain ||= "Incomplete history — saved during an earlier correction. Check the recorded totals and rule on the carry.";
+		}
 	});
 	return s;
 }
@@ -343,6 +354,7 @@ export class JourneyEngine {
 		this._subs = new Set();
 		this._undo = [];
 		this._batchDepth = 0;
+		this._revision = 0;
 		this._idSeq = 0;
 		this._previewWeather = null;
 		this._labels = new Map();
@@ -374,7 +386,10 @@ export class JourneyEngine {
 	}
 	_emit ({save = true} = {}) {
 		if (this._batchDepth) return;
-		if (save) this._save();
+		if (save) {
+			this._revision++;
+			this._save();
+		}
 		for (const fn of this._subs) fn(this.s);
 	}
 	_pushUndo (label) {
@@ -424,7 +439,12 @@ export class JourneyEngine {
 		this._previewWeather = null;
 		this._emit();
 	}
-	_uid () { return `${this._now().toString(36)}-${(this._idSeq++).toString(36)}`; }
+	_uid () {
+		const time = this._now().toString(36);
+		let id;
+		do { id = `${time}-${(this._idSeq++).toString(36)}`; } while (this.s.rmManual.some(m => m.id === id));
+		return id;
+	}
 	_d20 (mode) {
 		const a = this._dice(20); const b = mode ? this._dice(20) : null;
 		const d20 = mode === "adv" ? Math.max(a, b) : mode === "dis" ? Math.min(a, b) : a;
@@ -811,7 +831,7 @@ export class JourneyEngine {
 		const out = [];
 		if (!seg || seg.dropped) return out;
 		if (this._closed(i)) return seg.history.entries;
-		if (seg.history?.uncertain) return [...seg.history.entries.filter(x => x.kind !== "manual" && x.kind !== "reset"), ...manualEntries(this.s, i)];
+		if (seg.history?.uncertain) return [...seg.history.entries.filter(x => x.kind !== "manual" && !riskBoundary(x)), ...manualEntries(this.s, i)];
 		const where = i === "camp" ? "Camp" : seg.name;
 		if (i === "camp") {
 			const fo = this.fireOutcome();
@@ -876,11 +896,10 @@ export class JourneyEngine {
 	}
 	removeManual (id) {
 		const row = this.s.rmManual.find(m => m.id === id);
-		if (!row || row.kind === "reset") return null;
+		if (!row || riskBoundary(row) || row.at !== (this.isCamp ? "camp" : `seg:${this.s.cursor}`) || this._closed(this.activeIndex())) return null;
 		return this._do("Remove adjustment", s => {
 			s.rmManual = s.rmManual.filter(m => m.id !== id);
-			const history = row.at === "camp" ? null : this.seg(Number(row.at.slice(4)))?.history;
-			if (history) history.entries = history.entries.filter(m => m.id !== id);
+			return true;
 		});
 	}
 
@@ -930,6 +949,8 @@ export class JourneyEngine {
 		this._do(`Risk roll ${total}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.risk = {d12, rm, total, range, by: typedD12 == null ? "auto" : "typed"};
+			seg.riskContext = {ranges: clone(s.area.riskRanges), manualIds: manualEntries(s, i).map(row => row.id)};
+			seg.riskReview = null;
 			if (shift != null) Object.assign(seg.risk, {shiftDie, shift, shiftBy: "auto"});
 			if (i === "camp") s.camp.nightAt = 0;
 			seg.encounterResolved = false;
@@ -939,16 +960,24 @@ export class JourneyEngine {
 	}
 	clearRisk (i) {
 		if (this._closed(i)) return null;
-		return this._do("Clear risk roll", s => { (i === "camp" ? s.camp : s.segments[i]).risk = null; if (i === "camp") s.camp.nightAt = 0; });
+		return this._do("Clear risk roll", s => {
+			const seg = this.seg(i);
+			seg.risk = null;
+			seg.riskReview = null;
+			seg.riskContext = null;
+			if (i === "camp") s.camp.nightAt = 0;
+		});
 	}
 	/** After an Intense result is played out: reset Risk to 0 via a visible ledger entry. */
 	resolveEncounter (i) {
-		if (this._closed(i)) return null;
+		if (this._closed(i) || this.seg(i).encounterResolved || this.seg(i).risk?.range !== "intense") return null;
 		const now = this.rmThrough(i);
 		return this._do("Encounter resolved", s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.encounterResolved = true;
-			if (now) s.rmManual.push({id: this._uid(), at: i === "camp" ? "camp" : `seg:${i}`, value: -now, label: "Encounter resolved — Risk reset", kind: "reset"});
+			// Even a zero reset stops a later correction from propagating past this point.
+			s.rmManual.push({id: this._uid(), at: i === "camp" ? "camp" : `seg:${i}`, value: -now, label: "Encounter resolved — Risk reset", kind: "reset"});
+			return true;
 		});
 	}
 	/** Intense results not yet marked resolved, today. Camp entries name the watch it struck. */
@@ -972,8 +1001,6 @@ export class JourneyEngine {
 		if (seg.dropped || this._closed(i)) return;
 		if (seg.history?.uncertain) {
 			seg.history.entries = this.segmentEntries(i);
-			seg.history.participants = this.participantsAt(i);
-			seg.history.stealth.count = Object.keys(seg.stealth.rolls).length;
 			seg.status = "resolved";
 			return;
 		}
@@ -1056,14 +1083,45 @@ export class JourneyEngine {
 		}
 		return list;
 	}
-	/** In-place corrections grade against the recorded conditions, not the next area's DC or party. */
+	/** A draft has no storage or live undo. Only its most recent preview can commit, once. */
 	reopen (i) {
-		if (this.seg(i)?.status !== "resolved") return null;
-		return this._do(`Reopen ${this.seg(i).name}`, s => { s.segments[i].status = "reopened"; });
-	}
-	closeReopened (i) {
-		if (this.seg(i)?.status !== "reopened") return null;
-		return this._do(`Close ${this.seg(i).name}`, () => this._closeSegment(i));
+		if (!Number.isInteger(i) || this.seg(i)?.status !== "resolved" || this.seg(i).dropped || !this._closed(i)) return null;
+		const revision = this._revision;
+		let closed = false;
+		let attempt = 0;
+		const stale = {error: "This journey changed. Cancel and reopen the step to review it again."};
+		const preview = (edits = {}) => {
+			if (closed || revision !== this._revision) return stale;
+			const id = ++attempt;
+			const party = this.s.party;
+			const candidate = new JourneyEngine({state: this.s, players: this.players, now: this._now, rng: () => { throw new Error("Corrections cannot roll dice or weather."); }});
+			candidate._idSeq = this._idSeq;
+			const report = candidate.batch("Preview", () => stageCorrection(this, candidate, i, edits));
+			if (report.error || report.required) return report;
+			const confirm = async reason => {
+				const why = String(reason ?? "").trim();
+				if (!why) return {error: "Enter a reason for the correction."};
+				const valid = () => !closed && attempt === id && revision === this._revision && this.s.party === party;
+				if (!valid()) return stale;
+				if (this._storage) {
+					let saved;
+					try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
+					// A roster refresh is deliberately not persisted. Compare journey data, not sync metadata.
+					const data = s => JSON.stringify({...s, party: null});
+					if (!valid()) return stale;
+					if (!saved || data(new JourneyEngine({state: saved, formatDate: this._formatDate}).s) !== data(this.s)) return {error: "The saved journey changed. Reload the page before correcting it."};
+				}
+				closed = true;
+				return this._do(`Correct ${this.seg(i).name}`, () => {
+					this._idSeq = candidate._idSeq;
+					this.s = candidate.s;
+					this.s.log.unshift({t: `Day ${this.s.day} · ${this.seg(i).name}`, text: `Correction: ${why} · Risk ${signed(report.before.risk)} → ${signed(report.after.risk)} · Forage ${report.before.forage} → ${report.after.forage}`});
+					return {applied: true};
+				});
+			};
+			return {...clone(report), confirm};
+		};
+		return {preview, cancel: () => { closed = true; }};
 	}
 	_moveTo (i) {
 		const s = this.s;
@@ -1075,7 +1133,7 @@ export class JourneyEngine {
 		}
 	}
 	goTo (i) {
-		if (i !== "camp" && (!this.s.segments[i] || this.s.segments[i].dropped)) return null;
+		if (i !== "camp" && (!this.s.segments[i] || this.s.segments[i].dropped || this._closed(i) || this.isCamp || i < this.s.cursor)) return null;
 		return this._do("Jump", s => {
 			s.segments.forEach((seg, j) => {
 				if (i === "camp" || j < i) this._closeSegment(j);
@@ -1526,12 +1584,18 @@ export class JourneyEngine {
 	}
 
 	/* --- New Day --- */
+	/** Project without spending supplies or generating tomorrow's weather. */
+	supplyProjection () {
+		return this.s.supplies.items.map(it => {
+			const used = this.s.supplies.autoDeplete ? this.dailyNeed(it) : 0;
+			const gained = it.id === "rations" ? this.s.forageFound : 0;
+			return {...it, used, gained, after: Math.max(0, it.count - used + gained)};
+		});
+	}
 	/** The day-end summary. Rolls (and caches) tomorrow's weather preview on first call. */
 	daySummary () {
 		const s = this.s;
 		const nextWeather = this._previewWeather ??= this.rollWeatherKey();
-		const used = {};
-		for (const it of s.supplies.items) used[it.id] = this.dailyNeed(it);
 		return {
 			day: s.day,
 			segments: s.segments.map((seg, i) => ({
@@ -1550,10 +1614,7 @@ export class JourneyEngine {
 			encounters: [...s.segments, s.camp].filter(x => x.risk?.range === "intense").length,
 			unresolvedEncounters: this.unresolvedEncounters(),
 			forageFound: s.forageFound,
-			supplies: s.supplies.items.map(it => ({...it,
-				used: s.supplies.autoDeplete ? used[it.id] : 0,
-				gained: it.id === "rations" ? s.forageFound : 0,
-				after: Math.max(0, it.count - (s.supplies.autoDeplete ? used[it.id] : 0) + (it.id === "rations" ? s.forageFound : 0))})),
+			supplies: this.supplyProjection(),
 			nextWeather,
 		};
 	}
@@ -1562,7 +1623,7 @@ export class JourneyEngine {
 	newDay ({note = "", nextWeather = null} = {}) {
 		return this._do(`Start Day ${this.s.day + 1}`, s => {
 			s.segments.forEach((seg, i) => {
-				if (seg.status === "reopened" || seg.status === "active") this._closeSegment(i);
+				if (seg.status === "active") this._closeSegment(i);
 			});
 			const sum = this.daySummary();
 			const w = nextWeather || sum.nextWeather;
@@ -1634,4 +1695,172 @@ export class JourneyEngine {
 		}
 		return lines.join("\n");
 	}
+}
+
+/* ---------- Corrections to a completed step of the current day ---------- */
+
+function correctionFacts (engine, i) {
+	const seg = engine.seg(i);
+	return {
+		jobs: engine.jobsAt(i),
+		slots: seg.slots,
+		stealth: seg.stealth,
+		history: seg.history,
+		risk: engine.rmNow(),
+		forage: engine.s.forageFound,
+		rations: engine.supplyProjection().find(it => it.id === "rations"),
+		encounters: engine.unresolvedEncounters(),
+	};
+}
+
+/** Edits refer to the original action index. Compact empty actions only after applying all edits. */
+function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []}) {
+	const seg = draft.seg(i);
+	const people = seg.history.participants;
+	const assigned = [];
+	if (seg.history.uncertain) {
+		if (jobs.length || stealth.length || stealthOn != null) return {error: "Unknown check DCs. Rule on the Risk carry instead."};
+		return;
+	}
+	for (const {pid, k, ...edit} of jobs) {
+		const person = people.find(p => p.id === pid);
+		if (!person || !Number.isInteger(k) || k < 0 || k >= Math.max(person.actions, draft.slots(i, pid).length)) return {error: "Choose a recorded hero and action."};
+		const prev = draft.slots(i, pid)[k];
+		const activity = edit.activity === undefined ? prev?.activity : edit.activity;
+		if (!activity) {
+			if (prev) seg.slots[pid][k] = null;
+			continue;
+		}
+		const def = draft.actDef(i, activity);
+		if (!def || !draft.actList(i).includes(def)) return {error: "Choose a job available at this step."};
+		const sl = prev?.activity === activity ? prev : slot(activity);
+		if (sl !== prev) assigned.push(sl);
+		(seg.slots[pid] ||= [])[k] = sl;
+		if (def.isTracking && edit.terrain) {
+			if (!R.TRACKING_TERRAINS.some(t => t.key === edit.terrain)) return {error: "Choose a tracking terrain."};
+			sl.terrain = edit.terrain;
+		}
+		if (activity === "custom" && edit.customName != null) sl.customName = edit.customName;
+		if (!draft.needsRoll(i, sl)) continue;
+		const total = edit.total === undefined ? sl.total : edit.total;
+		const nat = total == null ? null : edit.nat === undefined ? sl.nat : edit.nat;
+		if ((total != null && !Number.isSafeInteger(total)) || ![null, 1, 20].includes(nat)) return {error: "Check the job totals and natural rolls."};
+		if (total !== sl.total || nat !== sl.nat) draft.setTotal(i, pid, k, total, nat);
+	}
+	for (const [pid, slots] of Object.entries(seg.slots)) {
+		seg.slots[pid] = slots.filter(Boolean);
+		if (!seg.slots[pid].length) delete seg.slots[pid];
+	}
+	for (const sl of assigned) {
+		if (draft.dc(i, sl.activity, sl).impossible) return {error: `${ACT_LABEL(sl.activity, draft.campish(i))} isn't possible under the recorded conditions. Choose another job.`};
+	}
+	if (stealth.length || stealthOn != null) {
+		if (!draft.stealthAvailable(i)) return {error: "Stealth was not available at this step."};
+		if (stealthOn != null) seg.stealth.on = !!stealthOn;
+		for (const {pid, total} of stealth) {
+			if (!people.some(p => p.id === pid) || (total != null && !Number.isSafeInteger(total))) return {error: "Check the original party's Stealth totals."};
+			if ((seg.stealth.rolls[pid] ?? null) !== total) draft.setStealthRoll(i, pid, total);
+		}
+	}
+
+	// Supply the earned die before _closeSegment; no automatic d4 or live proficiency is allowed.
+	const required = [];
+	for (const {pid, slotIdx, slot: sl} of draft.participants(i, "forage")) {
+		const key = draft.outcome(i, pid, slotIdx)?.key;
+		if (key !== "success" && key !== "critSuccess") continue;
+		const input = forage.find(f => f.pid === pid && f.slotIdx === slotIdx);
+		const die = sl.forage?.die ?? input?.die;
+		const bonus = key === "critSuccess" ? sl.forage?.bonus || input?.bonus : 0;
+		const needDie = !Number.isInteger(die) || die < 1 || die > 4;
+		const needBonus = key === "critSuccess" && (!Number.isSafeInteger(bonus) || bonus < 1);
+		if (needDie || needBonus) required.push({pid, slotIdx, label: draft._labelAt(i, pid), needDie, needBonus});
+		else sl.forage = {die, bonus};
+	}
+	if (required.length) return {required};
+}
+
+/** Compare the inputs at roll time, not the end-of-step carry (which can include a later reset). */
+function reviewRoll (base, draft, i, incoming, removed) {
+	const seg = draft.seg(i);
+	if (!seg.risk) return false;
+	const context = seg.riskContext;
+	const contribution = engine => riskSum(engine.segmentEntries(i).filter(row => !row.id || context?.manualIds.includes(row.id)));
+	const delta = incoming + contribution(draft) - contribution(base);
+	const timingUnknown = !context && removed.length;
+	if (!delta && !timingUnknown) return false;
+	const rm = (seg.riskReview?.rm ?? seg.risk.rm) + delta;
+	const total = seg.risk.d12 + rm;
+	if (timingUnknown || seg.riskReview?.unknown || !Number.isFinite(seg.risk.d12) || !Number.isFinite(seg.risk.rm) || !Number.isFinite(total)) seg.riskReview = {unknown: true};
+	else if (rm === seg.risk.rm) seg.riskReview = null;
+	else seg.riskReview = {rm, total, range: context ? R.classifyRiskRange(total, context.ranges) : null};
+	return true;
+}
+
+/** Only the first reset/ruling absorbs an incoming difference. Rows after it still count. */
+function stageCarry (base, draft, start, {carry = {}, removeManual = []}) {
+	const steps = [];
+	const end = base.isCamp ? base.s.segments.length : base.s.cursor;
+	let uncertain = false;
+	for (let j = 0; j <= end; j++) {
+		const i = j === base.s.segments.length ? "camp" : j;
+		const seg = draft.seg(i);
+		if (seg.dropped) continue;
+		const prior = base.segmentEntries(i);
+		const boundary = prior.findIndex(riskBoundary);
+		const missingReset = base.seg(i).encounterResolved && boundary < 0;
+		uncertain ||= !!seg.history?.uncertain || missingReset;
+		if (j < start) {
+			if (boundary >= 0) uncertain = false;
+			continue;
+		}
+		const before = base.rmThrough(i);
+		const incoming = draft.rmBefore(i) - base.rmBefore(i);
+		if (i !== start && !incoming) break;
+		const review = reviewRoll(base, draft, i, incoming, i === start ? removeManual : []);
+		const rows = draft.segmentEntries(i);
+		let reset = null;
+		if (boundary >= 0) {
+			const next = rows.findIndex(riskBoundary);
+			const diff = incoming + riskSum(rows.slice(0, next)) - riskSum(prior.slice(0, boundary));
+			const row = rows[next];
+			const manual = draft.s.rmManual.find(m => m.id === row.id);
+			if (!manual) return {error: "The recorded reset has no matching ledger entry."};
+			reset = {label: row.label, before: row.value, after: row.value - diff};
+			row.value = manual.value = reset.after;
+		}
+		if (uncertain && (boundary < 0 || i === start) && !(seg.encounterResolved && !base.seg(i).encounterResolved)) {
+			if (!Number.isSafeInteger(carry[i])) return {required: [{index: i, before, label: seg.name || "Camp"}]};
+			const at = i === "camp" ? "camp" : `seg:${i}`;
+			const previous = draft.s.rmManual.find(m => m.at === at && m.kind === "ruling");
+			const value = carry[i] - draft.rmThrough(i) + (previous?.value ?? 0);
+			if (previous) draft.s.rmManual.splice(draft.s.rmManual.indexOf(previous), 1);
+			draft.s.rmManual.push({id: previous?.id ?? draft._uid(), kind: "ruling", label: `DM ruling — carry ${signed(carry[i])} Risk`, value, at});
+			if (seg.history) {
+				seg.history.entries = seg.history.entries.filter(row => row.kind !== "ruling");
+				seg.history.entries.push(manualEntries(draft.s, i).at(-1));
+			}
+			uncertain = false;
+		}
+		if (seg.encounterResolved || boundary >= 0) uncertain = false;
+		steps.push({index: i, before, after: draft.rmThrough(i), reset, review, risk: seg.risk, projected: seg.riskReview, resolved: seg.encounterResolved});
+	}
+	return {steps};
+}
+
+function stageCorrection (base, draft, i, edits) {
+	const seg = draft.seg(i);
+	seg.status = "reopened";
+	const pending = stageChecks(draft, i, edits);
+	if (pending) return pending;
+	const {removeManual = [], adjustment = 0, resolve = false} = edits;
+	const at = `seg:${i}`;
+	if (!Number.isSafeInteger(adjustment) || removeManual.some(id => !draft.s.rmManual.some(m => m.at === at && m.id === id && !riskBoundary(m)))) return {error: "Check the Risk adjustments for this step."};
+	draft.s.rmManual = draft.s.rmManual.filter(m => m.at !== at || !removeManual.includes(m.id));
+	if (resolve && !draft.resolveEncounter(i)) return {error: "Only a flagged encounter can be resolved."};
+	if (adjustment) draft.s.rmManual.push({id: draft._uid(), at, value: adjustment, label: "DM correction", kind: "manual"});
+	draft._closeSegment(i);
+	const result = stageCarry(base, draft, i, edits);
+	if (!result.steps) return result;
+	if (JSON.stringify(seg) === JSON.stringify(base.seg(i))) return {error: "Nothing changed. Edit a result or cancel."};
+	return {...result, before: correctionFacts(base, i), after: correctionFacts(draft, i)};
 }
