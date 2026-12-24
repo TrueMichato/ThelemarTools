@@ -879,7 +879,7 @@ and repair/rebuild from evidenced history. Other Respec choices remain available
 
 ### Export Formats
 
-1. **JSON**: Full character data for backup/transfer (download / clipboard)
+1. **JSON**: **Preview raw data** and **Copy to Clipboard** use the same serialized character. The read-only textarea receives its `.value` directly so encoded dice attributes and markup in notes stay literal. The download adds `fileType` and `siteVersion` and uses different indentation.
 2. **Print/PDF**: Opens a self-contained print-optimized HTML document via `CharacterSheetPdf` (browser “Save as PDF”). Not a binary PDF file generator.
 3. **NPC / bestiary**: Converts the live sheet to a 5etools homebrew monster via `CharacterSheetNpcExporter` (preview, Copy JSON, Download, Save to Homebrew).
 

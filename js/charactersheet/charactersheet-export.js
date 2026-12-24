@@ -111,6 +111,9 @@ class CharacterSheetExport {
 				syncFooterForFormat();
 			}});
 
+		const jsonPreview = ee`<textarea class="ve-form-control mt-2" rows="12" readonly style="font-family: monospace; font-size: 0.8rem;"></textarea>`;
+		jsonPreview.value = jsonStr;
+
 		const jsonSection = ee`<div>
 			<div class="charsheet__export-info mb-3">
 				<p class="ve-muted mb-1"><strong>💾 JSON Export</strong> - Create a backup file to:</p>
@@ -122,7 +125,7 @@ class CharacterSheetExport {
 			</div>
 			<details class="charsheet__export-preview">
 				<summary class="charsheet__export-preview-summary">Preview raw data</summary>
-				<textarea class="ve-form-control mt-2" rows="12" readonly style="font-family: monospace; font-size: 0.8rem;">${jsonStr}</textarea>
+				${jsonPreview}
 			</details>
 		</div>`;
 
