@@ -320,19 +320,37 @@
 		color: #fff;
 	}
 
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-header .charsheet__header-row--primary {
+		flex-wrap: wrap;
+	}
+
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-group--character:has(option:only-child) {
+		display: none;
+	}
+
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-group--character {
+		flex: 1 1 5.5rem !important;
+	}
+
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet__header-group--tools {
+		flex: 1 0 auto !important;
+		justify-content: space-between;
+	}
+
 	.charsheet-mobile__first-run {
 		display: flex;
+		order: 4;
+		flex: 1 1 100%;
 		flex-direction: column;
 		justify-content: center;
-		min-height: min(520px, calc(var(--vh, 1vh) * 64));
-		max-width: 34rem;
-		margin: 0 auto;
-		padding: 2rem 1.25rem 6rem;
+		padding: 1.5rem 0.5rem;
+		border-top: 1px solid var(--cs-border);
 		text-align: center;
 	}
 
-	.charsheet-mobile__first-run[hidden] {
-		display: none;
+	.charsheet-mobile__first-run h2,
+	.charsheet-mobile__first-run p {
+		display: block;
 	}
 
 	.charsheet-mobile__first-run h2 {
@@ -351,8 +369,17 @@
 
 	.charsheet-mobile__first-run-actions {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		width: 100%;
+		max-width: 30rem;
+		margin: 0 auto;
 		gap: 0.75rem;
+	}
+
+	.charsheet-mobile__first-run-actions [data-mobile-first-run-action="resume"],
+	.charsheet-mobile__first-run-actions small,
+	.charsheet-mobile__first-run-actions .ve-btn-link {
+		grid-column: 1 / -1;
 	}
 
 	.charsheet-mobile__first-run-actions .ve-btn {
@@ -360,10 +387,10 @@
 		font-size: 1rem;
 	}
 
-	body.charsheet-mobile__is-empty #charsheet-tabs,
-	body.charsheet-mobile__is-empty .charsheet-page .tab-content,
-	body.charsheet-mobile__is-empty .charsheet-mobile__fab,
-	body.charsheet-mobile__is-empty .charsheet-mobile__status {
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-tabs,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-page .tab-content,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-mobile__fab,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-mobile__status {
 		display: none !important;
 	}
 

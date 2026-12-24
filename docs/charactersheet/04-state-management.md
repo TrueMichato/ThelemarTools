@@ -18,7 +18,7 @@ level up or at level 20; multiclass characters use their combined level.
 ## Character drafts, roster persistence, and deletion
 
 The Page controller owns character identity and the saved roster; State owns the
-character's content. Opening **Create New Character** creates an unsaved draft,
+character's content. Choosing **New draft** creates an unsaved draft,
 not a saved-list entry. Merely displaying the dropdown never creates a record.
 An untouched draft is discarded when you choose New or switch characters and is
 not mirrored on unload. An edited draft is saved before leaving. Explicit Save

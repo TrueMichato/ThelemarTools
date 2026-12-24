@@ -532,13 +532,14 @@ BEM-like naming: `.charsheet__element--modifier`
     listener eats whichever click arrives first within its 500ms window — on a
     phone that is usually the user's immediate tap on the menu the press just
     opened, so their first choice silently does nothing.
-11. **First run is a capability state, not level zero.**
-    `CharacterSheetPage.hasCurrentCharacter()` exposes whether
-    `_currentCharacterId` exists. Mobile uses that signal to replace populated
-    navigation and status chrome with Create Character and Import Character
-    actions that click the existing controls. A newly created level-zero
-    character is still a real character; an empty collection must not render
-    invented default AC or HP.
+11. **First run is a startup decision, not an ID or level check.**
+    Page `_initFirstRun()` checks the normalized draft after initial render and
+    tab restoration, not in the mobile mutation observer. `hasCurrentCharacter()`
+    still includes drafts. The shared header offers the Builder, Import, blank
+    Overview and the newest local `_savedAt` through guarded selection. Only
+    phones hide the empty sheet. Do not re-open the actions on resize, edits or
+    failed saves; cancelling Import leaves them open. Saved level-zero sheets
+    are not drafts, and starting blank does not admit a record to the roster.
 12. **The primary tab budget adapts by capability.** Four stable slots are
     Overview, Combat, Inventory, and Features. The fifth resolves through the
     currently available Spells, Powers, or Abilities surface; every other

@@ -76,8 +76,8 @@
 			<div class="charsheet__header-row charsheet__header-row--primary">
 				<div class="charsheet__header-group charsheet__header-group--character">
 					<span class="charsheet__header-group-icon">👤</span>
-					<select class="ve-form-control form-control--minimal ve-input-sm charsheet__header-select" id="charsheet-sel-character">
-						<option value="">-- New Character --</option>
+					<select class="ve-form-control form-control--minimal ve-input-sm charsheet__header-select" id="charsheet-sel-character" aria-label="Local characters">
+						<option value="">New draft</option>
 					</select>
 					<div class="charsheet__header-btn-group">
 						<button class="charsheet__icon-btn charsheet__icon-btn--primary" id="charsheet-btn-new" title="Create New Character (right-click for random)">➕</button>
@@ -122,10 +122,20 @@
 					</button>
 				</div>
 
+				<section class="charsheet-mobile__first-run" id="charsheet-first-run" aria-label="Start your character" hidden>
+					<h2>Start your character</h2>
+					<p>Follow the guided builder or import a character JSON file.</p>
+					<div class="charsheet-mobile__first-run-actions">
+						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="resume" aria-describedby="charsheet-resume-source" hidden></button>
+						<small id="charsheet-resume-source" hidden>This browser</small>
+						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create" title="Open the guided builder">Create character</button>
+						<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import file</button>
+						<button type="button" class="ve-btn ve-btn-link" data-mobile-first-run-action="blank">Start with a blank sheet</button>
+					</div>
+				</section>
+
 				<div class="charsheet__header-group charsheet__header-group--tools">
-					<span class="charsheet__save-indicator" id="charsheet-save-indicator" title="Auto-save status">
-						<span class="charsheet__save-icon">✓</span>
-					</span>
+					<span class="charsheet__save-indicator charsheet__save-indicator--draft" id="charsheet-save-indicator" role="status">Not saved yet</span>
 					<span class="charsheet__tool-separator"></span>
 					<button class="charsheet__rolllog-toggle" id="charsheet-btn-rolllog" title="Roll History">
 						<span class="charsheet__rolllog-toggle-icon">📜</span>

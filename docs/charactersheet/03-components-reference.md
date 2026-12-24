@@ -49,8 +49,8 @@ On startup, the saved-character list is populated before the URL character
 finishes loading. `_pLoadCharacter(id)` sets the select's **value** to the
 committed loaded ID after its async work, including when recovery from the
 active-character mirror supplies an option absent from the initial list.
-Choosing "Create New Character" still clears the select and starts a separate
-character; changing characters saves the previous one first.
+Choosing **New draft** clears the selection and starts a separate character.
+Switching saves the previous character first unless it is an untouched draft.
 
 ### Data Caches
 

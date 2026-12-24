@@ -661,6 +661,62 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	font-size: 0.95rem;
 }
 
+/* Startup actions share the wrapping toolbar with the regular sheet controls. */
+.charsheet-mobile__first-run {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.charsheet-mobile__first-run [hidden],
+.charsheet-mobile__first-run[hidden],
+.charsheet-mobile__first-run h2,
+.charsheet-mobile__first-run p {
+	display: none;
+}
+
+.charsheet-mobile__first-run-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.375rem;
+	color: var(--cs-text-secondary);
+}
+
+.charsheet-mobile__first-run-actions .ve-btn {
+	max-width: 100%;
+	padding: 0.25rem 0.5rem;
+	border-radius: var(--cs-radius-md);
+	font-weight: 600;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.charsheet-mobile__first-run-actions .ve-btn-primary {
+	background: var(--cs-primary-strong);
+	border-color: var(--cs-primary-strong);
+	color: #fff;
+}
+
+.charsheet-mobile__first-run-actions .ve-btn-default,
+.charsheet-mobile__first-run-actions:has([data-mobile-first-run-action="resume"]:not([hidden])) [data-mobile-first-run-action="create"] {
+	background: var(--cs-bg-surface);
+	border-color: var(--cs-border);
+	color: var(--cs-text-primary);
+}
+
+.charsheet-mobile__first-run-actions .ve-btn-link {
+	color: var(--cs-primary-text);
+}
+
+.charsheet-mobile__first-run-actions .ve-btn:hover {
+	text-decoration: underline;
+}
+
+.charsheet-mobile__first-run-actions .ve-btn:focus-visible {
+	outline: 2px solid var(--cs-primary-text);
+	outline-offset: 2px;
+}
+
 /* Save Indicator - Compact icon in tools area */
 .charsheet__save-indicator {
 	display: flex;
@@ -677,22 +733,24 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	flex-shrink: 0;
 }
 
+.charsheet__save-indicator--draft,
+.charsheet__save-indicator--error {
+	width: auto;
+	padding: 0 0.25rem;
+	border-radius: var(--cs-radius-sm);
+	color: var(--cs-text-secondary);
+	background: none;
+	white-space: nowrap;
+}
+
 .charsheet__save-indicator--saving {
 	background: rgba(234, 179, 8, 0.15);
 	color: #eab308;
-}
-
-.charsheet__save-indicator--saving .charsheet__save-icon {
 	animation: spin 1s linear infinite;
 }
 
 .charsheet__save-indicator--error {
-	background: rgba(239, 68, 68, 0.15);
-	color: #ef4444;
-}
-
-.charsheet__save-icon {
-	font-size: 0.75rem;
+	color: var(--cs-accent-ruby);
 }
 
 /* Level Up Banner - Floating notification bar */

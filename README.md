@@ -6,7 +6,7 @@
 
 | Task | First step |
 | --- | --- |
-| [Create or resume a character](https://truemichato.github.io/ThelemarTools/charactersheet.html) | The sheet opens a new draft. Use **+** for the builder, choose an existing character from the list, or **Import** a character JSON file. |
+| [Create or resume a character](https://truemichato.github.io/ThelemarTools/charactersheet.html) | Choose **Create character** for the guided builder, **Import file** for a character JSON file, or **Start with a blank sheet**. **Resume** opens your most recent save in this browser. |
 | [Run my party](https://truemichato.github.io/ThelemarTools/partytracker.html) | Choose **Add character** or import a Character Sheet export. An import is a snapshot: re-import to pick up later sheet edits. |
 | [Continue journey](https://truemichato.github.io/ThelemarTools/journeytracker.html) | Pick up the current journey or start a new one. Journey Tracker reads the local Party Tracker roster. Without a roster, use **Setup** to edit the manual party. |
 | [Search rules](https://truemichato.github.io/ThelemarTools/search.html) | Enter a spell, item or rule. On the homepage, press **Shift+F** to search without leaving the directory. |

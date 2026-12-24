@@ -107,6 +107,7 @@ class CharacterSheetPage {
 		this._characterLoadGeneration = 0;
 		this._savedCharacters = [];
 		this._draftCharacter = null;
+		this._elFirstRun = null;
 		this._isLevelUpBannerDismissed = false;
 		/** @type {?*} Lazily created on first spawn — see `get spawner`. */
 		this._spawner = null;
@@ -288,6 +289,7 @@ class CharacterSheetPage {
 		// back to Overview instead of revealing a hidden pane.
 		this._updateTabVisibility();
 		this._restoreActiveTab();
+		if (!charId && !urlParams.get("spawn") && !urlParams.get("spawnJson")) this._initFirstRun();
 
 		// Apply background theme (will use default if no character loaded)
 		this._applyBackgroundTheme(this._state.getBackgroundTheme());
@@ -1321,6 +1323,8 @@ class CharacterSheetPage {
 
 		if (!link || !target || !tabContent || link.parentElement?.classList.contains("ve-hidden")) return false;
 
+		this._dismissFirstRun({isEditing: true});
+
 		// Update tab nav
 		for (const li of tabs.querySelectorAll("li")) li.classList.remove("ve-active");
 		link.parentElement.classList.add("ve-active");
@@ -1693,6 +1697,60 @@ class CharacterSheetPage {
 	}
 
 	// #region Character Management
+	_initFirstRun () {
+		// Only the normalized startup draft is eligible. Never re-open over an
+		// intentional blank sheet or Builder step, even if it still matches defaults.
+		if (!this._isPristineCharacterDraft()) return;
+		const el = document.getElementById("charsheet-first-run");
+		if (!el) return;
+		this._elFirstRun = el;
+		this._updateFirstRunResume();
+		el.hidden = false;
+		document.body.classList.add("charsheet-mobile__is-empty");
+		document.querySelector(".charsheet-page .tab-content")?.addEventListener("input", () => this._dismissFirstRun({isEditing: true}), {once: true});
+		el.addEventListener("click", async e => {
+			const button = (/** @type {Element} */ (e.target)).closest("button");
+			if (!button || !this._elFirstRun) return;
+			switch (button.dataset.mobileFirstRunAction) {
+				case "create": await this._onNewCharacter(); break;
+				case "import": document.getElementById("charsheet-btn-import")?.click(); break;
+				case "blank":
+					this.switchToTab(CharacterSheetPage._DEFAULT_TAB_ID);
+					document.getElementById("charsheet-ipt-name")?.focus();
+					break;
+				case "resume": {
+					const id = button.value;
+					await this._onCharacterSelect(id);
+					if (this._currentCharacterId === id) this._selCharacter.focus();
+					break;
+				}
+			}
+		});
+	}
+
+	_updateFirstRunResume () {
+		if (!this._elFirstRun) return;
+		let latest;
+		for (const row of this._savedCharacters) {
+			if (!row.id) continue;
+			if (!latest || (Number(row._savedAt) || 0) > (Number(latest._savedAt) || 0)) latest = row;
+		}
+		const resume = this._elFirstRun.querySelector("[data-mobile-first-run-action=\"resume\"]");
+		resume.hidden = !latest;
+		this._elFirstRun.querySelector("#charsheet-resume-source").hidden = !latest;
+		resume.value = latest?.id || "";
+		resume.textContent = latest ? `Resume ${latest.name || "Unnamed Character"}` : "";
+	}
+
+	_dismissFirstRun ({isEditing = false} = {}) {
+		if (!this._elFirstRun) return;
+		// A late Resume must not replace a draft the player started in the meantime.
+		if (isEditing) this._beginCharacterNavigation();
+		this._elFirstRun.hidden = true;
+		this._elFirstRun = null;
+		document.body.classList.remove("charsheet-mobile__is-empty");
+	}
+
 	async _pWithCharacterStorageLock (fn) {
 		if (globalThis.navigator?.locks?.request) {
 			return globalThis.navigator.locks.request(CharacterSheetPage._CHARACTER_STORAGE_LOCK, fn);
@@ -1729,11 +1787,12 @@ class CharacterSheetPage {
 
 	_updateCharacterDropdown (characters) {
 		if (characters) this._savedCharacters = characters;
+		this._updateFirstRunResume();
 		characters = this._savedCharacters || [];
 		if (!this._selCharacter) return;
 
 		this._selCharacter.innerHTML = "";
-		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">➕ Create New Character</option>`);
+		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">New draft</option>`);
 
 		if (characters.length) {
 			this._selCharacter.insertAdjacentHTML("beforeend", `<option disabled>────── Saved Characters ──────</option>`);
@@ -1781,8 +1840,7 @@ class CharacterSheetPage {
 		window.history.replaceState({}, "", url);
 	}
 
-	async _onCharacterSelect () {
-		const charId = this._selCharacter.value;
+	async _onCharacterSelect (charId = this._selCharacter.value) {
 		const loadGeneration = this._beginCharacterNavigation();
 
 		if (!await this._pSaveBeforeLeavingCharacter()) {
@@ -1844,6 +1902,7 @@ class CharacterSheetPage {
 				this._isLevelUpBannerDismissed = false;
 				this._state.loadFromJson(loadState.toJson());
 				this._updateCharacterDropdown(latest.some(c => c.id === charId) ? latest : [...latest, character]);
+				this._updateSaveIndicator(mirrorWon ? "saving" : "saved");
 				return true;
 			});
 			if (activated === "retry") {
@@ -1950,6 +2009,7 @@ class CharacterSheetPage {
 		this._builder?._goToStep(0);
 		this._renderCharacter();
 		this._draftCharacter = {id: this._currentCharacterId, signature: JSON.stringify(this._state.toJson())};
+		this._updateSaveIndicator("draft");
 		this._updateCharacterDropdown();
 		this._setCharacterUrl(null);
 	}
@@ -2053,6 +2113,7 @@ class CharacterSheetPage {
 
 		// Switch to builder tab
 		this.switchToTab("#charsheet-tab-builder");
+		document.getElementById("builder-name-step")?.focus();
 	}
 
 	/**
@@ -2270,6 +2331,7 @@ class CharacterSheetPage {
 		this._state.loadFromJson(charData);
 		this._reconcileClassFeatures();
 		this._renderCharacter();
+		this._updateSaveIndicator("saved");
 		this._selCharacter.value = newId;
 		this._setCharacterUrl(newId);
 		return true;
@@ -4951,30 +5013,20 @@ class CharacterSheetPage {
 
 	/**
 	 * Update the save indicator UI
-	 * @param {"saving"|"saved"|"error"} status
+	 * @param {"draft"|"saving"|"saved"|"error"} status
 	 */
 	_updateSaveIndicator (status) {
+		this._dismissFirstRun();
 		const indicator = document.getElementById("charsheet-save-indicator");
 		if (!indicator) return;
 
-		indicator.classList.remove("charsheet__save-indicator--saving", "charsheet__save-indicator--error");
-
-		switch (status) {
-			case "saving":
-				indicator.classList.add("charsheet__save-indicator--saving");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "⟳";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saving...";
-				break;
-			case "saved":
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✓";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saved";
-				break;
-			case "error":
-				indicator.classList.add("charsheet__save-indicator--error");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✗";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Error";
-				break;
-		}
+		const label = {draft: "Not saved yet", saving: "Saving...", saved: "Saved in this browser", error: "Save failed"}[status];
+		indicator.classList.toggle("charsheet__save-indicator--draft", status === "draft");
+		indicator.classList.toggle("charsheet__save-indicator--saving", status === "saving");
+		indicator.classList.toggle("charsheet__save-indicator--error", status === "error");
+		indicator.title = label;
+		indicator.setAttribute("aria-label", label);
+		indicator.textContent = status === "saved" ? "✓" : status === "saving" ? "⟳" : label;
 	}
 
 	async _onImportCharacter () {
@@ -5015,6 +5067,8 @@ class CharacterSheetPage {
 
 	// #region Rendering
 	_renderCharacter () {
+		if (this._elFirstRun && !this._isPristineCharacterDraft()) this._dismissFirstRun();
+
 		// Refresh item-derived state (senses, defenses, AC, ability overrides, speed) BEFORE
 		// painting dependent sections, so equipped/attuned item effects are not a render behind.
 		if (this._inventory?.syncItemDerivedState) this._inventory.syncItemDerivedState();
