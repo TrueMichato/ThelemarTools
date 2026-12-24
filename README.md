@@ -7,11 +7,11 @@
 | Task | First step |
 | --- | --- |
 | [Create or resume a character](https://truemichato.github.io/ThelemarTools/charactersheet.html) | Choose **Create character** for the guided builder, **Import file** for a character JSON file, or **Start with a blank sheet**. **Resume** opens your most recent save in this browser. |
-| [Run my party](https://truemichato.github.io/ThelemarTools/partytracker.html) | Choose **Add character** or import a Character Sheet export. An import is a snapshot: re-import to pick up later sheet edits. |
-| [Continue journey](https://truemichato.github.io/ThelemarTools/journeytracker.html) | Pick up the current journey or start a new one. Journey Tracker reads the local Party Tracker roster. Without a roster, use **Setup** to edit the manual party. |
+| [Run my party](https://truemichato.github.io/ThelemarTools/partytracker.html) | Choose **Add character** or import a Character Sheet export. Re-import to refresh the build without replacing current combat. Only one tab edits; choose **Take over editing** to switch tabs. |
+| [Continue journey](https://truemichato.github.io/ThelemarTools/journeytracker.html) | Open **Travel → Continue journey** from Party Tracker, or enter a manual party in **Setup**. A late arrival joins the current step without changing completed rolls. Look in **Timeline** for encounters left unresolved on previous days. |
 | [Search rules](https://truemichato.github.io/ThelemarTools/search.html) | Enter a spell, item or rule. On the homepage, press **Shift+F** to search without leaving the directory. |
 
-**Keep your saves.** Return to the same site in the same browser profile. Private windows, another device and a local development server do not share these saves. Before clearing site data or moving, use **Settings → Save State to File** and keep a separate **Export** of important characters. The site backup still uses the `5etools` file type. Use **Settings → Load State from File** to restore it; back up the destination first.
+**Keep your saves.** Return to the same site in the same browser profile. Private windows, another device and a local development server do not share these saves. Before clearing site data or moving, use **Settings → Save State to File** and keep a separate **Export** of important characters. The site backup still uses the `5etools` file type. To restore, back up the destination, finish any pending edits, close other editing tabs and choose **Settings → Load State from File**. Reopen Party Tracker to share the restored roster.
 
 ## Run a local copy
 
@@ -29,6 +29,8 @@ Open [localhost:5050](http://localhost:5050/index.html) rather than opening the 
 ## Guides and project status
 
 [Character Sheet](docs/charactersheet/README.md) · [Party Tracker](docs/partytracker/README.md) · [Journey Tracker](docs/journeytracker/README.md) · [DM Screen](docs/dmscreen/README.md) · [Crafting](docs/crafting/README.md)
+
+For content authors, the [compatibility report and item conversion pilot](packages/thelemar-content/README.md) check books against a pinned 5etools format. Conversion is limited to a small item subset, not entire books or character saves.
 
 The **Campaign Hub is private** and is not part of this standalone release. For recent standalone changes, see the [product branch history](https://github.com/TrueMichato/ThelemarTools/commits/character-sheet-wip/). For development, see [Contributing](CONTRIBUTING.md) and the [product brief](PRODUCT.md).
 
