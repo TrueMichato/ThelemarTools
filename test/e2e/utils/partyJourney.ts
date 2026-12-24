@@ -117,6 +117,30 @@ export const readJourney = (page: Page) => page.evaluate(key => (globalThis as T
 export const backup = (page: Page) => page.evaluate(() => (globalThis as TrackerWindow).StorageUtil.pGetDump());
 export const restore = (page: Page, dump: Dump) => page.evaluate(data => (globalThis as TrackerWindow).StorageUtil.pSetFromDump(data), dump);
 
+/** Hold only the next manual save; retry goes to the original IndexedDB backend. */
+export async function holdManualWrite (page: Page) {
+	let finish!: (error: string | null) => void;
+	const gate = new Promise<string | null>(resolve => { finish = resolve; });
+	await page.exposeFunction("waitForManualWrite", () => gate);
+	await page.evaluate(key => {
+		const win = globalThis as typeof globalThis & {
+			StorageUtil: {pSet: (key: string, value: unknown) => Promise<unknown>},
+			waitForManualWrite: () => Promise<string | null>,
+		};
+		const store = win.StorageUtil;
+		const write = store.pSet;
+		store.pSet = async (k, value) => {
+			if (k === key) {
+				store.pSet = write;
+				const error = await win.waitForManualWrite();
+				if (error) throw new Error(error);
+			}
+			return write.call(store, k, value);
+		};
+	}, `${JT}.manualParty`);
+	return finish;
+}
+
 /** Only in a new Playwright context, before either tracker has opened. */
 export const openLegacyPair = async (page: Page, journey: Record<string, unknown> = {}) => {
 	await page.goto("/index.html");

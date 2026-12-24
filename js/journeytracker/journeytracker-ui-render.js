@@ -105,6 +105,15 @@ export function downloadText (text, filename, type = "application/json") {
 const DRAWER_TITLE = {help: "Shortcuts & help", setup: "Setup", timeline: "Timeline"};
 const DRAWER_BODY = {help: helpBody, setup: setupBody, timeline: timelineBody};
 
+function manualSaveNotice () {
+	const {saving, error} = party.manualStatus();
+	if (saving) return h("p", {class: "setup__banner", role: "status"}, "Saving manual party… Play still uses the saved list.");
+	if (!error) return null;
+	return h("div", {class: "banner banner--warn party-change", role: "alert"},
+		h("p", {}, error, " Your edits are still in this tab."),
+		h("button", {class: "btn btn--sm", "data-fk": ui.drawer === "setup" ? "set-manual-retry" : "manual-retry", onclick: party.retryManual}, "Retry save"));
+}
+
 function renderDrawer () {
 	const open = !!ui.drawer;
 	scrim.classList.toggle("is-open", open);
@@ -116,6 +125,7 @@ function renderDrawer () {
 	drawer.replaceChildren(
 		h("div", {class: "drawer__head"}, h("h2", {class: "drawer__h", id: "drawer-h"}, DRAWER_TITLE[ui.drawer]),
 			h("button", {class: "btn btn--icon btn--ghost", "data-fk": "drawer-close", "aria-label": "Close", onclick: closeDrawer}, "✕")),
+		...(ui.drawer === "setup" ? [manualSaveNotice()].filter(Boolean) : []),
 		h("div", {class: `drawer__body drawer__body--${ui.drawer}`}, (DRAWER_BODY[ui.drawer] || (() => []))()));
 	drawer.querySelector(".drawer__body").scrollTop = keep;
 	drawerShown = ui.drawer;
@@ -150,10 +160,12 @@ const partyNames = names => names.length ? `${names.slice(0, 4).join(", ")}${nam
 
 function partyOptions (choice, inPop = false) {
 	const manual = e.s.party.source === "manual" && !choice.paused;
+	const {saving, error} = party.manualStatus();
 	const canKeep = choice.pending && !choice.paused && !choice.kept;
 	const canLink = choice.roster.length && (manual || choice.pending);
 	const choose = (action, text) => h("button", {class: "btn btn--sm",
 		"data-fk": `${inPop ? "sync" : "party"}-${action}`,
+		disabled: saving || !!error,
 		onclick: async ev => {
 			const current = e;
 			ev.currentTarget.disabled = true;
@@ -340,7 +352,7 @@ function render () {
 				renderSupplies()),
 			renderRiskCol()),
 	];
-	app.replaceChildren(renderHeader(narrow), ...content.filter(Boolean));
+	app.replaceChildren(renderHeader(narrow), ...[ui.drawer === "setup" ? null : manualSaveNotice(), ...content].filter(Boolean));
 	renderDrawer();
 	renderPop();
 	const rc = app.querySelector(".riskcol");
@@ -383,7 +395,7 @@ function render () {
 		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`);
 		if (el && !el.disabled) {
 			el.focus({preventScroll: true});
-			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && el.type !== "number") el.value = focus.value;
+			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && (el.type !== "number" || focus.fk.startsWith("set-p-"))) el.value = focus.value;
 		}
 	}
 

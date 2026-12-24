@@ -233,7 +233,7 @@ describe("createPartyAdapter", () => {
 		const {e, party, store} = await setup();
 		const list = party.manualList();
 		list[0].name = "Wren Ashby";
-		party.setManual(list.slice(0, 2));
+		await party.setManual(list.slice(0, 2));
 		expect(e.players.map(p => p.name)).toEqual(["Wren Ashby", "Hero 2"]);
 		expect(store.data[MANUAL_KEY]).toHaveLength(2);
 		expect(party.newManualId()).not.toBe(party.newManualId());
@@ -396,7 +396,7 @@ describe("party changes after Dawn", () => {
 		expect(e.players[0].name).toBe("Hero 1");
 		expect(party.choice().pending).toBe(true);
 		await party.decide(party.choice(), "keep");
-		party.setManual([{id: "m1", name: "Finch"}]);
+		await party.setManual([{id: "m1", name: "Finch"}]);
 		e.setSite("Ford");
 		const loaded = await JourneyEngine.pCreate({storage});
 		await party.pStart(loaded);
@@ -412,7 +412,7 @@ describe("party changes after Dawn", () => {
 
 	test("losing a saved manual list cannot silently reuse its IDs for the four placeholders", async () => {
 		const {e, party, storage, store} = await underway(null);
-		party.setManual([{id: "m1", name: "Finch"}]);
+		await party.setManual([{id: "m1", name: "Finch"}]);
 		e.setSite("Road");
 		delete store.data[MANUAL_KEY];
 		const loaded = await JourneyEngine.pCreate({storage});
@@ -435,6 +435,105 @@ describe("party changes after Dawn", () => {
 		expect(results.filter(r => r.applied)).toHaveLength(1);
 		expect(e.players.map(p => p.name)).toEqual(["Finch"]);
 		expect(storage.set).toHaveBeenCalledTimes(2);
+	});
+
+	test("manual edits are drafts until saved; subsequent edits build on that draft, not the visible board", async () => {
+		const {e, party, rosterStore, storage, store} = await underway(null);
+		const first = Promise.withResolvers();
+		const second = Promise.withResolvers();
+		const started = Promise.withResolvers();
+		const save = store.pSet;
+		store.pSet = jest.fn()
+			.mockImplementationOnce(async (key, value) => {
+				expect(key).toBe(MANUAL_KEY);
+				started.resolve();
+				await first.promise;
+				return save(key, value);
+			})
+			.mockImplementationOnce(async (key, value) => { await second.promise; return save(key, value); });
+		const list = party.manualList();
+		list[0].name = "Finch";
+		const rename = party.setManual(list);
+		await started.promise;
+		expect(e.players[0].name).toBe("Hero 1");
+		const remove = party.setManual(party.manualList().slice(0, 3));
+		expect(store.pSet).toHaveBeenCalledTimes(1);
+		rosterStore.push(envelope([bram()]));
+		expect(await party.decide(party.choice(), "roster")).toHaveProperty("error");
+		expect(e.s.party.source).toBe("manual");
+		first.resolve();
+		await rename;
+		expect(store.data[MANUAL_KEY][0].name).toBe("Finch");
+		expect(e.players).toHaveLength(4);
+		second.resolve();
+		await remove;
+		expect(store.data[MANUAL_KEY]).toEqual(party.manualList());
+		expect(e.players.map(p => p.name)).toEqual(["Finch", "Hero 2", "Hero 3"]);
+		expect(storage.set).toHaveBeenCalledTimes(1);
+		expect(e.undoDepth()).toBe(1);
+	});
+
+	test("failed removal keeps the accepted party and offers its draft for retry", async () => {
+		const {e, party, store} = await underway(null);
+		store.pSet = jest.fn(store.pSet).mockRejectedValueOnce(new Error("disk full"));
+		const result = await party.setManual(party.manualList().slice(1));
+		expect(result.error).toMatch(/disk full/);
+		expect(party.manualStatus().error).toBe(result.error);
+		expect(e.players).toHaveLength(4);
+		expect(store.data[MANUAL_KEY]).toBeUndefined();
+		await party.retryManual();
+		expect(party.manualStatus().error).toBeNull();
+		expect(store.data[MANUAL_KEY]).toHaveLength(3);
+		expect(e.players.map(p => p.name)).toEqual(["Hero 2", "Hero 3", "Hero 4"]);
+	});
+
+	test("the choice waits for an older journey write and only takes effect after its own successful write", async () => {
+		const {e, party, storage, rosterStore} = await underway();
+		const older = Promise.withResolvers();
+		const decision = Promise.withResolvers();
+		const started = Promise.withResolvers();
+		const save = storage.set.getMockImplementation();
+		storage.set.mockImplementationOnce(async (k, v) => { await older.promise; return save(k, v); })
+			.mockImplementationOnce(async () => { started.resolve(); await decision.promise; });
+		e.setSite("Ford");
+		rosterStore.push(envelope([bram()]));
+		const attempt = party.decide(party.choice(), "roster");
+		older.resolve();
+		await started.promise;
+		expect(e.players[0].name).toBe("Kira Ashvale");
+		expect(party.choice().pending).toBe(true);
+		decision.reject(new Error("disk full"));
+		expect((await attempt).error).toMatch(/disk full/);
+		expect(e.players[0].name).toBe("Kira Ashvale");
+		expect(await party.decide(party.choice(), "roster")).toEqual({applied: true});
+		expect(e.players[0].name).toBe("Bram");
+		expect((await JourneyEngine.pCreate({storage})).s.party.ids).toEqual(["c-bram"]);
+		expect(e.undoDepth()).toBe(2);
+	});
+
+	test("play while the party choice is saving takes precedence without losing edits", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		const started = Promise.withResolvers();
+		const finish = Promise.withResolvers();
+		const save = storage.set.getMockImplementation();
+		storage.set.mockImplementationOnce(async (key, value) => {
+			started.resolve();
+			await finish.promise;
+			return save(key, value);
+		});
+		rosterStore.push(envelope([bram()]));
+		const attempt = party.decide(party.choice(), "roster");
+		await started.promise;
+		e.setSite("Ford");
+		e.setSupply("rations", 8);
+		expect(e.s.camp.site).toBe("Ford");
+		expect(e.players[0].id).toBe("c-kira");
+		finish.resolve();
+		expect(await attempt).toHaveProperty("error");
+		const loaded = await JourneyEngine.pCreate({storage});
+		expect(loaded.s.party.ids).toEqual(["c-kira"]);
+		expect(loaded.s.camp.site).toBe("Ford");
+		expect(loaded.s.supplies.items[0].count).toBe(8);
 	});
 
 	test("another tab's explicit choice blocks stale acceptance and a stale correction", async () => {

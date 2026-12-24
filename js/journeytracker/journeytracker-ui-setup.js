@@ -150,8 +150,7 @@ function partySection () {
 			h("a", {href: PARTY_TRACKER_HREF, class: "linkish", "data-fk": "setup-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker"));
 	}
 	const list = party.manualList();
-	const save = (next) => party.setManual(next);
-	const upd = (i, patch) => save(list.map((p, j) => (j === i ? {...p, ...patch} : p)));
+	const upd = (i, patch) => party.setManual(party.manualList().map(p => (p.id === list[i].id ? {...p, ...patch} : p)));
 	return sec("Party",
 		h("p", {class: "setup__banner"}, "Manual party shared by journeys in this browser. ", h("a", {href: PARTY_TRACKER_HREF, class: "linkish", "data-fk": "setup-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker")),
 		list.length ? h("ul", {class: "setup__party"}, list.map((p, i) => h("li", {class: "setup__hero inset"},
@@ -173,7 +172,15 @@ function partySection () {
 					max: "4",
 					value: p.journeyActions,
 					onchange: (ev) => upd(i, {journeyActions: Math.max(1, Math.min(4, num(ev.target.value, p.journeyActions)))})})),
-				h("button", {class: "btn btn--sm btn--ghost setup__del", "data-fk": `set-p-del-${p.id}`, "aria-label": `Remove ${p.name}`, onclick: () => { save(list.filter((_, j) => j !== i)); toast(`Removed ${p.name}`); ui.focusNext = "set-p-add"; }}, "Remove")),
+				h("button", {class: "btn btn--sm btn--ghost setup__del",
+					"data-fk": `set-p-del-${p.id}`,
+					"aria-label": `Remove ${p.name}`,
+					onclick: async () => {
+						const current = e;
+						ui.focusNext = "set-p-add";
+						const result = await party.setManual(party.manualList().filter(hero => hero.id !== p.id));
+						if (result.applied && current === e) toast(`Removed ${p.name}`);
+					}}, "Remove")),
 			h("details", {class: "setup__skills", open: ui.skillsOpen === p.id, ontoggle: (ev) => { ui.skillsOpen = ev.target.open ? p.id : (ui.skillsOpen === p.id ? null : ui.skillsOpen); }},
 				h("summary", {}, "Skill bonuses", h("span", {class: "muted"}, ` · ${Object.keys(p.skillBonuses || {}).length || "none"} set`)),
 				h("div", {class: "setup__skillgrid"}, SKILLS.map(k => h("label", {class: "setup__skill"},
@@ -194,7 +201,8 @@ function partySection () {
 			"data-fk": "set-p-add",
 			onclick: () => {
 				const id = party.newManualId();
-				save([...list, {id, name: `Hero ${list.length + 1}`, level: 1, journeyActions: 1, skillBonuses: {}}]);
+				const draft = party.manualList();
+				party.setManual([...draft, {id, name: `Hero ${draft.length + 1}`, level: 1, journeyActions: 1, skillBonuses: {}}]);
 				ui.focusNext = `set-p-name-${id}`;
 			}}, "+ Add a hero"));
 }

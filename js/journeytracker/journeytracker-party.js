@@ -200,6 +200,9 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	let roster = [];
 	let manual = [];
 	let manualDefault = false;
+	let manualDraft = null;
+	let manualError = null;
+	let manualWrite = Promise.resolve();
 	let choice = null;
 	let unsub = null;
 	let offEngine = null;
@@ -213,6 +216,33 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	function loadManual (saved) {
 		manualDefault = !Array.isArray(saved);
 		manual = manualDefault ? defaultManualParty() : saved.filter(isObj);
+	}
+
+	const copyManual = list => list.filter(isObj).map(r => ({...r, skillBonuses: {...r.skillBonuses}}));
+	function setManual (list) {
+		const owner = engine;
+		const next = copyManual(list);
+		manualDraft = next;
+		manualError = null;
+		onChange();
+		// Setup can keep editing the newest draft. Only a completed write may reach play or a party offer.
+		manualWrite = manualWrite.then(async () => {
+			try {
+				await store.pSet(MANUAL_KEY, next);
+			} catch (err) {
+				const error = `Manual party not saved: ${err.message || err}.`;
+				if (manualDraft === next) {
+					manualError = error;
+					onChange();
+				}
+				return {error};
+			}
+			if (manualDraft === next) manualDraft = null;
+			loadManual(next);
+			if (choice) reconcile({editedManual: engine === owner && engine.s.party.source === "manual" && !choice.paused});
+			return {applied: true};
+		});
+		return manualWrite;
 	}
 
 	function apply (source, players, notice = null) {
@@ -286,13 +316,15 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 
 	async function decide (proposal, action) {
 		if (!proposal || proposal !== choice) return stale;
+		if (manualDraft) return {error: manualError || "Wait for the manual party to finish saving."};
+		const owner = engine;
 		const keep = action === "keep";
 		if (keep && (!choice.pending || choice.paused)) return stale;
 		const source = keep ? engine.s.party.source : action;
 		if (source === "manual" && store) {
 			let saved;
 			try { saved = await store.pGet(MANUAL_KEY); } catch (err) { return {error: `Couldn't check the manual party: ${err.message}`}; }
-			if (choice !== proposal) return stale;
+			if (choice !== proposal || manualDraft) return stale;
 			const changed = Array.isArray(saved) ? manualDefault || JSON.stringify(saved.filter(isObj)) !== JSON.stringify(manual) : !manualDefault;
 			if (changed) {
 				loadManual(saved);
@@ -303,15 +335,16 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		const players = keep ? engine.players : source === "manual" ? manualPlayers() : roster;
 		if (!["manual", "roster"].includes(source) || (!keep && source === "roster" && !players.length)) return stale;
 		const isCurrent = () => {
-			if (choice !== proposal) return false;
+			if (choice !== proposal || manualDraft) return false;
 			refreshRoster();
 			return choice === proposal;
 		};
 		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent});
-		if (result.applied && choice === proposal) {
+		if (result.applied && owner === engine && choice) {
 			remember(players);
 			const held = keep && source === "roster";
-			publishChoice({pending: held, kept: held});
+			if (choice === proposal) publishChoice({pending: held, kept: held});
+			else reconcile({initial: true});
 		}
 		return result;
 	}
@@ -319,6 +352,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	return {
 		/** Load the roster or manual party, start listening, and give the players to this engine. */
 		async pStart (eng) {
+			await manualWrite;
 			let saved = null;
 			try { saved = await store?.pGet(MANUAL_KEY); } catch { saved = null; }
 			loadManual(saved);
@@ -339,13 +373,10 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		}),
 		/** Name of anyone who has been in the party this session (so a hero who left still has a name). */
 		nameFor: (pid) => names.get(pid) ?? null,
-		manualList: () => (manual || []).map(r => ({...r, skillBonuses: {...(r.skillBonuses || {})}})),
-		setManual (list) {
-			manual = (list || []).filter(isObj).map(r => ({...r}));
-			manualDefault = false;
-			store?.pSet(MANUAL_KEY, manual)?.catch?.(() => {});
-			if (engine) reconcile({editedManual: engine.s.party.source === "manual" && !choice?.paused});
-		},
+		manualList: () => copyManual(manualDraft ?? manual),
+		manualStatus: () => ({saving: !!manualDraft && !manualError, error: manualError}),
+		retryManual: () => manualError && manualDraft ? setManual(manualDraft) : manualWrite,
+		setManual,
 		newManualId: () => `m-${Date.now().toString(36)}-${(seq++).toString(36)}`,
 	};
 }

@@ -56,7 +56,7 @@ This is **ID overlap, not campaign identity**. Two groups sharing an ID count as
 
 `createPartyAdapter({store, rosterStore, onChange})` reads the current published value on notifications, so the channel and storage event for one update do not apply it twice. `pStart(engine)` subscribes once, `stop()` unsubscribes on `pagehide`, and `pageshow` from the back/forward cache reads again. `setEngine` checks the incoming journey's evidence rather than carrying over the previous board. `nameFor` remembers departed heroes for this session only.
 
-`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions recheck the proposal and saved journey before committing, not an atomic lock between Journey tabs. Undo does not undo a party choice.
+`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions wait for pending journey writes, recheck the proposal and saved journey, and change the board only after a successful save. This is not an atomic lock between Journey tabs. Undo does not undo a party choice.
 
 `test/e2e/specs/partytracker-journey.spec.ts` covers ordinary live edits, handoff, restore and Dawn fallback. `test/e2e/specs/journeytracker-party-change.spec.ts` covers cross-tab replacement, disappearance, manual play, keeping or accepting, reload, switching and unchanged closed history.
 
@@ -69,6 +69,8 @@ The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.g
 ## The Manual Party
 
 Select the party button → **Use manual party** even if a roster is available. Edit heroes in **Setup → Party**. The list is saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey); the choice to use it belongs to each journey.
+
+While **Saving manual party** is visible, you can keep editing the draft. Writes run in order. The board uses the last successfully saved list, and switching the party source waits until the draft is saved. If a write fails, use **Retry save** in Setup or on the board before reloading. Unsaved edits live only in this tab.
 
 - Record shape: `{id, name, level, journeyActions, skillBonuses}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
 - First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.

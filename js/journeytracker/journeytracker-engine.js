@@ -366,6 +366,8 @@ export class JourneyEngine {
 		this._undo = [];
 		this._batchDepth = 0;
 		this._revision = 0;
+		this._pendingSaves = new Set();
+		this._savingParty = false;
 		this._idSeq = 0;
 		this._previewWeather = null;
 		this._labels = new Map();
@@ -390,11 +392,14 @@ export class JourneyEngine {
 	/* --- plumbing --- */
 	subscribe (fn) { this._subs.add(fn); return () => this._subs.delete(fn); }
 	_save () {
-		if (!this._storage) return;
+		if (!this._storage || this._savingParty) return;
 		try {
 			this._savedParty = this.s.party;
 			const out = this._storage.set(this._key, clone(this.s));
-			if (isThenable(out)) out.catch(e => this._onStorageError?.(e));
+			if (isThenable(out)) {
+				const write = out.catch(e => this._onStorageError?.(e)).finally(() => this._pendingSaves.delete(write));
+				this._pendingSaves.add(write);
+			}
 		} catch (e) { this._onStorageError?.(e); }
 	}
 	_emit ({save = true} = {}) {
@@ -510,15 +515,18 @@ export class JourneyEngine {
 	 * @param {{source?:string|null, notice?:string|null, manualDefault?:boolean}} [meta]
 	 */
 	setPlayers (list, {source = this.s.party.source, notice = null, manualDefault = false} = {}) {
-		this._setPlayers(list, {source, notice, manualDefault, preferManual: this.s.party.preferManual});
+		this._setPlayers(list, this._partyMeta(list, {source, notice, manualDefault, preferManual: this.s.party.preferManual}));
 		this._emit({save: false});
 	}
-	_setPlayers (list, {source, notice = null, preferManual, manualDefault}) {
+	_setPlayers (list, party) {
 		for (const p of this._players) this._labels.set(p.id, p.short || p.name);
 		this._players = (list || []).map(p => ({...p}));
-		this.s.party = {
+		this.s.party = party;
+	}
+	_partyMeta (list, {source, notice = null, preferManual, manualDefault}) {
+		return {
 			source,
-			ids: this._players.map(p => p.id),
+			ids: (list || []).map(p => p.id),
 			preferManual: source === "manual" && preferManual,
 			manualDefault: source === "manual" && manualDefault,
 			syncedAt: this._now(),
@@ -534,14 +542,34 @@ export class JourneyEngine {
 	/** A deliberate party choice saves identity, not characters, and stays outside game Undo. */
 	async pChooseParty (players, {source, manualDefault, isCurrent}) {
 		const revision = this._revision;
+		const stale = {error: "The journey or party changed. Review the current choices."};
+		if (this._savingParty) return stale;
 		if (this._storage) {
+			await Promise.all(this._pendingSaves);
+			if (revision !== this._revision || !isCurrent()) return stale;
 			let saved;
 			try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
 			if (!this._matchesSaved(saved)) return {error: "The saved journey changed. Reload before choosing a party."};
 		}
-		if (this._revision !== revision || !isCurrent()) return {error: "The journey or party changed. Review the current choices."};
-		this._setPlayers(players, {source, manualDefault, preferManual: source === "manual"});
-		this._emit();
+		if (this._savingParty || this._revision !== revision || !isCurrent()) return stale;
+		const party = this._partyMeta(players, {source, manualDefault, preferManual: source === "manual"});
+		if (this._storage) {
+			this._savingParty = true;
+			try {
+				await this._storage.set(this._key, clone({...this.s, party}));
+			} catch (err) {
+				return {error: `Party choice not saved: ${err.message || err}. Try again.`};
+			} finally {
+				this._savingParty = false;
+				// Play stayed available. A newer edit wins and must be written after the in-flight decision.
+				if (this._revision !== revision) this._save();
+			}
+			if (this._revision !== revision) return stale;
+			this._savedParty = party;
+		}
+		this._setPlayers(players, party);
+		this._revision++;
+		this._emit({save: false});
 		return {applied: true};
 	}
 

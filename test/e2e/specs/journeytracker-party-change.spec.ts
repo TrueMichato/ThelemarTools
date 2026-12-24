@@ -1,9 +1,52 @@
 import {expect, test} from "@playwright/test";
-import {backup, closeMorning, damage, fk, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
+import {backup, closeMorning, damage, fk, holdManualWrite, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
 import {openTracker, PT_STORAGE, seed, watchErrors} from "../utils/partyTracker";
 
 test.beforeEach(async ({context}) => {
 	await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+});
+
+test("Setup stays editable while a manual write is pending and the next edit includes the first", async ({page}) => {
+	await openJourney(page);
+	await fk(page, "next-btn").click();
+	const finish = await holdManualWrite(page);
+	await fk(page, "open-setup").click();
+	await fk(page, "set-p-name-m1").fill("Finch");
+	await fk(page, "set-p-name-m1").press("Tab");
+	await expect(page.getByText(/Saving manual party/)).toBeVisible();
+	await fk(page, "set-p-name-m2").fill("Hazel");
+	await fk(page, "set-p-name-m2").press("Tab");
+	await page.keyboard.press("Escape");
+	await expect(fk(page, "tok-m1-0")).toContainText("Hero 1");
+	await expect(fk(page, "tok-m2-0")).toContainText("Hero 2");
+	finish(null);
+	await expect(fk(page, "tok-m2-0")).toContainText("Hazel");
+	await page.reload();
+	await expect(fk(page, "tok-m1-0")).toContainText("Finch");
+	await expect(fk(page, "tok-m2-0")).toContainText("Hazel");
+});
+
+test("manual removal stays off the board until saved; rejected writes keep the draft for retry", async ({page}) => {
+	const errors = watchErrors(page);
+	await openJourney(page);
+	await fk(page, "next-btn").click();
+	const finish = await holdManualWrite(page);
+	await fk(page, "open-setup").click();
+	await fk(page, "set-p-del-m4").click();
+	await expect(page.getByText(/Saving manual party/)).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(fk(page, "tok-m4-0")).toBeVisible();
+	await expect(page.getByText(/Removed Hero 4/)).toHaveCount(0);
+	finish("No space left");
+	await expect(page.getByRole("alert").filter({hasText: "Manual party not saved"})).toContainText("No space left");
+	await expect(fk(page, "tok-m4-0")).toBeVisible();
+	await expect(page.getByText(/Removed Hero 4/)).toHaveCount(0);
+	await fk(page, "manual-retry").click();
+	await expect(fk(page, "sync-btn")).toContainText("Manual party · 3");
+	await page.reload();
+	await expect(fk(page, "sync-btn")).toContainText("Manual party · 3");
+	await expect(fk(page, "tok-m4-0")).toHaveCount(0);
+	expect(errors).toEqual([]);
 });
 
 test("a different live party waits through play, a journey switch and reload without replacing Morning", async ({page: pt, context}) => {

@@ -24,7 +24,9 @@ export const party = {
 	choice: () => null,
 	decide: null,
 	manualList: () => [],
-	setManual: (_list) => {},
+	manualStatus: () => ({saving: false, error: null}),
+	retryManual: null,
+	setManual: null,
 	newManualId: () => `m-${Date.now().toString(36)}`,
 };
 /* D shows action feedback inside the sticky Next bar (never floating over the board). */

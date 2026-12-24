@@ -88,6 +88,8 @@ async function pBoot () {
 		choice: adapter.choice,
 		decide: adapter.decide,
 		manualList: adapter.manualList,
+		manualStatus: adapter.manualStatus,
+		retryManual: adapter.retryManual,
 		setManual: adapter.setManual,
 		newManualId: adapter.newManualId,
 	});
@@ -173,7 +175,10 @@ async function pBoot () {
 			const adopted = adoptManualPlayers(state, journey.players, current, {isDefault: sameManual(current, defaultManualParty())});
 			state = adopted.state;
 			state.party = {source: "manual", ids: adopted.manual.map(p => p.id)};
-			if (adopted.added.length || !sameManual(current, adopted.manual)) party.setManual(adopted.manual);
+			if (adopted.added.length || !sameManual(current, adopted.manual)) {
+				const result = await party.setManual(adopted.manual);
+				if (result.error) throw new Error(result.error);
+			}
 			reconcileImportedRisk(state, journey.riskModifier, adopted.manual.map(mapManual));
 			if (adopted.added.length) notes.push(`Added to the manual party: ${adopted.added.join(", ")}.`);
 		}
@@ -254,7 +259,7 @@ async function pBoot () {
 	await pOpen(index.current);
 	globalThis.styleSwitcher?.addFnOnChangeTheme(schedule);
 	initChrome();
-	if (!(await pReadImportRecord()).offered) await pImportDmScreen({auto: true}).catch(err => setTimeout(() => { throw err; }));
+	if (!(await pReadImportRecord()).offered) await pImportDmScreen({auto: true}).catch(err => toast(`Import stopped: ${getErrorMessage(err)}`));
 }
 
 const pWhenLoaded = () => (document.readyState === "complete"
