@@ -324,6 +324,7 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		const errs = watchErrors(page);
 		await morning(page, "forage");
 		await page.setViewportSize({width: 390, height: 844});
+		await fk(page, "itinerary-btn").click();
 		await fk(page, "rail-0").click();
 		await fk(page, "reopen").click();
 		await fk(page, "correct-total-m1-0").fill("15");
@@ -339,6 +340,7 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		await fk(page, "correct-cancel").click();
 		await expect(page.locator(".supplies__note")).toHaveCount(0);
 		await page.reload();
+		await fk(page, "itinerary-btn").click();
 		await fk(page, "rail-0").click();
 		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
 		expect(errs).toEqual([]);
@@ -384,6 +386,185 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		await expect(riskNow(page)).toHaveAttribute("data-risk", "-1");
 		await expect(fk(page, "rail-0")).toContainText("Moderate 9 · review");
 		expect(errs).toEqual([]);
+	});
+});
+
+test.describe("Journey Tracker — current decisions", () => {
+	test.use({hasTouch: true});
+
+	const linkedParty = async (page: Page) => {
+		await page.addInitScript(() => {
+			localStorage.setItem("partyRoster.v1", JSON.stringify({
+				v: 1, updatedAt: Date.now(), settings: {enableTgtt: false, exhaustionRules: "standard"},
+				characters: ["Rowan", "Mira", "Kenna", "Bo"].map((name, i) => ({
+					id: `p${i}`, name, journeyActions: 1, skillBonuses: {perception: 4, survival: 2},
+					hp: {current: i === 2 ? 12 : 30, max: 30, temp: 0},
+					exhaustion: i === 2 ? 1 : 0, conditions: i === 2 ? [{name: "Poisoned"}] : [],
+				})),
+			}));
+		});
+		await page.goto("/journeytracker.html");
+		await expect(fk(page, "sync-btn")).toContainText("Party synced · 4");
+		await expect(page.getByRole("button", {name: /Start the day/})).toHaveCount(1);
+		await expect(page.locator(".drawer")).toHaveAttribute("inert", "");
+		await expect(page.locator(".drawer")).not.toBeInViewport();
+		await expect(page.locator(".top__tip")).toContainText("? for help");
+	};
+
+	const reachable = async (el: Locator) => {
+		await expect(el).toBeInViewport({ratio: 1});
+		await expect.poll(() => el.evaluate(node => {
+			const box = node.getBoundingClientRect();
+			return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+		}), {message: "control is not covered by a sticky row"}).toBe(true);
+	};
+
+	test("wide Dawn keeps the full rail, labels only estimated imports and opens help on request", async ({page}) => {
+		await page.setViewportSize({width: 1440, height: 900});
+		await linkedParty(page);
+		await expect(fk(page, "rail-2")).toBeInViewport();
+		await expect(fk(page, "dw-rest-1")).toBeInViewport();
+		// Add only the optional adapter field to a mapped player, not to the saved journey.
+		await page.evaluate(async () => {
+			const {e} = await import("/js/journeytracker/journeytracker-ui-core.js");
+			e.setPlayers(e.players.map(p => p.name === "Mira" ? {...p, importStatus: "estimated"} : p));
+		});
+		const party = page.locator("[aria-labelledby=dw-party-h]");
+		await expect(party.getByText("Estimated", {exact: true})).toHaveCount(1);
+		await expect(party.getByRole("row").filter({hasText: "Mira"})).toContainText("Estimated");
+		await fk(page, "open-setup").focus();
+		await page.keyboard.press("?");
+		await expect(page.getByRole("dialog", {name: "Shortcuts & help"})).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "open-setup")).toBeFocused();
+		await page.keyboard.press("n");
+		await expect(boardHead(page)).toHaveText(/Morning/);
+		await page.keyboard.press("n");
+		await expect(fk(page, "tok-p0-0")).toBeFocused();
+		await page.keyboard.press("2");
+		await expect(fk(page, "tok-p1-0")).toBeFocused();
+		await expect(page.locator(".assigning")).toContainText("Now assigning Mira");
+		await expect.poll(() => page.evaluate(() => (globalThis as Win).StorageUtil.pGet("journeyTracker.v1"))).toMatchObject({phase: "journey"});
+		await page.reload();
+		await expect(boardHead(page)).toHaveText(/Morning/);
+		await expect(page.locator(".top__tip")).toHaveCount(0);
+	});
+
+	for (const width of [320, 390]) test(`${width}px: Dawn exceptions, touch assignment, skill, removal and independent Risk`, async ({page}) => {
+		const errs = watchErrors(page);
+		await page.setViewportSize({width, height: 844});
+		await linkedParty(page);
+		await expect(fk(page, "itinerary-btn")).toHaveAttribute("aria-expanded", "false");
+		await expect(page.locator(".rplan")).not.toBeVisible();
+		const rations = fk(page, "dw-sup-rations");
+		await reachable(nextBtn(page));
+		await reachable(rations);
+		expect((await rations.boundingBox())!.y).toBeLessThan(550);
+		await expect(page.locator("tr", {has: rations})).toContainText("short 4");
+		await expect(page.locator("#dw-party-h")).toBeInViewport();
+		await expect(page.getByRole("row").filter({hasText: "Kenna"})).toContainText(/12 \/ 30.*Exhaustion 1.*Poisoned/);
+		await rations.tap();
+		await fk(page, "sup-in").fill("6");
+		await fk(page, "sup-in").press("Enter");
+		await fk(page, "pop-done").tap();
+		await expect(rations).toBeFocused();
+		await expect(page.locator("tr", {has: rations})).toContainText("2 left");
+		await fk(page, "itinerary-btn").tap();
+		await fk(page, "dw-rest-1").tap();
+		await expect(page.locator(".rplan")).toContainText("Rest stop");
+		await fk(page, "dw-rest-x-1").tap();
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "itinerary-btn")).toBeFocused();
+		await fk(page, "help-btn").tap();
+		await expect(fk(page, "drawer-close")).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "help-btn")).toBeFocused();
+		await nextBtn(page).tap();
+		await expect(fk(page, "itinerary-btn")).toContainText("Morning · 1 of 3");
+		await fk(page, "tok-p0-0").tap();
+		await fk(page, "add-scout").tap();
+		const selected = fk(page, "tok-p1-0");
+		await expect(selected).toBeFocused();
+		await selected.tap();
+		await expect(selected).toHaveAttribute("aria-pressed", "true");
+		await expect(page.locator(".assigning")).toContainText("Now assigning Mira");
+		await reachable(selected);
+		await reachable(fk(page, "add-navigate"));
+		await fk(page, "add-custom").scrollIntoViewIfNeeded();
+		await reachable(nextBtn(page));
+		await reachable(fk(page, "cancel-assignment"));
+		await page.keyboard.press("1");
+		await expect(fk(page, "tok-p2-0")).toBeFocused();
+		await page.keyboard.press("Escape");
+		await fk(page, "extra-btn").tap();
+		await fk(page, "xa-plus-p0").tap();
+		await expect(fk(page, "xa-plus-p0")).toBeFocused();
+		await expect(page.locator(".next__notice")).toContainText("Rowan gets an extra action");
+		await fk(page, "pop-done").tap();
+		await expect(page.locator(".assigning")).toContainText("Rowan · 2nd action");
+		await expect(fk(page, "tok-p0-1")).toHaveAttribute("aria-pressed", "true");
+		await fk(page, "extra-btn").tap();
+		await fk(page, "xa-minus-p0").tap();
+		await expect(fk(page, "xa-plus-p0")).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "extra-btn")).toBeFocused();
+		const skill = fk(page, "skill-p0-0");
+		await skill.selectOption("survival");
+		await expect(skill).toHaveValue("survival");
+		await fk(page, "x-p1-0").tap();
+		await expect(selected).toBeFocused();
+		await reachable(selected);
+		await fk(page, "roll-all").tap();
+		await expect(fk(page, "risk-roll")).toBeFocused();
+		await reachable(fk(page, "risk-roll"));
+		await typeD12(page, 5);
+		await reachable(nextBtn(page));
+		await nextBtn(page).tap();
+		await expect(fk(page, "itinerary-btn")).toContainText("Midday · 2 of 3");
+		await reachable(fk(page, "carry"));
+		await fk(page, "carry").tap();
+		await expect(skill).toHaveValue("survival");
+		await expect(fk(page, "roll-all")).toContainText("(1)");
+		await expect(fk(page, "d12-in")).toHaveValue("");
+		await fk(page, "roll-all").tap();
+		await typeD12(page, 6);
+		await fk(page, "itinerary-btn").tap();
+		await fk(page, "rail-0").tap();
+		await expect(fk(page, "reopen")).toBeFocused();
+		await expect(page.locator(".rres__f")).toContainText("d12 5");
+		await nextBtn(page).tap();
+		await expect(page.locator(".rres__f")).toContainText("d12 6");
+		expect(errs).toEqual([]);
+	});
+
+	test("enlarged night text keeps the selected skill and removal target usable at 320px", async ({page}) => {
+		await page.setViewportSize({width: 320, height: 844});
+		await page.emulateMedia({reducedMotion: "reduce"});
+		await linkedParty(page);
+		await fk(page, "theme-btn").tap();
+		await fk(page, "look-night").tap();
+		await page.keyboard.press("Escape");
+		await expect(page.locator("html")).toHaveClass(/ve-night-mode/);
+		await page.locator("#jt-root").evaluate(root => {
+			const styles = getComputedStyle(root);
+			for (const key of Array.from(styles).filter(k => k.startsWith("--jt-f-"))) {
+				root.style.setProperty(key, `${1.5 * parseFloat(styles.getPropertyValue(key))}px`);
+			}
+		});
+		await reachable(fk(page, "dw-sup-rations"));
+		await nextBtn(page).tap();
+		await fk(page, "tok-p0-0").tap();
+		await fk(page, "add-scout").tap();
+		const skill = fk(page, "skill-p0-0");
+		await skill.scrollIntoViewIfNeeded();
+		await reachable(skill);
+		await reachable(fk(page, "x-p0-0"));
+		expect((await skill.boundingBox())!.width).toBeGreaterThan(200);
+		expect((await fk(page, "x-p0-0").boundingBox())!.width).toBeGreaterThanOrEqual(44);
+		expect(await page.locator(".viewport-wrapper").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+		await fk(page, "x-p0-0").tap();
+		await expect(fk(page, "tok-p0-0")).toBeFocused();
+		await reachable(fk(page, "tok-p0-0"));
 	});
 });
 

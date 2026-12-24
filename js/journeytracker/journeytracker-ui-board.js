@@ -4,7 +4,7 @@ import {R, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, PACE_PLAIN, signed} from
 import {h} from "./journeytracker-ui-dom.js";
 import {openCorrection} from "./journeytracker-ui-correction.js";
 import {e, ui, toast, schedule, ap, fmt, bonusStr, dcls, ord, segName, status, boardIdx, editable, condText, stationIds, actName, pname,
-	camp, ACT_GIST, riskGist, GUARD_STAKES, idleTokens, assignedCount, blockReason, stationEntries, callsFor, callModel, liveCalls, pendingOf,
+	camp, ACT_GIST, riskGist, GUARD_STAKES, idleTokens, actionLabel, assignedCount, blockReason, stationEntries, callsFor, callModel, liveCalls, pendingOf,
 	beatLabels, beatsFor, beatOf, setBeat, nextStep, place, toggleSel, placeSel, carry, carrySource, chooseFire, undecideFire, setCookNoFireA, toggleGuardA, moveGuardTo, openSpot, rollAllHere, rollAllKind,
 	startStealth, skipStealth, doNext, doUndo, showStep, setPace, setWeather, rollWeather, getPalette, openDrawer, openPop, closePop,
 	outcomeRows, actAlways, canBanter, addRest, removeRest, nextWatchA, wx, weatherAt, pl, heroAt, heroesAt, stealthHeroes, isDay, party, PALETTES} from "./journeytracker-ui-core.js";
@@ -41,11 +41,9 @@ function dropZone (accept, onDrop) {
 }
 
 /* ================================ HEADER ================================ */
-export function renderHeader () {
+export function renderHeader (narrow) {
 	const s = e.s;
-	const forced = wx(s.weather).paceRestrict;
 	const day = isDay();
-	const a = e.activeIndex();
 	const ps = party.status();
 	return h("header", {class: "top"},
 		h("div", {class: "top__id"},
@@ -59,23 +57,7 @@ export function renderHeader () {
 				h("span", {class: "top__journey-name"}, s.journeyName || "Untitled journey"), h("span", {class: "top__caret", "aria-hidden": "true"}, "▾"))),
 			h("p", {class: "top__meta"}, h("strong", {}, `Day ${s.day}`), s.dateLabel && s.dateLabel !== `Day ${s.day}` ? ` · ${s.dateLabel}` : "", " · ",
 				h("button", {class: "linkish", "data-fk": "open-area", "aria-haspopup": "dialog", title: "Area, weather and party setup", onclick: () => openDrawer("setup", "open-area")}, s.area.name || "Set the area"))),
-		h("div", {class: "top__conds", role: "group", "aria-label": `Conditions from ${segName(a)} on`},
-			h("div", {class: "segctl", role: "group", "aria-labelledby": "pace-lbl"},
-				h("span", {class: "label", id: "pace-lbl"}, "Pace"),
-				h("div", {class: "segctl__btns"}, R.PACE_OPTIONS.map(p => h("button", {
-					class: "segctl__btn",
-					"aria-pressed": ap(s.pace === p.id),
-					"data-fk": `pace-${p.id}`,
-					title: PACE_PLAIN[p.id],
-					disabled: !!forced && p.id !== forced,
-					onclick: () => setPace(p.id),
-				}, p.label)))),
-			h("div", {class: "wx"},
-				h("label", {class: "label", for: "wx-sel"}, "Weather"),
-				h("select", {class: "select", id: "wx-sel", "data-fk": "wx-sel", onchange: (ev) => setWeather(ev.target.value)},
-					Object.entries(e.weatherTypes()).map(([k, w]) => h("option", {value: k, selected: k === s.weather}, `${w.icon} ${w.label}`))),
-				h("button", {class: "btn btn--icon", "aria-label": "Roll weather from the area table", title: "Roll weather from the area table", "data-fk": "wx-roll", onclick: rollWeather}, "🎲")),
-			h("p", {class: "top__plain"}, `${PACE[s.pace].label}: ${PACE_PLAIN[s.pace]}`)),
+		narrow ? null : renderConditions(),
 		h("div", {class: "top__tools"},
 			h("button", {class: `btn btn--ghost sync${ps.source === "roster" ? "" : " sync--manual"}`, "data-fk": "sync-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "sync"), onclick: () => (ui.pop?.type === "sync" ? closePop() : openPop("sync", "sync-btn"))},
 				h("span", {class: "sync__dot", "aria-hidden": "true"}, "●"), ps.source === "roster" ? `Party synced · ${e.players.length}` : `Manual party · ${e.players.length}`),
@@ -84,7 +66,30 @@ export function renderHeader () {
 			h("button", {class: "btn btn--ghost", "data-fk": "undo-btn", disabled: !e.canUndo(), "aria-label": e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", title: e.canUndo() ? `Undo: ${e.undoLabel()}` : "Nothing to undo", onclick: doUndo}, "↶ Undo", h("kbd", {class: "kbd"}, "Z")),
 			h("button", {class: "btn btn--ghost look-btn", "data-fk": "theme-btn", "aria-haspopup": "dialog", "aria-expanded": ap(ui.pop?.type === "look"), "aria-label": `Look: ${day ? "day" : "night"}, ${PALETTES.find(x => x.id === getPalette())?.label || "Default"} theme`, onclick: () => (ui.pop?.type === "look" ? closePop() : openPop("look", "theme-btn"))},
 				h("span", {"aria-hidden": "true"}, day ? "☀" : "☾"), "Look"),
-			h("button", {class: "btn btn--icon", "data-fk": "help-btn", "aria-label": "Shortcuts and help", title: "Shortcuts and help (?)", onclick: () => openDrawer("help", "help-btn")}, "?")));
+			h("button", {class: "btn btn--icon", "data-fk": "help-btn", "aria-label": "Shortcuts and help", title: "Shortcuts and help (?)", onclick: () => openDrawer("help", "help-btn")}, "?")),
+		ui.firstVisit ? h("p", {class: "top__tip"}, "Check your party in Setup. Use ? for help.") : null);
+}
+
+function renderConditions () {
+	const s = e.s;
+	const forced = wx(s.weather).paceRestrict;
+	return h("div", {class: "top__conds", role: "group", "aria-label": `Conditions from ${segName(e.activeIndex())} on`},
+		h("div", {class: "segctl", role: "group", "aria-labelledby": "pace-lbl"},
+			h("span", {class: "label", id: "pace-lbl"}, "Pace"),
+			h("div", {class: "segctl__btns"}, R.PACE_OPTIONS.map(p => h("button", {
+				class: "segctl__btn",
+				"aria-pressed": ap(s.pace === p.id),
+				"data-fk": `pace-${p.id}`,
+				title: PACE_PLAIN[p.id],
+				disabled: !!forced && p.id !== forced,
+				onclick: () => setPace(p.id),
+			}, p.label)))),
+		h("div", {class: "wx"},
+			h("label", {class: "label", for: "wx-sel"}, "Weather"),
+			h("select", {class: "select", id: "wx-sel", "data-fk": "wx-sel", onchange: (ev) => setWeather(ev.target.value)},
+				Object.entries(e.weatherTypes()).map(([k, w]) => h("option", {value: k, selected: k === s.weather}, `${w.icon} ${w.label}`))),
+			h("button", {class: "btn btn--icon", "aria-label": "Roll weather from the area table", title: "Roll weather from the area table", "data-fk": "wx-roll", onclick: rollWeather}, "🎲")),
+		h("p", {class: "top__plain"}, `${PACE[s.pace].label}: ${PACE_PLAIN[s.pace]}`));
 }
 
 /* ================================ RAIL ================================ */
@@ -219,6 +224,7 @@ function beatDisabled (i, b) {
 	return false;
 }
 function clickBeat (i, b) {
+	if (ui.itineraryOpen) { ui.itineraryOpen = false; ui.focusNext = "next-btn"; }
 	if (b === "rolls" || b === "guards") {
 		setBeat(i, b);
 		const first = pendingOf(i, b)[0] || liveCalls(i, b)[0];
@@ -226,7 +232,7 @@ function clickBeat (i, b) {
 		return;
 	}
 	setBeat(i, b);
-	ui.focusNext = b === "risk" ? "risk-roll" : b === "stealth" ? "stealth-yes" : b === "dayend" ? "start-day" : null;
+	ui.focusNext = b === "risk" ? "risk-roll" : b === "stealth" ? "stealth-yes" : b === "dayend" ? "start-day" : ui.focusNext;
 }
 
 /* The last action's confirmation (with Undo) briefly takes the hint's place — it never covers the board. */
@@ -238,46 +244,65 @@ function hintOrNotice (hint) {
 		n.undo && e.canUndo() ? h("button", {class: "btn btn--ghost btn--sm next__undo", "data-fk": "notice-undo", onclick: () => doUndo()}, "Undo", h("kbd", {class: "kbd"}, "Z")) : null);
 }
 
-export function renderFlow () {
+function renderBeats () {
 	if (e.isDawn) {
-		const ns = nextStep();
-		return h("section", {class: "flow", "aria-label": "Dawn"},
-			h("ol", {class: "beats"}, h("li", {class: "beats__li"}, h("button", {class: "beat", "aria-current": "step", "data-fk": "beat-dawn", onclick: () => { ui.focusNext = "dawn-route"; schedule(); }},
-				h("span", {class: "beat__title"}, h("span", {class: "beat__n", "aria-hidden": "true"}, "☀"), "Plan the day"),
-				h("span", {class: "beat__meta"}, `${PACE[e.s.pace].label} · ${wx(e.s.weather).icon} ${wx(e.s.weather).label}`)))),
-			h("div", {class: "next", role: "status", "aria-live": "polite", "aria-atomic": "true"},
-				h("div", {class: "next__txt"}, h("p", {class: "next__text"}, h("span", {class: "next__lead"}, "Next: "), ns.text), hintOrNotice(ns.hint)),
-				h("button", {class: "btn btn--primary next__btn", "data-fk": "next-btn", onclick: () => doNext()}, ns.label, h("kbd", {class: "kbd"}, "N"))));
+		return h("ol", {class: "beats"}, h("li", {class: "beats__li"}, h("button", {class: "beat", "aria-current": "step", "data-fk": "beat-dawn", onclick: () => { ui.focusNext = "dawn-route"; schedule(); }},
+			h("span", {class: "beat__title"}, h("span", {class: "beat__n", "aria-hidden": "true"}, "☀"), "Plan the day"),
+			h("span", {class: "beat__meta"}, `${PACE[e.s.pace].label} · ${wx(e.s.weather).icon} ${wx(e.s.weather).label}`))));
 	}
-	const bi = boardIdx(); const a = e.activeIndex();
+	const bi = boardIdx();
 	const ed = editable(bi);
 	const list = beatsFor(bi);
 	const cur = beatOf(bi);
 	const ci = list.indexOf(cur);
 	const labels = beatLabels(bi);
-	const ns = nextStep();
+	return h("ol", {class: "beats"}, list.map((b, n) => {
+		const done = !ed || n < ci || (b === "risk" && !!e.seg(bi).risk);
+		const isCur = ed && b === cur;
+		return h("li", {class: "beats__li"}, h("button", {
+			class: `beat${done ? " is-done" : ""}`,
+			"aria-current": isCur ? "step" : null,
+			"data-fk": `beat-${b}`,
+			disabled: beatDisabled(bi, b),
+			onclick: () => clickBeat(bi, b),
+		},
+		h("span", {class: "beat__title"}, h("span", {class: "beat__n", "aria-hidden": "true"}, done && !isCur ? "✓" : n + 1), labels[b]),
+		h("span", {class: "beat__meta"}, beatMeta(bi, b))));
+	}));
+}
+
+function stepLabel (i) {
+	if (e.isDawn) return `Dawn · Day ${e.s.day}`;
+	if (i === "camp" || e.isRest(i)) return segName(i);
+	const travel = e.s.segments.filter(s => !s.dropped && s.kind !== "rest");
+	return `${segName(i)} · ${travel.indexOf(e.seg(i)) + 1} of ${travel.length}`;
+}
+
+export function renderFlow (narrow, dawnItinerary) {
+	const bi = boardIdx(); const a = e.activeIndex();
 	const away = bi !== a;
-	return h("section", {class: "flow", "aria-label": `${segName(bi)} steps`},
-		h("ol", {class: "beats"}, list.map((b, n) => {
-			const done = !ed || n < ci || (b === "risk" && !!e.seg(bi).risk);
-			const isCur = ed && b === cur;
-			return h("li", {class: "beats__li"}, h("button", {
-				class: `beat${done ? " is-done" : ""}`,
-				"aria-current": isCur ? "step" : null,
-				"data-fk": `beat-${b}`,
-				disabled: beatDisabled(bi, b),
-				onclick: () => clickBeat(bi, b),
-			},
-			h("span", {class: "beat__title"}, h("span", {class: "beat__n", "aria-hidden": "true"}, done && !isCur ? "✓" : n + 1), labels[b]),
-			h("span", {class: "beat__meta"}, beatMeta(bi, b))));
-		})),
+	const ns = nextStep();
+	const summary = narrow && e.isDawn
+		? h("button", {class: "linkish", "data-fk": "beat-dawn", onclick: () => { ui.focusNext = `dw-pace-${e.s.pace}`; schedule(); }},
+			`${PACE[e.s.pace].label} pace · ${wx(e.s.weather).label} · ~${e.travelPlan().miles} miles`)
+		: h("p", {class: "next__text"}, h("span", {class: "next__lead"}, away ? `Now in ${segName(a)}: ` : "Next: "), ns.text);
+	const text = h("div", {class: "next__txt"}, summary, narrow && e.isDawn && !ui.notice ? null : hintOrNotice(ns.hint));
+	const bar = h("section", {class: "flow", "aria-label": e.isDawn ? "Dawn" : `${segName(bi)} steps`},
+		narrow ? h("button", {class: "flow__step",
+			"data-fk": "itinerary-btn",
+			"aria-expanded": ap(ui.itineraryOpen),
+			"aria-controls": "jt-itinerary",
+			onclick: () => { ui.itineraryOpen = !ui.itineraryOpen; ui.focusNext = "itinerary-btn"; schedule(); }},
+		h("strong", {}, stepLabel(bi)),
+		h("span", {}, e.isDawn ? `Rest stops (${e.restInfo().count})` : "Itinerary", ui.itineraryOpen ? " ▴" : " ▾")) : renderBeats(),
 		h("div", {class: "next", role: "status", "aria-live": "polite", "aria-atomic": "true"},
-			h("div", {class: "next__txt"},
-				h("p", {class: "next__text"}, h("span", {class: "next__lead"}, away ? `Now in ${segName(a)}: ` : "Next: "), ns.text),
-				hintOrNotice(ns.hint)),
+			narrow ? null : text,
 			h("div", {class: "next__btns"},
 				!away && ns.alt ? h("button", {class: "btn btn--ghost next__alt", "data-fk": "next-alt", title: "The encounter stays flagged and shows in the day's summary", onclick: () => doNext(ns.alt)}, ns.alt.label) : null,
 				h("button", {class: "btn btn--primary next__btn", "data-fk": "next-btn", onclick: () => doNext()}, away ? `Back to ${segName(a)}` : ns.label, h("kbd", {class: "kbd"}, "N")))));
+	if (!narrow) return [renderRail(), bar];
+	return [bar, h("div", {id: "jt-itinerary", hidden: !ui.itineraryOpen}, ui.itineraryOpen ? (e.isDawn ? dawnItinerary : [renderBeats(), renderConditions(), renderRail()]) : null),
+		h("div", {class: "flow__context", role: "status"}, text)];
 }
 
 /* ================================ BOARD ================================ */
@@ -301,7 +326,7 @@ function renderBoardHead (i, compact) {
 		!compact && e.isRest(i) ? h("p", {class: "boardhead__plain"}, `Any camp job, plus Campfire and Guard. No Risk roll here — any Risk change carries into ${segName(nextIdx(i))}'s roll. It costs about ${Math.round(8 / 9 * 10) / 10} h of travel.`)
 			: !compact && wxBits.length ? h("p", {class: "boardhead__plain"}, h("strong", {}, `${w.label}: `), wxBits.join(" · ")) : null,
 		ed && (!e.seg(i).risk || pend) ? h("div", {class: "boardhead__actions"},
-			src != null && !e.seg(i).risk ? h("button", {class: "btn btn--sm", "data-fk": "carry", onclick: carry}, `Copy ${segName(src)}'s jobs`, h("kbd", {class: "kbd"}, "C")) : null,
+			src != null && !e.seg(i).risk ? h("button", {class: "btn btn--sm", "data-fk": "carry", title: `From ${segName(src)}`, onclick: carry}, "Copy jobs, not rolls", h("kbd", {class: "kbd"}, "C")) : null,
 			pend ? h("button", {class: "btn btn--sm", "data-fk": "roll-all", onclick: () => rollAllHere(i)}, kind === "guards" ? "🎲 Roll the rest of the night" : `🎲 Roll all remaining (${pend})`) : null,
 			!compact && !e.seg(i).risk && e.players.length ? h("button", {class: "btn btn--sm btn--ghost",
 				"data-fk": "extra-btn",
@@ -341,8 +366,8 @@ function tokenEl (i, t, {small = false} = {}) {
 			class: "token__main",
 			"data-fk": `tok-${t.pid}-${t.k}`,
 			"aria-pressed": ap(sel),
-			disabled: !ed,
-			draggable: ed ? "true" : null,
+			disabled: !ed || !!e.seg(i).risk,
+			draggable: ed && !e.seg(i).risk ? "true" : null,
 			"aria-label": `${p.name}${p.gone ? " (left the party)" : ""}${multi ? `, ${ord(nth)} action` : ""}, ${t.slot ? `on ${actName(i, t.slot.activity)}` : e.campish(i) ? "no job" : "idle"}${bOn ? ", also bantering" : ""}${duty ? ` (${duty.replace(/[🔥🌙] /gu, "")})` : ""}. ${sel ? "Selected — pick a job." : "Select to move."}`,
 			onclick: (ev) => { ev.stopPropagation(); toggleSel(t); },
 			ondragstart: (ev) => dragStart(ev, `tok:${t.pid}:${t.k}`),
@@ -367,13 +392,11 @@ function renderTray (i, compact) {
 	const idle = idleTokens(i);
 	if (compact && !idle.length) return null;
 	const selPlaced = ui.sel && e.slots(i, ui.sel.pid)[ui.sel.k];
-	const n = stationIds(i).length;
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
 	const notice = ed && e.s.party.notice && Date.now() - e.s.party.syncedAt < 15 * 60000 ? e.s.party.notice : null;
 	const hint = !ed ? "Read-only. Reopen this step to change anything."
-		: ui.sel ? [h("strong", {}, `${selName} is selected.`), ` Click a job or press 1–${Math.min(9, n)}. Esc cancels.`]
-			: i === "camp" ? "Drag a hero onto a job, the fire or the night bar — or click a hero, then a job."
-				: "Drag a hero onto a job, or click a hero and then a job (or press its number). 💬 = banter.";
+		: i === "camp" ? "Pick a hero and a job, or drag to the fire or night bar."
+			: "Pick a hero, then a job. 💬 = banter.";
 	return h("section", {
 		class: `tray${selPlaced ? " is-target" : ""}${compact ? " tray--compact" : ""}`,
 		"aria-labelledby": "tray-h",
@@ -382,7 +405,7 @@ function renderTray (i, compact) {
 	},
 	h("div", {class: "tray__head"},
 		h("h3", {id: "tray-h", class: "tray__h"}, e.campish(i) ? "No job yet" : "Idle heroes", h("span", {class: "tray__count num"}, idle.length)),
-		compact ? null : h("p", {class: "tray__hint"}, hint)),
+		compact || ui.sel ? null : h("p", {class: "tray__hint"}, hint)),
 	h("div", {class: "tray__tokens"},
 		idle.length ? idle.map(t => tokenEl(i, t, {small: compact})) : h("span", {class: "tray__empty"}, "✓ Everyone has a job"),
 		selPlaced ? h("button", {class: "btn btn--sm", "data-fk": "to-idle", onclick: (ev) => { ev.stopPropagation(); place(i, ui.sel.pid, ui.sel.k, null); }}, `Return ${selName} to Idle`) : null),
@@ -476,7 +499,7 @@ function cookOverride (i, id, compact) {
 }
 
 /* An available (empty) job: a compact, quieter row you can still drop heroes onto. */
-function availItem (i, id, n, compact) {
+function availItem (i, id, n, compact, inPlay) {
 	const def = e.actDef(i, id);
 	const block = blockReason(i, id);
 	const ed = editable(i) && !e.seg(i).risk;
@@ -485,7 +508,7 @@ function availItem (i, id, n, compact) {
 	const name = actName(i, id);
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
 	return h("li", {class: `avail__item${block ? " is-blocked" : ""}${target ? " is-target" : ""}`,
-		"data-station": id,
+		"data-station": inPlay ? null : id,
 		...dropZone(() => ed && !block, (dd) => { const [kind, pid, k] = dd.split(":"); if (kind === "tok") place(i, pid, +k, id); })},
 	h("button", {class: "avail__main",
 		"data-fk": `add-${id}`,
@@ -495,16 +518,16 @@ function availItem (i, id, n, compact) {
 	h("span", {class: "avail__icon", "aria-hidden": "true"}, ACT_ICON[id]),
 	h("span", {class: "avail__body"},
 		h("span", {class: "avail__line"},
-			h("span", {class: "avail__name"}, name),
+			h("span", {class: "avail__name"}, name, inPlay ? " · in play" : ""),
 			ed && !block && n < 9 ? h("kbd", {class: "kbd"}, n + 1) : null),
 		block ? h("span", {class: "avail__meta"}, "⊘ ", block)
 			: h("span", {class: "avail__meta"}, h("span", {class: "avail__dc"}, d.tracking ? "DC by terrain" : d.dc != null ? ["DC ", h("strong", {class: "num"}, d.dc)] : "No roll"),
 				compact ? null : h("span", {class: "avail__gist"}, ` · ${ACT_GIST[id] || def.label}`)))),
-	stationPop(i, id, null),
-	cookOverride(i, id, compact));
+	stationPop(i, id, `avail-oc-${id}`),
+	inPlay ? null : cookOverride(i, id, compact));
 }
 
-function station (i, id, n, compact) {
+function station (i, id, n, compact, picking) {
 	const def = e.actDef(i, id);
 	const parts = e.participants(i, id);
 	const block = blockReason(i, id);
@@ -566,7 +589,7 @@ function station (i, id, n, compact) {
 	compact ? null : h("p", {class: "station__gist"}, [ACT_GIST[id], riskGist(def)].filter(Boolean).join(" · ")),
 	filled ? h("ul", {class: "places"}, parts.map(p => placeRow(i, id, p, block, compact))) : null,
 	groupLine,
-	ed && !block && !compact ? h("button", {class: "btn btn--sm btn--ghost station__add",
+	ed && !block && !compact && !picking ? h("button", {class: "btn btn--sm btn--ghost station__add",
 		"data-fk": `add-${id}`,
 		onclick: (ev) => { ev.stopPropagation(); if (ui.sel) placeSel(i, id); else openPop("place", `add-${id}`, {act: id, i}); }},
 	ui.sel ? `Place ${selName} here` : "+ Place a hero") : null);
@@ -603,21 +626,36 @@ function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 		ed && !compact ? h("button", {class: "btn btn--icon btn--ghost place__x", "data-fk": `x-${pid}-${k}`, "aria-label": `Return ${p.short} to Idle`, onclick: (ev) => { ev.stopPropagation(); place(i, pid, k, null); }}, "✕") : null);
 }
 
-/* Assigned jobs get the stage; available jobs sit below as a compact, droppable list. */
-function renderStations (i, compact) {
+function assigning (i) {
+	const {pid, k} = ui.sel;
+	const action = actionLabel(i, pid, k);
+	return h("div", {class: "assigning"},
+		h("strong", {role: "status"}, `Now assigning ${pname(pid)}${action ? ` · ${action}` : ""}`),
+		h("span", {class: "assigning__keys"}, `Pick a job or press 1–${Math.min(9, stationIds(i).length)}.`),
+		h("button", {class: "btn btn--sm btn--ghost",
+			"data-fk": "cancel-assignment",
+			onclick: () => { ui.sel = null; ui.focusNext = `tok-${pid}-${k}`; schedule(); }}, "Cancel", h("kbd", {class: "kbd"}, "Esc")));
+}
+
+function renderStations (i, compact, narrow) {
 	const ids = stationIds(i);
 	const keep = (id) => e.participants(i, id).length > 0;
 	const filled = ids.filter(keep);
 	const empty = ids.filter(id => !keep(id));
 	const ed = editable(i) && !e.seg(i).risk;
+	// On a phone keep every placement target together, even jobs that already have participants.
+	const picking = narrow && ed && !!ui.sel && !compact;
+	const choices = picking ? ids : empty;
+	const jobs = !filled.length && ed ? null : h("div", {class: "jobs"},
+		h("h3", {class: "jobs__h"}, "Jobs in play", h("span", {class: "tray__count num"}, filled.length)),
+		filled.length ? h("div", {class: `stations${compact ? " stations--compact" : ""}`, role: "list", "aria-label": `${segName(i)} jobs in play`}, filled.map(id => station(i, id, ids.indexOf(id), compact, picking)))
+			: h("p", {class: "jobs__empty"}, "Nobody had a job."));
+	const available = choices.length && !e.seg(i).history && (ed || !compact) ? h("div", {class: "avail"},
+		h("h3", {class: "jobs__h jobs__h--quiet"}, "Available jobs", compact || narrow ? null : h("span", {class: "muted avail__tip"}, "drop a hero here · ⓘ shows what each result does")),
+		h("ul", {class: "avail__list", role: "list"}, choices.map(id => availItem(i, id, ids.indexOf(id), compact, filled.includes(id))))) : null;
 	return h("div", {class: `stations-wrap${compact ? " is-compact" : ""}`},
-		h("div", {class: "jobs"},
-			h("h3", {class: "jobs__h"}, "Jobs in play", h("span", {class: "tray__count num"}, filled.length)),
-			filled.length ? h("div", {class: `stations${compact ? " stations--compact" : ""}`, role: "list", "aria-label": `${segName(i)} jobs in play`}, filled.map(id => station(i, id, ids.indexOf(id), compact)))
-				: h("p", {class: "jobs__empty"}, ed ? "No jobs yet — drop a hero on one of the available jobs below." : "Nobody had a job.")),
-		empty.length && !e.seg(i).history && (ed || !compact) ? h("div", {class: "avail"},
-			h("h3", {class: "jobs__h jobs__h--quiet"}, "Available jobs", h("span", {class: "muted avail__tip"}, compact ? "" : "drop a hero here · ⓘ shows what each result does")),
-			h("ul", {class: "avail__list", role: "list"}, empty.map(id => availItem(i, id, ids.indexOf(id), compact)))) : null);
+		ed && ui.sel ? assigning(i) : null,
+		picking ? [available, jobs] : [jobs, available]);
 }
 
 /* ================================ CAMP: fire + night bar ================================ */
@@ -852,7 +890,7 @@ function eveningSummary () {
 }
 
 /* ================================ BOARD COLUMN ================================ */
-export function renderBoard (i, {compact}) {
+export function renderBoard (i, {compact, narrow}) {
 	const isCamp = i === "camp";
 	/* Night phase: the evening (fire, jobs) is settled, so it shrinks to a summary and the night bar leads. */
 	const nightPhase = isCamp && !!e.seg("camp").risk;
@@ -866,7 +904,7 @@ export function renderBoard (i, {compact}) {
 			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "evening-toggle", "aria-expanded": ap(!!ui.eveningOpen), onclick: () => { ui.eveningOpen = !ui.eveningOpen; schedule(); }}, ui.eveningOpen ? "Hide" : "Show")) : null,
 		nightPhase && !ui.eveningOpen ? null : nightPhase ? renderFire(true) : null,
 		nightPhase ? null : renderTray(i, compact),
-		nightPhase && !ui.eveningOpen ? null : renderStations(i, past),
+		nightPhase && !ui.eveningOpen ? null : renderStations(i, past, narrow),
 		isCamp && !past ? h("p", {class: "muted board__foot"}, "Guards also take a camp job — the watch is at night, the jobs are in the evening. Building the fire is the builder's camp action; ＋ Extra action gives them a job too.") : null,
 		e.isRest(i) && !compact ? h("p", {class: "muted board__foot"}, "A rest stop has every camp job plus Campfire and Guard. Cook needs someone on Campfire (or the override).") : null);
 }

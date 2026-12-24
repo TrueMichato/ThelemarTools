@@ -13,6 +13,12 @@ The page uses a **Board + Spotlight** design:
 - **The Risk column** (right) always shows the current Risk, the range bar with odds, the **Roll Risk** button (<kbd>R</kbd>), adjustments and the ledger breakdown.
 - **Drawers:** Setup, Timeline, Help. **Popovers:** Look (day/night + palette), Journeys (switcher).
 
+On first visit an inline tip points to Setup and **?**. The full guide and shortcut list open only on request. Press <kbd>Esc</kbd> to return to the opener.
+
+**On phones and narrow windows (up to 899px)** the sticky strip keeps the current step and one Next action in reach. At Dawn, edit shortages by selecting a supply name, check the party, then set the route, pace and weather. The pace/weather summary jumps to those controls. **Rest stops** expands today's itinerary and shows the distance cost. Once underway, **Itinerary** opens the step controls, pace, weather and full day rail, including completed steps for [corrections](#correcting-a-finished-step). Travel numbering (e.g. **Morning · 1 of 3**) excludes rest stops and lost segments. Wider windows keep the full rail in view above the board.
+
+An **Estimated** label on a linked hero is shown only when the party adapter explicitly marks that import as estimated. No label is not a verification of the hero's stats.
+
 ### Layers
 
 ```
@@ -48,7 +54,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `journeyTracker.v1.manualParty` | StorageUtil | Manual party records (used when there is no roster) |
 | `partyRoster.v1` | localStorage (read only) | The Party Tracker roster — see [03](./03-party-integration.md) |
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
-| `jt-help-seen` | localStorage | Set when the Help drawer has been opened; the drawer opens itself on the first visit |
+| `jt-help-seen` | localStorage | Set when the first-visit tip is shown; **?** always opens full help |
 
 **Export / import** (Journeys popover): export writes `{journeyTracker: 1, exportedAt, state}`; import accepts that, or a bare state with `v === 1` and a `segments` array. The current journey can't be deleted.
 
@@ -137,7 +143,8 @@ Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, ste
 
 1. **Dawn** — plan the day: pace, weather (roll from the area table or pick), rest stops, supplies, party status (HP, exhaustion, conditions from the roster) and the route. Next → **Start the day**.
 2. **Travel segments** (Morning → Midday → Afternoon by default). Each has beats:
-   - **Plan** — put heroes on jobs: drag a token onto a station, or click a token and then a job (or press its number <kbd>1</kbd>–<kbd>9</kbd>). <kbd>C</kbd> copies the previous segment's jobs (activities and skills, never rolls). The 💬 button adds banter. Next on an empty plan only *selects* the first idle hero.
+   - **Plan** — put heroes on jobs: drag a token onto a station, or pick a token and then a job (or press its number <kbd>1</kbd>–<kbd>9</kbd>). Next on an empty plan only *selects* the first idle hero. **Now assigning** names the selected hero and action above the jobs. Placing one selects the next idle hero; tapping that automatic choice keeps it selected. **Cancel** or <kbd>Esc</kbd> clears the selection. On phones the list includes jobs already in play, so another hero can join without scrolling past the assigned jobs. The 💬 button adds banter.
+   - For a repeat plan, **Copy jobs, not rolls** (<kbd>C</kbd>) copies the previous matching step's jobs and skills. **Roll all remaining** handles outstanding checks; each travel segment still has its own Risk roll.
    - **Rolls** — the spotlight walks every pending roll.
    - **Party stealth** — optional, slow pace only (see [Risk](#risk)).
    - **Risk roll** — `d12 + Risk`, classified by the area's ranges.
@@ -251,4 +258,4 @@ PW_PORT=5123 npx playwright test test/e2e/specs/journeytracker-dm-import.spec.ts
 npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css
 ```
 
-Automation tip: on an empty plan, Next only **selects** the first idle hero ("Pick the first idle hero"). Click the hero's token, then a job station (`add-<activityId>`), before pressing Next again.
+Automation tip: on an empty plan, Next only **selects** the first idle hero ("Pick the first idle hero"). Click the hero's token, then a job station (`add-<activityId>`), before pressing Next again. At narrow widths open `itinerary-btn` before targeting a Dawn rest stop or a completed rail step.

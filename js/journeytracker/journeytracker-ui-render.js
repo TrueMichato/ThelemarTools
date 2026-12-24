@@ -4,8 +4,8 @@ import {h} from "./journeytracker-ui-dom.js";
 import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, fmt, boardIdx, editable, callModel, callSeg, beatOf, riskTarget, stationIds, actName,
 	tokensFor, place, carry, doNext, doUndo, doRiskRoll, closeSpot, advanceSpot, autoCall, stepSpot, peekNext, changeCall, relTime, plain,
 	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY, actionLabel, grantActionA, segName} from "./journeytracker-ui-core.js";
-import {appEl, renderHeader, renderRail, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
-import {renderDawn} from "./journeytracker-ui-dawn.js";
+import {appEl, renderHeader, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
+import {renderDawn, restCard} from "./journeytracker-ui-dawn.js";
 import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
 import {renderRiskCol} from "./journeytracker-ui-risk.js";
 import {renderDayEnd} from "./journeytracker-ui-dayend.js";
@@ -17,6 +17,7 @@ import {renderImportReport} from "./journeytracker-ui-import.js";
 let scrim, drawer, popLayer;
 let drawerShown = null;
 const rootEl = () => document.getElementById("jt-root");
+const narrowScreen = matchMedia("(width <= 899px)");
 
 /* ================================ DRAWERS ================================ */
 const todayLog = (s) => s.log.filter(l => l.t === `Day ${s.day}` || l.t.startsWith(`Day ${s.day} ·`)).slice(0, 12);
@@ -170,7 +171,7 @@ function placePop (P) {
 			const p = pl(t.pid);
 			const here = t.slot?.activity === P.act;
 			const multi = actionLabel(i, t.pid, t.k);
-			return h("li", {}, h("button", {class: "pop__pick", disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
+			return h("li", {}, h("button", {class: "pop__pick", "data-fk": `pick-${t.pid}-${t.k}`, disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
 				disc(p, "sm"),
 				h("span", {class: "display"}, p.short), multi ? h("span", {class: "muted"}, multi) : null,
 				h("span", {class: "muted pop__where"}, here ? "already here" : t.slot ? `move from ${actName(i, t.slot.activity)}` : "idle")));
@@ -226,6 +227,7 @@ function syncFlowH () {
 	const app = appEl();
 	const f = app.querySelector(".flow");
 	app.style.setProperty("--jt-flow-h", `${f && getComputedStyle(f).position === "sticky" ? f.offsetHeight : 0}px`);
+	app.style.setProperty("--jt-assign-h", `${app.querySelector(".assigning")?.offsetHeight || 0}px`);
 }
 function validateUi () {
 	if (ui.view != null) {
@@ -233,7 +235,7 @@ function validateUi () {
 		if (!st || st === "upcoming" || ui.view === e.activeIndex()) ui.view = null;
 	}
 	const bi = boardIdx();
-	if (ui.sel && (!editable(bi) || !e.player(ui.sel.pid))) ui.sel = null;
+	if (ui.sel && (!editable(bi) || e.seg(bi).risk || !e.player(ui.sel.pid))) ui.sel = null;
 	if (ui.sel && ui.sel.k >= Math.max(e.jobCapacity(bi, ui.sel.pid), e.slots(bi, ui.sel.pid).length)) ui.sel = null;
 	if (ui.spot) {
 		const m = callModel(ui.spot);
@@ -246,6 +248,7 @@ function render () {
 	const app = appEl();
 	if (!app || !e) return;
 	const bi0 = ui.lastBi;
+	const wasDawn = rootEl().classList.contains("is-dawn");
 	const oldRects = new Map();
 	app.querySelectorAll("[data-tok]").forEach(el => oldRects.set(el.dataset.tok, el.getBoundingClientRect()));
 	const ae = document.activeElement;
@@ -257,6 +260,7 @@ function render () {
 	const bi = boardIdx();
 	const isCamp = bi === "camp";
 	const dawn = e.isDawn;
+	const narrow = narrowScreen.matches;
 	const dayEnd = !dawn && isCamp && editable("camp") && beatOf("camp") === "dayend";
 	const spot = dawn ? null : renderSpot();
 	const compact = !!spot || dayEnd;
@@ -268,8 +272,8 @@ function render () {
 	root.classList.toggle("is-dawn", dawn);
 	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
 	app.replaceChildren(
-		renderHeader(), renderRail(), renderFlow(),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn()), renderRiskCol()) : h("div", {class: "layout"},
+		renderHeader(narrow), ...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
 				renderImportReport(),
 				renderBanner(bi),
@@ -277,7 +281,7 @@ function render () {
 				renderNightEvent(),
 				renderStealth(bi),
 				spot,
-				renderBoard(bi, {compact}),
+				renderBoard(bi, {compact, narrow}),
 				renderSupplies()),
 			renderRiskCol()));
 	renderDrawer();
@@ -295,28 +299,29 @@ function render () {
 	if (fk === "pop-first") target = popLayer.querySelector("input, select, button:not(:disabled), a[href], [tabindex='0']");
 	else if (fk === "drawer-close") target = drawer.querySelector("[data-fk='drawer-close']");
 	else if (fk) target = document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+	if (narrow && ui.sel && target?.matches(".place .token__main")) target = app.querySelector(".assigning button") || target;
 	if (target && !target.disabled) {
 		target.focus({preventScroll: true});
 		if (target.matches("input:not([type='file'])")) target.select?.();
-		const fl = app.querySelector(".flow");
-		const under = fl && getComputedStyle(fl).position === "sticky" ? fl.getBoundingClientRect().bottom + 12 : 0;
 		const spotEl = target.closest(".spot");
 		const behavior = reduceMotion ? "auto" : "smooth";
-		if (target.closest(".drawer, .popover")) {
-			target.scrollIntoView?.({block: "nearest", behavior});
+		// The site can scroll the viewport wrapper instead of window. Honor both sticky offsets via scroll-margin.
+		if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
+			app.querySelector("#jt-itinerary").scrollIntoView({block: "start"});
+		} else if (narrow && fk === "next-btn" && (bi0 !== bi || dawn !== wasDawn)) {
+			app.querySelector(".flow__context").scrollIntoView({block: "start"});
+		} else if (narrow && target.matches(".token__main, .assigning button")) {
+			target.scrollIntoView({block: "start"});
+		} else if (narrow && rc?.contains(target)) {
+			target.scrollIntoView({block: "center", behavior});
 		} else if (spotEl) {
-			/* Keep the whole spotlight (incl. its roll strip) just below the sticky flow bar. */
-			const sr = spotEl.getBoundingClientRect();
-			if (sr.top < under || sr.top > innerHeight * 0.45) scrollBy({top: sr.top - under, behavior});
-		} else if (rc && rc.contains(target)) {
+			(spotEl.offsetHeight > innerHeight - app.querySelector(".flow").offsetHeight ? target : spotEl).scrollIntoView({block: "nearest", behavior});
+		} else if (rc && rc.contains(target) && !narrow) {
 			/* Inside the Risk column: nudge only that column, and only as far as needed, so the big Risk number stays in view. */
 			const cr = rc.getBoundingClientRect(); const r = target.getBoundingClientRect();
 			if (r.bottom > cr.bottom) rc.scrollBy({top: r.bottom - cr.bottom + 12, behavior});
 			else if (r.top < cr.top) rc.scrollBy({top: r.top - cr.top - 12, behavior});
-		} else {
-			const r = target.getBoundingClientRect();
-			if (r.top < under || r.bottom > innerHeight) scrollBy({top: r.top - (under + innerHeight) / 2 + r.height / 2, behavior});
-		}
+		} else if (!target.closest(".flow")) target.scrollIntoView({block: "nearest", behavior});
 	} else if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
 		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`);
 		if (el && !el.disabled) {
@@ -331,7 +336,7 @@ function render () {
 		const [pid, k] = el.dataset.tok.split(":");
 		now.set(el.dataset.tok, e.slots(bi, pid)[+k]?.activity || "idle");
 	});
-	if (!reduceMotion && bi0 === bi && ui.placementsBi === bi) {
+	if (!narrow && !reduceMotion && bi0 === bi && ui.placementsBi === bi) {
 		app.querySelectorAll(".board [data-tok]").forEach(el => {
 			const tok = el.dataset.tok;
 			const before = ui.placements.get(tok);
@@ -409,7 +414,8 @@ function onKeyDown (ev) {
 	if (ev.key === "Escape") {
 		if (ui.pop) { closePop(); ev.preventDefault(); return; }
 		if (ui.drawer) { closeDrawer(); ev.preventDefault(); return; }
-		if (ui.sel) { ui.sel = null; schedule(); return; }
+		if (ui.itineraryOpen && !typing) { ui.itineraryOpen = false; ui.focusNext = "itinerary-btn"; schedule(); return; }
+		if (ui.sel) { ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`; ui.sel = null; schedule(); return; }
 		if (ui.spot) { ev.preventDefault(); closeSpot(); return; }
 		if (typing) tgt.blur();
 		return;
@@ -468,11 +474,13 @@ export function initChrome () {
 		ui.pop = null; schedule();
 	});
 	addEventListener("resize", () => { syncFlowH(); if (ui.pop) schedule(); });
+	narrowScreen.addEventListener("change", () => { ui.itineraryOpen = false; schedule(); });
 	document.addEventListener("keydown", onKeyDown);
 
-	let seen = true;
-	try { seen = !!localStorage.getItem(HELP_SEEN_KEY); } catch { /* storage blocked: don't nag */ }
-	if (!seen) openDrawer("help", "help-btn");
+	try {
+		ui.firstVisit = !localStorage.getItem(HELP_SEEN_KEY);
+		if (ui.firstVisit) localStorage.setItem(HELP_SEEN_KEY, "1");
+	} catch { /* Storage blocked: help is still available on demand. */ }
 	render();
 	setInterval(() => { if (!ui.pop && !ui.spot && !ui.drawer && !document.activeElement?.matches?.("input, textarea, select")) schedule(); }, 60000);
 }

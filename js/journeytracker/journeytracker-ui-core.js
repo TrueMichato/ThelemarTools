@@ -1,7 +1,7 @@
 // Journey Tracker page — UI state, helpers, the "call" model the spotlight walks, beats and actions.
 // No rendering here: the journeytracker-ui-* view modules draw, js/journeytracker.js wires.
 // `e` is the live JourneyEngine; it is swapped (setEngine) when the DM switches journeys.
-import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, signed} from "./journeytracker-engine.js";
+import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, signed} from "./journeytracker-engine.js";
 import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
@@ -46,6 +46,8 @@ export function schedule () { if (renderQueued) return; renderQueued = true; que
 export const ui = {
 	view: null,
 	sel: null,
+	itineraryOpen: false,
+	firstVisit: false,
 	drawer: null,
 	drawerReturn: null,
 	pop: null,
@@ -622,21 +624,24 @@ export function place (i, pid, k, act) {
 		if (block) { toast(`${block}.`); return; }
 		if (cur[k]?.activity === act) { ui.sel = null; schedule(); return; }
 		if (cur.some((sl, j) => j !== k && sl?.activity === act)) { toast(`${p.short} is already on ${actName(i, act)}.`); return; }
-		e.assign(i, pid, Math.min(k, cur.length), act);
+		const slot = Math.min(k, cur.length);
+		e.assign(i, pid, slot, act);
 		const nx = firstIdle(i);
 		ui.sel = nx && {...nx, auto: true}; // picked for the DM: clicking it keeps it selected
 		toast(`${p.short} → ${actName(i, act)}${ui.sel ? ` · next: ${pname(ui.sel.pid)}` : ""}`, {undo: true});
-		if (ui.sel) ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`;
+		ui.focusNext = ui.sel ? `tok-${ui.sel.pid}-${ui.sel.k}` : `tok-${pid}-${slot}`;
 	} else {
 		if (k >= cur.length) return;
 		e.assign(i, pid, k, null);
 		ui.sel = null;
+		ui.focusNext = `tok-${pid}-${e.slots(i, pid).length}`;
 		toast(`${p.short} back to Idle`, {undo: true});
 	}
 }
 export function toggleSel (t) {
 	const same = ui.sel && ui.sel.pid === t.pid && ui.sel.k === t.k;
 	ui.sel = same && !ui.sel.auto ? null : {pid: t.pid, k: t.k};
+	ui.focusNext = `tok-${t.pid}-${t.k}`;
 	schedule();
 }
 
@@ -651,10 +656,11 @@ export function grantActionA (i, pid, delta) {
 	if (delta > 0) {
 		const k = e.slots(i, pid).length;
 		ui.sel = k < e.jobCapacity(i, pid) ? {pid, k, auto: true} : ui.sel;
-		if (ui.sel?.pid === pid) ui.focusNext = `tok-${pid}-${k}`;
+		if (e.stepExtra(i, pid) === MAX_EXTRA) ui.focusNext = `xa-minus-${pid}`;
 		toast(`${pname(pid)} gets an extra action · ${where} — pick a job`, {undo: true});
 	} else {
 		if (ui.sel?.pid === pid && ui.sel.k >= e.jobCapacity(i, pid)) ui.sel = null;
+		if (!e.stepExtra(i, pid)) ui.focusNext = `xa-plus-${pid}`;
 		toast(`${pname(pid)}: extra action removed · ${where}${lost ? " — last job dropped" : ""}`, {undo: true});
 	}
 	schedule();
@@ -717,6 +723,7 @@ export function setCookNoFireA (on, reason, i = "camp") {
 /* ---- dawn & rest stops ---- */
 export function startDayA () {
 	if (!e.isDawn) return;
+	ui.firstVisit = false;
 	e.startDay();
 	resetUi();
 	toast(`${segName(e.activeIndex())} — Day ${e.s.day} is underway`, {undo: true});
@@ -971,6 +978,7 @@ export function doUndo () {
 }
 export function advanceSeg () {
 	const a = e.activeIndex(); const name = segName(a); const rest = e.isRest(a);
+	ui.itineraryOpen = false;
 	clearFlash(); ui.spot = null; ui.sel = null;
 	e.advance();
 	toast(rest ? `${name} over — its Risk carries into ${segName(e.activeIndex())}` : `${name} finished — its pace and weather are frozen`, {undo: true});
@@ -986,6 +994,7 @@ export function startNewDay () {
 export function resetUi () {
 	clearFlash();
 	Object.assign(ui, {view: null,
+		itineraryOpen: false,
 		sel: null,
 		pop: null,
 		spot: null,
@@ -1013,9 +1022,9 @@ export function doNext (step = null) {
 		case "assign": {
 			setBeat(a, "plan");
 			if (a === "camp" && e.fireState().undecided) { ui.sel = null; ui.focusNext = "fire-pick"; break; }
-			ui.sel = firstIdle(a);
-			if (ui.sel) ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`;
-			else ui.focusNext = a === "camp" ? "fire-pick" : "next-btn";
+			const idle = firstIdle(a);
+			ui.sel = idle && {...idle, auto: true};
+			ui.focusNext = idle ? `tok-${idle.pid}-${idle.k}` : a === "camp" ? "fire-pick" : "next-btn";
 			break;
 		}
 		case "startRolls": { const f = pendingOf(a, "rolls")[0]; if (f) openSpot(f.key); break; }
@@ -1033,6 +1042,7 @@ export function doNext (step = null) {
 
 export function showStep (i) {
 	ui.view = i === e.activeIndex() ? null : i;
+	if (ui.itineraryOpen) { ui.itineraryOpen = false; ui.focusNext = ui.view == null ? "next-btn" : "reopen"; }
 	ui.sel = null;
 	if (ui.spot && callSeg(ui.spot) !== i) { clearFlash(); ui.spot = null; }
 	schedule();
@@ -1089,7 +1099,7 @@ export function openDrawer (type, returnFk = null) {
 	ui.drawer = type; ui.pop = null;
 	ui.drawerReturn = returnFk || document.activeElement?.closest?.("[data-fk]")?.dataset.fk || null;
 	ui.focusNext = "drawer-close";
-	if (type === "help") try { localStorage.setItem(HELP_SEEN_KEY, "1"); } catch { /* private mode: show it again next time */ }
+	if (type === "help") ui.firstVisit = false;
 	schedule();
 }
 export function closeDrawer () { if (!ui.drawer) return; ui.drawer = null; ui.mdFallback = false; ui.focusNext = ui.drawerReturn; schedule(); }
