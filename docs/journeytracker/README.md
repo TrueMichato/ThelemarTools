@@ -59,7 +59,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 
 ## Known Gaps
 
-- **No roster, no live party.** `partytracker.html` writes `partyRoster.v1`, and the Journey Tracker reads it through `PartyRosterStore`. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
+- **Live means this browser.** At Dawn a missing Party Tracker roster falls back to manual heroes. During travel or camp the DM must [confirm a replacement](./03-party-integration.md#live-behaviour). If the old party is no longer available after reload, play pauses until the DM restores it or chooses another.
 - **Weather Risk is a suggestion only.** A weather's `rmMod` is shown ("suggests +N Risk — add it under Adjust Risk if you use it"); the engine never adds it.
 - **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
 - **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).

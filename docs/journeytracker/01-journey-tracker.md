@@ -51,7 +51,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `journeyTracker.v1.<id>` | StorageUtil | Any other journey (ids look like `j<base36 time>`) |
 | `journeyTracker.v1.index` | StorageUtil | `{ids: [{id, name}], current}` — the journey switcher |
 | `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` — DM Screen import record |
-| `journeyTracker.v1.manualParty` | StorageUtil | Manual party records (used when there is no roster) |
+| `journeyTracker.v1.manualParty` | StorageUtil | Manual heroes shared by journeys; the choice to use them is per journey |
 | `partyRoster.v1` | localStorage (read only) | The Party Tracker roster — see [03](./03-party-integration.md) |
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
 | `jt-help-seen` | localStorage | Set when the first-visit tip is shown; **?** always opens full help |
@@ -100,7 +100,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   ]},
   extraActions: {[pid]: {journey?: 1–3, camp?: 1–3}},          // standing extras for the whole journey
   forageFound: 0, forageLog: [],
-  party: {source, syncedAt, notice},
+  party: {source, ids, preferManual, manualDefault, syncedAt, notice},
   timeline: [], log: [],
   dawn: {route: ""},
   customWeather: [],
