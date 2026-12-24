@@ -20,6 +20,7 @@ export const IMPORT_ERRORS = Object.freeze({
 	notSheet: name => ({msg: `${name} isn't a Character Sheet export`, sub: "Export the character from the Character Sheet page (Export → JSON) and drop that file here."}),
 	tooMany: () => ({msg: "Drop one file at a time", sub: "Each Character Sheet export holds one character."}),
 	empty: name => ({msg: `${name} is empty`, sub: null}),
+	control: () => ({msg: "Import cancelled", sub: "Editing control changed. Import the file again in the editing tab."}),
 });
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -33,19 +34,22 @@ const readText = async file => (typeof file.text === "function" ? file.text() : 
  * @param {{show(t: object): unknown}} [o.toasts]
  * @param {(match: {id: string, name: string}) => boolean} [o.confirmNameMatch] Asked before a name-only match replaces a character.
  * @param {(json: object) => Promise<object|null>} [o.pDerive] Reads the Character Sheet's own totals for an export.
- * @returns {{importFile(file: File|Blob & {name?: string}): Promise<{status: string, id?: string}>, importJson(json: unknown, name?: string, opts?: {derived?: object|null}): {status: string, id?: string}}}
+ * @param {Function} [o.getEditToken] A different token after a wait means this import is stale.
+ * @returns {{importFile(file: File|Blob & {name?: string}): Promise<{status: string, id?: string}>, importJson(json: unknown, name?: string, opts?: {derived?: object|null, token?: object}): {status: string, id?: string}}}
  */
-export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false, pDerive = pDeriveSheetValues}) {
+export function createImporter ({store, table = null, toasts = null, confirmNameMatch = () => false, pDerive = pDeriveSheetValues, getEditToken = () => store.canEdit ? store : null}) {
 	const fail = (kind, name) => {
 		toasts?.show({kind: "error", ...IMPORT_ERRORS[kind](name)});
 		return {status: "error", reason: kind};
 	};
 
-	const importJson = (json, fileName = "That file", {derived = null} = {}) => {
+	const importJson = (json, fileName = "That file", {derived = null, token = getEditToken()} = {}) => {
+		if (!token || token !== getEditToken()) return fail("control");
 		let res;
 		try {
 			const match = store.findImportMatch(json, {derived});
 			const replaceNameMatch = match?.matchedBy === "name" ? !!confirmNameMatch(match) : false;
+			if (token !== getEditToken()) return fail("control");
 			res = store.importCharacterSheet(json, {replaceNameMatch, derived});
 		} catch {
 			return fail("notSheet", fileName);
@@ -58,6 +62,7 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 				msg: `Updated ${name}`,
 				sub: "From the Character Sheet. Notes, bonuses and counters are kept.",
 				onUndo: () => {
+					if (token !== getEditToken()) return;
 					// Only undo the re-import this toast names, never something done since.
 					const top = store.peekUndo();
 					if (!u || !top || top.label !== u.label || top.id !== u.id) return;
@@ -73,6 +78,8 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 	};
 
 	const importFile = async (file) => {
+		const token = getEditToken();
+		if (!token) return fail("control");
 		const name = file?.name || "That file";
 		if (!file) return fail("notSheet", name);
 		if (file.size === 0) return fail("empty", name);
@@ -85,9 +92,10 @@ export function createImporter ({store, table = null, toasts = null, confirmName
 		} catch {
 			return fail("notJson", name);
 		}
+		if (token !== getEditToken()) return fail("control");
 		if (!PartyTrackerImporter.validate(json).valid) return fail("notSheet", name);
 		const derived = await pDerive(json).catch(() => null);
-		return importJson(json, name, {derived});
+		return importJson(json, name, {derived, token});
 	};
 
 	return {importFile, importJson};
@@ -105,8 +113,8 @@ const hasFiles = evt => [...(evt.dataTransfer?.types || [])].includes("Files");
  * @param {HTMLElement} o.root `#pt-root`; the overlay is appended here.
  * @param {(file: File) => unknown} o.onFile
  * @param {{show(t: object): unknown}} [o.toasts]
- * @param {() => boolean} [o.isBlocked] True while a modal dialog owns the page (drops are ignored).
- * @returns {{destroy(): void, overlay: HTMLElement}}
+ * @param {() => boolean} [o.isBlocked] True during a modal or when this tab cannot edit.
+ * @returns {{destroy(): void, reset(): void, overlay: HTMLElement}}
  */
 export function installDropZone ({root, onFile, toasts = null, isBlocked = () => false}) {
 	const doc = root.ownerDocument;
@@ -160,6 +168,7 @@ export function installDropZone ({root, onFile, toasts = null, isBlocked = () =>
 
 	return {
 		overlay,
+		reset: onEnd,
 		destroy: () => {
 			events.forEach(([type, fn]) => target.removeEventListener(type, fn, true));
 			overlay.remove();

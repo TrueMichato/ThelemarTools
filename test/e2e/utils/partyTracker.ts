@@ -26,7 +26,7 @@ export const watchErrors = (page: Page) => {
 export type SeedChar = Record<string, unknown> & {name: string};
 
 /**
- * Open the page with the first-visit tips already dismissed, wait for the store, then seed `settings` and `chars`.
+ * Open the page, wait for the store, then seed `settings` and `chars`. Tips open only on request.
  * Returns the new characters' ids in order.
  */
 export const openTracker = async (page: Page, {chars = [], settings = null, size = {width: 1440, height: 900}, tips = false}: {chars?: SeedChar[], settings?: Record<string, unknown> | null, size?: {width: number, height: number}, tips?: boolean} = {}) => {
@@ -34,7 +34,9 @@ export const openTracker = async (page: Page, {chars = [], settings = null, size
 	if (!tips) await page.addInitScript(k => localStorage.setItem(k, "1"), HELP_SEEN_KEY);
 	await page.goto(PT_PAGE);
 	await expect(page.locator("#pt-root")).toBeVisible();
-	return seed(page, {chars, settings});
+	const ids = await seed(page, {chars, settings});
+	if (tips) await page.locator("#pt-help-btn").click();
+	return ids;
 };
 
 /** Add characters (and optionally change settings) through the page's store. */

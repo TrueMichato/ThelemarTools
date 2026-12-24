@@ -23,12 +23,13 @@ const sw = ({id, label, desc, onToggle}) => {
  * @param {object} o
  * @param {import("./partytracker-store.js").PartyTrackerStore} o.store
  * @param {HTMLElement} o.mount The Settings body (`#pt-settings-body`).
+ * @param {() => boolean} [o.canEdit] Whether the page is accepting party edits.
  * @param {(file: File) => unknown} [o.onImportFile]
  * @param {() => unknown} [o.onImportDmScreen]
  * @returns {{sync(): void, destroy(): void, el: HTMLElement[]}}
  */
-export function mountSettings ({store, mount, onImportFile = null, onImportDmScreen = null}) {
-	const set = patch => store.setSettings(patch);
+export function mountSettings ({store, mount, onImportFile = null, onImportDmScreen = null, canEdit = () => store.canEdit}) {
+	const set = patch => { if (canEdit()) store.setSettings(patch); };
 
 	const master = sw({id: "pt-set-tgtt", label: "Use TGTT rules", desc: "Thelemar skills, Combat Method DC, combat traditions and the rules below", onToggle: on => set({enableTgtt: on})});
 	const subs = TGTT_SUB_OPTIONS.map(o => ({...o, ...sw({id: `pt-set-${o.id}`, label: o.label, desc: o.desc, onToggle: on => set({[o.key]: on})})}));
@@ -69,10 +70,13 @@ export function mountSettings ({store, mount, onImportFile = null, onImportDmScr
 	const sync = () => {
 		const s = store.getSettings();
 		const on = isTgttOn(s);
+		const editable = canEdit();
+		master.btn.disabled = select.disabled = !editable;
+		party.querySelectorAll("input, button").forEach(el => { el.disabled = !editable; });
 		master.btn.setAttribute("aria-checked", String(on));
 		subs.forEach((o) => {
 			o.btn.setAttribute("aria-checked", String(!!s[o.key]));
-			o.btn.disabled = !on;
+			o.btn.disabled = !on || !editable;
 			o.row.classList.toggle("is-off", !on);
 		});
 		const v = normalizeExhaustionRules(s.exhaustionRules);

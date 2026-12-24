@@ -5,11 +5,13 @@
 // holds several), the shell builds the header / Settings / empty state, and the views render into its mounts.
 //
 // Later phases plug in through `registerArea(name, mount)` — see AREAS below. Each mount function receives the
-// page context `{root, store, engine, shell, table, toasts, popover, hover, tooltip}` and may return
+// page context `{root, store, engine, shell, table, toasts, popover, hover, tooltip, canEdit, getEditToken}` and may return
 // `{handleEscape?(evt), handleKey?(evt), destroy?()}` so it joins the page's keyboard map.
 import {PT_THEMES, themeModel, themeRoot} from "./partytracker/partytracker-theme-model.js";
 import {createShell} from "./partytracker/partytracker-shell.js";
 import {PartyTrackerStore} from "./partytracker/partytracker-store.js";
+import {createPartyControl} from "./partytracker/partytracker-control.js";
+import {PartyRosterStore} from "./partytracker/partytracker-roster.js";
 import {PartyTrackerEngine as engine, getTotalLevel, isDowned} from "./partytracker/partytracker-engine.js";
 import {chooseParty} from "./partytracker/partytracker-view-chooser.js";
 import {createToasts} from "./partytracker/partytracker-view-toasts.js";
@@ -49,8 +51,12 @@ const isTyping = el => !!el && (el.matches?.("input:not([type=checkbox]):not([ty
 /* ---------- Store ---------- */
 
 export const store = new PartyTrackerStore({
-	chooseParty: candidates => chooseParty({root, candidates}),
+	locks: null,
+	getOwnerLock: () => control.getOwnerLock(),
+	chooseParty: candidates => chooseParty({root, candidates, signal: control.getOwnerSignal()}),
 });
+const getEditToken = () => control.getEditToken();
+const canEdit = () => !!getEditToken();
 
 /* ---------- Page actions (shell header + empty state) ---------- */
 
@@ -67,28 +73,39 @@ const confirmNameMatch = (match) => {
 };
 
 const actions = {
+	onTakeOver: () => control.takeOver(),
+	onRetry: () => control.retry(),
+	onExport: () => DataUtil.userDownload(store.getPersistenceStatus().dirty ? "party-draft" : "party", store.getSaveableState(), {isSkipAdditionalMetadata: true}),
 	onAdd: () => {
+		if (!canEdit()) return;
 		const id = store.addCharacter({name: "New character"});
 		const drawer = areas.get(AREAS.drawer);
 		if (drawer?.open) drawer.open(id, {isNew: true});
 		else table?.focusRow(id, {scroll: true});
 		toasts?.show({msg: "Added New character", sub: drawer?.open ? null : "Import a Character Sheet export to fill in the details"});
 	},
-	onImportFile: file => importer?.importFile(file),
+	onImportFile: file => canEdit() && importer.importFile(file),
 	onImportDmScreen: async () => {
-		const candidates = await store.pGetLegacyParties();
-		if (!candidates.length) {
-			toasts?.show({msg: "No Party Tracker panels found on your DM Screen"});
-			return;
+		const signal = getEditToken();
+		if (!signal) return;
+		try {
+			const candidates = await store.pGetLegacyParties();
+			if (signal !== getEditToken()) return;
+			if (!candidates.length) {
+				toasts.show({msg: "No Party Tracker panels found on your DM Screen"});
+				return;
+			}
+			const pick = candidates.length > 1
+				? await chooseParty({root, candidates, signal, title: "Import which party?", intro: "Your DM Screen has more than one Party Tracker panel. The party you pick replaces the one on this page; you can undo it.", declineLabel: "Cancel"})
+				: candidates[0];
+			if (!pick || signal !== getEditToken()) return;
+			const hadParty = store.getCharacters().length > 0;
+			if (!store.importLegacyParty(pick)) return;
+			if (hadParty) table.offerUndo();
+			else toasts.show({msg: `Imported ${pick.count} ${pick.count === 1 ? "character" : "characters"} from the DM Screen`});
+		} catch (error) {
+			if (!signal.aborted) toasts.show({kind: "error", msg: "Couldn't import the DM Screen party", sub: error.message});
 		}
-		const pick = candidates.length > 1
-			? await chooseParty({root, candidates, title: "Import which party?", intro: "Your DM Screen has more than one Party Tracker panel. The party you pick replaces the one on this page; you can undo it.", declineLabel: "Cancel"})
-			: candidates[0];
-		if (!pick) return;
-		const hadParty = store.getCharacters().length > 0;
-		if (!store.importLegacyParty(pick)) return;
-		if (hadParty) table?.offerUndo();
-		else toasts?.show({msg: `Imported ${pick.count} ${pick.count === 1 ? "character" : "characters"} from the DM Screen`});
 	},
 	onDownPill: () => {
 		const first = triageOrder(store.getCharacters()).find(isDowned);
@@ -100,10 +117,19 @@ const actions = {
 
 export const shell = createShell({root, themeModel, themes: PT_THEMES, storage, actions});
 toasts = createToasts({mount: shell.mounts.toasts});
+const control = createPartyControl({
+	store,
+	storage,
+	onChange: state => syncControl(state),
+	hasPendingInput: () => !!root.querySelector(".dlg-scrim, .chip--out")
+		|| areas.get(AREAS.drawer)?.hasPendingInput?.()
+		|| [...table.el.querySelectorAll(".hp-edit input, [data-act=heal] input")].some(el => el.value || el.validity.badInput),
+});
 
 let popover = null;
 let hover = null;
 const openConditions = (id) => {
+	if (!canEdit()) return;
 	hover?.hide();
 	popover?.open(id);
 };
@@ -116,17 +142,18 @@ table = createTable({
 	toasts,
 	storage,
 	hooks: {
+		getEditToken,
 		onOpen: (id) => {
 			const drawer = areas.get(AREAS.drawer);
 			if (drawer?.open) drawer.open(id);
-			else table.openHpEditor(id);
+			else if (canEdit()) table.openHpEditor(id);
 		},
 		onConditions: openConditions,
 		onHideHover: () => hover?.hide(),
 		isOpen: id => !!areas.get(AREAS.drawer)?.isOpen?.(id),
 	},
 });
-importer = createImporter({store, table, toasts, confirmNameMatch});
+importer = createImporter({store, table, toasts, confirmNameMatch, getEditToken});
 popover = createConditionsPopover({root, store, table});
 const tooltip = createTooltip({root, store});
 hover = createHover({root, store, table, onConditions: openConditions});
@@ -141,16 +168,17 @@ const updateSummary = () => {
 	});
 };
 store.addChangeListener((evt) => {
-	if (evt.type === "saveError") {
-		toasts.show({kind: "error", msg: "Couldn't save the party", sub: "Your browser storage may be full or blocked."});
-		return;
-	}
+	if (evt.type === "saveError") return;
 	updateSummary();
+	if (evt.type === "load" && evt.status === "migrated") {
+		const n = store.getCharacters().length;
+		toasts.show({msg: `Brought ${n} ${n === 1 ? "character" : "characters"} over from your DM Screen`, sub: "The DM Screen itself is unchanged."});
+	}
 });
 
 /* ---------- Area hooks for later phases ---------- */
 
-const ctx = {root, store, engine, shell, table, toasts, popover, hover, tooltip};
+const ctx = {root, store, engine, shell, table, toasts, popover, hover, tooltip, canEdit, getEditToken};
 
 /**
  * Plug a later-phase area into the page. `mount(ctx)` is called once, with `ctx.mount` set to the area's shell
@@ -172,8 +200,38 @@ registerArea(AREAS.drawer, mountDrawer);
 
 /* ---------- Settings (rules) and import by drag-and-drop ---------- */
 
-mountSettings({store, mount: shell.mounts.settingsBody, onImportFile: actions.onImportFile, onImportDmScreen: actions.onImportDmScreen});
-installDropZone({root, toasts, onFile: actions.onImportFile, isBlocked: () => !!root.ownerDocument.querySelector(".dlg-scrim")});
+const settings = mountSettings({store, canEdit, mount: shell.mounts.settingsBody, onImportFile: actions.onImportFile, onImportDmScreen: actions.onImportDmScreen});
+const dropZone = installDropZone({root, toasts, onFile: actions.onImportFile, isBlocked: () => !canEdit() || !!root.ownerDocument.querySelector(".dlg-scrim")});
+
+// Morph replaces attributes on each render. Leave navigation, the read-only drawer and check controls live.
+const editSelector = "[data-act^=hp], [data-act^=load], [data-act^=cond-], [data-act=exh], [data-act=ds], [data-act=stabilize], [data-act=heal], .hp-edit";
+table.onRender(() => {
+	if (canEdit()) return;
+	table.el.querySelectorAll("button, input").forEach(el => { if (el.closest(editSelector)) el.disabled = true; });
+});
+const blockTableEdit = evt => {
+	if (canEdit() || !evt.target.closest(editSelector)) return;
+	evt.preventDefault();
+	evt.stopPropagation();
+};
+table.el.addEventListener("click", blockTableEdit, true);
+table.el.addEventListener("submit", blockTableEdit, true);
+
+let wasEditable = false;
+function syncControl (state) {
+	shell.setControl({...state, roster: !state.hasRead && state.status.error ? PartyRosterStore.get() : null});
+	if (state.editable === wasEditable) return;
+	wasEditable = state.editable;
+	if (!state.editable) {
+		dropZone.reset();
+		popover.close(false);
+		table.closeEditors();
+		toasts.clear();
+	}
+	settings.sync();
+	areas.get(AREAS.drawer)?.render?.();
+	table.render();
+}
 
 /* ---------- Keyboard map ---------- */
 
@@ -197,10 +255,15 @@ const onKeyDownCapture = (evt) => {
 	if ((evt.ctrlKey || evt.metaKey) && !evt.shiftKey && !evt.altKey && evt.key.toLowerCase() === "z") {
 		if (isTyping(ae)) return;
 		evt.preventDefault();
-		table.undo();
+		if (canEdit()) table.undo();
 		return;
 	}
 	if (isTyping(ae) || evt.ctrlKey || evt.metaKey || evt.altKey) return;
+	if (!canEdit() && table.el.contains(ae) && ["h", "c"].includes(evt.key.toLowerCase())) {
+		evt.preventDefault();
+		evt.stopPropagation();
+		return;
+	}
 	for (const a of areas.values()) if (a.handleKey?.(evt)) { evt.preventDefault(); return; }
 };
 root.ownerDocument.addEventListener("keydown", onKeyDownCapture, true);
@@ -222,15 +285,6 @@ globalThis.addEventListener?.("load", fitTop, {once: true});
 /* ---------- Load ---------- */
 
 updateSummary();
-export const ready = store.pInit().then((res) => {
-	if (res?.status === "migrated") {
-		const n = store.getCharacters().length;
-		toasts.show({msg: `Brought ${n} ${n === 1 ? "character" : "characters"} over from your DM Screen`, sub: "The DM Screen itself is unchanged."});
-	}
-	return res;
-}).catch((e) => {
-	toasts.show({kind: "error", msg: "Couldn't load the party", sub: e?.message || null});
-	throw e;
-});
+export const ready = control.start();
 
 export {table, toasts, popover, hover, tooltip};

@@ -39,14 +39,14 @@ const mkStore = async () => {
 	return store;
 };
 
-const mkTable = async () => {
+const mkTable = async (hooks = {}) => {
 	document.body.innerHTML = `<div id="pt-root"><div id="pt-table"></div><div id="pt-toasts"></div></div>`;
 	const store = await mkStore();
 	const kira = store.addCharacter({name: "Kira", hp: {current: 30, max: 42, temp: 0}, ac: 16});
 	const bram = store.addCharacter({name: "Bram", hp: {current: 20, max: 38, temp: 0}, ac: 18});
 	const shell = {getLens: () => "combat", onLensChange: () => () => {}};
 	const root = document.getElementById("pt-root");
-	const table = createTable({root, mount: document.getElementById("pt-table"), store, shell, storage: new FakeLs()});
+	const table = createTable({root, mount: document.getElementById("pt-table"), store, shell, storage: new FakeLs(), hooks});
 	table.render();
 	return {store, table, kira, bram, wrap: root.querySelector(".wrap")};
 };
@@ -115,6 +115,26 @@ describe("morphHtml", () => {
 });
 
 describe("condition chips", () => {
+	test("an animation from a previous editing grant cannot remove a condition under a new grant", async () => {
+		let token = {};
+		const {store, kira, wrap} = await mkTable({getEditToken: () => token});
+		store.addCondition(kira, "Poisoned");
+		jest.useFakeTimers();
+		try {
+			fk(wrap, `cond-rm:${kira}:Poisoned`).click();
+			expect(wrap.querySelector(".chip--out")).not.toBeNull();
+			token = {};
+			jest.runOnlyPendingTimers();
+			expect(store.getCharacter(kira).conditions).toMatchObject([{name: "Poisoned"}]);
+			expect(wrap.querySelector(".chip--out")).toBeNull();
+			fk(wrap, `cond-rm:${kira}:Poisoned`).click();
+			jest.runOnlyPendingTimers();
+			expect(store.getCharacter(kira).conditions).toEqual([]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
 	test("chip split never shows +1, and a smaller limit folds more chips", () => {
 		const c = {conditions: [{name: "Frightened"}, {name: "Poisoned"}, {name: "Unconscious"}], exhaustionLevel: 2};
 		const items = chipItems(c);
@@ -156,6 +176,11 @@ describe("toasts", () => {
 		expect(onUndo).toHaveBeenCalledTimes(1);
 		expect(el.isConnected).toBe(false);
 
+		const stale = toasts.show({msg: "Removed Kira", onUndo});
+		toasts.clear();
+		stale.querySelector("[data-t=undo]").click();
+		expect(onUndo).toHaveBeenCalledTimes(1);
+
 		["a", "b", "c", "d"].forEach(msg => toasts.show({msg}));
 		expect(toasts.count()).toBe(3);
 		jest.advanceTimersByTime(1001);
@@ -168,6 +193,17 @@ describe("migration chooser", () => {
 		{id: "p1", label: "Main / Party Tracker", names: ["Kira", "Bram"], count: 2},
 		{id: "p2", label: "Side / Party Tracker", names: ["Zed"], count: 1},
 	];
+
+	test("a cancelled grant rejects a pending or late chooser instead of recording Start empty", async () => {
+		const root = document.body;
+		const ctrl = new AbortController();
+		const prompt = () => chooseParty({root, candidates, signal: ctrl.signal});
+		const pending = prompt();
+		ctrl.abort();
+		await expect(pending).rejects.toMatchObject({name: "AbortError"});
+		await expect(prompt()).rejects.toMatchObject({name: "AbortError"});
+		expect(root.querySelector(".dlg-scrim")).toBeNull();
+	});
 
 	test("picks the chosen party; Escape declines and restores focus", async () => {
 		document.body.innerHTML = `<button id="opener">x</button><div id="pt-root"></div>`;

@@ -7,6 +7,7 @@
 The drawer shows one character's details, in short sections, beside the table (`aside#pt-drawer`, `role="dialog"`). It is registered with `registerArea(AREAS.drawer, mountDrawer)`.
 
 - **Opening.** Click a row's name, or press E or Enter on a row. Add character opens the new character with `{isNew: true}`, which focuses and selects its name.
+- **View only.** Open the same drawer to inspect details and notes. Its fields and changes are disabled; new saves update the open drawer. If a field has uncommitted input, finish or cancel it in the editing tab, then try taking over again.
 - **Focus.** Otherwise focus moves to the drawer title, an `h2.display` in the display face.
 - **Open row.** The open row is marked `.is-open`. Opening another character first commits the field that has focus.
 - **Layout.** The stage gets `.has-drawer`. At 1079px and below the drawer floats over the table instead of sitting beside it.
@@ -39,7 +40,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ## Character Sheet import (`partytracker-view-import.js`)
 
-`createImporter({store, table, toasts, confirmNameMatch, pDerive})` returns `{importFile, importJson}`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub.
+`createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken})` returns `{importFile, importJson}`. `pDerive` defaults to `pDeriveSheetValues` (`partytracker-cs-derive.js`); tests inject a stub. The page captures the editing token before reading a file. If control changes during reading, derivation or confirmation, the import cannot commit, even if the tab has since regained control.
 
 Imports can come from:
 
@@ -78,7 +79,7 @@ Skill proficiency keys are normalised from the sheet's spelling (`sleightofhand`
 
 - Drags that carry no files (text, links) are ignored.
 - Dropping more than one file shows "Drop one file at a time".
-- While a modal (`.dlg-scrim`) is open, the drop is blocked.
+- While a modal (`.dlg-scrim`) is open, before initialization and in view-only tabs, the drop is blocked. It still cannot reach the site's homebrew loader.
 
 The listeners sit on `document` in the **capture phase** and stop propagation for file drags. The site's shared homebrew loader (`js/utils-brew/utils-brew-base.js`) adds its own `drop` and `dragover` handlers to `document.body`. Without the capture-phase stop, a dropped Character Sheet export would *also* be installed as homebrew. Keep the capture phase if you touch this.
 
@@ -93,11 +94,11 @@ This button is in Settings › Party and in the empty state.
    - If there was a party before, it's undoable, with an Undo toast.
    - Otherwise a toast says "Imported N characters from the DM Screen".
 
-The automatic first-run migration is described in [Roster & store](./05-roster-and-store.md#first-run-migration).
+The read and chooser must finish under the original editing token. Aborting a chooser on page exit does not count as choosing **Start empty**. The automatic first-run migration is described in [Roster & store](./05-roster-and-store.md#first-run-migration).
 
 ## Settings
 
-`#pt-settings` is opened from the header. The shell builds it with the theme picker first ([Themes](./07-themes-and-keyboard.md#themes)). `mountSettings({store, mount, onImportFile, onImportDmScreen})` then appends three sections. Every control writes through `store.setSettings(patch)` and is synced in place from the store's `settings`, `load` and `undo` events. Nothing is rebuilt, so focus and scroll stay put.
+`#pt-settings` is opened from the header. **Export party** downloads the full readable party as JSON, including notes and settings. **Export draft** downloads the in-memory version when there are unsaved edits. This is a recovery copy for reference, not a Character Sheet import or proof of a save. Export and the [theme picker](./07-themes-and-keyboard.md#themes) also work in view-only tabs. `mountSettings({store, mount, canEdit, onImportFile, onImportDmScreen})` appends three editor-only sections. Rules write through `store.setSettings(patch)` and sync in place from `settings`, `load` and `undo` events, preserving focus and scroll.
 
 | Section | Controls |
 |---|---|

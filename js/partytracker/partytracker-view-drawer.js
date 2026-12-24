@@ -289,10 +289,10 @@ export function drawerHtml (c, s, {adjOpen = false} = {}) {
 /* ---------- Mount ---------- */
 
 /**
- * @param {object} ctx The page context from `registerArea`: `{root, store, table, shell, mount}`.
- * @returns {{open(id: string, opts?: {isNew?: boolean}): boolean, close(opts?: {restoreFocus?: boolean}): void, isOpen(id?: string): boolean, getOpenId(): string|null, handleEscape(evt?: KeyboardEvent): boolean, destroy(): void}}
+ * @param {object} ctx The page context from `registerArea`: `{root, store, table, shell, mount, canEdit}`.
+ * @returns {{open(id: string, opts?: {isNew?: boolean}): boolean, close(opts?: {restoreFocus?: boolean}): void, isOpen(id?: string): boolean, getOpenId(): string|null, hasPendingInput(): boolean, render(): void, handleEscape(evt?: KeyboardEvent): boolean, destroy(): void}}
  */
-export function mountDrawer ({root, store, table, shell = null, mount}) {
+export function mountDrawer ({root, store, table, shell = null, mount, canEdit = () => store.canEdit}) {
 	const doc = mount.ownerDocument;
 	const stage = mount.closest(".stage") || doc.getElementById("pt-stage");
 	let openId = null;
@@ -311,11 +311,12 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 		mount.querySelectorAll("select[data-val]").forEach((s) => {
 			if (doc.activeElement !== s && s.value !== s.dataset.val) s.value = s.dataset.val;
 		});
+		if (!canEdit()) mount.querySelectorAll("[data-f], [data-dr]:not([data-dr=close])").forEach(el => { el.disabled = true; });
 	};
 
 	/** Commit one field. Invalid input shows the stored value again. */
 	const commit = (el) => {
-		if (!openId || !el?.dataset?.f) return;
+		if (!openId || !el?.dataset?.f || !canEdit()) return;
 		const c = store.getCharacter(openId);
 		const field = getField(el.dataset.f);
 		if (!c || !field) return;
@@ -328,6 +329,11 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 	const commitActive = () => {
 		const ae = doc.activeElement;
 		if (ae && mount.contains(ae) && ae.dataset?.f) commit(ae);
+	};
+	const hasPendingInput = () => {
+		const el = doc.activeElement;
+		if (!openId || !mount.contains(el) || !el.dataset.f) return false;
+		return el.validity?.badInput || String(getField(el.dataset.f).get(store.getCharacter(openId))) !== el.value;
 	};
 
 	const open = (id, {isNew = false} = {}) => {
@@ -394,6 +400,7 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 	const onClick = (evt) => {
 		const btn = evt.target.closest?.("[data-dr]");
 		if (!btn || !mount.contains(btn) || !openId) return;
+		if (btn.dataset.dr !== "close" && !canEdit()) return;
 		const id = openId;
 		switch (btn.dataset.dr) {
 			case "close": close(); return;
@@ -448,6 +455,7 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 		close,
 		isOpen: id => (id == null ? !!openId : openId === id),
 		getOpenId: () => openId,
+		hasPendingInput,
 		render,
 		/** Esc closes the drawer — unless a popup above it (Settings, a dialog) has the focus. */
 		handleEscape: () => {

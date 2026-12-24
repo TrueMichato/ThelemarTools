@@ -741,7 +741,13 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 				const chip = a.closest(".chip");
 				const next = chip?.nextElementSibling?.matches(".chip") ? chip.nextElementSibling.querySelector(".chip__t") : null;
 				const target = next?.dataset.fk || `cond-add:${id}`;
-				const go = () => { pendingFocus = target; if (store.removeCondition(id, name)) offerUndo(); if (pendingFocus) render(); };
+				const token = hooks.getEditToken?.();
+				const go = () => {
+					if (hooks.getEditToken && (!token || token !== hooks.getEditToken())) { render(); return; }
+					pendingFocus = target;
+					if (store.removeCondition(id, name)) offerUndo();
+					if (pendingFocus) render();
+				};
 				if (reduceMotion() || !chip) go();
 				else {
 					chip.classList.add("chip--out");

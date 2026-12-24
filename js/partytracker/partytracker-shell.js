@@ -54,6 +54,7 @@ export const TGTT_SUB_OPTIONS = Object.freeze([
 
 export const HELP_TIPS = Object.freeze([
 	"The party is one table. Press 1–5 (or use the tabs at the top) to swap the stat columns for Combat, Exploration, Social, Travel or Skills.",
+	"One tab edits at a time. Other tabs show saved changes. Choose Take over editing to switch tabs after finishing any input in the editor.",
 	"Click a name (or press E on a row) to edit that character in the side panel. Drop a Character Sheet export anywhere on the page to add someone, or to update them if they're already here.",
 	"Settings holds the colour theme (with live previews) and the table's rules. Themes are saved on this device and follow the site's Day/Night mode.",
 	"Press ? to open or close these tips, and Esc to close Settings or this panel.",
@@ -123,7 +124,7 @@ export const getStoredLens = (storage) => {
  * @param {object} opts.themeModel  the page's `createPageThemeModel` binding
  * @param {ReadonlyArray<{id, name, desc}>} opts.themes
  * @param {Storage} [opts.storage]
- * @param {{onAdd?: Function, onImportFile?: Function, onImportDmScreen?: Function, onDownPill?: Function}} [opts.actions]
+ * @param {{onAdd?: Function, onImportFile?: Function, onImportDmScreen?: Function, onDownPill?: Function, onTakeOver?: Function, onRetry?: Function, onExport?: Function}} [opts.actions]
  */
 export const createShell = ({root, themeModel, themes, storage = globalThis.localStorage, actions = {}}) => {
 	const doc = root.ownerDocument;
@@ -138,18 +139,28 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	const lensSeg = h("div", {class: "seg", id: "pt-lens", role: "group", "aria-label": "Lens: which stat columns to show"});
 	const helpBtn = h("button", {type: "button", class: "btn btn--ghost btn--icon", id: "pt-help-btn", "aria-label": "Tips (?)", title: "Tips (?)", "aria-keyshortcuts": "?", "aria-expanded": "false", "aria-controls": MOUNTS.help, onclick: () => toggleHelp()}, icon("help"));
 	const settingsBtn = h("button", {type: "button", class: "btn", id: "pt-settings-btn", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": MOUNTS.settings, onclick: () => (isSettingsOpen() ? closeSettings() : openSettings())}, icon("sliders"), "Settings");
-	const addBtn = h("button", {type: "button", class: "btn btn--primary", id: "pt-add-btn", disabled: !actions.onAdd, onclick: () => actions.onAdd?.()}, icon("plus"), "Add character");
+	const addBtn = h("button", {type: "button", class: "btn btn--primary", id: "pt-add-btn", disabled: true, onclick: () => actions.onAdd?.()}, icon("plus"), "Add character");
 	const header = h("header", {class: "top", id: "pt-top"},
 		h("div", {class: "top__id"}, h("h1", {}, "Party"), meta, downSlot),
 		h("span", {class: "top__spacer"}),
 		lensSeg, helpBtn, settingsBtn, addBtn);
+
+	const status = h("span", {id: "pt-status", role: "status", tabindex: "-1", "aria-atomic": "true"}, "Loading the party…");
+	const controlButton = (key, label, action) => h("button", {type: "button", class: "btn btn--sm", "data-fk": key, hidden: true, onclick: action}, label);
+	const takeOver = controlButton("takeover", "Take over editing", actions.onTakeOver);
+	const retry = controlButton("retry", "Retry", actions.onRetry);
+	const exportDraft = controlButton("export-draft", "Export draft", actions.onExport);
+	const exportParty = controlButton("export-party", "Export party", actions.onExport);
+	const hint = h("span", {id: "pt-hint", hidden: !!safeGet(storage, HELP_SEEN_STORAGE_KEY)}, "Choose a lens to compare the party. Press ? for Tips.");
+	const controls = h("div", {class: "pt-control"}, status, takeOver, retry, exportDraft, hint);
+	const lastRoster = h("section", {class: "empty", hidden: true});
 
 	/* Board: table (Phase 4), glance band (Phase 6), empty state; edit drawer (Phase 7) beside it */
 	const emptyState = buildEmpty(actions);
 	const board = h("section", {class: "board", id: MOUNTS.board, "aria-label": "Party"},
 		h("div", {class: "board__table", id: MOUNTS.table, hidden: true}),
 		h("div", {class: "board__glance", id: MOUNTS.glance, hidden: true}),
-		emptyState);
+		emptyState, lastRoster);
 	const stage = h("div", {class: "stage", id: "pt-stage"}, board, h("aside", {class: "drawer", id: MOUNTS.drawer, hidden: true}));
 
 	/* Settings overlay */
@@ -161,7 +172,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 			h("button", {type: "button", class: "btn btn--ghost btn--icon", "aria-label": "Close panel (Esc)", title: "Close (Esc)", onclick: () => closeSettings()}, icon("x"))),
 		settingsBody);
 	const themeSection = buildThemeSection({themes, themeModel, root, storage});
-	settingsBody.append(themeSection.el); // the rules sections are mounted after it by partytracker-view-settings.js
+	settingsBody.append(exportParty, themeSection.el);
 
 	/* Help */
 	const help = h("aside", {class: "coach", id: MOUNTS.help, "aria-labelledby": "pt-help-title", hidden: true},
@@ -172,7 +183,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 			h("span", {}, "Press ", h("kbd", {}, "?"), " to reopen"),
 			h("button", {type: "button", class: "btn btn--sm", onclick: () => toggleHelp(false)}, "Got it")));
 
-	app.replaceChildren(header, h("div", {class: "checkbar-slot", id: MOUNTS.checkbar, hidden: true}), stage, settings, help,
+	app.replaceChildren(header, controls, h("div", {class: "checkbar-slot", id: MOUNTS.checkbar, hidden: true}), stage, settings, help,
 		h("div", {class: "toasts", id: MOUNTS.toasts, role: "region", "aria-label": "Notifications", "aria-live": "polite"}));
 
 	/* ---------- Lens ---------- */
@@ -196,18 +207,65 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	};
 
 	/* ---------- Summary ---------- */
+	let hasPartyRead = false;
 	const renderSummary = () => {
 		const parts = summaryParts(summary);
-		meta.replaceChildren(...[parts.countText, parts.avgText ? h("span", {class: "avg"}, ` · ${parts.avgText}`) : null].filter(Boolean));
+		meta.replaceChildren(...[hasPartyRead ? parts.countText : "", parts.avgText ? h("span", {class: "avg"}, ` · ${parts.avgText}`) : null].filter(Boolean));
 		const down = Math.max(0, Math.floor(Number(summary.down) || 0));
 		downSlot.replaceChildren(down
 			? h("button", {type: "button", class: "down-pill", onclick: () => actions.onDownPill?.()}, icon("alert"), `${down} down`)
 			: "");
 		const hasParty = parts.count > 0;
-		emptyState.hidden = hasParty;
+		emptyState.hidden = !hasPartyRead || hasParty;
 		board.querySelector(`#${MOUNTS.table}`).hidden = !hasParty;
 		board.querySelector(`#${MOUNTS.glance}`).hidden = !hasParty;
 		root.classList.toggle("is-empty", !hasParty);
+	};
+
+	const setControl = ({phase, editable, status: state, message, hasRead, roster}) => {
+		const {save, share, dirty, error} = state;
+		const conflict = save === "conflict" || save === "notOwner";
+		const failed = !!error && save !== "saved";
+		const busy = phase === "loading" || phase === "requesting" || phase === "releasing";
+		const viewing = phase === "viewer" || phase === "unavailable";
+		root.dataset.ptRole = editable ? "editor" : busy ? phase : "viewer";
+		if (hasPartyRead !== hasRead) {
+			hasPartyRead = hasRead;
+			renderSummary();
+		}
+		addBtn.disabled = !editable || !actions.onAdd;
+		emptyState.querySelectorAll("button, input").forEach(el => { el.disabled = !editable; });
+		emptyState.querySelector(".filebtn").classList.toggle("is-disabled", !editable);
+		exportParty.hidden = !hasRead || !actions.onExport;
+		exportParty.textContent = dirty ? "Export draft" : "Export party";
+		exportDraft.hidden = !dirty || !failed || busy;
+		const hideTakeOver = phase !== "viewer" || failed;
+		const hideRetry = busy || conflict || (!failed && share !== "failed");
+		if ((hideTakeOver && doc.activeElement === takeOver) || (hideRetry && doc.activeElement === retry)) status.focus({preventScroll: true});
+		takeOver.hidden = hideTakeOver;
+		retry.hidden = hideRetry;
+		retry.textContent = dirty ? "Retry save" : share === "failed" ? "Retry sharing" : "Retry load";
+		let text;
+		if (phase === "loading") text = "Loading the party…";
+		else if (phase === "releasing") text = "Saving before handing over editing…";
+		else if (phase === "requesting") text = "View only · Waiting for the editing tab…";
+		else if (dirty && failed) {
+			text = conflict
+				? "Not saved. The saved party changed. Export your draft before reloading."
+				: "Not saved. Check browser storage, then retry or export your draft before closing this tab.";
+		} else if (failed) text = `View only · ${error.message}${hasRead ? " Showing the last readable party." : ""}`;
+		else if (viewing) text = `View only · ${message || "Follows saved edits"}`;
+		else if (share === "failed") text = "Saved here, not shared. Other tools may be out of date. Check browser storage and retry sharing.";
+		else if (save === "saving") text = "Editing · Saving here…";
+		else if (save === "missing") text = "Editing in this tab";
+		else text = `Editing · Saved here · ${share === "shared" ? "Shared roster up to date" : "Sharing…"}`;
+		if (status.textContent !== text) status.textContent = text;
+		controls.classList.toggle("is-error", !!error || phase === "unavailable");
+		lastRoster.hidden = hasRead || !failed || !roster?.characters.length;
+		if (!lastRoster.hidden) {
+			lastRoster.replaceChildren(h("h2", {}, "Last shared roster"), h("p", {}, "This summary may be out of date."),
+				...roster.characters.map(c => h("p", {}, `${c?.name || "Unnamed"} · HP ${c?.hp?.current ?? "?"}/${c?.hp?.max ?? "?"}`)));
+		}
 	};
 
 	/* ---------- Settings overlay ---------- */
@@ -239,12 +297,15 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	const toggleHelp = (show = help.hidden) => {
 		help.hidden = !show;
 		helpBtn.setAttribute("aria-expanded", String(show));
-		if (!show) safeSet(storage, HELP_SEEN_STORAGE_KEY, "1");
+		if (!show) {
+			hint.hidden = true;
+			safeSet(storage, HELP_SEEN_STORAGE_KEY, "1");
+		}
 	};
 
 	/* ---------- Page keys and outside clicks ---------- */
 	const onKeyDown = (evt) => {
-		if (evt.defaultPrevented || evt.ctrlKey || evt.metaKey || evt.altKey) return;
+		if (evt.defaultPrevented || evt.ctrlKey || evt.metaKey || evt.altKey || doc.querySelector(".dlg-scrim")) return;
 		if (evt.key === "Escape") {
 			if (isSettingsOpen()) { evt.preventDefault(); closeSettings(); return; }
 			if (!help.hidden) { evt.preventDefault(); toggleHelp(false); helpBtn.focus(); }
@@ -265,7 +326,6 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 
 	renderLens();
 	renderSummary();
-	if (!safeGet(storage, HELP_SEEN_STORAGE_KEY)) toggleHelp(true);
 
 	return {
 		root,
@@ -275,6 +335,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 		setLens,
 		onLensChange: (fn) => { lensListeners.add(fn); return () => lensListeners.delete(fn); },
 		setSummary: (next = {}) => { summary = {...summary, ...next}; renderSummary(); },
+		setControl,
 		openSettings,
 		closeSettings,
 		isSettingsOpen,

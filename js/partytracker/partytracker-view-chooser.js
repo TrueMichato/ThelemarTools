@@ -12,12 +12,14 @@ import {cssEscape} from "./partytracker-morph.js";
  * @param {string} [o.title]
  * @param {string} [o.intro]
  * @param {string} [o.declineLabel]
+ * @param {AbortSignal} [o.signal] Losing the editor cancels the prompt, not a recorded decline.
  * @returns {Promise<object|null>} The chosen candidate, or null.
  */
-export function chooseParty ({root, candidates, title = "Which party should the Party Tracker use?", intro = "Your DM Screen has more than one Party Tracker panel. Pick the party to bring to this page; the DM Screen itself is not changed.", declineLabel = "Start empty"}) {
+export function chooseParty ({root, candidates, signal, title = "Which party should the Party Tracker use?", intro = "Your DM Screen has more than one Party Tracker panel. Pick the party to bring to this page; the DM Screen itself is not changed.", declineLabel = "Start empty"}) {
 	const doc = root.ownerDocument;
 	const opener = doc.activeElement;
-	return new Promise((resolve) => {
+	return new Promise((resolve, reject) => {
+		signal?.throwIfAborted();
 		let picked = candidates[0]?.id ?? null;
 		const titleId = "pt-chooser-title";
 		const list = h("div", {class: "dlg__list", role: "radiogroup", "aria-labelledby": titleId});
@@ -53,9 +55,12 @@ export function chooseParty ({root, candidates, title = "Which party should the 
 			}));
 		};
 
+		const abort = () => finish(null);
 		const finish = (val) => {
+			signal?.removeEventListener("abort", abort);
 			scrim.remove();
 			doc.removeEventListener("keydown", onKey, true);
+			if (signal?.aborted) { reject(signal.reason); return; }
 			if (opener?.isConnected) opener.focus?.();
 			resolve(val);
 		};
@@ -84,6 +89,7 @@ export function chooseParty ({root, candidates, title = "Which party should the 
 		go.addEventListener("click", () => finish(candidates.find(c => c.id === picked) || null));
 		no.addEventListener("click", () => finish(null));
 		scrim.addEventListener("mousedown", (evt) => { if (evt.target === scrim) evt.preventDefault(); });
+		signal?.addEventListener("abort", abort);
 		doc.addEventListener("keydown", onKey, true);
 		renderList();
 		root.append(scrim);

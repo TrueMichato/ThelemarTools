@@ -39,7 +39,7 @@ The site's root font size is **10px**, so `rem` units are tiny. Use the px custo
 
 ## Keyboard
 
-Shortcuts never fire while you are typing in a field, or while Ctrl, Cmd or Alt is held (except for undo). While a modal (`.dlg-scrim`, the party chooser) is open, the modal owns the keyboard.
+Shortcuts never fire while you are typing in a field, or while Ctrl, Cmd or Alt is held (except for undo). While a modal (`.dlg-scrim`, the party chooser) is open, the modal owns the keyboard. In view-only tabs, **H**, **C** and party Undo are disabled. **E** or **Enter** opens the drawer for inspection. Lens keys, checks, Tips and navigation still work.
 
 ### Page keys
 

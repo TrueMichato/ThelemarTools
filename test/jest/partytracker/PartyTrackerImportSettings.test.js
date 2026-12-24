@@ -51,12 +51,12 @@ const mkStore = async () => {
 	return store;
 };
 
-const mkImport = async ({confirmNameMatch, pDerive = async () => null} = {}) => {
+const mkImport = async ({confirmNameMatch, pDerive = async () => null, getEditToken} = {}) => {
 	document.body.innerHTML = `<div id="pt-root"><div id="pt-toasts"></div></div>`;
 	const store = await mkStore();
 	const toasts = createToasts({mount: document.getElementById("pt-toasts")});
 	const table = {showRow: jest.fn(), undo: jest.fn(() => store.undo())};
-	const importer = createImporter({store, table, toasts, confirmNameMatch, pDerive});
+	const importer = createImporter({store, table, toasts, confirmNameMatch, pDerive, getEditToken});
 	const toastText = () => [...document.querySelectorAll("#pt-toasts .toast")].map(t => t.textContent);
 	return {store, toasts, table, importer, toastText};
 };
@@ -64,6 +64,18 @@ const mkImport = async ({confirmNameMatch, pDerive = async () => null} = {}) => 
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("Character Sheet import", () => {
+	test("a file started under a previous editing grant cannot commit after derivation, even after reacquiring", async () => {
+		let token = {};
+		const {store, importer, toastText} = await mkImport({
+			getEditToken: () => token,
+			pDerive: async () => { token = {}; return {ac: 18}; },
+		});
+		const res = await importer.importFile(fakeFile("kira.json", JSON.stringify(csExport())));
+		expect(res).toMatchObject({status: "error", reason: "control"});
+		expect(toastText().at(-1)).toMatch(/Editing control changed/);
+		expect(store.getCharacters()).toEqual([]);
+	});
+
 	test("a new sheet is added and its row shown; the same sheet again is an update, with a working Undo", async () => {
 		const {store, table, importer, toastText} = await mkImport();
 		const first = await importer.importFile(fakeFile("kira.json", JSON.stringify(csExport())));
