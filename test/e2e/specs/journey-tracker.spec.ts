@@ -420,6 +420,20 @@ test.describe("Journey Tracker — current decisions", () => {
 		}), {message: "control is not covered by a sticky row"}).toBe(true);
 	};
 
+	const grantExtraAction = async (page: Page) => {
+		const plus = fk(page, "xa-plus-p0");
+		await expect(plus).toBeFocused();
+		await reachable(plus);
+		await plus.tap();
+		await expect(page.locator(".xa__row", {has: plus}).locator(".xa__n")).toHaveText("2 actions");
+		// WebKit blurs even native buttons on tap. Check focus restoration with a keyboard activation.
+		await fk(page, "xa-minus-p0").tap();
+		await expect(plus).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(plus).toBeFocused();
+		await expect(page.locator(".next__notice")).toContainText("Rowan gets an extra action");
+	};
+
 	test("wide Dawn keeps the full rail, labels only estimated imports and opens help on request", async ({page}) => {
 		await page.setViewportSize({width: 1440, height: 900});
 		await linkedParty(page);
@@ -493,9 +507,7 @@ test.describe("Journey Tracker — current decisions", () => {
 		await expect(fk(page, "tok-p2-0")).toBeFocused();
 		await page.keyboard.press("Escape");
 		await fk(page, "extra-btn").tap();
-		await fk(page, "xa-plus-p0").tap();
-		await expect(fk(page, "xa-plus-p0")).toBeFocused();
-		await expect(page.locator(".next__notice")).toContainText("Rowan gets an extra action");
+		await grantExtraAction(page);
 		await fk(page, "pop-done").tap();
 		await expect(page.locator(".assigning")).toContainText("Rowan · 2nd action");
 		await expect(fk(page, "tok-p0-1")).toHaveAttribute("aria-pressed", "true");

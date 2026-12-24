@@ -7,6 +7,8 @@
 	// Leaving overflow:auto here would pin both sticky rows to a box that never scrolls.
 	@media screen and (width <= #{vars.$width-screen-md}) {
 		.viewport-wrapper:has(> #jt-root) {
+			// Let the existing left/right insets fit the scrollport; 100vw includes classic scrollbars.
+			width: auto;
 			overflow: visible;
 		}
 	}
