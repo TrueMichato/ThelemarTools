@@ -220,11 +220,14 @@ Root: `.agents/skills/dmscreen-development/references/`
 
 ### Critical Facts
 
-- **Single writer**: every edit goes through `PartyTrackerStore` (`StorageUtil` `PARTY_TRACKER_STORAGE` = `{v:1, settings, characters}` in the serializer's compressed format). It publishes `partyRoster.v1` debounced 250 ms; an **empty party clears the roster**; identical data is not republished. Undo: delete, damage, healing, condition removal, re-import, legacy import (Ctrl/Cmd+Z or the toast).
+- **One editor**: `partytracker-control.js` holds the exclusive `PARTY_TRACKER_LOCK`. `partyTracker.control` messages prompt a full reread, never grant ownership. Viewers can inspect, check and export, not mutate or Undo. **Take over editing** waits for the grant and a fresh load (clears Undo). Check `#pt-root[data-pt-role]` (`editor`/`viewer` once settled) and `#pt-status`.
+- **Save ≠ share**: `PartyTrackerStore` writes compressed `StorageUtil` `PARTY_TRACKER_STORAGE` = `{v:1, revision, settings, characters}` (old save: revision 0; missing key: no revision). Compare the whole record, including after same-revision restores; verify by rereading. Only accepted saves feed the roster (250 ms debounce; skip identical, clear on saved empty). Retry sharing separately; export a conflicting draft before reloading.
 - **Roster contract** `partyRoster.v1` = raw localStorage `{v:1, updatedAt, settings:{enableTgtt, exhaustionRules}, characters}` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}` (`storage` event fallback). No contract changes without updating every reader. **Readers**: the DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), the **Encounter Workspace** (Add dialog's Party member tab + difficulty badge, live via `PartyRosterStore.subscribe`), and the **Journey Tracker** (`createPartyAdapter` via `PartyRosterStore.get`/`subscribe`).
 - **Ids must stay stable**: an Encounter Workspace member's `characterId` is the roster character's `characterSheetId`, else `pt:<roster id>`. Changing either breaks existing encounters.
+- **Planned roster addition** (not emitted here): optional `RosterCharacter.importStatus` = `calculated` / `estimated` / `unknown`. Absent means unknown, never verified.
 - **First run**: with no saved party, the store imports the old DM Screen panel's party (chooser dialog when several); the DM Screen save is never modified. Settings → "Import from the DM Screen" re-offers it.
-- **Five lenses** (keys 1–5): Combat, Exploration, Social, Travel, Skills (TGTT ◆ skills under TGTT). Rows split Needs attention / Standing. `?` Tips, `/` or `D` focus the DC, E/Enter drawer, H HP editor, C conditions. One capture-phase `keydown` runs the Escape chain (hover → tooltip → pinned → popover → editors → areas → Settings → check → Tips).
+- **Five lenses** (keys 1–5): Combat, Exploration, Social, Travel, Skills (TGTT ◆ skills under TGTT). Rows split Needs attention / Standing. `?` opens Tips on demand, `/` or `D` focuses the DC, E/Enter opens the drawer. Editor: H HP, C conditions, Ctrl/Cmd+Z or toast Undo. One capture-phase `keydown` handles Escape; close overlays before clearing a check.
+- **Below 900px**: check toggle above, readout below the roster. Enter in the DC field or Esc in the expanded bar folds it without clearing. Compact rows (also board <864px) separate HP/conditions from tappable odds; **stats** expands lens values. `formatOdds` uses `<1%` / `>99%` near certainty.
 - **Re-render = `morphHtml`** keyed by `data-fk` (rows `row:<id>`): focus, caret and typed text survive store edits. New areas plug in via `registerArea(name, mount)` returning `{handleKey?, handleEscape?}`.
 - **Drop zone listens in the capture phase** on `document` — the site homebrew loader (`js/utils-brew/utils-brew-base.js`) installs any `.json` dropped on `document.body`.
 - **Styling**: root font-size is 10px → use the `--pt-f-*` px scale. 7 shared palettes (`js/shared/page-themes.js`) → `data-pt-theme` on `#pt-root`, key `partyTracker.theme`; **Lamp-lit** default; day/night follows `.ve-night-mode`. Character names use the UI font (not Cinzel); headings and big numerals use the theme's `var(--a-display)`, never a hard-coded family. Rebuild: `npx sass --style=compressed --no-source-map scss/partytracker.scss css/partytracker.css`.
@@ -239,7 +242,8 @@ Root: `.agents/skills/dmscreen-development/references/`
 |Lenses, columns, groups, HP editor, chips, hover windows, fit-to-width|[docs/partytracker/02-table-and-lenses.md](docs/partytracker/02-table-and-lenses.md)|
 |Check bar, odds, Combat Method, glance band|[docs/partytracker/03-checkbar-and-glance.md](docs/partytracker/03-checkbar-and-glance.md)|
 |Edit drawer, Character Sheet import, drop zone, Settings|[docs/partytracker/04-drawer-import-settings.md](docs/partytracker/04-drawer-import-settings.md)|
-|`partyRoster.v1` contract, readers, id stability, store, migration|[docs/partytracker/05-roster-and-store.md](docs/partytracker/05-roster-and-store.md)|
+|Editing control, save conflicts, `partyRoster.v1`, readers, id stability, migration|[docs/partytracker/05-roster-and-store.md](docs/partytracker/05-roster-and-store.md)|
+|Compressed agent reference|[.agents/skills/dmscreen-development/references/party-tracker.md](.agents/skills/dmscreen-development/references/party-tracker.md)|
 |Engine rules: modifiers, passives, carry, jump, speed, exhaustion, d20 odds, TGTT crits, group-check DP|[docs/partytracker/06-engine.md](docs/partytracker/06-engine.md)|
 |Themes, fonts, type scale, keyboard map, Escape chain|[docs/partytracker/07-themes-and-keyboard.md](docs/partytracker/07-themes-and-keyboard.md)|
 
@@ -251,6 +255,8 @@ Root: `.agents/skills/dmscreen-development/references/`
 
 - **Day flow, one Next button (N; Undo Z)**: Dawn (pace, weather, rest stops, supplies, route) → Morning / Midday / Afternoon (optional rest stops between; 3 rest stops cost one segment; rest stops have no Risk roll) → Camp (campfire, camp jobs, guards → Night Risk roll → watches; shift die `1d(guards)`; guard Perception decides surprise only) → Day's end (summary, supply depletion, next weather) → next Dawn.
 - **Risk roll = d12 + Risk**. Default ranges Quiet ≤0, Mild 1–4, Moderate 5–10, Intense 11+. Intense = encounter; DM resolves (Risk → 0 with a ledger entry) or steps past (stays flagged unresolved).
+- **Closed travel/rest steps**: read `history` via `participantsAt(i)`, `stealthGroup(i)` and `segmentEntries(i)`, not today's party or DC. `setPlayers()` notifies without saving or adding Undo. Incomplete v1/type-23 history keeps known rolls and ledger evidence, never grades old raw dice with today's bonuses.
+- **Corrections** (`journeytracker-ui-correction.js`): `reopen(i)` returns a detached draft. Call `draft.preview(edits)`, then `await preview.confirm(reason)` on the latest valid preview for one undoable change. Keep the original roll and `riskContext`; `riskReview` is comparison only. Carry changes stop at the first reset or explicit DM ruling.
 - **Weather Risk is a suggestion only** — the engine never adds a weather's `rmMod` automatically.
 - **Extra actions**: tokens per step = roster `journeyActions` + standing extra (Setup, `extraActions[pid].journey|camp`, `camp` also covers rest stops) + step extra (board "＋ Extra action", `seg.extra[pid]`, resets each day), each 0–3. The fire-builder's fire uses their camp action (`jobCapacity`). Day's end / timeline / Markdown export list who did what.
 - **Storage** (`StorageUtil`): `journeyTracker.v1` (current journey), `journeyTracker.v1.<id>` (others), `.index`, `.dmImport`, `.manualParty`. localStorage `jt-theme`, `jt-help-seen`. New state fields need normalisation defaults on load.
@@ -265,7 +271,7 @@ Root: `.agents/skills/dmscreen-development/references/`
 |When to read|File|
 |---|---|
 |Index, at-a-glance diagram, file layout, known gaps|[docs/journeytracker/README.md](docs/journeytracker/README.md)|
-|Architecture, engine state, storage, day flow, Risk, weather, supplies, themes, testing|[docs/journeytracker/01-journey-tracker.md](docs/journeytracker/01-journey-tracker.md)|
+|Engine, storage, day flow, history, corrections, Risk, weather, supplies, themes, testing|[docs/journeytracker/01-journey-tracker.md](docs/journeytracker/01-journey-tracker.md)|
 |Every journey / camp / rest-stop job with DCs and Risk deltas, guards, pace|[docs/journeytracker/02-journey-activities.md](docs/journeytracker/02-journey-activities.md)|
 |Party roster contract, manual party, DM Screen migration, signpost|[docs/journeytracker/03-party-integration.md](docs/journeytracker/03-party-integration.md)|
 |Compressed agent reference|[.agents/skills/dmscreen-development/references/journey-tracker.md](.agents/skills/dmscreen-development/references/journey-tracker.md)|

@@ -15,6 +15,7 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 | `js/journeytracker/journeytracker-party.js` | `createPartyAdapter` — the only reader of `partyRoster.v1`, via `PartyRosterStore` (injectable `rosterStore`); `mapRoster`, manual party (`defaultManualParty`: Hero 1–4) |
 | `js/journeytracker/journeytracker-migrate.js` | Pure DM Screen converter: `extractDmScreenJourneys`, `migrateJourney`, `planImport`, `reconcileImportedRisk`, `adoptManualPlayers` |
 | `js/journeytracker/journeytracker-ui-core.js` | `ui` state, every action, `doNext`, `schedule()`, `themeModel`, `HELP_SEEN_KEY`, `PARTY_TRACKER_HREF` |
+| `js/journeytracker/journeytracker-ui-correction.js` | Reopen a finished step, preview consequences, confirm or discard |
 | `js/journeytracker/journeytracker-ui-dom.js` | `h(tag, attrs, ...kids)` — the only DOM builder |
 | `js/journeytracker/journeytracker-ui-{render,board,spot,risk,dawn,dayend,setup,look,copy,import}.js` | Views: chrome/drawers/popovers, board & stations, spotlight rolls, Risk column, Dawn plan, Day's end, Setup drawer, Look popover, UI copy, import picker |
 | `js/shared/page-themes.js` + `scss/includes/_page-themes.scss` | 7 shared palettes (default, thelemar, parchment, forest, arcane, forge, contrast) |
@@ -56,6 +57,13 @@ Dawn (pace, weather, rest stops, supplies, route)
 - **Weather `rmMod` is a suggestion only** ("suggests +N Risk …"); the engine never adds it.
 - Group checks (2+ heroes on one job): all pass = crit success, ≥ ceil(n/2) = success, fewer = fail, all fail = crit fail. Delta applied once, except Scout crit (−1 per scout). Party stealth (slow pace only, base DC): −2 / −1 / 0 / +2.
 
+## History and corrections
+
+- Closing a travel/rest step freezes `cond` and `history` (ordered participants, actions, DCs, weather, check results, Stealth tally, ledger deltas and forage). Use `participantsAt(i)`, `stealthGroup(i)` and `segmentEntries(i)`; `risk.rm` is cumulative at roll time, **not** another delta. Keep the recorded roll, slots and dice.
+- Older v1/type-23 steps without context: `restoreLegacyHistory` preserves recorded evidence, reconciles known Risk and marks `history.uncertain` (**Incomplete history**). Never regrade closed raw dice with today's party. Migration only reads the old board.
+- Today's closed step: `draft = engine.reopen(i)` → `preview = draft.preview(edits)` (detached, no rolls, saves or live Undo). Resolve `error`/`required` first. Call `await preview.confirm(reason)` on the latest valid preview to commit once, as one Undo. `draft.cancel()`, intervening edits, a roster refresh after preview or a changed save invalidate confirmation. This is not a Journey tab lock.
+- `riskContext` records ranges and manual adjustment IDs at roll time. `riskReview` compares corrected carry against the original roll; it never replaces the result, watch or encounter. The first `reset` or explicit DM `ruling` absorbs the difference; later adjustments stand. Ask for a cumulative ruling when carry is unknown.
+
 ## Jobs (Risk deltas: crit / success / fail / crit fail / always)
 
 Journey: Navigate 0/0/0/0 (Fast +2 DC, Slow −2) · Scout −1 each/−1/0/+1 · Map 0 (no fast/blizzard) · Forage 0/0/0/+1 (1d4 rations; crit 1d4+PB; no fast/blizzard) · Hide Tracks −2/−1/0/+1 (+2 DC per scout/forager/entertainer) · Entertain 0/0/0/+2, **+1 each always** · Track (terrain DC 10/15/20/25, degrees +0/+5/+10/+15; normal = disadv, fast = impossible; never Risk) · Custom… (no roll).
@@ -72,7 +80,8 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 ## Party
 
 - Roster read only in `journeytracker-party.js`, through the Party Tracker's `PartyRosterStore` (`get()` + `subscribe()`; transport: localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback). Envelopes are re-validated with `parseEnvelope`. `createPartyAdapter({store, rosterStore, onChange})`; `stop()` unsubscribes (page `pagehide`), `pStart` resumes (`pageshow` from bfcache). `settings.enableTgtt` unlocks TGTT skills.
-- **Only `partytracker.html` writes the roster.** Its `PartyTrackerStore` (`js/partytracker/partytracker-store.js`) publishes through `PartyRosterStore` (`partytracker-roster.js`, the same transport) whenever it has a party, and clears it when the party is empty. The DM Screen panel only reads it (and fires `partyTrackerUpdate`, which has no listener). Without a roster the page uses a manual party (4 placeholder heroes on first use). Contract and other readers (DM Screen panel, Encounter Workspace): `docs/partytracker/05-roster-and-store.md`.
+- Only the Party editor shares a verified save; a saved empty party clears the roster. No roster → manual party (4 placeholders on first use). `setPlayers()` updates live players and sync metadata and notifies subscribers, **without saving or taking Undo**. No player documents are stored with a journey. See `docs/partytracker/05-roster-and-store.md`.
+- **Planned, not active here:** live `checkStatus` for Survival and Stealth only uses HP, exhaustion, conditions, `settings.exhaustionRules` (default `thelemar`) and optional `importStatus` (absent → `unknown`). Typed totals are final. Down/dead and TGTT critical adjustments stay manual; the crit switch is not published. Optional `stealth.auto[pid]` keeps faces/bonus alongside `d20s` until a typed correction.
 - The Party Tracker link is `PARTY_TRACKER_HREF` = `partytracker.html`. Cross-tab E2E: `test/e2e/specs/partytracker-journey.spec.ts`.
 
 ## UI Conventions
@@ -86,7 +95,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 ```bash
 npm run test:unit -- test/jest/JourneyTrackerEngine.test.js test/jest/JourneyTrackerRules.test.js \
   test/jest/JourneyTrackerParty.test.js test/jest/JourneyTrackerMigrate.test.js   # plain `npx jest` fails
-PW_PORT=<fresh> npx playwright test test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/partytracker-journey.spec.ts
+PW_PORT=<fresh> npx playwright test test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/partytracker-journey.spec.ts --project=chromium --workers=1
 ```
 
 Common failures: see `.agents/skills/troubleshooting/references/common-errors.md` (Journey Tracker entries).

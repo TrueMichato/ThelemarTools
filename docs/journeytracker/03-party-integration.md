@@ -39,15 +39,15 @@ The page does not implement this transport itself. It reads the roster through t
 
 ### Live behaviour
 
-- `createPartyAdapter({store, rosterStore, onChange})` → `pStart(engine)` gets the roster (or the manual party), subscribes once, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. Players are never saved in the journey and are never part of undo.
+- `createPartyAdapter({store, rosterStore, onChange})` → `pStart(engine)` gets the roster (or the manual party), subscribes once, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. This notifies the page without saving the journey or adding an Undo step. Player documents stay outside the journey. [Completed steps](./01-journey-tracker.md#completed-travel-and-rest-steps) keep the participants, DCs, results and Risk entries recorded at the time.
 - `stop()` unsubscribes. The page calls it on `pagehide` and calls `pStart` again on `pageshow` when the page comes back from the back/forward cache, which re-reads the roster.
 - Switching journeys gives the new journey the same party (`setEngine`).
 - The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
-- The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
+- The adapter remembers names for the session (`nameFor`). Closed steps use their own `history.participants` via `participantsAt(i)`, even after a hero leaves and the page reloads.
 - The "Open Party Tracker" links (sync popover, Setup → Party banner) use `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`, which is `partytracker.html`.
-- `test/e2e/specs/partytracker-journey.spec.ts` opens both pages in one browser and checks that HP, a condition, a skill proficiency, adding and removing a character on the Party Tracker reach the open Journey page live, and that an emptied party puts it back on the manual party.
+- `test/e2e/specs/partytracker-journey.spec.ts` checks live HP, conditions, skills, arrivals, departures and manual fallback, including editor handoff, a same-revision restore and a closed Morning surviving a new arrival, a DC change and reload.
 
-> **Only the Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster, debounced, whenever the party changes, and clears it when the party is empty. The DM Screen Party Tracker panel is a read-only view of the same roster. Until the DM opens the page with a party, the Journey Tracker runs on the manual party. The page's first run imports the party from the old DM Screen panel, so a DM who used the panel gets a roster as soon as they open the page.
+> **Only the Party Tracker editor writes `partyRoster.v1`.** It shares a projection of the verified save, not the revisioned `PARTY_TRACKER_STORAGE` record. A saved empty party clears the roster. If Party says **Saved here, not shared**, Journey may still show the previous party until **Retry sharing** succeeds. Party viewers follow the full save independently.
 
 ### Other readers
 
@@ -81,7 +81,7 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 - Panels that were never used are skipped, so an empty leftover panel never triggers an import.
 - Already-imported panels are remembered by their **source path** in the board (for example `sls/1/ps/0/a/2` — slot, panel, tab) in `journeyTracker.v1.dmImport.imported`, so nothing is imported twice.
 - If the current journey is still pristine, the first import replaces it instead of adding a new journey.
-- If a roster is live, its heroes are passed to the converter (to turn raw d20s into totals).
+- The converter can use a live roster for **open** checks only. An earlier segment is closed when the save shows a later segment or camp in progress.
 - A report banner lists what came over, where from, notes, and anything that couldn't be mapped.
 
 ### What the converter does (`migrateJourney`)
@@ -89,12 +89,13 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 `extractDmScreenJourneys` walks the board's slots, panels, tabs and exiled panels (and legacy saves without slots). For each journey, `migrateJourney` builds a fresh new-format state:
 
 - **Players:** Party Tracker heroes and manual heroes are carried over; manual ones are matched into the new manual party by id, then by name (`adoptManualPlayers`), and the untouched default party is replaced.
-- **Rolls:** "total" mode rolls are kept as totals. "Raw d20" rolls get the hero's bonus from a live roster; without one they're kept as the d20 only and listed as unmapped ("enter the total again").
-- **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which). Assignments for heroes who are no longer in the party are dropped.
+- **Rolls:** called totals stay final. Manual heroes had no bonus, so their raw d20 is the total. A synced hero's raw d20 can use a matching live bonus on an open step; without a match it stays unmapped. Closed checks without a recorded bonus retain the die, not a guessed total, even if that hero is still in the roster.
+- **Incomplete history:** earlier steps keep recorded identities (including departed job owners), rolls and Risk entries. A saved Risk modifier at the roll is a checkpoint, not another change. Unknown DCs, party size and outcomes stay unknown. [Correcting a finished step](./01-journey-tracker.md#correcting-a-finished-step) may require an explicit ruling on the Risk to carry forward.
+- **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Open steps drop assignments for heroes missing from the saved party. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which).
 - **Weather:** built-in weather maps directly; custom weather is kept with DC clamped to ±10 and Risk to ±5, with a note that Risk is now a suggestion only. Planned per-segment weather is kept. Weather-table rows that point at missing custom types are dropped.
 - **Supplies:** old daily burns become per-person or flat amounts.
 - **Timeline:** past days come over with what was used (gains on past days are not shown).
-- **Risk:** `reconcileImportedRisk` adds one ledger entry, **"Risk carried over from the DM Screen"** (id `import-dmscreen`), for any part of the old Risk Modifier that today's rolls don't explain — so Risk reads the same as it did on the DM Screen.
+- **Risk:** `reconcileImportedRisk` adds **"Risk carried over from the DM Screen"** (id `import-dmscreen`) for any remaining difference between the recorded day total and the reconstructed ledger.
 
 ## The DM Screen Signpost
 

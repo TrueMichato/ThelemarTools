@@ -21,11 +21,12 @@ The Party Tracker is a standalone page, **not** a DM Screen panel. The DM Screen
 - Transport: raw localStorage `partyRoster.v1` = `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters}` + `BroadcastChannel("party-roster")` `{type: "roster", envelope}`, with the `storage` event as fallback. Only `partytracker-roster.js` touches the key or the channel. Only `PartyTrackerStore` publishes.
 - Readers: the DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), the Encounter Workspace (Add dialog Party member tab, difficulty badge) and the Journey Tracker (`createPartyAdapter` via `PartyRosterStore`; live sync covered by `test/e2e/specs/partytracker-journey.spec.ts`). A contract change must stay **backward compatible** for all of them. Add fields; never rename or drop them. Update `docs/partytracker/05-roster-and-store.md` and `docs/journeytracker/03-party-integration.md`.
 - **Character ids and `characterSheetId` must stay stable.** The Encounter Workspace links a member as `characterSheetId`, or `pt:<roster id>` when there is none.
-- An empty party clears the roster, so readers fall back to their own party.
+- Share only verified saves. A saved empty party clears the roster; a missing or unreadable save does not. Sharing can fail independently of saving: retry publication without rewriting the party.
 
 ## State & Storage
 
-- `StorageUtil` `PARTY_TRACKER_STORAGE` = `{v: 1, settings, characters}` in the compressed format of `PartyTrackerCharacterSerializer` (`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`). New character fields need a serializer key **and** a default in `deserialize()`.
+- `StorageUtil` `PARTY_TRACKER_STORAGE` = `{v: 1, revision, settings, characters}` in the compressed format of `PartyTrackerCharacterSerializer` (`js/dmscreen/partytracker/dmscreen-partytracker-serial.js`). New character fields need a serializer key **and** a default in `deserialize()`. Older records without a revision start at 0; a missing key has no revision. Under `PARTY_TRACKER_LOCK`, compare the entire loaded record (restores can reuse a revision), increment and verify by rereading.
+- `partytracker-control.js` owns editing control. `partyTracker.control` (BroadcastChannel + transient localStorage key) carries notices, not party data or permission. Viewers reload the full save, never the reduced roster. Allow inspection, checks and export, but guard every edit including keyboard, Undo, drops and delayed callbacks. Only a real Web Lock grant plus fresh `pInit()` enables editing.
 - localStorage: `partyTracker.lens`, `partyTracker.helpSeen`, `partyTracker.table`, `partyTracker.theme`. Do not rename keys.
 - First-run migration only **reads** the DM Screen save (`partytracker-migrate.js`). Never write to it.
 - TGTT stays gated by `settings.enableTgtt` and its sub-switches.
@@ -41,6 +42,7 @@ The Party Tracker is a standalone page, **not** a DM Screen panel. The DM Screen
 
 - Jest: `npm run test:unit -- test/jest/partytracker/` (plain `npx jest` fails, because the script sets the ESM flags). Engine, store, roster and migrate changes need Jest coverage. View changes need the jsdom view tests (focus survival included) kept green.
 - Playwright: `PW_PORT=<fresh port> npx playwright test test/e2e/specs/party-tracker-shell.spec.ts test/e2e/specs/partytracker*.spec.ts`.
+- Cross-tab checks: wait for `#pt-root[data-pt-role=editor]` / `[data-pt-role=viewer]`, `#pt-status` and the reader's rendered result. Do not force publication with `pFlush()`.
 
 ## Docs Sync
 

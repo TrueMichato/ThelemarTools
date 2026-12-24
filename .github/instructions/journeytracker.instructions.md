@@ -9,7 +9,7 @@ The Journey Tracker is a standalone page, **not** a DM Screen panel. The old pan
 
 ## Layering Rules
 
-- **Engine (`js/journeytracker/journeytracker-engine.js`) is pure.** No DOM, no `window`/`document`, no site globals. Storage arrives as an injected `{get, set}` backend, dice as an injected RNG. Every state change goes through an engine method (which snapshots for undo and saves); Risk changes also go through the Risk ledger. Players are injected via `setPlayers` and never saved in the journey.
+- **Engine (`js/journeytracker/journeytracker-engine.js`) is pure.** No DOM, no `window`/`document`, no site globals. Storage arrives as an injected `{get, set}` backend, dice as an injected RNG. Journey edits snapshot for undo and save; Risk changes go through the ledger. `setPlayers()` updates live input and notifies only: no save, no Undo, no player documents in journey state.
 - **Rules (`journeytracker-rules.js`) are dependency-free data + pure helpers.** Do not import or reference `CryptUtil`, `StorageUtil`, `Renderer` or any other site global — Jest loads it bare and the engine imports it. A `ReferenceError: CryptUtil is not defined` means this rule was broken.
 - **UI modules (`journeytracker-ui-*.js`)** build DOM only with `h(tag, attrs, ...kids)` from `journeytracker-ui-dom.js`. Give every focusable control a stable `data-fk` focus key; focus is restored by key after each re-render. Re-render with `schedule()` from `journeytracker-ui-core.js` (microtask-batched, manual — no framework).
 - **The Party roster is read in one place**: `journeytracker-party.js` (`createPartyAdapter`), through the Party Tracker's `PartyRosterStore` (`get()` / `subscribe()`; inject a fake via the `rosterStore` option in tests). Do not read `partyRoster.v1`, listen on `BroadcastChannel("party-roster")` or import `PartyRosterStore` anywhere else. Keep the contract in `docs/journeytracker/03-party-integration.md` in sync if it changes.
@@ -19,6 +19,8 @@ The Journey Tracker is a standalone page, **not** a DM Screen panel. The old pan
 ## Game-Logic Rules
 
 - Risk roll = d12 + Risk; Intense results must be resolved (Risk → 0 with a visible ledger entry) or stay flagged unresolved.
+- Read closed travel/rest steps from `history` (`participantsAt`, `stealthGroup`, `segmentEntries`), not today's party or area. Mark incomplete v1/type-23 history uncertain; never supply missing historical bonuses from live players.
+- Corrections use a detached `reopen(i)` draft → `draft.preview(edits)` → `await preview.confirm(reason)` for one undoable change. Preserve the original roll and `riskContext`; `riskReview` is only a comparison. A reset or DM ruling stops a carry change.
 - Weather `rmMod` is a **suggestion** shown to the DM. Never add weather Risk automatically.
 - Guard Perception decides surprise only; it never changes Risk. Rest stops never roll Risk.
 - A hero's tokens per step come from `actionsAt()` (roster `journeyActions` + `extraActions` + `seg.extra`); never assume one job per hero. Engine mutators whose callers check the result must `return true` from the `_do` callback (no-ops return `null` so they aren't undo steps).
