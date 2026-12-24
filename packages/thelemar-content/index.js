@@ -3,6 +3,12 @@ import {BREW_TARGET, loadBrewProfile} from "./brew-profile.js";
 
 export {BREW_TARGET};
 
+/** Load the optional item pilot without making the read-only reporter depend on its validators. */
+export async function createItemConverter (options) {
+	const {itemConverter} = await import("./items.js");
+	return itemConverter(await createCompatibilityReporter(options), child);
+}
+
 const COMPOSITION_TARGET = "schema/site/item-composition.json";
 const CONTEXT = ["name", "source", "className", "classSource", "shortName", "subclassShortName", "subclassSource", "level", "raceName", "raceSource", "pantheon", "abbreviation", "id"];
 const RETAIN = "Keep the authored data. Review a native mapping or an explicit substitute before export.";

@@ -1,6 +1,10 @@
-# Whole-book compatibility report
+# Thelemar content
 
-This private Node 24 package reads **one complete JSON book**. It inventories the original fields and checks the unmodified document against a specific 5etools **brew** schema. It does not convert content, contact a server, write files, or tell you whether a site can load the book or automate its rules.
+This private Node 24 package has two separate entry points: a read-only whole-book report and a [reversible item pilot](#reversible-item-pilot). Neither contacts a server or writes files.
+
+## Whole-book compatibility report
+
+The CLI and `createCompatibilityReporter` read **one complete JSON book**. They inventory the original fields and check the unmodified document against a specific 5etools **brew** schema. They do not convert content or tell you whether a site can load the book or automate its rules.
 
 From the repository root, use the dependencies from `npm ci`:
 
@@ -42,3 +46,41 @@ const issues = report.findings.filter(it => it.entity === "/item/5");
 At source revision `99f79ca765d8cb2d9ceec805a5987e7b08c90c51`, TGTT has 1,601 records. The closed root excludes `combatMethod` (321), `itemMaterial` (72), `itemUpgrade` (58), `draconicResonance` (18) and `divineFavor` (4): **473 records to classify, not 473 losses**. The pinned whole document is invalid independently of those collections: see `/_meta/itemUpgradeTypes`, `/_meta/sources/0/json` (`TGTT` fails the minimum-length and legacy alternatives), 15 `/item/*/variantComponent` paths, and `/race/1/traitTags/0`.
 
 Run the focused tests offline with `npm run test:unit -- --runInBand packages/thelemar-content/test/compatibility.test.js`. Set `THELEMAR_SCENES_SCHEMA=/path/to/shared.json` for the pinned run, including the ordinary item and positive/negative scene controls. This variable is **test-only**; the CLI requires `--scenes`.
+
+## Reversible item pilot
+
+`@thelemar/content` **0.2.0** exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
+
+```js
+import {readFileSync} from "node:fs";
+import {createItemConverter} from "./packages/thelemar-content/index.js";
+
+const converter = await createItemConverter({scenesPath: "/path/to/shared.json"});
+const input = JSON.parse(readFileSync("packages/thelemar-content/examples/road-token.json", "utf8"));
+const pack = converter.importItems(input); // save this as the editable master
+const preview = converter.exportItems(pack);
+console.table(preview.report.findings);
+
+// For this example only, after reviewing the two omissions:
+const approvedOmissions = preview.report.findings
+    .filter(it => it.code === "approval-required" && ["/item/1/material", "/itemMaterial/0"].includes(it.path))
+    .map(it => it.approval);
+const result = converter.exportItems(pack, {approvedOmissions});
+if (result.report.blocked) throw new Error(JSON.stringify(result.report.findings));
+const {portable, companion} = result; // separate JSON files; only portable goes to 5etools
+const restored = converter.restoreItems(portable, companion);
+```
+
+**What is editable.** `importItems` copies parsed JSON without mutating the input. It accepts `_meta`, a nonempty `item` list and optionally nonempty `itemMaterial` and `combatMethod` lists. Other roots fail rather than being discarded. A format-1 `thelemar.item-pack` keeps `_meta` (including edition, source revisions and named external dependencies), the target, and original input format and canonical SHA-256 in `provenance`. Importing creates fresh IDs; keep them through edits. Each item has one `base` and, if needed, one `native` composition. Native definitions have their own IDs under `pack.native`. No second copy of the book is stored. The pack can retain invalid drafts: unrecognized fields, `_versions`, structured entries, inline tags and `_copy._mod` remain as authored, never expanded or executed here.
+
+**What can leave.** `exportItems` uses the existing reporter on the reconstructed source for composition and links, and separately on the complete portable candidate for `schemaStatus`. Missing pins, target rejections (including item `_versions`), unresolved or ambiguous links, and unapproved omissions return **only** `{report}`. A valid structure can still be blocked. `report.dependencies` names the referenced kind, source and name, with stable endpoint IDs when matched. Only unique same-slice material references and direct item copies are supported. Copies require `_meta.internalCopies: ["item"]`; the only supported modification is `appendArr` on `entries`. External dependencies, includes and structured links such as `baseItem` and `attachedSpells` are not resolved. Inline tags are preserved, not checked for working links.
+
+`report.fields` uses original JSON Pointers and stable IDs. `exact` means unchanged data, not equivalent rules. `preserved-outside` means the companion holds some or all of that field. `blocked` needs intervention; see `report.findings` for the reason and remedy. Only a simple material assignment and its name/source definition can be omitted with explicit approval bound to the target and record contents. **Iron focus rules do not run on the portable Road Token.** No bonuses are baked in. Combat methods, mechanical material fields, upgrades, sockets and resonances have no pilot mapping, not even a text fallback. No approval overrides those blockers.
+
+**Returning from another editor.** A format-1 `thelemar.item-companion` contains native details, provenance, IDs, qualified identities and comparison digests, not the standard bases or metadata. `restoreItems` matches by source and name plus the entire base digest, never by position. Object key order and portable item order may change; nested array order matters. It restores master order and verifies the reconstructed pack digest. These are change detectors, not signatures. A changed base, edited metadata, missing/extra records, duplicate identity, missing companion or unfamiliar format/target throws instead of returning a partial pack. Compare edits against the saved master and re-export. With only `portable`, `importItems` starts a **new** base-only pack; it cannot recover the previous IDs or material. Malformed envelopes or duplicate ownership also throw.
+
+```sh
+THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand --runTestsByPath packages/thelemar-content/test/items.test.js packages/thelemar-content/test/compatibility.test.js
+```
+
+Without that file the successful export/restore tests skip; the offline blocker checks still run. The independent site check is **not** a Jest or schema result. For this pilot, an unmodified local archive of upstream `v2.35.0` (`302acbe2a868b830f9f2d827048bc16ec40d437d`) was opened in a fresh Chromium profile. Only the serialized `portable` was passed to `BrewUtil2.pAddBrewsFromFiles([{name: "demo.json", json: portable}])` on `items.html`. After reload, the stock item links displayed Road Token without Iron, Brass Token with its formatted text and die, and Bright Token with the inherited text and exactly one extra mark. Remote source-index requests were blocked and the stock loader logged its offline network errors. This checks local import and display for that example, not online dependencies, legality of the focus assignment, gameplay automation or any other release.
