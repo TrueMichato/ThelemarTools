@@ -5,7 +5,7 @@
  * module adds the day model on top of them:
  *   - Day phases: Dawn (plan pace, weather, rest stops) → travel segments and rest stops → camp →
  *     the night, one watch at a time → day end (summary, timeline, new day).
- *   - Frozen segments: a finished segment keeps the pace and weather it was played under.
+ *   - Frozen segments: a finished segment keeps its checks, participants, ledger and forage.
  *   - A Risk ledger: Risk is always the sum of visible, labelled entries.
  *   - nextAction(): one derived "what should the DM do now" step.
  *   - Undo (60 steps) for every change; batch() groups several changes into one step.
@@ -178,7 +178,7 @@ export const DEFAULT_SUPPLIES = () => [
 ];
 
 const slot = (activity, extra = {}) => ({activity, skill: null, mode: null, d20: null, total: null, nat: null, terrain: "common", customName: "", ...extra});
-const newSegment = (name) => ({name, status: "upcoming", cond: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
+const newSegment = (name) => ({name, status: "upcoming", cond: null, history: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, encounterResolved: false});
 const newCamp = () => ({status: "upcoming", campfire: false, site: "", slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, encounterResolved: false});
 
 /**
@@ -213,6 +213,66 @@ export function createJourneyState ({journeyName = "", startDate = "", dateLabel
 	};
 }
 
+const riskSum = entries => entries.reduce((n, row) => n + row.value, 0);
+const manualEntries = (s, i) => s.rmManual
+	.filter(m => m.at === (i === "camp" ? "camp" : `seg:${i}`))
+	.map(m => ({where: i === "camp" ? "Camp" : s.segments[i].name, label: m.label, value: m.value, kind: m.kind || "manual", id: m.id}));
+const participantIds = seg => new Set([
+	...Object.keys(seg.slots), ...Object.keys(seg.stealth?.rolls || {}), ...Object.keys(seg.stealth?.d20s || {}), ...Object.keys(seg.banter || {}),
+]);
+
+/** Unconditional effects survive even when the old step has neither a DC nor a Risk roll. */
+function legacySlotEntries (seg) {
+	const entries = [];
+	const defs = seg.kind === "rest" ? REST_ACT : ACT;
+	for (const [pid, slots] of Object.entries(seg.slots)) {
+		for (const sl of slots) {
+			const def = defs[sl?.activity];
+			if (def?.rmAlways) entries.push({kind: "always", label: `${pid} · ${def.label} (always)`, value: def.rmAlways});
+		}
+	}
+	if (seg.kind === "rest") {
+		const fire = Object.values(seg.slots).flat().find(sl => sl?.activity === "campfire");
+		if (fire && fire.nat !== 1) entries.push({kind: "setup", label: "A fire is lit", value: 1});
+	}
+	return entries;
+}
+
+/** Upgrade completed steps in order. Old v1 and DM Screen saves have evidence, not a reliable grading context. */
+export function restoreLegacyHistory (s, i, {labels = new Map(), recorded = null, stealthIds = [], stealthRm = null} = {}) {
+	const seg = s.segments[i];
+	const where = seg.name;
+	const manual = manualEntries(s, i);
+	const entries = (recorded ?? legacySlotEntries(seg)).map(row => ({where, ...row}));
+	const ids = participantIds(seg);
+	for (const id of stealthIds) ids.add(id);
+	const forage = s.forageLog.filter(f => f.day === s.day && f.seg === i).map(f => ({pid: f.who, slotIdx: f.slotIdx ?? null, found: f.found}));
+	for (const f of forage) ids.add(f.pid);
+	const participants = [...ids].map(id => ({id, label: labels.get(id) || id, actions: seg.slots[id]?.length || 0}));
+
+	// A saved modifier is cumulative *at the roll*. Resets and adjustments after a reset follow it.
+	const before = s.segments.slice(0, i).reduce((n, prev) => n + riskSum(prev.history?.entries || []), 0);
+	const canRecoverRm = !recorded && Number.isFinite(seg.risk?.total) && Number.isFinite(seg.risk?.d12);
+	const atRoll = seg.risk?.rm ?? (canRecoverRm ? seg.risk.total - seg.risk.d12 : null);
+	let known = before + riskSum(entries);
+	const hasChecks = seg.stealth.on || Object.values(seg.slots).some(slots => slots.some(sl => sl?.total != null));
+	for (const row of manual) {
+		if (row.kind === "reset" || (!hasChecks && known === atRoll)) break;
+		known += row.value;
+	}
+	const uncertain = `Incomplete history — original party and check DCs unknown. ${Number.isFinite(atRoll) ? "Risk reconciled to the saved roll." : "Only recorded changes count."}`;
+	entries.push({where, kind: "history", label: uncertain, value: Number.isFinite(atRoll) ? atRoll - known : 0}, ...manual);
+	seg.history = {
+		uncertain,
+		participants,
+		baseDc: null,
+		checks: {},
+		entries,
+		forage,
+		stealth: {count: Object.keys(seg.stealth.rolls).length, of: null, dc: null, complete: false, outcome: null, passes: null, fails: null, rm: stealthRm},
+	};
+}
+
 /** Fill fields that older v1 saves may lack. Mutates and returns `s`. */
 function normaliseState (s) {
 	const c = s.camp ||= newCamp();
@@ -229,6 +289,8 @@ function normaliseState (s) {
 		seg.extra ||= {};
 		seg.banter ||= {};
 		seg.stealth ||= {on: false, rolls: {}};
+		seg.stealth.rolls ||= {};
+		seg.history ??= null;
 		if (seg.kind === "rest") seg.cookNoFire ||= {on: false, reason: ""};
 	}
 	s.rmManual ||= [];
@@ -239,9 +301,18 @@ function normaliseState (s) {
 	s.log ||= [];
 	s.forageLog ||= [];
 	s.dawn ||= {route: ""};
-	s.forageFound ??= 0;
+	s.forageFound ??= s.forageLog.filter(f => f.day === s.day).reduce((n, f) => n + f.found, 0);
 	s.customWeather ||= [];
 	s.extraActions ||= {};
+	(s.segments || []).forEach((seg, i) => {
+		if (seg.dropped) return;
+		// Old goTo() froze conditions on skipped steps but could leave their status "upcoming".
+		if (seg.status === "upcoming" && (s.phase === "camp" || (s.phase === "journey" && i < s.cursor))) seg.status = "resolved";
+		if (seg.status !== "resolved" && seg.status !== "reopened") return;
+		seg.cond ||= {pace: "normal", weather: "clear"};
+		const h = seg.history;
+		if (!Array.isArray(h?.entries) || !Array.isArray(h.participants) || !h.checks || !h.stealth || !Array.isArray(h.forage)) restoreLegacyHistory(s, i);
+	});
 	return s;
 }
 
@@ -274,6 +345,7 @@ export class JourneyEngine {
 		this._batchDepth = 0;
 		this._idSeq = 0;
 		this._previewWeather = null;
+		this._labels = new Map();
 		this._players = [];
 		if (opts.players) this._players = opts.players.map(p => ({...p}));
 
@@ -300,9 +372,9 @@ export class JourneyEngine {
 			if (isThenable(out)) out.catch(e => this._onStorageError?.(e));
 		} catch (e) { this._onStorageError?.(e); }
 	}
-	_emit () {
+	_emit ({save = true} = {}) {
 		if (this._batchDepth) return;
-		this._save();
+		if (save) this._save();
 		for (const fn of this._subs) fn(this.s);
 	}
 	_pushUndo (label) {
@@ -347,6 +419,7 @@ export class JourneyEngine {
 	/** Replace the whole state (e.g. load another journey). Clears undo history. */
 	load (state) {
 		this.s = state?.v === STATE_VERSION ? normaliseState(clone(state)) : createJourneyState();
+		this._labels.clear();
 		this._undo = [];
 		this._previewWeather = null;
 		this._emit();
@@ -394,22 +467,40 @@ export class JourneyEngine {
 	/** @returns {JourneyPlayer[]} */
 	get players () { return this._players; }
 	player (id) { return this._players.find(p => p.id === id); }
-	_short (pid) { return this.player(pid)?.short || this.player(pid)?.name || pid; }
+	_short (pid) { return this.player(pid)?.short || this.player(pid)?.name || this._labels.get(pid) || pid; }
 	/**
-	 * Replace the roster. Not an undoable change; saves and notifies.
+	 * The party is live input, not a journey edit. A refresh must not write this tab's copy back.
 	 * @param {JourneyPlayer[]} list
 	 * @param {{source?:string|null, notice?:string|null}} [meta]
 	 */
 	setPlayers (list, {source = this.s.party.source, notice = null} = {}) {
+		for (const p of this._players) this._labels.set(p.id, p.short || p.name);
 		this._players = (list || []).map(p => ({...p}));
 		this.s.party = {source, syncedAt: this._now(), notice};
-		this._emit();
+		this._emit({save: false});
 	}
 
 	/* --- segments & conditions --- */
 	get isCamp () { return this.s.phase === "camp"; }
 	get isDawn () { return this.s.phase === "dawn"; }
 	seg (i) { return i === "camp" ? this.s.camp : this.s.segments[i]; }
+	_closed (i) {
+		const seg = this.seg(i);
+		return seg?.status === "reopened" ? null : seg?.history;
+	}
+	/** Ordered display identities only. Jobs of departed heroes still belong to those heroes. */
+	participantsAt (i) {
+		const seg = this.seg(i);
+		if (this._closed(i)) return seg.history.participants;
+		const people = seg.history ? [...seg.history.participants] : this.players.map(p => ({id: p.id, label: this._short(p.id), actions: this.actionsAt(i, p.id)}));
+		for (const id of participantIds(seg)) {
+			if (people.some(p => p.id === id)) continue;
+			if (this.player(id)) people.push({id, label: this._short(id), actions: this.actionsAt(i, id)});
+			else people.push({id, label: this._short(id), actions: this.slots(i, id).length, absent: true});
+		}
+		return people;
+	}
+	_labelAt (i, pid) { return this.seg(i).history?.participants.find(p => p.id === pid)?.label || this._short(pid); }
 	/** A rest stop is a short pause inserted between travel segments. */
 	isRest (i) { return i !== "camp" && this.s.segments[i]?.kind === "rest"; }
 	/** Camp-style step: camp itself or a rest stop (camp jobs, one action each unless a hero has extra actions). */
@@ -458,7 +549,12 @@ export class JourneyEngine {
 	stepExtra (i, pid) { return this.seg(i)?.extra?.[pid] || 0; }
 	baseActionsAt (i, pid) { return this.campish(i) ? 1 : this.actionsFor(pid); }
 	/** Every action the hero has at this step. At camp, building the fire uses one of them. */
-	actionsAt (i, pid) { return this.baseActionsAt(i, pid) + this.standingExtra(pid, this.actionKind(i)) + this.stepExtra(i, pid); }
+	actionsAt (i, pid) {
+		const saved = this.seg(i)?.history?.participants.find(p => p.id === pid);
+		if (saved) return saved.actions;
+		if (this._closed(i)) return 0;
+		return this.baseActionsAt(i, pid) + this.standingExtra(pid, this.actionKind(i)) + this.stepExtra(i, pid);
+	}
 	/** How many jobs (tokens) the hero can hold here: their actions, less one for the camp fire-builder. */
 	jobCapacity (i, pid) { return Math.max(0, this.actionsAt(i, pid) - (i === "camp" && this.s.camp.fire?.by === pid ? 1 : 0)); }
 	/** Drop jobs past the hero's capacity (newest first). Used inside a mutation. */
@@ -474,6 +570,7 @@ export class JourneyEngine {
 	 * longer fits. Step extras run 0–3.
 	 */
 	grantAction (i, pid, delta = 1) {
+		if (this._closed(i)) return null;
 		const cur = this.stepExtra(i, pid);
 		const next = Math.max(0, Math.min(MAX_EXTRA, cur + delta));
 		if (next === cur) return null;
@@ -481,6 +578,8 @@ export class JourneyEngine {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.extra ||= {};
 			if (next) seg.extra[pid] = next; else delete seg.extra[pid];
+			const saved = seg.history?.participants.find(p => p.id === pid);
+			if (saved) saved.actions += next - cur;
 			this._trimSlots(seg, i, pid);
 			return true;
 		});
@@ -498,7 +597,7 @@ export class JourneyEngine {
 			if (!rec.journey) delete rec.journey;
 			if (!rec.camp) delete rec.camp;
 			if (Object.keys(rec).length) s.extraActions[pid] = rec; else delete s.extraActions[pid];
-			const open = (seg) => seg.status !== "resolved" && !seg.risk;
+			const open = (seg) => !seg.history && seg.status !== "resolved" && !seg.risk;
 			s.segments.forEach((seg, i) => { if (this.actionKind(i) === kind && open(seg)) this._trimSlots(seg, i, pid); });
 			if (kind === "camp" && open(s.camp)) this._trimSlots(s.camp, "camp", pid);
 			return true;
@@ -515,6 +614,7 @@ export class JourneyEngine {
 	}
 
 	assign (i, pid, slotIdx, actId) {
+		if (this._closed(i)) return null;
 		return this._do(`${this._short(pid)} → ${actId ? ACT_LABEL(actId, this.campish(i)) : "nothing"}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.slots[pid] ||= [];
@@ -533,33 +633,41 @@ export class JourneyEngine {
 		return this.assign(i, pid, k, actId);
 	}
 	setSkill (i, pid, k, skill) {
+		if (this._closed(i)) return null;
 		return this._do("Change skill", s => { (i === "camp" ? s.camp : s.segments[i]).slots[pid][k].skill = skill; });
 	}
 	setTerrain (i, pid, k, terrain) {
+		if (this._closed(i)) return null;
 		return this._do("Change terrain", s => { (i === "camp" ? s.camp : s.segments[i]).slots[pid][k].terrain = terrain; });
 	}
 	setCustomName (i, pid, k, name) {
+		if (this._closed(i)) return null;
 		return this._do("Rename custom activity", s => { (i === "camp" ? s.camp : s.segments[i]).slots[pid][k].customName = name; });
 	}
 	/** Banter is a flag beside the player's jobs, so it can sit on top of a job. */
 	toggleBanter (i, pid) {
+		if (this._closed(i)) return null;
 		return this._do("Banter", s => { const seg = i === "camp" ? s.camp : s.segments[i]; seg.banter ||= {}; seg.banter[pid] = !seg.banter[pid]; });
 	}
 	/** Copy the nearest earlier step of the same kind (activities + skills only, never rolls). */
 	carryForward (i) {
-		if (i === "camp" || i === 0) return;
+		if (i === "camp" || i === 0 || this._closed(i)) return;
 		let j = i - 1;
 		while (j >= 0 && (!!this.s.segments[j].kind !== !!this.s.segments[i].kind || this.s.segments[j].dropped)) j--;
 		if (j < 0) return;
 		return this._do("Same as last segment", s => {
 			const prev = s.segments[j]; const seg = s.segments[i];
 			seg.slots = {};
-			for (const [pid, arr] of Object.entries(prev.slots)) seg.slots[pid] = arr.map(sl => slot(sl.activity, {skill: sl.skill, terrain: sl.terrain, customName: sl.customName}));
 			seg.banter = clone(prev.banter || {});
 			seg.extra = clone(prev.extra || {});
+			for (const [pid, arr] of Object.entries(prev.slots)) {
+				if (!this.player(pid)) continue;
+				seg.slots[pid] = arr.slice(0, this.jobCapacity(i, pid)).map(sl => slot(sl.activity, {skill: sl.skill, terrain: sl.terrain, customName: sl.customName}));
+			}
 		});
 	}
 	clearAssignments (i) {
+		if (this._closed(i)) return null;
 		return this._do("Clear assignments", s => { const seg = i === "camp" ? s.camp : s.segments[i]; seg.slots = {}; });
 	}
 
@@ -568,6 +676,11 @@ export class JourneyEngine {
 		const sl = this.slots(i, pid)[k];
 		const def = this.actDef(i, sl?.activity);
 		if (!def) return {total: 0, skill: null, hasToolProf: false};
+		if (this._closed(i)) {
+			if (sl.appliedBonus) return sl.appliedBonus;
+			const total = sl.total != null && sl.d20 != null ? sl.total - sl.d20 : null;
+			return {total, skill: sl.skill, hasToolProf: null};
+		}
 		return R.computeActivityBonus(this.player(pid), def, {skillChoice: sl.skill});
 	}
 	/** Advantage / disadvantage from pace + weather, with reasons. */
@@ -587,6 +700,14 @@ export class JourneyEngine {
 	}
 	/** DC + whether it is possible + human notes. Cook needs a lit fire unless the step's override is on. */
 	dc (i, actId, sl = null) {
+		const history = this.seg(i).history;
+		if (history?.uncertain) return {dc: null, impossible: false, notes: [history.uncertain]};
+		if (this._closed(i)) {
+			const parts = this.participants(i, actId);
+			const part = parts.find(p => p.slot === sl) || parts.find(p => p.slot.terrain === sl?.terrain) || parts[0];
+			const check = part && history.checks[part.pid]?.[part.slotIdx];
+			if (check) return check.difficulty;
+		}
 		const def = this.actDef(i, actId);
 		if (this.campish(i) && actId === "cook" && !this.cookNoFireAt(i).on) {
 			const f = this.fireAt(i);
@@ -602,11 +723,11 @@ export class JourneyEngine {
 			activityId: actId,
 			actDef: def,
 			activities: this.seg(i).slots,
-			allPlayers: this.players,
+			allPlayers: history ? this.participantsAt(i).filter(p => !p.absent) : this.players,
 			pace,
-			baseDc: this.s.area.baseDc,
+			baseDc: history?.baseDc ?? this.s.area.baseDc,
 			weatherKey: weather,
-			weatherPreset: this.wx(weather),
+			weatherPreset: history?.weather ?? this.wx(weather),
 			campfireActive: this.campish(i) && actId !== "campfire" && this.fireSetAt(i),
 			isCamp: this.campish(i),
 		});
@@ -614,10 +735,12 @@ export class JourneyEngine {
 	_autoRoll (i, pid, k) {
 		const sl = this.slots(i, pid)[k];
 		const r = this._d20(this.advantage(i, sl.activity).mode);
-		return {mode: "auto", d20: r.d20, total: r.d20 + this.bonus(i, pid, k).total, nat: r.nat, dice: r.dice};
+		const appliedBonus = this.bonus(i, pid, k);
+		return {mode: "auto", d20: r.d20, total: r.d20 + appliedBonus.total, nat: r.nat, dice: r.dice, appliedBonus};
 	}
 	/** Auto-roll: the tracker rolls d20 (2d20 with adv/dis) + the character's bonus. */
 	rollFor (i, pid, k) {
+		if (this._closed(i)) return null;
 		const roll = this._autoRoll(i, pid, k);
 		return this._do(`${this._short(pid)} rolled`, s => {
 			Object.assign((i === "camp" ? s.camp : s.segments[i]).slots[pid][k], roll);
@@ -625,14 +748,17 @@ export class JourneyEngine {
 	}
 	/** Typed: the player rolled at the table and called out their total. nat = 20 | 1 | null. */
 	setTotal (i, pid, k, total, nat = null) {
+		if (this._closed(i)) return null;
 		return this._do(`${this._short(pid)} total ${total ?? "cleared"}`, s => {
 			const t = (i === "camp" ? s.camp : s.segments[i]).slots[pid][k];
+			delete t.appliedBonus;
 			if (total == null || Number.isNaN(total)) Object.assign(t, {mode: null, d20: null, total: null, nat: null, dice: null});
 			else Object.assign(t, {mode: "typed", d20: null, total, nat, dice: null});
 		});
 	}
 	/** Roll every unrolled, possible slot in a segment. Returns how many were rolled. */
 	rollAllRemaining (i) {
+		if (this._closed(i)) return 0;
 		const todo = [];
 		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
 			arr.forEach((sl, k) => {
@@ -652,6 +778,14 @@ export class JourneyEngine {
 	}
 	/** Individual outcome for one slot (null if not rolled / no DC). */
 	outcome (i, pid, k) {
+		const history = this._closed(i);
+		if (history) {
+			const check = history.checks[pid]?.[k];
+			if (!check?.result) return null;
+			const out = {key: check.result, dc: check.difficulty.dc};
+			if (check.degree) out.tracking = R.TRACKING_DEGREES.find(d => d.key === check.degree);
+			return out;
+		}
 		const sl = this.slots(i, pid)[k];
 		if (!sl || sl.total == null) return null;
 		const {dc, impossible, tracking} = this.dc(i, sl.activity, sl);
@@ -676,6 +810,8 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		const out = [];
 		if (!seg || seg.dropped) return out;
+		if (this._closed(i)) return seg.history.entries;
+		if (seg.history?.uncertain) return [...seg.history.entries.filter(x => x.kind !== "manual" && x.kind !== "reset"), ...manualEntries(this.s, i)];
 		const where = i === "camp" ? "Camp" : seg.name;
 		if (i === "camp") {
 			const fo = this.fireOutcome();
@@ -688,7 +824,7 @@ export class JourneyEngine {
 		for (const [actId, list] of Object.entries(groups)) {
 			const def = this.actDef(i, actId);
 			if (!def) continue;
-			if (def.rmAlways) for (const {pid} of list) out.push({where, label: `${this._short(pid)} · ${def.label} (always)`, value: def.rmAlways, kind: "always"});
+			if (def.rmAlways) for (const {pid} of list) out.push({where, label: `${this._labelAt(i, pid)} · ${def.label} (always)`, value: def.rmAlways, kind: "always"});
 			const {dc, impossible, tracking} = this.dc(i, actId, list[0].sl);
 			if (impossible || dc == null || tracking) continue;
 			const participantSlots = list.map(({sl}) => sl.total == null ? {rollNum: null, total: null} : {
@@ -699,7 +835,7 @@ export class JourneyEngine {
 			const v = R.computeActivityGroupRm({actDef: def, dc, isTotalMode: true, participantSlots});
 			const rolled = list.filter(x => x.sl.total != null);
 			if (!rolled.length) continue;
-			const names = list.map(x => this._short(x.pid)).join(" & ");
+			const names = list.map(x => this._labelAt(i, x.pid)).join(" & ");
 			let word;
 			if (list.length > 1 && rolled.length === list.length) word = `${OUTCOME[R.evaluateGroupCheck(rolled.map(x => x.sl.total >= dc))].label} (group)`;
 			else if (list.length > 1) word = `${rolled.length}/${list.length} rolled`;
@@ -710,7 +846,7 @@ export class JourneyEngine {
 			const g = this.stealthGroup(i);
 			if (g.outcome && g.complete) out.push({where, label: `Party stealth — ${OUTCOME[g.outcome].label}`, value: g.rm, kind: "roll"});
 		}
-		for (const m of this.s.rmManual.filter(m => m.at === (i === "camp" ? "camp" : `seg:${i}`))) out.push({where, label: m.label, value: m.value, kind: m.kind || "manual", id: m.id});
+		out.push(...manualEntries(this.s, i));
 		return out;
 	}
 	/** Every entry for the day up to and including the active step. */
@@ -722,49 +858,69 @@ export class JourneyEngine {
 		if (this.isCamp) out.push(...this.segmentEntries("camp"));
 		return out;
 	}
-	rmNow () { return this.ledger().reduce((a, e) => a + e.value, 0); }
+	rmNow () { return riskSum(this.ledger()); }
 	/** Risk at the start of step i (end of all earlier steps). */
 	rmBefore (i) {
 		let total = 0;
 		const last = i === "camp" ? this.s.segments.length - 1 : i - 1;
-		for (let j = 0; j <= last; j++) total += this.segmentEntries(j).reduce((a, e) => a + e.value, 0);
+		for (let j = 0; j <= last; j++) total += riskSum(this.segmentEntries(j));
 		return total;
 	}
-	rmThrough (i) { return this.rmBefore(i) + this.segmentEntries(i).reduce((a, e) => a + e.value, 0); }
+	rmThrough (i) { return this.rmBefore(i) + riskSum(this.segmentEntries(i)); }
 	nudgeRisk (delta, label = null) {
-		if (this.isDawn) return null;
+		if (this.isDawn || this._closed(this.activeIndex())) return null;
 		const at = this.isCamp ? "camp" : `seg:${this.s.cursor}`;
 		return this._do(`Risk ${signed(delta)}`, s => {
 			s.rmManual.push({id: this._uid(), at, value: delta, label: label || "DM adjustment", kind: "manual"});
 		});
 	}
-	removeManual (id) { return this._do("Remove adjustment", s => { s.rmManual = s.rmManual.filter(m => m.id !== id); }); }
+	removeManual (id) {
+		const row = this.s.rmManual.find(m => m.id === id);
+		if (!row || row.kind === "reset") return null;
+		return this._do("Remove adjustment", s => {
+			s.rmManual = s.rmManual.filter(m => m.id !== id);
+			const history = row.at === "camp" ? null : this.seg(Number(row.at.slice(4)))?.history;
+			if (history) history.entries = history.entries.filter(m => m.id !== id);
+		});
+	}
 
 	/* --- Party sneak: a slow-pace group Stealth check with a pass/fail tally --- */
-	stealthAvailable (i) { return i !== "camp" && !this.isRest(i) && this.cond(i).pace === "slow"; }
-	toggleStealth (i) { return this._do("Party stealth", s => { const st = s.segments[i].stealth; st.on = !st.on; }); }
-	setStealthRoll (i, pid, total) {
+	stealthAvailable (i) { return i !== "camp" && !this.isRest(i) && this.cond(i).pace === "slow" && !this.seg(i).history?.uncertain; }
+	toggleStealth (i) {
+		if (this._closed(i)) return null;
+		return this._do("Party stealth", s => { const st = s.segments[i].stealth; st.on = !st.on; });
+	}
+	setStealthRoll (i, pid, total, d20 = null) {
+		if (this._closed(i)) return null;
 		return this._do("Stealth roll", s => {
-			const r = s.segments[i].stealth.rolls;
+			const stealth = s.segments[i].stealth;
+			if (d20 != null) (stealth.d20s ||= {})[pid] = d20;
+			else if (stealth.d20s) delete stealth.d20s[pid];
+			const r = stealth.rolls;
 			if (total == null || Number.isNaN(total)) delete r[pid]; else r[pid] = total;
 		});
 	}
 	rollStealthFor (i, pid) {
+		if (this._closed(i)) return null;
 		const b = R.getSkillBonusFromData(this.player(pid), "stealth");
-		return this.setStealthRoll(i, pid, this._dice(20) + b);
+		const d20 = this._dice(20);
+		return this.setStealthRoll(i, pid, d20 + b, d20);
 	}
 	stealthGroup (i) {
 		const seg = this.seg(i);
-		const dc = this.s.area.baseDc;
+		if (this._closed(i) || seg.history?.uncertain) return seg.history.stealth;
+		const dc = seg.history?.baseDc ?? this.s.area.baseDc;
 		const entries = Object.entries(seg.stealth.rolls);
 		const passes = entries.filter(([, t]) => t >= dc).length;
 		const outcome = R.evaluateGroupCheck(entries.map(([, t]) => t >= dc));
-		const complete = entries.length >= this.players.length;
-		return {dc, outcome, complete, rm: outcome && complete ? STEALTH_RM[outcome] : 0, count: entries.length, of: this.players.length, passes, fails: entries.length - passes};
+		const of = seg.history?.stealth.of ?? this.players.length;
+		const complete = entries.length >= of;
+		return {dc, outcome, complete, rm: outcome && complete ? STEALTH_RM[outcome] : 0, count: entries.length, of, passes, fails: entries.length - passes};
 	}
 
 	/* --- Risk roll --- */
 	rollRisk (i, typedD12 = null) {
+		if (this._closed(i) || this.isRest(i)) return null;
 		const d12 = typedD12 ?? this._dice(12);
 		const rm = this.rmThrough(i);
 		const total = d12 + rm;
@@ -781,9 +937,13 @@ export class JourneyEngine {
 		});
 		return this.seg(i).risk;
 	}
-	clearRisk (i) { return this._do("Clear risk roll", s => { (i === "camp" ? s.camp : s.segments[i]).risk = null; if (i === "camp") s.camp.nightAt = 0; }); }
+	clearRisk (i) {
+		if (this._closed(i)) return null;
+		return this._do("Clear risk roll", s => { (i === "camp" ? s.camp : s.segments[i]).risk = null; if (i === "camp") s.camp.nightAt = 0; });
+	}
 	/** After an Intense result is played out: reset Risk to 0 via a visible ledger entry. */
 	resolveEncounter (i) {
+		if (this._closed(i)) return null;
 		const now = this.rmThrough(i);
 		return this._do("Encounter resolved", s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
@@ -806,22 +966,46 @@ export class JourneyEngine {
 	}
 
 	/* --- advancing --- */
-	/** Freeze conditions, apply forage, and move to the next segment (or camp). Never blocked by an encounter. */
-	advance () {
-		const i = this.s.cursor;
-		const found = this._forageFound(i);
-		return this._do(`Finish ${this.s.segments[i].name}`, s => {
-			const seg = s.segments[i];
-			seg.cond = {pace: s.pace, weather: s.weather};
+	/** Close once, inside the caller's undo step. Slots, Stealth rolls and the Risk die stay on the segment. */
+	_closeSegment (i) {
+		const seg = this.seg(i);
+		if (seg.dropped || this._closed(i)) return;
+		if (seg.history?.uncertain) {
+			seg.history.entries = this.segmentEntries(i);
+			seg.history.participants = this.participantsAt(i);
+			seg.history.stealth.count = Object.keys(seg.stealth.rolls).length;
 			seg.status = "resolved";
-			if (found.total) {
-				s.forageFound += found.total;
-				s.forageLog.push(...found.list.map(f => ({day: s.day, seg: i, who: f.pid, found: f.found})));
-				s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: found.list.map(f => `${this._short(f.pid)} foraged ${f.found} ration${f.found > 1 ? "s" : ""}`).join(", ")});
-			}
+			return;
+		}
+		seg.cond = this.cond(i);
+		const {label, dcMod} = seg.history?.weather || this.wx(seg.cond.weather);
+		const checks = {};
+		for (const [pid, slots] of Object.entries(seg.slots)) {
+			checks[pid] = slots.map((sl, k) => {
+				const o = this.outcome(i, pid, k);
+				return {difficulty: this.dc(i, sl.activity, sl), result: o?.key ?? null, ...(o?.tracking ? {degree: o.tracking.key} : {})};
+			});
+		}
+		seg.history = {
+			participants: this.participantsAt(i),
+			baseDc: seg.history?.baseDc ?? this.s.area.baseDc,
+			weather: {label, dcMod},
+			checks,
+			stealth: this.stealthGroup(i),
+			entries: this.segmentEntries(i),
+			forage: this._applyForage(i),
+		};
+		seg.status = "resolved";
+	}
+	/** Move to the next segment (or camp). Never blocked by an encounter. */
+	advance () {
+		if (this.isCamp || this.isDawn) return null;
+		const i = this.s.cursor;
+		return this._do(`Finish ${this.s.segments[i].name}`, s => {
+			this._closeSegment(i);
 			let j = i + 1;
 			while (j < s.segments.length && s.segments[j].dropped) j++;
-			if (j < s.segments.length) { s.cursor = j; s.segments[j].status = "active"; this._applyPlannedWeather(s, j); } else { s.phase = "camp"; s.camp.status = "active"; }
+			this._moveTo(j < s.segments.length ? j : "camp");
 		});
 	}
 	/**
@@ -847,29 +1031,57 @@ export class JourneyEngine {
 		if (w.paceRestrict) s.pace = w.paceRestrict;
 		s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: `Weather → ${w.label} (planned)${w.paceRestrict ? ` — forces ${PACE[w.paceRestrict].label} pace` : ""}`});
 	}
-	_forageFound (i) {
+	/** Keep each earned die on reclose; only a newly successful action needs a new roll. */
+	_applyForage (i) {
+		const s = this.s;
+		const seg = this.seg(i);
+		const before = seg.history?.forage || [];
 		const list = [];
-		for (const {pid, slotIdx} of this.participants(i, "forage")) {
+		for (const {pid, slotIdx, slot} of this.participants(i, "forage")) {
 			const o = this.outcome(i, pid, slotIdx);
-			if (!o) continue;
-			if (o.key === "success") list.push({pid, found: this._dice(4)});
-			if (o.key === "critSuccess") list.push({pid, found: this._dice(4) + (this.player(pid)?.profBonus || 2)});
+			if (o?.key !== "success" && o?.key !== "critSuccess") { delete slot.forage; continue; }
+			// A different job can be removed ahead of this slot during a correction.
+			const die = slot.forage?.die ?? this._dice(4);
+			const bonus = o.key === "critSuccess" ? slot.forage?.bonus || this.player(pid)?.profBonus || 2 : 0;
+			slot.forage = {die, bonus};
+			list.push({pid, slotIdx, found: die + bonus});
 		}
-		return {list, total: list.reduce((a, f) => a + f.found, 0)};
+		if (JSON.stringify(list) !== JSON.stringify(before)) {
+			const sum = (rows) => rows.reduce((n, f) => n + f.found, 0);
+			s.forageFound += sum(list) - sum(before);
+			s.forageLog = s.forageLog.filter(f => f.day !== s.day || f.seg !== i);
+			s.forageLog.push(...list.map(f => ({day: s.day, seg: i, who: f.pid, slotIdx: f.slotIdx, found: f.found})));
+			const text = list.map(f => `${this._labelAt(i, f.pid)} foraged ${f.found} ration${f.found > 1 ? "s" : ""}`).join(", ");
+			s.log.unshift({t: `Day ${s.day} · ${seg.name}`, text: text || "Foraged rations removed"});
+		}
+		return list;
 	}
-	/** Re-open a finished segment for corrections. Its frozen conditions are kept. */
-	reopen (i) { return this._do(`Reopen ${this.s.segments[i].name}`, s => { s.segments[i].status = "reopened"; }); }
-	closeReopened (i) { return this._do(`Close ${this.s.segments[i].name}`, s => { s.segments[i].status = "resolved"; }); }
+	/** In-place corrections grade against the recorded conditions, not the next area's DC or party. */
+	reopen (i) {
+		if (this.seg(i)?.status !== "resolved") return null;
+		return this._do(`Reopen ${this.seg(i).name}`, s => { s.segments[i].status = "reopened"; });
+	}
+	closeReopened (i) {
+		if (this.seg(i)?.status !== "reopened") return null;
+		return this._do(`Close ${this.seg(i).name}`, () => this._closeSegment(i));
+	}
+	_moveTo (i) {
+		const s = this.s;
+		if (i === "camp") { s.phase = "camp"; s.camp.status = "active"; return; }
+		s.phase = "journey"; s.cursor = i; s.camp.status = "upcoming";
+		if (s.segments[i].status === "upcoming") {
+			s.segments[i].status = "active";
+			this._applyPlannedWeather(s, i);
+		}
+	}
 	goTo (i) {
 		if (i !== "camp" && (!this.s.segments[i] || this.s.segments[i].dropped)) return null;
 		return this._do("Jump", s => {
 			s.segments.forEach((seg, j) => {
-				if (seg.status === "active") seg.status = (i === "camp" || j < i) ? "resolved" : "upcoming";
-				if ((i === "camp" || j < i) && !seg.cond && !seg.dropped) seg.cond = {pace: s.pace, weather: s.weather};
+				if (i === "camp" || j < i) this._closeSegment(j);
+				else if (j > i && seg.status === "active") seg.status = "upcoming";
 			});
-			if (i === "camp") { s.phase = "camp"; s.camp.status = "active"; return; }
-			s.phase = "journey"; s.cursor = i; s.segments[i].status = "active"; s.camp.status = "upcoming";
-			this._applyPlannedWeather(s, i);
+			this._moveTo(i);
 		});
 	}
 
@@ -1018,6 +1230,7 @@ export class JourneyEngine {
 	clearFireChoice () { return this._do("Campfire undecided", s => { s.camp.fire = {by: null, roll: null, none: false}; s.camp.campfire = false; }); }
 	/** Cook without a lit fire, for an ability or item that allows it. Per step: camp or a rest stop index. */
 	setCookNoFire (on, reason = "", i = "camp") {
+		if (this._closed(i)) return null;
 		return this._do(on ? "Cook without fire" : "Cook needs a fire again", s => {
 			const v = {on: !!on, reason: on ? reason : ""};
 			if (i === "camp") s.camp.cookNoFire = v; else s.segments[i].cookNoFire = v;
@@ -1295,12 +1508,11 @@ export class JourneyEngine {
 		if (!seg) return [];
 		const out = [];
 		if (i === "camp" && seg.fire?.by) out.push({pid: seg.fire.by, who: this._short(seg.fire.by), act: "Campfire", result: this.fireOutcome()?.key || null});
-		const order = [...this._players.map(p => p.id), ...Object.keys(seg.slots).filter(pid => !this.player(pid))];
-		for (const pid of order) {
+		for (const {id: pid, label} of this.participantsAt(i)) {
 			this.slots(i, pid).forEach((sl, k) => {
 				if (!sl) return;
 				const act = sl.activity === "custom" ? (sl.customName || "Custom") : ACT_LABEL(sl.activity, this.campish(i));
-				out.push({pid, who: this._short(pid), act, result: this.outcome(i, pid, k)?.key || null});
+				out.push({pid, who: label, act, result: this.outcome(i, pid, k)?.key || null});
 			});
 		}
 		return out;
@@ -1322,7 +1534,15 @@ export class JourneyEngine {
 		for (const it of s.supplies.items) used[it.id] = this.dailyNeed(it);
 		return {
 			day: s.day,
-			segments: s.segments.map((seg, i) => ({name: seg.name, cond: this.cond(i), risk: seg.risk, jobs: this.jobsAt(i), ...(seg.kind ? {kind: seg.kind} : {}), ...(seg.dropped ? {dropped: true} : {})})),
+			segments: s.segments.map((seg, i) => ({
+				name: seg.name,
+				cond: this.cond(i),
+				risk: seg.risk,
+				jobs: this.jobsAt(i),
+				...(seg.history ? {history: seg.history} : {}),
+				...(seg.kind ? {kind: seg.kind} : {}),
+				...(seg.dropped ? {dropped: true} : {}),
+			})),
 			camp: s.camp.risk,
 			campJobs: this.jobsAt("camp"),
 			fire: this.fireSummary(),
@@ -1340,19 +1560,34 @@ export class JourneyEngine {
 	rerollPreviewWeather () { this._previewWeather = this.rollWeatherKey(); return this._previewWeather; }
 	/** Close the day into the timeline and open the next one on Dawn. */
 	newDay ({note = "", nextWeather = null} = {}) {
-		const sum = this.daySummary();
-		const w = nextWeather || sum.nextWeather;
-		this._previewWeather = null;
 		return this._do(`Start Day ${this.s.day + 1}`, s => {
+			s.segments.forEach((seg, i) => {
+				if (seg.status === "reopened" || seg.status === "active") this._closeSegment(i);
+			});
+			const sum = this.daySummary();
+			const w = nextWeather || sum.nextWeather;
+			this._previewWeather = null;
 			s.timeline.push({
 				day: s.day,
 				date: s.dateLabel,
 				note,
-				segments: sum.segments.map(x => ({name: x.name, pace: x.cond.pace, weather: x.cond.weather, range: x.risk?.range || null, total: x.risk?.total ?? null, jobs: stripJobs(x.jobs), ...(x.kind ? {kind: x.kind} : {}), ...(x.dropped ? {dropped: true} : {})})),
-				camp: s.camp.risk ? {range: s.camp.risk.range, total: s.camp.risk.total} : null,
+				segments: sum.segments.map((x, i) => ({
+					name: x.name,
+					pace: x.cond.pace,
+					weather: x.cond.weather,
+					range: x.risk?.range || null,
+					total: x.risk?.total ?? null,
+					jobs: stripJobs(x.jobs),
+					...(x.history ? {history: x.history, slots: s.segments[i].slots, stealth: s.segments[i].stealth, risk: x.risk, encounterResolved: s.segments[i].encounterResolved} : {}),
+					...(x.kind ? {kind: x.kind} : {}),
+					...(x.dropped ? {dropped: true} : {}),
+				})),
+				camp: sum.camp,
+				campEntries: this.segmentEntries("camp"),
 				campJobs: stripJobs(sum.campJobs),
 				fire: sum.fire,
 				rmEnd: sum.rmEnd,
+				forageFound: sum.forageFound,
 				used: Object.fromEntries(sum.supplies.map(x => [x.id, x.used])),
 				encounters: sum.encounters,
 				unresolved: sum.unresolvedEncounters.map(u => ({where: u.where, ...(u.watch != null ? {watch: u.watch} : {})})),
@@ -1378,18 +1613,22 @@ export class JourneyEngine {
 		for (const d of s.timeline) {
 			// A date label that only restates the day number (the default formatDate) adds nothing to the heading.
 			lines.push(`## Day ${d.day}${d.date && d.date !== `Day ${d.day}` ? ` — ${d.date}` : ""}`);
+			if (d.segments.some(seg => !seg.dropped && !seg.history)) lines.push("- Incomplete history — some steps have only a saved summary.");
 			const jobLine = (jobs) => { if (jobs?.length) lines.push(`  - ${jobsText(jobs)}`); };
 			for (const seg of d.segments) {
+				const risk = seg.range ? `${RANGE[seg.range].label} (${seg.total ?? "total unknown"})` : seg.total != null ? `${seg.total} (range unknown)` : "no roll";
 				lines.push(seg.dropped ? `- ~~${seg.name}~~ · lost to rest stops`
 					: seg.kind === "rest" ? `- *Rest stop* · Risk carries into the next segment`
-						: `- **${seg.name}** · ${PACE[seg.pace].label} · ${this.wx(seg.weather).label} · ${seg.range ? `${RANGE[seg.range].label} (${seg.total})` : "no roll"}`);
+						: `- **${seg.name}** · ${PACE[seg.pace]?.label || "Pace unknown"} · ${seg.history?.weather?.label ?? this.wx(seg.weather).label} · ${risk}`);
 				if (!seg.dropped) jobLine(seg.jobs);
+				if (seg.history?.uncertain) lines.push(`  - ${seg.history.uncertain}`);
 			}
 			if (d.camp || d.campJobs?.length || d.fire) {
 				lines.push(`- **Camp** · ${[d.fire, d.camp ? `${RANGE[d.camp.range].label} (${d.camp.total})` : "no roll"].filter(Boolean).join(" · ")}`);
 				jobLine(d.campJobs);
 			}
 			for (const u of d.unresolved || []) lines.push(`- ⚠ Unresolved encounter · ${u.where}${u.watch != null ? `, watch ${u.watch + 1}` : ""}`);
+			if (d.rmEnd != null) lines.push(`- Risk at end: ${signed(d.rmEnd)}${d.forageFound ? ` · Rations found: ${d.forageFound}` : ""}`);
 			if (d.note) lines.push("", `> ${d.note}`);
 			lines.push("");
 		}

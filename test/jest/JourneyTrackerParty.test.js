@@ -311,6 +311,24 @@ const startWith = async (rosterStore, manual) => {
 };
 
 describe("createPartyAdapter — rosterStore seam", () => {
+	test("initial sync, roster changes and manual fallback notify without writing or taking undo", async () => {
+		const rosterStore = fakeRoster(envelope([kira()]));
+		const party = createPartyAdapter({store: makeStore(), rosterStore});
+		const set = jest.fn();
+		const e = new JourneyEngine({storage: {get: () => null, set}});
+		const seen = [];
+		e.subscribe(s => seen.push([s.party.source, e.players.length]));
+		await party.pStart(e);
+		rosterStore.push(envelope([kira(), bram()]));
+		rosterStore.push(null);
+		party.stop();
+		expect(seen).toEqual([["roster", 1], ["roster", 2], ["manual", 4]]);
+		expect(e.canUndo()).toBe(false);
+		expect(set).not.toHaveBeenCalled();
+		e.startDay();
+		expect(set).toHaveBeenCalledTimes(1);
+	});
+
 	test("defaults to the Party Tracker's PartyRosterStore", async () => {
 		const get = jest.spyOn(PartyRosterStore, "get").mockReturnValue(envelope([bram()]));
 		const off = jest.fn();
