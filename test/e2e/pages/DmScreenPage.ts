@@ -12,6 +12,15 @@ export class DmScreenPage {
 	async open (width: number, height: number, save?: object) {
 		await this.page.setViewportSize({width, height});
 		await this.page.goto(`/dmscreen.html${save ? `#${encodeURIComponent(JSON.stringify(save))}` : ""}`);
+		await this.waitForBoard();
+	}
+
+	async reload () {
+		await this.page.reload();
+		await this.waitForBoard();
+	}
+
+	private async waitForBoard () {
 		await this.page.locator(".dm-screen-loading").waitFor({state: "hidden"});
 	}
 

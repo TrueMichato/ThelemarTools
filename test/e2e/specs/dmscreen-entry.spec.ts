@@ -126,7 +126,7 @@ test("DM Screen preserves a saved wide board, active tab and both legacy tracker
 	const saved = await dm.save();
 	expect(saved).toMatchObject({w: 3, h: 2});
 	expect(saved.sls["1"].ps.find(p => p.x === 1)).toMatchObject(panel);
-	await page.reload();
+	await dm.reload();
 	await expect(dm.board.getByRole("link", {name: "Open the Journey Tracker"})).toBeVisible();
 	expect((await dm.save()).sls["1"].ps.find(p => p.x === 1)).toMatchObject(panel);
 });
