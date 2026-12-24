@@ -24,6 +24,14 @@ function getStorage (data = new Map()) {
 	return storage;
 }
 
+function failWrite (backend, faultKey, error) {
+	const setItem = backend.setItem;
+	return jest.spyOn(backend, "setItem").mockImplementation(async (key, value) => {
+		if (key === faultKey) throw error;
+		return setItem(key, value);
+	});
+}
+
 describe("StorageUtil async backups", () => {
 	it("re-exports every restored key, just like serial writes, even from a new instance", async () => {
 		const source = getStorage();
@@ -94,7 +102,7 @@ describe("StorageUtil async backups", () => {
 		const storage = getStorage();
 		const backend = await storage._getAsyncStorage();
 		await storage.pSet("old", true);
-		jest.spyOn(backend, "setItem").mockRejectedValueOnce(new Error("write failed"));
+		failWrite(backend, "fresh", new Error("write failed"));
 		await expect(storage.pSetFromDump({fresh: true})).rejects.toThrow("write failed");
 		expect(await storage.pGetDump()).toStrictEqual({old: true});
 		jest.spyOn(backend, "removeItem").mockRejectedValueOnce(new Error("remove failed"));
@@ -102,16 +110,68 @@ describe("StorageUtil async backups", () => {
 		expect(await storage.pGetDump()).toStrictEqual({old: true});
 	});
 
-	it("propagates metadata failures to the restore caller and allows a retry", async () => {
-		const storage = getStorage();
+	it.each(["metadata", "data"])("keeps a first Party save retryable after a %s failure", async failure => {
+		const data = new Map();
+		const storage = getStorage(data);
+		const backend = await storage._getAsyncStorage();
+		const partyKey = "PARTY_TRACKER_STORAGE";
+		const faultKey = failure === "metadata" ? storage._META_KEY : partyKey;
+		const error = new Error(`${failure} failed`);
+		const fault = failWrite(backend, faultKey, error);
+		await expect(storage.pSet(partyKey, TRACKERS[partyKey])).rejects.toBe(error);
+		expect(await storage.pGet(partyKey)).toBeNull();
+		expect(await storage.pGetDump()).toStrictEqual({});
+
+		fault.mockRestore();
+		await storage.pSet(partyKey, TRACKERS[partyKey]);
+		expect(await getStorage(data).pGetDump()).toEqual({[partyKey]: TRACKERS[partyKey]});
+	});
+
+	it("does not overwrite an untracked value when indexing it fails", async () => {
+		const storage = getStorage(new Map([["existing", "original"]]));
+		const backend = await storage._getAsyncStorage();
+		failWrite(backend, storage._META_KEY, new Error("metadata failed"));
+		await expect(storage.pSet("existing", "replacement")).rejects.toThrow("metadata failed");
+		expect(await storage.pGet("existing")).toBe("original");
+		expect(await storage.pGetDump()).toStrictEqual({});
+	});
+
+	it.each(["same", "other"])("preserves a concurrent writer's %s key when cleaning up a failed data write", async peerKey => {
+		const data = new Map();
+		const storage = getStorage(data);
+		const peer = getStorage(data);
 		const backend = await storage._getAsyncStorage();
 		const setItem = backend.setItem;
 		backend.setItem = async (key, value) => {
-			if (key === storage._META_KEY) throw new Error("metadata failed");
+			if (key !== "same") return setItem(key, value);
+			await peer.pSet(peerKey, "peer");
+			throw new Error("data failed");
+		};
+		await expect(storage.pSet("same", "draft")).rejects.toThrow("data failed");
+		expect(await peer.pGetDump()).toStrictEqual({[peerKey]: "peer"});
+	});
+
+	it("reports both failures if provisional key cleanup also fails", async () => {
+		const storage = getStorage();
+		const backend = await storage._getAsyncStorage();
+		const dataError = new Error("data failed");
+		const cleanupError = new Error("cleanup failed");
+		const setItem = backend.setItem;
+		backend.setItem = async (key, value) => {
+			if (key === "draft") throw dataError;
+			if (key === storage._META_KEY && !value.draft) throw cleanupError;
 			return setItem(key, value);
 		};
+		await expect(storage.pSet("draft", true)).rejects.toMatchObject({errors: [dataError, cleanupError]});
+		expect(await storage.pGet("draft")).toBeNull();
+	});
+
+	it("propagates metadata failures to the restore caller and allows a retry", async () => {
+		const storage = getStorage();
+		const backend = await storage._getAsyncStorage();
+		const fault = failWrite(backend, storage._META_KEY, new Error("metadata failed"));
 		await expect(storage.pSetFromDump(TRACKERS)).rejects.toThrow("metadata failed");
-		backend.setItem = setItem;
+		fault.mockRestore();
 		await storage.pSetFromDump(TRACKERS);
 		expect(await storage.pGetDump()).toEqual(TRACKERS);
 	});

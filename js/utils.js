@@ -8717,20 +8717,38 @@ function StorageUtilBase () {
 		await this._lockTrackedKeys.pLock();
 		try {
 			const storage = await this._getAsyncStorage();
-			const meta = {...await storage.getItem(this._META_KEY)};
-			return await pFn(storage, meta);
+			const pRun = async () => pFn(storage, {...await storage.getItem(this._META_KEY)});
+			// Keep another tab from committing between a provisional index entry and its cleanup.
+			if (storage === globalThis.localforage && globalThis.navigator?.locks?.request) {
+				return await navigator.locks.request(this._META_KEY, pRun);
+			}
+			return await pRun();
 		} finally {
 			this._lockTrackedKeys.unlock();
 		}
 	};
 
 	const pSetTracked = async (storage, meta, key, value) => {
-		const result = await storage.setItem(key, value);
-		if (meta[key] !== 1) {
-			meta[key] = 1;
-			await storage.setItem(this._META_KEY, meta);
+		if (meta[key] === 1) return storage.setItem(key, value);
+
+		// A failed first save must not leave an unindexed value which conflicts with the caller's retry.
+		meta[key] = 1;
+		await storage.setItem(this._META_KEY, {...meta});
+		try {
+			return await storage.setItem(key, value);
+		} catch (error) {
+			try {
+				// Another tab may have saved this or other keys. Never roll back data or restore a stale map.
+				const latest = {...await storage.getItem(this._META_KEY)};
+				if (latest[key] === 1 && await storage.getItem(key) == null) {
+					delete latest[key];
+					await storage.setItem(this._META_KEY, latest);
+				}
+			} catch (cleanupError) {
+				throw new AggregateError([error, cleanupError], "Storage write and key tracking cleanup both failed.", {cause: cleanupError});
+			}
+			throw error;
 		}
-		return result;
 	};
 
 	const pRemoveTracked = async (storage, meta, key) => {
