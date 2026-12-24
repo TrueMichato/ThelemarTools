@@ -1,15 +1,21 @@
 # Runbook: private one-DM/two-player game day
 
-> **Status:** Ready for the V1-G2 rerun on the deployed `hub-staging-2026-12-04-r19`. This document is a
+> **Status:** Ready for the V1-G2 focused retest on the deployed `hub-staging-2026-12-04-r19`: a short core run of
+> what failed or was never tested, plus optional regression scenarios in an appendix. This document is a
 > procedure, not game-day evidence.
-> **Last reviewed:** 2026-12-07 (refreshed for r19; the previous version dated 2026-10-05 predates the r10 NO-GO
-> follow-ups and releases r11f–r19)
+> **Last reviewed:** 2026-12-24 (restructured into a focused retest; the deployment facts are as recorded on
+> 2026-12-07 for r19; the version before that, dated 2026-10-05, predates the r10 NO-GO follow-ups and releases
+> r11f–r19)
 > **Owner:** Campaign Hub operator and game-day facilitator
 > **Participants:** one DM and two players, using real sign-in on physical devices
 
 This runbook is written for someone who has never run a game day. It explains the ideas first, then gives a
 one-page quick start, then the detailed checks. If you only have five minutes, read
 [Start here](#start-here-what-this-is-and-why-it-matters) and the [Day-of quick start](#day-of-quick-start).
+
+This is a **focused retest**. The [core run](#core-run-retest-what-failed-and-what-was-never-tested) (about two
+hours) checks only what went wrong before and what nobody has tried physically yet. The full scenarios from
+earlier versions are kept in an [appendix of optional regression scenarios](#appendix-optional-regression-scenarios).
 
 Everything in angle brackets, such as `<DATE>` or `<PLAYER_A>`, is a decision only you can make. Fill these in
 your private worksheet, not in this file.
@@ -26,7 +32,19 @@ your private worksheet, not in this file.
 - [Stop and escalate](#stop-and-escalate)
 - [Test data and campaign layout](#test-data-and-campaign-layout)
 - [Evidence rules](#evidence-rules)
-- [Scenario sequence](#scenario-sequence)
+- [Core run: retest what failed and what was never tested](#core-run-retest-what-failed-and-what-was-never-tested)
+  - [Setup-as-smoke: sign-in, invitations and roles](#setup-as-smoke-sign-in-invitations-and-roles)
+  - [CORE-01 — character entry and import](#core-01--character-entry-and-import)
+  - [CORE-02 — campaign and local isolation](#core-02--campaign-and-local-isolation)
+  - [CORE-03 — fresh-tab lease and offline two-device convergence](#core-03--fresh-tab-lease-and-offline-two-device-convergence)
+  - [CORE-04 — Healing Word, Mass Healing Word and Lay on Hands](#core-04--healing-word-mass-healing-word-and-lay-on-hands)
+  - [CORE-05 — sharing controls and shared profile](#core-05--sharing-controls-and-shared-profile)
+  - [CORE-06 — transfers and the losing stash request](#core-06--transfers-and-the-losing-stash-request)
+  - [CORE-07 — Roll History](#core-07--roll-history)
+  - [CORE-08 — DM Counters](#core-08--dm-counters)
+  - [CORE-09 — party stash self-service withdrawals](#core-09--party-stash-self-service-withdrawals)
+  - [CORE-10 — sign-in provider labels](#core-10--sign-in-provider-labels)
+  - [CORE-11 — Cure Wounds proposal expiry (optional)](#core-11--cure-wounds-proposal-expiry-optional)
 - [Game-day finding retest matrix](#game-day-finding-retest-matrix)
 - [Operator observation during the run](#operator-observation-during-the-run)
 - [Defect severity and triage](#defect-severity-and-triage)
@@ -34,6 +52,7 @@ your private worksheet, not in this file.
 - [GO/NO-GO decision](#gono-go-decision)
 - [Feeding findings back into the backlog](#feeding-findings-back-into-the-backlog)
 - [Cleanup](#cleanup)
+- [Appendix: optional regression scenarios](#appendix-optional-regression-scenarios) (GD-01 to GD-20)
 - [Change history](#change-history)
 
 ## Start here: what this is and why it matters
@@ -52,6 +71,20 @@ The previous full physical game day (r10, 2026-09-28) ended **NO-GO**. Its findi
 are tracked in the [game-day backlog](../game-day-backlog.md). Most have since been fixed and deployed, but many
 fixes were shipped with the physical retest *waived* — meaning they were proven by automated tests only. This run
 is where those fixes get checked by real people.
+
+### Why this run is focused
+
+Some checks have already passed with real people: at r10 the DM effects check passed, and on 2026-10-05 the R11e
+canary passed cross-character Cure Wounds and the core Campaign → Local → Return route. Repeating those spends
+the players' limited time on things already known to work. So this run is split in two:
+
+- the **core run** (about two hours) covers only the findings that are still open physically, most serious
+  first, and the new capabilities nobody has used physically yet;
+- the **appendix** keeps every earlier scenario as an optional regression check.
+
+The appendix is not unimportant. The backlog's re-entry plan still asks for the incomplete r10 checks before a
+private-launch GO, so a GO needs either those appendix checks or the decision owner's written waiver. The
+[GO/NO-GO decision](#gono-go-decision) explains this.
 
 ### What the Campaign Hub and the BFF are
 
@@ -145,26 +178,30 @@ Times are estimates for planning; adjust them to your table.
 4. Brief the participants on [Evidence rules](#evidence-rules) and the
    [out-of-scope list](#what-is-out-of-scope-do-not-report-these-as-bugs) (five minutes).
 
-### Session timeline (about 4 hours with breaks)
+### Session timeline (about 2 hours with breaks)
 
-| Block | Approx. time | Scenarios |
-|---|---|---|
-| 1. Accounts and campaigns | 30 min | [GD-01](#gd-01--real-sign-in-and-separate-sessions), [GD-02](#gd-02--two-campaigns-and-invitations), [GD-03](#gd-03--role-and-permission-boundaries), [GD-19](#gd-19--sign-in-provider-labels-gd-find-002) |
-| 2. Characters, content and privacy | 45 min | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync), [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation), [GD-06](#gd-06--dm-visibility-and-player-privacy) |
-| Break + operator check | 10 min | [Operator observation](#operator-observation-during-the-run) |
-| 3. Economy | 45 min | [GD-07](#gd-07--xp-and-item-awards), [GD-08](#gd-08--shared-inventory-and-transfers), [GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008) |
-| 4. DM tools and rules | 40 min | [GD-16](#gd-16--dm-counters-gd-find-010-counter-pack), [GD-18](#gd-18--campaign-rules-policy-and-peer-targeting) |
-| Break + operator check | 10 min | [Operator observation](#operator-observation-during-the-run) |
-| 5. Healing and targeting | 30 min | [GD-09](#gd-09--cross-character-cure-wounds), [GD-20](#gd-20--healing-word-mass-healing-word-and-lay-on-hands-gd-find-016) (only in an enrolled campaign) |
-| 6. Resilience | 40 min | [GD-10](#gd-10--roll-history-and-visibility) to [GD-14](#gd-14--logout-revocation-and-expiry); [GD-15](#gd-15--mobile-and-desktop-usability) is checked throughout |
+This is the [core run](#core-run-retest-what-failed-and-what-was-never-tested). The most serious open area
+(P1: character entry and campaign/local convergence) comes first, while everyone is fresh.
 
-If time runs short, finish the current scenario, then skip to wrap-up. Record skipped checks as **not run**;
-never mark them as passed.
+| Block | Approx. time | Checks | Closes or reopens |
+|---|---|---|---|
+| 0. Setup-as-smoke | 15 min | [SETUP-1 to SETUP-3](#setup-as-smoke-sign-in-invitations-and-roles): sign-in, campaigns and invites, roles (one line each) | none (records GD-R10-01/02 evidence) |
+| 1. P1 area: entry, isolation, convergence | 35 min | [CORE-01](#core-01--character-entry-and-import), [CORE-02](#core-02--campaign-and-local-isolation), [CORE-03](#core-03--fresh-tab-lease-and-offline-two-device-convergence) | GD-FIND-004, 015, 011, 014 |
+| Break + operator check | 5 min | [Operator observation](#operator-observation-during-the-run) | — |
+| 2. Healing, sharing, transfers, rolls | 30 min | [CORE-04](#core-04--healing-word-mass-healing-word-and-lay-on-hands) (enrolled campaign only), [CORE-05](#core-05--sharing-controls-and-shared-profile), [CORE-06](#core-06--transfers-and-the-losing-stash-request), [CORE-07](#core-07--roll-history) | GD-FIND-016, 003, 005, 006, 007, 009, 013 |
+| Break + operator check | 5 min | [Operator observation](#operator-observation-during-the-run) | — |
+| 3. New capabilities | 30 min | [CORE-08](#core-08--dm-counters), [CORE-09](#core-09--party-stash-self-service-withdrawals), [CORE-10](#core-10--sign-in-provider-labels) | GD-FIND-010 (counter pack), 008, 002 |
+| 4. Optional | 2 min (+ a look 24 h later) | [CORE-11](#core-11--cure-wounds-proposal-expiry-optional) | GD-FIND-012 expiry residual |
+
+If time runs short, finish the current block, then skip to wrap-up. Record skipped checks as **not run**; never
+mark them as passed. If the decision owner wants the [appendix](#appendix-optional-regression-scenarios) run for
+the GO scope, schedule it as a separate session of about two hours rather than squeezing it in.
 
 ### Wrap-up (30 min)
 
 1. Operator repeats the read-only checks and records them.
-2. Recorder fills the [retest matrix](#game-day-finding-retest-matrix) column and the defect list.
+2. Recorder fills in the [retest matrix](#game-day-finding-retest-matrix) result for each finding (which core
+   block closed or reopened it) and the defect list.
 3. Five-minute participant feedback: what was confusing, what felt slow, what felt unsafe.
 4. Decision owner records [GO or NO-GO](#gono-go-decision) (this may be done later, after reviewing evidence).
 5. [Cleanup](#cleanup) and [feed findings back](#feeding-findings-back-into-the-backlog).
@@ -189,11 +226,15 @@ Decisions to record in the worksheet before the day:
 - `<HUB_PUBLIC_DOMAIN>` — the Hub address participants use.
 - `<EVIDENCE_LOCATION>` — the private place where the worksheet and screenshots will be stored.
 - `<CAMPAIGN_A_NAME>` / `<CAMPAIGN_B_NAME>` — defaults below are fine.
-- `<TARGETING_CAMPAIGN_DECISION>` — healing/targeting checks (GD-09, GD-20) only work in a campaign the operator
-  has already enrolled; see [Test data](#test-data-and-campaign-layout). Choose one:
-  1. run GD-09/GD-20 inside the already-enrolled campaign(s), or
-  2. mark GD-09/GD-20 **blocked (out of scope)** for this run, or
+- `<TARGETING_CAMPAIGN_DECISION>` — healing/targeting checks (CORE-04 and CORE-11; GD-09 and GD-20 in the
+  appendix) only work in a campaign the operator has already enrolled; see
+  [Test data](#test-data-and-campaign-layout). Choose one:
+  1. run them inside the already-enrolled campaign(s), or
+  2. mark them **blocked (out of scope)** for this run, or
   3. enrol a new campaign **beforehand** through a separately approved release (not on game day).
+- `<GO_SCOPE_DECISION>` — whether the GO decision will rely on the core run plus the appendix checks the
+  backlog's re-entry plan asks for, or on the core run plus a written waiver of some of those checks; see
+  [GO/NO-GO decision](#gono-go-decision). Decide this before the day so the right session length is booked.
 - Which sign-in provider(s) each participant uses (do not record account names).
 
 Use separate browser profiles for each person. Private/incognito windows are acceptable if they keep cookies for
@@ -261,12 +302,13 @@ it is not a defect today."
 
 **Built and switched on, but off per campaign until the DM opts in:**
 
-- Self-service stash withdrawals (each campaign starts with DM-approved **Request** only). GD-17 tests the opt-in.
-- Sign-in provider labels (each member opts in; hidden by default). GD-19 tests it.
+- Self-service stash withdrawals (each campaign starts with DM-approved **Request** only). CORE-09 tests the
+  opt-in.
+- Sign-in provider labels (each member opts in; hidden by default). CORE-10 tests it.
 
 **Expected wording quirks:** the server allows Healing Word / Mass Healing Word / Lay on Hands requests to wait up
 to 10 minutes for owners to respond; proposals expire after 24 hours. Natural session expiry cannot be observed in
-a 4-hour session and is covered by automated tests only.
+one session and is covered by automated tests only.
 
 ## Preflight: read-only checks before anyone is invited
 
@@ -432,7 +474,7 @@ Use synthetic data only. Do not upload real private notes, personal information,
   **no membership**.
 - **Aster** (Player A): can cast PHB or XPHB **Cure Wounds**, has at least two 1st-level spell slots, a class
   resource with limited uses (for example Second Wind or Channel Divinity), at least one ordinary inventory item,
-  and hit dice. A Warlock multiclass or second character is useful for pact-slot counters (GD-16) but optional.
+  and hit dice. A Warlock multiclass or second character is useful for pact-slot counters (CORE-08) but optional.
 - **Bryn** (Player B): enough maximum HP to show healing, a deliberately restrictive sharing profile.
 - One harmless campaign-only homebrew entry and one distinctive rule setting, with no personal information.
 
@@ -442,7 +484,8 @@ Campaign B, and Campaign A rules/homebrew must not leak into Campaign B or local
 **Targeting campaigns.** Cross-character healing works only in campaigns the operator has enrolled by exact ID:
 Cure Wounds through `HUB_PEER_SOURCE_COSTS_CAMPAIGN_IDS` (a campaign was enrolled for the R11e canary) and Healing
 Word / Mass Healing Word / Lay on Hands through `HUB_MULTI_TARGET_OPERATIONS_CAMPAIGN_IDS` (only `0c149cf8…`).
-Fresh Campaign A and B are **not** enrolled, so GD-09 and GD-20 must follow `<TARGETING_CAMPAIGN_DECISION>`.
+Fresh Campaign A and B are **not** enrolled, so CORE-04 and CORE-11 (and GD-09 and GD-20 in the appendix) must
+follow `<TARGETING_CAMPAIGN_DECISION>`.
 Enrolling a campaign is a separately approved operator release and never happens on game day. Campaign B must stay
 unenrolled either way.
 
@@ -463,13 +506,536 @@ URLs, `.env.hub` contents, database connection strings, full API responses, char
 Crop screenshots to the relevant control and review them before sharing. Shorten campaign or character IDs to a
 prefix such as `0c149cf8…`.
 
-## Scenario sequence
+## Core run: retest what failed and what was never tested
 
-Run the checks in order within each block. Do not skip ahead after a stop condition. Each scenario lists **who**
-does what, the **expected** result, what counts as **FAIL**, and what **evidence** to keep. Before block 1, every
-participant hard-reloads their Hub and Sheet tabs.
+**Why the core run is short.** Earlier physical runs already proved part of the Hub. At r10 the DM
+typed-effects check passed, and the R11e canary (2026-10-05) passed cross-character Cure Wounds and the core
+Campaign → Local → Return route. Repeating those checks spends players' time without telling you anything new.
+The core run spends that time where you can still learn something:
+
+1. **Findings that are still open physically, P1 first.** These are things a real person saw go wrong, whose fix
+   was deployed but never checked by real people (the physical retest was *waived*), or was checked only in part.
+2. **New capabilities nobody has used physically yet:** DM Counters, stash self-service withdrawals and sign-in
+   provider labels.
+
+Everything else lives in the [appendix](#appendix-optional-regression-scenarios) as optional regression
+scenarios. "Optional" means *optional for the core run*: before a private-launch **GO**, some of them are still
+needed unless the decision owner waives them; see [GO/NO-GO decision](#gono-go-decision).
+
+**How to read a core block.** Each block has a stable ID (`CORE-01` …) to use in the worksheet. It says what
+the block proves, which finding(s) a pass **closes** and a failure **reopens**, who takes part, the minimal steps,
+and what counts as **pass** and **fail**. Steps are condensed from the full scenario in the appendix, which is
+linked; when a step says "as in GD-NN step N", the appendix has the exact wording and expected screen text.
+Record **pass**, **fail**, **blocked** or **not run** per block. Never mark a block as passed if part of it was
+not run; record which part was not run instead.
+
+Run the blocks in order. Some depend on earlier ones: CORE-01 creates the characters, and CORE-06 needs the stash
+self-service opt-in still **Off**, so it comes before CORE-09.
+
+### Setup-as-smoke: sign-in, invitations and roles
+
+Signing in, creating the two campaigns, redeeming invites and seeing your role are things everyone does anyway
+while setting up. The r10 evidence for them was incomplete (GD-R10-01 and GD-R10-02), so record **one line each**
+while you set up, instead of spending scenario time on them. Before starting, every participant hard-reloads
+their Hub and Sheet tabs.
+
+| Line | Do during setup | Pass (record one line) | Full optional version |
+|---|---|---|---|
+| SETUP-1 sign-in | Each person signs in with their own account and refreshes once. | Each person sees only their own account and stays signed in after the refresh. | [GD-01](#gd-01--real-sign-in-and-separate-sessions) |
+| SETUP-2 invitations | DM creates Campaign A and B and invites Player A to both and Player B to A only; each player redeems only their own link; someone retries one consumed link once. | Each membership appears once; the consumed link is refused with a clear message; Player B sees no trace of Campaign B. | [GD-02](#gd-02--two-campaigns-and-invitations) |
+| SETUP-3 roles | Each player glances at Campaign A's page; the DM opens the same page. | Players see no **Apply an effect** form and no grant controls, and the rules section says "Your Dungeon Master manages campaign rules."; the DM sees the controls. | [GD-03](#gd-03--role-and-permission-boundaries) |
+
+A failure here is not a note: broken sign-in is P1, and Player B seeing Campaign B or another person's data is
+P0. [Stop and escalate](#stop-and-escalate).
+
+### CORE-01 — character entry and import
+
+**Proves:** the character entry routes and imports that failed at r10 (GD-R10-03, entry-path parity, a P1 stop)
+now work. **Closes or reopens:** GD-FIND-004 and GD-FIND-015. **Full scenario:**
+[GD-04](#gd-04--bringing-characters-in-and-multi-device-sync).
+
+**Who:** Player A (two devices), Player B.
+
+1. Player A uses **Create character in this campaign** in Campaign A to build Aster (GD-04 step 1).
+2. Player B creates Bryn locally, then uses **Bring an existing character** → **Add cloud copy** (GD-04 step 2).
+3. Under **Bring an existing character**, check the explicit local routes are offered and change no campaign
+   character (GD-04 step 3).
+4. Each player imports one previously exported character JSON that uses only official or site-served content,
+   ideally one that failed at r13 (GD-04 step 4).
+5. Open Aster on Player A's second device; change one safe field on device 1, save, watch device 2, refresh both
+   (GD-04 step 5). Keep Aster open on both devices for CORE-03.
+
+**Pass:** every character arrives exactly once; local originals are unchanged; official and site-served imports
+succeed; any refusal names the blocking content and points to **Campaign content**; device 2 shows the change.
+**Fail:** a duplicate; a changed local original; a refusal that names nothing, or a refusal of official or
+site-served content. A duplicate or a changed original is P1: stop.
+
+### CORE-02 — campaign and local isolation
+
+**Proves:** campaign rules, homebrew and characters stay inside their campaign, and the Local route returns to
+the right character. This is the area that failed at r10 (GD-R10-10, campaign/local isolation, a P1 stop), plus
+the campaign homebrew panel and the back/forward cache part of GD-FIND-014. **Closes or reopens:** GD-FIND-011;
+the back/forward-cache part of GD-FIND-014 (only if a cache restore was actually observed).
+**Full scenario:** [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation).
+
+**Who:** DM, Player A.
+
+1. DM opens **Campaign content** in Campaign A, checks it lists what is always available and the campaign's
+   active homebrew, uses **Add homebrew from my browser**, reviews the picker (source names and entity counts) and
+   publishes one harmless entry (GD-05 step 1).
+2. DM changes one distinctive rule in the **Campaign rules library** and activates it (GD-05 step 2).
+3. Player A confirms both are visible in Campaign A, then opens Campaign B and a local Character Sheet; neither
+   shows them (GD-05 step 3).
+4. From Aster in Campaign A, use the visible Local-mode route; refresh the local page; open it in a new tab; use
+   the visible return action; then browser **Back** and **Forward** once each (GD-05 step 4).
+5. **Back/forward cache (BFCache) observation.** Browsers can restore a page from memory on Back/Forward instead
+   of reloading it; that restore path is what has never been observed. On a desktop Chrome or Edge, with the
+   local page from step 4 open, open DevTools → **Application** → **Back/forward cache** and use
+   **Test back/forward cache**; it reports whether the page was restored from the cache. Record "restored from
+   cache: yes / no / could not tell".
+6. Switch between A, B and local mode a few times (GD-05 step 5).
+
+**Pass:** Campaign A content and rules appear only in A; the label and character selector always say Local or
+Campaign correctly; the return action reopens the same character at the same revision; no "editing" indicator
+appears from viewing alone; local edits never change the campaign character. GD-FIND-011 closes on a pass of
+steps 1–3. The BFCache part of GD-FIND-014 closes only if step 5 records "yes" and steps 4–6 pass; otherwise
+record it as **not observed**, not as passed.
+**Fail:** anything leaking across campaigns or into local mode (P0 if it is private data, otherwise P1); the
+return action opening a different character or an older revision (P1: stop).
+
+### CORE-03 — fresh-tab lease and offline two-device convergence
+
+**Proves:** the two GD-FIND-014 parts that have never been proven physically. A **lease** is the "one device edits
+at a time" lock; merely viewing a character must never take it. **Convergence** means two devices end up showing
+the same server state. **Closes or reopens:** GD-FIND-014 (together with CORE-02's back/forward-cache part).
+**Full scenarios:** [GD-11](#gd-11--simultaneous-editing-and-stale-writer-protection) step 4 and
+[GD-12](#gd-12--reconnect-and-network-loss) step 5.
+
+**Who:** Player A with Aster open on both devices from CORE-01.
+
+1. **Fresh tab takes no lease.** Player A edits and saves one safe field on device 2, so device 2 is the editor.
+   On device 1, open Aster in a **fresh** tab and touch nothing. **Within one minute**, change and save another
+   safe field on device 2. (The R11e attempt looked more than 51 hours later, which proves nothing; the timing is
+   the point.)
+2. **Offline two-device.** Take device 2 offline at the operating-system level (airplane mode or Wi-Fi off; not a
+   browser developer setting) with Aster open, and make no edit there. On device 1, change and save one safe
+   field. Reconnect device 2 and wait for the live indicator. Refresh both devices.
+
+**Pass (step 1):** device 2's save succeeds without any takeover or "another device" message; the fresh tab shows
+no editing indicator. **Pass (step 2):** while offline, device 2 shows it is offline/stale and read-only; after
+reconnecting it shows device 1's value without overwriting it and without duplicates; both devices agree after
+refresh.
+**Fail:** the fresh tab takes the lease or fences device 2; device 2 reports an offline save as saved, overwrites
+newer data, or still disagrees after refresh. Any divergence is P1: stop.
+
+### CORE-04 — Healing Word, Mass Healing Word and Lay on Hands
+
+**Proves:** multi-target healing actually heals (the original report was that it healed nothing). **Closes or
+reopens:** GD-FIND-016. **Full scenario:**
+[GD-20](#gd-20--healing-word-mass-healing-word-and-lay-on-hands-gd-find-016).
+
+Run **only in the campaign enrolled for multi-target operations (`0c149cf8…`)**, per
+`<TARGETING_CAMPAIGN_DECISION>`; otherwise record **blocked (out of scope)** and leave GD-FIND-016 open.
+
+1. **Healing Word** on one other character; owner approves (GD-20 step 1).
+2. **Mass Healing Word** on two recipients; only one approves; the caster applies to the approved recipient
+   (GD-20 step 2).
+3. **Lay on Hands** from a Paladin's favourites **Use** on another character; reload afterwards (GD-20 step 3).
+
+**Pass:** each approved recipient's HP rises exactly once; exactly one slot is spent per cast, and none before
+apply; the silent recipient's part expires; the Lay on Hands pool drops only when the heal applies and stays
+dropped after reload. **Fail:** no HP after apply; a slot or pool spent without healing; double healing (P1).
+
+### CORE-05 — sharing controls and shared profile
+
+**Proves:** the sharing controls are understandable and the shared-profile view no longer collapses on its own.
+**Closes or reopens:** GD-FIND-005 (step 1) and GD-FIND-003 (step 3). **Full scenario:**
+[GD-06](#gd-06--dm-visibility-and-player-privacy).
+
+**Who:** Player B sets sharing; DM and Player A observe.
+
+1. Player B uses **Basic sharing** (restrictive preset), then **Advanced field overrides** (replace one field,
+   hide another); closes and reopens the disclosures with the keyboard; checks **Saved player preview** changes
+   only after **Save sharing settings** succeeds (GD-06 step 1).
+2. DM opens Bryn (GD-06 step 2).
+3. Player A expands Bryn's **View shared profile**; while it is open, Player B makes an ordinary roll (GD-06
+   step 3).
+
+**Pass:** draft values and open state survive close/reopen; the saved preview changes only after Save; Player A's
+open profile stays open and focused through the refresh; Player A sees only the shared, read-only projection.
+**Fail:** the disclosure collapses on an ordinary refresh; the preview changes before Save. Any hidden value
+visible to Player A is a privacy leak (P0): stop.
+
+### CORE-06 — transfers and the losing stash request
+
+**Proves:** the three transfer fixes. **Closes or reopens:** GD-FIND-006 (step 2), GD-FIND-007 (step 4) and
+GD-FIND-009 (step 5). **Full scenario:** [GD-08](#gd-08--shared-inventory-and-transfers). Campaign A's stash
+self-service opt-in must still be **Off** (the default).
+
+**Who:** Player A, Player B, DM.
+
+1. Record Aster's and the **Party Stash**'s item and coin counts (numbers only).
+2. Player A uses **Share** on an item: focus moves to Quantity and the page says nothing has moved yet; Cancel
+   returns focus to Share. Then share one item and a few coins; DM approves (GD-08 steps 2–3).
+3. Count again: everything moved exactly once.
+4. Player A offers an item to Bryn; Player B accepts it **on Bryn's Sheet** from the notice near the sheet header,
+   and rejects a second offer the same way (GD-08 step 5).
+5. Two requests together exceed one stash stack; the DM approves one. The losing request is cancelled
+   automatically as no longer available; the losing player's Sheet says so and the DM inbox clears without a
+   manual decline (GD-08 step 6).
+
+**Pass:** each step behaves as described and every item and coin is conserved exactly. **Fail:** focus not moved
+or nothing announced (P2); the recipient has to visit the Hub (P2); the losing request stays pending (P2); any
+lost or duplicated item or coin (P1: stop).
+
+### CORE-07 — Roll History
+
+**Proves:** roll audiences are respected and Roll History follows the character across devices. **Closes or
+reopens:** GD-FIND-013. **Full scenario:** [GD-10](#gd-10--roll-history-and-visibility).
+
+1. Player A sets Roll History to **Everyone in the campaign** and rolls; Player B sets **Only me and DMs** and
+   rolls; everyone checks recent activity and refreshes once (GD-10 steps 1–3).
+2. Player A opens Aster on the second device and compares Roll History (GD-10 step 4).
+
+**Pass:** everyone sees Player A's roll; only Player B and the DM see Player B's; Roll History matches on both
+devices and after reload, without duplicates and without taking the edit lease. **Fail:** Player A sees Player
+B's private roll (privacy, P0: stop); duplicates; internal IDs or raw data on screen.
+
+### CORE-08 — DM Counters
+
+**Proves:** the r19 Counters UI, enabled 2026-12-05 and never used physically. **Closes or reopens:** the
+counter-pack part of GD-FIND-010 (the rest of GD-FIND-010 is not built yet). **Full scenario, with the exact
+screen text for every row:** [GD-16](#gd-16--dm-counters-gd-find-010-counter-pack).
+
+**Who:** DM applies; Player A keeps Aster's Sheet open; Player B watches Bryn's Sheet.
+
+1. Player A notes Aster's temporary HP, inspiration, exhaustion, one limited-use resource, hit dice and death
+   saves (numbers only).
+2. DM applies rows **C1–C10** from the GD-16 table in order (C6–C7 need a Warlock; otherwise record them as not
+   run). For each, compare the DM status message, the owner's Sheet notice and the new value with the table.
+3. GD-16 additional checks 1–4: unsaved-edit rebase (once, with C1), validation of an out-of-range value, players
+   have no **Apply an effect** form, and Player B gets no notice about Aster.
+
+**Pass:** each counter changes exactly the named value, exactly once, within seconds, with the matching notice;
+refusals change nothing; spending hit dice never heals. **Fail:** a wrong or doubled change (P1 if it is a
+spendable resource); a player can use Counters (P0/P1); the unsaved edit is lost (P1); Player B receives Aster's
+notice (privacy, P0/P1).
+
+### CORE-09 — party stash self-service withdrawals
+
+**Proves:** the DM opt-in for self-service stash withdrawals, switched on for the Hub on 2026-12-04 and never used
+physically. It also exercises the **Campaign rules library**'s main path (change a rule, review, activate, live
+update). **Closes or reopens:** GD-FIND-008. **Full scenario:**
+[GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008).
+
+Run GD-17 steps 1–9 as written: **Request** only while Off; DM opts in through the rules library; **Withdraw**
+appears live; withdraw 2 of a stack; check the activity entry; **Request** still works; the two contention cases;
+currency; DM opts out and **Withdraw** disappears live.
+
+**Pass:** exact conservation; withdrawals only while opted in; requests unchanged; the activity entry never names
+the destination character. **Fail:** any lost or duplicated item or coin (P1: stop); **Withdraw** available while
+opted out or to someone else's character (P1); the destination character revealed to peers (privacy).
+
+### CORE-10 — sign-in provider labels
+
+**Proves:** the per-campaign opt-in that lets DMs see which sign-in providers a member uses, deployed in r18 and
+never used physically. **Closes or reopens:** GD-FIND-002. **Full scenario:**
+[GD-19](#gd-19--sign-in-provider-labels-gd-find-002).
+
+Run GD-19 steps 1–5 as written: Player A opts in for Campaign A; the DM sees provider names only; Player B sees
+nothing; Campaign B shows nothing; Player A opts out and the DM's view clears.
+
+**Pass:** provider names only, visible only to the DM/co-DM, only in the opted-in campaign, and withdrawable.
+**Fail:** any handle, email, identifier or label visible to a player or in another campaign (privacy, P0/P1: stop).
+
+### CORE-11 — Cure Wounds proposal expiry (optional)
+
+**Proves:** the only Cure Wounds behaviour the R11e canary did not test physically: an unanswered proposal expires
+after 24 hours without spending anything. **Closes or reopens:** the expiry residual of GD-FIND-012. **Full
+scenario:** [GD-09](#gd-09--cross-character-cure-wounds).
+
+Run it only if it is cheap: in a campaign enrolled for peer source costs (`<TARGETING_CAMPAIGN_DECISION>`), at
+the end of the core run Player A proposes Cure Wounds on Bryn, notes Aster's slots and Bryn's HP, and nobody
+answers. **At least 24 hours later**, Player A and Player B open their Sheets.
+
+**Pass:** the proposal shows as expired or is gone; no slot was spent; Bryn's HP did not change. **Fail:** a slot
+spent or HP changed. If nobody can look 24 hours later, record **not run**; expiry then stays covered by
+automated tests only, as before.
+
+## Game-day finding retest matrix
+
+The [backlog](../game-day-backlog.md#prioritized-findings) holds 16 numbered findings (GD-FIND-001 to 016) and
+two unnumbered review rows. (The "twenty findings" sometimes quoted are the private numbering of the earlier
+2026-09-13 session, which the backlog treats as historical.) Status below reflects the backlog and
+[implementation status](../implementation-status.md#current-deployment--r19-2026-12-04) as of 2026-12-07.
+
+The **Core block** column says where this run retests the finding. "Appendix only" means the core run does not
+retest it; the **Full scenario** column links the optional appendix scenario. A core pass closes the finding's
+physical retest; a core failure reopens it (or keeps it open) with the new evidence.
+
+| Finding | Status | Core block | Full scenario (appendix) | Expected result (summary) |
+|---|---|---|---|---|
+| GD-FIND-001 off-machine backup freshness | resolved at r11f; recheck every operation | preflight, not a block | [Preflight §2](#2-off-machine-backup-copy) | newest host and off-machine archives match and are < 30 h old |
+| GD-FIND-002 provider labels | deployed r18; opt-in, default off; physical acceptance pending | [CORE-10](#core-10--sign-in-provider-labels) | [GD-19](#gd-19--sign-in-provider-labels-gd-find-002) | provider names only, DM/co-DM only, withdrawable |
+| GD-FIND-003 shared-profile disclosure closing | deployed r11f; physical recheck waived | [CORE-05](#core-05--sharing-controls-and-shared-profile) step 3 | [GD-06](#gd-06--dm-visibility-and-player-privacy) step 3 | stays open and focused on refresh |
+| GD-FIND-004 character entry routes | deployed r11f + r13 (B2); physical retest open | [CORE-01](#core-01--character-entry-and-import) | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync) | Create in campaign + Bring an existing character work |
+| GD-FIND-005 sharing controls | deployed r11f; physical retest waived | [CORE-05](#core-05--sharing-controls-and-shared-profile) step 1 | [GD-06](#gd-06--dm-visibility-and-player-privacy) step 1 | Basic / Advanced / Saved preview behave |
+| GD-FIND-006 Share focus | deployed r11f; physical recheck waived | [CORE-06](#core-06--transfers-and-the-losing-stash-request) step 2 | [GD-08](#gd-08--shared-inventory-and-transfers) step 2 | focus moves to Quantity; "nothing moved" announced |
+| GD-FIND-007 recipient notice on Sheet | deployed r11f; physical recheck waived | [CORE-06](#core-06--transfers-and-the-losing-stash-request) step 4 | [GD-08](#gd-08--shared-inventory-and-transfers) step 5 | inline Accept/Reject on the Sheet |
+| GD-FIND-008 self-service withdrawals | deployed; switch on 2026-12-04; per-campaign opt-in; physical pending | [CORE-09](#core-09--party-stash-self-service-withdrawals) | [GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008) | opt-in/out, exact conservation, minimal activity |
+| GD-FIND-009 losing stash request | deployed r11f; physical recheck waived | [CORE-06](#core-06--transfers-and-the-losing-stash-request) step 5, [CORE-09](#core-09--party-stash-self-service-withdrawals) | [GD-08](#gd-08--shared-inventory-and-transfers) step 6, [GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008) step 7 | loser auto-cancelled, DM inbox clears |
+| GD-FIND-010 typed DM actions | partial: disease markers (r18) and counters (r19, enabled 2026-12-05) deployed; rest not built | [CORE-08](#core-08--dm-counters) (counter pack only) | [GD-16](#gd-16--dm-counters-gd-find-010-counter-pack) | each counter applies exactly once with notice |
+| GD-FIND-011 campaign homebrew management | deployed r13 (A1); physical retest open | [CORE-02](#core-02--campaign-and-local-isolation) steps 1–3 | [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation) step 1 | Campaign content panel and picker are clear |
+| GD-FIND-012 Cure Wounds selector | physically passed at the R11e canary (2026-10-05) except natural expiry | [CORE-11](#core-11--cure-wounds-proposal-expiry-optional) (expiry only, optional) | [GD-09](#gd-09--cross-character-cure-wounds) (enrolled campaign only) | an unanswered proposal expires without spending anything |
+| GD-FIND-013 Roll History | deployed r11f; physical recheck waived | [CORE-07](#core-07--roll-history) | [GD-10](#gd-10--roll-history-and-visibility) | audiences respected; cross-device, no lease |
+| GD-FIND-014 context divergence (P1) | core route passed at R11e; BFCache, fresh-tab no-lease and offline two-device unproven | [CORE-02](#core-02--campaign-and-local-isolation) steps 4–6, [CORE-03](#core-03--fresh-tab-lease-and-offline-two-device-convergence) | [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation) step 4, [GD-11](#gd-11--simultaneous-editing-and-stale-writer-protection) step 4, [GD-12](#gd-12--reconnect-and-network-loss) step 5 | no divergence; fresh tab takes no lease; BFCache restore observed |
+| GD-FIND-015 import refusals | fix deployed r13; physical re-run pending | [CORE-01](#core-01--character-entry-and-import) step 4 | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync) step 4 | official/site content accepted; refusals name the cause |
+| GD-FIND-016 HW/MHW/LoH heal nothing | fix deployed r14b (carried to r19); physical retest open | [CORE-04](#core-04--healing-word-mass-healing-word-and-lay-on-hands) (enrolled campaign only) | [GD-20](#gd-20--healing-word-mass-healing-word-and-lay-on-hands-gd-find-016) | HP applies, including MHW with one silent owner |
+| Rules activation replay before role check | fixed r15; review finding, automated proof | not physically retested | — | — |
+| Restore-drill Playwright latency races | open; operations-only | out of scope for game day | — | — |
+
+GD-FIND-012 note: the backlog's GD-FIND-012 row still says PHB reject and cancel "were not repeated physically",
+while the R11e canary record used for this runbook says PHB and XPHB propose, reject, cancel and approve all
+passed. Reconcile the two against the facilitator's private report before the GO decision; if PHB reject/cancel
+turns out not to have been run, GD-09 steps 4–5 in the appendix cover it.
+
+### How the r10 checks map to this runbook
+
+The r10 physical rerun (2026-09-21 in the facilitator's private report; the final NO-GO is recorded on
+2026-09-28) used **its own numbering**, `GD-R10-01` to `GD-R10-12`. Those numbers are **not** this runbook's
+`GD-01` to `GD-20`: for example GD-R10-03 is character entry, which is GD-04 here, and GD-R10-10 is
+campaign/local isolation, which is GD-05 and GD-13 here. (An earlier version of this runbook assumed the numbers
+matched; they do not.) The table matches them by subject. The backlog's
+[re-entry plan](../game-day-backlog.md#release-and-re-entry-plan) item 5 refers to the r10 numbers.
+
+| r10 check | r10 result | Same subject in this runbook | Covered in this run by |
+|---|---|---|---|
+| GD-R10-01 existing-account provider access | evidence incomplete | [GD-01](#gd-01--real-sign-in-and-separate-sessions) (GD-19 provider labels is related but newer) | SETUP-1 (one line); full GD-01 optional |
+| GD-R10-02 existing campaign/role baseline | evidence incomplete | [GD-02](#gd-02--two-campaigns-and-invitations), [GD-03](#gd-03--role-and-permission-boundaries) | SETUP-2 and SETUP-3 (one line each); full GD-02/03 optional |
+| GD-R10-03 character entry-path parity | **FAIL**, P1 convergence stop | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync) | [CORE-01](#core-01--character-entry-and-import) |
+| GD-R10-04 realtime/privacy | evidence incomplete | [GD-06](#gd-06--dm-visibility-and-player-privacy), [GD-13](#gd-13--campaign-isolation) | CORE-05 (GD-06 steps 1–3) and the privacy observation; GD-06 step 4 and GD-13 optional |
+| GD-R10-05 DM typed effects | **PASS** | no direct equivalent; nearest are [GD-16](#gd-16--dm-counters-gd-find-010-counter-pack) additional check 1 and [GD-07](#gd-07--xp-and-item-awards) step 3 | not repeated (CORE-08 repeats the unsaved-edit check once, for Counters only) |
+| GD-R10-06 player targeting | **FAIL**, then fixed; R11e canary **PASS** on 2026-10-05 except expiry | [GD-09](#gd-09--cross-character-cure-wounds) | [CORE-11](#core-11--cure-wounds-proposal-expiry-optional) (expiry only, optional) |
+| GD-R10-07 inventory and awards | evidence incomplete | [GD-07](#gd-07--xp-and-item-awards), [GD-08](#gd-08--shared-inventory-and-transfers) | CORE-06 (GD-08 steps 1–3, 5, 6); GD-07 and GD-08 steps 4, 7–9 optional |
+| GD-R10-08 concurrent editing/leases | not reported | [GD-11](#gd-11--simultaneous-editing-and-stale-writer-protection) | CORE-03 (GD-11 step 4 only); GD-11 steps 1–3 optional |
+| GD-R10-09 reconnect/offline/service worker | not reported | [GD-12](#gd-12--reconnect-and-network-loss) (no direct equivalent for the service-worker part) | CORE-03 (GD-12 step 5 only); GD-12 steps 1–4 optional |
+| GD-R10-10 campaign/local isolation | **FAIL**, P1 convergence stop | [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation) steps 3–5, [GD-13](#gd-13--campaign-isolation) | [CORE-02](#core-02--campaign-and-local-isolation); GD-13 optional |
+| GD-R10-11 lifecycle/session | not reported | [GD-14](#gd-14--logout-revocation-and-expiry) | appendix only |
+| GD-R10-12 responsive/accessibility | evidence incomplete | [GD-15](#gd-15--mobile-and-desktop-usability) | appendix only (note awkward screens during the core run anyway) |
+
+## Operator observation during the run
+
+Between blocks, repeat the read-only preflight commands from
+[step 1](#1-host-health-on-the-oracle-host) and record aggregates only:
+
+- readiness and the Hub containers' state and restart counts (`docker compose … ps`);
+- the latest monitor journal line (`Campaign Hub host checks passed.` or the failure reason);
+- backup age (`ls -lh .hub-backups/ | tail`);
+- anything participants report as slow or stuck, with the UTC time.
+
+Ask the room one question at each check and tick it in the worksheet:
+
+- [ ] Privacy/isolation: no participant has seen another person's account details, a field someone hid, another
+      campaign's name or members, or another campaign's rules or homebrew. Any "yes" is P0-class:
+      [stop and escalate](#stop-and-escalate).
+
+Do not tail participant payloads, dump rows, or open `.env.hub`. Use correlation IDs from on-screen errors first.
+
+## Defect severity and triage
+
+| Severity | Meaning | Required action |
+|---|---|---|
+| **P0** | tenant/private-field leak, account takeover, secret exposure, destructive data corruption, or Hub-wide outage | stop immediately; preserve evidence; [incident response](incident.md); NO-GO |
+| **P1** | lost/duplicated asset, unauthorized change, unrecoverable character/campaign state, broken sign-in for a participant, or failed recovery invariant | stop the affected scenario; NO-GO until fixed and re-run |
+| **P2** | a major workflow fails but data and security are safe and a clear workaround exists | record; decide explicitly whether unaffected checks continue; default NO-GO for private launch |
+| **P3** | cosmetic, wording, minor layout or low-impact usability | record with screenshot; continue if it cannot hide something worse |
+
+Each defect needs: release, check ID, role/device/browser, short steps, expected vs actual, how often it
+happens, user impact, correlation ID if any, and cropped media. Never attach tokens or private data.
+
+## Evidence worksheet template
+
+Copy this into your private worksheet at `<EVIDENCE_LOCATION>`. Do not commit the filled copy.
+
+```text
+GAME DAY — V1-G2 focused retest (core run + optional appendix)
+Date (UTC):              <DATE>
+Decision owner:          <DECISION_OWNER>
+Operator / Recorder:     <OPERATOR> / <RECORDER>
+DM / Player A / Player B:<DM> / <PLAYER_A> / <PLAYER_B>
+Devices + browsers:      DM <DEVICE_DM>; A <DEVICE_A1>, <DEVICE_A2>; B <DEVICE_B1>, <DEVICE_B2>
+Campaigns:               A <CAMPAIGN_A_NAME> (id prefix ____…), B <CAMPAIGN_B_NAME> (id prefix ____…)
+Targeting decision:      <TARGETING_CAMPAIGN_DECISION>
+GO scope decision:       <GO_SCOPE_DECISION>   (appendix checks run, or waiver naming the skipped checks)
+
+PREFLIGHT (time UTC ____)
+  Release tag / commit:          ______________ / ________   (expected r19 / fcad68d86…)
+  /api/meta protocol:            ____ (expected 7)
+  Capabilities as expected:      yes / no  (note differences)
+  systemctl --failed:            ____
+  Timers last/next OK:           yes / no
+  Monitor journal last result:   ____  at ____
+  Newest host backup:            name ____ size ____ age ____ h
+  Off-machine newest matches:    yes / no
+  Restore drill credit valid:    yes / no (due by 2027-01-08)
+  Fallback C bound:              yes / no / unknown
+  Hub containers + restarts:     db __ static __ bff __ edge __
+  /api/ready:                    ok / fail
+  Go to invitations?             yes / no (reason)
+
+SETUP-AS-SMOKE (one line each)
+  SETUP-1 sign-in:      pass / fail   ____
+  SETUP-2 invitations:  pass / fail   ____
+  SETUP-3 roles:        pass / fail   ____
+
+CORE CHECKS
+| Check   | Start–end UTC | Who / device / browser | Result (pass/fail/blocked/not run) | Actual (one line) | Defect ID |
+|---------|---------------|------------------------|-------------------------------------|-------------------|-----------|
+| CORE-01 |               |                        |                                     |                   |           |
+| ...     |               |                        |                                     |                   |           |
+| CORE-02 step 5 BFCache restored from cache: yes / no / could not tell                                       |
+| CORE-08 C1..C10 (one row each)                                                                              |
+| CORE-11 (record the 24 h follow-up time, or not run)                                                        |
+
+APPENDIX CHECKS (only if run; one row per GD-NN or step)
+| Check | Start–end UTC | Who / device / browser | Result (pass/fail/blocked/not run) | Actual (one line) | Defect ID |
+|-------|---------------|------------------------|-------------------------------------|-------------------|-----------|
+| GD-NN |               |                        |                                     |                   |           |
+
+PRIVACY/ISOLATION OBSERVATION (each operator check)
+| Time UTC | Anyone saw someone else's data or another campaign's content? (no / yes → P0 stop) |
+
+FINDING RETESTS (copy rows from the retest matrix)
+| Finding | Result | Notes |
+
+DEFECTS
+| Defect ID (GD-FIND-0NN) | Severity | Check | Device/browser | Expected | Actual | Repro (x/y) | Media ref |
+
+OPERATOR OBSERVATIONS
+| Time UTC | Ready | Containers/restarts | Monitor | Backup age | Notes |
+
+PARTICIPANT FEEDBACK (no personal data)
+- DM:
+- Player A:
+- Player B:
+
+POST-RUN CHECKS (time UTC ____) — same fields as preflight
+
+DECISION
+  Verdict: GO / NO-GO      Decided by: <DECISION_OWNER>     At (UTC): ____
+  Reason:
+  Open P0/P1: ____         Accepted P2 workarounds (owner): ____
+```
+
+## GO/NO-GO decision
+
+From the [roadmap V1-G2 acceptance](../roadmap.md#v1-g2--physical-one-dmtwo-player-game-day-no-go-remediation-active)
+and the [staging plan acceptance](../staging-plan.md#acceptance). Record exactly one decision owner and one UTC
+decision time.
+
+**What the core run decides by itself.** Each core block closes or reopens the findings it names (see the
+[retest matrix](#game-day-finding-retest-matrix)): a pass closes that finding's physical retest; a failure
+reopens it, or keeps it open, with the new evidence. Record this in the backlog either way (see
+[Feeding findings back](#feeding-findings-back-into-the-backlog)). This needs no GO decision.
+
+**What a private-launch GO also needs.** The backlog's
+[re-entry plan](../game-day-backlog.md#release-and-re-entry-plan) item 5 says: "Before a future private-launch
+decision, on the actual release and devices, rerun GD-R10-03/06/10 plus incomplete GD-R10-01/02/04/07/08/09/11/12
+checks, including roles/devices/browsers, privacy, inventory contention, offline convergence, and the previously
+reported P2 findings. Record each result or explicit skip and refresh operational preflight. Only the decision
+owner can replace the final NO-GO with a new GO." The core run covers GD-R10-03 and GD-R10-10 fully (CORE-01,
+CORE-02), and GD-R10-06 was covered by the R11e canary apart from expiry (CORE-11). It covers the incomplete or
+unreported r10 checks only in part (see [how the r10 checks map](#how-the-r10-checks-map-to-this-runbook)). So a
+GO needs **either** those appendix checks run **or** the decision owner's recorded waiver,
+`<GO_SCOPE_DECISION>`, naming each skipped check. This runbook does not change that rule.
+
+**GO requires every box:**
+
+- [ ] Preflight was green before invitations, and post-run checks are green.
+- [ ] Every SETUP line and every CORE block is **pass**, or has an explicit, accepted disposition (for example
+      CORE-04 blocked by the targeting decision, or CORE-11 not run, with the decision owner accepting that
+      residual).
+- [ ] The re-entry plan item 5 checks are covered: **either** the appendix scenarios for the incomplete or
+      unreported r10 checks were run and passed (full GD-01 to GD-03, GD-06 step 4, GD-07, the rest of GD-08,
+      GD-11 steps 1–3, GD-12 steps 1–4, GD-13, GD-14 and GD-15; the r10 service-worker check has no direct
+      scenario here), **or** the decision owner recorded `<GO_SCOPE_DECISION>` waiving the named skips.
+- [ ] No unresolved P0 or P1.
+- [ ] No tenant or private-field leak, including in the privacy/isolation observation.
+- [ ] No lost or duplicated item, currency, XP, spell slot, hit die or HP.
+- [ ] No unexplained stale state; multi-device edits, reconnect, sign-out and revocation recovered visibly (the
+      sign-out and revocation part needs GD-14 or the waiver).
+- [ ] Campaign rules, homebrew and active context stayed isolated.
+- [ ] DM and player tasks (including Counters and stash withdrawals) were understandable without developer help or
+      database edits.
+- [ ] The release stayed healthy with unchanged identity through disconnect/reconnect, and at least one operator
+      recovery has been rehearsed (the credited restore drill counts; record which).
+- [ ] RPO ≤ 24 h and RTO ≤ 4 h remain demonstrated by the latest credited drill.
+- [ ] Logs and metrics identified any induced failure without secrets or content.
+- [ ] Every operator action followed a repository runbook.
+- [ ] Documentation gaps found today are resolved (or the decision is NO-GO until they are).
+- [ ] Participant feedback, defects, metrics, backup age and outbox/database health are recorded.
+- [ ] Each P2 is either fixed or explicitly accepted with a named owner and workaround.
+
+Otherwise the verdict is **NO-GO**. GO authorizes only the existing private, invite-only cohort and observation
+period. It does not authorize public registration, wider rollout, more BFF replicas, or enabling any other feature.
+
+## Feeding findings back into the backlog
+
+After the session, the maintainer updates [the game-day backlog](../game-day-backlog.md):
+
+1. Give each **new** defect the next ID in sequence. The highest existing ID is `GD-FIND-016`, so new findings
+   start at **`GD-FIND-017`**. Never reuse or renumber IDs.
+2. Add one sanitized row per finding to [Prioritized findings](../game-day-backlog.md#prioritized-findings):
+   priority, finding ID, observation (no campaign data, account identifiers or character bodies), and next
+   acceptance evidence.
+3. For each retested finding, append the dated physical result and the CORE block or GD scenario that produced
+   it to its existing row ("physical retest PASS on `<DATE>`" or the failure and new evidence). Do not delete the
+   earlier history.
+4. Record the verdict and date in the backlog's current boundary, the
+   [roadmap V1-G2 section](../roadmap.md#v1-g2--physical-one-dmtwo-player-game-day-no-go-remediation-active) and
+   [implementation status](../implementation-status.md), keeping earlier dated entries intact.
+5. Keep the filled worksheet and media in `<EVIDENCE_LOCATION>`; the repository only links to "the facilitator's
+   private report".
+
+## Cleanup
+
+After evidence is captured and cleanup is explicitly approved:
+
+1. Revoke unused invites.
+2. Sign out all game-day browser sessions and revoke forgotten secondary sessions.
+3. DM turns any campaign opt-ins back to their intended state (stash withdrawals, peer targeting).
+4. Archive the synthetic campaigns, or keep them only if a defect reproduction needs them.
+5. Remove local synthetic character copies and downloaded exports from participant devices.
+6. Confirm personal homebrew and local-only characters were not changed.
+7. Re-run the read-only [preflight host checks](#1-host-health-on-the-oracle-host) and record them.
+8. Store the worksheet and media in `<EVIDENCE_LOCATION>`.
+
+Do not delete backups, operational rows, release evidence, or database rows as cleanup.
+
+## Appendix: optional regression scenarios
+
+**Everything in this appendix is optional for the core run.** These are the full scenarios GD-01 to GD-20 from
+the 2026-12-07 version of this runbook, kept word for word apart from short status notes and one added sentence
+in GD-16's first additional check, so that existing links and worksheets still work. The [core run](#core-run-retest-what-failed-and-what-was-never-tested) points into
+them for detail; run a whole scenario here only when:
+
+- the decision owner wants broader regression coverage, or
+- the [GO/NO-GO scope](#gono-go-decision) needs it: the backlog's re-entry plan asks for the incomplete and
+  unreported r10 checks before a private-launch GO, unless the decision owner records a waiver
+  (`<GO_SCOPE_DECISION>`). The [r10 mapping](#how-the-r10-checks-map-to-this-runbook) shows which scenarios those
+  are.
+
+If you run them, a sensible order is a second session of about two hours: GD-01 to GD-03 (full versions of the
+setup smoke), GD-06 step 4 and GD-13 (privacy and isolation), GD-07 and the rest of GD-08 (economy), GD-11
+steps 1–3 and GD-12 steps 1–4 (editing and reconnect), GD-14 (sign-out and revocation), with GD-15 observed
+throughout. Within a scenario, run the steps in order and do not skip ahead after a stop condition. Each scenario
+lists **who** does what, the **expected** result, what counts as **FAIL**, and what **evidence** to keep. Before
+starting, every participant hard-reloads their Hub and Sheet tabs.
 
 ### GD-01 — real sign-in and separate sessions
+
+> **This run:** a one-line version is part of [setup-as-smoke](#setup-as-smoke-sign-in-invitations-and-roles)
+> (SETUP-1). The full scenario is optional; it is the fuller rerun of GD-R10-01.
 
 **Who:** DM, Player A, Player B, each on their own device/profile.
 
@@ -483,6 +1049,9 @@ sees no spike of sign-in errors.
 **Evidence:** pass/fail per person, device/browser, sign-in provider type (not the account name).
 
 ### GD-02 — two campaigns and invitations
+
+> **This run:** a one-line version is part of [setup-as-smoke](#setup-as-smoke-sign-in-invitations-and-roles)
+> (SETUP-2). Step 4's revoked-invite check is optional; the full scenario is the fuller rerun of GD-R10-02.
 
 **Who:** DM creates; Player A and Player B redeem.
 
@@ -498,6 +1067,10 @@ open or infer Campaign B.
 
 ### GD-03 — role and permission boundaries
 
+> **This run:** a one-line version is part of [setup-as-smoke](#setup-as-smoke-sign-in-invitations-and-roles)
+> (SETUP-3). Step 2 (actively trying a DM-only action) is optional; the full scenario is the fuller rerun of
+> GD-R10-02.
+
 **Who:** Player A and Player B try; DM confirms.
 
 1. Each player opens Campaign A and looks for DM-only controls (the **Apply an effect** form under
@@ -512,6 +1085,8 @@ revealing hidden data; the DM's controls work.
 **Evidence:** screenshot of the player's campaign page and the DM's, cropped to the controls.
 
 ### GD-04 — bringing characters in and multi-device sync
+
+> **This run:** steps 1–5 are run as [CORE-01](#core-01--character-entry-and-import).
 
 Retests GD-FIND-004 and GD-FIND-015.
 
@@ -538,6 +1113,9 @@ content that is official or site-served.
 
 ### GD-05 — campaign rules, homebrew and local-mode isolation
 
+> **This run:** steps 1–5 are run as [CORE-02](#core-02--campaign-and-local-isolation), with an added
+> back/forward-cache observation.
+
 Retests GD-FIND-011 and part of GD-FIND-014.
 
 **Who:** DM, Player A.
@@ -562,6 +1140,9 @@ the page from its back/forward cache (if you can tell) and whether any "editing"
 
 ### GD-06 — DM visibility and player privacy
 
+> **This run:** steps 1–3 are run as [CORE-05](#core-05--sharing-controls-and-shared-profile). Step 4 is optional
+> (part of the GD-R10-04 privacy rerun).
+
 Retests GD-FIND-003 and GD-FIND-005.
 
 **Who:** Player B sets sharing; DM and Player A observe.
@@ -584,6 +1165,9 @@ preview changing before Save.
 
 ### GD-07 — XP and item awards
 
+> **This run:** optional (part of the GD-R10-07 inventory and awards rerun). The "unrelated unsaved change
+> survives" pattern of step 3 already passed physically for DM effects at r10 (GD-R10-05).
+
 **Who:** DM grants; Player A and Player B observe.
 
 1. DM grants a small XP amount to Aster.
@@ -597,6 +1181,9 @@ activity is readable.
 **Evidence:** before/after counts (numbers only).
 
 ### GD-08 — shared inventory and transfers
+
+> **This run:** steps 1–3, 5 and 6 are run as [CORE-06](#core-06--transfers-and-the-losing-stash-request). Steps
+> 4 and 7–9 are optional (part of the GD-R10-07 rerun).
 
 Retests GD-FIND-006, GD-FIND-007 and GD-FIND-009. Campaign A's stash self-service opt-in must be **Off** for this
 scenario (the default).
@@ -631,6 +1218,12 @@ request notice.
 
 ### GD-09 — cross-character Cure Wounds
 
+> **Already physically passed:** the R11e canary on 2026-10-05 passed XPHB and PHB Cure Wounds propose, reject,
+> cancel and approve, with one 1st-level slot spent and one capped heal on approval, DM agreement, self-target
+> approval, and a picker that listed only eligible, visible characters in the same campaign. Only natural expiry
+> was not physically tested; that is the optional [CORE-11](#core-11--cure-wounds-proposal-expiry-optional).
+> Rerun the full scenario only if the decision owner asks for it.
+
 Retests the residual part of GD-FIND-012. **Run only in a campaign enrolled for peer source costs**, per
 `<TARGETING_CAMPAIGN_DECISION>`; otherwise record **blocked (out of scope)**.
 
@@ -652,6 +1245,8 @@ as not observed.
 
 ### GD-10 — roll history and visibility
 
+> **This run:** steps 1–4 are run as [CORE-07](#core-07--roll-history).
+
 Retests GD-FIND-013.
 
 **Who:** Player A, Player B, DM.
@@ -668,6 +1263,9 @@ latest rolls on both devices and after reload, without taking an edit lease; no 
 
 ### GD-11 — simultaneous editing and stale-writer protection
 
+> **This run:** step 4 is run as part of [CORE-03](#core-03--fresh-tab-lease-and-offline-two-device-convergence),
+> with a timing rule. Steps 1–3 are optional (the GD-R10-08 rerun).
+
 Retests part of GD-FIND-014.
 
 **Who:** Player A (two devices).
@@ -683,6 +1281,9 @@ never takes the lease.
 **Evidence:** screenshot of the fenced device's message; result of step 4.
 
 ### GD-12 — reconnect and network loss
+
+> **This run:** step 5 is run as part of [CORE-03](#core-03--fresh-tab-lease-and-offline-two-device-convergence).
+> Steps 1–4 are optional (the GD-R10-09 rerun).
 
 Retests the offline part of GD-FIND-014.
 
@@ -703,6 +1304,10 @@ does not resolve after reconnect.
 
 ### GD-13 — campaign isolation
 
+> **This run:** optional (part of the GD-R10-04 and GD-R10-10 reruns). The cheap version, "nobody saw anything
+> from another campaign", is an [operator observation](#operator-observation-during-the-run) during every core
+> block.
+
 **Who:** Player A (A and B in separate profiles), DM, Player B.
 
 1. Player A opens Campaign A and Campaign B side by side.
@@ -714,6 +1319,8 @@ does not resolve after reconnect.
 **Evidence:** screenshot of Player B's refusal.
 
 ### GD-14 — logout, revocation and expiry
+
+> **This run:** optional (the GD-R10-11 rerun).
 
 **Who:** Player A, Player B.
 
@@ -729,6 +1336,9 @@ private data; later requests need sign-in. Natural expiry is recorded as covered
 
 ### GD-15 — mobile and desktop usability
 
+> **This run:** optional (the GD-R10-12 rerun). It costs nothing to note awkward screens during the core run;
+> record them as P2/P3 as below.
+
 **Who:** everyone, throughout the day.
 
 On at least one phone and one desktop, check the core path: Hub list, campaign overview, opening a character, an
@@ -740,6 +1350,9 @@ desktop; nothing needs horizontal scrolling; status and error text does not rely
 **Evidence:** cropped screenshots of anything awkward.
 
 ### GD-16 — DM Counters (GD-FIND-010 counter pack)
+
+> **This run:** rows C1–C10 and additional checks 1–4 are run as [CORE-08](#core-08--dm-counters). Additional
+> checks 5–6 are optional.
 
 This is the **outstanding physical DM acceptance** of the r19 Counters UI. Behaviour is taken from
 `campaign.html`, `js/hub/hub-page.js`, `js/hub/hub-character-view.js`, `js/hub/hub-effect-presentation.js`,
@@ -777,7 +1390,10 @@ is the label in the code; if the screen differs, record what you see as a P3 wor
 **Additional checks:**
 
 1. **Unsaved edits.** Player A starts editing an unrelated field on Aster (do not save). DM applies C1. Expected:
-   the Sheet applies the DM's change and keeps Player A's unsaved edit (it "rebases").
+   the Sheet applies the DM's change and keeps Player A's unsaved edit (it "rebases"). The same behaviour already
+   passed physically for the DM effects that existed at r10 (GD-R10-05: the DM effect applied while
+   the target had an unrelated unsaved edit, both survived exactly once, and personal/site homebrew stayed
+   isolated). It is repeated once in CORE-08 only because Counters are a newer code path.
 2. **Validation.** DM enters an out-of-range value, for example temporary HP `201` or hit dice `21`. Expected: a
    clear message such as `Enter a whole number of temporary hit points from 0 to 200; 0 clears them.` and nothing
    is sent.
@@ -800,6 +1416,8 @@ a player can use Counters (P0/P1); the owner's unsaved edit is lost (P1); a peer
 notice.
 
 ### GD-17 — party stash self-service withdrawals (GD-FIND-008)
+
+> **This run:** steps 1–9 are run as [CORE-09](#core-09--party-stash-self-service-withdrawals).
 
 Behaviour is from [ADR 0021](../adr/0021-opted-in-self-service-stash-withdrawals.md),
 `js/hub/hub-campaign-rules.js`, `js/charactersheet/charactersheet-party-inventory.js` and
@@ -841,6 +1459,12 @@ and of the activity entry.
 
 ### GD-18 — campaign rules policy and peer targeting
 
+> **This run:** optional. The library's main path (a DM changes one rule, reviews **Before and after**, clicks
+> **Activate new version**, open Sheets update without reload) is already exercised by
+> [CORE-09](#core-09--party-stash-self-service-withdrawals) steps 2 and 9, and the player's read-only view by
+> SETUP-3. The library and peer-targeting policy shipped in r15 and are not linked to an open finding. Peer
+> targeting Off (step 5) only means something in an enrolled campaign.
+
 `campaign.rules_policy.v1` is on, so DMs use the **Campaign rules library** (the older "Publish gameplay rules"
 form is hidden while the library loads correctly; if the library cannot load, the page says "Rules library
 unavailable. The existing rules editor remains available; no campaign settings were changed.").
@@ -872,6 +1496,8 @@ targeting Off never spends resources and cannot enable targeting the operator ha
 
 ### GD-19 — sign-in provider labels (GD-FIND-002)
 
+> **This run:** steps 1–5 are run as [CORE-10](#core-10--sign-in-provider-labels).
+
 Deployed in r18 (migration `0015`, [ADR 0022](../adr/0022-member-provider-disclosure-consent.md)). Hidden by
 default.
 
@@ -890,6 +1516,8 @@ default.
 **Evidence:** cropped screenshots of the member row (DM view, Player B view).
 
 ### GD-20 — Healing Word, Mass Healing Word and Lay on Hands (GD-FIND-016)
+
+> **This run:** steps 1–3 are run as [CORE-04](#core-04--healing-word-mass-healing-word-and-lay-on-hands).
 
 **Run only in the campaign enrolled for multi-target operations (`0c149cf8…`)**, per
 `<TARGETING_CAMPAIGN_DECISION>`; otherwise record **blocked (out of scope)**. Behaviour is from
@@ -910,184 +1538,19 @@ default.
 healing.
 **Evidence:** HP, slots and pool before/after (numbers only).
 
-## Game-day finding retest matrix
-
-The [backlog](../game-day-backlog.md#prioritized-findings) holds 16 numbered findings (GD-FIND-001 to 016) and
-two unnumbered review rows. (The "twenty findings" sometimes quoted are the private numbering of the earlier
-2026-09-13 session, which the backlog treats as historical.) Status below reflects the backlog and
-[implementation status](../implementation-status.md#current-deployment--r19-2026-12-04) as of 2026-12-07.
-
-| Finding | Status | Retested in | Expected result (summary) |
-|---|---|---|---|
-| GD-FIND-001 off-machine backup freshness | resolved at r11f; recheck every operation | [Preflight §2](#2-off-machine-backup-copy) | newest host and off-machine archives match and are < 30 h old |
-| GD-FIND-002 provider labels | deployed r18; opt-in, default off; physical acceptance pending | [GD-19](#gd-19--sign-in-provider-labels-gd-find-002) | provider names only, DM/co-DM only, withdrawable |
-| GD-FIND-003 shared-profile disclosure closing | deployed r11f; physical recheck waived | [GD-06](#gd-06--dm-visibility-and-player-privacy) step 3 | stays open and focused on refresh |
-| GD-FIND-004 character entry routes | deployed r11f + r13 (B2); physical retest open | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync) | Create in campaign + Bring an existing character work |
-| GD-FIND-005 sharing controls | deployed r11f; physical retest waived | [GD-06](#gd-06--dm-visibility-and-player-privacy) step 1 | Basic / Advanced / Saved preview behave |
-| GD-FIND-006 Share focus | deployed r11f; physical recheck waived | [GD-08](#gd-08--shared-inventory-and-transfers) step 2 | focus moves to Quantity; "nothing moved" announced |
-| GD-FIND-007 recipient notice on Sheet | deployed r11f; physical recheck waived | [GD-08](#gd-08--shared-inventory-and-transfers) step 5 | inline Accept/Reject on the Sheet |
-| GD-FIND-008 self-service withdrawals | deployed; switch on 2026-12-04; per-campaign opt-in; physical pending | [GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008) | opt-in/out, exact conservation, minimal activity |
-| GD-FIND-009 losing stash request | deployed r11f; physical recheck waived | [GD-08](#gd-08--shared-inventory-and-transfers) step 6, [GD-17](#gd-17--party-stash-self-service-withdrawals-gd-find-008) step 7 | loser auto-cancelled, DM inbox clears |
-| GD-FIND-010 typed DM actions | partial: disease markers (r18) and counters (r19, enabled 2026-12-05) deployed; rest not built | [GD-16](#gd-16--dm-counters-gd-find-010-counter-pack) | each counter applies exactly once with notice |
-| GD-FIND-011 campaign homebrew management | deployed r13 (A1); physical retest open | [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation) step 1 | Campaign content panel and picker are clear |
-| GD-FIND-012 Cure Wounds selector | partially accepted (Campaign A canary) | [GD-09](#gd-09--cross-character-cure-wounds) (enrolled campaign only) | PHB reject/cancel repeated physically |
-| GD-FIND-013 Roll History | deployed r11f; physical recheck waived | [GD-10](#gd-10--roll-history-and-visibility) | audiences respected; cross-device, no lease |
-| GD-FIND-014 context divergence (P1) | core route passed at R11e; BFCache, fresh-tab no-lease and offline two-device unproven | [GD-05](#gd-05--campaign-rules-homebrew-and-local-mode-isolation) step 4, [GD-11](#gd-11--simultaneous-editing-and-stale-writer-protection) step 4, [GD-12](#gd-12--reconnect-and-network-loss) step 5 | no divergence; fresh tab takes no lease |
-| GD-FIND-015 import refusals | fix deployed r13; physical re-run pending | [GD-04](#gd-04--bringing-characters-in-and-multi-device-sync) step 4 | official/site content accepted; refusals name the cause |
-| GD-FIND-016 HW/MHW/LoH heal nothing | fix deployed r14b (carried to r19); physical retest open | [GD-20](#gd-20--healing-word-mass-healing-word-and-lay-on-hands-gd-find-016) (enrolled campaign only) | HP applies, including MHW with one silent owner |
-| Rules activation replay before role check | fixed r15; review finding, automated proof | not physically retested | — |
-| Restore-drill Playwright latency races | open; operations-only | out of scope for game day | — |
-
-The backlog's [re-entry plan](../game-day-backlog.md#release-and-re-entry-plan) also asks for a rerun of the r10
-checks it names GD-R10-03/06/10 and the incomplete GD-R10-01/02/04/07/08/09/11/12. This runbook assumes those are
-the r10 runs of GD-03, GD-06, GD-10, and GD-01, 02, 04, 07, 08, 09, 11, 12 respectively; confirm against the
-facilitator's private r10 report.
-
-## Operator observation during the run
-
-Between blocks, repeat the read-only preflight commands from
-[step 1](#1-host-health-on-the-oracle-host) and record aggregates only:
-
-- readiness and the Hub containers' state and restart counts (`docker compose … ps`);
-- the latest monitor journal line (`Campaign Hub host checks passed.` or the failure reason);
-- backup age (`ls -lh .hub-backups/ | tail`);
-- anything participants report as slow or stuck, with the UTC time.
-
-Do not tail participant payloads, dump rows, or open `.env.hub`. Use correlation IDs from on-screen errors first.
-
-## Defect severity and triage
-
-| Severity | Meaning | Required action |
-|---|---|---|
-| **P0** | tenant/private-field leak, account takeover, secret exposure, destructive data corruption, or Hub-wide outage | stop immediately; preserve evidence; [incident response](incident.md); NO-GO |
-| **P1** | lost/duplicated asset, unauthorized change, unrecoverable character/campaign state, broken sign-in for a participant, or failed recovery invariant | stop the affected scenario; NO-GO until fixed and re-run |
-| **P2** | a major workflow fails but data and security are safe and a clear workaround exists | record; decide explicitly whether unaffected checks continue; default NO-GO for private launch |
-| **P3** | cosmetic, wording, minor layout or low-impact usability | record with screenshot; continue if it cannot hide something worse |
-
-Each defect needs: release, check ID, role/device/browser, short steps, expected vs actual, how often it
-happens, user impact, correlation ID if any, and cropped media. Never attach tokens or private data.
-
-## Evidence worksheet template
-
-Copy this into your private worksheet at `<EVIDENCE_LOCATION>`. Do not commit the filled copy.
-
-```text
-GAME DAY — V1-G2 rerun
-Date (UTC):              <DATE>
-Decision owner:          <DECISION_OWNER>
-Operator / Recorder:     <OPERATOR> / <RECORDER>
-DM / Player A / Player B:<DM> / <PLAYER_A> / <PLAYER_B>
-Devices + browsers:      DM <DEVICE_DM>; A <DEVICE_A1>, <DEVICE_A2>; B <DEVICE_B1>, <DEVICE_B2>
-Campaigns:               A <CAMPAIGN_A_NAME> (id prefix ____…), B <CAMPAIGN_B_NAME> (id prefix ____…)
-Targeting decision:      <TARGETING_CAMPAIGN_DECISION>
-
-PREFLIGHT (time UTC ____)
-  Release tag / commit:          ______________ / ________   (expected r19 / fcad68d86…)
-  /api/meta protocol:            ____ (expected 7)
-  Capabilities as expected:      yes / no  (note differences)
-  systemctl --failed:            ____
-  Timers last/next OK:           yes / no
-  Monitor journal last result:   ____  at ____
-  Newest host backup:            name ____ size ____ age ____ h
-  Off-machine newest matches:    yes / no
-  Restore drill credit valid:    yes / no (due by 2027-01-08)
-  Fallback C bound:              yes / no / unknown
-  Hub containers + restarts:     db __ static __ bff __ edge __
-  /api/ready:                    ok / fail
-  Go to invitations?             yes / no (reason)
-
-CHECKS
-| Check | Start–end UTC | Who / device / browser | Result (pass/fail/blocked/not run) | Actual (one line) | Defect ID |
-|-------|---------------|------------------------|-------------------------------------|-------------------|-----------|
-| GD-01 |               |                        |                                     |                   |           |
-| ...   |               |                        |                                     |                   |           |
-| GD-16 C1..C10 (one row each)                                                                              |
-| GD-20 |               |                        |                                     |                   |           |
-
-FINDING RETESTS (copy rows from the retest matrix)
-| Finding | Result | Notes |
-
-DEFECTS
-| Defect ID (GD-FIND-0NN) | Severity | Check | Device/browser | Expected | Actual | Repro (x/y) | Media ref |
-
-OPERATOR OBSERVATIONS
-| Time UTC | Ready | Containers/restarts | Monitor | Backup age | Notes |
-
-PARTICIPANT FEEDBACK (no personal data)
-- DM:
-- Player A:
-- Player B:
-
-POST-RUN CHECKS (time UTC ____) — same fields as preflight
-
-DECISION
-  Verdict: GO / NO-GO      Decided by: <DECISION_OWNER>     At (UTC): ____
-  Reason:
-  Open P0/P1: ____         Accepted P2 workarounds (owner): ____
-```
-
-## GO/NO-GO decision
-
-From the [roadmap V1-G2 acceptance](../roadmap.md#v1-g2--physical-one-dmtwo-player-game-day-no-go-remediation-active)
-and the [staging plan acceptance](../staging-plan.md#acceptance). Record exactly one decision owner and one UTC
-decision time. **GO requires every box:**
-
-- [ ] Preflight was green before invitations, and post-run checks are green.
-- [ ] Every scenario GD-01 to GD-20 is **pass**, or has an explicit, accepted disposition (for example GD-09/GD-20
-      blocked by the targeting decision, with the decision owner accepting that residual).
-- [ ] No unresolved P0 or P1.
-- [ ] No tenant or private-field leak.
-- [ ] No lost or duplicated item, currency, XP, spell slot, hit die or HP.
-- [ ] No unexplained stale state; multi-device edits, reconnect, sign-out and revocation recovered visibly.
-- [ ] Campaign rules, homebrew and active context stayed isolated.
-- [ ] DM and player tasks (including Counters and stash withdrawals) were understandable without developer help or
-      database edits.
-- [ ] The release stayed healthy with unchanged identity through disconnect/reconnect, and at least one operator
-      recovery has been rehearsed (the credited restore drill counts; record which).
-- [ ] RPO ≤ 24 h and RTO ≤ 4 h remain demonstrated by the latest credited drill.
-- [ ] Logs and metrics identified any induced failure without secrets or content.
-- [ ] Every operator action followed a repository runbook.
-- [ ] Documentation gaps found today are resolved (or the decision is NO-GO until they are).
-- [ ] Participant feedback, defects, metrics, backup age and outbox/database health are recorded.
-- [ ] Each P2 is either fixed or explicitly accepted with a named owner and workaround.
-
-Otherwise the verdict is **NO-GO**. GO authorizes only the existing private, invite-only cohort and observation
-period. It does not authorize public registration, wider rollout, more BFF replicas, or enabling any other feature.
-
-## Feeding findings back into the backlog
-
-After the session, the maintainer updates [the game-day backlog](../game-day-backlog.md):
-
-1. Give each **new** defect the next ID in sequence. The highest existing ID is `GD-FIND-016`, so new findings
-   start at **`GD-FIND-017`**. Never reuse or renumber IDs.
-2. Add one sanitized row per finding to [Prioritized findings](../game-day-backlog.md#prioritized-findings):
-   priority, finding ID, observation (no campaign data, account identifiers or character bodies), and next
-   acceptance evidence.
-3. For each retested finding, append the dated physical result to its existing row ("physical retest PASS on
-   `<DATE>`" or the failure and new evidence). Do not delete the earlier history.
-4. Record the verdict and date in the backlog's current boundary, the
-   [roadmap V1-G2 section](../roadmap.md#v1-g2--physical-one-dmtwo-player-game-day-no-go-remediation-active) and
-   [implementation status](../implementation-status.md), keeping earlier dated entries intact.
-5. Keep the filled worksheet and media in `<EVIDENCE_LOCATION>`; the repository only links to "the facilitator's
-   private report".
-
-## Cleanup
-
-After evidence is captured and cleanup is explicitly approved:
-
-1. Revoke unused invites.
-2. Sign out all game-day browser sessions and revoke forgotten secondary sessions.
-3. DM turns any campaign opt-ins back to their intended state (stash withdrawals, peer targeting).
-4. Archive the synthetic campaigns, or keep them only if a defect reproduction needs them.
-5. Remove local synthetic character copies and downloaded exports from participant devices.
-6. Confirm personal homebrew and local-only characters were not changed.
-7. Re-run the read-only [preflight host checks](#1-host-health-on-the-oracle-host) and record them.
-8. Store the worksheet and media in `<EVIDENCE_LOCATION>`.
-
-Do not delete backups, operational rows, release evidence, or database rows as cleanup.
-
 ## Change history
 
+- **2026-12-24:** Restructured in place into a focused retest, because many scenarios repeated checks that had
+  already passed physically. Added the ~2 h core run (setup-as-smoke lines SETUP-1 to SETUP-3, and blocks CORE-01
+  to CORE-11: physically open findings with the P1 entry/isolation/convergence area first, then DM Counters,
+  stash self-service and provider labels), a privacy/isolation observation tick, and a 2 h session timeline in
+  place of the 4 h one. Moved GD-01 to GD-20 (same headings, anchors and text) into an appendix of optional
+  regression scenarios, each with a note naming the core block that covers it; GD-09 is marked as already passed
+  at the R11e canary (expiry untested) and GD-18 stays in the appendix because it shipped in r15 and has no open
+  finding. Replaced the wrong assumption that r10's GD-R10-NN numbers equal this runbook's GD-NN with a
+  subject-based mapping, reworked the retest matrix (core block and appendix columns), the worksheet, and the
+  GO/NO-GO decision so a GO needs either the re-entry plan item 5 appendix checks or a recorded
+  `<GO_SCOPE_DECISION>` waiver. Deployment facts are unchanged from 2026-12-07.
 - **2026-12-07:** Refreshed in place for the V1-G2 rerun on the deployed r19. Added newcomer concepts, a day-of
   quick start, exact read-only preflight commands from Oracle host operations, the out-of-scope list, the r18
   rollback switch caveat, scenarios GD-16 (DM Counters), GD-17 (stash self-service), GD-18 (rules policy and peer
