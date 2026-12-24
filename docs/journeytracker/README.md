@@ -46,6 +46,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | `js/journeytracker/journeytracker-ui-board.js` | Header, rail, beat strip, board stations, camp setup, night bar, stealth, supplies |
 | `js/journeytracker/journeytracker-ui-spot.js` | The spotlight (one roll at a time) and the night-event card |
 | `js/journeytracker/journeytracker-ui-risk.js` | Risk column: number, range bar and odds, Roll Risk, adjustments, breakdown |
+| `js/journeytracker/journeytracker-ui-correction.js` | Reopen a finished step, preview changes and confirm one correction without rerolling history |
 | `js/journeytracker/journeytracker-ui-dawn.js` / `-ui-dayend.js` | Dawn plan and Day's-end summary |
 | `js/journeytracker/journeytracker-ui-setup.js` | Setup drawer (area, weather, manual party) and the Journeys popover |
 | `js/journeytracker/journeytracker-ui-look.js` / `-ui-copy.js` / `-ui-import.js` | Look popover (day/night + palette), Help copy + keyboard map, DM Screen import picker + report |
@@ -53,8 +54,8 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` | Styles (`shell`, `base`, `board`, `spotlight`, `refine`, `night`, `setup`) → `css/journeytracker.css` |
 | `fonts/Cinzel-Variable.woff2` (+ `Cinzel-OFL.txt`) | Display font (OFL), page-scoped `@font-face`, used only for the title, hero names and big numerals |
 | `js/dmscreen/dmscreen-journeytracker-signpost.js` | The DM Screen's retired panel: a signpost card linking to this page |
-| `test/jest/JourneyTracker{Engine,Rules,Party,Migrate}.test.js` | Unit tests |
-| `test/e2e/specs/journeytracker-dm-import.spec.ts`, `test/e2e/specs/journey-tracker.spec.ts`, `test/e2e/specs/partytracker-journey.spec.ts` | Playwright: DM Screen import, full-day run, live roster sync with `partytracker.html` |
+| `test/jest/JourneyTracker*.test.js` | Unit tests |
+| `test/e2e/specs/journey*.spec.ts`, `test/e2e/specs/partytracker-journey.spec.ts` | Playwright: DM Screen import, full-day run, corrections, live rolls and roster handoffs |
 
 ## Known Gaps
 

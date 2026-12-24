@@ -31,7 +31,7 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 | `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` |
 | `journeyTracker.v1.manualParty` | StorageUtil | Manual party records |
 | `partyRoster.v1` | localStorage (read only) | `{v:1, updatedAt, settings, characters}` |
-| `jt-theme`, `jt-help-seen` | localStorage | Palette id; Help seen flag |
+| `jt-theme`, `jt-help-seen` | localStorage | Palette id; first-visit hint seen. Full help opens on demand with `?`. |
 
 New state fields: default in `createJourneyState()` **and** repair in `normaliseState()`; do not bump `STATE_VERSION` (1) without a migration.
 
@@ -86,6 +86,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 
 ## UI Conventions
 
+- Below 900px, open `itinerary-btn` for the full rail and rest stops. Dawn uses `dw-pace-*` and `dw-wx`. Preserve the single sticky Next action and the current assignment label.
 - `h()` hyperscript only (no `ee`, no `innerHTML` for user text). Unique `data-fk` on every focusable control; focus restored by key after each render (`ui.focusNext` to move it). Re-render via `schedule()` (microtask-batched).
 - Site root font-size is 10px → `--jt-f-*` px type scale. `data-jt-theme` on `#jt-root` (`themeModel` bound to `{storageKey: "jt-theme", datasetKey: "jtTheme"}`); day/night follows `.ve-night-mode` on `<html>`. Cinzel only for title, hero names, big numerals.
 - Rebuild CSS: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.
