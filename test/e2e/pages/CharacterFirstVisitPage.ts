@@ -27,6 +27,18 @@ export class CharacterFirstVisitPage {
 	get name () { return this.page.locator("#charsheet-ipt-name"); }
 	get builderName () { return this.page.locator("#builder-name-step"); }
 	get tabs () { return this.page.locator("#charsheet-tabs"); }
+	get books () { return this.page.getByRole("region", {name: "Book loading"}); }
+	get retryBooks () { return this.books.getByRole("button", {name: "Retry"}); }
+	get unavailable () { return this.page.getByRole("dialog", {name: "Class rules unavailable"}); }
+	get closeUnavailable () { return this.unavailable.getByRole("button", {name: "Close", exact: true}); }
+
+	async downloadOriginal () {
+		const [download] = await Promise.all([
+			this.page.waitForEvent("download"),
+			this.unavailable.getByRole("button", {name: "Download original JSON"}).tap(),
+		]);
+		return JSON.parse(readFileSync(await download.path(), "utf8")) as unknown;
+	}
 
 	async open (query = "") {
 		const index = JSON.parse(readFileSync("homebrew/index.json", "utf8")) as {toImport: string[]};

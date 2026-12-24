@@ -374,6 +374,12 @@ bounded retry. Never hold this lock across a modal or a nested save. Failed
 saves keep the sheet/selection and block navigation. Export/Import callers check
 Page's false result before closing a dialog or announcing success.
 
+Check `getMissingClassRules()` on the raw winning snapshot or import **before**
+`loadFromJson()` (even isolated transfer State migrates and recalculates).
+Use the loaded parent class and its attached subclasses, not a name-only picker
+fallback or a loader success flag. A blocked load never becomes active. Recheck
+on each attempt, live transfer, save and unload; don't cache a failure by ID.
+
 The Spawner's pre-build preservation uses `_pSaveBeforeLeavingCharacter()` and
 aborts on failure; its Builder/final saves remain explicit. Failed duplicates
 render the copy before persistence so the visible sheet matches the retryable

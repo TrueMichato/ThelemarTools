@@ -40,6 +40,28 @@ matching mirror, not a newer queued edit. New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
 
+**Class rules unavailable.** Before loading even a temporary State, the Sheet
+checks the winning raw save (including a newer rescue) against its loaded classes
+and their attached subclasses. A different book's same-named choice is not a
+replacement. A missing named, source-qualified choice needs corroboration from
+the character's matching level history, owned features or a book declaring that
+source. An unresolved copy missing its feature list is also unavailable. Failed
+URLs alone, old history without a current choice, manual/custom entries and
+unidentified legacy entries do not block a sheet.
+
+The affected character stays unopened rather than recalculating features, spell
+grants or resource limits. The roster, rescue and queued transfers stay intact.
+The previous sheet stays selected, or startup offers a separate unsaved draft.
+**Download original JSON** saves the selected raw snapshot without repairs.
+Restore the indicated books, using **Retry** where offered. A download does not
+update this tab's rules: use **Retry in new tab** (also works for a rescue with
+no roster row), or save other edits, reload and select the character again.
+The regular Import dialog checks both new and replacement imports before loading;
+the input stays available for retry. If a live sheet loses required rules,
+save and live transfers stop and unload won't overwrite its rescue. Export edits
+before reloading. This check does not audit individual grants, spells, items,
+or other character content, or preflight Play Mode's separate file reader.
+
 Normal and bulk deletion share one exact-ID transaction. Confirmation targets
 the originally requested IDs, even if the active selection changes meanwhile.
 Deletion of the active target opens a pristine draft and removes the URL's `id`;

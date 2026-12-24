@@ -110,6 +110,59 @@ test.describe("local first visit on a phone", () => {
 		expect(await sheet.importer.roster()).toHaveLength(2);
 	});
 
+	test("a missing subclass protects the rescue until reload, while an unrelated book can stay offline", async ({page}) => {
+		const sheet = new CharacterFirstVisitPage(page);
+		const cls = {name: "Fighter", source: "PHB"};
+		const subclass = {name: "Champion", shortName: "Champion", source: "TEST"};
+		const book = {
+			_meta: {sources: [{json: "TEST", full: "Test rules", abbreviation: "TEST"}]},
+			subclass: [{...subclass, className: cls.name, classSource: cls.source, subclassFeatures: []}],
+		};
+		let online = true;
+		await page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: ["rules.json", "other.json"]}}));
+		await page.route("**/homebrew/other.json*", route => route.abort());
+		await page.route("**/homebrew/rules.json*", route => online ? route.fulfill({json: book}) : route.abort());
+		await sheet.visit();
+		await expect(sheet.books).toContainText("1 book unavailable");
+		await sheet.file.tap();
+		await sheet.importer.upload(JSON.stringify({
+			name: "Original", classes: [{...cls, level: 3, subclass}],
+			levelHistory: [{level: 3, class: cls, choices: {subclass}}],
+		}));
+		await sheet.importer.confirm.tap();
+		await expect(sheet.importer.dialog).toBeHidden();
+		const roster = await sheet.importer.roster();
+		expect(roster).toMatchObject([{name: "Original", classes: [{...cls, subclass}]}]);
+		await sheet.rejectSaves();
+		await sheet.editName("Latest edit");
+		await expect(sheet.indicator).toHaveText("Save failed");
+
+		online = false;
+		await page.reload();
+		await sheet.importer.waitForReady();
+		await expect(sheet.unavailable).toContainText("Fighter: Champion (TEST)");
+		await expect(sheet.unavailable).toContainText("spell grants");
+		expect(await sheet.downloadOriginal()).toMatchObject({id: roster[0].id, name: "Latest edit", classes: [{...cls, subclass}]});
+		await sheet.closeUnavailable.tap();
+		await expect(sheet.start).toBeVisible();
+		expect(await sheet.read()).toMatchObject({pristine: true});
+		expect(await sheet.importer.roster()).toEqual(roster);
+		online = true;
+		await sheet.retryBooks.tap();
+		await expect(sheet.books).toContainText("1 book downloaded");
+		await sheet.resume.tap();
+		await expect(sheet.unavailable).toBeVisible();
+		await sheet.closeUnavailable.tap();
+		expect(await sheet.importer.roster()).toEqual(roster);
+
+		await page.reload();
+		await sheet.importer.waitForReady();
+		await sheet.resume.tap();
+		await expect(sheet.name).toHaveValue("Latest edit");
+		await expect(sheet.indicator).toHaveText("✓");
+		expect(await sheet.importer.roster()).toMatchObject([{id: roster[0].id, name: "Latest edit", classes: [{...cls, subclass}]}]);
+	});
+
 	test("a seeded URL reaches the character, not the first-run actions", async ({page}) => {
 		const sheet = new CharacterFirstVisitPage(page);
 		await sheet.open("?spawn=fighter/champion/3/human&seed=first-visit&name=Juniper");

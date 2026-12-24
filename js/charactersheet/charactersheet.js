@@ -280,7 +280,8 @@ class CharacterSheetPage {
 		if (charId) {
 			await this._pLoadCharacter(charId);
 		}
-		if (!this._currentCharacterId) this._createNewCharacter();
+		const isStartupDraft = !this._currentCharacterId;
+		if (isStartupDraft) this._createNewCharacter();
 
 		await this._pHandleSpawnUrl(urlParams);
 
@@ -289,7 +290,7 @@ class CharacterSheetPage {
 		// back to Overview instead of revealing a hidden pane.
 		this._updateTabVisibility();
 		this._restoreActiveTab();
-		if (!charId && !urlParams.get("spawn") && !urlParams.get("spawnJson")) this._initFirstRun();
+		if (isStartupDraft && !urlParams.get("spawn") && !urlParams.get("spawnJson")) this._initFirstRun();
 
 		// Apply background theme (will use default if no character loaded)
 		this._applyBackgroundTheme(this._state.getBackgroundTheme());
@@ -1868,6 +1869,80 @@ class CharacterSheetPage {
 		}
 	}
 
+	getMissingClassRules (snapshot) {
+		const data = snapshot?.version && snapshot.data ? snapshot.data : snapshot;
+		if (!Array.isArray(data?.classes) || !data.classes.length) return [];
+
+		const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+		const qualified = ref => norm(ref?.source)
+			&& !ref.isCustom && !ref._isCustom && !ref.isManual && !["custom", "manual", "paper"].includes(norm(ref.source));
+		const matches = (ref, entry) => norm(entry?.source) === norm(ref.source)
+			&& ((norm(ref.name) && norm(ref.name) === norm(entry.name))
+				|| (norm(ref.shortName) && norm(ref.shortName) === norm(entry.shortName)));
+
+		// Failed URLs don't identify a source. Corroborate lean references with a declared
+		// book ID or the character's own build records, never an unrelated load failure.
+		let declaredSources;
+		const hasEvidence = (cls, sub = null) => {
+			if (Array.isArray(data.levelHistory) && data.levelHistory.some(row =>
+				matches(cls, row?.class) && (!sub || matches(sub, row.choices?.subclass)))) return true;
+			if (Array.isArray(data.features) && data.features.some(feature =>
+				matches(cls, {name: feature?.className, source: feature?.classSource})
+				&& (!sub || matches(sub, {name: feature.subclassName, shortName: feature.subclassShortName, source: feature.subclassSource})))) return true;
+			declaredSources ??= new Set([BrewUtil2, PrereleaseUtil].flatMap(util =>
+				(util?.getLocalBrewLoadStatus?.()?.loaded || []).flatMap(book => book.sources.map(norm))));
+			return declaredSources.has(norm((sub || cls).source));
+		};
+
+		const missing = [];
+		for (const cls of data.classes) {
+			if (!qualified(cls) || !norm(cls.name)) continue;
+			const parent = this._classes?.find(it => matches(cls, it));
+			if (!parent || (parent._copy && !parent.classFeatures)) {
+				if (parent || hasEvidence(cls)) missing.push(`${cls.name} (${cls.source})`);
+				continue;
+			}
+			const sub = cls.subclass;
+			if (!qualified(sub) || !norm(sub.name || sub.shortName)) continue;
+			// Use the same compatibility pool as reconciliation, not a global name-only match.
+			const child = parent.subclasses?.find(it => matches(sub, it));
+			if (child ? child._copy && !child.subclassFeatures : hasEvidence(cls, sub)) {
+				missing.push(`${cls.name}: ${sub.name || sub.shortName} (${sub.source})`);
+			}
+		}
+		return missing;
+	}
+
+	async pShowMissingClassRules (snapshot, missing, {charId = null} = {}) {
+		const {eleModalInner} = await CharacterSheetModal.pGetShow({title: "Class rules unavailable", isMinHeight0: true});
+		const name = snapshot.name || "Unnamed Character";
+		eleModalInner.append(
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `Couldn't ${charId ? "open" : "import"} “${name}”. Your original data is unchanged.`}),
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `The sheet can't calculate features, spell grants or resource limits for ${missing.join("; ")}.`}),
+			e_({tag: "p", txt: `Restore the listed books, save any other edits, then reload and ${charId ? "choose this character again" : "retry the import"}.`}),
+		);
+		const actions = e_({tag: "div", clazz: "ve-flex-v-center ve-flex-wrap ve-flex-h-right", style: "gap: 6px;"});
+		// A mirror-only rescue has no roster entry to select after startup clears the URL.
+		if (charId) {
+			actions.append(e_({
+				tag: "a",
+				clazz: "ve-btn ve-btn-default ve-flex-v-center",
+				style: "min-height: 44px;",
+				txt: "Retry in new tab",
+				attrs: {href: `?id=${encodeURIComponent(charId)}`, target: "_blank", rel: "noopener"},
+			}));
+		}
+		actions.append(e_({
+			tag: "button",
+			clazz: "ve-btn ve-btn-primary",
+			style: "min-height: 44px;",
+			txt: "Download original JSON",
+			click: () => DataUtil.userDownload(`${String(name).replace(/[^a-zA-Z0-9]/g, "_")}-backup`, snapshot, {isSkipAdditionalMetadata: true}),
+		}));
+		eleModalInner.append(actions);
+		CharacterSheetModal.focusFirst(eleModalInner);
+	}
+
 	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, attempt = 0}) {
 		const {characters, canonical, mirror} = await this._pWithCharacterStorageLock(async () => {
 			const characters = await this._pReadCharacterRoster();
@@ -1883,6 +1958,13 @@ class CharacterSheetPage {
 		const {chosen: character, mirrorWon} = this._reconcilePersistedCharacter(canonical, mirror);
 
 		if (character) {
+			// Even the isolated transfer State runs migrations and re-applies effects.
+			const missing = this.getMissingClassRules(character);
+			if (missing.length) {
+				this._updateCharacterDropdown(characters);
+				await this.pShowMissingClassRules(character, missing, {charId});
+				return false;
+			}
 			const loadState = this._getIsolatedCharacterTransferState({snapshot: character});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
 				characterId: charId,
@@ -2302,11 +2384,17 @@ class CharacterSheetPage {
 	 * @param {CharacterSheetState} state - The state object to add as a new character
 	 */
 	async addCharacter (state) {
+		const snapshot = state.toJson();
+		const missing = this.getMissingClassRules(snapshot);
+		if (missing.length) {
+			await this.pShowMissingClassRules(snapshot, missing);
+			return false;
+		}
 		const loadGeneration = this._beginCharacterNavigation();
 		if (!await this._pSaveBeforeLeavingCharacter()) return false;
 		if (this._characterLoadGeneration !== loadGeneration) return false;
 		const newId = CryptUtil.uid();
-		const charData = this._stampCharacterSnapshot({...state.toJson(), id: newId});
+		const charData = this._stampCharacterSnapshot({...snapshot, id: newId});
 		this._writeActiveCharacterMirror(charData);
 		try {
 			await this._pWithCharacterStorageLock(async () => {
@@ -4635,8 +4723,10 @@ class CharacterSheetPage {
 
 	_mirrorCurrentCharacterOnUnload () {
 		if (!this._currentCharacterId || this._isPristineCharacterDraft()) return;
+		const snapshot = this._state.toJson();
+		if (this.getMissingClassRules(snapshot).length) return;
 		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
-			...this._state.toJson(),
+			...snapshot,
 			id: this._currentCharacterId,
 		}));
 	}
@@ -4715,6 +4805,17 @@ class CharacterSheetPage {
 		return {chosen: mirrorWon ? mirror : canonical, mirrorWon};
 	}
 
+	_canPersistCharacter (snapshot) {
+		const missing = this.getMissingClassRules(snapshot);
+		if (!missing.length) return true;
+		this._updateSaveIndicator("error");
+		JqueryUtil.doToast({
+			type: "danger",
+			content: e_({tag: "span", txt: `Not saved. Feature and spell calculations are unavailable for ${missing.join("; ")}. Export your edits, restore the books and reload.`}),
+		});
+		return false;
+	}
+
 	async _saveCurrentCharacter ({
 		isReturnStatus = false,
 		expectedCharacterId = null,
@@ -4727,10 +4828,11 @@ class CharacterSheetPage {
 			return isReturnStatus ? false : undefined;
 		}
 
-		// Show saving indicator
+		const snapshot = this._state.toJson();
+		if (!this._canPersistCharacter(snapshot)) return isReturnStatus ? false : undefined;
 		this._updateSaveIndicator("saving");
 
-		const charData = this._stampCharacterSnapshot({...this._state.toJson(), id: characterId});
+		const charData = this._stampCharacterSnapshot({...snapshot, id: characterId});
 		// Calling the writer is intentional, even when the payload still equals defaults.
 		this._draftCharacter = null;
 
@@ -4961,6 +5063,7 @@ class CharacterSheetPage {
 			if (!this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
 
 			const baseSnapshot = this._state.toJson();
+			if (!this._canPersistCharacter(baseSnapshot)) return;
 			const baseSignature = JSON.stringify(baseSnapshot);
 			const transferState = this._getIsolatedCharacterTransferState({snapshot: baseSnapshot});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
@@ -5046,6 +5149,8 @@ class CharacterSheetPage {
 			return;
 		}
 
+		const missing = this.getMissingClassRules(json);
+		if (missing.length) return this.pShowMissingClassRules(json, missing);
 		const importedState = this._getIsolatedCharacterTransferState({snapshot: json});
 		if (await this.addCharacter(importedState)) {
 			JqueryUtil.doToast({type: "success", content: `Imported character: ${json.name || "Unnamed"}`});

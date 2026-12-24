@@ -1,5 +1,6 @@
 import "./setup.js";
 import {jest} from "@jest/globals";
+import {CharacterSheetItemTransfer} from "../../../js/charactersheet/charactersheet-item-transfer.js";
 
 let CharacterSheetPage;
 let CharacterSheetState;
@@ -68,6 +69,9 @@ async function seed (page, {id = "a", name = "A", note = "Keep this", hp = 11} =
 
 beforeAll(async () => {
 	const baseElement = globalThis.e_;
+	globalThis.BrewUtil2 = {getLocalBrewLoadStatus: () => null};
+	globalThis.PrereleaseUtil = {getLocalBrewLoadStatus: () => null};
+	globalThis.DataUtil = {userDownload: jest.fn()};
 	globalThis.e_ = opts => {
 		const element = baseElement(opts);
 		if (opts?.click) element.addEventListener("click", opts.click);
@@ -125,6 +129,137 @@ afterEach(() => {
 });
 
 describe("CharacterSheetPage real character lifecycle", () => {
+	test("a downloaded but unmerged class cannot replace the current sheet, consume transfers or rewrite the winning rescue", async () => {
+		const page = makePage();
+		page._classes = [{name: "Fighter", source: "PHB"}];
+		await seed(page);
+		const original = {id: "b", name: "Other", classes: [{name: "Fighter", source: "TGTT", level: 3}], _savedAt: 1};
+		const rescue = {...original, _savedAt: 2, name: "Rescued", levelHistory: [{level: 1, choices: {raceUserChoices: {skill: "Arcana"}}}]};
+		backend.roster.push(clone(original));
+		page._writeActiveCharacterMirror(rescue);
+		const transfer = await CharacterSheetItemTransfer.pQueue({characterId: "b", item: {name: "Rope", source: "PHB", type: "G"}});
+		await page._pLoadCharacters();
+		const status = {processing: "failed", loaded: [{sources: ["TGTT"]}], failed: []};
+		jest.spyOn(BrewUtil2, "getLocalBrewLoadStatus").mockReturnValue(status);
+		const body = e_({});
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: body, doClose: jest.fn()});
+		const stage = jest.spyOn(page, "_getIsolatedCharacterTransferState");
+		page._reconcileClassFeatures.mockClear();
+		page._selCharacter.value = "b";
+		await page._onCharacterSelect();
+		page._mirrorCurrentCharacterOnUnload();
+		expect(page._selCharacter.value).toBe("a");
+		expect(page._currentCharacterId).toBe("a");
+		expect(window.location.searchParams.get("id")).toBe("a");
+		expect(page._state.getName()).toBe("A");
+		expect(body.children.map(el => el.textContent).join(" ")).toMatch(/Fighter.*TGTT/);
+		dialogElements.find(el => el.textContent === "Download original JSON").click();
+		expect(DataUtil.userDownload).toHaveBeenCalledWith(expect.any(String), rescue, {isSkipAdditionalMetadata: true});
+
+		// Retrying downloads, even a later successful merge, does not replace the page's catalog.
+		status.processing = "merged";
+		await expect(page._pLoadCharacter("b")).resolves.toBe(false);
+		expect(stage).not.toHaveBeenCalled();
+		expect(backend.async.get(CharacterSheetItemTransfer.STORAGE_KEY)).toEqual([transfer]);
+		expect(page._reconcileClassFeatures).not.toHaveBeenCalled();
+		expect(backend.roster[1]).toEqual(original);
+		expect(page._readActiveCharacterMirror("b")).toEqual(rescue);
+
+		page._classes.push({name: "Fighter", source: "TGTT"});
+		await page._onCharacterSelect("b");
+		expect(page._state.getName()).toBe("Rescued");
+		expect(backend.roster[1].inventory).toMatchObject([{item: {name: "Rope", source: "PHB"}, quantity: 1}]);
+		expect(backend.async.get(CharacterSheetItemTransfer.STORAGE_KEY)).toEqual([]);
+		expect(page._reconcileClassFeatures).toHaveBeenCalledTimes(1);
+		expect(backend.roster[1].name).toBe("Rescued");
+		expect(page._readActiveCharacterMirror("b")).toBeNull();
+	});
+
+	test("only a current, corroborated subclass on the chosen parent counts, even with a skipped index", async () => {
+		const page = makePage();
+		const cls = {name: "Fighter", source: "PHB"};
+		const subclass = {name: "Champion", source: "EXTRA"};
+		page._classes = [
+			{...cls, subclasses: [{...subclass, source: "PHB"}]},
+			{name: "Other", source: "EXTRA", subclasses: [subclass]},
+		];
+		const record = {id: "b", name: "Hero", classes: [{...cls, level: 3, subclass}], levelHistory: [{level: 3, class: cls, choices: {subclass}}]};
+		backend.roster.push(clone(record));
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), doClose: jest.fn()});
+		await expect(page._pLoadCharacter("b")).resolves.toBe(false);
+		expect(page._currentCharacterId).toBeNull();
+		expect(backend.roster).toEqual([record]);
+		expect(backend.sync.size).toBe(0);
+		await page._onNewCharacter();
+		page._state.setName("Separate draft");
+		expect(await page.saveCharacter()).toBe(true);
+		expect(backend.roster).toEqual([record, expect.objectContaining({name: "Separate draft", classes: []})]);
+		page._classes[0].subclasses.push({...subclass, _copy: {name: "Champion", source: "PHB"}});
+		await expect(page._pLoadCharacter("b")).resolves.toBe(false);
+		expect(page._state.getName()).toBe("Separate draft");
+		page._classes[0].subclasses.pop();
+		page._classes[0].subclasses.push(subclass);
+		await page._pLoadCharacter("b");
+		expect(page._state.getClasses()[0].subclass).toEqual(subclass);
+	});
+
+	test("unrelated failures do not block saved manual, historical or resolved choices", async () => {
+		const page = makePage();
+		page._classes = [{name: "Fighter", source: "PHB", subclasses: [{name: "Champion", source: "PHB"}]}];
+		jest.spyOn(PrereleaseUtil, "getLocalBrewLoadStatus").mockReturnValue({processing: "failed", loaded: [{sources: ["OTHER"]}], failed: [{url: "old.json"}]});
+		for (const classes of [
+			[],
+			[{name: "Unpublished"}],
+			[{name: "Old", source: "OLD"}],
+			[{name: "Fighter", source: "Custom"}],
+			[{name: "Former", source: "OTHER", isManual: true}],
+			[{name: "Fighter", source: "PHB", subclass: {name: "Champion", source: "PHB"}}],
+		]) {
+			const record = {id: "a", name: "Manual", classes: classes.map(c => ({...c, level: 1})), levelHistory: [{level: 1, class: {name: "Former", source: "OTHER"}}]};
+			backend.roster = [clone(record)];
+			await expect(page._pLoadCharacter("a")).resolves.toBeUndefined();
+			expect(await page.saveCharacter()).toBe(true);
+			expect(backend.roster[0].classes).toMatchObject(record.classes);
+		}
+	});
+
+	test.each([false, true])("a missing prerelease subclass rejects import before deserialization (replace: %s)", async replaceExisting => {
+		const page = makePage();
+		const original = await seed(page);
+		page._classes = [{name: "Fighter", source: "PHB", subclasses: []}];
+		jest.spyOn(PrereleaseUtil, "getLocalBrewLoadStatus").mockReturnValue({processing: "pending", loaded: [{sources: ["UA"]}], failed: []});
+		const exporter = new CharacterSheetExport(page);
+		const data = {...original, name: "Do not overwrite", classes: [{...original.classes[0], subclass: {name: "Knight", source: "UA"}}]};
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), doClose: jest.fn()});
+		const load = jest.spyOn(CharacterSheetState.prototype, "loadFromJson");
+		await expect(exporter._importCharacterData({character: data}, {replaceExisting})).resolves.toBeNull();
+		expect(load).not.toHaveBeenCalled();
+		expect(page._state.getName()).toBe("A");
+		expect(backend.roster).toEqual([original]);
+		expect(backend.sync.size).toBe(0);
+	});
+
+	test("loss of an active class definition blocks live transfers, saves and unload mirroring until restored", async () => {
+		const page = makePage();
+		const cls = {name: "Fighter", source: "PHB"};
+		page._classes = [cls];
+		const original = await seed(page);
+		page._state.setNote("backstory", "Edited");
+		page._state.addFeature({name: "Second Wind", className: cls.name, classSource: cls.source, level: 1});
+		page._classes = [{name: "Fighter", source: "XPHB"}];
+		const apply = jest.spyOn(page, "_pApplyPendingCharacterTransfers");
+		await page._pApplyLiveCharacterTransfers();
+		expect(apply).not.toHaveBeenCalled();
+		expect(await page.saveCharacter()).toBe(false);
+		expect(page._updateSaveIndicator).toHaveBeenLastCalledWith("error");
+		page._mirrorCurrentCharacterOnUnload();
+		expect(backend.roster).toEqual([original]);
+		expect(backend.sync.size).toBe(0);
+		page._classes = [cls];
+		expect(await page.saveCharacter()).toBe(true);
+		expect(backend.roster[0].notes.backstory).toBe("Edited");
+	});
+
 	test.each(["pristine", "edited", "failed"])("Spawner entry preserves the previous %s draft without accidental admission or failure reset", async mode => {
 		const page = makePage();
 		await page._pLoadCharacters();

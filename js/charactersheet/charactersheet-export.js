@@ -49,6 +49,11 @@ class CharacterSheetExport {
 
 	async _importCharacterData (rawData, {replaceExisting = false} = {}) {
 		const data = CharacterSheetExport._getCharacterImportData(rawData);
+		const missing = this._page.getMissingClassRules?.(data);
+		if (missing?.length) {
+			await this._page.pShowMissingClassRules(data, missing);
+			return null;
+		}
 		let importedState = this._state;
 
 		const isRetryingImport = this._pendingImportedCharacterId
