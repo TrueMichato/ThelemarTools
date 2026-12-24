@@ -19,7 +19,7 @@ export async function pinEncounterWorkspaceUi (page: Page, ui: EncounterWorkspac
 /** Keeps a legacy spec guarding the legacy UI (`?ew=1`) whatever the router's default is. */
 export const pinEncounterWorkspaceLegacyUi = (page: Page) => pinEncounterWorkspaceUi(page, "legacy");
 
-/** Project real roster rows, then supply the optional import provenance at the reader boundary. */
+/** Exercise the same projection and transport as the Party Tracker, including import provenance. */
 export async function publishEncounterRoster (page: Page, chars: Record<string, unknown>[], agoMin = 0) {
 	await page.evaluate(async ({chars, agoMin}) => {
 		const {PartyRosterStore} = await import(new URL("js/partytracker/partytracker-roster.js", location.href).href);
@@ -27,11 +27,7 @@ export async function publishEncounterRoster (page: Page, chars: Record<string, 
 			if (!PartyRosterStore.clear()) throw new Error("Could not clear test roster");
 			return;
 		}
-		const roster = PartyRosterStore.buildEnvelope(chars, {enableTgtt: false}, {now: Date.now() - agoMin * 60_000});
-		chars.forEach(({importStatus}, i) => {
-			if (importStatus != null) roster.characters[i].importStatus = importStatus;
-		});
-		if (!PartyRosterStore.publishEnvelope(roster)) throw new Error("Could not publish test roster");
+		if (!PartyRosterStore.publish(chars, {enableTgtt: false}, {now: Date.now() - agoMin * 60_000})) throw new Error("Could not publish test roster");
 	}, {chars, agoMin});
 }
 

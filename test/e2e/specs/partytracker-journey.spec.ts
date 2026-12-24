@@ -20,6 +20,11 @@ const BO = {name: "Bo", hp: {current: 12, max: 12, temp: 0}};
 test.describe("Party Tracker page and the Journey Tracker", () => {
 	test.setTimeout(90_000);
 
+	test.beforeEach(async ({context}) => {
+		// These local roster fixtures need no optional books. Keep console checks independent of remote CDNs.
+		await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+	});
+
 	test("handoff preserves both HP edits in Party, the open Journey and a fresh tab", async ({page: a, context}) => {
 		const b = await context.newPage();
 		const jt = await context.newPage();

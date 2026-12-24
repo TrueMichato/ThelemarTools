@@ -398,6 +398,7 @@ test.describe("Journey Tracker — current decisions", () => {
 				v: 1, updatedAt: Date.now(), settings: {enableTgtt: false, exhaustionRules: "standard"},
 				characters: ["Rowan", "Mira", "Kenna", "Bo"].map((name, i) => ({
 					id: `p${i}`, name, journeyActions: 1, skillBonuses: {perception: 4, survival: 2},
+					importStatus: name === "Mira" ? "estimated" : undefined,
 					hp: {current: i === 2 ? 12 : 30, max: 30, temp: 0},
 					exhaustion: i === 2 ? 1 : 0, conditions: i === 2 ? [{name: "Poisoned"}] : [],
 				})),
@@ -424,11 +425,6 @@ test.describe("Journey Tracker — current decisions", () => {
 		await linkedParty(page);
 		await expect(fk(page, "rail-2")).toBeInViewport();
 		await expect(fk(page, "dw-rest-1")).toBeInViewport();
-		// Add only the optional adapter field to a mapped player, not to the saved journey.
-		await page.evaluate(async () => {
-			const {e} = await import("/js/journeytracker/journeytracker-ui-core.js");
-			e.setPlayers(e.players.map(p => p.name === "Mira" ? {...p, importStatus: "estimated"} : p));
-		});
 		const party = page.locator("[aria-labelledby=dw-party-h]");
 		await expect(party.getByText("Estimated", {exact: true})).toHaveCount(1);
 		await expect(party.getByRole("row").filter({hasText: "Mira"})).toContainText("Estimated");
