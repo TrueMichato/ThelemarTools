@@ -56,11 +56,13 @@ The previous sheet stays selected, or startup offers a separate unsaved draft.
 Restore the indicated books, using **Retry** where offered. A download does not
 update this tab's rules: use **Retry in new tab** (also works for a rescue with
 no roster row), or save other edits, reload and select the character again.
-The regular Import dialog checks both new and replacement imports before loading;
-the input stays available for retry. If a live sheet loses required rules,
+The regular Import dialog checks both new and replacement imports before loading
+and keeps the entered JSON for retry. Play Mode also checks the file before
+changing the live sheet and lets you select the same file again.
+If a live sheet loses required rules,
 save and live transfers stop and unload won't overwrite its rescue. Export edits
 before reloading. This check does not audit individual grants, spells, items,
-or other character content, or preflight Play Mode's separate file reader.
+or other character content.
 
 Normal and bulk deletion share one exact-ID transaction. Confirmation targets
 the originally requested IDs, even if the active selection changes meanwhile.

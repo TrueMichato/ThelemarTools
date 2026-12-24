@@ -627,15 +627,21 @@ export class CharacterSheetPlayMode {
 			const file = e.target.files?.[0];
 			if (!file) return;
 			try {
-				const text = await file.text();
-				this._state.loadFromJson(JSON.parse(text));
+				const data = JSON.parse(await file.text());
+				const missing = this._page.getMissingClassRules(data);
+				if (missing.length) {
+					await this._page.pShowMissingClassRules(data, missing);
+					return;
+				}
+				if (this._state.loadFromJson(data) === false) throw new Error("Unable to load character data");
 				this.render();
 				JqueryUtil?.doToast?.({type: "success", content: `Imported ${file.name}`});
 				this._logActivity("import", `Imported character from ${file.name}`);
 			} catch (err) {
 				JqueryUtil?.doToast?.({type: "danger", content: `Import failed: ${err.message}`});
+			} finally {
+				importInput.value = "";
 			}
-			importInput.value = "";
 		});
 
 		// Secondary tools folded into a single overflow menu so the status row

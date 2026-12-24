@@ -239,6 +239,45 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(backend.sync.size).toBe(0);
 	});
 
+	test("Play Mode keeps the live sheet and allows the same file to be retried after class rules return", async () => {
+		const {CharacterSheetPlayMode} = await import("../../../js/charactersheet/charactersheet-playmode.js");
+		const page = makePage();
+		const original = await seed(page);
+		const before = page._state.toJson();
+		const cls = {name: "Fighter", source: "TGTT"};
+		const data = {name: "Imported", classes: [{...cls, level: 1}], levelHistory: [{level: 1, class: cls}]};
+		page._classes = [{name: "Fighter", source: "PHB"}];
+		const show = jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
+		const load = jest.spyOn(page._state, "loadFromJson");
+		const play = new CharacterSheetPlayMode(page);
+		play._ce = tag => e_({tag});
+		play._makeToolBtn = () => e_({tag: "button"});
+		play.render = jest.fn();
+		play._logActivity = jest.fn();
+		play._renderStatusTools(e_({}));
+		const input = play._elImportInput;
+		input.files = [{name: "hero.json", text: async () => JSON.stringify(data)}];
+		input.value = "hero.json";
+		await input._handlers.change({target: input});
+		expect(show).toHaveBeenCalledWith(data, ["Fighter (TGTT)"]);
+		expect(load).not.toHaveBeenCalled();
+		expect(page._state.toJson()).toEqual(before);
+		expect(backend.roster).toEqual([original]);
+		expect(input.value).toBe("");
+		expect(play.render).not.toHaveBeenCalled();
+		expect(play._logActivity).not.toHaveBeenCalled();
+		expect(JqueryUtil.doToast).not.toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
+
+		page._classes.push(cls);
+		input.value = "hero.json";
+		await input._handlers.change({target: input});
+		expect(page._state.getName()).toBe("Imported");
+		expect(input.value).toBe("");
+		expect(play.render).toHaveBeenCalledTimes(1);
+		expect(play._logActivity).toHaveBeenCalledTimes(1);
+		expect(JqueryUtil.doToast).toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
+	});
+
 	test("loss of an active class definition blocks live transfers, saves and unload mirroring until restored", async () => {
 		const page = makePage();
 		const cls = {name: "Fighter", source: "PHB"};
