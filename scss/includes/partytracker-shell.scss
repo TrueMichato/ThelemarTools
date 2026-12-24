@@ -922,6 +922,7 @@ $root: "#pt-root";
 	@media (width <= 1079px) {
 		#{$root} .top {
 			flex-wrap: wrap;
+			flex: none;
 		}
 
 		#{$root} .top__spacer {
@@ -932,6 +933,63 @@ $root: "#pt-root";
 			order: 10;
 			overflow-x: auto;
 			max-width: 100%;
+		}
+	}
+
+	@media (width < 900px) {
+		#{$root} .top {
+			gap: 4px 8px;
+			padding: 0;
+
+			.btn {
+				height: 44px;
+				padding-inline: 10px;
+			}
+
+			.btn--icon {
+				width: 44px;
+			}
+
+			.seg {
+				flex: 1 0 100%;
+				flex-wrap: wrap;
+				overflow: visible;
+			}
+
+			.seg button {
+				flex: auto;
+				justify-content: center;
+				min-width: 44px;
+				height: 44px;
+				padding: 0 5px;
+			}
+		}
+
+		#{$root} .top__id {
+			flex-wrap: wrap;
+			margin-right: auto;
+			gap: 4px 10px;
+		}
+	}
+
+	@media (width <= 540px) {
+		#{$root} .top__id {
+			flex-basis: 100%;
+		}
+
+		#{$root} .top .btn--primary {
+			margin-left: auto;
+		}
+	}
+
+	@media (width <= 359px) {
+		#{$root} .top .btn {
+			gap: 4px;
+			padding-inline: 6px;
+		}
+
+		#{$root} .top .seg button {
+			flex-basis: 30%;
 		}
 	}
 

@@ -10,7 +10,7 @@
 import {PartyTrackerStore} from "../../../js/partytracker/partytracker-store.js";
 import {createPartyRosterStore} from "../../../js/partytracker/partytracker-roster.js";
 import {createTable} from "../../../js/partytracker/partytracker-view-table.js";
-import {mountCheckbar} from "../../../js/partytracker/partytracker-view-checkbar.js";
+import {mountCheckbar, summaryHtml} from "../../../js/partytracker/partytracker-view-checkbar.js";
 import E from "../../../js/partytracker/partytracker-engine.js";
 
 let uidN = 0;
@@ -162,7 +162,7 @@ describe("odds column", () => {
 		typeDc(10);
 		expect(cell(ids.vex).textContent).toBe("Down · not rolling");
 		expect(cell(ids.bram).textContent).toBe("Dead");
-		expect(q("#pt-ck-sum").textContent).toContain("1 of 1 pass");
+		expect(q("#pt-ck-sum").textContent).toContain("At least 1 of 1 needed");
 		const kira = store.getCharacters().find(c => c.id === ids.kira);
 		expect(q(".st--hero b").textContent).toBe(pct(E.getRollOdds(kira, store.getSettings(), table.getCheck()).p));
 	});
@@ -177,12 +177,12 @@ describe("odds column", () => {
 });
 
 describe("readout", () => {
-	test("group check: k of n pass and All pass / All fail come from groupCheckDistribution", async () => {
+	test("group check shows the threshold and the chances of all passing or failing", async () => {
 		const {store, table, typeDc, q} = await setup();
 		typeDc(13);
 		const s = store.getSettings();
 		const g = E.groupCheckDistribution(store.getCharacters().map(c => E.getRollOdds(c, s, table.getCheck()).p));
-		expect(q(".st--hero .st__l").textContent).toBe(`${g.threshold} of ${g.n} pass`);
+		expect(q(".st--hero .st__l").textContent).toBe(`At least ${g.threshold} of ${g.n} needed`);
 		expect(q(".st--hero b").textContent).toBe(pct(g.pPass));
 		const pair = [...q(".st--pair").querySelectorAll("b")].map(b => b.textContent);
 		expect(pair).toEqual([pct(g.pAllPass), pct(g.pAllFail)]);
@@ -193,6 +193,51 @@ describe("readout", () => {
 		expect(table.getCheck().group).toBe(false);
 		expect(q(".st--hero .st__l").textContent).toBe("Best · Kira");
 		expect(q(".st--big b").textContent).toBe(pct(1 - g.pAllFail));
+	});
+
+	test("DC 15 Athletics: 55%, 30%, 30% and 9% give a 36% group chance, not a certain failure for all four", async () => {
+		const {store, ids, typeDc, q} = await setup();
+		store.updateCharacter(ids.kira, {abilities: {str: 14}});
+		store.updateCharacter(ids.vex, {abilities: {str: 10}});
+		store.addCharacter({...base, name: "Finn", conditions: [{name: "Poisoned"}]});
+		typeDc(15);
+		expect(q(".st--hero").textContent).toMatch(/At least 2 of 4 needed\s+36% chance/);
+		expect(q(".st--pair b").textContent).toBe("<1%");
+		expect(q(".spark").getAttribute("aria-label")).toContain("4 pass <1%");
+		expect(q(".spark").title).toContain("4 pass <1%");
+	});
+
+	test("only impossible and guaranteed rolls read 0% and 100%, including accessible odds", async () => {
+		const {store, ids, typeDc, q, cell} = await setup();
+		store.setHp(ids.vex, {current: 0});
+		const expectOdds = (expected) => {
+			expect(cell(ids.bram).querySelector(".ck__p").textContent).toBe(expected);
+			expect(cell(ids.bram).querySelector(".ck").getAttribute("aria-label")).toContain(`, ${expected} to pass`);
+		};
+		q("[data-ck-mode='disadvantage']").click();
+		typeDc(20);
+		expectOdds("<1%");
+		typeDc(21);
+		expectOdds("0%");
+		q("[data-ck-mode='advantage']").click();
+		typeDc(2);
+		expectOdds(">99%");
+		expect(q(".st--pair b").textContent).toBe(">99%");
+		typeDc(1);
+		expectOdds("100%");
+	});
+
+	test("1% and 99% stay exact, and tiny but possible failures survive a rounded complement", () => {
+		const check = {kind: "skill", key: "athletics", dc: 3, mode: "normal"};
+		const show = (ps, group) => {
+			const div = document.createElement("div");
+			div.innerHTML = summaryHtml({check: {...check, group}, eligible: ps.map(p => ({p})), group: E.groupCheckDistribution(ps)}, {tgtt: false});
+			return [...div.querySelectorAll("b")].map(el => el.textContent);
+		};
+		expect(show([0.9, 0.9], true)).toEqual(["99%", "81%", "1%"]);
+		expect(show(Array(8).fill(0.9975), false).at(-1)).toBe(">99%");
+		expect(show(Array(16).fill(0.9975), true)[0]).toBe(">99%");
+		expect(show([1, 1, 0.6, 0.3], true)[0]).toBe("100%");
 	});
 });
 

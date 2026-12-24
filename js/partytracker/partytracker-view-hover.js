@@ -15,7 +15,7 @@
  */
 import {esc, iconHtml as icon} from "./partytracker-dom.js";
 import {ROLL_MODES, getCharExhaustion, getExhaustionRules, getPassiveScore, getRollOdds, getSkillBonus, isDowned, isTgttOn} from "./partytracker-engine.js";
-import {ABILITY_NAMES, CONDITIONS, CONDITION_RULES, hpState, initials, isHomebrewSkill, shortName, signed, skillName} from "./partytracker-view-columns.js";
+import {ABILITY_NAMES, CONDITIONS, CONDITION_RULES, formatOdds, hpState, initials, isHomebrewSkill, shortName, signed, skillName} from "./partytracker-view-columns.js";
 import {SOURCE_FULL, pGetSkillData, peekSkillData, skillRules} from "./partytracker-skill-info.js";
 import {SKILL_TO_ABILITY} from "./partytracker-engine.js";
 
@@ -24,7 +24,6 @@ const HIDE_GRACE_MS = 220;
 const Z_BASE = 1080;
 const MODE_LABEL = Object.freeze({[ROLL_MODES.ADVANTAGE]: "Advantage", [ROLL_MODES.DISADVANTAGE]: "Disadvantage"});
 
-const pct = p => `${Math.round(p * 100)}%`;
 const miniTok = c => `<span class="mt-tok st-${hpState(c)}" aria-hidden="true">${esc(initials(c.name))}</span>`;
 const hwBtn = (act, label, attrs = "", primary = false) => `<button type="button" class="hwin__act${primary ? " is-primary" : ""}" data-hw-act="${act}" ${attrs}>${label}</button>`;
 const para = s => `<p>${esc(s)}</p>`;
@@ -112,7 +111,7 @@ export function createHover ({root, store, table, onConditions}) {
 		const body = rows.map(r => {
 			const p = Math.max(0, Math.min(2, Math.round(r.c.skillProficiencies?.[k] || 0)));
 			const odds = dc == null ? "" : r.down ? `<td class="mt-p"><span class="mt-down">down</span></td>`
-				: `<td class="mt-p"><span class="mt-pw"><span class="mt-bar" aria-hidden="true"><i style="width:${Math.round(r.p * 100)}%"></i></span><span class="pt-num">${pct(r.p)}</span></span></td>`;
+				: `<td class="mt-p"><span class="mt-pw"><span class="mt-bar" aria-hidden="true"><i style="width:${r.p * 100}%"></i></span><span class="pt-num">${esc(formatOdds(r.p))}</span></span></td>`;
 			return `<tr class="${isBest(r) ? "is-best" : ""}${r.down ? " is-down" : ""}"><th scope="row" class="mt-who">${miniTok(r.c)}<span class="mt-nm">${esc(shortName(r.c) || r.c.name)}</span>${r.down && dc == null ? "<span class=\"mt-down\">down</span>" : ""}${isBest(r) ? "<span class=\"pt-sr-only\">, best</span>" : ""}</th>`
 				+ `<td class="mt-pm">${pm(p)}</td><td class="mt-n pt-num">${signed(r.b)}</td><td class="mt-n pt-num">${r.passive}</td>${odds}</tr>`;
 		}).join("");

@@ -121,6 +121,8 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 	let pendingFocus = null;
 	let rendering = false;
 	let chipMax = CHIP_MAX;
+	let compact = false;
+	let showStats = false;
 	const flashes = new Map();
 	const prevConds = new Map();
 	const checkListeners = new Set();
@@ -151,7 +153,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const tag = isDowned(c) ? (st === "dead" ? `<span class="tag tag--dead">Dead</span>` : st === "stable" ? `<span class="tag tag--stable">Stable</span>` : `<span class="tag tag--dying">Dying</span>`) : "";
 		const name = c.name || "Unnamed";
 		const cl = classLine(c);
-		if (lens() === "skills") {
+		if (lens() === "skills" && !compact) {
 			return `<th scope="row" class="c-name"><div class="who who--sk">${tokenHtml(c, st)}<div class="who__t"><span class="who__line"><button type="button" class="nm" data-act="open" data-fk="open:${id}" tabindex="${rv}" aria-haspopup="dialog" aria-label="${esc(name)}${cl ? `, ${esc(cl)}` : ""}. Open (E)" title="${esc(name)}${cl ? ` · ${esc(cl)}` : ""} (E opens)">${esc(shortName(c) || name)}</button></span>${tag ? `<span class="sub who__sub">${tag}</span>` : ""}</div></div></th>`;
 		}
 		const sub = [cl, c.player].filter(Boolean).join(" · ");
@@ -181,7 +183,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const quick = isDowned(c) ? "" : `<span class="hp-q">${[-5, -1, 1, 5].map(d =>
 			`<button type="button" class="${d < 0 ? "dmg" : "heal"}" data-act="hp-q" data-d="${d}" data-fk="hp-q:${id}:${d}" tabindex="${rv}" aria-label="${d < 0 ? `${-d} damage to` : `Heal ${d} on`} ${esc(c.name)}">${d < 0 ? `−${-d}` : `+${d}`}</button>`).join("")}</span>`;
 		const edit = hpEdit?.id === c.id ? hpEditHtml(c) : "";
-		return `<td class="c-hp"><div class="hpc"><button type="button" class="hp-btn" data-act="hp" data-fk="hp:${id}" tabindex="${rv}" aria-label="${esc(label)}" aria-expanded="${hpEdit?.id === c.id}"><span class="hp-num"><b data-tick>${current}</b><span class="hp-max">/${max}</span>${temp ? `<span class="hp-tmp">+${temp}</span>` : ""}${stTxt}</span><span class="hp-bar" aria-hidden="true"><span class="hp-fill s-${st}" style="transform:scaleX(${r.toFixed(3)})"></span>${tw > 0 ? `<span class="hp-tfill" style="left:${(r * 100).toFixed(1)}%;width:${(tw * 100).toFixed(1)}%"></span>` : ""}</span></button>${quick}${edit}</div></td>`;
+		return `<td class="c-hp"><div class="hpc"><button type="button" class="hp-btn" data-act="hp" data-fk="hp:${id}" tabindex="${rv}" aria-label="${esc(label)}" aria-expanded="${hpEdit?.id === c.id}"><span class="hp-num"><b data-tick>${current}</b><span class="hp-max">/${max}${compact ? " HP" : ""}</span>${temp ? `<span class="hp-tmp">+${temp}</span>` : ""}${stTxt}</span><span class="hp-bar" aria-hidden="true"><span class="hp-fill s-${st}" style="transform:scaleX(${r.toFixed(3)})"></span>${tw > 0 ? `<span class="hp-tfill" style="left:${(r * 100).toFixed(1)}%;width:${(tw * 100).toFixed(1)}%"></span>` : ""}</span></button>${quick}${edit}</div></td>`;
 	};
 
 	const condCell = (c, rv) => {
@@ -189,6 +191,12 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const seen = prevConds.get(c.id);
 		const isNew = k => !!seen && !seen.has(k) && !reduceMotion();
 		const items = chipItems(c);
+		if (compact) {
+			const names = items.map(x => x.name === EXH_CHIP ? `Exhaustion ${c.exhaustionLevel}` : x.name);
+			const noun = items.length === 1 ? "condition" : "conditions";
+			const label = `${c.name}: ${items.length} ${noun}${names.length ? `, ${names.join(", ")}` : ""}. Edit conditions (C)`;
+			return `<td class="c-cond"><button type="button" class="chip-add${items.length ? " has-effects" : ""}" data-act="cond-add" data-fk="cond-add:${id}" tabindex="${rv}" aria-haspopup="dialog" aria-expanded="${popId === c.id}" aria-label="${esc(label)}"><b>${items.length}</b><span>${noun}</span></button></td>`;
+		}
 		const {shown, rest} = splitChips(items, chipMax);
 		const maxExh = getMaxExhaustion(S());
 		const chips = shown.map(x => {
@@ -207,6 +215,8 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		return `<td class="c-cond"><div class="chips${items.length ? "" : " chips--empty"}">${chips.join("")}</div></td>`;
 	};
 
+	const statLabel = col => compact ? `<span class="stat-label">${esc(col.aria || col.label)}</span>` : "";
+
 	const speedCell = (col, c) => {
 		const info = getSpeedInfo(c, S());
 		const sp = info.effective;
@@ -214,7 +224,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const why = slow ? `Walk ${sp.walk} ft · reduced from ${info.base.walk} ft${info.reasons.length ? ` (${info.reasons.map(r => r.label).join("; ")})` : ""}` : "";
 		const badges = SPEED_MODES.filter(m => m !== "walk" && info.base[m] > 0).map(m =>
 			`<span class="spd-b" data-tip-text="${SPEED_LABEL[m]} ${sp[m]} ft">${icon(m)}<span aria-hidden="true">${sp[m]}</span><span class="pt-sr-only">${SPEED_LABEL[m]} ${sp[m]} feet</span></span>`).join("");
-		return `<td class="${col.cls}"><span class="spd"><span class="spd__w${slow ? " is-slow" : ""}"${slow ? ` data-tip-text="${esc(why)}"` : ""}><b>${sp.walk}</b><small>ft</small>${slow ? "<span class=\"pt-sr-only\"> (reduced)</span>" : ""}</span>${badges}</span></td>`;
+		return `<td class="${col.cls}">${statLabel(col)}<span class="spd"><span class="spd__w${slow ? " is-slow" : ""}"${slow ? ` data-tip-text="${esc(why)}"` : ""}><b>${sp.walk}</b><small>ft</small>${slow ? "<span class=\"pt-sr-only\"> (reduced)</span>" : ""}</span>${badges}</span></td>`;
 	};
 
 	const loadEditHtml = (c) => {
@@ -235,33 +245,36 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const lbl = LOAD_LABEL[l.level] || "";
 		const aria = `Carrying ${l.weight} of ${l.capacity} pounds, ${l.pct}%${lbl ? `, ${lbl}` : ""}. Edit carried weight`;
 		const edit = loadEdit?.id === c.id ? loadEditHtml(c) : "";
-		return `<td class="${col.cls}"><div class="ldc"><button type="button" class="ld-btn lv-${l.level}" data-act="load" data-fk="load:${id}" tabindex="${rv}" aria-label="${esc(aria)}" aria-expanded="${loadEdit?.id === c.id}"><span class="ld-t"><b>${l.weight}</b><span class="ld-cap">/${l.capacity} lb</span>${lbl ? `<span class="ld-lvl">${lbl}</span>` : ""}</span><span class="ld-bar" aria-hidden="true"><span class="ld-fill lv-${l.level}" style="transform:scaleX(${Math.min(1, l.pct / 100).toFixed(3)})"></span></span></button>${edit}</div></td>`;
+		return `<td class="${col.cls}">${statLabel(col)}<div class="ldc"><button type="button" class="ld-btn lv-${l.level}" data-act="load" data-fk="load:${id}" tabindex="${rv}" aria-label="${esc(aria)}" aria-expanded="${loadEdit?.id === c.id}"><span class="ld-t"><b>${l.weight}</b><span class="ld-cap">/${l.capacity} lb</span>${lbl ? `<span class="ld-lvl">${lbl}</span>` : ""}</span><span class="ld-bar" aria-hidden="true"><span class="ld-fill lv-${l.level}" style="transform:scaleX(${Math.min(1, l.pct / 100).toFixed(3)})"></span></span></button>${edit}</div></td>`;
 	};
 
 	const lensCell = (col, c) => {
 		if (col.lens.kind === "saves") {
-			return `<td class="${col.cls}"><div class="sv">${ABILITIES.map(a => {
+			return `<td class="${col.cls}">${statLabel(col)}<div class="sv">${ABILITIES.map(a => {
 				const prof = !!c.saveProficiencies?.[a];
-				return `<span class="sv__i${prof ? " prof" : ""}"${prof ? ` title="${ABILITY_NAMES[a]} save · proficient"` : ""}><span class="pt-sr-only">${ABILITY_NAMES[a]} save </span>${signed(getSaveBonus(c, a))}${prof ? "<span class=\"pt-sr-only\"> proficient</span>" : ""}</span>`;
+				return `<span class="sv__i${prof ? " prof" : ""}"${prof ? ` title="${ABILITY_NAMES[a]} save · proficient"` : ""}>${compact ? `<span aria-hidden="true">${ABILITY_SHORT[a]}</span>` : ""}<span class="pt-sr-only">${ABILITY_NAMES[a]} save </span>${signed(getSaveBonus(c, a))}${prof ? "<span class=\"pt-sr-only\"> proficient</span>" : ""}</span>`;
 			}).join("")}</div></td>`;
 		}
 		const v = col.lens.get(c, S());
-		if (v === "" || v == null || v === "—") return `<td class="${col.cls}"><span class="none">—</span></td>`;
-		if (col.w) return `<td class="${col.cls}"><span class="nv" style="--w:${col.w}">${esc(v)}</span></td>`;
-		return `<td class="${col.cls}">${esc(v)}</td>`;
+		const value = v === "" || v == null || v === "—" ? `<span class="none">—</span>`
+			: col.w ? `<span class="nv" style="--w:${col.w}">${esc(v)}</span>` : esc(v);
+		return `<td class="${col.cls}">${statLabel(col)}${value}</td>`;
 	};
 
-	const skillCell = (col, c) => {
+	const skillCell = (col, c, rv) => {
 		const b = getSkillBonus(c, S(), col.skill);
 		const p = Math.min(2, c.skillProficiencies?.[col.skill] || 0);
 		const top = col.top != null && b === col.top && !isDowned(c);
 		const prof = p >= 2 ? "expertise" : p >= 1 ? "proficient" : "";
-		return `<td class="${col.cls}${p >= 1 ? " is-prof" : ""}${top ? " is-top" : ""}${colLit === col.id ? " is-col" : ""}" data-col="${col.id}"><span class="skv"><i class="pm${p >= 1 ? ` pm--${p}` : ""}" aria-hidden="true"></i><span><span class="pt-sr-only">${esc(col.label)} </span>${signed(b)}${prof ? `<span class="pt-sr-only">, ${prof}</span>` : ""}${top ? "<span class=\"pt-sr-only\">, party best</span>" : ""}</span></span></td>`;
+		const pick = compact ? `<button type="button" class="btn btn--ghost" data-act="skill-pick" data-skill="${col.skill}" data-fk="skh:${esc(c.id)}:${col.skill}" tabindex="${rv}" aria-pressed="${check?.kind === "skill" && check.key === col.skill}">${esc(col.label)}${isHomebrewSkill(col.skill) ? HB_MARK : ""}</button>` : "";
+		return `<td class="${col.cls}${p >= 1 ? " is-prof" : ""}${top ? " is-top" : ""}${colLit === col.id ? " is-col" : ""}" data-col="${col.id}">${pick}<span class="skv"><i class="pm${p >= 1 ? ` pm--${p}` : ""}" aria-hidden="true"></i><span><span class="pt-sr-only">${esc(col.label)} </span>${signed(b)}${prof ? `<span class="pt-sr-only">, ${prof}</span>` : ""}${top ? "<span class=\"pt-sr-only\">, party best</span>" : ""}</span></span></td>`;
 	};
 
-	const checkCell = (c) => {
+	const checkCell = (c, rv) => {
 		if (!checkCol || !check) return `<td class="c-check"></td>`;
-		return `<td class="c-check">${checkCol.cell(c, check) ?? ""}</td>`;
+		const odds = checkCol.cell(c, check) ?? "";
+		const edit = compact && checkCol.onEdit;
+		return `<td class="c-check">${edit ? `<button type="button" data-act="edit-check" data-fk="check:${esc(c.id)}" tabindex="${rv}">${checkCol.header(check)}${odds}<span class="pt-sr-only">Edit check</span></button>` : odds}</td>`;
 	};
 
 	const rowHtml = (c, cols) => {
@@ -276,12 +289,12 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const cells = cols.map(col => {
 			if (col.id === "name") return nameCell(c, rv);
 			if (col.id === "hp") return hpCell(c, rv);
-			if (col.id === "ac") return `<td class="${col.cls}"><span class="nv" style="--w:${col.w}">${c.ac ?? 10}</span></td>`;
+			if (col.id === "ac") return `<td class="${col.cls}">${statLabel(col)}<span class="nv" style="--w:${col.w}">${c.ac ?? 10}</span></td>`;
 			if (col.id === "cond") return condCell(c, rv);
-			if (col.id === "pp") return `<td class="${col.cls}"><span class="nv" style="--w:${col.w}">${getPassiveScore(c, S(), "perception")}</span></td>`;
-			if (col.id === "check") return checkCell(c);
+			if (col.id === "pp") return `<td class="${col.cls}">${statLabel(col)}<span class="nv" style="--w:${col.w}">${getPassiveScore(c, S(), "perception")}</span></td>`;
+			if (col.id === "check") return checkCell(c, rv);
 			if (col.id === "pad") return `<td class="c-pad" aria-hidden="true"></td>`;
-			if (col.skill) return skillCell(col, c);
+			if (col.skill) return skillCell(col, c, rv);
 			if (col.lens.kind === "speed") return speedCell(col, c);
 			if (col.lens.kind === "load") return loadCell(col, c, rv);
 			return lensCell(col, c);
@@ -337,18 +350,32 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		return `<th scope="col" class="${col.cls}"${rs}${ariaSort}><button type="button" class="th-b" data-act="sort" data-col="${col.id}" data-fk="sort:${col.id}" aria-label="Sort by ${esc(full)}"><span aria-hidden="true">${labelHtml(col.label)}</span>${ic}</button></th>`;
 	};
 
+	const skillFilterHtml = (s) => {
+		const f = effectiveSkillFilter(ui.skillFilter, s);
+		return `<div class="skf" role="group" aria-label="Show skills">${SKILL_FILTERS.map(([v, l]) =>
+			`<button type="button" data-act="skill-filter" data-v="${v}" data-fk="skf:${v}" aria-pressed="${f === v}">${v === "tgtt" ? HB_MARK.replace(/<span class="pt-sr-only">[^<]*<\/span>/, "") : ""}${l}</button>`).join("")}</div>`;
+	};
+
 	const headHtml = (cols, hidden) => {
 		const more = hidden.length ? moreHtml(hidden) : "";
 		const hasLens = cols.some(c => c.grp === "lens");
 		const s = S();
+		if (compact) {
+			const stats = `<button type="button" class="th-b" data-act="stats" data-fk="stats" aria-expanded="${showStats}">${LENS_LABEL[lens()]} stats${icon(showStats ? "up" : "down")}</button>`;
+			const sorts = cols.filter(c => ["name", "hp", "check"].includes(c.id) && c.val).map(col => {
+				const label = col.id === "name" ? "Name" : col.label;
+				const dir = ui.sort?.col === col.id ? ui.sort.dir : null;
+				return `<button type="button" class="th-b" data-act="sort" data-col="${col.id}" data-fk="sort:${col.id}" aria-label="Sort by ${label}${dir ? `, ${dir === "asc" ? "ascending" : "descending"}` : ""}">${label}${dir ? icon(dir === "asc" ? "up" : "down") : ""}</button>`;
+			}).join("");
+			const filter = showStats && lens() === "skills" && isTgttOn(s) ? `<tr><td colspan="${cols.length}">${skillFilterHtml(s)}</td></tr>` : "";
+			return `<tr><td colspan="${cols.length}">${stats}<span class="sorts">Sort: ${sorts}</span></td></tr>${filter}`;
+		}
 		const cg = runs(cols, c => c.grp).map(({k, cols: g}) => {
 			const n = g.length;
 			const gs = g[0].cls.includes("g-start") ? " g-start" : "";
 			if (k === "name") {
 				if (lens() !== "skills" || !isTgttOn(s)) return `<td class="c-name" aria-hidden="true"></td>`;
-				const f = effectiveSkillFilter(ui.skillFilter, s);
-				return `<td class="c-name cg-filt"><div class="skf" role="group" aria-label="Show skills">${SKILL_FILTERS.map(([v, l]) =>
-					`<button type="button" data-act="skill-filter" data-v="${v}" data-fk="skf:${v}" aria-pressed="${f === v}">${v === "tgtt" ? HB_MARK.replace(/<span class="pt-sr-only">[^<]*<\/span>/, "") : ""}${l}</button>`).join("")}</div></td>`;
+				return `<td class="c-name cg-filt">${skillFilterHtml(s)}</td>`;
 			}
 			if (k === "pad") return `<td class="c-pad" aria-hidden="true"></td>`;
 			if (k === "check") return `<th scope="col" class="c-check">${checkCol?.title?.(check) ?? ""}</th>`;
@@ -374,7 +401,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 
 	const allColumns = () => {
 		const s = S();
-		const cols = getColumns({chars: chars(), settings: s, lens: lens(), skillFilter: effectiveSkillFilter(ui.skillFilter, s), check: !!(checkCol && check)});
+		const cols = getColumns({chars: chars(), settings: s, lens: lens(), skillFilter: effectiveSkillFilter(ui.skillFilter, s), check: !!(checkCol && check), compact});
 		const ck = cols.find(c => c.id === "check");
 		if (ck && checkCol?.sortVal) ck.val = c => checkCol.sortVal(c, check);
 		return cols;
@@ -384,7 +411,11 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		const list = chars();
 		const allCols = allColumns();
 		const hidden = collapse ? allCols.filter(c => c.lens).slice(-collapse) : [];
-		const cols = allCols.filter(c => !hidden.includes(c));
+		let cols = allCols.filter(c => !hidden.includes(c));
+		if (compact) {
+			const primary = allCols.filter(c => ["name", "hp", "cond", "check"].includes(c.id));
+			cols = showStats ? [...primary, ...allCols.filter(c => !primary.includes(c))] : primary;
+		}
 		const ordered = triageOrder(list);
 		const down = ordered.filter(isDowned);
 		const up = sortRows(ordered.filter(c => !isDowned(c)), allCols, ui.sort);
@@ -399,7 +430,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 			body += `<tbody data-key="tb-stand">`;
 		}
 		body += `${up.map(c => rowHtml(c, cols)).join("")}</tbody>`;
-		const cls = ["grid", checkCol && check ? "has-check" : "", lens() === "skills" ? "is-skills" : ""].filter(Boolean).join(" ");
+		const cls = ["grid", checkCol && check ? "has-check" : "", compact ? "is-compact" : lens() === "skills" ? "is-skills" : ""].filter(Boolean).join(" ");
 		return `<table class="${cls}" aria-label="Party, ${list.length} character${list.length === 1 ? "" : "s"}" data-key="grid"><thead data-key="thead">${headHtml(cols, hidden)}</thead>${body}</table>`;
 	};
 
@@ -440,8 +471,9 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		wrap.style.setProperty("--wrap-w", `${wrap.clientWidth}px`);
 		const focusFk = doc.activeElement && wrap.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-fk") : null;
 		const fallbackFk = focusFk && idOf(focusFk) ? `row:${idOf(focusFk)}` : null;
-		// Never scroll sideways (except the Skills matrix): drop trailing lens columns until the table fits.
-		const lensCount = lens() === "skills" ? 0 : lensCols(lens(), S()).length;
+		// Below the minimum width of the pinned columns and vitals, stack instead of pinning over HP.
+		compact = win.innerWidth < 900 || (wrap.clientWidth > 0 && wrap.clientWidth < 864);
+		const lensCount = compact || lens() === "skills" ? 0 : lensCols(lens(), S()).length;
 		const overflows = () => wrap.scrollWidth > wrap.clientWidth + 1;
 		wrap.classList.remove("is-tight");
 		chipMax = CHIP_MAX;
@@ -450,7 +482,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 			morphHtml(wrap, tableHtml(collapse), {onText: tickNumber, fallbackFk});
 			if (!overflows()) break;
 		}
-		if (lens() !== "skills" && overflows()) {
+		if (!compact && lens() !== "skills" && overflows()) {
 			// Still too wide with every lens column folded: show one chip fewer, then let chips wrap.
 			chipMax = CHIP_MAX - 1;
 			morphHtml(wrap, tableHtml(lensCount), {onText: tickNumber, fallbackFk});
@@ -649,6 +681,13 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		}
 		const id = rowId;
 		switch (a.dataset.act) {
+			case "stats":
+				showStats = !showStats;
+				renderWithFocus("stats");
+				break;
+			case "edit-check":
+				checkCol.onEdit();
+				break;
 			case "sort":
 				ui.sort = cycleSort(ui.sort, a.dataset.col);
 				saveUi();
@@ -923,7 +962,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		/** What a check started from the table (a Skills-lens header, the hover) uses for an omitted `mode` / `group`. */
 		setCheckDefaults: (d) => { checkDefaults = {...checkDefaults, ...d}; },
 		/**
-		 * Phase 5: the odds column. `{title(check)?, header(check), cell(char, check), sortVal?(char, check),
+		 * Phase 5: the odds column. `{title(check)?, header(check), cell(char, check), onEdit?(), sortVal?(char, check),
 		 * rowClass?(char, check)}` returning markup (`rowClass` a class name for the row); null removes it.
 		 */
 		setCheckColumn: (def) => { checkCol = def || null; render(); },

@@ -2440,6 +2440,272 @@
 		}
 	}
 
+	// Phones scroll the roster, its check result and then the glance band as one document.
+	@media (width < 900px) {
+		#pt-root:not(.is-empty) #pt-app {
+			height: auto;
+			gap: 8px;
+			padding: 8px 8px 24px;
+		}
+
+		#pt-root:not(.is-empty) .stage {
+			grid-template-rows: auto;
+		}
+
+		#pt-root:not(.is-empty) .board {
+			max-height: none;
+		}
+
+		#pt-root .wrap {
+			overflow: visible;
+		}
+
+		#pt-root .pop {
+			max-width: calc(100vw - 24px);
+			top: 12px !important;
+			max-height: calc(100dvh - 24px);
+		}
+	}
+
+	// A narrow board (also possible beside a docked drawer) uses the same keyed controls without pinned cells.
+	#pt-root table.grid.is-compact {
+		display: block;
+
+		thead,
+		thead tr,
+		tbody,
+		tr.grp,
+		tr.grp > td {
+			display: block;
+			position: static;
+		}
+
+		thead td {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+			align-items: center;
+			padding: 0;
+			background: var(--a-head);
+			border-bottom: 1px solid var(--pt-border-strong);
+		}
+
+		.sorts {
+			display: inline-flex;
+			align-items: center;
+			margin-left: auto;
+			color: var(--pt-ink-3);
+		}
+
+		.th-b {
+			min-height: 44px;
+			min-width: 44px;
+			align-items: center;
+			justify-content: center;
+			color: var(--pt-ink-2);
+
+			.ic {
+				opacity: 1;
+			}
+		}
+
+		tr.row {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) clamp(90px, 27%, 140px) 84px;
+			border-bottom: 1px solid var(--pt-border-strong);
+
+			&:focus-visible {
+				outline: 2px solid var(--a-focus);
+				outline-offset: -2px;
+			}
+
+			> * {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				position: static;
+				height: auto;
+				min-width: 0;
+				max-width: none;
+				padding: 4px 8px;
+				border: 0;
+				box-shadow: none;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+
+			> :not(.c-name, .c-hp, .c-cond) {
+				grid-column: 1 / -1;
+				gap: 8px;
+				flex-wrap: wrap;
+			}
+
+			> .c-check {
+				grid-row: 2;
+				padding: 0;
+			}
+		}
+
+		.who {
+			min-width: 0;
+			gap: 6px;
+		}
+
+		.nm {
+			min-width: 44px;
+			min-height: 44px;
+			margin: 0;
+			padding: 0;
+		}
+
+		&.has-check .sub:not(.who__sub) {
+			display: none;
+		}
+
+		@media (width <= 479px) {
+			.tok {
+				display: none;
+			}
+		}
+
+		.hpc,
+		.hp-btn {
+			width: 100%;
+		}
+
+		.hp-btn {
+			margin: 0;
+			padding: 4px 0;
+			min-height: 44px;
+			align-content: center;
+		}
+
+		.hp-num {
+			flex-wrap: wrap;
+			justify-content: center;
+			white-space: normal;
+
+			b {
+				min-width: 0;
+			}
+		}
+
+		.hp-st {
+			margin: 0;
+			padding: 0;
+			width: 100%;
+			text-align: center;
+		}
+
+		.chip-add {
+			width: 100%;
+			height: auto;
+			min-height: 44px;
+			padding: 0;
+			opacity: 1;
+			border-radius: var(--pt-r-sm);
+			font-size: var(--pt-f-xs);
+
+			b {
+				font-size: var(--pt-f-sm);
+			}
+
+			&.has-effects {
+				border-style: solid;
+				background: var(--a-chip);
+				color: var(--pt-ink);
+			}
+		}
+
+		[data-act="edit-check"] {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			width: 100%;
+			min-height: 44px;
+			gap: 2px 10px;
+			border: 0;
+			padding: 4px 8px;
+			background: transparent;
+			color: var(--pt-accent-text);
+			text-align: left;
+
+			&:hover {
+				background: var(--pt-accent-tint);
+			}
+		}
+
+		.ck__note {
+			margin: 0;
+		}
+
+		.stat-label,
+		.sv__i > [aria-hidden] {
+			font-size: var(--pt-f-xs);
+			color: var(--pt-ink-2);
+		}
+
+		.sv__i {
+			height: 44px;
+		}
+
+		.c-sk button {
+			height: 44px;
+			padding: 0;
+
+			&[aria-pressed="true"] {
+				color: var(--pt-accent-text);
+			}
+		}
+
+		// An editor occupies a full line, not an overlay across the neighbouring controls.
+		tr.row > .c-hp:has(.hp-edit),
+		.hpc:has(.hp-edit) {
+			display: contents;
+		}
+
+		.c-cond {
+			grid-area: 1 / 3;
+		}
+
+		.ldc:has(.hp-edit),
+		.hp-edit {
+			grid-column: 1 / -1;
+			width: 100%;
+		}
+
+		.hp-edit {
+			position: static;
+			transform: none;
+			box-shadow: none;
+
+			button {
+				width: 44px;
+				height: 44px;
+			}
+
+			input {
+				height: 44px;
+			}
+		}
+
+		tr.attn-detail {
+			display: flex;
+			flex-wrap: wrap;
+
+			> td {
+				flex: auto;
+				height: auto;
+				position: static;
+				min-width: 0;
+			}
+		}
+
+		.ad-ds {
+			padding-left: 0;
+		}
+	}
+
 	#pt-root .pt-sr-only {
 		position: absolute;
 		width: 1px;

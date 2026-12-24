@@ -165,7 +165,7 @@
 		white-space: nowrap;
 	}
 
-	// ---------- Combat: initiative order ----------
+	// ---------- Combat: initiative bonuses ----------
 
 	#pt-root .gl-init {
 		display: flex;
@@ -300,6 +300,42 @@
 
 	#pt-root .glance.lens-in .gf {
 		animation: pt-lensin 280ms var(--a-out) both;
+	}
+
+	@media (width < 900px) {
+		#pt-root .board__glance {
+			max-height: none;
+			overflow: visible;
+		}
+
+		#pt-root .gf {
+			padding: 10px 12px;
+			overflow-wrap: anywhere;
+		}
+
+		#pt-root .gl-rank {
+			grid-template-columns: auto auto minmax(0, 1fr);
+
+			dd.lo {
+				grid-column: 1 / -1;
+				white-space: normal;
+			}
+		}
+
+		#pt-root .gl-init li,
+		#pt-root .gl-p,
+		#pt-root .gl-item,
+		#pt-root .gl-lang {
+			max-width: 100%;
+			height: auto;
+			white-space: normal;
+		}
+
+		#pt-root .gl-p {
+			min-width: 0;
+			min-height: 36px;
+			margin: 0;
+		}
 	}
 
 	@media (forced-colors: active) {

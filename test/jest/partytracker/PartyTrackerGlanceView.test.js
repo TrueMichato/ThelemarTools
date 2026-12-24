@@ -61,6 +61,12 @@ const chip = (mount, fk) => mount.querySelector(`[data-fk="${fk}"]`);
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("glance band chips", () => {
+	test("Combat compares initiative bonuses, not rolled turns", async () => {
+		const {mount} = await mkBand();
+		expect(mount.querySelector("[data-gf='init'] .gf__l").textContent).toBe("Initiative bonuses");
+		expect(mount.querySelector(".gl-init .gl-ord").textContent).toBe("+3");
+	});
+
 	test("hovering a chip highlights its row; the band background and leaving clear it", async () => {
 		const {mount, table, kira} = await mkBand();
 		const c = chip(mount, `gl:init:${kira}`);
