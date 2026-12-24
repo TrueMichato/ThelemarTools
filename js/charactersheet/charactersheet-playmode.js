@@ -528,6 +528,13 @@ export class CharacterSheetPlayMode {
 		healBtn.addEventListener("click", () => this._promptHpChange("heal"));
 	}
 
+	_commitHpEdit () {
+		// Like direct Sheet edits, invalidate the previous damage undo. The mobile strip mirrors _renderHp's inputs.
+		this._page._clearLastHpChange();
+		this._page.saveCharacter();
+		this._page._renderHp();
+	}
+
 	_promptTempHp () {
 		const overlay = this._ce("div", "pm-modal-overlay");
 		const panel = this._ce("div", "pm-modal", overlay);
@@ -558,11 +565,9 @@ export class CharacterSheetPlayMode {
 		const apply = () => {
 			const val = parseInt(input.value);
 			if (isNaN(val) || val < 0) return;
-			const current = this._state.getTempHp();
-			// Temp HP doesn't stack — take the higher value
-			this._state.grantTempHp(val);
+			if (this._state.grantTempHp(val)) this._commitHpEdit();
 			close();
-			this._logActivity("shield", `Set temp HP to ${Math.max(val, current)}`);
+			this._logActivity("shield", `Set temp HP to ${this._state.getTempHp()}`);
 			this._renderStatusBar();
 		};
 
@@ -4523,9 +4528,13 @@ export class CharacterSheetPlayMode {
 	async _applyHpChange (mode, val, damageType = "") {
 		if (mode === "heal") {
 			const current = this._state.getCurrentHp();
-			const max = this._state.getMaxHp();
-			const newHp = Math.min(max, current + val);
-			this._state.setCurrentHp(newHp);
+			this._state.heal(val);
+			const newHp = this._state.getCurrentHp();
+			if (newHp !== current) {
+				this._commitHpEdit();
+				this._page._renderConditions();
+				if (!current) this._page._renderDeathSaves();
+			}
 			this._logActivity("heal", `Healed ${newHp - current} HP (${current} → ${newHp})`);
 		} else {
 			const beforeHp = this._state.getCurrentHp();

@@ -184,6 +184,8 @@ Files: `css/charactersheet-playmode.css`, `js/charactersheet/charactersheet-play
   temporary HP, and Heal, Take Damage and Set Temp HP have separate 44px
   minimum touch targets. Their prompts sit above the mobile status strip so
   **Apply** stays tappable in landscape. Wider layouts keep vitals beside the identity.
+  Healing and temporary HP save through the Sheet and refresh its HP fields
+  in place. The mobile strip reads those same fields, even in Alt View.
 
 ### 3. Cross-cutting polish + user-flagged bug fixes
 

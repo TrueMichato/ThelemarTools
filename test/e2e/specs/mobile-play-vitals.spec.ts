@@ -27,6 +27,8 @@ for (const scenario of [
 			await sheet.changeHp("Set Temp HP", 12);
 			await sheet.expectHp(max - 4, max, 12);
 			await sheet.expectLayout(width);
+			await sheet.returnToFullSheet();
+			await sheet.expectSheetHp(max - 4, max, 12);
 		});
 	});
 }

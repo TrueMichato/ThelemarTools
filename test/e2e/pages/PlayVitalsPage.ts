@@ -1,6 +1,12 @@
 import {expect, type Locator, type Page} from "@playwright/test";
 import {CharacterSheetPage} from "./CharacterSheetPage";
 
+type Hp = {current: number; max: number; temp: number};
+type BrowserScope = typeof globalThis & {
+	charSheet: {_currentCharacterId: string; getState(): {getHp(): Hp}};
+	StorageUtil: {pGet(key: string): Promise<{id: string; hp: Hp}[]>};
+};
+
 export class PlayVitalsPage extends CharacterSheetPage {
 	constructor (page: Page, readonly mobile: boolean) {
 		super(page);
@@ -10,10 +16,10 @@ export class PlayVitalsPage extends CharacterSheetPage {
 		await this.page.addInitScript(size => localStorage.setItem("charsheet-text-size", String(size)), scale);
 		await this.goto();
 		const name = multiclass ? "Ariadne Silverbranch of the Whispering Vale" : "Rowan";
-		await this.spawnCharacter(JSON.stringify({
-			name, race: "Human", seed: "rowan",
+		await this.spawnSavedCharacter(JSON.stringify({
+			race: "Human", seed: "rowan",
 			classes: multiclass ? ["fighter/champion/5", "warlock/fiend/3"] : ["fighter/champion/5"],
-		}));
+		}), name);
 		if (night) await this.enableNightMode();
 		await expect(this.page.locator("html.ve-night-mode")).toHaveCount(night ? 1 : 0);
 		await expect(this.page.locator(".charsheet-page")).toHaveAttribute("data-textsize", String(scale));
@@ -88,5 +94,37 @@ export class PlayVitalsPage extends CharacterSheetPage {
 
 	async expectHp (current: number, max: number, temp = 0) {
 		await expect(this.page.locator(".pm-status__hp-text")).toHaveText(`${current}${temp ? `+${temp}` : ""}/${max}`);
+		await this.expectSheetHp(current, max, temp);
+
+		// Check the actual saved row before another action or navigation can save over it.
+		await expect.poll(() => this.page.evaluate(async () => {
+			const {charSheet, StorageUtil} = globalThis as BrowserScope;
+			const characters = await StorageUtil.pGet("charsheet-characters");
+			return characters.find(c => c.id === charSheet._currentCharacterId)?.hp;
+		})).toMatchObject({current, temp});
+	}
+
+	async expectSheetHp (current: number, max: number, temp: number) {
+		const hp = await this.page.evaluate(async () => {
+			// Allow the mobile strip's MutationObserver and scheduled paint to run.
+			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			return (globalThis as BrowserScope).charSheet.getState().getHp();
+		});
+		expect(hp).toEqual({current, max, temp});
+		expect(await this.getCurrentHp()).toBe(current);
+		expect(await this.getMaxHp()).toBe(max);
+		expect(await this.getTempHp()).toBe(temp);
+		if (this.mobile) {
+			const strip = this.page.locator('#charsheet-mobile-status [data-seg="hp"] .charsheet-mobile__status-readout');
+			await expect(strip).toBeVisible();
+			expect(await strip.textContent()).toBe(`${current}${temp ? `+${temp}` : ""}/${max}`);
+		}
+	}
+
+	async returnToFullSheet () {
+		// The five-second damage result can still cover Full Sheet on a short screen.
+		await expect(this.page.locator(".charsheet__dice-result")).toBeHidden({timeout: 10000});
+		await this.pressControl(this.page.locator(".pm-status__tools").getByRole("button", {name: "Full Sheet", exact: true}));
+		await expect(this.hpCurrent).toBeVisible();
 	}
 }
