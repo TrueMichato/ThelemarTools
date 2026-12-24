@@ -1,8 +1,8 @@
 /* ==============================================================================================
  * Journey Tracker — engine (pure logic, no DOM).
  *
- * Ported from the "Design D" mockup engine. All game rules come from journeytracker-rules.js; this
- * module adds the day model on top of them:
+ * Ported from the "Design D" mockup engine. Journey rules come from journeytracker-rules.js; the
+ * Party engine supplies d20 odds. This module adds the day model on top of them:
  *   - Day phases: Dawn (plan pace, weather, rest stops) → travel segments and rest stops → camp →
  *     the night, one watch at a time → day end (summary, timeline, new day).
  *   - Frozen segments: a finished segment keeps its checks, participants, ledger and forage.
@@ -15,6 +15,7 @@
  * ============================================================================================== */
 
 import * as R from "./journeytracker-rules.js";
+import {pD20Success} from "../partytracker/partytracker-engine.js";
 
 export {R};
 
@@ -45,6 +46,9 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
  * @property {Object<string, number>} skillProficiencies Skill key → 0 none, 1 proficient, 2 expertise.
  * @property {string[]} toolProficiencies
  * @property {{skillBonuses?: Object<string, number>}} [overrides] Final skill bonuses; win over the calculation.
+ * @property {{penalty:number, exhaustion:?string, disadvantage:string[], blocked:?string}} [checkStatus] Live roster effects, separate from skill bonuses.
+ * @property {"calculated"|"estimated"|"unknown"} [importStatus] Absent on manual heroes.
+ * @property {string} [criticalRollNote] Optional limitation of the roster's published rules.
  */
 
 /**
@@ -703,8 +707,8 @@ export class JourneyEngine {
 		}
 		return R.computeActivityBonus(this.player(pid), def, {skillChoice: sl.skill});
 	}
-	/** Advantage / disadvantage from pace + weather, with reasons. */
-	advantage (i, actId) {
+	/** Collect pace, weather and personal sources before cancelling any of them. */
+	advantage (i, actId, disadvantage = []) {
 		const {pace, weather} = this.cond(i);
 		const adv = []; const dis = [];
 		if (actId === "scout") {
@@ -715,6 +719,7 @@ export class JourneyEngine {
 		}
 		if (actId === "track" && pace === "normal") dis.push("normal pace");
 		if (this.campish(i) && actId === "cook" && this.fireAt(i).outcome?.key === "critSuccess") adv.push("a well-built fire");
+		dis.push(...disadvantage);
 		const mode = adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null;
 		return {mode, adv, dis};
 	}
@@ -752,18 +757,54 @@ export class JourneyEngine {
 			isCamp: this.campish(i),
 		});
 	}
-	_autoRoll (i, pid, k) {
+	/** One live check, for both the preview and the dice. k is a slot index, "fire" or "stealth". */
+	rollContext (i, pid, k) {
+		const seg = this.seg(i);
 		const sl = this.slots(i, pid)[k];
-		const r = this._d20(this.advantage(i, sl.activity).mode);
-		const appliedBonus = this.bonus(i, pid, k);
-		return {mode: "auto", d20: r.d20, total: r.d20 + appliedBonus.total, nat: r.nat, dice: r.dice, appliedBonus};
+		const stealth = k === "stealth";
+		const fire = k === "fire";
+		const id = stealth ? "stealth" : fire ? "campfire" : sl?.activity;
+		const difficulty = stealth ? {dc: seg.history ? seg.history.stealth.dc : this.s.area.baseDc, impossible: !this.stealthAvailable(i)}
+			: fire ? this.fireDc() : this.dc(i, id, sl);
+		if (seg.history) {
+			const appliedBonus = stealth ? seg.stealth.auto?.[pid]?.appliedBonus ?? {skill: "stealth", total: null}
+				: this.bonus(i, pid, k);
+			return {difficulty, appliedBonus, eligible: false, blocked: null, p: null};
+		}
+		const player = this.player(pid);
+		const base = stealth ? R.computeActivityBonus(player, {skill: "stealth"})
+			: fire ? this.fireBonus(pid) : this.bonus(i, pid, k);
+		const scoped = base.skill === "survival" || base.skill === "stealth";
+		const status = scoped ? player?.checkStatus : null;
+		const adv = this.advantage(i, id, status?.disadvantage);
+		const total = base.total == null ? null : base.total + (status?.penalty ?? 0);
+		const blocked = !player ? "Hero left the party" : status?.blocked ?? null;
+		const eligible = !blocked && !difficulty.impossible && difficulty.dc != null && !!base.skill;
+		const appliedBonus = {
+			...base,
+			total,
+			adv,
+			...(status?.penalty ? {penalty: status.penalty, exhaustion: status.exhaustion} : {}),
+			...(player?.importStatus === "estimated" ? {estimated: true} : {}),
+		};
+		const mode = adv.mode === "adv" ? "advantage" : adv.mode === "dis" ? "disadvantage" : "normal";
+		const p = eligible && scoped ? pD20Success(difficulty.dc, total, {mode}) : null;
+		return {difficulty, appliedBonus, eligible, blocked, p};
+	}
+	_autoRoll (i, pid, k) {
+		const {eligible, appliedBonus} = this.rollContext(i, pid, k);
+		if (!eligible) return null;
+		const r = this._d20(appliedBonus.adv.mode);
+		return {mode: "auto", ...r, total: r.d20 + appliedBonus.total, appliedBonus};
 	}
 	/** Auto-roll: the tracker rolls d20 (2d20 with adv/dis) + the character's bonus. */
 	rollFor (i, pid, k) {
 		if (this._closed(i)) return null;
 		const roll = this._autoRoll(i, pid, k);
+		if (!roll) return null;
 		return this._do(`${this._short(pid)} rolled`, s => {
 			Object.assign((i === "camp" ? s.camp : s.segments[i]).slots[pid][k], roll);
+			return true;
 		});
 	}
 	/** Typed: the player rolled at the table and called out their total. nat = 20 | 1 | null. */
@@ -779,18 +820,19 @@ export class JourneyEngine {
 	/** Roll every unrolled, possible slot in a segment. Returns how many were rolled. */
 	rollAllRemaining (i) {
 		if (this._closed(i)) return 0;
-		const todo = [];
+		const rolls = [];
 		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
 			arr.forEach((sl, k) => {
-				if (sl.total == null && this.needsRoll(i, sl) && !this.dc(i, sl.activity, sl).impossible) todo.push([pid, k]);
+				if (sl.total != null || !this.needsRoll(i, sl)) return;
+				const roll = this._autoRoll(i, pid, k);
+				if (roll) rolls.push([pid, k, roll]);
 			});
 		}
-		if (!todo.length) return 0;
-		const rolls = todo.map(([pid, k]) => [pid, k, this._autoRoll(i, pid, k)]);
+		if (!rolls.length) return 0;
 		this._do("Roll everyone left", s => {
 			for (const [pid, k, roll] of rolls) Object.assign((i === "camp" ? s.camp : s.segments[i]).slots[pid][k], roll);
 		});
-		return todo.length;
+		return rolls.length;
 	}
 	needsRoll (i, sl) {
 		const def = this.actDef(i, sl?.activity);
@@ -909,21 +951,24 @@ export class JourneyEngine {
 		if (this._closed(i)) return null;
 		return this._do("Party stealth", s => { const st = s.segments[i].stealth; st.on = !st.on; });
 	}
-	setStealthRoll (i, pid, total, d20 = null) {
+	setStealthRoll (i, pid, total, d20 = null, auto = null) {
 		if (this._closed(i)) return null;
 		return this._do("Stealth roll", s => {
 			const stealth = s.segments[i].stealth;
 			if (d20 != null) (stealth.d20s ||= {})[pid] = d20;
 			else if (stealth.d20s) delete stealth.d20s[pid];
+			if (auto) (stealth.auto ||= {})[pid] = auto;
+			else if (stealth.auto) delete stealth.auto[pid];
 			const r = stealth.rolls;
 			if (total == null || Number.isNaN(total)) delete r[pid]; else r[pid] = total;
+			return true;
 		});
 	}
 	rollStealthFor (i, pid) {
 		if (this._closed(i)) return null;
-		const b = R.getSkillBonusFromData(this.player(pid), "stealth");
-		const d20 = this._dice(20);
-		return this.setStealthRoll(i, pid, d20 + b, d20);
+		const roll = this._autoRoll(i, pid, "stealth");
+		if (!roll) return null;
+		return this.setStealthRoll(i, pid, roll.total, roll.d20, {dice: roll.dice, appliedBonus: roll.appliedBonus});
 	}
 	stealthGroup (i) {
 		const seg = this.seg(i);
@@ -1297,8 +1342,9 @@ export class JourneyEngine {
 	rollFire () {
 		const c = this.s.camp;
 		if (!c.fire.by) return null;
-		const r = this._d20(null); const b = this.fireBonus(c.fire.by).total;
-		return this._do("Campfire roll", s => { s.camp.fire.roll = {mode: "auto", ...r, total: r.d20 + b}; });
+		const roll = this._autoRoll("camp", c.fire.by, "fire");
+		if (!roll) return null;
+		return this._do("Campfire roll", s => { s.camp.fire.roll = roll; return true; });
 	}
 	setFireTotal (total, nat = null) {
 		return this._do(`Campfire total ${total ?? "cleared"}`, s => { s.camp.fire.roll = total == null || Number.isNaN(total) ? null : {mode: "typed", d20: null, dice: null, total, nat}; });

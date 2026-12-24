@@ -379,6 +379,13 @@ describe("getRollOdds: raw ability checks and conditions", () => {
 		expect(both.disadvantage).toEqual(["Poisoned", "Exhaustion 1"]);
 		expect(both.mode).toBe("disadvantage");
 	});
+
+	test("every distinct source survives cancellation; the single-condition API still returns one name", () => {
+		const char = {...cond("Frightened", "poisoned", "Poisoned"), exhaustionLevel: 1};
+		const check = {kind: "skill", key: "stealth", dc: 10, mode: "advantage"};
+		expect(E.getConditionRollEffects(char, check)).toEqual({autoFail: null, disadvantage: "Poisoned"});
+		expect(E.getRollOdds(char, STD_2014, check)).toMatchObject({mode: "normal", disadvantage: ["Poisoned", "Frightened", "Exhaustion 1"]});
+	});
 });
 
 describe("group check distribution", () => {

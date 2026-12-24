@@ -274,6 +274,24 @@ export const pendingOf = (i, kind) => liveCalls(i, kind).filter(m => !m.done);
 
 function rollBits (r) { return {total: r?.total ?? null, nat: r?.nat ?? null, mode: r?.mode ?? null, dice: r?.dice ?? null, d20: r?.d20 ?? null}; }
 
+function checkBits (key, check, roll) {
+	const done = roll?.total != null;
+	const showingResult = done && ui.editing !== key;
+	const bo = showingResult && roll.appliedBonus ? roll.appliedBonus : check.appliedBonus;
+	return {
+		...rollBits(roll),
+		done,
+		skill: SKILL_LABEL[bo.skill],
+		tool: bo.toolBonus > 0,
+		bonus: bo.total,
+		adv: bo.adv,
+		breakdown: bo,
+		manualOnly: check.blocked,
+		chance: showingResult ? null : check.p,
+		recorded: showingResult && !!roll.appliedBonus?.adv,
+	};
+}
+
 export function callModel (key) {
 	const [type, a, b, c] = key.split(":");
 	if (type === "slot") {
@@ -282,7 +300,7 @@ export function callModel (key) {
 		const p = heroAt(i, pid);
 		if (!sl || !p || !e.needsRoll(i, sl)) return null;
 		const id = sl.activity; const def = e.actDef(i, id);
-		const d = e.dc(i, id, sl); const bo = e.bonus(i, pid, k); const adv = e.advantage(i, id); const o = e.outcome(i, pid, k);
+		const check = e.rollContext(i, pid, k); const d = check.difficulty; const o = e.outcome(i, pid, k);
 		const parts = e.participants(i, id);
 		const stakes = [];
 		if (def.rmOnCritSuccess && def.rmOnCritSuccess !== def.rmOnSuccess) stakes.push({key: "critSuccess", text: def.critSuccessPerPlayer ? "Per hero who crits" : "", delta: def.rmOnCritSuccess});
@@ -313,19 +331,14 @@ export function callModel (key) {
 			icon: ACT_ICON[id],
 			act: label,
 			actId: id,
-			skill: bo.skill ? SKILL_LABEL[bo.skill] : null,
-			tool: !!bo.hasToolProf,
+			...checkBits(key, check, sl),
 			dc: d.dc,
 			dcNotes: (d.notes || []).map(plain),
 			tracking: !!d.tracking,
 			impossible: !!d.impossible,
-			bonus: bo.total,
-			adv,
 			stakes,
 			always: def.rmAlways || 0,
 			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => heroAt(i, x.pid)?.short ?? pname(x.pid)) : null,
-			...rollBits(sl),
-			done: sl.total != null,
 			outcome,
 			natAllowed: !d.tracking,
 			multi: actionLabel(i, pid, k),
@@ -337,7 +350,7 @@ export function callModel (key) {
 	if (type === "fire") {
 		const c0 = camp(); const pid = c0.fire.by;
 		if (!pid) return null;
-		const p = pl(pid); const d = e.fireDc(); const bo = e.fireBonus(pid); const o = e.fireOutcome();
+		const p = pl(pid); const check = e.rollContext("camp", pid, "fire"); const d = check.difficulty; const o = e.fireOutcome();
 		const st = e.fireState();
 		const outcome = o ? {key: o.key, word: OUTCOME[o.key].label, sub: st.text, icon: OUTCOME[o.key].icon, tone: OUTCOME[o.key].tone, delta: o.key === "critFail" ? 2 : 1, deltaNote: o.key === "critFail" ? "smoke draws attention" : "lit fire"} : null;
 		return {
@@ -349,20 +362,15 @@ export function callModel (key) {
 			icon: "🔥",
 			act: "Build the campfire",
 			actId: "campfire",
-			skill: bo.skill ? SKILL_LABEL[bo.skill] : null,
-			tool: false,
+			...checkBits(key, check, c0.fire.roll),
 			dc: d.dc,
 			dcNotes: (d.notes || []).map(plain),
 			tracking: false,
-			impossible: false,
-			bonus: bo.total,
-			adv: {mode: null, adv: [], dis: []},
+			impossible: d.impossible,
 			stakes: FIRE_STAKES,
 			always: 0,
 			note: "Any lit fire adds +1 Risk (light and smoke) and makes Hide Camp harder (DC +2). A crit fail adds +2 instead and nobody can Cook.",
 			group: null,
-			...rollBits(c0.fire.roll),
-			done: c0.fire.roll?.total != null,
 			outcome,
 			natAllowed: true,
 			commit: (v, nat) => e.setFireTotal(v, nat),
@@ -423,6 +431,10 @@ export function callModel (key) {
 		if (!p || i === "camp") return null;
 		const seg = e.seg(i); const g = e.stealthGroup(i);
 		const total = seg.stealth.rolls[pid] ?? null;
+		const check = e.rollContext(i, pid, "stealth");
+		const d20 = seg.stealth.d20s?.[pid];
+		const {dice, appliedBonus} = seg.stealth.auto?.[pid] ?? {};
+		const roll = total == null ? null : {total, d20, dice, appliedBonus, mode: d20 == null ? "typed" : "auto"};
 		const pass = total != null ? total >= g.dc : null;
 		const outcome = total != null && g.dc != null ? {key: pass ? "success" : "fail",
 			word: pass ? "Pass" : "Fail",
@@ -440,24 +452,16 @@ export function callModel (key) {
 			icon: "🤫",
 			act: "Party stealth",
 			actId: "stealth",
-			skill: SKILL_LABEL.stealth,
-			tool: false,
+			...checkBits(key, check, roll),
 			dc: g.dc,
 			dcNotes: [seg.history ? "Recorded base DC" : `Base DC of ${e.s.area.name}`],
 			tracking: false,
-			impossible: !seg.stealth.on,
-			bonus: seg.history ? null : R.getSkillBonusFromData(p, "stealth"),
-			adv: {mode: null, adv: [], dis: []},
+			impossible: !seg.stealth.on || check.difficulty.impossible,
 			stakes: outcomeRows(i, "stealth"),
 			stakesLead: "Group result:",
 			always: 0,
 			group: null,
-			total,
 			nat: null,
-			mode: total != null ? "typed" : null,
-			dice: null,
-			d20: null,
-			done: total != null,
 			outcome,
 			natAllowed: false,
 			commit: (v) => e.setStealthRoll(i, pid, v),
@@ -586,6 +590,7 @@ function nextStepInner (ignoreEnc) {
 	}
 	if (beat === "rolls" && pend.length) {
 		const m = (ui.spot && pend.find(x => x.key === ui.spot)) || pend[0];
+		if (m.manualOnly) return {kind: "roll", i: a, key: m.key, text: `${m.p.short} · ${m.act}`, hint: `${m.manualOnly}. Enter a final total or reassign the job.`, label: `Enter ${m.p.short}'s total`};
 		return {kind: "roll", i: a, key: m.key, text: `${m.p.short} · ${m.act}`, hint: `${pend.length} roll${pend.length > 1 ? "s" : ""} left — type the total or press Space to roll.`, label: ui.spot === m.key ? `Roll for ${m.p.short}` : `Open ${m.p.short}'s roll`};
 	}
 	if (isRest) return restDone;
@@ -596,6 +601,7 @@ function nextStepInner (ignoreEnc) {
 	if (beat === "stealth") {
 		if (!seg.stealth.on) return {kind: "skipStealth", i: a, text: "Will the party sneak?", hint: `Everyone rolls Stealth vs DC ${e.stealthGroup(a).dc}. It's optional.`, label: "Skip → Risk roll"};
 		const sp = pendingOf(a, "stealth");
+		if (sp[0]?.manualOnly) return {kind: "roll", i: a, key: sp[0].key, text: `${sp[0].p.short} · Stealth`, hint: `${sp[0].manualOnly}. Enter a final total or turn off party stealth.`, label: `Enter ${sp[0].p.short}'s total`};
 		if (sp.length) return {kind: "roll", i: a, key: sp[0].key, text: `${sp[0].p.short} · Stealth`, hint: `${sp.length} of ${e.players.length} still to roll.`, label: ui.spot === sp[0].key ? `Roll for ${sp[0].p.short}` : `Open ${sp[0].p.short}'s Stealth`};
 		return {kind: "toBeat", beat: "risk", i: a, text: "Party stealth is done", hint: "Its group result is in the Risk breakdown.", label: "On to the Risk roll"};
 	}
@@ -805,8 +811,9 @@ export function commitCall (key, raw) {
 export function autoCall (key) {
 	const m = callModel(key);
 	if (!m || m.impossible) return;
+	if (m.manualOnly) { ui.focusNext = "spot-input"; toast(`${m.manualOnly}. Enter the final total instead.`); return; }
 	ui.nat = null; ui.natFor = null; ui.err = null;
-	m.auto();
+	if (m.auto() === null) return;
 	afterCommit(key);
 }
 function afterCommit (key) {
@@ -857,7 +864,10 @@ export function rollAllKind (i) {
 export function rollAllHere (i) {
 	if (!editable(i)) return;
 	const kind = rollAllKind(i);
-	const pend = pendingOf(i, kind);
+	const pending = pendingOf(i, kind);
+	const pend = pending.filter(m => !m.manualOnly);
+	const manual = pending.find(m => m.manualOnly);
+	if (!pend.length && manual) { openSpot(manual.key); return; }
 	if (!pend.length && !(kind === "guards" && guardsPending())) { toast("Nothing left to roll here."); return; }
 	batch(kind === "guards" ? "Roll the rest of the night" : `Roll all remaining (${pend.length})`, () => {
 		if (kind === "stealth") { for (const m of pend) e.rollStealthFor(i, m.pid); return; }
@@ -870,6 +880,7 @@ export function rollAllHere (i) {
 	clearFlash(); ui.spot = null; ui.editing = null;
 	if (kind === "stealth") ui.stealthAsked.add(segKey(i));
 	toast(`Rolled ${n} check${n === 1 ? "" : "s"} — the results are on the board`, {undo: true});
+	if (manual) { openSpot(manual.key); return; }
 	if (kind === "guards") { setBeat(i, guardsPending() ? "guards" : "dayend"); ui.focusNext = "next-btn"; toast("The rest of the night is rolled", {undo: true}); } else if (e.isRest(i)) { setBeat(i, "carry"); ui.focusNext = "next-btn"; } else if (!e.seg(i).risk) {
 		const after = kind === "stealth" ? "risk" : beatAfterRolls(i);
 		setBeat(i, after);

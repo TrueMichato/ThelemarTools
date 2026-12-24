@@ -116,6 +116,7 @@ describe("mapCharacter", () => {
 			name: "Kira Ashvale",
 			short: "Kira",
 			initials: "KA",
+			importStatus: "unknown",
 			journeyActions: 2,
 			classes: [{name: "Ranger", source: "XPHB", level: 5}],
 			abilities: {str: 12, dex: 16, con: 14, int: 10, wis: 16, cha: 8},
@@ -125,6 +126,7 @@ describe("mapCharacter", () => {
 			passivePerception: 16,
 			toolProficiencies: ["Cartographer's Tools"],
 			status: {hp: {current: 31, max: 44, temp: 5}, exhaustion: 1, conditions: ["Poisoned"]},
+			checkStatus: {penalty: -1, exhaustion: "Exhaustion 1 (Thelemar default)", disadvantage: ["Poisoned"], blocked: null},
 		});
 	});
 
@@ -140,8 +142,14 @@ describe("mapCharacter", () => {
 
 	test("missing optional fields stay absent (never zero)", () => {
 		const p = mapCharacter(bram());
-		expect(p).toEqual({id: "c-bram", name: "Bram", short: "Bram", initials: "BR", journeyActions: 1, classes: [{name: "Fighter", level: 3}]});
+		expect(p).toEqual({id: "c-bram", name: "Bram", short: "Bram", initials: "BR", journeyActions: 1, importStatus: "unknown", classes: [{name: "Fighter", level: 3}]});
 		for (const k of ["abilities", "profBonus", "skillProficiencies", "overrides", "passivePerception", "toolProficiencies", "status"]) expect(p).not.toHaveProperty(k);
+	});
+
+	test("only an explicit estimate flags a bonus; older and unrecognised provenance stays unknown", () => {
+		const statuses = ["calculated", "estimated", "unknown", undefined, "new"];
+		const mapped = mapRoster(envelope(statuses.map((importStatus, id) => ({id, importStatus, name: "Rin"}))));
+		expect(mapped.map(p => p.importStatus)).toEqual(["calculated", "estimated", "unknown", "unknown", "unknown"]);
 	});
 
 	test("an HP block without max is not shown; conditions accept plain strings", () => {

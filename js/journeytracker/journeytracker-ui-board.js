@@ -289,7 +289,7 @@ function renderBoardHead (i, compact) {
 	const frozen = !!e.seg(i).cond;
 	const ed = editable(i);
 	const kind = rollAllKind(i);
-	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).length) : 0;
+	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).filter(m => !m.manualOnly).length) : 0;
 	const src = i === "camp" ? null : carrySource(i);
 	const anySlots = Object.keys(e.seg(i).slots).length > 0;
 	const wxBits = [w.dcMod ? `DCs ${signed(w.dcMod)}` : null, w.rmMod ? `suggests +${w.rmMod} Risk (add it under Adjust Risk if you use it)` : null, ...(w.effects || [])].filter(Boolean);
@@ -409,14 +409,15 @@ export function resultPill (key, {label = null, short = false} = {}) {
 			onclick: (ev) => { ev.stopPropagation(); openSpot(key); }},
 		h("span", {"aria-hidden": "true"}, o ? o.icon : "•"), h("span", {class: "rpill__total num"}, m.total), label ? h("span", {class: "rpill__lbl"}, label) : o ? h("span", {class: "rpill__lbl"}, o.word) : null);
 	}
+	const note = ed && m.manualOnly ? "Enter total" : ed && m.breakdown?.estimated ? "Estimated" : null;
 	return h("button", {class: `rpill rpill--todo${cur ? " is-current" : ""}`,
 		"data-fk": `rp-${key}`,
 		"aria-current": cur ? "true" : null,
 		disabled: !ed,
-		"aria-label": `${who}: not rolled yet${m.dc != null ? `, DC ${m.dc}` : ""}. Open in the spotlight.`,
-		title: "Open in the spotlight",
+		"aria-label": `${who}: ${m.manualOnly ? `${m.manualOnly}, ` : ""}${note || "not rolled yet"}${m.dc != null ? `, DC ${m.dc}` : ""}. Open in the spotlight.`,
+		title: m.manualOnly ? `${m.manualOnly} · Enter a final total` : "Open in the spotlight",
 		onclick: (ev) => { ev.stopPropagation(); openSpot(key); }},
-	h("span", {"aria-hidden": "true"}, cur ? "◉" : "🎲"), label || (m.dc == null ? "DC unknown" : m.tracking ? (short ? "DC by terrain" : "Roll · DC by terrain") : short ? `DC ${m.dc}` : `Roll · DC ${m.dc}`));
+	h("span", {"aria-hidden": "true"}, cur ? "◉" : m.manualOnly ? "✎" : "🎲"), note || label || (m.dc == null ? "DC unknown" : m.tracking ? (short ? "DC by terrain" : "Roll · DC by terrain") : short ? `DC ${m.dc}` : `Roll · DC ${m.dc}`));
 }
 
 /* ---------- outcome popover (hover AND keyboard focus) ---------- */

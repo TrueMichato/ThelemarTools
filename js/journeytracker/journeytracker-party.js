@@ -13,7 +13,7 @@
  *
  * Roster fields this adapter reads (and nothing else — unknown fields are ignored; a missing optional
  * field stays absent, it is never read as zero):
- *   envelope   v (must be 1), characters[], settings.enableTgtt
+ *   envelope   v (must be 1), characters[], settings.enableTgtt, settings.exhaustionRules
  *   character  id, name                        → id, name, short, initials (required; others skipped)
  *              classes[{name, source, level}]  → classes (level sum also drives the rules' prof bonus)
  *              abilities                       → abilities
@@ -24,14 +24,16 @@
  *              toolProficiencies[]             → toolProficiencies (Forage/Cook/… tool bonuses)
  *              journeyActions (1–4)            → journeyActions (default 1)
  *              hp{current,max,temp}, exhaustion, conditions[{name}]
- *                                              → status (read-only, shown at Dawn)
- *   Not read: abilityMods, speed, currentWeight, carryCapacity, settings.exhaustionRules.
+ *                                              → status (Dawn), checkStatus (Survival and Stealth)
+ *              importStatus                    → bonus provenance, unknown on older rosters
+ *   Not read: abilityMods, speed, currentWeight, carryCapacity.
  *
  * Skill keys are camelCase (SKILL_TO_ABILITY in the rules). The 7 TGTT keys are kept only while the
  * roster says enableTgtt; any other unknown key is dropped.
  * ============================================================================================== */
 
 import {SKILL_TO_ABILITY} from "./journeytracker-rules.js";
+import {getRollStatus} from "../partytracker/partytracker-engine.js";
 import {PartyRosterStore, ROSTER_KEY, ROSTER_CHANNEL} from "../partytracker/partytracker-roster.js";
 
 export {ROSTER_KEY, ROSTER_CHANNEL};
@@ -70,7 +72,7 @@ const pickNums = (obj, keys) => {
 };
 
 /** One roster character → a JourneyPlayer, or null if it has no usable id/name. */
-export function mapCharacter (c, {enableTgtt = false} = {}) {
+export function mapCharacter (c, {enableTgtt = false, exhaustionRules} = {}) {
 	if (!isObj(c)) return null;
 	const id = typeof c.id === "string" || isNum(c.id) ? `${c.id}` : null;
 	const name = typeof c.name === "string" ? c.name.trim() : "";
@@ -79,6 +81,7 @@ export function mapCharacter (c, {enableTgtt = false} = {}) {
 	const skillKeys = (obj) => (isObj(obj) ? Object.keys(obj).filter(skillOk) : []);
 
 	const p = {id, name, short: shortOf(name), initials: initialsOf(name), journeyActions: isNum(c.journeyActions) ? clampInt(c.journeyActions, 1, 4) : 1};
+	p.importStatus = ["calculated", "estimated"].includes(c.importStatus) ? c.importStatus : "unknown";
 	if (Array.isArray(c.classes)) {
 		p.classes = c.classes.filter(isObj).map(cl => ({name: typeof cl.name === "string" ? cl.name : "", ...(cl.source ? {source: cl.source} : {}), level: isNum(cl.level) ? cl.level : 0}));
 	}
@@ -96,15 +99,28 @@ export function mapCharacter (c, {enableTgtt = false} = {}) {
 	if (isObj(c.hp) && isNum(c.hp.max)) status.hp = {current: isNum(c.hp.current) ? c.hp.current : c.hp.max, max: c.hp.max, ...(isNum(c.hp.temp) ? {temp: c.hp.temp} : {})};
 	if (isNum(c.exhaustion)) status.exhaustion = c.exhaustion;
 	if (Array.isArray(c.conditions)) status.conditions = c.conditions.map(x => (typeof x === "string" ? x : x?.name)).filter(x => typeof x === "string" && x);
-	if (Object.keys(status).length) p.status = status;
+	if (Object.keys(status).length) {
+		p.status = status;
+		const {exhaustion, disadvantage, blocked} = getRollStatus({
+			hp: status.hp,
+			exhaustionLevel: status.exhaustion,
+			conditions: status.conditions?.map(name => ({name})),
+		}, {exhaustionRules}, {kind: "skill"});
+		p.checkStatus = {
+			penalty: exhaustion.d20Penalty,
+			exhaustion: exhaustion.level ? `Exhaustion ${exhaustion.level} (${exhaustion.label}${exhaustion.variant === exhaustionRules ? "" : " default"})` : null,
+			disadvantage,
+			blocked,
+		};
+	}
+	if (enableTgtt) p.criticalRollNote = "Journey uses the usual d20 total. If you use Thelemar critical modifiers, enter the adjusted total.";
 	return p;
 }
 
 /** Envelope → players (duplicates by id keep the first). */
 export function mapRoster (env) {
-	const enableTgtt = !!env?.settings?.enableTgtt;
 	const seen = new Set();
-	return (env?.characters || []).map(c => mapCharacter(c, {enableTgtt})).filter(p => p && !seen.has(p.id) && seen.add(p.id));
+	return (env?.characters || []).map(c => mapCharacter(c, env?.settings ?? {})).filter(p => p && !seen.has(p.id) && seen.add(p.id));
 }
 
 /** Chips show the short (first) name; where two heroes share one ("Hero 1", "Hero 2"), both show their full name. */

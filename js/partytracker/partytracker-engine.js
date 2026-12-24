@@ -555,16 +555,30 @@ const CHECK_DISADVANTAGE = Object.freeze(["Poisoned", "Frightened"]);
  * @returns {{autoFail: string|null, disadvantage: string|null}}
  */
 export function getConditionRollEffects (char, {kind, key}) {
+	const {autoFail, disadvantage} = _conditionRollEffects(char, {kind, key});
+	return {autoFail, disadvantage: disadvantage[0] || null};
+}
+
+function _conditionRollEffects (char, {kind, key}) {
 	const names = new Set((char?.conditions || []).map(x => String(x?.name || "").toLowerCase()));
-	const first = list => list.find(n => names.has(n.toLowerCase())) || null;
-	const out = {autoFail: null, disadvantage: null};
+	const present = n => names.has(n.toLowerCase());
+	const out = {autoFail: null, disadvantage: []};
 	if (kind === "save") {
-		if (key === "str" || key === "dex") out.autoFail = first(AUTO_FAIL_STR_DEX_SAVES);
-		if (key === "dex" && !out.autoFail) out.disadvantage = first(["Restrained"]);
+		if (key === "str" || key === "dex") out.autoFail = AUTO_FAIL_STR_DEX_SAVES.find(present) || null;
+		if (key === "dex" && !out.autoFail && present("Restrained")) out.disadvantage.push("Restrained");
 	} else if (kind === "skill" || kind === "ability") {
-		out.disadvantage = first(CHECK_DISADVANTAGE);
+		out.disadvantage = CHECK_DISADVANTAGE.filter(present);
 	}
 	return out;
+}
+
+/** Status only: keep every source until the caller adds its own circumstances and resolves the mode. */
+export function getRollStatus (char, settings, {kind, key}) {
+	const exhaustion = getCharExhaustion(char, settings);
+	const {autoFail, disadvantage} = _conditionRollEffects(char, {kind, key});
+	if (kind === "save" ? exhaustion.disadvantage.saves : exhaustion.disadvantage.checks) disadvantage.push(`Exhaustion ${exhaustion.level}`);
+	const blocked = exhaustion.isDead ? `Dead from exhaustion ${exhaustion.level}` : isDowned(char) ? "0 HP" : null;
+	return {exhaustion, autoFail, disadvantage, blocked};
 }
 
 /**
@@ -587,16 +601,13 @@ export function getRollOdds (char, settings, {kind, key, dc, mode = ROLL_MODES.N
 	const bonus = kind === "save" ? getSaveBonus(char, key)
 		: kind === "ability" ? getAbilityMod(char, key)
 			: getSkillBonus(char, settings, key);
-	const exhaustion = getCharExhaustion(char, settings);
-	const cond = getConditionRollEffects(char, {kind, key});
+	const {exhaustion, autoFail, disadvantage} = getRollStatus(char, settings, {kind, key});
 	const rollBonus = bonus + exhaustion.d20Penalty;
-	const exhDis = kind === "save" ? exhaustion.disadvantage.saves : exhaustion.disadvantage.checks;
-	const disadvantage = [cond.disadvantage, exhDis ? `Exhaustion ${exhaustion.level}` : null].filter(Boolean);
 	const effMode = combineRollModes(mode, disadvantage.length ? ROLL_MODES.DISADVANTAGE : null);
-	const p = exhaustion.isDead || cond.autoFail
+	const p = exhaustion.isDead || autoFail
 		? 0
 		: pD20Success(dc, rollBonus, {mode: effMode, kind: kind === "save" ? "save" : "check", tgttCrits: isTgttCritsOn(settings)});
-	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead, autoFail: cond.autoFail, disadvantage};
+	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead, autoFail, disadvantage};
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -689,6 +700,7 @@ export const PartyTrackerEngine = Object.freeze({
 	d20FaceSucceeds,
 	pD20Success,
 	getConditionRollEffects,
+	getRollStatus,
 	getRollOdds,
 
 	getGroupCheckThreshold,
