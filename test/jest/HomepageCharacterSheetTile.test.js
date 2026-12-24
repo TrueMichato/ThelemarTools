@@ -6,7 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 
-const CHARACTER_SHEET_LINKS = [...HTML.matchAll(/<a\b[^>]*href="charactersheet\.html"[^>]*>[\s\S]*?<\/a>/g)]
+const CHARACTER_SHEET_LINKS = [...HTML.matchAll(/<a\b[^>]*\bhome__btn-page\b[^>]*href="charactersheet\.html"[^>]*>[\s\S]*?<\/a>/g)]
 	.map(match => ({html: match[0], index: match.index}));
 
 const getClassNames = anchor => anchor.match(/\bclass="([^"]*)"/)?.[1].split(/\s+/) || [];
@@ -22,6 +22,31 @@ const getVisibleLabel = anchor => anchor
 	.replace(/<[^>]+>/g, "")
 	.replace(/\s+/g, " ")
 	.trim();
+
+describe("standalone homepage", () => {
+	it("offers all four tasks as direct links before the directory", () => {
+		const tasks = HTML.match(/<nav class="home__tasks"[^>]*>([\s\S]*?)<\/nav>/);
+		expect(tasks).not.toBeNull();
+		expect(tasks.index).toBeLessThan(HTML.indexOf("home__split--players"));
+		const links = [...tasks[1].matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+		expect(links.map(([, href, label]) => [href, label.replace(/<[^>]+>/g, "").trim()])).toEqual([
+			["charactersheet.html", "Create or resume a character"],
+			["partytracker.html", "Run my party"],
+			["journeytracker.html", "Continue journey"],
+			["search.html", "Search rules"],
+		]);
+	});
+
+	it("keeps local links valid under the project subdirectory", () => {
+		const root = new URL("https://truemichato.github.io/ThelemarTools/");
+		for (const [, href] of HTML.matchAll(/<a\b[^>]*href="([^"]+)"/g)) {
+			const url = new URL(href, root);
+			if (url.origin !== root.origin) continue;
+			expect(url.pathname).toMatch(/^\/ThelemarTools\/.+/);
+			expect(fs.statSync(path.join(ROOT, url.pathname.slice(root.pathname.length))).isFile()).toBe(true);
+		}
+	});
+});
 
 describe("homepage Character Sheet tile", () => {
 	it("keeps one desktop copy and one narrow/mobile copy", () => {
