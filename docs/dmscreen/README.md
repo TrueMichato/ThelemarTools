@@ -17,6 +17,14 @@ Developer documentation for custom panels in the 5etools DM Screen (`dmscreen.ht
 
 > **Journey Tracker has moved.** It is now a standalone page (`journeytracker.html`) — see [the Journey Tracker docs](../journeytracker/README.md). The DM Screen's old Journey Tracker panel (type 23) is now only a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) that links to the page; boards that contain it still load, and the page imports their journeys. Docs 04–06 moved to `docs/journeytracker/`.
 
+## Starting a board
+
+On an empty board, **Run combat** puts the existing Initiative Tracker in the first cell. **Blank** dismisses the choices and focuses the first **Add panel** button. It leaves the grid editable, unlike **Special → Blank Space**, which fills a cell. **Track the party** and **Plan travel** open the standalone trackers in new tabs without changing the board.
+
+Use **Tab** to reach a panel or tab plus, **Enter** or **Space** to open the add menu, and **Escape** to return to that cell, including from search. Each plus names its row and column. The sidebar plus still creates a save slot.
+
+New boards always have at least one row and column. Saved dimensions take precedence over the viewport; a zero or missing axis is recovered to fit saved panels across slots. The first-board choices are not part of the save format.
+
 ## System at a Glance
 
 The Party Tracker panel is a DM Screen panel app extending `DmScreenPanelAppBase`. It reads the shared roster through `PartyRosterStore` and re-renders when the roster changes. It fires a `partyTrackerUpdate` board event once per change (nothing consumes it today). Other panels read the party through `DmScreenUtil.getPartyTrackerCharacters()` (the Initiative Tracker does).
