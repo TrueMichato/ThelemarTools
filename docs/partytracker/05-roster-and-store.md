@@ -7,7 +7,7 @@ The party has **one writer**, `PartyTrackerStore`, which only the Party Tracker 
 ```
 partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PARTY_TRACKER_STORAGE"
                           │
-                          └─(publish, 250 ms debounce)──► localStorage "partyRoster.v1"
+                          └─(verified saves, 250 ms debounce)──► localStorage "partyRoster.v1"
                                                           + BroadcastChannel "party-roster"
                                                                │
        ┌───────────────────────────┬────────────────────┬──────┴─────────────────────┐
@@ -67,7 +67,7 @@ Readers link to roster characters by id. The Encounter Workspace stores each par
 **Party Tracker character ids and `characterSheetId` must therefore stay stable.**
 
 - The store never changes an id: `updateCharacter` keeps it, and a re-import updates in place.
-- On load, the store only re-ids a character that has a missing or duplicate id.
+- On load, the editor only re-ids a character that has a missing or duplicate id. It saves and verifies the repair before publishing it.
 
 Anything that regenerates ids, or drops `characterSheetId`, breaks the link with existing encounters.
 
@@ -77,8 +77,9 @@ Anything that regenerates ids, or drops `characterSheetId`, breaks the link with
 |---|---|---|
 | `get()` | Reader | The current envelope, or `null` |
 | `subscribe(fn)` | Reader | `fn(envelope \| null)` on every change from another tab or another module (it does not fire on subscribe). Returns an unsubscribe function. |
-| `publishEnvelope(env)` / `publish(chars, settings)` | Writer | Write and broadcast. Throws on a non-v1 envelope, and returns `null` if storage fails. |
-| `clear()` | Writer | Remove the key and broadcast `null` |
+| `readForWrite()` | Writer | `{envelope, isMissing}`; unlike `get()`, a blocked read throws rather than looking like a successful clear. |
+| `publishEnvelope(env)` / `publish(chars, settings)` | Writer | Write, verify and broadcast. Throws on a non-v1 envelope, and returns `null` if storage fails. |
+| `clear()` | Writer | Remove the key, verify removal and broadcast `null`. Returns `true` on success, `false` on failure. |
 | `close()` | Writer | Close the writer's channel |
 | `toRosterCharacter`, `buildEnvelope`, `toRosterSettings`, `parseEnvelope` | Pure | Projection helpers |
 
@@ -111,18 +112,40 @@ The store owns the page's characters and settings. Reads return copies, and ever
 
 ### Persistence
 
-- **Key and shape.** `StorageUtil` key `PARTY_TRACKER_STORAGE` (`VeCt.STORAGE_PARTY_TRACKER`) holds `{v: 1, settings, characters}`. Characters use the compressed keys of `PartyTrackerCharacterSerializer` (`n` = name, `cl` = classes, `ab` = abilities, …), so any old Party Tracker data shape loads.
-- **Writes.** Writes are coalesced: one write is in flight at a time, and the latest state always ends up stored. A failed write emits `saveError`, which the page shows as a toast.
+- **Key and shape.** `StorageUtil` key `PARTY_TRACKER_STORAGE` (`VeCt.STORAGE_PARTY_TRACKER`) holds `{v: 1, revision, settings, characters}`. Characters keep the compressed keys of `PartyTrackerCharacterSerializer` (`n` = name, `cl` = classes, `ab` = abilities, …). A legacy save with no `revision` (including one without `v`) starts at revision **0**. A missing key has **no revision**. The first write is revision 1. `getSaveableState()` returns the local draft, not evidence of a successful save.
+- **One write at a time.** Rapid edits coalesce. Each write captures a detached draft. Under the exclusive Party Web Lock, the store reads the current record, compares it with the exact JSON it loaded or last verified, writes through `StorageUtil.pSet`, then reads back and verifies the complete candidate, including its incremented revision. A failed check never advances the accepted base. An unsuccessful write or verification can leave a draft in memory; a failed verification does **not** prove the write was rolled back.
+- **Conflicts.** For example, two tabs load Rowan/Mira at 54/31. A saves 47/31. B's attempted 54/26 is rejected, not merged. The stored party and roster stay 47/31. B can inspect its draft, reload and reapply Mira's damage to get 47/26.
+- **Storage dumps.** The revision travels with the party through the normal site export/import path. Comparison includes the **whole record**, not just the revision: a restore can reuse a revision, roll it back, replace a legacy save or remove the key. A changed record forces a reload. Even a change in JSON key order may conservatively require a reload. This is coordination between cooperating Party writers, not a database transaction with older tabs, site-wide restores or direct storage writes. Close other editing tabs before restoring; reload afterward.
 - **Normalising.** Every character is round-tripped through the serializer (`_normalize`), so defaults are filled in and unknown fields are dropped. **A new character field needs a default in `deserialize()`.**
-- **`pFlush()`** saves and publishes immediately. **`pDestroy()`** tears the store down.
+
+### Editing control and recovery
+
+Without an owner callback the store requests `PARTY_TRACKER_LOCK` (exported from `partytracker-store.js`) per operation using `navigator.locks` or the injected `locks`. No Web Locks means no migration, durable write or publication. The site store is then read-only. A private, injected in-memory adapter with no lock manager can still exercise draft edits, never persistence.
+
+For a page holding the same exclusive lock across edits, construct `new PartyTrackerStore({getOwnerLock: () => currentLock})`. Return the **actual granted Lock object** while inside the Web Locks callback, and `null` otherwise. The store uses that grant directly, never requests it again, and checks object identity across waits. A follower's `pInit()` reads the durable party only: it never prompts, migrates, writes, publishes or clears. Refresh followers from storage, not the reduced roster. Call `await store.pInit()` on each new grant or change of role; it discards the local draft and undo stack. Mutators throw when `store.canEdit` is false.
+
+Before releasing the grant, stop accepting input and await `store.pFlush()` **while still holding the lock**. Check the result for unsaved changes before handing off. Do not steal a lock: a write already dispatched to storage cannot be cancelled. `pDestroy()` flushes and drops listeners; the page owns release of its grant.
+
+Read `store.getPersistenceStatus()` and use `store.addPersistenceListener(fn)` for subsequent status snapshots (returns an unsubscribe function). These notifications are separate from view change events. `pFlush()` drains pending saves before sharing and returns the same status shape; it does **not** silently retry failures.
+
+| Field | Meaning |
+|---|---|
+| `save` | `idle`, `loading`, `missing`, `saving`, `saved`, `failed`, `conflict`, `notOwner`, `invalid`, `unavailable` or `fake` |
+| `share` | `idle` (no publication queued), `pending`, `shared` (roster matches the accepted party, including an accepted clear) or `failed` |
+| `revision` | Last accepted base revision, or `null` without a base |
+| `dirty` | A local edit has not been verified. Do not automatically discard it on a remote notification. |
+| `canEdit`, `error` | Current edit permission and the latest failure, or `null` for no error |
+
+Use `await store.pRetry()` for a failed draft save (checks the original base again), or for a failed share (does **not** rewrite the party). If `save` is `conflict` or `notOwner`, preserve any needed draft information and reload instead of forcing a write. A failed `pInit()` rejects and disables editing; resolve the storage or data problem and retry `pInit()`. A rejected read (`unavailable`), invalid record (`invalid`) or temporary `StorageUtil` fallback (`fake`) is never treated as a missing party.
 
 ### Publishing
 
-After every change the store schedules a roster publish, debounced to **250 ms** (`publishDelayMs`).
+After a verified save the store schedules a roster publish, debounced to **250 ms** (`publishDelayMs`). The projection comes from the immutable accepted JSON, **not** the current draft. A delayed callback, flush or retry rechecks the durable base under the same lock before touching the roster.
 
-- `pInit()` publishes immediately once loaded.
+- An editor's `pInit()` shares a loaded or migrated save immediately. A missing key with no migration does not authorize a roster change.
 - Identical data, ignoring `updatedAt`, is not re-published.
-- An **empty party clears** the roster instead of publishing `characters: []`, so readers fall back to their own party rather than to nobody.
+- A **saved empty party clears** the roster instead of publishing `characters: []`, so readers fall back to their own party rather than to nobody.
+- A failed roster write or clear sends no false broadcast. The party can be **saved here** but **not shared**. `shared` confirms the local roster, not delivery to every reader; the `storage` event remains the fallback when BroadcastChannel is unavailable.
 
 ### Events
 
@@ -156,7 +179,7 @@ Views re-render on these events; there is no framework.
 
 ### First-run migration
 
-When `PARTY_TRACKER_STORAGE` is empty, `pInit()` runs the migration:
+Only when `PARTY_TRACKER_STORAGE` is genuinely missing does an editor's `pInit()` run the migration. A saved party with `characters: []` is **not** missing.
 
 1. Read the DM Screen save (`DMSCREEN_STORAGE`) through `findLegacyParties` (`partytracker-migrate.js`).
    - The read is **read-only**: the DM Screen save is never changed.
@@ -166,7 +189,7 @@ When `PARTY_TRACKER_STORAGE` is empty, `pInit()` runs the migration:
    - None → status `empty`.
    - One → use it.
    - More than one → ask `chooseParty(candidates)`. On the page this is the chooser dialog; headless, it picks the largest party (`defaultChooseParty`).
-3. The result is one of:
+3. The store checks that the Party key is still missing before committing a choice. A rejected legacy read, failed chooser or failed migration write is **not** a decline. The result on success is one of:
    - `migrated`: the page toasts "Brought N characters over from your DM Screen".
    - `declined`: an empty party is saved, so the question isn't asked on every load.
    - `empty`: nothing was found.

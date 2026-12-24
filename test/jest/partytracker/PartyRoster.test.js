@@ -226,6 +226,31 @@ describe("PartyRosterStore transport", () => {
 		expect(fn).toHaveBeenLastCalledWith(null);
 	});
 
+	test("failed clear keeps the previous roster and sends no false removal", () => {
+		const env = writer.publish([kira()], STD);
+		const fn = jest.fn();
+		reader.subscribe(fn);
+		jest.spyOn(ls, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+		const result = writer.clear();
+		expect(reader.get()).toEqual(env);
+		expect(fn).not.toHaveBeenCalled();
+		expect(result).toBe(false);
+	});
+
+	test("absent or silently non-writing storage cannot announce a publish or clear", () => {
+		const fn = jest.fn();
+		reader.subscribe(fn);
+		const missing = createPartyRosterStore({localStorage: null, BroadcastChannel: BC});
+		expect(missing.publish([bram()], STD)).toBeNull();
+		expect(missing.clear()).toBe(false);
+		jest.spyOn(ls, "setItem").mockImplementationOnce(() => {});
+		expect(writer.publish([bram()], STD)).toBeNull();
+		ls.setItem(ROSTER_KEY, JSON.stringify(buildEnvelope([kira()], STD)));
+		jest.spyOn(ls, "removeItem").mockImplementationOnce(() => {});
+		expect(writer.clear()).toBe(false);
+		expect(fn).not.toHaveBeenCalled();
+	});
+
 	test("without BroadcastChannel the storage event delivers (and other keys are ignored)", () => {
 		const noBcWriter = createPartyRosterStore({localStorage: ls, BroadcastChannel: null, win: new FakeWin()});
 		const noBcReader = createPartyRosterStore({localStorage: ls, BroadcastChannel: null, win});

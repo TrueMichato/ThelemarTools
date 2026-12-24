@@ -211,12 +211,21 @@ export function createPartyRosterStore (opts = {}) {
 
 		/* ---------- writer side (PartyTrackerStore only) ---------- */
 
+		/** Unlike get(), a blocked read must not look like a successful clear. */
+		readForWrite () {
+			const raw = getLs().getItem(ROSTER_KEY);
+			return {envelope: parseEnvelope(raw), isMissing: raw == null};
+		},
+
 		/** Write a ready-made envelope and broadcast it. Returns the envelope, or null if it could not be stored. */
 		publishEnvelope (envelope) {
 			const env = parseEnvelope(envelope);
 			if (!env) throw new Error("Not a v1 roster envelope");
 			try {
-				getLs()?.setItem(ROSTER_KEY, JSON.stringify(env));
+				const ls = getLs();
+				const raw = JSON.stringify(env);
+				ls.setItem(ROSTER_KEY, raw);
+				if (ls.getItem(ROSTER_KEY) !== raw) return null;
 			} catch {
 				return null;
 			}
@@ -229,10 +238,17 @@ export function createPartyRosterStore (opts = {}) {
 			return store.publishEnvelope(buildEnvelope(characters, settings, now == null ? {} : {now}));
 		},
 
-		/** Remove the roster (readers fall back to their own party) and broadcast `envelope: null`. */
+		/** Broadcast `envelope: null` only after removal succeeds. */
 		clear () {
-			try { getLs()?.removeItem(ROSTER_KEY); } catch { /* ignore */ }
+			try {
+				const ls = getLs();
+				ls.removeItem(ROSTER_KEY);
+				if (ls.getItem(ROSTER_KEY) !== null) return false;
+			} catch {
+				return false;
+			}
 			postEnvelope(null);
+			return true;
 		},
 
 		/** Close the writer's channel (tests / page teardown). */
