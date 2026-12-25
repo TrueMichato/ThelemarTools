@@ -21,7 +21,8 @@ const server = httpServer.createServer({
 			res.end(JSON.stringify({toImport: []}));
 			return;
 		}
-		req.url = req.url.replace(/^\/ThelemarTools\//, `/${release}/`);
+		const tree = req.url === "/ThelemarTools/encounterworkspace.html?legacy-shell" ? "old" : release;
+		req.url = req.url.replace(/^\/ThelemarTools\//, `/${tree}/`);
 		res.emit("next");
 	}],
 });
@@ -55,27 +56,42 @@ test("warm upgrade: home shortcuts and startup after a visit to the site root", 
 	assert.deepEqual(errors, []);
 });
 
-test("warm upgrade: an older Encounter model cannot leave both workspace views hidden", async t => {
+for (const legacy of [false, true]) {
+	test(`warm upgrade: older Encounter model with ${legacy ? "published" : "new"} HTML`, async t => {
+		await checkEncounter(t, legacy);
+	});
+}
+
+async function checkEncounter (t, legacy) {
 	const page = await browser.newPage({serviceWorkers: "block"});
 	t.after(() => page.close());
 	release = "old";
 	await page.goto(`${base}favicon.svg`);
 	const model = `${base}js/encounterworkspace/cockpit/model.js`;
-	const primed = await page.evaluate(async url => {
-		const res = await fetch(url);
-		await res.arrayBuffer();
-		return {status: res.status, cache: res.headers.get("cache-control")};
-	}, model);
-	assert.equal(primed.status, 200);
-	assert.match(primed.cache, /max-age=600/);
+	const [primed] = await Promise.all([
+		page.waitForResponse(model),
+		page.evaluate(async url => { await import(url); }, model),
+	]);
+	assert.equal(primed.status(), 200);
+	assert.match(primed.headers()["cache-control"], /max-age=600/);
 	const errors = [];
 	page.on("pageerror", err => errors.push(err.message));
 	release = "new";
-	await page.goto(`${base}encounterworkspace.html`);
-	await page.waitForFunction(() => window.ewCockpit, null, {timeout: 15000});
+	const [loaded] = await Promise.all([
+		page.waitForResponse(r => r.url().split("?")[0] === model),
+		page.goto(`${base}encounterworkspace.html${legacy ? "?legacy-shell" : ""}`),
+	]);
+	await loaded.finished();
+	if (legacy) {
+		await page.waitForFunction(url => performance.getEntriesByName(url).some(r => !r.transferSize && r.decodedBodySize), model, {timeout: 5000});
+	}
+	await page.waitForFunction(() => window.ewCockpit, null, {timeout: 15000}).catch(err => {
+		assert.deepEqual(errors, []);
+		throw err;
+	});
 	assert.equal(await page.locator("#ew-cockpit").isVisible(), true);
 	assert.deepEqual(errors, []);
-});
+}
 
 test("warm upgrade: the Sheet opens its start actions with the matching Play and export modules", async t => {
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});

@@ -101,6 +101,7 @@ class _PageGeneratorEncounterWorkspace extends _PageGeneratorStandalone {
 		"encounterworkspace/cockpit/cockpit.js",
 		"encounterworkspace/cockpit/features/flow-end.js",
 		"encounterworkspace/cockpit/features/prep-add.js",
+		"encounterworkspace/cockpit/handoff-model.js",
 		"encounterworkspace/cockpit/model.js",
 		"encounterworkspace/encounterworkspace-party.js",
 		"encounterworkspace/legacy/encounterworkspace-legacy.js",

@@ -65,6 +65,7 @@ import {installCockpitActFeatures} from "./features/act.js";
 import {installCockpitPrepFeatures} from "./features/prep.js";
 import {installCockpitFlowFeatures} from "./features/flow.js";
 import {installCockpitStageAffordances} from "./features/stage-affordances.js";
+import {getCockpitHandoff} from "./handoff-model.js";
 import {withCockpitRevived} from "./stage-model.js";
 import {installCockpitTopbarFeatures} from "./features/topbar.js";
 import {
@@ -80,7 +81,6 @@ import {
 	getCockpitDockTargetIds,
 	getCockpitExhaustionLevel,
 	getCockpitGroupChips,
-	getCockpitHandoff,
 	getCockpitInstanceLabels,
 	getCockpitLiveTurn,
 	getCockpitPlural,

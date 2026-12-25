@@ -1,10 +1,10 @@
 import {EncounterWorkspaceState} from "../../js/encounterworkspace/encounterworkspace-state.js";
+import {getCockpitHandoff} from "../../js/encounterworkspace/cockpit/handoff-model.js";
 import {
 	getCockpitConditionPressed,
 	getCockpitDockTargetIds,
 	getCockpitExhaustionLevel,
 	getCockpitGroupChips,
-	getCockpitHandoff,
 	getCockpitHpState,
 	getCockpitInstanceLabels,
 	getCockpitLiveTurn,

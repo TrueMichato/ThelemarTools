@@ -1,6 +1,6 @@
 /** P3c — end combat: summary with XP, then a clear "what's next" (another saved encounter, DM Screen, resume). */
 import {h} from "../dom.js";
-import {getCockpitHandoff} from "../model.js";
+import {getCockpitHandoff} from "../handoff-model.js";
 import {getEncounterCombatSummary, withEncounterCombatEnded, withEncounterCombatStatus} from "../../encounterworkspace-party.js";
 import {getFlowEndModel} from "./flow-model.js";
 import {isolateFlowKeys} from "./flow-util.js";
