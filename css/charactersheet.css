@@ -708,6 +708,23 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	color: var(--cs-primary-text);
 }
 
+.charsheet__reopen-last {
+	display: flex;
+	grid-column: 1 / -1;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	min-height: 44px;
+	margin: 0;
+	color: var(--cs-text-primary);
+	cursor: pointer;
+}
+
+.charsheet__reopen-last input[type="checkbox"] {
+	flex-shrink: 0;
+	margin: 0;
+}
+
 .charsheet-mobile__first-run-actions .ve-btn:hover {
 	text-decoration: underline;
 }

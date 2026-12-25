@@ -26,6 +26,25 @@ and ordinary mutation handlers remain valid even for unnamed, incomplete, or
 defaults-only characters; there is no name/class-content validity filter.
 Existing saved characters are never retroactively treated as empty drafts.
 
+**Reopen my last character** is on by default. A plain visit opens the last
+saved character you successfully opened in this browser. You can turn it off
+on the start screen or under **More → Settings → This browser** without closing
+the current sheet. This forgets the ID, not the character. Turning it back on
+while viewing a saved character remembers that character. Reloading a link
+with `?id=…` still follows the link. A spawn link also takes precedence, even
+when invalid. No link or failed load falls back to another saved character.
+
+With no remembered ID, the start screen still offers **Resume** for the most
+recent local save. That's a different choice: a background save in another tab
+can change **Resume**, but cannot change which character opens automatically
+or switch the sheet you're using. A new draft or duplicate becomes eligible
+only after its first successful save, even without a name or class. The two
+browser preferences (`charsheet-reopen-last-character`, `charsheet-last-character-id`)
+are raw localStorage values, not character data or part of a site backup.
+An ID absent from both the roster and recovery storage is forgotten. A storage
+error or missing rules leave the ID intact. Restore access, then **Retry in new
+tab**, or choose a different character or blank sheet.
+
 `charsheet-characters` is the canonical IndexedDB roster. The dropdown uses the
 Page's canonical roster cache, not State's `getAllCharacters()` singleton. All
 Page roster writers share the `charsheet-characters` Web Lock, with an in-process

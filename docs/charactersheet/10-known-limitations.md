@@ -862,7 +862,10 @@ without maintaining a second character sheet or removing capabilities.
 
 **Fixed (mobile Manager parity pass):**
 
-- **First visit.** An untouched startup draft shows **Not saved yet** and
+- **First visit.** A plain visit [reopens the last character used in this
+  browser](04-state-management.md#character-drafts-roster-persistence-and-deletion)
+  by default. Turn off **Reopen my last character** on the start screen or in
+  **More → Settings**. An untouched startup draft shows **Not saved yet** and
   offers **Create character** (guided builder), **Import file**, and **Start
   with a blank sheet** (Overview). **Resume** opens the most recently saved
   character in this browser, even at level zero. Use the selector for other

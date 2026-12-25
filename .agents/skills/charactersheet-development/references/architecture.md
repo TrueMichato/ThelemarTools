@@ -338,6 +338,18 @@ separate existing `_isMeleeWeaponAttack()` interpretation.
 
 ### Page-owned character lifecycle
 
+Page alone remembers the last successful saved activation. Plain startup
+uses `_pLoadCharacter()` with the original navigation generation and checks
+the remembered ID again before publication. A present `id`, `spawn` or
+`spawnJson` parameter (including an empty one) suppresses automatic selection.
+`_guardPendingReopen()` yields to manual input; never create a predecessor
+draft just to load a saved character. Keep `charsheet-reopen-last-character`
+(`"false"` opts out) and `charsheet-last-character-id` (raw ID) outside
+`StorageUtil`, exports and State. Only an active draft/copy's **first**
+accepted save counts as activation; a failed write invalidates its pristine
+signature, not its draft identity. Later autosaves never move the pointer.
+Committed deletion and confirmed absence retire only a matching pointer.
+
 New/no-character initialization and unresolved URL IDs open a pristine,
 ID-bearing draft. Page tracks its normalized reset/render snapshot in memory;
 only automatic preservation paths (New/switch/unload and pre-duplicate,
