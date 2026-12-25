@@ -41,6 +41,7 @@ import {applyEncounterHealing} from "../encounterworkspace-deathsaves.js";
 import {getEncounterFixedHp} from "../encounterworkspace-minions.js";
 import {applyCockpitDamageToDraft, applyCockpitSaveOutcomeToDraft} from "./features/act-damage-model.js";
 import {pAskCockpitMinionRulings} from "./features/act-minion-review.js";
+import {applyCockpitOverkillToDraft, getCockpitOverkillInputKey} from "./features/act-overkill-model.js";
 import {
 	getCockpitEffectItems,
 	getCockpitExtraDefensesGetter,
@@ -421,6 +422,7 @@ export class EncounterCockpit {
 			/* ---- The shell's own actions, so consoles and menus go through the same paths (undo, logs, toasts). ---- */
 			actions: {
 				pDamage: args => this._pDamage(args),
+				pOverkill: args => this._pOverkill(args),
 				pSaveOutcome: args => this._pSaveOutcome(args),
 				pRestoreFixedHp: args => this._pRestoreFixedHp(args),
 				pHp: args => this._pHp(args),
@@ -1439,6 +1441,46 @@ export class EncounterCockpit {
 			this.toast(`${label} was not saved: ${getErrorMessage(error)}. Nothing changed.`, {kind: "error"});
 			return {ok: false};
 		}
+	}
+
+	async _pOverkill (args) {
+		const captured = this._engine.getState();
+		if ((args.expectedState && args.expectedState !== captured)
+			|| (args.expectedSettings && JSON.stringify(args.expectedSettings) !== JSON.stringify(this._settings))) {
+			this.toast("The encounter changed. Review the same overkill rolls again; source rulings must be reconfirmed.", {kind: "error"});
+			return {ok: false};
+		}
+		let receipt;
+		const input = getCockpitOverkillInputKey(args);
+		const settingsKey = JSON.stringify(this._settings);
+		const answers = {decisions: args.decisions || {}, allocations: args.allocations || {}, conventions: args.conventions || {}};
+		const preservesAnswers = (previous, next) => Object.entries(previous).every(([key, value]) => value && typeof value === "object"
+			? next?.[key] && preservesAnswers(value, next[key]) : next?.[key] === value);
+		const rulingContext = {state: captured, input, settingsKey, answers: JSON.parse(JSON.stringify(answers))};
+		let traitRulings = args.rulingContext?.state === captured && args.rulingContext.input === input
+			&& args.rulingContext.settingsKey === settingsKey && args.rulingContext.answers
+			&& preservesAnswers(args.rulingContext.answers, answers) ? args.traitRulings || {} : {};
+		const applied = await this._pApplyDamageTransaction({
+			label: "Overkill",
+			args: {...args, traitRulings, expectedState: captured},
+			execute: (draft, options) => {
+				if (args.expectedSettings && JSON.stringify(args.expectedSettings) !== JSON.stringify(options.settings)) throw new Error("Overkill settings changed. Review the same rolls again.");
+				traitRulings = options.traitRulings || {};
+				try {
+					const out = applyCockpitOverkillToDraft(draft, options);
+					receipt = out.receipt;
+					return out;
+				} catch (error) {
+					receipt = error.overkillReceipt;
+					throw error;
+				}
+			},
+		});
+		if (!applied.ok) return {...applied, ok: false, receipt, traitRulings, rulingContext, capturedState: captured};
+		const {outcome, state} = applied;
+		this.toast("Saved", {isUndo: true});
+		this._runHooks("damageApplied", {results: outcome.results, skippedIds: [], targetIds: outcome.results.map(it => it.id), state});
+		return {ok: true, receipt: outcome.receipt, results: outcome.results};
 	}
 
 	async _pDamage (args) {
