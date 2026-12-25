@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import {PAGE_GENERATORS_LISTPAGE} from "./generate-pages-page-generator-config-list.js";
 import {PAGE_GENERATORS_REDIRECT} from "./generate-pages-page-generator-config-redirect.js";
 import {PAGE_GENERATORS_ADVENTURE_BOOK} from "./generate-pages-page-generator-config-advbook.js";
@@ -64,26 +65,54 @@ class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
 	_scriptsModules = ["encounterworkspace.js"];
 }
 
-class _PageGeneratorJourneyTracker extends PageGeneratorGeneric {
+class _PageGeneratorTracker extends PageGeneratorGeneric {
+	_tracker;
+	_sharedModules;
+
+	_getData () {
+		// Bump together for incompatible tracker releases. A script's query does not propagate
+		// to its imports; the map also makes a dynamic import of the entry reuse the same store.
+		const trackerQuery = "?tracker-2";
+		const entry = `${this._tracker}.js`;
+		const modules = [
+			entry,
+			...fs.readdirSync(`js/${this._tracker}`)
+				.filter(file => /^[\w.-]+\.js$/.test(file))
+				.sort()
+				.map(file => `${this._tracker}/${file}`),
+			...this._sharedModules,
+		];
+		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${trackerQuery}`]));
+		return {
+			...super._getData(),
+			stylesheets: [this._tracker],
+			scriptsModules: [`${entry}${trackerQuery}`],
+			trackerQuery,
+			importMap: JSON.stringify({imports}, null, "\t"),
+		};
+	}
+}
+
+class _PageGeneratorJourneyTracker extends _PageGeneratorTracker {
 	_filename = "page/template-page-journeytracker.hbs";
 	_page = "journeytracker.html";
 
 	_pageTitle = "Journey Tracker";
 	_navbarDescription = "Run overland travel: the day's segments, jobs, Risk, camp and the night watch.";
 
-	_stylesheets = ["journeytracker"];
-	_scriptsModules = ["journeytracker.js"];
+	_tracker = "journeytracker";
+	_sharedModules = ["partytracker/partytracker-engine.js", "partytracker/partytracker-roster.js"];
 }
 
-class _PageGeneratorPartyTracker extends PageGeneratorGeneric {
+class _PageGeneratorPartyTracker extends _PageGeneratorTracker {
 	_filename = "page/template-page-partytracker.hbs";
 	_page = "partytracker.html";
 
 	_pageTitle = "Party Tracker";
 	_navbarDescription = "Keep the whole party on one table: HP, defences, senses, skills and conditions at a glance.";
 
-	_stylesheets = ["partytracker"];
-	_scriptsModules = ["partytracker.js"];
+	_tracker = "partytracker";
+	_sharedModules = ["dmscreen/partytracker/dmscreen-partytracker-import.js", "dmscreen/partytracker/dmscreen-partytracker-serial.js"];
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {

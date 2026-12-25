@@ -1,0 +1,166 @@
+// Release check against real old/ and new/ static trees. See docs/partytracker/01-overview.md.
+// Playwright routing and the normal E2E server both disable the HTTP cache this test needs.
+import assert from "node:assert/strict";
+import {once} from "node:events";
+import {readFileSync} from "node:fs";
+import {after, before, test} from "node:test";
+import httpServer from "http-server";
+import {chromium, expect} from "@playwright/test";
+
+const root = process.argv[2];
+assert.ok(root, "Pass the directory containing old/ and new/ static releases");
+const cleric = JSON.parse(readFileSync("test/jest/charactersheet/fixtures/lorian-tempest-cleric.json", "utf8"));
+let release;
+const server = httpServer.createServer({
+	root,
+	cache: 600,
+	before: [(req, res) => {
+		req.url = req.url.replace(/^\/ThelemarTools\//, `/${release}/`);
+		res.emit("next");
+	}],
+});
+let browser, base;
+before(async () => {
+	server.listen(0, "127.0.0.1");
+	await once(server.server, "listening");
+	base = `http://127.0.0.1:${server.server.address().port}/ThelemarTools/`;
+	browser = await chromium.launch({args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
+});
+after(async () => {
+	await browser?.close();
+	server.close();
+});
+
+async function prime (page, from) {
+	release = "old";
+	const files = ["navigation.js", "utils.js", "partytracker/partytracker-roster.js", "partytracker/partytracker-engine.js"];
+	if (from === "dmscreen" || from === "partytracker") files.push("dmscreen/partytracker/dmscreen-partytracker-serial.js");
+	await Promise.all([
+		...files.map(async file => {
+			const res = await page.waitForResponse(`${base}js/${file}`);
+			assert.equal(res.status(), 200);
+			assert.match(res.headers()["cache-control"], /max-age=600/);
+			assert.ok(res.headers().etag);
+			assert.equal(await res.finished(), null);
+		}),
+		page.goto(`${base}${from}.html`),
+	]);
+	if (from === "partytracker") {
+		await page.evaluate(async () => {
+			const {store, ready} = await import("./js/partytracker.js");
+			await ready;
+			store.addCharacter({id: "old", name: "Rowan", notes: "Private", hp: {current: 17, max: 30}, conditions: [{name: "Poisoned"}, {name: "Frightened"}]});
+			await store.pFlush();
+		});
+	} else if (from === "journeytracker") {
+		await page.locator("[data-fk=next-btn]").waitFor();
+		await page.evaluate(async () => (await import("./js/journeytracker/journeytracker-ui-core.js")).e.setDawnRoute("North"));
+		await expect.poll(() => page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1"))?.dawn.route)).toBe("North");
+	}
+	await page.goto("about:blank");
+}
+
+async function checkParty (page, from) {
+	await page.locator("#pt-root[data-pt-role=editor]").waitFor();
+	const result = await page.evaluate(async sheet => {
+		const {store, ready} = await import("./js/partytracker.js");
+		await ready;
+		const {id} = store.importCharacterSheet({id: "sheet", name: "Mira", classes: [{name: "Ranger", level: 4}], abilities: {wis: 14}, hp: {current: 13, max: 22}});
+		const {pDeriveSheetValues} = await import("./js/partytracker/partytracker-cs-derive.js");
+		const {id: calculated} = store.importCharacterSheet(sheet, {derived: await pDeriveSheetValues(sheet)});
+		const {save, share, error} = await store.pFlush();
+		const saved = await StorageUtil.pGet("PARTY_TRACKER_STORAGE");
+		const roster = JSON.parse(localStorage.getItem("partyRoster.v1"));
+		return {id, calculated, save, share, error: error?.message, saved: saved.characters, roster: roster?.characters};
+	}, cleric);
+	assert.equal(result.save, "saved", result.error);
+	assert.equal(result.share, "shared", result.error);
+	assert.match(await page.locator("#pt-status").innerText(), /Saved here · Shared/);
+	const {id, calculated, saved, roster} = result;
+	assert.ok(id && calculated && id !== calculated);
+	assert.equal(saved.find(c => c.id === calculated).ist, "calculated");
+	assert.equal(roster.find(c => c.id === calculated).importStatus, "calculated");
+	assert.equal(roster.find(c => c.id === calculated).speed.climb, 30);
+	assert.equal(saved.find(c => c.id === id).ist, "estimated");
+	assert.match(saved.find(c => c.id === id).ish, /^[a-f0-9]{32}$/);
+	const hero = roster.find(c => c.id === id);
+	assert.equal(hero.importStatus, "estimated");
+	assert.equal(hero.characterSheetId, "sheet");
+	assert.equal(hero.hp.current, 13);
+	assert.ok(!("estimateHash" in hero));
+	if (from === "partytracker") assert.equal(saved.find(c => c.id === "old").nt, "Private");
+	if (from === "journeytracker") assert.equal(await page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1")).dawn.route), "North");
+
+	// A browser can accept the save but refuse the roster removal. Retrying must not write a second save.
+	const failed = await page.evaluate(async () => {
+		const {store} = await import("./js/partytracker.js");
+		const remove = Storage.prototype.removeItem;
+		Storage.prototype.removeItem = function (key) {
+			if (key !== "partyRoster.v1") remove.call(this, key);
+		};
+		try {
+			for (const c of store.getCharacters()) store.removeCharacter(c.id);
+			const {save, share, revision} = await store.pFlush();
+			return {save, share, revision, roster: JSON.parse(localStorage.getItem("partyRoster.v1")).characters};
+		} finally {
+			Storage.prototype.removeItem = remove;
+		}
+	});
+	assert.equal(failed.save, "saved");
+	assert.equal(failed.share, "failed");
+	assert.deepEqual(failed.roster, roster);
+	assert.match(await page.locator("#pt-status").innerText(), /Saved here, not shared/);
+	const clear = await page.evaluate(async () => {
+		const {store} = await import("./js/partytracker.js");
+		const {save, share} = await store.pRetry();
+		const {revision, characters} = await StorageUtil.pGet("PARTY_TRACKER_STORAGE");
+		return {save, share, revision, characters, roster: localStorage.getItem("partyRoster.v1")};
+	});
+	assert.deepEqual(clear, {save: "saved", share: "shared", revision: failed.revision, characters: [], roster: null});
+}
+
+async function checkJourney (page, from) {
+	await page.locator("[data-fk=next-btn]").waitFor();
+	const {route, hero, skill} = await page.evaluate(async () => {
+		const {e} = await import("./js/journeytracker/journeytracker-ui-core.js");
+		const hero = e.players[0];
+		return {route: e.s.dawn.route, hero, skill: e.rollContext(0, hero.id, "stealth").appliedBonus.skill};
+	});
+	assert.equal(skill, "stealth");
+	if (from === "journeytracker") assert.equal(route, "North");
+	if (from === "partytracker") {
+		assert.equal(hero.id, "old");
+		assert.equal(hero.status.hp.current, 17);
+		assert.equal(hero.importStatus, "unknown");
+		assert.deepEqual(hero.checkStatus.disadvantage, ["Poisoned", "Frightened"]);
+	}
+}
+
+for (const [from, to] of [
+	["partytracker", "journeytracker"], ["journeytracker", "partytracker"],
+	["partytracker", "partytracker"], ["journeytracker", "journeytracker"],
+	["dmscreen", "partytracker"], ["encounterworkspace", "partytracker"],
+	["dmscreen", "journeytracker"], ["encounterworkspace", "journeytracker"],
+]) {
+	test(`warm upgrade: ${from} → ${to}`, async t => {
+		const page = await browser.newPage({serviceWorkers: "block"});
+		t.after(() => page.close());
+		page.setDefaultTimeout(10000);
+		await prime(page, from);
+		release = "new";
+		const errors = [];
+		page.on("pageerror", err => errors.push(err.message));
+		// On a repeat visit require fresh HTML, but leave all subresources in the real HTTP cache.
+		await page.goto(`${base}${to}.html${from === to ? "?upgrade" : ""}`);
+		const resources = await page.evaluate(() => performance.getEntriesByType("resource")
+			.filter(r => r.decodedBodySize > 0).map(r => ({url: r.name, cached: r.transferSize === 0})));
+		assert.ok(resources.some(r => r.url === `${base}js/parser.js` && r.cached), "HTTP cache was not warm");
+		assert.deepEqual(errors, []);
+		if (to === "partytracker") await checkParty(page, from);
+		else await checkJourney(page, from);
+		for (const name of ["navigation", "utils"]) {
+			const scripts = resources.filter(r => r.url.split("?")[0] === `${base}js/${name}.js`);
+			assert.deepEqual(scripts.map(r => r.cached), [false], `Expected one fresh ${name}.js for Save State`);
+		}
+	});
+}

@@ -37,6 +37,7 @@ js/journeytracker.js            entry: storage, journey index, export/import, DM
 ### Page shell
 
 - `journeytracker.html` loads the usual site scripts plus `css/journeytracker.css` and `js/journeytracker.js` (module).
+- The [tracker asset version and warm-cache check](../partytracker/01-overview.md#upgrading-with-a-warm-browser-cache) cover Journey's own modules and the Party engine and roster it imports. Regenerate both tracker pages together for incompatible changes.
 - `#jt-root` starts `hidden`; the entry applies the stored palette to it before unhiding, so there is no flash of the wrong theme. `#jt-app` is the board (`<main>`). Boot happens on `window` `load`; a boot error is written into `#jt-app`.
 - The site's root font size is 10px, so the page uses its own px type scale (`--jt-f-*` custom properties) rather than rem.
 - The Cinzel display font (`fonts/Cinzel-Variable.woff2`, OFL) is declared with a page-scoped `@font-face` and used only for the title, hero names and big numerals.
