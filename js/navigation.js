@@ -922,6 +922,10 @@ NavBar.InteractionManager = class {
 		const dump = jsons[0];
 
 		try {
+			if (StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake()) {
+				JqueryUtil.doToast({type: "danger", isAutoHide: false, content: "State not loaded. Browser storage is unavailable. Keep your backup, enable storage and reload before trying again."});
+				return;
+			}
 			await StorageUtil.pSetFromDump(dump.async, {sync: dump.sync});
 			globalThis.styleSwitcher.constructor.syncSetFromStorageDump(dump.syncStyle);
 			location.reload();

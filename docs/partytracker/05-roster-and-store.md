@@ -122,7 +122,7 @@ The store owns the page's characters and settings. Reads return copies, and ever
 
 ### Restoring a site backup
 
-Back up the destination first. Finish saving or export any drafts, close editing tabs including Party Tracker, then use **Settings → Load State from File** on the home page. Reload remaining tabs afterward. Reopen Party Tracker to share a restored save or migrate a legacy DM Screen panel.
+Back up the destination first. Finish saving or export any drafts, close editing tabs including Party Tracker, then use **Settings → Load State from File** on the home page. If browser storage has fallen back to temporary memory, Load State stops before replacing any settings or saves. Reload remaining tabs afterward. Reopen Party Tracker to share a restored save or migrate a legacy DM Screen panel.
 
 `StorageUtil.pSetFromDump` requests the exclusive `PARTY_TRACKER_LOCK` **before** the storage metadata lock. It uses `ifAvailable` so an open editor (including the tab loading the file) blocks the restore before any sync settings or async records change. A Party tab opened mid-restore can only view until it gets the lock and rereads the save. Without Web Locks, a restore that would write or prune a party is refused. This coordinates current Party writers, not older tabs or direct storage writes; the whole site restore is not an atomic transaction.
 

@@ -150,6 +150,24 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		expect((await backup(home))[PT_STORAGE].characters.map(c => c.hp.c)).toEqual([41, 26]);
 	});
 
+	test("temporary storage cannot partially restore settings or bypass the Party editor", async ({page: pt, context}) => {
+		await openLegacyPair(pt);
+		const before = await backup(pt);
+		const home = await context.newPage();
+		await home.addInitScript(() => {
+			const open = indexedDB.open.bind(indexedDB);
+			indexedDB.open = (name, version) => {
+				if (name === "_test_db") throw new DOMException("Storage unavailable", "InvalidStateError");
+				return open(name, version);
+			};
+		});
+		await home.goto("/index.html");
+		await loadStateFile(home, {});
+		await expect(home.getByText(/State not loaded.*browser storage/i)).toBeVisible();
+		expect(await readLocal(pt, "restoreProbe")).toBeNull();
+		expect(await backup(pt)).toEqual(before);
+	});
+
 	test("Load State from the editing tab refuses without changing sync or async state", async ({page: pt}) => {
 		await openLegacyPair(pt);
 		const before = await backup(pt);
