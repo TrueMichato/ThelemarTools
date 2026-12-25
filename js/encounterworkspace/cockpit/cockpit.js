@@ -184,6 +184,15 @@ export class EncounterCockpit {
 		}
 		if (this._isCatalogReady) {
 			try {
+				await Promise.all([
+					DataLoader.pCacheAndGetAllSite("legendaryGroup"),
+					DataLoader.pCacheAndGetAllPrerelease("legendaryGroup"),
+					DataLoader.pCacheAndGetAllBrew("legendaryGroup"),
+				]);
+			} catch (e) {
+				errors.push(`Legendary group sources could not be loaded (${getErrorMessage(e)}). Lair and regional effects may be unavailable; reload source data in the Legendary editor to retry.`);
+			}
+			try {
 				this._reference = await this._pGetReferenceData();
 			} catch (e) {
 				errors.push(`Condition reference data could not be loaded (${getErrorMessage(e)}); standard conditions remain available.`);

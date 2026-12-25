@@ -7,7 +7,9 @@ import {
 	EncounterWorkspaceState,
 	MAX_ENCOUNTER_STATBLOCK_OPERATIONS,
 	validateEncounterStatblockOperations,
+	getEncounterEffectiveMonster,
 } from "../../encounterworkspace-state.js";
+import {withEncounterBattlefieldEntry} from "../../encounterworkspace-battlefield.js";
 import {EncounterWorkspaceQuickActionsAdapter} from "../../encounterworkspace-quick-actions.js";
 import {withEncounterCreatureTypeTemplate} from "../../encounterworkspace-templates.js";
 import {BestiaryQuickActionsUi} from "../../../bestiary/bestiary-quick-actions-ui.js";
@@ -15,6 +17,21 @@ import {pRenderCreatureTransformationEditor} from "../../../bestiary/bestiary-tr
 
 /** Sections of the Quick Actions modal prep mode jumps to. */
 export const PREP_EDITOR_SECTIONS = Object.freeze({edit: "edit", item: "item", lair: "lair", area: "area", transformation: "transformation", minion: "minion"});
+
+export function getPrepLegendaryGroupContext (api, getIds) {
+	return {
+		hasReminder: () => api.getState().battlefield.some(it => it.rule === "lair-actions"),
+		pAddReminder: async () => {
+			const ids = new Set(getIds());
+			if (!api.getState().instances.some(it => ids.has(it.id) && it.kind !== "party"
+				&& DataUtil.monster.getLegendaryGroup(getEncounterEffectiveMonster(it))?.lairActions?.length)) {
+				return api.toast("Attach a group with lair actions before adding its initiative reminder.", {kind: "error"});
+			}
+			const next = await api.pCommit("Add initiative-20 lair reminder", state => withEncounterBattlefieldEntry(state, {rule: "lair-actions", scope: "all"}).state);
+			if (next) api.toast("Lair actions: initiative 20, losing ties. The group's effects remain on the creature.", {isUndo: true});
+		},
+	};
+}
 
 const getPreviewId = used => {
 	let id = "preview-transformation";
@@ -89,6 +106,7 @@ export async function pOpenPrepStatblockEditor (api, id, {section = null, label 
 		registry: adapter,
 		automationVersion: 2,
 		transformationCallbacks: getPrepTransformationCallbacks(api.getState, id),
+		legendaryGroupContext: getPrepLegendaryGroupContext(api, () => [id]),
 	});
 	if (section) {
 		// The modal builds synchronously up to its nav; jump to the requested section once it exists.
