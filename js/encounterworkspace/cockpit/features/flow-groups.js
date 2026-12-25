@@ -5,6 +5,8 @@
  */
 import {h, kbd} from "../dom.js";
 import {getCockpitContributorGetter} from "../rules.js";
+import {getEncounterEffectiveMonster} from "../../encounterworkspace-state.js";
+import {getEncounterIsMinion} from "../../encounterworkspace-minions.js";
 import {
 	getEncounterCustomGroupNames,
 	getEncounterGroupMembers,
@@ -311,6 +313,18 @@ export function installFlowGroups (api) {
 						pDo(`Add to ${to}`, draft => withEncounterCustomGroup(draft, {ids, name: to}), `Added ${getFlowPlural(ids.length, "creature")} to ${to}`);
 					}}, "Add to group")),
 			));
+		}
+
+		if (instances.some(it => getEncounterIsMinion(getEncounterEffectiveMonster(it)))) {
+			sections.push(h("div.ewc-grp__sec", null,
+				h("button.ewc-btn.ewc-btn--sm", {type: "button",
+					"data-ewc-flow": "minion-group-attack",
+					onclick: () => {
+						const anchor = open.anchor;
+						close();
+						api.openMinionGroupAttack({ids: [...ids], anchor});
+					}}, "Minion attack..."),
+				h("p.ewc-grp__hint", null, "Choose 1-5 participants for one normal or opportunity attack; target and range remain explicit.")));
 		}
 
 		const foot = [h("span.ewc-grow")];
