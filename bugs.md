@@ -9,6 +9,19 @@ Planning baseline: `f4b7bfff2c9e8ada45a488932f479624d1f05bae`
 (`character-sheet-wip`). These reports are not yet fixed. The coordinator alone
 owns this tracker and the shared Bestiary/Encounter documentation.
 
+All six initial plans have been reviewed and approved for bounded
+implementation. Local slice reviews and commits precede integration; no Round 74
+slice has passed the combined gate or been published.
+
+Confirmed findings include a deliberately reproduced stale spell-cache mismatch
+and native-header label corruption (the original reported spell/save is still unknown), Lore
+presentation bypassing the intrinsic/effective and passive-score contracts,
+condition initialization failing without priority sources and its actions
+starting offscreen, and numeric minion `hp.special` becoming unknown HP.
+Minion successful-save damage uses the source-defined HP-maximum threshold,
+not unconditional immunity. Group attacks require both participant-count
+accuracy and static-damage multiplication in the later S8 milestone.
+
 | Track | Reported bugs | Ownership and acceptance |
 |---|---|---|
 | S1 | 1: Spell rarity differs between the site and character sheet; the site appears correct. | Trace real same-name/source catalog spells through site rendering, sheet loading, saved metadata, and display. Own rarity-specific helpers and display regions; do not add a parallel rarity dictionary. |
