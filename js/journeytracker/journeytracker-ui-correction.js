@@ -129,7 +129,8 @@ function resultLines (facts) {
 
 export function projectedRoll (review) {
 	if (review.unknown) return "original roll details or timing unknown";
-	return `${review.range ? RANGE[review.range].label : "range unknown"} ${review.total} (${signed(review.rm)} Risk)`;
+	if (!review.range) return `${review.total} (${signed(review.rm)} Risk, range unknown)`;
+	return `${RANGE[review.range].label} ${review.total} (${signed(review.rm)} Risk)`;
 }
 
 function previewFields ({before, after, steps}) {

@@ -502,18 +502,23 @@ describe("weather mechanics", () => {
 		expect(plan.steps[0].review).toBe(false);
 	});
 
-	test.each(["ranges", "manualIds"])("a changed checkpoint with missing %s has an unknown review", missing => {
+	test.each(["ranges", "manualIds"])("missing %s does not discard independent review evidence", missing => {
 		const e = makeEngine();
 		e.startDay();
 		e.setWeather("storm");
 		e.assignNext(0, "kaelen", "scout");
 		e.setTotal(0, "kaelen", 0, 11);
+		e.nudgeRisk(1);
+		const id = e.s.rmManual[0].id;
 		e.rollRisk(0, 8);
 		e.advance();
 		delete e.seg(0).riskContext[missing];
+		e.setArea({riskRanges: {intense: {min: 7}}});
 		const loaded = makeEngine({state: e.s});
 		const plan = loaded.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 12}]});
-		expect(plan.steps[0]).toMatchObject({before: 1, after: 0, risk: {total: 9}, projected: {unknown: true}});
+		expect(plan.steps[0]).toMatchObject({before: 2, after: 1, risk: {total: 10}, projected: {rm: 1, total: 9, range: missing === "ranges" ? null : "moderate"}});
+		const removal = loaded.reopen(0).preview({removeManual: [id]});
+		expect(removal.steps[0].projected).toEqual(missing === "manualIds" ? {unknown: true} : {rm: 1, total: 9, range: null});
 	});
 });
 
@@ -1186,6 +1191,34 @@ describe("completed steps", () => {
 		await loaded.reopen(0).preview({carry: {0: 2}}).confirm("Updated ruling");
 		expect(loaded.segmentEntries(0).filter(x => x.kind === "ruling")).toHaveLength(1);
 		expect(loaded.rmNow()).toBe(2);
+	});
+
+	test("without riskContext, a Scout correction preserves both projected totals but not guessed ranges or adjustment timing", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		e.setTotal(0, "kaelen", 0, 8);
+		e.nudgeRisk(1);
+		e.rollRisk(0, 9);
+		e.advance();
+		e.rollRisk(1, 11);
+		e.resolveEncounter(1);
+		e.advance();
+		for (const step of e.s.segments) delete step.riskContext;
+		const loaded = makeEngine({state: e.s});
+		const draft = loaded.reopen(0);
+		const jobs = [{pid: "kaelen", k: 0, total: 12}];
+		expect(draft.preview({jobs, removeManual: [e.s.rmManual[0].id]}).steps[0].projected).toEqual({unknown: true});
+		const plan = draft.preview({jobs});
+		expect(plan.steps).toMatchObject([
+			{risk: {total: 10}, projected: {rm: 0, total: 9, range: null}},
+			{risk: {total: 12}, projected: {rm: 0, total: 11, range: null}, reset: {before: -1, after: 0}},
+		]);
+		await plan.confirm("Scout passed");
+		const reloaded = makeEngine({state: loaded.s});
+		expect(reloaded.seg(1).riskReview).toEqual({rm: 0, total: 11, range: null});
+		expect(reloaded.seg(1).risk).toEqual(e.seg(1).risk);
+		expect(reloaded.rmNow()).toBe(0);
 	});
 
 	test("missing downstream carry and old in-progress edits never resume as mutable history", async () => {

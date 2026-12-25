@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from "@playwright/test";
-import {readJourney} from "../utils/partyJourney";
+import {JT, readJourney, restore} from "../utils/partyJourney";
 
 /*
  * Journey Tracker page (journeytracker.html) — one full day through the real UI, driven by the Next button the way a
@@ -266,7 +266,7 @@ test.describe("Journey Tracker — a full day", () => {
 });
 
 test.describe("Journey Tracker — correct a finished step", () => {
-	const morning = async (page: Page, job: string) => {
+	const morning = async (page: Page, job: string, face = 8) => {
 		await boot(page);
 		await nextBtn(page).click();
 		await fk(page, "tok-m1-0").click();
@@ -277,10 +277,42 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
 		await fk(page, "adj-why").fill("Tracks");
 		await fk(page, "adj-up").click();
-		await typeD12(page, 8);
+		await typeD12(page, face);
 		await nextBtn(page).click();
 		await expect(boardHead(page)).toContainText("Midday");
 	};
+
+	test("missing roll context shows known totals separately from unknown ranges and timing", async ({page}) => {
+		await morning(page, "scout", 9);
+		await typeD12(page, 11);
+		await fk(page, "enc-resolve").click();
+		await nextBtn(page).click();
+		await expect.poll(() => readJourney(page)).toMatchObject({cursor: 2});
+		const saved = await readJourney(page);
+		if (!saved) throw new Error("Expected a saved journey");
+		for (const step of saved.segments) if (step && typeof step === "object") Reflect.deleteProperty(step, "riskContext");
+		await restore(page, {[JT]: saved});
+		await page.reload();
+		await fk(page, "rail-0").click();
+		await fk(page, "reopen").click();
+		const dialog = page.getByRole("dialog", {name: /Morning/});
+		await fk(page, "correct-total-m1-0").fill("12");
+		const remove = dialog.getByRole("checkbox", {name: /Remove Tracks/});
+		await remove.check();
+		await fk(page, "correct-submit").click();
+		await expect(dialog).toContainText("With corrected Risk: original roll details or timing unknown");
+		await fk(page, "correct-edit").click();
+		await remove.uncheck();
+		await fk(page, "correct-submit").click();
+		await expect(dialog).toContainText("With corrected Risk: 9 (±0 Risk, range unknown)");
+		await expect(dialog).toContainText("With corrected Risk: 11 (±0 Risk, range unknown)");
+		await fk(page, "correct-reason").fill("Scout passed");
+		await fk(page, "correct-submit").click();
+		await expect(dialog).toHaveCount(0);
+		await fk(page, "rail-1").click();
+		await expect(page.locator(".rres__num")).toHaveText("12");
+		await expect(page.locator(".rroll")).toContainText("With corrected Risk: 11 (±0 Risk, range unknown). The recorded result stands.");
+	});
 
 	test("review the changed carry through a resolved encounter, cancel, confirm, undo and reload", async ({page}) => {
 		const errs = watchErrors(page);

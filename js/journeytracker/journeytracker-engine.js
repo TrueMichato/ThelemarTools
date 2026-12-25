@@ -290,7 +290,7 @@ export function restoreLegacyHistory (s, i, {labels = new Map(), recorded = null
 	let known = before + riskSum(entries);
 	const hasChecks = seg.stealth?.on || seg.fire?.roll || Object.values(seg.slots).some(slots => slots.some(sl => sl?.total != null));
 	for (const row of manual) {
-		if (seg.riskContext) {
+		if (seg.riskContext?.manualIds) {
 			if (!seg.riskContext.manualIds.includes(row.id)) continue;
 		} else if (riskBoundary(row) || (!hasChecks && known === atRoll)) break;
 		known += row.value;
@@ -328,8 +328,10 @@ function normaliseState (s) {
 	c.slots ||= {};
 	c.extra ||= {};
 	for (const step of [...(s.segments || []), c]) {
-		const ranges = step.riskContext?.ranges;
-		if (!step.risk || !Array.isArray(step.riskContext?.manualIds) || !["mild", "moderate", "intense"].every(key => Number.isFinite(ranges?.[key]?.min))) step.riskContext = null;
+		const {ranges, manualIds} = step.riskContext ?? {};
+		const hasRanges = ["mild", "moderate", "intense"].every(key => Number.isFinite(ranges?.[key]?.min));
+		const hasTiming = Array.isArray(manualIds);
+		step.riskContext = step.risk && (hasRanges || hasTiming) ? {ranges: hasRanges ? ranges : null, manualIds: hasTiming ? manualIds : null} : null;
 		if (!step.risk || (!step.riskReview?.unknown && !Number.isFinite(step.riskReview?.total))) step.riskReview = null;
 	}
 	for (const seg of s.segments || []) {
@@ -2036,16 +2038,16 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 function reviewRoll (base, draft, i, incoming, removed) {
 	const seg = draft.seg(i);
 	if (!seg.risk) return false;
-	const context = seg.riskContext;
-	const contribution = engine => riskSum(engine.segmentEntries(i).filter(row => !row.id || context?.manualIds.includes(row.id)));
+	const {ranges, manualIds} = seg.riskContext ?? {};
+	const contribution = engine => riskSum(engine.segmentEntries(i).filter(row => !row.id || manualIds?.includes(row.id)));
 	const delta = incoming + contribution(draft) - contribution(base);
-	const timingUnknown = !context && removed.length;
+	const timingUnknown = !manualIds && removed.length > 0;
 	if (!delta && !timingUnknown) return false;
 	const rm = (seg.riskReview?.rm ?? seg.risk.rm) + delta;
 	const total = seg.risk.d12 + rm;
-	if (!context || seg.riskReview?.unknown || !Number.isFinite(seg.risk.d12) || !Number.isFinite(seg.risk.rm) || !Number.isFinite(total)) seg.riskReview = {unknown: true};
+	if (timingUnknown || seg.riskReview?.unknown || !Number.isFinite(seg.risk.d12) || !Number.isFinite(seg.risk.rm) || !Number.isFinite(total)) seg.riskReview = {unknown: true};
 	else if (rm === seg.risk.rm) seg.riskReview = null;
-	else seg.riskReview = {rm, total, range: R.classifyRiskRange(total, context.ranges)};
+	else seg.riskReview = {rm, total, range: ranges ? R.classifyRiskRange(total, ranges) : null};
 	return true;
 }
 

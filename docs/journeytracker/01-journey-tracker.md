@@ -128,7 +128,7 @@ Read completed work through `dc()`, `outcome()`, `stealthGroup()`, `jobsAt()` an
 
 A v1 `cond.weatherDef` preserves a custom weather template, not the missing party or DC. Saves with hydration rules keep explicit travel charges even on skipped steps. A saved Risk roll already includes those charges. If the original fire DC is unknown, a rainy rest with a total of 11 keeps its lit fire but does not assume a failure. An older `history.weather` with only a label and DC modifier uses the old grading rules: that modifier did not apply to tracking terrain or party Stealth. Corrections use the recorded Stealth DC and do not look up a new template with the same name.
 
-An active roll from either older format keeps its checkpoint until it is cleared or the step closes, including a Night roll with watches still to play. Missing Risk ranges or adjustment timing make a changed roll's comparison **unknown**; today's ranges are not substituted. New timeline entries preserve `campWeather` and any drinking decision alongside the Night roll.
+An active roll from either older format keeps its checkpoint until it is cleared or the step closes, including a Night roll with watches still to play. When the original d12, Risk modifier and correction are known, the preview shows the corrected total even if the original ranges are missing (**range unknown**). It never substitutes today's ranges. Removing an adjustment without knowing whether it preceded the roll makes the projected total unknown. New timeline entries preserve `campWeather` and any drinking decision alongside the Night roll.
 
 ### Correcting a finished step
 
