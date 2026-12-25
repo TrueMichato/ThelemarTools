@@ -37,6 +37,7 @@ export class PartyTrackerImporter {
 
 		const char = PartyTrackerCharacterSerializer.deserialize({
 			csid: typeof csData.id === "string" && csData.id ? csData.id : undefined,
+			ist: derived ? "calculated" : "estimated",
 			n: name,
 			r: this._mapRace(csData),
 			cl: classes.map(c => ({n: c.name, l: c.level, s: c.source})),
@@ -74,10 +75,8 @@ export class PartyTrackerImporter {
 		const isNum = v => typeof v === "number" && Number.isFinite(v);
 		for (const a of ABILITIES) if (isNum(derived.abilities?.[a])) char.abilities[a] = Math.max(1, Math.min(30, derived.abilities[a]));
 		if (isNum(derived.ac)) char.ac = derived.ac;
-		if (isNum(derived.hpMax) && derived.hpMax > 0) {
-			char.hp.max = derived.hpMax;
-			char.hp.current = Math.min(char.hp.current, derived.hpMax);
-		}
+		// Keep the file's actual current HP for comparison, even above a recalculated maximum.
+		if (isNum(derived.hpMax) && derived.hpMax > 0) char.hp.max = derived.hpMax;
 		for (const [t, v] of Object.entries(derived.speed || {})) if (t in char.speed && isNum(v)) char.speed[t] = v;
 
 		const sb = {initiative: 0, skills: {}, saves: {}, passives: {}};
@@ -95,6 +94,20 @@ export class PartyTrackerImporter {
 			if (isNum(passive) && passive - 10 - total) sb.passives[k] = passive - 10 - total;
 		}
 		char.sheetBonuses = sb;
+	}
+
+	/** Refresh only the sheet's calculated fields, leaving later edits (including individual speeds) intact. */
+	static mergeCalculation (current, from, to) {
+		const next = {...current, importStatus: to.importStatus, estimateHash: to.estimateHash, sheetBonuses: to.sheetBonuses};
+		if (current.ac === from.ac) next.ac = to.ac;
+		if (current.hp.max === from.hp.max && to.hp.max >= current.hp.current) next.hp = {...current.hp, max: to.hp.max};
+		for (const field of ["abilities", "speed"]) {
+			next[field] = {...current[field]};
+			for (const key of Object.keys(to[field])) {
+				if (current[field][key] === from[field][key]) next[field][key] = to[field][key];
+			}
+		}
+		return next;
 	}
 
 	/**
@@ -119,7 +132,8 @@ export class PartyTrackerImporter {
 	}
 
 	/**
-	 * Re-import: the sheet's data replaces the old member's, but the Party Tracker's own fields survive —
+	 * Re-import: the sheet supplies the build (including max HP). Current combat stays at the table unless
+	 * explicitly replaced. Both choices retain the Party Tracker's own fields —
 	 * its id (the roster id), counters, notes, the DM's flat `bonuses`, manual overrides, journey actions, diseases,
 	 * player name and death saves (none of which a Character Sheet export carries). `sheetBonuses` always comes
 	 * from the new sheet.
@@ -129,17 +143,28 @@ export class PartyTrackerImporter {
 	 * new sheet carries an initiative bonus drops that old value, since the sheet's now lives in `sheetBonuses`.
 	 * @param {object} existingData Deserialized character being replaced.
 	 * @param {object} incomingData Output of `mapCharacterSheetData`.
-	 * @returns {object} The merged character.
+	 * @param {{replaceCombat?: boolean, reduceHp?: boolean}} [opts]
+	 * @returns {object|null} Null if lowering current HP to the new maximum still needs approval.
 	 */
-	static mergeReimport (existingData, incomingData) {
+	static mergeReimport (existingData, incomingData, {replaceCombat = false, reduceHp = false} = {}) {
+		const combat = replaceCombat ? incomingData : existingData;
+		const hp = {...combat.hp, max: incomingData.hp.max};
+		if (hp.current > hp.max) {
+			if (!reduceHp) return null;
+			hp.current = hp.max;
+		}
 		return {
 			...incomingData,
 			id: existingData.id,
+			hp,
+			conditions: combat.conditions,
+			exhaustionLevel: combat.exhaustionLevel,
 			counters: existingData.counters || [],
 			notes: existingData.notes || "",
 			bonuses: this._mergeReimportBonuses(existingData, incomingData),
 			overrides: existingData.overrides || incomingData.overrides,
 			journeyActions: existingData.journeyActions ?? incomingData.journeyActions,
+			powerfulBuild: existingData.powerfulBuild,
 			diseases: existingData.diseases || [],
 			characterSheetId: incomingData.characterSheetId || existingData.characterSheetId || null,
 			player: existingData.player || incomingData.player || "",
@@ -149,7 +174,7 @@ export class PartyTrackerImporter {
 
 	static _mergeReimportBonuses (existingData, incomingData) {
 		const out = existingData.bonuses || {skills: {}, saves: {}, passives: {}};
-		if (existingData.sheetBonuses || !incomingData.sheetBonuses?.initiative || out.initiative == null) return out;
+		if (!existingData.characterSheetId || existingData.sheetBonuses || !incomingData.sheetBonuses?.initiative || out.initiative == null) return out;
 		const {initiative: _, ...rest} = out;
 		return rest;
 	}

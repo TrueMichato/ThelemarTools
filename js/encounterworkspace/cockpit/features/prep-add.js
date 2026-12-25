@@ -167,25 +167,25 @@ export async function pAddPrepRosterParty (api, envelope = PartyRosterStore.get(
 		api.toast("The Party Tracker has no party yet — open it and add your characters.", {kind: "error"});
 		return null;
 	}
-	const note = members.some(it => it.missing.some(key => key !== "hpTemp")) ? "the Party Tracker is missing some stats — defaults used" : null;
+	const note = members.some(it => it.missing.some(key => key !== "hpTemp")) ? "copied from Party Tracker with defaults for missing stats" : "copied from Party Tracker";
 	return pAddPartyMembers(api, members, {label: "Add party from Party Tracker", note});
 }
 
 /** Copy HP, temp HP and AC from the roster onto matching party members; initiative and combat state stay put. */
 export async function pRefreshPrepRosterParty (api, envelope = PartyRosterStore.get()) {
 	if (!withEncounterPartyRefreshedFromRoster(api.getState(), envelope).updated.length) {
-		api.toast("The party already matches the Party Tracker.");
+		api.toast("HP and AC already match Party Tracker.");
 		return [];
 	}
 	let updated = [];
 	const next = await api.pCommit("Refresh party from Party Tracker", state => {
 		const result = withEncounterPartyRefreshedFromRoster(state, envelope);
 		updated = result.updated;
-		if (!updated.length) throw new Error("The party already matches the Party Tracker");
+		if (!updated.length) throw new Error("HP and AC already match Party Tracker");
 		return result.state;
 	});
 	if (!next) return null;
-	api.toast(`Refreshed ${updated.map(it => it.name).join(", ")} from the Party Tracker.`, {isUndo: true});
+	api.toast(`Refreshed HP and AC for ${updated.map(it => it.name).join(", ")} from Party Tracker.`, {isUndo: true});
 	return updated;
 }
 
@@ -323,7 +323,7 @@ export class PrepAddDialog {
 		const head = h("div.ewc-dialog__head", null,
 			h("div", null,
 				h("h2.ewc-dialog__title", {id: "ewc-add-title"}, "Add to the fight"),
-				h("p.ewc-muted.ewc-add__sub", null, "New creatures join their type's group and get rolled initiative."),
+				A.tab === "bestiary" ? h("p.ewc-muted.ewc-add__sub", null, "New creatures join their type's group and get rolled initiative.") : null,
 			),
 			h("div.ewc-add__headr", null,
 				seg({
@@ -438,9 +438,7 @@ export class PrepAddDialog {
 		if (!members.length) {
 			return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "empty"}},
 				lbl("Party Tracker"),
-				h("p.ewc-muted", null, envelope
-					? "The Party Tracker's party is empty. Add characters there and they appear here."
-					: "No party from the Party Tracker yet. Open it, add your characters, and they appear here."),
+				h("p.ewc-muted", null, "No shared party in this browser. Add characters in Party Tracker to see them here."),
 				h("div.ewc-add__ptacts", null,
 					btn("Add whole party", null, {key: "add-pt-go", kind: "primary", disabled: true}),
 					openLink,
@@ -461,16 +459,18 @@ export class PrepAddDialog {
 				age ? h("span.ewc-muted", {title: updated ? `Last changed ${updated}` : null, dataset: {ewcAddPtAge: ""}}, ` · updated ${age}`) : null,
 				here ? h("span.ewc-muted", null, ` · ${here} already in the fight`) : null,
 			),
-			h("ul.ewc-add__ptlist", null, members.map(it => h("li", {class: isIn(it) ? "ewc-add__ptin" : null},
-				h("b", null, it.name),
+			h("p.ewc-add__ptsum", null, "This list updates live in this browser. Adding members makes a separate copy in the fight."),
+			h("ul.ewc-add__ptlist", null, members.map(it => h("li", null,
+				h("b", null, it.name, it.isEstimated ? " · Estimated" : null),
 				h("small", null, [it.classLine, `AC ${it.ac}`, `${it.hpCurrent ?? it.hpMax}/${it.hpMax} HP`, isIn(it) ? "in the fight" : null].filter(Boolean).join(" · ")),
 			))),
+			here ? h("p.ewc-add__ptsum", null, h("b", null, "Refresh"), " replaces only current, max and temporary HP and AC for members in the fight. Initiative, conditions and other combat state stay unchanged.") : null,
 			h("div.ewc-add__ptacts", null,
-				btn(fresh.length === members.length ? "Add whole party" : `Add ${plural(fresh.length, "missing member")}`, close(pAddPrepRosterParty), {
+				btn(!fresh.length ? "All members added" : here ? `Add ${plural(fresh.length, "missing member")}` : "Add whole party", close(pAddPrepRosterParty), {
 					key: "add-pt-go",
 					kind: "primary",
 					disabled: !fresh.length,
-					title: fresh.length ? "Add everyone in the Party Tracker; members already in the fight are skipped." : "Everyone in the Party Tracker is already in the fight.",
+					title: fresh.length ? "Copy the party, skipping members already in the fight." : "Everyone in the Party Tracker is already in the fight.",
 				}),
 				here ? btn("Refresh HP & AC", close(pRefreshPrepRosterParty), {key: "add-pt-refresh", title: "Copy current, max and temp HP and AC from the Party Tracker onto the members already here. Initiative and combat state are left alone."}) : null,
 				openLink,

@@ -42,6 +42,7 @@ The store keeps characters in the shape produced by `PartyTrackerCharacterSerial
 | `overrides` | `ov` | `proficiencyBonus`, `skillBonuses{}`, `saveBonuses{}`, `carryCapacity`, `combatMethodDc`. `null` or missing means "calculate". |
 | `bonuses` | `bon` | The DM's flat bonuses on top: `skills{}`, `saves{}`, `passives{}`, and `initiative` (the drawer's Initiative bonus). Import never writes them. |
 | `sheetBonuses` | `sb` | What the imported Character Sheet adds beyond the Party Tracker's own maths: `{initiative, skills{}, saves{}, passives{}}` (nonzero integers only). `null` when not imported. Replaced on re-import. See [import](./04-drawer-import-settings.md#character-sheet-import-partytracker-view-importjs). |
+| `importStatus`, `estimateHash` | `ist`, `ish` | `calculated`, `estimated` or `unknown` (default). Only estimates keep a local checksum for [retry](./04-drawer-import-settings.md#retry-an-estimate); otherwise `null`. |
 | `conditions`, `diseases` | `cnd`, `dis` (`{n, s}`) | `[{name, source}]` |
 | `counters` | `ctr` | `[{name, current, max}]` |
 | `notes` | `nt` | `""` |
@@ -174,6 +175,7 @@ A **speed-0 condition** follows the ruleset of the condition's own `source` (PHB
 | `pD20Success(dc, bonus, {mode, kind, tgttCrits})` | Counts the succeeding faces to get p. Advantage = 1 − (1 − p)²; disadvantage = p². These are exact, because success is monotone in the kept face under every rule here. |
 | `isTgttCritsOn(settings)` | TGTT on **and** `thelemar_criticalRolls` |
 | `getConditionRollEffects(char, {kind, key})` | `{autoFail, disadvantage}`, each the responsible condition's name or `null`. See the list below. |
+| `getRollStatus(char, settings, {kind, key})` | Exhaustion effects, automatic failure, all distinct disadvantage reasons and a `blocked` reason for downed or dead-from-exhaustion heroes. No skill bonus or roll mode is baked in. |
 | `getRollOdds(char, settings, {kind, key, dc, mode})` | `{p, bonus, rollBonus, mode, exhaustion, isDead, autoFail, disadvantage[]}` for a skill check, a raw ability check or a save |
 
 The condition rules in `getConditionRollEffects`:
@@ -188,6 +190,8 @@ The condition rules in `getConditionRollEffects`:
 2. **Exhaustion penalty.** It adds the exhaustion d20 penalty, giving `rollBonus`.
 3. **Mode.** It combines the chosen mode with any disadvantage. Disadvantage comes from a condition, or from 2014 exhaustion (checks from level 1, saves from level 3). `disadvantage[]` lists the causes, e.g. `"Poisoned"` or `"Exhaustion 3"`.
 4. **Result.** A character dead from exhaustion, or failing automatically, has p = 0.
+
+The check bar excludes downed heroes separately from calculating odds. The [Journey adapter](../journeytracker/02-journey-activities.md#survival-and-stealth) uses the same `getRollStatus` for Survival and Stealth. It keeps the roster's published skill bonuses intact so the roll can combine personal effects with tools, pace and weather once.
 
 In the check bar's **Method** mode (TGTT), the roll is turned around. p is the chance that a target with save bonus +N fails against the character's Combat Method DC: `1 − pD20Success(methodDc, N, {kind: "save", mode})`. See [Check bar](./03-checkbar-and-glance.md).
 

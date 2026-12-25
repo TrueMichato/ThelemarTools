@@ -360,6 +360,30 @@ separate existing `_isMeleeWeaponAttack()` interpretation.
 
 ### Page-owned character lifecycle
 
+Page alone remembers the last successful saved activation. Plain startup
+uses `_pLoadCharacter()` with the original navigation generation and checks
+the remembered ID again before publication. A present `id`, `spawn` or
+`spawnJson` parameter (including an empty one) suppresses automatic selection.
+`_guardPendingReopen()` yields to manual input; never create a predecessor
+draft just to load a saved character. Keep `charsheet-reopen-last-character`
+(`"false"` opts out) and `charsheet-last-character-id` (raw ID) outside
+`StorageUtil`, exports and State. Only an active draft/copy's **first**
+accepted save counts as activation; a failed write invalidates its pristine
+signature, not its draft identity. Later autosaves never move the pointer.
+Committed deletion and confirmed absence retire only a matching pointer.
+
+`CharacterSheetLibrary.pShow()` renders the Page's `_getCharacterLibraryView()`
+without loading State per row. The device toggle calls `_setReopenPreference()`,
+shared with start and Settings. Rendering reads `_savedCharacters`, live identity,
+and winning mirrors (including tracked mirror-only first saves); search only
+filters DOM rows. `_pRunCharacterLibraryCommand()` rechecks the displayed ID,
+source and snapshot. Inactive export/duplicate use locked raw data, **not**
+`_pLoadCharacter()` or `addCharacter()`; those would activate, migrate or
+consume queued transfers. The copy gets a fresh ID and save revision. Both
+delete flows compare the canonical and mirror snapshots inside the lock after
+confirmation, before staging any marker. Keep the header trigger outside the
+mobile-collapsed icon group and the Sheet's relative import map in sync.
+
 New/no-character initialization and unresolved URL IDs open a pristine,
 ID-bearing draft. Page tracks its normalized reset/render snapshot in memory;
 only automatic preservation paths (New/switch/unload and pre-duplicate,
@@ -395,6 +419,18 @@ under the roster lock before publication; changed records are reread with a
 bounded retry. Never hold this lock across a modal or a nested save. Failed
 saves keep the sheet/selection and block navigation. Export/Import callers check
 Page's false result before closing a dialog or announcing success.
+
+Check `getMissingClassRules()` on the raw winning snapshot or import **before**
+`loadFromJson()` (even isolated transfer State migrates and recalculates).
+The dialog and Play Mode share `CharacterSheetExport._importCharacterData()`:
+unwrap flat, `character` or `version`/`data` input once, check the inner character
+and stage migrations off the live sheet. Use `getSubclassFromFeatures()` to
+predict missing-field repairs and `findSubclassForReconciliation()` for the same
+source-qualified catalog lookup as feature reconciliation. Only a unique alias
+on the matching parent edition counts, never a name-only picker fallback or a
+loader success flag. An exact full name and source on a homebrew parent can
+select the unique original among other-edition copies. A blocked load never becomes active. Recheck
+on each attempt, live transfer, save and unload; don't cache a failure by ID.
 
 The Spawner's pre-build preservation uses `_pSaveBeforeLeavingCharacter()` and
 aborts on failure; its Builder/final saves remain explicit. Failed duplicates
@@ -554,13 +590,14 @@ BEM-like naming: `.charsheet__element--modifier`
     listener eats whichever click arrives first within its 500ms window — on a
     phone that is usually the user's immediate tap on the menu the press just
     opened, so their first choice silently does nothing.
-11. **First run is a capability state, not level zero.**
-    `CharacterSheetPage.hasCurrentCharacter()` exposes whether
-    `_currentCharacterId` exists. Mobile uses that signal to replace populated
-    navigation and status chrome with Create Character and Import Character
-    actions that click the existing controls. A newly created level-zero
-    character is still a real character; an empty collection must not render
-    invented default AC or HP.
+11. **First run is a startup decision, not an ID or level check.**
+    Page `_initFirstRun()` checks the normalized draft after initial render and
+    tab restoration, not in the mobile mutation observer. `hasCurrentCharacter()`
+    still includes drafts. The shared header offers the Builder, Import, blank
+    Overview and the newest local `_savedAt` through guarded selection. Only
+    phones hide the empty sheet. Do not re-open the actions on resize, edits or
+    failed saves; cancelling Import leaves them open. Saved level-zero sheets
+    are not drafts, and starting blank does not admit a record to the roster.
 12. **The primary tab budget adapts by capability.** Four stable slots are
     Overview, Combat, Inventory, and Features. The fifth resolves through the
     currently available Spells, Powers, or Abilities surface; every other

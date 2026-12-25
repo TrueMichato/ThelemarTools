@@ -49,7 +49,6 @@ class CharacterSheetMobile {
 		this._tabSheetSignature = "";
 		this._tabObserver = null;
 		this._elStatusStrip = null;
-		this._elFirstRun = null;
 		this._statusObserver = null;
 		this._statusModels = null;
 		this._statusSyncQueued = false;
@@ -138,7 +137,6 @@ class CharacterSheetMobile {
 		this._initLongPress();
 		this._initFab();
 		this._initTabOverflow();
-		this._initFirstRunState();
 		this._initStatusStrip();
 		this._initHeaderToggle();
 		this._initTouchFeedback();
@@ -178,9 +176,6 @@ class CharacterSheetMobile {
 		this._elContextMenuBackdrop = null;
 		this._elFab = null;
 		this._elFabBackdrop = null;
-		this._elFirstRun?.remove();
-		this._elFirstRun = null;
-		document.body.classList.remove("charsheet-mobile__is-empty");
 
 		// Disconnect header observer
 		this._headerObserver?.disconnect();
@@ -1364,45 +1359,6 @@ class CharacterSheetMobile {
 	}
 
 	// =========================================================================
-	// First Run — one productive choice before the populated shell exists
-	// =========================================================================
-
-	_initFirstRunState () {
-		if (this._elFirstRun) return;
-		const header = document.getElementById("charsheet-header");
-		if (!header) return;
-
-		const el = document.createElement("section");
-		el.className = "charsheet-mobile__first-run";
-		el.hidden = true;
-		el.setAttribute("aria-labelledby", "charsheet-mobile-first-run-title");
-		el.innerHTML = `
-			<h2 id="charsheet-mobile-first-run-title">Start your character</h2>
-			<p>Create a character with the guided builder, or bring in an existing character file.</p>
-			<div class="charsheet-mobile__first-run-actions">
-				<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create">Create Character</button>
-				<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import Character</button>
-			</div>
-		`;
-		el.addEventListener("click", e => {
-			const action = e.target.closest("[data-mobile-first-run-action]")?.dataset.mobileFirstRunAction;
-			if (action === "create") document.getElementById("charsheet-btn-new")?.click();
-			if (action === "import") document.getElementById("charsheet-btn-import")?.click();
-			requestAnimationFrame(() => this._syncFirstRunState());
-		});
-		header.insertAdjacentElement("afterend", el);
-		this._elFirstRun = el;
-		this._syncFirstRunState();
-	}
-
-	_syncFirstRunState () {
-		if (!this._elFirstRun || !this._page?.hasCurrentCharacter) return;
-		const isEmpty = !this._page.hasCurrentCharacter();
-		this._elFirstRun.hidden = !isEmpty;
-		document.body.classList.toggle("charsheet-mobile__is-empty", isEmpty);
-	}
-
-	// =========================================================================
 	// Status Strip — the play loop, promoted into persistent chrome
 	// =========================================================================
 
@@ -1580,7 +1536,6 @@ class CharacterSheetMobile {
 			this._statusSyncQueued = true;
 			requestAnimationFrame(() => {
 				this._statusSyncQueued = false;
-				this._syncFirstRunState();
 				this._syncTabOverflow();
 				this._syncStatusStrip();
 			});

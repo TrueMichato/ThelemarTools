@@ -34,6 +34,7 @@ partytracker.html ── PartyTrackerStore (debounced publish) ──► localSt
 - **Summary line.** For example "4 characters · HP 87/120 · 1 down" (party HP current/max, and the down count when any).
 - **One row per character:**
   - name and class line;
+  - **Estimated** when the Character Sheet couldn't calculate the import. Retry on the [Party Tracker page](../partytracker/04-drawer-import-settings.md#retry-an-estimate), not in this read-only panel;
   - HP `current/max`, with `+temp`;
   - AC;
   - an exhaustion marker;
@@ -87,4 +88,4 @@ The Initiative Tracker's "Import from Party Tracker" reads only `name`, so it wo
 
 When seeding `DMSCREEN_STORAGE` for a test, only a **tabbed** panel's saved state may carry `r` (the renamed tab title).
 
-`_PanelContentManager.pLoadState` calls `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`), which writes `this._panel.tabDatas[ixTab].tabRenamed`. A plain panel has no `ixTab`, so an `r` on it throws. The failed load then wipes the seeded board, and the test sees an empty DM Screen rather than an error.
+`_PanelContentManager.pLoadState` calls `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`), which writes `this._panel.tabDatas[ixTab].tabRenamed`. A plain panel has no `ixTab`, so an `r` on it throws. The [failed restore](./README.md#restoring-a-board) pauses saving and leaves the seeded board intact.

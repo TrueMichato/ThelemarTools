@@ -38,6 +38,7 @@ function _toRow (c) {
 	return {
 		id: `${c?.id ?? ""}`,
 		name: `${c?.name ?? ""}`.trim() || "Unnamed",
+		isEstimated: c?.importStatus === "estimated",
 		classLine: classes.filter(cl => cl?.name).map(cl => `${cl.name} ${num(cl.level, 1)}`).join(" / "),
 		hp: {current, max, temp},
 		hpPct: pct,
@@ -108,6 +109,7 @@ function _getRowHtml (r, {conditionColors} = {}) {
 	return `<div class="dm-party__char-row-wrap dm-party__ro-row${r.isDown ? " dm-party__ro-row--down" : ""}" role="listitem" data-pt-id="${esc(r.id)}">
 		<div class="dm-party__char-row">
 			<span class="dm-party__char-name" title="${esc(r.name)}">${esc(r.name)}</span>
+			${r.isEstimated ? `<span class="dm-party__char-stat" title="Retry calculation in Party Tracker">Estimated</span>` : ""}
 			${r.classLine ? `<span class="dm-party__char-meta">${esc(r.classLine)}</span>` : ""}
 			${r.isDown ? `<span class="dm-party__char-stat dm-party__char-stat--danger">Down</span>` : ""}
 			<span class="dm-party__char-stat ${hpClass}" title="${esc(hpTitle)}" aria-label="${esc(hpLabel)}"><span aria-hidden="true">\u2764</span> ${hpText}${tempText}</span>

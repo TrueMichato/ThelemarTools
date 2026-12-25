@@ -18,13 +18,51 @@ level up or at level 20; multiclass characters use their combined level.
 ## Character drafts, roster persistence, and deletion
 
 The Page controller owns character identity and the saved roster; State owns the
-character's content. Opening **Create New Character** creates an unsaved draft,
+character's content. Choosing **New draft** creates an unsaved draft,
 not a saved-list entry. Merely displaying the dropdown never creates a record.
 An untouched draft is discarded when you choose New or switch characters and is
 not mirrored on unload. An edited draft is saved before leaving. Explicit Save
 and ordinary mutation handlers remain valid even for unnamed, incomplete, or
 defaults-only characters; there is no name/class-content validity filter.
 Existing saved characters are never retroactively treated as empty drafts.
+
+**Characters** opens the local library next to the quick selector, including on
+the collapsed phone header. Search by name or class. The current sheet appears
+first, even when it is an unsaved draft. Each saved row shows its level, classes
+and local save time when available. If two rows still look alike, compare their
+IDs. Clearing the search shows the full list again. Searching never saves.
+
+**Open** saves edits before switching. **New** starts the builder and **Import**
+opens the existing file/JSON dialog. **Duplicate** adds a separately saved copy
+without switching sheets. **Export** downloads JSON. For the current sheet these
+two actions use live content. For an inactive character they use the saved record
+or the newer **Recovery copy** named in the list, including fields this version
+doesn't recognize. They don't load class rules, change the original or collect
+items and spells waiting for that character. An interrupted first save can also
+appear as a recovery copy without a saved row.
+
+While a save is pending, wait for it to finish. If it fails, use **Retry save**
+or **Export** the current sheet. If the list can't be read, use **Retry**; a
+failed read doesn't mean the library is empty.
+
+**Reopen my last character** is on by default. A plain visit opens the last
+saved character you successfully opened in this browser. You can turn it off
+in **Characters**, on the start screen or under **More → Settings → This browser** without closing
+the current sheet. This forgets the ID, not the character. Turning it back on
+while viewing a saved character remembers that character. Reloading a link
+with `?id=…` still follows the link. A spawn link also takes precedence, even
+when invalid. No link or failed load falls back to another saved character.
+
+With no remembered ID, the start screen still offers **Resume** for the most
+recent local save. That's a different choice: a background save in another tab
+can change **Resume**, but cannot change which character opens automatically
+or switch the sheet you're using. A new draft or duplicate becomes eligible
+only after its first successful save, even without a name or class. The two
+browser preferences (`charsheet-reopen-last-character`, `charsheet-last-character-id`)
+are raw localStorage values, not character data or part of a site backup.
+An ID absent from both the roster and recovery storage is forgotten. A storage
+error or missing rules leave the ID intact. Restore access, then **Retry in new
+tab**, or choose a different character or blank sheet.
 
 `charsheet-characters` is the canonical IndexedDB roster. The dropdown uses the
 Page's canonical roster cache, not State's `getAllCharacters()` singleton. All
@@ -39,6 +77,48 @@ and `_saveRevision` is unique per snapshot. A successful write clears only the
 matching mirror, not a newer queued edit. New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
+
+**Class rules unavailable.** Before loading even a temporary State, the Sheet
+checks the winning raw save (including a newer rescue) against its loaded classes
+and their attached subclasses. A different book's same-named choice is not a
+replacement. A saved short name such as `Life` can identify `Life Domain` only
+when it resolves uniquely for that parent class, edition and subclass source.
+When a homebrew class offers both an official subclass and its adaptation
+for another edition, an exact full name and book can select the unique
+original if neither printing targets that homebrew class directly.
+If an older save has no subclass selected, the check also considers the subclass
+that migration would recover from its owned features, never from history alone.
+An owned subclass feature without `subclassSource` uses its own `source`, then
+the class source, in the same order as migration.
+A missing named, source-qualified choice needs corroboration from
+the character's matching level history, owned features or a book declaring that
+source. An unresolved copy missing its feature list is also unavailable. Failed
+URLs alone, old history without a current choice, manual/custom entries and
+unidentified legacy entries do not block a sheet.
+
+The affected character stays unopened rather than recalculating features, spell
+grants or resource limits. The roster, rescue and queued transfers stay intact.
+The previous sheet stays selected, or startup offers a separate unsaved draft.
+**Download original JSON** saves the selected raw snapshot without repairs.
+Restore the indicated books, using **Retry** where offered. A download does not
+update this tab's rules: use **Retry in new tab** (also works for a rescue with
+no roster row), or save other edits, reload and select the character again.
+The Import dialog and Play Mode accept a flat character, `{character: ...}` or
+the Sheet's `{version, data}` format. Both check the character inside the file,
+not the wrapper, before loading. The dialog keeps the entered JSON for retry.
+Play Mode uses **Replace current character**: a successful import keeps the
+current ID and saves the replacement. A rejected file leaves the current sheet
+and saved copy alone and can be selected again.
+If a live sheet loses required rules,
+save and live transfers stop and unload won't overwrite its rescue. Export edits
+before reloading. This check does not audit individual grants, spells, items,
+or other character content.
+
+**Delete** asks about one character. **Bulk delete…** is separate, below the
+unfiltered list when there are multiple saves. Review the selection and confirm;
+three or more require typing `DELETE`. If any selected save or recovery copy
+changes before confirmation finishes, the whole deletion stops. Review the
+refreshed list before trying again.
 
 Normal and bulk deletion share one exact-ID transaction. Confirmation targets
 the originally requested IDs, even if the active selection changes meanwhile.

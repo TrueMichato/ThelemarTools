@@ -13,6 +13,12 @@ The page uses a **Board + Spotlight** design:
 - **The Risk column** (right) always shows the current Risk, the range bar with odds, the **Roll Risk** button (<kbd>R</kbd>), adjustments and the ledger breakdown.
 - **Drawers:** Setup, Timeline, Help. **Popovers:** Look (day/night + palette), Journeys (switcher).
 
+On first visit an inline tip points to Setup and **?**. The full guide and shortcut list open only on request. Press <kbd>Esc</kbd> to return to the opener.
+
+**On phones and narrow windows (up to 899px)** the sticky strip keeps the current step and one Next action in reach. At Dawn, edit shortages by selecting a supply name, check the party, then set the route, pace and weather. The pace/weather summary jumps to those controls. **Rest stops** expands today's itinerary and shows the distance cost. Once underway, **Itinerary** opens the step controls, pace, weather and full day rail, including completed steps for [corrections](#correcting-a-finished-step). Travel numbering (e.g. **Morning · 1 of 3**) excludes rest stops and lost segments. Wider windows keep the full rail in view above the board.
+
+An **Estimated** label on a linked hero is shown only when the party adapter explicitly marks that import as estimated. No label is not a verification of the hero's stats.
+
 ### Layers
 
 ```
@@ -24,13 +30,14 @@ js/journeytracker.js            entry: storage, journey index, export/import, DM
   └─ UI                         js/journeytracker/journeytracker-ui-*.js — `ui` state + views drawn with h()
 ```
 
-- **Engine** (`JourneyEngine`): owns the saved state and every rule of the day. Storage, dice, RNG, the clock and date formatting are **injected**, so tests force exact rolls. `JourneyEngine.pCreate(...)` loads from async storage. Players are injected with `setPlayers()`; they are never saved and never part of undo. Every mutation goes through `_do(label, fn)` and is one undo step (60 steps kept); `batch()` groups several into one.
+- **Engine** (`JourneyEngine`): owns the saved state and every rule of the day. Storage, dice, RNG, the clock and date formatting are **injected**, so tests force exact rolls. `JourneyEngine.pCreate(...)` loads from async storage. `setPlayers()` updates the live party and sync notice and notifies subscribers **without saving the journey or taking an undo step**. Undo keeps the latest party. Player documents are never saved. Each journey edit goes through `_do(label, fn)` and is one undo step (60 steps kept); `batch()` groups several into one.
 - **Rules**: activity/pace/weather/tracking tables and pure functions (`computeEffectiveDc`, `computeActivityBonus`, `evaluateGroupCheck`, `classifyRiskRange`, …). It has **no imports and no site globals** (not even `CryptUtil`), so it can be unit-tested in isolation.
 - **UI**: `journeytracker-ui-core.js` holds the local `ui` state (selection, open spotlight, drawer, popover, flash…) and every action. Views rebuild whole regions with the `h()` hyperscript helper (`journeytracker-ui-dom.js`) — never `ee` templates, never `innerHTML` for user text. Rendering is manual: actions call `schedule()` (one microtask-batched render). Focus survives re-renders because every focusable element carries a unique `data-fk` key; set `ui.focusNext` to move focus after a render.
 
 ### Page shell
 
 - `journeytracker.html` loads the usual site scripts plus `css/journeytracker.css` and `js/journeytracker.js` (module).
+- The [tracker asset version and warm-cache check](../partytracker/01-overview.md#upgrading-with-a-warm-browser-cache) cover Journey's own modules and the Party engine and roster it imports. Regenerate both tracker pages together for incompatible changes.
 - `#jt-root` starts `hidden`; the entry applies the stored palette to it before unhiding, so there is no flash of the wrong theme. `#jt-app` is the board (`<main>`). Boot happens on `window` `load`; a boot error is written into `#jt-app`.
 - The site's root font size is 10px, so the page uses its own px type scale (`--jt-f-*` custom properties) rather than rem.
 - The Cinzel display font (`fonts/Cinzel-Variable.woff2`, OFL) is declared with a page-scoped `@font-face` and used only for the title, hero names and big numerals.
@@ -45,11 +52,13 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `journeyTracker.v1.<id>` | StorageUtil | Any other journey (ids look like `j<base36 time>`) |
 | `journeyTracker.v1.index` | StorageUtil | `{ids: [{id, name}], current}` — the journey switcher |
 | `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` — DM Screen import record |
-| `journeyTracker.v1.manualParty` | StorageUtil | Manual party records (used when there is no roster) |
+| `journeyTracker.v1.manualParty` | StorageUtil | Manual heroes shared by journeys; the choice to use them is per journey |
 | `journeyTracker.v1.displayNames` | StorageUtil | Journey Tracker display names by party source and hero ID |
 | `partyRoster.v1` | localStorage (read only) | The Party Tracker roster — see [03](./03-party-integration.md) |
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
-| `jt-help-seen` | localStorage | Set when the Help drawer has been opened; the drawer opens itself on the first visit |
+| `jt-help-seen` | localStorage | Set when the first-visit tip is shown; **?** always opens full help |
+
+The board can show a choice before IndexedDB finishes saving. While a journey or party write is pending, the page asks the browser to warn before leaving. Cancel the navigation to let the write finish. Browsers can suppress this prompt; it cannot protect against a forced close.
 
 **Export / import** (Journeys popover): export writes `{journeyTracker: 1, exportedAt, state}`; import accepts that, or a bare state with `v === 1` and a `segments` array. The current journey can't be deleted.
 
@@ -73,18 +82,21 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   cursor: 0,                                                    // active segment index
   pace: "normal", weather: "clear",
   segments: [{
-    name, status: "upcoming"|"active"|"resolved"|"reopened",
+    name, status: "upcoming"|"active"|"resolved",
     cond: null | {pace, weather, weatherDef?},                  // frozen on Risk roll or when the segment finishes
+    history: null | {participants, baseDc, weather, checks, stealth, entries, forage, uncertain?},
     slots: {[pid]: [slot]}, banter: {[pid]: …},
     extra: {[pid]: 1–3},                                         // this step only (＋ Extra action); absent = 0
-    stealth: {on, rolls: {[pid]: total}},
+    stealth: {on, rolls: {[pid]: total}, d20s?: {[pid]: face}},
     risk: null | {d12, rm, total, range, by},
+    riskContext: null | {ranges, manualIds},                     // ranges and adjustments present at roll time
+    riskReview: null | {rm, total, range} | {unknown: true},      // comparison only; never replaces risk
     encounterResolved,
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
-  camp: {status, campfire, site, cond?, waterDrank: null | boolean, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
-         cookNoFire: {on, reason}, nightAt, risk, encounterResolved},
-  rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"}],
+  camp: {status, campfire, site, cond, history, waterDrank: null | boolean, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
+         cookNoFire: {on, reason}, nightAt, risk, riskContext, riskReview, encounterResolved},
+  rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"|"ruling"}],
   supplies: {autoDeplete: true, items: [
     {id: "rations", name: "Rations", count: 0, unit: "days of food", perPerson: 1},
     {id: "water",   name: "Water",   count: 0, unit: "gallons", perPerson: 1, heatDoubles: true},
@@ -92,7 +104,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
   ]},
   extraActions: {[pid]: {journey?: 1–3, camp?: 1–3}},          // standing extras for the whole journey
   forageFound: 0, forageLog: [],
-  party: {source, syncedAt, notice},
+  party: {source, ids, preferManual, manualDefault, syncedAt, notice},
   timeline: [], log: [],
   dawn: {route: ""},
   customWeather: [],
@@ -101,7 +113,39 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 
 Both extra-action fields are optional: a journey saved before they existed loads with none (`normaliseState()` fills `extraActions: {}` and drops bad `extra` values), so `STATE_VERSION` stays 1.
 
-A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice}`. A roll is either automatic (d20, or 2d20 keep high/low for advantage/disadvantage, plus the bonus) or a typed total, with an optional natural 20 / natural 1 flag.
+A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice, appliedBonus?, forage?}`. An automatic roll records the die or dice and the bonus actually used for that check, not the hero's skill list. A typed total can include a natural 20 / natural 1 flag, but has no automatic bonus to add.
+
+### Completed travel and rest steps
+
+**Closing a step records what happened.** For example, two heroes who both pass Morning Stealth earn −2 Risk. A typed 11 stays Moderate (9) and Morning still contributes −2 if a third hero joins or the area DC changes at Midday. Midday uses the new party and DC. Camp remains live until the day ends.
+
+`advance()`, a forward `goTo()` (including steps it skips), correction previews and day rollover share `_closeSegment(i)`. Dropped steps contribute nothing. Selecting a past step on the rail only views it; `goTo()` cannot move the live cursor back. The segment itself retains the inputs (`slots[pid][slotIndex]`, `stealth.rolls` and any raw dice), `cond`, the original `risk` roll and `encounterResolved`. Its `history` adds:
+
+- `participantsAt(i)` returns the ordered `{id, label, actions}` identities, including absent job owners and the display names used at closure. `history.checks[pid][slotIndex]` records the effective `difficulty`, individual `result` and optional tracking `degree`. `baseDc` and the frozen weather rules keep corrections independent of later setup changes.
+- `history.stealth` records the tally, denominator, DC, outcome and Risk. `history.entries` contains the step's **deltas**, including the actual manual adjustments and resets. The roll's `risk.rm` is the **cumulative modifier at roll time**, not another entry. A reset after an Intense roll therefore changes the running total without changing that roll.
+- `history.forage` records gains by hero and slot. The earned die and any critical bonus stay with the slot even when another job is removed. Closing again replaces that step's contribution to `forageFound` and `forageLog`, without rolling again for unchanged successes.
+
+Read completed work through `dc()`, `outcome()`, `stealthGroup()`, `jobsAt()` and `segmentEntries()`, not by matching to the live `players` list. `rmBefore()`, `rmThrough()`, `rmNow()` and `daySummary()` use those same results.
+
+**Older v1 saves and DM Screen imports:** `restoreLegacyHistory()` uses only recorded identities, rolls, unconditional effects, ledger evidence and forage. Missing labels fall back to IDs. A raw Party Tracker d20 from an earlier DM Screen step stays raw when its historical bonus is unknown; the current bonus is usable for an open step only. A saved cumulative modifier reconciles the earlier ledger and known changes up to the roll, not later resets. Old saves lack precise timing for manual changes, so the breakdown cannot always be reconstructed. With no checkpoint only known changes count. A labelled **Incomplete history** ledger row carries any unexplained difference (even zero), `history.uncertain` explains the gap, and the Markdown export repeats it. Missing check DCs, Stealth group size and outcomes stay unknown; reopening does not invent them or roll new forage.
+
+A v1 `cond.weatherDef` preserves a custom weather template, not the missing party or DC. Saves with hydration rules keep explicit travel charges even on skipped steps. A saved Risk roll already includes those charges. If the original fire DC is unknown, a rainy rest with a total of 11 keeps its lit fire but does not assume a failure. An older `history.weather` with only a label and DC modifier uses the old grading rules: that modifier did not apply to tracking terrain or party Stealth. Corrections use the recorded Stealth DC and do not look up a new template with the same name.
+
+An active roll from either older format keeps its checkpoint until it is cleared or the step closes, including a Night roll with watches still to play. When the original d12, Risk modifier and correction are known, the preview shows the corrected total even if the original ranges are missing (**range unknown**). It never substitutes today's ranges. Removing an adjustment without knowing whether it preceded the roll makes the projected total unknown. New timeline entries preserve `campWeather` and any drinking decision alongside the Night roll.
+
+**Resuming a night saved before weather templates:** watches use the saved area and the old weather rules. For example, Heavy Rain at base DC 10 means DC 13 and disadvantage, unless a critical Scout cancels the disadvantage. This applies to the recorded guard total and the remaining watches without changing Risk. If the original rules can't be recovered, the tracker keeps the totals, asks for manual rolls and leaves surprise to the DM.
+
+### Correcting a finished step
+
+Choose a finished **travel segment or rest stop from today** on the rail, then **Reopen to edit**. Old adjustment and encounter controls lead to the same dialog (`journeytracker-ui-correction.js`). The board and editor use the recorded names, actions, conditions, DCs and Stealth group size, even for a departed hero. The current party still determines the projected daily supply need. Archived days are read-only.
+
+1. Correct a job, total, natural roll or party Stealth result. You can remove a DM adjustment, add a new adjustment after the roll, or explicitly mark a flagged encounter resolved. **Preview correction** compares the saved and proposed results and ledger, Risk carried forward, encounters, forage and projected rations. It does not roll dice, generate weather, spend supplies, save or touch live Undo. **Back to edit** revises the proposal. **Cancel** or Escape discards it.
+2. An existing Forage success keeps its d4. A new success needs the actual d4 and a new critical bonus needs the original proficiency bonus. The tracker asks for missing values before offering confirmation. It never borrows today's proficiency. Rations are credited once to the day's forage, not directly to stock.
+3. A changed carry follows the ledger to the first reset or DM ruling. For example, if Morning changes by −1 and Midday reset +3 Risk to zero, the reset changes from −3 to −2; a +1 adjustment **after** that reset still leaves +1. Even a reset at zero is recorded. The preview marks affected rolls for **review**, including Camp. The original d12, result, watch and encounter stand. `riskReview` shows what the corrected Risk would imply, not a replacement roll. Old saves without `riskContext` never borrow today's ranges or assume the timing of a removed adjustment.
+4. **Incomplete history** (including a v1 save made during an old in-place edit) keeps the available evidence and locks ungradable checks. If the carry is uncertain, enter the cumulative Risk to carry forward. This creates a labelled `ruling` entry, not an invented party or check. Explicitly resolving a flagged encounter sets Risk to zero.
+5. Enter a reason and **Confirm correction**. The reason goes in today's log. One Undo restores the entire prior journey, including later ledger rows and forage, without rolling back the roster.
+
+Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, stealthOn, removeManual, adjustment, resolve, forage, carry})` builds an isolated, storage-free candidate from the original step. All edits are optional. Jobs use `{pid, k}` (original action index); supplied d4 results use `{pid, slotIdx, die, bonus}` on the proposed jobs. A preview returns `error`, `required` inputs, or `{before, after, steps, confirm}`. Only the latest proposal can commit via `await preview.confirm(reason)`. `draft.cancel()` invalidates it. A live edit, Undo, reload, intervening roster refresh after preview, or differing saved journey blocks a stale confirmation. The saved-state check is a read before the normal save, **not** an atomic cross-tab write lock.
 
 ## The Day Flow
 
@@ -109,11 +153,12 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
 
 1. **Dawn** — plan the day: pace, weather (roll from the area table or pick), rest stops, supplies, party status (HP, exhaustion, conditions from the roster) and the route. Next → **Start the day**.
 2. **Travel segments** (Morning → Midday → Afternoon by default). Each has beats:
-   - **Plan** — put heroes on jobs: drag a token onto a station, or click a token and then a job (or press its number <kbd>1</kbd>–<kbd>9</kbd>). <kbd>C</kbd> copies the previous segment's jobs (activities and skills, never rolls). The 💬 button adds banter. Next on an empty plan only *selects* the first idle hero.
+   - **Plan** — put heroes on jobs: drag a token onto a station, or pick a token and then a job (or press its number <kbd>1</kbd>–<kbd>9</kbd>). Next on an empty plan only *selects* the first idle hero. **Now assigning** names the selected hero and action above the jobs. Placing one selects the next idle hero; tapping that automatic choice keeps it selected. **Cancel** or <kbd>Esc</kbd> clears the selection. On phones the list includes jobs already in play, so another hero can join without scrolling past the assigned jobs. The 💬 button adds banter.
+   - For a repeat plan, **Copy jobs, not rolls** (<kbd>C</kbd>) copies the previous matching step's jobs and skills. **Roll all remaining** handles outstanding checks; each travel segment still has its own Risk roll.
    - **Rolls** — the spotlight walks every pending roll.
    - **Party stealth** — optional, slow pace only (see [Risk](#risk)).
    - **Risk roll** — `d12 + Risk`, classified by the area's ranges.
-   - **Move on** — freezes the segment's pace and weather (`cond`), adds any forage, and opens the next step.
+   - **Move on** — [records the completed step](#completed-travel-and-rest-steps), adds any forage, and opens the next step.
 3. **Rest stops** (optional, added at Dawn or with "+ rest" on the rail) — inserted before any upcoming travel segment. Heroes take camp jobs (plus Campfire and Guard as ordinary jobs, one job each). There is **no Risk roll**; their Risk changes carry into the next segment's roll. A lit fire is +1; a lookout who crit-fails adds no Risk. **Every 3 rest stops cost one travel segment** — the last upcoming one is marked `dropped`. Distance: 8 travel hours over 3 segments at 2 / 3 / 4 mph (slow / normal / fast); each rest stop costs a third of a segment.
 4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
 5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
@@ -128,7 +173,7 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 - the campfire (lit fire +1; a plain failure still counts as lit; a critical failure is +2 smoke and no fire) and a lit rest-stop fire (+1);
 - automatic travel, fire-failure and hydration entries for the active weather rules;
 - DM adjustments (`nudgeRisk`, label "DM adjustment") from **Adjust Risk**;
-- reset entries.
+- reset entries and explicit rulings for uncertain carry.
 
 **Risk roll:** `d12 + Risk` (typed or rolled). Default ranges, editable per area in Setup:
 
@@ -142,6 +187,8 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 **Intense = encounter.** Run it, then mark it resolved: Risk resets to 0 through a visible ledger entry "Encounter resolved — Risk reset" (`kind: "reset"`). An Intense result **never blocks** the day: the DM can step past it, and it stays flagged on the Day's-end summary and in the timeline as `unresolved`.
 
 **Party stealth** (travel segments at slow pace only): everyone rolls Stealth against the area's base DC with any applicable weather modifiers; the group result counts once everyone has rolled — all pass −2, at least half −1, under half ±0, all fail +2.
+
+While the step is open, only the current party counts. If a hero leaves, their roll stays on the step and counts again if they return before it ends. A new arrival needs their own roll. Closing fixes the group for **Reopen**, separately from any jobs or rolls retained for absent heroes. If an older saved tally contradicts that group, the original result stands and only the Stealth fields are locked.
 
 Risk starts each new day at 0 (segments, camp and adjustments are reset).
 
@@ -177,7 +224,7 @@ Rations found by foraging on travel segments and rest stops (`forageFound`, adde
 
 A hero normally has `journeyActions` tokens per step (1 for a manual hero; the roster's value otherwise). A feature, a spell or a DM ruling can give more:
 
-- **For one step** — **＋ Extra action** on the board head opens a popover with a −/+ per hero (0–3 extra, `seg.extra[pid]`). The new token joins the idle heroes, already selected, so the next click on a job places it. The count on the button is the number of extra actions granted at this step. Extras for one step reset on a new day and are not copied forward.
+- **For one step** — **＋ Extra action** on the board head opens a popover with a −/+ per hero (0–3 extra, `seg.extra[pid]`). The new token joins the idle heroes, already selected, so the next click on a job places it. The count on the button is the number of extra actions granted at this step. Step extras reset on a new day. **Copy jobs** copies step extras and the jobs that still fit the current heroes, never their rolls or forage.
 - **For the whole journey** — Setup → **Extra actions**: `+ road` (travel segments) and `+ camp` (camp **and** rest stops), 0–3 each (`extraActions[pid]`). They apply to every step of that kind, every day, until changed.
 - **Capacity** at a step = `journeyActions` + the standing extra for that kind + the step extra (`actionsAt(i, pid)`). **Building the fire uses the builder's camp action**, so their job capacity at camp is one less (`jobCapacity`); an extra camp action gives the fire-builder a camp job too. Guarding is not a job and costs nothing.
 - **Lowering** a number drops the hero's last jobs that no longer fit — on the current step for the popover, on every step that hasn't rolled Risk yet for Setup. Finished steps keep their record. Each change is one undo step; a −/+ that changes nothing is not.
@@ -186,7 +233,7 @@ A hero normally has `journeyActions` tokens per step (1 for a manual hero; the r
 
 ## Timeline
 
-Each **Start Day** pushes `{day, date, note, segments: [{name, pace, weather, range, total, jobs, kind?, dropped?}], camp, campJobs, fire, rmEnd, used, encounters, unresolved}` onto `timeline`. `jobs` / `campJobs` are `[{who, act, result}]` with hero **names** (the party can change later); `fire` is a past-tense line ("Bo built the fire — lit"). The Timeline drawer lists the days newest first, each with a folded **Who did what**; `timelineMarkdown()` exports the whole journey as Markdown with one `  - Bo: Navigate (Pass), Scout · Lyra: Forage` line under each step. Days recorded before jobs were kept simply have none.
+Each **Start Day** archives the day, date, note, segments, camp roll and entries, jobs, fire, end Risk, forage, supply use, encounters and unresolved flags. Completed segments keep their history, slot and Stealth inputs, roll and resolution flag alongside the existing pace, weather, range and total. `jobs` / `campJobs` remain `[{who, act, result}]` with hero **names**; `fire` is a past-tense line ("Bo built the fire — lit"). The Timeline drawer lists the days newest first, each with a folded **Who did what**. `timelineMarkdown()` includes end Risk, rations found and one `  - Bo: Navigate (Pass), Scout · Lyra: Forage` line under each step. Days recorded before jobs were kept simply have none.
 
 ## Themes and Day/Night
 
@@ -222,4 +269,4 @@ PW_PORT=5123 npx playwright test test/e2e/specs/journeytracker-dm-import.spec.ts
 npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css
 ```
 
-Automation tip: on an empty plan, Next only **selects** the first idle hero ("Pick the first idle hero"). Click the hero's token, then a job station (`add-<activityId>`), before pressing Next again.
+Automation tip: on an empty plan, Next only **selects** the first idle hero ("Pick the first idle hero"). Click the hero's token, then a job station (`add-<activityId>`), before pressing Next again. At narrow widths open `itinerary-btn` before targeting a Dawn rest stop or a completed rail step.

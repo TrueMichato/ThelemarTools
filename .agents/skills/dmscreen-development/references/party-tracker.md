@@ -9,6 +9,7 @@ Compressed reference for the Party Tracker: the standalone page `partytracker.ht
 | Page entry | `js/partytracker.js` | Theme first, store `pInit()`, shell, views; `AREAS` + `registerArea(name, mount)`; the capture-phase keydown map |
 | Engine | `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` — pure, no DOM. Every rule below |
 | Store | `js/partytracker/partytracker-store.js` | `PartyTrackerStore` — the single writer: persistence, undo, change events, debounced roster publish, first-run migration |
+| Control | `js/partytracker/partytracker-control.js` | `createPartyControl` — exclusive editor, full-save viewers, takeover and recovery |
 | Roster | `js/partytracker/partytracker-roster.js` | `PartyRosterStore` — the `partyRoster.v1` contract |
 | Migration | `js/partytracker/partytracker-migrate.js` | `findLegacyParties` — read-only walk of the DM Screen save |
 | Views | `js/partytracker/partytracker-view-*.js` | table, columns, checkbar, glance, drawer, import, settings, hover, popover, tooltip, toasts, chooser |
@@ -72,7 +73,7 @@ Settings: `et`=enableTgtt, `tcw`=thelemar_carryWeight, `tj`=thelemar_jumping, `t
 
 **New fields need a `serialize()` key and a `deserialize()` default** — the store round-trips every character through the serializer, so a field without one is dropped.
 
-Re-import: `PartyTrackerImporter.findReimportMatch(existing, incoming)` matches by `characterSheetId` first, then by case-insensitive name (only against members without a different sheet id); `mergeReimport(old, incoming)` keeps the old `id`, `counters`, `notes`, `bonuses`, `overrides`, `journeyActions`, `diseases`; `sheetBonuses` comes from the incoming sheet (legacy: if the old character had no `sheetBonuses` and the sheet's initiative is nonzero, the old `bonuses.initiative` is dropped).
+Re-import: match `characterSheetId` first. Name-only defaults to **Add as new**. Pass the detached `expectedMatch` back to the store after the decision and recheck the original editor token. `mergeReimport` takes the new build and max HP but keeps current combat unless `replaceCombat` was confirmed. Lowering current HP to a new max requires `reduceHp`. Both choices preserve stable IDs and DM-owned fields. See `docs/partytracker/04-drawer-import-settings.md`.
 
 Import derive: the page calls `pDeriveSheetValues(json)` (`js/partytracker/partytracker-cs-derive.js`), which lazily imports `charactersheet-state.js`, loads the export into a detached `CharacterSheetState` (exhaustion/conditions cleared) and reads its getters (AC, max HP, speeds, initiative, skills, saves, passives). `mapCharacterSheetData(json, {derived, settings})` takes AC/HP/speeds verbatim and stores the rest as deltas over PT maths in `sheetBonuses`. `derived = null` (load failed, console.warn) → static estimate: `_computeAc` mirrors the sheet's `getAc` (armor + capped Dex + shield + itemBonus + bonuses, or best AC formula), `customModifiers.initiative` → `sheetBonuses.initiative`. Sheet skill keys are normalised to camelCase; unknown ones dropped.
 
@@ -130,18 +131,27 @@ for each player i: next[j+1] += dp[j] × p[i]; next[j] += dp[j] × (1 − p[i])
 pPass = sum(dp[threshold..N]); pAllPass = dp[N]; pAllFail = dp[0]
 ```
 
+## Checks and compact rows
+
+- Tips open on demand (`?` or help button), not over the first-run choices. Combat ranks **Initiative bonuses**, not turns. Show **At least k of n needed** and the probability, not an outcome. Use `formatOdds` (`<1%`, `>99%`; reserve 0%/100% for certainty).
+- Below 900px the check toggle expands the controls; results follow the roster. `/`, `D` or a row's odds focus the DC/target bonus. Enter there or Esc within the expanded controls folds them first, without clearing the check.
+- Compact rows (also when the board is narrower than 864px) keep name, HP and condition count together. Odds below the name are a separate target. **Stats** reveals the current lens's labelled values for all rows.
+
 ## Store (`PartyTrackerStore`)
 
-- StorageUtil `PARTY_TRACKER_STORAGE` = `{v: 1, settings, characters}` (compressed keys). Coalesced writes; `saveError` event on failure.
+- StorageUtil `PARTY_TRACKER_STORAGE` = `{v: 1, revision, settings, characters}` (compressed keys). Old save without revision → 0; missing key → no revision. Compare the **whole** loaded record under `PARTY_TRACKER_LOCK`, increment and verify by reading back. A restore may reuse a revision. Close editors before restoring; reload afterward.
+- `#pt-root[data-pt-role]` settles on `editor` or `viewer`; read `#pt-status`. `partyTracker.control` (BroadcastChannel + transient localStorage key) carries handoff requests and invalidations only. Viewers reread the full save, including notes. Inspection, checks and **Export party** work; edits, imports and Undo do not.
+- **Take over editing** waits for in-flight saves, then a real Web Lock grant and fresh `pInit()` (clears Undo). No locks → view only. Unfinished input or a failed draft blocks handoff. **Retry save** for a failed write; **Export draft** before reloading a conflict and reapplying the edit. **Saved here, not shared** → **Retry sharing** without rewriting the save.
 - Events via `addChangeListener(fn)`: `load`, `add`, `update`, `remove`, `move`, `settings`, `import`, `undo`, `saveError`.
 - Undoable (stack of 50): delete, damage, healing (undo also restores reset death saves), lowering current or temp HP via `setHp`, condition removal, re-import, DM Screen party import.
-- First run (empty storage): read-only `findLegacyParties` over the DM Screen save → none / one / chooser for several → `migrated` | `declined` (saves an empty party) | `empty`.
+- First run (missing key only): editor reads type-22 panels via `findLegacyParties`, never writes the board. One party imports; several open a chooser. A deliberate decline saves an empty party.
 
 ## Roster Contract (`partyRoster.v1`)
 
 - Raw `localStorage["partyRoster.v1"]` = `{v: 1, updatedAt, settings: {enableTgtt, exhaustionRules}, characters: RosterCharacter[]}`; live on `BroadcastChannel("party-roster")` as `{type: "roster", envelope}` (`null` on clear), `storage` event fallback.
 - RosterCharacter: `id, name, classes, abilities, abilityMods, profBonus, skillProficiencies, skillBonuses, passives, toolProficiencies, journeyActions, hp, conditions, exhaustion, speed (effective), currentWeight, carryCapacity, ac, initiativeBonus, characterSheetId`. 18 core skill keys always; 7 TGTT keys only with `enableTgtt`.
-- **Writer: `PartyTrackerStore` only**, through `PartyRosterStore.publish` — debounced 250 ms, no re-publish of identical data, an **empty party clears** the key.
+- **Import provenance:** `RosterCharacter.importStatus` = `calculated` / `estimated` / `unknown` (`ist` in the save). Missing means `unknown`, not verified. The estimate checksum (`ish`) stays local. `retryCalculation` needs the same export and updates unedited totals without replacing current combat. It is not a re-import.
+- **Writer: `PartyTrackerStore` only**, through `PartyRosterStore.publishEnvelope` / `clear`. The roster is a projection, **not** part of a site backup. On edit, debounce 250 ms, recheck the verified record, skip identical data and clear on a saved empty party. Load State takes the Party lock (`ifAvailable`) before the metadata lock. Only verified pruning of a tracked, present save also authorizes a clear, never an ordinary missing or unreadable save.
 - **Readers**: DM Screen panel (`subscribe`); `DmScreenUtil.getPartyTrackerCharacters({board})` (roster-first, legacy panels only when no roster; used by Initiative Tracker import); Encounter Workspace (Add dialog Party member tab + difficulty badge, both live via `subscribe`); Journey Tracker (`createPartyAdapter` in `journeytracker-party.js`, via `PartyRosterStore.get`/`subscribe`; unsubscribes on `pagehide`).
 - **Id stability**: an Encounter Workspace member's `characterId` is the roster character's `characterSheetId`, or `pt:<roster id>`. Never regenerate ids or drop `characterSheetId`.
 - Compatibility: add fields under `v: 1`; renaming/removing bumps the version.

@@ -49,8 +49,8 @@ On startup, the saved-character list is populated before the URL character
 finishes loading. `_pLoadCharacter(id)` sets the select's **value** to the
 committed loaded ID after its async work, including when recovery from the
 active-character mirror supplies an option absent from the initial list.
-Choosing "Create New Character" still clears the select and starts a separate
-character; changing characters saves the previous one first.
+Choosing **New draft** clears the selection and starts a separate character.
+Switching saves the previous character first unless it is an untouched draft.
 
 ### Data Caches
 
@@ -879,7 +879,7 @@ and repair/rebuild from evidenced history. Other Respec choices remain available
 
 ### Export Formats
 
-1. **JSON**: Full character data for backup/transfer (download / clipboard)
+1. **JSON**: **Preview raw data** and **Copy to Clipboard** use the same serialized character. The read-only textarea receives its `.value` directly so encoded dice attributes and markup in notes stay literal. The download adds `fileType` and `siteVersion` and uses different indentation.
 2. **Print/PDF**: Opens a self-contained print-optimized HTML document via `CharacterSheetPdf` (browser “Save as PDF”). Not a binary PDF file generator.
 3. **NPC / bestiary**: Converts the live sheet to a 5etools homebrew monster via `CharacterSheetNpcExporter` (preview, Copy JSON, Download, Save to Homebrew).
 
@@ -900,8 +900,11 @@ Print button / Export dialog "Print / PDF"
 `CharacterSheetModal.pGetShow({isMinHeight0: true, hasFooter: true})`.
 `eleModalInner` scrolls the file/JSON form; `eleModalFooter` holds nonshrinking
 Cancel/Import actions. Only `charsheet__import-*` selectors own this layout;
-other dialogs retain their existing behavior. Files still populate the editable
-JSON preview and commit through the unchanged `_importCharacterData()` path.
+other dialogs retain their existing behavior. Files populate the editable
+JSON preview. The dialog and Play Mode both use `_importCharacterData()` to
+unwrap the file, check class rules and stage the character before changing the
+live sheet. Play Mode uses the replacement path and reports success only after
+the save succeeds.
 
 ### NPC export pipeline
 
@@ -956,7 +959,7 @@ unchanged generic/EFA controls in `CharacterSheetPdf.test.js`.
 _showExportDialog()
 _showImportDialog()
 _showNpcExportDialog()
-_importJson(jsonStr)
+_importCharacterData(rawData, {replaceExisting})
 _openPdfPrintView()
 _printCharacter() // live UI quick print (not parchment layout)
 ```

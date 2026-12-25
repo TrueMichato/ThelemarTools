@@ -43,7 +43,7 @@ function makeFakeBackend () {
 			syncStore.set(key, JSON.parse(JSON.stringify(value)));
 		},
 		syncRemove (key) { syncStore.delete(key); },
-		async pGet (key) { return asyncStore.has(key) ? asyncStore.get(key) : null; },
+		async pGet (key) { return asyncStore.has(key) ? structuredClone(asyncStore.get(key)) : null; },
 		async pSet (key, value) { asyncStore.set(key, JSON.parse(JSON.stringify(value))); },
 	};
 }
@@ -97,6 +97,36 @@ beforeEach(() => { backend = makeFakeBackend(); restoreBackend = installBackend(
 afterEach(() => { restoreBackend(); });
 
 describe("Persistence backend — Fix 1 rescue mirror", () => {
+	it("rechecks a queued duplicate inside the lock and refuses a same-ID replacement", async () => {
+		const host = makeHost();
+		const old = {id: "b", name: "Twin", _savedAt: 100, notes: {backstory: "Old"}};
+		const fresh = {...old, notes: {backstory: "Restored"}};
+		await backend.pSet("charsheet-characters", [old]);
+		let duplicate;
+		await host._pWithCharacterStorageLock(async () => {
+			duplicate = host._pRunCharacterLibraryCommand({action: "duplicate", id: "b", source: "saved", expected: old});
+			await backend.pSet("charsheet-characters", [fresh]);
+		});
+		expect((await duplicate).error).toContain("changed");
+		expect(await backend.pGet("charsheet-characters")).toEqual([fresh]);
+		expect(host._savedCharacters).toEqual([fresh]);
+		expect(backend._syncStore.size).toBe(0);
+	});
+
+	it("never creates a rescue or a visible copy for a failed inactive duplicate write", async () => {
+		const host = makeHost();
+		const saved = {id: "b", name: "Twin", _savedAt: 10};
+		const rescue = {...saved, _savedAt: 11, futureField: ["keep me"]};
+		await backend.pSet("charsheet-characters", [saved]);
+		host._updateCharacterDropdown([saved]);
+		host._writeActiveCharacterMirror(rescue);
+		StorageUtil.pSet = jest.fn(async () => { throw new Error("Quota exceeded"); });
+		await expect(host._pRunCharacterLibraryCommand({action: "duplicate", id: "b", source: "recovery", expected: rescue})).rejects.toThrow("Quota exceeded");
+		expect(host._savedCharacters).toEqual([saved]);
+		expect(await backend.pGet("charsheet-characters")).toEqual([saved]);
+		expect([...backend._syncStore.values()]).toEqual([rescue]);
+	});
+
 	// (1) State-layer roundtrip guard: proves toJson/loadFromJson themselves are healthy, so
 	// any observed reset must come from the controller/timing layer, not serialization.
 	describe("state roundtrip preserves current values", () => {

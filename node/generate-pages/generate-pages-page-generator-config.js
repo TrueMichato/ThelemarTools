@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import {PAGE_GENERATORS_LISTPAGE} from "./generate-pages-page-generator-config-list.js";
 import {PAGE_GENERATORS_REDIRECT} from "./generate-pages-page-generator-config-redirect.js";
 import {PAGE_GENERATORS_ADVENTURE_BOOK} from "./generate-pages-page-generator-config-advbook.js";
@@ -24,7 +25,41 @@ class _PageGeneratorMaps extends PageGeneratorGeneric {
 	];
 }
 
-class _PageGeneratorDmscreen extends PageGeneratorGeneric {
+// Load State can lazily restore or prune the party from any standalone tool.
+const PARTY_RESTORE_MODULES = [
+	"partytracker/partytracker-store.js",
+	"partytracker/partytracker-engine.js",
+	"partytracker/partytracker-roster.js",
+	"dmscreen/partytracker/dmscreen-partytracker-import.js",
+	"dmscreen/partytracker/dmscreen-partytracker-serial.js",
+];
+
+const ENCOUNTER_SHARED_MODULES = [
+	"bestiary/bestiary-quick-actions-structured.js",
+	"bestiary/bestiary-quick-actions-ui.js",
+	"encounterworkspace/encounterworkspace-state.js",
+];
+
+class _PageGeneratorStandalone extends PageGeneratorGeneric {
+	_assetModules = [];
+
+	_getData () {
+		// An entry query does not propagate to imports. Map the same URLs for static and
+		// dynamic imports so each page has only one store, including on subpath hosts.
+		const assetQuery = "?tracker-3";
+		const entry = this._page.replace(/\.html$/, ".js");
+		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
+		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
+		return {
+			...super._getData(),
+			scriptsModules: this._scriptsModules.map(file => file === entry ? `${file}${assetQuery}` : file),
+			assetQuery,
+			importMap: JSON.stringify({imports}, null, "\t"),
+		};
+	}
+}
+
+class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 	_filename = "page/template-page-dmscreen.hbs";
 	_page = UrlUtil.PG_DM_SCREEN;
 
@@ -50,9 +85,16 @@ class _PageGeneratorDmscreen extends PageGeneratorGeneric {
 		"render-map.js",
 		"dmscreen.js",
 	];
+	_assetModules = [
+		...ENCOUNTER_SHARED_MODULES,
+		"dmscreen/dmscreen-panel.js",
+		"dmscreen/dmscreen-migrator.js",
+		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
+		"dmscreen/partytracker/dmscreen-partytracker-view.js",
+	];
 }
 
-class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
+class _PageGeneratorEncounterWorkspace extends _PageGeneratorStandalone {
 	_filename = "page/template-page-encounterworkspace.hbs";
 	_page = "encounterworkspace.html";
 
@@ -62,9 +104,42 @@ class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
 	_stylesheets = ["encounterworkspace"];
 	_scriptsUtilsAdditional = ["utils-list.js"];
 	_scriptsModules = ["encounterworkspace.js"];
+	_assetModules = [
+		...ENCOUNTER_SHARED_MODULES,
+		"encounterworkspace/cockpit/cockpit.js",
+		"encounterworkspace/cockpit/dock.js",
+		"encounterworkspace/cockpit/features/act.js",
+		"encounterworkspace/cockpit/features/act-roll-model.js",
+		"encounterworkspace/cockpit/features/act-tray.js",
+		"encounterworkspace/cockpit/features/flow-end.js",
+		"encounterworkspace/cockpit/features/flow-groups.js",
+		"encounterworkspace/cockpit/features/flow-rows.js",
+		"encounterworkspace/cockpit/features/prep-add.js",
+		"encounterworkspace/cockpit/features/prep-creature.js",
+		"encounterworkspace/cockpit/features/prep-editor.js",
+		"encounterworkspace/cockpit/features/rail-battlefield.js",
+		"encounterworkspace/cockpit/handoff-model.js",
+		"encounterworkspace/cockpit/model.js",
+		"encounterworkspace/cockpit/rail.js",
+		"encounterworkspace/cockpit/roster-model.js",
+		"encounterworkspace/cockpit/rules.js",
+		"encounterworkspace/cockpit/statblock.js",
+		"encounterworkspace/cockpit/topbar-model.js",
+		"encounterworkspace/encounterworkspace-battlefield.js",
+		"encounterworkspace/encounterworkspace-groups-v8.js",
+		"encounterworkspace/encounterworkspace-massroll.js",
+		"encounterworkspace/encounterworkspace-party.js",
+		"encounterworkspace/encounterworkspace-templates.js",
+		"encounterworkspace/legacy/encounterworkspace-legacy.js",
+	];
 }
 
-class _PageGeneratorJourneyTracker extends PageGeneratorGeneric {
+const getTrackerModules = tracker => fs.readdirSync(`js/${tracker}`)
+	.filter(file => /^[\w.-]+\.js$/.test(file))
+	.sort()
+	.map(file => `${tracker}/${file}`);
+
+class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 	_filename = "page/template-page-journeytracker.hbs";
 	_page = "journeytracker.html";
 
@@ -73,9 +148,10 @@ class _PageGeneratorJourneyTracker extends PageGeneratorGeneric {
 
 	_stylesheets = ["journeytracker"];
 	_scriptsModules = ["journeytracker.js"];
+	_assetModules = getTrackerModules("journeytracker");
 }
 
-class _PageGeneratorPartyTracker extends PageGeneratorGeneric {
+class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_filename = "page/template-page-partytracker.hbs";
 	_page = "partytracker.html";
 
@@ -84,6 +160,7 @@ class _PageGeneratorPartyTracker extends PageGeneratorGeneric {
 
 	_stylesheets = ["partytracker"];
 	_scriptsModules = ["partytracker.js"];
+	_assetModules = [...getTrackerModules("partytracker"), "charactersheet/charactersheet-class-utils.js"];
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
@@ -159,13 +236,13 @@ class _PageGeneratorCrcalculator extends PageGeneratorGeneric {
 	];
 }
 
-class _PageGeneratorIndex extends PageGeneratorGeneric {
+class _PageGeneratorIndex extends _PageGeneratorStandalone {
 	_filename = "page/template-page-index.hbs";
 	_page = "index.html";
-	_pageDescription = "A suite of tools for 5th Edition Dungeons & Dragons players and Dungeon Masters.";
+	_pageDescription = "ThelemarTools for D&D 5e: build a character, run a party, track a journey and search the rules. No account required.";
 
-	_navbarTitleHtml = `5e<span>tools</span>`;
-	_navbarDescription = "A suite of tools for 5th Edition Dungeons & Dragons players and Dungeon Masters.";
+	_navbarTitle = "ThelemarTools";
+	_navbarDescription = "Build a character, run a party and track journeys in D&D 5e.";
 	_navbarPageTitleStyleAdditional = "page__title--home";
 
 	_isFontAwesome = true;

@@ -1,4 +1,5 @@
 import {EncounterWorkspaceState} from "../../js/encounterworkspace/encounterworkspace-state.js";
+import {getCockpitHandoff} from "../../js/encounterworkspace/cockpit/handoff-model.js";
 import {
 	getCockpitConditionPressed,
 	getCockpitDockTargetIds,
@@ -21,6 +22,16 @@ import {
 describe("Encounter cockpit shell model", () => {
 	describe("selection", () => {
 		const orderIds = ["a", "b", "c", "d"];
+
+		test("initiative snapshot counts the selection, or everyone not defeated, not just the viewed row", () => {
+			const state = {instances: [{id: "a"}, {id: "b", defeated: true}, {id: "c", hp: {current: 0}}]};
+			const all = getCockpitHandoff({state, ui: {viewedId: "a", selectedIds: []}});
+			expect(all.ids).toEqual(["a", "c"]);
+			expect(all.description).toContain("2 combatants still fighting");
+			const selected = getCockpitHandoff({state, ui: {viewedId: "a", selectedIds: ["b"]}});
+			expect(selected.ids).toEqual(["b"]);
+			expect(selected.description).toContain("1 selected combatant");
+		});
 
 		test("toggle adds and removes one creature and moves the anchor", () => {
 			expect(getCockpitSelectionAfterClick({selectedIds: ["a"], orderIds, clickedId: "c"})).toEqual({selectedIds: ["a", "c"], anchorId: "c"});

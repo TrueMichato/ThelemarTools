@@ -99,6 +99,12 @@ cannot. Explicitly editing an unresolved choice makes it a blocker even if its
 final value happens to equal the original invalid value. Failed transactions
 restore this touched-choice tracking along with the candidate and ledger.
 
+Each fingerprint normalizes the complete option data once and sorts the
+detached options by their JSON keys. Option order is immaterial; duplicates
+and the order of arrays inside each option still count. The draft status and
+base card share one validation result for a single synchronous render. Later
+renders, Review and Apply recheck the draft, including changes made in place.
+
 For example, repairing one of three missing choices may leave two unchanged
 errors. Apply remains available, Review lists those errors separately from
 blockers, and Apply asks for explicit confirmation listing what will remain.

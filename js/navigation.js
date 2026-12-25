@@ -211,7 +211,7 @@ class NavBar {
 				keyPath: [NavBar._CAT_SETTINGS],
 				html: "Load State from File",
 				click: async (evt) => NavBar.InteractionManager._pOnClick_button_loadStateFile(evt),
-				title: "Load previously-saved data (loaded homebrew, active blocklists, DM Screen configuration,...) from a file.",
+				title: "Finish saving and close editing tabs, including Party Tracker, before loading a saved state from a file.",
 			},
 		);
 		this._addElement_divider({keyPath: [NavBar._CAT_SETTINGS]});
@@ -887,11 +887,29 @@ class NavBar {
 NavBar.InteractionManager = class {
 	static async _pOnClick_button_saveStateFile (evt) {
 		evt.preventDefault();
-		const sync = StorageUtil.syncGetDump();
-		const async = await StorageUtil.pGetDump();
-		const syncStyle = globalThis.styleSwitcher.constructor.syncGetStorageDump();
-		const dump = {sync, async, syncStyle};
-		DataUtil.userDownload("5etools", dump, {fileType: "5etools"});
+		try {
+			const sync = StorageUtil.syncGetDump();
+			const async = await StorageUtil.pGetDump({
+				onIncompleteJourneys: () => JqueryUtil.doToast({
+					type: "warning",
+					isAutoHide: false,
+					content: "Some journeys may be missing from this backup. Check Journey Tracker and export important journeys separately before clearing site data.",
+				}),
+			});
+			if (StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake()) {
+				JqueryUtil.doToast({
+					type: "warning",
+					isAutoHide: false,
+					content: "Browser storage is unavailable. This backup may be incomplete. Keep your site data and retry with storage enabled.",
+				});
+			}
+			const syncStyle = globalThis.styleSwitcher.constructor.syncGetStorageDump();
+			const dump = {sync, async, syncStyle};
+			DataUtil.userDownload("5etools", dump, {fileType: "5etools"});
+		} catch (e) {
+			JqueryUtil.doToast({type: "danger", isAutoHide: false, content: `Could not save state. Keep your site data and try again. ${VeCt.STR_SEE_CONSOLE}`});
+			throw e;
+		}
 	}
 
 	static async _pOnClick_button_loadStateFile (evt) {
@@ -904,11 +922,18 @@ NavBar.InteractionManager = class {
 		const dump = jsons[0];
 
 		try {
-			StorageUtil.syncSetFromDump(dump.sync);
-			await StorageUtil.pSetFromDump(dump.async);
+			if (StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake()) {
+				JqueryUtil.doToast({type: "danger", isAutoHide: false, content: "State not loaded. Browser storage is unavailable. Keep your backup, enable storage and reload before trying again."});
+				return;
+			}
+			await StorageUtil.pSetFromDump(dump.async, {sync: dump.sync});
 			globalThis.styleSwitcher.constructor.syncSetFromStorageDump(dump.syncStyle);
 			location.reload();
 		} catch (e) {
+			if (e?.code === "partyRestore") {
+				JqueryUtil.doToast({type: "danger", isAutoHide: false, content: e.message});
+				return;
+			}
 			JqueryUtil.doToast({type: "danger", content: `Failed to load state! ${VeCt.STR_SEE_CONSOLE}`});
 			throw e;
 		}

@@ -8615,6 +8615,34 @@ class CharacterSheetClassUtils {
 		}));
 	}
 
+	/** Pure lookup shared by the raw save guard and feature reconciliation. */
+	static findSubclassForReconciliation (stored, parent) {
+		if (!stored || !parent?.subclasses?.length) return null;
+		const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+		const name = norm(stored.name);
+		const source = norm(stored.source);
+		const candidates = parent.subclasses.filter(sc =>
+			(!source || norm(sc.source) === source)
+			&& (!sc.className || norm(sc.className) === norm(parent.name)),
+		);
+		// The attached pool includes compatible printings for other class editions.
+		// Keep explicit full-name choices, but never guess an alias across editions.
+		const exact = candidates.filter(sc => name && norm(sc.name) === name);
+		if (exact.length === 1) return exact[0];
+		const aliases = [name, norm(stored.shortName)].filter(Boolean);
+		const pool = exact.length ? exact : candidates.filter(sc =>
+			source && (aliases.includes(norm(sc.name)) || aliases.includes(norm(sc.shortName))),
+		);
+		const matches = pool.filter(sc => !sc.classSource || norm(sc.classSource) === norm(parent.source));
+		if (matches.length) return matches.length === 1 ? matches[0] : null;
+
+		// A homebrew parent can offer both an official subclass and its other-edition
+		// adaptation. Only a qualified full name can identify the unique original.
+		if (!source || !exact.length) return null;
+		const originals = exact.filter(sc => !sc._copy && !sc._isCopy);
+		return originals.length === 1 ? originals[0] : null;
+	}
+
 	/**
 	 * Reconcile `_data.features` against the canonical class+level feature
 	 * matrix: for every (class, level) the character has, ensure every feature
@@ -8664,13 +8692,7 @@ class CharacterSheetClassUtils {
 					: catalog.map((entry, index) => index === ownerIndex ? classData : entry));
 			}
 
-			let fullSubclassData = null;
-			if (classEntry.subclass && classData.subclasses) {
-				fullSubclassData = classData.subclasses.find((/** @type {*} */ sc) =>
-					sc.name === classEntry.subclass.name
-					&& (sc.source === classEntry.subclass.source || !classEntry.subclass.source),
-				) || null;
-			}
+			const fullSubclassData = CharacterSheetClassUtils.findSubclassForReconciliation(classEntry.subclass, classData);
 
 			const maxLevel = classEntry.level || 1;
 			for (let lvl = 1; lvl <= maxLevel; lvl++) {

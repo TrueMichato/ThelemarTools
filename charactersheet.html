@@ -16,10 +16,10 @@
 	<link rel="stylesheet" href="css/bootstrap.css">
 	<link rel="stylesheet" href="css/fontawesome.css">
 	<link rel="stylesheet" href="css/main.css">
-	<link rel="stylesheet" href="css/charactersheet.css">
+	<link rel="stylesheet" href="css/charactersheet.css?tracker-3">
 	<link rel="stylesheet" href="css/charactersheet-modern.css">
-	<link rel="stylesheet" href="css/charactersheet-mobile.css">
-	<link rel="stylesheet" href="css/charactersheet-playmode.css">
+	<link rel="stylesheet" href="css/charactersheet-mobile.css?tracker-3">
+	<link rel="stylesheet" href="css/charactersheet-playmode.css?tracker-3">
 	
 	<!-- Google Fonts for modern typography -->
 	<link rel="preconnect" href="https://fonts.googleapis.com">
@@ -31,8 +31,27 @@
 	<link rel="apple-touch-icon" href="favicon-180x180.png">
 	<link rel="manifest" href="manifest.webmanifest">
 
+	<script type="importmap">
+	{
+		"imports": {
+			"./js/charactersheet/charactersheet.js": "./js/charactersheet/charactersheet.js?tracker-3",
+			"./js/charactersheet/charactersheet-library.js": "./js/charactersheet/charactersheet-library.js?tracker-3",
+			"./js/charactersheet/charactersheet-class-utils.js": "./js/charactersheet/charactersheet-class-utils.js?tracker-3",
+			"./js/charactersheet/charactersheet-export.js": "./js/charactersheet/charactersheet-export.js?tracker-3",
+			"./js/charactersheet/charactersheet-playmode.js": "./js/charactersheet/charactersheet-playmode.js?tracker-3",
+			"./js/charactersheet/charactersheet-respec-engine.js": "./js/charactersheet/charactersheet-respec-engine.js?tracker-3",
+			"./js/charactersheet/charactersheet-spells.js": "./js/charactersheet/charactersheet-spells.js?tracker-3",
+			"./js/partytracker/partytracker-store.js": "./js/partytracker/partytracker-store.js?tracker-3",
+			"./js/partytracker/partytracker-engine.js": "./js/partytracker/partytracker-engine.js?tracker-3",
+			"./js/partytracker/partytracker-roster.js": "./js/partytracker/partytracker-roster.js?tracker-3",
+			"./js/dmscreen/partytracker/dmscreen-partytracker-import.js": "./js/dmscreen/partytracker/dmscreen-partytracker-import.js?tracker-3",
+			"./js/dmscreen/partytracker/dmscreen-partytracker-serial.js": "./js/dmscreen/partytracker/dmscreen-partytracker-serial.js?tracker-3",
+			"./js/utils-brew/utils-brew-base.js": "./js/utils-brew/utils-brew-base.js?tracker-3"
+		}
+	}
+	</script>
 	<script blocking="render" type="module" src="js/styleswitch.js"></script>
-	<script type="text/javascript" src="js/navigation.js"></script>
+	<script type="text/javascript" src="js/navigation.js?tracker-3"></script>
 	<script type="module" src="js/browsercheck.js"></script>
 </head>
 
@@ -76,9 +95,10 @@
 			<div class="charsheet__header-row charsheet__header-row--primary">
 				<div class="charsheet__header-group charsheet__header-group--character">
 					<span class="charsheet__header-group-icon">👤</span>
-					<select class="ve-form-control form-control--minimal ve-input-sm charsheet__header-select" id="charsheet-sel-character">
-						<option value="">-- New Character --</option>
+					<select class="ve-form-control form-control--minimal ve-input-sm charsheet__header-select" id="charsheet-sel-character" aria-label="Local characters">
+						<option value="">New draft</option>
 					</select>
+					<button type="button" class="ve-btn ve-btn-default charsheet__library-trigger" id="charsheet-btn-characters" aria-haspopup="dialog">Characters</button>
 					<div class="charsheet__header-btn-group">
 						<button class="charsheet__icon-btn charsheet__icon-btn--primary" id="charsheet-btn-new" title="Create New Character (right-click for random)">➕</button>
 						<button class="charsheet__icon-btn" id="charsheet-btn-duplicate" title="Duplicate Character">📋</button>
@@ -122,10 +142,25 @@
 					</button>
 				</div>
 
+				<section class="charsheet-mobile__first-run" id="charsheet-first-run" aria-label="Start your character" hidden>
+					<h2>Start your character</h2>
+					<p>Follow the guided builder or import a character JSON file.</p>
+					<div class="charsheet-mobile__first-run-actions">
+						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="resume" aria-describedby="charsheet-resume-source" hidden></button>
+						<small id="charsheet-resume-source" hidden>This browser</small>
+						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create" title="Open the guided builder">Create character</button>
+						<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import file</button>
+						<button type="button" class="ve-btn ve-btn-link" data-mobile-first-run-action="blank">Start with a blank sheet</button>
+						<label class="charsheet__reopen-last">
+							<input type="checkbox" id="charsheet-reopen-last">
+							Reopen my last character
+						</label>
+						<a class="ve-btn ve-btn-default" id="charsheet-retry-open" target="_blank" rel="noopener" hidden>Retry in new tab</a>
+					</div>
+				</section>
+
 				<div class="charsheet__header-group charsheet__header-group--tools">
-					<span class="charsheet__save-indicator" id="charsheet-save-indicator" title="Auto-save status">
-						<span class="charsheet__save-icon">✓</span>
-					</span>
+					<span class="charsheet__save-indicator charsheet__save-indicator--draft" id="charsheet-save-indicator" role="status">Not saved yet</span>
 					<span class="charsheet__tool-separator"></span>
 					<button class="charsheet__rolllog-toggle" id="charsheet-btn-rolllog" title="Roll History">
 						<span class="charsheet__rolllog-toggle-icon">📜</span>
@@ -1862,7 +1897,7 @@
 <!--5ETOOLS_AD_ADHESION-->
 
 <script type="text/javascript" defer src="js/parser.js"></script>
-<script type="text/javascript" defer src="js/utils.js"></script>
+<script type="text/javascript" defer src="js/utils.js?tracker-3"></script>
 <script type="text/javascript" defer src="js/utils-ui.js"></script>
 <script type="text/javascript" defer src="lib/localforage.js"></script>
 <script type="text/javascript" defer src="lib/elasticlunr.js"></script>
@@ -1878,15 +1913,15 @@
 <script type="text/javascript" defer src="js/hist.js"></script>
 <script type="module" src="js/shim-esmodules.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-modal.js"></script>
-<script type="text/javascript" defer src="js/charactersheet/charactersheet-respec.js"></script>
+<script type="text/javascript" defer src="js/charactersheet/charactersheet-respec.js?tracker-3"></script>
 <script type="text/javascript" defer src="lib/dice-box-threejs.umd.js"></script>
 <script type="text/javascript" defer src="js/charactersheet/charactersheet-dice3d.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-quickbuild.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-upgrades.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-materials.js"></script>
 <script type="text/javascript" defer src="js/charactersheet/charactersheet-crafting.js"></script>
-<script type="module" src="js/charactersheet/charactersheet.js"></script>
-<script type="text/javascript" defer src="js/charactersheet/charactersheet-mobile.js"></script>
+<script type="module" src="js/charactersheet/charactersheet.js?tracker-3"></script>
+<script type="text/javascript" defer src="js/charactersheet/charactersheet-mobile.js?tracker-3"></script>
 
 </body>
 </html>

@@ -279,6 +279,315 @@ describe("weather mechanics", () => {
 		expect(reloaded.fireDc().dc).toBe(AREA.baseDc + 3);
 		expect(reloaded.weatherAt("camp").effects.join(" ")).toMatch(/1d6 acid damage.*full cover.*after 2 hours/);
 	});
+
+	test("a recorded Storm and rainy rest survive template changes, a correction, a reset and Undo", async () => {
+		const e = makeEngine();
+		const key = e.saveCustomWeather({label: "Squall", template: "storm", rmMod: 5});
+		e.setPace("fast");
+		e.setWeather(key);
+		e.addRestStop(1);
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.setTotal(0, "kaelen", 0, 14);
+		expect(e.rollRisk(0, 5)).toMatchObject({rm: 1, total: 6});
+		e.saveCustomWeather({key, label: "Downpour", template: "acidRain", dcMod: 1});
+		e.advance();
+		e.assignNext(1, "kaelen", "campfire");
+		e.setTotal(1, "kaelen", 0, 14);
+		e.advance();
+		e.removeCustomWeather(key);
+		expect(e.rollRisk(2, 8)).toMatchObject({total: 11, rm: 3});
+		e.resolveEncounter(2);
+		e.advance();
+		const loaded = makeEngine({state: e.s, players: [], dice: () => { throw new Error("unexpected reroll"); }});
+		expect(loaded.weatherAt(0)).toMatchObject({label: "Squall", maxPace: "normal", travelRisk: 1});
+		expect(loaded.outcome(0, "kaelen", 0)).toEqual({dc: 14, key: "success"});
+		expect(loaded.outcome(1, "kaelen", 0)).toEqual({dc: 15, key: "fail"});
+		expect(loaded.ledger().filter(x => x.kind === "weather").map(x => x.value)).toEqual([1, 1]);
+		const plan = loaded.reopen(1).preview({jobs: [{pid: "kaelen", k: 0, total: 15}]});
+		expect(plan.after.history.entries).toMatchObject([{kind: "setup", value: 1}, {kind: "roll", value: 0}]);
+		expect(plan.steps[1]).toMatchObject({reset: {before: -3, after: -2}, projected: {total: 10, rm: 2}});
+		await plan.confirm("Fire succeeded");
+		expect(loaded.rmNow()).toBe(0);
+		expect(loaded.seg(2).risk.total).toBe(11);
+		expect(loaded.reopen(1).preview().error).toMatch(/nothing changed/i);
+		loaded.undo();
+		expect(loaded.s).toEqual(e.s);
+	});
+
+	test("Heat carried to clear Camp gates Night and preserves water stock through a correction and day close", async () => {
+		const e = makeEngine();
+		const key = e.saveCustomWeather({label: "Sirocco", template: "extremeHeat", rmMod: 4});
+		e.setSupply("water", 20);
+		e.setWeather(key);
+		e.setPace("fast");
+		e.startDay();
+		e.rollRisk(0, 4);
+		e.removeCustomWeather(key);
+		e.goTo("camp");
+		e.setFireKeeper(null);
+		expect(e.nextAction().kind).toBe("water");
+		expect(e.rollRisk("camp", 4)).toBeNull();
+		e.setWaterDrank(false);
+		expect(e.rollRisk("camp", 4)).toMatchObject({total: 7, rm: 3});
+		const loaded = makeEngine({state: e.s});
+		const plan = loaded.reopen(0).preview({adjustment: 1});
+		expect(plan.after.risk).toBe(4);
+		await plan.confirm("Another traveler");
+		expect(loaded.ledger().filter(x => x.kind === "weather").map(x => x.value)).toEqual([1, 2]);
+		loaded.newDay({nextWeather: "clear"});
+		expect(loaded.s.timeline[0]).toMatchObject({waterDrank: false, used: {water: 0}, rmEnd: 4, camp: {total: 7}, campWeather: {label: "Clear"}});
+		expect(loaded.s.supplies.items.find(it => it.id === "water").count).toBe(20);
+		loaded.undo();
+		expect(loaded.rmNow()).toBe(4);
+	});
+
+	test("a Pages v1 checkpoint uses its own custom weather, not today's party, DC or a second weather charge", async () => {
+		const s = createJourneyState();
+		s.phase = "journey";
+		s.cursor = 1;
+		s.area.baseDc = 29;
+		Object.assign(s.segments[0], {
+			status: "resolved",
+			cond: {pace: "normal", weather: "custom-1", weatherDef: {custom: true, label: "Squall", travelRisk: 1, rmMod: 4}},
+			slots: {kaelen: [{activity: "scout", total: 12}]},
+			risk: {d12: 6, rm: 0, total: 6, range: "moderate", by: "typed"},
+		});
+		delete s.segments[0].history;
+		const e = makeEngine({state: s});
+		expect(e.rmNow()).toBe(0);
+		expect(e.segmentEntries(0).filter(row => row.kind === "weather")).toMatchObject([{value: 1}]);
+		expect(e.dc(0, "scout").dc).toBeNull();
+		expect(e.jobsAt(0)).toEqual([{who: "kaelen", pid: "kaelen", act: "Scout", result: null}]);
+		expect(e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 11}]}).error).toMatch(/unknown/i);
+		const plan = e.reopen(0).preview({carry: {0: 0}});
+		expect(plan.after.history.weather).toMatchObject({label: "Squall", travelRisk: 1});
+		await plan.confirm("Check recorded Risk");
+		e.newDay({nextWeather: "clear"});
+		expect(e.timelineMarkdown()).toContain("Squall · Moderate (6)");
+	});
+
+	test.each(["Pages", "pre-template"])("%s active Rain checkpoint keeps its own carry even after a DC change, reload and close", version => {
+		const s = createJourneyState();
+		const pages = version === "Pages";
+		const rm = pages ? -1 : 0;
+		s.phase = "journey";
+		s.weather = "rain";
+		if (!pages) delete s.camp.waterDrank;
+		Object.assign(s.segments[0], {
+			status: "active",
+			cond: pages ? {pace: "normal", weather: "rain"} : null,
+			slots: {kaelen: [{activity: "scout", total: 11, mode: "typed"}]},
+			risk: {d12: 8, rm, total: 8 + rm, range: "moderate", by: "typed"},
+			riskContext: pages ? null : {ranges: s.area.riskRanges, manualIds: []},
+		});
+		const e = makeEngine({state: s});
+		expect(e.rmNow()).toBe(rm);
+		e.setArea({baseDc: 25});
+		e.nudgeRisk(2);
+		e.load(e.s);
+		expect(e.rmNow()).toBe(rm + 2);
+		expect(e.seg(0).risk).toEqual(s.segments[0].risk);
+		expect(e.dc(0, "scout").dc).toBeNull();
+		expect(e.outcome(0, "kaelen", 0)).toBeNull();
+		e.clearRisk(0);
+		expect(e.seg(0)).toMatchObject({cond: null, history: null, risk: null, riskContext: null});
+		e.undo();
+		e.advance();
+		expect(e.rmBefore(1)).toBe(rm + 2);
+		expect(e.seg(0).history.uncertain).toMatch(/incomplete/i);
+		expect(e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 10}]}).error).toMatch(/unknown/i);
+	});
+
+	test("Pages v1 skipped travel and a provably failed rainy rest keep earned Risk without a d12", () => {
+		const s = createJourneyState();
+		s.phase = "camp";
+		s.area.baseDc = 30;
+		s.segments[0].cond = {pace: "fast", weather: "extremeHeat"};
+		s.segments[1].cond = {pace: "normal", weather: "storm"};
+		Object.assign(s.segments[2], {kind: "rest", cond: {pace: "normal", weather: "rain"}, slots: {kaelen: [{activity: "campfire", total: 1, nat: null}]}});
+		const e = makeEngine({state: s});
+		expect(e.ledger().filter(x => x.kind === "weather").map(x => x.value)).toEqual([1, 1, 1]);
+		expect(e.rmNow()).toBe(4);
+		expect(e.needsWaterDecision()).toBe(true);
+		e.load(e.s);
+		expect(e.rmNow()).toBe(4);
+		expect(e.seg(2).history.uncertain).toMatch(/incomplete/i);
+	});
+
+	test("a Pages rainy rest with an ambiguous 11 keeps the lit fire, not a guessed failure at today's DC", () => {
+		const s = createJourneyState();
+		s.phase = "journey";
+		s.cursor = 1;
+		s.area.baseDc = 30;
+		Object.assign(s.segments[0], {kind: "rest", status: "resolved", cond: {pace: "normal", weather: "rain"}, slots: {kaelen: [{activity: "campfire", total: 11}]}});
+		const e = makeEngine({state: s});
+		expect(e.rmBefore(1)).toBe(1);
+		expect(e.segmentEntries(0)).toMatchObject([{kind: "setup", value: 1}, {kind: "history", value: 0}]);
+		expect(e.outcome(0, "kaelen", 0)).toBeNull();
+		expect(e.reopen(0).preview().required).toMatchObject([{index: 0, before: 1}]);
+	});
+
+	test("pre-template Fast Heat never earns a new travel or hydration debit on load or correction", () => {
+		const e = makeEngine();
+		e.startDay();
+		e.goTo("camp");
+		delete e.s.camp.waterDrank;
+		e.seg(0).cond = {pace: "fast", weather: "extremeHeat"};
+		e.seg(0).history.weather = {label: "Extreme Heat", dcMod: 2};
+		const loaded = makeEngine({state: e.s});
+		expect(loaded.rmNow()).toBe(0);
+		expect(loaded.needsWaterDecision()).toBe(false);
+		expect(loaded.reopen(0).preview({adjustment: 1}).after.risk).toBe(1);
+	});
+
+	test.each(["Pages", "pre-template"])("%s v1 Night checkpoint preserves the original fire charge through the watch", version => {
+		const s = createJourneyState();
+		const pages = version === "Pages";
+		const rm = pages ? 2 : 1;
+		s.phase = "camp";
+		s.weather = "rain";
+		s.area.baseDc = 28;
+		if (!pages) delete s.camp.waterDrank;
+		Object.assign(s.camp, {
+			status: "active",
+			campfire: true,
+			guards: ["mirela"],
+			cond: pages ? {pace: "normal", weather: "rain"} : null,
+			fire: {by: "kaelen", roll: {mode: "typed", total: 1}},
+			risk: {d12: 8, rm, total: 8 + rm, range: "moderate", shift: 0, shiftDie: 1},
+			riskContext: pages ? null : {ranges: s.area.riskRanges, manualIds: []},
+		});
+		const e = makeEngine({state: s});
+		expect(e.rmNow()).toBe(rm);
+		expect(e.segmentEntries("camp").filter(x => x.kind === "weather")).toHaveLength(pages ? 1 : 0);
+		e.setGuardTotal("mirela", 20);
+		e.nextWatch();
+		e.load(e.s);
+		expect(e.nightDone()).toBe(true);
+		expect(e.rmNow()).toBe(rm);
+		e.clearRisk("camp");
+		expect(e.rmNow()).toBe(2);
+	});
+
+	// Camp serialized by cd21fb3fb after watch 1. No cond, history or waterDrank in this format.
+	const nightSave = () => {
+		const s = createJourneyState();
+		s.phase = "camp";
+		s.weather = "heavyRain";
+		s.camp = {
+			status: "active",
+			campfire: false,
+			site: "",
+			slots: {},
+			extra: {},
+			guards: ["kaelen", "mirela"],
+			guardRolls: {kaelen: {mode: "typed", d20: null, dice: null, total: 11, nat: null}},
+			fire: {by: null, roll: null, none: true},
+			cookNoFire: {on: false, reason: ""},
+			nightAt: 1,
+			risk: {d12: 8, rm: 0, total: 8, range: "moderate", by: "typed", shiftDie: 2, shift: 0, shiftBy: "auto"},
+			riskContext: {ranges: s.area.riskRanges, manualIds: []},
+			riskReview: null,
+			encounterResolved: false,
+		};
+		return s;
+	};
+
+	test("pre-template Heavy Rain keeps the first watch's surprise and the next watch's lower die", () => {
+		const state = nightSave();
+		const e = makeEngine({state});
+		expect(e.nightEvent()).toMatchObject({pid: "kaelen", outcome: {key: "fail", dc: 13}, pending: false});
+		expect(e.nightEvent().text).toContain("party is surprised");
+		expect(e.curWatch().pid).toBe("mirela");
+		e.setArea({baseDc: 20});
+		e.load(e.s);
+		expect(e.guardDc().dc).toBe(13);
+		expect(e.guardAdvantage().mode).toBe("dis");
+		e.queue(19, 5).rollGuard("mirela");
+		expect(e.s.camp.guardRolls.mirela).toMatchObject({dice: [19, 5], d20: 5, total: 9});
+		expect(e.s.camp.guardRolls.kaelen).toEqual(state.camp.guardRolls.kaelen);
+		expect(e.s.camp.risk).toEqual(state.camp.risk);
+		expect(e.rmNow()).toBe(0);
+	});
+
+	test("pre-template Rain used +2 DC, and a critical camp Scout cancels watch disadvantage", () => {
+		const state = nightSave();
+		state.weather = "rain";
+		state.camp.slots = {osric: [{activity: "scout", total: 20, nat: 20}]};
+		const e = makeEngine({state});
+		expect(e.guardOutcome("kaelen")).toEqual({key: "fail", dc: 12});
+		expect(e.guardAdvantage()).toMatchObject({mode: null, adv: [expect.stringContaining("scouting")], dis: [expect.stringMatching(/rain/i)]});
+		expect(e.queue(12).finishNight()).toBe(1);
+		expect(e.s.camp.guardRolls.mirela.dice).toEqual([12]);
+		expect(e.rmNow()).toBe(0);
+	});
+
+	test("a missing pre-template weather definition keeps recorded Perception without guessing surprise or dice", () => {
+		const state = nightSave();
+		state.weather = "custom-missing";
+		const e = makeEngine({state, dice: () => { throw new Error("Watch rules unknown"); }});
+		expect(e.guardDc().dc).toBeNull();
+		expect(e.nightEvent()).toMatchObject({outcome: null, pending: false, text: expect.stringMatching(/11.*unknown/i)});
+		expect(e.rollGuard("mirela")).toBeNull();
+		expect(e.finishNight()).toBe(0);
+		expect(e.curWatch().pid).toBe("mirela");
+		e.setGuardTotal("mirela", 16);
+		e.nextWatch();
+		expect(e.nightDone()).toBe(true);
+		expect(e.s.camp.guardRolls.kaelen).toEqual(state.camp.guardRolls.kaelen);
+	});
+
+	test("a pre-template Rain history keeps the old job, tracking and Stealth DCs during correction", () => {
+		const e = makeEngine({players: makeParty().slice(0, 1)});
+		e.setArea({baseDc: 10});
+		e.setPace("slow");
+		e.setWeather("rain");
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "kaelen", "track");
+		e.setTotal(0, "kaelen", 0, 9);
+		e.setTotal(0, "kaelen", 1, 15);
+		e.toggleStealth(0);
+		e.setStealthRoll(0, "kaelen", 10);
+		e.rollRisk(0, 8);
+		e.advance();
+		delete e.s.camp.waterDrank;
+		e.seg(0).slots.kaelen[0].total = 11;
+		const h = e.seg(0).history;
+		h.weather = {label: "Rain", dcMod: 2};
+		h.checks.kaelen[0].difficulty = {dc: 12, impossible: false, notes: ["+2 Rain"]};
+		const loaded = makeEngine({state: e.s, players: []});
+		expect(loaded.advantage(0, "scout")).toMatchObject({mode: null, dis: ["Rain"]});
+		const plan = loaded.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 10}]});
+		expect(plan.before.history.checks.kaelen[0]).toMatchObject({difficulty: {dc: 12}, result: "fail"});
+		expect(plan.after.history.checks.kaelen).toMatchObject([
+			{difficulty: {dc: 12}, result: "fail"},
+			{difficulty: {dc: 15}, result: "success"},
+		]);
+		expect(plan.after.history.stealth).toMatchObject({dc: 10, passes: 1, of: 1});
+		expect(plan.after.risk).toBe(-2);
+		expect(plan.steps[0].review).toBe(false);
+	});
+
+	test.each(["ranges", "manualIds"])("missing %s does not discard independent review evidence", missing => {
+		const e = makeEngine();
+		e.startDay();
+		e.setWeather("storm");
+		e.assignNext(0, "kaelen", "scout");
+		e.setTotal(0, "kaelen", 0, 11);
+		e.nudgeRisk(1);
+		const id = e.s.rmManual[0].id;
+		e.rollRisk(0, 8);
+		e.advance();
+		delete e.seg(0).riskContext[missing];
+		e.setArea({riskRanges: {intense: {min: 7}}});
+		const loaded = makeEngine({state: e.s});
+		const plan = loaded.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 12}]});
+		expect(plan.steps[0]).toMatchObject({before: 2, after: 1, risk: {total: 10}, projected: {rm: 1, total: 9, range: missing === "ranges" ? null : "moderate"}});
+		const removal = loaded.reopen(0).preview({removeManual: [id]});
+		expect(removal.steps[0].projected).toEqual(missing === "manualIds" ? {unknown: true} : {rm: 1, total: 9, range: null});
+	});
 });
 
 describe("weather planned for later segments", () => {
@@ -595,6 +904,544 @@ describe("banter and Party sneak", () => {
 		e.queue(10).rollStealthFor(0, "tamsin");
 		// Dex 18 (+4) + expertise (2 × 3)
 		expect(e.s.segments[0].stealth.rolls.tamsin).toBe(20);
+	});
+});
+
+describe("completed steps", () => {
+	const closeMorning = (storage) => {
+		const e = new JourneyEngine({players: makeParty().slice(0, 2), storage});
+		e.setPace("slow");
+		e.startDay();
+		e.toggleStealth(0);
+		for (const p of e.players) e.setStealthRoll(0, p.id, 12);
+		expect(e.rollRisk(0, 11)).toEqual({d12: 11, rm: -2, total: 9, range: "moderate", by: "typed"});
+		e.advance();
+		return e;
+	};
+
+	test("a third hero joins Midday, not Morning, including after reload", async () => {
+		const storage = memStorage();
+		const e = closeMorning(storage);
+		const players = makeParty().slice(0, 3);
+		e.setPlayers(players);
+		const loaded = await JourneyEngine.pCreate({storage, players});
+		expect([e.rmNow(), loaded.rmNow()]).toEqual([-2, -2]);
+		expect(loaded.stealthGroup(0)).toMatchObject({dc: 10, of: 2, complete: true, outcome: "critSuccess", rm: -2});
+		expect(loaded.stealthGroup(1)).toMatchObject({of: 3, complete: false});
+		loaded.setPlayers([]);
+		expect(loaded.stealthGroup(0).of).toBe(2);
+		expect(loaded.rmNow()).toBe(-2);
+	});
+
+	test("Stealth follows the active party, then fixes that membership for corrections without losing earlier rolls", async () => {
+		const storage = memStorage();
+		const [a, b, c] = makeParty();
+		const e = makeEngine({state: createJourneyState(), storage, players: [a, b]});
+		e.setPace("slow");
+		e.startDay();
+		e.assignNext(0, a.id, "navigate");
+		e.toggleStealth(0);
+		e.queue(13).rollStealthFor(0, a.id);
+		const writes = storage.writes.length;
+		const depth = e.undoDepth();
+		e.setPlayers([b, c]);
+		expect(e.stealthGroup(0)).toMatchObject({count: 0, of: 2, complete: false});
+		e.setPlayers([a, b]);
+		expect(e.stealthGroup(0)).toMatchObject({count: 1, of: 2, passes: 1});
+		e.setPlayers([b, c]);
+		expect(storage.writes).toHaveLength(writes);
+		expect(e.undoDepth()).toBe(depth);
+		e.setStealthRoll(0, b.id, 14);
+		expect(e.stealthGroup(0)).toMatchObject({count: 1, of: 2, passes: 1, complete: false, rm: 0});
+		expect(e.rmNow()).toBe(0);
+		e.setStealthRoll(0, c.id, 11);
+		expect(e.rollRisk(0, 11).rm).toBe(-2);
+		e.advance();
+		const loaded = await JourneyEngine.pCreate({storage, players: [a]});
+		expect(loaded.stealthGroup(0)).toMatchObject({count: 2, of: 2, passes: 2, complete: true, rm: -2});
+		expect(loaded.participantsAt(0)).toContainEqual(expect.objectContaining({id: a.id, absent: true, actions: 1}));
+		const draft = loaded.reopen(0);
+		expect(draft.preview({stealth: [{pid: a.id, total: 3}]}).error).toMatch(/original party/);
+		const preview = draft.preview({stealth: [{pid: c.id, total: 4}]});
+		expect(preview.after.history.stealth).toMatchObject({count: 2, of: 2, passes: 1, fails: 1, rm: -1});
+		expect(await preview.confirm("Correct Osric")).toEqual({applied: true});
+		expect(loaded.seg(0).stealth).toMatchObject({rolls: {kaelen: 19, mirela: 14, osric: 4}, auto: {kaelen: {dice: [13]}}});
+		expect(loaded.seg(0).risk).toEqual(e.seg(0).risk);
+		expect(loaded.rmNow()).toBe(-1);
+	});
+
+	test("a saved tally that included a departed hero is not regraded on reload or an unrelated correction", async () => {
+		const e = closeMorning();
+		const seg = e.seg(0);
+		seg.history.participants.push({id: "osric", label: "Osric", actions: 0, absent: true});
+		seg.stealth.rolls.osric = 4;
+		Object.assign(seg.history.stealth, {count: 3, passes: 2, fails: 1, outcome: "success", rm: -1});
+		seg.history.entries[0] = {where: "Morning", label: "Party stealth — Success", value: -1, kind: "roll"};
+		Object.assign(seg.risk, {rm: -1, total: 10});
+		const loaded = makeEngine({state: e.s});
+		expect(loaded.seg(0)).toEqual(seg);
+		const draft = loaded.reopen(0);
+		expect(draft.preview({stealth: [{pid: "mirela", total: 1}]}).error).toMatch(/saved Stealth tally/);
+		const preview = draft.preview({adjustment: 2});
+		expect(preview.after.risk).toBe(1);
+		expect(await preview.confirm("Noise after the roll")).toEqual({applied: true});
+		expect(loaded.stealthGroup(0)).toEqual(seg.history.stealth);
+		expect(loaded.seg(0).stealth).toEqual(seg.stealth);
+		expect(loaded.seg(0).risk).toEqual(seg.risk);
+	});
+
+	test("raising the area DC cannot regrade a finished Stealth check", () => {
+		const e = closeMorning();
+		e.setArea({baseDc: 15});
+		expect(e.rmNow()).toBe(-2);
+		expect(e.stealthGroup(1).dc).toBe(15);
+		e.toggleStealth(1);
+		for (const p of e.players) e.setStealthRoll(1, p.id, 12);
+		expect(e.rollRisk(1, 7).rm).toBe(0);
+		e.advance();
+		expect(e.rmBefore(1)).toBe(-2);
+		expect(e.rmThrough(1)).toBe(0);
+		expect(e.daySummary().segments[0].risk).toMatchObject({rm: -2, total: 9, range: "moderate"});
+	});
+
+	test("automatic roll inputs survive replacement bonuses, while typed totals do not claim a die or bonus", () => {
+		const e = makeEngine({players: makeParty().slice(0, 1)});
+		e.setPace("slow");
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "kaelen", "navigate");
+		e.queue(3, 14, 8, 10).rollAllRemaining(0);
+		e.setTotal(0, "kaelen", 1, 13);
+		e.toggleStealth(0);
+		e.rollStealthFor(0, "kaelen");
+		e.setPlayers([{...e.player("kaelen"), overrides: {skillBonuses: {perception: 20, stealth: 20}}}]);
+		e.advance();
+		expect(e.bonus(0, "kaelen", 0)).toMatchObject({total: 6, skill: "perception"});
+		expect(e.bonus(0, "kaelen", 1).total).toBeNull();
+		expect(e.slots(0, "kaelen")[0]).toMatchObject({dice: [3, 14], d20: 14, total: 20});
+		expect(e.seg(0).stealth).toMatchObject({d20s: {kaelen: 10}, rolls: {kaelen: 16}});
+		e.carryForward(1);
+		expect(e.bonus(1, "kaelen", 0).total).toBe(20);
+		expect(e.slots(1, "kaelen")[0].appliedBonus).toBeUndefined();
+	});
+
+	test("a jump freezes every action, including interaction DCs, names and custom weather, but not character documents", () => {
+		const e = makeEngine({players: makeParty().slice(0, 2)});
+		const weather = e.saveCustomWeather({label: "Ash", dcMod: 2});
+		e.setWeather(weather);
+		e.addRestStop(1);
+		e.startDay();
+		e.assignNext(0, "mirela", "hideTracks");
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "kaelen", "entertain");
+		e.setTotal(0, "kaelen", 0, 14);
+		e.setTotal(0, "kaelen", 1, 1, 1);
+		e.setTotal(0, "mirela", 0, 17);
+		e.rollRisk(0, 8);
+		e.goTo(2);
+		e.removeCustomWeather(weather);
+		e.setPlayers([{...makeParty()[1], short: "Renamed"}]);
+		const loaded = new JourneyEngine({state: JSON.parse(JSON.stringify(e.s)), players: e.players});
+		expect(loaded.seg(1).status).toBe("resolved");
+		expect(loaded.outcome(0, "mirela", 0)).toEqual({dc: 18, key: "fail"});
+		expect(loaded.dc(0, "hideTracks").dc).toBe(18);
+		expect(loaded.actionsAt(0, "kaelen")).toBe(2);
+		expect(loaded.jobsAt(0)).toEqual([
+			{pid: "kaelen", who: "Kaelen", act: "Scout", result: "success"},
+			{pid: "kaelen", who: "Kaelen", act: "Entertain", result: "critFail"},
+			{pid: "mirela", who: "Mirela", act: "Hide Tracks", result: "fail"},
+		]);
+		expect(loaded.rmNow()).toBe(2);
+		expect(loaded.dc(2, "hideTracks").dc).toBe(12);
+		loaded.carryForward(2);
+		expect(loaded.slots(2, "kaelen")).toEqual([]);
+		expect(loaded.slots(2, "mirela")[0].total).toBeNull();
+		loaded.goTo("camp");
+		expect(loaded.daySummary().segments[0].jobs).toEqual(loaded.jobsAt(0));
+		loaded.newDay({nextWeather: "clear"});
+		const day = loaded.s.timeline[0];
+		expect(day.rmEnd).toBe(2);
+		expect(day.segments[0]).toMatchObject({range: "moderate", total: 10, risk: {d12: 8, rm: 2}});
+		expect(loaded.timelineMarkdown()).toContain("Ash · Moderate (10)");
+		expect(loaded.timelineMarkdown()).toContain("Kaelen: Scout (Pass), Entertain (Crit fail) · Mirela: Hide Tracks (Fail)");
+		expect(JSON.stringify([loaded.s, e.s])).not.toMatch(/abilities|skillProficiencies|toolProficiencies|passivePerception|classes|profBonus/);
+	});
+
+	test("a rest and a later reset are deltas, not a replay of the cumulative roll; corrections replace forage once", async () => {
+		const e = makeEngine();
+		e.addRestStop(1);
+		e.startDay();
+		e.nudgeRisk(3, "Bridge");
+		e.rollRisk(0, 4);
+		e.advance();
+		e.grantAction(1, "osric");
+		e.assignNext(1, "osric", "forage");
+		e.assignNext(1, "osric", "forage");
+		e.setTotal(1, "osric", 0, 18);
+		e.setTotal(1, "osric", 1, 25, 20);
+		e.queue(2, 4).goTo(2);
+		expect(e.s.forageFound).toBe(9);
+		expect(e.rmBefore(2)).toBe(5);
+		expect(e.rollRisk(2, 9)).toMatchObject({rm: 5, total: 14, range: "intense"});
+		e.resolveEncounter(2);
+		e.nudgeRisk(1, "After the encounter");
+		e.advance();
+		e.setArea({baseDc: 30});
+		e.setPlayers([]);
+		expect(e.ledger().map(x => [x.kind, x.value])).toEqual([
+			["manual", 3], ["always", 1], ["always", 1], ["roll", 0], ["reset", -5], ["manual", 1],
+		]);
+		expect(e.rmNow()).toBe(1);
+		expect(e.goTo(1)).toBeNull();
+		e.goTo("camp");
+		expect(e.reopen(1).preview().error).toMatch(/nothing changed/i);
+		expect(e.s.forageFound).toBe(9);
+		expect(e.s.forageLog.map(f => f.found)).toEqual([2, 7]);
+		const proposed = e.reopen(1).preview({jobs: [{pid: "osric", k: 0, total: 1}]});
+		expect(proposed.before.forage).toBe(9);
+		expect(proposed.after.rations).toMatchObject({gained: 7, after: 7});
+		expect(await proposed.confirm("Wrong Forage total")).toEqual({applied: true});
+		expect(e.s.forageFound).toBe(7);
+		expect(e.s.forageLog.map(f => f.found)).toEqual([7]);
+		e.undo();
+		expect(e.s.forageFound).toBe(9);
+		expect(e.seg(1).status).toBe("resolved");
+		expect(e.slots(1, "osric")[0].total).toBe(18);
+		await e.reopen(1).preview({jobs: [{pid: "osric", k: 0, total: 1}]}).confirm("Wrong Forage total");
+		e.newDay({nextWeather: "clear"});
+		expect(e.s.supplies.items.find(x => x.id === "rations").count).toBe(7);
+		expect(e.s.forageFound).toBe(0);
+	});
+
+	test("Reopen uses original Stealth facts, previews without a save, commits once and undoes as one edit", async () => {
+		const storage = memStorage();
+		const e = closeMorning(storage);
+		e.setArea({baseDc: 16});
+		const draft = e.reopen(0);
+		e.setPlayers([{...makeParty()[0], short: "Renamed"}, ...makeParty().slice(2)]);
+		const depth = e.undoDepth();
+		const writes = storage.writes.length;
+		const before = JSON.stringify(e.s);
+		e.setStealthRoll(0, "mirela", 1);
+		e.clearRisk(0);
+		expect(draft.preview({stealth: [{pid: "gorrik", total: 1}]}).error).toMatch(/original party/);
+		const edit = {stealth: [{pid: "mirela", total: 1}]};
+		const cancelled = draft.preview(edit);
+		draft.cancel();
+		expect((await cancelled.confirm("Too late")).error).toBeTruthy();
+		const report = e.reopen(0).preview(edit);
+		expect(report.before.risk).toBe(-2);
+		expect(report.after.history.stealth).toMatchObject({of: 2, dc: 10, passes: 1, rm: -1});
+		expect(report.steps[0]).toMatchObject({before: -2, after: -1, risk: {total: 9}, projected: {total: 10, range: "moderate"}});
+		expect((await report.confirm(" ")).error).toMatch(/reason/i);
+		expect(JSON.stringify(e.s)).toBe(before);
+		expect(storage.writes).toHaveLength(writes);
+		expect(e.undoDepth()).toBe(depth);
+		const results = await Promise.all([report.confirm("Misheard Mirela"), report.confirm("Again")]);
+		expect(results.filter(r => r.applied)).toHaveLength(1);
+		expect(e.s.log[0].text).toContain("Misheard Mirela");
+		expect(e.undoDepth()).toBe(depth + 1);
+		expect(storage.writes).toHaveLength(writes + 1);
+		expect(e.rmNow()).toBe(-1);
+		const reloaded = await JourneyEngine.pCreate({storage, players: []});
+		expect(reloaded.rmNow()).toBe(-1);
+		expect(reloaded.seg(0).risk).toEqual({d12: 11, rm: -2, total: 9, range: "moderate", by: "typed"});
+		expect(reloaded.participantsAt(0).map(p => p.label)).toEqual(["Kaelen", "Mirela"]);
+		expect(reloaded.reopen(0).preview(edit).error).toMatch(/nothing changed/i);
+		e.undo();
+		expect(JSON.stringify(e.s)).toBe(before);
+		expect(e.rmNow()).toBe(-2);
+		expect(e.players).toHaveLength(4);
+		expect((await report.confirm("Already used")).error).toBeTruthy();
+	});
+
+	test("a departed hero keeps their label and earned die when an earlier action is removed", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		e.assignNext(0, "kaelen", "forage");
+		e.setTotal(0, "kaelen", 1, 18);
+		e.nudgeRisk(2, "Trail");
+		e.setPlayers(makeParty().slice(1));
+		e.queue(4, 1).advance();
+		const id = e.segmentEntries(0).find(m => m.label === "Trail").id;
+		expect(e.removeManual(id)).toBeNull();
+		expect(e.goTo(0)).toBeNull();
+		const plan = e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, activity: null}], removeManual: [id]});
+		expect(plan.after.forage).toBe(4);
+		await plan.confirm("Only foraged");
+		expect(e.jobsAt(0)).toEqual([{pid: "kaelen", who: "Kaelen", act: "Forage", result: "success"}]);
+		expect(e.rmNow()).toBe(0);
+		expect(e.s.forageLog).toEqual([{day: 1, seg: 0, who: "kaelen", slotIdx: 0, found: 4}]);
+		expect(e.rollRisk(1).d12).toBe(1);
+	});
+
+	test.each([0, 3])("a later reset at Risk %i absorbs corrected carry without rewriting the encounter, post-reset change or night", async initial => {
+		const e = makeEngine();
+		e.startDay();
+		e.nudgeRisk(2, "Tracks");
+		const id = e.s.rmManual[0].id;
+		e.rollRisk(0, 5);
+		e.advance();
+		e.nudgeRisk(initial - 2);
+		const recorded = e.rollRisk(1, 11);
+		e.resolveEncounter(1);
+		e.nudgeRisk(4, "Afterwards");
+		e.advance();
+		e.goTo("camp");
+		e.toggleGuard("osric");
+		e.rollRisk("camp", 10);
+		e.setGuardTotal("osric", 13);
+		const camp = JSON.stringify(e.s.camp);
+		e.setArea({riskRanges: {intense: {min: 20}}});
+		const plan = e.reopen(0).preview({removeManual: [id]});
+		expect(plan.steps).toHaveLength(2);
+		expect(plan.steps[1]).toMatchObject({index: 1,
+			before: 4,
+			after: 4,
+			review: true,
+			resolved: true,
+			reset: {after: 2 - initial},
+			projected: {total: 9 + initial, range: initial ? "intense" : "moderate"}});
+		expect(await plan.confirm("Tracks were old")).toEqual({applied: true});
+		expect(e.seg(1).risk).toEqual(recorded);
+		expect(e.seg(1).encounterResolved).toBe(true);
+		expect(e.rmNow()).toBe(4);
+		expect(e.s.rmManual.find(m => m.kind === "reset").value).toBe(2 - initial);
+		expect(e.segmentEntries(1).at(-1)).toMatchObject({value: 4, label: "Afterwards"});
+		expect(JSON.stringify(e.s.camp)).toBe(camp);
+		expect(new JourneyEngine({state: e.s}).rmNow()).toBe(4);
+	});
+
+	test("resolving a past encounter requires preview and preserves the later camp roll and watch", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.nudgeRisk(3);
+		e.rollRisk(0, 9);
+		e.nudgeRisk(1, "After roll");
+		e.goTo("camp");
+		e.toggleGuard("kaelen");
+		e.toggleGuard("osric");
+		const night = e.queue(2).rollRisk("camp", 7);
+		const before = JSON.stringify(e.s);
+		expect(e.resolveEncounter(0)).toBeNull();
+		expect(e.goTo(0)).toBeNull();
+		const report = e.reopen(0).preview({resolve: true});
+		expect(report.steps.at(-1)).toMatchObject({index: "camp", before: 4, after: 0, risk: {total: 11, shift: 1}, projected: {range: "moderate", total: 7}});
+		expect(report.after.encounters.map(x => x.at)).toEqual(["camp"]);
+		expect(JSON.stringify(e.s)).toBe(before);
+		await report.confirm("Played out at the bridge");
+		expect(e.s.camp.risk).toEqual(night);
+		expect(e.nightEvent()).toMatchObject({unresolved: true, pid: "osric"});
+		expect(e.rmNow()).toBe(0);
+		expect(e.reopen(0).preview({resolve: true}).error).toMatch(/flagged/);
+		e.undo();
+		expect(JSON.stringify(e.s)).toBe(before);
+	});
+
+	test("new forage requires the actual die and critical bonus; no randomness, weather or spend on preview", async () => {
+		const noRoll = () => { throw new Error("Unexpected roll"); };
+		const e = makeEngine({rng: noRoll, dice: noRoll});
+		e.startDay();
+		e.setSupply("rations", 12);
+		e.assignNext(0, "kaelen", "forage");
+		e.setTotal(0, "kaelen", 0, 7);
+		e.advance();
+		e.setPlayers([]);
+		const draft = e.reopen(0);
+		const jobs = [{pid: "kaelen", k: 0, total: 24, nat: 20}];
+		expect(draft.preview({jobs}).required[0]).toMatchObject({needDie: true, needBonus: true});
+		const forage = [{pid: "kaelen", slotIdx: 0, die: 5, bonus: 4}];
+		expect(draft.preview({jobs, forage}).required[0].needDie).toBe(true);
+		forage[0].die = 3;
+		const preview = draft.preview({jobs, forage});
+		expect(preview.after.rations).toMatchObject({count: 12, gained: 7, after: 19});
+		expect(e.s.forageLog).toHaveLength(0);
+		expect(e.s.forageFound).toBe(0);
+		expect(await preview.confirm("Natural 20")).toEqual({applied: true});
+		expect(e.s.supplies.items[0].count).toBe(12);
+		expect(e.s.forageFound).toBe(7);
+		expect(e.reopen(0).preview({jobs, forage}).error).toMatch(/nothing changed/i);
+		const change = e.reopen(0).preview({jobs: [{pid: "kaelen", k: 0, total: 18, nat: null}]});
+		expect(change.after.forage).toBe(3);
+		await change.confirm("Not a critical success");
+		expect(e.s.forageLog).toHaveLength(1);
+		expect(e.s.forageFound).toBe(3);
+	});
+
+	test("a stale, replaced or cancelled preview cannot overwrite local or saved changes", async () => {
+		const storage = memStorage();
+		const e = closeMorning(storage);
+		const draft = e.reopen(0);
+		const old = draft.preview({adjustment: 1});
+		const latest = draft.preview({adjustment: 2});
+		expect((await old.confirm("Old preview")).error).toMatch(/changed/);
+		e.setPlayers([]);
+		expect((await latest.confirm("Stale supplies")).error).toMatch(/changed/);
+		const fresh = draft.preview({adjustment: 2});
+		e.nudgeRisk(3);
+		expect((await fresh.confirm("Stale journey")).error).toMatch(/changed/);
+		expect(e.rmNow()).toBe(1);
+		const other = await JourneyEngine.pCreate({storage});
+		const pending = e.reopen(0).preview({adjustment: 2});
+		other.setSupply("rations", 17);
+		const writes = storage.writes.length;
+		expect((await pending.confirm("Stale save")).error).toMatch(/changed/);
+		expect(storage.writes).toHaveLength(writes);
+		expect(storage.data[DEFAULT_STORAGE_KEY].supplies.items[0].count).toBe(17);
+	});
+
+	test("a legacy rest without a checkpoint needs a ruling and never rolls new rations", async () => {
+		const s = createJourneyState();
+		s.phase = "journey";
+		s.cursor = 1;
+		Object.assign(s.segments[0], {
+			kind: "rest",
+			status: "resolved",
+			slots: {kaelen: [{activity: "campfire", total: 5}, {activity: "forage", total: 30}]},
+		});
+		const e = makeEngine({state: s, dice: () => { throw new Error("Cannot reroll history"); }});
+		const draft = e.reopen(0);
+		expect(draft.preview().required).toEqual([{index: 0, before: 2, label: "Morning"}]);
+		expect(draft.preview({jobs: [{pid: "kaelen", k: 0, total: 20}]}).error).toMatch(/unknown/i);
+		expect(e.rmNow()).toBe(2);
+		expect(e.s.forageFound).toBe(0);
+		expect(e.segmentEntries(0).map(x => x.kind)).toEqual(["always", "setup", "history"]);
+		await draft.preview({carry: {0: -3}}).confirm("DM notes say −3");
+		expect(e.rmNow()).toBe(-3);
+		expect(e.segmentEntries(0).at(-1)).toMatchObject({kind: "ruling", value: -5});
+		expect(e.s.forageFound).toBe(0);
+		const loaded = new JourneyEngine({state: e.s});
+		expect(loaded.reopen(0).preview({carry: {0: -3}}).error).toMatch(/nothing changed/i);
+		await loaded.reopen(0).preview({carry: {0: 2}}).confirm("Updated ruling");
+		expect(loaded.segmentEntries(0).filter(x => x.kind === "ruling")).toHaveLength(1);
+		expect(loaded.rmNow()).toBe(2);
+	});
+
+	test("without riskContext, a Scout correction preserves both projected totals but not guessed ranges or adjustment timing", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "kaelen", "scout");
+		e.setTotal(0, "kaelen", 0, 8);
+		e.nudgeRisk(1);
+		e.rollRisk(0, 9);
+		e.advance();
+		e.rollRisk(1, 11);
+		e.resolveEncounter(1);
+		e.advance();
+		for (const step of e.s.segments) delete step.riskContext;
+		const loaded = makeEngine({state: e.s});
+		const draft = loaded.reopen(0);
+		const jobs = [{pid: "kaelen", k: 0, total: 12}];
+		expect(draft.preview({jobs, removeManual: [e.s.rmManual[0].id]}).steps[0].projected).toEqual({unknown: true});
+		const plan = draft.preview({jobs});
+		expect(plan.steps).toMatchObject([
+			{risk: {total: 10}, projected: {rm: 0, total: 9, range: null}},
+			{risk: {total: 12}, projected: {rm: 0, total: 11, range: null}, reset: {before: -1, after: 0}},
+		]);
+		await plan.confirm("Scout passed");
+		const reloaded = makeEngine({state: loaded.s});
+		expect(reloaded.seg(1).riskReview).toEqual({rm: 0, total: 11, range: null});
+		expect(reloaded.seg(1).risk).toEqual(e.seg(1).risk);
+		expect(reloaded.rmNow()).toBe(0);
+	});
+
+	test("missing downstream carry and old in-progress edits never resume as mutable history", async () => {
+		const source = closeMorning();
+		source.advance();
+		source.seg(1).status = "reopened";
+		source.seg(1).risk = {d12: null, rm: null, total: 11, range: "intense"};
+		const e = new JourneyEngine({state: source.s});
+		const before = JSON.stringify(e.s);
+		expect(e.seg(1).status).toBe("resolved");
+		expect(e.seg(1).history.uncertain).toMatch(/incomplete/i);
+		expect(e.clearRisk(1)).toBeNull();
+		const draft = e.reopen(0);
+		expect(draft.preview({adjustment: 2}).required[0].index).toBe(1);
+		const plan = draft.preview({adjustment: 2, carry: {1: 4}});
+		expect(plan.steps[1]).toMatchObject({index: 1, after: 4, projected: {unknown: true}});
+		expect(JSON.stringify(e.s)).toBe(before);
+		await plan.confirm("DM confirms Midday carry");
+		expect(e.rmNow()).toBe(4);
+		expect(e.unresolvedEncounters()[0]).toMatchObject({index: 1, total: 11});
+		expect(e.seg(1).risk).toEqual(source.seg(1).risk);
+	});
+
+	test("partial grading context keeps known deltas and cannot borrow a new area's DC", () => {
+		const source = closeMorning();
+		delete source.seg(0).history.baseDc;
+		source.setArea({baseDc: 28});
+		const loaded = new JourneyEngine({state: source.s, players: makeParty()});
+		expect(loaded.rmNow()).toBe(-2);
+		expect(loaded.seg(0).history.uncertain).toMatch(/incomplete/i);
+		expect(loaded.reopen(0).preview({stealth: [{pid: "mirela", total: 14}]}).error).toMatch(/unknown/i);
+		expect(loaded.reopen(0).preview({adjustment: 1}).required[0].index).toBe(0);
+	});
+
+	test("later adjustment removal does not regrade a saved roll; a changed pre-reset check rebalances the reset only", async () => {
+		const e = makeEngine();
+		e.startDay();
+		e.assignNext(0, "mirela", "scout");
+		e.setTotal(0, "mirela", 0, 3);
+		e.nudgeRisk(1);
+		e.rollRisk(0, 11);
+		e.resolveEncounter(0);
+		e.nudgeRisk(2);
+		const id = e.s.rmManual.at(-1).id;
+		e.advance();
+		const after = e.reopen(0).preview({removeManual: [id]});
+		expect(after.steps[0]).toMatchObject({before: 2, after: 0, review: false});
+		await after.confirm("Remove late change");
+		const check = e.reopen(0).preview({jobs: [{pid: "mirela", k: 0, total: 12}]});
+		expect(check.steps[0]).toMatchObject({before: 0, after: 0, review: true, projected: {total: 11}, reset: {before: -1, after: 0}});
+		await check.confirm("Corrected scout total");
+		expect(e.rmNow()).toBe(0);
+		expect(e.seg(0).risk.total).toBe(12);
+		expect(e.seg(0).encounterResolved).toBe(true);
+	});
+
+	test("older saves keep cumulative checkpoints, manual/reset rows and forage without borrowing current heroes or DCs", () => {
+		const s = createJourneyState();
+		s.phase = "camp";
+		s.day = 2;
+		s.area.baseDc = 28;
+		s.forageFound = 3;
+		s.forageLog = [{day: 2, seg: 0, who: "kaelen", found: 3}];
+		s.segments.forEach(seg => {
+			delete seg.history;
+			seg.cond = {pace: "slow", weather: "clear"};
+			seg.status = "resolved";
+		});
+		s.segments[0].slots = {kaelen: [{activity: "forage", total: 12}]};
+		s.segments[0].stealth = {on: true, rolls: {kaelen: 12, mirela: 12}};
+		s.segments[0].risk = {d12: 11, rm: -2, total: 9, range: "moderate", by: "typed"};
+		s.segments[1].risk = {d12: 12, rm: -1, total: 11, range: "intense", by: "typed"};
+		s.segments[1].encounterResolved = true;
+		s.rmManual = [
+			{id: "a", at: "seg:1", label: "Noise", value: 1, kind: "manual"},
+			{id: "b", at: "seg:1", label: "Resolved", value: 1, kind: "reset"},
+			{id: "c", at: "seg:1", label: "After", value: 3, kind: "manual"},
+		];
+		// Older Jump saves could leave a completed step with conditions but no status change or roll.
+		s.segments[2].status = "upcoming";
+		s.segments[2].slots = {osric: [{activity: "scout", total: 30}]};
+		const e = makeEngine({state: s});
+		expect(e.rmBefore(1)).toBe(-2);
+		expect(e.rmThrough(1)).toBe(3);
+		expect(e.rmNow()).toBe(3);
+		expect(e.ledger().filter(x => x.id).map(x => x.id)).toEqual(["a", "b", "c"]);
+		expect(e.segmentEntries(2).some(x => /incomplete history/i.test(x.label))).toBe(true);
+		expect(e.jobsAt(0)).toEqual([{who: "kaelen", pid: "kaelen", act: "Forage", result: null}]);
+		expect(e.stealthGroup(0)).toMatchObject({count: 2, dc: null, complete: false, outcome: null});
+		expect(e.outcome(2, "osric", 0)).toBeNull();
+		expect(e.reopen(0).preview().required[0].index).toBe(0);
+		e.load(e.s);
+		e.setPlayers([]);
+		expect(e.rmNow()).toBe(3);
+		expect(e.s.forageFound).toBe(3);
+		expect(e.daySummary().segments[0].risk.total).toBe(9);
+		e.newDay({nextWeather: "clear"});
+		expect(e.timelineMarkdown()).toMatch(/incomplete history/i);
 	});
 });
 

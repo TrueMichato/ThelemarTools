@@ -2,7 +2,7 @@
 // Morning.
 import {R, PACE, PACE_PLAIN} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
-import {e, ap, segName, setPace, setWeather, rollWeather, planWeather, openDrawer, openPop, startDayA, setDawnRoute, addRest, removeRest, wx, party} from "./journeytracker-ui-core.js";
+import {e, ap, segName, setPace, setWeather, rollWeather, planWeather, openDrawer, openPop, setDawnRoute, addRest, removeRest, wx, party} from "./journeytracker-ui-core.js";
 import {restLine} from "./journeytracker-ui-board.js";
 
 const hpTone = (hp) => (hp.current / hp.max <= 0.5 ? "danger" : hp.current / hp.max < 0.8 ? "warning" : "good");
@@ -50,7 +50,7 @@ function laterWeather () {
 	const planned = later.filter(({sg}) => sg.plannedWeather).length;
 	const types = Object.entries(e.weatherTypes());
 	return h("details", {class: "dawn__later", open: planned > 0 || null},
-		h("summary", {}, "Weather changes later today", h("span", {class: "muted"}, planned ? ` · ${planned} planned` : "")),
+		h("summary", {"data-fk": "dw-later"}, "Weather changes later today", h("span", {class: "muted"}, planned ? ` · ${planned} planned` : "")),
 		h("ul", {class: "dawn__laterlist"}, later.map(({sg, j}) => h("li", {},
 			h("label", {for: `dw-wx-plan-${j}`}, segName(j)),
 			h("select", {class: "select select--sm", id: `dw-wx-plan-${j}`, "data-fk": `dw-wx-plan-${j}`, onchange: (ev) => planWeather(j, ev.target.value)},
@@ -58,7 +58,7 @@ function laterWeather () {
 				types.map(([k, x]) => h("option", {value: k, selected: k === sg.plannedWeather}, R.weatherLabel(x))))))));
 }
 
-function restCard () {
+export function restCard () {
 	const segs = e.s.segments;
 	const rl = restLine();
 	const tp = e.travelPlan();
@@ -91,14 +91,14 @@ function restCard () {
 }
 
 function suppliesCard () {
-	return card("dw-sup", "Supplies check", `What ${e.players.length} heroes eat and drink today${e.heatWeather() ? " — Extreme Heat doubles water" : ""}.`,
+	return card("dw-sup", "Expedition stock", `Select an item to edit. Player inventories stay unchanged.${e.heatWeather() ? " Extreme Heat doubles water." : ""}`,
 		h("table", {class: "dtable"},
 			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Item"), h("th", {scope: "col"}, "Today"), h("th", {scope: "col"}, "Have"), h("th", {scope: "col"}, "After"))),
 			h("tbody", {}, e.s.supplies.items.map(it => {
 				const need = e.dailyNeed(it); const after = it.count - need;
 				const tone = after < 0 ? "danger" : e.daysLeft(it) <= 2 ? "warning" : "good";
 				return h("tr", {},
-					h("th", {scope: "row"}, h("button", {class: "linkish", "data-fk": `dw-sup-${it.id}`, "aria-haspopup": "dialog", onclick: () => openPop("supply", `dw-sup-${it.id}`, {id: it.id})}, it.name)),
+					h("th", {scope: "row"}, h("button", {class: "linkish", "data-fk": `dw-sup-${it.id}`, "aria-haspopup": "dialog", "aria-label": `Edit ${it.name}: ${it.count} in stock, ${need} needed${after < 0 ? `, short ${-after}` : ""}`, onclick: () => openPop("supply", `dw-sup-${it.id}`, {id: it.id})}, it.name)),
 					h("td", {class: "num"}, `−${need}`),
 					h("td", {class: "num"}, it.count),
 					h("td", {}, h("span", {class: `chip tone-${tone}`}, after < 0 ? `short ${-after}` : `${after} left`)));
@@ -108,17 +108,20 @@ function suppliesCard () {
 /* Read-only HP, exhaustion and conditions from the Party Tracker roster; a manual party has none of these. */
 function partyCard () {
 	const synced = party.status().source === "roster";
-	return card("dw-party", "Party status", synced ? "Read-only, from the Party Tracker." : "A manual party — HP and conditions appear here once the Party Tracker has a party.",
+	return card("dw-party", "Party status", synced ? "Live in this browser. Read-only, from the Party Tracker." : "Manual party. Edit heroes in Setup.",
 		h("table", {class: "dtable"},
-			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Hero"), h("th", {scope: "col"}, "HP"), h("th", {scope: "col"}, "Exhaustion"), h("th", {scope: "col"}, "Conditions"))),
+			h("thead", {}, h("tr", {}, h("th", {scope: "col"}, "Hero"), h("th", {scope: "col"}, "HP"), h("th", {scope: "col"}, "Status"))),
 			h("tbody", {}, e.players.map(p => {
 				const st = p.status || {};
 				const hp = st.hp?.max ? st.hp : null;
 				return h("tr", {},
-					h("th", {scope: "row"}, h("span", {class: "token__disc token__disc--sm", "aria-hidden": "true"}, p.initials), " ", p.short),
+					h("th", {scope: "row"}, h("span", {class: "token__disc token__disc--sm", "aria-hidden": "true"}, p.initials), " ", p.short,
+						synced && p.importStatus === "estimated" ? h("span", {class: "chip tone-warning"}, "Estimated") : null),
 					h("td", {}, hp ? h("span", {class: `chip tone-${hpTone(hp)}`}, h("span", {class: "num"}, `${hp.current} / ${hp.max}${hp.temp ? ` +${hp.temp}` : ""}`)) : h("span", {class: "muted"}, "—")),
-					h("td", {}, st.exhaustion ? h("span", {class: "chip tone-warning"}, `Level ${st.exhaustion}`) : h("span", {class: "muted"}, "—")),
-					h("td", {}, st.conditions?.length ? st.conditions.map(c => h("span", {class: "chip tone-danger"}, c)) : h("span", {class: "muted"}, "—")));
+					h("td", {},
+						st.exhaustion ? h("span", {class: "chip tone-warning"}, `Exhaustion ${st.exhaustion}`) : null,
+						st.conditions?.map(c => h("span", {class: "chip tone-danger"}, c)),
+						!st.exhaustion && !st.conditions?.length ? h("span", {class: "muted"}, "—") : null));
 			}))));
 }
 
@@ -136,15 +139,10 @@ function routeCard () {
 		h("p", {class: "dawn__plain"}, "Area: ", h("button", {class: "linkish", "data-fk": "dw-area", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "dw-area")}, e.s.area.name || "Set the area"), ` · base DC ${e.s.area.baseDc}`));
 }
 
-export function renderDawn () {
+export function renderDawn (narrow) {
+	const plan = h("div", {class: "dawn__col"}, routeCard(), paceCard(), weatherCard());
+	const checks = h("div", {class: "dawn__col"}, suppliesCard(), partyCard());
 	return h("section", {class: "dawn", "aria-labelledby": "dawn-title"},
-		h("div", {class: "dawn__top"},
-			h("div", {},
-				h("h2", {class: "dawn__title display", id: "dawn-title"}, `Dawn · Day ${e.s.day}`),
-				h("p", {class: "dawn__lede"}, "Plan the day in one place, then set out. Everything here can still change later.")),
-			h("button", {class: "btn btn--primary btn--lg", "data-fk": "dawn-start", onclick: startDayA}, "Start the day →", h("kbd", {class: "kbd"}, "N"))),
-		h("div", {class: "dawn__grid"},
-			h("div", {class: "dawn__col"}, routeCard(), paceCard(), weatherCard()),
-			h("div", {class: "dawn__col"}, restCard()),
-			h("div", {class: "dawn__col"}, suppliesCard(), partyCard())));
+		h("h2", {class: narrow ? "sr-only" : "dawn__title display", id: "dawn-title"}, `Dawn · Day ${e.s.day}`),
+		h("div", {class: "dawn__grid"}, narrow ? [checks, plan] : [plan, h("div", {class: "dawn__col"}, restCard()), checks]));
 }

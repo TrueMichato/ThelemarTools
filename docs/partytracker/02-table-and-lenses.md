@@ -6,7 +6,7 @@ The table (`createTable` in `partytracker-view-table.js`, with pure column data 
 
 ## Columns
 
-Every lens except Skills shows the same leading block:
+In the wide table, every lens except Skills shows the same leading block:
 
 | Column | Shows |
 |---|---|
@@ -27,6 +27,8 @@ The lens decides the rest. Columns marked TGTT appear only while TGTT is on.
 | **Skills** (5) | Replaces everything after Character with every skill, grouped under ability headers |
 
 Stamina is not stored on the Party Tracker character, so the Combat lens leaves it out.
+
+**Estimated · Retry calculation** appears under the name in every lens, including on phones, if the Character Sheet couldn't calculate an import. The warning survives reloads. Only the editing tab can [retry the calculation](./04-drawer-import-settings.md#retry-an-estimate).
 
 - **Speed cells** show the effective walking speed. When it is reduced, the cell is styled `.is-slow` and its tooltip gives the reasons (exhaustion, conditions, 0 HP). Fly, swim, climb and burrow badges appear when the character has them.
 - **Load cells** show a bar coloured by load level: `lv-warn` (Encumbered, over 75 %) and `lv-danger` (Over limit, over 100 %). `LOAD_THRESHOLDS` holds the two thresholds.
@@ -150,9 +152,19 @@ Clicking elsewhere, or moving focus out, closes the popover. Escape closes it an
 - They are centred below the target, or flipped above it near the bottom of the window.
 - Scrolling hides them.
 
+## Phones and narrow boards
+
+Below 900px viewport width, or when the board itself is narrower than 864px (for example beside a docked drawer), the same keyed rows use a compact layout. The first line keeps **name, HP and condition count** together in every lens, including Skills. Tap the name to edit the character, HP for the inline editor, or the count to change conditions. Exhaustion counts as one effect regardless of level. The count's accessible name lists the effects.
+
+An active check gets its **own button below the name**. It shows the check, modifier, chance and any roll note. Tapping it focuses the check bar's DC or target bonus, never the HP editor. The HP editor opens on its own line.
+
+Use the lens tabs or keys 1–5, then the **stats** button above the rows to show or hide that lens's labelled values for everyone. In Skills, tap a skill name to set or clear the check. The compact sort controls cover name, HP and (when active) chance. The stats disclosure is temporary; it does not change saved settings.
+
+On phones the page scrolls through the whole roster before the check readout and the glance band. On wider screens the table body scrolls independently.
+
 ## Fit to width
 
-The table never scrolls sideways, except the Skills lens. `render()` fits it in three steps.
+Above the compact threshold, the table never scrolls sideways except in the Skills lens. `render()` fits it in three steps.
 
 1. **Fold lens columns.** It re-renders with 0, 1, 2… trailing lens columns hidden until the table fits. A "+N" marker appears in the lens group header, with a tooltip "Hidden to fit: …. Widen the window to see them."
 2. **Show fewer chips.** If it still overflows with every lens column folded, rows show one fewer chip inline.
@@ -179,7 +191,7 @@ The page-level keys are listed in [Themes & keyboard](./07-themes-and-keyboard.m
 | Method | Use |
 |---|---|
 | `render()` | Re-render (morph) and fit |
-| `setCheckColumn({title, header, cell, sortVal, rowClass})` | Install the odds column ([check bar](./03-checkbar-and-glance.md)) |
+| `setCheckColumn({title, header, cell, sortVal, rowClass, onEdit})` | Install the odds column and the compact row's check-edit action ([check bar](./03-checkbar-and-glance.md)) |
 | `setCheck(next)` / `getCheck()` / `onCheckChange(fn)` / `setCheckDefaults({mode, group, dc})` | The current check, `{kind, key, dc, mode, group}`, or `null` |
 | `highlight(id)` | Light one row and dim the rest (glance band links). `null` clears it. |
 | `showRow(id)` / `focusRow(id, {fk, scroll})` | Scroll to a row, flash it and focus it / focus a row or one of its controls |

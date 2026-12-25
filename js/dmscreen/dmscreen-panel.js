@@ -50,6 +50,7 @@ export class Panel {
 		this.pnlWrpContent = null;
 		this.pnlTitle = null;
 		this.pnlAddTab = null;
+		this.btnTabAdd = null;
 		this.pnlWrpTabs = null;
 		this.pnlTabs = null;
 
@@ -62,9 +63,13 @@ export class Panel {
 		});
 	}
 
+	static isSavedEmpty (saved) {
+		return saved.t === PANEL_TYP_EMPTY && !saved.a?.length;
+	}
+
 	static async fromSavedState (board, saved) {
 		const existing = board.getPanels(saved.x, saved.y, saved.w, saved.h);
-		if (saved.t === PANEL_TYP_EMPTY && existing.length) return null; // cull empties
+		if (Panel.isSavedEmpty(saved) && existing.length) return null; // cull empties
 		else if (existing.length) existing.forEach(p => p.destroy()); // prefer more recent panels
 		const panel = new Panel(board, saved.x, saved.y, saved.w, saved.h);
 		panel.render();
@@ -1105,6 +1110,11 @@ export class Panel {
 		this.pnl.vee.findAll(`.panel-control-bar`).forEach(ele => ele.vee.toggleClass("move-expand-active", val));
 	}
 
+	focusAddButton () {
+		const button = this.getEmpty() ? this.btnAddInner : this.isTabs ? this.btnTabAdd : this.pnlAddTab;
+		button.focus();
+	}
+
 	render () {
 		const doApplyPosCss = (ele) => {
 			// indexed from 1 instead of zero...
@@ -1117,9 +1127,9 @@ export class Panel {
 			});
 		};
 
-		const pOpenAddMenu = async () => {
-			this.board.menu.doOpen();
+		const pOpenAddMenu = async ({isNewTabBar = false} = {}) => {
 			this.board.menu.setPanel(this);
+			this.board.menu.doOpen({isNewTabBar});
 			if (!this.board.menu.hasActiveTab()) await this.board.menu.pSetFirstTabActive();
 			else if (this.board.menu.getActiveTab().pDoTransitionActive) await this.board.menu.getActiveTab().pDoTransitionActive();
 		};
@@ -1129,12 +1139,12 @@ export class Panel {
 			this.pnl = pnl;
 			const ctrlBar = veT`<div class="panel-control-bar"></div>`.vee.appendTo(pnl);
 			this.pnlTitle = veT`<div class="panel-control-bar panel-control-title"></div>`.vee.appendTo(pnl).vee.onn("click", () => this.pnlTitle.vee.toggleClass("panel-control-title--bumped"));
-			this.pnlAddTab = veT`<div class="panel-control-bar panel-control-addtab"><div class="panel-control-icon glyphicon glyphicon-plus" title="Add Tab"></div></div>`
+			this.pnlAddTab = veT`<button type="button" class="panel-control-bar panel-control-addtab" title="Add Tab" aria-haspopup="dialog"><span class="panel-control-icon glyphicon glyphicon-plus" aria-hidden="true"></span></button>`
 				.vee.onn("click", async () => {
 					this.setIsTabs(true);
 					this.setDirty(true);
 					this.render();
-					await pOpenAddMenu();
+					await pOpenAddMenu({isNewTabBar: true});
 				})
 				.vee.appendTo(pnl);
 
@@ -1153,7 +1163,7 @@ export class Panel {
 
 			const wrpContent = veT`<div class="panel-content-wrapper"></div>`.vee.appendTo(pnl);
 			const wrpBtnAdd = veT`<div class="panel-add"></div>`.vee.appendTo(wrpContent);
-			const btnAdd = veT`<span class="ve-btn-panel-add glyphicon glyphicon-plus"></span>`
+			const btnAdd = veT`<button type="button" class="ve-btn-panel-add" title="Add Panel" aria-haspopup="dialog"><span class="glyphicon glyphicon-plus" aria-hidden="true"></span></button>`
 				.vee.onn("click", async () => {
 					await pOpenAddMenu();
 				})
@@ -1181,7 +1191,7 @@ export class Panel {
 				const curr = wrpTabsInner.scrollLeft();
 				wrpTabsInner.scrollLeft(Math.max(0, curr + delta));
 			}).vee.appendTo(wrpTabs);
-			const btnTabAdd = veT`<button class="ve-btn ve-btn-default content-tab" title="Add Tab"><span class="glyphicon glyphicon-plus"></span></button>`
+			this.btnTabAdd = veT`<button type="button" class="ve-btn ve-btn-default content-tab" title="Add Tab" aria-haspopup="dialog"><span class="glyphicon glyphicon-plus" aria-hidden="true"></span></button>`
 				.vee.onn("click", () => pOpenAddMenu())
 				.vee.appendTo(wrpTabsInner);
 			this.pnlWrpTabs = wrpTabs;
@@ -1190,7 +1200,6 @@ export class Panel {
 			if (this._eleContent) wrpContent.vee.appendsMove(this._eleContent);
 
 			doApplyPosCss(pnl).vee.appendTo(this.board.getEleScreen());
-			this.isDirty = false;
 		};
 
 		if (this.isDirty) {
@@ -1206,6 +1215,10 @@ export class Panel {
 					this.isContentDirty = false;
 				}
 			}
+			const position = `row ${this.y + 1}, column ${this.x + 1}`;
+			this.btnAddInner.vee.attr("aria-label", `Add panel, ${position}`);
+			this.pnlAddTab.vee.attr("aria-label", `Add tab, ${position}`);
+			this.btnTabAdd.vee.attr("aria-label", `Add tab, ${position}`);
 			this.isDirty = false;
 		}
 	}
@@ -1271,6 +1284,7 @@ export class Panel {
 			this.pnlWrpContent.vee.children().forEach(ele => ele.vee.detach());
 			this.pnlWrpContent.vee.appends(this.btnAdd);
 		} else {
+			this.board.doDismissBoardStart?.();
 			this.btnAdd.vee.detach(); // preserve the "add panel" controls so we can re-attach them later if the panel empties
 			this.pnlWrpContent.vee.findAll(`.ve-ui-search__message.loading-spinner`).forEach(ele => ele.remove()); // clean up any temp "loading" panels
 			this.pnlWrpContent.vee.children().forEach(ele => ele.vee.addClass("dms__tab_hidden"));

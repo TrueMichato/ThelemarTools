@@ -1,0 +1,290 @@
+// Release check against real old/ and new/ static trees. See docs/partytracker/01-overview.md.
+// Playwright routing and the normal E2E server both disable the HTTP cache this test needs.
+import assert from "node:assert/strict";
+import {once} from "node:events";
+import {readFileSync} from "node:fs";
+import {after, before, test} from "node:test";
+import httpServer from "http-server";
+import {chromium, expect} from "@playwright/test";
+
+const root = process.argv[2];
+assert.ok(root, "Pass the directory containing old/ and new/ static releases");
+const cleric = JSON.parse(readFileSync("test/jest/charactersheet/fixtures/lorian-tempest-cleric.json", "utf8"));
+let release;
+const server = httpServer.createServer({
+	root,
+	cache: 600,
+	before: [(req, res) => {
+		// Keep optional book downloads out of the asset-cache test without disabling Chromium caching.
+		if (req.url === "/ThelemarTools/homebrew/index.json") {
+			res.writeHead(200, {"Content-Type": "application/json"});
+			res.end(JSON.stringify({toImport: []}));
+			return;
+		}
+		const tree = req.url === "/ThelemarTools/encounterworkspace.html?legacy-shell" ? "old" : release;
+		req.url = req.url.replace(/^\/ThelemarTools\//, `/${tree}/`);
+		res.emit("next");
+	}],
+});
+let browser, base;
+before(async () => {
+	server.listen(0, "127.0.0.1");
+	await once(server.server, "listening");
+	base = `http://127.0.0.1:${server.server.address().port}/ThelemarTools/`;
+	browser = await chromium.launch({args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
+});
+after(async () => {
+	await browser?.close();
+	server.close();
+});
+
+test("warm upgrade: home shortcuts and startup after a visit to the site root", async t => {
+	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
+	t.after(() => page.close());
+	release = "old";
+	await page.goto(base);
+	const errors = [];
+	page.on("pageerror", err => errors.push(err.message));
+	await page.addInitScript(() => window.addEventListener("toolsLoaded", () => { window.homeReady = true; }));
+	release = "new";
+	await page.goto(`${base}index.html`);
+	assert.ok(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.endsWith("/js/parser.js") && !r.transferSize && r.decodedBodySize)));
+	const heights = await page.locator(".home__tasks a").evaluateAll(links => links.map(link => link.getBoundingClientRect().height));
+	assert.equal(heights.length, 4);
+	assert.ok(heights.every(height => height >= 44), `Shortcut heights: ${heights}`);
+	await page.waitForFunction(() => window.homeReady, null, {timeout: 10000});
+	assert.deepEqual(errors, []);
+});
+
+for (const legacy of [false, true]) {
+	test(`warm upgrade: older Encounter model with ${legacy ? "published" : "new"} HTML`, async t => {
+		await checkEncounter(t, legacy);
+	});
+}
+
+async function checkEncounter (t, legacy) {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	release = "old";
+	await page.goto(`${base}favicon.svg`);
+	const model = `${base}js/encounterworkspace/cockpit/model.js`;
+	const [primed] = await Promise.all([
+		page.waitForResponse(model),
+		page.evaluate(async url => { await import(url); }, model),
+	]);
+	assert.equal(primed.status(), 200);
+	assert.match(primed.headers()["cache-control"], /max-age=600/);
+	// New cockpit imports need the turn and save helpers even if the old model alone still works.
+	const dependencies = legacy ? [] : ["state", "massroll"].map(name => `${base}js/encounterworkspace/encounterworkspace-${name}.js`);
+	for (const url of dependencies) {
+		const response = await page.evaluate(async url => {
+			const res = await fetch(url);
+			await res.arrayBuffer();
+			return {status: res.status, cache: res.headers.get("cache-control")};
+		}, url);
+		assert.equal(response.status, 200);
+		assert.match(response.cache, /max-age=600/);
+	}
+	const errors = [];
+	page.on("pageerror", err => errors.push(err.message));
+	release = "new";
+	const [loaded] = await Promise.all([
+		page.waitForResponse(r => r.url().split("?")[0] === model),
+		page.goto(`${base}encounterworkspace.html${legacy ? "?legacy-shell" : ""}`),
+	]);
+	await loaded.finished();
+	if (legacy) {
+		await page.waitForFunction(url => performance.getEntriesByName(url).some(r => !r.transferSize && r.decodedBodySize), model, {timeout: 5000});
+	}
+	await page.waitForFunction(() => window.ewCockpit, null, {timeout: 15000}).catch(err => {
+		assert.deepEqual(errors, []);
+		throw err;
+	});
+	assert.equal(await page.locator("#ew-cockpit").isVisible(), true);
+	assert.deepEqual(errors, []);
+	if (!legacy) await checkFreshResources(page, [model, ...dependencies]);
+}
+
+async function checkFreshResources (page, files) {
+	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name.split("?")[0], r.transferSize]));
+	for (const file of files) {
+		const matches = resources.filter(([url]) => url === file);
+		assert.equal(matches.length, 1, file);
+		assert.ok(matches[0][1] > 0, `Expected fresh ${file}`);
+	}
+}
+
+test("warm upgrade: the Sheet opens its start actions with the matching Play and export modules", async t => {
+	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
+	t.after(() => page.close());
+	const sheet = `${base}charactersheet.html`;
+	const files = ["charactersheet", "charactersheet-class-utils", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
+		.map(name => `${base}js/charactersheet/${name}.js`);
+	release = "old";
+	await Promise.all([
+		...files.map(async file => {
+			const response = await page.waitForResponse(file);
+			assert.equal(response.status(), 200);
+			assert.equal(await response.finished(), null);
+		}),
+		page.goto(sheet),
+	]);
+	await page.goto("about:blank");
+	release = "new";
+	await page.goto(`${sheet}?upgrade`);
+	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
+	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
+	await checkFreshResources(page, files);
+});
+
+async function prime (page, from) {
+	release = "old";
+	const files = ["navigation.js", "utils.js", "partytracker/partytracker-roster.js", "partytracker/partytracker-engine.js"];
+	if (from === "dmscreen" || from === "partytracker") files.push("dmscreen/partytracker/dmscreen-partytracker-serial.js");
+	await Promise.all([
+		...files.map(async file => {
+			const res = await page.waitForResponse(`${base}js/${file}`);
+			assert.equal(res.status(), 200);
+			assert.match(res.headers()["cache-control"], /max-age=600/);
+			assert.ok(res.headers().etag);
+			assert.equal(await res.finished(), null);
+		}),
+		page.goto(`${base}${from}.html`),
+	]);
+	if (from === "partytracker") {
+		await page.evaluate(async () => {
+			const {store, ready} = await import("./js/partytracker.js");
+			await ready;
+			store.addCharacter({id: "old", name: "Rowan", notes: "Private", hp: {current: 17, max: 30}, conditions: [{name: "Poisoned"}, {name: "Frightened"}]});
+			await store.pFlush();
+		});
+	} else if (from === "journeytracker") {
+		await page.locator("[data-fk=next-btn]").waitFor();
+		await page.evaluate(async () => (await import("./js/journeytracker/journeytracker-ui-core.js")).e.setDawnRoute("North"));
+		await expect.poll(() => page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1"))?.dawn.route)).toBe("North");
+	}
+	await page.goto("about:blank");
+}
+
+test("warm upgrade: restoring a party-less backup from Home clears the previous roster", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	await prime(page, "partytracker");
+	release = "new";
+	await page.goto(`${base}index.html`);
+	await page.evaluate(async () => {
+		// Register the legacy save even when the previous writer lost its metadata update.
+		const key = "PARTY_TRACKER_STORAGE";
+		const party = await StorageUtil.pGet(key);
+		if (!party?.characters.length || !localStorage.getItem("partyRoster.v1")) throw new Error("Expected a saved, shared party");
+		await StorageUtil.pSet(key, party);
+		await StorageUtil.pSetFromDump({});
+	});
+	assert.equal(await page.evaluate(() => localStorage.getItem("partyRoster.v1")), null);
+	assert.equal(await page.evaluate(() => StorageUtil.pGet("PARTY_TRACKER_STORAGE")), null);
+});
+
+async function checkParty (page, from) {
+	await page.locator("#pt-root[data-pt-role=editor]").waitFor();
+	const result = await page.evaluate(async sheet => {
+		const {store, ready} = await import("./js/partytracker.js");
+		await ready;
+		const {id} = store.importCharacterSheet({id: "sheet", name: "Mira", classes: [{name: "Ranger", level: 4}], abilities: {wis: 14}, hp: {current: 13, max: 22}});
+		const {pDeriveSheetValues} = await import("./js/partytracker/partytracker-cs-derive.js");
+		const {id: calculated} = store.importCharacterSheet(sheet, {derived: await pDeriveSheetValues(sheet)});
+		const {save, share, error} = await store.pFlush();
+		const saved = await StorageUtil.pGet("PARTY_TRACKER_STORAGE");
+		const roster = JSON.parse(localStorage.getItem("partyRoster.v1"));
+		return {id, calculated, save, share, error: error?.message, saved: saved.characters, roster: roster?.characters};
+	}, cleric);
+	assert.equal(result.save, "saved", result.error);
+	assert.equal(result.share, "shared", result.error);
+	assert.match(await page.locator("#pt-status").innerText(), /Saved here · Shared/);
+	const {id, calculated, saved, roster} = result;
+	assert.ok(id && calculated && id !== calculated);
+	assert.equal(saved.find(c => c.id === calculated).ist, "calculated");
+	assert.equal(roster.find(c => c.id === calculated).importStatus, "calculated");
+	assert.equal(roster.find(c => c.id === calculated).speed.climb, 30);
+	assert.equal(saved.find(c => c.id === id).ist, "estimated");
+	assert.match(saved.find(c => c.id === id).ish, /^[a-f0-9]{32}$/);
+	const hero = roster.find(c => c.id === id);
+	assert.equal(hero.importStatus, "estimated");
+	assert.equal(hero.characterSheetId, "sheet");
+	assert.equal(hero.hp.current, 13);
+	assert.ok(!("estimateHash" in hero));
+	if (from === "partytracker") assert.equal(saved.find(c => c.id === "old").nt, "Private");
+	if (from === "journeytracker") assert.equal(await page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1")).dawn.route), "North");
+
+	// A browser can accept the save but refuse the roster removal. Retrying must not write a second save.
+	const failed = await page.evaluate(async () => {
+		const {store} = await import("./js/partytracker.js");
+		const remove = Storage.prototype.removeItem;
+		Storage.prototype.removeItem = function (key) {
+			if (key !== "partyRoster.v1") remove.call(this, key);
+		};
+		try {
+			for (const c of store.getCharacters()) store.removeCharacter(c.id);
+			const {save, share, revision} = await store.pFlush();
+			return {save, share, revision, roster: JSON.parse(localStorage.getItem("partyRoster.v1")).characters};
+		} finally {
+			Storage.prototype.removeItem = remove;
+		}
+	});
+	assert.equal(failed.save, "saved");
+	assert.equal(failed.share, "failed");
+	assert.deepEqual(failed.roster, roster);
+	assert.match(await page.locator("#pt-status").innerText(), /Saved here, not shared/);
+	const clear = await page.evaluate(async () => {
+		const {store} = await import("./js/partytracker.js");
+		const {save, share} = await store.pRetry();
+		const {revision, characters} = await StorageUtil.pGet("PARTY_TRACKER_STORAGE");
+		return {save, share, revision, characters, roster: localStorage.getItem("partyRoster.v1")};
+	});
+	assert.deepEqual(clear, {save: "saved", share: "shared", revision: failed.revision, characters: [], roster: null});
+}
+
+async function checkJourney (page, from) {
+	await page.locator("[data-fk=next-btn]").waitFor();
+	const {route, hero, skill} = await page.evaluate(async () => {
+		const {e} = await import("./js/journeytracker/journeytracker-ui-core.js");
+		const hero = e.players[0];
+		return {route: e.s.dawn.route, hero, skill: e.rollContext(0, hero.id, "stealth").appliedBonus.skill};
+	});
+	assert.equal(skill, "stealth");
+	if (from === "journeytracker") assert.equal(route, "North");
+	if (from === "partytracker") {
+		assert.equal(hero.id, "old");
+		assert.equal(hero.status.hp.current, 17);
+		assert.equal(hero.importStatus, "unknown");
+		assert.deepEqual(hero.checkStatus.disadvantage, ["Poisoned", "Frightened"]);
+	}
+}
+
+for (const [from, to] of [
+	["partytracker", "journeytracker"], ["journeytracker", "partytracker"],
+	["partytracker", "partytracker"], ["journeytracker", "journeytracker"],
+	["dmscreen", "partytracker"], ["encounterworkspace", "partytracker"],
+	["dmscreen", "journeytracker"], ["encounterworkspace", "journeytracker"],
+]) {
+	test(`warm upgrade: ${from} → ${to}`, async t => {
+		const page = await browser.newPage({serviceWorkers: "block"});
+		t.after(() => page.close());
+		page.setDefaultTimeout(10000);
+		await prime(page, from);
+		release = "new";
+		const errors = [];
+		page.on("pageerror", err => errors.push(err.message));
+		// On a repeat visit require fresh HTML, but leave all subresources in the real HTTP cache.
+		await page.goto(`${base}${to}.html${from === to ? "?upgrade" : ""}`);
+		const resources = await page.evaluate(() => performance.getEntriesByType("resource")
+			.filter(r => r.decodedBodySize > 0).map(r => ({url: r.name, cached: r.transferSize === 0})));
+		assert.ok(resources.some(r => r.url === `${base}js/parser.js` && r.cached), "HTTP cache was not warm");
+		assert.deepEqual(errors, []);
+		if (to === "partytracker") await checkParty(page, from);
+		else await checkJourney(page, from);
+		for (const name of ["navigation", "utils"]) {
+			const scripts = resources.filter(r => r.url.split("?")[0] === `${base}js/${name}.js`);
+			assert.deepEqual(scripts.map(r => r.cached), [false], `Expected one fresh ${name}.js for Save State`);
+		}
+	});
+}

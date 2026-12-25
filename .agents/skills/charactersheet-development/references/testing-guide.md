@@ -48,6 +48,7 @@ Character Sheet gates so modal/global mocks do not race.
 
 ```bash
 npm run test:unit -- \
+  test/jest/charactersheet/CharacterSheetLibrary.test.js \
   test/jest/charactersheet/CharacterSheetCharacterLifecycle.test.js \
   test/jest/charactersheet/CharacterSheetManageCharacters.test.js \
   test/jest/charactersheet/CharacterSheetPersistenceBackend.test.js \

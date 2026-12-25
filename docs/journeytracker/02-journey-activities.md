@@ -2,23 +2,32 @@
 
 Every hero has one or more **journey actions** (tokens) per step — the number comes from the Party Tracker roster (`journeyActions`, 1–4) or the manual party, plus any **extra actions** the DM grants for one step (＋ Extra action on the board) or for the whole journey (Setup → Extra actions; see [Extra Actions](./01-journey-tracker.md#extra-actions)). Each token goes on one job, and a hero may hold different jobs with different tokens. This page lists every job the tracker knows, what it rolls, how it moves **Risk**, and how pace, weather and other jobs change its DC.
 
-Source of truth: `js/journeytracker/journeytracker-rules.js` (`JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, `computeEffectiveDc`, `evaluateGroupCheck`, `computeActivityGroupRm`) and the engine's `advantage()`, `dc()` and `segmentEntries()` in `journeytracker-engine.js`. If this page and the code disagree, the code wins — please fix the page.
+Source of truth: `js/journeytracker/journeytracker-rules.js` (`JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, `computeEffectiveDc`, `evaluateGroupCheck`, `computeActivityGroupRm`) and the engine's `rollContext()`, `advantage()`, `dc()` and `segmentEntries()` in `journeytracker-engine.js`.
 
 ## How a Job Is Rolled
 
 - **DC** = the area's base DC (default 10) + the weather's DC modifier + any job-specific modifier below.
-- **Bonus** = the hero's skill bonus for the chosen skill (the job's first skill by default; jobs with several skills offer a choice). A matching **tool** proficiency adds the proficiency bonus **only if the hero isn't already proficient** in that skill (see [Tool bonuses](#tool-bonuses)).
+- **Bonus** starts with the hero's chosen skill (the highest bonus by default, first in a tie). A matching **tool** proficiency adds the proficiency bonus **only if the hero isn't already proficient** in that skill (see [Tool bonuses](#tool-bonuses)). Survival and Stealth then apply [roster status](#survival-and-stealth).
 - **Outcome:** total ≥ DC passes. A pass with a **natural 20** is a critical success; a fail with a **natural 1** is a critical failure. When the DM types a total, they can flag the nat 20 / nat 1 themselves.
-- **Advantage / disadvantage** come from pace and weather (see each job). If a job has both, they cancel.
+- **Advantage / disadvantage** come from pace, weather and applicable roster status. Any amount of one cancels any amount of the other.
 - **Impossible** jobs (for example Map at fast pace) show why and are never rolled.
 - **Custom…** has no roll and no Risk — name it and adjudicate it yourself. Use it for things like resting or repairing gear.
+
+### Survival and Stealth
+
+The Spotlight and **Roll all remaining** use the same check for each hero, including party Stealth and a campfire built with Survival. At DC 10 in clear weather at normal pace, +5 Survival gives **80%**. With 2024 exhaustion 2, Navigate uses +1 (−4), **60%**. A Poisoned Scout using Survival keeps the lower of two d20s and adds +5, **64%**. Slow pace gives that Scout a normal roll, even if Fog or Storm also gives disadvantage. Rain instead subtracts 2 from the Scout bonus. The station shows the activity rules; the Spotlight explains the individual roll.
+
+- The Party Tracker's [exhaustion rule](../partytracker/06-engine.md#exhaustion) applies independently of the TGTT switch. 2014 (`standard`) gives disadvantage from level 1. Thelemar subtracts the level and is Party's default if the setting is missing or unknown. Poisoned and Frightened give disadvantage. The displayed base skill never changes.
+- With **0 tracked HP** or lethal exhaustion, the tracker leaves the check for the DM. Reassign the job, turn off party stealth or enter a final total. A batch skips these checks and opens the first one for manual entry. Nobody disappears from the Stealth group. Untracked HP (0/0) does not block a roll. A legal check can have **0%** odds: a natural 20 does not bypass the DC.
+- **Typed totals are final.** Include all adjustments yourself. A manual party has no synced conditions or exhaustion. Other skills, such as Perception on Scout, still use the activity rules alone. The roster doesn't publish the Thelemar critical-roll switch; enter any special natural 1/20 modifiers yourself. Only explicitly estimated roster bonuses are labelled **Estimated**.
+- Live status changes affect the next roll. Automatic rolls keep the actual dice, bonus and reasons (`appliedBonus`; for Stealth, optional `stealth.auto[pid]` alongside `d20s` and `rolls`). Replacing one with a typed total removes its automatic details. Earlier saves without those details still work; [finished steps and corrections](./01-journey-tracker.md#completed-travel-and-rest-steps) don't borrow today's status.
 
 ## Journey Activities (travel segments)
 
 | Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |
 |---|---|---|---|---|---|---|---|
 | 🧭 Navigate | Survival | 0 | 0 | 0 | 0 | — | Fast +2 DC · Slow −2 DC |
-| 👁 Scout | Perception, Survival | **−1 per scout** | −1 | 0 | +1 | — | Slow: advantage · Fast, fog, rain, heavy rain: disadvantage |
+| 👁 Scout | Perception, Survival | **−1 per scout** | −1 | 0 | +1 | — | Slow: advantage · Fast, fog, storm, heavy rain: disadvantage · Rain or Acid Rain: −2 |
 | 🗺 Map | Investigation | 0 | 0 | 0 | 0 | — | Impossible at fast pace or in a blizzard |
 | 🌿 Forage | Survival, Nature | 0 | 0 | 0 | +1 | — | Impossible at fast pace or in a blizzard |
 | 👣 Hide Tracks | Survival, Stealth | −2 | −1 | 0 | +1 | — | +2 DC per hero Scouting, Foraging or Entertaining · Fast +2 · Slow −2 |
@@ -102,7 +111,7 @@ On a travel segment at **slow pace**, the DM can switch on party stealth: every 
 | Normal | 1× (3 mph) | +0 | Track at disadvantage |
 | Fast | 1⅓× (4 mph) | +2 | Scouts at disadvantage · no Map, Forage or Track · Hide Tracks/Camp +2 |
 
-Snow and Blizzard force Slow pace. Distance on the board assumes 8 travel hours split over 3 segments.
+Snow lowers travel speed one step without changing check benefits. Blizzard forces Slow pace. Storm caps Fast at Normal. Distance on the board assumes 8 travel hours split over 3 segments.
 
 ## Weather
 

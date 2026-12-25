@@ -41,6 +41,7 @@ describe("Character Sheet import matches the Character Sheet (real exports)", ()
 		const derived = await derive(json);
 		expect(derived).not.toBeNull();
 		const c = importChar(json, derived);
+		expect(c.importStatus).toBe("calculated");
 
 		const got = {
 			ac: c.ac,
@@ -136,5 +137,18 @@ describe("sheetBonuses", () => {
 		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
 		expect(await pDeriveSheetValues({name: "X"}, {pLoadState: async () => { throw new Error("no module"); }})).toBeNull();
 		warn.mockRestore();
+	});
+
+	test("a missing skill total cannot be silently published as calculated", async () => {
+		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const json = readFixture("lorian-tempest-cleric.json");
+			class IncompleteSheet extends CharacterSheetState {
+				getSkillMod (key) { return key === "arcana" ? NaN : super.getSkillMod(key); }
+			}
+			const derived = await pDeriveSheetValues(json, {pLoadState: async () => IncompleteSheet});
+			expect(derived).toBeNull();
+			expect(importChar(json, derived).importStatus).toBe("estimated");
+		} finally { warn.mockRestore(); }
 	});
 });

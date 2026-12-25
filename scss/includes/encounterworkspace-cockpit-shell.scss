@@ -770,6 +770,11 @@
 				text-align: left;
 				text-decoration: none;
 
+				&[data-ewc-menu="dmscreen"] {
+					flex: none;
+					padding-block: 6px;
+				}
+
 				&:hover:not(:disabled),
 				&:focus-visible {
 					background: var(--ewc-raised);
@@ -779,6 +784,14 @@
 				&:disabled {
 					color: var(--ewc-ink-4);
 				}
+			}
+
+			&__detail {
+				display: block;
+				margin-top: 3px;
+				color: var(--ewc-ink-2);
+				font-size: var(--ewc-f-xs);
+				line-height: 1.4;
 			}
 
 			&__sep {
@@ -1131,6 +1144,20 @@
 			.ewc-bar {
 				flex-wrap: wrap;
 				padding: 8px;
+
+				&__tools {
+					min-width: 0;
+					flex-wrap: wrap;
+				}
+
+				// A previous action's toast must not cover the open menu.
+				&:has(.ewc-menu__pop:not([hidden])) {
+					z-index: 61;
+				}
+			}
+
+			.ewc-toasts {
+				width: calc(100vw - 24px);
 			}
 
 			.ewc-stage__scroll {

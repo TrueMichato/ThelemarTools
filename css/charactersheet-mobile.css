@@ -236,8 +236,8 @@
 	   Build) and tools (Roll Log, Alt View, Note, settings). None of them are
 	   in-play controls, and together they cost ~300px on every tab.
 
-	   Collapse the row to its two load-bearing controls — the character
-	   selector and the settings toggle — and let the toggle reveal the rest.
+	   Keep the selector, Characters and settings toggle in the collapsed
+	   header and let the toggle reveal the rest.
 	   The reveal class is applied by CharacterSheetMobile#_initHeaderToggle,
 	   which already observes the same collapse state for the secondary row, so
 	   this reuses the existing toggle rather than adding a second mechanism.
@@ -257,22 +257,34 @@
 		display: none !important;
 	}
 
-	/* Collapsed, the row is a single line: selector + save state + toggle. */
+	/* Let the save state and More wrap together rather than clipping the selector. */
 	body.is-charsheet-mobile .charsheet__header-row--primary {
-		flex-wrap: nowrap;
+		flex-wrap: wrap;
 		gap: 0.375rem;
 		padding: 0.25rem 0.5rem;
 		min-height: 0;
 	}
 
-	body.is-charsheet-mobile .charsheet__header-group--character {
-		flex: 1 1 auto;
+	body.is-charsheet-mobile #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-group--character {
+		flex: 1 1 13rem !important;
 		min-width: 0;
+		justify-content: flex-start;
 	}
 
-	body.is-charsheet-mobile .charsheet__header-select {
-		width: 100%;
+	body.is-charsheet-mobile #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-select {
+		flex: 1 1 5ch;
 		min-width: 0;
+		max-width: none;
+		/* WebKit's native select overrides min-height; stretch to the Characters button. */
+		align-self: stretch;
+		height: auto;
+		min-height: 44px;
+		/* The root rem already includes the text-size preference. */
+		font-size: max(16px, 0.9375rem) !important;
+	}
+
+	body.is-charsheet-mobile .charsheet__library-trigger {
+		min-height: 44px;
 	}
 
 	body.is-charsheet-mobile .charsheet__header-group--tools {
@@ -298,7 +310,7 @@
 	   button off the right edge. Let the row wrap and give the select the width
 	   it needs; the buttons drop to their own line instead of stealing it. */
 	body.is-charsheet-mobile #charsheet-header.charsheet-mobile__header--expanded .charsheet__header-group--character {
-		flex: 1 1 100%;
+		flex: 1 1 100% !important;
 		flex-wrap: wrap;
 	}
 
@@ -320,19 +332,33 @@
 		color: #fff;
 	}
 
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-select:has(option:only-child) {
+		display: none;
+	}
+
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-header:not(.charsheet-mobile__header--expanded) .charsheet__header-group--character:has(option:only-child) {
+		flex-basis: auto !important;
+	}
+
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet__header-group--tools {
+		flex: 1 0 auto !important;
+		justify-content: space-between;
+	}
+
 	.charsheet-mobile__first-run {
 		display: flex;
+		order: 4;
+		flex: 1 1 100%;
 		flex-direction: column;
 		justify-content: center;
-		min-height: min(520px, calc(var(--vh, 1vh) * 64));
-		max-width: 34rem;
-		margin: 0 auto;
-		padding: 2rem 1.25rem 6rem;
+		padding: 1.5rem 0.5rem;
+		border-top: 1px solid var(--cs-border);
 		text-align: center;
 	}
 
-	.charsheet-mobile__first-run[hidden] {
-		display: none;
+	.charsheet-mobile__first-run h2,
+	.charsheet-mobile__first-run p {
+		display: block;
 	}
 
 	.charsheet-mobile__first-run h2 {
@@ -351,8 +377,17 @@
 
 	.charsheet-mobile__first-run-actions {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		width: 100%;
+		max-width: 30rem;
+		margin: 0 auto;
 		gap: 0.75rem;
+	}
+
+	.charsheet-mobile__first-run-actions [data-mobile-first-run-action="resume"],
+	.charsheet-mobile__first-run-actions small,
+	.charsheet-mobile__first-run-actions .ve-btn-link {
+		grid-column: 1 / -1;
 	}
 
 	.charsheet-mobile__first-run-actions .ve-btn {
@@ -360,10 +395,10 @@
 		font-size: 1rem;
 	}
 
-	body.charsheet-mobile__is-empty #charsheet-tabs,
-	body.charsheet-mobile__is-empty .charsheet-page .tab-content,
-	body.charsheet-mobile__is-empty .charsheet-mobile__fab,
-	body.charsheet-mobile__is-empty .charsheet-mobile__status {
+	body.is-charsheet-mobile.charsheet-mobile__is-empty #charsheet-tabs,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-page .tab-content,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-mobile__fab,
+	body.is-charsheet-mobile.charsheet-mobile__is-empty .charsheet-mobile__status {
 		display: none !important;
 	}
 
@@ -790,7 +825,6 @@
 	}
 
 	.charsheet__header-group--character {
-		flex: 0 0 auto !important;
 		order: 1;
 	}
 

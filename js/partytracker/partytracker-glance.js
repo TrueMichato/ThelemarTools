@@ -74,7 +74,7 @@ const rankRows = (pool, defs, f) => defs.map(([label, key]) => ({key, label, ...
 function combatFacts (live) {
 	const order = [...live].sort(byInitiative);
 	return [
-		{id: "init", kind: "order", label: "Initiative order", note: "Dex + bonus", grow: true, rows: order.map(c => ({c, v: initiativeOf(c)}))},
+		{id: "init", kind: "order", label: "Initiative bonuses", grow: true, rows: order.map(c => ({c, v: initiativeOf(c)}))},
 		{id: "conc", kind: "people", label: "Concentrating", who: live.filter(isConcentrating), empty: "No one"},
 		{id: "ac", kind: "big", label: "Lowest AC", ...extreme(live, c => Number(c.ac) || 0)},
 	];

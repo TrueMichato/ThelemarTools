@@ -25,6 +25,7 @@ import {
 	DEFAULT_SUPPLIES,
 	JourneyEngine,
 	createJourneyState,
+	restoreLegacyHistory,
 } from "./journeytracker-engine.js";
 
 /** DM Screen panel type of the old Journey Tracker (`PANEL_TYP_JOURNEY_TRACKER`). */
@@ -162,8 +163,8 @@ function _ref ({sourcePath, where, tab, slotId, slotLabel, multiSlot, exiled}) {
  * Rolls: in the old "total" roll mode a roll is the final total. In "raw" mode it is the d20 alone,
  * and the old panel added the Party Tracker character's bonus at display time; manual players had
  * no bonus. Pass the Party Tracker roster as `opts.players` (engine player shape) so raw rolls of
- * synced players get their bonus. Without it those rolls keep their d20 but no total, and are listed
- * in `unmapped`.
+ * synced players get their bonus on open steps. Without it, or for a completed step, those rolls
+ * keep their d20 but no total, and are listed in `unmapped`.
  *
  * Risk: the engine derives Risk from the day's rolls. Whatever the old Risk Modifier holds beyond
  * that (DM edits, weather, guard results, older bookkeeping) becomes one labelled ledger entry,
@@ -253,7 +254,7 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	/* --- rolls --- */
 	let rawWithoutBonus = 0;
 	/** Old roll text → engine roll fields. `bonusFn(player)` gives the bonus for raw mode. */
-	const toRoll = (rollText, pid, bonusFn, critOverride = null) => {
+	const toRoll = (rollText, pid, bonusFn, critOverride = null, historical = false) => {
 		const n = asInt(rollText);
 		if (n == null) return null;
 		if (rollMode === "total") {
@@ -263,7 +264,7 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 		const nat = natOf(n);
 		const op = oldPlayer(pid);
 		if (op && !op.fromPartyTracker) return {mode: "typed", d20: n, dice: null, total: n, nat}; // manual players had no bonus
-		const rp = rosterPlayer(pid);
+		const rp = !historical && rosterPlayer(pid);
 		if (rp) return {mode: "typed", d20: n, dice: null, total: n + (bonusFn(rp) || 0), nat};
 		rawWithoutBonus++;
 		return {mode: null, d20: n, dice: null, total: null, nat};
@@ -273,7 +274,7 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	/* --- activity containers --- */
 	const unknownActs = new Set();
 	let damagedBanter = 0;
-	const readSlots = (activities, {onSlot, onBanter}) => {
+	const readSlots = (activities, {onSlot, onBanter, historical = false}) => {
 		for (const [key, val] of Object.entries(asObj(activities))) {
 			if (key.startsWith("_bantering_")) {
 				const pid = key.slice("_bantering_".length);
@@ -284,11 +285,11 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 			if (key.startsWith("_")) continue;
 			const list = (Array.isArray(val) ? val : [val]).filter(sl => isObj(sl) && typeof sl.activity === "string" && sl.activity);
 			if (!list.length) continue;
-			if (!playerIds.has(key)) { prunedOrphans += list.length; continue; }
+			if (!historical && !playerIds.has(key)) { prunedOrphans += list.length; continue; }
 			list.forEach(sl => onSlot(key, sl));
 		}
 	};
-	const toSlot = (def, sl, pid) => {
+	const toSlot = (def, sl, pid, historical = false) => {
 		const out = {
 			activity: def.id,
 			skill: typeof sl.skillChoice === "string" && sl.skillChoice ? sl.skillChoice : null,
@@ -299,49 +300,52 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 			terrain: R.TRACKING_TERRAINS.some(t => t.key === sl.trackTerrain) ? sl.trackTerrain : "common",
 			customName: asStr(sl.customName),
 		};
-		const roll = toRoll(sl.rollResult, pid, actBonus(def, out.skill), sl._critOverride);
+		const roll = toRoll(sl.rollResult, pid, actBonus(def, out.skill), sl._critOverride, historical);
 		if (roll) Object.assign(out, roll);
 		return out;
 	};
 	const toRisk = (c) => {
 		const d12 = asInt(c.riskRoll);
-		const total = asInt(c.riskRollOverride) ?? asInt(c.riskRollTotal) ?? d12;
+		const rolled = asInt(c.riskRollTotal);
+		const rm = asInt(c.rmAtRoll) ?? (rolled != null && d12 != null ? rolled - d12 : null);
+		const total = asInt(c.riskRollOverride) ?? rolled ?? (d12 != null ? d12 + (rm ?? 0) : null);
 		if (total == null) return null;
-		const rm = asInt(c.rmAtRoll) ?? 0;
-		return {d12: d12 ?? total - rm, rm, total, range: R.classifyRiskRange(total, state.area.riskRanges), by: "typed"};
+		const face = d12 ?? (rolled != null && rm != null ? rolled - rm : null);
+		return {d12: face, rm, total, range: R.classifyRiskRange(total, state.area.riskRanges), by: "typed"};
 	};
 
 	/* --- journey segments --- */
 	const oSegs = asArr(asObj(old.journey).segments);
-	const segHasData = [];
-	state.segments.forEach((seg, i) => {
+	const readSegment = (seg, i, historical) => {
 		const o = asObj(oSegs[i]);
 		let data = false;
 		readSlots(o.activities, {
+			historical,
 			onSlot: (pid, sl) => {
 				const def = ACT[sl.activity];
 				if (!def) { unknownActs.add(sl.activity); return; }
-				(seg.slots[pid] ||= []).push(toSlot(def, sl, pid));
+				(seg.slots[pid] ||= []).push(toSlot(def, sl, pid, historical));
 				data = true;
 			},
-			onBanter: (pid) => { if (playerIds.has(pid)) { seg.banter[pid] = true; data = true; } },
+			onBanter: (pid) => { if (historical || playerIds.has(pid)) { seg.banter[pid] = true; data = true; } },
 		});
 		for (const st of asArr(o.stealthSlots)) {
 			if (!isObj(st) || !st.playerId) continue;
 			const pid = `${st.playerId}`;
-			if (!playerIds.has(pid)) { prunedOrphans++; continue; }
-			const roll = toRoll(st.rollResult, pid, (p) => R.getSkillBonusFromData(p, "stealth"));
+			if (!historical && !playerIds.has(pid)) { prunedOrphans++; continue; }
+			const roll = toRoll(st.rollResult, pid, (p) => R.getSkillBonusFromData(p, "stealth"), null, historical);
 			seg.stealth.on = true;
 			data = true;
 			if (roll?.total != null) seg.stealth.rolls[pid] = roll.total;
+			else if (roll?.d20 != null) (seg.stealth.d20s ||= {})[pid] = roll.d20;
 		}
 		seg.risk = toRisk(o);
 		if (seg.risk) {
 			data = true;
 			seg.encounterResolved = !!o.encounterResolved;
 		}
-		segHasData.push(data);
-	});
+		return data;
+	};
 	const extraSegs = oSegs.slice(numSegments).filter(o => isObj(o) && (o.riskRoll != null || Object.keys(asObj(o.activities)).length));
 	if (extraSegs.length) unmap("extraSegments", `${extraSegs.length} segment${extraSegs.length > 1 ? "s" : ""} beyond the area's ${numSegments}`, "Not imported (the old tracker had already hidden them).");
 
@@ -393,23 +397,46 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	}
 
 	/* --- where the day is --- */
-	const lastSeg = segHasData.lastIndexOf(true);
-	const oldRm = asInt(old.riskModifier) ?? 0;
+	// Read backwards: once there is a later step, never fill earlier raw rolls from today's party.
+	let lastSeg = -1;
+	for (let i = state.segments.length - 1; i >= 0; i--) {
+		const data = readSegment(state.segments[i], i, campData || lastSeg !== -1);
+		if (data && lastSeg === -1) lastSeg = i;
+	}
+	let oldRm = asInt(old.riskModifier);
 	if (campData) {
 		state.phase = "camp";
 		camp.status = "active";
-	} else if (lastSeg >= 0 || oldRm !== 0) {
+	} else if (lastSeg >= 0 || oldRm) {
 		state.phase = "journey";
 		state.cursor = Math.max(0, lastSeg);
 	}
 	if (state.phase !== "dawn") {
 		const upTo = state.phase === "camp" ? state.segments.length : state.cursor;
+		const labels = new Map(players.map(p => [p.id, p.name]));
 		state.segments.forEach((seg, i) => {
 			if (i < upTo) {
 				seg.status = "resolved";
 				seg.cond = {pace, weather: toWeather(segWeatherRaw(i))};
+				const oldSeg = asObj(oSegs[i]);
+				const recorded = [];
+				for (const [act, delta] of Object.entries(asObj(oldSeg.activityGroupRm))) {
+					const value = asInt(delta);
+					if (value != null) recorded.push({kind: "roll", label: `${ACT[act]?.label || act} (recorded)`, value});
+				}
+				const stealthRm = asInt(oldSeg.stealthGroupRm);
+				if (stealthRm != null) recorded.push({kind: "roll", label: "Party stealth (recorded)", value: stealthRm});
+				for (const [pid, slots] of Object.entries(asObj(oldSeg.activities))) {
+					for (const sl of Array.isArray(slots) ? slots : [slots]) {
+						const value = asInt(sl?._rmAlwaysApplied);
+						if (value) recorded.push({kind: "always", label: `${labels.get(pid) || pid} · ${ACT[sl.activity]?.label || sl.activity} (always)`, value});
+					}
+				}
+				const stealthIds = asArr(oldSeg.stealthSlots).filter(st => st?.playerId).map(st => `${st.playerId}`);
+				restoreLegacyHistory(state, i, {labels, recorded, stealthIds, stealthRm});
 			} else if (i === upTo) seg.status = "active";
 		});
+		if (upTo) notes.push("Incomplete history: earlier steps keep recorded rolls and Risk, not guesses about the original party or check DCs.");
 		if (state.phase === "journey") state.weather = toWeather(segWeatherRaw(state.cursor));
 	}
 	/* Per-segment weather: the segment about to run takes it as today's weather; later ones get it as planned weather, which the engine applies when each starts. */
@@ -467,12 +494,13 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 
 	/* --- Risk: carry the old Risk Modifier over exactly --- */
 	const enginePlayers = players.map(p => ({id: p.id, name: p.name, short: p.name, journeyActions: 2, ...(rosterPlayer(p.id) || {})}));
-	reconcileImportedRisk(state, oldRm, enginePlayers);
+	if (oldRm == null) oldRm = new JourneyEngine({state, players: enginePlayers}).rmNow();
+	else reconcileImportedRisk(state, oldRm, enginePlayers);
 
 	/* --- notes for everything not carried over --- */
 	for (const key of missingCustom) unmap("customWeatherType", `Weather “${key}”`, "Shown as Clear; its custom weather type was no longer in the save.");
 	if (unknownActs.size) unmap("unknownActivity", `Unknown activities: ${[...unknownActs].join(", ")}`, "Not imported.");
-	if (rawWithoutBonus) unmap("rawRollWithoutBonus", `${rawWithoutBonus} raw d20 roll${rawWithoutBonus > 1 ? "s" : ""} for Party Tracker heroes`, "Kept as the d20 only; enter the total again (the hero's bonus was not available).");
+	if (rawWithoutBonus) unmap("rawRollWithoutBonus", `${rawWithoutBonus} raw d20 roll${rawWithoutBonus > 1 ? "s" : ""} without a recorded bonus`, "Kept as the d20 only; today's bonuses are not used for earlier steps.");
 	if (damagedBanter) unmap("banterFlag", "Some Banter ticks", "Not imported; an old save bug made them unreadable. Tick Banter again where needed.");
 	if (prunedOrphans) notes.push(`Dropped ${prunedOrphans} assignment${prunedOrphans > 1 ? "s" : ""} for heroes no longer in the party.`);
 	if (rollMode === "raw" && !roster.length && players.some(p => p.fromPartyTracker)) notes.push("Rolls were entered as raw d20s; Party Tracker heroes need their totals re-entered.");
@@ -533,7 +561,7 @@ function _migrateCustomWeather (types, notes) {
 	}
 	if (out.length) notes.push(`Custom weather kept: ${out.map(w => w.def.label).join(", ")}.`);
 	if (clamped.length) notes.push(`Weather modifiers were capped to the new limits (DC ±10, Risk ±5) for ${clamped.join(", ")}.`);
-	if (withRisk) notes.push("The new tracker shows a weather's Risk change but does not add it on its own; add it to the Risk ledger when it applies.");
+	if (withRisk) notes.push("Imported custom weather modifiers are suggestions. Add them under Adjust Risk if needed. Travel, fire and water effects already listed in the Risk ledger count automatically.");
 	return out;
 }
 
@@ -591,7 +619,7 @@ export function reconcileImportedRisk (state, riskModifier, players) {
 
 /* ---------- Players ---------- */
 
-const PID_KEYED = (s) => [...asArr(s.segments).flatMap(seg => [seg.slots, seg.banter, seg.stealth?.rolls]), s.camp?.slots, s.camp?.guardRolls].filter(isObj);
+const PID_KEYED = (s) => [...asArr(s.segments).flatMap(seg => [seg.slots, seg.banter, seg.stealth?.rolls, seg.stealth?.d20s]), s.camp?.slots, s.camp?.guardRolls].filter(isObj);
 
 /**
  * Bring an imported journey's heroes into the page's manual party (used when no Party Tracker party is
@@ -622,6 +650,9 @@ export function adoptManualPlayers (state, oldPlayers, manualParty, {isDefault =
 		added.push(name);
 	}
 	if (rename.size) {
+		for (const seg of asArr(s.segments)) {
+			for (const p of seg.history?.participants || []) p.id = rename.get(p.id) || p.id;
+		}
 		for (const obj of PID_KEYED(s)) {
 			for (const [from, to] of rename) {
 				if (!(from in obj)) continue;

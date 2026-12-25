@@ -73,6 +73,7 @@ import {applyCockpitMinionGroupToDraft, getCockpitMinionGroupPreview, getCockpit
 import {installCockpitPrepFeatures} from "./features/prep.js";
 import {installCockpitFlowFeatures} from "./features/flow.js";
 import {installCockpitStageAffordances} from "./features/stage-affordances.js";
+import {getCockpitHandoff} from "./handoff-model.js";
 import {withCockpitRevived} from "./stage-model.js";
 import {installCockpitTopbarFeatures} from "./features/topbar.js";
 import {
@@ -961,7 +962,7 @@ export class EncounterCockpit {
 			...this._ext.menuItems.map(it => item(it.keys ? [it.label, kbd(getCockpitKeyLabels(it.keys, {isMac: this._isMac}))] : it.label, () => it.onclick(), {disabled: !!it.disabled?.(ctx), title: it.title || null, act: it.id})),
 			this._ext.menuItems.length ? h("div.ewc-menu__sep", {role: "separator"}) : null,
 			item("Choose saved list…", () => this._pChooseList(), {disabled: !this._isCatalogReady, act: "choose"}),
-			item("Send to DM Screen", () => this._pSendToDmScreen(), {disabled: !ctx.state.instances.length, title: "Queue the selection (or everyone still fighting) for the DM Screen initiative tracker", act: "dmscreen"}),
+			item(h("span", null, "Send to DM Screen", h("span.ewc-menu__detail", null, getCockpitHandoff(ctx).description)), () => this._pSendToDmScreen(), {disabled: !ctx.state.instances.length, act: "dmscreen"}),
 			h("a.ewc-menu__item", {role: "menuitem", href: "encounterworkspace.html?ew=1"}, "Open the classic workspace"),
 			item("Show the how-to hint", () => this._runHooks("showHint"), {act: "hint"}),
 			item(["Keyboard shortcuts", kbd(getCockpitKeyLabels(["Shift", "?"], {isMac: this._isMac}))], () => this._openHelp(), {act: "shortcuts"}),
@@ -1734,7 +1735,7 @@ export class EncounterCockpit {
 
 	async _pSendToDmScreen () {
 		const state = this._engine.getState();
-		const ids = this._ui.selectedIds.length ? this._ui.selectedIds : state.instances.filter(it => !it.defeated).map(it => it.id);
+		const {ids} = getCockpitHandoff({state, ui: this._ui});
 		try {
 			const snapshot = getEncounterHandoffSnapshot({state: {...state, selectedIds: ids}});
 			const result = await this._handoffStore.pQueue({
@@ -1747,7 +1748,7 @@ export class EncounterCockpit {
 				}),
 			});
 			if (!result?.ok) return this.toast("Kept the encounter that was already queued.");
-			this.toast(`Queued ${getCockpitPlural(snapshot.entries.length, "creature")} for the DM Screen. Open it and confirm Import on the initiative tracker.`, {
+			this.toast(`Queued an initiative snapshot of ${getCockpitPlural(snapshot.entries.length, "combatant")}. Choose “Import here” in the DM Screen’s Initiative Tracker. Later edits stay separate.`, {
 				action: {label: "Open DM Screen", onclick: () => { window.location.href = "dmscreen.html"; }},
 			});
 		} catch (e) {

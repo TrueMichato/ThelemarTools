@@ -1,3 +1,5 @@
+import {PANEL_TYP_BLANK, PANEL_TYP_EMPTY} from "./dmscreen-consts.js";
+
 const _BASE_MIGRATION_VERSION = 0;
 
 /**
@@ -57,6 +59,15 @@ export class DmScreenMigrator {
 				const isMigrate = migrator.mutMigrate(save);
 				isAnyMigrate ||= isMigrate;
 			});
+
+		// Older boards and panels discard t:0 before inspecting the tabs. Repair the
+		// redundant outer marker before either side can mistake a tabbed panel for a gap.
+		const slot = save.sls?.[save.sla ?? "1"];
+		for (const panel of [...(slot?.ps || []), ...(slot?.ex || [])]) {
+			if (panel?.t !== PANEL_TYP_EMPTY || !panel.a?.length) continue;
+			panel.t = panel.a[panel.b]?.t ?? PANEL_TYP_BLANK;
+			isAnyMigrate = true;
+		}
 
 		return isAnyMigrate;
 	}

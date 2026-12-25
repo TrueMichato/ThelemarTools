@@ -14,7 +14,7 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 ### Party Tracker Key Facts
 
 - **Engine** (`partytracker-engine.js`, `PartyTrackerEngine`) is pure — every rule (skills, passives, carry/load, jump, speed, exhaustion, d20 odds, TGTT crits, group-check DP) lives there. Ability checks and saves are never clamped to 5–95%.
-- **Store** (`partytracker-store.js`, `PartyTrackerStore`) is the single writer: StorageUtil `PARTY_TRACKER_STORAGE` (serializer's compressed keys), undo stack, change events, roster publish debounced 250 ms (empty party clears the roster), first-run read-only migration from the DM Screen save.
+- **Store** (`PartyTrackerStore`): one editor under a Web Lock. Compare and verify the full revisioned `PARTY_TRACKER_STORAGE` record before sharing its projection (250 ms debounce; saved empty clears the roster). Only the editor may import a missing party from the DM Screen; never change the board.
 - **Roster readers**: DM Screen panel, `DmScreenUtil.getPartyTrackerCharacters` (Initiative Tracker), Encounter Workspace, Journey Tracker (via `PartyRosterStore`). Keep character ids and `characterSheetId` stable — the Encounter Workspace links members by them.
 - **Views** re-render with `morphHtml` keyed by `data-fk` (focus and caret survive); new areas plug in via `registerArea`; one capture-phase keydown map in `js/partytracker.js`.
 - **Styling**: `--pt-f-*` px type scale (site root is 10px); seven shared themes via `data-pt-theme` on `#pt-root`, default Lamp-lit; character names use the UI font.
@@ -25,9 +25,9 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 
 - Engine (`journeytracker-engine.js`) is pure (no DOM; storage/rng/dice injected); rules (`journeytracker-rules.js`) are dependency-free — no `CryptUtil` or other site globals.
 - UI: `h()` hyperscript + `data-fk` focus keys + manual `schedule()` re-render. One **Next** button (N) drives Dawn → segments (+ rest stops) → Camp → night watches → Day's end; Undo (Z).
-- Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather Risk is **suggestion only**.
-- Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`); localStorage `jt-theme`, `jt-help-seen`.
-- Party: reads `partyRoster.v1` + `BroadcastChannel("party-roster")` only in `journeytracker-party.js`; the writer is `partytracker.html` (`PartyTrackerStore`). No roster → manual party.
+- Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather `rmMod` is advisory; travel, failed-fire and hydration triggers are automatic ledger entries.
+- Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`, `.displayNames`); localStorage `jt-theme`, `jt-help-seen`.
+- Party: only `journeytracker-party.js` reads `partyRoster.v1` through `PartyRosterStore`. Dawn can fall back to manual heroes; later substitutions require confirmation. Display names follow the selected source and ID. `setPlayers()` notifies without saving. Finished steps use their recorded `history`, not the live party or DC; correct via `reopen(i)` → preview → `confirm(reason)`.
 - Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`, `partytracker-journey.spec.ts` (cross-tab roster sync).
 
 ### Module Map
@@ -37,6 +37,7 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 | `js/partytracker.js` | — | Party Tracker page entry: theme, store, shell, views, `AREAS`/`registerArea`, keyboard map |
 | `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine` | Pure maths (no DOM) |
 | `js/partytracker/partytracker-store.js` | `PartyTrackerStore` | Single writer: persistence, undo, events, roster publish, migration |
+| `js/partytracker/partytracker-control.js` | `createPartyControl` | Editor grant, viewer reload, handoff and recovery |
 | `js/partytracker/partytracker-roster.js` | `PartyRosterStore` | `partyRoster.v1` contract (get / subscribe / publish) |
 | `js/partytracker/partytracker-migrate.js` | `findLegacyParties` | Read-only DM Screen save walker |
 | `js/partytracker/partytracker-view-*.js` + helpers | — | Table, check bar, glance, drawer, import, settings, pop-ups (see reference) |
@@ -67,8 +68,8 @@ Read the reference that matches your task:
 | Task | Reference |
 |------|-----------|
 | Understanding module roles, data flow, state shapes | [Architecture](./references/architecture.md) |
-| Party Tracker page: data model, engine maths, store, roster contract, serialization, DM Screen panel | [Party Tracker](./references/party-tracker.md) |
-| Journey Tracker page: modules, storage, day flow, Risk, jobs, party roster, tests | [Journey Tracker](./references/journey-tracker.md) |
+| Party Tracker: editing control, storage, roster contract, compact checks, serialization, DM Screen panel | [Party Tracker](./references/party-tracker.md) |
+| Journey Tracker: storage, day flow, frozen history, corrections, Risk, jobs, party roster, tests | [Journey Tracker](./references/journey-tracker.md) |
 
 Also consult the project docs in `docs/partytracker/` (Party Tracker page), `docs/dmscreen/` (DM Screen panels) and `docs/journeytracker/` (Journey Tracker page) for narrative explanations.
 
@@ -88,7 +89,8 @@ Work falls into:
 ### 2. Understand the Save Path
 
 ```
-partytracker.html → PartyTrackerStore → PartyRosterStore.publish → partyRoster.v1
+partytracker.html editor → PartyTrackerStore → verified save → PartyRosterStore.publishEnvelope / clear
+  → partyRoster.v1
   → DM Screen PartyTracker panel (subscribe) → re-render + fireBoardEvent("partyTrackerUpdate", {roster})
 ```
 

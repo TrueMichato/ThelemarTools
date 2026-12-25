@@ -171,6 +171,7 @@
 	gap: var(--cs-space-sm, 8px);
 	min-width: 0;
 	flex-shrink: 1;
+	overflow-wrap: anywhere;
 }
 
 .pm-status__portrait {
@@ -200,16 +201,11 @@
 	font-size: var(--cs-text-lg, 1.125rem);
 	font-weight: 600;
 	color: var(--cs-text-primary, #f1f5f9);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	max-width: 200px;
 }
 
 .pm-status__class-level {
 	font-size: var(--cs-text-sm, 0.875rem);
 	color: var(--cs-text-secondary, #94a3b8);
-	white-space: nowrap;
 }
 
 /* Vital stats */
@@ -275,7 +271,10 @@
 
 .pm-status__hp-bar {
 	flex: 1;
-	height: 22px;
+	display: grid;
+	place-items: center;
+	min-width: max-content;
+	min-height: 22px;
 	background: rgba(0, 0, 0, 0.3);
 	border-radius: var(--cs-radius-full, 9999px);
 	position: relative;
@@ -314,10 +313,9 @@
 }
 
 .pm-status__hp-text {
-	position: absolute;
-	top: 50%;
-	left: 50%;
-	transform: translate(-50%, -50%);
+	/* Keep the total in flow so temporary HP and larger text size the bar. */
+	position: relative;
+	padding-inline: var(--cs-space-xs, 4px);
 	font-size: var(--cs-text-xs, 0.75rem);
 	font-weight: 700;
 	color: white;
@@ -1652,6 +1650,11 @@
    Responsive — Tablet
    ======================================================================== */
 @media (max-width: 1024px) {
+	/* Wrapping the chips alone leaves the HP controls squeezed beside the name. */
+	.pm-status__vitals {
+		flex-basis: 100%;
+	}
+
 	.pm-main {
 		flex-direction: column;
 		align-items: stretch;
@@ -1682,13 +1685,7 @@
 	}
 
 	.pm-status__name {
-		max-width: 120px;
 		font-size: var(--cs-text-base, 1rem);
-	}
-
-	/* Let the class/subclass line wrap instead of truncating to "Rog…". */
-	.pm-status__class-level {
-		white-space: normal;
 	}
 
 	/* Tools fold and wrap; never force a sideways scroll of the status bar. */
@@ -1698,7 +1695,8 @@
 	}
 
 	.pm-status__hp {
-		min-width: 140px;
+		/* Reserve room for temp HP before sharing the line with a chip. */
+		flex: 1 1 14rem;
 	}
 
 	/* Vitals wrap to multiple rows on mobile; align left so wrapped chips
@@ -2645,6 +2643,12 @@
 	justify-content: center;
 }
 
+/* The HP preview (damage/heal) and temp HP note follow the amount row.
+   Their Apply buttons must clear the fixed mobile status strip in landscape. */
+body.is-charsheet-mobile .pm-modal-overlay:has(.pm-modal__preview, .pm-modal__row + .pm-modal__subtitle) {
+	z-index: var(--cs-z-toast, 1060);
+}
+
 .pm-modal {
 	background: var(--cs-bg-surface, #1e293b);
 	border-radius: 12px;
@@ -2968,6 +2972,10 @@
    Tablet & Touch Optimization
    ======================================================================== */
 @media (max-width: 1024px) and (pointer: coarse) {
+	.pm-status__hp-btn {
+		min-width: 44px;
+	}
+
 	/* Ensure minimum touch target sizes */
 	.pm-ability,
 	.pm-save,

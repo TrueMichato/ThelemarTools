@@ -1,4 +1,6 @@
 import {PANEL_TYP_EMPTY} from "./dmscreen/dmscreen-consts.js";
+import {JOURNEY_TRACKER_PAGE} from "./dmscreen/dmscreen-journeytracker-signpost.js";
+import {PARTY_TRACKER_PAGE} from "./dmscreen/partytracker/dmscreen-partytracker-view.js";
 import {DmMapper} from "./dmscreen/panels/dmscreen-panelapp-mapper.js";
 import {TimerTrackerMoonSpriteLoader} from "./dmscreen/panels/dmscreen-panelapp-timetracker.js";
 import {
@@ -29,10 +31,14 @@ import {DmScreenElementCache} from "./dmscreen/dmscreen-elementcache.js";
 import {Panel} from "./dmscreen/dmscreen-panel.js";
 import {adventureLoader, bookLoader} from "./dmscreen/dmscreen-corpusloader.js";
 
+// The published Panel may still be cached when the entry script refreshes.
+const hasSavedContent = saved => saved.t !== PANEL_TYP_EMPTY || !!saved.a?.length;
+
 class Board {
 	constructor () {
 		this.panels = {};
 		this.exiledPanels = [];
+		this._eleBoardStart = null;
 		this.eleScreen = veEs(`.dm-screen`);
 		this.width = this.getInitialWidth();
 		this.height = this.getInitialHeight();
@@ -54,18 +60,21 @@ class Board {
 		this.availAdventures = {};
 		this.availBooks = {};
 
+		this._isInitialised = false;
+		this._isRestoring = false;
+		this._isSaveOnInit = false;
 		this._pSaveStatePending = Promise.resolve();
 		this._pDoSaveStateDebounced = MiscUtil.debounce(() => this._pQueueSaveState(), VeCt.DUR_DEBOUNCE_SAVE);
 	}
 
 	getInitialWidth () {
 		const scW = this.eleScreen.vee.outerWidth();
-		return Math.floor(scW / 360);
+		return Math.max(1, Math.floor(scW / 360));
 	}
 
 	getInitialHeight () {
 		const scH = this.eleScreen.vee.outerHeight();
-		return Math.floor(scH / 280);
+		return Math.max(1, Math.floor(scH / 280));
 	}
 
 	getNextId () {
@@ -198,9 +207,7 @@ class Board {
 		]);
 		if (this.hasSavedStateUrl()) {
 			await this.pDoLoadUrlState();
-		} else if (await this.pHasSavedState()) {
-			await this.pDoLoadState();
-		}
+		} else if (!await this.pDoLoadState()) return;
 		this.doCheckFillSpaces({isSkipSave: true});
 		this.initGlobalHandlers();
 
@@ -222,9 +229,9 @@ class Board {
 
 		this._cacheElements.init();
 
-		this.doHideLoading();
-
 		await this._pLoadTempData();
+		this._renderBoardStart();
+		this.doHideLoading();
 
 		veE(document.body)
 			.vee.onn("keydown", evt => {
@@ -253,7 +260,42 @@ class Board {
 				}
 			});
 
+		this._isInitialised = true;
+		if (this._isSaveOnInit) this.doSaveStateDebounced();
 		window.dispatchEvent(new Event("toolsLoaded"));
+	}
+
+	_renderBoardStart () {
+		if (this.isLocked || this.exiledPanels.length || Object.values(this.panels).some(p => !p.getEmpty() || p.isTabs)) return;
+
+		const panel = this.getPanel(0, 0);
+		if (!panel.focusAddButton) return; // Older panels only support the original add controls.
+		const btnCombat = veT`<button type="button" class="ve-btn ve-btn-primary" aria-description="Add the Initiative Tracker here">Run combat</button>`
+			.vee.onn("click", async () => {
+				await new PanelContentManager_InitiativeTracker({board: this, panel}).pDoPopulate();
+				panel.focusAddButton();
+			});
+		const btnBlank = veT`<button type="button" class="ve-btn ve-btn-default" aria-description="Keep the empty grid and choose your own panels">Blank</button>`
+			.vee.onn("click", () => {
+				this.doDismissBoardStart();
+				panel.focusAddButton();
+			});
+
+		this._eleBoardStart = veT`<div class="dms__start ve-text-center" role="group" aria-labelledby="dm-start-title">
+			<h3 id="dm-start-title" class="ve-m-0">Start your board</h3>
+			<div class="ve-mt-1 ve-mb-2">Start with the Initiative Tracker or use + to choose a panel.</div>
+			<div class="dms__start-row">${btnCombat}${btnBlank}</div>
+			<div class="dms__start-row">
+				<a href="${PARTY_TRACKER_PAGE}" target="_blank" rel="noopener noreferrer" aria-description="Open Party Tracker in a new tab">Track the party <span class="glyphicon glyphicon-new-window" aria-hidden="true"></span></a>
+				<a href="${JOURNEY_TRACKER_PAGE}" target="_blank" rel="noopener noreferrer" aria-description="Open Journey Tracker in a new tab">Plan travel <span class="glyphicon glyphicon-new-window" aria-hidden="true"></span></a>
+			</div>
+		</div>`;
+		panel.btnAdd.prepend(this._eleBoardStart);
+	}
+
+	doDismissBoardStart () {
+		this._eleBoardStart?.remove();
+		this._eleBoardStart = null;
 	}
 
 	initGlobalHandlers () {
@@ -595,10 +637,6 @@ class Board {
 		window.location.hash = "";
 	}
 
-	async pHasSavedState () {
-		return !!await StorageUtil.pGet(VeCt.STORAGE_DMSCREEN);
-	}
-
 	_getSaveSlotState () {
 		return {
 			// n -- name
@@ -644,15 +682,25 @@ class Board {
 	}
 
 	doSaveStateDebounced () {
+		if (this._isRestoring) return;
+		if (!this._isInitialised) {
+			this._isSaveOnInit = true;
+			return;
+		}
 		this._pDoSaveStateDebounced();
 	}
 
 	_pQueueSaveState () {
-		const write = () => StorageUtil.pSet(VeCt.STORAGE_DMSCREEN, this.getSaveableState());
+		const write = () => {
+			// A previous save may have held this callback in the queue across a reset.
+			if (!this._isInitialised || this._isRestoring) return;
+			return StorageUtil.pSet(VeCt.STORAGE_DMSCREEN, this.getSaveableState());
+		};
 		return this._pSaveStatePending = this._pSaveStatePending.then(write, write);
 	}
 
 	async pDoSaveStateNow () {
+		if (!this._isInitialised || this._isRestoring) throw new Error("DM Screen cannot save before a successful restore. Reload before attempting another import.");
 		this._pDoSaveStateDebounced.cancel();
 		await this._pQueueSaveState();
 		const expected = this.getSaveableState();
@@ -722,37 +770,23 @@ class Board {
 	 * Stretch width/height to meet the largest value required amongst panels
 	 */
 	_pDoLoadStateFrom_getStretchedWidthHeight ({state, isCombined}) {
-		if (!isCombined) {
-			return {
-				width: state.w,
-				height: state.h,
-			};
-		}
+		if (!isCombined && state.w >= 1 && state.h >= 1) return {width: state.w, height: state.h};
 
-		const getValsDimension = prop => {
-			return Object.values(state.sls)
-				.flatMap(slotState => {
-					return (slotState.ps || [])
-						.filter(p => p[prop] != null)
-						.map(p => p[prop] + 1)
-						.filter(v => v != null);
-				});
+		// Dimensions are shared across slots. Recover a missing axis without clipping saved content.
+		const panels = Object.values(state.sls || {})
+			.flatMap(slot => slot.ps || [])
+			.filter(p => p && (isCombined || hasSavedContent(p)));
+		const getDimension = (size, pos, getInitial) => {
+			if (!isCombined && state[size] >= 1) return state[size];
+			const ends = panels
+				.filter(p => p[pos] != null)
+				.map(p => p[pos] + (isCombined ? 1 : p[size] ?? 1));
+			return Math.max(1, state[size] ?? getInitial(), ...ends);
 		};
 
-		const valsWidth = [
-			state.w,
-			...getValsDimension("x"),
-		]
-			.filter(v => v != null);
-		const valsHeight = [
-			state.h,
-			...getValsDimension("y"),
-		]
-			.filter(v => v != null);
-
 		return {
-			width: valsWidth.length ? Math.max(...valsWidth) : null,
-			height: valsHeight.length ? Math.max(...valsHeight) : null,
+			width: getDimension("w", "x", () => this.getInitialWidth()),
+			height: getDimension("h", "y", () => this.getInitialHeight()),
 		};
 	}
 
@@ -760,6 +794,22 @@ class Board {
 		const {state, isCombined} = await this._pDoLoadStateFrom_pGetLoadableState({save, isOptionallyPromptCombine, isCombine});
 		if (state == null) return;
 
+		if (this._isRestoring) throw new Error("DM Screen restore has not completed. Reload before trying again.");
+		this._isRestoring = true;
+		this._pDoSaveStateDebounced.cancel();
+		try {
+			await this._pDoLoadStateFrom_pRestore({state, isCombined});
+		} catch (e) {
+			if (this._isInitialised) JqueryUtil.doToast({type: "danger", content: "DM Screen restore failed. Saving is paused. Reload to recover your saved board."});
+			throw e;
+		}
+
+		// Only a complete restore can commit the changes made by reset, panels and the sidebar.
+		this._isRestoring = false;
+		this.doSaveStateDebounced();
+	}
+
+	async _pDoLoadStateFrom_pRestore ({state, isCombined}) {
 		const {width, height} = this._pDoLoadStateFrom_getStretchedWidthHeight({state, isCombined});
 		const idSaveSlotActiveNxt = state.sla ?? "1";
 		const isPreserveEmbedsOnSaveSlotChange = this._compSettings.getIsPreserveEmbedsOnSaveSlotChange()
@@ -783,7 +833,7 @@ class Board {
 		this._idSaveSlotActive = idSaveSlotActiveNxt;
 		this._saveSlotStates = state.sls ?? {[this._idSaveSlotActive]: {}};
 
-		const saveSlotStateActive = state.sls?.[state.sla] || {};
+		const saveSlotStateActive = this._saveSlotStates[this._idSaveSlotActive] || {};
 
 		// re-exile
 		const toReExile = (saveSlotStateActive.ex || [])
@@ -803,7 +853,7 @@ class Board {
 		const toReload = (saveSlotStateActive.ps || [])
 			.filter(Boolean)
 			// Drop empty panels
-			.filter(saved => saved.t !== PANEL_TYP_EMPTY)
+			.filter(hasSavedContent)
 			// Drop panels which would be outside the visible area
 			.filter(saved => (saved.x < this.width) && (saved.y < this.height));
 		for (const saved of toReload) {
@@ -834,30 +884,23 @@ class Board {
 	/* -------------------------------------------- */
 
 	async pDoLoadState () {
-		let toLoad;
-		try {
-			toLoad = await StorageUtil.pGet(VeCt.STORAGE_DMSCREEN);
-		} catch (e) {
-			JqueryUtil.doToast({
-				content: `Error when loading DM screen! Purged saved data. ${VeCt.STR_SEE_CONSOLE}`,
-				type: "danger",
-			});
-			await StorageUtil.pRemove(VeCt.STORAGE_DMSCREEN);
-			setTimeout(() => { throw e; });
-			return;
-		}
+		const toLoad = await StorageUtil.pGet(VeCt.STORAGE_DMSCREEN);
+		if (toLoad == null) return true;
 
 		try {
-			await this.pDoLoadStateFrom(toLoad);
+			// Migrations mutate their input. Keep the original available for Download Save.
+			await this.pDoLoadStateFrom(MiscUtil.copyFast(toLoad));
+			return true;
 		} catch (e) {
-			await this._pDoLoadState_pHandleError({toLoad, e});
+			this._doLoadState_handleError({toLoad, e});
+			return false;
 		}
 	}
 
-	async _pDoLoadState_pHandleError ({toLoad, e}) {
+	_doLoadState_handleError ({toLoad, e}) {
 		setTimeout(() => { throw e; });
 
-		const {eleModalInner, doClose, pGetResolved} = UiUtil.getShowModal({
+		const {eleModalInner} = UiUtil.getShowModal({
 			isMinHeight0: true,
 			isHeaderBorder: true,
 			title: "Failed to Load",
@@ -874,7 +917,8 @@ class Board {
 		const handleClickPurge = async () => {
 			if (!await InputUiUtil.pGetUserBoolean({title: "Purge", htmlDescription: "Are you sure?", textYes: "Yes", textNo: "Cancel"})) return;
 			await StorageUtil.pRemove(VeCt.STORAGE_DMSCREEN);
-			doClose(true);
+			// Discard even partially constructed panels and their async callbacks.
+			window.location.reload();
 		};
 
 		const btnPurge = veT`<button class="ve-btn ve-btn-sm ve-btn-danger">Purge and Continue</button>`
@@ -892,7 +936,7 @@ class Board {
 				</div>
 
 				<div class="ve-mb-2">
-					Please ${txtDownload}, then ${txtPurge} if you wish to continue.
+					Saving has stopped. You can ${txtDownload} or reload to try again. Only ${txtPurge} if you want to start over.
 				</div>
 
 				<div class="ve-mb-4">
@@ -905,8 +949,6 @@ class Board {
 				</div>
 			</div>
 		`;
-
-		return pGetResolved();
 	}
 
 	/* -------------------------------------------- */
@@ -930,6 +972,7 @@ class Board {
 	 * @param {?number} height
 	 */
 	doReset ({isRetainWidthHeight = false, width = null, height = null} = {}) {
+		this.doDismissBoardStart();
 		this.exiledPanels.forEach(p => p.destroy());
 		this.exiledPanels = [];
 		this.sideMenu.doUpdateHistory();
@@ -1112,6 +1155,7 @@ class AddMenu {
 		tab.eleHead.vee.attr(`active`, true);
 
 		if (tab.pDoTransitionActive) await tab.pDoTransitionActive();
+		else tab.eleHead.focus();
 	}
 
 	hasActiveTab () {
@@ -1152,20 +1196,33 @@ class AddMenu {
 		if (this._doClose) this._doClose();
 	}
 
-	doOpen () {
-		const {eleModalInner, doClose} = UiUtil.getShowModal({
+	doOpen ({isNewTabBar} = {}) {
+		const {eleModal, eleModalInner, doClose} = UiUtil.getShowModal({
 			cbClose: () => {
 				this._eleMenuInner.vee.detach();
 
 				// undo entering "tabbed mode" if we close without adding a tab
-				if (this.pnl.isTabs && this.pnl.tabDatas.filter(it => !it.isDeleted).length === 1) {
-					this.pnl.setIsTabs(false);
+				const panel = this.pnl;
+				if ((isNewTabBar ?? panel.isTabs) && panel.tabDatas.filter(it => !it.isDeleted).length === 1) {
+					panel.setIsTabs(false);
 				}
+				panel.focusAddButton?.();
 			},
 			zIndex: VeCt.Z_INDEX_BENEATH_HOVER,
 		});
 		this._doClose = doClose;
+		// The published panel calls setPanel immediately after doOpen rather than before it.
+		queueMicrotask(() => eleModal.vee.attr("aria-label", this.pnl.isTabs ? "Add tab" : "Add panel"));
+		eleModal.vee.addClass("dms__add-modal")
+			.vee.attr("role", "dialog")
+			.vee.onn("keydown", evt => {
+				if (evt.key !== "Escape" || evt.isComposing || evt.defaultPrevented) return;
+				evt.preventDefault();
+				evt.stopPropagation();
+				doClose(false);
+			});
 		eleModalInner.vee.appends(this._eleMenuInner);
+		if (this.activeTab && !this.activeTab.pDoTransitionActive) this.activeTab.eleHead.focus();
 	}
 }
 

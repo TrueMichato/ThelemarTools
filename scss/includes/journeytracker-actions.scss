@@ -1,7 +1,18 @@
 // Journey Tracker — extra actions (board popover, Setup rows, Day's end "Who did what") and the Next-bar height fixes.
 // Loaded last: it refines the bar rules in -spotlight / -refine / -setup.
+@use "../vars/vars";
 
 @layer vetools {
+	// At the site's mobile breakpoint the window scrolls, not the auto-height wrapper.
+	// Leaving overflow:auto here would pin both sticky rows to a box that never scrolls.
+	@media screen and (width <= #{vars.$width-screen-md}) {
+		.viewport-wrapper:has(> #jt-root) {
+			// Let the existing left/right insets fit the scrollport; 100vw includes classic scrollbars.
+			width: auto;
+			overflow: visible;
+		}
+	}
+
 	// ---- Next bar: one line of notice, never wider than the screen ----
 	// The confirmation notice used to wrap to three lines and the beat meta to two, so the sticky bar grew to ~190px
 	// at 1280×720 and covered the board; at 390px the button row ran ~180px off the right edge.
@@ -47,22 +58,286 @@
 		}
 	}
 
-	@media (width <= 519px) {
-		#jt-root .next__txt {
-			flex-basis: 100%;
+	#jt-root .top__tip {
+		flex-basis: 100%;
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .assigning {
+		position: sticky;
+		top: calc(var(--jt-flow-h) + var(--jt-s-3));
+		z-index: calc(var(--jt-z-sticky) - 1);
+		display: flex;
+		align-items: center;
+		gap: var(--jt-s-2);
+		padding: var(--jt-s-1) var(--jt-s-2);
+		border: 1px solid var(--jt-accent);
+		border-radius: var(--jt-r-md);
+		background: var(--jt-bg-surface);
+		color: var(--jt-accent-text);
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .assigning__keys {
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-m);
+	}
+
+	#jt-root .assigning button {
+		margin-left: auto;
+		flex: none;
+	}
+
+	#jt-root .token__main[aria-pressed="true"] .token__name::before {
+		content: "✓ ";
+		font-family: var(--jt-font-ui);
+	}
+
+	#jt-root :where(.layout, #jt-itinerary, .flow__context, .spot, .layout [data-fk], #jt-itinerary [data-fk], .flow__context [data-fk]) {
+		scroll-margin-top: calc(var(--jt-flow-h) + var(--jt-s-4));
+	}
+
+	#jt-root .stations-wrap :is(.jobs, .avail) [data-fk] {
+		scroll-margin-top: calc(var(--jt-flow-h) + var(--jt-assign-h) + var(--jt-s-5));
+	}
+
+	// Keep the primary action in view; the itinerary and guidance scroll with the board.
+	@media (width <= 899px) {
+		#jt-root #jt-app {
+			padding-inline: var(--jt-s-2);
+			overflow-wrap: anywhere;
 		}
 
-		#jt-root .next__btns {
+		#jt-root .top {
+			gap: var(--jt-s-1) var(--jt-s-3);
+			padding-bottom: var(--jt-s-2);
+		}
+
+		#jt-root .top__id {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: 0 var(--jt-s-3);
+		}
+
+		#jt-root .top__title {
+			min-width: 0;
+			font-size: var(--jt-f-xl);
+		}
+
+		#jt-root .top__tools {
+			gap: 0;
+		}
+
+		#jt-root :is(.top, .flow, .board, .dawn, #jt-itinerary, .riskcol, .popover, .drawer__head) :is(.btn, .chip) {
+			max-width: 100%;
+			white-space: normal;
+			line-height: 1.25;
+		}
+
+		#jt-root :is(.btn, .segctl__btn, .token__main, .token__banter, .oc__btn, .select, .input, .pop__pick, .top__journey, .linkish, .rail__add, .rpill) {
+			min-height: 44px;
+		}
+
+		#jt-root :is(.btn--icon, .token__banter, .oc__btn, .rail__add) {
+			min-width: 44px;
+		}
+
+		#jt-root :is(.select, .input) {
+			min-width: 0;
+			max-width: 100%;
+			font-size: var(--jt-f-base);
+		}
+
+		#jt-root :is(.top__tools .btn, .segctl__btn, .next__btn) {
+			padding-inline: var(--jt-s-2);
+		}
+
+		#jt-root :is(.top, .flow, .assigning) .kbd,
+		#jt-root .assigning__keys,
+		#jt-root .beats__li::before {
+			display: none;
+		}
+
+		#jt-root .flow {
+			display: grid;
+			grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+			padding: var(--jt-s-1);
+			gap: var(--jt-s-1);
+			margin-bottom: var(--jt-s-1);
+			border-radius: var(--jt-r-md);
+		}
+
+		#jt-root .flow__step {
+			display: grid;
+			min-height: 44px;
+			padding: var(--jt-s-1);
+			line-height: 1.25;
+			text-align: left;
+			background: none;
+			border: 0;
+			font-size: var(--jt-f-m);
+			cursor: pointer;
+		}
+
+		#jt-root .flow__step span {
+			color: var(--jt-accent-text);
+			font-size: var(--jt-f-sm);
+		}
+
+		#jt-root .flow__context {
+			padding: var(--jt-s-1) var(--jt-s-2) var(--jt-s-2);
+		}
+
+		#jt-root .flow__context .linkish {
+			justify-self: start;
+		}
+
+		#jt-root .next__btns,
+		#jt-root .next__btns > .btn {
 			width: 100%;
 		}
 
-		#jt-root .next__btns > .btn {
-			flex: 1 1 auto;
-			justify-content: center;
+		#jt-root :is(.top__conds, .segctl, .wx, .rroll__typed, .pop__row, .station__head) {
+			flex-wrap: wrap;
+			white-space: normal;
+			gap: var(--jt-s-1);
 		}
 
-		#jt-root .next__alt {
+		#jt-root #jt-itinerary:not([hidden]) {
+			display: grid;
+			gap: var(--jt-s-3);
+			padding-block: var(--jt-s-2);
+		}
+
+		#jt-root .rail__list {
+			flex-direction: column;
+			gap: var(--jt-s-1);
+		}
+
+		#jt-root .rail__step {
+			flex: auto;
+		}
+
+		#jt-root .beat__meta {
 			white-space: normal;
+		}
+
+		#jt-root .dawn {
+			border: 0;
+			padding: 0;
+			background: none;
+		}
+
+		#jt-root :is(.dawn__grid, .tray--compact) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		#jt-root :is(.dawn__grid, .dawn__col, .board, .station, .tray, .dawn__card) {
+			gap: var(--jt-s-2);
+		}
+
+		#jt-root :is(.board, .station.is-filled, .tray, .dawn__card, .drawer__body) {
+			padding: var(--jt-s-3);
+		}
+
+		#jt-root .dtable :is(td, th) {
+			padding: 2px var(--jt-s-1);
+		}
+
+		#jt-root .dtable thead th,
+		#jt-root .dtable .linkish {
+			overflow-wrap: normal;
+		}
+
+		#jt-root .dtable .chip + .chip {
+			margin-left: var(--jt-s-1);
+		}
+
+		#jt-root .dtable .token__disc {
+			display: none;
+		}
+
+		#jt-root .token,
+		#jt-root .token__main {
+			min-width: 0;
+			max-width: 100%;
+		}
+
+		#jt-root .token {
+			flex-wrap: wrap;
+		}
+
+		#jt-root .place__x {
+			margin-left: 0;
+		}
+
+		#jt-root .place__meta .select {
+			flex-grow: 1;
+		}
+
+		#jt-root .place__meta:has(select, input) {
+			flex-basis: 100%;
+		}
+
+		#jt-root .avail {
+			padding-top: 0;
+			border: 0;
+		}
+
+		#jt-root .avail__list {
+			grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+		}
+
+		#jt-root .avail__main {
+			min-width: 0;
+			flex-basis: 0;
+		}
+
+		#jt-root .poplayer .popover {
+			max-width: calc(100vw - 16px);
+			max-height: calc(100dvh - 16px);
+			overflow: auto;
+			overflow-wrap: anywhere;
+		}
+
+		#jt-root .pop__list {
+			min-width: 0;
+		}
+
+		#jt-root .xa__row {
+			grid-template-columns: minmax(0, 1fr) auto auto auto;
+			gap: var(--jt-s-1);
+		}
+
+		#jt-root .xa__row .token__disc {
+			display: none;
+		}
+
+		#jt-root .rbar__ghostlbl {
+			top: auto;
+			bottom: 100%;
+			line-height: 1;
+		}
+
+		#jt-root .rbar {
+			container-type: inline-size;
+		}
+
+		// Below the space needed for four enlarged labels, use a legend instead of overlapping the odds.
+		@container (width < 16em) {
+			#jt-root .rbar__labels {
+				display: grid;
+				grid-template-columns: repeat(2, minmax(0, 1fr));
+				height: auto;
+				margin-top: 1.25em;
+			}
+
+			#jt-root .rbar__bl {
+				position: static;
+				min-width: 100%;
+			}
 		}
 	}
 
@@ -82,6 +357,7 @@
 	#jt-root .xa__who {
 		display: grid;
 		min-width: 0;
+		overflow-wrap: anywhere;
 		font-size: var(--jt-f-m);
 	}
 
