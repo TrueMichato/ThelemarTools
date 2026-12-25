@@ -1,7 +1,7 @@
 // Journey Tracker page — UI state, helpers, the "call" model the spotlight walks, beats and actions.
 // No rendering here: the journeytracker-ui-* view modules draw, js/journeytracker.js wires.
 // `e` is the live JourneyEngine; it is swapped (setEngine) when the DM switches journeys.
-import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, signed} from "./journeytracker-engine.js";
+import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, signed, stealthParty} from "./journeytracker-engine.js";
 import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
@@ -124,7 +124,7 @@ export const heroesAt = i => e.seg(i).history?.participants.map(({id, label, abs
 	id, short: label, name: label, initials: label.slice(0, 2), absent,
 })) ?? e.players;
 export const heroAt = (i, pid) => e.seg(i).history ? heroesAt(i).find(p => p.id === pid) : e.player(pid);
-export const stealthHeroes = i => heroesAt(i).filter(p => !p.absent || e.seg(i).stealth.rolls[p.id] != null);
+export const stealthHeroes = i => stealthParty(heroesAt(i));
 export const ghost = (pid) => {
 	const name = party.nameFor(pid) || "A former hero";
 	return {id: pid, name, short: party.shortFor(pid) || name, initials: "?", journeyActions: 1, gone: true, abilities: {}, classes: [], skillProficiencies: {}, toolProficiencies: []};
@@ -433,6 +433,7 @@ export function callModel (key) {
 			tool: false,
 			dc: d.dc,
 			dcNotes: (d.notes || []).map(plain),
+			manualOnly: d.dc == null ? d.notes[0] : null,
 			tracking: false,
 			impossible: false,
 			bonus: bo.total,
@@ -576,6 +577,7 @@ function nextStepInner (ignoreEnc) {
 			const p = pl(w.pid); const key = `guard:${w.pid}`; const here = !!ev && ev.watch.idx === w.idx;
 			const last = w.idx + 1 >= w.n;
 			if (!e.s.camp.guardRolls[w.pid]) {
+				if (e.guardDc().dc == null) return {kind: "roll", i: a, key, text: `Watch ${w.idx + 1} of ${w.n} · ${p.short} keeps watch`, hint: "Original watch rules unknown. Decide surprise at the table.", label: `Enter ${p.short}'s total`};
 				return {kind: "roll",
 					i: a,
 					key,

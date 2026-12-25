@@ -1,4 +1,5 @@
 import {expect, test} from "@playwright/test";
+import {JourneyRollsPage} from "../pages/JourneyRollsPage";
 import {backup, closeMorning, damage, fk, holdPartyWrite, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
 import {openTracker, PT_STORAGE, seed, watchErrors} from "../utils/partyTracker";
 
@@ -68,6 +69,45 @@ test("display names stay off the board after a failed save and persist on retry"
 	await page.reload();
 	await expect(fk(page, "tok-m1-0")).toContainText("Finch");
 	expect(errors).toEqual([]);
+});
+
+test("a live replacement during Stealth must roll before the group is final and stays in Reopen", async ({page: pt, context}) => {
+	const page = await context.newPage();
+	const jt = new JourneyRollsPage(page);
+	await openLegacyPair(pt);
+	await openJourney(page);
+	await jt.fk("pace-slow").click();
+	await jt.fk("next-btn").click();
+	await jt.fk("beat-stealth").click();
+	await jt.fk("stealth-yes").click();
+	await jt.typeTotal(19);
+	await expect.poll(async () => (await readJourney(page))?.segments[0]).toMatchObject({stealth: {rolls: {rowan: 19}}});
+	const saved = await backup(pt);
+	const ivy = {id: "ivy", n: "Ivy", hp: {c: 20, m: 20, t: 0}};
+	saved[PT_STORAGE].characters = [saved[PT_STORAGE].characters[1], ivy];
+	await restore(pt, saved);
+	await pt.reload();
+	await expect(jt.fk("rp-stealth:0:ivy")).toBeVisible();
+	await jt.fk("rp-stealth:0:mira").click();
+	await jt.typeTotal(14);
+	await expect(jt.fk("beat-stealth")).toContainText("1 of 2 rolled");
+	await expect(page.getByRole("status").filter({hasText: "1 still to roll"})).toBeVisible();
+	await jt.fk("rp-stealth:0:ivy").click();
+	await jt.typeTotal(11);
+	await expect(jt.fk("beat-stealth")).toContainText("−2 Risk");
+	await jt.fk("d12-in").fill("11");
+	await jt.fk("d12-in").press("Enter");
+	await jt.fk("next-btn").click();
+	await jt.fk("rail-0").click();
+	await expect(jt.fk("rp-stealth:0:rowan")).toHaveCount(0);
+	await jt.fk("reopen").click();
+	const dialog = page.getByRole("dialog", {name: /Morning/});
+	await expect(dialog.getByRole("spinbutton", {name: /Stealth/})).toHaveCount(2);
+	await expect(jt.fk("correct-stealth-mira")).toHaveValue("14");
+	await jt.fk("correct-stealth-ivy").fill("4");
+	await jt.fk("correct-submit").click();
+	await expect(dialog).toContainText("Stealth · 2/2 pass · Critical success · −2 Risk");
+	await expect(dialog).toContainText("Stealth · 1/2 pass · Success · −1 Risk");
 });
 
 test("a different live party waits through play, a journey switch and reload without replacing Morning", async ({page: pt, context}) => {

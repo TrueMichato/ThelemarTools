@@ -470,6 +470,74 @@ describe("weather mechanics", () => {
 		expect(e.rmNow()).toBe(2);
 	});
 
+	// Camp serialized by cd21fb3fb after watch 1. No cond, history or waterDrank in this format.
+	const nightSave = () => {
+		const s = createJourneyState();
+		s.phase = "camp";
+		s.weather = "heavyRain";
+		s.camp = {
+			status: "active",
+			campfire: false,
+			site: "",
+			slots: {},
+			extra: {},
+			guards: ["kaelen", "mirela"],
+			guardRolls: {kaelen: {mode: "typed", d20: null, dice: null, total: 11, nat: null}},
+			fire: {by: null, roll: null, none: true},
+			cookNoFire: {on: false, reason: ""},
+			nightAt: 1,
+			risk: {d12: 8, rm: 0, total: 8, range: "moderate", by: "typed", shiftDie: 2, shift: 0, shiftBy: "auto"},
+			riskContext: {ranges: s.area.riskRanges, manualIds: []},
+			riskReview: null,
+			encounterResolved: false,
+		};
+		return s;
+	};
+
+	test("pre-template Heavy Rain keeps the first watch's surprise and the next watch's lower die", () => {
+		const state = nightSave();
+		const e = makeEngine({state});
+		expect(e.nightEvent()).toMatchObject({pid: "kaelen", outcome: {key: "fail", dc: 13}, pending: false});
+		expect(e.nightEvent().text).toContain("party is surprised");
+		expect(e.curWatch().pid).toBe("mirela");
+		e.setArea({baseDc: 20});
+		e.load(e.s);
+		expect(e.guardDc().dc).toBe(13);
+		expect(e.guardAdvantage().mode).toBe("dis");
+		e.queue(19, 5).rollGuard("mirela");
+		expect(e.s.camp.guardRolls.mirela).toMatchObject({dice: [19, 5], d20: 5, total: 9});
+		expect(e.s.camp.guardRolls.kaelen).toEqual(state.camp.guardRolls.kaelen);
+		expect(e.s.camp.risk).toEqual(state.camp.risk);
+		expect(e.rmNow()).toBe(0);
+	});
+
+	test("pre-template Rain used +2 DC, and a critical camp Scout cancels watch disadvantage", () => {
+		const state = nightSave();
+		state.weather = "rain";
+		state.camp.slots = {osric: [{activity: "scout", total: 20, nat: 20}]};
+		const e = makeEngine({state});
+		expect(e.guardOutcome("kaelen")).toEqual({key: "fail", dc: 12});
+		expect(e.guardAdvantage()).toMatchObject({mode: null, adv: [expect.stringContaining("scouting")], dis: [expect.stringMatching(/rain/i)]});
+		expect(e.queue(12).finishNight()).toBe(1);
+		expect(e.s.camp.guardRolls.mirela.dice).toEqual([12]);
+		expect(e.rmNow()).toBe(0);
+	});
+
+	test("a missing pre-template weather definition keeps recorded Perception without guessing surprise or dice", () => {
+		const state = nightSave();
+		state.weather = "custom-missing";
+		const e = makeEngine({state, dice: () => { throw new Error("Watch rules unknown"); }});
+		expect(e.guardDc().dc).toBeNull();
+		expect(e.nightEvent()).toMatchObject({outcome: null, pending: false, text: expect.stringMatching(/11.*unknown/i)});
+		expect(e.rollGuard("mirela")).toBeNull();
+		expect(e.finishNight()).toBe(0);
+		expect(e.curWatch().pid).toBe("mirela");
+		e.setGuardTotal("mirela", 16);
+		e.nextWatch();
+		expect(e.nightDone()).toBe(true);
+		expect(e.s.camp.guardRolls.kaelen).toEqual(state.camp.guardRolls.kaelen);
+	});
+
 	test("a pre-template Rain history keeps the old job, tracking and Stealth DCs during correction", () => {
 		const e = makeEngine({players: makeParty().slice(0, 1)});
 		e.setArea({baseDc: 10});
@@ -863,6 +931,63 @@ describe("completed steps", () => {
 		loaded.setPlayers([]);
 		expect(loaded.stealthGroup(0).of).toBe(2);
 		expect(loaded.rmNow()).toBe(-2);
+	});
+
+	test("Stealth follows the active party, then fixes that membership for corrections without losing earlier rolls", async () => {
+		const storage = memStorage();
+		const [a, b, c] = makeParty();
+		const e = makeEngine({state: createJourneyState(), storage, players: [a, b]});
+		e.setPace("slow");
+		e.startDay();
+		e.assignNext(0, a.id, "navigate");
+		e.toggleStealth(0);
+		e.queue(13).rollStealthFor(0, a.id);
+		const writes = storage.writes.length;
+		const depth = e.undoDepth();
+		e.setPlayers([b, c]);
+		expect(e.stealthGroup(0)).toMatchObject({count: 0, of: 2, complete: false});
+		e.setPlayers([a, b]);
+		expect(e.stealthGroup(0)).toMatchObject({count: 1, of: 2, passes: 1});
+		e.setPlayers([b, c]);
+		expect(storage.writes).toHaveLength(writes);
+		expect(e.undoDepth()).toBe(depth);
+		e.setStealthRoll(0, b.id, 14);
+		expect(e.stealthGroup(0)).toMatchObject({count: 1, of: 2, passes: 1, complete: false, rm: 0});
+		expect(e.rmNow()).toBe(0);
+		e.setStealthRoll(0, c.id, 11);
+		expect(e.rollRisk(0, 11).rm).toBe(-2);
+		e.advance();
+		const loaded = await JourneyEngine.pCreate({storage, players: [a]});
+		expect(loaded.stealthGroup(0)).toMatchObject({count: 2, of: 2, passes: 2, complete: true, rm: -2});
+		expect(loaded.participantsAt(0)).toContainEqual(expect.objectContaining({id: a.id, absent: true, actions: 1}));
+		const draft = loaded.reopen(0);
+		expect(draft.preview({stealth: [{pid: a.id, total: 3}]}).error).toMatch(/original party/);
+		const preview = draft.preview({stealth: [{pid: c.id, total: 4}]});
+		expect(preview.after.history.stealth).toMatchObject({count: 2, of: 2, passes: 1, fails: 1, rm: -1});
+		expect(await preview.confirm("Correct Osric")).toEqual({applied: true});
+		expect(loaded.seg(0).stealth).toMatchObject({rolls: {kaelen: 19, mirela: 14, osric: 4}, auto: {kaelen: {dice: [13]}}});
+		expect(loaded.seg(0).risk).toEqual(e.seg(0).risk);
+		expect(loaded.rmNow()).toBe(-1);
+	});
+
+	test("a saved tally that included a departed hero is not regraded on reload or an unrelated correction", async () => {
+		const e = closeMorning();
+		const seg = e.seg(0);
+		seg.history.participants.push({id: "osric", label: "Osric", actions: 0, absent: true});
+		seg.stealth.rolls.osric = 4;
+		Object.assign(seg.history.stealth, {count: 3, passes: 2, fails: 1, outcome: "success", rm: -1});
+		seg.history.entries[0] = {where: "Morning", label: "Party stealth — Success", value: -1, kind: "roll"};
+		Object.assign(seg.risk, {rm: -1, total: 10});
+		const loaded = makeEngine({state: e.s});
+		expect(loaded.seg(0)).toEqual(seg);
+		const draft = loaded.reopen(0);
+		expect(draft.preview({stealth: [{pid: "mirela", total: 1}]}).error).toMatch(/saved Stealth tally/);
+		const preview = draft.preview({adjustment: 2});
+		expect(preview.after.risk).toBe(1);
+		expect(await preview.confirm("Noise after the roll")).toEqual({applied: true});
+		expect(loaded.stealthGroup(0)).toEqual(seg.history.stealth);
+		expect(loaded.seg(0).stealth).toEqual(seg.stealth);
+		expect(loaded.seg(0).risk).toEqual(seg.risk);
 	});
 
 	test("raising the area DC cannot regrade a finished Stealth check", () => {

@@ -1,5 +1,5 @@
 // A modal keeps Next, automatic rolls and live Undo out of a correction. The form survives roster renders.
-import {R, RANGE, OUTCOME, signed} from "./journeytracker-engine.js";
+import {R, RANGE, OUTCOME, signed, stealthHistoryIssue} from "./journeytracker-engine.js";
 import {e, ui, toast, schedule, segName, condText, actName, stealthHeroes, showStep} from "./journeytracker-ui-core.js";
 import {h} from "./journeytracker-ui-dom.js";
 
@@ -61,7 +61,8 @@ function editFields (i) {
 	const history = seg.history;
 	const jobs = history.uncertain ? [] : history.participants.flatMap(p =>
 		Array.from({length: Math.max(p.actions, e.slots(i, p.id).length)}, (_, k) => jobField(i, p, k)));
-	const sneak = e.stealthAvailable(i) ? check("correct-stealth", seg.stealth.on) : null;
+	const issue = stealthHistoryIssue(seg);
+	const sneak = !issue && e.stealthAvailable(i) ? check("correct-stealth", seg.stealth.on) : null;
 	const stealth = sneak ? stealthHeroes(i).map(p => ({...p, input: number(`correct-stealth-${p.id}`, `${p.short} Stealth`, seg.stealth.rolls[p.id], {disabled: !sneak.checked, min: -10, max: 60})})) : [];
 	sneak?.addEventListener("change", () => { for (const p of stealth) p.input.disabled = !sneak.checked; });
 	const manual = history.entries.filter(x => x.kind === "manual" && x.id).map(x => ({...x, input: check(`correct-remove-${x.id}`, false)}));
@@ -72,7 +73,7 @@ function editFields (i) {
 			: note(`${condText(seg.cond, history)} · Base DC ${history.baseDc}. Use totals from the table. Nothing is rolled or saved here.`),
 		jobs.length ? [heading("Jobs and totals"), jobs.map(x => x.el)] : null,
 		sneak ? [heading(`Party stealth · DC ${history.stealth.dc} · ${history.stealth.of} heroes`),
-			row(h("label", {}, sneak, " Count Stealth"), stealth.map(p => h("label", {}, p.short, " ", p.input)))] : null,
+			row(h("label", {}, sneak, " Count Stealth"), stealth.map(p => h("label", {}, p.short, " ", p.input)))] : issue ? note(issue) : null,
 		heading("Risk"),
 		manual.map(m => h("label", {}, m.input, ` Remove ${m.label} (${signed(m.value)})`)),
 		row(h("label", {}, "Additional Risk ", adjust), note("After the recorded roll and any reset.")),
@@ -108,9 +109,10 @@ function requiredFields (required, edits) {
 
 function resultLines (facts) {
 	const {history, slots, stealth} = facts;
+	const issue = stealthHistoryIssue(facts);
 	const lines = [];
 	let n = 0;
-	for (const {id, label} of history.participants) {
+	for (const {id, label, absent} of history.participants) {
 		(slots[id] || []).forEach((sl, k) => {
 			const job = facts.jobs[n++];
 			const recorded = history.checks[id]?.[k];
@@ -118,10 +120,10 @@ function resultLines (facts) {
 			const result = R.TRACKING_DEGREES.find(d => d.key === recorded?.degree)?.label || OUTCOME[job.result]?.label;
 			lines.push(`${label}: ${job.act}${sl.total != null ? ` ${sl.total}` : ""}${sl.nat ? ` (nat ${sl.nat})` : ""}${dc != null ? ` vs DC ${dc}` : ""}${result ? ` · ${result}` : ""}`);
 		});
-		if (stealth.on && stealth.rolls[id] != null) lines.push(`${label}: Stealth ${stealth.rolls[id]}`);
+		if (stealth.on && stealth.rolls[id] != null) lines.push(`${label}: Stealth ${stealth.rolls[id]}${absent && !issue ? " (left before closure, not counted)" : ""}`);
 	}
 	const g = history.stealth;
-	if (stealth.on) lines.push(g.of == null ? "Stealth · incomplete history" : `Stealth · ${g.passes}/${g.of} pass · ${g.complete && g.outcome ? OUTCOME[g.outcome].label : "incomplete"} · ${signed(g.rm)} Risk`);
+	if (stealth.on) lines.push(issue || (g.of == null ? "Stealth · incomplete history" : `Stealth · ${g.passes}/${g.of} pass · ${g.complete && g.outcome ? OUTCOME[g.outcome].label : "incomplete"} · ${signed(g.rm)} Risk`));
 	for (const x of history.entries) lines.push(`${x.label}: ${signed(x.value)} Risk`);
 	for (const f of history.forage) lines.push(`${history.participants.find(p => p.id === f.pid)?.label ?? f.pid}: ${f.found} rations`);
 	return lines.length ? lines : ["No recorded jobs or adjustments"];

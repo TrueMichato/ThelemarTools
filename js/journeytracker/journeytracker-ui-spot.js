@@ -78,7 +78,7 @@ export function renderSpot () {
 	const riskDone = !!e.seg(m.i).risk;
 	const entering = !ui.spotWasOpen;
 	const swapped = ui.spotWasOpen && ui.lastSpotKey !== key;
-	const showRoll = showResult ? !m.breakdown || m.recorded : !m.manualOnly;
+	const showRoll = m.dc != null && (showResult ? !m.breakdown || m.recorded : !m.manualOnly);
 	const adv = showRoll && advFact(m.adv); const need = showRoll && needText(m);
 	const note = !showResult && checkNote(m);
 	const remaining = pendingOf(m.i, kind).filter(x => !x.manualOnly).length;
@@ -115,7 +115,7 @@ export function renderSpot () {
 			m.watch ? h("p", {class: "spot__group num"}, `🌙 ${m.watch.label}`) : null));
 
 	const facts = h("dl", {class: "sfacts"},
-		h("div", {class: "sfact"}, h("dt", {}, "DC"), h("dd", {class: "sfact__v num"}, m.tracking ? "Terrain" : m.dc),
+		h("div", {class: "sfact"}, h("dt", {}, "DC"), h("dd", {class: "sfact__v num"}, m.tracking ? "Terrain" : m.dc ?? "Unknown"),
 			h("dd", {class: "sfact__n"}, m.dcNotes.length ? m.dcNotes.join(" · ") : (e.s.area.name ? `Base DC of ${e.s.area.name}` : "The area's base DC"))),
 		showRoll ? [
 			h("div", {class: "sfact"}, h("dt", {}, m.breakdown?.estimated ? "Estimated bonus" : "Their bonus"), h("dd", {class: "sfact__v num"}, bonusStr(m.bonus)),
@@ -123,7 +123,7 @@ export function renderSpot () {
 			h("div", {class: "sfact"}, h("dt", {}, "Roll with"), h("dd", {class: "sfact__v sfact__v--ui"}, adv.v), h("dd", {class: "sfact__n"}, adv.n)),
 			h("div", {class: "sfact sfact--need"}, h("dt", {}, "To pass"), h("dd", {class: "sfact__v num"}, need.v), h("dd", {class: "sfact__n"}, need.n)),
 		] : h("div", {class: "sfact"}, h("dt", {}, showResult ? "Final total" : "Manual entry only"),
-			h("dd", {class: "sfact__n"}, showResult ? m.mode === "auto" ? "Roll details not recorded." : "Used as entered. No modifiers added." : m.manualOnly)));
+			h("dd", {class: "sfact__n"}, m.dc == null && m.type === "guard" ? "Decide surprise at the table." : showResult ? m.mode === "auto" ? "Roll details not recorded." : "Used as entered. No modifiers added." : m.manualOnly)));
 
 	let entry;
 	if (showResult) {
@@ -212,7 +212,7 @@ export function renderNightEvent () {
 				h("p", {class: `nightev__out${ev.pending ? " is-pending" : ""}`}, ev.pending && ev.pid ? [h("span", {class: "nightev__spin", "aria-hidden": "true"}, "◌ "), `Waiting for ${pl(ev.pid).short}'s Perception — it decides whether the party is surprised.`] : ev.text),
 				ev.outcome ? h("p", {class: "muted"}, "A guard's roll only decides surprise — it never changes Risk.") : null)),
 		h("div", {class: "nightev__side"},
-			ev.pid && ev.reached && !ev.outcome && ed ? h("button", {class: "btn btn--primary", "data-fk": "night-roll", onclick: () => openSpot(`guard:${ev.pid}`)}, `🎲 Roll ${pl(ev.pid).short}'s Perception`) : null,
+			ev.pending && ed ? h("button", {class: "btn btn--primary", "data-fk": "night-roll", onclick: () => openSpot(`guard:${ev.pid}`)}, e.guardDc().dc == null ? `Enter ${pl(ev.pid).short}'s total` : `🎲 Roll ${pl(ev.pid).short}'s Perception`) : null,
 			h("p", {class: "nightev__die"}, `Which watch: 1d${ev.die} → `, h("strong", {class: "num"}, ev.rolledShift), ev.by === "typed" ? " · typed" : " · rolled by the tracker"),
 			ed && n > 1 ? h("form", {class: "nightev__form", onsubmit: (evt) => { evt.preventDefault(); setShift(evt.target.elements.shift.value); }},
 				h("label", {for: "shift-in", class: "nightev__lbl"}, "Rolled it at the table? Watch"),

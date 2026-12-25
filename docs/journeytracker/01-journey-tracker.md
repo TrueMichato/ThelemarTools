@@ -131,6 +131,8 @@ A v1 `cond.weatherDef` preserves a custom weather template, not the missing part
 
 An active roll from either older format keeps its checkpoint until it is cleared or the step closes, including a Night roll with watches still to play. When the original d12, Risk modifier and correction are known, the preview shows the corrected total even if the original ranges are missing (**range unknown**). It never substitutes today's ranges. Removing an adjustment without knowing whether it preceded the roll makes the projected total unknown. New timeline entries preserve `campWeather` and any drinking decision alongside the Night roll.
 
+**Resuming a night saved before weather templates:** watches use the saved area and the old weather rules. For example, Heavy Rain at base DC 10 means DC 13 and disadvantage, unless a critical Scout cancels the disadvantage. This applies to the recorded guard total and the remaining watches without changing Risk. If the original rules can't be recovered, the tracker keeps the totals, asks for manual rolls and leaves surprise to the DM.
+
 ### Correcting a finished step
 
 Choose a finished **travel segment or rest stop from today** on the rail, then **Reopen to edit**. Old adjustment and encounter controls lead to the same dialog (`journeytracker-ui-correction.js`). The board and editor use the recorded names, actions, conditions, DCs and Stealth group size, even for a departed hero. The current party still determines the projected daily supply need. Archived days are read-only.
@@ -183,6 +185,8 @@ Risk is never a free-floating counter: it is always the **sum of visible, labell
 **Intense = encounter.** Run it, then mark it resolved: Risk resets to 0 through a visible ledger entry "Encounter resolved — Risk reset" (`kind: "reset"`). An Intense result **never blocks** the day: the DM can step past it, and it stays flagged on the Day's-end summary and in the timeline as `unresolved`.
 
 **Party stealth** (travel segments at slow pace only): everyone rolls Stealth against the area's base DC with any applicable weather modifiers; the group result counts once everyone has rolled — all pass −2, at least half −1, under half ±0, all fail +2.
+
+While the step is open, only the current party counts. If a hero leaves, their roll stays on the step and counts again if they return before it ends. A new arrival needs their own roll. Closing fixes the group for **Reopen**, separately from any jobs or rolls retained for absent heroes. If an older saved tally contradicts that group, the original result stands and only the Stealth fields are locked.
 
 Risk starts each new day at 0 (segments, camp and adjustments are reset).
 

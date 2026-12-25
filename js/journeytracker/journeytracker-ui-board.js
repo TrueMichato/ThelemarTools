@@ -1,6 +1,6 @@
 // Journey Tracker page — header, rail, beat strip ("flow bar"), the board (stations, camp setup, night bar, stealth)
 // and supplies.
-import {R, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, PACE_PLAIN, signed} from "./journeytracker-engine.js";
+import {R, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, PACE_PLAIN, signed, stealthHistoryIssue} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
 import {openCorrection} from "./journeytracker-ui-correction.js";
 import {e, ui, toast, schedule, ap, fmt, bonusStr, dcls, ord, segName, status, boardIdx, editable, condText, stationIds, actName, pname,
@@ -319,7 +319,7 @@ function renderBoardHead (i, compact) {
 	const frozen = !!e.seg(i).cond;
 	const ed = editable(i);
 	const kind = rollAllKind(i);
-	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() ? 1 : 0) : pendingOf(i, kind).filter(m => !m.manualOnly).length) : 0;
+	const pend = ed && (!e.seg(i).risk || kind === "guards") ? (kind === "guards" ? (e.curWatch() && e.guardDc().dc != null ? 1 : 0) : pendingOf(i, kind).filter(m => !m.manualOnly).length) : 0;
 	const src = i === "camp" ? null : carrySource(i);
 	const anySlots = Object.keys(e.seg(i).slots).length > 0;
 	const wxBits = R.weatherDetails(w);
@@ -726,13 +726,14 @@ function watchBlock (w, ev, ed, compact) {
 	const key = `guard:${w.pid}`;
 	const n = e.s.camp.guards.length;
 	const night = e.seg("camp").risk && editable("camp");
-	const showNext = night && ph === "current" && !!o;
+	const rolled = e.s.camp.guardRolls[w.pid]?.total != null;
+	const showNext = night && ph === "current" && rolled;
 	const phTxt = {passed: "passed", current: "on watch now", future: "still to come"}[ph];
 	return h("li", {class: `watch is-${ph}${hit ? (ph === "future" ? " is-fated" : " is-hit") : ""}${waiting ? " is-waiting" : ""}${o ? ` is-${o.key}` : ""}${ui.spot === key ? " is-spot" : ""}`,
 		style: {flex: "1 1 0"},
 		"data-guard": w.pid,
 		"aria-current": ph === "current" ? "step" : null,
-		"aria-label": `Watch ${w.idx + 1} of ${n}, ${w.label}: ${p.short}${phTxt ? `, ${phTxt}` : ""}${o ? `, ${OUTCOME[o.key].label}` : ph === "future" ? "" : ", not rolled"}${hit ? ". Something comes on this watch — the roll that matters." : ""}`,
+		"aria-label": `Watch ${w.idx + 1} of ${n}, ${w.label}: ${p.short}${phTxt ? `, ${phTxt}` : ""}${o ? `, ${OUTCOME[o.key].label}` : rolled ? ", DC unknown" : ph === "future" ? "" : ", not rolled"}${hit ? ". Something comes on this watch — the roll that matters." : ""}`,
 		draggable: ed ? "true" : null,
 		ondragstart: (dev) => dragStart(dev, `guard:${w.pid}`),
 		ondragend: dragEnd,
@@ -744,8 +745,8 @@ function watchBlock (w, ev, ed, compact) {
 	},
 	h("span", {class: "watch__top"}, h("span", {class: "watch__n"}, `Watch ${w.idx + 1}`, ph === "current" ? h("span", {class: "watch__now"}, " · now") : null), h("span", {class: "watch__time num"}, w.label)),
 	h("span", {class: "watch__who"}, disc(p, "sm"), h("span", {class: "display"}, p.short)),
-	ph === "future" ? null : h("span", {class: "watch__res"}, resultPill(key, {label: o ? GUARD_STAKES[o.key].short : `Perception · DC ${e.guardDc().dc}`})),
-	!compact && !o ? h("span", {class: "watch__mean"}, ph === "plan" ? "Rolls Perception when the night reaches this watch" : ph === "future" ? "Waits for the night to reach this watch" : "Rolls Perception now — decides surprise") : null,
+	ph === "future" ? null : h("span", {class: "watch__res"}, resultPill(key, {label: o ? GUARD_STAKES[o.key].short : `Perception · DC ${e.guardDc().dc ?? "unknown"}`})),
+	!compact && !rolled ? h("span", {class: "watch__mean"}, ph === "plan" ? "Rolls Perception when the night reaches this watch" : ph === "future" ? "Waits for the night to reach this watch" : "Rolls Perception now — decides surprise") : null,
 	hit ? h("span", {class: "watch__hit"}, ph === "future" ? "⚡ Something comes on this watch" : waiting ? `⚡ The roll that matters — ${p.short}'s Perception` : "⚡ This was the roll that mattered") : null,
 	showNext ? h("button", {class: "btn btn--sm btn--primary watch__next", "data-fk": "watch-next", onclick: nextWatchA}, w.idx + 1 >= n ? "Dawn comes →" : "Next watch →") : null,
 	ed && !compact ? h("span", {class: "watch__ctl"},
@@ -844,6 +845,8 @@ function renderStealth (i) {
 	const beat = beatOf(i);
 	if (!avail && !seg.stealth.on) return null;
 	if (seg.history?.uncertain) return h("p", {class: "muted"}, "Party stealth · DC and party size unknown. ", stealthHeroes(i).map(p => `${p.short}: ${seg.stealth.rolls[p.id] ?? "unknown"}`).join(" · "));
+	const issue = stealthHistoryIssue(seg);
+	if (issue) return h("p", {class: "muted"}, issue);
 	if (!avail) {
 		return h("div", {class: "banner banner--warn", role: "status"},
 			h("p", {}, h("strong", {}, "⚠ Party stealth is unavailable unless the party travels at Slow pace."), " These rolls do not count toward Risk."),

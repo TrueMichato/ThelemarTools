@@ -226,6 +226,16 @@ const participantIds = seg => new Set([
 	...Object.keys(seg.slots), ...Object.keys(seg.stealth?.rolls || {}), ...Object.keys(seg.stealth?.d20s || {}), ...Object.keys(seg.banter || {}),
 ]);
 
+// Departed heroes retain their jobs and dice, but not a place in the group check.
+export const stealthParty = people => people.filter(p => !p.absent);
+const stealthTotals = (stealth, party) => party.map(p => stealth.rolls[p.id]).filter(Number.isFinite);
+export function stealthHistoryIssue ({history, stealth}) {
+	if (!history || history.uncertain || !stealth?.on) return null;
+	const party = stealthParty(history.participants);
+	if (history.stealth.of === party.length && history.stealth.count === stealthTotals(stealth, party).length) return null;
+	return "The saved Stealth tally doesn't match the party at the end of this step. The original Risk stands.";
+}
+
 function weatherEntries (where, w, {pace, fireFailed, missedWater}) {
 	const entries = [];
 	const add = (label, value) => entries.push({where, label: `${w.label} · ${label}`, value, kind: "weather"});
@@ -295,7 +305,7 @@ export function restoreLegacyHistory (s, i, {labels = new Map(), recorded = null
 		} else if (riskBoundary(row) || (!hasChecks && known === atRoll)) break;
 		known += row.value;
 	}
-	const uncertain = `Incomplete history — original party and check DCs unknown. ${Number.isFinite(atRoll) ? "Risk reconciled to the saved roll." : "Only recorded changes count."}`;
+	const uncertain = `Incomplete history — original party and ${isCamp ? "camp job" : "check"} DCs unknown. ${Number.isFinite(atRoll) ? "Risk reconciled to the saved roll." : "Only recorded changes count."}`;
 	entries.push({where, kind: "history", label: uncertain, value: Number.isFinite(atRoll) ? atRoll - known : 0}, ...manual);
 	seg.history = {
 		uncertain,
@@ -307,6 +317,18 @@ export function restoreLegacyHistory (s, i, {labels = new Map(), recorded = null
 		forage,
 		stealth: {count: Object.keys(seg.stealth?.rolls || {}).length, of: null, dc: null, complete: false, outcome: null, passes: null, fails: null, rm: stealthRm},
 	};
+}
+
+// Before templates, the active night used the saved area and weather. Rain and Fog
+// raised every DC, for example; looking up today's presets would change the result.
+const PRE_TEMPLATE_DC = {clear: 0, overcast: 0, rain: 2, heavyRain: 3, fog: 2, snow: 2, blizzard: 5, extremeHeat: 2, extremeCold: 2, wind: 1};
+function restorePreTemplateWatch (s) {
+	const {weather: key, camp: {history}} = s;
+	const dcMod = Object.hasOwn(PRE_TEMPLATE_DC, key) ? PRE_TEMPLATE_DC[key] : s.customWeather.find(w => w.key === key)?.dcMod;
+	if (!Number.isFinite(dcMod) || !Number.isFinite(s.area?.baseDc)) return;
+	history.baseDc = s.area.baseDc;
+	history.weather.dcMod = dcMod;
+	if (["rain", "heavyRain", "fog"].includes(key)) history.weather.checks = {guard: {mode: "dis"}};
 }
 
 /** Fill fields that older v1 saves may lack. Mutates and returns `s`. */
@@ -378,8 +400,10 @@ function normaliseState (s) {
 	});
 	// Recover the active checkpoint last: the saved modifier includes every preceding step.
 	if (legacyCheckpoint && active.status === "active") {
+		const preTemplateNight = active === c && !hasWeatherRules && !active.cond;
 		active.cond ||= {pace: s.pace, weather: s.weather};
 		restoreLegacyHistory(s, active === c ? "camp" : s.cursor, {hasWeatherRules: hasWeatherRules && !active.riskContext});
+		if (preTemplateNight) restorePreTemplateWatch(s);
 	}
 	return s;
 }
@@ -1141,16 +1165,17 @@ export class JourneyEngine {
 		const history = this.seg(i).history;
 		return history ? history.stealth.dc : this.s.area.baseDc + (this.weatherAt(i).dcMod || 0);
 	}
-	stealthGroup (i) {
+	stealthGroup (i) { return this.seg(i).history?.stealth ?? this._gradeStealth(i); }
+	_gradeStealth (i) {
 		const seg = this.seg(i);
-		if (this._closed(i) || seg.history?.uncertain) return seg.history.stealth;
 		const dc = this._stealthDc(i);
-		const entries = Object.entries(seg.stealth.rolls);
-		const passes = entries.filter(([, t]) => t >= dc).length;
-		const outcome = R.evaluateGroupCheck(entries.map(([, t]) => t >= dc));
-		const of = seg.history?.stealth.of ?? this.players.length;
-		const complete = entries.length >= of;
-		return {dc, outcome, complete, rm: outcome && complete ? STEALTH_RM[outcome] : 0, count: entries.length, of, passes, fails: entries.length - passes};
+		const party = stealthParty(seg.history?.participants ?? this.players);
+		const results = stealthTotals(seg.stealth, party).map(total => total >= dc);
+		const passes = results.filter(Boolean).length;
+		const of = party.length;
+		const complete = of > 0 && results.length === of;
+		const outcome = complete ? R.evaluateGroupCheck(results) : null;
+		return {dc, outcome, complete, rm: outcome ? STEALTH_RM[outcome] : 0, count: results.length, of, passes, fails: results.length - passes};
 	}
 
 	/* --- Risk roll --- */
@@ -1494,7 +1519,7 @@ export class JourneyEngine {
 			activities: this.s.camp.slots,
 			allPlayers: this.players,
 			pace,
-			baseDc: this.s.area.baseDc,
+			baseDc: this.s.camp.history?.baseDc ?? this.s.area.baseDc,
 			weatherPreset: this.weatherAt("camp"),
 			campfireActive: this.s.camp.campfire,
 			isCamp: true});
@@ -1562,16 +1587,26 @@ export class JourneyEngine {
 			}[o.key]};
 	}
 	/* guards: they roll after the Risk roll, one per watch, and only decide surprise */
-	guardDc () { return this._campDc(GUARD_DEF); }
+	guardDc () {
+		const {history, cond} = this.s.camp;
+		if (history?.uncertain && !cond?.weatherDef && !history.weather?.effects && !Number.isFinite(history.baseDc)) return {dc: null, impossible: false, notes: ["Original watch rules unknown"]};
+		return this._campDc(GUARD_DEF);
+	}
 	guardBonus (pid) { return R.computeActivityBonus(this.player(pid), GUARD_DEF, {}); }
 	guardAdvantage () {
 		const {adv, dis} = this.advantage("camp", "guard");
-		for (const [pid, arr] of Object.entries(this.s.camp.slots)) arr.forEach((sl, k) => { if (sl.activity === "scout" && this.outcome("camp", pid, k)?.key === "critSuccess") adv.push(`${this._short(pid)}'s critical scouting`); });
+		const camp = this.s.camp;
+		for (const {pid, slotIdx, slot: sl} of this.participants("camp", "scout")) {
+			// Pre-template Scout and Guard shared a DC. Recover only the watch benefit, not job Risk.
+			const result = camp.history?.baseDc != null ? this._classify(sl, this.guardDc().dc) : this.outcome("camp", pid, slotIdx);
+			if (result?.key === "critSuccess") adv.push(`${this._short(pid)}'s critical scouting`);
+		}
 		return {mode: adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null, adv, dis};
 	}
 	guardOutcome (pid) { const c = this.s.camp; return c.guards.includes(pid) ? this._classify(c.guardRolls[pid], this.guardDc().dc) : null; }
 	_guardRoll (pid, mode = this.guardAdvantage().mode) { const r = this._d20(mode); return {mode: "auto", ...r, total: r.d20 + this.guardBonus(pid).total}; }
 	rollGuard (pid) {
+		if (this.guardDc().dc == null) return null;
 		const roll = this._guardRoll(pid);
 		return this._do(`${this._short(pid)}'s watch roll`, s => { s.camp.guardRolls[pid] = roll; });
 	}
@@ -1594,7 +1629,7 @@ export class JourneyEngine {
 	/** Shortcut: roll every watch still to come and end the night. Returns how many guards rolled. */
 	finishNight () {
 		const n = this.s.camp.guards.length; const at = this.nightAt();
-		if (!this.s.camp.risk) return 0;
+		if (!this.s.camp.risk || this.guardDc().dc == null) return 0;
 		const mode = this.guardAdvantage().mode;
 		const rolls = this.s.camp.guards.slice(at).filter(pid => !this.s.camp.guardRolls[pid]).map(pid => [pid, this._guardRoll(pid, mode)]);
 		this._do("Roll the rest of the night", s => {
@@ -1630,11 +1665,24 @@ export class JourneyEngine {
 		if (!r || r.range === "empty") return null;
 		const ws = this.watches();
 		const w = ws.find(x => x.event) || ws[0];
-		const o = w.pid ? this.guardOutcome(w.pid) : null;
+		const o = w.outcome ?? null;
 		const who = w.pid ? this._short(w.pid) : null;
 		const reached = !!w.unwatched || this.nightAt() >= w.idx;
+		const total = this.s.camp.guardRolls[w.pid]?.total;
 		let text, tone;
-		if (!w.pid) { text = "No one is on watch — the party is surprised."; tone = "danger"; } else if (!reached) { text = `It comes during watch ${w.idx + 1} — ${who}'s watch.`; tone = "neutral"; } else if (!o) { text = `Waiting for ${who}'s Perception…`; tone = "neutral"; } else {
+		if (!w.pid) {
+			text = "No one is on watch — the party is surprised.";
+			tone = "danger";
+		} else if (!reached) {
+			text = `It comes during watch ${w.idx + 1} — ${who}'s watch.`;
+			tone = "neutral";
+		} else if (!o && total != null) {
+			text = `${who}'s Perception: ${total}. Original watch DC unknown. Decide surprise at the table.`;
+			tone = "neutral";
+		} else if (!o) {
+			text = `Waiting for ${who}'s Perception…`;
+			tone = "neutral";
+		} else {
 			({text, tone} = {
 				critSuccess: {text: `${who} spots it early — the party gains advantage on initiative.`, tone: "info-strong"},
 				success: {text: `${who} spots it in time — the party is not surprised.`, tone: "info"},
@@ -1652,7 +1700,7 @@ export class JourneyEngine {
 			outcome: o,
 			text,
 			tone,
-			pending: reached && !!w.pid && !o,
+			pending: reached && !!w.pid && total == null,
 			reached,
 			unresolved: r.range === "intense" && !this.s.camp.encounterResolved,
 		};
@@ -2011,11 +2059,18 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 	}
 	if (stealth.length || stealthOn != null) {
 		if (!draft.stealthAvailable(i)) return {error: "Stealth was not available at this step."};
-		if (stealthOn != null) seg.stealth.on = !!stealthOn;
+		const issue = stealthHistoryIssue(seg);
+		if (issue) return {error: issue};
+		const party = stealthParty(people);
+		let changed = stealthOn != null && !!stealthOn !== seg.stealth.on;
+		if (changed) seg.stealth.on = !!stealthOn;
 		for (const {pid, total} of stealth) {
-			if (!people.some(p => p.id === pid) || (total != null && !Number.isSafeInteger(total))) return {error: "Check the original party's Stealth totals."};
-			if ((seg.stealth.rolls[pid] ?? null) !== total) draft.setStealthRoll(i, pid, total);
+			if (!party.some(p => p.id === pid) || (total != null && !Number.isSafeInteger(total))) return {error: "Check the original party's Stealth totals."};
+			if ((seg.stealth.rolls[pid] ?? null) === total) continue;
+			draft.setStealthRoll(i, pid, total);
+			changed = true;
 		}
+		if (changed) seg.history.stealth = draft._gradeStealth(i);
 	}
 
 	// Supply the earned die before _closeSegment; no automatic d4 or live proficiency is allowed.
