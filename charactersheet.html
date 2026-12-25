@@ -16,9 +16,9 @@
 	<link rel="stylesheet" href="css/bootstrap.css">
 	<link rel="stylesheet" href="css/fontawesome.css">
 	<link rel="stylesheet" href="css/main.css">
-	<link rel="stylesheet" href="css/charactersheet.css?tracker-2">
+	<link rel="stylesheet" href="css/charactersheet.css?tracker-2-library">
 	<link rel="stylesheet" href="css/charactersheet-modern.css">
-	<link rel="stylesheet" href="css/charactersheet-mobile.css?tracker-2">
+	<link rel="stylesheet" href="css/charactersheet-mobile.css?tracker-2-library">
 	<link rel="stylesheet" href="css/charactersheet-playmode.css?tracker-2">
 	
 	<!-- Google Fonts for modern typography -->
@@ -34,9 +34,10 @@
 	<script type="importmap">
 	{
 		"imports": {
-			"./js/charactersheet/charactersheet.js": "./js/charactersheet/charactersheet.js?tracker-2",
+			"./js/charactersheet/charactersheet.js": "./js/charactersheet/charactersheet.js?tracker-2-library",
+			"./js/charactersheet/charactersheet-library.js": "./js/charactersheet/charactersheet-library.js?tracker-2-library",
 			"./js/charactersheet/charactersheet-class-utils.js": "./js/charactersheet/charactersheet-class-utils.js?tracker-2",
-			"./js/charactersheet/charactersheet-export.js": "./js/charactersheet/charactersheet-export.js?tracker-2",
+			"./js/charactersheet/charactersheet-export.js": "./js/charactersheet/charactersheet-export.js?tracker-2-library",
 			"./js/charactersheet/charactersheet-playmode.js": "./js/charactersheet/charactersheet-playmode.js?tracker-2",
 			"./js/partytracker/partytracker-store.js": "./js/partytracker/partytracker-store.js?tracker-2",
 			"./js/partytracker/partytracker-engine.js": "./js/partytracker/partytracker-engine.js?tracker-2",
@@ -95,6 +96,7 @@
 					<select class="ve-form-control form-control--minimal ve-input-sm charsheet__header-select" id="charsheet-sel-character" aria-label="Local characters">
 						<option value="">New draft</option>
 					</select>
+					<button type="button" class="ve-btn ve-btn-default charsheet__library-trigger" id="charsheet-btn-characters" aria-haspopup="dialog">Characters</button>
 					<div class="charsheet__header-btn-group">
 						<button class="charsheet__icon-btn charsheet__icon-btn--primary" id="charsheet-btn-new" title="Create New Character (right-click for random)">➕</button>
 						<button class="charsheet__icon-btn" id="charsheet-btn-duplicate" title="Duplicate Character">📋</button>
@@ -1916,7 +1918,7 @@
 <script type="module" src="js/charactersheet/charactersheet-upgrades.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-materials.js"></script>
 <script type="text/javascript" defer src="js/charactersheet/charactersheet-crafting.js"></script>
-<script type="module" src="js/charactersheet/charactersheet.js?tracker-2"></script>
+<script type="module" src="js/charactersheet/charactersheet.js?tracker-2-library"></script>
 <script type="text/javascript" defer src="js/charactersheet/charactersheet-mobile.js?tracker-2"></script>
 
 </body>

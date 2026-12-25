@@ -230,7 +230,7 @@ class CharacterSheetExport {
 
 	async _showImportDialog () {
 		this._pendingImportedCharacterId = null;
-		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
+		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "📥 Import Character",
 			isMinHeight0: true,
 			hasFooter: true,
@@ -328,6 +328,7 @@ class CharacterSheetExport {
 			${btnCancel}
 			${btnImport}
 		</div>`.appendTo(modalFooter);
+		return {pGetResolved, fileInput};
 	}
 
 	/**

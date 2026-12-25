@@ -31,7 +31,7 @@ function createMockController (characters = []) {
 	const sync = new Map();
 	const replacements = {
 		pGet: jest.fn(async (key) => {
-			if (key === "charsheet-characters") return [...storedCharacters];
+			if (key === "charsheet-characters") return structuredClone(storedCharacters);
 			return null;
 		}),
 		pSet: jest.fn(async (key, value) => {
@@ -76,6 +76,61 @@ function makeChar (id, name, classes = []) {
 }
 
 describe("CharacterSheetManageCharacters", () => {
+	describe("library deletion", () => {
+		it("names the chosen inactive target, escapes the label, and cancels without a write", async () => {
+			const active = makeChar("a", "Twin");
+			const other = makeChar("b", "Twin <b>two</b>", [{name: "Bard", level: 2}]);
+			const {controller, storedCharacters} = createMockController([active, other]);
+			const command = {action: "delete", id: "b", source: "saved", expected: other};
+			await controller._pRunCharacterLibraryCommand(command);
+			const prompt = InputUiUtil.pGetUserBoolean.mock.calls[0][0];
+			expect(prompt.htmlDescription).toContain("Twin &lt;b&gt;two&lt;/b&gt; — Bard 2");
+			expect(prompt.htmlDescription).toContain("ID b");
+			expect(StorageUtil.pSet).not.toHaveBeenCalled();
+			expect(controller._readCharacterDeletionMarker("b")).toBeNull();
+			InputUiUtil.pGetUserBoolean.mockResolvedValue(true);
+			await controller._pRunCharacterLibraryCommand(command);
+			expect(storedCharacters).toEqual([active]);
+			expect(controller._currentCharacterId).toBe("a");
+			expect(controller._createNewCharacter).not.toHaveBeenCalled();
+		});
+
+		it.each(["edited", "rescued", "removed"])("refuses a %s target after confirmation, without staging any deletion", async change => {
+			const a = makeChar("a", "Twin");
+			const b = makeChar("b", "Twin");
+			const {controller, storedCharacters} = createMockController([a, b]);
+			InputUiUtil.pGetUserBoolean.mockImplementation(async () => {
+				if (change === "edited") storedCharacters[1].notes = {backstory: "Restored without a revision"};
+				if (change === "rescued") controller._writeActiveCharacterMirror({...b, _savedAt: Date.now()});
+				if (change === "removed") storedCharacters.pop();
+				return true;
+			});
+			const result = await controller._pRunCharacterLibraryCommand({action: "delete", id: "b", source: "saved", expected: b});
+			expect(result.error).toMatch(/changed or was deleted/);
+			expect(StorageUtil.pSet).not.toHaveBeenCalled();
+			expect(controller._readCharacterDeletionMarker("b")).toBeNull();
+			expect(controller._savedCharacters).toEqual(storedCharacters);
+			if (change === "rescued") expect(controller._readActiveCharacterMirror("b")).toMatchObject({id: "b"});
+		});
+
+		it("rejects the entire confirmed bulk set when a newer recovery appears during type-to-confirm", async () => {
+			const chars = ["a", "b", "c"].map(id => makeChar(id, "Same"));
+			const {controller, storedCharacters} = createMockController(chars);
+			InputUiUtil.pGetUserMultipleChoice.mockResolvedValue(chars);
+			InputUiUtil.pGetUserBoolean.mockResolvedValue(true);
+			InputUiUtil.pGetUserString.mockImplementation(async () => {
+				controller._writeActiveCharacterMirror({...chars[2], name: "Recent", _savedAt: 300});
+				return "DELETE";
+			});
+			await controller._pRunCharacterLibraryCommand({action: "bulkDelete"});
+			expect(InputUiUtil.pGetUserBoolean.mock.calls[0][0].htmlDescription).toContain("ID c");
+			expect(storedCharacters).toEqual(chars);
+			expect(StorageUtil.pSet).not.toHaveBeenCalled();
+			expect(controller._readActiveCharacterMirror("c").name).toBe("Recent");
+			for (const {id} of chars) expect(controller._readCharacterDeletionMarker(id)).toBeNull();
+		});
+	});
+
 	describe("_onManageCharacters", () => {
 		it("should show warning toast when no saved characters exist", async () => {
 			const {controller} = createMockController([]);

@@ -15,6 +15,7 @@ import {CharacterSheetLayout} from "./charactersheet-layout.js";
 import {CharacterSheetNotes} from "./charactersheet-notes.js";
 import {CharacterSheetRollHistory} from "./charactersheet-rollhistory.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {CharacterSheetLibrary} from "./charactersheet-library.js";
 import {CharacterSheetSimulacrum} from "./charactersheet-simulacrum.js";
 import {CharacterSheetCustomAbilities} from "./charactersheet-customabilities.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
@@ -27,6 +28,7 @@ import {CharacterSheetCompanionRules} from "./charactersheet-companion-rules.js"
 import {CharacterSheetUpgrades} from "./charactersheet-upgrades.js";
 import {CharacterSheetMaterials} from "./charactersheet-materials.js";
 import {CharacterSheetPlayMode} from "./charactersheet-playmode.js";
+import {CharacterSheetEntityTransfer} from "./charactersheet-entity-transfer.js";
 import {CharacterSheetItemTransfer} from "./charactersheet-item-transfer.js";
 import {CharacterSheetSpellTransfer} from "./charactersheet-spell-transfer.js";
 import * as CharacterSheetBuffPickerHelpers from "./charactersheet-buffpicker-helpers.js";
@@ -110,6 +112,9 @@ class CharacterSheetPage {
 		this._isCharacterStorageTemporary = false;
 		this._hasReportedReopenError = false;
 		this._savedCharacters = [];
+		this._characterRosterStatus = "loading";
+		this._characterSaveStatus = "draft";
+		this._characterLibrary = null;
 		this._draftCharacter = null;
 		this._elFirstRun = null;
 		this._isLevelUpBannerDismissed = false;
@@ -1456,6 +1461,7 @@ class CharacterSheetPage {
 
 		// Character selection
 		bind(this._selCharacter, "change", () => this._onCharacterSelect());
+		bind("charsheet-btn-characters", "click", event => this._pShowCharacterLibrary(event.currentTarget));
 
 		// Header buttons
 		bind("charsheet-btn-new", "click", () => this._onNewCharacter());
@@ -1756,6 +1762,21 @@ class CharacterSheetPage {
 		}
 	}
 
+	_setReopenPreference (enabled) {
+		try {
+			window.localStorage.setItem(CharacterSheetPage._REOPEN_CHARACTER_KEY, String(enabled));
+			if (!enabled) window.localStorage.removeItem(CharacterSheetPage._LAST_CHARACTER_KEY);
+			else if (this._savedCharacters.some(c => c.id === this._currentCharacterId)) this._rememberCharacter(this._currentCharacterId);
+			return true;
+		} catch (error) {
+			this._reportCharacterStorageError("This browser couldn't save the reopen preference. Check site storage and try again.", error);
+			return false;
+		} finally {
+			const start = document.getElementById("charsheet-reopen-last");
+			if (start) start.checked = !!this._getReopenPreference()?.enabled;
+		}
+	}
+
 	_bindReopenPreference (checkbox) {
 		if (!checkbox) return;
 		const refresh = () => {
@@ -1765,16 +1786,8 @@ class CharacterSheetPage {
 		};
 		refresh();
 		checkbox.addEventListener("change", () => {
-			try {
-				window.localStorage.setItem(CharacterSheetPage._REOPEN_CHARACTER_KEY, String(checkbox.checked));
-				if (!checkbox.checked) window.localStorage.removeItem(CharacterSheetPage._LAST_CHARACTER_KEY);
-				else if (this._savedCharacters.some(c => c.id === this._currentCharacterId)) this._rememberCharacter(this._currentCharacterId);
-			} catch (error) {
-				this._reportCharacterStorageError("This browser couldn't save the reopen preference. Check site storage and try again.", error);
-			}
+			this._setReopenPreference(checkbox.checked);
 			refresh();
-			const start = document.getElementById("charsheet-reopen-last");
-			if (start) start.checked = checkbox.checked;
 		});
 	}
 
@@ -1797,7 +1810,7 @@ class CharacterSheetPage {
 			if (this._currentCharacterId || this._characterLoadGeneration !== loadGeneration) return;
 			const field = event.target;
 			if (event.type === "click") {
-				if (!field.closest("#charsheet-btn-import, #charsheet-tabs a, .tab-content button, [data-mobile-first-run-action]")) return;
+				if (!field.closest("#charsheet-btn-characters, #charsheet-btn-import, #charsheet-tabs a, .tab-content button, [data-mobile-first-run-action]")) return;
 			} else {
 				if (!field.closest(".tab-content")) return;
 				// Draft rendering resets fields. Restore their typed values, replaying
@@ -1897,11 +1910,15 @@ class CharacterSheetPage {
 	async _pReadCharacterRoster () {
 		const characters = await StorageUtil.pGet("charsheet-characters");
 		if (characters == null) return [];
-		if (!Array.isArray(characters)) throw new Error("The saved character list is malformed.");
+		if (!Array.isArray(characters) || characters.some(c => !c?.id) || new Set(characters.map(c => c.id)).size !== characters.length) {
+			throw new Error("The saved character list is malformed.");
+		}
 		return characters;
 	}
 
 	async _pLoadCharacters () {
+		this._characterRosterStatus = "loading";
+		this._characterLibrary?.render();
 		try {
 			this._isCharacterStorageTemporary = StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake();
 			if (this._isCharacterStorageTemporary) {
@@ -1912,13 +1929,19 @@ class CharacterSheetPage {
 			});
 			return true;
 		} catch (error) {
+			this._characterRosterStatus = "error";
+			this._characterLibrary?.render();
 			this._reportCharacterStorageError("Could not read the saved character list. Retry before switching characters.", error);
 			return false;
 		}
 	}
 
 	_updateCharacterDropdown (characters) {
-		if (characters) this._savedCharacters = characters;
+		if (characters) {
+			this._savedCharacters = characters;
+			this._characterRosterStatus = "ready";
+			this._characterLibrary?.render();
+		}
 		this._updateFirstRunResume();
 		characters = this._savedCharacters || [];
 		if (!this._selCharacter) return;
@@ -1930,17 +1953,144 @@ class CharacterSheetPage {
 			this._selCharacter.insertAdjacentHTML("beforeend", `<option disabled>────── Saved Characters ──────</option>`);
 		}
 
+		const escape = CharacterSheetModal._escapeHtml;
 		characters.forEach(char => {
-			const name = char.name || "Unnamed Character";
-			// Show class info with total level
-			const totalLevel = char.classes?.reduce((sum, c) => sum + (c.level || 0), 0) || 0;
-			const classNames = char.classes?.map(c => c.name).join("/") || "";
-			const classInfo = classNames ? `${classNames} ${totalLevel}` : "";
-			const label = classInfo ? `${name} — ${classInfo}` : name;
-			this._selCharacter.insertAdjacentHTML("beforeend", `<option value="${char.id}">${label}</option>`);
+			this._selCharacter.insertAdjacentHTML("beforeend", `<option value="${escape(char.id)}">${escape(CharacterSheetEntityTransfer.getCharacterLabel(char))}</option>`);
 		});
 
 		this._selCharacter.value = characters.some(c => c.id === this._currentCharacterId) ? this._currentCharacterId : "";
+	}
+
+	_getCharacterSnapshot (id, canonical) {
+		const deleted = !canonical && this._readCharacterDeletionMarker(id);
+		const mirror = deleted ? null : this._readActiveCharacterMirror(id, {isStrict: true});
+		return {canonical, mirror, ...this._reconcilePersistedCharacter(canonical, mirror)};
+	}
+
+	_getCharacterLibraryView () {
+		const id = this._currentCharacterId;
+		const preference = this._getReopenPreference();
+		const view = {
+			active: id ? {id, name: this._state.getName(), classes: this._state.getClasses()} : null,
+			savedCharacters: this._savedCharacters,
+			rosterStatus: this._characterRosterStatus,
+			saveStatus: this._characterSaveStatus,
+			reopen: preference?.enabled ?? null,
+			isTemporary: this._isCharacterStorageTemporary,
+			recoveryCharacters: [],
+		};
+		if (view.rosterStatus !== "ready") return view;
+
+		try {
+			// Include interrupted first saves, even with no canonical row. Read just
+			// the tracked keys, never a full dump of unrelated site data.
+			const prefix = this._getActiveMirrorKey("");
+			const records = new Map(this._savedCharacters.map(c => [c.id, c]));
+			const ids = new Set([...records.keys(), id, preference?.id]);
+			for (const key of StorageUtil._syncGetPresentKeys()) {
+				if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+			}
+			for (const key of ids) {
+				if (!key) continue;
+				const {chosen, mirrorWon} = this._getCharacterSnapshot(key, records.get(key) || null);
+				if (mirrorWon) view.recoveryCharacters.push(chosen);
+			}
+		} catch (error) {
+			this._characterRosterStatus = view.rosterStatus = "error";
+			this._reportCharacterStorageError("Could not verify recovery copies. Retry before changing saved characters.", error);
+		}
+		return view;
+	}
+
+	async _pShowCharacterLibrary (trigger) {
+		if (this._characterLibrary) return;
+		const library = await CharacterSheetLibrary.pShow({
+			focusRestoreTarget: trigger,
+			getView: () => this._getCharacterLibraryView(),
+			pRun: command => this._pRunCharacterLibraryCommand(command),
+		});
+		this._characterLibrary = library;
+		const [accepted, action] = await library.pGetResolved().finally(() => { this._characterLibrary = null; });
+		if (accepted && action === "new") {
+			// The shared modal restores its trigger on the next turn.
+			setTimeout(() => {
+				if (document.activeElement === trigger) document.getElementById("builder-name-step")?.focus();
+			}, 0);
+		}
+	}
+
+	_matchesLibraryTarget ({id, expected, source}, {chosen, mirrorWon}) {
+		return (source === "current") === (this._currentCharacterId === id)
+			&& (chosen == null || chosen.id === id)
+			&& (source === "current" || (source === "recovery") === mirrorWon)
+			&& JSON.stringify(chosen) === JSON.stringify(expected);
+	}
+
+	async _pRunCharacterLibraryCommand (command) {
+		const {action, id, source} = command;
+		switch (action) {
+			case "reopen": return this._setReopenPreference(command.enabled) ? null : {error: "Could not save the reopen preference."};
+			case "retry": await this._pLoadCharacters(); return;
+			case "retrySave": {
+				if (id !== this._currentCharacterId) return {error: "The current sheet changed. Check it before retrying."};
+				await this._saveCurrentCharacter({expectedCharacterId: id});
+				return;
+			}
+			case "new": return await this._onNewCharacter() ? {isClose: true} : {error: "Could not start a new character. Check the current sheet."};
+			case "import": {
+				if (!this._export) return {error: "Import is unavailable. Reload the sheet and try again."};
+				const {fileInput, pGetResolved} = await this._export._showImportDialog();
+				fileInput.focus();
+				const [imported] = await pGetResolved();
+				return {isClose: !!imported};
+			}
+			case "open": return await this._onCharacterSelect(id, {libraryTarget: command})
+				? {isClose: true}
+				: {error: "Could not open this character. Check the current sheet and the refreshed list before trying again."};
+			case "bulkDelete": return this._onManageCharacters();
+			case "delete": return this._pConfirmCharacterDeletion(id, command);
+			case "export":
+				if (source === "current") {
+					if (id !== this._currentCharacterId) return {error: "The current sheet changed. Choose the character again."};
+					this._onExportCharacter();
+					return {message: "Exported the current sheet."};
+				}
+				return this._pCopyOrExportCharacter(command);
+			case "duplicate": return this._pCopyOrExportCharacter(command);
+			default: throw new Error(`Unknown character library action: ${action}`);
+		}
+	}
+
+	async _pCopyOrExportCharacter (command) {
+		const {id, source, action} = command;
+		// Do not load the target into State: that runs migrations and consumes
+		// transfers. A copy is a new saved row, not an activation.
+		return this._pWithCharacterStorageLock(async () => {
+			const characters = await this._pReadCharacterRoster();
+			const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null);
+			if (!this._matchesLibraryTarget(command, snapshot) || (source !== "current" && !snapshot.chosen)) {
+				this._updateCharacterDropdown(characters);
+				return {error: "This character changed or was deleted. Check the refreshed list and choose again."};
+			}
+
+			const record = source === "current" ? this._state.toJson() : snapshot.chosen;
+			const origin = source === "current" ? "current sheet" : snapshot.mirrorWon ? "recovery copy" : "saved copy";
+			const name = record.name || "Character";
+			if (action === "export") {
+				DataUtil.userDownload(DataUtil.getCleanFilename(name).slice(0, 120), record, {isSkipAdditionalMetadata: true});
+				return {message: `Exported ${name} from the ${origin}.`};
+			}
+
+			const newId = CryptUtil.uid();
+			if (newId === this._currentCharacterId || characters.some(c => c.id === newId) || this._readCharacterDeletionMarker(newId) || this._readActiveCharacterMirror(newId, {isStrict: true})) {
+				return {error: "Could not assign a new character ID. Try duplicating again."};
+			}
+			const copy = this._stampCharacterSnapshot({...record, id: newId, name: `${name} (Copy)`});
+			const next = [...characters, copy];
+			await StorageUtil.pSet("charsheet-characters", next);
+			this._updateCharacterDropdown(next);
+			return {message: `Created ${copy.name} from the ${origin}.`};
+		});
 	}
 
 	_beginCharacterNavigation () {
@@ -1972,7 +2122,7 @@ class CharacterSheetPage {
 		window.history.replaceState({}, "", url);
 	}
 
-	async _onCharacterSelect (charId = this._selCharacter.value) {
+	async _onCharacterSelect (charId = this._selCharacter.value, {libraryTarget = null} = {}) {
 		const loadGeneration = this._beginCharacterNavigation();
 
 		if (!await this._pSaveBeforeLeavingCharacter()) {
@@ -1983,17 +2133,18 @@ class CharacterSheetPage {
 		this._clearLastHpChange();
 
 		if (charId) {
-			await this._pLoadCharacter(charId, {loadGeneration});
+			const result = await this._pLoadCharacter(charId, {loadGeneration, libraryTarget});
+			return result !== false && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration});
 		} else {
 			this._createNewCharacter();
 		}
 	}
 
-	async _pLoadCharacter (charId, {loadGeneration = this._beginCharacterNavigation(), isAutomatic = false} = {}) {
+	async _pLoadCharacter (charId, {loadGeneration = this._beginCharacterNavigation(), isAutomatic = false, libraryTarget = null} = {}) {
 		const isCurrentLoad = () => this._characterLoadGeneration === loadGeneration
 			&& (!isAutomatic || this._getReopenPreference()?.id === charId);
 		try {
-			return await this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic});
+			return await this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget});
 		} catch (error) {
 			if (isCurrentLoad()) {
 				this._updateCharacterDropdown();
@@ -2052,8 +2203,8 @@ class CharacterSheetPage {
 		return missing;
 	}
 
-	async pShowMissingClassRules (snapshot, missing, {charId = null} = {}) {
-		const {eleModalInner} = await CharacterSheetModal.pGetShow({title: "Class rules unavailable", isMinHeight0: true});
+	async pShowMissingClassRules (snapshot, missing, {charId = null, isWaitForClose = false} = {}) {
+		const {eleModalInner, pGetResolved} = await CharacterSheetModal.pGetShow({title: "Class rules unavailable", isMinHeight0: true});
 		const name = snapshot.name || "Unnamed Character";
 		eleModalInner.append(
 			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `Couldn't ${charId ? "open" : "import"} “${name}”. Your original data is unchanged.`}),
@@ -2080,28 +2231,28 @@ class CharacterSheetPage {
 		}));
 		eleModalInner.append(actions);
 		CharacterSheetModal.focusFirst(eleModalInner);
+		if (isWaitForClose) await pGetResolved();
 	}
 
-	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, isAutomatic, attempt = 0}) {
-		const {characters, canonical, mirror} = await this._pWithCharacterStorageLock(async () => {
+	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt = 0}) {
+		const {characters, canonical, mirror, chosen: character, mirrorWon} = await this._pWithCharacterStorageLock(async () => {
 			const characters = await this._pReadCharacterRoster();
 			const canonical = characters.find(c => c.id === charId) || null;
-			const deleted = this._readCharacterDeletionMarker(charId) && !canonical;
-			return {characters, canonical, mirror: deleted ? null : this._readActiveCharacterMirror(charId, {isStrict: true})};
+			return {characters, ...this._getCharacterSnapshot(charId, canonical)};
 		});
 		if (!isCurrentLoad()) return;
 
-		// Reconcile against the synchronous rescue mirror: if a mutation was mirrored but its
-		// async IndexedDB write never settled (fast refresh / character-switch race), the mirror
-		// carries the newer `_savedAt` and is preferred here.
-		const {chosen: character, mirrorWon} = this._reconcilePersistedCharacter(canonical, mirror);
+		if (character && libraryTarget && !this._matchesLibraryTarget(libraryTarget, {chosen: character, mirrorWon})) {
+			this._updateCharacterDropdown(characters);
+			return false;
+		}
 
 		if (character) {
 			// Even the isolated transfer State runs migrations and re-applies effects.
 			const missing = this.getMissingClassRules(character);
 			if (missing.length) {
 				this._updateCharacterDropdown(characters);
-				await this.pShowMissingClassRules(character, missing, {charId});
+				await this.pShowMissingClassRules(character, missing, libraryTarget ? {charId, isWaitForClose: true} : {charId});
 				return false;
 			}
 			const loadState = this._getIsolatedCharacterTransferState({snapshot: character});
@@ -2128,7 +2279,7 @@ class CharacterSheetPage {
 			});
 			if (activated === "retry") {
 				if (attempt >= 2) throw new Error("This character kept changing while loading. Retry after the other save finishes.");
-				return this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, attempt: attempt + 1});
+				return this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt: attempt + 1});
 			}
 			if (!activated) return false;
 
@@ -2337,6 +2488,7 @@ class CharacterSheetPage {
 		// Switch to builder tab
 		this.switchToTab("#charsheet-tab-builder");
 		document.getElementById("builder-name-step")?.focus();
+		return true;
 	}
 
 	/**
@@ -2606,46 +2758,78 @@ class CharacterSheetPage {
 
 	async _onDeleteCharacter () {
 		if (!this._currentCharacterId) return;
-		const deletedCharacterId = this._currentCharacterId;
+		await this._pConfirmCharacterDeletion(this._currentCharacterId);
+	}
 
-		const confirm = await InputUiUtil.pGetUserBoolean({
+	async _pConfirmCharacterDeletion (id, libraryTarget = null) {
+		let target;
+		try {
+			target = await this._pWithCharacterStorageLock(async () => {
+				const characters = await this._pReadCharacterRoster();
+				const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null);
+				if ((!snapshot.chosen && (libraryTarget || this._draftCharacter?.id !== id))
+					|| (libraryTarget && !this._matchesLibraryTarget(libraryTarget, snapshot))) {
+					this._updateCharacterDropdown(characters);
+					return null;
+				}
+				return snapshot;
+			});
+		} catch (error) {
+			this._reportCharacterStorageError("Could not verify the character. Nothing was deleted.", error);
+			return {error: "Could not verify the character. Retry before deleting."};
+		}
+		if (!target) {
+			const message = "This character changed or was deleted. Check the refreshed list and choose again.";
+			if (!libraryTarget) JqueryUtil.doToast({type: "warning", content: message});
+			return {error: message};
+		}
+		const label = target.chosen ? CharacterSheetEntityTransfer.getCharacterLabel(target.chosen) : "Unsaved draft";
+		const escape = CharacterSheetModal._escapeHtml;
+		const confirm = await CharacterSheetModal.pGetUserBoolean({
 			title: "Delete Character",
-			htmlDescription: "Are you sure you want to delete this character? This cannot be undone.",
+			fnGetShowModal: opts => CharacterSheetModal.pGetShow({...opts, isWidth100: true}),
+			htmlDescription: `<p class="charsheet__delete-confirm">Permanently delete <strong>${escape(label)}</strong> (ID ${escape(id)})${target.mirrorWon ? " and its recovery copy" : ""}? This cannot be undone.</p>`,
 			textYes: "Delete",
 			textNo: "Cancel",
 		});
 
 		if (!confirm) return;
-		await this._pDeleteCharacters([deletedCharacterId]);
+		return this._pDeleteCharacters(new Map([[id, target]]));
 	}
 
 	async _onManageCharacters () {
-		let characters;
+		let targets;
 		try {
-			characters = await this._pWithCharacterStorageLock(() => this._pReadCharacterRoster());
+			targets = await this._pWithCharacterStorageLock(async () => {
+				const characters = await this._pReadCharacterRoster();
+				return new Map(characters.map(c => [c.id, this._getCharacterSnapshot(c.id, c)]));
+			});
 		} catch (error) {
 			this._reportCharacterStorageError("Could not read characters for bulk deletion. Retry; nothing was deleted.", error);
-			return;
+			return {error: "Could not read characters for bulk deletion. Retry; nothing was deleted."};
 		}
 
+		const characters = [...targets.values()].map(target => target.chosen);
 		if (characters.length === 0) {
 			JqueryUtil.doToast({type: "warning", content: "No saved characters to manage."});
 			return;
 		}
 
 		// Stage 1: Character selection via checkbox list
-		const fnGetLabel = (char) => {
-			const name = char.name || "Unnamed Character";
-			const totalLevel = char.classes?.reduce((sum, c) => sum + (c.level || 0), 0) || 0;
-			const classNames = char.classes?.map(c => c.name).join("/") || "";
-			const classInfo = classNames ? `${classNames} ${totalLevel}` : "";
-			return classInfo ? `${name} — ${classInfo}` : name;
+		const labels = new Map(characters.map(c => [c.id, CharacterSheetEntityTransfer.getCharacterLabel(c)]));
+		const counts = new Map();
+		for (const label of labels.values()) counts.set(label, (counts.get(label) || 0) + 1);
+		const fnGetLabel = ({id}) => {
+			const label = labels.get(id);
+			const recovery = targets.get(id).mirrorWon ? " · Recovery copy" : "";
+			return CharacterSheetModal._escapeHtml(`${label}${recovery}${counts.get(label) > 1 ? ` · ID ${id}` : ""}`);
 		};
 
 		const selected = await InputUiUtil.pGetUserMultipleChoice({
 			title: "Bulk Delete Characters",
+			modalOpts: {isWidth100: true, isMinWidth0: true},
 			values: characters,
-			fnDisplay: (char) => fnGetLabel(char),
+			fnDisplay: fnGetLabel,
 			isResolveItems: true,
 			min: 1,
 			max: characters.length,
@@ -2655,12 +2839,13 @@ class CharacterSheetPage {
 		if (!selected?.length) return;
 
 		// Stage 2: Confirmation listing selected characters
-		const selectedNames = selected.map(c => `<li>${fnGetLabel(c).escapeQuotes()}</li>`).join("");
+		const selectedNames = selected.map(c => `<li>${fnGetLabel(c)}</li>`).join("");
 		const countText = selected.length === 1 ? "1 character" : `${selected.length} characters`;
 
-		const isConfirmed = await InputUiUtil.pGetUserBoolean({
+		const isConfirmed = await CharacterSheetModal.pGetUserBoolean({
 			title: "Confirm Bulk Delete",
-			htmlDescription: `<div class="ve-flex-col">
+			fnGetShowModal: opts => CharacterSheetModal.pGetShow({...opts, isWidth100: true}),
+			htmlDescription: `<div class="ve-flex-col charsheet__delete-confirm">
 				<div class="alert alert-danger mb-3">
 					<b>You are about to permanently delete ${countText}:</b>
 					<ul class="mt-2 mb-0">${selectedNames}</ul>
@@ -2675,7 +2860,7 @@ class CharacterSheetPage {
 
 		// Stage 3: Type-to-confirm for 3+ characters
 		if (selected.length >= 3) {
-			const typed = await InputUiUtil.pGetUserString({
+			const typed = await CharacterSheetModal.pGetUserString({
 				title: "Final Confirmation",
 				htmlDescription: `<div class="ve-flex-col">
 					<div class="alert alert-danger mb-2">
@@ -2690,10 +2875,9 @@ class CharacterSheetPage {
 		}
 
 		// Execute deletion
-		const selectedIds = new Set(selected.map(c => c.id));
-		if (await this._pDeleteCharacters(selectedIds)) {
-			JqueryUtil.doToast({type: "success", content: `Deleted ${countText}.`});
-		}
+		const result = await this._pDeleteCharacters(new Map(selected.map(({id}) => [id, targets.get(id)])));
+		if (result.message) JqueryUtil.doToast({type: "success", content: result.message});
+		return result;
 	}
 
 	_getCharacterDeletionKey (charId) { return `charsheet-deleted__${charId}`; }
@@ -2708,12 +2892,23 @@ class CharacterSheetPage {
 		JqueryUtil.doToast({type: "danger", content});
 	}
 
-	async _pDeleteCharacters (characterIds) {
-		const ids = new Set(characterIds);
+	async _pDeleteCharacters (targets) {
+		const ids = new Set(targets.keys());
 		let isCommitted = false;
 		try {
 			await this._pWithCharacterStorageLock(async () => {
 				const characters = await this._pReadCharacterRoster();
+				const byId = new Map(characters.map(c => [c.id, c]));
+				// No lock spans a prompt. Compare both copies before staging even one
+				// marker, including legacy data without timestamps or revision IDs.
+				for (const [id, expected] of targets) {
+					const latest = this._getCharacterSnapshot(id, byId.get(id) || null);
+					if (JSON.stringify(latest.canonical) !== JSON.stringify(expected.canonical)
+						|| JSON.stringify(latest.mirror) !== JSON.stringify(expected.mirror)) {
+						this._updateCharacterDropdown(characters);
+						return;
+					}
+				}
 				const staged = [];
 				try {
 					for (const id of ids) {
@@ -2745,20 +2940,27 @@ class CharacterSheetPage {
 				}
 			});
 		} catch (error) {
-			this._reportCharacterStorageError(isCommitted
+			const message = isCommitted
 				? "The characters were deleted, but the sheet could not refresh. Reload to refresh the list."
-				: "Could not safely delete the selected characters. Nothing was deleted; retry or export a backup.", error);
-			return false;
+				: "Could not safely delete the selected characters. Nothing was deleted; retry or export a backup.";
+			this._reportCharacterStorageError(message, error);
+			return {error: message};
+		}
+		if (!isCommitted) {
+			const message = "A selected character changed or was deleted during confirmation. Nothing was deleted. Review the refreshed list.";
+			JqueryUtil.doToast({type: "warning", content: message});
+			return {error: message};
 		}
 
 		const results = await Promise.allSettled(this._getCharacterTransferTypes()
 			.map(({Transfer}) => Transfer.pRemoveForCharacters({characterIds: ids})));
 		const failed = results.find(result => result.status === "rejected");
 		if (failed) {
-			this._reportCharacterStorageError("The characters were deleted, but queued transfers could not be cleared. Retry deleting those IDs to clear the queue; they will not be recovered.", failed.reason);
-			return false;
+			const message = "The characters were deleted, but queued transfers could not be cleared. They will not be recovered.";
+			this._reportCharacterStorageError(message, failed.reason);
+			return {error: message};
 		}
-		return true;
+		return {message: `Deleted ${ids.size} character${ids.size === 1 ? "" : "s"}.`};
 	}
 
 	async _onSummonFamiliar () {
@@ -5274,6 +5476,8 @@ class CharacterSheetPage {
 	 * @param {"draft"|"saving"|"saved"|"error"} status
 	 */
 	_updateSaveIndicator (status) {
+		this._characterSaveStatus = status;
+		this._characterLibrary?.render();
 		this._dismissFirstRun();
 		const indicator = document.getElementById("charsheet-save-indicator");
 		if (!indicator) return;

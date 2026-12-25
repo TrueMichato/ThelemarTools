@@ -158,6 +158,19 @@ describe("Local character library", () => {
 		expect(pRun).toHaveBeenCalledWith({action: "delete", id: b.id, source: "saved", expected: b});
 	});
 
+	it("offers the separate bulk workflow only from the unfiltered roster", async () => {
+		const {pRun} = await show({savedCharacters: [{id: "a", name: "Kai"}, {id: "b", name: "Iris"}]});
+		const bulk = action("bulkDelete");
+		expect(bulk.closest("li")).toBeNull();
+		search("Kai");
+		expect(bulk.closest("[hidden]")).not.toBeNull();
+		bulk.click();
+		expect(pRun).not.toHaveBeenCalled();
+		search("");
+		bulk.click();
+		expect(pRun).toHaveBeenCalledWith({action: "bulkDelete"});
+	});
+
 	it("separates loading, read failure and empty; keeps the device preference and a live draft available", async () => {
 		const {modal, view, pRun} = await show({
 			active: {id: "draft", name: "Unfinished"},

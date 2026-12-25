@@ -402,6 +402,8 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 
 .charsheet__header-group--character {
 	gap: 0.5rem;
+	min-width: 0;
+	flex-wrap: wrap;
 }
 
 .charsheet__header-group-icon {
@@ -457,6 +459,97 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	border-color: var(--cs-primary, #6366f1) !important;
 	box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
 	outline: none;
+}
+
+.charsheet__library-trigger {
+	flex: 0 0 auto;
+	border-radius: var(--cs-radius-sm);
+	font-size: var(--cs-text-sm);
+	font-weight: 600;
+}
+
+.charsheet__library,
+.charsheet__delete-confirm {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* InputUiUtil's decorative glyphs otherwise become part of the button names. */
+.ve-ui-modal__scroller:has(.charsheet__delete-confirm) .ve-btn .glyphicon {
+	display: none;
+}
+
+.ve-ui-modal__scroller:has(.charsheet__delete-confirm) > .ve-flex-h-right {
+	flex-wrap: wrap;
+	gap: var(--cs-space-sm);
+}
+
+.ve-ui-modal__scroller:has(.charsheet__delete-confirm) .ve-btn {
+	min-height: 44px;
+	white-space: normal;
+}
+
+.charsheet__library {
+	flex: none;
+	padding: var(--cs-space-xs);
+}
+
+.charsheet__library ul {
+	list-style: none;
+}
+
+.charsheet__library-row,
+.charsheet__library-controls {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--cs-space-sm);
+	min-width: 0;
+}
+
+.charsheet__library-row,
+.charsheet__library-bulk {
+	padding-block: var(--cs-space-sm);
+	border-top: 1px solid var(--cs-border);
+}
+
+.charsheet__library-identity {
+	flex: 1 1 15em;
+	min-width: 0;
+}
+
+.charsheet__library-controls .charsheet__library-identity {
+	flex-basis: 7em;
+}
+
+.charsheet__library .ve-btn {
+	min-height: 44px;
+	max-width: 100%;
+	font-size: inherit;
+	white-space: normal;
+}
+
+.charsheet__library [data-role="clear"] {
+	align-self: flex-end;
+}
+
+.charsheet__library [data-action="delete"],
+.charsheet__library [data-action="bulkDelete"],
+.charsheet__library [role="alert"] {
+	color: var(--cs-danger-text);
+}
+
+body.is-charsheet-page .ve-ui-modal__inner .charsheet__library input[type="search"] {
+	min-height: 44px;
+	height: auto;
+	font-size: inherit;
+	border-color: var(--cs-border-control);
+}
+
+.charsheet__library :focus-visible,
+.charsheet__library-trigger:focus-visible {
+	outline: 2px solid var(--cs-primary);
+	outline-offset: 2px;
 }
 
 /* Icon Buttons - Small circular actions */

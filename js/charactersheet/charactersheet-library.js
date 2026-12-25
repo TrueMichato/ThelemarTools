@@ -1,9 +1,5 @@
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 
-const buttonStyle = "min-height: 44px; max-width: 100%; white-space: normal; font-size: inherit;";
-const rowClass = "ve-flex-v-center ve-flex-wrap";
-const gap = "gap: var(--cs-space-sm);";
-
 function getClassLabel (classes) {
 	if (!classes.length) return "Level 0 · No class";
 	const total = classes.reduce((sum, cls) => sum + (Number(cls?.level) || 0), 0);
@@ -69,13 +65,13 @@ function makeRow (row, {blocked, saving, readUnavailable, run}) {
 	if (current) item.setAttribute("aria-current", "true");
 	const escape = CharacterSheetModal._escapeHtml;
 	const save = readUnavailable ? "Save details unavailable" : detail;
-	item.innerHTML = `<div class="${rowClass}" style="${gap} padding-block: var(--cs-space-sm); border-top: 1px solid var(--cs-border);">
-		<div class="ve-min-w-0" style="flex: 1 1 15em;">
+	item.innerHTML = `<div class="charsheet__library-row">
+		<div class="charsheet__library-identity">
 			<strong>${escape(name)}</strong>${current ? " · Current sheet" : ""}
 			<div>${escape(classLabel)}</div>
 			<div class="ve-muted">${escape(save)}</div>
 		</div>
-		<div class="${rowClass} ve-min-w-0" data-role="controls" style="${gap}"></div>
+		<div class="charsheet__library-controls" data-role="controls"></div>
 	</div>`;
 	const controls = item.querySelector("[data-role=controls]");
 	const add = (action, label, disabled) => {
@@ -96,8 +92,6 @@ function makeButton (action, label, disabled) {
 	const button = document.createElement("button");
 	button.type = "button";
 	button.className = `ve-btn ${action === "open" ? "ve-btn-primary" : "ve-btn-default"}`;
-	button.style.cssText = buttonStyle;
-	if (action === "delete") button.style.color = "var(--cs-danger-text)";
 	button.dataset.action = action;
 	button.textContent = label;
 	button.disabled = disabled;
@@ -127,28 +121,31 @@ export class CharacterSheetLibrary {
 			cbClose: () => { closed = true; },
 		});
 
-		eleModalInner.innerHTML = `<div class="charsheet__library ve-min-w-0" tabindex="-1" style="overflow-wrap: anywhere;">
-			<div class="${rowClass}" style="${gap}">
-				<button type="button" class="ve-btn ve-btn-default" style="${buttonStyle}" data-action="new">New</button>
-				<button type="button" class="ve-btn ve-btn-default" style="${buttonStyle}" data-action="import">Import</button>
-				<label class="ve-flex-v-center ve-mb-0" style="${gap} min-height: 44px;">
+		eleModalInner.innerHTML = `<div class="charsheet__library" tabindex="-1">
+			<div class="charsheet__library-controls">
+				<button type="button" class="ve-btn ve-btn-default" data-action="new">New</button>
+				<button type="button" class="ve-btn ve-btn-default" data-action="import">Import</button>
+				<label class="charsheet__reopen-last">
 					<input type="checkbox" data-action="reopen"> Reopen my last character
 				</label>
 			</div>
 			<div data-role="preference"></div>
-			<div class="${rowClass} ve-my-2" style="${gap}">
-				<label class="ve-mb-0 ve-min-w-0" style="flex: 1 1 14em;">Search by name or class
-					<input type="search" class="ve-form-control" style="min-height: 44px; height: auto; font-size: inherit; border-color: var(--cs-border-control);">
+			<div class="charsheet__library-controls ve-my-2">
+				<label class="charsheet__library-identity ve-mb-0">Search by name or class
+					<input type="search" class="ve-form-control">
 				</label>
-				<button type="button" class="ve-btn ve-btn-default" style="${buttonStyle} align-self: flex-end;" data-role="clear">Clear search</button>
+				<button type="button" class="ve-btn ve-btn-default" data-role="clear" aria-label="Clear search">Clear</button>
 			</div>
 			<div role="status" aria-atomic="true">
 				<div data-role="progress"></div>
 				<div data-role="count" class="ve-muted"></div>
 			</div>
-			<div role="alert" style="color: var(--cs-danger-text);"></div>
-			<div data-role="retry" class="${rowClass}" style="${gap}"></div>
-			<ul role="list" aria-label="Local characters" class="ve-m-0 ve-p-0" style="list-style: none;"></ul>
+			<div role="alert"></div>
+			<div data-role="retry" class="charsheet__library-controls"></div>
+			<ul role="list" aria-label="Local characters" class="ve-m-0 ve-p-0"></ul>
+			<div class="charsheet__library-bulk" hidden>
+				<button type="button" class="ve-btn ve-btn-default" data-action="bulkDelete">Bulk delete…</button>
+			</div>
 		</div>`;
 		const root = eleModalInner.querySelector(".charsheet__library");
 		const search = root.querySelector("input[type=search]");
@@ -159,6 +156,7 @@ export class CharacterSheetLibrary {
 		const count = root.querySelector("[data-role=count]");
 		const alert = root.querySelector("[role=alert]");
 		const retry = root.querySelector("[data-role=retry]");
+		const bulk = root.querySelector("[data-action=bulkDelete]");
 		const startButtons = root.querySelectorAll("[data-action=new], [data-action=import]");
 		let summary = "";
 
@@ -170,6 +168,7 @@ export class CharacterSheetLibrary {
 				if (!item.hidden) ++visible;
 			}
 			clear.disabled = !search.value;
+			bulk.parentElement.hidden = bulk.disabled || !!terms.length;
 			if (!terms.length) count.textContent = summary;
 			else count.textContent = visible ? `${visible} of ${list.children.length} shown` : "No matches. Try another name or class.";
 		};
@@ -196,8 +195,10 @@ export class CharacterSheetLibrary {
 			reopen.disabled = view.reopen == null;
 			root.querySelector("[data-role=preference]").textContent = reopen.disabled ? "Reopen preference unavailable in this browser." : "";
 			for (const button of startButtons) button.disabled = blocked;
+			bulk.disabled = blocked || view.savedCharacters.length < 2;
 			progress.textContent = [loading && "Loading saved characters…", saving && "Saving current sheet…", message].filter(Boolean).join(" ");
 			alert.textContent = [
+				view.isTemporary && "Storage is limited in this browser. Export your edits before leaving.",
 				readError && "Could not read the saved characters. Retry to refresh the list.",
 				saveFailed && "Save failed. Retry or export your current sheet before leaving.",
 				error,
@@ -253,7 +254,7 @@ export class CharacterSheetLibrary {
 		retry.addEventListener("click", event => {
 			if (event.target instanceof HTMLButtonElement) run(event.target, event.target.value ? {id: event.target.value} : {});
 		});
-		for (const button of startButtons) button.addEventListener("click", () => run(button));
+		for (const button of [...startButtons, bulk]) button.addEventListener("click", () => run(button));
 		render();
 		CharacterSheetModal.focusFirst(eleModalInner, {preferSelector: window.matchMedia?.("(pointer: coarse)").matches ? ".charsheet__library" : "input[type=search]"});
 		return {render, doClose, pGetResolved};

@@ -350,6 +350,18 @@ accepted save counts as activation; a failed write invalidates its pristine
 signature, not its draft identity. Later autosaves never move the pointer.
 Committed deletion and confirmed absence retire only a matching pointer.
 
+`CharacterSheetLibrary.pShow()` renders the Page's `_getCharacterLibraryView()`
+without loading State per row. The device toggle calls `_setReopenPreference()`,
+shared with start and Settings. Rendering reads `_savedCharacters`, live identity,
+and winning mirrors (including tracked mirror-only first saves); search only
+filters DOM rows. `_pRunCharacterLibraryCommand()` rechecks the displayed ID,
+source and snapshot. Inactive export/duplicate use locked raw data, **not**
+`_pLoadCharacter()` or `addCharacter()`; those would activate, migrate or
+consume queued transfers. The copy gets a fresh ID and save revision. Both
+delete flows compare the canonical and mirror snapshots inside the lock after
+confirmation, before staging any marker. Keep the header trigger outside the
+mobile-collapsed icon group and the Sheet's relative import map in sync.
+
 New/no-character initialization and unresolved URL IDs open a pristine,
 ID-bearing draft. Page tracks its normalized reset/render snapshot in memory;
 only automatic preservation paths (New/switch/unload and pre-duplicate,

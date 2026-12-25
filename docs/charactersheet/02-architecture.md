@@ -87,11 +87,16 @@ The Character Sheet system follows a **Model-View-Controller (MVC)** pattern wit
 2. CharacterSheetPage.pInit() called
 3. Load 5etools data files (races, classes, spells, items, feats)
 4. Initialize UI elements
-5. Initialize sub-modules (builder, combat, spells, etc.)
-6. Load saved characters from localStorage
-7. If character selected, load into state
+5. Read the canonical IndexedDB roster into the Page cache
+6. Initialize sub-modules (builder, combat, spells, etc.)
+7. Load an explicit or remembered character (including recovery checks), or start a pristine draft
 8. Render all UI sections
 ```
+
+The quick selector and [Characters library](04-state-management.md#character-drafts-roster-persistence-and-deletion)
+use the same Page roster. `CharacterSheetLibrary` owns only the modal and filtering.
+The Page resolves stable IDs against fresh storage before acting. Opening a character
+can apply pending transfers; copying or exporting an inactive character never does.
 
 ### 2. User Action Flow
 

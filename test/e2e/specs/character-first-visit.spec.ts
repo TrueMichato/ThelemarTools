@@ -4,6 +4,46 @@ import {CharacterFirstVisitPage} from "../pages/CharacterFirstVisitPage";
 test.describe("local first visit on a phone", () => {
 	test.use({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
 
+	test("Characters stays reachable before the first save and on a narrow sheet with enlarged text", async ({page}) => {
+		const sheet = new CharacterFirstVisitPage(page);
+		await sheet.open();
+		const draft = await sheet.read();
+		await sheet.characters.tap();
+		await expect(sheet.library).toContainText("No saved characters");
+		await sheet.libraryReopen.uncheck();
+		await sheet.library.getByRole("button", {name: "Import", exact: true}).tap();
+		await sheet.importer.cancel.tap();
+		await expect(sheet.library.getByRole("button", {name: "Import", exact: true})).toBeFocused();
+		await sheet.library.getByRole("button", {name: "Close", exact: true}).tap();
+		await expect(sheet.reopen).not.toBeChecked();
+		expect(await sheet.read()).toEqual(draft);
+		expect((await sheet.importer.roster()) ?? []).toEqual([]);
+
+		await page.setViewportSize({width: 320, height: 720});
+		await sheet.seedLibrary(150);
+		await expect(sheet.characters).toBeInViewport({ratio: 1});
+		const selector = await sheet.selector.boundingBox();
+		const trigger = await sheet.characters.boundingBox();
+		expect(selector!.width).toBeGreaterThanOrEqual(65);
+		expect(Math.abs(selector!.y - trigger!.y)).toBeLessThan(5);
+		await sheet.characters.tap();
+		await expect(sheet.search).not.toBeFocused();
+		await sheet.search.fill("wizard");
+		for (const label of ["Open", "Duplicate", "Export", "Delete"] as const) {
+			await sheet.expectLibraryControlReachable(sheet.libraryAction(label, "hero-1"));
+		}
+		await sheet.libraryAction("Open", "hero-1").tap();
+		await expect(sheet.library).toBeHidden();
+		await expect(sheet.selector).toHaveValue("hero-1");
+		expect((await sheet.read()).id).toBe("hero-1");
+		await sheet.characters.tap();
+		await sheet.libraryAction("Delete", "hero-1").tap();
+		await sheet.deleteDialog.getByRole("button", {name: "Delete", exact: true}).tap();
+		await expect(sheet.library).toContainText("Unsaved draft");
+		await expect.poll(async () => (await sheet.importer.roster()).map(c => c.id)).toEqual(["hero-0"]);
+		expect((await sheet.read()).pristine).toBe(true);
+	});
+
 	test("the untouched draft offers real actions; cancelling import returns to the same draft", async ({page}) => {
 		const sheet = new CharacterFirstVisitPage(page);
 		await sheet.open();
@@ -194,4 +234,74 @@ test("desktop keeps its sheet and keyboard access to the guided builder", async 
 	await sheet.create.press("Enter");
 	await expect(sheet.builderName).toBeFocused();
 	await expect(sheet.start).toBeHidden();
+});
+
+test("keyboard library search, export, copy and stale delete keep the active character and its focus", async ({page}) => {
+	const sheet = new CharacterFirstVisitPage(page);
+	await sheet.open();
+	const [, wizard] = await sheet.seedLibrary();
+	const before = await sheet.importer.roster();
+	await sheet.characters.press("Enter");
+	await expect(sheet.search).toBeFocused();
+	await sheet.search.fill("missing class");
+	await expect(sheet.library).toContainText("No matches");
+	await sheet.search.fill("rowan wizard");
+	await expect(sheet.library.getByRole("listitem")).toHaveCount(1);
+	await expect(sheet.library).toContainText("Level 2 · Wizard");
+	expect(await sheet.downloadFromLibrary(wizard.id)).toEqual(wizard);
+	expect(await sheet.importer.roster()).toEqual(before);
+	await sheet.libraryAction("Duplicate", wizard.id).press("Enter");
+	await expect.poll(() => sheet.importer.roster()).toHaveLength(3);
+	const [active, original, copy] = await sheet.importer.roster();
+	expect([active, original]).toEqual(before);
+	expect(copy).toMatchObject({name: `${wizard.name} (Copy)`, future: wizard.future});
+	expect([active.id, wizard.id]).not.toContain(copy.id);
+	await expect(sheet.selector).toHaveValue(active.id);
+	await sheet.libraryAction("Delete", wizard.id).press("Enter");
+	await expect(sheet.deleteDialog).toBeVisible();
+	await sheet.replaceSavedRow(wizard.id);
+	await sheet.deleteDialog.getByRole("button", {name: "Delete", exact: true}).press("Enter");
+	await expect(sheet.library.getByRole("alert")).toContainText("changed or was deleted");
+	expect((await sheet.importer.roster())[1]).toMatchObject({id: wizard.id, name: "Restored"});
+	await sheet.libraryAction("Delete", copy.id).press("Enter");
+	await sheet.deleteDialog.getByRole("button", {name: "Delete", exact: true}).press("Enter");
+	await expect.poll(async () => (await sheet.importer.roster()).map(c => c.id)).toEqual([active.id, wizard.id]);
+	expect((await sheet.read()).id).toBe(active.id);
+	await sheet.search.press("Escape");
+	await expect(sheet.characters).toBeFocused();
+	await expect(sheet.selector).toHaveValue(active.id);
+	await sheet.characters.press("Enter");
+	await sheet.library.getByRole("button", {name: "New", exact: true}).press("Enter");
+	await expect(sheet.builderName).toBeFocused();
+	await expect(sheet.library).toBeHidden();
+});
+
+test("inactive recovery export and duplicate preserve unknown content and queued items; a failed save blocks Open", async ({page}) => {
+	const sheet = new CharacterFirstVisitPage(page);
+	await sheet.open();
+	const [active, wizard] = await sheet.seedLibrary();
+	const {rescue, transfer} = await sheet.addRecoveryAndPendingItem(wizard.id);
+	const before = await sheet.importer.roster();
+	await sheet.characters.click();
+	await expect(sheet.libraryAction("Export", wizard.id)).toHaveAccessibleName(/Rescued Rowan.*Recovery copy/);
+	expect(await sheet.downloadFromLibrary(wizard.id)).toEqual(rescue);
+	await expect(sheet.library.getByRole("status")).toContainText("from the recovery copy");
+	await sheet.libraryAction("Duplicate", wizard.id).click();
+	await expect(sheet.library.getByRole("status")).toContainText("Created Rescued Rowan (Copy) from the recovery copy");
+	const after = await sheet.importer.roster();
+	expect(after.slice(0, 2)).toEqual(before);
+	expect(after[2]).toEqual({...rescue, name: "Rescued Rowan (Copy)", id: expect.any(String), _savedAt: expect.any(Number), _saveRevision: expect.any(String)});
+	expect(await sheet.readRecoveryAndQueue(wizard.id)).toEqual({rescue, queue: [transfer]});
+	await expect(sheet.selector).toHaveValue(active.id);
+
+	await sheet.rejectSaves();
+	await sheet.libraryAction("Open", wizard.id).click();
+	await expect(sheet.library.getByRole("alert")).toContainText("Save failed");
+	await expect(sheet.libraryAction("Open", wizard.id)).toBeDisabled();
+	await expect(sheet.libraryAction("Export", active.id)).toBeEnabled();
+	await expect(sheet.library.getByRole("button", {name: "Retry save"})).toBeEnabled();
+	await expect(sheet.selector).toHaveValue(active.id);
+	await expect(sheet.name).toHaveValue(active.name);
+	expect(await sheet.readRecoveryAndQueue(wizard.id)).toEqual({rescue, queue: [transfer]});
+	expect(await sheet.importer.roster()).toEqual(after);
 });

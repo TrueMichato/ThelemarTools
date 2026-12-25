@@ -26,9 +26,28 @@ and ordinary mutation handlers remain valid even for unnamed, incomplete, or
 defaults-only characters; there is no name/class-content validity filter.
 Existing saved characters are never retroactively treated as empty drafts.
 
+**Characters** opens the local library next to the quick selector, including on
+the collapsed phone header. Search by name or class. The current sheet appears
+first, even when it is an unsaved draft. Each saved row shows its level, classes
+and local save time when available. If two rows still look alike, compare their
+IDs. Clearing the search shows the full list again. Searching never saves.
+
+**Open** saves edits before switching. **New** starts the builder and **Import**
+opens the existing file/JSON dialog. **Duplicate** adds a separately saved copy
+without switching sheets. **Export** downloads JSON. For the current sheet these
+two actions use live content. For an inactive character they use the saved record
+or the newer **Recovery copy** named in the list, including fields this version
+doesn't recognize. They don't load class rules, change the original or collect
+items and spells waiting for that character. An interrupted first save can also
+appear as a recovery copy without a saved row.
+
+While a save is pending, wait for it to finish. If it fails, use **Retry save**
+or **Export** the current sheet. If the list can't be read, use **Retry**; a
+failed read doesn't mean the library is empty.
+
 **Reopen my last character** is on by default. A plain visit opens the last
 saved character you successfully opened in this browser. You can turn it off
-on the start screen or under **More → Settings → This browser** without closing
+in **Characters**, on the start screen or under **More → Settings → This browser** without closing
 the current sheet. This forgets the ID, not the character. Turning it back on
 while viewing a saved character remembers that character. Reloading a link
 with `?id=…` still follows the link. A spawn link also takes precedence, even
@@ -94,6 +113,12 @@ If a live sheet loses required rules,
 save and live transfers stop and unload won't overwrite its rescue. Export edits
 before reloading. This check does not audit individual grants, spells, items,
 or other character content.
+
+**Delete** asks about one character. **Bulk delete…** is separate, below the
+unfiltered list when there are multiple saves. Review the selection and confirm;
+three or more require typing `DELETE`. If any selected save or recovery copy
+changes before confirmation finishes, the whole deletion stops. Review the
+refreshed list before trying again.
 
 Normal and bulk deletion share one exact-ID transaction. Confirmation targets
 the originally requested IDs, even if the active selection changes meanwhile.
