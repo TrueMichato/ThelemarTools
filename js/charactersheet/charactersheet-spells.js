@@ -546,8 +546,25 @@ class CharacterSheetSpells {
 			return spells;
 		}
 
+		const getIdentity = spell =>
+			`${String(spell.name || "").trim().toLowerCase()}|${String(spell.source || "").trim().toLowerCase()}`;
+		const catalog = new Map();
+		for (const spell of this._allSpells || []) {
+			const key = getIdentity(spell);
+			if (!catalog.has(key)) catalog.set(key, spell);
+		}
+
 		return spells.map(spell => {
-			const {rarity, legality} = TgttFilter.computeSpellMetadata(spell);
+			// Stored tags are cached metadata; only an exact raw-catalog identity
+			// can replace them. Disallowed sources still belong to the full pool.
+			const catalogSpell = spell.name && spell.source
+				? catalog.get(getIdentity(spell))
+				: null;
+			const metadataSpell = catalogSpell || spell;
+			const {rarity, legality} = TgttFilter.computeSpellMetadata({
+				...metadataSpell,
+				source: metadataSpell.source || "",
+			});
 			// Canonical tags make case/spacing and explicit-property overrides
 			// agree with the picker's exact-value multiselects.
 			const subschools = (spell.subschools || []).filter(sub =>
