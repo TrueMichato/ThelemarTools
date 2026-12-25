@@ -5903,22 +5903,18 @@ class CharacterSheetPage {
 				const safeName = CharacterSheetClassUtils.escapeHtml(skill.name);
 				const safeKey = CharacterSheetClassUtils.escapeHtml(skillKey);
 				const breakdown = this._state.getSkillBreakdown(skillKey);
-				// Display the exhaustion-aware effective total (matches standard skills and the
-				// value the roll uses). Passive stays on the intrinsic getSkillMod — passives
-				// don't take the exhaustion d20 penalty, same as standard-skill passives.
-				const mod = breakdown.total;
-				const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
-				const passive = 10 + this._state.getSkillMod(skillKey);
-				const tooltipLines = breakdown.components.map(comp => `${comp.icon} ${comp.name}: ${comp.value >= 0 ? "+" : ""}${comp.value}`);
-				tooltipLines.push(`─────────\n📚 Total: ${modStr}    Passive: ${passive}`);
-				tooltipLines.push("Click to roll d20 + modifier");
-				const tooltip = tooltipLines.join("\n");
+				const passive = this._state.getPassiveScore(skillKey);
+				const tooltip = this._formatD20BreakdownTooltip(breakdown, {
+					totalIcon: "📚",
+					trailingLines: [`Passive: ${passive}`, "Click to roll d20 + modifier"],
+				});
+				const modHtml = this._formatModWithEffective(breakdown.canonical ?? breakdown.total, breakdown.total, {titleEffective: tooltip});
 
 				const row = e_({outer: `
 					<div class="charsheet__lore-skill-row" data-skill="${safeKey}" title="${CharacterSheetClassUtils.escapeHtml(tooltip)}">
 						<span class="charsheet__lore-skill-icon">📚</span>
 						<span class="charsheet__lore-skill-name">${safeName}</span>
-						<span class="charsheet__lore-skill-mod">${modStr}</span>
+						<span class="charsheet__lore-skill-mod">${modHtml}</span>
 						<span class="charsheet__lore-skill-passive" title="Passive ${safeName}: ${passive}">${passive}</span>
 						<button class="ve-btn ve-btn-xs ve-btn-default charsheet__lore-skill-bump" data-delta="-2" title="Decrease bonus by 2">▼</button>
 						<button class="ve-btn ve-btn-xs ve-btn-default charsheet__lore-skill-bump" data-delta="2" title="Increase bonus by 2">▲</button>
@@ -17653,15 +17649,23 @@ class CharacterSheetPage {
 			),
 		);
 
-		if (!availableConditions) {
+		if (!availableConditions.length) {
 			JqueryUtil.doToast({type: "warning", content: "All conditions already applied!"});
 			return;
 		}
 
-		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
+		let isClosed = false;
+		let isApplying = false;
+		let sourceClickHandler = null;
+		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
 			title: "🩹 Add Condition",
 			isMinHeight0: true,
 			isWidth100: true,
+			hasFooter: true,
+			cbClose: () => {
+				isClosed = true;
+				if (sourceClickHandler) document.removeEventListener("click", sourceClickHandler);
+			},
 		});
 
 		let selectedCondition = null;
@@ -17696,6 +17700,18 @@ class CharacterSheetPage {
 		const search = e_({outer: `<input type="text" class="ve-form-control charsheet__modal-search" placeholder="🔍 Search conditions...">`});
 		const list = e_({outer: `<div class="charsheet__conditions-list"></div>`});
 		const count = e_({outer: `<span class="charsheet__modal-search-count">${availableConditions.length} conditions</span>`});
+		const btnCancel = e_({outer: `<button type="button" class="ve-btn ve-btn-default">Cancel</button>`});
+		const btnConfirm = e_({outer: `<button type="button" class="ve-btn ve-btn-primary" disabled><span class="btn-text">Select Condition</span></button>`});
+		const matchesFilter = (cond, filter = search.value) => selectedSources.has(cond.source)
+			&& (!filter || cond.name.toLowerCase().includes(filter.toLowerCase()) || cond.sourceAbbr.toLowerCase().includes(filter.toLowerCase()));
+		const syncSelection = () => {
+			if (selectedCondition && (!matchesFilter(selectedCondition) || this._state.isImmuneToCondition(selectedCondition.name))) {
+				selectedCondition = null;
+			}
+			if (!selectedCondition) list.querySelectorAll(".selected").forEach(el => el.classList.remove("selected"));
+			btnConfirm.disabled = !selectedCondition || isApplying || isClosed;
+			btnConfirm.querySelector(".btn-text").textContent = selectedCondition ? `Apply ${selectedCondition.name}` : "Select Condition";
+		};
 
 		// Build source filter UI
 		const sourceFilter = e_({outer: `<div class="charsheet__source-multiselect"></div>`});
@@ -17759,13 +17775,17 @@ class CharacterSheetPage {
 		sourceBtn.addEventListener("click", (e) => {
 			e.stopPropagation();
 			sourceDropdown.classList.toggle("open");
+			if (sourceDropdown.classList.contains("open")) FilterPickerHelpers.placeAnchoredPopover(sourceDropdown, sourceBtn, {maxHeight: 320});
+			sourceBtn.setAttribute("aria-expanded", sourceDropdown.classList.contains("open") ? "true" : "false");
 		});
+		sourceBtn.setAttribute("aria-expanded", "false");
 
 		// Close dropdown when clicking outside
-		const _condSourceFilterHandler = () => {
+		sourceClickHandler = () => {
 			sourceDropdown.classList.remove("open");
+			sourceBtn.setAttribute("aria-expanded", "false");
 		};
-		document.addEventListener("click", _condSourceFilterHandler);
+		document.addEventListener("click", sourceClickHandler);
 
 		sourceDropdown.addEventListener("click", (e) => e.stopPropagation());
 
@@ -17803,7 +17823,7 @@ class CharacterSheetPage {
 		});
 
 		// Priority Only button handler (only present if priority sources are set)
-		sourceActions.querySelector("[data-action='priority']").addEventListener("click", () => {
+		sourceActions.querySelector("[data-action='priority']")?.addEventListener("click", () => {
 			selectedSources.clear();
 			conditionSources.forEach(src => {
 				if (prioritySources.includes(src)) {
@@ -17841,18 +17861,11 @@ class CharacterSheetPage {
 		updateSourceBtnText();
 
 		const renderList = (filter = "") => {
+			if (isClosed) return;
 			list.innerHTML = "";
 
-			const filtered = availableConditions.filter(cond => {
-				// Check source filter
-				if (!selectedSources.has(cond.source)) return false;
-				// Check text filter
-				if (filter) {
-					return cond.name.toLowerCase().includes(filter.toLowerCase())
-						|| cond.sourceAbbr.toLowerCase().includes(filter.toLowerCase());
-				}
-				return true;
-			});
+			const filtered = availableConditions.filter(cond => matchesFilter(cond, filter));
+			syncSelection();
 
 			// Sort: priority sources first, then by name
 			filtered.sort((a, b) => {
@@ -17926,8 +17939,7 @@ class CharacterSheetPage {
 						list.querySelectorAll(".charsheet__condition-item.selected").forEach(el => el.classList.remove("selected"));
 						itemEl.classList.add("selected");
 						selectedCondition = cond;
-						btnConfirm.disabled = false;
-						btnConfirm.querySelector(".btn-text").textContent = `Apply ${cond.name}`;
+						syncSelection();
 					});
 					this._bindActivate(itemEl, {label: `Select ${cond.name}`});
 
@@ -17937,28 +17949,42 @@ class CharacterSheetPage {
 						applyCondition();
 					});
 				}
+				if (selectedCondition?.name === cond.name && selectedCondition.source === cond.source) itemEl.classList.add("selected");
 
 				list.append(itemEl);
 			});
 		};
 
-		search.addEventListener("input", MiscUtil.debounce((e) => renderList((/** @type {*} */ (e.target)).value), 150));
-		renderList();
+		const renderSearch = MiscUtil.debounce(() => renderList(search.value), 150);
+		search.addEventListener("input", () => {
+			syncSelection();
+			renderSearch();
+		});
 
 		const applyCondition = () => {
+			if (isClosed || isApplying) return;
+			syncSelection();
 			if (!selectedCondition) return;
-			// Now passes {name, source} object
-			this._state.addCondition({name: selectedCondition.name, source: selectedCondition.source});
-			this._saveCurrentCharacter();
-			this._renderConditions();
-			this._renderActiveStates();
-			this._renderCharacter();
-			this._combat?.renderCombatConditions?.();
-			this._combat?.renderCombatEffects?.();
-			this._combat?.renderCombatDefenses?.();
-			// Clean up event listener
-			document.removeEventListener("click", _condSourceFilterHandler);
-			doClose(true);
+			isApplying = true;
+			btnConfirm.disabled = true;
+			if (!this._state.addCondition({name: selectedCondition.name, source: selectedCondition.source})) {
+				isApplying = false;
+				selectedCondition = null;
+				syncSelection();
+				JqueryUtil.doToast({type: "warning", content: "This condition is already applied or your character is immune. Select another condition."});
+				return;
+			}
+			try {
+				this._saveCurrentCharacter();
+				this._renderConditions();
+				this._renderActiveStates();
+				this._renderCharacter();
+				this._combat?.renderCombatConditions?.();
+				this._combat?.renderCombatEffects?.();
+				this._combat?.renderCombatDefenses?.();
+			} finally {
+				doClose(true);
+			}
 		};
 
 		modalInner.append(ee`<div class="charsheet__conditions-modal-body">
@@ -17977,19 +18003,14 @@ class CharacterSheetPage {
 			${list}
 		</div>`);
 
-		// Footer buttons
-		const btnCancel = e_({outer: `<button class="ve-btn ve-btn-default">Cancel</button>`});
-		btnCancel.addEventListener("click", () => {
-			document.removeEventListener("click", _condSourceFilterHandler);
-			doClose(false);
-		});
-		const btnConfirm = e_({outer: `<button class="ve-btn ve-btn-primary" disabled><span class="btn-text">Select Condition</span></button>`});
+		btnCancel.addEventListener("click", () => doClose(false));
 		btnConfirm.addEventListener("click", applyCondition);
 
-		modalInner.append(ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
+		modalFooter.append(ee`<div class="charsheet__conditions-modal-actions">
 			${btnCancel}
 			${btnConfirm}
 		</div>`);
+		renderList();
 	}
 	// #endregion
 
