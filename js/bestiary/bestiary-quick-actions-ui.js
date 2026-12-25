@@ -1,5 +1,5 @@
 import {SourceUiUtil} from "../utils-ui/utils-ui-sourcebuilder.js";
-import {BESTIARY_QUICK_ACTIONS_REGISTRY} from "./bestiary-quick-actions-engine.js";
+import {BESTIARY_QUICK_ACTIONS_REGISTRY, BestiaryQuickActionsOperations} from "./bestiary-quick-actions-engine.js";
 import {BestiaryQuickActionsStructuredEditor} from "./bestiary-quick-actions-structured.js";
 import {pRenderCreatureTransformationEditor} from "./bestiary-transformation-editor.js";
 
@@ -232,7 +232,7 @@ export class BestiaryQuickActionsUi {
 		return `<button type="button" class="bqa__btn-open ve-btn ve-btn-xs ve-btn-default ve-lst-is-exporting-image__hidden no-print" data-bqa-open="true" data-has-override="${count ? "true" : "false"}" aria-label="${title.qq()}" title="${title.qq()}"><span class="glyphicon glyphicon-pencil" aria-hidden="true"></span></button>`;
 	}
 
-	static async pOpen ({monster, registry = this._registry, pFnOnSave = null, automationVersion = 2, transformationCallbacks = {}} = {}) {
+	static async pOpen ({monster, registry = this._registry, pFnOnSave = null, automationVersion = 2, transformationCallbacks = {}, legendaryGroupContext = null} = {}) {
 		if (!monster) throw new Error("A creature is required to open Bestiary Quick Actions.");
 		// Bestiary filter items are UI metadata, not part of the editable statblock.
 		monster = {...monster};
@@ -347,18 +347,18 @@ export class BestiaryQuickActionsUi {
 						return;
 					}
 					case "area": return this._pRenderAreaTraits({content, monster, registry});
-					case "lair": return this._pRenderLairActions({content, monster, registry});
+					case "lair": return await this._pRenderLairActions({content, monster, registry, legendaryGroupContext, isCurrent: () => isOpen && request === renderRequest});
 					case "item": return this._pRenderMagicItem({content, monster, registry});
-					case "edit": return this._pRenderQuickEdit({content, monster, registry});
+					case "edit": return this._pRenderQuickEdit({content, monster, registry, legendaryGroupContext});
 					default: throw new Error(`Unknown Bestiary Quick Actions section "${activeSection}".`);
 				}
 			} catch (e) {
-				if (request !== renderRequest) return;
+				if (!isOpen || request !== renderRequest) return;
 				content.replaceChildren(this._getErrorState({
 					message: e.message || "This quick action could not be loaded.",
 					onRetry: () => pRenderActive(),
 				}));
-				setTimeout(() => { throw e; });
+				if (activeSection !== "lair") setTimeout(() => { throw e; });
 			}
 		};
 
@@ -860,14 +860,25 @@ export class BestiaryQuickActionsUi {
 
 	static async _pLoadLegendaryGroups () {
 		if (this._cache.legendaryGroups) return this._cache.legendaryGroups;
+		return this._cache.legendaryGroups = (await this._pLoadLegendaryGroupCatalog()).filter(it => it.lairActions?.length);
+	}
+
+	static async _pLoadLegendaryGroupCatalog () {
 		const [site, prerelease, brew] = await Promise.all([
 			DataUtil.legendaryGroup.pLoadAll(),
 			PrereleaseUtil.pGetBrewProcessed(),
 			BrewUtil2.pGetBrewProcessed(),
 		]);
 		const seen = new Set();
-		return this._cache.legendaryGroups = [...site, ...(prerelease.legendaryGroup || []), ...(brew.legendaryGroup || [])]
-			.filter(it => it.lairActions?.length)
+		return [...site, ...(prerelease.legendaryGroup || []), ...(brew.legendaryGroup || [])]
+			.map(group => {
+				this.getRuleUid(group);
+				["lairActions", "regionalEffects", "mythicEncounter"].forEach(prop => {
+					if (group[prop] != null && !Array.isArray(group[prop])) throw new Error(`${group.name} (${group.source}) has invalid ${prop}.`);
+				});
+				return group;
+			})
+			.filter(it => it.lairActions?.length || it.regionalEffects?.length)
 			.filter(it => {
 				const uid = _getUid(it);
 				if (seen.has(uid)) return false;
@@ -878,83 +889,178 @@ export class BestiaryQuickActionsUi {
 				const aFeatured = a.source === "FleeMortals" ? 0 : 1;
 				const bFeatured = b.source === "FleeMortals" ? 0 : 1;
 				return aFeatured - bFeatured || SortUtil.ascSortLower(a.name, b.name);
-			});
+			})
+			.map(group => _copy(group));
 	}
 
-	static async _pRenderLairActions ({content, monster, registry}) {
-		const section = this._getSection({
-			heading: "Lair Actions",
-			copy: "Choose one loaded legendary group. Flee, Mortals! environmental groups are shown first.",
-		});
-		const groups = await this._pLoadLegendaryGroups();
-		if (!groups.length) {
-			section.append(this._getErrorState({message: "No loaded legendary groups contain lair actions."}));
-			return content.replaceChildren(section);
+	static getLegendaryGroupChange ({monster, operations, draft}) {
+		if (draft.kind === "unchanged") return null;
+		if (draft.kind === "remove" && !monster.legendaryGroup) return null;
+		if (draft.kind !== "set" && draft.kind !== "remove") throw new Error("Choose a legendary group or remove the current group.");
+		if (draft.kind === "set") {
+			const uid = this.getRuleUid(draft.group);
+			if (_isEqual(monster.legendaryGroup, draft.group)) return null;
+			const current = DataUtil.monster.getLegendaryGroup(monster);
+			if (current && this.getRuleUid(current) === uid && CollectionUtil.deepEquals(
+				DataUtil.cleanJson(_copy(current)),
+				DataUtil.cleanJson(_copy(draft.group)),
+			)) return null;
 		}
+		return {
+			removeIds: operations.filter(it => it.type === "setLegendaryGroup").map(it => it.id),
+			addOperations: [{
+				id: _getOperationId(),
+				...BestiaryQuickActionsOperations.setLegendaryGroup(draft.kind === "remove" ? null : draft.group),
+				label: draft.kind === "remove" ? "Removed legendary group" : `Legendary group: ${draft.group.name}`,
+				sourceName: draft.kind === "remove" ? "No lair or regional effects" : Parser.sourceJsonToFull(draft.group.source),
+			}],
+		};
+	}
 
-		const search = _getElement("input", {
-			clazz: "ve-form-control ve-mb-2",
-			attrs: {type: "search", placeholder: "Search lair actions…", "aria-label": "Search lair actions"},
-		});
+	static getLegendaryGroupEditor ({getCurrent, onChange, getDraft = () => ({kind: "unchanged"}), isImmediate = false, isCurrent = () => true, groups = null, legendaryGroupContext = null}) {
+		const editor = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-bqa-group-editor": "true"}});
+		editor.append(_getElement("h6", {text: "Legendary group (lair & regional effects)"}),
+			_getElement("p", {text: "Choose an existing group's effects for this creature. This does not add legendary actions or change their action count."}));
+		const status = _getElement("div", {clazz: "ve-mb-2", attrs: {"aria-live": "polite"}});
+		const controls = _getElement("div", {clazz: "ve-flex ve-flex-wrap ve-mb-2"});
+		const picker = _getElement("details", {attrs: {"data-bqa-group-picker": "true"}});
+		picker.append(_getElement("summary", {text: "Choose legendary group…"}));
+		const search = _getElement("input", {clazz: "ve-form-control ve-mb-2", attrs: {type: "search", placeholder: "Search name or source…", "aria-label": "Search legendary groups"}});
+		const count = _getElement("div", {clazz: "bqa__row-meta", attrs: {"aria-live": "polite"}});
 		const list = _getElement("div", {clazz: "bqa__list"});
+		picker.append(search, count, list);
+		editor.append(status, controls, picker);
+		let catalog = groups;
+		let request = 0;
+		let busy = false;
+		const getResolved = group => group && DataUtil.monster.getLegendaryGroup({legendaryGroup: group});
+		const describe = group => `${group.name} (${Parser.sourceJsonToFull(group.source)} · ${group.source})`;
+		const renderStatus = () => {
+			const current = getCurrent();
+			const draft = getDraft();
+			const resolved = getResolved(current);
+			status.replaceChildren(_getElement("p", {text: draft.kind === "remove" ? "Will remove the group on Apply."
+				: draft.kind === "set" ? `Will use ${describe(current)} on Apply.`
+					: current ? `Current: ${describe(current)}` : "No legendary group attached."}));
+			controls.replaceChildren();
+			if (current && !resolved) {
+				status.append(_getElement("p", {text: "This source group could not be resolved. Reload source data to retry; you can still remove or replace it."}));
+				controls.append(_getButton({text: "Reload source data", onClick: () => location.reload()}));
+			}
+			if (resolved) {
+				const preview = _getElement("details");
+				preview.append(_getElement("summary", {text: "Preview group effects"}));
+				const entries = _getElement("div");
+				entries.innerHTML = Renderer.get().render({type: "entries",
+					entries: [
+						...(resolved.lairActions?.length ? [{type: "entries", name: "Lair Actions", entries: resolved.lairActions}] : []),
+						...(resolved.regionalEffects?.length ? [{type: "entries", name: "Regional Effects", entries: resolved.regionalEffects}] : []),
+					]});
+				preview.append(entries);
+				status.append(preview);
+			}
+			if (current) controls.append(_getButton({text: "Remove group", onClick: () => change({kind: "remove"})}));
+			if (draft.kind !== "unchanged") controls.append(_getButton({text: "Cancel group change", onClick: () => change({kind: "unchanged"})}));
+			if (legendaryGroupContext && resolved?.lairActions?.length && draft.kind === "unchanged") {
+				const btn = _getButton({text: "Add initiative-20 reminder", onClick: () => legendaryGroupContext.pAddReminder()});
+				btn.disabled = legendaryGroupContext.hasReminder();
+				if (btn.disabled) btn.title = "This encounter already has lair actions.";
+				controls.append(btn);
+			}
+		};
+		const change = async draft => {
+			if (busy || !isCurrent()) return;
+			busy = true;
+			try {
+				if (await onChange(draft) === false) return;
+				if (!isCurrent() || !editor.isConnected) return;
+				picker.open = false;
+				renderStatus();
+				renderRows();
+			} catch (e) {
+				status.append(this._getErrorState({message: e.message}));
+			} finally {
+				busy = false;
+			}
+		};
 		const renderRows = () => {
+			if (!catalog) return;
 			const query = search.value.trim().toLowerCase();
-			const current = registry.getOverride({monster}).legendaryGroup;
-			const filtered = groups.filter(it => !query || `${it.name} ${Parser.sourceJsonToFull(it.source)}`.toLowerCase().includes(query)).slice(0, 100);
+			const matches = catalog.filter(group => !query || `${group.name} ${group.source} ${Parser.sourceJsonToFull(group.source)}`.toLowerCase().includes(query));
+			count.textContent = `${matches.length} groups${matches.length > 100 ? " · showing first 100; refine your search" : ""}`;
+			const current = getCurrent();
+			const uid = current ? this.getRuleUid(current) : null;
 			list.replaceChildren();
-			filtered.forEach(group => {
-				const isActive = current?.name === group.name && current?.source === group.source;
-				const row = _getElement("div", {clazz: "bqa__row"});
+			matches.slice(0, 100).forEach(group => {
+				const row = _getElement("div", {clazz: "bqa__row", attrs: {"data-bqa-group": this.getRuleUid(group)}});
 				const main = _getElement("div", {clazz: "bqa__row-main"});
-				main.append(
-					this._getHoverLabel({name: group.name, entries: group.lairActions, title: `Preview ${group.name} lair actions`}),
-					_getElement("div", {
-						clazz: "bqa__row-meta",
-						text: `${group.source === "FleeMortals" ? "Featured · " : ""}${Parser.sourceJsonToFull(group.source)} · ${group.lairActions.length} entries`,
-					}),
-				);
-				row.append(main, _getButton({
-					text: isActive ? "Remove" : "Use",
-					clazz: isActive ? "ve-btn ve-btn-warning ve-btn-xs" : "ve-btn ve-btn-default ve-btn-xs",
+				main.append(this._getHoverLabel({name: group.name,
+					entries: [
+						...(group.lairActions?.length ? [{type: "entries", name: "Lair Actions", entries: group.lairActions}] : []),
+						...(group.regionalEffects?.length ? [{type: "entries", name: "Regional Effects", entries: group.regionalEffects}] : []),
+					],
+					title: `Preview ${describe(group)}`}),
+				_getElement("div", {clazz: "bqa__row-meta", text: `${Parser.sourceJsonToFull(group.source)} · ${group.source} · ${group.lairActions?.length || 0} lair / ${group.regionalEffects?.length || 0} regional entries${uid === this.getRuleUid(group) ? " · current" : ""}`}));
+				row.append(main, _getButton({text: isImmediate ? "Use" : "Choose",
 					onClick: async () => {
-						if (isActive) {
-							return this._pApplyChange({
-								registry,
-								monster,
-								removeIds: registry.getOperations({monster}).filter(it => it.type === "setLegendaryGroup").map(it => it.id),
-							});
+						const fresh = getCurrent();
+						if (isImmediate && fresh && this.getRuleUid(fresh) !== this.getRuleUid(group)) {
+							if (!await InputUiUtil.pGetUserBoolean({title: "Replace Legendary Group", htmlDescription: `Replace <b>${describe(fresh).qq()}</b> with <b>${describe(group).qq()}</b>?`, textYes: "Replace", textNo: "Cancel"})) return;
 						}
-						if (current && (current.name !== group.name || current.source !== group.source)) {
-							const isSure = await InputUiUtil.pGetUserBoolean({
-								title: "Replace Lair Actions",
-								htmlDescription: `Replace <b>${current.name}</b> with <b>${group.name}</b>?`,
-								textYes: "Replace",
-								textNo: "Cancel",
-							});
-							if (!isSure) return;
-						}
-						await this._pApplyChange({
-							registry,
-							monster,
-							removeIds: registry.getOperations({monster}).filter(it => it.type === "setLegendaryGroup").map(it => it.id),
-							addOperations: [{
-								id: _getOperationId(),
-								type: "setLegendaryGroup",
-								legendaryGroup: _copy(group),
-								sourceName: Parser.sourceJsonToFull(group.source),
-								label: `Lair actions: ${group.name}`,
-							}],
-						});
-					},
-				}));
+						await change({kind: "set", group: _copy(group)});
+					}}));
 				list.append(row);
 			});
-			if (!filtered.length) list.append(this._getErrorState({message: "No lair-action groups match this search."}));
+			if (!matches.length) list.append(_getElement("p", {text: catalog.length ? "No legendary groups match this search." : "No loaded groups contain lair actions or regional effects."}));
 		};
-		search.addEventListener("input", renderRows);
-		section.append(search, list);
+		const pLoad = async () => {
+			const token = ++request;
+			list.replaceChildren(_getElement("p", {text: "Loading legendary groups…"}));
+			try {
+				const loaded = await this._pLoadLegendaryGroupCatalog();
+				if (token !== request || !isCurrent() || !editor.isConnected) return;
+				catalog = loaded;
+				renderRows();
+			} catch (e) {
+				if (token !== request || !isCurrent() || !editor.isConnected) return;
+				list.replaceChildren(this._getErrorState({message: `Could not load legendary groups: ${e.message}`, onRetry: pLoad}));
+			}
+		};
+		search.addEventListener("input", () => {
+			const draft = getDraft();
+			const query = search.value.trim().toLowerCase();
+			if (draft.kind === "set" && !`${draft.group.name} ${draft.group.source} ${Parser.sourceJsonToFull(draft.group.source)}`.toLowerCase().includes(query)) change({kind: "unchanged"});
+			renderRows();
+		});
+		picker.addEventListener("toggle", () => {
+			if (picker.open && !catalog) return pLoad();
+		});
+		renderStatus();
+		if (catalog) renderRows();
+		return editor;
+	}
+
+	static async _pRenderLairActions ({content, monster, registry, legendaryGroupContext = null, isCurrent = () => true}) {
+		const section = this._getSection({
+			heading: "Lair Actions",
+			copy: "Attach a source-qualified legendary group's lair and regional effects. The initiative reminder is a separate encounter edit.",
+		});
+		const groups = await this._pLoadLegendaryGroupCatalog();
+		if (!isCurrent()) return;
+		const editor = this.getLegendaryGroupEditor({
+			getCurrent: () => registry.getOverride({monster}).legendaryGroup,
+			groups,
+			isImmediate: true,
+			isCurrent,
+			legendaryGroupContext,
+			onChange: draft => {
+				const change = this.getLegendaryGroupChange({monster: registry.getOverride({monster}), operations: registry.getOperations({monster}), draft});
+				return change ? this._pApplyChange({registry, monster, ...change}) : true;
+			},
+		});
+		editor.querySelector("details[data-bqa-group-picker]").open = true;
+		section.append(editor);
 		content.replaceChildren(section);
-		renderRows();
 	}
 
 	static async _pLoadItems () {
@@ -1253,7 +1359,7 @@ export class BestiaryQuickActionsUi {
 		};
 	}
 
-	static async _pRenderQuickEdit ({content, monster, registry}) {
+	static async _pRenderQuickEdit ({content, monster, registry, legendaryGroupContext = null}) {
 		const current = registry.getOverride({monster});
 		const section = this._getSection({
 			heading: "Quick Edit",
@@ -1281,7 +1387,7 @@ export class BestiaryQuickActionsUi {
 		fields.languages = this._getLabeledInput({grid, label: "Languages", value: this._getArrayText(current.languages)});
 
 		const error = _getElement("div", {clazz: "bqa__error", attrs: {role: "alert"}});
-		const complex = this._getComplexEditor({current});
+		const complex = this._getComplexEditor({current, legendaryGroupContext});
 		const btnApply = _getButton({
 			text: "Apply Quick Edit",
 			clazz: "ve-btn ve-btn-primary ve-btn-sm",
@@ -1289,18 +1395,21 @@ export class BestiaryQuickActionsUi {
 				error.textContent = "";
 				try {
 					const patch = this._getQuickEditPatch({current, fields, complexValues: complex.getValues()});
-					if (!Object.keys(patch.set).length && !patch.remove.length) throw new Error("Change at least one field before applying.");
+					const hasPatch = Object.keys(patch.set).length || patch.remove.length;
+					const groupChange = this.getLegendaryGroupChange({monster: registry.getOverride({monster}), operations: registry.getOperations({monster}), draft: complex.getLegendaryGroupDraft()});
+					if (!hasPatch && !groupChange) throw new Error("Change at least one field or legendary group before applying.");
 					const applied = await this._pApplyChange({
 						registry,
 						monster,
 						error,
-						addOperations: [{
+						removeIds: groupChange?.removeIds || [],
+						addOperations: [...hasPatch ? [{
 							id: _getOperationId(),
 							type: "patch",
 							patch,
 							sourceName: "Core stats and entries",
 							label: "Quick edit",
-						}],
+						}] : [], ...groupChange?.addOperations || []],
 					});
 					if (applied) JqueryUtil.doToast({type: "success", content: registry.isPersistent ? "Quick Edit saved in this encounter." : "Quick Edit applied as a temporary override."});
 				} catch (e) {
@@ -1314,7 +1423,14 @@ export class BestiaryQuickActionsUi {
 		content.replaceChildren(section);
 	}
 
-	static _getComplexEditor ({current}) {
+	static _getComplexEditor ({current, legendaryGroupContext = null}) {
+		let legendaryGroupDraft = {kind: "unchanged"};
+		const groupEditor = this.getLegendaryGroupEditor({
+			getCurrent: () => legendaryGroupDraft.kind === "set" ? legendaryGroupDraft.group : legendaryGroupDraft.kind === "remove" ? null : current.legendaryGroup,
+			getDraft: () => legendaryGroupDraft,
+			onChange: draft => { legendaryGroupDraft = _copy(draft); },
+			legendaryGroupContext,
+		});
 		const state = {
 			entries: Object.fromEntries(_PROPS_ENTRY.map(prop => [prop, _copy(current[prop] || [])])),
 			meta: {
@@ -1368,7 +1484,7 @@ export class BestiaryQuickActionsUi {
 		const renderGuided = () => {
 			wrpGuided.replaceChildren();
 			this._renderSpellcastingEditor({parent: wrpGuided, state, rerender: renderGuided});
-			this._renderActionEditor({parent: wrpGuided, state, prop: "legendary", title: "Legendary Actions", rerender: renderGuided});
+			this._renderActionEditor({parent: wrpGuided, state, prop: "legendary", title: "Legendary Actions", rerender: renderGuided, renderLegendaryGroup: section => section.append(groupEditor)});
 			this._renderActionEditor({parent: wrpGuided, state, prop: "mythic", title: "Mythic Actions", rerender: renderGuided});
 		};
 		const setMode = nxtMode => {
@@ -1394,6 +1510,7 @@ export class BestiaryQuickActionsUi {
 		setMode("guided");
 		return {
 			ele,
+			getLegendaryGroupDraft: () => _copy(legendaryGroupDraft),
 			getValues: () => {
 				if (mode === "advanced") parseAdvanced();
 				const invalidControl = ele.querySelector(":invalid");
@@ -1620,7 +1737,7 @@ export class BestiaryQuickActionsUi {
 		}
 	}
 
-	static _renderActionEditor ({parent, state, prop, title, rerender}) {
+	static _renderActionEditor ({parent, state, prop, title, rerender, renderLegendaryGroup = null}) {
 		const isLegendary = prop === "legendary";
 		const section = _getElement("section", {clazz: "bqa__guided-section"});
 		const header = _getElement("div", {clazz: "bqa__guided-header"});
@@ -1637,6 +1754,7 @@ export class BestiaryQuickActionsUi {
 			},
 		}));
 		section.append(header);
+		if (isLegendary) renderLegendaryGroup?.(section);
 
 		const metaGrid = _getElement("div", {clazz: "bqa__guided-meta"});
 		if (isLegendary) {
@@ -1966,7 +2084,7 @@ export class BestiaryQuickActionsUi {
 				uniqueId,
 			});
 			let hotLegendaryGroup = null;
-			if (clean.legendaryGroup?.lairActions?.length) {
+			if (clean.legendaryGroup?.lairActions?.length || clean.legendaryGroup?.regionalEffects?.length) {
 				const legendaryGroups = brew.body?.legendaryGroup || [];
 				const baseGroupName = `${clean.name} Lair`;
 				const isExistingGroupShared = isOverwrite && existing?.legendaryGroup && (brew.body?.monster || []).some(it => it.uniqueId !== existing.uniqueId

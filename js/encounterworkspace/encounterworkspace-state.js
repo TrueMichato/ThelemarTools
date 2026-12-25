@@ -233,6 +233,12 @@ export function validateEncounterStatblockOperations (monster, operations) {
 	for (const operation of operations) {
 		let serialized;
 		try { serialized = JSON.stringify(operation); } catch { /* Rejected below. */ }
+		const group = operation?.data?.legendaryGroup ?? operation?.legendaryGroup;
+		const isGroupRemoval = isRecord(operation?.data) && Object.hasOwn(operation.data, "legendaryGroup")
+			&& operation.data.legendaryGroup === null && !Object.hasOwn(operation, "legendaryGroup");
+		const isGroupSet = isRecord(group) && typeof group.name === "string" && !!group.name.trim()
+			&& typeof group.source === "string" && !!group.source.trim()
+			&& ["lairActions", "regionalEffects", "mythicEncounter"].every(prop => group[prop] == null || Array.isArray(group[prop]));
 		if (!isRecord(operation) || typeof operation.id !== "string" || !operation.id.trim()
 				|| ids.has(operation.id) || !serialized || serialized.length > MAX_OPERATION_SIZE
 				|| !Object.values(BestiaryQuickActionsOperationTypes).includes(operation.type)
@@ -240,7 +246,7 @@ export function validateEncounterStatblockOperations (monster, operations) {
 				|| (operation.type === "addEntry" && !isRecord(operation.data?.entry))
 				|| (operation.type === "applyAreaTrait" && !isRecord(operation.data?.entry))
 				|| (operation.type === "applyItem" && (!isRecord(operation.data) || !isRecord(operation.data.patch)))
-				|| (operation.type === "setLegendaryGroup" && !isRecord(operation.legendaryGroup ?? operation.data?.legendaryGroup))) {
+				|| (operation.type === "setLegendaryGroup" && (!isGroupRemoval && (!isGroupSet || operation.data?.legendaryGroup === null)))) {
 			throw new Error("The saved encounter contains an invalid statblock operation. It has not been changed.");
 		}
 		ids.add(operation.id);
