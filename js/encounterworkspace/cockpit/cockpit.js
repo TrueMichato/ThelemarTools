@@ -19,10 +19,12 @@ import {
 	getEncounterEffectiveMonster,
 	getEncounterInitiativeTotal,
 	getEncounterSharedGroup,
+	getEncounterTurnParticipants,
 	getEncounterViewGroups,
 } from "../encounterworkspace-state.js";
 import {createEncounterEngine} from "../encounterworkspace-engine.js";
 import {getEncounterGroupsV8} from "../encounterworkspace-groups-v8.js";
+import {getEncounterInitiativeBonus} from "../encounterworkspace-rollbreakdown.js";
 import {
 	endEncounterConcentration,
 	getEncounterConcentration,
@@ -86,7 +88,6 @@ import {
 	getCockpitInstanceLabels,
 	getCockpitLiveTurn,
 	getCockpitPlural,
-	getCockpitRailOrder,
 	getCockpitSelectionAfterClick,
 	getCockpitSelectionAfterGroupToggle,
 	getCockpitStepId,
@@ -291,6 +292,7 @@ export class EncounterCockpit {
 				onClearSelection: () => this._clearSelection(),
 				onSetInitiative: (id, total) => this._pSetInitiative(id, total),
 				onRollInitiative: ids => this._pRollInitiative(ids),
+				onJumpToTurn: id => this._pJumpToTurn(id),
 				onQuickAction: (id, actionId) => this._quickAction(id, actionId),
 				onEndEffect: null,
 				group: null,
@@ -361,6 +363,8 @@ export class EncounterCockpit {
 			/** Group actions the rail's Groups view calls: {pSetInit(name, total), pRoll(name), pStack(name, isStacked), openRename(name, anchor), close() → bool}. */
 			setGroupHandlers: handlers => { this._rail._cb.group = handlers; this._render(); },
 			pCommit: (label, recipe) => this._pCommit(label, recipe),
+			pRollInitiative: (ids, options) => this._pRollInitiative(ids, options),
+			pJumpToTurn: id => this._pJumpToTurn(id),
 			/** True while the saved encounter could not be read: features must not write over it. */
 			isSaveUnreadable: () => this._hasUnreadableSave,
 			toast: (text, opts) => this.toast(text, opts),
@@ -533,7 +537,11 @@ export class EncounterCockpit {
 	}
 
 	_getOrderIds (state) {
-		return getCockpitRailOrder({instances: state.instances, initiativeOf: it => getEncounterInitiativeTotal(state, it)});
+		return EncounterWorkspaceState.getInitiativeEntries(state)
+			.sort((a, b) => (a.entry.initiative == null) - (b.entry.initiative == null)
+				|| (b.entry.initiative ?? 0) - (a.entry.initiative ?? 0)
+				|| (a.entry.tieOrder ?? 0) - (b.entry.tieOrder ?? 0) || a.order - b.order)
+			.flatMap(({entry}) => entry.memberIds ?? [entry.id]);
 	}
 
 	/** Derived numbers are pure per (state, settings); one render asks for the same creature several times. */
@@ -1212,7 +1220,7 @@ export class EncounterCockpit {
 			return out.state;
 		});
 		if (!next) return;
-		this._afterTurnChange(state, next);
+		this._afterTurnChange(state, next, {kind: "advance"});
 		if (rolls.length) this.toast(`Recharge: ${readyCount} of ${rolls.length} spent ${rolls.length === 1 ? "ability" : "abilities"} ready.`, {isUndo: true});
 	}
 
@@ -1246,7 +1254,7 @@ export class EncounterCockpit {
 		if (!turn) return this.toast(state.turn?.round ? "This is the first turn of combat." : "Combat hasn't started.");
 		// Going back only moves the marker; durations are not un-ticked (undo is the way to rewind them).
 		const next = await this._pCommit("Previous turn", draft => this._withLiveTurn(draft, "prev"));
-		if (next) this._afterTurnChange(state, next);
+		if (next) this._afterTurnChange(state, next, {kind: "previous"});
 	}
 
 	/**
@@ -1270,13 +1278,26 @@ export class EncounterCockpit {
 		await this._pCommit("Reset turns", draft => EncounterWorkspaceState.withTurn(draft, "reset"));
 	}
 
-	_afterTurnChange (before, after) {
+	_afterTurnChange (before, after, {kind = "advance"} = {}) {
 		const id = this._getActiveInstanceId(after);
 		if (id) {
 			this._view(id);
 			this._scrollRowIntoView(id);
 		}
-		this._runHooks("turnChanged", {before, after, activeInstanceId: id});
+		this._runHooks("turnChanged", {before, after, activeInstanceId: id, kind});
+	}
+
+	async _pJumpToTurn (id) {
+		const state = this._engine.getState();
+		const target = getEncounterTurnParticipants(state, id);
+		if (state.turn.activeId === target.entryId) return state;
+		const next = await this._pCommit("Jump to turn", draft => {
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before jumping; choose the turn again");
+			if (getCockpitTurnSkip(draft)(target.entryId)) throw new Error("This creature cannot take a turn. Choose a creature still in combat.");
+			return EncounterWorkspaceState.withTurn(draft, {type: "jump", id});
+		});
+		if (next) this._afterTurnChange(state, next, {kind: "jump"});
+		return next;
 	}
 
 	async _pSetInitiative (id, total) {
@@ -1291,32 +1312,37 @@ export class EncounterCockpit {
 		const results = [];
 		const lines = [];
 		for (const id of ids) {
-			const instance = state.instances.find(it => it.id === id);
-			if (!instance) continue;
 			const group = getEncounterSharedGroup(state, id);
 			const key = group?.id ?? id;
 			if (seen.has(key)) continue;
 			seen.add(key);
-			const name = group ? `${labels.get(id)} ×${group.memberIds.length}` : labels.get(id);
+			const participants = getEncounterTurnParticipants(state, id);
+			const eligible = participants.eligibleMemberIds.map(memberId => state.instances.find(it => it.id === memberId));
+			if (!eligible.length) { lines.push(`${labels.get(id) || id}: no eligible creatures`); continue; }
+			const instance = group ? eligible.reduce((best, it) => getEncounterInitiativeBonus(this._getEffective(it)) > getEncounterInitiativeBonus(this._getEffective(best)) ? it : best) : eligible[0];
+			const name = group ? `${instance.customGroup || labels.get(instance.id)} ×${group.memberIds.length}` : labels.get(instance.id);
 			if (!Number.isSafeInteger(Renderer.monster.getInitiativeBonusNumber({mon: this._getEffective(instance)}))) {
 				lines.push(`${name}: no initiative bonus`);
 				continue;
 			}
 			try {
 				const rolled = await pRollEncounterInstance({instance, name, rollType: "initiative", key: "dex", label: "Initiative (Dexterity check)", rollMode});
-				results.push({id, total: rolled.total});
+				results.push({id: key, total: rolled.total});
 				lines.push(`${name} ${rolled.total}`);
 			} catch (e) {
 				lines.push(`${name}: ${getErrorMessage(e)}`);
 			}
 		}
 		if (!results.length) return this.toast(lines.length ? `No initiative rolled. ${lines.join(" · ")}.` : "No initiative to roll.", {kind: "error"});
+		if (this._engine.getState() !== state) return this.toast("The encounter changed while rolling initiative; no results were saved. Roll again.", {kind: "error"});
 		const summary = `Initiative${rollMode === "normal" ? "" : ` (${rollMode})`}: ${lines.join(" · ")}`;
 		const next = await this._pCommit(isReroll ? "Re-roll initiative" : "Roll initiative", (draft, {log}) => {
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before saving initiative; roll again");
 			log("roll", summary);
 			return EncounterWorkspaceState.withInitiativeResults(draft, results);
 		});
 		if (next) this.toast(toastText ? `${toastText} ${summary}.` : `${summary}.`, {isUndo: true});
+		return next;
 	}
 
 	/* -------------------------------------------- Rolls & resources -------------------------------------------- */

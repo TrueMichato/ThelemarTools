@@ -81,13 +81,13 @@ export function getCockpitPrevTurn ({turn, orderIds}) {
  * Which turn-order entries the cockpit steps over: a defeated creature, or a shared group turn whose members are all
  * defeated. Returns `id => boolean` for ids from `EncounterWorkspaceState.getInitiativeOrder`.
  */
-export function getCockpitTurnSkip (state) {
+export function getCockpitTurnSkip (state, {isEligible = instance => !instance.defeated} = {}) {
 	const byId = new Map((state?.instances || []).map(it => [it.id, it]));
 	const groups = new Map((state?.groups || []).map(it => [it.id, it]));
 	return id => {
-		if (byId.has(id)) return !!byId.get(id).defeated;
+		if (byId.has(id)) return !isEligible(byId.get(id));
 		const members = (groups.get(id)?.memberIds || []).map(memberId => byId.get(memberId)).filter(Boolean);
-		return members.length > 0 && members.every(it => it.defeated);
+		return members.length > 0 && members.every(it => !isEligible(it));
 	};
 }
 

@@ -17,8 +17,8 @@ import {
 	withEncounterCustomGroup,
 	withEncounterGroupInitiative,
 	withEncounterGroupRename,
-	withEncounterGroupSharedTurn,
 	withEncounterGroupStack,
+	withEncounterGroupTurnMode,
 	withEncounterUngroup,
 } from "../../encounterworkspace-groups-v8.js";
 import {getFlowGroupNameSuggestion, getFlowNewIds} from "./flow-model.js";
@@ -89,9 +89,11 @@ export function installFlowGroups (api) {
 		pRoll: name => pRoll(name),
 		pStack: (name, isStacked) => pDo(isStacked ? `Stack ${name}` : `Unstack ${name}`, draft => withEncounterGroupStack(draft, {name, isStacked}), next => {
 			if (!isStacked) return `${name} unstacked`;
-			return isTurnsAdjacent(next, name) ? `${name} stacked into one row` : `${name} stacked in the Groups view. Their turns aren't together, so initiative order keeps one row each until they share an initiative (Roll once).`;
+			const mode = getEncounterGroupMeta(next, name).turnMode || "individual";
+			return `${name} stacked · ${mode === "shared" ? "one shared turn" : mode === "subgroups" ? "subgroup turns" : "individual turns"}`;
 		}),
 		openRename: (name, anchor) => pOpen([], anchor, {rename: name}),
+		openTurns: (name, anchor) => pOpen(getEncounterGroupMembers(api.getState(), name).map(it => it.id), anchor),
 		close: () => close({isRestoreFocus: true}),
 	});
 
@@ -106,14 +108,6 @@ export function installFlowGroups (api) {
 		const groups = new Set(ids.map(id => state.instances.find(it => it.id === id)?.customGroup || null));
 		const [only] = groups;
 		return groups.size === 1 && only ? only : null;
-	}
-
-	/** Initiative view only folds a stack whose live members take consecutive turns (see getCockpitRailItems). */
-	function isTurnsAdjacent (state, name) {
-		const byId = new Map(state.instances.map(it => [it.id, it]));
-		const live = api.getCtx().orderIds.filter(id => byId.get(id) && !byId.get(id).defeated);
-		const pos = live.map((id, ix) => byId.get(id).customGroup === name ? ix : -1).filter(ix => ix >= 0);
-		return pos.every((p, ix) => p === pos[0] + ix);
 	}
 
 	const getGroupButton = () => api.getRegion("layer")?.parentElement?.querySelector("[data-ewc-flow='group-open']");
@@ -241,7 +235,24 @@ export function installFlowGroups (api) {
 				pSetInit(same, total);
 			};
 			const doRoll = () => pRoll(same);
-			const isShared = !!row?.sharedTurnId;
+			const mode = meta.turnMode || (row?.sharedTurnId ? "shared" : "individual");
+			const fMode = h("select.ewc-input", {"aria-label": `Turn mode for ${same}`, "data-ewc-flow": "group-turn-mode"},
+				[["individual", "Individual turns"], ["shared", "One shared turn"], ["subgroups", "Subgroup turns"]].map(([value, label]) => h("option", {value, selected: mode === value}, label)));
+			const fSize = h("input.ewc-input.ewc-input--num", {type: "number", min: 1, max: 1000, value: meta.subgroupSize || 5, "aria-label": "Members per subgroup", "data-ewc-flow": "group-subgroup-size"});
+			const preview = h("p.ewc-grp__hint", {"data-ewc-flow": "group-turn-preview"});
+			const updatePreview = () => {
+				const size = Number(fSize.value);
+				const keepBands = meta.turnMode === "subgroups" && meta.subgroupSize === size;
+				const turns = keepBands ? state.groups.filter(group => group.sharedTurn && group.memberIds.some(id => members.some(it => it.id === id))).length : Math.ceil(members.length / size);
+				fSize.hidden = fMode.value !== "subgroups";
+				preview.textContent = fMode.value === "subgroups"
+					? Number.isSafeInteger(size) && size >= 1 && size <= 1000 ? `${members.length} creatures: ${turns} turns of up to ${size}. ${keepBands ? "Existing bands are kept." : "Changing mode or size rebuilds bands; a smaller final band is kept."}` : "Choose a subgroup size from 1 to 1000."
+					: fMode.value === "shared" ? "Every member acts during one turn; HP and resources stay separate." : "Every member keeps its own initiative and turn.";
+				if (state.turn.round) preview.textContent += ` Changing turns in round ${state.turn.round} changes the remaining order. The round is preserved.`;
+			};
+			fMode.addEventListener("change", updatePreview);
+			fSize.addEventListener("input", updatePreview);
+			updatePreview();
 			sections.push(
 				h("div.ewc-grp__sec", null,
 					h("label.ewc-grp__lbl", null, `Rename ${same}`),
@@ -249,25 +260,24 @@ export function installFlowGroups (api) {
 				),
 				h("div.ewc-grp__sec", null,
 					h("label.ewc-grp__lbl", null, `Initiative number for all ${members.length}`),
-					h("p.ewc-grp__hint", null, "Sets the number they roll at; they then act back to back. To move them in the order instead, drag ⋮⋮."),
+					h("p.ewc-grp__hint", null, "Sets the same number for all turns in this group. Roll each turn rolls independently; Roll once gives all turns one result."),
 					h("div.ewc-grp__line", null,
 						fInit,
 						h("button.ewc-btn.ewc-btn--sm", {type: "button", "data-ewc-flow": "group-setinit", onclick: doInit}, "Set initiative"),
-						h("button.ewc-btn.ewc-btn--sm.ewc-btn--ghost", {type: "button", "data-ewc-flow": "group-roll", title: "One d20 plus the best initiative bonus in the group", onclick: doRoll}, "🎲 Roll once"),
+						h("button.ewc-btn.ewc-btn--sm.ewc-btn--ghost", {type: "button", "data-ewc-flow": "group-roll", title: "One d20 plus the best initiative bonus in the group", onclick: doRoll}, "🎲 Roll once for all"),
+						h("button.ewc-btn.ewc-btn--sm", {type: "button", "data-ewc-flow": "group-roll-turns", onclick: () => { close(); api.pRollInitiative(members.map(it => it.id)); }}, "Roll each turn"),
 					),
 				),
 				h("div.ewc-grp__sec", null,
-					h("label.ewc-check", {title: "Every member takes its actions during one shared turn (only for identical statblocks)"},
-						h("input", {type: "checkbox",
-							checked: isShared,
-							"data-ewc-flow": "group-shared",
-							onchange: evt => {
-								const want = evt.currentTarget.checked;
-								pDo(want ? `${same} share a turn` : `${same} take separate turns`, draft => withEncounterGroupSharedTurn(draft, {name: same, isShared: want}), want ? `${same} now act on one shared turn` : `${same} now take separate turns`)
+					h("label.ewc-grp__lbl", null, "Turn scheduling (independent of folding)"),
+					h("div.ewc-grp__line", null, fMode, fSize,
+						h("button.ewc-btn.ewc-btn--sm.ewc-btn--primary", {type: "button",
+							"data-ewc-flow": "group-turn-apply",
+							onclick: () => {
+								pDo(`Change ${same} turns`, draft => withEncounterGroupTurnMode(draft, {name: same, mode: fMode.value, size: Number(fSize.value)}), `${same} turn mode changed`)
 									.then(ok => { if (!ok) render(); });
-							}}),
-						"Act on one shared turn",
-					),
+							}}, "Apply turns")),
+					preview,
 				),
 			);
 		} else {

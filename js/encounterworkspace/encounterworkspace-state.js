@@ -170,6 +170,10 @@ function validateV8State (raw, ids) {
 		battlefieldIds.add(entry.id);
 	}
 	if (!isRecord(raw.groupMeta) || Object.values(raw.groupMeta).some(it => !isRecord(it))) invalid("group settings");
+	for (const meta of Object.values(raw.groupMeta)) {
+		if (meta.turnMode != null && !["individual", "shared", "subgroups"].includes(meta.turnMode)) invalid("group turn mode");
+		if (meta.subgroupSize != null && (!Number.isSafeInteger(meta.subgroupSize) || meta.subgroupSize < 1 || meta.subgroupSize > MAX_INSTANCES)) invalid("subgroup size");
+	}
 	if (!Array.isArray(raw.log) || raw.log.some(it => !isRecord(it) || typeof it.text !== "string")) invalid("log entries");
 	if (!Array.isArray(raw.savedEffects) || raw.savedEffects.some(it => !isRecord(it) || !isNonEmptyString(it.key) || !isNonEmptyString(it.name))) invalid("saved effects");
 	if (!isRecord(raw.combat) || !COMBAT_STATUSES.includes(raw.combat.status)) invalid("combat status");
@@ -305,6 +309,29 @@ export function getEncounterViewGroups (state) {
 
 export function getEncounterSharedGroup (state, id) {
 	return state.groups.find(group => group.sharedTurn && (group.id === id || group.memberIds.includes(id)));
+}
+
+export function getEncounterTurnParticipants (state, id, {isEligible = instance => !instance.defeated} = {}) {
+	const group = getEncounterSharedGroup(state, id);
+	const memberIds = group ? [...group.memberIds] : state.instances.some(it => it.id === id) ? [id] : [];
+	const members = memberIds.map(memberId => state.instances.find(it => it.id === memberId)).filter(Boolean);
+	const names = new Set(members.map(it => it.customGroup));
+	const customGroupName = names.size === 1 ? members[0]?.customGroup ?? null : null;
+	const mode = customGroupName ? state.groupMeta[customGroupName]?.turnMode : null;
+	return {
+		entryId: group?.id ?? id,
+		memberIds: members.map(it => it.id),
+		eligibleMemberIds: members.filter(isEligible).map(it => it.id),
+		customGroupName,
+		subgroupId: group && mode === "subgroups" ? group.id : null,
+		mode: group ? mode === "subgroups" ? "subgroups" : "shared" : "individual",
+		initiative: group ? group.initiative : members[0]?.initiative ?? null,
+	};
+}
+
+export function getEncounterAreMembersCompatible (state, ids) {
+	const members = ids.map(id => state.instances.find(it => it.id === id));
+	return members.length > 0 && members.every(it => it && it.kind !== "party" && getStatblockKey(it) === getStatblockKey(members[0]));
 }
 
 export function getEncounterCompatibleGroups (state, id) {
@@ -640,7 +667,7 @@ export class EncounterWorkspaceState {
 	static withSharedTurn (state, {groupId, isShared, total = null}) {
 		const group = state.groups.find(it => it.id === groupId);
 		if (!group) throw new Error("This encounter group no longer exists.");
-		if (isShared && !Number.isSafeInteger(total)) throw new Error("Choose or roll a whole-number group initiative.");
+		if (isShared && total !== null && !Number.isSafeInteger(total)) throw new Error("Choose or roll a whole-number group initiative.");
 		return this.validate({
 			...state,
 			groups: state.groups.map(it => it === group ? {...it, sharedTurn: isShared, initiative: isShared ? total : null} : it),
@@ -1037,7 +1064,8 @@ export class EncounterWorkspaceState {
 			if (group) {
 				if (seen.has(group.id)) return [];
 				seen.add(group.id);
-				return [{entry: {id: group.id, initiative: group.initiative, memberIds: group.memberIds}, order}];
+				const tieOrder = Math.min(...group.memberIds.map(id => state.instances.find(it => it.id === id)?.tieOrder ?? 0));
+				return [{entry: {id: group.id, initiative: group.initiative, memberIds: [...group.memberIds], tieOrder}, order}];
 			}
 			return [{entry: instance, order}];
 		});
@@ -1142,6 +1170,15 @@ export class EncounterWorkspaceState {
 	}
 
 	static withTurn (state, action) {
+		if (action?.type === "jump") {
+			if (!state.turn.round) throw new Error("Start combat before jumping to a turn.");
+			const target = getEncounterTurnParticipants(state, action.id, {isEligible: action.isEligible});
+			if (!target.memberIds.length || target.initiative == null || !target.eligibleMemberIds.length) {
+				throw new Error("Choose a creature with initiative that can still take a turn.");
+			}
+			if (state.turn.activeId === target.entryId) return state;
+			return this.validate({...state, turn: {...state.turn, activeId: target.entryId}});
+		}
 		if (action === "reset") return this.validate({...state, turn: {round: 0, activeId: null}});
 		const order = this.getInitiativeOrder(state);
 		if (!order.length) throw new Error("Enter or roll initiative before starting turns.");

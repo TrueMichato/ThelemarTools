@@ -907,6 +907,22 @@
 		}
 
 		.ewc-row--stack {
+			.ewc-row__qa {
+				grid-row: 4;
+			}
+
+			.ewc-row__turn-actions {
+				grid-column: 2 / -1;
+				grid-row: 3;
+				display: flex;
+				gap: 3px;
+				padding-top: 2px;
+
+				.ewc-qa {
+					white-space: nowrap;
+				}
+			}
+
 			.ewc-row__name {
 				font-weight: 600;
 			}

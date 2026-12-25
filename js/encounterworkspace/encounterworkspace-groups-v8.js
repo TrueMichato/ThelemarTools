@@ -1,11 +1,11 @@
-import {EncounterWorkspaceState, getEncounterEffectiveMonster, getEncounterSharedGroup, getEncounterViewGroups} from "./encounterworkspace-state.js";
+import {EncounterWorkspaceState, getEncounterAreMembersCompatible, getEncounterEffectiveMonster, getEncounterSharedGroup, getEncounterViewGroups} from "./encounterworkspace-state.js";
 import {getEncounterInitiativeBonus, getEncounterRollBreakdown} from "./encounterworkspace-rollbreakdown.js";
 
 /**
  * Cockpit groups (v8). Two layers coexist:
  * - Custom groups: a named label on each instance (`instance.customGroup`), with per-group settings in
  *   `state.groupMeta[name]` ({stack, sharedInit}). Any creatures may share a custom group, statblocks may differ, and
- *   every member keeps its own turn. Group initiative gives them all the same total so they act back to back.
+ *   visual folding is independent of individual, shared, or one-level subgroup turns.
  * - Shared turns: the existing explicit `state.groups` (`withGroup` / `withSharedTurn`), where members act as one
  *   initiative entry. That needs identical effective statblocks; `withEncounterGroupSharedTurn` bridges the two.
  */
@@ -28,7 +28,103 @@ function withoutUnusedGroupMeta (state) {
 
 function withCustomGroups (state, groupById) {
 	const next = {...state, instances: state.instances.map(it => groupById.has(it.id) ? {...it, customGroup: groupById.get(it.id)} : it)};
-	return EncounterWorkspaceState.validate({...next, groupMeta: withoutUnusedGroupMeta(next)});
+	return reconcileEncounterSchedule({...next, groupMeta: withoutUnusedGroupMeta(next)}, state, {strictNames: [...groupById.values()].filter(Boolean)});
+}
+
+const SCHEDULE_PREFIX = "stack-turn:";
+export const ENCOUNTER_TURN_MODES = ["individual", "shared", "subgroups"];
+
+/** Reconcile only cockpit-owned turn groups; legacy explicit groups remain authoritative. */
+function reconcileEncounterSchedule (state, previous = state, {rebuild = [], strictNames = [], totalName = null, total = null} = {}) {
+	const owned = previous.groups.filter(it => it.id.startsWith(SCHEDULE_PREFIX));
+	const ownedIds = new Set(owned.map(it => it.id));
+	const foreign = state.groups.filter(it => !ownedIds.has(it.id));
+	const reserved = new Set([...state.instances.map(it => it.id), ...state.groups.map(it => it.id)]);
+	let sequence = 1;
+	const nextId = () => {
+		while (reserved.has(`${SCHEDULE_PREFIX}${sequence}`)) sequence++;
+		const id = `${SCHEDULE_PREFIX}${sequence++}`;
+		reserved.add(id);
+		return id;
+	};
+	const groups = [...foreign];
+	const claimed = new Set(foreign.map(it => it.id));
+	for (const name of getEncounterCustomGroupNames(state)) {
+		const meta = getEncounterGroupMeta(state, name);
+		if (!meta.turnMode || meta.turnMode === "individual") continue;
+		const members = getEncounterGroupMembers(state, name);
+		if (!getEncounterAreMembersCompatible(state, members.map(it => it.id))) {
+			// A mechanical edit may split a member out; never claim it again implicitly.
+			if (previous !== state && !strictNames.includes(name)) {
+				owned.forEach(group => {
+					const ids = group.memberIds.filter(id => members.some(it => it.id === id) && state.groups.some(it => it.id === group.id && it.memberIds.includes(id)));
+					if (ids.length) groups.push({...group, memberIds: ids});
+				});
+				continue;
+			}
+			throw new Error(`${name} can't share turns: separate party members or creatures with different effective statblocks into compatible groups.`);
+		}
+		if (foreign.some(group => group.memberIds.some(id => members.some(it => it.id === id)))) {
+			throw new Error(`${name} contains creatures in another explicit group. Disband that group before changing turn mode.`);
+		}
+		const memberIds = members.map(it => it.id);
+		const old = owned.filter(group => group.memberIds.some(id => memberIds.includes(id)));
+		let bands;
+		if (meta.turnMode === "shared") bands = [{id: old.find(it => !claimed.has(it.id))?.id ?? nextId(), memberIds}];
+		else {
+			const size = meta.subgroupSize;
+			if (!Number.isSafeInteger(size) || size < 1 || size > 1000) throw new Error("Subgroup size must be a whole number from 1 to 1000.");
+			bands = rebuild.includes(name) ? [] : old.map(group => ({
+				id: claimed.has(group.id) ? nextId() : group.id,
+				memberIds: group.memberIds.filter(id => memberIds.includes(id)),
+			})).filter(group => group.memberIds.length);
+			const assigned = new Set(bands.flatMap(it => it.memberIds));
+			for (const id of memberIds.filter(it => !assigned.has(it))) {
+				if (!bands.length || bands.at(-1).memberIds.length >= size) bands.push({id: nextId(), memberIds: []});
+				bands.at(-1).memberIds.push(id);
+			}
+		}
+		for (const band of bands) {
+			claimed.add(band.id);
+			const prior = old.find(it => it.id === band.id) ?? old.find(it => it.memberIds.some(id => band.memberIds.includes(id)));
+			const activeMember = band.memberIds.includes(previous.turn.activeId) ? previous.instances.find(it => it.id === previous.turn.activeId) : null;
+			const totals = new Set(band.memberIds.map(id => state.instances.find(it => it.id === id).initiative));
+			const initiative = (name === totalName ? total : null) ?? prior?.initiative ?? activeMember?.initiative ?? (totals.size === 1 ? [...totals][0] : null);
+			if (state.turn.round && initiative == null && band.memberIds.some(id => {
+				const previousGroup = getEncounterSharedGroup(previous, id);
+				return (previousGroup ? previousGroup.initiative : previous.instances.find(it => it.id === id)?.initiative) != null;
+			})) {
+				throw new Error(`Set or roll ${name}'s shared initiative before sharing turns during combat; existing turns and the current round have not changed.`);
+			}
+			groups.push({...band, sharedTurn: true, initiative});
+		}
+	}
+	let turn = state.turn;
+	if (turn.round) {
+		const previousGroup = previous.groups.find(it => it.id === turn.activeId);
+		const surviving = (previousGroup?.memberIds ?? [turn.activeId]).filter(id => state.instances.some(it => it.id === id));
+		const retained = groups.find(it => it.id === turn.activeId);
+		const member = surviving.find(id => !state.instances.find(it => it.id === id).defeated) ?? surviving[0];
+		const target = retained ?? groups.find(it => it.memberIds.includes(member));
+		const activeId = target?.id ?? member;
+		const initiative = target ? target.initiative : state.instances.find(it => it.id === activeId)?.initiative;
+		if (activeId == null || initiative == null) throw new Error("Set initiative for the active member before changing its turn mode; combat and the current round have not changed.");
+		turn = {...turn, activeId};
+	}
+	return EncounterWorkspaceState.validate({...state, groups, turn});
+}
+
+export function withEncounterGroupTurnMode (state, {name, mode, size = 5, total = null}) {
+	if (!ENCOUNTER_TURN_MODES.includes(mode)) throw new Error("Choose Individual, One shared turn, or Subgroups.");
+	const members = getEncounterGroupMembers(state, name);
+	if (!members.length) throw new Error(`There's no group called ${name}.`);
+	if (total !== null && !Number.isSafeInteger(total)) throw new Error("Group initiative must be a whole number.");
+	// Explicit conversion of the existing custom-group bridge; do not adopt unrelated groups.
+	const bridge = state.groups.find(it => it.id.startsWith(`shared:${name}`) && it.memberIds.length === members.length && it.memberIds.every(id => members.some(it => it.id === id)));
+	const previous = bridge ? {...state, groups: state.groups.map(it => it === bridge ? {...it, id: `${SCHEDULE_PREFIX}legacy:${bridge.id}`} : it), turn: state.turn.activeId === bridge.id ? {...state.turn, activeId: `${SCHEDULE_PREFIX}legacy:${bridge.id}`} : state.turn} : state;
+	const meta = getEncounterGroupMeta(previous, name);
+	const next = {...previous, groupMeta: {...previous.groupMeta, [name]: {...getEncounterGroupMeta(previous, name), turnMode: mode, subgroupSize: size}}};
+	return reconcileEncounterSchedule(next, previous, {rebuild: mode === "subgroups" && (meta.turnMode !== mode || meta.subgroupSize !== size) ? [name] : [], strictNames: [name], totalName: name, total});
 }
 
 /** English plural for an auto-group name ("Goblin" → "Goblins", "Harpy" → "Harpies", "Lich" → "Liches"). */
@@ -102,11 +198,11 @@ export function withEncounterGroupRename (state, {from, to}) {
 		groupMeta[target] = {...groupMeta[from], ...(groupMeta[target] || {})};
 		delete groupMeta[from];
 	}
-	return EncounterWorkspaceState.validate({
+	return reconcileEncounterSchedule({
 		...state,
 		groupMeta,
 		instances: state.instances.map(it => it.customGroup === from ? {...it, customGroup: target} : it),
-	});
+	}, state, {strictNames: [target]});
 }
 
 /** Remove creatures from their custom groups. Party members stay in theirs (as in the mockup). */
@@ -159,10 +255,16 @@ export function withEncounterLoadAutoGroup (state) {
 	return {state: {...grouped, autoGrouped: true}, grouped: groups};
 }
 
-/** Persisted UI preference: show the group as one stacked row. */
+/** A new compatible stack defaults to shared turns; subsequent folding never changes scheduling. */
 export function withEncounterGroupStack (state, {name, isStacked}) {
 	if (!getEncounterGroupMembers(state, name).length) throw new Error(`There's no group called ${name}.`);
-	return EncounterWorkspaceState.validate({...state, groupMeta: {...state.groupMeta, [name]: {...getEncounterGroupMeta(state, name), stack: !!isStacked}}});
+	let next = state;
+	const meta = getEncounterGroupMeta(state, name);
+	if (isStacked && !Object.hasOwn(meta, "stack") && !meta.turnMode) {
+		const ids = getEncounterGroupMembers(state, name).map(it => it.id);
+		next = withEncounterGroupTurnMode(state, {name, mode: getEncounterAreMembersCompatible(state, ids) ? "shared" : "individual"});
+	}
+	return EncounterWorkspaceState.validate({...next, groupMeta: {...next.groupMeta, [name]: {...getEncounterGroupMeta(next, name), stack: !!isStacked}}});
 }
 
 /**
@@ -208,6 +310,10 @@ export function rollEncounterGroupInitiative (state, {name, rng = Math.random, f
  * has an identical effective statblock and isn't in another explicit group; throws a readable error otherwise.
  */
 export function withEncounterGroupSharedTurn (state, {name, isShared, total = null}) {
+	if (state.groups.some(it => it.id.startsWith(SCHEDULE_PREFIX) && it.memberIds.some(id => getEncounterGroupMembers(state, name).some(member => member.id === id)))
+		|| getEncounterGroupMeta(state, name).turnMode) {
+		return withEncounterGroupTurnMode(state, {name, mode: isShared ? "shared" : "individual", total});
+	}
 	const members = getEncounterGroupMembers(state, name);
 	if (!members.length) throw new Error(`There's no group called ${name}.`);
 	const memberIds = members.map(it => it.id);

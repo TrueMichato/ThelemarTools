@@ -3,7 +3,7 @@
  * party budgets), recharge rolls at the start of a turn, and which creatures "Re-roll foe initiative" touches.
  */
 
-import {EncounterWorkspaceState, getEncounterEffectiveMonster} from "../encounterworkspace-state.js";
+import {EncounterWorkspaceState, getEncounterEffectiveMonster, getEncounterTurnParticipants} from "../encounterworkspace-state.js";
 import {getEncounterMonsterXp} from "../encounterworkspace-assessment.js";
 import {getEncounterIsDefeated} from "../encounterworkspace-party.js";
 import {EncounterPartyMetaClassic} from "../../encounterbuilder/partymeta/encounter-partymeta-classic.js";
@@ -101,14 +101,13 @@ export function getCockpitDifficultyAriaLabel (diff) {
 /* ----- Recharge at the start of a turn ----- */
 
 /** The spent recharge abilities of whoever's turn it is (every member of a shared-turn group): [{id, recharge}]. */
-export function getCockpitTurnRecharges (state) {
+export function getCockpitTurnRecharges (state, {isEligible = instance => !getEncounterIsDefeated(instance)} = {}) {
 	const activeId = state.turn?.activeId;
 	if (!state.turn?.round || !activeId) return [];
-	const group = state.groups.find(it => it.sharedTurn && (it.id === activeId || it.memberIds.includes(activeId)));
-	const memberIds = group ? group.memberIds : [activeId];
+	const memberIds = getEncounterTurnParticipants(state, activeId, {isEligible}).eligibleMemberIds;
 	return memberIds.flatMap(id => {
 		const instance = state.instances.find(it => it.id === id);
-		if (!instance || getEncounterIsDefeated(instance)) return [];
+		if (!instance) return [];
 		return (instance.resources?.recharges || []).filter(it => !it.ready).map(recharge => ({id, recharge}));
 	});
 }
