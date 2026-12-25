@@ -22176,9 +22176,10 @@ class CharacterSheetPage {
 		try {
 			const state = this.getState();
 			const modStats = state?.getModifiedSpellStats?.(spellData);
-			// Read rarity/legality subschools from the character-spell when present
-			// (allows future override), otherwise from the canonical spell data —
-			// which is where the picker hover originates (Bug 7 Phase 5 fix).
+			// Resolve before choosing the custom hover, including callers which
+			// pass raw saved spells rather than the spell-list projection.
+			characterSpell = this._spells?.applyThelemarSpellRarity([characterSpell || spellData])[0]
+				|| characterSpell;
 			const subschools = characterSpell?.subschools || spellData?.subschools || [];
 			const hasCharsheetMods = modStats?.range?.changed || modStats?.duration?.changed
 				|| modStats?.notes?.length
@@ -22292,9 +22293,8 @@ class CharacterSheetPage {
 			htmlPtDuration += ` <span style="color: #10b981; font-weight: 600;">(${modStats.duration.modified})</span>`;
 		}
 
-		// Thelemar rarity/legality badges — fall back to spellData.subschools when
-		// characterSpell isn't available yet (e.g. in pickers, before the spell
-		// is added to the character). Bug 7 Phase 5 fix.
+		// getSpellHoverLink supplies the current metadata projection; direct
+		// callers without a character record can use the raw catalog tags.
 		let htmlPtRarity = "";
 		const subschools = characterSpell?.subschools || spellData?.subschools || [];
 		const rarity = subschools.find(s => s.startsWith("rarity:"))?.replace("rarity:", "");
