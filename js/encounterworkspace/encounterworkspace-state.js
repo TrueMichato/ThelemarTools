@@ -258,7 +258,7 @@ export function getEncounterEffectiveMonster (instance) {
 		: instance.monster;
 }
 
-function getStatblockKey (instance) {
+export function getStatblockKey (instance) {
 	const normalize = value => Array.isArray(value) ? value.map(normalize)
 		: isRecord(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalize(value[key])]))
 			: value;

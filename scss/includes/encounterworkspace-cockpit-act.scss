@@ -5,6 +5,38 @@
 
 @layer vetools {
 	.ewc {
+		.ewc-overkill {
+			&__part {
+				display: grid;
+				grid-template-columns: repeat(2, minmax(0, 1fr));
+				gap: 6px;
+				padding: 8px 0;
+				border-bottom: 1px solid var(--ewc-hair);
+
+				.ewc-field:first-child,
+				small {
+					grid-column: 1 / -1;
+				}
+			}
+
+			&__extras,
+			&__steps {
+				margin: 6px 0;
+				padding-left: 18px;
+				font-size: var(--ewc-f-s);
+
+				li {
+					margin-bottom: 6px;
+					overflow-wrap: anywhere;
+				}
+
+				small {
+					display: block;
+					color: var(--ewc-ink-2);
+				}
+			}
+		}
+
 		// ---------------- shared dock bits ----------------
 		.ewc-act {
 			&__row {
