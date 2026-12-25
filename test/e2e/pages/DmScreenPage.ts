@@ -24,11 +24,17 @@ export class DmScreenPage {
 		await this.page.locator(".dm-screen-loading").waitFor({state: "hidden"});
 	}
 
+	async tab (reverse = false) {
+		// macOS WebKit uses Option-Tab to include buttons and links in keyboard navigation.
+		const fullKeyboard = process.platform === "darwin" && this.page.context().browser()?.browserType().name() === "webkit";
+		await this.page.keyboard.press(`${reverse ? "Shift+" : ""}${fullKeyboard ? "Alt+" : ""}Tab`);
+	}
+
 	async tabTo (target: Locator, reverse = false) {
 		await expect(target).toBeVisible();
 		for (let i = 0; i < 50; ++i) {
 			if (await target.evaluate(el => el === document.activeElement)) return;
-			await this.page.keyboard.press(reverse ? "Shift+Tab" : "Tab");
+			await this.tab(reverse);
 		}
 		await expect(target).toBeFocused();
 	}

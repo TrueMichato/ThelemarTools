@@ -14,7 +14,7 @@ for (const [width, height, columns, rows] of [[390, 844, 1, 2], [844, 352, 2, 1]
 		await expect(dm.start).toHaveCount(0);
 		await expect(dm.addPanels.first()).toBeFocused();
 		for (let i = 0; i < columns * rows; ++i) {
-			if (i) await page.keyboard.press("Tab");
+			if (i) await dm.tab();
 			const add = dm.addPanels.nth(i);
 			await expect(add).toHaveJSProperty("tagName", "BUTTON");
 			await expect(add).toBeFocused();
@@ -50,7 +50,7 @@ test("DM Screen: keyboard add in another cell dismisses the starter and returns 
 	await expect(special).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(addTab).toBeFocused();
-	await page.keyboard.press("Tab");
+	await dm.tab();
 	await expect(dm.board.getByRole("textbox")).toBeFocused();
 });
 

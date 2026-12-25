@@ -50,7 +50,7 @@ export class PlayVitalsPage extends CharacterSheetPage {
 			const bar = rect("hp-bar");
 			const text = rect("hp-text");
 			return {
-				documentWidth: document.documentElement.scrollWidth, scrollX,
+				documentWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth, innerWidth, scrollX,
 				viewport: window.visualViewport?.width ?? innerWidth,
 				fullRow: vitals.top >= identity.bottom && vitals.width === row.getBoundingClientRect().width,
 				inline: vitals.left >= identity.right,
@@ -64,7 +64,9 @@ export class PlayVitalsPage extends CharacterSheetPage {
 			};
 		});
 		console.log(`Alt View ${width}px: ${JSON.stringify(layout)}`);
-		expect(layout.documentWidth).toBe(width);
+		// Desktop WebKit reserves layout space for a vertical scrollbar.
+		expect(layout.innerWidth).toBe(width);
+		expect(layout.documentWidth).toBe(this.mobile ? width : layout.clientWidth);
 		expect(layout.scrollX).toBe(0);
 		expect(this.mobile ? layout.fullRow : layout.inline).toBe(true);
 		expect(layout.identityFits).toBe(true);
