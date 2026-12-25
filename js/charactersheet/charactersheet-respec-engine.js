@@ -408,6 +408,7 @@ class CharacterSheetRespecEngine {
 			delete provenance.characterLevel;
 			delete provenance.acquisitionLevel;
 			let options = row.options || [];
+			if (!Array.isArray(options)) throw new TypeError(`Expected a list of options for Respec decision "${row.semanticKey}".`);
 			if (isAncestor && row.status === "resolved"
 				&& ["feat", "asiOrFeat", "classFeatProgressionFeat", "originFeat", "nestedFeat"].includes(row.type)) {
 				const selected = row.selection?.mode === "feat" ? row.selection.feat : row.selection;
@@ -416,7 +417,7 @@ class CharacterSheetRespecEngine {
 				// Unselected feat eligibility is not an acquired parent's contract.
 				if (uid && matched.length === 1) options = matched;
 			}
-			return CharacterSheetRespecEngine._getSemanticValue({
+			const normalized = CharacterSheetRespecEngine._getSemanticValue({
 				semanticKey: row.semanticKey,
 				type: row.type,
 				scope: row.scope,
@@ -433,9 +434,15 @@ class CharacterSheetRespecEngine {
 				rootSemanticKey: row.rootSemanticKey,
 				meta: row.meta,
 				receipt: row.receipt,
-				options: options.map(option => CharacterSheetRespecEngine._getSemanticValue(option))
-					.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+				options,
 			});
+			// Sort only the detached top-level options. A single option can contain an entire spell.
+			if (normalized.options.length > 1) {
+				const sortKeys = new Map();
+				for (const option of normalized.options) sortKeys.set(option, JSON.stringify(option));
+				normalized.options.sort((a, b) => sortKeys.get(a).localeCompare(sortKeys.get(b)));
+			}
+			return normalized;
 		};
 		const byKey = new Map((manifest?.decisions || []).map(row => [row.semanticKey, row]));
 		const lineage = [];

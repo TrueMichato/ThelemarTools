@@ -56,10 +56,12 @@ class CharacterSheetRespec {
 	 */
 	render () {
 		if (!this._timeline) return;
+		let validation;
 		if (this._engine) {
 			this._engine.syncCleanDraft();
 			this._state = this._engine.state;
-			this._renderDraftStatus();
+			validation = this._engine.getValidation();
+			this._renderDraftStatus(validation);
 		}
 
 		const totalLevel = this._state.getTotalLevel();
@@ -80,7 +82,7 @@ class CharacterSheetRespec {
 		// The character base (species, background, origin ability choices) lives OUTSIDE the per-class
 		// level history, so it survives removing any class — including a class's first level. Render it as
 		// a dedicated, non-removable card at the root of the tree. Origin editing flows through here.
-		this._timeline.append(this._renderBaseCard());
+		this._timeline.append(this._renderBaseCard(validation));
 
 		// Multiclass characters render one branch per class so the player can change/remove the last
 		// level of EITHER class independently. Single-class keeps the original linear timeline.
@@ -108,9 +110,8 @@ class CharacterSheetRespec {
 		}
 	}
 
-	_renderDraftStatus () {
+	_renderDraftStatus (validation) {
 		if (!this._engine || !this._draftStatus) return;
-		const validation = this._engine.getValidation();
 		const changeCount = this._engine.getChangeSummary().length;
 		const spellAttention = this._getSpellRepairDecisions(validation.errors).length;
 		const attention = validation.errors.length - spellAttention + (spellAttention ? 1 : 0);
@@ -395,7 +396,7 @@ class CharacterSheetRespec {
 	 * first level). Origin editing (species/background) flows through this card's Edit buttons.
 	 * @returns {HTMLElement}
 	 */
-	_renderBaseCard () {
+	_renderBaseCard (validation = this._engine?.getValidation()) {
 		const race = this._state.getRace();
 		const background = this._state.getBackground();
 		// Use the level-1 history entry only as a legacy fallback for grant rendering; the authoritative
@@ -448,7 +449,7 @@ class CharacterSheetRespec {
 				&& (decision.provenance?.ownerType === "background" || decision.meta?.originFreeAbility),
 		);
 		const isFree = backgroundAbilityDecisions.some(decision => decision.meta?.originFreeAbility);
-		const freeEvidenceIssue = this._engine?.getValidation()?.issues?.find(issue =>
+		const freeEvidenceIssue = validation?.issues?.find(issue =>
 			issue.code === "free-origin-ability-evidence",
 		);
 		if (background && isFree && freeEvidenceIssue && !freeEvidenceIssue.repairable) {

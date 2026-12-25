@@ -90,6 +90,56 @@ function reopen (state, page) {
 }
 
 describe("Respec partial repairs distinguish unchanged problems from unsafe changes", () => {
+	it("validates once per render and rechecks a dirty draft when the same evidence changes in place", async () => {
+		const {respec, engine, page} = fixture({freeOrigin: true});
+		await repair(respec, "skills", ["athletics"]);
+		respec._timeline = e_();
+		respec._legacyBadge = e_();
+		respec._draftStatus = e_();
+		respec._btnApply = e_({tag: "button"});
+		const validate = jest.spyOn(engine, "getValidation");
+		respec.render();
+		expect(validate).toHaveBeenCalledTimes(1);
+		expect(respec._btnApply.disabled).toBe(false);
+		expect(respec._draftStatus.textContent).toContain("Changes may be applied");
+		expect(respec._timeline.children[0].outerHTML).toContain("Free origin ability choices are incomplete");
+
+		const issue = engine.manifest.issues.find(it => it.code === "free-origin-ability-evidence");
+		issue.repairable = false;
+		issue.message = "Conflicting ability evidence";
+		respec._timeline.replaceChildren();
+		respec.render();
+		expect(validate).toHaveBeenCalledTimes(2);
+		expect(respec._btnApply.disabled).toBe(true);
+		expect(respec._draftStatus.textContent).toContain("1 blocking repair item");
+		expect(respec._timeline.children[0].outerHTML).toContain(issue.message);
+
+		issue.repairable = true;
+		respec.render();
+		expect(respec._btnApply.disabled).toBe(false);
+		engine.manifest.decisions.find(it => it.type === "nestedTool").options.push("Another tool");
+		await expect(engine.apply()).rejects.toThrow(/Resolve 1 required/);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+	});
+
+	it("ignores option and object-key order but retains duplicates and nested sequence evidence", () => {
+		const {engine} = fixture();
+		const decision = engine.manifest.decisions.find(row => row.type === "skills");
+		const options = [{name: "B", grants: ["x", "y"]}, {name: "A"}, {name: "A"}];
+		const fingerprint = () => engine._getDecisionFingerprint({...decision, options}, engine.manifest);
+		const original = fingerprint();
+		expect(options.map(option => option.name)).toEqual(["B", "A", "A"]);
+		options.reverse();
+		options[2] = {grants: ["x", "y"], name: "B"};
+		expect(fingerprint()).toBe(original);
+		options[2].grants.reverse();
+		expect(fingerprint()).not.toBe(original);
+		options[2].grants.reverse();
+		options.shift();
+		expect(fingerprint()).not.toBe(original);
+		expect(() => engine._getDecisionFingerprint({...decision, options: {}}, engine.manifest)).toThrow(TypeError);
+	});
+
 	it("carries an untouched missing free-origin pair through unrelated repair, Apply/reload/Undo without losing the evidence diagnostic", async () => {
 		const {state, page, respec, engine} = fixture({freeOrigin: true});
 		const baseline = engine.getValidation();
