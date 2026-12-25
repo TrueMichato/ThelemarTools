@@ -1888,7 +1888,11 @@ class CharacterSheetPage {
 				matches(cls, row?.class) && (!sub || matchesSubclass(sub, row.choices?.subclass)))) return true;
 			if (Array.isArray(data.features) && data.features.some(feature =>
 				matches(cls, {name: feature?.className, source: feature?.classSource})
-				&& (!sub || matchesSubclass(sub, {name: feature.subclassName, shortName: feature.subclassShortName, source: feature.subclassSource})))) return true;
+				&& (!sub || matchesSubclass(sub, {
+					name: feature.subclassName,
+					shortName: feature.subclassShortName,
+					source: feature.subclassSource || (feature.isSubclassFeature ? feature.source || feature.classSource : null),
+				})))) return true;
 			declaredSources ??= new Set([BrewUtil2, PrereleaseUtil].flatMap(util =>
 				(util?.getLocalBrewLoadStatus?.()?.loaded || []).flatMap(book => book.sources.map(norm))));
 			return declaredSources.has(norm((sub || cls).source));

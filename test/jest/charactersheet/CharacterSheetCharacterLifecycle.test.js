@@ -255,13 +255,13 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		}
 	});
 
-	test("a legacy subclass restored from owned features is checked before opening or replacing, without inferring from history alone", async () => {
+	test.each(["subclassSource", "source"])("a legacy subclass restored from an owned feature's %s is checked before opening or replacing", async sourceKey => {
 		const page = makePage();
 		const original = await seed(page);
 		const before = page._state.toJson();
 		const cls = {name: "Fighter", source: "PHB"};
 		const subclass = {name: "Champion", shortName: "Champion", source: "XQ"};
-		const feature = {name: "Improved Critical", level: 3, isSubclassFeature: true, className: cls.name, classSource: cls.source, subclassName: subclass.name, subclassShortName: subclass.shortName, subclassSource: subclass.source};
+		const feature = {name: "Improved Critical", level: 3, isSubclassFeature: true, className: cls.name, classSource: cls.source, subclassName: subclass.name, subclassShortName: subclass.shortName, [sourceKey]: subclass.source};
 		const record = {id: "b", name: "Legacy", classes: [{...cls, level: 3, subclass: null}], features: [feature]};
 		backend.roster.push(clone(record));
 		page._classes = [{...cls, subclasses: [{...subclass, source: "PHB"}]}];

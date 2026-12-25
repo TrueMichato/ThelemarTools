@@ -47,6 +47,8 @@ replacement. A saved short name such as `Life` can identify `Life Domain` only
 when it resolves uniquely for that parent class, edition and subclass source.
 If an older save has no subclass selected, the check also considers the subclass
 that migration would recover from its owned features, never from history alone.
+An owned subclass feature without `subclassSource` uses its own `source`, then
+the class source, in the same order as migration.
 A missing named, source-qualified choice needs corroboration from
 the character's matching level history, owned features or a book declaring that
 source. An unresolved copy missing its feature list is also unavailable. Failed
