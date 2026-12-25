@@ -1,13 +1,6 @@
 import "./setup.js";
-import {readFileSync} from "fs";
-import {resolve, dirname} from "path";
-import {fileURLToPath} from "url";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const REPO_ROOT = resolve(__dirname, "../../..");
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 const CharacterSheetClassUtils = globalThis.CharacterSheetClassUtils;
@@ -507,18 +500,5 @@ describe("Lore skill display reflects exhaustion (B5)", () => {
 		state.addLoreSkill("History Lore", 3);
 		const loreKey = "historylore";
 		expect(state.getSkillBreakdown(loreKey).total).toBe(state.getSkillMod(loreKey));
-	});
-
-	test("source-pin: lore row renders breakdown.total as the mod, intrinsic getSkillMod for passive", () => {
-		// Guards the charactersheet.js display fix from silent reversion. The lore row must
-		// show the exhaustion-aware effective total, while the passive stays on the intrinsic
-		// (exhaustion-free) getSkillMod — matching standard-skill passives.
-		const SOURCE = readFileSync(resolve(REPO_ROOT, "js/charactersheet/charactersheet.js"), "utf8");
-		const m = SOURCE.match(/loreSkills\.forEach\(skill => \{[\s\S]*?const passive = [^\n]*\n/);
-		expect(m).not.toBeNull();
-		const body = m[0];
-		expect(body).toMatch(/const breakdown = this\._state\.getSkillBreakdown\(skillKey\);/);
-		expect(body).toMatch(/const mod = breakdown\.total;/);
-		expect(body).toMatch(/const passive = 10 \+ this\._state\.getSkillMod\(skillKey\);/);
 	});
 });

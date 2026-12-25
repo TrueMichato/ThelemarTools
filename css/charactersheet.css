@@ -4532,11 +4532,16 @@ body[data-font="readable"] {
 }
 
 .charsheet__lore-skill-mod {
-	width: 36px;
+	min-width: 36px;
+	display: inline-flex;
+	align-items: baseline;
+	justify-content: center;
+	gap: 0.1em;
 	text-align: center;
 	flex-shrink: 0;
 	font-weight: 600;
 	font-family: var(--cs-font-mono, monospace);
+	white-space: nowrap;
 }
 
 .charsheet__lore-skill-passive {
@@ -4579,7 +4584,7 @@ body[data-font="readable"] {
 @container (max-width: 340px) {
 	.charsheet__lore-skill-row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 36px 42px 20px 20px 20px;
+		grid-template-columns: minmax(0, 1fr) minmax(36px, max-content) 42px 20px 20px 20px;
 	}
 
 	.charsheet__lore-skill-icon {
@@ -13756,8 +13761,86 @@ body.is-charsheet-page.ve-ui-modal__body-active .charsheet__dice-result {
 }
 
 /* Conditions Modal */
+body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-modal-body) {
+	height: min(850px, calc(100dvh - 24px)) !important;
+	max-height: calc(100dvh - 24px) !important;
+}
+
+body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-modal-body) > .ve-ui-modal__scroller {
+	display: flex;
+	flex: 1 1 auto;
+	min-height: 0;
+	max-height: none;
+	contain: none;
+	overflow: visible !important;
+	will-change: scroll-position;
+}
+
 .charsheet__conditions-modal-body {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
 	padding: var(--cs-space-sm, 0.5rem);
+}
+
+.charsheet__conditions-modal-body > .charsheet__modal-info-banner,
+.charsheet__conditions-modal-body > .charsheet__modal-search-wrapper {
+	flex-shrink: 0;
+}
+
+.charsheet__conditions-modal-actions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: var(--cs-space-sm, 0.5rem);
+	padding: var(--cs-space-sm, 0.5rem);
+	border-top: 1px solid var(--cs-border);
+}
+
+.charsheet__conditions-modal-actions .ve-btn {
+	min-height: 36px;
+}
+
+.charsheet__conditions-modal-body .charsheet__source-multiselect-dropdown.open {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.charsheet__conditions-modal-body .charsheet__source-multiselect-actions {
+	flex-shrink: 0;
+	flex-wrap: wrap;
+}
+
+.charsheet__conditions-modal-body .charsheet__source-multiselect-list {
+	flex: 1 1 auto;
+	min-height: 0;
+}
+
+@media (max-height: 600px) {
+	.charsheet__conditions-modal-body {
+		padding: var(--cs-space-xs, 0.25rem);
+	}
+
+	.charsheet__conditions-modal-body .charsheet__modal-info-banner {
+		padding: var(--cs-space-xs, 0.25rem);
+		margin-bottom: var(--cs-space-xs, 0.25rem);
+	}
+
+	.charsheet__conditions-modal-body .charsheet__modal-info-banner-content strong {
+		display: inline;
+		margin-right: var(--cs-space-xs, 0.25rem);
+		margin-bottom: 0;
+	}
+
+	.charsheet__conditions-modal-body .charsheet__modal-search-wrapper {
+		margin-bottom: var(--cs-space-xs, 0.25rem);
+	}
+
+	.charsheet__conditions-modal-body .charsheet__modal-info-banner-icon {
+		font-size: var(--cs-text-md, 1rem);
+	}
 }
 
 /* Conditions modal search wrapper - put source filter on right */
@@ -13789,6 +13872,13 @@ body.is-charsheet-page.ve-ui-modal__body-active .charsheet__dice-result {
 	flex-direction: column;
 	gap: var(--cs-space-sm, 0.5rem);
 	padding: var(--cs-space-xs, 0.25rem);
+}
+
+.charsheet__conditions-modal-body .charsheet__conditions-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	max-height: none;
+	overscroll-behavior: contain;
 }
 
 .charsheet__condition-item {
