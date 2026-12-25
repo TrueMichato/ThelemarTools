@@ -47,9 +47,9 @@ The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the initi
 
 Party, Journey, the DM Screen and Encounter Workspace can load the same scripts. A new Party page must not get an older roster writer or serializer; a new Journey page needs the matching Party roll helpers. A query on an entry script alone does **not** change its relative imports.
 
-`_PageGeneratorTracker` in `node/generate-pages/generate-pages-page-generator-config.js` gives both tracker pages one stable `trackerQuery`. Their relative import maps precede the first module and cover the entry, its tracker directory and the listed cross-directory dependencies. This also makes `import("./js/partytracker.js")` reuse the page's one store. The entry `src`, tracker CSS and classic scripts need explicit queries because import maps do not apply to those URLs. Keep `js/navigation.js` (Save State) and `js/utils.js` (storage) together so the handler can show incomplete-backup warnings. Other pages keep their normal URLs.
+`_PageGeneratorStandalone` in `node/generate-pages/generate-pages-page-generator-config.js` gives both tracker pages, the home page, DM Screen and Encounter Workspace one stable `assetQuery`. Their relative import maps precede the first module and cover the entry, the tracker directories on their own pages and the listed dependencies. This also makes `import("./js/partytracker.js")` reuse the page's one store. The entry `src`, page CSS and classic scripts need explicit queries because import maps do not apply to those URLs. Keep `js/navigation.js` (Save State) and `js/utils.js` (storage) together so the handler can show incomplete-backup warnings.
 
-For incompatible changes, bump `trackerQuery` once for both pages, update `_sharedModules` for new cross-directory dependencies and regenerate both HTML files. Deploy HTML and assets together. This takes effect **when the new HTML loads** in a browser with import-map support. Wait for saves and close old editing tabs before switching versions. An older writer does not preserve import provenance; reverting the HTML alone is not a safe rollback. Never clear browser storage to refresh scripts.
+For incompatible changes, bump `assetQuery`, update `_assetModules` for newly coupled dependencies and regenerate the HTML. Keep the hand-authored `charactersheet.html` in sync for the Sheet controller, Play, export, mobile and shared scripts. Deploy HTML and assets together. This takes effect **when the new HTML loads** in a browser with import-map support. Wait for saves and close old editing tabs before switching versions. An older writer does not preserve import provenance; reverting the HTML alone is not a safe rollback. Never clear browser storage to refresh scripts.
 
 To replay the published upgrade locally, run from the repository root with Chromium installed:
 
@@ -61,7 +61,7 @@ ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
 
-The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. It covers both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. The two trees can also be extracted release archives.
+The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers the home page, a selectively cached Encounter model and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. The two trees can also be extracted release archives.
 
 ## Shell (`partytracker-shell.js`)
 

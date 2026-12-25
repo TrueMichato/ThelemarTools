@@ -15,6 +15,12 @@ const server = httpServer.createServer({
 	root,
 	cache: 600,
 	before: [(req, res) => {
+		// Keep optional book downloads out of the asset-cache test without disabling Chromium caching.
+		if (req.url === "/ThelemarTools/homebrew/index.json") {
+			res.writeHead(200, {"Content-Type": "application/json"});
+			res.end(JSON.stringify({toImport: []}));
+			return;
+		}
 		req.url = req.url.replace(/^\/ThelemarTools\//, `/${release}/`);
 		res.emit("next");
 	}],
@@ -29,6 +35,74 @@ before(async () => {
 after(async () => {
 	await browser?.close();
 	server.close();
+});
+
+test("warm upgrade: home shortcuts and startup after a visit to the site root", async t => {
+	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
+	t.after(() => page.close());
+	release = "old";
+	await page.goto(base);
+	const errors = [];
+	page.on("pageerror", err => errors.push(err.message));
+	await page.addInitScript(() => window.addEventListener("toolsLoaded", () => { window.homeReady = true; }));
+	release = "new";
+	await page.goto(`${base}index.html`);
+	assert.ok(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.endsWith("/js/parser.js") && !r.transferSize && r.decodedBodySize)));
+	const heights = await page.locator(".home__tasks a").evaluateAll(links => links.map(link => link.getBoundingClientRect().height));
+	assert.equal(heights.length, 4);
+	assert.ok(heights.every(height => height >= 44), `Shortcut heights: ${heights}`);
+	await page.waitForFunction(() => window.homeReady, null, {timeout: 10000});
+	assert.deepEqual(errors, []);
+});
+
+test("warm upgrade: an older Encounter model cannot leave both workspace views hidden", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	release = "old";
+	await page.goto(`${base}favicon.svg`);
+	const model = `${base}js/encounterworkspace/cockpit/model.js`;
+	const primed = await page.evaluate(async url => {
+		const res = await fetch(url);
+		await res.arrayBuffer();
+		return {status: res.status, cache: res.headers.get("cache-control")};
+	}, model);
+	assert.equal(primed.status, 200);
+	assert.match(primed.cache, /max-age=600/);
+	const errors = [];
+	page.on("pageerror", err => errors.push(err.message));
+	release = "new";
+	await page.goto(`${base}encounterworkspace.html`);
+	await page.waitForFunction(() => window.ewCockpit, null, {timeout: 15000});
+	assert.equal(await page.locator("#ew-cockpit").isVisible(), true);
+	assert.deepEqual(errors, []);
+});
+
+test("warm upgrade: the Sheet opens its start actions with the matching Play and export modules", async t => {
+	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
+	t.after(() => page.close());
+	const sheet = `${base}charactersheet.html`;
+	const files = ["charactersheet", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile"]
+		.map(name => `${base}js/charactersheet/${name}.js`);
+	release = "old";
+	await Promise.all([
+		...files.map(async file => {
+			const response = await page.waitForResponse(file);
+			assert.equal(response.status(), 200);
+			assert.equal(await response.finished(), null);
+		}),
+		page.goto(sheet),
+	]);
+	await page.goto("about:blank");
+	release = "new";
+	await page.goto(`${sheet}?upgrade`);
+	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
+	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
+	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name.split("?")[0], r.transferSize]));
+	for (const file of files) {
+		const matches = resources.filter(([url]) => url === file);
+		assert.equal(matches.length, 1, file);
+		assert.ok(matches[0][1] > 0, `Expected fresh ${file}`);
+	}
 });
 
 async function prime (page, from) {

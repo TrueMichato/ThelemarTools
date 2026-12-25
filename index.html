@@ -16,7 +16,7 @@
 	<link rel="stylesheet" href="css/bootstrap.css">
 	<link rel="stylesheet" href="css/fontawesome.css">
 	<link rel="stylesheet" href="css/main.css">
-	<link rel="stylesheet" href="css/index.css">
+	<link rel="stylesheet" href="css/index.css?tracker-2">
 
 	<!-- Favicons -->
 	<link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -51,10 +51,18 @@
 	<!-- OpenSearch -->
 	<link rel="search" href="open-search.xml" title="Search ThelemarTools" type="application/opensearchdescription+xml">
 
+	<script type="importmap">
+{
+	"imports": {
+		"./js/index.js": "./js/index.js?tracker-2",
+		"./js/utils-brew/utils-brew-base.js": "./js/utils-brew/utils-brew-base.js?tracker-2"
+	}
+}
+	</script>
 	<script type="text/javascript" src="sw-injector.js"></script>
 
 	<script blocking="render" type="module" src="js/styleswitch.js"></script>
-	<script type="text/javascript" src="js/navigation.js"></script>
+	<script type="text/javascript" src="js/navigation.js?tracker-2"></script>
 	<script type="module" src="js/browsercheck.js"></script>
 </head>
 
@@ -224,7 +232,7 @@
 		<div class="container home__guide">
 			<section>
 				<h2>At the table</h2>
-				<p><strong>Character Sheet</strong> opens a new draft. Choose a saved character from the list to resume, or use <strong>+</strong> to start the builder.</p>
+				<p>In <strong>Character Sheet</strong>, choose <strong>Create character</strong> for the guided builder, <strong>Import file</strong> for a character file, or <strong>Resume</strong> for your most recent save.</p>
 				<p>In <strong>Party Tracker</strong>, add characters by hand or import a snapshot from Character Sheet. <strong>Journey Tracker</strong> uses that roster. No roster yet? Enter a party in <strong>Setup</strong>.</p>
 				<p>Press <kbd>Shift</kbd> + <kbd>F</kbd> to search from this page.</p>
 			</section>
@@ -257,7 +265,7 @@
 <!--5ETOOLS_AD_ADHESION-->
 
 <script type="text/javascript" defer src="js/parser.js"></script>
-<script type="text/javascript" defer src="js/utils.js"></script>
+<script type="text/javascript" defer src="js/utils.js?tracker-2"></script>
 <script type="text/javascript" defer src="js/utils-ui.js"></script>
 <script type="text/javascript" defer src="lib/localforage.js"></script>
 <script type="module" defer src="js/omnidexer.js"></script>
@@ -271,7 +279,7 @@
 <script type="text/javascript" defer src="js/render-dice.js"></script>
 <script type="module" src="js/shim-esmodules.js"></script>
 <script type="text/javascript" defer src="js/hist.js"></script>
-<script type="module" src="js/index.js"></script>
+<script type="module" src="js/index.js?tracker-2"></script>
 <script type="module" defer src="js/list2.js"></script>
 <script type="text/javascript" defer src="lib/elasticlunr.js"></script>
 

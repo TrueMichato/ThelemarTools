@@ -25,7 +25,28 @@ class _PageGeneratorMaps extends PageGeneratorGeneric {
 	];
 }
 
-class _PageGeneratorDmscreen extends PageGeneratorGeneric {
+const ROSTER_MODULES = ["partytracker/partytracker-engine.js", "partytracker/partytracker-roster.js"];
+
+class _PageGeneratorStandalone extends PageGeneratorGeneric {
+	_assetModules = [];
+
+	_getData () {
+		// An entry query does not propagate to imports. Map the same URLs for static and
+		// dynamic imports so each page has only one store, including on subpath hosts.
+		const assetQuery = "?tracker-2";
+		const entry = this._page.replace(/\.html$/, ".js");
+		const modules = [entry, ...this._assetModules, "utils-brew/utils-brew-base.js"];
+		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
+		return {
+			...super._getData(),
+			scriptsModules: this._scriptsModules.map(file => file === entry ? `${file}${assetQuery}` : file),
+			assetQuery,
+			importMap: JSON.stringify({imports}, null, "\t"),
+		};
+	}
+}
+
+class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 	_filename = "page/template-page-dmscreen.hbs";
 	_page = UrlUtil.PG_DM_SCREEN;
 
@@ -51,9 +72,17 @@ class _PageGeneratorDmscreen extends PageGeneratorGeneric {
 		"render-map.js",
 		"dmscreen.js",
 	];
+	_assetModules = [
+		"dmscreen/dmscreen-panel.js",
+		"dmscreen/dmscreen-migrator.js",
+		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
+		"dmscreen/partytracker/dmscreen-partytracker-view.js",
+		"dmscreen/partytracker/dmscreen-partytracker-serial.js",
+		...ROSTER_MODULES,
+	];
 }
 
-class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
+class _PageGeneratorEncounterWorkspace extends _PageGeneratorStandalone {
 	_filename = "page/template-page-encounterworkspace.hbs";
 	_page = "encounterworkspace.html";
 
@@ -63,56 +92,48 @@ class _PageGeneratorEncounterWorkspace extends PageGeneratorGeneric {
 	_stylesheets = ["encounterworkspace"];
 	_scriptsUtilsAdditional = ["utils-list.js"];
 	_scriptsModules = ["encounterworkspace.js"];
+	_assetModules = [
+		"encounterworkspace/cockpit/cockpit.js",
+		"encounterworkspace/cockpit/features/flow-end.js",
+		"encounterworkspace/cockpit/features/prep-add.js",
+		"encounterworkspace/cockpit/model.js",
+		"encounterworkspace/encounterworkspace-party.js",
+		"encounterworkspace/legacy/encounterworkspace-legacy.js",
+		...ROSTER_MODULES,
+	];
 }
 
-class _PageGeneratorTracker extends PageGeneratorGeneric {
-	_tracker;
-	_sharedModules;
+const getTrackerModules = tracker => fs.readdirSync(`js/${tracker}`)
+	.filter(file => /^[\w.-]+\.js$/.test(file))
+	.sort()
+	.map(file => `${tracker}/${file}`);
 
-	_getData () {
-		// Bump together for incompatible tracker releases. A script's query does not propagate
-		// to its imports; the map also makes a dynamic import of the entry reuse the same store.
-		const trackerQuery = "?tracker-2";
-		const entry = `${this._tracker}.js`;
-		const modules = [
-			entry,
-			...fs.readdirSync(`js/${this._tracker}`)
-				.filter(file => /^[\w.-]+\.js$/.test(file))
-				.sort()
-				.map(file => `${this._tracker}/${file}`),
-			...this._sharedModules,
-		];
-		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${trackerQuery}`]));
-		return {
-			...super._getData(),
-			stylesheets: [this._tracker],
-			scriptsModules: [`${entry}${trackerQuery}`],
-			trackerQuery,
-			importMap: JSON.stringify({imports}, null, "\t"),
-		};
-	}
-}
-
-class _PageGeneratorJourneyTracker extends _PageGeneratorTracker {
+class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 	_filename = "page/template-page-journeytracker.hbs";
 	_page = "journeytracker.html";
 
 	_pageTitle = "Journey Tracker";
 	_navbarDescription = "Run overland travel: the day's segments, jobs, Risk, camp and the night watch.";
 
-	_tracker = "journeytracker";
-	_sharedModules = ["partytracker/partytracker-engine.js", "partytracker/partytracker-roster.js"];
+	_stylesheets = ["journeytracker"];
+	_scriptsModules = ["journeytracker.js"];
+	_assetModules = [...getTrackerModules("journeytracker"), ...ROSTER_MODULES];
 }
 
-class _PageGeneratorPartyTracker extends _PageGeneratorTracker {
+class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_filename = "page/template-page-partytracker.hbs";
 	_page = "partytracker.html";
 
 	_pageTitle = "Party Tracker";
 	_navbarDescription = "Keep the whole party on one table: HP, defences, senses, skills and conditions at a glance.";
 
-	_tracker = "partytracker";
-	_sharedModules = ["dmscreen/partytracker/dmscreen-partytracker-import.js", "dmscreen/partytracker/dmscreen-partytracker-serial.js"];
+	_stylesheets = ["partytracker"];
+	_scriptsModules = ["partytracker.js"];
+	_assetModules = [
+		...getTrackerModules("partytracker"),
+		"dmscreen/partytracker/dmscreen-partytracker-import.js",
+		"dmscreen/partytracker/dmscreen-partytracker-serial.js",
+	];
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
@@ -188,7 +209,7 @@ class _PageGeneratorCrcalculator extends PageGeneratorGeneric {
 	];
 }
 
-class _PageGeneratorIndex extends PageGeneratorGeneric {
+class _PageGeneratorIndex extends _PageGeneratorStandalone {
 	_filename = "page/template-page-index.hbs";
 	_page = "index.html";
 	_pageDescription = "ThelemarTools for D&D 5e: build a character, run a party, track a journey and search the rules. No account required.";

@@ -16,10 +16,10 @@
 	<link rel="stylesheet" href="css/bootstrap.css">
 	<link rel="stylesheet" href="css/fontawesome.css">
 	<link rel="stylesheet" href="css/main.css">
-	<link rel="stylesheet" href="css/charactersheet.css">
+	<link rel="stylesheet" href="css/charactersheet.css?tracker-2">
 	<link rel="stylesheet" href="css/charactersheet-modern.css">
-	<link rel="stylesheet" href="css/charactersheet-mobile.css">
-	<link rel="stylesheet" href="css/charactersheet-playmode.css">
+	<link rel="stylesheet" href="css/charactersheet-mobile.css?tracker-2">
+	<link rel="stylesheet" href="css/charactersheet-playmode.css?tracker-2">
 	
 	<!-- Google Fonts for modern typography -->
 	<link rel="preconnect" href="https://fonts.googleapis.com">
@@ -31,8 +31,18 @@
 	<link rel="apple-touch-icon" href="favicon-180x180.png">
 	<link rel="manifest" href="manifest.webmanifest">
 
+	<script type="importmap">
+	{
+		"imports": {
+			"./js/charactersheet/charactersheet.js": "./js/charactersheet/charactersheet.js?tracker-2",
+			"./js/charactersheet/charactersheet-export.js": "./js/charactersheet/charactersheet-export.js?tracker-2",
+			"./js/charactersheet/charactersheet-playmode.js": "./js/charactersheet/charactersheet-playmode.js?tracker-2",
+			"./js/utils-brew/utils-brew-base.js": "./js/utils-brew/utils-brew-base.js?tracker-2"
+		}
+	}
+	</script>
 	<script blocking="render" type="module" src="js/styleswitch.js"></script>
-	<script type="text/javascript" src="js/navigation.js"></script>
+	<script type="text/javascript" src="js/navigation.js?tracker-2"></script>
 	<script type="module" src="js/browsercheck.js"></script>
 </head>
 
@@ -1872,7 +1882,7 @@
 <!--5ETOOLS_AD_ADHESION-->
 
 <script type="text/javascript" defer src="js/parser.js"></script>
-<script type="text/javascript" defer src="js/utils.js"></script>
+<script type="text/javascript" defer src="js/utils.js?tracker-2"></script>
 <script type="text/javascript" defer src="js/utils-ui.js"></script>
 <script type="text/javascript" defer src="lib/localforage.js"></script>
 <script type="text/javascript" defer src="lib/elasticlunr.js"></script>
@@ -1895,8 +1905,8 @@
 <script type="module" src="js/charactersheet/charactersheet-upgrades.js"></script>
 <script type="module" src="js/charactersheet/charactersheet-materials.js"></script>
 <script type="text/javascript" defer src="js/charactersheet/charactersheet-crafting.js"></script>
-<script type="module" src="js/charactersheet/charactersheet.js"></script>
-<script type="text/javascript" defer src="js/charactersheet/charactersheet-mobile.js"></script>
+<script type="module" src="js/charactersheet/charactersheet.js?tracker-2"></script>
+<script type="text/javascript" defer src="js/charactersheet/charactersheet-mobile.js?tracker-2"></script>
 
 </body>
 </html>

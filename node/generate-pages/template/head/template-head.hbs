@@ -14,7 +14,7 @@
 {{#if isFontAwesome}}	<link rel="stylesheet" href="css/fontawesome.css">
 {{/if}}
 	<link rel="stylesheet" href="css/main.css">
-{{#each stylesheets}}	<link rel="stylesheet" href="css/{{this}}.css{{../trackerQuery}}">
+{{#each stylesheets}}	<link rel="stylesheet" href="css/{{this}}.css{{../assetQuery}}">
 {{/each}}
 
 	<!-- Favicons -->
@@ -62,7 +62,7 @@
 
 	<meta http-equiv="refresh" content="0; URL={{redirectHref}}"/>
 {{else}}
-	<script type="text/javascript" src="js/navigation.js{{trackerQuery}}"></script>
+	<script type="text/javascript" src="js/navigation.js{{assetQuery}}"></script>
 	<script type="module" src="js/browsercheck.js"></script>
 {{/if}}
 </head>
