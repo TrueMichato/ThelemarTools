@@ -157,7 +157,8 @@ export class CharacterSheetLibrary {
 		const alert = root.querySelector("[role=alert]");
 		const retry = root.querySelector("[data-role=retry]");
 		const bulk = root.querySelector("[data-action=bulkDelete]");
-		const startButtons = root.querySelectorAll("[data-action=new], [data-action=import]");
+		const create = root.querySelector("[data-action=new]");
+		const importButton = root.querySelector("[data-action=import]");
 		let summary = "";
 
 		const filter = () => {
@@ -194,7 +195,8 @@ export class CharacterSheetLibrary {
 			reopen.checked = view.reopen === true;
 			reopen.disabled = view.reopen == null;
 			root.querySelector("[data-role=preference]").textContent = reopen.disabled ? "Reopen preference unavailable in this browser." : "";
-			for (const button of startButtons) button.disabled = blocked;
+			create.disabled = blocked;
+			importButton.disabled = blocked;
 			bulk.disabled = blocked || view.savedCharacters.length < 2;
 			progress.textContent = [loading && "Loading saved characters…", saving && "Saving current sheet…", message].filter(Boolean).join(" ");
 			alert.textContent = [
@@ -254,7 +256,10 @@ export class CharacterSheetLibrary {
 		retry.addEventListener("click", event => {
 			if (event.target instanceof HTMLButtonElement) run(event.target, event.target.value ? {id: event.target.value} : {});
 		});
-		for (const button of [...startButtons, bulk]) button.addEventListener("click", () => run(button));
+		create.addEventListener("click", () => run(create));
+		// WebKit taps can leave focus on the previous control when the nested dialog opens.
+		importButton.addEventListener("click", () => run(importButton, {focusRestoreTarget: importButton}));
+		bulk.addEventListener("click", () => run(bulk));
 		render();
 		CharacterSheetModal.focusFirst(eleModalInner, {preferSelector: window.matchMedia?.("(pointer: coarse)").matches ? ".charsheet__library" : "input[type=search]"});
 		return {render, doClose, pGetResolved};

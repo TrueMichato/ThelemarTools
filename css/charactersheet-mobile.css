@@ -275,6 +275,9 @@
 		flex: 1 1 5ch;
 		min-width: 0;
 		max-width: none;
+		/* WebKit's native select overrides min-height; stretch to the Characters button. */
+		align-self: stretch;
+		height: auto;
 		min-height: 44px;
 		/* The root rem already includes the text-size preference. */
 		font-size: max(16px, 0.9375rem) !important;
