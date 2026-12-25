@@ -33,6 +33,23 @@ Magic items always appear as hoverable links under one **Special Equipment** tra
 
 ## Guided Quick Edit
 
+### Layout and the draft bar
+
+Quick Edit is one draft that is applied in a single atomic save. A sticky **draft bar** stays at the top while you scroll. It shows whether the draft has unsaved changes and holds **Discard changes** and **Apply Quick Edit**. **Apply Quick Edit** stays the first primary button, so the Encounter Workspace shortcut Ctrl/Cmd+Enter still applies it. Save errors appear inline in the bar, and the draft is kept so you can retry.
+
+Jump chips under the bar scroll to Core stats, Spellcasting, Legendary, Mythic, Actions, Bonus Actions, Reactions and Traits, and show each section's entry count. Core statistics are grouped into fieldsets:
+
+- defense, speed and challenge;
+- ability scores, with a live modifier under each score;
+- proficiencies and defenses;
+- senses and languages.
+
+Entry cards (spellcasting, legendary, mythic and ordinary entries) are collapsed by default. Each card's summary shows a one-line snippet of the entry. Cards stay open across rerenders, and cards you add (new, library or spellcasting) open automatically. Reordering uses arrow icon buttons that have accessible labels.
+
+While the draft has unsaved changes, closing the modal (Escape, the backdrop, ×, Done) or switching to another Quick Actions section shows an inline confirmation instead of silently dropping the draft. The confirmation offers **Keep editing** or a discard action. Escape typed inside an input does not close the modal.
+
+### Guided and Advanced JSON
+
 Quick Edit has two synchronized modes for complex statblock sections:
 
 - **Guided** provides spellcasting trait cards with display location, casting ability, header/footer entries, frequency and spell-level groups, reordering, and rendered previews. Legendary and mythic cards provide introduction text, action counts, legendary action costs, reordering, and previews. Actions, Bonus Actions, Reactions, and Traits have their own editable cards and **Add from library** controls.

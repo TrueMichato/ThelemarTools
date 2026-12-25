@@ -241,6 +241,20 @@ export class BestiaryQuickActionsUi {
 
 		let unsubscribe = null;
 		let isOpen = true;
+		// Filled by the Quick Edit section while it is mounted; guards closing or switching away from an unsaved draft.
+		const draftGuard = {isDirty: () => false, isConfirming: () => false, requestLeave: null};
+		let isLeaveConfirmed = false;
+		const canLeaveDraft = ({label, proceed}) => {
+			if (isLeaveConfirmed || activeSection !== "edit" || !draftGuard.isDirty() || draftGuard.isConfirming() || !draftGuard.requestLeave) return true;
+			draftGuard.requestLeave({
+				label,
+				proceed: () => {
+					isLeaveConfirmed = true;
+					try { proceed(); } finally { isLeaveConfirmed = false; }
+				},
+			});
+			return false;
+		};
 		const onClose = () => {
 			isOpen = false;
 			unsubscribe?.();
@@ -254,6 +268,7 @@ export class BestiaryQuickActionsUi {
 			isHeaderBorder: true,
 			hasFooter: true,
 			cbClose: onClose,
+			fnCanClose: () => canLeaveDraft({label: "Discard and close", proceed: () => doClose()}),
 		});
 		this._modalOpenCount++;
 		document.body.classList.add("bqa__modal-active");
@@ -350,7 +365,7 @@ export class BestiaryQuickActionsUi {
 					case "area": return this._pRenderAreaTraits({content, monster, registry});
 					case "lair": return await this._pRenderLairActions({content, monster, registry, legendaryGroupContext, isCurrent: () => isOpen && request === renderRequest});
 					case "item": return this._pRenderMagicItem({content, monster, registry});
-					case "edit": return this._pRenderQuickEdit({content, monster, registry, legendaryGroupContext});
+					case "edit": return this._pRenderQuickEdit({content, monster, registry, legendaryGroupContext, draftGuard});
 					default: throw new Error(`Unknown Bestiary Quick Actions section "${activeSection}".`);
 				}
 			} catch (e) {
@@ -378,9 +393,13 @@ export class BestiaryQuickActionsUi {
 			const icon = _getElement("span", {clazz: `glyphicon ${section.icon}`, attrs: {"aria-hidden": "true"}});
 			btn.append(icon, document.createTextNode(section.label));
 			btn.addEventListener("click", () => {
-				savedOperationId = null;
-				activeSection = section.id;
-				pRenderActive().then(null);
+				if (section.id === activeSection && section.id === "edit") return;
+				const proceed = () => {
+					savedOperationId = null;
+					activeSection = section.id;
+					pRenderActive().then(null);
+				};
+				if (canLeaveDraft({label: `Discard and open ${section.label}`, proceed})) proceed();
 			});
 			btn.addEventListener("keydown", event => {
 				const offset = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1
@@ -1360,35 +1379,86 @@ export class BestiaryQuickActionsUi {
 		};
 	}
 
-	static async _pRenderQuickEdit ({content, monster, registry, legendaryGroupContext = null}) {
+	static async _pRenderQuickEdit ({content, monster, registry, legendaryGroupContext = null, draftGuard = null}) {
 		const current = registry.getOverride({monster});
-		const section = this._getSection({
-			heading: "Quick Edit",
-			copy: "Change core combat values, then use guided cards for complex sections or switch to Advanced JSON for full control.",
-		});
-		const grid = _getElement("div", {clazz: "bqa__grid"});
+		const section = _getElement("section", {clazz: "bqa__section bqa__section--edit"});
 		const fields = {};
+		const getGroup = ({key, title, clazz}) => {
+			const group = _getElement("fieldset", {clazz: "bqa__edit-group", attrs: {"data-bqa-jump-target": key}});
+			group.append(_getElement("legend", {clazz: "bqa__edit-group-title", text: title}));
+			const grid = _getElement("div", {clazz: `bqa__grid ${clazz}`});
+			group.append(grid);
+			return {group, grid};
+		};
 
+		const defense = getGroup({key: "core", title: "Defense, speed and challenge", clazz: "bqa__grid--core"});
 		const acFirst = current.ac?.[0];
-		fields.ac = this._getLabeledInput({grid, label: "Armor Class", value: typeof acFirst === "number" ? acFirst : acFirst?.ac ?? ""});
-		fields.hpAverage = this._getLabeledInput({grid, label: "Hit Points", value: current.hp?.average ?? current.hp?.special ?? ""});
-		fields.hpFormula = this._getLabeledInput({grid, label: "Hit Dice formula", value: current.hp?.formula || ""});
-		fields.walk = this._getLabeledInput({grid, label: "Walk speed", value: typeof current.speed?.walk === "number" ? current.speed.walk : current.speed?.walk?.number ?? "", type: "number"});
-		fields.fly = this._getLabeledInput({grid, label: "Fly speed", value: typeof current.speed?.fly === "number" ? current.speed.fly : current.speed?.fly?.number ?? "", type: "number"});
-		fields.cr = this._getLabeledInput({grid, label: "Challenge Rating", value: current.cr?.cr || current.cr || ""});
-		_PROPS_ABILITY.forEach(ab => fields[ab] = this._getLabeledInput({grid, label: Parser.attAbvToFull(ab), value: current[ab] ?? 10, type: "number"}));
-		fields.save = this._getLabeledInput({grid, label: "Saving throws", value: this._getKeyValueText(current.save), placeholder: "dex:+5, wis:+3"});
-		fields.skill = this._getLabeledInput({grid, label: "Skills", value: this._getKeyValueText(current.skill), placeholder: "perception:+5, stealth:+6"});
-		fields.vulnerable = this._getLabeledInput({grid, label: "Damage vulnerabilities", value: this._getArrayText(current.vulnerable)});
-		fields.resist = this._getLabeledInput({grid, label: "Damage resistances", value: this._getArrayText(current.resist)});
-		fields.immune = this._getLabeledInput({grid, label: "Damage immunities", value: this._getArrayText(current.immune)});
-		fields.conditionImmune = this._getLabeledInput({grid, label: "Condition immunities", value: this._getArrayText(current.conditionImmune)});
-		fields.senses = this._getLabeledInput({grid, label: "Senses", value: this._getArrayText(current.senses)});
-		fields.passive = this._getLabeledInput({grid, label: "Passive Perception", value: current.passive ?? "", type: "number"});
-		fields.languages = this._getLabeledInput({grid, label: "Languages", value: this._getArrayText(current.languages)});
+		fields.ac = this._getLabeledInput({grid: defense.grid, label: "Armor Class", value: typeof acFirst === "number" ? acFirst : acFirst?.ac ?? ""});
+		fields.hpAverage = this._getLabeledInput({grid: defense.grid, label: "Hit Points", value: current.hp?.average ?? current.hp?.special ?? ""});
+		fields.hpFormula = this._getLabeledInput({grid: defense.grid, label: "Hit Dice formula", value: current.hp?.formula || "", placeholder: "8d8 + 16"});
+		fields.walk = this._getLabeledInput({grid: defense.grid, label: "Walk speed", value: typeof current.speed?.walk === "number" ? current.speed.walk : current.speed?.walk?.number ?? "", type: "number"});
+		fields.fly = this._getLabeledInput({grid: defense.grid, label: "Fly speed", value: typeof current.speed?.fly === "number" ? current.speed.fly : current.speed?.fly?.number ?? "", type: "number"});
+		fields.cr = this._getLabeledInput({grid: defense.grid, label: "Challenge Rating", value: current.cr?.cr || current.cr || ""});
 
-		const error = _getElement("div", {clazz: "bqa__error", attrs: {role: "alert"}});
-		const complex = this._getComplexEditor({current, legendaryGroupContext});
+		const abilities = getGroup({key: "abilities", title: "Ability scores", clazz: "bqa__grid--abilities"});
+		_PROPS_ABILITY.forEach(ab => {
+			// The modifier sits beside, not inside, the <label> so the field's label stays exactly the ability name
+			const cell = _getElement("div", {clazz: "bqa__field bqa__field--ability"});
+			abilities.grid.append(cell);
+			const input = this._getLabeledInput({grid: cell, label: Parser.attAbvToFull(ab), value: current[ab] ?? 10, type: "number"});
+			const mod = _getElement("span", {clazz: "bqa__ability-mod", attrs: {"aria-hidden": "true"}});
+			const updateMod = () => {
+				const score = Number(input.value);
+				mod.textContent = input.value.trim() && Number.isFinite(score) ? Parser.getAbilityModifier(score) : "—";
+			};
+			cell.append(mod);
+			input.addEventListener("input", updateMod);
+			updateMod();
+			fields[ab] = input;
+		});
+
+		const defenses = getGroup({key: "defenses", title: "Proficiencies and defenses", clazz: "bqa__grid--pairs"});
+		fields.save = this._getLabeledInput({grid: defenses.grid, label: "Saving throws", value: this._getKeyValueText(current.save), placeholder: "dex:+5, wis:+3"});
+		fields.skill = this._getLabeledInput({grid: defenses.grid, label: "Skills", value: this._getKeyValueText(current.skill), placeholder: "perception:+5, stealth:+6"});
+		fields.vulnerable = this._getLabeledInput({grid: defenses.grid, label: "Damage vulnerabilities", value: this._getArrayText(current.vulnerable)});
+		fields.resist = this._getLabeledInput({grid: defenses.grid, label: "Damage resistances", value: this._getArrayText(current.resist)});
+		fields.immune = this._getLabeledInput({grid: defenses.grid, label: "Damage immunities", value: this._getArrayText(current.immune)});
+		fields.conditionImmune = this._getLabeledInput({grid: defenses.grid, label: "Condition immunities", value: this._getArrayText(current.conditionImmune)});
+
+		const senses = getGroup({key: "senses", title: "Senses and languages", clazz: "bqa__grid--pairs"});
+		fields.senses = this._getLabeledInput({grid: senses.grid, label: "Senses", value: this._getArrayText(current.senses), placeholder: "darkvision 60 ft."});
+		fields.passive = this._getLabeledInput({grid: senses.grid, label: "Passive Perception", value: current.passive ?? "", type: "number"});
+		fields.languages = this._getLabeledInput({grid: senses.grid, label: "Languages", value: this._getArrayText(current.languages)});
+
+		// Draft bar: always-visible status, discard and apply; Apply stays the first primary button for Ctrl/Cmd+Enter.
+		const bar = _getElement("div", {clazz: "bqa__draft-bar", attrs: {"data-bqa-draft-bar": ""}});
+		const barMain = _getElement("div", {clazz: "bqa__draft-bar-main"});
+		const draftStatus = _getElement("div", {clazz: "bqa__draft-status", attrs: {role: "status", "aria-live": "polite"}});
+		const error = _getElement("div", {clazz: "bqa__error bqa__draft-error", attrs: {role: "alert", "data-bqa-apply-error": ""}});
+		const confirm = _getElement("div", {clazz: "bqa__draft-confirm", attrs: {role: "alertdialog", "aria-label": "Unsaved Quick Edit changes"}});
+		confirm.hidden = true;
+		let isDirty = false;
+		let pendingLeave = null;
+		const renderDraftStatus = () => {
+			draftStatus.textContent = isDirty ? "Unsaved changes" : "No unsaved changes";
+			bar.dataset.dirty = isDirty ? "true" : "false";
+			btnDiscard.disabled = !isDirty;
+		};
+		const markDirty = () => {
+			if (isDirty) return;
+			isDirty = true;
+			renderDraftStatus();
+		};
+		const hideConfirm = () => {
+			pendingLeave = null;
+			confirm.hidden = true;
+			confirm.replaceChildren();
+		};
+		const btnDiscard = _getButton({
+			text: "Discard changes",
+			clazz: "ve-btn ve-btn-default ve-btn-sm",
+			onClick: () => this._pRenderQuickEdit({content, monster, registry, legendaryGroupContext, draftGuard}),
+		});
 		const btnApply = _getButton({
 			text: "Apply Quick Edit",
 			clazz: "ve-btn ve-btn-primary ve-btn-sm",
@@ -1412,24 +1482,130 @@ export class BestiaryQuickActionsUi {
 							label: "Quick edit",
 						}] : [], ...groupChange?.addOperations || []],
 					});
-					if (applied) JqueryUtil.doToast({type: "success", content: registry.isPersistent ? "Quick Edit saved in this encounter." : "Quick Edit applied as a temporary override."});
+					if (applied) {
+						isDirty = false;
+						hideConfirm();
+						renderDraftStatus();
+						JqueryUtil.doToast({type: "success", content: registry.isPersistent ? "Quick Edit saved in this encounter." : "Quick Edit applied as a temporary override."});
+					}
 				} catch (e) {
 					error.textContent = e.message;
 				}
 			},
 		});
-		const footer = _getElement("div", {clazz: "ve-flex-col ve-flex-ai-end ve-mt-3"});
-		footer.append(error, btnApply);
-		section.append(grid, complex.ele, footer);
+		const barActions = _getElement("div", {clazz: "bqa__draft-actions"});
+		barActions.append(btnDiscard, btnApply);
+		barMain.append(draftStatus, barActions);
+
+		const jumps = _getElement("nav", {clazz: "bqa__jumps", attrs: {"aria-label": "Quick Edit sections"}});
+		const renderJumps = counts => {
+			const items = [
+				{key: "core", label: "Core stats"},
+				{key: "spellcasting", label: "Spellcasting", count: counts.spellcasting},
+				{key: "legendary", label: "Legendary", count: counts.legendary},
+				{key: "mythic", label: "Mythic", count: counts.mythic},
+				...Object.entries(CREATURE_ENTRY_SECTIONS).map(([key, label]) => ({key, label, count: counts[key]})),
+			];
+			jumps.replaceChildren(...items.map(item => {
+				const btn = _getButton({
+					text: item.label,
+					clazz: "bqa__jump",
+					onClick: () => {
+						const target = section.querySelector(`[data-bqa-jump-target="${item.key}"]`);
+						target?.scrollIntoView?.({block: "start", behavior: "smooth"});
+						target?.querySelector?.("summary, input, button")?.focus?.({preventScroll: true});
+					},
+				});
+				if (item.count != null) {
+					btn.append(_getElement("span", {clazz: "bqa__jump-count", text: item.count, attrs: {"aria-hidden": "true"}}));
+					btn.setAttribute("aria-label", `${item.label}, ${item.count} ${item.count === 1 ? "entry" : "entries"}`);
+				}
+				if (item.count === 0) btn.dataset.empty = "true";
+				return btn;
+			}));
+		};
+		bar.append(barMain, error, confirm, jumps);
+
+		const complex = this._getComplexEditor({current, legendaryGroupContext, onDirty: markDirty, onStructureChange: renderJumps});
+		section.addEventListener("input", event => {
+			if (event?.target?.closest?.("[aria-label=\"Creature entry library\"]")) return;
+			markDirty();
+		});
+		section.addEventListener("change", event => {
+			if (event?.target?.closest?.("[aria-label=\"Creature entry library\"]")) return;
+			markDirty();
+		});
+
+		const requestLeave = ({label, proceed}) => {
+			pendingLeave = proceed;
+			const btnLeave = _getButton({text: label, clazz: "ve-btn ve-btn-danger ve-btn-sm", onClick: () => { const fn = pendingLeave; hideConfirm(); fn?.(); }});
+			const btnKeep = _getButton({text: "Keep editing", clazz: "ve-btn ve-btn-default ve-btn-sm", onClick: () => { hideConfirm(); btnApply.focus(); }});
+			confirm.replaceChildren(
+				_getElement("span", {clazz: "bqa__draft-confirm-copy", text: "This Quick Edit has unsaved changes. Apply them first, or discard them?"}),
+				btnKeep,
+				btnLeave,
+			);
+			confirm.hidden = false;
+			bar.scrollIntoView?.({block: "nearest"});
+			btnKeep.focus();
+		};
+		if (draftGuard) {
+			draftGuard.isDirty = () => isDirty && section.isConnected;
+			draftGuard.isConfirming = () => pendingLeave != null;
+			draftGuard.requestLeave = requestLeave;
+		}
+
+		renderDraftStatus();
+		section.append(bar, defense.group, abilities.group, defenses.group, senses.group, complex.ele);
 		content.replaceChildren(section);
 	}
 
-	static _getComplexEditor ({current, legendaryGroupContext = null}) {
+	static _getGuidedCard ({state, entry, title, snippet}) {
+		const card = _getElement("details", {clazz: "bqa__guided-card"});
+		if (state.ui?.open.has(entry)) card.open = true;
+		card.addEventListener("toggle", () => {
+			if (!state.ui) return;
+			if (card.open) state.ui.open.add(entry);
+			else state.ui.open.delete(entry);
+		});
+		const summary = _getElement("summary", {text: title});
+		const setSnippet = text => {
+			if (text) summary.setAttribute("data-snippet", text);
+			else summary.setAttribute("data-snippet", "");
+		};
+		setSnippet(snippet);
+		return {card, summary, setSnippet};
+	}
+
+	static _getMoveControls ({name, ix, length, move}) {
+		const label = name || "entry";
+		const btnUp = this._getIconButton({icon: "glyphicon-arrow-up", label: `Move ${label} up`, onClick: () => move(-1)});
+		const btnDown = this._getIconButton({icon: "glyphicon-arrow-down", label: `Move ${label} down`, onClick: () => move(1)});
+		btnUp.disabled = ix === 0;
+		btnDown.disabled = ix === length - 1;
+		return [btnUp, btnDown];
+	}
+
+	static _getIconButton ({icon, label, clazz = "ve-btn ve-btn-default ve-btn-xs", onClick}) {
+		const btn = _getButton({text: "", clazz, title: label, onClick});
+		btn.setAttribute("aria-label", label);
+		btn.append(_getElement("span", {clazz: `glyphicon ${icon}`, attrs: {"aria-hidden": "true"}}));
+		return btn;
+	}
+
+	static _getEntrySnippet (entries) {
+		const first = (entries || []).find(it => typeof it === "string") ?? (entries || []).find(it => it?.entries)?.entries?.find?.(it => typeof it === "string");
+		if (!first) return entries?.length ? "Structured content" : "";
+		const text = (globalThis.Renderer?.stripTags ? Renderer.stripTags(first) : first).replace(/\s+/g, " ").trim();
+		return text.length > 110 ? `${text.slice(0, 107).trimEnd()}…` : text;
+	}
+
+	static _getComplexEditor ({current, legendaryGroupContext = null, onDirty = null, onStructureChange = null}) {
 		let legendaryGroupDraft = {kind: "unchanged"};
 		const groupEditor = this.getLegendaryGroupEditor({
 			getCurrent: () => legendaryGroupDraft.kind === "set" ? legendaryGroupDraft.group : legendaryGroupDraft.kind === "remove" ? null : current.legendaryGroup,
 			getDraft: () => legendaryGroupDraft,
-			onChange: draft => { legendaryGroupDraft = _copy(draft); },
+			onChange: draft => { legendaryGroupDraft = _copy(draft); onDirty?.(); },
 			legendaryGroupContext,
 		});
 		const state = {
@@ -1441,6 +1617,8 @@ export class BestiaryQuickActionsUi {
 				legendaryHeader: _copy(current.legendaryHeader || []),
 				mythicHeader: _copy(current.mythicHeader || []),
 			},
+			// Cards start collapsed; entries the user adds or expands stay open across rerenders.
+			ui: {open: new WeakSet()},
 		};
 		const ele = _getElement("section", {clazz: "bqa__complex"});
 		const heading = _getElement("div", {clazz: "bqa__complex-heading"});
@@ -1496,10 +1674,15 @@ export class BestiaryQuickActionsUi {
 		};
 		const renderGuided = () => {
 			wrpGuided.replaceChildren();
-			this._renderSpellcastingEditor({parent: wrpGuided, state, rerender: renderGuided});
-			this._renderActionEditor({parent: wrpGuided, state, prop: "legendary", title: "Legendary Actions", rerender: renderGuided, renderLegendaryGroup: section => section.append(groupEditor)});
-			this._renderActionEditor({parent: wrpGuided, state, prop: "mythic", title: "Mythic Actions", rerender: renderGuided});
-			Object.keys(CREATURE_ENTRY_SECTIONS).forEach(prop => this._renderOrdinaryEntryEditor({parent: wrpGuided, state, prop, pending, rerender: renderGuided}));
+			this._renderSpellcastingEditor({parent: wrpGuided, state, rerender: rerenderChanged});
+			this._renderActionEditor({parent: wrpGuided, state, prop: "legendary", title: "Legendary Actions", rerender: rerenderChanged, renderLegendaryGroup: section => section.append(groupEditor)});
+			this._renderActionEditor({parent: wrpGuided, state, prop: "mythic", title: "Mythic Actions", rerender: rerenderChanged});
+			Object.keys(CREATURE_ENTRY_SECTIONS).forEach(prop => this._renderOrdinaryEntryEditor({parent: wrpGuided, state, prop, pending, rerender: rerenderChanged}));
+			onStructureChange?.(Object.fromEntries(_PROPS_ENTRY.map(prop => [prop, state.entries[prop].length])));
+		};
+		const rerenderChanged = () => {
+			onDirty?.();
+			renderGuided();
 		};
 		const setMode = nxtMode => {
 			advancedError.textContent = "";
@@ -1552,7 +1735,7 @@ export class BestiaryQuickActionsUi {
 	}
 
 	static _renderSpellcastingEditor ({parent, state, rerender}) {
-		const section = _getElement("section", {clazz: "bqa__guided-section"});
+		const section = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-bqa-jump-target": "spellcasting"}});
 		const header = _getElement("div", {clazz: "bqa__guided-header"});
 		const heading = _getElement("div");
 		heading.append(
@@ -1562,7 +1745,9 @@ export class BestiaryQuickActionsUi {
 		header.append(heading, _getButton({
 			text: "Add Spellcasting Trait",
 			onClick: () => {
-				state.entries.spellcasting.push({name: "Spellcasting", will: []});
+				const trait = {name: "Spellcasting", will: []};
+				state.entries.spellcasting.push(trait);
+				state.ui?.open.add(trait);
 				rerender();
 			},
 		}));
@@ -1573,8 +1758,12 @@ export class BestiaryQuickActionsUi {
 	}
 
 	static _getSpellcastingCard ({state, trait, ix, rerender}) {
-		const card = _getElement("details", {clazz: "bqa__guided-card", attrs: {open: ""}});
-		const summary = _getElement("summary", {text: trait.name || `Spellcasting Trait ${ix + 1}`});
+		const getSpellSnippet = () => {
+			const spellRows = BestiaryQuickActionsStructuredEditor.getSpellRows(state.entries.spellcasting[ix] || trait);
+			const count = spellRows.reduce((sum, row) => sum + (row.spells?.length || 0), 0);
+			return `${spellRows.length} spell group${spellRows.length === 1 ? "" : "s"} · ${count} spell${count === 1 ? "" : "s"}`;
+		};
+		const {card, summary, setSnippet} = this._getGuidedCard({state, entry: trait, title: trait.name || `Spellcasting Trait ${ix + 1}`, snippet: getSpellSnippet()});
 		const body = _getElement("div", {clazz: "bqa__guided-card-body"});
 		const controls = _getElement("div", {clazz: "bqa__card-controls"});
 		const move = delta => {
@@ -1582,11 +1771,7 @@ export class BestiaryQuickActionsUi {
 			state.entries.spellcasting.splice(ix + delta, 0, moved);
 			rerender();
 		};
-		const btnUp = _getButton({text: "Move Up", clazz: "ve-btn ve-btn-default ve-btn-xs", onClick: () => move(-1)});
-		const btnDown = _getButton({text: "Move Down", clazz: "ve-btn ve-btn-default ve-btn-xs", onClick: () => move(1)});
-		btnUp.disabled = ix === 0;
-		btnDown.disabled = ix === state.entries.spellcasting.length - 1;
-		controls.append(btnUp, btnDown, _getButton({
+		controls.append(...this._getMoveControls({name: trait.name, ix, length: state.entries.spellcasting.length, move}), _getButton({
 			text: "Remove",
 			clazz: "ve-btn ve-btn-danger ve-btn-xs",
 			onClick: () => {
@@ -1698,7 +1883,10 @@ export class BestiaryQuickActionsUi {
 		});
 
 		const preview = _getElement("div", {clazz: "bqa__render-preview"});
-		const updatePreview = () => this._renderSpellcastingPreview({preview, trait: state.entries.spellcasting[ix]});
+		const updatePreview = () => {
+			this._renderSpellcastingPreview({preview, trait: state.entries.spellcasting[ix]});
+			setSnippet(getSpellSnippet());
+		};
 		const commitMeta = () => {
 			const nxt = state.entries.spellcasting[ix];
 			nxt.name = name.value.trim();
@@ -1762,7 +1950,7 @@ export class BestiaryQuickActionsUi {
 
 	static _renderActionEditor ({parent, state, prop, title, rerender, renderLegendaryGroup = null}) {
 		const isLegendary = prop === "legendary";
-		const section = _getElement("section", {clazz: "bqa__guided-section"});
+		const section = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-bqa-jump-target": prop}});
 		const header = _getElement("div", {clazz: "bqa__guided-header"});
 		const heading = _getElement("div");
 		heading.append(
@@ -1772,7 +1960,9 @@ export class BestiaryQuickActionsUi {
 		header.append(heading, _getButton({
 			text: `Add ${isLegendary ? "Legendary" : "Mythic"} Action`,
 			onClick: () => {
-				state.entries[prop].push({name: "New Action", entries: ["Describe the action."]});
+				const entry = {name: "New Action", entries: ["Describe the action."]};
+				state.entries[prop].push(entry);
+				state.ui?.open.add(entry);
 				rerender();
 			},
 		}));
@@ -1822,13 +2012,15 @@ export class BestiaryQuickActionsUi {
 
 	static _renderOrdinaryEntryEditor ({parent, state, prop, pending, rerender}) {
 		const title = CREATURE_ENTRY_SECTIONS[prop];
-		const section = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-entry-section": prop}});
+		const section = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-entry-section": prop, "data-bqa-jump-target": prop}});
 		const header = _getElement("div", {clazz: "bqa__guided-header"});
 		header.append(_getElement("h6", {text: title}));
 		header.append(_getButton({
 			text: `Add new ${title.toLowerCase().slice(0, -1)}`,
 			onClick: () => {
-				state.entries[prop].push({name: "New Entry", entries: ["Describe the entry."]});
+				const entry = {name: "New Entry", entries: ["Describe the entry."]};
+				state.entries[prop].push(entry);
+				state.ui?.open.add(entry);
 				rerender();
 			},
 		}), _getButton({
@@ -1838,8 +2030,7 @@ export class BestiaryQuickActionsUi {
 		const picker = _getElement("div");
 		const list = _getElement("div", {clazz: "bqa__action-cards"});
 		state.entries[prop].forEach((entry, index) => {
-			const card = _getElement("details", {clazz: "bqa__guided-card", attrs: {open: ""}});
-			const summary = _getElement("summary", {text: entry.name || "Unnamed entry"});
+			const {card, summary, setSnippet} = this._getGuidedCard({state, entry, title: entry.name || "Unnamed entry", snippet: this._getEntrySnippet(entry.entries)});
 			const body = _getElement("div", {clazz: "bqa__guided-card-body"});
 			const error = _getElement("div", {clazz: "bqa__error", attrs: {role: "alert"}});
 			const raw = pending.get(entry) || {original: structuredClone(entry), name: entry.name, json: !entry.entries.every(it => typeof it === "string"), body: JSON.stringify(entry.entries, null, 2), paragraphs: [...entry.entries]};
@@ -1863,6 +2054,7 @@ export class BestiaryQuickActionsUi {
 					else delete entry.name;
 					entry.entries = candidate.entries;
 					summary.textContent = entry.name || "Unnamed entry";
+					setSnippet(this._getEntrySnippet(entry.entries));
 					preview.innerHTML = Renderer.get().render(entry);
 				} catch (e) {
 					error.textContent = e.message;
@@ -1885,16 +2077,14 @@ export class BestiaryQuickActionsUi {
 				state.entries[prop].splice(index + delta, 0, item);
 				rerender();
 			};
-			const up = _getButton({text: "Move Up", onClick: () => move(-1)});
-			const down = _getButton({text: "Move Down", onClick: () => move(1)});
-			up.disabled = index === 0;
-			down.disabled = index === state.entries[prop].length - 1;
-			controls.append(up, down, _getButton({text: "Remove",
+			controls.append(...this._getMoveControls({name: entry.name, ix: index, length: state.entries[prop].length, move}), _getButton({text: "Remove",
+				clazz: "ve-btn ve-btn-danger ve-btn-xs",
 				onClick: () => {
 					state.entries[prop].splice(index, 1);
 					pending.delete(entry);
 					rerender();
 				}}), _getButton({text: raw.json ? "Use paragraph controls" : "Edit structured JSON",
+				clazz: "ve-btn ve-btn-default ve-btn-xs",
 				onClick: () => {
 					try {
 						const next = validate();
@@ -1905,7 +2095,7 @@ export class BestiaryQuickActionsUi {
 						rerender();
 					} catch (e) { error.textContent = e.message; }
 				}}));
-			if (!raw.json) controls.append(_getButton({text: "Add paragraph", onClick: () => { raw.paragraphs.push(""); rerender(); }}));
+			if (!raw.json) controls.append(_getButton({text: "Add paragraph", clazz: "ve-btn ve-btn-default ve-btn-xs", onClick: () => { raw.paragraphs.push(""); rerender(); }}));
 			body.append(controls, grid, error, preview);
 			card.append(summary, body);
 			list.append(card);
@@ -1975,7 +2165,9 @@ export class BestiaryQuickActionsUi {
 					return;
 				}
 				try { BestiaryQuickActionsStructuredEditor.validateOrdinaryEntry(selected.entry); } catch (e) { error.textContent = e.message; return; }
-				state.entries[selected.prop].push(structuredClone(selected.entry));
+				const added = structuredClone(selected.entry);
+				state.entries[selected.prop].push(added);
+				state.ui?.open.add(added);
 				rerender();
 			}});
 		add.disabled = true;
@@ -2024,8 +2216,7 @@ export class BestiaryQuickActionsUi {
 
 	static _getActionCard ({state, prop, entry, ix, rerender, onChange}) {
 		const isLegendary = prop === "legendary";
-		const card = _getElement("details", {clazz: "bqa__guided-card", attrs: {open: ""}});
-		const summary = _getElement("summary", {text: entry.name || `Action ${ix + 1}`});
+		const {card, summary, setSnippet} = this._getGuidedCard({state, entry, title: entry.name || `Action ${ix + 1}`, snippet: this._getEntrySnippet(entry.entries)});
 		const body = _getElement("div", {clazz: "bqa__guided-card-body"});
 		const controls = _getElement("div", {clazz: "bqa__card-controls"});
 		const move = delta => {
@@ -2033,11 +2224,7 @@ export class BestiaryQuickActionsUi {
 			state.entries[prop].splice(ix + delta, 0, moved);
 			rerender();
 		};
-		const btnUp = _getButton({text: "Move Up", clazz: "ve-btn ve-btn-default ve-btn-xs", onClick: () => move(-1)});
-		const btnDown = _getButton({text: "Move Down", clazz: "ve-btn ve-btn-default ve-btn-xs", onClick: () => move(1)});
-		btnUp.disabled = ix === 0;
-		btnDown.disabled = ix === state.entries[prop].length - 1;
-		controls.append(btnUp, btnDown, _getButton({
+		controls.append(...this._getMoveControls({name: entry.name, ix, length: state.entries[prop].length, move}), _getButton({
 			text: "Remove",
 			clazz: "ve-btn ve-btn-danger ve-btn-xs",
 			onClick: () => {
@@ -2069,6 +2256,7 @@ export class BestiaryQuickActionsUi {
 				: name.value.trim();
 			nxt.entries = UiUtil.getTextAsEntries(entries.value);
 			summary.textContent = nxt.name || `Action ${ix + 1}`;
+			setSnippet(this._getEntrySnippet(nxt.entries));
 			onChange();
 		};
 		name.addEventListener("input", () => {

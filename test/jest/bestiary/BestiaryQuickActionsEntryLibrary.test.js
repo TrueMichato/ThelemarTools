@@ -283,9 +283,46 @@ test("without a selection, all four ordinary sections and complex metadata survi
 	edit(input(mount, "Strength"), "19");
 	button(mount, "Apply Quick Edit").click();
 	await tick();
-	expect([...mount.querySelectorAll(".bqa__error")].at(-1).textContent).toBe("");
+	expect(mount.querySelector("[data-bqa-apply-error]").textContent).toBe("");
 	const current = registry.getOverride({monster});
 	expect(current).toEqual({...monster, str: 19});
+});
+
+test("the draft bar tracks unsaved edits, discards to the saved values and guards leaving until Apply", async () => {
+	const monster = base();
+	const registry = new BestiaryQuickActionsRegistry();
+	const draftGuard = {};
+	await Ui._pRenderQuickEdit({content: mount, monster, registry, draftGuard});
+	const bar = mount.querySelector("[data-bqa-draft-bar]");
+	expect(bar.dataset.dirty).toBe("false");
+	expect(button(mount, "Discard changes").disabled).toBe(true);
+	edit(input(mount, "Strength"), "21");
+	expect(bar.dataset.dirty).toBe("true");
+	expect(bar.textContent).toContain("Unsaved changes");
+	expect(draftGuard.isDirty()).toBe(true);
+	const proceed = jest.fn();
+	draftGuard.requestLeave({label: "Discard and close", proceed});
+	expect(draftGuard.isConfirming()).toBe(true);
+	button(mount, "Keep editing").click();
+	expect(proceed).not.toHaveBeenCalled();
+	expect(input(mount, "Strength").value).toBe("21");
+	button(mount, "Discard changes").click();
+	await tick();
+	expect(input(mount, "Strength").value).toBe(String(monster.str));
+	expect(mount.querySelector("[data-bqa-draft-bar]").dataset.dirty).toBe("false");
+	expect(draftGuard.isDirty()).toBe(false);
+	const traits = mount.querySelector("[data-entry-section=\"trait\"]");
+	expect([...traits.querySelectorAll("details")].every(it => !it.open)).toBe(true);
+	button(traits, "Add new trait").click();
+	expect(draftGuard.isDirty()).toBe(true);
+	expect([...mount.querySelectorAll("[data-entry-section=\"trait\"] details")].at(-1).open).toBe(true);
+	draftGuard.requestLeave({label: "Discard and close", proceed});
+	button(mount, "Discard and close").click();
+	expect(proceed).toHaveBeenCalledTimes(1);
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	expect(registry.getOverride({monster}).trait.at(-1).name).toBe("New Entry");
+	expect(draftGuard.isDirty()).toBe(false);
 });
 
 test("invalid body JSON survives both mode-switch and Apply attempts without publishing any operation", async () => {
@@ -355,7 +392,7 @@ test.each(["history", "size", "storage"])("an actual imported draft survives an 
 	expect(state).toEqual(before);
 	expect(raw.isConnected).toBe(true);
 	expect(raw.value).toContain(failure === "size" ? "x".repeat(200001) : "Follow-up");
-	expect([...mount.querySelectorAll(".bqa__error")].at(-1).textContent).toMatch(failure === "history" ? /invalid statblock history/ : failure === "size" ? /invalid statblock operation/ : /write failed/);
+	expect(mount.querySelector("[data-bqa-apply-error]").textContent).toMatch(failure === "history" ? /invalid statblock history/ : failure === "size" ? /invalid statblock operation/ : /write failed/);
 });
 
 test("failed load and detached late-load resolution never mutate the parent draft", async () => {
