@@ -118,7 +118,7 @@ test("warm upgrade: the Sheet opens its start actions with the matching Play and
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
 	const sheet = `${base}charactersheet.html`;
-	const files = ["charactersheet", "charactersheet-class-utils", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
+	const files = ["charactersheet", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
 	await Promise.all([

@@ -598,7 +598,7 @@ class CharacterSheetCombat {
 		document.getElementById("charsheet-btn-add-method")?.addEventListener("click", () => this._showMethodPicker());
 
 		// Add condition button in combat tab
-		document.getElementById("charsheet-combat-add-condition")?.addEventListener("click", () => this._onAddCondition());
+		document.getElementById("charsheet-combat-add-condition")?.addEventListener("click", event => this._onAddCondition(event.currentTarget));
 		document.getElementById("charsheet-combat-efa-cannon-create")?.addEventListener("click", (event) => {
 			void this._pShowEfaEldritchCannonCreationModal(event.currentTarget);
 		});
@@ -607,9 +607,9 @@ class CharacterSheetCombat {
 	/**
 	 * Add a condition from the combat tab
 	 */
-	async _onAddCondition () {
+	async _onAddCondition (focusRestoreTarget = null) {
 		// Delegate to main page's add condition method
-		await this._page._onAddCondition?.();
+		await this._page._onAddCondition?.(focusRestoreTarget);
 		// Sync the combat tab
 		this.renderCombatConditions();
 		this.renderCombatEffects();

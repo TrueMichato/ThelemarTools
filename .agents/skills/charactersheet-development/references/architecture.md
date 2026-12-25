@@ -46,6 +46,8 @@ Page owns Lore presentation and the shared condition picker. Lore rows consume
 stored Lore bonus.
 
 Page `_onAddCondition()` uses the native modal footer with list-only scrolling.
+Overview and Combat pass the launching button as `focusRestoreTarget` because
+touch activation may leave focus elsewhere. Calls without a button use the modal's fallback.
 Guard optional Priority controls, reconcile selected conditions immediately
 after filtering, and revalidate visibility/immunity at Apply. State refusal and
 failed application remain visible; a repeat guard admits only one mutation.

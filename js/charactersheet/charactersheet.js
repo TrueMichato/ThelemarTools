@@ -1666,7 +1666,7 @@ class CharacterSheetPage {
 		this._initSecondaryHeader();
 
 		// Conditions
-		bind("charsheet-btn-add-condition", "click", () => this._onAddCondition());
+		bind("charsheet-btn-add-condition", "click", event => this._onAddCondition(event.currentTarget));
 
 		// Exhaustion
 		bind("charsheet-btn-exhaustion-add", "click", () => this._addExhaustion());
@@ -18154,7 +18154,7 @@ class CharacterSheetPage {
 		}
 	}
 
-	async _onAddCondition () {
+	async _onAddCondition (focusRestoreTarget = null) {
 		// Get conditions from loaded data (dynamic, supports homebrew)
 		// Now returns {name, source, sourceAbbr} objects
 		const allConditions = this.getConditionsList();
@@ -18179,6 +18179,7 @@ class CharacterSheetPage {
 		let sourceClickHandler = null;
 		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
 			title: "🩹 Add Condition",
+			focusRestoreTarget,
 			isMinHeight0: true,
 			isWidth100: true,
 			hasFooter: true,

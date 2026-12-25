@@ -47,6 +47,7 @@ globalThis.UiUtil.pGetShowModal = async opts => {
 
 const {CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js");
 const {CharacterSheetState} = await import("../../../js/charactersheet/charactersheet-state.js");
+const {CharacterSheetCombat} = await import("../../../js/charactersheet/charactersheet-combat.js");
 
 const catalog = [
 	{name: "Blinded", source: "PHB", sourceAbbr: "PHB"},
@@ -85,6 +86,33 @@ afterEach(() => {
 });
 
 describe("real condition picker callbacks", () => {
+	test.each(["charsheet-btn-add-condition", "charsheet-combat-add-condition"])("Escape restores %s even when clicking its icon did not focus the button", async id => {
+		const page = makePage();
+		const button = document.createElement("button");
+		button.id = id;
+		button.innerHTML = "<span>+</span>";
+		document.body.append(button);
+
+		const unrelatedListeners = jest.spyOn(document, "addEventListener").mockImplementation(() => {});
+		if (id === "charsheet-combat-add-condition") page._combat = new CharacterSheetCombat(page);
+		else {
+			for (const method of ["_initThemePicker", "_initTextSizePicker", "_initFontPicker", "_initDicePicker", "_initPortraitHandlers"]) page[method] = jest.fn();
+			page._initEventListeners();
+		}
+		unrelatedListeners.mockRestore();
+
+		button.firstElementChild.click();
+		await tick();
+		choice("Poisoned", "PHB").click();
+		const search = modal.eleModal.querySelector("input[type=text]");
+		search.focus();
+		search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(button);
+		expect(page._state.getConditions()).toEqual([]);
+	});
+
 	test.each([null, ["XPHB"], ["Missing"]])("opens and applies an exact source with priority %j", async priority => {
 		const page = makePage(priority);
 		await page._onAddCondition();
