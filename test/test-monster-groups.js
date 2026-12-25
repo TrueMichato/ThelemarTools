@@ -72,10 +72,13 @@ const CANONICAL_GROUPS = new Set([
 	"Oozes",
 ]);
 
-// Escape hatch for obscure / adventure-specific groupings that don't
-// merit a canonical entry. Keep short. If it grows past ~5 entries,
-// promote them to CANONICAL_GROUPS.
-const ALLOW_LEGACY = new Set([]);
+// Pin the original RHW memberships (v2.35.0), not the labels alone.
+const ALLOW_LEGACY = new Map([
+	["Star Spawn Emissary", ["Greater Star Spawn Emissary|RHW", "Lesser Star Spawn Emissary|RHW"]],
+	["Ulmist Inquisitor", ["Inquisitor of the Mind Fire|RHW", "Inquisitor of the Sword|RHW", "Inquisitor of the Tome|RHW"]],
+	["Relentless Killer", ["Relentless Juggernaut|RHW", "Relentless Nightmare|RHW", "Relentless Slasher|RHW"]],
+	["Zombie", ["Swarm of Zombie Limbs|RHW", "Zombie Clot|RHW", "Zombie Plague Spreader|RHW"]],
+]);
 
 // Normalize a label for collision detection (strip trailing 's',
 // lowercase).
@@ -131,6 +134,11 @@ function testMonsterGroups () {
 		if (ALLOW_LEGACY.has(label)) continue;
 		const members = labelToMembers.get(label);
 		errors.push(`Unknown group label "${label}" (${members.length} members: ${members.slice(0, 3).join(", ")}${members.length > 3 ? ", ..." : ""}). Add to CANONICAL_GROUPS in test/test-monster-groups.js, or to ALLOW_LEGACY if this is an obscure adventure-specific tag.`);
+	}
+	for (const [label, expected] of ALLOW_LEGACY) {
+		const members = labelToMembers.get(label) || [];
+		if (members.length === expected.length && expected.every(id => members.includes(id))) continue;
+		errors.push(`Legacy group "${label}" membership changed. Expected: ${expected.join(", ")}. Found: ${members.join(", ") || "(none)"}.`);
 	}
 
 	// 2. Plural/singular collisions — labels that normalize to the same
