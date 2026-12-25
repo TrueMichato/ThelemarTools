@@ -8634,7 +8634,13 @@ class CharacterSheetClassUtils {
 			source && (aliases.includes(norm(sc.name)) || aliases.includes(norm(sc.shortName))),
 		);
 		const matches = pool.filter(sc => !sc.classSource || norm(sc.classSource) === norm(parent.source));
-		return matches.length === 1 ? matches[0] : null;
+		if (matches.length) return matches.length === 1 ? matches[0] : null;
+
+		// A homebrew parent can offer both an official subclass and its other-edition
+		// adaptation. Only a qualified full name can identify the unique original.
+		if (!source || !exact.length) return null;
+		const originals = exact.filter(sc => !sc._copy && !sc._isCopy);
+		return originals.length === 1 ? originals[0] : null;
 	}
 
 	/**

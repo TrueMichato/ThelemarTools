@@ -382,7 +382,8 @@ and stage migrations off the live sheet. Use `getSubclassFromFeatures()` to
 predict missing-field repairs and `findSubclassForReconciliation()` for the same
 source-qualified catalog lookup as feature reconciliation. Only a unique alias
 on the matching parent edition counts, never a name-only picker fallback or a
-loader success flag. A blocked load never becomes active. Recheck
+loader success flag. An exact full name and source on a homebrew parent can
+select the unique original among other-edition copies. A blocked load never becomes active. Recheck
 on each attempt, live transfer, save and unload; don't cache a failure by ID.
 
 The Spawner's pre-build preservation uses `_pSaveBeforeLeavingCharacter()` and

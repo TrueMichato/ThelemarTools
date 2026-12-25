@@ -45,6 +45,9 @@ checks the winning raw save (including a newer rescue) against its loaded classe
 and their attached subclasses. A different book's same-named choice is not a
 replacement. A saved short name such as `Life` can identify `Life Domain` only
 when it resolves uniquely for that parent class, edition and subclass source.
+When a homebrew class offers both an official subclass and its adaptation
+for another edition, an exact full name and book can select the unique
+original if neither printing targets that homebrew class directly.
 If an older save has no subclass selected, the check also considers the subclass
 that migration would recover from its owned features, never from history alone.
 An owned subclass feature without `subclassSource` uses its own `source`, then

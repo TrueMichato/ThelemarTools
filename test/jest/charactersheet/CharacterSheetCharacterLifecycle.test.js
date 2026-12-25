@@ -237,6 +237,24 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(page.pShowMissingClassRules).not.toHaveBeenCalled();
 	});
 
+	test("a homebrew class can persist an exact official subclass alongside its compatibility copy", async () => {
+		const page = makePage();
+		const cls = {name: "Warlock", source: "TGTT"};
+		const subclass = {name: "The Fiend", shortName: "Fiend", source: "PHB"};
+		const record = {id: "fiend", name: "Ash", classes: [{...cls, level: 3, subclass}], levelHistory: [{level: 3, class: cls, choices: {subclass}}]};
+		const catalog = JSON.parse(readFileSync("data/class/class-warlock.json", "utf8"));
+		const subclasses = catalog.subclass.filter(sc => sc.name === subclass.name && sc.source === subclass.source).reverse();
+		page._classes = [{...cls, subclasses}];
+		backend.roster.push(clone(record));
+		jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
+		await page._pLoadCharacter(record.id);
+		expect(page._state.getName()).toBe("Ash");
+		page._state.setNote("backstory", "Return to town");
+		expect(await page.saveCharacter()).toBe(true);
+		expect(backend.roster[0].classes[0].subclass).toEqual(subclass);
+		expect(page.pShowMissingClassRules).not.toHaveBeenCalled();
+	});
+
 	test("a short name cannot borrow another parent, edition, unresolved copy or ambiguous definition", () => {
 		const page = makePage();
 		const cls = {name: "Cleric", source: "PHB"};
