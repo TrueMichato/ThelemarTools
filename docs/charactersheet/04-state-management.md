@@ -43,7 +43,11 @@ selected character can still be safely activated.
 **Class rules unavailable.** Before loading even a temporary State, the Sheet
 checks the winning raw save (including a newer rescue) against its loaded classes
 and their attached subclasses. A different book's same-named choice is not a
-replacement. A missing named, source-qualified choice needs corroboration from
+replacement. A saved short name such as `Life` can identify `Life Domain` only
+when it resolves uniquely for that parent class, edition and subclass source.
+If an older save has no subclass selected, the check also considers the subclass
+that migration would recover from its owned features, never from history alone.
+A missing named, source-qualified choice needs corroboration from
 the character's matching level history, owned features or a book declaring that
 source. An unresolved copy missing its feature list is also unavailable. Failed
 URLs alone, old history without a current choice, manual/custom entries and
@@ -56,9 +60,12 @@ The previous sheet stays selected, or startup offers a separate unsaved draft.
 Restore the indicated books, using **Retry** where offered. A download does not
 update this tab's rules: use **Retry in new tab** (also works for a rescue with
 no roster row), or save other edits, reload and select the character again.
-The regular Import dialog checks both new and replacement imports before loading
-and keeps the entered JSON for retry. Play Mode also checks the file before
-changing the live sheet and lets you select the same file again.
+The Import dialog and Play Mode accept a flat character, `{character: ...}` or
+the Sheet's `{version, data}` format. Both check the character inside the file,
+not the wrapper, before loading. The dialog keeps the entered JSON for retry.
+Play Mode uses **Replace current character**: a successful import keeps the
+current ID and saves the replacement. A rejected file leaves the current sheet
+and saved copy alone and can be selected again.
 If a live sheet loses required rules,
 save and live transfers stop and unload won't overwrite its rescue. Export edits
 before reloading. This check does not audit individual grants, spells, items,

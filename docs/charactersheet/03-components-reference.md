@@ -900,8 +900,11 @@ Print button / Export dialog "Print / PDF"
 `CharacterSheetModal.pGetShow({isMinHeight0: true, hasFooter: true})`.
 `eleModalInner` scrolls the file/JSON form; `eleModalFooter` holds nonshrinking
 Cancel/Import actions. Only `charsheet__import-*` selectors own this layout;
-other dialogs retain their existing behavior. Files still populate the editable
-JSON preview and commit through the unchanged `_importCharacterData()` path.
+other dialogs retain their existing behavior. Files populate the editable
+JSON preview. The dialog and Play Mode both use `_importCharacterData()` to
+unwrap the file, check class rules and stage the character before changing the
+live sheet. Play Mode uses the replacement path and reports success only after
+the save succeeds.
 
 ### NPC export pipeline
 
@@ -956,7 +959,7 @@ unchanged generic/EFA controls in `CharacterSheetPdf.test.js`.
 _showExportDialog()
 _showImportDialog()
 _showNpcExportDialog()
-_importJson(jsonStr)
+_importCharacterData(rawData, {replaceExisting})
 _openPdfPrintView()
 _printCharacter() // live UI quick print (not parchment layout)
 ```

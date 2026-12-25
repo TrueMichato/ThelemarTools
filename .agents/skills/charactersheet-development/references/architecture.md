@@ -376,8 +376,13 @@ Page's false result before closing a dialog or announcing success.
 
 Check `getMissingClassRules()` on the raw winning snapshot or import **before**
 `loadFromJson()` (even isolated transfer State migrates and recalculates).
-Use the loaded parent class and its attached subclasses, not a name-only picker
-fallback or a loader success flag. A blocked load never becomes active. Recheck
+The dialog and Play Mode share `CharacterSheetExport._importCharacterData()`:
+unwrap flat, `character` or `version`/`data` input once, check the inner character
+and stage migrations off the live sheet. Use `getSubclassFromFeatures()` to
+predict missing-field repairs and `findSubclassForReconciliation()` for the same
+source-qualified catalog lookup as feature reconciliation. Only a unique alias
+on the matching parent edition counts, never a name-only picker fallback or a
+loader success flag. A blocked load never becomes active. Recheck
 on each attempt, live transfer, save and unload; don't cache a failure by ID.
 
 The Spawner's pre-build preservation uses `_pSaveBeforeLeavingCharacter()` and

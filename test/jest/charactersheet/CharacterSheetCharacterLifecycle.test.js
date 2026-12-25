@@ -1,4 +1,5 @@
 import "./setup.js";
+import {readFileSync} from "node:fs";
 import {jest} from "@jest/globals";
 import {CharacterSheetItemTransfer} from "../../../js/charactersheet/charactersheet-item-transfer.js";
 
@@ -65,6 +66,18 @@ async function seed (page, {id = "a", name = "A", note = "Keep this", hp = 11} =
 	await page._pLoadCharacters();
 	await page._pLoadCharacter(id);
 	return clone(record);
+}
+
+async function makePlayImport (page) {
+	const {CharacterSheetPlayMode} = await import("../../../js/charactersheet/charactersheet-playmode.js");
+	page._export = new CharacterSheetExport(page);
+	const play = new CharacterSheetPlayMode(page);
+	play._ce = tag => e_({tag});
+	play._makeToolBtn = () => e_({tag: "button"});
+	play.render = jest.fn();
+	play._logActivity = jest.fn();
+	play._renderStatusTools(e_({}));
+	return play;
 }
 
 beforeAll(async () => {
@@ -203,6 +216,72 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(page._state.getClasses()[0].subclass).toEqual(subclass);
 	});
 
+	test("a saved PHB Cleric with Life in the name field reconciles the level-one domain, not the XPHB adaptation", async () => {
+		const page = makePage();
+		const catalog = JSON.parse(readFileSync("data/class/class-cleric.json", "utf8"));
+		const cls = {name: "Cleric", source: "PHB"};
+		const subclass = {name: "Life", source: "PHB"};
+		const record = {id: "life", name: "Dawn", classes: [{...cls, level: 1, subclass}], levelHistory: [{level: 1, class: cls, choices: {subclass}}]};
+		backend.roster.push(clone(record));
+		const subclasses = catalog.subclass.filter(sc => sc.shortName === "Life").reverse();
+		page._classes = [{...catalog.class.find(c => c.source === "PHB"), subclasses}];
+		page._classFeatures = catalog.classFeature;
+		page._subclassFeatures = catalog.subclassFeature;
+		delete page._reconcileClassFeatures;
+		jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
+		await page._pLoadCharacter(record.id);
+		expect(page._state.getName()).toBe("Dawn");
+		expect(page._state.getFeatures()).toContainEqual(expect.objectContaining({name: "Disciple of Life", level: 1, subclassSource: "PHB"}));
+		expect(await page.saveCharacter()).toBe(true);
+		expect(backend.roster[0].classes[0].subclass).toEqual(subclass);
+		expect(page.pShowMissingClassRules).not.toHaveBeenCalled();
+	});
+
+	test("a short name cannot borrow another parent, edition, unresolved copy or ambiguous definition", () => {
+		const page = makePage();
+		const cls = {name: "Cleric", source: "PHB"};
+		const subclass = {name: "Life", source: "PHB"};
+		const life = {name: "Life Domain", shortName: "Life", source: "PHB", className: "Cleric", classSource: "PHB"};
+		const record = {classes: [{...cls, level: 1, subclass}], levelHistory: [{level: 1, class: cls, choices: {subclass: {shortName: "Life", source: "PHB"}}}]};
+		for (const subclasses of [
+			[{...life, className: "Other"}],
+			[{...life, classSource: "XPHB"}],
+			[{...life, source: "XPHB"}],
+			[{...life, _copy: {name: "Missing"}}],
+			[life, {...life, name: "Other Life Domain"}],
+		]) {
+			page._classes = [{...cls, subclasses}, {name: "Other", source: "PHB", subclasses: [life]}];
+			expect(page.getMissingClassRules(record)).toEqual(["Cleric: Life (PHB)"]);
+		}
+	});
+
+	test("a legacy subclass restored from owned features is checked before opening or replacing, without inferring from history alone", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		const before = page._state.toJson();
+		const cls = {name: "Fighter", source: "PHB"};
+		const subclass = {name: "Champion", shortName: "Champion", source: "XQ"};
+		const feature = {name: "Improved Critical", level: 3, isSubclassFeature: true, className: cls.name, classSource: cls.source, subclassName: subclass.name, subclassShortName: subclass.shortName, subclassSource: subclass.source};
+		const record = {id: "b", name: "Legacy", classes: [{...cls, level: 3, subclass: null}], features: [feature]};
+		backend.roster.push(clone(record));
+		page._classes = [{...cls, subclasses: [{...subclass, source: "PHB"}]}];
+		const show = jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
+		const load = jest.spyOn(CharacterSheetState.prototype, "loadFromJson");
+		await expect(page._pLoadCharacter("b")).resolves.toBe(false);
+		await expect(new CharacterSheetExport(page)._importCharacterData(record, {replaceExisting: true})).resolves.toBeNull();
+		expect(show).toHaveBeenLastCalledWith(record, ["Fighter: Champion (XQ)"]);
+		expect(load).not.toHaveBeenCalled();
+		expect(page._state.toJson()).toEqual(before);
+		expect(backend.roster).toEqual([original, record]);
+		expect(backend.sync.size).toBe(0);
+		expect(page.getMissingClassRules({...record, features: [], levelHistory: [{level: 3, class: cls, choices: {subclass}}]})).toEqual([]);
+		expect(page.getMissingClassRules({...record, features: [feature, {...feature, subclassShortName: "Knight"}]})).toEqual([]);
+		page._classes[0].subclasses.push(subclass);
+		await page._pLoadCharacter("b");
+		expect(page._state.getClasses()[0].subclass).toEqual(subclass);
+		expect(await page.saveCharacter()).toBe(true);
+	});
+
 	test("unrelated failures do not block saved manual, historical or resolved choices", async () => {
 		const page = makePage();
 		page._classes = [{name: "Fighter", source: "PHB", subclasses: [{name: "Champion", source: "PHB"}]}];
@@ -239,43 +318,90 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(backend.sync.size).toBe(0);
 	});
 
-	test("Play Mode keeps the live sheet and allows the same file to be retried after class rules return", async () => {
-		const {CharacterSheetPlayMode} = await import("../../../js/charactersheet/charactersheet-playmode.js");
+	test.each([
+		["flat", data => data],
+		["character-wrapped", data => ({character: data})],
+		["versioned", data => ({version: 1, data})],
+	])("Play Mode guards the %s character before unload and allows retry when the rules return", async (_format, wrap) => {
 		const page = makePage();
 		const original = await seed(page);
 		const before = page._state.toJson();
-		const cls = {name: "Fighter", source: "TGTT"};
-		const data = {name: "Imported", classes: [{...cls, level: 1}], levelHistory: [{level: 1, class: cls}]};
-		page._classes = [{name: "Fighter", source: "PHB"}];
+		const cls = {name: "Fighter", source: "PHB"};
+		const subclass = {name: "Champion", source: "XQ"};
+		const data = {id: "foreign", name: "Imported", classes: [{...cls, level: 3, subclass}], levelHistory: [{level: 3, class: cls, choices: {subclass}}]};
+		page._classes = [{...cls, subclasses: [{...subclass, source: "PHB"}]}];
 		const show = jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
 		const load = jest.spyOn(page._state, "loadFromJson");
-		const play = new CharacterSheetPlayMode(page);
-		play._ce = tag => e_({tag});
-		play._makeToolBtn = () => e_({tag: "button"});
-		play.render = jest.fn();
-		play._logActivity = jest.fn();
-		play._renderStatusTools(e_({}));
+		const play = await makePlayImport(page);
 		const input = play._elImportInput;
-		input.files = [{name: "hero.json", text: async () => JSON.stringify(data)}];
+		input.files = [{name: "hero.json", text: async () => JSON.stringify(wrap(data))}];
 		input.value = "hero.json";
 		await input._handlers.change({target: input});
-		expect(show).toHaveBeenCalledWith(data, ["Fighter (TGTT)"]);
+		expect(show).toHaveBeenCalledWith(data, ["Fighter: Champion (XQ)"]);
 		expect(load).not.toHaveBeenCalled();
 		expect(page._state.toJson()).toEqual(before);
 		expect(backend.roster).toEqual([original]);
+		expect(backend.sync.size).toBe(0);
 		expect(input.value).toBe("");
 		expect(play.render).not.toHaveBeenCalled();
 		expect(play._logActivity).not.toHaveBeenCalled();
 		expect(JqueryUtil.doToast).not.toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
 
-		page._classes.push(cls);
+		page._mirrorCurrentCharacterOnUnload();
+		const reopened = makePage();
+		reopened._classes = page._classes;
+		await reopened._pLoadCharacter(original.id);
+		const survivor = {id: original.id, name: original.name, classes: original.classes, hp: original.hp, notes: original.notes};
+		expect(reopened._state.toJson()).toMatchObject(survivor);
+		expect(backend.roster).toMatchObject([survivor]);
+
+		page._classes[0].subclasses.push(subclass);
 		input.value = "hero.json";
 		await input._handlers.change({target: input});
 		expect(page._state.getName()).toBe("Imported");
+		expect(page._state.getClasses()[0].subclass).toEqual(subclass);
+		expect(backend.roster).toMatchObject([{id: original.id, name: "Imported", classes: [{subclass}]}]);
 		expect(input.value).toBe("");
 		expect(play.render).toHaveBeenCalledTimes(1);
 		expect(play._logActivity).toHaveBeenCalledTimes(1);
 		expect(JqueryUtil.doToast).toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
+	});
+
+	test("Play Mode also blocks missing parent rules before touching the active character", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		page._classes = [{name: "Fighter", source: "PHB"}];
+		const cls = {name: "Fighter", source: "TGTT"};
+		const data = {name: "Imported", classes: [{...cls, level: 1}], levelHistory: [{level: 1, class: cls}]};
+		const show = jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
+		const input = (await makePlayImport(page))._elImportInput;
+		input.files = [{name: "hero.json", text: async () => JSON.stringify(data)}];
+		await input._handlers.change({target: input});
+		expect(show).toHaveBeenCalledWith(data, ["Fighter (TGTT)"]);
+		expect(page._state.getName()).toBe(original.name);
+		expect(backend.roster).toEqual([original]);
+	});
+
+	test("malformed imports never replace a saved character or leave a blank rescue in Play Mode", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		const before = page._state.toJson();
+		const play = await makePlayImport(page);
+		const input = play._elImportInput;
+		const load = jest.spyOn(page._state, "loadFromJson");
+		for (const data of [{}, {race: true}, {character: {}}, {name: "Envelope", character: null}, {version: 1, data: []}, {name: "Broken", classes: [null]}, {name: "Broken migration", features: [null]}]) {
+			input.files = [{name: "bad.json", text: async () => JSON.stringify(data)}];
+			input.value = "bad.json";
+			await input._handlers.change({target: input});
+			expect(input.value).toBe("");
+			expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({type: "danger"}));
+			await expect(page._export._importCharacterData(data, {replaceExisting: true})).rejects.toThrow();
+		}
+		expect(load).not.toHaveBeenCalled();
+		expect(play._logActivity).not.toHaveBeenCalled();
+		expect(page._state.toJson()).toEqual(before);
+		expect(backend.roster).toEqual([original]);
+		expect(backend.sync.size).toBe(0);
 	});
 
 	test("loss of an active class definition blocks live transfers, saves and unload mirroring until restored", async () => {
@@ -850,7 +976,12 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(JqueryUtil.doToast).toHaveBeenCalledWith({type: "danger", content: "Failed to import: Invalid JSON data."});
 	});
 
-	test.each([false, true])("pasted wrapped JSON preserves canonical persistence with replacement %s", async replaceExisting => {
+	test.each([
+		[false, data => ({character: data})],
+		[true, data => ({character: data})],
+		[false, data => ({version: 1, data})],
+		[true, data => ({version: 1, data})],
+	])("pasted wrapped JSON preserves canonical persistence with replacement %s (case %#)", async (replaceExisting, wrap) => {
 		const page = makePage();
 		const original = await seed(page);
 		const loadedOriginal = page._state.toJSON();
@@ -858,9 +989,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		const close = jest.fn();
 		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), eleModalFooter: e_({}), doClose: close});
 		await exporter._showImportDialog();
-		dialogElements.find(element => element.tag === "textarea").value = JSON.stringify({
-			character: {...original, name: "Pasted import", notes: {...original.notes, backstory: "Imported note"}},
-		});
+		dialogElements.find(element => element.tag === "textarea").value = JSON.stringify(wrap({...original, name: "Pasted import", notes: {...original.notes, backstory: "Imported note"}}));
 		dialogElements.find(element => element.type === "checkbox").checked = replaceExisting;
 		await dialogElements.find(element => element.textContent === "Import")._handlers.click();
 

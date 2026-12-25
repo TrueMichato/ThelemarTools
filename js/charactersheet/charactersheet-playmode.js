@@ -627,14 +627,10 @@ export class CharacterSheetPlayMode {
 			const file = e.target.files?.[0];
 			if (!file) return;
 			try {
-				const data = JSON.parse(await file.text());
-				const missing = this._page.getMissingClassRules(data);
-				if (missing.length) {
-					await this._page.pShowMissingClassRules(data, missing);
-					return;
-				}
-				if (this._state.loadFromJson(data) === false) throw new Error("Unable to load character data");
-				this.render();
+				if (!this._page._export) throw new Error("Character import is unavailable. Reload the sheet and try again.");
+				const imported = await this._page._export._importCharacterData(JSON.parse(await file.text()), {replaceExisting: true});
+				if (!imported) return;
+				if (this._state.getViewMode() !== "play") this.render();
 				JqueryUtil?.doToast?.({type: "success", content: `Imported ${file.name}`});
 				this._logActivity("import", `Imported character from ${file.name}`);
 			} catch (err) {

@@ -1876,19 +1876,19 @@ class CharacterSheetPage {
 		const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
 		const qualified = ref => norm(ref?.source)
 			&& !ref.isCustom && !ref._isCustom && !ref.isManual && !["custom", "manual", "paper"].includes(norm(ref.source));
-		const matches = (ref, entry) => norm(entry?.source) === norm(ref.source)
-			&& ((norm(ref.name) && norm(ref.name) === norm(entry.name))
-				|| (norm(ref.shortName) && norm(ref.shortName) === norm(entry.shortName)));
+		const matches = (ref, entry) => norm(entry?.source) === norm(ref.source) && norm(ref.name) === norm(entry.name);
+		const matchesSubclass = (ref, entry) => norm(entry?.source) === norm(ref.source)
+			&& [norm(ref.name), norm(ref.shortName)].some(name => name && (name === norm(entry.name) || name === norm(entry.shortName)));
 
 		// Failed URLs don't identify a source. Corroborate lean references with a declared
 		// book ID or the character's own build records, never an unrelated load failure.
 		let declaredSources;
 		const hasEvidence = (cls, sub = null) => {
 			if (Array.isArray(data.levelHistory) && data.levelHistory.some(row =>
-				matches(cls, row?.class) && (!sub || matches(sub, row.choices?.subclass)))) return true;
+				matches(cls, row?.class) && (!sub || matchesSubclass(sub, row.choices?.subclass)))) return true;
 			if (Array.isArray(data.features) && data.features.some(feature =>
 				matches(cls, {name: feature?.className, source: feature?.classSource})
-				&& (!sub || matches(sub, {name: feature.subclassName, shortName: feature.subclassShortName, source: feature.subclassSource})))) return true;
+				&& (!sub || matchesSubclass(sub, {name: feature.subclassName, shortName: feature.subclassShortName, source: feature.subclassSource})))) return true;
 			declaredSources ??= new Set([BrewUtil2, PrereleaseUtil].flatMap(util =>
 				(util?.getLocalBrewLoadStatus?.()?.loaded || []).flatMap(book => book.sources.map(norm))));
 			return declaredSources.has(norm((sub || cls).source));
@@ -1902,10 +1902,11 @@ class CharacterSheetPage {
 				if (parent || hasEvidence(cls)) missing.push(`${cls.name} (${cls.source})`);
 				continue;
 			}
-			const sub = cls.subclass;
+			// Predict the same feature-only repair loadFromJson would make, without
+			// touching the original or reviving a choice from old history alone.
+			const sub = CharacterSheetClassUtils.getSubclassFromFeatures(cls, data.features);
 			if (!qualified(sub) || !norm(sub.name || sub.shortName)) continue;
-			// Use the same compatibility pool as reconciliation, not a global name-only match.
-			const child = parent.subclasses?.find(it => matches(sub, it));
+			const child = CharacterSheetClassUtils.findSubclassForReconciliation(sub, parent);
 			if (child ? child._copy && !child.subclassFeatures : hasEvidence(cls, sub)) {
 				missing.push(`${cls.name}: ${sub.name || sub.shortName} (${sub.source})`);
 			}
