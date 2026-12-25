@@ -94,7 +94,7 @@ describe("Encounter Workspace instance statblock edits", () => {
 		}]);
 		expect(removed.state.instances[0].hp).toEqual({current: 7, max: 7, temp: 3});
 		const minion = withOp(removed.state, "goblin-1", BestiaryQuickActionsOperations.minion());
-		expect(minion.state.instances[0].hp).toEqual({current: null, max: null, temp: 3});
+		expect(minion.state.instances[0].hp).toEqual({current: 6, max: 6, temp: 3});
 		expect(getEncounterEffectiveMonster(minion.state.instances[0]).hp.special).toBe("6");
 	});
 
@@ -141,7 +141,7 @@ describe("Encounter Workspace instance statblock edits", () => {
 		expect(saved.instances[0].statblockOperations).toHaveLength(1);
 		expect(saved.instances[0].hp).toEqual({current: 7, max: 7, temp: 0});
 		expect(saved.instances[1].statblockOperations).toHaveLength(1);
-		expect(saved.instances[1].hp).toEqual({current: null, max: null, temp: 0});
+		expect(saved.instances[1].hp).toEqual({current: 6, max: 6, temp: 0});
 	});
 
 	it("reuses Quick Actions rules for actual area traits and lair groups", async () => {

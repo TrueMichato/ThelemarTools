@@ -69,9 +69,9 @@ describe("Encounter Cockpit mass rolls", () => {
 		expect(applyEncounterDamage(state, {ids: ["c1"], amount: 10, damageType: "slashing", source: "magicalAttack"}).results[0].damage).toBe(10);
 	});
 
-	it("gives minions no damage on a successful save", async () => {
+	it("ignores subthreshold successful-save damage for effective minions, not template metadata", async () => {
 		let state = await pGetCockpitState([["Goblin", 2]]);
-		state = withInstancePatch(state, "c1", {templates: [{key: "minion"}]});
+		state = withInstancePatch(state, "c1", {monster: {...state.instances[0].monster, type: {type: "humanoid", tags: ["minion"]}}});
 		const rolled = rollEncounterSaves({state, ids: ["c1", "c2"], ability: "dex", dc: 10, rng: getD20Rng(15, 15)});
 		const out = applyEncounterSaveOutcome(state, rolled, {amount: 4, damageType: "fire", halfOnSuccess: true});
 		expect(out.state.instances.map(it => it.hp.current)).toEqual([7, 5]);

@@ -82,36 +82,35 @@ export function getEncounterRolledAmount (amount, rng = Math.random) {
 	return {amount: Math.max(0, roll.total), roll};
 }
 
-function getUntypedResults (before, after, ids) {
-	const prior = new Map(before.instances.map(it => [it.id, it.hp]));
-	return after.instances.filter(it => ids.includes(it.id)).map(it => ({
-		id: it.id,
-		damage: (prior.get(it.id).current ?? 0) + (prior.get(it.id).temp ?? 0) - (it.hp.current ?? 0) - (it.hp.temp ?? 0),
-		defenses: {immune: false, resist: false, vulnerable: false},
-		before: {...prior.get(it.id)},
-		after: {...it.hp},
-	}));
-}
-
 /**
  * Applies the same damage to every target. Typed damage uses resist / immune / vulnerability; untyped damage does not.
  * Conditional defenses that need a ruling throw with `error.unresolved` (pass `decisions[id][key] = bool` to retry).
  */
-export function applyEncounterDamage (state, {ids = state.selectedIds, amount, damageType = null, source = "unspecified", decisions = {}}) {
+export function applyEncounterDamage (state, {ids = state.selectedIds, amount, damageType = null, source = "unspecified", damageContext, decisions = {}}) {
 	if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("Enter a non-negative whole-number damage amount.");
 	if (damageType) {
-		const out = EncounterWorkspaceState.withTypedDamage(state, {amount, damageType, source, decisions, targetIds: ids});
+		const out = EncounterWorkspaceState.withTypedDamage(state, {amount, damageType, source, damageContext, decisions, targetIds: ids});
 		return {state: out.state, results: out.results, snapshots: out.snapshots, skippedIds: out.skippedIds};
 	}
-	const out = EncounterWorkspaceState.withHpOperation(state, {operation: {mode: "delta", value: -amount}, targetIds: ids});
-	return {state: out.state, results: getUntypedResults(state, out.state, out.changedIds), snapshots: out.snapshots, skippedIds: out.skippedIds};
+	const context = damageContext || {kind: ["magicalAttack", "nonmagicalAttack"].includes(source) ? "attack" : "unspecified"};
+	const out = EncounterWorkspaceState.withHpOperation(state, {operation: {mode: "delta", value: -amount}, targetIds: ids, damageContext: context, source, decisions});
+	return {state: out.state, results: out.results, snapshots: out.snapshots, skippedIds: out.skippedIds};
 }
 
-const getIsMinion = instance => (instance.templates || []).some(it => it.key === "minion");
+export function getEncounterSaveDamageBatches (state, rolled, {amount, halfOnSuccess}) {
+	const results = getResults(rolled);
+	if (results.some(it => typeof it.success !== "boolean")) throw new Error("Set a save DC before applying outcomes.");
+	if (new Set(results.map(it => it.id)).size !== results.length) throw new Error("A save target appears twice.");
+	const live = new Set(state.instances.map(it => it.id));
+	return [
+		{ids: getEncounterFailedIds(results).filter(id => live.has(id)), amount, isHalf: false, damageContext: {kind: "failedSave"}},
+		{ids: halfOnSuccess ? getEncounterPassedIds(results).filter(id => live.has(id)) : [], amount: Math.floor(amount / 2), isHalf: true, damageContext: {kind: "passedSave"}},
+	].filter(it => it.ids.length && it.amount > 0);
+}
 
 /**
  * Applies a mass save's outcome: failures take full damage and gain `conditionOnFail`; successes take half
- * (rounded down) when `halfOnSuccess`, otherwise nothing. Minions take no damage on a success (Flee, Mortals!).
+ * (rounded down) when `halfOnSuccess`, otherwise nothing. The reducer applies the effective Minion threshold.
  * @returns {{state, damage: Array, snapshots: Array, conditionIds: string[], previousState}}
  */
 export function applyEncounterSaveOutcome (state, rolled, {amount = 0, damageType = null, halfOnSuccess = false, conditionOnFail = null, rounds = null, source = "unspecified", decisions = {}} = {}) {
@@ -121,16 +120,13 @@ export function applyEncounterSaveOutcome (state, rolled, {amount = 0, damageTyp
 	if (rounds != null && (!Number.isSafeInteger(rounds) || rounds < 0)) throw new Error("Condition rounds must be a whole number.");
 	const live = new Set(state.instances.map(it => it.id));
 	const failedIds = getEncounterFailedIds(results).filter(id => live.has(id));
-	const passedIds = getEncounterPassedIds(results).filter(id => live.has(id));
-	const byId = new Map(state.instances.map(it => [it.id, it]));
-	const halfIds = halfOnSuccess ? passedIds.filter(id => !getIsMinion(byId.get(id))) : [];
-	const batches = [[failedIds, amount], [halfIds, Math.floor(amount / 2)]].filter(([ids, value]) => ids.length && value > 0);
+	const batches = getEncounterSaveDamageBatches(state, rolled, {amount, halfOnSuccess});
 
 	let next = state;
 	const damage = [];
 	const snapshots = [];
-	for (const [ids, value] of batches) {
-		const out = applyEncounterDamage(next, {ids, amount: value, damageType, source, decisions});
+	for (const batch of batches) {
+		const out = applyEncounterDamage(next, {...batch, damageType, source, decisions});
 		next = out.state;
 		damage.push(...out.results);
 		snapshots.push(...out.snapshots);
