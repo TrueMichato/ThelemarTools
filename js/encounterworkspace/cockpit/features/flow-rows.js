@@ -189,6 +189,13 @@ export function installFlowRows (api) {
 	/* ---------------- Row ⋯ menu ---------------- */
 	const menu = getRailRowMenu(api);
 	menu.addItem({
+		id: "jump",
+		order: 5,
+		label: "Jump to this turn",
+		isShown: (instance, ctx) => !!ctx.state.turn.round && !instance.defeated && getOrder(ctx.state).includes(getEntryId(ctx.state, instance.id)),
+		run: instance => api.pJumpToTurn(instance.id),
+	});
+	menu.addItem({
 		id: "conc",
 		order: 10,
 		label: "◉ Mark concentration…",

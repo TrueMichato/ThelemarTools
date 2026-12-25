@@ -7,6 +7,7 @@
  */
 
 import {h, kbd, replaceKeepingFocus} from "./dom.js";
+import {getEncounterSharedGroup, getEncounterTurnParticipants} from "../encounterworkspace-state.js";
 import {
 	COCKPIT_TALLY_BUCKETS,
 	getCockpitAcValue,
@@ -100,19 +101,21 @@ export class EncounterCockpitRail {
 		if (this._editInitId && !byId.has(this._editInitId)) this._editInitId = null;
 
 		const unrolled = rows.filter(it => ctx.initiativeOf(it) == null && !it.defeated);
+		const rollIds = ui.selectedIds.length ? ui.selectedIds : unrolled.length ? unrolled.map(it => it.id) : liveIds;
+		const rollCount = new Set(rollIds.filter(id => !byId.get(id)?.defeated).map(id => getEncounterSharedGroup(state, id)?.id ?? id)).size;
 		const isGroups = this._roster.view === "groups";
 		const headTools = this._getExtras(ctx.railHead, ctx);
 		const head = h("div.ewc-rail__head", null,
 			h("h2.ewc-rail__title.ewc-sr", {id: "ewc-rail-title"}, isGroups ? "Creatures by group" : "Initiative order"),
 			this._getViewToggle(liveIds.length),
 			headTools.length ? h("div.ewc-rail__tools", {role: "group", "aria-label": "Roster actions"}, ...headTools) : null,
-			unrolled.length
+			rollCount
 				? h("button.ewc-btn.ewc-btn--sm.ewc-rail__roll", {
 					type: "button",
 					"data-ewc-fk": "rail-roll",
-					title: "Roll initiative for every creature without one",
-					onclick: () => this._cb.onRollInitiative(unrolled.map(it => it.id)),
-				}, `Roll initiative (${unrolled.length})`)
+					title: "One roll per individual creature or shared turn",
+					onclick: () => this._cb.onRollInitiative(rollIds),
+				}, `${ui.selectedIds.length ? "Roll selected" : unrolled.length ? "Roll missing" : "Re-roll all"} (${rollCount} turns)`)
 				: null,
 		);
 
@@ -124,8 +127,8 @@ export class EncounterCockpitRail {
 		[...stackOpen].filter(name => !stackedNames.has(name)).forEach(name => stackOpen.delete(name));
 		const items = isGroups
 			? this._getRosterItems(ctx, byId, groups, liveIds)
-			: getCockpitRailItems({orderIds: liveIds, byId, groups, stackOpen}).map(item => {
-				if (item.type === "stack") return this._getStackRow(item.name, item.ids, ctx);
+			: getCockpitRailItems({orderIds: liveIds, byId, groups, stackOpen, entryIdOf: id => getEncounterSharedGroup(state, id)?.id ?? null}).map(item => {
+				if (item.type === "stack") return this._getStackRow(item.name, item.ids, ctx, {entryId: item.entryId});
 				if (item.type === "stackHead") return this._getStackHead(item.name, item.count);
 				return this._getRow(byId.get(item.id), ctx);
 			});
@@ -230,7 +233,15 @@ export class EncounterCockpitRail {
 		return sections.flatMap(section => {
 			const head = this._getGroupHead(section, ctx, byId);
 			const isStack = section.kind === "custom" && section.group?.isStacked && !this._roster.stackOpen.has(section.name);
-			if (isStack && section.ids.length > 1) return [head, this._getStackRow(section.name, section.ids, ctx)];
+			if (isStack && section.ids.length > 1) {
+				const bands = new Map();
+				for (const id of section.ids) {
+					const entry = getEncounterSharedGroup(ctx.state, id)?.id ?? section.name;
+					if (!bands.has(entry)) bands.set(entry, []);
+					bands.get(entry).push(id);
+				}
+				return [head, ...[...bands].map(([entryId, ids]) => this._getStackRow(section.name, ids, ctx, {entryId: entryId === section.name ? null : entryId}))];
+			}
 			return [head, ...section.ids.map(id => this._getRow(byId.get(id), ctx))];
 		});
 	}
@@ -341,6 +352,7 @@ export class EncounterCockpitRail {
 					handlers.pStack(name, !group.isStacked);
 				},
 			}, "Stack"),
+			handlers.openTurns ? h("button.ewc-btn.ewc-btn--sm", {type: "button", "data-ewc-gact": "turns", onclick: evt => handlers.openTurns(name, evt.currentTarget)}, "Turns…") : null,
 		));
 		return head;
 	}
@@ -376,7 +388,7 @@ export class EncounterCockpitRail {
 	}
 
 	/** One row for a stacked group: shared initiative, summed hit points, a mini bar per member; click to expand. */
-	_getStackRow (name, ids, ctx) {
+	_getStackRow (name, ids, ctx, {entryId = null} = {}) {
 		const {ui, labels} = ctx;
 		const instances = ids.map(id => ctx.state.instances.find(it => it.id === id)).filter(Boolean);
 		const summary = getCockpitStackSummary(instances, {
@@ -388,8 +400,16 @@ export class EncounterCockpitRail {
 		const viewedId = ids.includes(ui.viewedId) ? ui.viewedId : null;
 		const nSel = ids.filter(id => ui.selectedIds.includes(id)).length;
 		const isAllSel = nSel === ids.length;
+		const meta = ctx.state.groupMeta[name] || {};
+		const mode = meta.turnMode || (entryId ? "shared" : "individual");
+		const bandIds = ctx.state.groups.filter(it => it.sharedTurn && it.memberIds.some(id => ctx.state.instances.find(instance => instance.id === id)?.customGroup === name)).map(it => it.id);
+		const caption = mode === "subgroups" && entryId ? `Band ${bandIds.indexOf(entryId) + 1} · ${name}` : name;
+		const key = entryId || name;
+		const jumpId = entryId || ids.find(id => ctx.isTurn(id)) || ids[0];
+		const jump = getEncounterTurnParticipants(ctx.state, jumpId);
 		const row = h(`li.ewc-row.ewc-row--stack${isTurn ? ".is-turn" : ""}${viewedId ? ".is-viewed" : ""}${isAllSel ? ".is-sel" : ""}`, {
 			"data-ewc-stack": name,
+			"data-ewc-entry": entryId,
 			"aria-current": viewedId ? "true" : null,
 		});
 		row.addEventListener("click", evt => {
@@ -402,7 +422,7 @@ export class EncounterCockpitRail {
 				type: "checkbox",
 				checked: isAllSel,
 				indeterminate: nSel > 0 && !isAllSel,
-				"data-ewc-fk": `selg-${name}`,
+				"data-ewc-fk": `selg-${key}`,
 				"aria-label": `Select all ${name} (${ids.length})`,
 				onclick: evt => {
 					evt.preventDefault();
@@ -411,18 +431,18 @@ export class EncounterCockpitRail {
 			}),
 		);
 		const initCell = h("span.ewc-row__initc", null,
-			h("span.ewc-row__init.ewc-row__init--static", {title: summary.isInitMixed ? "Members have different initiatives" : "Shared initiative"}, summary.init ?? "–"),
+			h("button.ewc-row__init", {type: "button", title: "Edit initiative and turn mode", "data-ewc-fk": `sinit-${key}`, onclick: evt => this._cb.group?.openTurns?.(name, evt.currentTarget)}, summary.init ?? "–"),
 			isTurn ? h("span.ewc-row__turntag", {"aria-hidden": "true"}, "TURN") : null,
 		);
 		const main = h("div.ewc-row__main", null,
 			h("button.ewc-row__name", {
 				type: "button",
-				"data-ewc-fk": `stack-${name}`,
+				"data-ewc-fk": `stack-${key}`,
 				"aria-expanded": "false",
-				title: `Stacked group — click to show each ${name} member`,
+				title: `${caption} ×${ids.length} — click to show each member`,
 				onclick: () => this._expandStack(name),
-			}, name, h("span.ewc-row__x", null, ` ×${ids.length}`)),
-			h("span.ewc-row__cls", null, viewedId ? `viewing ${labels.get(viewedId)}` : "stacked"),
+			}, caption, h("span.ewc-row__x", null, ` ×${ids.length}`)),
+			h("span.ewc-row__cls", null, `${mode === "individual" ? "Individual turns" : "Shared turn"}${viewedId ? ` · viewing ${labels.get(viewedId)}` : ""}`),
 		);
 		const right = h("div.ewc-row__right", null,
 			h("span.ewc-row__hp", {"aria-label": summary.hp == null ? "Hit points not set" : `${summary.hp} of ${summary.hpMax} hit points in total`},
@@ -439,11 +459,16 @@ export class EncounterCockpitRail {
 			slot,
 		);
 		row.append(check, initCell, main, right, sub);
+		const tools = h("div.ewc-row__turn-actions", {role: "group", "aria-label": `Initiative for ${caption}`},
+			h("button.ewc-qa", {type: "button", "data-ewc-fk": `sroll-${key}`, "data-ewc-stack-roll": "", title: mode === "individual" ? `Roll each of ${ids.length} members` : "Roll this shared turn once", onclick: () => this._cb.onRollInitiative(ids)}, mode === "individual" ? `Roll ${ids.length}` : "Roll turn"),
+			h("button.ewc-qa", {type: "button", "data-ewc-fk": `sjump-${key}`, "data-ewc-stack-jump": "", disabled: !ctx.state.turn.round || jump.initiative == null || !jump.eligibleMemberIds.length || ctx.state.turn.activeId === jump.entryId, title: !ctx.state.turn.round ? "Start combat first" : jump.initiative == null ? "Set or roll initiative first" : `Jump to ${mode === "individual" ? labels.get(jumpId) : caption} in the current round`, onclick: () => this._cb.onJumpToTurn(jumpId)}, mode === "individual" ? "Jump first" : "Jump"),
+			this._cb.group?.openTurns ? h("button.ewc-qa", {type: "button", "data-ewc-fk": `sturns-${key}`, onclick: evt => this._cb.group.openTurns(name, evt.currentTarget)}, "Turns…") : null);
+		row.append(tools);
 		if (ctx.quickActions.length) {
 			const qa = h("div.ewc-row__qa", {role: "group", "aria-label": `Quick actions for ${name}`},
 				ctx.quickActions.map(action => h("button.ewc-qa", {
 					type: "button",
-					"data-ewc-fk": `sqa-${action.id}-${name}`,
+					"data-ewc-fk": `sqa-${action.id}-${key}`,
 					"data-ewc-qa": action.id,
 					"data-ewc-stackqa": action.id,
 					"aria-haspopup": "dialog",

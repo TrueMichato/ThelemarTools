@@ -20,7 +20,7 @@ export const COCKPIT_ROSTER_SORTS = [
  * @param groups `getEncounterGroupsV8` rows.
  * @param stackOpen Set of expanded group names.
  */
-export function getCockpitRailItems ({orderIds = [], byId, groups = [], stackOpen = new Set()}) {
+export function getCockpitRailItems ({orderIds = [], byId, groups = [], stackOpen = new Set(), entryIdOf = null}) {
 	const stacked = new Set(groups.filter(it => it.kind === "custom" && it.isStacked).map(it => it.name));
 	const live = orderIds.filter(id => byId.get(id) && !byId.get(id).defeated);
 	const liveIx = new Map(live.map((id, ix) => [id, ix]));
@@ -31,13 +31,14 @@ export function getCockpitRailItems ({orderIds = [], byId, groups = [], stackOpe
 		if (!instance || done.has(id)) continue;
 		const name = instance.customGroup;
 		if (!instance.defeated && name && stacked.has(name)) {
-			const members = live.filter(it => byId.get(it).customGroup === name);
-			if (members.length > 1 && members[0] === id) {
+			const entryId = entryIdOf?.(id);
+			const members = live.filter(it => byId.get(it).customGroup === name && (!entryId || entryIdOf(it) === entryId));
+			if ((members.length > 1 || entryId) && members[0] === id) {
 				const pos = members.map(it => liveIx.get(it));
 				const isAdjacent = pos.every((p, ix) => p === pos[0] + ix);
 				if (!stackOpen.has(name) && isAdjacent) {
 					members.forEach(it => done.add(it));
-					out.push({type: "stack", name, ids: members});
+					out.push({type: "stack", name, ids: members, ...entryId ? {entryId} : {}});
 					continue;
 				}
 				if (stackOpen.has(name)) out.push({type: "stackHead", name, count: members.length});

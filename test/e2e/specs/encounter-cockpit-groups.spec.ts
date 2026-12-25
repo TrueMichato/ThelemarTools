@@ -341,12 +341,13 @@ test.describe("Encounter cockpit group view (?ew=2)", () => {
 		await seed(page);
 		await openCockpit(page);
 		await createGoblins(page);
-		// Stacking a group whose turns are scattered explains why initiative order still shows one row each.
+		// New compatible stacks share a turn; different original totals leave it unrolled until explicitly set.
 		await page.locator('[data-ewc-rail-view="groups"]').click();
 		await gact(page, "Goblins", "stack").click();
-		await expect(toasts(page)).toContainText("aren't together");
+		await expect(toasts(page)).toContainText("one shared turn");
 		await page.locator('[data-ewc-rail-view="init"]').click();
-		await expect(stackRow(page, "Goblins")).toHaveCount(0);
+		await expect(stackRow(page, "Goblins")).toHaveCount(1);
+		await expect(stackRow(page, "Goblins").locator(".ewc-row__init")).toHaveText("–");
 		await page.locator('[data-ewc-rail-view="groups"]').click();
 		await gact(page, "Goblins", "stack").click();
 		await expect(gact(page, "Goblins", "stack")).toHaveAttribute("aria-pressed", "false");
