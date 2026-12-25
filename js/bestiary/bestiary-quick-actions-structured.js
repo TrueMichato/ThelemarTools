@@ -15,6 +15,61 @@ function _toTitleCase (value) {
 }
 
 export class BestiaryQuickActionsStructuredEditor {
+	static validateOrdinaryEntry (entry) {
+		const seen = new WeakSet();
+		const json = value => {
+			if (value == null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return;
+			if (typeof value !== "object" || seen.has(value)) throw new Error("Entries must be finite, acyclic JSON.");
+			if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("Entries must contain plain JSON objects.");
+			seen.add(value);
+			for (const key of Reflect.ownKeys(value)) {
+				if (Array.isArray(value) && key === "length") continue;
+				const descriptor = Object.getOwnPropertyDescriptor(value, key);
+				if (typeof key !== "string" || ["__proto__", "constructor", "prototype"].includes(key) || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) throw new Error("Entries contain an unsafe property.");
+				json(descriptor.value);
+			}
+			seen.delete(value);
+		};
+		json(entry);
+		if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.name !== "string" || !entry.name.trim()) throw new Error("Each entry needs a name.");
+		if (!Array.isArray(entry.entries)) throw new Error(`${entry.name} entries must be an array.`);
+		const types = new Set(["entries", "section", "options", "list", "table", "tableGroup", "inset", "insetReadaloud", "variant", "variantInner", "variantSub", "spellcasting", "quote", "optfeature", "patron", "abilityDc", "abilityAttackMod", "abilityGeneric", "inline", "inlineBlock", "bonus", "bonusSpeed", "dice", "link", "actions", "attack", "ingredient", "item", "itemSub", "itemSpell", "statblockInline", "statblock", "image", "gallery", "flowchart", "flowBlock", "homebrew", "code", "hr", "wrapper", "wrappedHtml"]);
+		const node = value => {
+			if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) return;
+			if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Entry content must be text, a number, or a structured entry.");
+			if (value.type != null && !types.has(value.type)) throw new Error(`Unsupported entry type "${value.type}".`);
+			const type = value.type || "entries";
+			const requiredArray = ["entries", "section", "options", "inset", "insetReadaloud", "quote", "inline", "inlineBlock"].includes(type) ? "entries" : type === "list" ? "items" : type === "table" ? "rows" : null;
+			if (requiredArray && !Array.isArray(value[requiredArray])) throw new Error(`${type}.${requiredArray} must be an array.`);
+			for (const key of ["entries", "items", "wrappeds", "tables", "blocks", "attackEntries", "hitEntries"]) {
+				if (value[key] == null) continue;
+				if (!Array.isArray(value[key])) throw new Error(`${type}.${key} must be an array.`);
+				value[key].forEach(node);
+			}
+			if (value.entry != null) node(value.entry);
+			if (value.wrapped != null) node(value.wrapped);
+			if (value.rows) {
+				value.rows.forEach(row => {
+					const cells = Array.isArray(row) ? row : row?.row;
+					if (!Array.isArray(cells)) throw new Error("Table rows must be arrays or row objects.");
+					cells.forEach(cell => {
+						if (cell?.type !== "cell" && cell?.type !== "cellHeader") return node(cell);
+						if (cell.entry != null) node(cell.entry);
+						else if (cell.type !== "cell" || !cell.roll || (cell.roll.exact == null && (cell.roll.min == null || cell.roll.max == null))) throw new Error("Table cells need an entry or roll bounds.");
+					});
+				});
+			}
+		};
+		node(entry);
+	}
+
+	static parseOrdinaryEntryBody (raw, name) {
+		let entries;
+		try { entries = JSON.parse(raw); } catch (e) { throw new Error(`${name || "Entry"} contains invalid JSON: ${e.message}`, {cause: e}); }
+		this.validateOrdinaryEntry({name: name || "Entry", entries});
+		return entries;
+	}
+
 	static SPELL_ROW_TYPES = Object.freeze([
 		{value: "will", label: "At will"},
 		{value: "constant", label: "Constant"},
