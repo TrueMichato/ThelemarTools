@@ -25,7 +25,14 @@ class _PageGeneratorMaps extends PageGeneratorGeneric {
 	];
 }
 
-const ROSTER_MODULES = ["partytracker/partytracker-engine.js", "partytracker/partytracker-roster.js"];
+// Load State can lazily restore or prune the party from any standalone tool.
+const PARTY_RESTORE_MODULES = [
+	"partytracker/partytracker-store.js",
+	"partytracker/partytracker-engine.js",
+	"partytracker/partytracker-roster.js",
+	"dmscreen/partytracker/dmscreen-partytracker-import.js",
+	"dmscreen/partytracker/dmscreen-partytracker-serial.js",
+];
 
 class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_assetModules = [];
@@ -35,7 +42,7 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 		// dynamic imports so each page has only one store, including on subpath hosts.
 		const assetQuery = "?tracker-2";
 		const entry = this._page.replace(/\.html$/, ".js");
-		const modules = [entry, ...this._assetModules, "utils-brew/utils-brew-base.js"];
+		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
 		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
 		return {
 			...super._getData(),
@@ -77,8 +84,6 @@ class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 		"dmscreen/dmscreen-migrator.js",
 		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
 		"dmscreen/partytracker/dmscreen-partytracker-view.js",
-		"dmscreen/partytracker/dmscreen-partytracker-serial.js",
-		...ROSTER_MODULES,
 	];
 }
 
@@ -99,7 +104,6 @@ class _PageGeneratorEncounterWorkspace extends _PageGeneratorStandalone {
 		"encounterworkspace/cockpit/model.js",
 		"encounterworkspace/encounterworkspace-party.js",
 		"encounterworkspace/legacy/encounterworkspace-legacy.js",
-		...ROSTER_MODULES,
 	];
 }
 
@@ -117,7 +121,7 @@ class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["journeytracker"];
 	_scriptsModules = ["journeytracker.js"];
-	_assetModules = [...getTrackerModules("journeytracker"), ...ROSTER_MODULES];
+	_assetModules = getTrackerModules("journeytracker");
 }
 
 class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
@@ -129,11 +133,7 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["partytracker"];
 	_scriptsModules = ["partytracker.js"];
-	_assetModules = [
-		...getTrackerModules("partytracker"),
-		"dmscreen/partytracker/dmscreen-partytracker-import.js",
-		"dmscreen/partytracker/dmscreen-partytracker-serial.js",
-	];
+	_assetModules = getTrackerModules("partytracker");
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {

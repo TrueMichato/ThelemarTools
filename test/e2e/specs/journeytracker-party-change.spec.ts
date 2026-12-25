@@ -82,12 +82,11 @@ test("a live replacement during Stealth must roll before the group is final and 
 	await jt.fk("stealth-yes").click();
 	await jt.typeTotal(19);
 	await expect.poll(async () => (await readJourney(page))?.segments[0]).toMatchObject({stealth: {rolls: {rowan: 19}}});
-	const saved = await backup(pt);
-	const ivy = {id: "ivy", n: "Ivy", hp: {c: 20, m: 20, t: 0}};
-	saved[PT_STORAGE].characters = [saved[PT_STORAGE].characters[1], ivy];
-	await restore(pt, saved);
-	await pt.reload();
+	await fk(pt, "open:rowan").click();
+	await fk(pt, "dr-remove").click();
+	await seed(pt, {chars: [{id: "ivy", name: "Ivy", hp: {current: 20, max: 20, temp: 0}}]});
 	await expect(jt.fk("rp-stealth:0:ivy")).toBeVisible();
+	await expect(jt.fk("rp-stealth:0:rowan")).toHaveCount(0);
 	await jt.fk("rp-stealth:0:mira").click();
 	await jt.typeTotal(14);
 	await expect(jt.fk("beat-stealth")).toContainText("1 of 2 rolled");

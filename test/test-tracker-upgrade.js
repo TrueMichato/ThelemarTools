@@ -81,7 +81,7 @@ test("warm upgrade: the Sheet opens its start actions with the matching Play and
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
 	const sheet = `${base}charactersheet.html`;
-	const files = ["charactersheet", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile"]
+	const files = ["charactersheet", "charactersheet-class-utils", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile"]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
 	await Promise.all([
@@ -133,6 +133,24 @@ async function prime (page, from) {
 	}
 	await page.goto("about:blank");
 }
+
+test("warm upgrade: restoring a party-less backup from Home clears the previous roster", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	await prime(page, "partytracker");
+	release = "new";
+	await page.goto(`${base}index.html`);
+	await page.evaluate(async () => {
+		// Register the legacy save even when the previous writer lost its metadata update.
+		const key = "PARTY_TRACKER_STORAGE";
+		const party = await StorageUtil.pGet(key);
+		if (!party?.characters.length || !localStorage.getItem("partyRoster.v1")) throw new Error("Expected a saved, shared party");
+		await StorageUtil.pSet(key, party);
+		await StorageUtil.pSetFromDump({});
+	});
+	assert.equal(await page.evaluate(() => localStorage.getItem("partyRoster.v1")), null);
+	assert.equal(await page.evaluate(() => StorageUtil.pGet("PARTY_TRACKER_STORAGE")), null);
+});
 
 async function checkParty (page, from) {
 	await page.locator("#pt-root[data-pt-role=editor]").waitFor();
