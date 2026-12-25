@@ -13,15 +13,19 @@ owns this tracker and the shared Bestiary/Encounter documentation.
 |---|---|---|
 | S1 | 1: Spell rarity differs between the site and character sheet; the site appears correct. | Trace real same-name/source catalog spells through site rendering, sheet loading, saved metadata, and display. Own rarity-specific helpers and display regions; do not add a parallel rarity dictionary. |
 | S2 | 2: Lore skills lack modified-bonus display after exhaustion and other effects. 3: Conditions modal cannot show Apply. | Own Lore and condition-modal Page regions and scoped styles. Reuse canonical/effective display; verify actual condition selection and reachable Apply at small viewports, not merely DOM presence. |
-| S3 | 4.1: Minions do not take damage or follow Flee, Mortals! rules correctly. | Own effective native/converted minion recognition, HP/damage/save transactions, and standard minion-combat support. Preserve explicit damage contexts, defenses, atomic saves, and undo. Shared turns belong to S4; optional minion variants are not implied. |
+| S3 | 4.1: Minions do not take damage or follow Flee, Mortals! rules correctly. | Core prerequisite: own fixed-HP normalization/projection, effective native/converted minion recognition, HP/damage/save transactions, and explicit source-trait rulings. Preserve damage contexts, defenses, atomic saves, and undo; existing unknown HP requires explicit undoable recovery. Shared turns belong to S4; optional minion variants are not implied. |
 | S4 | 4.2: Stack turn modes, batch initiative, and jump-to-turn are unavailable. | Own group/initiative/turn state and rail/group controls. Updated user requirement: support **individual turns, one shared turn, and subgroup shared turns** (for example six groups of five within one stack). Preserve per-member HP/resources/conditions; batch-roll and jump are distinct from view selection. |
 | S5 | 4.3: Cannot give creatures lair actions. 5.1: Cannot select an existing legendary group in the legendary-action workflow. | Own the complete lair-assignment/legendary-group workflow, including prep entrypoints and battlefield/lair rail regions. Reuse existing group catalog and statblock operations; a legendary group is not a list of legendary actions. |
 | S6 | 5.2: Cannot add existing site actions, bonus actions, reactions, or traits in the statblock editor. | Own the entry-catalog picker and guided editor entry regions. Preserve source/creature provenance, deep-copy inputs, cancellation, validation, persistence, and undo. |
+| S7 | 4.1 followup: Standard minion overkill attacks. | Separate bounded resolver and explicit DM-confirmed eligible-target selection after S3 core. No inferred spatial model. Not started; required support remains open. |
+| S8 | 4.1 followup: Standard minion group attacks. | Separate bounded attack workflow after S3 core and S4's stable turn/subgroup participant interface. Verify source-defined accuracy and damage scaling; no independent scheduler. Not started; required support remains open. |
 
 Plans receive ownership review before implementation. S3 and S4 may change only
 their declared HP versus group/turn regions in the shared State file. Integrate
 S3 before S4, and S5 before S6; flag any shared import or editor-shell changes
-before editing. Existing Round 72 and Round 70 open items remain out of scope.
+before editing. The six initial planning sessions do not close the later
+source-backed overkill/group-attack support. Existing Round 72 and Round 70 open
+items remain out of scope.
 No slice closes until its causal regressions and the exact combined
 eslint/stylelint/full-Jest gate pass.
 
