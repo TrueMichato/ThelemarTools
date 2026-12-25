@@ -5318,9 +5318,11 @@ Helpers (pure, no DOM): `BUFF_CATEGORY_ORDER` (5 categories), `BUFF_CATEGORY_MET
 Pipeline prefers `registryEffects` over parsed `buffs`; respects concentration cascade; disables already-active buffs with a badge.
 
 ## Lore Skills (TGTT)
-**Files**: state in `charactersheet-state.js` (L6448–6492), UI in `charactersheet.js` (`_renderLoreSkillsSection` ~L2849).
+**Files**: state in `charactersheet-state.js`, UI in `charactersheet.js::_renderLoreSkillsSection`.
 
-TGTT variant rule: character-defined narrow knowledge skills with a flat per-skill bonus (PB added on top at roll time, no ability scaling). `_data.loreSkills = [{name, bonus}]`. API: `getLoreSkills()`, `setLoreSkillBonus(name, bonus)` (floored at 0), `removeLoreSkill(name)`. Skills with `isLoreSkill: true` are filtered out of the main Skills table (charactersheet.js L2754–2755) and rendered in their own section beneath it. Non-TGTT characters never see the section.
+TGTT variant rule: character-defined narrow knowledge skills with proficiency plus a flat per-skill bonus, without ability scaling. API: `getLoreSkills()`, `setLoreSkillBonus(name, bonus)` (floored at 0), `removeLoreSkill(name)`. Skills with `isLoreSkill: true` are filtered out of the main Skills table and rendered in their own section beneath it. Non-TGTT characters never see the section.
+
+Rows use `getSkillBreakdown()` and `_formatModWithEffective(breakdown.canonical ?? breakdown.total, breakdown.total)` for the same intrinsic/effective display as other skills. Do not substitute `getSkillMod()` for the intrinsic number or store temporary penalties in the editable bonus. The tooltip uses the real breakdown; passives use `getPassiveScore()`, including passive modifiers, advantage/disadvantage and stance bonuses. This is presentation over existing State/roll mechanics, not a second Lore calculation.
 
 ## Conditional Modifiers (Unified Pipeline)
 **Files**: helpers + aggregator in `charactersheet-state.js` (L28518–28750), picker + roll sites in `charactersheet.js` (L8960–9610), settings checkbox in `charactersheet.html` (~L256) wired in `_initDicePicker` (~L8336).

@@ -39,6 +39,19 @@ incoming tags untouched. Page `getSpellHoverLink()` projects before choosing
 custom hover rendering. Native site headers read the same metadata helper
 directly, keeping metadata tags separate from rendered school/ritual text.
 
+Page owns Lore presentation and the shared condition picker. Lore rows consume
+`getSkillBreakdown()` and `_formatModWithEffective(canonical ?? total, total)`;
+`getSkillMod()` is not an intrinsic-only display shortcut. Passives come from
+`getPassiveScore()`, not UI arithmetic. Keep temporary modifiers out of the
+stored Lore bonus.
+
+Page `_onAddCondition()` uses the native modal footer with list-only scrolling.
+Guard optional Priority controls, reconcile selected conditions immediately
+after filtering, and revalidate visibility/immunity at Apply. State refusal and
+failed application remain visible; a repeat guard admits only one mutation.
+Close cleanup belongs to the modal's close callback so Cancel, Escape and other
+close paths all remove listeners and restore focus.
+
 `CharacterSheetSimulacrum` owns the shared desktop/Play Mode actor card and
 manager. Its creation preview only stages data; the spell transaction owns
 payment/replacement/commit. Actor-backed records must never fall through to

@@ -808,35 +808,21 @@ static EXHAUSTION_2024 = {
 
 ### Managing Conditions
 
-```javascript
-async _onAddCondition() {
-    const conditions = Object.keys(CharacterSheetState.CONDITION_EFFECTS);
-    
-    const {$modalInner, doClose} = await UiUtil.pGetShowModal({
-        title: "Add Condition",
-    });
-    
-    // Show list of conditions with icons
-    conditions.forEach(condKey => {
-        const cond = CharacterSheetState.CONDITION_EFFECTS[condKey];
-        // Create clickable condition option
-    });
-}
+The Combat **Add** button delegates to Page `_onAddCondition()`, the same picker
+used elsewhere on the sheet. Its **Cancel** and **Apply** actions stay in the
+native modal footer; only the condition list scrolls, keeping Apply reachable on
+short or narrow screens.
 
-_addCondition(conditionKey) {
-    this._state.addCondition(conditionKey);
-    this.renderCombatConditions();
-    this.renderCombatEffects();
-    this._page.saveCharacter();
-}
+Search and source/category filters retain a selected condition only while it is
+visible and applicable. Hidden selections clear immediately, and Apply rechecks
+visibility and immunity before mutating State. The optional Priority source
+control is used only when available; empty source lists do not prevent the
+picker opening.
 
-_removeCondition(conditionKey) {
-    this._state.removeCondition(conditionKey);
-    this.renderCombatConditions();
-    this.renderCombatEffects();
-    this._page.saveCharacter();
-}
-```
+Successful application refreshes and saves the sheet. State refusal stays
+visible rather than reporting success, repeated clicks cannot apply twice, and
+Cancel/Escape change nothing. Every close path removes the picker's listeners
+and restores focus.
 
 ---
 

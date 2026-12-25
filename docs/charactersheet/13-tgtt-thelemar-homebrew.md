@@ -201,6 +201,14 @@ Phase 5.6 introduced a dual display for every d20-rolling modifier slot:
 
 The shared helper is `_formatModWithEffective(canonical, effective, opts)` in `charactersheet.js`. Each of the 5 breakdown methods (`getSaveModBreakdown`, `getSkillModBreakdown`, `getAbilityCheckModBreakdown`, `getInitiativeBreakdown`, `getAttackBonusBreakdown`) exposes both `canonical` and `effective` values plus an `isCanonical` flag on each contribution.
 
+Lore rows use this same dual display. Their intrinsic contribution is
+proficiency plus the stored flat Lore bonus, without an ability modifier; Page
+reads `getSkillBreakdown()` for the intrinsic/effective numbers and tooltip.
+Temporary exhaustion or other roll modifiers are not written back into the
+editable Lore bonus. The passive column uses `getPassiveScore()`, including
+passive-specific bonuses and advantage/disadvantage adjustments, rather than
+adding 10 to either displayed modifier.
+
 ---
 
 ## Classes

@@ -8,9 +8,9 @@ Open the pencil button beside a creature's name to:
 
 - convert the current statblock to or from a Flee, Mortals! Minion;
 - add loaded Flee, Mortals! area traits individually or by environment;
-- preview and attach lair actions from a loaded legendary group;
+- preview and attach lair actions or regional effects from an existing legendary group;
 - apply a magic item's structured bonuses and editable Trait, Action, Bonus Action, or Reaction entries;
-- edit core combat fields and statblock entry sections; or
+- edit core combat fields and import Actions, Bonus Actions, Reactions, or Traits from other creatures; or
 - stack source-qualified creature templates or playable species, with an explicit before/after statblock preview.
 
 The workspace lists each operation separately. Removing an operation rebuilds the creature from its source data and replays the remaining operations in order. Bestiary-only filter metadata is excluded from the editable statblock copy; the source entry and its filters remain untouched.
@@ -35,14 +35,28 @@ Magic items always appear as hoverable links under one **Special Equipment** tra
 
 Quick Edit has two synchronized modes for complex statblock sections:
 
-- **Guided** provides spellcasting trait cards with display location, casting ability, header/footer entries, frequency and spell-level groups, reordering, and rendered previews. Legendary and mythic cards provide introduction text, action counts, legendary action costs, reordering, and previews.
+- **Guided** provides spellcasting trait cards with display location, casting ability, header/footer entries, frequency and spell-level groups, reordering, and rendered previews. Legendary and mythic cards provide introduction text, action counts, legendary action costs, reordering, and previews. Actions, Bonus Actions, Reactions, and Traits have their own editable cards and **Add from library** controls.
 - **Advanced JSON** exposes the complete `trait`, `action`, `bonus`, `reaction`, `legendary`, `mythic`, and `spellcasting` arrays. It remains the lossless fallback for unusual nested entries or fields that the guided controls do not own.
 
 Switching from Advanced JSON back to Guided mode requires every editor to contain a valid JSON array. Invalid content remains in place with an inline error and never overwrites the last valid guided draft.
 
+### Creature entry library
+
+Each ordinary section searches the full indexed site bestiary plus currently installed, processed prerelease and homebrew creatures. Filter by section and source, search creature or entry names, and page through 50 results at a time. Preview an entry before adding it. Source-loading failures are visible and retryable; malformed or unnamed catalog entries are reported as unavailable, never silently renamed. Existing unnamed entries in the edited creature are preserved.
+
+An imported entry is a separate, editable snapshot. Nested lists, tables, tags and entry metadata remain intact; the picker does not rewrite mechanics or tag sources. Catalog provenance is displayed separately and is not inserted into the stored entry JSON. A same-name collision requires **Add separate copy** or cancellation, not an implicit overwrite. Cancelling the picker leaves other edits intact.
+
+### Legendary groups and lair actions
+
+A **legendary group** supplies lair actions and regional effects; it is not the creature's `legendary` action array or its resource count. Choose an existing source-qualified group in the Legendary section, inspect its content, or stage **Remove group**. The group draft survives Guided/Advanced switches and ordinary-card rerenders. Applying ordinary edits and a group change saves them together; invalid entries or failed persistence retain both drafts without publishing a partial result.
+
+Removing a group explicitly suppresses even an original source group. Deleting that removal from history instead restores the earlier group; these are different operations. Reselecting an unchanged resolved group does not add another operation.
+
+Encounter Workspace additionally offers a separate **initiative-20 lair reminder**, losing initiative ties. Attaching a group does not add that reminder automatically, and the reminder does not execute lair actions. Jumping to a turn does not trigger the crossing reminder.
+
 ## Minion reference
 
-The Minion action explains exactly what conversion changes in the statblock and includes a collapsed encounter reference for shared turns, the Minion trait, overkill attacks, group attacks, and the optional group-saving-throw and tough-minion rules. Initiative grouping and encounter procedures remain manual; the converter changes only the displayed creature.
+The Minion action explains exactly what conversion changes in the statblock and includes a collapsed encounter reference for shared turns, the Minion trait, overkill attacks, group attacks, and the optional group-saving-throw and tough-minion rules. The converter changes only the displayed statblock; scheduling and damage handling are separate [Encounter Workspace](bestiary-encounter-workspace.md) workflows.
 
 Standard area-trait, lair-action, and magic-item hover windows are elevated above Quick Actions while its modal is open. Closing the modal restores the site's normal hover layering.
 
@@ -50,11 +64,13 @@ Standard area-trait, lair-action, and magic-item hover windows are elevated abov
 
 Overrides live only in `BESTIARY_QUICK_ACTIONS_REGISTRY`. They are not written to URLs, data-loader caches, DM Screen state, or local storage, and a page refresh clears them.
 
+Encounter Workspace instead uses its persistent, per-instance adapter. Imported entry and selected group snapshots save as statblock operations, survive reload, and replay without reopening either catalog.
+
 Registry keys use `name|source` plus a scaling context. Base, scaled-CR, spell-summon-level, and class-summon-level statblocks therefore have independent overrides.
 
 ## Saving to homebrew
 
-**Save to Homebrew** materializes the currently displayed override as a clean monster copy in an editable homebrew source. The user chooses the source and name and can overwrite a matching editable creature or save a uniquely named copy. PB-resolved lair actions are saved as a companion legendary group. Saving never changes the source creature.
+**Save to Homebrew** materializes the currently displayed override as a clean monster copy in an editable homebrew source. The user chooses the source and name and can overwrite a matching editable creature or save a uniquely named copy. Lair actions or regional effects are saved as a companion legendary group, including regional-only groups. A changed group does not overwrite a companion shared by another creature. Saving never changes the source creature.
 
 On the Bestiary page, a saved creature is inserted into the current list immediately. Other already-open creature catalogs show a persistent success message explaining that they must be refreshed before the saved copy appears.
 
@@ -65,4 +81,5 @@ On the Bestiary page, a saved creature is inserted into the current list immedia
 - The operation stores the resolved changes, selected options, provenance, prerequisite acknowledgements, conflict decisions, and manual-review items as plain data. Replay requires no catalog lookup; unsupported edits, ambiguous named entries, changed conflicts, and oversized payloads fail explicitly. Removing or reordering operations rebuilds from the immutable source and may require re-preview if a saved conflict decision no longer fits.
 - Every base and selected-option eligibility clause must match the **current effective creature before each transformation**, not the original source chassis. Zero-foot speed grants are valid (they do not lower an existing speed), and optional damage replacements skip a missing named entry rather than rejecting an otherwise valid recipe. Resolved recipes and saved operation payloads must be JSON data; undefined properties are rejected rather than silently disappearing when history is serialized.
 - `js/bestiary/bestiary-quick-actions-ui.js` owns the shared modal workflow.
+- `js/bestiary/bestiary-entry-library.js` produces detached ordinary-entry catalog snapshots; provenance stays outside the saved entries. Quick Edit keeps its seven-array `getValues()` contract and a separate `getLegendaryGroupDraft()` channel, combining both only at application.
 - `scss/includes/bestiary-quick-actions.scss` contains shared Bestiary and DM Screen styles.

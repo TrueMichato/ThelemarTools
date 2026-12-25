@@ -122,6 +122,26 @@ the native consumer assertions. A deliberately perturbed stale save demonstrates
 read-time cache repair, not an identified historical producer or original-user
 reproduction; keep that limitation explicit in browser evidence.
 
+### Lore and condition native consumers
+
+`CharacterSheetLoreSkillsUi.test.js` and `CharacterSheetConditionsModal.test.js`
+drive the actual Page handlers and State. Verify Lore intrinsic/effective text,
+tooltip and passive values, not only the existence of a skill. Condition cases
+must cover absent Priority controls, filtering a selected row out, immunity or
+State refusal, cancellation, repeat admission and close cleanup.
+
+`lore-conditions-ui.spec.ts` checks desktop, short desktop and mobile portrait/
+landscape layouts. Check the footer's viewport bounds and hit target before
+clicking Apply; automatic scrolling must not conceal a clipping regression.
+Exercise actual source actions, selection retention/clearing, Escape/focus,
+Combat delegation and persisted state after reload. Chromium emulation does
+not certify native iOS keyboard behavior.
+
+Bypassing the real Lore formatter/passive getter or condition mutation must
+fail native assertions. Removing scoped modal containment must fail the
+pre-click geometry check. Failures before those production boundaries are
+fixture failures, not causal evidence.
+
 ### Getting a character to test against
 
 Do not hand-build characters for manual testing or bug repro. Spawn them:
