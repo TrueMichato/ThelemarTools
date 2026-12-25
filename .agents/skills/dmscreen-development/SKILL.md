@@ -25,9 +25,9 @@ description: "Develop, debug, and extend the standalone Party Tracker page (part
 
 - Engine (`journeytracker-engine.js`) is pure (no DOM; storage/rng/dice injected); rules (`journeytracker-rules.js`) are dependency-free — no `CryptUtil` or other site globals.
 - UI: `h()` hyperscript + `data-fk` focus keys + manual `schedule()` re-render. One **Next** button (N) drives Dawn → segments (+ rest stops) → Camp → night watches → Day's end; Undo (Z).
-- Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather Risk is **suggestion only**.
-- Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`); localStorage `jt-theme`, `jt-help-seen`.
-- Party: only `journeytracker-party.js` reads `partyRoster.v1` through `PartyRosterStore`. No roster → manual party. `setPlayers()` notifies without saving. Finished steps use their recorded `history`, not the live party or DC; correct via `reopen(i)` → preview → `confirm(reason)`.
+- Risk roll = d12 + Risk (Quiet ≤0 · Mild 1–4 · Moderate 5–10 · Intense 11+). Weather `rmMod` is advisory; travel, failed-fire and hydration triggers are automatic ledger entries.
+- Storage: StorageUtil `journeyTracker.v1` (+ `.<id>`, `.index`, `.dmImport`, `.manualParty`, `.displayNames`); localStorage `jt-theme`, `jt-help-seen`.
+- Party: only `journeytracker-party.js` reads `partyRoster.v1` through `PartyRosterStore`. Dawn can fall back to manual heroes; later substitutions require confirmation. Display names follow the selected source and ID. `setPlayers()` notifies without saving. Finished steps use their recorded `history`, not the live party or DC; correct via `reopen(i)` → preview → `confirm(reason)`.
 - Tests: `npm run test:unit -- test/jest/JourneyTracker*.test.js`; Playwright `test/e2e/specs/journey-tracker.spec.ts`, `journeytracker-dm-import.spec.ts`, `partytracker-journey.spec.ts` (cross-tab roster sync).
 
 ### Module Map

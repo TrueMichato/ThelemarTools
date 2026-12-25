@@ -144,7 +144,7 @@ export const PACE_PLAIN = {
 	normal: "Full distance · no sneaking · Track at disadvantage",
 	fast: "1⅓ distance · Navigate DC +2 · Scouts at disadvantage · no Map, Forage or Track",
 };
-/** Weather changes DCs, advantage and pace. It never adds Risk. */
+/** Only explicit weather triggers affect the ledger; rmMod is a suggestion. */
 export const WEATHER = R.WEATHER_PRESETS;
 
 /** Party sneak (slow pace): the group check's Risk change by outcome. */

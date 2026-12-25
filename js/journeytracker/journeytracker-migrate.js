@@ -561,7 +561,7 @@ function _migrateCustomWeather (types, notes) {
 	}
 	if (out.length) notes.push(`Custom weather kept: ${out.map(w => w.def.label).join(", ")}.`);
 	if (clamped.length) notes.push(`Weather modifiers were capped to the new limits (DC ±10, Risk ±5) for ${clamped.join(", ")}.`);
-	if (withRisk) notes.push("The new tracker shows a weather's Risk change but does not add it on its own; add it to the Risk ledger when it applies.");
+	if (withRisk) notes.push("Imported custom weather modifiers are suggestions. Add them under Adjust Risk if needed. Travel, fire and water effects already listed in the Risk ledger count automatically.");
 	return out;
 }
 
