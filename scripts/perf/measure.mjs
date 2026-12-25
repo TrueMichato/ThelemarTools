@@ -25,7 +25,7 @@
 import fs from "fs";
 import path from "path";
 import {chromium} from "playwright";
-import {installInstrumentation, collectLogicalLists} from "./browser-harness.mjs";
+import {installInstrumentation, collectLogicalLists, prepareChromiumPage} from "./browser-harness.mjs";
 import {startLocalServer, REPO_ROOT} from "./server.mjs";
 import {SCHEMA_VERSION, READINESS_VERSION, compactLogicalLists, compatibilityErrors, correctnessErrors} from "./results.mjs";
 import {observeErrors} from "./errors.mjs";
@@ -198,9 +198,7 @@ async function measureOnce ({context, url, timeoutMs, cpuThrottle = 1, isClearCa
 
 	try {
 		// Explicitly clear the HTTP cache; do not infer cache state from context creation.
-		const cdp = await context.newCDPSession(page);
-		if (isClearCache) await cdp.send("Network.clearBrowserCache");
-		await cdp.send("Emulation.setCPUThrottlingRate", {rate: cpuThrottle});
+		await prepareChromiumPage(page, {isClearCache, cpuThrottle});
 
 		await page.goto(url, {waitUntil: "commit", timeout: timeoutMs});
 

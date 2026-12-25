@@ -1,3 +1,10 @@
+export async function prepareChromiumPage (page, {isClearCache = false, cpuThrottle = 1} = {}) {
+	const cdp = await page.context().newCDPSession(page);
+	if (isClearCache) await cdp.send("Network.clearBrowserCache");
+	await cdp.send("Emulation.setCPUThrottlingRate", {rate: cpuThrottle});
+	return cdp;
+}
+
 /** Serialized by Playwright; keep browser helpers inside this function. */
 export function installInstrumentation () {
 	const H = globalThis.__perfHarness = {
