@@ -15,6 +15,7 @@ import {
 	EncounterWorkspaceState,
 	EncounterWorkspaceStore,
 	ENCOUNTER_RULESETS,
+	cloneEncounterState,
 	getEncounterEffectiveMonster,
 	getEncounterInitiativeTotal,
 	getEncounterSharedGroup,
@@ -25,7 +26,6 @@ import {getEncounterGroupsV8} from "../encounterworkspace-groups-v8.js";
 import {
 	endEncounterConcentration,
 	getEncounterConcentration,
-	getEncounterConcentrationDc,
 	startEncounterConcentration,
 } from "../encounterworkspace-fx.js";
 import {
@@ -35,7 +35,10 @@ import {
 	removeEncounterCondition,
 	setEncounterExhaustion,
 } from "../encounterworkspace-conditions-rules.js";
-import {applyEncounterDeathSaveDamage, applyEncounterHealing} from "../encounterworkspace-deathsaves.js";
+import {applyEncounterHealing} from "../encounterworkspace-deathsaves.js";
+import {getEncounterFixedHp} from "../encounterworkspace-minions.js";
+import {applyCockpitDamageToDraft, applyCockpitSaveOutcomeToDraft} from "./features/act-damage-model.js";
+import {pAskCockpitMinionRulings} from "./features/act-minion-review.js";
 import {
 	getCockpitEffectItems,
 	getCockpitExtraDefensesGetter,
@@ -303,6 +306,7 @@ export class EncounterCockpit {
 			hover: this._hover,
 			callbacks: {
 				pDamage: args => this._pDamage(args),
+				pRestoreFixedHp: args => this._pRestoreFixedHp(args),
 				pHp: args => this._pHp(args),
 				pCondition: args => this._pCondition(args),
 				pExhaustion: args => this._pExhaustion(args),
@@ -404,6 +408,8 @@ export class EncounterCockpit {
 			/* ---- The shell's own actions, so consoles and menus go through the same paths (undo, logs, toasts). ---- */
 			actions: {
 				pDamage: args => this._pDamage(args),
+				pSaveOutcome: args => this._pSaveOutcome(args),
+				pRestoreFixedHp: args => this._pRestoreFixedHp(args),
 				pHp: args => this._pHp(args),
 				pCondition: args => this._pCondition(args),
 				pExhaustion: args => this._pExhaustion(args),
@@ -1352,62 +1358,86 @@ export class EncounterCockpit {
 
 	/* -------------------------------------------- HP -------------------------------------------- */
 
-	async _pDamage ({amount, amountText, damageType, source, isCrit, decisions, targetIds}) {
+	async _pApplyDamageTransaction ({label, args, execute}) {
+		const state = this._engine.getState();
+		if (args.expectedState && args.expectedState !== state) {
+			this.toast("The encounter changed while this damage was being reviewed. Review the same rolled amount again.", {kind: "error"});
+			return {ok: false};
+		}
+		try {
+			execute(cloneEncounterState(state), {...args, settings: this._settings});
+		} catch (error) {
+			if (error.minionTraits) {
+				const rulings = await pAskCockpitMinionRulings(this.getApi(), error.minionTraits);
+				if (!rulings) return {ok: false};
+				return this._pApplyDamageTransaction({label, execute, args: {...args, expectedState: state, traitRulings: {...args.traitRulings, ...rulings}}});
+			}
+			if (Array.isArray(error.unresolved)) return {unresolved: error.unresolved};
+			this.toast(`${label} was not saved: ${getErrorMessage(error)}. Nothing changed.`, {kind: "error"});
+			return {ok: false};
+		}
+		const reviewed = JSON.stringify(state);
+		let outcome;
+		try {
+			const next = await this._pCommit(label, (draft, {log}) => {
+				if (JSON.stringify(draft) !== reviewed) throw new Error("The encounter changed before damage could be saved. Review again.");
+				outcome = execute(draft, {...args, settings: this._settings, log});
+				log("damage", label);
+				return outcome.state;
+			});
+			if (!next) return {ok: false};
+			return {ok: true, outcome, state: next};
+		} catch (error) {
+			if (Array.isArray(error.unresolved)) return {unresolved: error.unresolved};
+			this.toast(`${label} was not saved: ${getErrorMessage(error)}. Nothing changed.`, {kind: "error"});
+			return {ok: false};
+		}
+	}
+
+	async _pDamage (args) {
+		const {amount, amountText, damageType, source, isCrit, targetIds} = args;
 		const state = this._engine.getState();
 		const labels = this._getLabels(state);
 		if (!state.instances.some(it => targetIds.includes(it.id) && it.hp?.max != null && it.hp?.current != null)) {
 			this.toast("None of the targets have HP set. Set their HP first.", {kind: "error"});
 			return {ok: false};
 		}
-		let outcome = null;
-		const label = `${amount}${damageType ? ` ${damageType}` : ""} damage → ${this._getWho(targetIds, labels)}`;
-		let next;
-		try {
-			next = await this._pCommit(label, (draft, {log}) => {
-				if (damageType) {
-					outcome = EncounterWorkspaceState.withTypedDamage(draft, {
-						amount,
-						damageType,
-						source,
-						decisions,
-						targetIds,
-						getExtraDefenses: getCockpitExtraDefensesGetter(draft, this._settings),
-					});
-				} else {
-					const result = EncounterWorkspaceState.withHpOperation(draft, {operation: {mode: "delta", value: -amount}, targetIds});
-					outcome = {...result, results: result.snapshots.map(({id, before, after}) => ({id, damage: amount, defenses: {}, before, after, concentrationDc: null}))};
-				}
-				const extra = `${isCrit ? " (critical hit)" : ""}${amountText && amountText !== `${amount}` ? ` [${amountText}]` : ""}`;
-				log("damage", `${getCockpitDamageSummary({amount, damageType, results: outcome.results, labels, skippedIds: outcome.skippedIds})}${extra}`);
-				const out = outcome.state;
-				outcome.results.forEach(({id, damage, before, after}) => {
-					const leftover = damage - Math.max(0, (before?.temp || 0) - (after?.temp || 0));
-					applyEncounterDeathSaveDamage(out, {id, damage: leftover, hpBefore: before?.current ?? 0, isCrit, monsterDeathSaves: this._settings.monsterDeathSaves, ruleset: this._settings.ruleset, log});
-				});
-				return out;
-			});
-		} catch (e) {
-			if (Array.isArray(e?.unresolved)) return {unresolved: e.unresolved};
-			this.toast(`${label} was not saved: ${getErrorMessage(e)}. Nothing changed.`, {kind: "error"});
-			return {ok: false};
-		}
-		if (!next) return {ok: false};
-		// A creature that dropped to 0 lost its concentration in the same commit; no save to prompt for.
-		const results = outcome.results.map(it => ({...it, concentrationDc: this._getConcentrationDc(next, it)}));
+		const label = `${amount}${damageType ? ` ${damageType}` : ""} damage → ${this._getWho(targetIds, labels)}${isCrit ? " (critical hit)" : ""}${amountText && amountText !== `${amount}` ? ` [${amountText}]` : ""}`;
+		const applied = await this._pApplyDamageTransaction({label, args, execute: applyCockpitDamageToDraft});
+		if (!applied.ok) return applied;
+		const {outcome, state: next} = applied;
+		const {results} = outcome;
 		this.toast(getCockpitDamageSummary({amount, damageType, results, labels, skippedIds: outcome.skippedIds}), {isUndo: true});
 		this._runHooks("damageApplied", {amount, damageType, source, isCrit, results, skippedIds: outcome.skippedIds, targetIds, state: next});
 		return {ok: true};
 	}
 
-	/**
-	 * Untyped damage goes through withHpOperation, which does not report concentration; add it for creatures that
-	 * still concentrate after the hit (dropping to 0 HP already ended it).
-	 */
-	_getConcentrationDc (state, {id, before, after}) {
-		const instance = state.instances.find(it => it.id === id);
-		if (!instance || !getEncounterConcentration(instance) || !before || !after) return null;
-		const lost = ((before.current ?? 0) - (after.current ?? 0)) + ((before.temp ?? 0) - (after.temp ?? 0));
-		return lost > 0 ? getEncounterConcentrationDc(lost) : null;
+	async _pSaveOutcome (args) {
+		const label = `Apply save outcome${args.amountText ? ` [${args.amountText}]` : ""}`;
+		const applied = await this._pApplyDamageTransaction({label, args, execute: applyCockpitSaveOutcomeToDraft});
+		if (!applied.ok) return applied;
+		const {outcome, state} = applied;
+		this.toast("Save outcome applied.", {isUndo: true});
+		this._runHooks("damageApplied", {amount: args.amount, damageType: args.outcome.damageType, source: args.source, results: outcome.results, skippedIds: outcome.skippedIds, targetIds: args.rolled.results.map(it => it.id), state});
+		return {ok: true};
+	}
+
+	async _pRestoreFixedHp ({targetIds}) {
+		const next = await this._pCommit("Use fixed statblock HP (restores current HP)", draft => {
+			if (!Array.isArray(targetIds) || !targetIds.length || new Set(targetIds).size !== targetIds.length) throw new Error("Choose targets with unknown HP.");
+			for (const id of targetIds) {
+				const instance = draft.instances.find(it => it.id === id);
+				const fixed = instance && getEncounterFixedHp(getEncounterEffectiveMonster(instance));
+				if (!instance || fixed == null || instance.hp.current != null || instance.hp.max != null) throw new Error("Only creatures with unknown current/max HP and fixed statblock HP can be restored.");
+				instance.hp = {current: fixed, max: fixed, temp: instance.hp.temp};
+				instance.defeated = false;
+				instance.deathSaves = null;
+				instance.minionRuling = null;
+			}
+			return draft;
+		});
+		if (next) this.toast("Fixed statblock HP restored, including current HP.", {isUndo: true});
+		return {ok: !!next};
 	}
 
 	async _pHp ({mode, amount, amountText, targetIds}) {
