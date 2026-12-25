@@ -3,45 +3,6 @@ In general all bugs refer to TGTT classes unless otherwise specified.
 
 ## Open Bugs
 
-### Round 74 - Sheet parity, encounter rules, and creature editing
-
-Planning baseline: `f4b7bfff2c9e8ada45a488932f479624d1f05bae`
-(`character-sheet-wip`). These reports are not yet fixed. The coordinator alone
-owns this tracker and the shared Bestiary/Encounter documentation.
-
-All six initial plans have been reviewed and approved for bounded
-implementation. Local slice reviews and commits precede integration; no Round 74
-slice has passed the combined gate or been published.
-
-Confirmed findings include a deliberately reproduced stale spell-cache mismatch
-and native-header label corruption (the original reported spell/save is still unknown), Lore
-presentation bypassing the intrinsic/effective and passive-score contracts,
-condition initialization failing without priority sources and its actions
-starting offscreen, and numeric minion `hp.special` becoming unknown HP.
-Minion successful-save damage uses the source-defined HP-maximum threshold,
-not unconditional immunity. Group attacks require both participant-count
-accuracy and static-damage multiplication in the later S8 milestone.
-
-| Track | Reported bugs | Ownership and acceptance |
-|---|---|---|
-| S1 | 1: Spell rarity differs between the site and character sheet; the site appears correct. | Trace real same-name/source catalog spells through site rendering, sheet loading, saved metadata, and display. Own rarity-specific helpers and display regions; do not add a parallel rarity dictionary. |
-| S2 | 2: Lore skills lack modified-bonus display after exhaustion and other effects. 3: Conditions modal cannot show Apply. | Own Lore and condition-modal Page regions and scoped styles. Reuse canonical/effective display; verify actual condition selection and reachable Apply at small viewports, not merely DOM presence. |
-| S3 | 4.1: Minions do not take damage or follow Flee, Mortals! rules correctly. | Core prerequisite: own fixed-HP normalization/projection, effective native/converted minion recognition, HP/damage/save transactions, and explicit source-trait rulings. Preserve damage contexts, defenses, atomic saves, and undo; existing unknown HP requires explicit undoable recovery. Shared turns belong to S4; optional minion variants are not implied. |
-| S4 | 4.2: Stack turn modes, batch initiative, and jump-to-turn are unavailable. | Own group/initiative/turn state and rail/group controls. Updated user requirement: support **individual turns, one shared turn, and subgroup shared turns** (for example six groups of five within one stack). Preserve per-member HP/resources/conditions; batch-roll and jump are distinct from view selection. |
-| S5 | 4.3: Cannot give creatures lair actions. 5.1: Cannot select an existing legendary group in the legendary-action workflow. | Own the complete lair-assignment/legendary-group workflow, including prep entrypoints and battlefield/lair rail regions. Reuse existing group catalog and statblock operations; a legendary group is not a list of legendary actions. |
-| S6 | 5.2: Cannot add existing site actions, bonus actions, reactions, or traits in the statblock editor. | Own the entry-catalog picker and guided editor entry regions. Preserve source/creature provenance, deep-copy inputs, cancellation, validation, persistence, and undo. |
-| S7 | 4.1 followup: Standard minion overkill attacks. | Separate bounded resolver and explicit DM-confirmed eligible-target selection after S3 core. No inferred spatial model. Not started; required support remains open. |
-| S8 | 4.1 followup: Standard minion group attacks. | Separate bounded attack workflow after S3 core and S4's stable turn/subgroup participant interface. Verify source-defined accuracy and damage scaling; no independent scheduler. Not started; required support remains open. |
-
-Plans receive ownership review before implementation. S3 and S4 may change only
-their declared HP versus group/turn regions in the shared State file. Integrate
-S3 before S4, and S5 before S6; flag any shared import or editor-shell changes
-before editing. The six initial planning sessions do not close the later
-source-backed overkill/group-attack support. Existing Round 72 and Round 70 open
-items remain out of scope.
-No slice closes until its causal regressions and the exact combined
-eslint/stylelint/full-Jest gate pass.
-
 ### Round 72 - Creature transformations - Species deferred
 
 Planning starts from published `d14b7b8764293899609f8b7cd41a744eb99e1686`,
@@ -496,6 +457,61 @@ artifacts; the combined full-repository gates are scheduled by the orchestrator.
   Preserve this distinction if the original symptom recurs.
 
 ## Closed Bugs
+
+### Round 74 - Sheet parity, encounter rules, and creature editing
+
+- **Spell rarity (S1, `d2377bef1`):** exact trimmed, case-insensitive
+  name/source matches in the loaded raw catalog now override stale saved rarity
+  metadata without mutating inputs or borrowing another source's same-name spell.
+  Native headers use the shared metadata helper. This closes confirmed stale-cache
+  and label-corruption defects; the original reported spell/save was not supplied.
+- **Lore and conditions (S2, `ba9515dc9`):** Lore uses canonical/effective
+  modifiers and the authoritative passive-score getter, without writing exhaustion
+  into the editable bonus. Optional Priority handlers, native footer/list-only
+  scrolling, visible-selection reconciliation, Apply-time validation, refusal
+  feedback and close cleanup make Apply reachable and reliable.
+- **Minion HP/damage (S3, `df36c4073`):** numeric special HP and native/converted
+  recognition are preserved. Adjusted attacks/failed saves defeat on positive
+  damage; passed saves/other causes use HPmax. Saves, source-trait rulings,
+  conditions and concentration commit atomically. Unknown HP has explicit recovery.
+- **Stack turns (S4, `f11e826fe`):** Individual, Shared and stable Subgroups
+  schedule through one canonical group model, with per-turn batch rolls and Jump.
+  Six bands of five remain six turns; per-member HP/resources/conditions stay
+  separate. Ambiguous mid-combat sharing cannot silently hide rolled turns.
+- **Lair/legendary groups (S5, `f449e9d22`):** source-qualified group selection,
+  preload/retry, explicit removal and native lair/regional rendering persist
+  independently of legendary-action entries/resources. The initiative-20 reminder
+  is a separate explicit action, not automatic lair execution.
+- **Entry library (S6, `b8627ce14`):** Actions, Bonus Actions, Reactions and Traits
+  can be copied from the indexed site/current processed brew/prerelease catalog.
+  Detached provenance, source search, paging, duplicate/cancel handling and JSON
+  validation preserve originals. Combined ordinary/group drafts save and undo
+  together; failed writes retain both without duplicate operations.
+- **Weapon overkill (S7, `e4896cd84`):** an explicit Dock workflow resolves ordered
+  extras using actual HPmax, sequential live defenses, confirmed defended carry
+  and bounded mixed allocations. Receipts expose adjusted/applied/carry amounts,
+  unreached targets and excess. One atomic Apply/Undo preserves rolls on retry.
+- **Minion group attacks (S8, `74b10a8b4`):** Group opens a retained-roll dialog
+  for 1-5 compatible canonical participants or confirmed simultaneous melee
+  opportunities. Accuracy, collective modifiers, static per-type damage and
+  no-critical rules feed the unchanged HP core. Tracked hits are atomic; misses
+  and external targets create guarded, nonundoable receipt-only logs.
+
+All eight reviewed tips are integrated with no-ff merges. Integration reconciles
+source-trait delays with outgoing member turns, defeat/recharge display,
+caster-timed effects and queued Next guards; Jump/Prev do not consume lifecycles.
+The combined gate at `51bff34130c73cbc2c6d774b1ced6d48ee6c1d17` passes full
+ESLint/Stylelint and **887 Jest suites / 22,393 tests**, with the existing two
+skipped suites / 208 skipped tests. **26 Chromium cases** cover the combined
+sheet/conditions, turns, library/lair, overkill and group-attack workflows.
+Real-call-site negative controls were restored before these natural runs.
+Private NPC-save corpora are absent and are not counted as covered.
+
+Geometry, action/reaction expenditure, contextual source rulings, external HP,
+source riders/retaliation, optional minion variants and automatic lair execution
+remain manual/out of scope. Printed source errata was not independently checked.
+This closes the confirmed core and standard attack workflows, not every optional
+Flee, Mortals! rule or named-creature script. Unrelated Round 72/70 bugs remain open.
 
 ### Round 73 - Resource synchronization and magical weapon channeling
 
