@@ -792,16 +792,13 @@
 					display: flex;
 					flex-direction: column;
 					min-width: 0;
+					overflow-wrap: anywhere;
 				}
 
 				small {
 					color: var(--ewc-ink-3);
 					font-size: var(--ewc-f-xs);
 				}
-			}
-
-			&__ptin {
-				opacity: 0.6;
 			}
 
 			&__ptacts {
@@ -902,6 +899,20 @@
 				&__row {
 					grid-template-columns: minmax(0, 1fr) 80px 40px 40px;
 				}
+			}
+		}
+	}
+
+	@media (width <= 540px) {
+		.ewc .ewc-add {
+			.ewc-dialog__head {
+				flex-wrap: wrap;
+				gap: 8px;
+			}
+
+			&__headr {
+				width: 100%;
+				justify-content: space-between;
 			}
 		}
 	}

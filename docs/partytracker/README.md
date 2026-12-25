@@ -51,6 +51,7 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 | `js/partytracker.js` | Entry: theme, shell, store, table, popups, `registerArea` / `AREAS`, the page keyboard handler, import and migration wiring, boot |
 | `js/partytracker/partytracker-engine.js` | `PartyTrackerEngine`: pure maths, no DOM (also on `globalThis`) |
 | `js/partytracker/partytracker-store.js` | `PartyTrackerStore`: the single writer. Persistence, undo, events, roster publish, first-run migration |
+| `js/partytracker/partytracker-control.js` | One editing tab, live viewers, explicit handoff and retry |
 | `js/partytracker/partytracker-roster.js` | `PartyRosterStore` / `createPartyRosterStore`: the `partyRoster.v1` transport, plus `toRosterCharacter` |
 | `js/partytracker/partytracker-migrate.js` | Pure, read-only walker for old Party Tracker panels in a DM Screen save (`findLegacyParties`, `defaultChooseParty`) |
 | `js/partytracker/partytracker-shell.js` | `createShell`: header, lens bar, mounts, Settings overlay with the theme picker, Tips, empty state |
@@ -61,6 +62,7 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 | `js/partytracker/partytracker-glance.js` / `-view-glance.js` | Pure glance facts per lens / the glance band (`AREAS.glance`) |
 | `js/partytracker/partytracker-view-drawer.js` | The edit drawer (`AREAS.drawer`) |
 | `js/partytracker/partytracker-view-import.js` | `createImporter` (toasts, Undo, `IMPORT_ERRORS`) and `installDropZone` |
+| `js/partytracker/partytracker-view-reimport.js` | Compare matching exports with live combat and confirm changes |
 | `js/partytracker/partytracker-view-settings.js` | The Settings rows below the theme picker (`mountSettings`) |
 | `js/partytracker/partytracker-view-hover.js` / `-view-popover.js` / `-view-tooltip.js` | Hover windows (skill, exhaustion, condition; pinnable), the conditions picker, text tooltips |
 | `js/partytracker/partytracker-view-toasts.js` / `-view-chooser.js` | Toasts (at most 3, with Undo) / the "which party?" dialog |
@@ -83,7 +85,7 @@ The tracker used to be a DM Screen panel. That panel is now a read-only view of 
 
 ## Known Gaps
 
-- **Imported totals are a snapshot.** Character Sheet import asks the Character Sheet itself for AC, HP, speeds, initiative, skills, saves and passives, and stores what the sheet adds as `sheetBonuses`. Those extras are frozen at import: later Party Tracker setting changes (Linguistics bonus, PB override) are not re-checked against the sheet, and active states in the export count as saved. Re-import to refresh. If the sheet can't load, a static estimate is used that misses feature-derived skill and save bonuses.
+- **Imported totals are a snapshot.** Re-import to refresh the build; keeping current combat is the default for matching sheet IDs. Changes to Party Tracker settings do not recalculate the sheet's `sheetBonuses`. If the sheet can't load, the row is marked **Estimated** and may lack feature bonuses. Keep the original file for [Retry calculation](./04-drawer-import-settings.md).
 - **Counters and diseases** survive in the saved format (`ctr`, `dis`) and through re-import, but the page has no UI for them.
 - **The `partyTrackerUpdate` board event** still fires from the DM Screen panel, but nothing listens to it.
 - **The party lives on one device.** Storage is local (`StorageUtil` and `localStorage`). There is no sync between browsers beyond Character Sheet re-import.

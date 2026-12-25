@@ -28,7 +28,8 @@ beforeAll(async () => {
 	};
 	globalThis.DataUtil = {
 		...(savedDataUtil || {}),
-		loadJSON: dataUtilLoadJSON,
+		loadRawJSON: dataUtilLoadJSON,
+		pDoMetaMerge: async () => {},
 	};
 	await import("../../../js/charactersheet/charactersheet.js");
 	CharacterSheetPage = globalThis.CharacterSheetPage;
@@ -431,7 +432,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 		const tceWorkweeks = CharacterSheetCrafting.getCraftingWorkweeks(recipe, {state: tce, items: page.getItems()});
 
 		expect(dataUtilLoadJSON).toHaveBeenCalledTimes(1);
-		expect(dataUtilLoadJSON).toHaveBeenCalledWith(expect.stringMatching(/data\/crafting\.json$/));
+		expect(dataUtilLoadJSON).toHaveBeenCalledWith(expect.stringMatching(/data\/crafting\.json$/), {isSilent: true});
 		expect(recipe.value).toBeUndefined();
 		expect(recipe.resultItem).toEqual(expect.objectContaining({type: "WD|DMG", rarity: "rare"}));
 		expect(item).toEqual(expect.objectContaining({type: "WD|DMG", rarity: "rare"}));

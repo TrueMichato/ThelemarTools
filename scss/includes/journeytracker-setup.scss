@@ -49,6 +49,21 @@
 		color: var(--jt-text-3);
 	}
 
+	#jt-root .party-change,
+	#jt-root .popover--sync {
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .party-change {
+		display: grid;
+		justify-content: stretch;
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .party-change .btn {
+		white-space: normal;
+	}
+
 	// ---- Next bar: the step-past button sits left of the primary; when space runs out the buttons wrap under the text
 	// rather than squeezing it to a word per line ----
 	#jt-root .next {
@@ -429,6 +444,47 @@
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--jt-s-2);
+	}
+
+	#jt-root .correction {
+		width: min(720px, calc(100vw - 2 * var(--jt-s-4)));
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .correction__body,
+	#jt-root .correction__results {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--jt-s-2);
+	}
+
+	#jt-root .correction__results {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	}
+
+	#jt-root .correction__row {
+		border-bottom: 1px solid var(--jt-border);
+		padding-bottom: var(--jt-s-2);
+	}
+
+	#jt-root .correction .setup__row > * {
+		max-width: 100%;
+	}
+
+	#jt-root .correction label {
+		margin: 0;
+		font-weight: 500;
+	}
+
+	#jt-root .correction .about__h {
+		margin: var(--jt-s-2) 0 0;
+	}
+
+	#jt-root .correction .imp__btns {
+		position: sticky;
+		bottom: 0;
+		padding-block: var(--jt-s-2);
+		background: var(--jt-bg-surface);
 	}
 
 	#jt-root .imp-report {

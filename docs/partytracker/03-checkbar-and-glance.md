@@ -4,7 +4,7 @@
 
 ## Check bar (`partytracker-view-checkbar.js`)
 
-The bar answers one question: **who should roll this?** It sits under the header in `#pt-checkbar`, and is hidden while the party is empty. Once a DC is set, every character's chance shows in a **Chance** column at the end of the table, and the party's result shows in the bar's readout.
+The bar answers one question: **what are the party's chances?** It sits under the header in `#pt-checkbar`, and is hidden while the party is empty. Once a DC is set, each character's chance shows in the **Chance** column, or below their name in a compact row. The readout gives the party's odds, not a roll result.
 
 ### Fields
 
@@ -14,7 +14,7 @@ The bar answers one question: **who should roll this?** It sits under the header
 | **Skill / Ability / Saving throw / Target's save** | A select. Skills come in a "Core" group, plus a "Thelemar (homebrew)" group with TGTT on. Each skill shows its ability, for example "Athletics (STR)". |
 | **DC** (Method: **Target save bonus**) | A number with − / + steppers. The DC runs 1–40 and a target save bonus runs −5 to +20. Typed values are clamped, and the clamped number shows once focus leaves. The first step starts from 10 (DC) or 0 (bonus). |
 | **Roll mode** | Normal · Adv · Dis |
-| **Group check** | A switch, "Half must pass". It is disabled for Method ("n/a for methods"). |
+| **Group check** | A switch, "At least half must pass". It is disabled for Method ("n/a for methods"). |
 | **×** | Clear the check (Esc does the same) |
 
 Each roll type starts with its own default (skill Athletics, ability STR, save DEX, Method CON), and the bar remembers the last pick for each. With no DC yet, the readout prompts "Set a DC to see everyone's odds /", or "Enter the target's save bonus" for Method.
@@ -56,13 +56,15 @@ The Chance column is sortable, and its header names the check, for example "Odds
 | Check | Readout |
 |---|---|
 | Single roll | **Best · Name** (their chance) and **Anyone passes** (`1 − P(all fail)`) |
-| Group check | **k of n pass** (`k = ceil(n/2)` of those rolling) with a sparkline of the 0…n distribution (bars at or above k are accent-coloured), and **All pass / All fail** |
+| Group check | **At least k of n needed** (`k = ceil(n/2)` of those rolling), the chance of meeting that threshold, a sparkline of the 0…n distribution (bars at or above k are accent-coloured), and **All pass / All fail** |
 | Method | **Best · Name lands** and **Anyone lands** |
 | No one can roll | "No one is conscious to roll", "No one conscious has a Combat Method DC", or (TGTT off) "Combat Methods need TGTT enabled in Settings" |
 
-The readout is an `aria-live="polite"` region, and the DC input points to it with `aria-describedby`.
+The single readout is an atomic `aria-live="polite"` region, and the DC input points to it with `aria-describedby`.
 
-The group check uses exact dynamic programming over each character's own odds (`groupCheckDistribution`), not a binomial.
+The group check uses exact dynamic programming over each character's own odds (`groupCheckDistribution`), not a binomial. For example, at DC 15 Athletics, chances of 55%, 30%, 30% and 9% give **At least 2 of 4 needed · 36% chance**. All four passing is possible (0.4455%), so **All pass** reads **&lt;1%**.
+
+`formatOdds` in `partytracker-view-columns.js` is shared by the readout, row, skill hover and accessible labels (including the distribution). It shows **&lt;1%** and **&gt;99%** for probabilities strictly between the boundaries and certainty. Only impossible and guaranteed outcomes get **0%** and **100%**. The display never rounds the inputs to the group calculation.
 
 ### Compact layouts
 
@@ -71,6 +73,9 @@ The group check uses exact dynamic programming over each character's own odds (`
 | ≤ 1359px | Short labels ("Group" instead of "Group check", short empty prompts), the switch text hides, and the sparkline hides |
 | ≤ 1279px | The select and readout stats narrow |
 | ≤ 1099px | The Chance column drops its meter (the percentage stays) and wraps its notes, so the table's fit logic can keep it on screen |
+| < 900px | A button such as **Athletics · DC 15 · Group** expands the controls. The check readout follows the last character, then the glance band. Neither reserves space above the rows. |
+
+Tap the button again (**Done**) or press Enter in the DC field to fold the controls. `/`, `D` and tapping a [compact row's odds](./02-table-and-lenses.md#phones-and-narrow-boards) open the controls and focus the number. Escape inside the expanded bar folds it first; clearing the check is a separate action.
 
 ## Glance band (`partytracker-glance.js` + `partytracker-view-glance.js`)
 
@@ -86,7 +91,7 @@ Ties name every tied character.
 
 | Lens | Facts |
 |---|---|
-| **Combat** | **Initiative order** (`getInitiativeBonus`: Dex mod + `bonuses.initiative`; ties broken by Dex score, then name) · **Concentrating** · **Lowest AC** |
+| **Combat** | **Initiative bonuses** (highest first; ties broken by Dex score, then name) · **Concentrating** · **Lowest AC** |
 | **Exploration** | **Best passives**: Perception, Investigation and Insight, each with the lowest when it differs · **Darkvision**: who has it, and "Needs light:" for who doesn't; shown only if someone's senses list darkvision · **Slowest walker** |
 | **Social** | **Best voices**: Insight, Persuasion and Deception · **Languages**: the shared ones marked "everyone", then the rest by how many speak them |
 | **Travel** | **Sets the pace** (slowest walker) · **Party load**: total carried / capacity, % and level, with a stacked bar of who carries what · **Closest to limit** (hidden when nobody carries anything) · **Exhaustion**, by level, with the d20 penalty |
@@ -94,9 +99,10 @@ Ties name every tied character.
 
 ### Linking
 
+- **Continue journey.** Press **4** for Travel. With a party, the first item opens [Journey Tracker](../../journeytracker.html) in a new tab. The count includes everyone in Party Tracker, not just those setting the pace. **Live in this browser** means Journey reads the shared roster, not a copy in the link. It does not mean every rule or inventory item transfers. While saving or sharing, or if either fails, the count is labelled **here**: Journey can still see the last shared roster or its manual party. Check the save status and retry in the editing tab before relying on a change.
 - **Person chips.** Hovering or focusing a person chip highlights that character's table row (`table.highlight(id)`, which dims the others). Clicking scrolls to the row, flashes it and focuses it (`table.showRow`).
 - **Gap skills.** Each gap skill under Party coverage is a button. Clicking it sets the check to that skill (`table.pickSkill`), so the next question can be "who has the best odds untrained?". Hovering or focusing one shows the skill hover window.
 
-The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
+The band re-renders on store changes, lens changes and table renders, since the Skills filter lives in the table. Travel also listens for persistence changes so it only calls a saved, successfully shared roster live. It fades in on a lens change, unless reduced motion is on. Under forced colours the chips keep visible borders.
 
-Initiative has one formula, `getInitiativeBonus` (Dex mod + the imported Character Sheet's extra, `sheetBonuses.initiative`, + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band's order, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it, so they always show the same number. The band's label says so: "Initiative order · Dex + bonus".
+Initiative has one formula, `getInitiativeBonus` (Dex mod + the imported Character Sheet's extra, `sheetBonuses.initiative`, + the drawer's **Initiative bonus**, `bonuses.initiative`). The glance band, the Combat lens column, the drawer's "Init" and the roster's `initiativeBonus` all call it. The band ranks bonuses; it does not roll initiative or set turn order.

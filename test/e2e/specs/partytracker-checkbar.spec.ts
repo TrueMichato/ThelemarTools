@@ -1,9 +1,9 @@
 import {expect, test, type Page} from "@playwright/test";
-import {openTracker, row, seed, watchErrors} from "../utils/partyTracker";
+import {focusKey, openTracker, row, seed, watchErrors} from "../utils/partyTracker";
 
 /*
  * Party Tracker check bar (Phase 5): typing a DC adds an odds column to the table; the group switch turns the
- * readout into "k of n pass" with All pass / All fail; conditions and exhaustion annotate each cell; downed rows
+ * readout into a threshold with All pass / All fail; conditions and exhaustion annotate each cell; downed rows
  * don't roll; Thelemar Combat Methods invert the question; skill headers and the skill hover drive the bar.
  */
 
@@ -39,9 +39,9 @@ test.describe("Party Tracker page: check bar", () => {
 		await expect(cell(page, dee).locator(".ck__p")).toHaveCount(0);
 		await expect(row(page, dee)).not.toHaveClass(/is-best/);
 
-		// Group check on (the default): "k of n pass".
+		// Group check on (the default): the number needed, not a result.
 		await expect(page.locator("[data-ck-group]")).toHaveAttribute("aria-checked", "true");
-		await expect(sum(page)).toContainText("2 of 4 pass");
+		await expect(sum(page)).toContainText("At least 2 of 4 needed");
 		await expect(sum(page)).toContainText("All pass");
 		await expect(sum(page)).toContainText("All fail");
 
@@ -116,6 +116,22 @@ test.describe("Party Tracker page: check bar", () => {
 		expect(errs).toEqual([]);
 	});
 
+	test("skill hover distinguishes near-impossible and near-guaranteed rolls", async ({page}) => {
+		await openTracker(page, {chars: PARTY.slice(0, 1)});
+		await page.keyboard.press("5");
+		const header = page.locator('.skh[data-skill="athletics"] .skh__t');
+		const chance = page.locator("#pt-hwin td.mt-p .pt-num");
+		await page.locator('[data-ck-mode="disadvantage"]').click();
+		await page.locator("#pt-ck-dc").fill("20");
+		await header.hover();
+		await expect(chance).toHaveText("<1%");
+		await page.keyboard.press("Escape");
+		await page.locator('[data-ck-mode="advantage"]').click();
+		await page.locator("#pt-ck-dc").fill("2");
+		await header.hover();
+		await expect(chance).toHaveText(">99%");
+	});
+
 	test("Thelemar Combat Methods: target save bonus, Method DC notes, group disabled", async ({page}) => {
 		const errs = watchErrors(page);
 		await openTracker(page);
@@ -132,6 +148,102 @@ test.describe("Party Tracker page: check bar", () => {
 		await expect(sum(page)).toContainText("Best · Ann lands");
 
 		expect(errs).toEqual([]);
+	});
+
+	test.describe("populated phone roster", () => {
+		test.use({hasTouch: true, isMobile: true});
+
+		for (const width of [390, 320]) {
+			test(`${width}px: odds, HP, conditions and lenses have separate working targets`, async ({page}) => {
+				const errs = watchErrors(page);
+				const chars = ["Rowan", "Mira", "Lark", "Finn"].map((name, i) => ({
+					name,
+					classes: [{name: "Fighter", level: 5}],
+					hp: {current: [33, 40, 7, 40][i], max: 40, temp: 0},
+					abilities: {str: i === 0 ? 20 : 10},
+					conditions: i === 3 ? [{name: "Poisoned"}] : [],
+				}));
+				const [rowan, mira, lark, finn] = await openTracker(page, {chars, size: {width, height: 844}});
+				const toggle = page.locator("[data-fk='ck-toggle']");
+				const dc = page.locator("#pt-ck-dc");
+				await toggle.tap();
+				await dc.fill("15");
+				await expect(dc).toBeFocused();
+				await toggle.tap();
+				await expect(toggle).toContainText("Athletics · DC 15 · Group");
+				await expect(sum(page)).toContainText(/At least 2 of 4 needed\s+36% chance/);
+				await expect(sum(page).locator(".st--pair b").first()).toHaveText("<1%");
+
+				const hp = row(page, rowan).locator(".hp-btn");
+				const odds = cell(page, rowan).getByRole("button");
+				await expect(odds).toContainText("55%");
+				await expect(odds).toHaveAccessibleName(/Athletics.*55% to pass.*Edit check/);
+				await expect(row(page, lark).locator(".hp-btn")).toContainText("Critical");
+				await expect(cell(page, finn)).toContainText("9%");
+				const cond = row(page, finn).locator(".chip-add");
+				await expect(cond).toHaveAccessibleName(/Finn.*1 condition.*Poisoned/);
+				const vitals = (await hp.boundingBox())!;
+				const chance = (await odds.boundingBox())!;
+				expect(chance.y).toBeGreaterThanOrEqual(vitals.y + vitals.height);
+				for (const target of [hp, odds, cond, row(page, rowan).locator(".nm")]) {
+					const box = (await target.boundingBox())!;
+					expect(box.width).toBeGreaterThanOrEqual(44);
+					expect(box.height).toBeGreaterThanOrEqual(44);
+					expect(box.x).toBeGreaterThanOrEqual(0);
+					expect(box.x + box.width).toBeLessThanOrEqual(width);
+				}
+				const last = (await row(page, finn).boundingBox())!;
+				expect(last.y + last.height).toBeLessThanOrEqual(844);
+				await expect(row(page, finn)).toBeInViewport({ratio: 1});
+				expect((await sum(page).boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
+				expect((await page.locator("#pt-glance").boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
+
+				await hp.tap();
+				const editor = row(page, rowan).getByRole("textbox");
+				await expect(editor).toBeFocused();
+				await editor.fill("-7");
+				await editor.press("Enter");
+				await expect(hp).toHaveAccessibleName(/HP 26 of 40/);
+				expect(await focusKey(page)).toBe(`hp:${rowan}`);
+				await page.keyboard.press("ArrowDown");
+				expect(await focusKey(page)).toBe(`hp:${mira}`);
+				await odds.tap();
+				await expect(dc).toBeFocused();
+				await dc.press("Enter");
+				await expect(toggle).toBeFocused();
+				await cond.tap();
+				await expect(page.locator("#pt-pop-title")).toContainText("Finn");
+				await page.keyboard.press("Escape");
+				await expect(cond).toBeFocused();
+
+				const stats = page.locator("[data-act='stats']");
+				await stats.tap();
+				await expect(row(page, rowan).locator(".sv")).toBeVisible();
+				for (const lens of ["exploration", "social", "travel", "skills", "combat"]) {
+					const tab = page.locator(`[data-lens="${lens}"]`);
+					await tab.tap();
+					await expect(tab).toHaveAttribute("aria-pressed", "true");
+					await expect(hp).toBeVisible();
+					await expect(odds).toBeVisible();
+					await expect(cond).toBeVisible();
+					if (lens === "travel") await expect(row(page, rowan).locator(".ld-btn")).toBeVisible();
+					if (lens === "skills") {
+						await row(page, rowan).getByRole("button", {name: "Stealth"}).tap();
+						await expect(toggle).toContainText("Stealth · DC 15 · Group");
+					}
+				}
+				await stats.tap();
+				await page.keyboard.press("/");
+				await expect(dc).toBeFocused();
+				await page.setViewportSize({width: 1440, height: 900});
+				await expect(toggle).toHaveCount(0);
+				await expect(dc).toBeFocused();
+				await expect(page.locator("thead")).toContainText("Odds vs DC 15");
+				await expect(sum(page)).toHaveCount(1);
+				await expect(cell(page, rowan).locator(".meter")).toBeVisible();
+				expect(errs).toEqual([]);
+			});
+		}
 	});
 
 	test("compact odds column at ≤1099px and no page overflow at 900px", async ({page}) => {

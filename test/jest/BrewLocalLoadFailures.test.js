@@ -1,3 +1,6 @@
+/**
+ * @jest-environment jsdom
+ */
 import "../../js/parser.js";
 import "../../js/utils.js";
 import "../../js/render.js";
@@ -5,66 +8,198 @@ import {jest} from "@jest/globals";
 import {BrewUtil2Base} from "../../js/utils-brew/utils-brew-base.js";
 
 describe("local homebrew index loading", () => {
-	let originalLoadJson;
-	let originalLoadRawJson;
-	let originalDoToast;
-	let originalConsoleError;
-	let originalWindow;
+	const book = source => ({
+		_meta: {sources: [{json: source}]},
+		feat: [{name: `${source} feat`, source}],
+	});
+	const persistedBrew = {head: {filename: "persisted.json"}, body: book("PERSISTED")};
+	const makeBrew = (dir = "homebrew") => {
+		const brew = new BrewUtil2Base();
+		brew._PATH_LOCAL_DIR = dir;
+		brew._PATH_LOCAL_INDEX = `${dir}/index.json`;
+		brew._storage = {syncGet: () => [], pSet: jest.fn(), syncSet: jest.fn()};
+		brew._pGetBrewRaw = async () => [persistedBrew];
+		return brew;
+	};
+	const notice = () => document.querySelector("[aria-label=\"Book loading\"]");
+	const status = () => notice().querySelector("[role=\"status\"]").textContent;
+	const button = name => [...notice().querySelectorAll("button")].find(it => it.textContent === name);
+	let imports;
 
 	beforeEach(() => {
-		originalLoadJson = DataUtil.loadJSON;
-		originalLoadRawJson = DataUtil.loadRawJSON;
-		originalDoToast = JqueryUtil.doToast;
-		originalConsoleError = console.error;
-		originalWindow = globalThis.window;
-
-		globalThis.window = {};
-		JqueryUtil.doToast = jest.fn();
-		console.error = jest.fn();
+		document.body.innerHTML = "<nav id=\"navigation\"></nav><input value=\"unsaved edit\">";
+		imports = ["valid.json", "missing.json"];
+		jest.spyOn(JqueryUtil, "doToast").mockImplementation(() => {});
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		jest.spyOn(DataUtil, "loadJSON").mockImplementation(async url => {
+			if (url === "data/generated/gendata-tag-redirects.json") return {};
+			if (url === "homebrew/index.json") return {toImport: imports};
+			if (url === "prerelease/index.json") return {toImport: ["other.json"]};
+			throw new Error(`Unexpected URL "${url}"`);
+		});
+		jest.spyOn(DataUtil, "loadRawJSON").mockImplementation(async url => {
+			if (url === "homebrew/valid.json") return book("VALID");
+			throw new Error("404 Not Found");
+		});
 	});
 
 	afterEach(() => {
-		DataUtil.loadJSON = originalLoadJson;
-		DataUtil.loadRawJSON = originalLoadRawJson;
-		JqueryUtil.doToast = originalDoToast;
-		console.error = originalConsoleError;
-
-		if (originalWindow === undefined) delete globalThis.window;
-		else globalThis.window = originalWindow;
+		jest.restoreAllMocks();
+		document.body.replaceChildren();
 	});
 
-	it("keeps persisted and valid local brews when an indexed local brew fails to load", async () => {
-		const persistedBrew = {head: {filename: "persisted.json"}, body: {_meta: {sources: [{json: "PERSISTED"}]}}};
-		const brew = new BrewUtil2Base();
-		brew._PATH_LOCAL_DIR = "homebrew";
-		brew._PATH_LOCAL_INDEX = "homebrew/index.json";
-		brew._pGetBrewRaw = async () => [persistedBrew];
-
-		DataUtil.loadJSON = async url => {
-			if (url === "data/generated/gendata-tag-redirects.json") return {};
-			if (url === "homebrew/index.json") return {toImport: ["valid.json", "missing.json"]};
-			throw new Error(`Unexpected URL "${url}"`);
-		};
-		DataUtil.loadRawJSON = async url => {
-			if (url === "homebrew/valid.json") return {_meta: {sources: [{json: "VALID"}]}};
-			if (url === "homebrew/missing.json") throw new Error("404 Not Found");
-			throw new Error(`Unexpected URL "${url}"`);
-		};
-
+	it("keeps stored and valid books, with one nonblocking, text-only report across both indexes", async () => {
+		const brew = makeBrew();
+		const url = "https://example.org/%3Cimg%20src=x%3E.json?key=private";
+		imports.push(url);
+		document.querySelector("input").focus();
 		const brews = await brew.pGetBrew();
-
-		expect(brews).toHaveLength(2);
-		expect(brews).toEqual(expect.arrayContaining([
-			persistedBrew,
-			expect.objectContaining({body: {_meta: {sources: [{json: "VALID"}]}}}),
-		]));
-		expect(JqueryUtil.doToast).toHaveBeenCalledWith(expect.objectContaining({
-			type: "danger",
-			content: expect.stringContaining("homebrew/missing.json"),
-		}));
+		await makeBrew("prerelease").pGetBrew();
+		expect(brews).toEqual([persistedBrew, expect.objectContaining({body: book("VALID")})]);
+		expect(document.activeElement).toBe(document.querySelector("input"));
+		expect(document.querySelectorAll("[aria-label=\"Book loading\"]")).toHaveLength(1);
+		expect(status()).toMatch(/3 books unavailable/i);
+		expect(JqueryUtil.doToast).not.toHaveBeenCalled();
+		expect(console.error).toHaveBeenCalledTimes(3);
 		expect(console.error).toHaveBeenCalledWith(
 			"Failed to load local homebrew from URL \"homebrew/missing.json\":",
 			expect.objectContaining({message: "404 Not Found"}),
 		);
+		expect(DataUtil.loadRawJSON).toHaveBeenCalledWith(url, expect.objectContaining({isSilent: true}));
+		const details = button("Details");
+		expect(details.getAttribute("aria-expanded")).toBe("false");
+		details.click();
+		expect(details.getAttribute("aria-expanded")).toBe("true");
+		expect([...notice().querySelectorAll("li")].map(it => it.textContent)).toEqual(["missing.json", "<img src=x>.json", "other.json"]);
+		expect(notice().querySelector("img")).toBeNull();
+		expect(notice().textContent).not.toContain("private");
+		button("Dismiss").click();
+		expect(notice()).toBeNull();
+		expect(await brew.pGetBrew()).toBe(brews);
+	});
+
+	it("retries only failed files once, preserving index order, refreshing raw, processed and source caches without writing or reloading", async () => {
+		imports = ["first.json", "valid.json", "last.json"];
+		const brew = makeBrew();
+		const initial = await brew.pGetBrew();
+		const initialProcessed = await brew.pGetBrewProcessed();
+		expect(initialProcessed.feat.map(it => it.source)).toEqual(["PERSISTED", "VALID"]);
+		expect(brew.hasSourceJson("FIRST")).toBe(false);
+		const iteration = brew.getCacheIteration();
+		const snapshot = brew.getLocalBrewLoadStatus();
+		expect(snapshot.processing).toBe("merged");
+		expect(snapshot.failed.map(it => it.filename)).toEqual(["first.json", "last.json"]);
+		expect(snapshot.failed[0]).not.toHaveProperty("sources");
+		expect(snapshot.loaded[0].sources).toEqual(["VALID"]);
+		snapshot.failed.pop();
+		snapshot.loaded[0].sources.push("GHOST");
+		expect(brew.getLocalBrewLoadStatus().loaded[0].sources).toEqual(["VALID"]);
+
+		DataUtil.loadRawJSON.mockClear().mockImplementation(async url => url === "homebrew/first.json" ? book("FIRST") : {_meta: {sources: []}});
+		const retry = button("Retry");
+		retry.click();
+		expect(retry.disabled).toBe(true);
+		expect(brew.getLocalBrewLoadStatus().isRetrying).toBe(true);
+		const partial = await brew.pRetryLocalBrew();
+		expect(partial.processing).toBe("pending");
+		expect(DataUtil.loadRawJSON.mock.calls).toEqual(["first", "last"].map(name => [`homebrew/${name}.json`, {isBustCache: true, isSilent: true}]));
+		expect(partial.failed.map(it => it.filename)).toEqual(["last.json"]);
+		expect(partial.loaded.map(it => it.sources)).toEqual([["FIRST"], ["VALID"]]);
+		expect(partial.loaded.filter(it => it.isRecovered).map(it => it.filename)).toEqual(["first.json"]);
+		expect(status()).toMatch(/1 book (still )?unavailable/i);
+		expect(notice().querySelectorAll("li")).toHaveLength(1);
+		expect(retry.disabled).toBe(false);
+		expect((await brew.pGetBrew())[2]).toBe(initial[1]);
+		expect(brew.hasSourceJson("FIRST")).toBe(true);
+		expect(brew.getBrewProcessedFromCache("feat").map(it => it.source)).toEqual(["PERSISTED", "VALID"]);
+		expect((await brew.pGetBrewProcessed()).feat.map(it => it.source)).toEqual(["PERSISTED", "FIRST", "VALID"]);
+		expect(brew.getCacheIteration()).toBeGreaterThan(iteration);
+
+		DataUtil.loadRawJSON.mockClear().mockResolvedValue(book("LAST"));
+		retry.click();
+		const complete = await brew.pRetryLocalBrew();
+		expect(complete.failed).toEqual([]);
+		expect(DataUtil.loadRawJSON.mock.calls).toEqual([["homebrew/last.json", {isBustCache: true, isSilent: true}]]);
+		expect(status()).toMatch(/save.*before refreshing/i);
+		expect(retry.classList.contains("ve-hidden")).toBe(true);
+		expect(brew.hasSourceJson("LAST")).toBe(true);
+		expect(brew.getBrewProcessedFromCache("feat").map(it => it.source)).toEqual(["PERSISTED", "FIRST", "VALID"]);
+		expect((await brew.pGetBrewProcessed()).feat.map(it => it.source)).toEqual(["PERSISTED", "FIRST", "VALID", "LAST"]);
+		expect(brew.getLocalBrewLoadStatus().processing).toBe("merged");
+		expect(initialProcessed.feat.map(it => it.source)).toEqual(["PERSISTED", "VALID"]);
+		expect(brew._storage.pSet).not.toHaveBeenCalled();
+		expect(brew._storage.syncSet).not.toHaveBeenCalled();
+		expect(brew.isReloadRequired()).toBe(false);
+		expect(document.querySelector("input").value).toBe("unsaved edit");
+	});
+
+	it("distinguishes a successful download from a failed merge and keeps the previous processed books", async () => {
+		const brew = makeBrew();
+		const previous = await brew.pGetBrewProcessed();
+		DataUtil.loadRawJSON.mockResolvedValue(book("UNMERGED"));
+		expect((await brew.pRetryLocalBrew()).failed).toEqual([]);
+		const error = new Error("Unresolved book dependency");
+		jest.spyOn(DataUtil, "pDoMetaMerge").mockRejectedValueOnce(error);
+		const defer = jest.spyOn(globalThis, "setTimeout").mockImplementation(() => 0);
+		expect(await brew.pGetBrewProcessed()).toBe(previous);
+		expect(defer.mock.calls[0][0]).toThrow(error);
+		expect(brew.getLocalBrewLoadStatus().processing).toBe("failed");
+		expect(status()).toMatch(/couldn't combine/i);
+		expect(brew.getBrewProcessedFromCache("feat").map(it => it.source)).toEqual(["PERSISTED", "VALID"]);
+	});
+
+	it("does not write back stale stored books or reopen a dismissed notice after a slow retry", async () => {
+		const brew = makeBrew();
+		let stored = [persistedBrew];
+		brew._pGetBrewRaw = async () => stored;
+		brew._storage.pSet.mockImplementation(async (key, val) => { stored = val; });
+		await brew.pGetBrew();
+		let resolveDownload;
+		DataUtil.loadRawJSON.mockImplementation(() => new Promise(resolve => { resolveDownload = resolve; }));
+		const pending = brew.pRetryLocalBrew();
+		button("Dismiss").click();
+		const edited = {...persistedBrew, body: book("EDITED")};
+		await brew.pSetBrew([edited]);
+		resolveDownload(book("RECOVERED"));
+		await pending;
+		expect(notice()).toBeNull();
+		expect(brew._storage.pSet).toHaveBeenCalledTimes(1);
+		expect((await brew.pGetBrew()).map(it => it.body._meta.sources[0].json)).toEqual(["EDITED", "VALID", "RECOVERED"]);
+		expect(brew.isReloadRequired()).toBe(true);
+	});
+
+	it("keeps an unsuccessful retry actionable without discarding the current cache", async () => {
+		const brew = makeBrew();
+		const processed = await brew.pGetBrewProcessed();
+		button("Retry").click();
+		await brew.pRetryLocalBrew();
+		expect(status()).toMatch(/1 book still unavailable/i);
+		expect(button("Retry").disabled).toBe(false);
+		expect(await brew.pGetBrewProcessed()).toBe(processed);
+	});
+
+	it("stays quiet when all files load", async () => {
+		imports = ["valid.json"];
+		const brew = makeBrew();
+		await brew.pGetBrew();
+		expect(brew.getLocalBrewLoadStatus().failed).toEqual([]);
+		expect(notice()).toBeNull();
+		expect(JqueryUtil.doToast).not.toHaveBeenCalled();
+	});
+
+	it.each(["IS_DEPLOYED", "IS_VTT"])("does not access the local index or assert availability under %s", async flag => {
+		const previous = globalThis[flag];
+		globalThis[flag] = true;
+		try {
+			const brew = makeBrew();
+			expect(await brew.pGetBrew()).toEqual([persistedBrew]);
+			expect(await brew.pRetryLocalBrew()).toBeNull();
+			expect(brew.getLocalBrewLoadStatus()).toBeNull();
+			expect(DataUtil.loadJSON).not.toHaveBeenCalled();
+			expect(DataUtil.loadRawJSON).not.toHaveBeenCalled();
+			expect(notice()).toBeNull();
+		} finally {
+			globalThis[flag] = previous;
+		}
 	});
 });

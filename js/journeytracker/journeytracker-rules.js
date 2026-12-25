@@ -374,7 +374,7 @@ export function weatherPace (weather, pace) {
 	return weather.paceRestrict || (pace === "fast" && weather.maxPace === "normal" ? "normal" : pace);
 }
 
-export const weatherLabel = (weather) => `${weather.icon} ${weather.label}${weather.intensity ? ` · ${weather.intensity}` : ""}`;
+export const weatherLabel = (weather) => `${weather.icon ? `${weather.icon} ` : ""}${weather.label}${weather.intensity ? ` · ${weather.intensity}` : ""}`;
 
 export function weatherDetails (weather) {
 	return [

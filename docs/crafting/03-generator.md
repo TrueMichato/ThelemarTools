@@ -1,13 +1,22 @@
 # The Crafting Data Generator
 
-`data/crafting.json` is produced by `node/generate-crafting-data.js`. It is committed to the repo
-so the page loads instantly and works offline.
+`node/generate-crafting-data.js` writes two committed files from one extraction:
+
+- `data/crafting.json` — the full catalog for `crafting.html` and on-demand Sheet crafting.
+- `data/generated/gendata-item-materials.json` — only the final `itemMaterial` and
+  `draconicResonance` arrays, in the same order, for Character Sheet startup.
+
+Regenerate and deploy them together. The `gendata-` prefix keeps the projection out of
+generic data walks. `CraftingDataFreshness.test.js` checks exact projection contents and
+both files' bytes rather than relying on an upstream schema. Workbox revisions cover both
+paths; a site-wide offline install can precache the full file independently of Sheet requests.
 
 ## Running it
 
 ```sh
-npm run gen:crafting          # just the crafting data
-npm run gen                   # everything, including crafting
+npm run gen:crafting              # also populates missing .cache/crafting/ inputs
+npm run gen:crafting -- --offline # repeat using only cached and local books
+npm run gen                       # everything, including crafting
 ```
 
 Flags:
@@ -54,7 +63,7 @@ load books ─┬─ extract-hamund-materials     ─┐
             │
             ├─ extract-recipes               ─→ craftingRecipe
             ├─ extract-rules                 ─→ craftingRule
-            └─ extract-item-materials        ─→ itemMaterial
+            └─ extract-item-materials        ─→ itemMaterial, draconicResonance
                         │
                         ├─ dedupe by name|source
                         ├─ backfill crafter from the Hamund craft index
@@ -129,15 +138,16 @@ and `A or B or C` alternative sets.
 ```
 craftingMaterial  1875
 craftingRecipe    456
-craftingRule      46
+craftingRule      53
 itemMaterial      72
+draconicResonance 18
 
-Effect-tag coverage  2314/2316 (99.9%)
+Effect-tag coverage  2329/2331 (99.9%)
 Materials linked to a craftable  642
 Recipes with ingredients         444
 External craft targets (DMG/etc) 206
 
-12 unresolved creature name(s)
+13 unresolved creature name(s)
 63 unresolved ingredient reference(s)
 2 entit(ies) with no effect tags
 ```

@@ -1,0 +1,38 @@
+{
+	"_meta": {
+		"sources": [
+			{"json": "DemoSample", "abbreviation": "DS", "full": "Demo Sample", "version": "1.0"}
+		],
+		"dateAdded": 1,
+		"dateLastModified": 1,
+		"edition": "classic",
+		"internalCopies": ["item"]
+	},
+	"item": [
+		{
+			"name": "Brass Token",
+			"source": "DemoSample",
+			"type": "G",
+			"rarity": "none",
+			"entries": [{"type": "entries", "name": "Directions", "entries": ["Follow the {@b waypost}. Roll {@dice 1d4}."]}]
+		},
+		{
+			"name": "Road Token",
+			"source": "DemoSample",
+			"type": "G",
+			"rarity": "none",
+			"entries": ["Turn toward the {@i road}."],
+			"material": {"name": "Iron", "source": "DemoSample", "role": "focus"}
+		},
+		{
+			"name": "Bright Token",
+			"source": "DemoSample",
+			"_copy": {
+				"name": "Brass Token",
+				"source": "DemoSample",
+				"_mod": {"entries": {"mode": "appendArr", "items": ["An extra mark."]}}
+			}
+		}
+	],
+	"itemMaterial": [{"name": "Iron", "source": "DemoSample"}]
+}

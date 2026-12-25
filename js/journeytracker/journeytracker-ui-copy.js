@@ -5,13 +5,13 @@
 export const GUIDE = [
 	{h: "The board and the spotlight",
 		body: [
-			"The board shows the whole party's plan at a glance. Whenever a roll is needed, one big card (the spotlight) slides in above the board and walks you through the rolls one hero at a time. Nothing asks “are you sure?” — everything can be undone with <kbd class=\"kbd\">Z</kbd>.",
+			"The board shows the whole party's plan at a glance. Whenever a roll is needed, one big card (the spotlight) slides in above the board and walks you through the rolls one hero at a time. Press <kbd class=\"kbd\">Z</kbd> to undo a journey edit. Undo keeps the current party.",
 		]},
 	{h: "Setting up",
 		list: "ul",
 		items: [
-			"<b>Setup</b> (top right) holds the area (name, base DC, segment names, Risk ranges), the weather table for the area, your own weather types, and — when the Party Tracker has no party — a manual party.",
-			"<b>The party</b> comes from the Party Tracker automatically and updates live. Bonuses change from the next roll; rolls already made keep their numbers. A hero removed mid-day shows as “left the party”.",
+			"<b>Setup</b> holds the area (name, base DC, segment names, Risk ranges), weather tables, custom weather and the manual party editor.",
+			"<b>The party.</b> Select the party button to switch between Party Tracker in this browser and manual play. After Dawn, Journey asks before replacing the whole party. Changes apply to future rolls, not finished steps. Expedition stock is separate from player inventories.",
 			"<b>Journeys.</b> Click the journey name to start a new journey, switch between them, rename, delete, or export and import one as a file.",
 		]},
 	{h: "How a day flows",

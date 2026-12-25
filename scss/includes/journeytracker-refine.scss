@@ -905,29 +905,14 @@
 		background: color-mix(in srgb, var(--jt-bg-base) 70%, var(--jt-bg-surface));
 	}
 
-	#jt-root .dawn__top {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: var(--jt-s-4);
-		flex-wrap: wrap;
-	}
-
 	#jt-root .dawn__title {
 		font-size: var(--jt-f-5xl);
 		line-height: 1.15;
 	}
 
-	#jt-root .dawn__lede {
-		margin-top: var(--jt-s-1);
-		font-size: var(--jt-f-base);
-		color: var(--jt-text-2);
-		max-width: 60ch;
-	}
-
 	#jt-root .dawn__grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
 		gap: var(--jt-s-4);
 		align-items: start;
 	}
@@ -1071,6 +1056,7 @@
 		width: 100%;
 		border-collapse: collapse;
 		font-size: var(--jt-f-m);
+		overflow-wrap: anywhere;
 	}
 
 	#jt-root .dtable th,
@@ -1091,8 +1077,11 @@
 		font-weight: 600;
 	}
 
-	#jt-root .dtable td .chip {
-		margin-right: var(--jt-s-1);
+	#jt-root .dtable .chip {
+		max-width: 100%;
+		white-space: normal;
+		padding-inline: var(--jt-s-1);
+		margin-block: 1px;
 	}
 
 	#jt-root .sheet__list li.is-dropped {
@@ -1309,7 +1298,7 @@
 		}
 
 		#jt-root .layout {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 
 		#jt-root .riskcol {
@@ -1359,10 +1348,6 @@
 	@media (width <= 519px) {
 		#jt-root .station.is-filled {
 			grid-column: auto;
-		}
-
-		#jt-root .flow {
-			position: static;
 		}
 
 	}

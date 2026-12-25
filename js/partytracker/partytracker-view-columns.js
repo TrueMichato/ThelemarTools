@@ -120,6 +120,17 @@ export function splitChips (items, max = CHIP_MAX) {
 /* ---------- Names, HP ---------- */
 
 export const signed = n => (n >= 0 ? `+${n}` : `${n}`);
+
+/** A sum or complement can round to 1 even when the distribution still has a nonzero failure tail. */
+export function formatOdds (p, canFail = p < 1) {
+	if (p == null) return "—";
+	if (!canFail) return "100%";
+	// Keep exact 1% and 99% at their boundaries despite floating-point error (e.g. two 90% rolls).
+	if (p > 0.99 + Number.EPSILON) return ">99%";
+	if (p > 0 && p < 0.01 - Number.EPSILON) return "<1%";
+	return `${Math.round(p * 100)}%`;
+}
+
 export const initials = name => String(name || "?").split(/[\s-]+/).filter(Boolean).slice(0, 2).map(p => p[0]).join("").toUpperCase() || "?";
 export const classLine = c => (c.classes || []).filter(x => x?.name).map(x => `${x.name} ${x.level || ""}`.trim()).join(" / ");
 export const shortName = c => {
@@ -239,11 +250,17 @@ const colWidth = (chars, f) => Math.max(2, ...chars.map(c => String(f(c)).length
  * @param {string} o.lens
  * @param {string} [o.skillFilter]
  * @param {boolean} [o.check] Add the odds column (Phase 5) last.
+ * @param {boolean} [o.compact] Keep HP and conditions even when comparing skills.
  */
-export function getColumns ({chars, settings: s, lens, skillFilter = "all", check = false}) {
+export function getColumns ({chars, settings: s, lens, skillFilter = "all", check = false, compact = false}) {
 	const ppVal = c => getPassiveScore(c, s, "perception");
 	const ppCol = {id: "pp", label: "Perception", aria: "Passive Perception", span: "Passive", cls: "c-num c-pri", grp: "vitals", w: colWidth(chars, ppVal), val: ppVal};
 	const cols = [{id: "name", label: "Character", cls: "c-name", grp: "name", val: c => String(c.name || "").toLowerCase()}];
+	if (lens !== "skills" || compact) {
+		cols.push({id: "hp", label: "HP", aria: "Hit points", cls: "c-hp", grp: "vitals", val: c => (c.hp?.max ? (c.hp.current || 0) / c.hp.max : 1)});
+		if (lens !== "skills") cols.push({id: "ac", label: "AC", aria: "Armor Class", cls: "c-num c-pri", grp: "vitals", w: colWidth(chars, c => c.ac ?? 10), val: c => c.ac ?? 10});
+		cols.push({id: "cond", label: "Conditions", cls: "c-cond", grp: "vitals", val: c => (c.conditions?.length || 0) + (c.exhaustionLevel ? 1 : 0)});
+	}
 	if (lens === "skills") {
 		const live = chars.filter(c => !isDowned(c));
 		matrixSkills(s, skillFilter).forEach(([ab, keys], gi) => keys.forEach((k, i) => {
@@ -256,13 +273,8 @@ export function getColumns ({chars, settings: s, lens, skillFilter = "all", chec
 				cls: `c-sk${gi % 2 ? " sk-alt" : ""}${i === 0 ? " g-start" : ""}`,
 				val: c => getSkillBonus(c, s, k)});
 		}));
-		cols.push({id: "pad", grp: "pad", cls: "c-pad"});
+		if (!compact) cols.push({id: "pad", grp: "pad", cls: "c-pad"});
 	} else {
-		cols.push(
-			{id: "hp", label: "HP", aria: "Hit points", cls: "c-hp", grp: "vitals", val: c => (c.hp?.max ? (c.hp.current || 0) / c.hp.max : 1)},
-			{id: "ac", label: "AC", aria: "Armor Class", cls: "c-num c-pri", grp: "vitals", w: colWidth(chars, c => c.ac ?? 10), val: c => c.ac ?? 10},
-			{id: "cond", label: "Conditions", cls: "c-cond", grp: "vitals", val: c => (c.conditions?.length || 0) + (c.exhaustionLevel ? 1 : 0)},
-		);
 		// Exploration leads with passives, so Perception joins the lens block under one "Passive" span.
 		cols.push(lens === "exploration" ? {...ppCol, grp: "lens", cls: "c-lens c-num c-pri g-start"} : ppCol);
 		lensCols(lens, s).forEach((col, i) => {

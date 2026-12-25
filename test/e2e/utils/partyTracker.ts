@@ -26,7 +26,7 @@ export const watchErrors = (page: Page) => {
 export type SeedChar = Record<string, unknown> & {name: string};
 
 /**
- * Open the page with the first-visit tips already dismissed, wait for the store, then seed `settings` and `chars`.
+ * Open the page, wait for the store, then seed `settings` and `chars`. Tips open only on request.
  * Returns the new characters' ids in order.
  */
 export const openTracker = async (page: Page, {chars = [], settings = null, size = {width: 1440, height: 900}, tips = false}: {chars?: SeedChar[], settings?: Record<string, unknown> | null, size?: {width: number, height: number}, tips?: boolean} = {}) => {
@@ -34,7 +34,9 @@ export const openTracker = async (page: Page, {chars = [], settings = null, size
 	if (!tips) await page.addInitScript(k => localStorage.setItem(k, "1"), HELP_SEEN_KEY);
 	await page.goto(PT_PAGE);
 	await expect(page.locator("#pt-root")).toBeVisible();
-	return seed(page, {chars, settings});
+	const ids = await seed(page, {chars, settings});
+	if (tips) await page.locator("#pt-help-btn").click();
+	return ids;
 };
 
 /** Add characters (and optionally change settings) through the page's store. */
@@ -64,6 +66,12 @@ export const flush = (page: Page) => page.evaluate(async () => {
 	await m.ready;
 	await m.store.pFlush();
 });
+
+/** Read the actual public projection, not the editable draft. */
+export const getPublishedParty = async (page: Page) => {
+	await flush(page);
+	return page.evaluate(key => JSON.parse(localStorage.getItem(key) || "null").characters, ROSTER_KEY);
+};
 
 /** The table row for a character. */
 export const row = (page: Page, id: string) => page.locator(`tr.row[data-id="${id}"]`);

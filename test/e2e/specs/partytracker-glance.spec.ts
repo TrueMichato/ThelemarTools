@@ -1,5 +1,5 @@
 import {expect, test, type Page} from "@playwright/test";
-import {focusKey, openTracker, row, watchErrors} from "../utils/partyTracker";
+import {focusKey, openTracker, row, seed, watchErrors} from "../utils/partyTracker";
 
 /*
  * Party Tracker glance band (Phase 6): per-lens party facts above the table. Downed characters never count as
@@ -19,6 +19,31 @@ const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const factText = async (page: Page, id: string) => squash(await fact(page, id).innerText());
 
 test.describe("Party Tracker page: glance band", () => {
+	for (const width of [1440, 390]) {
+		test(`Travel opens Journey with the shared party, not a copy (${width}px)`, async ({page}) => {
+			await openTracker(page, {chars: PARTY, size: {width, height: 844}});
+			const link = page.getByRole("link", {name: /Continue journey/});
+			await expect(link).toHaveCount(0);
+			await page.keyboard.press("4");
+			await expect(link).toHaveAccessibleDescription("3 characters · Live in this browser");
+			await expect(link).toHaveAttribute("href", "journeytracker.html");
+			await link.focus();
+			await expect(link).toBeInViewport({ratio: 1});
+			const opened = page.waitForEvent("popup");
+			await page.keyboard.press("Enter");
+			const journey = await opened;
+			await expect(journey).toHaveURL(/\/journeytracker\.html$/);
+			const roster = journey.locator('[data-fk="sync-btn"]');
+			await expect(roster).toContainText("3");
+			await seed(page, {chars: [{name: "Finn", hp: {current: 18, max: 18, temp: 0}}]});
+			await expect(link).toHaveAccessibleDescription("4 characters · Live in this browser");
+			await expect(roster).toContainText("4");
+			await journey.close();
+			await page.keyboard.press("5");
+			await expect(link).toHaveCount(0);
+		});
+	}
+
 	test("per-lens facts, downed never best", async ({page}) => {
 		const errs = watchErrors(page);
 		await openTracker(page, {chars: PARTY});

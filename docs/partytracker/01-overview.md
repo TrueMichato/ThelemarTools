@@ -15,7 +15,7 @@ Data entry happens rarely, in the edit drawer, or by dropping a Character Sheet 
 
 ## What the page publishes
 
-The page is the party's only editor. Whenever the party changes, `PartyTrackerStore` publishes it as the shared **`partyRoster.v1`** roster (see [Roster & store](./05-roster-and-store.md)). Other pages read the roster live:
+One Party Tracker tab edits at a time. Other Party tabs follow the full saved party, including notes. Choose **Take over editing** to move editing to a different tab. Finish or cancel any unsubmitted input in the editing tab first. The tracker separately publishes a smaller **`partyRoster.v1`** roster after verified saves (see [Roster & store](./05-roster-and-store.md)). Other pages read the roster live:
 
 - **Encounter Workspace.** Uses it for "Add whole party" and "Refresh HP & AC" in the Add dialog's Party member tab, and for the difficulty badge's levels.
 - **DM Screen.** The read-only Party Tracker panel shows it, and the Initiative Tracker imports from it.
@@ -26,7 +26,7 @@ Opening this page with a party is what makes those features work. An empty party
 ## Boot order (`js/partytracker.js`)
 
 1. **Theme first.** `themeModel.apply(root, themeModel.getStored())` sets `data-pt-theme` on `#pt-root` before `root.hidden = false`, so the page never paints in the wrong theme.
-2. **Store.** `new PartyTrackerStore({chooseParty})`, with the migration chooser dialog as `chooseParty`. Loading (`pInit()`) happens last.
+2. **Store.** `PartyTrackerStore` receives the migration chooser and `getOwnerLock`, which returns the page's current exclusive Web Lock or `null`.
 3. **Shell.** `createShell({root, themeModel, themes: PT_THEMES, storage, actions})` builds the header, the mounts, the Settings overlay, the Tips and the empty state. `actions` connects Add character, Import file, Import from the DM Screen and the down pill.
 4. **Views.** These are created in order:
    - toasts (`createToasts`);
@@ -36,12 +36,12 @@ Opening this page with a party is what makes those features work. An empty party
    - the tooltip;
    - the hover windows.
 5. **Areas.** `registerArea` runs for `checkbar`, `glance` and `drawer`.
-6. **Settings rows and drop zone.** `mountSettings(...)` adds the rules sections below the theme picker. `installDropZone(...)` adds page-wide drag and drop, and is blocked while a dialog is open.
+6. **Settings rows and drop zone.** `mountSettings(...)` adds the rules sections below the theme picker. `installDropZone(...)` captures file drops even when editing is blocked or a dialog is open.
 7. **Keyboard.** One `keydown` listener on `document` in the **capture** phase (see [the keyboard map](./07-themes-and-keyboard.md#keyboard)).
 8. **Fit.** `--pt-fit-top` is measured from `#pt-app`'s top, on load and on resize. With a party loaded, `#pt-app` fills the window below the site navbar, and the table body scrolls, so the glance band stays on screen.
-9. **Load.** `store.pInit()` loads the party. On a first-run migration a toast says "Brought N characters over from your DM Screen". A load failure shows an error toast.
+9. **Editing control.** `createPartyControl` (`partytracker-control.js`) tries to acquire the lock without waiting. Both the editor and viewers await `store.pInit()` before the first party appears. Only the editor may migrate. A first-run migration toasts "Brought N characters over from your DM Screen". Load and storage problems stay visible in the status line.
 
-The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the `pInit` promise), `table`, `toasts`, `popover`, `hover` and `tooltip`. Tests and later phases use these.
+The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the initial role and load result, including `{status: "error", error}` on load failure), `table`, `toasts`, `popover`, `hover` and `tooltip`. `ready` alone does not grant permission to edit.
 
 ## Shell (`partytracker-shell.js`)
 
@@ -50,6 +50,7 @@ The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the `pIni
 ```
 header#pt-top      h1 "Party" · #pt-meta (count, avg level) · #pt-down (down pill)
                    · #pt-lens (lens tabs 1–5) · #pt-help-btn · #pt-settings-btn · #pt-add-btn
+.pt-control        #pt-status · takeover or recovery actions · #pt-hint
 #pt-checkbar       check bar slot (hidden until mounted)
 #pt-stage
   section#pt-board
@@ -68,6 +69,7 @@ The shell API:
 
 - **Lens:** `getLens()`, `setLens(id)`, `onLensChange(fn)` (returns an unsubscribe function).
 - **Header:** `setSummary({count, avgLevel, down})`.
+- **Editing status:** `setControl(state)` updates `#pt-status`, actions and `#pt-root[data-pt-role]`. The role is `editor`, `viewer`, or a transition (`loading`, `requesting`, `releasing`).
 - **Settings and Tips:** `openSettings()`, `closeSettings({restoreFocus})`, `isSettingsOpen()`, `isHelpOpen()`, `toggleHelp(show?)`.
 - **Teardown:** `destroy()`.
 
@@ -92,7 +94,7 @@ The table and glance band are hidden while the party is empty, and `#pt-root` ge
 
 ### Tips
 
-`#pt-help` is a short coach card (`HELP_TIPS`). It opens automatically on the first visit, until `localStorage["partyTracker.helpSeen"]` is set; closing it sets that key. `?` or the header's help button toggles it.
+The inline hint leaves the table and first-run import choices visible. `?` or the header's help button opens `#pt-help` (`HELP_TIPS`) on demand. Closing Tips hides the hint and sets `localStorage["partyTracker.helpSeen"]`.
 
 ### Settings overlay
 
@@ -113,7 +115,7 @@ The check bar, glance band and drawer plug into the page in the same way.
 
 ```js
 registerArea(AREAS.drawer, (ctx) => {
-	// ctx = {root, store, engine, shell, table, toasts, popover, hover, tooltip, mount}
+	// ctx = {root, store, engine, shell, table, toasts, popover, hover, tooltip, canEdit, getEditToken, mount}
 	return {open(id, opts), isOpen(id), handleEscape(evt), handleKey(evt), destroy()}; // all optional
 });
 ```
@@ -124,6 +126,7 @@ registerArea(AREAS.drawer, (ctx) => {
 - `handleEscape` and `handleKey` return `true` when they handled the key. They join the page keyboard map in registration order: check bar, glance, drawer.
 - The table's `hooks.onOpen(id)` opens the drawer when the drawer area has `open`. Without it, it opens the HP editor instead.
 - Registering the drawer re-renders the table, so open rows get `.is-open`.
+- Guard mutations with `canEdit()`. For work that waits (a file, confirmation or animation), capture a non-null `getEditToken()` first and compare it again before committing. Returning to the same tab after a handoff is a **new** token.
 
 ## Toasts (`partytracker-view-toasts.js`)
 
@@ -135,7 +138,7 @@ registerArea(AREAS.drawer, (ctx) => {
 
 The table's `offerUndo()` keeps only the newest Undo toast up, and its Undo only reverts the action it names (it checks `store.peekUndo()` first). Ctrl/Cmd+Z calls `table.undo()`, which shows "Undone: …", or "Nothing to undo" when the stack is empty.
 
-A store `saveError` event shows "Couldn't save the party".
+Changing editing control clears stale Undo toasts. The status line distinguishes an unsaved draft from a saved party that could not be shared. [Recovery details](./05-roster-and-store.md#editing-control-and-recovery).
 
 ## Rows, focus and morph
 

@@ -42,7 +42,7 @@ describe("PartyTrackerImporter — characterSheetId", () => {
 		expect(Imp.findReimportMatch([], incoming)).toBeNull();
 	});
 
-	test("mergeReimport: sheet data replaces, Party Tracker fields survive", () => {
+	test("mergeReimport: replacement uses file HP only when requested, Party Tracker fields survive", () => {
 		const old = {
 			...Imp.mapCharacterSheetData(cs()),
 			id: "roster-id",
@@ -54,7 +54,9 @@ describe("PartyTrackerImporter — characterSheetId", () => {
 			journeyActions: ["scout"],
 			diseases: [{name: "Sewer Plague"}],
 		};
-		const merged = Imp.mergeReimport(old, Imp.mapCharacterSheetData(cs({name: "Kira Ashvale", hp: {current: 5, max: 45, temp: 0}})));
+		const incoming = Imp.mapCharacterSheetData(cs({name: "Kira Ashvale", hp: {current: 5, max: 45, temp: 0}}));
+		expect(Imp.mergeReimport(old, incoming).hp).toEqual({current: 30, max: 45, temp: 0});
+		const merged = Imp.mergeReimport(old, incoming, {replaceCombat: true});
 		expect(merged).toMatchObject({
 			id: "roster-id",
 			name: "Kira Ashvale",
@@ -96,6 +98,9 @@ describe("PartyTrackerImporter — initiative bonus", () => {
 		expect(merged.sheetBonuses.initiative).toBe(5);
 		// A sheet without an initiative bonus leaves the old value alone (it may be the DM's own).
 		expect(Imp.mergeReimport(legacy, Imp.mapCharacterSheetData(cs())).bonuses.initiative).toBe(5);
+		// A manual name match has never been linked: its initiative belongs to the DM.
+		const manual = {...legacy, characterSheetId: null};
+		expect(Imp.mergeReimport(manual, Imp.mapCharacterSheetData(cs({customModifiers: {initiative: 3}}))).bonuses.initiative).toBe(5);
 	});
 });
 

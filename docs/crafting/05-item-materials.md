@@ -29,11 +29,13 @@ homebrew/TravelersGuidetoThelemar.json  ──┬──▶ brew merge ──▶ 
                                                     │
                                               npm run gen:crafting
                                                     │
-                                              data/crafting.json ──▶ crafting.html
+                                                    ├──▶ data/crafting.json ──▶ crafting.html
+                                                    └──▶ data/generated/gendata-item-materials.json
+                                                               └──▶ character sheet startup
 ```
 
-> `data/crafting.json` is **generated — never hand-edit it.** Correct a material in the
-> TGTT brew file and re-run `npm run gen:crafting`.
+> Both files are **generated — never hand-edit them.** Correct a material in the TGTT
+> brew file and re-run `npm run gen:crafting`.
 
 ### The duplicate-entity trap
 

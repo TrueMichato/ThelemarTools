@@ -1,11 +1,10 @@
 // Journey Tracker page — UI state, helpers, the "call" model the spotlight walks, beats and actions.
 // No rendering here: the journeytracker-ui-* view modules draw, js/journeytracker.js wires.
 // `e` is the live JourneyEngine; it is swapped (setEngine) when the DM switches journeys.
-import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, signed} from "./journeytracker-engine.js";
+import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, signed} from "./journeytracker-engine.js";
 import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
-/** The Party Tracker currently lives in the DM Screen; switch to its own page when partytracker.html ships. */
 export const PARTY_TRACKER_HREF = "partytracker.html";
 
 /** @type {import("./journeytracker-engine.js").JourneyEngine} */
@@ -21,9 +20,18 @@ export function setEngine (engine) {
 /* The party adapter registers itself here so the views can name heroes who have left the roster. */
 export const party = {
 	nameFor: (_pid) => null,
+	shortFor: (_pid) => null,
+	displayNameFor: (_pid) => "",
+	setDisplayName: null,
+	displayStatus: () => ({saving: false, error: null}),
+	retryDisplayNames: null,
 	status: () => ({source: "manual", count: 0}),
+	choice: () => null,
+	decide: null,
 	manualList: () => [],
-	setManual: (_list) => {},
+	manualStatus: () => ({saving: false, error: null}),
+	retryManual: null,
+	setManual: null,
 	newManualId: () => `m-${Date.now().toString(36)}`,
 };
 /* D shows action feedback inside the sticky Next bar (never floating over the board). */
@@ -46,6 +54,8 @@ export function schedule () { if (renderQueued) return; renderQueued = true; que
 export const ui = {
 	view: null,
 	sel: null,
+	itineraryOpen: false,
+	firstVisit: false,
 	drawer: null,
 	drawerReturn: null,
 	pop: null,
@@ -78,6 +88,7 @@ export const ui = {
 	justResolved: new Set(),
 	dayendBoard: false,
 	notice: null,
+	partyError: null,
 	wxDraft: null,
 	wxErr: null,
 	skillsOpen: null,
@@ -99,15 +110,21 @@ export const segName = (i) => {
 };
 export const status = (i) => (i === "camp" ? e.s.camp.status : e.s.segments[i].status);
 export const boardIdx = () => ui.view ?? e.activeIndex();
-export const editable = (i) => !e.isDawn && (i === e.activeIndex() || status(i) === "reopened");
-export const riskTarget = () => { const b = boardIdx(); return b !== e.activeIndex() && status(b) === "reopened" ? b : e.activeIndex(); };
+export const editable = (i) => !e.isDawn && i === e.activeIndex() && status(i) === "active";
+export const riskTarget = boardIdx;
 export const wx = (k) => e.wx(k);
+export const weatherAt = i => e.weatherAt(i);
 export const weatherTableLabel = () => e.s.area.weatherTable ? "custom" : (R.WEATHER_TABLE_PRESETS[e.s.area.weatherTablePreset]?.label || "default");
-export const condText = (c) => `${PACE[c.pace].label} · ${(c.weatherDef || wx(c.weather)).label}`;
+export const condText = (c, history) => `${PACE[c.pace].label} · ${(c.weatherDef ?? history?.weather ?? wx(c.weather)).label}`;
 export const stationIds = (i) => e.actList(i).map(d => d.id);
 export const actName = (i, id) => ACT_LABEL(id, e.campish(i));
 /* A hero who left the roster still owns old slots and rolls; `pl` returns a stand-in so nothing crashes. */
 export const pl = (pid) => e.player(pid) || ghost(pid);
+export const heroesAt = i => e.seg(i).history?.participants.map(({id, label, absent}) => ({
+	id, short: label, name: label, initials: label.slice(0, 2), absent,
+})) ?? e.players;
+export const heroAt = (i, pid) => e.seg(i).history ? heroesAt(i).find(p => p.id === pid) : e.player(pid);
+export const stealthHeroes = i => heroesAt(i).filter(p => !p.absent || e.seg(i).stealth.rolls[p.id] != null);
 export const ghost = (pid) => {
 	const name = party.nameFor(pid) || "A former hero";
 	return {id: pid, name, short: party.shortFor(pid) || name, initials: "?", journeyActions: 1, gone: true, abilities: {}, classes: [], skillProficiencies: {}, toolProficiencies: []};
@@ -200,7 +217,7 @@ export function tokensFor (i, pid) {
 }
 /** "2nd action" when the hero has more than one action here, else null. */
 export const actionLabel = (i, pid, k) => (e.actionsAt(i, pid) > 1 ? `${ord(k + (i === "camp" && camp().fire.by === pid ? 1 : 0))} action` : null);
-export const idleTokens = (i) => e.players.flatMap(p => tokensFor(i, p.id).filter(t => !t.slot));
+export const idleTokens = (i) => heroesAt(i).flatMap(p => tokensFor(i, p.id).filter(t => !t.slot));
 export const canBanter = (i) => i !== "camp";
 export function firstIdle (i) {
 	const seg = e.seg(i);
@@ -238,7 +255,8 @@ export function blockReason (i, id) {
 }
 export function stationEntries (i, id) {
 	const L = e.actDef(i, id).label;
-	return e.segmentEntries(i).filter(x => (x.kind === "roll" || x.kind === "always") && x.label.includes(` · ${L}`));
+	return e.segmentEntries(i).filter(x => (id === "campfire" && (x.kind === "setup" || x.kind === "weather"))
+		|| ((x.kind === "roll" || x.kind === "always") && x.label.includes(` · ${L}`)));
 }
 export function spread (rm) {
 	const c = {empty: 0, mild: 0, moderate: 0, intense: 0};
@@ -251,7 +269,7 @@ export function spread (rm) {
  *   slot:<i>:<pid>:<k>   an activity roll       fire          the campfire roll
  *   guard:<pid>          a watch (Perception)   stealth:<i>:<pid>  one hero's party-stealth roll */
 export function callsFor (i, kind = "rolls") {
-	if (kind === "stealth") return i === "camp" || e.isRest(i) ? [] : e.players.map(p => `stealth:${i}:${p.id}`);
+	if (kind === "stealth") return i === "camp" || e.isRest(i) ? [] : stealthHeroes(i).map(p => `stealth:${i}:${p.id}`);
 	const isCamp = i === "camp";
 	/* The night is walked one watch at a time: watches already passed plus the current one. */
 	if (kind === "guards") {
@@ -261,7 +279,7 @@ export function callsFor (i, kind = "rolls") {
 	const out = [];
 	/* The fire first (it decides whether Cook can happen), then the camp jobs. */
 	if (isCamp && camp().fire.by) out.push("fire");
-	for (const p of e.players) e.slots(i, p.id).forEach((sl, k) => { if (sl && e.needsRoll(i, sl)) out.push(`slot:${i}:${p.id}:${k}`); });
+	for (const p of heroesAt(i)) e.slots(i, p.id).forEach((sl, k) => { if (sl && e.needsRoll(i, sl)) out.push(`slot:${i}:${p.id}:${k}`); });
 	return out;
 }
 const parseI = (s) => (s === "camp" ? "camp" : +s);
@@ -275,15 +293,33 @@ export const pendingOf = (i, kind) => liveCalls(i, kind).filter(m => !m.done);
 
 function rollBits (r) { return {total: r?.total ?? null, nat: r?.nat ?? null, mode: r?.mode ?? null, dice: r?.dice ?? null, d20: r?.d20 ?? null}; }
 
+function checkBits (key, check, roll) {
+	const done = roll?.total != null;
+	const showingResult = done && ui.editing !== key;
+	const bo = showingResult && roll.appliedBonus ? roll.appliedBonus : check.appliedBonus;
+	return {
+		...rollBits(roll),
+		done,
+		skill: SKILL_LABEL[bo.skill],
+		tool: bo.toolBonus > 0,
+		bonus: bo.total,
+		adv: bo.adv,
+		breakdown: bo,
+		manualOnly: check.blocked,
+		chance: showingResult ? null : check.p,
+		recorded: showingResult && !!roll.appliedBonus?.adv,
+	};
+}
+
 export function callModel (key) {
 	const [type, a, b, c] = key.split(":");
 	if (type === "slot") {
 		const i = parseI(a); const pid = b; const k = +c;
 		const sl = e.slots(i, pid)[k];
-		const p = e.player(pid);
+		const p = heroAt(i, pid);
 		if (!sl || !p || !e.needsRoll(i, sl)) return null;
 		const id = sl.activity; const def = e.actDef(i, id);
-		const d = e.dc(i, id, sl); const bo = e.bonus(i, pid, k); const adv = e.advantage(i, id); const o = e.outcome(i, pid, k);
+		const check = e.rollContext(i, pid, k); const d = check.difficulty; const o = e.outcome(i, pid, k);
 		const parts = e.participants(i, id);
 		const stakes = [];
 		if (def.rmOnCritSuccess && def.rmOnCritSuccess !== def.rmOnSuccess) stakes.push({key: "critSuccess", text: def.critSuccessPerPlayer ? "Per hero who crits" : "", delta: def.rmOnCritSuccess});
@@ -300,6 +336,10 @@ export function callModel (key) {
 			if (parts.length > 1) {
 				const rolled = parts.filter(x => x.slot.total != null).length;
 				if (rolled === parts.length) { delta = entry?.value ?? 0; deltaNote = "group result"; } else deltaNote = `group result once all ${parts.length} have rolled`;
+			} else if (id === "campfire") {
+				const fire = outcomeRows(i, id).find(row => row.key === o.key);
+				delta = fire.delta;
+				deltaNote = fire.why;
 			} else delta = d.tracking ? null : entry?.value ?? 0;
 			outcome = {key: o.key, word, sub, icon: O.icon, tone: O.tone, delta, deltaNote};
 		}
@@ -314,20 +354,14 @@ export function callModel (key) {
 			icon: ACT_ICON[id],
 			act: label,
 			actId: id,
-			skill: bo.skill ? SKILL_LABEL[bo.skill] : null,
-			tool: !!bo.hasToolProf,
+			...checkBits(key, check, sl),
 			dc: d.dc,
 			dcNotes: (d.notes || []).map(plain),
 			tracking: !!d.tracking,
 			impossible: !!d.impossible,
-			bonus: bo.total,
-			weatherBonus: e.weatherAt(i).checks?.[id]?.bonus,
-			adv,
-			stakes,
+			stakes: id === "campfire" ? outcomeRows(i, id) : stakes,
 			always: def.rmAlways || 0,
-			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => pname(x.pid)) : null,
-			...rollBits(sl),
-			done: sl.total != null,
+			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => heroAt(i, x.pid)?.short ?? pname(x.pid)) : null,
 			outcome,
 			natAllowed: !d.tracking,
 			multi: actionLabel(i, pid, k),
@@ -339,7 +373,7 @@ export function callModel (key) {
 	if (type === "fire") {
 		const c0 = camp(); const pid = c0.fire.by;
 		if (!pid) return null;
-		const p = pl(pid); const d = e.fireDc(); const bo = e.fireBonus(pid); const o = e.fireOutcome();
+		const p = pl(pid); const check = e.rollContext("camp", pid, "fire"); const d = check.difficulty; const o = e.fireOutcome();
 		const st = e.fireState();
 		const stakes = outcomeRows("camp", "fire");
 		const result = stakes.find(row => row.key === o?.key);
@@ -353,20 +387,15 @@ export function callModel (key) {
 			icon: "🔥",
 			act: "Build the campfire",
 			actId: "campfire",
-			skill: bo.skill ? SKILL_LABEL[bo.skill] : null,
-			tool: false,
+			...checkBits(key, check, c0.fire.roll),
 			dc: d.dc,
 			dcNotes: (d.notes || []).map(plain),
 			tracking: false,
-			impossible: false,
-			bonus: bo.total,
-			adv: {mode: null, adv: [], dis: []},
+			impossible: d.impossible,
 			stakes,
 			always: 0,
 			note: "Any lit fire adds +1 Risk (light and smoke) and makes Hide Camp harder (DC +2). A crit fail adds +2 instead and nobody can Cook.",
 			group: null,
-			...rollBits(c0.fire.roll),
-			done: c0.fire.roll?.total != null,
 			outcome,
 			natAllowed: true,
 			commit: (v, nat) => e.setFireTotal(v, nat),
@@ -423,12 +452,16 @@ export function callModel (key) {
 		};
 	}
 	if (type === "stealth") {
-		const i = parseI(a); const pid = b; const p = e.player(pid);
+		const i = parseI(a); const pid = b; const p = heroAt(i, pid);
 		if (!p || i === "camp") return null;
 		const seg = e.seg(i); const g = e.stealthGroup(i);
 		const total = seg.stealth.rolls[pid] ?? null;
+		const check = e.rollContext(i, pid, "stealth");
+		const d20 = seg.stealth.d20s?.[pid];
+		const {dice, appliedBonus} = seg.stealth.auto?.[pid] ?? {};
+		const roll = total == null ? null : {total, d20, dice, appliedBonus, mode: d20 == null ? "typed" : "auto"};
 		const pass = total != null ? total >= g.dc : null;
-		const outcome = total != null ? {key: pass ? "success" : "fail",
+		const outcome = total != null && g.dc != null ? {key: pass ? "success" : "fail",
 			word: pass ? "Pass" : "Fail",
 			sub: "Counts toward the party's group result",
 			icon: pass ? OUTCOME.success.icon : OUTCOME.fail.icon,
@@ -444,25 +477,16 @@ export function callModel (key) {
 			icon: "🤫",
 			act: "Party stealth",
 			actId: "stealth",
-			skill: SKILL_LABEL.stealth,
-			tool: false,
+			...checkBits(key, check, roll),
 			dc: g.dc,
-			dcNotes: e.weatherAt(i).dcMod ? [`Base DC adjusted by ${e.weatherAt(i).label}`] : [],
+			dcNotes: [seg.history ? "Recorded Stealth DC" : e.weatherAt(i).dcMod ? `Base DC adjusted by ${e.weatherAt(i).label}` : "The area's base DC"],
 			tracking: false,
-			impossible: !seg.stealth.on || !e.stealthAvailable(i),
-			bonus: e.stealthBonus(i, pid),
-			weatherBonus: e.weatherAt(i).checks?.stealth?.bonus,
-			adv: e.advantage(i, "stealth"),
+			impossible: !seg.stealth.on || check.difficulty.impossible,
 			stakes: outcomeRows(i, "stealth"),
 			stakesLead: "Group result:",
 			always: 0,
 			group: null,
-			total,
 			nat: null,
-			mode: total != null ? "typed" : null,
-			dice: null,
-			d20: null,
-			done: total != null,
 			outcome,
 			natAllowed: false,
 			commit: (v) => e.setStealthRoll(i, pid, v),
@@ -591,6 +615,7 @@ function nextStepInner (ignoreEnc) {
 	}
 	if (beat === "rolls" && pend.length) {
 		const m = (ui.spot && pend.find(x => x.key === ui.spot)) || pend[0];
+		if (m.manualOnly) return {kind: "roll", i: a, key: m.key, text: `${m.p.short} · ${m.act}`, hint: `${m.manualOnly}. Enter a final total or reassign the job.`, label: `Enter ${m.p.short}'s total`};
 		return {kind: "roll", i: a, key: m.key, text: `${m.p.short} · ${m.act}`, hint: `${pend.length} roll${pend.length > 1 ? "s" : ""} left — type the total or press Space to roll.`, label: ui.spot === m.key ? `Roll for ${m.p.short}` : `Open ${m.p.short}'s roll`};
 	}
 	if (isRest) return restDone;
@@ -601,6 +626,7 @@ function nextStepInner (ignoreEnc) {
 	if (beat === "stealth") {
 		if (!seg.stealth.on) return {kind: "skipStealth", i: a, text: "Will the party sneak?", hint: `Everyone rolls Stealth vs DC ${e.stealthGroup(a).dc}. It's optional.`, label: "Skip → Risk roll"};
 		const sp = pendingOf(a, "stealth");
+		if (sp[0]?.manualOnly) return {kind: "roll", i: a, key: sp[0].key, text: `${sp[0].p.short} · Stealth`, hint: `${sp[0].manualOnly}. Enter a final total or turn off party stealth.`, label: `Enter ${sp[0].p.short}'s total`};
 		if (sp.length) return {kind: "roll", i: a, key: sp[0].key, text: `${sp[0].p.short} · Stealth`, hint: `${sp.length} of ${e.players.length} still to roll.`, label: ui.spot === sp[0].key ? `Roll for ${sp[0].p.short}` : `Open ${sp[0].p.short}'s Stealth`};
 		return {kind: "toBeat", beat: "risk", i: a, text: "Party stealth is done", hint: "Its group result is in the Risk breakdown.", label: "On to the Risk roll"};
 	}
@@ -622,21 +648,24 @@ export function place (i, pid, k, act) {
 		if (block) { toast(`${block}.`); return; }
 		if (cur[k]?.activity === act) { ui.sel = null; schedule(); return; }
 		if (cur.some((sl, j) => j !== k && sl?.activity === act)) { toast(`${p.short} is already on ${actName(i, act)}.`); return; }
-		e.assign(i, pid, Math.min(k, cur.length), act);
+		const slot = Math.min(k, cur.length);
+		e.assign(i, pid, slot, act);
 		const nx = firstIdle(i);
 		ui.sel = nx && {...nx, auto: true}; // picked for the DM: clicking it keeps it selected
 		toast(`${p.short} → ${actName(i, act)}${ui.sel ? ` · next: ${pname(ui.sel.pid)}` : ""}`, {undo: true});
-		if (ui.sel) ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`;
+		ui.focusNext = ui.sel ? `tok-${ui.sel.pid}-${ui.sel.k}` : `tok-${pid}-${slot}`;
 	} else {
 		if (k >= cur.length) return;
 		e.assign(i, pid, k, null);
 		ui.sel = null;
+		ui.focusNext = `tok-${pid}-${e.slots(i, pid).length}`;
 		toast(`${p.short} back to Idle`, {undo: true});
 	}
 }
 export function toggleSel (t) {
 	const same = ui.sel && ui.sel.pid === t.pid && ui.sel.k === t.k;
 	ui.sel = same && !ui.sel.auto ? null : {pid: t.pid, k: t.k};
+	ui.focusNext = `tok-${t.pid}-${t.k}`;
 	schedule();
 }
 
@@ -651,10 +680,11 @@ export function grantActionA (i, pid, delta) {
 	if (delta > 0) {
 		const k = e.slots(i, pid).length;
 		ui.sel = k < e.jobCapacity(i, pid) ? {pid, k, auto: true} : ui.sel;
-		if (ui.sel?.pid === pid) ui.focusNext = `tok-${pid}-${k}`;
+		if (e.stepExtra(i, pid) === MAX_EXTRA) ui.focusNext = `xa-minus-${pid}`;
 		toast(`${pname(pid)} gets an extra action · ${where} — pick a job`, {undo: true});
 	} else {
 		if (ui.sel?.pid === pid && ui.sel.k >= e.jobCapacity(i, pid)) ui.sel = null;
+		if (!e.stepExtra(i, pid)) ui.focusNext = `xa-plus-${pid}`;
 		toast(`${pname(pid)}: extra action removed · ${where}${lost ? " — last job dropped" : ""}`, {undo: true});
 	}
 	schedule();
@@ -675,7 +705,8 @@ export function carrySource (i) {
 	return null;
 }
 export function carry () {
-	const i = editable(boardIdx()) ? boardIdx() : e.activeIndex();
+	const i = boardIdx();
+	if (!editable(i)) return;
 	if (i === "camp") { toast("Camp has its own jobs — nothing to copy."); return; }
 	const src = carrySource(i);
 	if (src == null) { toast(`Nothing earlier today to copy into ${segName(i)}.`); return; }
@@ -716,6 +747,7 @@ export function setCookNoFireA (on, reason, i = "camp") {
 /* ---- dawn & rest stops ---- */
 export function startDayA () {
 	if (!e.isDawn) return;
+	ui.firstVisit = false;
 	e.startDay();
 	resetUi();
 	toast(`${segName(e.activeIndex())} — Day ${e.s.day} is underway`, {undo: true});
@@ -810,8 +842,9 @@ export function commitCall (key, raw) {
 export function autoCall (key) {
 	const m = callModel(key);
 	if (!m || m.impossible) return;
+	if (m.manualOnly) { ui.focusNext = "spot-input"; toast(`${m.manualOnly}. Enter the final total instead.`); return; }
 	ui.nat = null; ui.natFor = null; ui.err = null;
-	m.auto();
+	if (m.auto() === null) return;
 	afterCommit(key);
 }
 function afterCommit (key) {
@@ -862,7 +895,10 @@ export function rollAllKind (i) {
 export function rollAllHere (i) {
 	if (!editable(i)) return;
 	const kind = rollAllKind(i);
-	const pend = pendingOf(i, kind);
+	const pending = pendingOf(i, kind);
+	const pend = pending.filter(m => !m.manualOnly);
+	const manual = pending.find(m => m.manualOnly);
+	if (!pend.length && manual) { openSpot(manual.key); return; }
 	if (!pend.length && !(kind === "guards" && guardsPending())) { toast("Nothing left to roll here."); return; }
 	batch(kind === "guards" ? "Roll the rest of the night" : `Roll all remaining (${pend.length})`, () => {
 		if (kind === "stealth") { for (const m of pend) e.rollStealthFor(i, m.pid); return; }
@@ -875,6 +911,7 @@ export function rollAllHere (i) {
 	clearFlash(); ui.spot = null; ui.editing = null;
 	if (kind === "stealth") ui.stealthAsked.add(segKey(i));
 	toast(`Rolled ${n} check${n === 1 ? "" : "s"} — the results are on the board`, {undo: true});
+	if (manual) { openSpot(manual.key); return; }
 	if (kind === "guards") { setBeat(i, guardsPending() ? "guards" : "dayend"); ui.focusNext = "next-btn"; toast("The rest of the night is rolled", {undo: true}); } else if (e.isRest(i)) { setBeat(i, "carry"); ui.focusNext = "next-btn"; } else if (!e.seg(i).risk) {
 		const after = kind === "stealth" ? "risk" : beatAfterRolls(i);
 		setBeat(i, after);
@@ -937,7 +974,7 @@ export function nextWatchA () {
 	schedule();
 }
 export function resolveEnc (i) {
-	e.resolveEncounter(i);
+	if (!editable(i) || !e.resolveEncounter(i)) return;
 	toast("Encounter resolved — Risk reset to 0", {undo: true});
 	ui.focusNext = "next-btn";
 }
@@ -971,6 +1008,7 @@ export function doUndo () {
 }
 export function advanceSeg () {
 	const a = e.activeIndex(); const name = segName(a); const rest = e.isRest(a);
+	ui.itineraryOpen = false;
 	clearFlash(); ui.spot = null; ui.sel = null;
 	e.advance();
 	toast(rest ? `${name} over — its Risk carries into ${segName(e.activeIndex())}` : `${name} finished — its pace and weather are frozen`, {undo: true});
@@ -986,6 +1024,7 @@ export function startNewDay () {
 export function resetUi () {
 	clearFlash();
 	Object.assign(ui, {view: null,
+		itineraryOpen: false,
 		sel: null,
 		pop: null,
 		spot: null,
@@ -999,11 +1038,13 @@ export function resetUi () {
 		animPrev: {},
 		editing: null,
 		dayendBoard: false,
+		partyError: null,
 		importReport: null});
 	ui.why.clear();
 }
 
 export function doNext (step = null) {
+	if (ui.view != null) { showStep(e.activeIndex()); return; }
 	const ns = step?.kind ? step : nextStep();
 	const a = ns.i;
 	ui.view = null;
@@ -1012,14 +1053,14 @@ export function doNext (step = null) {
 		case "assign": {
 			setBeat(a, "plan");
 			if (a === "camp" && e.fireState().undecided) { ui.sel = null; ui.focusNext = "fire-pick"; break; }
-			ui.sel = firstIdle(a);
-			if (ui.sel) ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`;
-			else ui.focusNext = a === "camp" ? "fire-pick" : "next-btn";
+			const idle = firstIdle(a);
+			ui.sel = idle && {...idle, auto: true};
+			ui.focusNext = idle ? `tok-${idle.pid}-${idle.k}` : a === "camp" ? "fire-pick" : "next-btn";
 			break;
 		}
 		case "startRolls": { const f = pendingOf(a, "rolls")[0]; if (f) openSpot(f.key); break; }
 		case "roll": if (ui.spot === ns.key && !ui.flash) autoCall(ns.key); else if (ui.flash) advanceSpot(ui.flash.key); else openSpot(ns.key); break;
-		case "toBeat": setBeat(a, ns.beat); ui.focusNext = ns.beat === "stealth" ? "stealth-yes" : ns.beat === "risk" ? "risk-roll" : ns.beat === "dayend" ? "start-day" : "next-btn"; break;
+		case "toBeat": setBeat(a, ns.beat); ui.focusNext = ns.beat === "stealth" ? "stealth-yes" : ns.beat === "risk" ? e.needsWaterDecision() ? "heat-water" : "risk-roll" : ns.beat === "dayend" ? "start-day" : "next-btn"; break;
 		case "skipStealth": skipStealth(a); break;
 		case "risk": doRiskRoll(); break;
 		case "water": ui.focusNext = "heat-water"; break;
@@ -1033,6 +1074,7 @@ export function doNext (step = null) {
 
 export function showStep (i) {
 	ui.view = i === e.activeIndex() ? null : i;
+	if (ui.itineraryOpen) { ui.itineraryOpen = false; ui.focusNext = ui.view == null ? "next-btn" : "reopen"; }
 	ui.sel = null;
 	if (ui.spot && callSeg(ui.spot) !== i) { clearFlash(); ui.spot = null; }
 	schedule();
@@ -1089,7 +1131,7 @@ export function openDrawer (type, returnFk = null) {
 	ui.drawer = type; ui.pop = null;
 	ui.drawerReturn = returnFk || document.activeElement?.closest?.("[data-fk]")?.dataset.fk || null;
 	ui.focusNext = "drawer-close";
-	if (type === "help") try { localStorage.setItem(HELP_SEEN_KEY, "1"); } catch { /* private mode: show it again next time */ }
+	if (type === "help") ui.firstVisit = false;
 	schedule();
 }
 export function closeDrawer () { if (!ui.drawer) return; ui.drawer = null; ui.mdFallback = false; ui.focusNext = ui.drawerReturn; schedule(); }

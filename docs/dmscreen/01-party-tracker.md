@@ -34,6 +34,7 @@ partytracker.html ── PartyTrackerStore (debounced publish) ──► localSt
 - **Summary line.** For example "4 characters · HP 87/120 · 1 down" (party HP current/max, and the down count when any).
 - **One row per character:**
   - name and class line;
+  - **Estimated** when the Character Sheet couldn't calculate the import. Retry on the [Party Tracker page](../partytracker/04-drawer-import-settings.md#retry-an-estimate), not in this read-only panel;
   - HP `current/max`, with `+temp`;
   - AC;
   - an exhaustion marker;

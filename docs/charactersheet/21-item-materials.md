@@ -4,8 +4,10 @@ Covers the **Thelemar item-materials** system: 72 `itemMaterial` entities in
 `homebrew/TravelersGuidetoThelemar.json` (source `TGTT`) and the sheet-side engine in
 `js/charactersheet/charactersheet-materials.js` that projects them onto items.
 
-The same 72 entities are lifted into `data/crafting.json` and browsed on `crafting.html`
-as the fourth entity type (`MTL`) — see [`../crafting/05-item-materials.md`](../crafting/05-item-materials.md).
+The [sheet startup projection](16-crafting.md#lazy-loading) supplies these 72 materials and
+18 resonances even without an installed brew. Installed copies are deduplicated by
+case-insensitive `name|source`, with the generated record first. The same materials are
+browsable on `crafting.html` as [item materials (`MTL`)](../crafting/05-item-materials.md).
 
 ## The idea
 
@@ -400,7 +402,7 @@ two consumers by different routes:
 
 | Consumer | Route | Handle |
 |---|---|---|
-| Character sheet | Brew merge in `charactersheet.js` | `charSheet.getDraconicResonances()`, `state.getDraconicResonanceCatalog()`, `globalThis.__csResonanceCatalog` |
+| Character sheet | `data/generated/gendata-item-materials.json`, then brew merge | `charSheet.getDraconicResonances()`, `state.getDraconicResonanceCatalog()`, `globalThis.__csResonanceCatalog` |
 | `crafting.html` | Lifted into `data/crafting.json` by `extractDraconicResonances` | `globalThis.__craftingDraconicResonances` |
 
 The crafting page **does not** list them; `_RenderItemMaterialImpl` prints the whole 18-row
@@ -1505,7 +1507,7 @@ with opposite fixes:
 
 | Signal | Cause | Fix |
 |---|---|---|
-| `poolSize: 0` | The catalog was never loaded — brew missing, or a test that forgot `setItemMaterialCatalog` | Load it. *Every* material on the character is dead, not just this one |
+| `poolSize: 0` | The startup projection failed and no brew supplied materials, or a test forgot `setItemMaterialCatalog` | Check the projection request or load the catalog in the test. *Every* material is affected |
 | `poolSize: n` | This one reference is bad — renamed or mis-sourced material | Fix the reference |
 
 Read the record with `CharacterSheetMaterials.getUnresolvedReferences()`. `setItemMaterialCatalog`

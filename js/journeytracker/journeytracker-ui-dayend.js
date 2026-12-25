@@ -3,6 +3,7 @@ import {h} from "./journeytracker-ui-dom.js";
 import {R, OUTCOME} from "./journeytracker-engine.js";
 import {e, ui, schedule, fmt, condText, setBeat, startNewDay, wx, pl, resolveEnc, editable} from "./journeytracker-ui-core.js";
 import {riskChip} from "./journeytracker-ui-board.js";
+import {openCorrection} from "./journeytracker-ui-correction.js";
 
 /* An Intense roll never blocks the day; anything not marked resolved is listed here so it isn't forgotten. */
 function unresolvedBlock (list) {
@@ -12,7 +13,8 @@ function unresolvedBlock (list) {
 		h("ul", {class: "sheet__list"}, list.map(u => h("li", {},
 			h("span", {class: "sheet__name"}, u.where),
 			h("span", {class: "muted"}, [`Intense ${u.total}`, u.watchLabel ? `watch ${u.watch + 1} (${u.watchLabel})` : null, u.pid ? `${pl(u.pid).short} on watch` : null].filter(Boolean).join(" · ")),
-			editable(u.index) ? h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, onclick: () => resolveEnc(u.index)}, "Mark resolved") : h("span", {class: "chip tone-warning"}, "flagged")))),
+			editable(u.index) ? h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, onclick: () => resolveEnc(u.index)}, "Mark resolved")
+				: h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, "aria-haspopup": "dialog", onclick: () => openCorrection(u.index)}, "Reopen to resolve")))),
 		h("p", {class: "muted"}, "You can still start the next day — the timeline keeps the flag."));
 }
 
@@ -55,14 +57,14 @@ export function renderDayEnd () {
 				h("ul", {class: "sheet__list"},
 					sum.segments.map(sg => sg.dropped ? h("li", {class: "is-dropped"}, h("span", {class: "sheet__name"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "Lost to rest stops"), h("span"))
 						: sg.kind === "rest" ? h("li", {}, h("span", {class: "sheet__name"}, "⛺ Rest stop"), h("span", {class: "muted"}, "camp-style jobs"), h("span", {class: "muted"}, "Risk carried on"))
-							: h("li", {}, h("span", {class: "sheet__name"}, sg.name), h("span", {class: "muted"}, condText(sg.cond)), sg.risk ? riskChip(sg.risk) : h("span", {class: "muted"}, "No Risk roll"))),
+							: h("li", {}, h("span", {class: "sheet__name"}, sg.name), h("span", {class: "muted"}, condText(sg.cond, sg.history)), sg.risk ? riskChip(sg.risk) : h("span", {class: "muted"}, "No Risk roll"))),
 					h("li", {}, h("span", {class: "sheet__name"}, "Camp"), h("span", {class: "muted"}, sum.fire), sum.camp ? riskChip(sum.camp) : h("span", {class: "muted"}, "No Risk roll"))),
 				ev ? h("p", {class: "sheet__ev"}, h("span", {"aria-hidden": "true"}, "⚡ "), `Night: watch ${ev.rolledShift} of ${ev.die}. ${ev.text}`) : null,
 				h("p", {class: "sheet__facts"},
 					h("span", {}, "Encounters: ", h("strong", {class: "num"}, sum.encounters)),
 					h("span", {}, "Risk at day's end: ", h("strong", {class: "num"}, fmt(sum.rmEnd)), " → resets to 0"))),
 			h("div", {class: "sheet__block"},
-				h("h3", {class: "sheet__bh"}, "Supplies"),
+				h("h3", {class: "sheet__bh"}, "Expedition stock"),
 				sum.waterDrank === false ? h("p", {class: "muted"}, "The party did not drink water; none was deducted.") : null,
 				h("ul", {class: "sheet__list"}, sum.supplies.map(it => h("li", {},
 					h("span", {class: "sheet__name"}, it.name),

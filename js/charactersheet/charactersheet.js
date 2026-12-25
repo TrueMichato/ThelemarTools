@@ -45,7 +45,7 @@ import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 
-const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
+const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, CollectionUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
 
 /**
  * Character Sheet - Main Controller
@@ -107,6 +107,7 @@ class CharacterSheetPage {
 		this._characterLoadGeneration = 0;
 		this._savedCharacters = [];
 		this._draftCharacter = null;
+		this._elFirstRun = null;
 		this._isLevelUpBannerDismissed = false;
 		/** @type {?*} Lazily created on first spawn — see `get spawner`. */
 		this._spawner = null;
@@ -139,15 +140,11 @@ class CharacterSheetPage {
 		this._psionicsData = [];
 		this._combatMethodsData = [];
 		this._itemUpgradesData = [];
-		// `data/crafting.json` is ~2.5 MB, so it is fetched on first use rather than at load.
-		// See `pGetCraftingCatalog()`.
+		// Keep the generated projection separate from brew additions for the first-use comparison.
+		this._siteItemMaterials = null;
 		this._pCraftingCatalog = null;
 		this._craftingMaterialsBrewData = [];
-		// Homebrew-only brew catalogs (no site data file). `_pLoadData` also resets
-		// these before `_mergeBrewData` runs, but initialize them here too so the
-		// spreads in `_mergeBrewData` can never hit an undefined value (guards
-		// against `X is not iterable` if the merge is ever reached before the
-		// `_pLoadData` reset block).
+		// Initialize before any prerelease or brew merges.
 		this._itemMaterialsData = [];
 		this._brewMonstersData = [];
 		this._draconicResonancesData = [];
@@ -283,7 +280,8 @@ class CharacterSheetPage {
 		if (charId) {
 			await this._pLoadCharacter(charId);
 		}
-		if (!this._currentCharacterId) this._createNewCharacter();
+		const isStartupDraft = !this._currentCharacterId;
+		if (isStartupDraft) this._createNewCharacter();
 
 		await this._pHandleSpawnUrl(urlParams);
 
@@ -292,6 +290,7 @@ class CharacterSheetPage {
 		// back to Overview instead of revealing a hidden pane.
 		this._updateTabVisibility();
 		this._restoreActiveTab();
+		if (isStartupDraft && !urlParams.get("spawn") && !urlParams.get("spawnJson")) this._initFirstRun();
 
 		// Apply background theme (will use default if no character loaded)
 		this._applyBackgroundTheme(this._state.getBackgroundTheme());
@@ -367,7 +366,12 @@ class CharacterSheetPage {
 			DataUtil.loadJSON("data/languages.json"),
 			DataUtil.combatmethod.loadJSON().catch(() => ({combatMethod: []})),
 			DataUtil.itemUpgrade.loadJSON().catch(() => ({itemUpgrade: []})),
-			DataUtil.itemMaterial.loadJSON().catch(() => ({itemMaterial: []})),
+			this._pLoadCraftingData({isMaterialsOnly: true}).catch(err => {
+				// eslint-disable-next-line no-console
+				console.warn("[CharSheet] Failed to load item materials and resonances:", err);
+				JqueryUtil.doToast({type: "warning", isAutoHide: false, content: "Could not load the item materials and resonances file. Equipment effects may be missing. Reload to retry."});
+				return null;
+			}),
 			// Load homebrew/prerelease data (for non-item entities)
 			PrereleaseUtil.pGetBrewProcessed(),
 			BrewUtil2.pGetBrewProcessed(),
@@ -397,10 +401,11 @@ class CharacterSheetPage {
 		this._combatMethodsData = (combatMethods.combatMethod || []).map(m => ({...m, _entityType: "combatMethod"}));
 		this._state.setCombatMethodCatalog(this._combatMethodsData);
 		this._itemUpgradesData = (itemUpgrades.itemUpgrade || []).map(u => ({...u, _entityType: "itemUpgrade"}));
-		this._itemMaterialsData = (itemMaterials.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
+		this._siteItemMaterials = itemMaterials;
+		this._itemMaterialsData = (itemMaterials?.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
 		// Feature-granted companion stat blocks are homebrew-only too.
 		this._brewMonstersData = [];
-		this._draconicResonancesData = (itemMaterials.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
+		this._draconicResonancesData = (itemMaterials?.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
 		// Divine Favor gods are homebrew-only (no site data file); the catalog starts
 		// empty and is populated from brew in _mergeBrewData.
 		this._divineFavorData = [];
@@ -1319,6 +1324,8 @@ class CharacterSheetPage {
 
 		if (!link || !target || !tabContent || link.parentElement?.classList.contains("ve-hidden")) return false;
 
+		this._dismissFirstRun({isEditing: true});
+
 		// Update tab nav
 		for (const li of tabs.querySelectorAll("li")) li.classList.remove("ve-active");
 		link.parentElement.classList.add("ve-active");
@@ -1691,6 +1698,60 @@ class CharacterSheetPage {
 	}
 
 	// #region Character Management
+	_initFirstRun () {
+		// Only the normalized startup draft is eligible. Never re-open over an
+		// intentional blank sheet or Builder step, even if it still matches defaults.
+		if (!this._isPristineCharacterDraft()) return;
+		const el = document.getElementById("charsheet-first-run");
+		if (!el) return;
+		this._elFirstRun = el;
+		this._updateFirstRunResume();
+		el.hidden = false;
+		document.body.classList.add("charsheet-mobile__is-empty");
+		document.querySelector(".charsheet-page .tab-content")?.addEventListener("input", () => this._dismissFirstRun({isEditing: true}), {once: true});
+		el.addEventListener("click", async e => {
+			const button = (/** @type {Element} */ (e.target)).closest("button");
+			if (!button || !this._elFirstRun) return;
+			switch (button.dataset.mobileFirstRunAction) {
+				case "create": await this._onNewCharacter(); break;
+				case "import": document.getElementById("charsheet-btn-import")?.click(); break;
+				case "blank":
+					this.switchToTab(CharacterSheetPage._DEFAULT_TAB_ID);
+					document.getElementById("charsheet-ipt-name")?.focus();
+					break;
+				case "resume": {
+					const id = button.value;
+					await this._onCharacterSelect(id);
+					if (this._currentCharacterId === id) this._selCharacter.focus();
+					break;
+				}
+			}
+		});
+	}
+
+	_updateFirstRunResume () {
+		if (!this._elFirstRun) return;
+		let latest;
+		for (const row of this._savedCharacters) {
+			if (!row.id) continue;
+			if (!latest || (Number(row._savedAt) || 0) > (Number(latest._savedAt) || 0)) latest = row;
+		}
+		const resume = this._elFirstRun.querySelector("[data-mobile-first-run-action=\"resume\"]");
+		resume.hidden = !latest;
+		this._elFirstRun.querySelector("#charsheet-resume-source").hidden = !latest;
+		resume.value = latest?.id || "";
+		resume.textContent = latest ? `Resume ${latest.name || "Unnamed Character"}` : "";
+	}
+
+	_dismissFirstRun ({isEditing = false} = {}) {
+		if (!this._elFirstRun) return;
+		// A late Resume must not replace a draft the player started in the meantime.
+		if (isEditing) this._beginCharacterNavigation();
+		this._elFirstRun.hidden = true;
+		this._elFirstRun = null;
+		document.body.classList.remove("charsheet-mobile__is-empty");
+	}
+
 	async _pWithCharacterStorageLock (fn) {
 		if (globalThis.navigator?.locks?.request) {
 			return globalThis.navigator.locks.request(CharacterSheetPage._CHARACTER_STORAGE_LOCK, fn);
@@ -1727,11 +1788,12 @@ class CharacterSheetPage {
 
 	_updateCharacterDropdown (characters) {
 		if (characters) this._savedCharacters = characters;
+		this._updateFirstRunResume();
 		characters = this._savedCharacters || [];
 		if (!this._selCharacter) return;
 
 		this._selCharacter.innerHTML = "";
-		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">➕ Create New Character</option>`);
+		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">New draft</option>`);
 
 		if (characters.length) {
 			this._selCharacter.insertAdjacentHTML("beforeend", `<option disabled>────── Saved Characters ──────</option>`);
@@ -1779,8 +1841,7 @@ class CharacterSheetPage {
 		window.history.replaceState({}, "", url);
 	}
 
-	async _onCharacterSelect () {
-		const charId = this._selCharacter.value;
+	async _onCharacterSelect (charId = this._selCharacter.value) {
 		const loadGeneration = this._beginCharacterNavigation();
 
 		if (!await this._pSaveBeforeLeavingCharacter()) {
@@ -1808,6 +1869,80 @@ class CharacterSheetPage {
 		}
 	}
 
+	getMissingClassRules (snapshot) {
+		const data = snapshot?.version && snapshot.data ? snapshot.data : snapshot;
+		if (!Array.isArray(data?.classes) || !data.classes.length) return [];
+
+		const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+		const qualified = ref => norm(ref?.source)
+			&& !ref.isCustom && !ref._isCustom && !ref.isManual && !["custom", "manual", "paper"].includes(norm(ref.source));
+		const matches = (ref, entry) => norm(entry?.source) === norm(ref.source)
+			&& ((norm(ref.name) && norm(ref.name) === norm(entry.name))
+				|| (norm(ref.shortName) && norm(ref.shortName) === norm(entry.shortName)));
+
+		// Failed URLs don't identify a source. Corroborate lean references with a declared
+		// book ID or the character's own build records, never an unrelated load failure.
+		let declaredSources;
+		const hasEvidence = (cls, sub = null) => {
+			if (Array.isArray(data.levelHistory) && data.levelHistory.some(row =>
+				matches(cls, row?.class) && (!sub || matches(sub, row.choices?.subclass)))) return true;
+			if (Array.isArray(data.features) && data.features.some(feature =>
+				matches(cls, {name: feature?.className, source: feature?.classSource})
+				&& (!sub || matches(sub, {name: feature.subclassName, shortName: feature.subclassShortName, source: feature.subclassSource})))) return true;
+			declaredSources ??= new Set([BrewUtil2, PrereleaseUtil].flatMap(util =>
+				(util?.getLocalBrewLoadStatus?.()?.loaded || []).flatMap(book => book.sources.map(norm))));
+			return declaredSources.has(norm((sub || cls).source));
+		};
+
+		const missing = [];
+		for (const cls of data.classes) {
+			if (!qualified(cls) || !norm(cls.name)) continue;
+			const parent = this._classes?.find(it => matches(cls, it));
+			if (!parent || (parent._copy && !parent.classFeatures)) {
+				if (parent || hasEvidence(cls)) missing.push(`${cls.name} (${cls.source})`);
+				continue;
+			}
+			const sub = cls.subclass;
+			if (!qualified(sub) || !norm(sub.name || sub.shortName)) continue;
+			// Use the same compatibility pool as reconciliation, not a global name-only match.
+			const child = parent.subclasses?.find(it => matches(sub, it));
+			if (child ? child._copy && !child.subclassFeatures : hasEvidence(cls, sub)) {
+				missing.push(`${cls.name}: ${sub.name || sub.shortName} (${sub.source})`);
+			}
+		}
+		return missing;
+	}
+
+	async pShowMissingClassRules (snapshot, missing, {charId = null} = {}) {
+		const {eleModalInner} = await CharacterSheetModal.pGetShow({title: "Class rules unavailable", isMinHeight0: true});
+		const name = snapshot.name || "Unnamed Character";
+		eleModalInner.append(
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `Couldn't ${charId ? "open" : "import"} “${name}”. Your original data is unchanged.`}),
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `The sheet can't calculate features, spell grants or resource limits for ${missing.join("; ")}.`}),
+			e_({tag: "p", txt: `Restore the listed books, save any other edits, then reload and ${charId ? "choose this character again" : "retry the import"}.`}),
+		);
+		const actions = e_({tag: "div", clazz: "ve-flex-v-center ve-flex-wrap ve-flex-h-right", style: "gap: 6px;"});
+		// A mirror-only rescue has no roster entry to select after startup clears the URL.
+		if (charId) {
+			actions.append(e_({
+				tag: "a",
+				clazz: "ve-btn ve-btn-default ve-flex-v-center",
+				style: "min-height: 44px;",
+				txt: "Retry in new tab",
+				attrs: {href: `?id=${encodeURIComponent(charId)}`, target: "_blank", rel: "noopener"},
+			}));
+		}
+		actions.append(e_({
+			tag: "button",
+			clazz: "ve-btn ve-btn-primary",
+			style: "min-height: 44px;",
+			txt: "Download original JSON",
+			click: () => DataUtil.userDownload(`${String(name).replace(/[^a-zA-Z0-9]/g, "_")}-backup`, snapshot, {isSkipAdditionalMetadata: true}),
+		}));
+		eleModalInner.append(actions);
+		CharacterSheetModal.focusFirst(eleModalInner);
+	}
+
 	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, attempt = 0}) {
 		const {characters, canonical, mirror} = await this._pWithCharacterStorageLock(async () => {
 			const characters = await this._pReadCharacterRoster();
@@ -1823,6 +1958,13 @@ class CharacterSheetPage {
 		const {chosen: character, mirrorWon} = this._reconcilePersistedCharacter(canonical, mirror);
 
 		if (character) {
+			// Even the isolated transfer State runs migrations and re-applies effects.
+			const missing = this.getMissingClassRules(character);
+			if (missing.length) {
+				this._updateCharacterDropdown(characters);
+				await this.pShowMissingClassRules(character, missing, {charId});
+				return false;
+			}
 			const loadState = this._getIsolatedCharacterTransferState({snapshot: character});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
 				characterId: charId,
@@ -1842,6 +1984,7 @@ class CharacterSheetPage {
 				this._isLevelUpBannerDismissed = false;
 				this._state.loadFromJson(loadState.toJson());
 				this._updateCharacterDropdown(latest.some(c => c.id === charId) ? latest : [...latest, character]);
+				this._updateSaveIndicator(mirrorWon ? "saving" : "saved");
 				return true;
 			});
 			if (activated === "retry") {
@@ -1948,6 +2091,7 @@ class CharacterSheetPage {
 		this._builder?._goToStep(0);
 		this._renderCharacter();
 		this._draftCharacter = {id: this._currentCharacterId, signature: JSON.stringify(this._state.toJson())};
+		this._updateSaveIndicator("draft");
 		this._updateCharacterDropdown();
 		this._setCharacterUrl(null);
 	}
@@ -2051,6 +2195,7 @@ class CharacterSheetPage {
 
 		// Switch to builder tab
 		this.switchToTab("#charsheet-tab-builder");
+		document.getElementById("builder-name-step")?.focus();
 	}
 
 	/**
@@ -2239,11 +2384,17 @@ class CharacterSheetPage {
 	 * @param {CharacterSheetState} state - The state object to add as a new character
 	 */
 	async addCharacter (state) {
+		const snapshot = state.toJson();
+		const missing = this.getMissingClassRules(snapshot);
+		if (missing.length) {
+			await this.pShowMissingClassRules(snapshot, missing);
+			return false;
+		}
 		const loadGeneration = this._beginCharacterNavigation();
 		if (!await this._pSaveBeforeLeavingCharacter()) return false;
 		if (this._characterLoadGeneration !== loadGeneration) return false;
 		const newId = CryptUtil.uid();
-		const charData = this._stampCharacterSnapshot({...state.toJson(), id: newId});
+		const charData = this._stampCharacterSnapshot({...snapshot, id: newId});
 		this._writeActiveCharacterMirror(charData);
 		try {
 			await this._pWithCharacterStorageLock(async () => {
@@ -2268,6 +2419,7 @@ class CharacterSheetPage {
 		this._state.loadFromJson(charData);
 		this._reconcileClassFeatures();
 		this._renderCharacter();
+		this._updateSaveIndicator("saved");
 		this._selCharacter.value = newId;
 		this._setCharacterUrl(newId);
 		return true;
@@ -4571,8 +4723,10 @@ class CharacterSheetPage {
 
 	_mirrorCurrentCharacterOnUnload () {
 		if (!this._currentCharacterId || this._isPristineCharacterDraft()) return;
+		const snapshot = this._state.toJson();
+		if (this.getMissingClassRules(snapshot).length) return;
 		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
-			...this._state.toJson(),
+			...snapshot,
 			id: this._currentCharacterId,
 		}));
 	}
@@ -4651,6 +4805,17 @@ class CharacterSheetPage {
 		return {chosen: mirrorWon ? mirror : canonical, mirrorWon};
 	}
 
+	_canPersistCharacter (snapshot) {
+		const missing = this.getMissingClassRules(snapshot);
+		if (!missing.length) return true;
+		this._updateSaveIndicator("error");
+		JqueryUtil.doToast({
+			type: "danger",
+			content: e_({tag: "span", txt: `Not saved. Feature and spell calculations are unavailable for ${missing.join("; ")}. Export your edits, restore the books and reload.`}),
+		});
+		return false;
+	}
+
 	async _saveCurrentCharacter ({
 		isReturnStatus = false,
 		expectedCharacterId = null,
@@ -4663,10 +4828,11 @@ class CharacterSheetPage {
 			return isReturnStatus ? false : undefined;
 		}
 
-		// Show saving indicator
+		const snapshot = this._state.toJson();
+		if (!this._canPersistCharacter(snapshot)) return isReturnStatus ? false : undefined;
 		this._updateSaveIndicator("saving");
 
-		const charData = this._stampCharacterSnapshot({...this._state.toJson(), id: characterId});
+		const charData = this._stampCharacterSnapshot({...snapshot, id: characterId});
 		// Calling the writer is intentional, even when the payload still equals defaults.
 		this._draftCharacter = null;
 
@@ -4897,6 +5063,7 @@ class CharacterSheetPage {
 			if (!this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
 
 			const baseSnapshot = this._state.toJson();
+			if (!this._canPersistCharacter(baseSnapshot)) return;
 			const baseSignature = JSON.stringify(baseSnapshot);
 			const transferState = this._getIsolatedCharacterTransferState({snapshot: baseSnapshot});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
@@ -4949,30 +5116,20 @@ class CharacterSheetPage {
 
 	/**
 	 * Update the save indicator UI
-	 * @param {"saving"|"saved"|"error"} status
+	 * @param {"draft"|"saving"|"saved"|"error"} status
 	 */
 	_updateSaveIndicator (status) {
+		this._dismissFirstRun();
 		const indicator = document.getElementById("charsheet-save-indicator");
 		if (!indicator) return;
 
-		indicator.classList.remove("charsheet__save-indicator--saving", "charsheet__save-indicator--error");
-
-		switch (status) {
-			case "saving":
-				indicator.classList.add("charsheet__save-indicator--saving");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "⟳";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saving...";
-				break;
-			case "saved":
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✓";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saved";
-				break;
-			case "error":
-				indicator.classList.add("charsheet__save-indicator--error");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✗";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Error";
-				break;
-		}
+		const label = {draft: "Not saved yet", saving: "Saving...", saved: "Saved in this browser", error: "Save failed"}[status];
+		indicator.classList.toggle("charsheet__save-indicator--draft", status === "draft");
+		indicator.classList.toggle("charsheet__save-indicator--saving", status === "saving");
+		indicator.classList.toggle("charsheet__save-indicator--error", status === "error");
+		indicator.title = label;
+		indicator.setAttribute("aria-label", label);
+		indicator.textContent = status === "saved" ? "✓" : status === "saving" ? "⟳" : label;
 	}
 
 	async _onImportCharacter () {
@@ -4992,6 +5149,8 @@ class CharacterSheetPage {
 			return;
 		}
 
+		const missing = this.getMissingClassRules(json);
+		if (missing.length) return this.pShowMissingClassRules(json, missing);
 		const importedState = this._getIsolatedCharacterTransferState({snapshot: json});
 		if (await this.addCharacter(importedState)) {
 			JqueryUtil.doToast({type: "success", content: `Imported character: ${json.name || "Unnamed"}`});
@@ -5013,6 +5172,8 @@ class CharacterSheetPage {
 
 	// #region Rendering
 	_renderCharacter () {
+		if (this._elFirstRun && !this._isPristineCharacterDraft()) this._dismissFirstRun();
+
 		// Refresh item-derived state (senses, defenses, AC, ability overrides, speed) BEFORE
 		// painting dependent sections, so equipped/attuned item effects are not a render behind.
 		if (this._inventory?.syncItemDerivedState) this._inventory.syncItemDerivedState();
@@ -24182,12 +24343,27 @@ class CharacterSheetPage {
 	getDraconicResonances () { return this._draconicResonancesData; }
 	getMaterialsModule () { return this._materials; }
 
+	async _pLoadCraftingData ({isMaterialsOnly = false} = {}) {
+		const path = isMaterialsOnly ? "data/generated/gendata-item-materials.json" : "data/crafting.json";
+		const url = `${Renderer.get().baseUrl}${path}`;
+		// Keep loadJSON's entity metadata, but let the sheet report failures without a deferred global throw.
+		const data = await DataUtil.loadRawJSON(url, {isSilent: true});
+		const shared = ["itemMaterial", "draconicResonance"];
+		for (const prop of isMaterialsOnly ? shared : [...shared, "craftingMaterial", "craftingRecipe", "craftingRule"]) {
+			const entries = data?.[prop];
+			if (!Array.isArray(entries) || !entries.length || entries.some(it => !it?.name || !it.source)) throw new Error(`Missing or invalid ${prop} in ${path}`);
+		}
+		await DataUtil.pDoMetaMerge(url, data);
+		if (!isMaterialsOnly && this._siteItemMaterials && shared.some(prop => !CollectionUtil.deepEquals(data[prop], this._siteItemMaterials[prop]))) {
+			throw new Error("Crafting data and item materials are from different versions. Reload the sheet to retry.");
+		}
+		return data;
+	}
+
 	/**
 	 * Fetch the crafting catalog (materials, craftables, rules) on first use.
 	 *
-	 * `data/crafting.json` is ~2.5 MB — an order of magnitude larger than anything else the sheet
-	 * loads — and most characters never harvest or craft, so it stays out of the initial
-	 * `Promise.all` and is fetched when a crafting surface first asks for it. The promise is
+	 * Startup only needs the generated item materials and resonances. The full catalog promise is
 	 * cached, so concurrent callers share one request and a failed load is not retried in a loop.
 	 *
 	 * Indexes are built once, here, and handed to the state so every crafting surface reads the
@@ -24200,12 +24376,12 @@ class CharacterSheetPage {
 
 		this._pCraftingCatalog = (async () => {
 			try {
-				const json = await DataUtil.loadJSON(`${Renderer.get().baseUrl}data/crafting.json`);
+				const json = await this._pLoadCraftingData();
 				this._state.setCraftingCatalog(this.constructor._getCraftingCatalogWithBrew(json, this._craftingMaterialsBrewData));
 				this._installCraftingResultItems(this._state.getCraftingCatalog());
 				return this._state.getCraftingCatalog();
 			} catch (e) {
-				// Non-fatal: the crafting surfaces show an empty state rather than breaking the sheet
+				// The crafting surfaces notify the player; the rest of the sheet remains usable.
 				// eslint-disable-next-line no-console
 				console.warn("[CharSheet] Failed to load the crafting catalog:", e);
 				return null;

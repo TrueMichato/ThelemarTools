@@ -8711,10 +8711,57 @@ function StorageUtilBase () {
 		return !!storage.pIsAsyncFake;
 	};
 
-	this.pSet = async function (key, value) {
-		this._pTrackKey(key).then(null);
-		const storage = await this._getAsyncStorage();
-		return storage.setItem(key, value);
+	// IndexedDB returns separate copies of the key map. Keep each write or whole dump under one lock.
+	const pWithTrackedKeys = async pFn => {
+		this._lockTrackedKeys ||= new VeLock({name: "storage"});
+		await this._lockTrackedKeys.pLock();
+		try {
+			const storage = await this._getAsyncStorage();
+			const pRun = async () => pFn(storage, {...await storage.getItem(this._META_KEY)});
+			// Keep another tab from committing between a provisional index entry and its cleanup.
+			if (storage === globalThis.localforage && globalThis.navigator?.locks?.request) {
+				return await navigator.locks.request(this._META_KEY, pRun);
+			}
+			return await pRun();
+		} finally {
+			this._lockTrackedKeys.unlock();
+		}
+	};
+
+	const pSetTracked = async (storage, meta, key, value) => {
+		if (meta[key] === 1) return storage.setItem(key, value);
+
+		// A failed first save must not leave an unindexed value which conflicts with the caller's retry.
+		meta[key] = 1;
+		await storage.setItem(this._META_KEY, {...meta});
+		try {
+			return await storage.setItem(key, value);
+		} catch (error) {
+			try {
+				// Another tab may have saved this or other keys. Never roll back data or restore a stale map.
+				const latest = {...await storage.getItem(this._META_KEY)};
+				if (latest[key] === 1 && await storage.getItem(key) == null) {
+					delete latest[key];
+					await storage.setItem(this._META_KEY, latest);
+				}
+			} catch (cleanupError) {
+				throw new AggregateError([error, cleanupError], "Storage write and key tracking cleanup both failed.", {cause: cleanupError});
+			}
+			throw error;
+		}
+	};
+
+	const pRemoveTracked = async (storage, meta, key) => {
+		const result = await storage.removeItem(key);
+		if (Object.hasOwn(meta, key)) {
+			delete meta[key];
+			await storage.setItem(this._META_KEY, meta);
+		}
+		return result;
+	};
+
+	this.pSet = function (key, value) {
+		return pWithTrackedKeys((storage, meta) => pSetTracked(storage, meta, key, value));
 	};
 
 	this.pGet = async function (key) {
@@ -8722,48 +8769,33 @@ function StorageUtilBase () {
 		return storage.getItem(key);
 	};
 
-	this.pRemove = async function (key) {
-		this._pTrackKey(key, true).then(null);
-		const storage = await this._getAsyncStorage();
-		return storage.removeItem(key);
+	this.pRemove = function (key) {
+		return pWithTrackedKeys((storage, meta) => pRemoveTracked(storage, meta, key));
 	};
 
 	this.pGetForPage = async function (key, {page = null} = {}) { return this.pGet(this.getPageKey(key, page)); };
 	this.pSetForPage = async function (key, value, {page = null} = {}) { return this.pSet(this.getPageKey(key, page), value); };
 	this.pRemoveForPage = async function (key, {page = null} = {}) { return this.pRemove(this.getPageKey(key, page)); };
 
-	this._pTrackKey = async function (key, isRemove) {
-		const storage = await this._getAsyncStorage();
-		const meta = (await this.pGet(this._META_KEY)) || {};
-		if (isRemove) delete meta[key];
-		else meta[key] = 1;
-		return storage.setItem(this._META_KEY, meta);
+	const getPresentKeys = meta => Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
+
+	this.pGetDump = function () {
+		return pWithTrackedKeys(async (storage, meta) => {
+			const out = {};
+			await Promise.all(getPresentKeys(meta).map(async key => out[key] = await storage.getItem(key)));
+			return out;
+		});
 	};
 
-	this.pGetDump = async function () {
-		const out = {};
-		await Promise.all(
-			(await this._pGetPresentKeys()).map(async (key) => out[key] = await this.pGet(key)),
-		);
-		return out;
-	};
-
-	this._pGetPresentKeys = async function () {
-		const meta = (await this.pGet(this._META_KEY)) || {};
-		return Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
-	};
-
-	this.pSetFromDump = async function (dump) {
-		const keysToRemove = new Set(await this._pGetPresentKeys());
-		await Promise.all(
-			Object.entries(dump).map(([k, v]) => {
-				keysToRemove.delete(k);
-				return this.pSet(k, v);
-			}),
-		);
-		await Promise.all(
-			[...keysToRemove].map(k => this.pRemove(k)),
-		);
+	this.pSetFromDump = function (dump) {
+		return pWithTrackedKeys(async (storage, meta) => {
+			const keysToRemove = new Set(getPresentKeys(meta));
+			for (const [key, value] of Object.entries(dump)) {
+				keysToRemove.delete(key);
+				await pSetTracked(storage, meta, key, value);
+			}
+			for (const key of keysToRemove) await pRemoveTracked(storage, meta, key);
+		});
 	};
 	// endregion
 }

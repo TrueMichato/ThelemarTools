@@ -46,6 +46,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | `js/journeytracker/journeytracker-ui-board.js` | Header, rail, beat strip, board stations, camp setup, night bar, stealth, supplies |
 | `js/journeytracker/journeytracker-ui-spot.js` | The spotlight (one roll at a time) and the night-event card |
 | `js/journeytracker/journeytracker-ui-risk.js` | Risk column: number, range bar and odds, Roll Risk, adjustments, breakdown |
+| `js/journeytracker/journeytracker-ui-correction.js` | Reopen a finished step, preview changes and confirm one correction without rerolling history |
 | `js/journeytracker/journeytracker-ui-dawn.js` / `-ui-dayend.js` | Dawn plan and Day's-end summary |
 | `js/journeytracker/journeytracker-ui-setup.js` | Setup drawer (area, weather, manual party) and the Journeys popover |
 | `js/journeytracker/journeytracker-ui-look.js` / `-ui-copy.js` / `-ui-import.js` | Look popover (day/night + palette), Help copy + keyboard map, DM Screen import picker + report |
@@ -53,13 +54,14 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | `scss/journeytracker.scss` + `scss/includes/journeytracker-*.scss` | Styles (`shell`, `base`, `board`, `spotlight`, `refine`, `night`, `setup`) → `css/journeytracker.css` |
 | `fonts/Cinzel-Variable.woff2` (+ `Cinzel-OFL.txt`) | Display font (OFL), page-scoped `@font-face`, used only for the title, hero names and big numerals |
 | `js/dmscreen/dmscreen-journeytracker-signpost.js` | The DM Screen's retired panel: a signpost card linking to this page |
-| `test/jest/JourneyTracker{Engine,Rules,Party,Migrate}.test.js` | Unit tests |
-| `test/e2e/specs/journeytracker-dm-import.spec.ts`, `test/e2e/specs/journey-tracker.spec.ts`, `test/e2e/specs/partytracker-journey.spec.ts` | Playwright: DM Screen import, full-day run, live roster sync with `partytracker.html` |
+| `test/jest/JourneyTracker*.test.js` | Unit tests |
+| `test/e2e/specs/journey*.spec.ts`, `test/e2e/specs/partytracker-journey.spec.ts` | Playwright: DM Screen import, full-day run, corrections, live rolls and roster handoffs |
 
 ## Known Gaps
 
-- **No roster, no live party.** `partytracker.html` writes `partyRoster.v1`, and the Journey Tracker reads it through `PartyRosterStore`. Without a roster (the DM has not opened the Party Tracker page with a party), the page runs on its **manual party**.
 - **Weather exposure is adjudicated at the table.** The tracker applies weather to checks, pace and Risk, but does not know who is under full cover, how long an individual was exposed, or what gear they carried.
+- **Live means this browser.** At Dawn a missing Party Tracker roster falls back to manual heroes. During travel or camp the DM must [confirm a replacement](./03-party-integration.md#live-behaviour). If the old party is no longer available after reload, play pauses until the DM restores it or chooses another.
+- **Suggested Risk** (`rmMod`) is optional. The tracker separately applies [explicit weather rules](./01-journey-tracker.md#weather) for travel, failed fires and missed water.
 - **Most activity outcomes are text.** Only Risk changes, forage rations, Cook's fire requirement, guard surprise and tracking degrees are mechanised; Navigate/Map/Tend/Pray/Research results are for the DM to apply.
 - **Camp forage is not added to supplies** — only foraging on travel segments and rest stops adds rations (when the step finishes).
 - **Night guards never change Risk, by design.** `GUARD_DEF.rmOnCritFail: 2` in the rules is unused at night: a watch's Perception roll only decides surprise (the night card says so). Rest-stop guards use `REST_GUARD_DEF` with `rmOnCritFail: 0`.

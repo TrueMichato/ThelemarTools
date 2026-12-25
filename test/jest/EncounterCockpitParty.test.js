@@ -166,9 +166,21 @@ describe("Encounter Cockpit party", () => {
 				speed: 30,
 				initBonus: 3,
 				passive: 16,
+				isEstimated: false,
 				missing: [],
 			});
 			expect(cara.characterId).toBe("char-cara");
+		});
+
+		it("recognises only explicit estimates and keeps import metadata out of encounter saves", async () => {
+			const roster = getRoster([getPtCharacter(), getPtCharacter({id: "pc2", characterSheetId: "char-cara"}), getPtCharacter({id: "pc3"})]);
+			roster.characters[0].importStatus = "unknown";
+			roster.characters[1].importStatus = "estimated";
+			const members = getEncounterPartyFromRoster(roster);
+			expect(members.filter(it => it.isEstimated).map(it => it.characterId)).toEqual(["char-cara"]);
+			const {state} = withEncounterPartyMembers(await pGetCockpitState([]), {members, fnUid: newIds()});
+			expect(byId(state, "p2").party.characterId).toBe("char-cara");
+			expect(byId(state, "p2").party).not.toHaveProperty("isEstimated");
 		});
 
 		it("falls back to encounter defaults for fields an old or partial roster lacks", async () => {

@@ -91,8 +91,14 @@ async function pBoot () {
 		shortFor: adapter.shortFor,
 		displayNameFor: adapter.displayNameFor,
 		setDisplayName: adapter.setDisplayName,
+		displayStatus: adapter.displayStatus,
+		retryDisplayNames: adapter.retryDisplayNames,
 		status: adapter.status,
+		choice: adapter.choice,
+		decide: adapter.decide,
 		manualList: adapter.manualList,
+		manualStatus: adapter.manualStatus,
+		retryManual: adapter.retryManual,
 		setManual: adapter.setManual,
 		newManualId: adapter.newManualId,
 	});
@@ -113,7 +119,7 @@ async function pBoot () {
 			if (entry && entry.name !== (s.journeyName || "")) { entry.name = s.journeyName || ""; pSaveIndex(); }
 		});
 		if (entry && entry.name !== (eng.s.journeyName || "")) entry.name = eng.s.journeyName || "";
-		pSaveIndex();
+		await pSaveIndex();
 		setEngine(eng);
 		if (started) adapter.setEngine(eng);
 		else { started = true; await adapter.pStart(eng); }
@@ -167,8 +173,9 @@ async function pBoot () {
 		const {journey} = item;
 		let state = journey.state;
 		const notes = [];
-		if (party.status().source === "roster") {
+		if (party.status().source === "roster" && !party.choice().pending) {
 			const roster = liveEngine.players;
+			state.party = {source: "roster", ids: journey.players.map(p => p.id)};
 			reconcileImportedRisk(state, journey.riskModifier, roster);
 			const missing = journey.players.filter(p => !roster.some(r => r.id === p.id)).map(p => p.name);
 			if (missing.length) notes.push(`Not in the Party Tracker's party: ${missing.join(", ")}. Their assignments are kept but hidden until they're back.`);
@@ -176,14 +183,18 @@ async function pBoot () {
 			const current = party.manualList();
 			const adopted = adoptManualPlayers(state, journey.players, current, {isDefault: sameManual(current, defaultManualParty())});
 			state = adopted.state;
-			if (adopted.added.length || !sameManual(current, adopted.manual)) party.setManual(adopted.manual);
+			state.party = {source: "manual", ids: adopted.manual.map(p => p.id)};
+			if (adopted.added.length || !sameManual(current, adopted.manual)) {
+				const result = await party.setManual(adopted.manual);
+				if (result.error) throw new Error(result.error);
+			}
 			reconcileImportedRisk(state, journey.riskModifier, adopted.manual.map(mapManual));
 			if (adopted.added.length) notes.push(`Added to the manual party: ${adopted.added.join(", ")}.`);
 		}
-		/* The untouched journey on screen is replaced through its live engine, so nothing it saves later (a party
-		   change, say) can write the blank journey back over the import. */
+		// Reopen even when reusing the key: the blank journey's players don't belong to this import.
 		if (reuseId) {
-			liveEngine.load(state);
+			await store.pSet(journeyKey(reuseId), state);
+			await pOpen(reuseId);
 			return {id: reuseId, notes};
 		}
 		const id = `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -210,7 +221,7 @@ async function pBoot () {
 			}
 			const all = extractDmScreenJourneys(save);
 			const refs = freshRefs(all, record, index.ids);
-			const players = party.status().source === "roster" ? liveEngine.players : null;
+			const players = party.status().source === "roster" && !party.choice().pending ? liveEngine.players : null;
 			const plan = planImport(refs, players ? {players} : {});
 			const markOffered = () => store.pSet(DM_IMPORT_KEY, {...record, offered: true}).catch(onStorageError);
 
@@ -257,7 +268,7 @@ async function pBoot () {
 	await pOpen(index.current);
 	globalThis.styleSwitcher?.addFnOnChangeTheme(schedule);
 	initChrome();
-	if (!(await pReadImportRecord()).offered) await pImportDmScreen({auto: true}).catch(err => setTimeout(() => { throw err; }));
+	if (!(await pReadImportRecord()).offered) await pImportDmScreen({auto: true}).catch(err => toast(`Import stopped: ${getErrorMessage(err)}`));
 }
 
 const pWhenLoaded = () => (document.readyState === "complete"

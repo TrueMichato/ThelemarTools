@@ -1,4 +1,5 @@
-import {PANEL_TYP_EMPTY} from "./dmscreen/dmscreen-consts.js";
+import {JOURNEY_TRACKER_PAGE} from "./dmscreen/dmscreen-journeytracker-signpost.js";
+import {PARTY_TRACKER_PAGE} from "./dmscreen/partytracker/dmscreen-partytracker-view.js";
 import {DmMapper} from "./dmscreen/panels/dmscreen-panelapp-mapper.js";
 import {TimerTrackerMoonSpriteLoader} from "./dmscreen/panels/dmscreen-panelapp-timetracker.js";
 import {
@@ -33,6 +34,7 @@ class Board {
 	constructor () {
 		this.panels = {};
 		this.exiledPanels = [];
+		this._eleBoardStart = null;
 		this.eleScreen = veEs(`.dm-screen`);
 		this.width = this.getInitialWidth();
 		this.height = this.getInitialHeight();
@@ -60,12 +62,12 @@ class Board {
 
 	getInitialWidth () {
 		const scW = this.eleScreen.vee.outerWidth();
-		return Math.floor(scW / 360);
+		return Math.max(1, Math.floor(scW / 360));
 	}
 
 	getInitialHeight () {
 		const scH = this.eleScreen.vee.outerHeight();
-		return Math.floor(scH / 280);
+		return Math.max(1, Math.floor(scH / 280));
 	}
 
 	getNextId () {
@@ -225,6 +227,7 @@ class Board {
 		this.doHideLoading();
 
 		await this._pLoadTempData();
+		this._renderBoardStart();
 
 		veE(document.body)
 			.vee.onn("keydown", evt => {
@@ -254,6 +257,38 @@ class Board {
 			});
 
 		window.dispatchEvent(new Event("toolsLoaded"));
+	}
+
+	_renderBoardStart () {
+		if (this.isLocked || this.exiledPanels.length || Object.values(this.panels).some(p => !p.getEmpty() || p.isTabs)) return;
+
+		const panel = this.getPanel(0, 0);
+		const btnCombat = veT`<button type="button" class="ve-btn ve-btn-primary" aria-description="Add the Initiative Tracker here">Run combat</button>`
+			.vee.onn("click", async () => {
+				await new PanelContentManager_InitiativeTracker({board: this, panel}).pDoPopulate();
+				panel.focusAddButton();
+			});
+		const btnBlank = veT`<button type="button" class="ve-btn ve-btn-default" aria-description="Keep the empty grid and choose your own panels">Blank</button>`
+			.vee.onn("click", () => {
+				this.doDismissBoardStart();
+				panel.focusAddButton();
+			});
+
+		this._eleBoardStart = veT`<div class="dms__start ve-text-center" role="group" aria-labelledby="dm-start-title">
+			<h3 id="dm-start-title" class="ve-m-0">Start your board</h3>
+			<div class="ve-mt-1 ve-mb-2">Start with the Initiative Tracker or use + to choose a panel.</div>
+			<div class="dms__start-row">${btnCombat}${btnBlank}</div>
+			<div class="dms__start-row">
+				<a href="${PARTY_TRACKER_PAGE}" target="_blank" rel="noopener noreferrer" aria-description="Open Party Tracker in a new tab">Track the party <span class="glyphicon glyphicon-new-window" aria-hidden="true"></span></a>
+				<a href="${JOURNEY_TRACKER_PAGE}" target="_blank" rel="noopener noreferrer" aria-description="Open Journey Tracker in a new tab">Plan travel <span class="glyphicon glyphicon-new-window" aria-hidden="true"></span></a>
+			</div>
+		</div>`;
+		panel.btnAdd.prepend(this._eleBoardStart);
+	}
+
+	doDismissBoardStart () {
+		this._eleBoardStart?.remove();
+		this._eleBoardStart = null;
 	}
 
 	initGlobalHandlers () {
@@ -722,37 +757,23 @@ class Board {
 	 * Stretch width/height to meet the largest value required amongst panels
 	 */
 	_pDoLoadStateFrom_getStretchedWidthHeight ({state, isCombined}) {
-		if (!isCombined) {
-			return {
-				width: state.w,
-				height: state.h,
-			};
-		}
+		if (!isCombined && state.w >= 1 && state.h >= 1) return {width: state.w, height: state.h};
 
-		const getValsDimension = prop => {
-			return Object.values(state.sls)
-				.flatMap(slotState => {
-					return (slotState.ps || [])
-						.filter(p => p[prop] != null)
-						.map(p => p[prop] + 1)
-						.filter(v => v != null);
-				});
+		// Dimensions are shared across slots. Recover a missing axis without clipping saved content.
+		const panels = Object.values(state.sls || {})
+			.flatMap(slot => slot.ps || [])
+			.filter(p => p && (isCombined || !Panel.isSavedEmpty(p)));
+		const getDimension = (size, pos, getInitial) => {
+			if (!isCombined && state[size] >= 1) return state[size];
+			const ends = panels
+				.filter(p => p[pos] != null)
+				.map(p => p[pos] + (isCombined ? 1 : p[size] ?? 1));
+			return Math.max(1, state[size] ?? getInitial(), ...ends);
 		};
 
-		const valsWidth = [
-			state.w,
-			...getValsDimension("x"),
-		]
-			.filter(v => v != null);
-		const valsHeight = [
-			state.h,
-			...getValsDimension("y"),
-		]
-			.filter(v => v != null);
-
 		return {
-			width: valsWidth.length ? Math.max(...valsWidth) : null,
-			height: valsHeight.length ? Math.max(...valsHeight) : null,
+			width: getDimension("w", "x", () => this.getInitialWidth()),
+			height: getDimension("h", "y", () => this.getInitialHeight()),
 		};
 	}
 
@@ -783,7 +804,7 @@ class Board {
 		this._idSaveSlotActive = idSaveSlotActiveNxt;
 		this._saveSlotStates = state.sls ?? {[this._idSaveSlotActive]: {}};
 
-		const saveSlotStateActive = state.sls?.[state.sla] || {};
+		const saveSlotStateActive = this._saveSlotStates[this._idSaveSlotActive] || {};
 
 		// re-exile
 		const toReExile = (saveSlotStateActive.ex || [])
@@ -803,7 +824,7 @@ class Board {
 		const toReload = (saveSlotStateActive.ps || [])
 			.filter(Boolean)
 			// Drop empty panels
-			.filter(saved => saved.t !== PANEL_TYP_EMPTY)
+			.filter(saved => !Panel.isSavedEmpty(saved))
 			// Drop panels which would be outside the visible area
 			.filter(saved => (saved.x < this.width) && (saved.y < this.height));
 		for (const saved of toReload) {
@@ -930,6 +951,7 @@ class Board {
 	 * @param {?number} height
 	 */
 	doReset ({isRetainWidthHeight = false, width = null, height = null} = {}) {
+		this.doDismissBoardStart();
 		this.exiledPanels.forEach(p => p.destroy());
 		this.exiledPanels = [];
 		this.sideMenu.doUpdateHistory();
@@ -1112,6 +1134,7 @@ class AddMenu {
 		tab.eleHead.vee.attr(`active`, true);
 
 		if (tab.pDoTransitionActive) await tab.pDoTransitionActive();
+		else tab.eleHead.focus();
 	}
 
 	hasActiveTab () {
@@ -1152,20 +1175,32 @@ class AddMenu {
 		if (this._doClose) this._doClose();
 	}
 
-	doOpen () {
-		const {eleModalInner, doClose} = UiUtil.getShowModal({
+	doOpen ({isNewTabBar = false} = {}) {
+		const panel = this.pnl;
+		const {eleModal, eleModalInner, doClose} = UiUtil.getShowModal({
 			cbClose: () => {
 				this._eleMenuInner.vee.detach();
 
 				// undo entering "tabbed mode" if we close without adding a tab
-				if (this.pnl.isTabs && this.pnl.tabDatas.filter(it => !it.isDeleted).length === 1) {
-					this.pnl.setIsTabs(false);
+				if (isNewTabBar && panel.tabDatas.filter(it => !it.isDeleted).length === 1) {
+					panel.setIsTabs(false);
 				}
+				panel.focusAddButton();
 			},
 			zIndex: VeCt.Z_INDEX_BENEATH_HOVER,
 		});
 		this._doClose = doClose;
+		eleModal.vee.addClass("dms__add-modal")
+			.vee.attr("role", "dialog")
+			.vee.attr("aria-label", panel.isTabs ? "Add tab" : "Add panel")
+			.vee.onn("keydown", evt => {
+				if (evt.key !== "Escape" || evt.isComposing || evt.defaultPrevented) return;
+				evt.preventDefault();
+				evt.stopPropagation();
+				doClose(false);
+			});
 		eleModalInner.vee.appends(this._eleMenuInner);
+		if (this.activeTab && !this.activeTab.pDoTransitionActive) this.activeTab.eleHead.focus();
 	}
 }
 

@@ -538,6 +538,7 @@ export class EncounterWorkspacePage {
 		});
 		this._eleUnrolledOrder.querySelectorAll(".ew__turn-move").forEach(button => button.disabled = this._isBusy);
 		this._btnHandoffQueue.disabled = this._isBusy || this._handoffReadError || !hasTargets || !this._state.sourceList;
+		this._btnHandoffQueue.textContent = `Queue ${count} selected combatant${count === 1 ? "" : "s"}`;
 		this._btnHandoffClear.disabled = this._isBusy || !(this._pendingHandoff || this._corruptHandoffToken);
 		this._btnHandoffClear.textContent = this._corruptHandoffToken ? "Clear damaged queue" : "Clear queued snapshot";
 		this._selBulkType.disabled = this._isBusy || !this._state.instances.length;
@@ -566,7 +567,7 @@ export class EncounterWorkspacePage {
 			this._corruptHandoffToken = null;
 			this._pendingHandoff = pending;
 			this._eleHandoffPending.textContent = pending
-				? `Queued: ${pending.source.name} · ${pending.entries.length} ${pending.entries.length === 1 ? "monster" : "monsters"} · ${new Date(pending.createdAt).toLocaleString()}. Awaiting confirmation in DM Screen.`
+				? `Queued: ${pending.source.name} · ${pending.entries.length} combatant${pending.entries.length === 1 ? "" : "s"} · ${new Date(pending.createdAt).toLocaleString()}. Awaiting confirmation in DM Screen.`
 				: "Nothing queued. A snapshot stays here until you import or clear it.";
 			this._updateControls();
 		} catch (e) {
@@ -600,9 +601,9 @@ export class EncounterWorkspacePage {
 				}),
 			});
 			if (!result.ok) this._setHandoffStatus("Kept the existing queued encounter; nothing was replaced.");
-			else this._setHandoffStatus(`Queued ${snapshot.entries.length} monsters. Open DM Screen and confirm Import on the intended Initiative Tracker panel.`);
+			else this._setHandoffStatus(`Queued ${snapshot.entries.length} combatant${snapshot.entries.length === 1 ? "" : "s"}. Choose “Import here” in the DM Screen’s Initiative Tracker.`);
 		} catch (e) {
-			this._setHandoffStatus(`Could not queue monsters: ${this._getErrorMessage(e)}`, {isError: true});
+			this._setHandoffStatus(`Could not queue combatants: ${this._getErrorMessage(e)}`, {isError: true});
 		} finally {
 			this._setBusy(false);
 			await this._pRefreshHandoff();
