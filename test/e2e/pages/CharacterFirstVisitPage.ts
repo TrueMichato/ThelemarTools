@@ -22,6 +22,8 @@ export class CharacterFirstVisitPage {
 	get file () { return this.start.getByRole("button", {name: "Import file"}); }
 	get blank () { return this.start.getByRole("button", {name: "Start with a blank sheet"}); }
 	get resume () { return this.start.getByRole("button", {name: /^Resume /}); }
+	get reopen () { return this.start.getByRole("checkbox", {name: "Reopen my last character"}); }
+	get settings () { return this.page.getByRole("dialog", {name: /Sheet Settings/}); }
 	get indicator () { return this.page.locator("#charsheet-save-indicator"); }
 	get selector () { return this.page.locator("#charsheet-sel-character"); }
 	get name () { return this.page.locator("#charsheet-ipt-name"); }
@@ -31,6 +33,16 @@ export class CharacterFirstVisitPage {
 	get retryBooks () { return this.books.getByRole("button", {name: "Retry"}); }
 	get unavailable () { return this.page.getByRole("dialog", {name: "Class rules unavailable"}); }
 	get closeUnavailable () { return this.unavailable.getByRole("button", {name: "Close", exact: true}); }
+
+	async openSettings () {
+		const secondary = this.page.locator("#charsheet-header-secondary");
+		if (await secondary.evaluate(el => el.classList.contains("charsheet__header-row--collapsed"))) {
+			await this.page.locator("#charsheet-btn-more").click();
+		}
+		await expect(secondary).toHaveCSS("opacity", "1");
+		await this.page.locator("#charsheet-btn-settings").click();
+		await expect(this.settings).toBeVisible();
+	}
 
 	async downloadOriginal () {
 		const [download] = await Promise.all([

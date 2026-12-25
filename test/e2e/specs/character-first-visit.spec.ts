@@ -29,9 +29,10 @@ test.describe("local first visit on a phone", () => {
 		expect((await sheet.importer.roster()) ?? []).toEqual([]);
 	});
 
-	test("blank starts in Overview without a write; a saved level-zero sheet resumes locally and by URL", async ({page}) => {
+	test("a saved level-zero sheet reopens automatically; Settings opts out without closing it", async ({page}) => {
 		const sheet = new CharacterFirstVisitPage(page);
 		await sheet.open();
+		await expect(sheet.reopen).toBeChecked();
 		const draft = await sheet.read();
 		await sheet.blank.tap();
 		await expect(sheet.name).toBeVisible();
@@ -42,7 +43,18 @@ test.describe("local first visit on a phone", () => {
 		await expect(sheet.indicator).toHaveText("✓");
 		expect(await sheet.importer.roster()).toMatchObject([{id: draft.id, name: "Rowan", classes: []}]);
 		await sheet.visit();
+		await expect(sheet.start).toBeHidden();
+		await expect(sheet.selector).toHaveValue(draft.id);
+		await expect(sheet.name).toHaveValue("Rowan");
+		await sheet.openSettings();
+		const reopen = sheet.settings.getByRole("checkbox", {name: "Reopen my last character"});
+		await expect(reopen).toBeChecked();
+		await reopen.uncheck();
+		await sheet.settings.getByRole("button", {name: "Close", exact: true}).tap();
+		await expect(sheet.name).toHaveValue("Rowan");
+		await sheet.visit();
 		await sheet.expectPhoneStart();
+		await expect(sheet.reopen).not.toBeChecked();
 		await expect(sheet.resume).toHaveAccessibleName("Resume Rowan");
 		await expect(sheet.start.getByText("This browser", {exact: true})).toBeVisible();
 		await sheet.resume.tap();
@@ -91,6 +103,7 @@ test.describe("local first visit on a phone", () => {
 	test("Resume uses the newest local save, including an explicitly saved unnamed draft", async ({page}) => {
 		const sheet = new CharacterFirstVisitPage(page);
 		await sheet.open();
+		await sheet.reopen.uncheck();
 		await sheet.blank.tap();
 		await sheet.editName("Earlier");
 		await expect(sheet.indicator).toHaveText("✓");
@@ -157,7 +170,7 @@ test.describe("local first visit on a phone", () => {
 
 		await page.reload();
 		await sheet.importer.waitForReady();
-		await sheet.resume.tap();
+		await expect(sheet.start).toBeHidden();
 		await expect(sheet.name).toHaveValue("Latest edit");
 		await expect(sheet.indicator).toHaveText("✓");
 		expect(await sheet.importer.roster()).toMatchObject([{id: roster[0].id, name: "Latest edit", classes: [{...cls, subclass}]}]);

@@ -29,6 +29,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+	window.localStorage = {getItem: () => null, setItem: jest.fn()};
 	const methods = ["syncGet", "syncSet", "syncRemove"];
 	const originals = methods.map(method => globalThis.StorageUtil[method]);
 	const sync = new Map();
@@ -175,6 +176,7 @@ describe("CharacterSheetPage transfer controller", () => {
 			await loadA;
 
 			expect(page._currentCharacterId).toBe("char-b");
+			expect(window.localStorage.setItem.mock.calls).toEqual([["charsheet-last-character-id", "char-b"]]);
 			expect(page._state.getName()).toBe("B");
 			expect(page._state.getItems()).toEqual([]);
 			expect(renderedNames).toEqual(["B"]);
