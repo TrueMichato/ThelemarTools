@@ -1,5 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {CreatureEntryLibraryPage} from "../pages/CreatureEntryLibraryPage";
+import {EncounterLairPage} from "../pages/EncounterLairPage";
 
 test("Bestiary pencil imports an actual donor action with rendered tags; override remains temporary", async ({page}) => {
 	test.setTimeout(120000);
@@ -38,4 +39,37 @@ test("cockpit Edit statblock imports, persists after reload and removes one atom
 	await library.modal.locator(".bqa__changes").getByRole("button", {name: "Remove", exact: true}).click();
 	await expect.poll(async () => (await library.readEncounter()).instances[0].statblockOperations.length).toBe(0);
 	expect(library.errors).toEqual([]);
+});
+
+test("cockpit library and lair drafts save and undo together without changing source or tracked HP", async ({page}) => {
+	test.setTimeout(120000);
+	const library = new CreatureEntryLibraryPage(page);
+	const lair = new EncounterLairPage(page);
+	await library.openCockpit();
+	await library.assertServedSources();
+	const before = await lair.creature("one");
+	await library.choose({kind: "actions", query: "Owlbear", creature: "Owlbear", entry: "Beak"});
+	await library.add("actions");
+	await lair.choose(library.modal, "red dragon|mm");
+	await library.roundTripModes();
+	await library.save();
+	await expect.poll(() => lair.creature("one")).toMatchObject({
+		operations: ["patch", "setLegendaryGroup"],
+		group: {name: "Red Dragon", source: "MM"},
+		action: expect.arrayContaining([expect.objectContaining({name: "Beak"})]),
+		trackedHp: before.trackedHp,
+		snapshot: before.snapshot,
+		legendary: before.legendary,
+	});
+	await lair.closeEditor();
+	await lair.assertRendered("Lair Actions");
+	await lair.assertRendered("Regional Effects");
+	await lair.undo();
+	await expect.poll(() => lair.creature("one")).toMatchObject({operations: [], group: before.group, action: before.action, trackedHp: before.trackedHp});
+	await lair.redo();
+	await expect.poll(() => lair.creature("one")).toMatchObject({operations: ["patch", "setLegendaryGroup"], action: expect.arrayContaining([expect.objectContaining({name: "Beak"})])});
+	await lair.reload();
+	await expect.poll(() => lair.creature("one")).toMatchObject({group: {name: "Red Dragon", source: "MM"}, action: expect.arrayContaining([expect.objectContaining({name: "Beak"})]), trackedHp: before.trackedHp});
+	expect(library.errors).toEqual([]);
+	expect(lair.errors).toEqual([]);
 });

@@ -74,12 +74,12 @@ export class EncounterLairPage {
 	}
 	async creature (id: string) {
 		return this.page.evaluate(async id => {
-			const {ewCockpit} = globalThis as typeof globalThis & {ewCockpit: {getState: () => {instances: {id: string, monster: unknown, statblockOperations: {type: string}[]}[]}}};
+			const {ewCockpit} = globalThis as typeof globalThis & {ewCockpit: {getState: () => {instances: {id: string, monster: unknown, hp: {current: number, max: number, temp: number}, statblockOperations: {type: string}[]}[]}}};
 			const instance = ewCockpit.getState().instances.find(it => it.id === id);
 			if (!instance) throw new Error(`Missing encounter ${id}`);
 			const {getEncounterEffectiveMonster} = await import(new URL("js/encounterworkspace/encounterworkspace-state.js", location.href).href);
 			const effective = getEncounterEffectiveMonster(instance);
-			return {group: effective.legendaryGroup ?? null, legendary: effective.legendary ?? null, hp: effective.hp, str: effective.str,
+			return {group: effective.legendaryGroup ?? null, legendary: effective.legendary ?? null, hp: effective.hp, trackedHp: instance.hp, action: effective.action ?? [], str: effective.str,
 				snapshot: instance.monster, operations: instance.statblockOperations.map(it => it.type)};
 		}, id);
 	}

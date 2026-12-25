@@ -1,3 +1,5 @@
+import {createHash} from "node:crypto";
+import fs from "node:fs";
 import {expect, type Page} from "@playwright/test";
 
 export class CreatureEntryLibraryPage {
@@ -15,6 +17,21 @@ export class CreatureEntryLibraryPage {
 
 	get modal () { return this.page.locator(".bqa__modal").last(); }
 	get library () { return this.modal.getByRole("region", {name: "Creature entry library"}); }
+
+	async assertServedSources () {
+		for (const file of ["js/bestiary/bestiary-quick-actions-ui.js", "js/encounterworkspace/encounterworkspace-state.js"]) {
+			const response = await this.page.request.get(`/${file}`);
+			expect(response.ok(), `Unable to read served ${file}`).toBe(true);
+			const actual = createHash("sha256").update(await response.body()).digest("hex");
+			const expected = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+			expect(actual, `Wrong checkout served for ${file}`).toBe(expected);
+		}
+	}
+
+	async roundTripModes () {
+		await this.modal.getByRole("tab", {name: "Advanced JSON", exact: true}).click();
+		await this.modal.getByRole("tab", {name: "Guided", exact: true}).click();
+	}
 
 	async openBestiary () {
 		await this.page.goto("/bestiary.html#goblin_mm");
