@@ -64,8 +64,29 @@ const sameManual = (a, b) => JSON.stringify(a.map(r => ({id: r.id, name: r.name,
 	JSON.stringify(b.map(r => ({id: r.id, name: r.name, level: r.level, journeyActions: r.journeyActions, skillBonuses: r.skillBonuses || {}})));
 
 async function pBoot () {
-	const store = globalThis.StorageUtil;
-	const storage = {get: (k) => store.pGet(k), set: (k, v) => store.pSet(k, v)};
+	const backend = globalThis.StorageUtil;
+	let pendingWrites = 0;
+	const warnBeforeLeaving = evt => {
+		evt.preventDefault();
+		evt.returnValue = true;
+	};
+	// Displayed changes can precede IndexedDB. Only request a leave warning while a write is in flight.
+	const trackWrite = async promise => {
+		pendingWrites++;
+		if (pendingWrites === 1) globalThis.addEventListener("beforeunload", warnBeforeLeaving);
+		try {
+			return await promise;
+		} finally {
+			pendingWrites--;
+			if (!pendingWrites) globalThis.removeEventListener("beforeunload", warnBeforeLeaving);
+		}
+	};
+	const store = {
+		pGet: k => backend.pGet(k),
+		pSet: (k, v) => trackWrite(backend.pSet(k, v)),
+		pRemove: k => trackWrite(backend.pRemove(k)),
+	};
+	const storage = {get: store.pGet, set: store.pSet};
 	let storageWarned = false;
 	const onStorageError = (err) => {
 		if (storageWarned) return;

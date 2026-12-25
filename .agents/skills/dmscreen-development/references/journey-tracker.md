@@ -23,6 +23,8 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 
 ## Storage
 
+`journeytracker.js` requests a `beforeunload` warning only while writes are pending. A rendered choice is not a save acknowledgement; check the persisted value before testing a reload.
+
 | Key | Backend | Contents |
 |---|---|---|
 | `journeyTracker.v1` | StorageUtil | Main journey state (`v: 1`) |

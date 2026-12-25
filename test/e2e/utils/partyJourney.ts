@@ -158,8 +158,8 @@ export async function holdPartyRestore (page: Page, dump: Dump) {
 	return () => { resume.resolve(); return done; };
 }
 
-/** Hold just the next party preference write; retry goes to the original IndexedDB backend. */
-export async function holdPartyWrite (page: Page, field: "manualParty" | "displayNames") {
+/** Hold one journey or party preference write; retry goes to the original IndexedDB backend. */
+export async function holdJourneyWrite (page: Page, field?: "manualParty" | "displayNames") {
 	let finish!: (error: string | null) => void;
 	const gate = new Promise<string | null>(resolve => { finish = resolve; });
 	await page.exposeFunction("waitForManualWrite", () => gate);
@@ -178,9 +178,11 @@ export async function holdPartyWrite (page: Page, field: "manualParty" | "displa
 			}
 			return write.call(store, k, value);
 		};
-	}, `${JT}.${field}`);
+	}, field ? `${JT}.${field}` : JT);
 	return finish;
 }
+
+export const warnsBeforeLeaving = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable: true})));
 
 /** Only in a new Playwright context, before either tracker has opened. */
 export const openLegacyPair = async (page: Page, journey: Record<string, unknown> = {}) => {

@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {JourneyRollsPage} from "../pages/JourneyRollsPage";
-import {backup, closeMorning, damage, fk, holdPartyWrite, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
+import {backup, closeMorning, damage, fk, holdJourneyWrite, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
 import {openTracker, PT_STORAGE, seed, watchErrors} from "../utils/partyTracker";
 
 test.beforeEach(async ({context}) => {
@@ -10,7 +10,7 @@ test.beforeEach(async ({context}) => {
 test("Setup stays editable while a manual write is pending and the next edit includes the first", async ({page}) => {
 	await openJourney(page);
 	await fk(page, "next-btn").click();
-	const finish = await holdPartyWrite(page, "manualParty");
+	const finish = await holdJourneyWrite(page, "manualParty");
 	await fk(page, "open-setup").click();
 	await fk(page, "set-p-name-m1").fill("Finch");
 	await fk(page, "set-p-name-m1").press("Tab");
@@ -31,7 +31,7 @@ test("manual removal stays off the board until saved; rejected writes keep the d
 	const errors = watchErrors(page);
 	await openJourney(page);
 	await fk(page, "next-btn").click();
-	const finish = await holdPartyWrite(page, "manualParty");
+	const finish = await holdJourneyWrite(page, "manualParty");
 	await fk(page, "open-setup").click();
 	await fk(page, "set-p-del-m4").click();
 	await expect(page.getByText(/Saving manual party/)).toBeVisible();
@@ -54,7 +54,7 @@ test("display names stay off the board after a failed save and persist on retry"
 	const errors = watchErrors(page);
 	await openJourney(page);
 	await fk(page, "next-btn").click();
-	const finish = await holdPartyWrite(page, "displayNames");
+	const finish = await holdJourneyWrite(page, "displayNames");
 	await fk(page, "open-setup").click();
 	await fk(page, "set-p-display-m1").fill("Finch");
 	await fk(page, "set-p-display-m1").press("Tab");

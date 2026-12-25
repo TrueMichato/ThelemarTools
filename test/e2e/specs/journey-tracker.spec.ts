@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from "@playwright/test";
-import {JT, readJourney, restore} from "../utils/partyJourney";
+import {holdJourneyWrite, JT, readJourney, restore, warnsBeforeLeaving} from "../utils/partyJourney";
 
 /*
  * Journey Tracker page (journeytracker.html) — one full day through the real UI, driven by the Next button the way a
@@ -105,10 +105,16 @@ test("custom weather inherits a rules template and preferred names survive reloa
 	await fk(page, "set-p-display-m1").fill("Silver");
 	await fk(page, "set-p-display-m1").press("Tab");
 	await page.keyboard.press("Escape");
+	await expect.poll(() => warnsBeforeLeaving(page)).toBe(false);
+	const finish = await holdJourneyWrite(page);
 	await fk(page, "dw-wx").selectOption({label: "🌧️ Green Rain · Extreme"});
 	await expect(page.locator("#dw-wx-h").locator("..")).toContainText(/Campfire DC \+2.*1d6 acid damage/);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-
+	const weather = await fk(page, "dw-wx").inputValue();
+	expect(await warnsBeforeLeaving(page)).toBe(true);
+	finish(null);
+	await expect.poll(() => readJourney(page)).toMatchObject({weather});
+	await expect.poll(() => warnsBeforeLeaving(page)).toBe(false);
 	await page.reload();
 	await nextBtn(page).click();
 	await expect(fk(page, "tok-m1-0")).toContainText("Silver");

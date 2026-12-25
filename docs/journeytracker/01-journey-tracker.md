@@ -58,6 +58,8 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
 | `jt-help-seen` | localStorage | Set when the first-visit tip is shown; **?** always opens full help |
 
+The board can show a choice before IndexedDB finishes saving. While a journey or party write is pending, the page asks the browser to warn before leaving. Cancel the navigation to let the write finish. Browsers can suppress this prompt; it cannot protect against a forced close.
+
 **Export / import** (Journeys popover): export writes `{journeyTracker: 1, exportedAt, state}`; import accepts that, or a bare state with `v === 1` and a `segments` array. The current journey can't be deleted.
 
 **Backward compatibility:** `STATE_VERSION` is `1`. Loading normalises missing fields (for example `forageLog`, a rest stop's `cookNoFire`), so new fields must get a default there rather than a new version.
