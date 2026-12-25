@@ -37,12 +37,23 @@ Magic items always appear as hoverable links under one **Special Equipment** tra
 
 Quick Edit is one draft that is applied in a single atomic save. A sticky **draft bar** stays at the top while you scroll. It shows whether the draft has unsaved changes and holds **Discard changes** and **Apply Quick Edit**. **Apply Quick Edit** stays the first primary button, so the Encounter Workspace shortcut Ctrl/Cmd+Enter still applies it. Save errors appear inline in the bar, and the draft is kept so you can retry.
 
-Jump chips under the bar scroll to Core stats, Spellcasting, Legendary, Mythic, Actions, Bonus Actions, Reactions and Traits, and show each section's entry count. Core statistics are grouped into fieldsets:
+Section tabs in the draft bar split the editor into **Stats**, **Traits**, **Spellcasting**, **Actions**, **Bonus Actions**, **Reactions**, **Legendary** and **Mythic**. Every tab is always shown, even for an empty section, with its entry count, so you can reach any section without scrolling past the statistics. An empty section still offers its **Add new** and **Add from library** buttons. The tabs support Arrow, Home and End keys. They wrap into a grid on small screens instead of a clipped scrolling strip. The chosen tab survives Discard and other rerenders. Switching tabs only changes what is shown: one Apply still saves the whole draft.
+
+The **Stats** tab groups core statistics into fieldsets:
 
 - defense, speed and challenge;
 - ability scores, with a live modifier under each score;
-- proficiencies and defenses;
+- saving throws and skills;
+- damage and condition defenses;
 - senses and languages.
+
+### Saving throws, skills and defenses
+
+You pick saving throws and skills from a list instead of typing abbreviations. **Add saving throw…** lists the six abilities and **Add skill…** lists every skill, each showing only the options not yet used. A newly added row is prefilled with the suggested bonus: the governing ability modifier plus the proficiency bonus for the creature's CR. You can edit it, and a bare number gets a "+" sign. Each row has a labelled remove button. An empty bonus is an Apply error rather than a silent drop. Values that are not a plain bonus, such as `+2 plus PB`, stay editable text. Structured skill groups such as "One of: Arcana +7, History +7" are shown read-only and can be removed.
+
+Damage vulnerabilities, resistances and immunities, and condition immunities are toggle chips for each known damage type or condition. A selected chip is filled and marked with a ✓. Qualified or structured existing entries, such as "Bludgeoning, piercing, slashing from nonmagical attacks", appear as removable pills and are kept exactly as stored. **Add a qualified or custom entry** offers the common nonmagical bludgeoning/piercing/slashing preset and a free-text box; text starting with `{` is read as a JSON defense object.
+
+Unchanged saves, skills and defenses are saved exactly as they were, so a stats-only edit never rewrites them.
 
 Entry cards (spellcasting, legendary, mythic and ordinary entries) are collapsed by default. Each card's summary shows a one-line snippet of the entry. Cards stay open across rerenders, and cards you add (new, library or spellcasting) open automatically. Reordering uses arrow icon buttons that have accessible labels.
 
@@ -53,7 +64,7 @@ While the draft has unsaved changes, closing the modal (Escape, the backdrop, ×
 Quick Edit has two synchronized modes for complex statblock sections:
 
 - **Guided** provides spellcasting trait cards with display location, casting ability, header/footer entries, frequency and spell-level groups, reordering, and rendered previews. Legendary and mythic cards provide introduction text, action counts, legendary action costs, reordering, and previews. Actions, Bonus Actions, Reactions, and Traits have their own editable cards and **Add from library** controls.
-- **Advanced JSON** exposes the complete `trait`, `action`, `bonus`, `reaction`, `legendary`, `mythic`, and `spellcasting` arrays. It remains the lossless fallback for unusual nested entries or fields that the guided controls do not own.
+- **Advanced JSON** exposes the complete `trait`, `action`, `bonus`, `reaction`, `legendary`, `mythic`, and `spellcasting` arrays; each array appears under its own section tab. It remains the lossless fallback for unusual nested entries or fields that the guided controls do not own.
 
 Switching from Advanced JSON back to Guided mode requires every editor to contain a valid JSON array. Invalid content remains in place with an inline error and never overwrites the last valid guided draft.
 

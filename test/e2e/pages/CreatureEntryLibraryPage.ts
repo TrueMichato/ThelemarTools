@@ -62,7 +62,14 @@ export class CreatureEntryLibraryPage {
 		await expect(this.modal.getByRole("button", {name: "Apply Quick Edit", exact: true})).toBeVisible();
 	}
 
+	async showSection (kind: string) {
+		const label = {"traits": "Traits", "actions": "Actions", "bonus actions": "Bonus Actions", "reactions": "Reactions"}[kind];
+		if (!label) throw new Error(`Unknown Quick Edit section: ${kind}`);
+		await this.modal.getByRole("tab", {name: new RegExp(`^${label},`)}).click();
+	}
+
 	async choose ({kind, query, creature, entry}: {kind: string, query: string, creature: string, entry: string}) {
+		await this.showSection(kind);
 		await this.modal.getByRole("button", {name: `Add ${kind} from library`, exact: true}).click({timeout: 5000});
 		await this.library.locator('input[type="search"], [role="alert"]:not(:empty)').first().waitFor({state: "visible", timeout: 60000});
 		const error = await this.library.getByRole("alert").textContent();

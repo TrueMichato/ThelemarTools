@@ -414,3 +414,91 @@ test("failed load and detached late-load resolution never mutate the parent draf
 	expect(mount.querySelector("[aria-label=\"Creature entry library\"]")).toBeNull();
 	expect(registry.getOperations({monster})).toHaveLength(0);
 });
+
+const byLabel = (root, selector, label) => root.querySelector(`${selector}[aria-label="${label}"]`);
+const choose = (select, value) => { select.value = value; select.dispatchEvent(new Event("change", {bubbles: true})); };
+const chip = (root, group, value) => root.querySelector(`[aria-label="${group}"] [data-bqa-chip="${value}"]`);
+
+test("saves, skills and defenses are picked from known options, prefilled, removable and applied as one patch", async () => {
+	const monster = base();
+	const registry = new BestiaryQuickActionsRegistry();
+	const draftGuard = {};
+	await Ui._pRenderQuickEdit({content: mount, monster, registry, draftGuard});
+	const addSave = byLabel(mount, "select", "Add saving throw");
+	expect([...addSave.options].map(it => it.textContent)).toEqual(["Add saving throw…", "Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"]);
+	choose(addSave, "dex");
+	expect(byLabel(mount, "input", "Dexterity bonus").value).toBe("+4");
+	expect(draftGuard.isDirty()).toBe(true);
+	expect([...byLabel(mount, "select", "Add saving throw").options].map(it => it.value)).not.toContain("dex");
+	edit(byLabel(mount, "input", "Stealth bonus"), "7");
+	choose(byLabel(mount, "select", "Add skill"), "perception");
+	byLabel(mount, "button", "Remove Perception").click();
+	expect(byLabel(mount, "input", "Perception bonus")).toBeNull();
+	chip(mount, "Damage resistances", "fire").click();
+	expect(chip(mount, "Damage resistances", "fire").getAttribute("aria-pressed")).toBe("true");
+	chip(mount, "Condition immunities", "poisoned").click();
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	expect(registry.getOperations({monster})).toHaveLength(1);
+	expect(registry.getOverride({monster})).toEqual({...monster, save: {dex: "+4"}, skill: {stealth: "+7"}, resist: ["fire"], conditionImmune: ["poisoned"]});
+});
+
+test("every entry section is a labelled tab with a count, and empty sections still offer Add and library import", async () => {
+	const monster = base();
+	const draftGuard = {};
+	await Ui._pRenderQuickEdit({content: mount, monster, registry: new BestiaryQuickActionsRegistry(), draftGuard});
+	const tabs = [...mount.querySelectorAll("[role=tablist][aria-label=\"Quick Edit sections\"] [role=tab]")];
+	expect(tabs.map(it => it.dataset.bqaPaneTab)).toEqual(["core", "trait", "spellcasting", "action", "bonus", "reaction", "legendary", "mythic"]);
+	expect(tabs.find(it => it.dataset.bqaPaneTab === "action").getAttribute("aria-label")).toBe(`Actions, ${monster.action.length} entries`);
+	const reactions = tabs.find(it => it.dataset.bqaPaneTab === "reaction");
+	expect(reactions.dataset.empty).toBe("true");
+	reactions.click();
+	expect(mount.querySelector("[data-entry-section=\"reaction\"]").closest("[hidden]")).toBeNull();
+	expect(mount.querySelector("[data-bqa-pane=\"core\"]").hidden).toBe(true);
+	expect(button(mount, "Add new reaction")).toBeDefined();
+	expect(button(mount, "Add reactions from library")).toBeDefined();
+	await Ui._pRenderQuickEdit({content: mount, monster, registry: new BestiaryQuickActionsRegistry(), draftGuard});
+	expect(mount.querySelector("[data-bqa-pane-tab=\"reaction\"]").getAttribute("aria-selected")).toBe("true");
+});
+
+test("a picked save with no bonus is a clear Apply error, not a silent drop", async () => {
+	const monster = base();
+	const registry = new BestiaryQuickActionsRegistry();
+	await Ui._pRenderQuickEdit({content: mount, monster, registry});
+	choose(byLabel(mount, "select", "Add saving throw"), "wis");
+	edit(byLabel(mount, "input", "Wisdom bonus"), " ");
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	expect(registry.getOperations({monster})).toHaveLength(0);
+	expect(mount.querySelector("[data-bqa-apply-error]").textContent).toMatch(/Wisdom needs a bonus/);
+});
+
+test("qualified saves, skills and defenses round-trip untouched and stay individually removable", async () => {
+	const qualifiedResist = {resist: ["bludgeoning", "piercing", "slashing"], note: "from nonmagical attacks", cond: true};
+	const monster = {...base(), save: {con: "+2 plus PB"}, skill: {stealth: "+6", other: [{oneOf: {arcana: "+7", history: "+7"}}]}, resist: [qualifiedResist, "cold"], immune: ["fire"]};
+	const registry = new BestiaryQuickActionsRegistry();
+	await Ui._pRenderQuickEdit({content: mount, monster, registry});
+	expect(byLabel(mount, "input", "Constitution bonus").value).toBe("+2 plus PB");
+	expect(mount.querySelector("[data-bqa-bonus-key=\"other\"]").textContent).toContain("One of: Arcana +7, History +7");
+	expect(mount.querySelector("[aria-label=\"Damage resistances\"] .bqa__pill").textContent).toBe("Bludgeoning, piercing, slashing from nonmagical attacks");
+	edit(input(mount, "Strength"), "19");
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	expect(registry.getOverride({monster})).toEqual({...monster, str: 19});
+
+	const second = new BestiaryQuickActionsRegistry();
+	await Ui._pRenderQuickEdit({content: mount, monster, registry: second});
+	byLabel(mount, "button", "Remove Bludgeoning, piercing, slashing from nonmagical attacks").click();
+	chip(mount, "Damage resistances", "acid").click();
+	const custom = byLabel(mount, "input", "Custom damage immunities entry");
+	edit(custom, "lightning (in storms)");
+	custom.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+	button(mount.querySelector("[aria-label=\"Damage immunities\"]"), "Bludgeoning, piercing and slashing from nonmagical attacks").click();
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	const result = second.getOverride({monster});
+	expect(result.resist).toEqual(["cold", "acid"]);
+	expect(result.immune).toEqual(["fire", "lightning (in storms)", {immune: ["bludgeoning", "piercing", "slashing"], note: "from nonmagical attacks", cond: true}]);
+	expect(result.save).toEqual(monster.save);
+	expect(result.skill).toEqual(monster.skill);
+});
