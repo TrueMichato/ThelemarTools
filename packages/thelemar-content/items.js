@@ -3,7 +3,7 @@ import pkg from "./package.json" with {type: "json"};
 
 const REMEDY = "Keep the native master. This pilot cannot export that mechanic.";
 const EXACT = {disposition: "exact", reason: "Copied without rewriting.", remedy: "Retain the authored value."};
-const UNRESOLVED_LINKS = ["baseItem", "attachedSpells", "classFeatures", "optionalfeatures", "ammoType", "packContents", "seeAlsoDeck", "seeAlsoVehicle", "currencyConversion", "mastery"];
+const UNRESOLVED_LINKS = ["baseItem", "reprintedAs", "attachedSpells", "classFeatures", "optionalfeatures", "ammoType", "packContents", "seeAlsoDeck", "seeAlsoVehicle", "currencyConversion", "mastery"];
 
 function fieldReport (entities, records, decisions) {
 	const fields = [];

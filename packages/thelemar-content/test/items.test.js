@@ -82,6 +82,14 @@ test("invalid composition, missing or ambiguous links and external dependencies 
 	expectBlocked(output, "/item/2/_copy", "unverified-copy");
 });
 
+test("a valid reprint UID does not prove the linked item is available", () => {
+	const book = standard();
+	book.item[0].reprintedAs = ["Missing item|DemoSample"];
+	const result = converter.exportItems(converter.importItems(book));
+	if (scenesPath) expect(result.report.schemaStatus).toBe("valid");
+	expectBlocked(result, "/item/0/reprintedAs", "unverified-dependency");
+});
+
 test("copies require actual stock loader opt-in and cannot form cycles", () => {
 	const book = standard();
 	delete book._meta.internalCopies;
