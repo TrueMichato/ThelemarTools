@@ -2039,7 +2039,7 @@ class CharacterSheetPage {
 			case "new": return await this._onNewCharacter() ? {isClose: true} : {error: "Could not start a new character. Check the current sheet."};
 			case "import": {
 				if (!this._export) return {error: "Import is unavailable. Reload the sheet and try again."};
-				const {fileInput, pGetResolved} = await this._export._showImportDialog();
+				const {fileInput, pGetResolved} = await this._export._showImportDialog({focusRestoreTarget: command.focusRestoreTarget});
 				fileInput.focus();
 				const [imported] = await pGetResolved();
 				return {isClose: !!imported};

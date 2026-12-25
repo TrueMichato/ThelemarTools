@@ -228,10 +228,11 @@ class CharacterSheetExport {
 		</div>`.appendTo(modalInner);
 	}
 
-	async _showImportDialog () {
+	async _showImportDialog ({focusRestoreTarget = null} = {}) {
 		this._pendingImportedCharacterId = null;
 		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "📥 Import Character",
+			focusRestoreTarget,
 			isMinHeight0: true,
 			hasFooter: true,
 		});

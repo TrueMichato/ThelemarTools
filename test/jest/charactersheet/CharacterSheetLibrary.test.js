@@ -2,6 +2,7 @@
 
 import {jest} from "@jest/globals";
 import {CharacterSheetLibrary} from "../../../js/charactersheet/charactersheet-library.js";
+import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
 
 const get = selector => document.querySelector(selector);
 const action = (name, parent = document) => parent.querySelector(`[data-action="${name}"]`);
@@ -35,7 +36,7 @@ beforeEach(() => {
 				eleModal,
 				eleModalInner,
 				doClose: async (...args) => {
-					if (!opts.fnCanClose()) return false;
+					if (opts.fnCanClose?.() === false) return false;
 					await opts.cbClose(...args);
 					eleModal.remove();
 					resolve(args);
@@ -254,17 +255,35 @@ describe("Local character library", () => {
 		expect(action("new").disabled).toBe(false);
 	});
 
+	it("restores Import after a non-focusing tap even after the nested modal's deferred focus restore", async () => {
+		const opened = Promise.withResolvers();
+		await show({}, async ({focusRestoreTarget}) => {
+			const modal = await CharacterSheetModal.pGetShow({title: "Import Character", focusRestoreTarget});
+			CharacterSheetModal.focusFirst(modal.eleModal);
+			opened.resolve(modal);
+			await modal.pGetResolved();
+		});
+		action("reopen").focus();
+		const button = action("import");
+		button.click();
+		const modal = await opened.promise;
+		await modal.doClose(false);
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(document.activeElement).toBe(button);
+	});
+
 	it.each(["new", "import"])("keeps the touch keyboard closed and closes for %s only on controller instruction", async command => {
 		window.matchMedia = () => ({matches: true});
 		const {modal, pRun} = await show();
 		expect(document.activeElement).toBe(get(".charsheet__library"));
-		action(command).click();
+		const button = action(command);
+		button.click();
 		await Promise.resolve();
 		expect(get("[role=dialog]")).not.toBeNull();
 		pRun.mockReturnValueOnce({isClose: true});
-		action(command).click();
+		button.click();
 		await expect(modal.pGetResolved()).resolves.toEqual([true, command]);
-		expect(pRun).toHaveBeenLastCalledWith({action: command});
+		expect(pRun).toHaveBeenLastCalledWith(command === "import" ? {action: command, focusRestoreTarget: button} : {action: command});
 		expect(get("[role=dialog]")).toBeNull();
 	});
 });
