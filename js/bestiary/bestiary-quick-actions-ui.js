@@ -1,6 +1,7 @@
 import {SourceUiUtil} from "../utils-ui/utils-ui-sourcebuilder.js";
 import {BESTIARY_QUICK_ACTIONS_REGISTRY} from "./bestiary-quick-actions-engine.js";
 import {BestiaryQuickActionsStructuredEditor} from "./bestiary-quick-actions-structured.js";
+import {CREATURE_ENTRY_SECTIONS, getCreatureEntryMatches, pLoadCreatureEntryLibrary} from "./bestiary-entry-library.js";
 import {pRenderCreatureTransformationEditor} from "./bestiary-transformation-editor.js";
 
 const _PROPS_ENTRY = ["trait", "action", "bonus", "reaction", "legendary", "mythic", "spellcasting"];
@@ -1360,16 +1361,29 @@ export class BestiaryQuickActionsUi {
 		ele.append(heading, wrpGuided, wrpAdvanced);
 
 		let mode = "guided";
+		const pending = new Map();
+		const validateOrdinaryArrays = entries => Object.keys(CREATURE_ENTRY_SECTIONS).forEach(prop => entries[prop].forEach(entry => {
+			if (current[prop]?.some(original => CollectionUtil.deepEquals(original, entry))) return;
+			BestiaryQuickActionsStructuredEditor.validateOrdinaryEntry(entry);
+		}));
+		const collectPending = () => {
+			const candidates = [...pending].map(([entry, raw]) => [entry, raw.validate()]);
+			candidates.forEach(([entry, candidate]) => Object.assign(entry, candidate));
+			validateOrdinaryArrays(state.entries);
+		};
 		const syncAdvanced = () => _PROPS_ENTRY.forEach(prop => advancedFields[prop].value = JSON.stringify(state.entries[prop], null, 2));
 		const parseAdvanced = () => {
 			const parsed = BestiaryQuickActionsStructuredEditor.parseEntryArrays(Object.fromEntries(_PROPS_ENTRY.map(prop => [prop, advancedFields[prop].value])));
+			validateOrdinaryArrays(parsed);
 			_PROPS_ENTRY.forEach(prop => state.entries[prop] = parsed[prop]);
+			pending.clear();
 		};
 		const renderGuided = () => {
 			wrpGuided.replaceChildren();
 			this._renderSpellcastingEditor({parent: wrpGuided, state, rerender: renderGuided});
 			this._renderActionEditor({parent: wrpGuided, state, prop: "legendary", title: "Legendary Actions", rerender: renderGuided});
 			this._renderActionEditor({parent: wrpGuided, state, prop: "mythic", title: "Mythic Actions", rerender: renderGuided});
+			Object.keys(CREATURE_ENTRY_SECTIONS).forEach(prop => this._renderOrdinaryEntryEditor({parent: wrpGuided, state, prop, pending, rerender: renderGuided}));
 		};
 		const setMode = nxtMode => {
 			advancedError.textContent = "";
@@ -1382,7 +1396,15 @@ export class BestiaryQuickActionsUi {
 				}
 				renderGuided();
 			}
-			if (nxtMode === "advanced") syncAdvanced();
+			if (mode === "guided" && nxtMode === "advanced") {
+				try {
+					collectPending();
+				} catch (e) {
+					advancedError.textContent = e.message;
+					return;
+				}
+				syncAdvanced();
+			}
 			mode = nxtMode;
 			btnGuided.setAttribute("aria-selected", mode === "guided" ? "true" : "false");
 			btnAdvanced.setAttribute("aria-selected", mode === "advanced" ? "true" : "false");
@@ -1396,6 +1418,7 @@ export class BestiaryQuickActionsUi {
 			ele,
 			getValues: () => {
 				if (mode === "advanced") parseAdvanced();
+				else collectPending();
 				const invalidControl = ele.querySelector(":invalid");
 				if (invalidControl) throw new Error(invalidControl.validationMessage || "Correct the invalid complex-section field before applying.");
 				state.entries.spellcasting.forEach(trait => BestiaryQuickActionsStructuredEditor.validateSpellRows({
@@ -1677,6 +1700,208 @@ export class BestiaryQuickActionsUi {
 		section.append(list, _getElement("div", {clazz: "bqa__subheading", text: "Rendered preview"}), preview);
 		parent.append(section);
 		updateSectionPreview();
+	}
+
+	static _renderOrdinaryEntryEditor ({parent, state, prop, pending, rerender}) {
+		const title = CREATURE_ENTRY_SECTIONS[prop];
+		const section = _getElement("section", {clazz: "bqa__guided-section", attrs: {"data-entry-section": prop}});
+		const header = _getElement("div", {clazz: "bqa__guided-header"});
+		header.append(_getElement("h6", {text: title}));
+		header.append(_getButton({
+			text: `Add new ${title.toLowerCase().slice(0, -1)}`,
+			onClick: () => {
+				state.entries[prop].push({name: "New Entry", entries: ["Describe the entry."]});
+				rerender();
+			},
+		}), _getButton({
+			text: `Add ${title.toLowerCase()} from library`,
+			onClick: () => this._pRenderEntryLibrary({parent: picker, state, prop, rerender, opener: header.lastElementChild}),
+		}));
+		const picker = _getElement("div");
+		const list = _getElement("div", {clazz: "bqa__action-cards"});
+		state.entries[prop].forEach((entry, index) => {
+			const card = _getElement("details", {clazz: "bqa__guided-card", attrs: {open: ""}});
+			const summary = _getElement("summary", {text: entry.name || "Unnamed entry"});
+			const body = _getElement("div", {clazz: "bqa__guided-card-body"});
+			const error = _getElement("div", {clazz: "bqa__error", attrs: {role: "alert"}});
+			const raw = pending.get(entry) || {original: structuredClone(entry), name: entry.name, json: !entry.entries.every(it => typeof it === "string"), body: JSON.stringify(entry.entries, null, 2), paragraphs: [...entry.entries]};
+			pending.set(entry, raw);
+			const grid = _getElement("div", {clazz: "bqa__guided-meta"});
+			const name = this._getLabeledInput({grid, label: `${title} entry name`, value: raw.name});
+			const validate = () => {
+				const entries = raw.json ? BestiaryQuickActionsStructuredEditor.parseOrdinaryEntryBody(raw.body, raw.name) : [...raw.paragraphs];
+				const candidate = {...entry, ...(raw.name != null ? {name: raw.name} : {}), entries};
+				if (CollectionUtil.deepEquals(candidate, raw.original)) return candidate;
+				BestiaryQuickActionsStructuredEditor.validateOrdinaryEntry(candidate);
+				return candidate;
+			};
+			raw.validate = validate;
+			const preview = _getElement("div", {clazz: "bqa__render-preview"});
+			const update = () => {
+				error.textContent = "";
+				try {
+					const candidate = validate();
+					if (Object.hasOwn(candidate, "name")) entry.name = candidate.name;
+					else delete entry.name;
+					entry.entries = candidate.entries;
+					summary.textContent = entry.name || "Unnamed entry";
+					preview.innerHTML = Renderer.get().render(entry);
+				} catch (e) {
+					error.textContent = e.message;
+				}
+			};
+			name.addEventListener("input", () => { raw.name = name.value; update(); });
+			if (raw.json) {
+				const input = this._getLabeledTextarea({grid, label: `${title} entry body JSON`, value: raw.body});
+				input.addEventListener("input", () => { raw.body = input.value; update(); });
+			} else {
+				raw.paragraphs.forEach((text, ix) => {
+					const input = this._getLabeledTextarea({grid, label: `${title} entry paragraph ${ix + 1}`, value: text});
+					input.addEventListener("input", () => { raw.paragraphs[ix] = input.value; update(); });
+					grid.append(_getButton({text: `Remove paragraph ${ix + 1}`, onClick: () => { raw.paragraphs.splice(ix, 1); rerender(); }}));
+				});
+			}
+			const controls = _getElement("div", {clazz: "bqa__card-controls"});
+			const move = delta => {
+				const [item] = state.entries[prop].splice(index, 1);
+				state.entries[prop].splice(index + delta, 0, item);
+				rerender();
+			};
+			const up = _getButton({text: "Move Up", onClick: () => move(-1)});
+			const down = _getButton({text: "Move Down", onClick: () => move(1)});
+			up.disabled = index === 0;
+			down.disabled = index === state.entries[prop].length - 1;
+			controls.append(up, down, _getButton({text: "Remove",
+				onClick: () => {
+					state.entries[prop].splice(index, 1);
+					pending.delete(entry);
+					rerender();
+				}}), _getButton({text: raw.json ? "Use paragraph controls" : "Edit structured JSON",
+				onClick: () => {
+					try {
+						const next = validate();
+						if (raw.json && !next.entries.every(it => typeof it === "string")) throw new Error("This entry has nested content. Keep Structured JSON to preserve it.");
+						raw.json = !raw.json;
+						raw.body = JSON.stringify(next.entries, null, 2);
+						raw.paragraphs = [...next.entries];
+						rerender();
+					} catch (e) { error.textContent = e.message; }
+				}}));
+			if (!raw.json) controls.append(_getButton({text: "Add paragraph", onClick: () => { raw.paragraphs.push(""); rerender(); }}));
+			body.append(controls, grid, error, preview);
+			card.append(summary, body);
+			list.append(card);
+			update();
+		});
+		if (!state.entries[prop].length) list.append(_getElement("p", {clazz: "bqa__empty", text: `No ${title.toLowerCase()}. Add a new entry or choose one from the library.`}));
+		section.append(header, picker, list);
+		parent.append(section);
+	}
+
+	static async _pRenderEntryLibrary ({parent, state, prop, rerender, opener}) {
+		const panel = _getElement("section", {clazz: "bqa__guided-section", attrs: {"aria-label": "Creature entry library"}});
+		parent.replaceChildren(panel);
+		const isCurrent = () => panel.isConnected && parent.contains(panel);
+		const status = _getElement("p", {attrs: {role: "status", "aria-live": "polite"}, text: "Loading site, prerelease, and homebrew creature entries..."});
+		const error = _getElement("p", {clazz: "bqa__error", attrs: {role: "alert"}});
+		const cancel = () => { parent.replaceChildren(); opener?.focus(); };
+		panel.addEventListener("keydown", event => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			cancel();
+		});
+		panel.append(_getElement("h6", {text: "Creature entry library"}), status, error, _getButton({text: "Cancel library", onClick: cancel}));
+		let catalog;
+		try {
+			catalog = await pLoadCreatureEntryLibrary();
+		} catch (e) {
+			if (!isCurrent()) return;
+			status.textContent = "";
+			error.textContent = e.message;
+			panel.append(_getButton({text: "Retry library load", onClick: () => this._pRenderEntryLibrary({parent, state, prop, rerender, opener})}));
+			return;
+		}
+		if (!isCurrent()) return;
+		if (catalog.warnings.length) {
+			const warnings = _getElement("details", {clazz: "bqa__error"});
+			warnings.append(_getElement("summary", {text: `Unavailable entries (${catalog.warnings.length})`}), ...catalog.warnings.map(text => _getElement("p", {text})));
+			panel.append(warnings);
+		}
+		const fields = _getElement("div", {clazz: "bqa__guided-meta"});
+		const search = this._getLabeledInput({grid: fields, label: "Search creature entries", value: "", placeholder: "Entry, creature, book, or source code"});
+		search.type = "search";
+		const kind = document.createElement("select");
+		kind.className = "ve-form-control";
+		kind.setAttribute("aria-label", "Entry kind");
+		kind.append(new Option("All entry kinds", ""), ...Object.entries(CREATURE_ENTRY_SECTIONS).map(([key, title]) => new Option(title, key)));
+		kind.value = prop;
+		const source = document.createElement("select");
+		source.className = "ve-form-control";
+		source.setAttribute("aria-label", "Entry source book");
+		source.append(new Option("All source books", ""), ...[...new Set(catalog.entries.map(it => it.source))].sort().map(key => new Option(`${Parser.sourceJsonToFull(key)} (${key})`, key)));
+		fields.append(kind, source);
+		const rows = _getElement("div", {clazz: "bqa__list"});
+		const preview = _getElement("div", {clazz: "bqa__render-preview"});
+		const duplicate = _getElement("div", {clazz: "bqa__error", attrs: {role: "status"}});
+		let selected = null;
+		let page = 0;
+		const add = _getButton({text: "Add to draft",
+			clazz: "ve-btn ve-btn-primary ve-btn-sm",
+			onClick: () => {
+				if (!isCurrent() || !selected) return;
+				const hasName = state.entries[selected.prop].some(it => `${it.name || ""}`.toLowerCase() === selected.entry.name.toLowerCase());
+				if (hasName && add.textContent !== "Add separate copy") {
+					duplicate.textContent = `The ${CREATURE_ENTRY_SECTIONS[selected.prop].toLowerCase()} draft already contains "${selected.entry.name}". Add a separate copy or cancel; nothing will be overwritten.`;
+					add.textContent = "Add separate copy";
+					return;
+				}
+				try { BestiaryQuickActionsStructuredEditor.validateOrdinaryEntry(selected.entry); } catch (e) { error.textContent = e.message; return; }
+				state.entries[selected.prop].push(structuredClone(selected.entry));
+				rerender();
+			}});
+		add.disabled = true;
+		const clear = () => {
+			selected = null;
+			preview.replaceChildren();
+			duplicate.textContent = "";
+			error.textContent = "";
+			add.textContent = "Add to draft";
+			add.disabled = true;
+		};
+		const previous = _getButton({text: "Previous entries", onClick: () => { page--; render(); }});
+		const next = _getButton({text: "Next entries", onClick: () => { page++; render(); }});
+		const render = () => {
+			clear();
+			const result = getCreatureEntryMatches({entries: catalog.entries, query: search.value, prop: kind.value, source: source.value, page});
+			page = result.page;
+			status.textContent = result.total ? `${result.total} matching entries. Page ${page + 1} of ${result.pages}.` : catalog.entries.length ? "No entries match these filters." : "No usable creature entries are loaded.";
+			previous.disabled = page === 0;
+			next.disabled = page + 1 >= result.pages;
+			rows.replaceChildren();
+			result.rows.forEach(item => {
+				const row = _getElement("div", {clazz: "bqa__row"});
+				const label = `${item.entry.name} - ${item.creature} - ${item.sourceLabel} - ${CREATURE_ENTRY_SECTIONS[item.prop]}`;
+				row.append(_getElement("span", {text: label}), _getButton({text: "Preview entry",
+					title: label,
+					onClick: () => {
+						clear();
+						try {
+							BestiaryQuickActionsStructuredEditor.validateOrdinaryEntry(item.entry);
+							preview.innerHTML = Renderer.get().render(item.entry);
+							preview.prepend(_getElement("p", {text: `${label}${item.page != null ? `, page ${item.page}` : ""}`}));
+							selected = item;
+							add.textContent = `Add to ${CREATURE_ENTRY_SECTIONS[item.prop].toLowerCase()} draft`;
+							add.disabled = false;
+						} catch (e) { error.textContent = `Could not preview entry: ${e.message}`; }
+					}}));
+				rows.append(row);
+			});
+		};
+		[search, kind, source].forEach(control => control.addEventListener(control === search ? "input" : "change", () => { page = 0; render(); }));
+		panel.append(fields, rows, previous, next, preview, duplicate, add);
+		render();
+		search.focus();
 	}
 
 	static _getActionCard ({state, prop, entry, ix, rerender, onChange}) {
