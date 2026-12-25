@@ -5,6 +5,8 @@
  */
 
 import {ENCOUNTER_DAMAGE_SOURCES, ENCOUNTER_DAMAGE_TYPES} from "../encounterworkspace-damage.js";
+import {getEncounterEffectiveMonster} from "../encounterworkspace-state.js";
+import {getEncounterFixedHp} from "../encounterworkspace-minions.js";
 import {h, kbd, replaceKeepingFocus} from "./dom.js";
 import {
 	COCKPIT_COMMON_DAMAGE_TYPES,
@@ -19,8 +21,9 @@ const SOURCE_LABELS = {
 	unspecified: "Source not specified",
 	nonmagicalAttack: "Nonmagical attack",
 	magicalAttack: "Magical attack",
-	other: "Other (spell, trap, …)",
+	other: "Not an attack (defense qualifier)",
 };
+const CAUSE_LABELS = {unspecified: "Ask me", attack: "Attack", failedSave: "Failed save", passedSave: "Successful save", other: "Other effect"};
 
 /** A tab that exists in the layout but whose panel a later phase provides. */
 const getSlotTab = (id, label, keys, what) => ({
@@ -52,7 +55,7 @@ export class EncounterCockpitDock {
 			getSlotTab("fx", "Fx", ["E"], "Spell and custom effects"),
 		];
 		this._tab = "hp";
-		this._hpForm = {amount: "", damageType: null, isAllTypes: false, source: "unspecified", isCrit: false};
+		this._hpForm = {amount: "", damageType: null, isAllTypes: false, source: "unspecified", cause: "unspecified", isCrit: false};
 		this._condForm = {rounds: ""};
 		this._review = null;
 		this._isBusy = false;
@@ -166,6 +169,9 @@ export class EncounterCockpitDock {
 	_renderHp (ctx, panel) {
 		const form = this._hpForm;
 		const isNone = !ctx.targetIds.length;
+		for (const instance of ctx.targets.filter(it => it.minionRuling)) {
+			panel.append(h("p.ewc-field__hint", {role: "status"}, `${ctx.labels.get(instance.id) || instance.id}: ${instance.minionRuling.traitName} — active at 0 HP until its own turn ends. Revival and condition expiry require DM review.`));
+		}
 		const amount = h("input.ewc-input.ewc-hp__amt", {
 			id: "ewc-hp-amt",
 			type: "text",
@@ -227,13 +233,18 @@ export class EncounterCockpitDock {
 			disabled: !form.damageType,
 			onchange: () => { form.source = source.value; },
 		}, ENCOUNTER_DAMAGE_SOURCES.map(it => h("option", {value: it, selected: form.source === it}, SOURCE_LABELS[it] || it)));
+		const cause = h("select.ewc-input.ewc-input--sm", {
+			"data-ewc-fk": "hp-cause",
+			"aria-label": "Damage cause (Minion rule)",
+			onchange: () => { form.cause = cause.value; },
+		}, Object.entries(CAUSE_LABELS).map(([value, text]) => h("option", {value, selected: form.cause === value}, text)));
 		const crit = h("input", {
 			type: "checkbox",
 			"data-ewc-fk": "hp-crit",
 			checked: form.isCrit,
 			onchange: () => { form.isCrit = crit.checked; },
 		});
-		panel.append(h("div.ewc-hp__opts", null, source, h("label.ewc-check", {title: "Recorded with the damage (a critical hit on a creature at 0 HP counts as two failed death saves)"}, crit, " Critical hit")));
+		panel.append(h("div.ewc-hp__opts", null, cause, source, h("label.ewc-check", {title: "Recorded with the damage (a critical hit on a creature at 0 HP counts as two failed death saves)"}, crit, " Critical hit")));
 
 		const btn = (mode, text, cls, title) => h(`button.ewc-btn${cls}`, {
 			type: "button",
@@ -249,6 +260,19 @@ export class EncounterCockpitDock {
 			btn("temp", "Temp HP", "", "Temporary HP don't stack: the higher value is kept"),
 			btn("set", "Set", "", "Set current HP to the amount"),
 		));
+		const recoverable = ctx.targets.filter(it => it.hp.current == null && it.hp.max == null && getEncounterFixedHp(getEncounterEffectiveMonster(it)) != null);
+		if (recoverable.length) {
+			panel.append(h("div.ewc-field", null,
+				h("small.ewc-field__hint", null, "Unknown saved HP: this explicitly restores current and maximum HP from the statblock. Existing damage is not recoverable."),
+				h("button.ewc-btn", {type: "button",
+					disabled: this._isBusy,
+					"data-ewc-fk": "hp-restore-fixed",
+					onclick: async () => {
+						if (this._isBusy) return;
+						this._isBusy = true;
+						try { await this._cb.pRestoreFixedHp({targetIds: recoverable.map(it => it.id)}); } finally { this._isBusy = false; if (this._ctx) this.render(this._ctx); }
+					}}, "Use fixed statblock HP")));
+		}
 
 		if (this._review) panel.append(this._getReview(ctx));
 	}
@@ -283,12 +307,13 @@ export class EncounterCockpitDock {
 					...resolved,
 					damageType: form.damageType,
 					source: form.damageType ? form.source : "unspecified",
+					damageContext: {kind: form.cause},
 					isCrit: form.isCrit,
 					decisions: {},
 					targetIds,
 				});
 				if (result?.unresolved) {
-					this._review = {...resolved, damageType: form.damageType, source: form.source, isCrit: form.isCrit, targetIds, unresolved: result.unresolved, state: this._ctx.state};
+					this._review = {...resolved, damageType: form.damageType, source: form.source, damageContext: {kind: form.cause}, isCrit: form.isCrit, targetIds, unresolved: result.unresolved, state: this._ctx.state};
 				} else if (result?.ok) {
 					this._hpForm.amount = "";
 					this._hpForm.isCrit = false;
@@ -316,7 +341,7 @@ export class EncounterCockpitDock {
 			}, h("option", {value: ""}, "Choose…"), h("option", {value: "yes"}, "Applies"), h("option", {value: "no"}, "Does not apply")));
 		});
 		const apply = async () => {
-			const decisions = {};
+			const decisions = Object.fromEntries(Object.entries(review.decisions || {}).map(([id, entries]) => [id, {...entries}]));
 			const missing = selects.map(it => it.querySelector("select")).find(select => !select.value);
 			if (missing) {
 				missing.focus();
@@ -334,6 +359,8 @@ export class EncounterCockpitDock {
 					amountText: review.amountText,
 					damageType: review.damageType,
 					source: review.source,
+					damageContext: review.damageContext,
+					expectedState: review.state,
 					isCrit: review.isCrit,
 					decisions,
 					targetIds: review.targetIds,
@@ -342,6 +369,8 @@ export class EncounterCockpitDock {
 					this._review = null;
 					this._hpForm.amount = "";
 					this._hpForm.isCrit = false;
+				} else if (result?.unresolved) {
+					this._review = {...review, unresolved: result.unresolved, decisions};
 				}
 			} finally {
 				this._isBusy = false;
@@ -349,7 +378,7 @@ export class EncounterCockpitDock {
 			}
 		};
 		return h("div.ewc-review", {role: "group", "aria-label": "Conditional defenses"},
-			h("p.ewc-review__head", null, h("b", null, `Rolled ${review.amountText} ${review.damageType} once.`), ` Does each ${review.unresolved.length === 1 ? "defense" : "of these defenses"} apply?`),
+			h("p.ewc-review__head", null, h("b", null, `Rolled ${review.amountText}${review.damageType ? ` ${review.damageType}` : ""} once.`), ` Does each ${review.unresolved.length === 1 ? "defense" : "of these defenses"} apply?`),
 			selects,
 			h("div.ewc-hp__btns", null,
 				h("button.ewc-btn.ewc-btn--bad", {type: "button", "data-ewc-fk": "rv-apply", onclick: apply}, "Apply damage"),

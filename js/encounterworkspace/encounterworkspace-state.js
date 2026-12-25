@@ -11,6 +11,7 @@ import {
 } from "./encounterworkspace-effects.js";
 import {getEncounterResourceDefaults, validateEncounterResources, withEncounterDailySpellDefaults} from "./encounterworkspace-resources.js";
 import {getEncounterDamageForMonster} from "./encounterworkspace-damage.js";
+import {getEncounterDamageContext, getEncounterFixedHp, getEncounterIsMinion, getEncounterMinionDamageOutcome, validateEncounterMinionRuling} from "./encounterworkspace-minions.js";
 
 const STORAGE_KEY = "encounterWorkspaceState";
 const SETTINGS_KEY = "encounterWorkspaceSettings";
@@ -40,10 +41,7 @@ function freezeSnapshot (value) {
 }
 
 function getHpDefaults (monster) {
-	const average = monster?.hp?.average;
-	const max = typeof average === "number" && Number.isFinite(average) && average >= 0 && average <= Number.MAX_SAFE_INTEGER
-		? average
-		: null;
+	const max = getEncounterFixedHp(monster);
 	return {current: max, max, temp: 0};
 }
 
@@ -111,6 +109,7 @@ export function getEncounterInstanceV8Defaults (hash) {
 		deathSaves: null,
 		deathSaveMode: "default",
 		defeated: false,
+		minionRuling: null,
 		templates: [],
 		note: "",
 		customGroup: null,
@@ -153,6 +152,7 @@ function validateV8Instance (instance, ids) {
 		|| !isCount(instance.deathSaves.successes, 3) || !isCount(instance.deathSaves.failures, 3)
 		|| typeof instance.deathSaves.stable !== "boolean" || typeof instance.deathSaves.dead !== "boolean")) invalid("death saves");
 	if (!Array.isArray(instance.templates) || instance.templates.some(it => !isRecord(it) || !isNonEmptyString(it.key))) invalid("templates");
+	validateEncounterMinionRuling(instance.minionRuling);
 	if (ids.has(instance.customGroup)) invalid("creature groups");
 }
 
@@ -501,6 +501,7 @@ export class EncounterWorkspaceState {
 	static _normalizeV8 (state) {
 		const ids = new Set(state.instances.map(it => it.id));
 		state.instances.forEach(instance => {
+			if (instance.hp.current !== 0 || instance.defeated || (instance.minionRuling && !getEncounterIsMinion(getEncounterEffectiveMonster(instance)))) instance.minionRuling = null;
 			const conditions = new Set(instance.conditions.map(getNpcTrackerCanonicalConditionName));
 			instance.conditionDetails = Object.fromEntries(Object.entries(instance.conditionDetails)
 				.filter(([name]) => conditions.has(getNpcTrackerCanonicalConditionName(name))));
@@ -673,7 +674,7 @@ export class EncounterWorkspaceState {
 			if (JSON.stringify(operations) === JSON.stringify(prior)) return instance;
 			validateEncounterStatblockOperations(instance.monster, operations);
 			const after = BestiaryQuickActionsEngine.applyOperations({monster: instance.monster, operations});
-			const hpChanged = !Object.is(before.hp?.average, after.hp?.average);
+			const hpChanged = !Object.is(getEncounterFixedHp(before), getEncounterFixedHp(after));
 			changedIds.push(instance.id);
 			if (hpChanged) resetHpIds.push(instance.id);
 			return {
@@ -717,14 +718,7 @@ export class EncounterWorkspaceState {
 			if (!targets.has(instance.id)) continue;
 			const current = getEncounterEffectiveMonster(instance);
 			let reason = null;
-			const typeTags = typeof current.type === "object" && Array.isArray(current.type?.tags)
-				? current.type.tags
-				: [];
-			if (operation.type === "minion" && (
-				instance.statblockOperations.some(it => it.type === "minion")
-				|| typeTags.some(tag => `${typeof tag === "object" ? tag.tag : tag}`.toLowerCase() === "minion")
-				|| (Array.isArray(current.trait) && current.trait.some(it => it.name?.toLowerCase() === "minion"))
-			)) reason = "already a minion";
+			if (operation.type === "minion" && getEncounterIsMinion(current)) reason = "already a minion";
 			if (operation.type === "applyAreaTrait" && instance.statblockOperations.some(it =>
 				it.type === "applyAreaTrait" && it.sourceUid === operation.sourceUid)) reason = "area trait already applied";
 			if (operation.type === "addEntry" && current[operation.data?.section]?.some(it =>
@@ -907,10 +901,14 @@ export class EncounterWorkspaceState {
 				: instance),
 		});
 	}
-	static withHpOperation (state, {operation, targetIds = state.selectedIds}) {
+	static withHpOperation (state, {operation, targetIds = state.selectedIds, damageContext, source, decisions, getExtraDefenses}) {
 		const {eligibleIds, skippedIds: missingIds} = getEncounterEffectTargets(state, {targetIds});
 		if (!["delta", "set"].includes(operation?.mode) || !Number.isSafeInteger(operation.value)) {
 			throw new Error("Choose a valid whole-number HP operation.");
+		}
+		if (damageContext != null) {
+			if (operation.mode !== "delta" || operation.value > 0) throw new Error("Damage needs a non-positive HP delta.");
+			return this._withDamage(state, {amount: -operation.value, damageType: null, targetIds, damageContext, source, decisions, getExtraDefenses});
 		}
 		const selected = new Set(eligibleIds);
 		const changedIds = [];
@@ -935,10 +933,17 @@ export class EncounterWorkspaceState {
 		return {state: next, changedIds, skippedIds, snapshots};
 	}
 
-	static withTypedDamage (state, {amount, damageType, source, decisions = {}, targetIds = state.selectedIds, getExtraDefenses = null}) {
+	static withTypedDamage (state, options) {
+		getEncounterDamageForMonster(options);
+		return this._withDamage(state, options);
+	}
+
+	static _withDamage (state, {amount, damageType, source = "unspecified", damageContext, decisions = {}, targetIds = state.selectedIds, getExtraDefenses = null}) {
 		const {eligibleIds} = getEncounterEffectTargets(state, {targetIds});
 		if (!decisions || typeof decisions !== "object" || Array.isArray(decisions)) throw new Error("Damage defense decisions must be explicit.");
-		getEncounterDamageForMonster({amount, damageType, source});
+		getEncounterDamageContext(damageContext, source);
+		if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("Enter a non-negative whole-number damage amount.");
+		if (damageType) getEncounterDamageForMonster({amount, damageType, source});
 		const selected = new Set(eligibleIds);
 		const changedIds = [];
 		const skippedIds = [];
@@ -951,27 +956,35 @@ export class EncounterWorkspaceState {
 				skippedIds.push(instance.id);
 				return instance;
 			}
-			const calculation = getEncounterDamageForMonster({
-				monster: getEncounterEffectiveMonster(instance),
+			const monster = getEncounterEffectiveMonster(instance);
+			const targetDecisions = Object.hasOwn(decisions, instance.id) ? decisions[instance.id] : {};
+			const calculation = damageType ? getEncounterDamageForMonster({
+				monster,
 				amount,
 				damageType,
 				source,
-				decisions: Object.hasOwn(decisions, instance.id) ? decisions[instance.id] : {},
+				decisions: targetDecisions,
 				extraDefenses: getExtraDefenses ? getExtraDefenses(instance, damageType) : null,
-			});
+			}) : {damage: amount, defenses: {}, unresolved: []};
 			if (calculation.unresolved.length) {
 				unresolved.push(...calculation.unresolved.map(defense => ({id: instance.id, ...defense})));
 				return instance;
 			}
+			const policy = getEncounterMinionDamageOutcome({monster, hp: instance.hp, damage: calculation.damage, damageContext, source, decisions: targetDecisions});
+			if (policy.unresolved.length) {
+				unresolved.push(...policy.unresolved.map(defense => ({id: instance.id, ...defense})));
+				return instance;
+			}
 			const hp = getNpcTrackerHpAfterOperation({
 				hp: instance.hp,
-				operation: {mode: "delta", value: -calculation.damage},
+				operation: {mode: "delta", value: -policy.damage},
 			});
+			if (policy.minionDefeated) hp.current = 0;
 			validateHp(hp);
-			const concentrationDc = instance.resources?.concentration.active && calculation.damage
-				? Math.max(10, Math.floor(calculation.damage / 2))
+			const concentrationDc = instance.resources?.concentration.active && policy.damage
+				? Math.max(10, Math.floor(policy.damage / 2))
 				: null;
-			results.push({id: instance.id, damage: calculation.damage, defenses: calculation.defenses, before: {...instance.hp}, after: hp, concentrationDc});
+			results.push({id: instance.id, damage: policy.damage, adjustedDamage: calculation.damage, damageContext: policy.damageContext, minionDefeated: policy.minionDefeated, defenses: calculation.defenses, before: {...instance.hp}, after: hp, concentrationDc});
 			if (Object.keys(hp).every(prop => hp[prop] === instance.hp[prop])) return instance;
 			changedIds.push(instance.id);
 			snapshots.push({id: instance.id, before: {...instance.hp}, after: hp});

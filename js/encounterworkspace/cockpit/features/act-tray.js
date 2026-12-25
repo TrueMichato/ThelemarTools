@@ -2,14 +2,13 @@
  * P3a — the roll tray: results of a mass save / check, floating above the stage between the rail and the dock.
  * Per creature: the d20(s) (struck die shown), the total, pass / fail vs the DC and an expandable breakdown whose
  * every source hovers natively. Bulk actions: select failed / passed, apply the outcome (damage with half on a pass,
- * condition on a fail) through the shell actions so each step is undoable and logged.
+ * condition on a fail) through one atomic shell action.
  */
 
 import {getEncounterRolledAmount} from "../../encounterworkspace-massroll.js";
 import {h, replaceKeepingFocus} from "../dom.js";
 import {
 	COCKPIT_TRAY_SORTS,
-	getCockpitOutcomeSteps,
 	getCockpitOutcomeText,
 	getCockpitTrayCounts,
 	getCockpitTrayRows,
@@ -37,13 +36,9 @@ export function createCockpitRollTray (api) {
 		if (isFocus) root.querySelector("[data-ewc-tray-primary]")?.focus({preventScroll: true});
 	};
 
-	const getLiveResults = () => {
-		const live = new Set(api.getState().instances.map(it => it.id));
-		return tray.rolled.results.filter(it => live.has(it.id));
-	};
-
 	const pApplyOutcome = async (decisions = {}) => {
 		if (!tray?.outcome || tray.isApplying) return;
+		const applying = tray;
 		const {outcome} = tray;
 		tray.isApplying = true;
 		try {
@@ -59,33 +54,32 @@ export function createCockpitRollTray (api) {
 				}
 				tray.amount = amount;
 			}
-			const rolled = {...tray.rolled, results: getLiveResults()};
-			const steps = getCockpitOutcomeSteps(api.getState(), rolled, outcome, {amount: amount || 0});
-			const pending = steps.slice(tray.stepIx || 0);
-			for (const step of pending) {
-				if (step.kind === "damage") {
-					const res = await api.actions.pDamage({
-						amount: step.amount,
-						amountText: step.isHalf ? `half of ${tray.amountText}` : tray.amountText,
-						damageType: outcome.damageType || null,
-						source: "unspecified",
-						decisions,
-						targetIds: step.ids,
-					});
-					if (res?.unresolved) {
-						tray.review = {unresolved: res.unresolved, decisions: {...decisions}};
-						return;
-					}
-				} else {
-					await api.actions.pCondition({condition: step.condition, isAdd: true, rounds: step.rounds, targetIds: step.ids});
-				}
-				tray.stepIx = (tray.stepIx || 0) + 1;
+			const expectedState = tray.review?.state || api.getState();
+			const res = await api.actions.pSaveOutcome({
+				rolled: tray.rolled,
+				outcome,
+				amount: amount || 0,
+				amountText: tray.amountText,
+				source: "unspecified",
+				decisions,
+				expectedState,
+			});
+			if (tray !== applying) return;
+			if (res?.unresolved) {
+				tray.review = {unresolved: res.unresolved, decisions: {...decisions}, state: expectedState};
+				return;
 			}
 			tray.review = null;
-			tray.status = {kind: "ok", text: steps.length ? `Applied${tray.amountText ? ` (${tray.amountText})` : ""}.` : "Nothing to apply — nobody failed or took damage."};
+			if (!res?.ok) {
+				tray.status = {kind: "error", text: "Outcome not applied. Review the encounter and retry; the damage amount has not been rerolled."};
+				return;
+			}
+			tray.status = {kind: "ok", text: `Applied${tray.amountText ? ` (${tray.amountText})` : ""}.`};
 			tray.isApplied = true;
+		} catch (error) {
+			if (tray === applying) tray.status = {kind: "error", text: `Outcome not applied: ${error.message}`};
 		} finally {
-			if (tray) {
+			if (tray === applying) {
 				tray.isApplying = false;
 				render();
 			}
