@@ -159,6 +159,21 @@ settings: {
 }
 ```
 
+### Spell rarity display authority
+
+When `thelemar_spellRarity` is enabled, cards, picker rows and sheet hovers use
+the site's `TgttFilter.computeSpellMetadata()` rules. Exact trimmed,
+case-insensitive `name|source` matches resolve against the full loaded spell
+catalog, even when that source is excluded from picker choices. Saved rarity
+and legality tags cannot override a resolved catalog spell.
+
+This is a nonmutating display projection: spell IDs, preparation, uses and
+unrelated tags remain unchanged. An unresolved source-qualified identity uses
+the supplied spell's metadata rather than another source's same-name spell.
+Disabling the setting leaves incoming metadata tags untouched; it does not
+rewrite saves or promise to hide existing badges. Site headers keep rarity and
+legality separate from school and ritual text.
+
 ### Exhaustion contract (Phase 1 doctrine)
 
 The single source of truth across **all** rule sets:
@@ -1079,6 +1094,7 @@ These would require broader system changes:
 - `CharacterSheetTGTT.test.js` — 737 tests (core TGTT systems)
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests (Phase D: tradition parsing, stance integration, subclass tradition grants, edge cases, degree progression, DC calculation, stamina pool)
 - `CharacterSheetRumorSpell.test.js` — Rumor spell (level/school/components/duration, class availability, `rarity:rare`/`legality:illegal-II` tags, higher-level durations)
+- `CharacterSheetSpellRarityConsumers.test.js` and `TgttSpellRarityRendering.test.js` — source-qualified catalog authority, nonmutating stale-cache display repair, real sheet cards/hovers and classic/2024 site headers
 - `CharacterSheetDivineFavor.test.js` — Divine Favor subsystem (Pan/Zeus/Horus/Thor load, favour/malice tiers, Pan 3/10/25/50, Zeus Champion 100, grantedFeat extra epic boons, limited/granted casts, conditional advantage, Apostle +2 score & +2 max, save/load, apply/clear idempotency, Bug 4 resources, Lorian Pan favour 100)
 - `CharacterSheetItemEffects.test.js` — TGTT Celtic artifact coverage (Gae Bolg init/truesight/surprised, Necklace spellward/resist/combat disadv, Spear/Sword damage riders, regen turn-start, combat notes, Ring CHA 22, Silver Hand STR 30, catalog field copy + rehydration)
 

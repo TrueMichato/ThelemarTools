@@ -110,6 +110,18 @@ no fallback, dice, history, effects or expenditure. The picker takes
 casting consumers. Bypassing the helper must fail the real total/no-dice checks,
 not merely a spy-call assertion.
 
+### Spell rarity native consumers
+
+`CharacterSheetSpellRarityConsumers.test.js` drives real Page/State/Spells
+projection, cards, cached hovers and active-state hover callers.
+`TgttSpellRarityRendering.test.js` drives actual classic/2024 site headers and
+list tags. Use real source-qualified catalog spells, verify unrelated saved
+fields and tags survive, and cover unresolved identities and disabled settings.
+Bypassing catalog resolution or restoring broad header HTML reparsing must fail
+the native consumer assertions. A deliberately perturbed stale save demonstrates
+read-time cache repair, not an identified historical producer or original-user
+reproduction; keep that limitation explicit in browser evidence.
+
 ### Getting a character to test against
 
 Do not hand-build characters for manual testing or bug repro. Spawn them:

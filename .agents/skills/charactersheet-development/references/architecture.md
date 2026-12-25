@@ -29,6 +29,15 @@ applies it after source filtering and subclass augmentation. The Spells module
 imports `tgtt-filter.js` for its metadata; the sheet is excluded from that file's
 site-wide toggle/observer initialization. Preserve unrelated subschools and
 normalize metadata-only tags for the sheet's exact-value filter predicates.
+With `thelemar_spellRarity` enabled, read-time projection resolves each spell's
+trimmed, case-insensitive `name|source` against the full raw `_allSpells` catalog,
+not the source-filtered picker pool. Stored metadata tags are a cache, not
+authority over an exact catalog match. Unresolved identities use the incoming
+spell's metadata; never borrow a same-name spell from another source. Projection
+does not mutate saved spells or the catalog, and disabling the setting leaves
+incoming tags untouched. Page `getSpellHoverLink()` projects before choosing
+custom hover rendering. Native site headers read the same metadata helper
+directly, keeping metadata tags separate from rendered school/ritual text.
 
 `CharacterSheetSimulacrum` owns the shared desktop/Play Mode actor card and
 manager. Its creation preview only stages data; the spell transaction owns
