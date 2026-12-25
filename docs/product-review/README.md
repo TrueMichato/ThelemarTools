@@ -2,6 +2,8 @@
 
 **Decision review · 19 December 2026 · Trackers reviewed 22 December · Game day, independence and schema strategy updated 23 December**
 
+**Implementation follow-up:** [Standalone and Campaign Hub responsibilities, roadmap and first handoff](standalone-and-hub.md).
+
 [Sheet at planning update · 14cd7450](https://github.com/TrueMichato/ThelemarTools/tree/14cd7450b4ad4bed87016186c2c8d3815cbdfd6a) · [Tracker review · 5c7ed828](https://github.com/TrueMichato/ThelemarTools/tree/5c7ed828cbcc62d9c92b645699ea5b590d8ee9a2) · [Original Sheet baseline · e7e5584f](https://github.com/TrueMichato/ThelemarTools/tree/e7e5584fbf57df5c764023c4631b7dd9799c01fc) · [Campaign Hub · 594103b1](https://github.com/TrueMichato/ThelemarTools/tree/594103b1a2a6440e17a0a32167e3949d797a3d7c)
 
 **Keep the product. Replace the parts that let two screens tell different stories about the same game.** Do not fund a rewrite of the whole site, a general-purpose virtual tabletop, or another large batch of automated abilities yet. Give the next development cycle one outcome: a DM and two players can bring their characters, play a short encounter, lose a connection and come back without asking the developer which numbers are real.
