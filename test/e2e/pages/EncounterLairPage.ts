@@ -60,6 +60,8 @@ export class EncounterLairPage {
 		return modal;
 	}
 	async choose (host: Locator, uid: string) {
+		const legendaryTab = host.getByRole("tab", {name: /^Legendary,/});
+		if (await legendaryTab.count()) await legendaryTab.click();
 		await host.locator("[data-bqa-group-picker] > summary").click();
 		await host.getByRole("searchbox", {name: "Search legendary groups"}).fill(uid.split("|")[0]);
 		await host.locator(`[data-bqa-group="${uid}"]`).getByRole("button", {name: "Choose", exact: true}).click();
