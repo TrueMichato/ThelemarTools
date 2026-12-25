@@ -81,8 +81,9 @@ test("a different live party waits through play, a journey switch and reload wit
 	const saved = await backup(pt);
 	const ivy = {id: "ivy", n: "Ivy", hp: {c: 20, m: 20, t: 0}};
 	saved[PT_STORAGE].characters = [ivy];
+	await pt.goto("/index.html");
 	await restore(pt, saved);
-	await pt.reload();
+	await openTracker(pt);
 	await expect(fk(jt, "sync-btn")).toContainText("Last known party · 2");
 	const prompt = jt.getByRole("region", {name: "Party change"});
 	await expect(prompt).toContainText("Ivy");

@@ -39,6 +39,7 @@ const rosterSig = env => (env ? JSON.stringify({settings: env.settings, characte
 const partyError = (code, message, cause) => Object.assign(new Error(message, {cause}), {code});
 const conflict = () => partyError("conflict", "The saved party changed. Reload it before editing again.");
 const noLocks = () => partyError("unavailable", "Web Locks are unavailable. The party cannot be saved safely.");
+const isPartyLock = lock => lock?.name === PARTY_TRACKER_LOCK && lock.mode === "exclusive";
 const BLOCKING_ERRORS = new Set(["conflict", "invalid", "unavailable", "fake", "notOwner"]);
 
 /** A dump restore can replace a save with a different party at the very same revision. */
@@ -67,6 +68,28 @@ function serializeParty (settings, characters) {
 }
 
 export class PartyTrackerStore {
+	/** Only for a tracked omission during Load State, under both the Party and metadata locks. */
+	static async pPruneForRestore (storage, lock) {
+		if (!isPartyLock(lock)) throw noLocks();
+		const previous = await storage.getItem(PARTY_TRACKER_STORAGE);
+		if (previous == null) return;
+		await storage.removeItem(PARTY_TRACKER_STORAGE);
+
+		// Keep the tracked record as evidence for a retry. A later missing save cannot authorize a clear.
+		const rollback = async error => {
+			try {
+				await storage.setItem(PARTY_TRACKER_STORAGE, previous);
+			} catch (cause) {
+				throw partyError("partyRestore", "Restore stopped. The shared roster may be stale and the previous party could not be saved again. Keep your backup and check browser storage.", new AggregateError([error, cause]));
+			}
+			throw error;
+		};
+		let current;
+		try { current = await storage.getItem(PARTY_TRACKER_STORAGE); } catch (error) { return rollback(error); }
+		if (current !== null) throw partyError("partyRestore", "Could not verify removal of the saved party. Check browser storage before retrying Load State.");
+		if (!PartyRosterStore.clear()) return rollback(partyError("partyRestore", "Restore stopped. The shared roster could not be cleared. Other data may have changed. Check browser storage and retry Load State."));
+	}
+
 	/**
 	 * @param {object} [opts]
 	 * @param {{pGet: (k: string) => Promise<any>, pSet: (k: string, v: any) => Promise<void>, pIsAsyncFake?: () => Promise<boolean>}} [opts.storage]
@@ -742,7 +765,7 @@ export class PartyTrackerStore {
 
 	_checkSession (session) {
 		if (session !== this._session || session.owner !== this._getOwnerLock?.()
-			|| (session.owner && (session.owner.name !== PARTY_TRACKER_LOCK || session.owner.mode !== "exclusive"))) {
+			|| (session.owner && !isPartyLock(session.owner))) {
 			throw partyError("notOwner", "Party editing control changed. Reload the party.");
 		}
 	}

@@ -1,6 +1,8 @@
 import "../../js/parser.js";
 import "../../js/utils.js";
 import {jest} from "@jest/globals";
+import {PartyRosterStore, ROSTER_KEY} from "../../js/partytracker/partytracker-roster.js";
+import {PARTY_TRACKER_STORAGE} from "../../js/partytracker/partytracker-store.js";
 
 const TRACKERS = {
 	"PARTY_TRACKER_STORAGE": {v: 1, settings: {}, characters: [{id: "a", n: "Rook", hp: {c: 12, m: 17}}]},
@@ -33,6 +35,105 @@ function failWrite (backend, faultKey, error) {
 }
 
 describe("StorageUtil async backups", () => {
+	it("never backs up, replaces or prunes a raw roster through either dump", async () => {
+		const storage = getStorage();
+		const old = {v: 1, characters: [{name: "Destination"}]};
+		const supplied = {[ROSTER_KEY]: {v: 1, characters: [{name: "From file"}]}};
+		storage.syncSet(ROSTER_KEY, old);
+		await storage.pSet(ROSTER_KEY, old);
+		expect(storage.syncGetDump()).not.toHaveProperty([ROSTER_KEY]);
+		expect(await storage.pGetDump()).not.toHaveProperty([ROSTER_KEY]);
+		for (const dump of [supplied, {}]) {
+			storage.syncSetFromDump(dump);
+			await storage.pSetFromDump(dump);
+			expect(storage.syncGet(ROSTER_KEY)).toEqual(old);
+			expect(await storage.pGet(ROSTER_KEY)).toEqual(old);
+		}
+	});
+
+	describe("restoring over the browser party", () => {
+		const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+		let storage;
+		let backend;
+		let clear;
+		beforeEach(async () => {
+			const locks = {request: async (name, opts, fn) => (fn ?? opts)({name, mode: "exclusive"})};
+			Object.defineProperty(globalThis, "navigator", {value: {locks}, configurable: true});
+			storage = getStorage();
+			backend = await storage._getAsyncStorage();
+			globalThis.localforage = backend;
+			clear = jest.spyOn(PartyRosterStore, "clear").mockReturnValue(true);
+		});
+		afterEach(() => {
+			Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+			delete globalThis.localforage;
+			jest.restoreAllMocks();
+		});
+
+		it("clears only for a tracked, present party removed by the restore", async () => {
+			await backend.setItem(PARTY_TRACKER_STORAGE, TRACKERS[PARTY_TRACKER_STORAGE]);
+			await storage.pSetFromDump({});
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toEqual(TRACKERS[PARTY_TRACKER_STORAGE]);
+			await storage.pSetFromDump(TRACKERS);
+			await backend.removeItem(PARTY_TRACKER_STORAGE);
+			await storage.pSetFromDump({});
+			expect(clear).not.toHaveBeenCalled();
+			await storage.pSet(PARTY_TRACKER_STORAGE, TRACKERS[PARTY_TRACKER_STORAGE]);
+			await storage.pSetFromDump({});
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toBeNull();
+			expect(clear).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not clear after a blocked read or an unverified deletion", async () => {
+			await storage.pSet(PARTY_TRACKER_STORAGE, TRACKERS[PARTY_TRACKER_STORAGE]);
+			const get = backend.getItem;
+			const fault = jest.spyOn(backend, "getItem").mockImplementation(async key => {
+				if (key === PARTY_TRACKER_STORAGE) throw new Error("blocked");
+				return get(key);
+			});
+			await expect(storage.pSetFromDump({})).rejects.toThrow("blocked");
+			fault.mockRestore();
+			jest.spyOn(backend, "removeItem").mockResolvedValueOnce(undefined);
+			await expect(storage.pSetFromDump({})).rejects.toThrow(/remov/i);
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toEqual(TRACKERS[PARTY_TRACKER_STORAGE]);
+			expect(clear).not.toHaveBeenCalled();
+		});
+
+		it("keeps the destination retryable after a failed deletion read-back", async () => {
+			await storage.pSet(PARTY_TRACKER_STORAGE, TRACKERS[PARTY_TRACKER_STORAGE]);
+			const get = backend.getItem;
+			let reads = 0;
+			jest.spyOn(backend, "getItem").mockImplementation(async key => {
+				if (key === PARTY_TRACKER_STORAGE && ++reads === 2) throw new Error("read-back failed");
+				return get(key);
+			});
+			await expect(storage.pSetFromDump({})).rejects.toThrow("read-back failed");
+			expect(clear).not.toHaveBeenCalled();
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toEqual(TRACKERS[PARTY_TRACKER_STORAGE]);
+			await storage.pSetFromDump({});
+			expect(clear).toHaveBeenCalledTimes(1);
+		});
+
+		it("refuses a party change without Web Locks before applying even sync settings", async () => {
+			delete navigator.locks;
+			await storage.pSetFromDump({other: 1});
+			await expect(storage.pSetFromDump(TRACKERS, {sync: {probe: true}})).rejects.toThrow(/Web Locks/);
+			expect(await storage.pGetDump()).toEqual({other: 1});
+			expect(storage.syncGet("probe")).toBeNull();
+			expect(clear).not.toHaveBeenCalled();
+		});
+
+		it("reports a failed roster clear and leaves the party available for a real retry", async () => {
+			await storage.pSet(PARTY_TRACKER_STORAGE, TRACKERS[PARTY_TRACKER_STORAGE]);
+			clear.mockReturnValueOnce(false);
+			await expect(storage.pSetFromDump({})).rejects.toThrow(/shared roster/i);
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toEqual(TRACKERS[PARTY_TRACKER_STORAGE]);
+			await storage.pSetFromDump({});
+			expect(clear).toHaveBeenCalledTimes(2);
+			expect(await storage.pGet(PARTY_TRACKER_STORAGE)).toBeNull();
+		});
+	});
+
 	it("recovers legacy saves and indexed journeys without writing or scanning the store", async () => {
 		const expected = {
 			...TRACKERS,

@@ -345,6 +345,14 @@ describe("persistence", () => {
 		expect(ls.getItem(ROSTER_KEY)).toBeNull();
 	});
 
+	test("an ordinary missing save is not permission to clear the last shared roster", async () => {
+		const {store, roster} = mkStore();
+		const previous = roster.publish([Ser.deserialize(party().characters[0])], {});
+		await store.pInit();
+		expect(await store.pFlush()).toMatchObject({save: "missing", share: "idle"});
+		expect(roster.get()).toEqual(previous);
+	});
+
 	test("round-trip: what one store saves, a fresh store loads (compressed panel format)", async () => {
 		const {store, storage} = mkStore();
 		await store.pInit();

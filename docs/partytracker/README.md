@@ -2,7 +2,7 @@
 
 The Party Tracker is a standalone page (`partytracker.html`, listed under the DM category in the site navigation). The DM keeps the party in front of them at the table there: HP, conditions and death saves, the stats each kind of scene needs, and everyone's odds on a check. Its design is **"Command Table"**. The party is one table, and everything else plugs into that table: a check bar above it, a glance band below it and an edit drawer beside it.
 
-The page owns the party. It is the **only writer** of the shared roster `partyRoster.v1`. The DM Screen, the Encounter Workspace and the Journey Tracker read the roster.
+The page owns the party. `PartyTrackerStore` is the **only writer** of the shared roster `partyRoster.v1`, including when [restoring a site backup](./05-roster-and-store.md#restoring-a-site-backup) removes a saved party. The DM Screen, the Encounter Workspace and the Journey Tracker read the roster.
 
 The tracker used to be a DM Screen panel. That panel is now a read-only view of the roster with an "Open Party Tracker" link (see [the DM Screen panel docs](../dmscreen/01-party-tracker.md)). The first time the page opens, it imports the old panel's party.
 

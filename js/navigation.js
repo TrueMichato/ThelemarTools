@@ -211,7 +211,7 @@ class NavBar {
 				keyPath: [NavBar._CAT_SETTINGS],
 				html: "Load State from File",
 				click: async (evt) => NavBar.InteractionManager._pOnClick_button_loadStateFile(evt),
-				title: "Load previously-saved data (loaded homebrew, active blocklists, DM Screen configuration,...) from a file.",
+				title: "Finish saving and close editing tabs, including Party Tracker, before loading a saved state from a file.",
 			},
 		);
 		this._addElement_divider({keyPath: [NavBar._CAT_SETTINGS]});
@@ -922,11 +922,14 @@ NavBar.InteractionManager = class {
 		const dump = jsons[0];
 
 		try {
-			StorageUtil.syncSetFromDump(dump.sync);
-			await StorageUtil.pSetFromDump(dump.async);
+			await StorageUtil.pSetFromDump(dump.async, {sync: dump.sync});
 			globalThis.styleSwitcher.constructor.syncSetFromStorageDump(dump.syncStyle);
 			location.reload();
 		} catch (e) {
+			if (e?.code === "partyRestore") {
+				JqueryUtil.doToast({type: "danger", isAutoHide: false, content: e.message});
+				return;
+			}
 			JqueryUtil.doToast({type: "danger", content: `Failed to load state! ${VeCt.STR_SEE_CONSOLE}`});
 			throw e;
 		}

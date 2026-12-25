@@ -154,7 +154,7 @@ test.describe("Party Tracker editing control", () => {
 		await expect(a.locator("#pt-root")).toHaveAttribute("data-pt-role", "editor");
 		await expect(status(a)).toContainText("Not saved");
 		await takeOver(b).click();
-		await expect(status(b)).toContainText("unsaved");
+		await expect(status(b)).toContainText(/unsaved.*Retry saving/);
 		await expectHp(b, [54, 31]);
 		const download = a.waitForEvent("download");
 		await a.getByRole("button", {name: "Export draft"}).click();

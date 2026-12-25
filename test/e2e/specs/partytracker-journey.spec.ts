@@ -1,8 +1,9 @@
 import {expect, test} from "@playwright/test";
-import {getChars, openTracker, PT_STORAGE, row, watchErrors} from "../utils/partyTracker";
+import {getChars, openTracker, PT_STORAGE, ROSTER_KEY, row, watchErrors} from "../utils/partyTracker";
 import {
 	addCass, backup, canUndo, closeMorning, damage, expectFrozenMorning, expectIncompleteMorning, expectParty,
-	expectViewerGuards, fk, heroRow, journeyPlayer, JT, openJourney, openLegacyPair, partyCard, readJourney, restore, status, watchNavigations,
+	expectViewerGuards, fk, heroRow, holdPartyRestore, journeyPlayer, JT, loadStateFile, openJourney, openLegacyPair, partyCard, readJourney,
+	readLocal, replacePartyOutOfBand, restore, status, watchNavigations,
 } from "../utils/partyJourney";
 
 /*
@@ -107,7 +108,59 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		expect(errors.flat()).toEqual([]);
 	});
 
-	test("v1 backup round-trips and a same-revision restore blocks a stale draft until reload", async ({page: pt, context}) => {
+	test("restoring without a party clears a pruned destination roster for live and fresh readers", async ({page: pt, context}) => {
+		await openLegacyPair(pt);
+		const jt = await context.newPage();
+		await openJourney(jt);
+		await expect(fk(jt, "sync-btn")).toContainText("Live party · 2");
+		await pt.close();
+		const home = await context.newPage();
+		await home.goto("/index.html");
+		await Promise.all([home.waitForEvent("load", {timeout: 10000}), loadStateFile(home, {})]);
+		expect(await readLocal(home, "restoreProbe")).toBe("true");
+		expect(await backup(home)).not.toHaveProperty(PT_STORAGE);
+		await expect(fk(jt, "sync-btn")).toContainText("Manual party · 4");
+		await openTracker(home);
+		await expect(status(home)).toContainText("Editing in this tab");
+		expect(await getChars(home)).toEqual([]);
+		expect(await readLocal(home, ROSTER_KEY)).toBeNull();
+		await jt.reload();
+		await expect(fk(jt, "sync-btn")).toContainText("Manual party · 4");
+	});
+
+	test("a paused restore excludes new editors until they can load the replacement", async ({page: home, context}) => {
+		await openLegacyPair(home);
+		const replacement = await backup(home);
+		replacement[PT_STORAGE].characters[0].hp.c = 41;
+		await home.goto("/index.html");
+		const finish = await holdPartyRestore(home, replacement);
+		const pt = await context.newPage();
+		try {
+			await openTracker(pt);
+			await expectParty(pt, "viewer", 54, 31);
+			await expect(fk(pt, "hp:mira")).toBeDisabled();
+			await pt.getByRole("button", {name: "Take over editing"}).click();
+			await expect(status(pt)).toContainText("Waiting");
+		} finally {
+			await finish();
+		}
+		await expectParty(pt, "editor", 41, 31);
+		await damage(pt, "mira", 5);
+		await expectParty(pt, "editor", 41, 26);
+		expect((await backup(home))[PT_STORAGE].characters.map(c => c.hp.c)).toEqual([41, 26]);
+	});
+
+	test("Load State from the editing tab refuses without changing sync or async state", async ({page: pt}) => {
+		await openLegacyPair(pt);
+		const before = await backup(pt);
+		await loadStateFile(pt, {});
+		await expect(pt.getByText(/close.*Party Tracker.*another page/i)).toBeVisible();
+		expect(await readLocal(pt, "restoreProbe")).toBeNull();
+		expect(await backup(pt)).toEqual(before);
+		await expectParty(pt, "editor", 54, 31);
+	});
+
+	test("v1 backup round-trips; an out-of-band same-revision replacement blocks a stale draft until reload", async ({page: pt, context}) => {
 		const jt = await context.newPage();
 		const errors = [watchErrors(pt), watchErrors(jt)];
 		const journey = {
@@ -136,13 +189,21 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		const saved = await backup(pt);
 		expect(saved).toMatchObject({...journey, [PT_STORAGE]: {revision: 1}});
 
-		// Simulate another backup reusing revision 1 while the editor still holds the original.
 		const replaced = structuredClone(saved);
 		replaced[PT_STORAGE].characters[0].hp.c = 41;
-		await restore(pt, replaced);
+		await expect(restore(jt, replaced)).rejects.toThrow(/close.*Party Tracker/i);
+		expect((await backup(pt))[PT_STORAGE]).toEqual(saved[PT_STORAGE]);
+		await replacePartyOutOfBand(jt, replaced[PT_STORAGE]);
 		await damage(pt, "mira", 5);
 		await expect(status(pt)).toContainText("Not saved. The saved party changed");
 		await expect(pt.getByRole("button", {name: "Export draft"})).toBeVisible();
+		await expect(pt.getByRole("button", {name: "Retry save"})).toBeHidden();
+		const viewer = await context.newPage();
+		await openTracker(viewer);
+		await viewer.getByRole("button", {name: "Take over editing"}).click();
+		await expect(status(viewer)).toContainText(/Export draft.*reload/i);
+		await expect(status(viewer)).not.toContainText(/retry/i);
+		await viewer.close();
 		await expect(fk(pt, "hp:mira")).toBeDisabled();
 		expect((await backup(pt))[PT_STORAGE]).toEqual(replaced[PT_STORAGE]);
 		expect(await rowanHp()).toBe(47);

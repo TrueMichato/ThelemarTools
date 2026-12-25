@@ -8653,6 +8653,10 @@ function StorageUtilBase () {
 
 	this.getPageKey = function (key, page) { return `${key}_${page || UrlUtil.getCurrentPage()}`; };
 
+	// The raw roster belongs to PartyTrackerStore, even if an old index or an input file lists it.
+	const getDumpEntries = obj => Object.entries(obj).filter(([key]) => key !== "partyRoster.v1");
+	const getPresentKeys = meta => getDumpEntries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
+
 	// region Synchronous
 	this.syncGet = function (key) {
 		const rawOut = this._getSyncStorage().getItem(key);
@@ -8691,13 +8695,12 @@ function StorageUtilBase () {
 	};
 
 	this._syncGetPresentKeys = function () {
-		const meta = this.syncGet(this._META_KEY) || {};
-		return Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
+		return getPresentKeys(this.syncGet(this._META_KEY) || {});
 	};
 
 	this.syncSetFromDump = function (dump) {
 		const keysToRemove = new Set(this._syncGetPresentKeys());
-		Object.entries(dump).map(([k, v]) => {
+		getDumpEntries(dump).map(([k, v]) => {
 			keysToRemove.delete(k);
 			return this.syncSet(k, v);
 		});
@@ -8712,17 +8715,22 @@ function StorageUtilBase () {
 	};
 
 	// IndexedDB returns separate copies of the key map. Keep each write or whole dump under one lock.
-	const pWithTrackedKeys = async pFn => {
+	const pWithTrackedKeys = async (pFn, {isRestore = false} = {}) => {
 		this._lockTrackedKeys ||= new VeLock({name: "storage"});
 		await this._lockTrackedKeys.pLock();
 		try {
 			const storage = await this._getAsyncStorage();
-			const pRun = async () => pFn(storage, {...await storage.getItem(this._META_KEY)});
+			const pRun = async partyLock => pFn(storage, {...await storage.getItem(this._META_KEY)}, partyLock);
 			// Keep another tab from committing between a provisional index entry and its cleanup.
-			if (storage === globalThis.localforage && globalThis.navigator?.locks?.request) {
-				return await navigator.locks.request(this._META_KEY, pRun);
-			}
-			return await pRun();
+			if (storage !== globalThis.localforage || !globalThis.navigator?.locks?.request) return await pRun();
+			const pWithMetadata = partyLock => navigator.locks.request(this._META_KEY, () => pRun(partyLock));
+			if (!isRestore) return await pWithMetadata();
+
+			// Match the editor's lock order. Never queue behind a page which might itself be loading the file.
+			return await navigator.locks.request(VeCt.STORAGE_PARTY_TRACKER, {ifAvailable: true}, lock => {
+				if (!lock) throw Object.assign(new Error("State not loaded. Finish saving or export your draft, close the Party Tracker editor, then load the file from another page."), {code: "partyRestore"});
+				return pWithMetadata(lock);
+			});
 		} finally {
 			this._lockTrackedKeys.unlock();
 		}
@@ -8751,8 +8759,12 @@ function StorageUtilBase () {
 		}
 	};
 
-	const pRemoveTracked = async (storage, meta, key) => {
-		const result = await storage.removeItem(key);
+	const pRemoveTracked = async (storage, meta, key, partyLock) => {
+		let result;
+		if (partyLock && key === VeCt.STORAGE_PARTY_TRACKER) {
+			const {PartyTrackerStore} = await import("./partytracker/partytracker-store.js");
+			await PartyTrackerStore.pPruneForRestore(storage, partyLock);
+		} else result = await storage.removeItem(key);
 		if (Object.hasOwn(meta, key)) {
 			delete meta[key];
 			await storage.setItem(this._META_KEY, meta);
@@ -8776,8 +8788,6 @@ function StorageUtilBase () {
 	this.pGetForPage = async function (key, {page = null} = {}) { return this.pGet(this.getPageKey(key, page)); };
 	this.pSetForPage = async function (key, value, {page = null} = {}) { return this.pSet(this.getPageKey(key, page), value); };
 	this.pRemoveForPage = async function (key, {page = null} = {}) { return this.pRemove(this.getPageKey(key, page)); };
-
-	const getPresentKeys = meta => Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
 
 	this.pGetDump = function ({onIncompleteJourneys} = {}) {
 		return pWithTrackedKeys(async (storage, meta) => {
@@ -8825,15 +8835,21 @@ function StorageUtilBase () {
 		});
 	};
 
-	this.pSetFromDump = function (dump) {
-		return pWithTrackedKeys(async (storage, meta) => {
+	this.pSetFromDump = function (dump, opts = {}) {
+		return pWithTrackedKeys(async (storage, meta, partyLock) => {
 			const keysToRemove = new Set(getPresentKeys(meta));
-			for (const [key, value] of Object.entries(dump)) {
+			const entries = getDumpEntries(dump);
+			if (storage === globalThis.localforage && !partyLock
+				&& (keysToRemove.has(VeCt.STORAGE_PARTY_TRACKER) || Object.hasOwn(dump, VeCt.STORAGE_PARTY_TRACKER))) {
+				throw Object.assign(new Error("State not loaded. Restoring a party requires Web Locks. Use HTTPS in a supported browser."), {code: "partyRestore"});
+			}
+			if (Object.hasOwn(opts, "sync")) this.syncSetFromDump(opts.sync);
+			for (const [key, value] of entries) {
 				keysToRemove.delete(key);
 				await pSetTracked(storage, meta, key, value);
 			}
-			for (const key of keysToRemove) await pRemoveTracked(storage, meta, key);
-		});
+			for (const key of keysToRemove) await pRemoveTracked(storage, meta, key, partyLock);
+		}, {isRestore: true});
 	};
 	// endregion
 }

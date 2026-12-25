@@ -78,26 +78,27 @@ export function createPartyControl ({store, storage, win = window, onChange, has
 		const held = grant;
 		if (!held) return;
 		const refuse = reason => post({type: "refused", requestId, reason});
+		const refuseDraft = save => refuse(save === "conflict" || save === "notOwner" ? "conflict" : "unsaved");
 		if (requestId && (phase !== "editor" || hasPendingInput())) {
 			refuse("unfinished");
 			return;
 		}
 		const status = store.getPersistenceStatus();
 		if (requestId && status.dirty && status.save !== "saving") {
-			refuse("unsaved");
+			refuseDraft(status.save);
 			return;
 		}
 		if (held.releasing) return held.releasing;
 		setPhase("releasing");
 		held.controller.abort();
 		held.releasing = (async () => {
-			const {dirty} = await store.pFlush();
+			const {dirty, save} = await store.pFlush();
 			if (dirty) {
 				// Keep both the actual grant and the draft. A reload would silently discard the failed edit.
 				held.controller = new AbortController();
 				held.releasing = null;
 				setPhase("editor");
-				if (requestId) refuse("unsaved");
+				if (requestId) refuseDraft(save);
 				return;
 			}
 			grant = null;
@@ -118,9 +119,9 @@ export function createPartyControl ({store, storage, win = window, onChange, has
 		}
 		if (event.type === "request" && grant && event.expires > Date.now()) void release(event.id);
 		if (event.type === "refused" && request && request.id === event.requestId) {
-			request.reason = event.reason === "unsaved"
-				? "The editing tab has unsaved changes. Retry saving there first."
-				: "The editing tab has unfinished input. Finish or cancel it there, then try again.";
+			if (event.reason === "conflict") request.reason = "The saved party changed. In the editing tab, choose Export draft, then reload that tab.";
+			else if (event.reason === "unsaved") request.reason = "The editing tab has unsaved changes. Retry saving there first.";
+			else request.reason = "The editing tab has unfinished input. Finish or cancel it there, then try again.";
 			request.controller.abort();
 		}
 	};

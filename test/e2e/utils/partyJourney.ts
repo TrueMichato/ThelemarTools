@@ -109,13 +109,54 @@ type Dump = Record<string, unknown> & {
 };
 type TrackerWindow = typeof globalThis & {StorageUtil: {
 	pGet: (key: typeof JT) => Promise<{segments: unknown[]} | null>,
+	pSet: (key: string, value: unknown) => Promise<void>,
 	pGetDump: () => Promise<Dump>,
-	pSetFromDump: (dump: Dump) => Promise<void>,
+	pSetFromDump: (dump: Record<string, unknown>) => Promise<void>,
 }};
 
 export const readJourney = (page: Page) => page.evaluate(key => (globalThis as TrackerWindow).StorageUtil.pGet(key), JT);
 export const backup = (page: Page) => page.evaluate(() => (globalThis as TrackerWindow).StorageUtil.pGetDump());
-export const restore = (page: Page, dump: Dump) => page.evaluate(data => (globalThis as TrackerWindow).StorageUtil.pSetFromDump(data), dump);
+export const restore = (page: Page, dump: Record<string, unknown>) => page.evaluate(data => (globalThis as TrackerWindow).StorageUtil.pSetFromDump(data), dump);
+export const readLocal = (page: Page, key: string) => page.evaluate(k => localStorage.getItem(k), key);
+
+/** An older client can still replace the record without taking the Party lock. */
+export const replacePartyOutOfBand = (page: Page, party: Dump[typeof PT_STORAGE]) => page.evaluate(({key, party}) =>
+	(globalThis as TrackerWindow).StorageUtil.pSet(key, party), {key: PT_STORAGE, party});
+
+export const loadStateFile = async (page: Page, dump: Record<string, unknown>) => {
+	const nav = page.locator("#navbar");
+	await nav.getByRole("button", {name: "Settings"}).click();
+	const picker = page.waitForEvent("filechooser");
+	await nav.getByText("Load State from File").click();
+	await (await picker).setFiles({
+		name: "state.json", mimeType: "application/json",
+		buffer: Buffer.from(JSON.stringify({fileType: "5etools", sync: {restoreProbe: true}, async: dump, syncStyle: {}})),
+	});
+};
+
+/** Pause after the metadata lock is granted, before the restored party reaches IndexedDB. */
+export async function holdPartyRestore (page: Page, dump: Dump) {
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	await page.exposeFunction("pauseRestore", () => { started.resolve(); return resume.promise; });
+	await page.evaluate(key => {
+		const win = globalThis as typeof globalThis & {
+			localforage: {setItem: (key: string, value: unknown) => Promise<unknown>},
+			pauseRestore: () => Promise<void>,
+		};
+		const set = win.localforage.setItem;
+		win.localforage.setItem = async (k, v) => {
+			if (k === key) {
+				win.localforage.setItem = set;
+				await win.pauseRestore();
+			}
+			return set.call(win.localforage, k, v);
+		};
+	}, PT_STORAGE);
+	const done = restore(page, dump);
+	await Promise.race([started.promise, done.then(() => { throw new Error("Restore did not write the party"); })]);
+	return () => { resume.resolve(); return done; };
+}
 
 /** Hold just the next party preference write; retry goes to the original IndexedDB backend. */
 export async function holdPartyWrite (page: Page, field: "manualParty" | "displayNames") {

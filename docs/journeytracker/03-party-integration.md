@@ -6,7 +6,7 @@ Source of truth: `js/journeytracker/journeytracker-party.js` (party adapter), `j
 
 ## The Party Roster Contract
 
-The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else. The Encounter Workspace is another reader of the same roster. The full contract, including the writer's rules and every reader, is in [Roster & store](../partytracker/05-roster-and-store.md).
+The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else. The Encounter Workspace is another reader of the same roster. The full contract, including the writer's rules and every reader, is in [Roster & store](../partytracker/05-roster-and-store.md). A [site restore](../partytracker/05-roster-and-store.md#restoring-a-site-backup) that removes a tracked party sends the same clear as a saved empty party; it never imports a roster from the file.
 
 | | |
 |---|---|
