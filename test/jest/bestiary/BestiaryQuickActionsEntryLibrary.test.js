@@ -18,7 +18,8 @@ await import("../../../js/utils-dataloader.js");
 const {BestiaryQuickActionsUi: Ui} = await import("../../../js/bestiary/bestiary-quick-actions-ui.js");
 const {BestiaryQuickActionsRegistry} = await import("../../../js/bestiary/bestiary-quick-actions-engine.js");
 const {pLoadCreatureEntryLibrary, getCreatureEntryMatches} = await import("../../../js/bestiary/bestiary-entry-library.js");
-const {EncounterWorkspaceState, EncounterWorkspaceStore} = await import("../../../js/encounterworkspace/encounterworkspace-state.js");
+const {EncounterWorkspaceState, EncounterWorkspaceStore, getEncounterEffectiveMonster} = await import("../../../js/encounterworkspace/encounterworkspace-state.js");
+const {createEncounterEngine} = await import("../../../js/encounterworkspace/encounterworkspace-engine.js");
 const {EncounterWorkspaceQuickActionsAdapter} = await import("../../../js/encounterworkspace/encounterworkspace-quick-actions.js");
 const book = file => JSON.parse(fs.readFileSync(`data/bestiary/${file}`, "utf8"));
 const mm = book("bestiary-mm.json");
@@ -63,6 +64,7 @@ beforeEach(() => {
 		if (url.endsWith("bestiary-mm.json")) return structuredClone(mm);
 		if (url.endsWith("bestiary-xmm.json")) return structuredClone(xmm);
 		if (url.endsWith("template.json")) return book("template.json");
+		if (url.endsWith("legendarygroups.json")) return book("legendarygroups.json");
 		throw new Error(`Unexpected catalog I/O: ${url}`);
 	});
 	globalThis.BrewUtil2 = sourceApi(installed);
@@ -90,6 +92,74 @@ async function select (panel, query, creature = null) {
 	expect(panel.querySelector(".bqa__error").textContent).toBe("");
 	expect(panel.querySelector(".bqa__render-preview").textContent).not.toBe("");
 }
+
+async function chooseLairGroup () {
+	const picker = mount.querySelector("[data-bqa-group-picker]");
+	picker.open = true;
+	picker.dispatchEvent(new Event("toggle"));
+	await tick();
+	const search = mount.querySelector("[aria-label=\"Search legendary groups\"]");
+	edit(search, "red dragon");
+	const row = mount.querySelector("[data-bqa-group=\"red dragon|mm\"]");
+	expect(row).not.toBeNull();
+	button(row, "Choose").click();
+	await tick();
+}
+
+test.each([false, true])("library and legendary-group drafts save together through the real engine (retry=%s)", async retry => {
+	const monster = base();
+	const state = await EncounterWorkspaceState.pFromSavedList({
+		exportedSublist: {name: "Combined editor", items: [{h: "goblin_mm", c: 1}]},
+		pResolveItem: async () => ({entity: monster}),
+		fnUid: () => "one",
+	});
+	const values = new Map();
+	const storage = {
+		pSetForPage: jest.fn(async (key, value) => values.set(key, structuredClone(value))),
+		pGetForPage: async key => values.has(key) ? structuredClone(values.get(key)) : null,
+	};
+	const store = new EncounterWorkspaceStore({storage});
+	const engine = createEncounterEngine({state, pSave: next => store.pSave(next)});
+	const adapter = new EncounterWorkspaceQuickActionsAdapter({
+		id: "one",
+		getState: engine.getState,
+		pCommit: result => engine.pCommit("Combined statblock", () => result.state),
+	});
+	const {panel} = await openLibrary("action", {registry: adapter, monster});
+	await select(panel, "Nested Action", "Library Test Creature");
+	button(panel, "Add to actions draft").click();
+	await chooseLairGroup();
+	button(mount, "Advanced JSON").click();
+	button(mount, "Guided").click();
+	expect(mount.textContent).toContain("Will use Red Dragon");
+
+	if (retry) {
+		storage.pSetForPage.mockRejectedValueOnce(new Error("disk unavailable"));
+		button(mount, "Apply Quick Edit").click();
+		await tick();
+		expect(engine.getState().instances[0].statblockOperations).toEqual([]);
+		expect(engine.canUndo()).toBe(false);
+		expect(mount.textContent).toContain("disk unavailable");
+		expect(mount.textContent).toContain("Will use Red Dragon");
+		expect([...mount.querySelectorAll("[data-entry-section=\"action\"] summary")].filter(it => it.textContent === "Nested Action")).toHaveLength(1);
+	}
+
+	button(mount, "Apply Quick Edit").click();
+	await tick();
+	const committed = engine.getState().instances[0];
+	const current = getEncounterEffectiveMonster(committed);
+	expect(storage.pSetForPage).toHaveBeenCalledTimes(retry ? 2 : 1);
+	expect(committed.statblockOperations.map(it => it.type)).toEqual(["patch", "setLegendaryGroup"]);
+	expect(current.action).toEqual([...monster.action, installed[0].action[0]]);
+	expect(current.legendaryGroup).toMatchObject({name: "Red Dragon", source: "MM", regionalEffects: expect.any(Array)});
+	expect(committed.hp).toEqual(state.instances[0].hp);
+	expect(committed.monster).toEqual(monster);
+	expect(getEncounterEffectiveMonster((await store.pLoad()).instances[0])).toEqual(current);
+	await engine.pUndo();
+	expect(getEncounterEffectiveMonster(engine.getState().instances[0])).toEqual(monster);
+	await engine.pRedo();
+	expect(getEncounterEffectiveMonster(engine.getState().instances[0])).toEqual(current);
+});
 
 test("the real catalog producer includes all four families, sources and pages without same-name merging", async () => {
 	const catalog = await pLoadCreatureEntryLibrary();
