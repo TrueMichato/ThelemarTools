@@ -67,6 +67,8 @@ import {
 	installCockpitKeymap,
 } from "./keymap.js";
 import {installCockpitActFeatures} from "./features/act.js";
+import {installCockpitMinionGroup} from "./features/act-minion-group.js";
+import {applyCockpitMinionGroupToDraft, getCockpitMinionGroupPreview, getCockpitMinionGroupHit} from "./features/act-minion-group-model.js";
 import {installCockpitPrepFeatures} from "./features/prep.js";
 import {installCockpitFlowFeatures} from "./features/flow.js";
 import {installCockpitStageAffordances} from "./features/stage-affordances.js";
@@ -268,6 +270,12 @@ export class EncounterCockpit {
 	/** Each P3 feature module gets the public API; one failing module must not take the cockpit down. */
 	_installFeatures () {
 		const api = this.getApi();
+		try {
+			this._minionGroup = installCockpitMinionGroup(api);
+		} catch (e) {
+			rethrowLater(e);
+			this.toast(`Minion group attacks could not be loaded (${getErrorMessage(e)}).`, {kind: "error"});
+		}
 		[installCockpitActFeatures, installCockpitPrepFeatures, installCockpitFlowFeatures, installCockpitStageAffordances, installCockpitTopbarFeatures].forEach(install => {
 			try {
 				install(api);
@@ -365,6 +373,10 @@ export class EncounterCockpit {
 			pCommit: (label, recipe) => this._pCommit(label, recipe),
 			pRollInitiative: (ids, options) => this._pRollInitiative(ids, options),
 			pJumpToTurn: id => this._pJumpToTurn(id),
+			openMinionGroupAttack: options => {
+				if (!this._minionGroup) return this.toast("Minion group attacks are unavailable; reload after resolving the feature error.", {kind: "error"});
+				this._minionGroup.open(options);
+			},
 			/** True while the saved encounter could not be read: features must not write over it. */
 			isSaveUnreadable: () => this._hasUnreadableSave,
 			toast: (text, opts) => this.toast(text, opts),
@@ -438,6 +450,7 @@ export class EncounterCockpit {
 				/** Open the saved-encounter chooser (the same dialog as ⋯ → Choose saved list…). */
 				pChooseList: () => this._pChooseList(),
 				pSendToDmScreen: () => this._pSendToDmScreen(),
+				pMinionGroupOutcome: args => this._pMinionGroupOutcome(args),
 			},
 		};
 	}
@@ -1401,6 +1414,60 @@ export class EncounterCockpit {
 
 	async _pDropConcentration (id) {
 		await this._pCommit(`End concentration — ${this._getLabels().get(id)}`, (draft, {log}) => { endEncounterConcentration(draft, id, {log}); });
+	}
+
+	async _pMinionGroupOutcome (args) {
+		const state = this._engine.getState();
+		if (!args.expectedState || args.expectedState !== state) {
+			this.toast("The minion attack review is stale. Re-review the same dice before applying.", {kind: "error"});
+			return {ok: false};
+		}
+		let preview;
+		try {
+			preview = getCockpitMinionGroupPreview(state, args.form, this._settings);
+			if (preview.fingerprint !== args.rolled?.fingerprint) throw new Error("Attack inputs changed. Review and roll again.");
+		} catch (e) {
+			this.toast(`Minion attack not applied: ${getErrorMessage(e)}.`, {kind: "error"});
+			return {ok: false};
+		}
+		let isHit;
+		try { isHit = getCockpitMinionGroupHit(preview, args.rolled, args.form); } catch (e) {
+			this.toast(getErrorMessage(e), {kind: "error"});
+			return {ok: false};
+		}
+		if (isHit && preview.target) {
+			const applied = await this._pApplyDamageTransaction({label: "Minion group attack", args, execute: applyCockpitMinionGroupToDraft});
+			if (!applied.ok) return applied;
+			const {outcome, state: next} = applied;
+			this.toast(`Minion attack applied: ${outcome.amount} defended damage.`, {isUndo: true});
+			this._runHooks("damageApplied", {amount: outcome.amount,
+				damageType: null,
+				source: args.form.source,
+				isCrit: false,
+				results: outcome.results,
+				skippedIds: outcome.skippedIds,
+				targetIds: [preview.target.id],
+				state: next});
+			return {ok: true, outcome};
+		}
+		if (this._hasUnreadableSave) {
+			this.toast("The saved encounter could not be read. Choose a saved list before recording a receipt.", {kind: "error"});
+			return {ok: false};
+		}
+		const reviewed = JSON.stringify(state);
+		let outcome;
+		try {
+			await this._engine.pCommit("Minion attack receipt", (draft, {log}) => {
+				if (JSON.stringify(draft) !== reviewed) throw new Error("The encounter changed before the receipt could be saved. Re-review.");
+				outcome = applyCockpitMinionGroupToDraft(draft, {...args, settings: this._settings, log});
+				return outcome.state;
+			}, {isUndoable: false});
+			this.toast("Minion attack receipt saved. No target HP changed.");
+			return {ok: true, outcome};
+		} catch (e) {
+			this.toast(`Receipt was not saved: ${getErrorMessage(e)}. The dice can be retried.`, {kind: "error"});
+			return {ok: false};
+		}
 	}
 
 	/* -------------------------------------------- HP -------------------------------------------- */
