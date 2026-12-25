@@ -13,6 +13,8 @@
 
 **Keep your saves.** Return to the same site in the same browser profile. Private windows, another device and a local development server do not share these saves. Before clearing site data or moving, use **Settings → Save State to File** and keep a separate **Export** of important characters. The site backup still uses the `5etools` file type. To restore, back up the destination, finish any pending edits, close other editing tabs and choose **Settings → Load State from File**. Reopen Party Tracker to share the restored roster.
 
+**After upgrading, make a fresh backup in the original browser profile.** Older files may omit saves still on the device. Export important journeys separately, too. Save State cannot find an extra journey missing from both the journey switcher and the site's storage index.
+
 ## Run a local copy
 
 Use Node.js 24 or newer with npm. The published site comes from [`character-sheet-wip`](https://github.com/TrueMichato/ThelemarTools/tree/character-sheet-wip), not `main`. Start from that branch:

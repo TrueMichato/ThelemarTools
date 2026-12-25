@@ -33,6 +33,96 @@ function failWrite (backend, faultKey, error) {
 }
 
 describe("StorageUtil async backups", () => {
+	it("recovers legacy saves and indexed journeys without writing or scanning the store", async () => {
+		const expected = {
+			...TRACKERS,
+			"charsheet-characters": [{name: "Rook"}],
+			"DMSCREEN_STORAGE": {panels: [{t: 22}]},
+			"encounterWorkspaceState_encounterworkspace.html": {version: 8, instances: []},
+			"HOMEBREW_2_STORAGE": [],
+			"journeyTracker.v1.index": {current: "j42", ids: [{id: "main"}, {id: "j42", name: "Pass"}]},
+			"journeyTracker.v1.j42": {journeyName: "Pass", day: 6},
+			"journeyTracker.v1.dmImport": {offered: true},
+			"journeyTracker.v1.displayNames": {a: "Rook"},
+			"otherTrackedSetting": false,
+		};
+		const data = new Map(Object.entries({
+			...expected,
+			"_STORAGE_META_STORAGE": {otherTrackedSetting: 1, PARTY_TRACKER_STORAGE: 1, ignored: 0},
+			"ignored": "not tracked",
+			"partyRoster.v1": {characters: []},
+			"journeyTracker.v1.main": "not the main slot",
+			"journeyTracker.v1.unindexed": "not in the switcher",
+		}));
+		const source = getStorage(data);
+		const backend = await source._getAsyncStorage();
+		const reads = jest.spyOn(backend, "getItem");
+		const writes = jest.spyOn(backend, "setItem");
+		const removals = jest.spyOn(backend, "removeItem");
+		const onIncompleteJourneys = jest.fn();
+		const dump = await source.pGetDump({onIncompleteJourneys});
+		expect(dump).toEqual(expected);
+		expect(onIncompleteJourneys).not.toHaveBeenCalled();
+		expect(reads.mock.calls.map(([key]) => key).sort()).toEqual([source._META_KEY, ...Object.keys(expected)].sort());
+		expect(writes).not.toHaveBeenCalled();
+		expect(removals).not.toHaveBeenCalled();
+
+		const restored = new Map();
+		await getStorage(restored).pSetFromDump(dump);
+		expect(await getStorage(restored).pGetDump()).toEqual(expected);
+	});
+
+	it("omits missing slots and never uses recovery candidates to prune a destination", async () => {
+		const data = new Map([["DMSCREEN_STORAGE", {panels: []}]]);
+		const storage = getStorage(data);
+		expect(await storage.pGetDump()).toEqual({DMSCREEN_STORAGE: {panels: []}});
+		expect(data.has(storage._META_KEY)).toBe(false);
+		await storage.pSetFromDump({"journeyTracker.v1": {day: 2}});
+		expect(await storage.pGet("DMSCREEN_STORAGE")).toEqual({panels: []});
+		expect(data.get(storage._META_KEY)).toEqual({"journeyTracker.v1": 1});
+	});
+
+	it.each([
+		{current: "j1", ids: [{id: "j1", name: "Missing"}]},
+		{current: "unindexed", ids: [{id: "main"}]},
+		{current: "unindexed", ids: [{id: ["unindexed"]}, null]},
+		{current: "unindexed", ids: "unindexed"},
+	])("warns without guessing or fabricating saves for index %j", async index => {
+		const storage = getStorage(new Map([
+			["journeyTracker.v1.index", index],
+			["journeyTracker.v1.unindexed", "not a listed journey"],
+		]));
+		const onIncompleteJourneys = jest.fn();
+		expect(await storage.pGetDump({onIncompleteJourneys})).toEqual({"journeyTracker.v1.index": index});
+		expect(onIncompleteJourneys).toHaveBeenCalledTimes(1);
+	});
+
+	it("warns when a saved journey has no index, but not for an untouched switcher entry", async () => {
+		const onIncompleteJourneys = jest.fn();
+		const storage = getStorage(new Map([["journeyTracker.v1", {day: 2}]]));
+		expect(await storage.pGetDump({onIncompleteJourneys})).toEqual({"journeyTracker.v1": {day: 2}});
+		expect(onIncompleteJourneys).toHaveBeenCalledTimes(1);
+
+		const index = {current: "j2", ids: [{id: "main"}, {id: "j2", name: ""}]};
+		await storage.pSet("journeyTracker.v1.index", index);
+		onIncompleteJourneys.mockClear();
+		expect(await storage.pGetDump({onIncompleteJourneys})).toEqual({"journeyTracker.v1": {day: 2}, "journeyTracker.v1.index": index});
+		expect(onIncompleteJourneys).not.toHaveBeenCalled();
+	});
+
+	it("rejects a failed legacy read instead of returning a partial backup, and permits retry", async () => {
+		const storage = getStorage(new Map(Object.entries(TRACKERS)));
+		const backend = await storage._getAsyncStorage();
+		const getItem = backend.getItem;
+		const fault = jest.spyOn(backend, "getItem").mockImplementation(async key => {
+			if (key === "journeyTracker.v1") throw new Error("read failed");
+			return getItem(key);
+		});
+		await expect(storage.pGetDump()).rejects.toThrow("read failed");
+		fault.mockRestore();
+		expect(await storage.pGetDump()).toEqual(TRACKERS);
+	});
+
 	it("re-exports every restored key, just like serial writes, even from a new instance", async () => {
 		const source = getStorage();
 		for (const [key, value] of Object.entries(TRACKERS)) await source.pSet(key, value);

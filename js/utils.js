@@ -8779,10 +8779,48 @@ function StorageUtilBase () {
 
 	const getPresentKeys = meta => Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
 
-	this.pGetDump = function () {
+	this.pGetDump = function ({onIncompleteJourneys} = {}) {
 		return pWithTrackedKeys(async (storage, meta) => {
+			// Older writes could lose tracking metadata. Probe known slots only on export;
+			// restore must still prune only tracked keys.
+			const journeyKey = "journeyTracker.v1";
+			const indexKey = `${journeyKey}.index`;
+			const index = await storage.getItem(indexKey);
+			const keys = new Set([
+				...getPresentKeys(meta),
+				"charsheet-characters",
+				VeCt.STORAGE_PARTY_TRACKER,
+				VeCt.STORAGE_DMSCREEN,
+				"encounterWorkspaceState_encounterworkspace.html",
+				"HOMEBREW_2_STORAGE",
+				journeyKey,
+				indexKey,
+				`${journeyKey}.manualParty`,
+				`${journeyKey}.dmImport`,
+				`${journeyKey}.displayNames`,
+			]);
+			const journeys = Array.isArray(index?.ids) ? index.ids : [];
+			let isIncomplete = index != null && (!journeys.length || !journeys.some(journey => journey?.id === index.current));
+			const namedKeys = [];
+			for (const journey of journeys) {
+				const id = journey?.id;
+				if (typeof id !== "string" || !/^[a-z0-9_-]+$/i.test(id)) {
+					isIncomplete = true;
+					continue;
+				}
+				const key = id === "main" ? journeyKey : `${journeyKey}.${id}`;
+				keys.add(key);
+				// The switcher can list a new, untouched journey before it has a saved state.
+				if (journey.name) namedKeys.push(key);
+			}
+
 			const out = {};
-			await Promise.all(getPresentKeys(meta).map(async key => out[key] = await storage.getItem(key)));
+			await Promise.all([...keys].map(async key => {
+				const value = key === indexKey ? index : await storage.getItem(key);
+				if (value != null) out[key] = value;
+			}));
+			if (index == null && Object.keys(out).some(key => key === journeyKey || key.startsWith(`${journeyKey}.`))) isIncomplete = true;
+			if (isIncomplete || namedKeys.some(key => !Object.hasOwn(out, key))) onIncompleteJourneys?.();
 			return out;
 		});
 	};

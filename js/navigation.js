@@ -887,11 +887,29 @@ class NavBar {
 NavBar.InteractionManager = class {
 	static async _pOnClick_button_saveStateFile (evt) {
 		evt.preventDefault();
-		const sync = StorageUtil.syncGetDump();
-		const async = await StorageUtil.pGetDump();
-		const syncStyle = globalThis.styleSwitcher.constructor.syncGetStorageDump();
-		const dump = {sync, async, syncStyle};
-		DataUtil.userDownload("5etools", dump, {fileType: "5etools"});
+		try {
+			const sync = StorageUtil.syncGetDump();
+			const async = await StorageUtil.pGetDump({
+				onIncompleteJourneys: () => JqueryUtil.doToast({
+					type: "warning",
+					isAutoHide: false,
+					content: "Some journeys may be missing from this backup. Check Journey Tracker and export important journeys separately before clearing site data.",
+				}),
+			});
+			if (StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake()) {
+				JqueryUtil.doToast({
+					type: "warning",
+					isAutoHide: false,
+					content: "Browser storage is unavailable. This backup may be incomplete. Keep your site data and retry with storage enabled.",
+				});
+			}
+			const syncStyle = globalThis.styleSwitcher.constructor.syncGetStorageDump();
+			const dump = {sync, async, syncStyle};
+			DataUtil.userDownload("5etools", dump, {fileType: "5etools"});
+		} catch (e) {
+			JqueryUtil.doToast({type: "danger", isAutoHide: false, content: `Could not save state. Keep your site data and try again. ${VeCt.STR_SEE_CONSOLE}`});
+			throw e;
+		}
 	}
 
 	static async _pOnClick_button_loadStateFile (evt) {
