@@ -90,6 +90,12 @@ function reconcileEncounterSchedule (state, previous = state, {rebuild = [], str
 			const activeMember = band.memberIds.includes(previous.turn.activeId) ? previous.instances.find(it => it.id === previous.turn.activeId) : null;
 			const totals = new Set(band.memberIds.map(id => state.instances.find(it => it.id === id).initiative));
 			const initiative = (name === totalName ? total : null) ?? prior?.initiative ?? activeMember?.initiative ?? (totals.size === 1 ? [...totals][0] : null);
+			if (state.turn.round && initiative == null && band.memberIds.some(id => {
+				const previousGroup = getEncounterSharedGroup(previous, id);
+				return (previousGroup ? previousGroup.initiative : previous.instances.find(it => it.id === id)?.initiative) != null;
+			})) {
+				throw new Error(`Set or roll ${name}'s shared initiative before sharing turns during combat; existing turns and the current round have not changed.`);
+			}
 			groups.push({...band, sharedTurn: true, initiative});
 		}
 	}

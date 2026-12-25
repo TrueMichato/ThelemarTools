@@ -211,6 +211,28 @@ describe("Round 74 actual cockpit initiative callbacks", () => {
 		shell._rail.dispose();
 	});
 
+	it("mode controls explain ambiguous mid-combat initiative without saving or hiding member turns", async () => {
+		const shell = await make({count: 3, mode: "individual"});
+		installFlowGroups(shell.getApi());
+		await settle();
+		await shell._engine.pCommit("Different totals", draft => EncounterWorkspaceState.withInitiativeResults(draft, [
+			{id: "encounter-1", total: 10}, {id: "encounter-2", total: 12}, {id: "encounter-3", total: 14},
+		]));
+		const before = current(shell);
+		document.querySelector("[data-ewc-fk^='sturns-']").click();
+		const select = document.querySelector("[data-ewc-flow='group-turn-mode']");
+		select.value = "shared";
+		select.dispatchEvent(new Event("change"));
+		document.querySelector("[data-ewc-flow='group-turn-apply']").click();
+		await settle();
+		expect(current(shell)).toBe(before);
+		expect(EncounterWorkspaceState.getInitiativeOrder(current(shell))).toHaveLength(4);
+		expect(shell._engine.getUndoLabel()).toBe("Different totals");
+		expect(shell.toast).toHaveBeenCalledWith(expect.stringContaining("shared initiative before sharing"), {kind: "error"});
+		expect(document.querySelector("[data-ewc-flow='group-dialog']")).not.toBeNull();
+		shell._rail.dispose();
+	});
+
 	it("rejects unrolled jump destinations and does not create undo for the current turn", async () => {
 		const shell = await make();
 		await shell._pJumpToTurn("pc-1");

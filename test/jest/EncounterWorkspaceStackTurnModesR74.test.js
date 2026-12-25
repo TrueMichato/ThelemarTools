@@ -143,6 +143,31 @@ describe("Round 74 stack scheduling", () => {
 		expect(state.instances.at(-1).customGroup).toBeNull();
 	});
 
+	it.each(["stack", "shared", "subgroups"])("rejects ambiguous mid-combat %s without dropping rolled members", async action => {
+		let state = await pGetCockpitState({count: 3, party: true});
+		state = withEncounterCustomGroup(state, {name: "Goblins", ids: ["encounter-1", "encounter-2", "encounter-3"]});
+		state = EncounterWorkspaceState.withInitiativeResults(state, [
+			{id: "pc-1", total: 20}, {id: "encounter-1", total: 10},
+			{id: "encounter-2", total: 12}, {id: "encounter-3", total: 14},
+		]);
+		state = EncounterWorkspaceState.withTurn(state, "start");
+		const engine = createEncounterEngine({state});
+		const before = engine.getState();
+		const apply = draft => action === "stack"
+			? withEncounterGroupStack(draft, {name: "Goblins", isStacked: true})
+			: withEncounterGroupTurnMode(draft, {name: "Goblins", mode: action, size: 2});
+		await expect(engine.pCommit("Change turns", apply)).rejects.toThrow(/Set or roll.*initiative.*before sharing/);
+		expect(engine.getState()).toBe(before);
+		expect(engine.getState().turn).toEqual({round: 1, activeId: "pc-1"});
+		expect(order(engine.getState())).toEqual(["pc-1", "encounter-3", "encounter-2", "encounter-1"]);
+		expect(engine.canUndo()).toBe(false);
+		const ready = withEncounterGroupInitiative(state, {name: "Goblins", total: 14});
+		const accepted = apply(ready);
+		expect(accepted.groups).toHaveLength(action === "subgroups" ? 2 : 1);
+		expect(order(accepted)).toEqual(["pc-1", ...accepted.groups.map(it => it.id)]);
+		expect(accepted.turn).toEqual({round: 1, activeId: "pc-1"});
+	});
+
 	it("keeps unrolled setup bands and legacy visual stacks explicit", async () => {
 		let state = await pGetCockpitState({count: 3, party: false});
 		state = withEncounterCustomGroup(state, {name: "Goblins", ids: state.instances.map(it => it.id)});
