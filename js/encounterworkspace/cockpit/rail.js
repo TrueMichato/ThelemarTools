@@ -8,6 +8,7 @@
 
 import {h, kbd, replaceKeepingFocus} from "./dom.js";
 import {getEncounterSharedGroup, getEncounterTurnParticipants} from "../encounterworkspace-state.js";
+import {getEncounterMinionTurnDisposition} from "../encounterworkspace-minion-rulings.js";
 import {
 	COCKPIT_TALLY_BUCKETS,
 	getCockpitAcValue,
@@ -588,7 +589,7 @@ export class EncounterCockpitRail {
 		const isSel = ui.selectedIds.includes(id);
 		const isViewed = ui.viewedId === id;
 		const isTurn = ctx.isTurn(id);
-		const hpState = getCockpitHpState(instance.hp);
+		const hpState = getCockpitHpState(instance.hp, getEncounterMinionTurnDisposition(instance));
 		const derived = ctx.getDerived(instance) || {};
 		const effective = ctx.getEffective(instance);
 		const acBase = getCockpitAcValue(effective?.ac);
@@ -717,7 +718,11 @@ export class EncounterCockpitRail {
 		if (hpState.fraction != null) {
 			sub.append(h(`span.ewc-row__bar.${hpState.cls}`, {"aria-hidden": "true"}, h("i", {style: {"--p": hpState.fraction.toFixed(3)}})));
 		}
-		if (hpState.word === "Bloodied" || hpState.word === "Down") sub.append(h(`span.ewc-row__state.${hpState.cls}`, null, hpState.word));
+		if (["Bloodied", "Down", "Delayed"].includes(hpState.word)) {
+			sub.append(h(`span.ewc-row__state.${hpState.cls}`, {
+				title: hpState.word === "Delayed" ? "Source-trait delay: can act at 0 HP until its turn ends." : null,
+			}, hpState.word));
+		}
 		if (instance.defeated) sub.append(h("span.ewc-row__state.is-down", null, "Defeated"));
 
 		const conc = instance.resources?.concentration?.active;

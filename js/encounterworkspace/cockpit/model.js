@@ -53,7 +53,8 @@ export function getCockpitDockTargetIds ({selectedIds = [], viewedId = null, ins
 	return {ids: viewedId != null && live.has(viewedId) ? [viewedId] : [], isSelection: false};
 }
 
-export function getCockpitHpState (hp) {
+export function getCockpitHpState (hp, {canActAtZero = false} = {}) {
+	if (canActAtZero && hp?.current === 0) return {cls: "is-bloodied", word: "Delayed", fraction: 0};
 	const current = Number(hp?.current);
 	const max = Number(hp?.max);
 	if (!Number.isFinite(current) || !Number.isFinite(max) || max <= 0) return {cls: "is-unknown", word: "", fraction: null};

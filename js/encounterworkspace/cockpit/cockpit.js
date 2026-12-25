@@ -1208,11 +1208,19 @@ export class EncounterCockpit {
 		}
 		const isStart = !state.turn?.round;
 		const mode = isStart ? "start" : "next";
-		const rolls = this._wsSettings.autoRollRecharge ? await this._pRollTurnRecharges(state, mode) : [];
+		let rolls;
+		try {
+			rolls = this._wsSettings.autoRollRecharge ? await this._pRollTurnRecharges(state, mode) : [];
+		} catch (e) {
+			this.toast(`The turn could not be prepared: ${getErrorMessage(e)}. Try Next again.`, {kind: "error"});
+			return;
+		}
 		if (this._engine.getState() !== state) return this.toast("The encounter changed while rolling recharge; the turn did not advance.", {kind: "error"});
 		let readyCount = 0;
+		const notices = [];
 		const next = await this._pCommit(isStart ? "Start combat" : "Next turn", (draft, {log}) => {
-			const advanced = this._withLiveTurn(draft, mode, {log, isAdvance: true});
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before advancing; choose Next again.");
+			const advanced = this._withLiveTurn(draft, mode, {log, isAdvance: true, notices});
 			if (!advanced) throw new Error("There is no turn to move to.");
 			if (!rolls.length) return advanced;
 			const out = withCockpitRechargeRolls(advanced, rolls, {labels: this._getLabels(advanced), log});
@@ -1222,16 +1230,12 @@ export class EncounterCockpit {
 		if (!next) return;
 		this._afterTurnChange(state, next, {kind: "advance"});
 		if (rolls.length) this.toast(`Recharge: ${readyCount} of ${rolls.length} spent ${rolls.length === 1 ? "ability" : "abilities"} ready.`, {isUndo: true});
+		if (notices.length) this.toast(`${notices.length} source-trait ${notices.length === 1 ? "notice" : "notices"}. Review the encounter log; no conditions were removed automatically.`, {isUndo: true});
 	}
 
 	/** D6: roll 1d6 for each spent Recharge ability of whoever's turn is about to start. Rolls happen before the commit. */
 	async _pRollTurnRecharges (state, mode) {
-		let preview;
-		try {
-			preview = this._withLiveTurn(state, mode);
-		} catch {
-			return [];
-		}
+		const preview = this._withLiveTurn(EncounterWorkspaceState.validate(state), mode, {isAdvance: true});
 		if (!preview) return [];
 		const labels = this._getLabels(preview);
 		const rolls = [];
@@ -1263,13 +1267,21 @@ export class EncounterCockpit {
 	 * skipped caster's battlefield entries still count down and durations tick once when the round wraps.
 	 * Returns the new state, or null when there is no turn to move to.
 	 */
-	_withLiveTurn (state, mode, {log, isAdvance = false} = {}) {
+	_withLiveTurn (state, mode, {log, isAdvance = false, notices} = {}) {
 		const target = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode, isSkipped: getCockpitTurnSkip(state)});
 		if (!target) return null;
 		let out = state;
 		for (let ix = 0; ix < target.steps; ix++) {
+			const previousMemberIds = getEncounterTurnParticipants(out, out.turn.activeId).memberIds;
 			const stepped = EncounterWorkspaceState.withTurn(out, ix === 0 ? mode : mode === "prev" ? "prev" : "next");
-			out = isAdvance ? withCockpitTurnAdvanced(stepped, {previousTurn: out.turn, log}) : stepped;
+			out = isAdvance ? withCockpitTurnAdvanced(stepped, {
+				previousTurn: out.turn,
+				previousMemberIds,
+				nextMemberIds: getEncounterTurnParticipants(stepped, stepped.turn.activeId).memberIds,
+				transitionKind: mode === "prev" ? "previous" : "advance",
+				log,
+				notices,
+			}) : stepped;
 		}
 		return out;
 	}

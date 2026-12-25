@@ -8,6 +8,7 @@ import {
 import {getEncounterResourceDefaults} from "./encounterworkspace-resources.js";
 import {getEncounterMonsterXp} from "./encounterworkspace-assessment.js";
 import {getEncounterAbilityMod} from "./encounterworkspace-rollbreakdown.js";
+import {getEncounterMinionTurnDisposition} from "./encounterworkspace-minion-rulings.js";
 
 /**
  * Party members, the combat summary / XP award, and "Apply CR".
@@ -308,7 +309,7 @@ export function withEncounterPartyRefreshedFromRoster (state, envelope) {
 
 /* ----- Combat summary / XP ----- */
 
-export const getEncounterIsDefeated = instance => !!instance.defeated || (instance.kind !== "party" && instance.hp?.max != null && instance.hp.current === 0);
+export const getEncounterIsDefeated = instance => !!instance.defeated || (instance.kind !== "party" && instance.hp?.max != null && instance.hp.current === 0 && !getEncounterMinionTurnDisposition(instance).canActAtZero);
 
 /**
  * Mockup combatSummary: {name, rounds, defeated: [{id, label, xp}], remaining: [label], xp, unratedCount,

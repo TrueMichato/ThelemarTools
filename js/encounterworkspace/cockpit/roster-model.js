@@ -3,6 +3,7 @@
  * collapses into one "Goblins ×5" row, and the Groups view, where creatures sit under their group's header.
  */
 import {getCockpitHpState} from "./model.js";
+import {getEncounterMinionTurnDisposition} from "../encounterworkspace-minion-rulings.js";
 
 export const COCKPIT_ROSTER_VIEWS = ["init", "groups"];
 export const COCKPIT_ROSTER_SORTS = [
@@ -127,7 +128,7 @@ export function getCockpitStackSummary (instances, {getAc = () => null, getInit 
 			hpMax += max;
 			isHpKnown = true;
 		}
-		const state = getCockpitHpState(instance.hp);
+		const state = getCockpitHpState(instance.hp, getEncounterMinionTurnDisposition(instance));
 		return {id: instance.id, label: getLabel(instance), current: instance.hp?.current ?? null, max: instance.hp?.max ?? null, fraction: state.fraction, cls: state.cls};
 	});
 	const acs = [...new Set(instances.map(getAc).filter(it => it != null))];
