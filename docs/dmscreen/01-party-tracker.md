@@ -88,4 +88,4 @@ The Initiative Tracker's "Import from Party Tracker" reads only `name`, so it wo
 
 When seeding `DMSCREEN_STORAGE` for a test, only a **tabbed** panel's saved state may carry `r` (the renamed tab title).
 
-`_PanelContentManager.pLoadState` calls `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`), which writes `this._panel.tabDatas[ixTab].tabRenamed`. A plain panel has no `ixTab`, so an `r` on it throws. The failed load then wipes the seeded board, and the test sees an empty DM Screen rather than an error.
+`_PanelContentManager.pLoadState` calls `_doHandleTabRenamed` (`js/dmscreen/panels/dmscreen-panels.js`), which writes `this._panel.tabDatas[ixTab].tabRenamed`. A plain panel has no `ixTab`, so an `r` on it throws. The [failed restore](./README.md#restoring-a-board) pauses saving and leaves the seeded board intact.

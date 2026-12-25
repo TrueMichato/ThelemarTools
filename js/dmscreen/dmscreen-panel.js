@@ -1284,7 +1284,7 @@ export class Panel {
 			this.pnlWrpContent.vee.children().forEach(ele => ele.vee.detach());
 			this.pnlWrpContent.vee.appends(this.btnAdd);
 		} else {
-			this.board.doDismissBoardStart();
+			this.board.doDismissBoardStart?.();
 			this.btnAdd.vee.detach(); // preserve the "add panel" controls so we can re-attach them later if the panel empties
 			this.pnlWrpContent.vee.findAll(`.ve-ui-search__message.loading-spinner`).forEach(ele => ele.remove()); // clean up any temp "loading" panels
 			this.pnlWrpContent.vee.children().forEach(ele => ele.vee.addClass("dms__tab_hidden"));
