@@ -182,8 +182,10 @@ export const DEFAULT_SUPPLIES = () => [
 ];
 
 const slot = (activity, extra = {}) => ({activity, skill: null, mode: null, d20: null, total: null, nat: null, terrain: "common", customName: "", ...extra});
-const newSegment = (name) => ({name, status: "upcoming", cond: null, history: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, riskContext: null, riskReview: null, encounterResolved: false});
-const newCamp = () => ({status: "upcoming", campfire: false, site: "", cond: null, history: null, waterDrank: null, slots: {}, extra: {}, guards: [], guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, riskContext: null, riskReview: null, encounterResolved: false});
+/* `assist: true` = jobs use Primary + helpers (Secondaries). Steps rolled before that rule keep their group checks. */
+const newSegment = (name) => ({name, status: "upcoming", cond: null, history: null, slots: {}, extra: {}, banter: {}, stealth: {on: false, rolls: {}}, risk: null, riskContext: null, riskReview: null, encounterResolved: false, assist: true, assistDc: {}});
+const newCamp = () => ({status: "upcoming", campfire: false, site: "", cond: null, history: null, waterDrank: null, slots: {}, extra: {}, guards: [], watchMates: {}, guardRolls: {}, fire: {by: null, roll: null, none: false}, cookNoFire: {on: false, reason: ""}, nightAt: 0, risk: null, riskContext: null, riskReview: null, encounterResolved: false, assist: true, assistDc: {}});
+export const hasJobRolls = seg => Object.values(seg.slots || {}).some(arr => Array.isArray(arr) && arr.some(sl => sl?.total != null || sl?.d20 != null)) || seg.fire?.roll?.total != null;
 
 /**
  * A clean new journey, opening on Dawn of Day 1.
@@ -257,7 +259,10 @@ function legacySlotEntries (seg, weather, isCamp) {
 		}
 	}
 	if (isCamp || seg.kind === "rest") {
-		const fire = isCamp ? seg.fire.roll : Object.values(seg.slots).flat().find(sl => sl?.activity === "campfire");
+		const fires = Object.values(seg.slots).flat().filter(sl => sl?.activity === "campfire");
+		// Old helper saves have neither tiers nor a resolved total. A builder's die alone cannot prove a fire result.
+		if (seg.assist && fires.length > (isCamp ? 0 : 1)) return entries;
+		const fire = isCamp ? seg.fire.roll : fires[0];
 		// No historical area DC: only a total below the lowest possible DC proves a failure.
 		const minDc = 1 + (weather.dcMod || 0) + (weather.checks?.campfire?.dc || 0);
 		const fireFailed = Number.isFinite(fire?.total) && fire.total < minDc;
@@ -286,7 +291,7 @@ export function restoreLegacyHistory (s, i, {labels = new Map(), recorded = null
 	const ids = participantIds(seg);
 	if (isCamp) {
 		if (seg.fire.by) ids.add(seg.fire.by);
-		for (const id of seg.guards) ids.add(id);
+		for (const id of [...seg.guards, ...Object.values(seg.watchMates || {}).flat()]) ids.add(id);
 	}
 	for (const id of stealthIds) ids.add(id);
 	const forage = s.forageLog.filter(f => f.day === s.day && f.seg === i).map(f => ({pid: f.who, slotIdx: f.slotIdx ?? null, found: f.found}));
@@ -350,11 +355,19 @@ function normaliseState (s) {
 	c.slots ||= {};
 	c.extra ||= {};
 	for (const step of [...(s.segments || []), c]) {
+		if (typeof step.assist !== "boolean") step.assist = !step.history && !hasJobRolls(step);
+		if (!step.assistDc || typeof step.assistDc !== "object" || Array.isArray(step.assistDc)) step.assistDc = {};
 		const {ranges, manualIds} = step.riskContext ?? {};
 		const hasRanges = ["mild", "moderate", "intense"].every(key => Number.isFinite(ranges?.[key]?.min));
 		const hasTiming = Array.isArray(manualIds);
 		step.riskContext = step.risk && (hasRanges || hasTiming) ? {ranges: hasRanges ? ranges : null, manualIds: hasTiming ? manualIds : null} : null;
 		if (!step.risk || (!step.riskReview?.unknown && !Number.isFinite(step.riskReview?.total))) step.riskReview = null;
+	}
+	/* Older saves have one guard per watch; extra guards sharing a watch live under their watch's first guard. */
+	if (!c.watchMates || typeof c.watchMates !== "object" || Array.isArray(c.watchMates)) c.watchMates = {};
+	for (const [lead, mates] of Object.entries(c.watchMates)) {
+		const clean = Array.isArray(mates) ? [...new Set(mates.filter(p => typeof p === "string" && p !== lead && !c.guards.includes(p)))] : [];
+		if (!c.guards.includes(lead) || !clean.length) delete c.watchMates[lead]; else c.watchMates[lead] = clean;
 	}
 	for (const seg of s.segments || []) {
 		seg.slots ||= {};
@@ -720,13 +733,14 @@ export class JourneyEngine {
 		if (!this.isRest(i)) return {set: false, lit: false, outcome: null};
 		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
 			const k = arr.findIndex(sl => sl?.activity === "campfire");
-			if (k >= 0) { const o = this.outcome(i, pid, k); return {set: true, lit: o?.key !== "critFail", outcome: o, pid}; }
+			if (k >= 0) { const p = this.primaryOf(i, "campfire") || {pid, slotIdx: k}; const o = this.outcome(i, p.pid, p.slotIdx); return {set: true, lit: o?.key !== "critFail", outcome: o, pid: p.pid}; }
 		}
 		return {set: false, lit: false, outcome: null};
 	}
 	/** Cook allowed without a fire (an ability or item) — per camp-style step. */
 	cookNoFireAt (i) { return (i === "camp" ? this.s.camp.cookNoFire : this.seg(i)?.cookNoFire) || {on: false, reason: ""}; }
-	actDef (i, id) { return (i === "camp" ? CAMP_ACT : this.isRest(i) ? REST_ACT : ACT)[id]; }
+	/** Camp's fire is set up apart from the jobs, but its helpers hold camp "campfire" slots, so it resolves like a job. */
+	actDef (i, id) { return i === "camp" && id === "campfire" ? FIRE_DEF : (i === "camp" ? CAMP_ACT : this.isRest(i) ? REST_ACT : ACT)[id]; }
 	actList (i) { return Object.values(i === "camp" ? CAMP_ACT : this.isRest(i) ? REST_ACT : ACT); }
 
 	slots (i, pid) { return this.seg(i).slots[pid] || []; }
@@ -809,13 +823,17 @@ export class JourneyEngine {
 
 	assign (i, pid, slotIdx, actId) {
 		if (this._closed(i) || this.weatherAt(i).checks?.[actId]?.blocked) return null;
+		const lead = this.assistMode(i, actId) ? this.primaryOf(i, actId)?.slot : null;
 		return this._do(`${this._short(pid)} → ${actId ? ACT_LABEL(actId, this.campish(i)) : "nothing"}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
 			seg.slots[pid] ||= [];
 			const k = Math.min(slotIdx, seg.slots[pid].length);
 			if (!actId) seg.slots[pid].splice(k, 1);
 			else seg.slots[pid][k] = slot(actId);
+			// A hero with another job may already occur earlier in the slots object.
+			if (lead && lead !== this.primaryOf(i, actId)?.slot) lead.lead = true;
 			if (!seg.slots[pid].length) delete seg.slots[pid];
+			return true;
 		});
 	}
 	/** Add the activity to the player's first free action, or replace their last one. */
@@ -852,11 +870,12 @@ export class JourneyEngine {
 		return this._do("Same as last segment", s => {
 			const prev = s.segments[j]; const seg = s.segments[i];
 			seg.slots = {};
+			if (seg.assist) seg.assistDc = clone(prev.assist ? prev.assistDc || {} : {});
 			seg.banter = clone(prev.banter || {});
 			seg.extra = clone(prev.extra || {});
 			for (const [pid, arr] of Object.entries(prev.slots)) {
 				if (!this.player(pid)) continue;
-				seg.slots[pid] = arr.slice(0, this.jobCapacity(i, pid)).map(sl => slot(sl.activity, {skill: sl.skill, terrain: sl.terrain, customName: sl.customName}));
+				seg.slots[pid] = arr.slice(0, this.jobCapacity(i, pid)).map(sl => slot(sl.activity, {skill: sl.skill, terrain: sl.terrain, customName: sl.customName, ...(sl.lead ? {lead: true} : {})}));
 			}
 		});
 	}
@@ -878,7 +897,7 @@ export class JourneyEngine {
 		if (this.seg(i).history) {
 			if (sl.appliedBonus) return sl.appliedBonus;
 			const total = sl.total != null && sl.d20 != null ? sl.total - sl.d20 : null;
-			return {total, skill: sl.skill, hasToolProf: null};
+			return {total, skill: sl.assistRoll?.skill ?? sl.skill, hasToolProf: null};
 		}
 		return this._weatherBonus(i, sl.activity, R.computeActivityBonus(this.player(pid), def, {skillChoice: sl.skill}));
 	}
@@ -943,8 +962,9 @@ export class JourneyEngine {
 		const stealth = k === "stealth";
 		const fire = k === "fire";
 		const id = stealth ? "stealth" : fire ? "campfire" : sl?.activity;
+		const helper = sl && this.isHelper(i, pid, k);
 		const difficulty = stealth ? {dc: this._stealthDc(i), impossible: !this.stealthAvailable(i)}
-			: fire ? this.fireDc() : this.dc(i, id, sl);
+			: fire ? this.fireDc() : helper ? {...this.dc(i, id, sl), dc: this.assistDcFor(i, id).dc} : this.dc(i, id, sl);
 		if (seg.history) {
 			const appliedBonus = stealth ? seg.stealth.auto?.[pid]?.appliedBonus ?? {skill: "stealth", total: null}
 				: this.bonus(i, pid, k);
@@ -967,14 +987,23 @@ export class JourneyEngine {
 			...(player?.importStatus === "estimated" ? {estimated: true} : {}),
 		};
 		const mode = adv.mode === "adv" ? "advantage" : adv.mode === "dis" ? "disadvantage" : "normal";
-		const p = eligible && scoped ? pD20Success(difficulty.dc, total, {mode}) : null;
+		// A helper's natural 1 hinders even when the total beats the DC.
+		const target = helper ? Math.max(difficulty.dc, total + 2) : difficulty.dc;
+		const p = eligible && scoped ? pD20Success(target, total, {mode}) : null;
 		return {difficulty, appliedBonus, eligible, blocked, p};
+	}
+	// A Primary can become a helper. Keep the skill actually used and its tier with the roll, not the whole hero.
+	_assistRoll (i, pid, k, skill) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || this.seg(i).history || !this.assistMode(i, sl.activity)) return null;
+		return {skill, tier: R.assistTier(this.player(pid), skill)};
 	}
 	_autoRoll (i, pid, k) {
 		const {eligible, appliedBonus} = this.rollContext(i, pid, k);
 		if (!eligible) return null;
 		const r = this._d20(appliedBonus.adv.mode);
-		return {mode: "auto", ...r, total: r.d20 + appliedBonus.total, appliedBonus};
+		const assistRoll = this._assistRoll(i, pid, k, appliedBonus.skill);
+		return {mode: "auto", ...r, total: r.d20 + appliedBonus.total, appliedBonus, ...(assistRoll ? {assistRoll} : {})};
 	}
 	/** Auto-roll: the tracker rolls d20 (2d20 with adv/dis) + the character's bonus. */
 	rollFor (i, pid, k) {
@@ -994,6 +1023,10 @@ export class JourneyEngine {
 		return this._do(`${this._short(pid)} total ${total ?? "cleared"}`, s => {
 			const t = (i === "camp" ? s.camp : s.segments[i]).slots[pid][k];
 			delete t.appliedBonus;
+			if (!this.seg(i).history) {
+				delete t.assistRoll;
+				if (Number.isFinite(total) && this.assistMode(i, t.activity)) t.assistRoll = this._assistRoll(i, pid, k, this.bonus(i, pid, k).skill);
+			}
 			if (total == null || Number.isNaN(total)) Object.assign(t, {mode: null, d20: null, total: null, nat: null, dice: null});
 			else Object.assign(t, {mode: "typed", d20: null, total, nat, dice: null});
 		});
@@ -1019,18 +1052,32 @@ export class JourneyEngine {
 		const def = this.actDef(i, sl?.activity);
 		return !!def && R.getActivitySkills(def).length > 0;
 	}
-	/** Individual outcome for one slot (null if not rolled / no DC). */
+	/**
+	 * Outcome for one slot (null if not rolled / no DC). Under the Primary & Secondary rule only the Primary has an
+	 * outcome — the job's single result, with every helper's modifier on its total — and it stays null until every
+	 * assigned roll is in. Helpers' slots return null (see helperResult).
+	 */
 	outcome (i, pid, k) {
 		const history = this._closed(i);
 		if (history) {
 			const check = history.checks[pid]?.[k];
 			if (!check?.result) return null;
-			const out = {key: check.result, dc: check.difficulty.dc};
+			const out = {key: check.result, dc: check.difficulty.dc, ...check.assisted};
 			if (check.degree) out.tracking = R.TRACKING_DEGREES.find(d => d.key === check.degree);
 			return out;
 		}
 		const sl = this.slots(i, pid)[k];
-		if (!sl || sl.total == null) return null;
+		if (!sl) return null;
+		if (this.assistMode(i, sl.activity)) {
+			const r = this.resolved(i, sl.activity);
+			if (!r || r.primary.pid !== pid || r.primary.slotIdx !== k || r.pending) return null;
+			if (r.tracking) {
+				const deg = R.classifyTrackingDegree(r.total, r.dc);
+				return {key: deg.key === "lost" ? "fail" : "success", tracking: deg, dc: r.dc, total: r.total, mod: r.mod};
+			}
+			return {key: r.key, dc: r.dc, total: r.total, mod: r.mod};
+		}
+		if (sl.total == null) return null;
 		const {dc, impossible, tracking} = this.dc(i, sl.activity, sl);
 		if (impossible || dc == null) return null;
 		if (tracking) {
@@ -1042,6 +1089,111 @@ export class JourneyEngine {
 		if (sl.nat === 20 && pass) key = "critSuccess";
 		if (sl.nat === 1 && !pass) key = "critFail";
 		return {key, dc};
+	}
+
+	/* --- Primary & Secondary ---
+	 * One hero is the job's Primary (the first assigned, or the one marked `lead`); everyone else on the same job helps.
+	 * A helper rolls the job's skill (any allowed skill) vs the Secondary DC (effective DC − 5, or the DM's
+	 * `assistDc[actId]`); a met DC adds +2/+4/+6 and a natural 1 subtracts 6/4/2 by their tier in the skill rolled.
+	 * Party stealth and the night's Guard are not jobs and never take helpers; a rest-stop lookout keeps the group check. */
+	/** Does this job use Primary + helpers here? False for steps rolled before the rule and for the rest-stop lookout. */
+	assistMode (i, actId) {
+		const seg = this.seg(i);
+		if (!seg?.assist || seg.history?.uncertain || !actId || actId === "guard") return false;
+		const def = this.actDef(i, actId);
+		return !!def && R.getActivitySkills(def).length > 0;
+	}
+	/** The job's Primary: the slot marked `lead`, otherwise the first hero assigned. At camp the fire-builder leads the fire. */
+	primaryOf (i, actId) {
+		if (i === "camp" && actId === "campfire") return this.s.camp.fire?.by ? {pid: this.s.camp.fire.by, slotIdx: -1, slot: null, fire: true} : null;
+		const parts = this.participants(i, actId);
+		return parts.find(x => x.slot.lead) || parts[0] || null;
+	}
+	/** Every helper on a job: [{pid, slotIdx, slot}]. */
+	helpersOf (i, actId) {
+		const p = this.primaryOf(i, actId);
+		return this.participants(i, actId).filter(x => !(p && x.pid === p.pid && x.slotIdx === p.slotIdx));
+	}
+	isHelper (i, pid, k) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || !this.assistMode(i, sl.activity)) return false;
+		const p = this.primaryOf(i, sl.activity);
+		return !!p && !(p.pid === pid && p.slotIdx === k);
+	}
+	/** The DC a job's Primary rolls against (camp fire: the fire DC). */
+	_jobDc (i, actId, sl = null) {
+		if (i === "camp" && actId === "campfire") return this.fireDc();
+		return this.dc(i, actId, sl);
+	}
+	/** Secondary DC for a job: {dc, base, override}. Tracking helpers use the Primary's terrain DC. */
+	assistDcFor (i, actId) {
+		const p = this.primaryOf(i, actId);
+		const d = this._jobDc(i, actId, p?.slot || null);
+		const override = this.seg(i)?.assistDc?.[actId];
+		return {dc: R.assistDc(d.dc, override), base: d.dc == null ? null : d.dc - R.ASSIST_DC_DROP, override: override ?? null};
+	}
+	/** One helper's tier, DC and modifier. */
+	helperResult (i, pid, k) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || !this.isHelper(i, pid, k)) return null;
+		const history = this._closed(i);
+		if (history) return history.checks[pid]?.[k]?.helper ?? null;
+		const evidence = sl.assistRoll ?? this._assistRoll(i, pid, k, this.bonus(i, pid, k).skill);
+		if (!evidence) return null;
+		const {skill, tier} = evidence;
+		const {dc} = this.assistDcFor(i, sl.activity);
+		return {tier, skill, dc, ...R.assistModifier({total: sl.total, nat: sl.nat, dc, tier})};
+	}
+	/**
+	 * The job resolved once: Primary total + every helper's modifier vs the Primary DC.
+	 * @returns {null|{primary, helpers, dc, total, mod, key, pending, tracking, anyRolled, waiting}}
+	 */
+	resolved (i, actId) {
+		if (!this.assistMode(i, actId)) return null;
+		const primary = this.primaryOf(i, actId);
+		if (!primary) return null;
+		const roll = primary.fire ? this.s.camp.fire.roll : primary.slot;
+		const d = this._jobDc(i, actId, primary.slot);
+		if (d.impossible || d.dc == null) return null;
+		const helpers = this.helpersOf(i, actId).map(x => ({...x, res: this.helperResult(i, x.pid, x.slotIdx)}));
+		if (helpers.some(x => !x.res)) return null;
+		const r = R.resolveAssistedCheck({primary: {total: roll?.total ?? null, nat: roll?.nat ?? null}, helpers: helpers.map(x => ({total: x.slot.total, nat: x.slot.nat, dc: x.res.dc, tier: x.res.tier})), dc: d.dc});
+		const waiting = (roll?.total == null ? 1 : 0) + helpers.filter(x => x.slot.total == null).length;
+		return {primary, helpers, dc: d.dc, total: r.total, mod: r.mod, key: r.key, pending: r.pending, tracking: !!d.tracking, anyRolled: roll?.total != null || helpers.some(x => x.slot.total != null), waiting};
+	}
+	/** Make this slot the job's Primary; the others on the job become helpers. */
+	setPrimary (i, pid, k) {
+		const sl = this.slots(i, pid)[k];
+		if (!sl || this._closed(i) || !this.assistMode(i, sl.activity) || (i === "camp" && sl.activity === "campfire")) return null;
+		const cur = this.primaryOf(i, sl.activity);
+		if (cur && cur.pid === pid && cur.slotIdx === k) return null;
+		return this._do(`${this._short(pid)} leads ${ACT_LABEL(sl.activity, this.campish(i))}`, s => {
+			const seg = i === "camp" ? s.camp : s.segments[i];
+			for (const arr of Object.values(seg.slots)) for (const x of arr) if (x?.activity === sl.activity) delete x.lead;
+			seg.slots[pid][k].lead = true;
+			return true;
+		});
+	}
+	/** The DM's Secondary DC for a job (null = the usual DC − 5). */
+	setAssistDc (i, actId, dc) {
+		if (this._closed(i) || !this.assistMode(i, actId)) return null;
+		const v = dc == null || dc === "" || Number.isNaN(Number(dc)) ? null : Math.max(1, Math.min(40, Math.round(Number(dc))));
+		if ((this.seg(i)?.assistDc?.[actId] ?? null) === v) return null;
+		return this._do(v == null ? "Helper DC back to normal" : `Helper DC ${v}`, s => {
+			const seg = i === "camp" ? s.camp : s.segments[i];
+			seg.assistDc ||= {};
+			if (v == null) delete seg.assistDc[actId]; else seg.assistDc[actId] = v;
+			return true;
+		});
+	}
+	/** Camp: add or remove a helper on the fire. Helping uses one of the hero's camp actions. */
+	toggleFireHelper (pid) {
+		const c = this.s.camp;
+		if (!this.assistMode("camp", "campfire") || !c.fire?.by || c.fire.by === pid) return null;
+		const k = this.slots("camp", pid).findIndex(sl => sl?.activity === "campfire");
+		if (k >= 0) return this.assign("camp", pid, k, null);
+		if (this.slots("camp", pid).length >= this.jobCapacity("camp", pid)) return null;
+		return this.assignNext("camp", pid, "campfire");
 	}
 
 	/* --- Risk ledger --- */
@@ -1075,10 +1227,20 @@ export class JourneyEngine {
 		for (const [actId, list] of Object.entries(groups)) {
 			const def = this.actDef(i, actId);
 			if (!def) continue;
+			if (i === "camp" && actId === "campfire") continue; // fire helpers: the fire's own entries above
 			const {dc, impossible, tracking} = this.dc(i, actId, list[0].sl);
 			if (impossible) continue;
 			if (def.rmAlways) for (const {pid} of list) out.push({where, label: `${this._labelAt(i, pid)} · ${def.label} (always)`, value: def.rmAlways, kind: "always"});
 			if (dc == null || tracking) continue;
+			if (this.assistMode(i, actId)) {
+				const r = this.resolved(i, actId);
+				if (!r || r.pending) continue; // one result for the job, once every assigned roll is in
+				const names = [r.primary, ...r.helpers].map(x => this._labelAt(i, x.pid)).join(" & ");
+				const v = R.rmDeltaForOutcome(def, r.key, {perPlayerCount: def.critSuccessPerPlayer ? list.length : 1});
+				const word = `${OUTCOME[r.key].label}${r.helpers.length ? ` (${r.helpers.length} helper${r.helpers.length > 1 ? "s" : ""} ${signed(r.mod)})` : ""}`;
+				if (v || def.rmOnSuccess || def.rmOnFail || def.rmOnCritFail || def.rmOnCritSuccess) out.push({where, label: `${names} · ${def.label} — ${word}`, value: v, kind: "roll"});
+				continue;
+			}
 			const participantSlots = list.map(({sl}) => sl.total == null ? {rollNum: null, total: null} : {
 				rollNum: sl.total,
 				total: sl.total,
@@ -1254,8 +1416,16 @@ export class JourneyEngine {
 		const checks = {};
 		for (const [pid, slots] of Object.entries(seg.slots)) {
 			checks[pid] = slots.map((sl, k) => {
+				if (!seg.history && !sl.assistRoll && this.assistMode(i, sl.activity)) {
+					sl.assistRoll = this._assistRoll(i, pid, k, sl.appliedBonus?.skill ?? this.bonus(i, pid, k).skill);
+				}
 				const o = this.outcome(i, pid, k);
-				return {difficulty: this.dc(i, sl.activity, sl), result: o?.key ?? null, ...(o?.tracking ? {degree: o.tracking.key} : {})};
+				const helper = this.helperResult(i, pid, k);
+				const check = {difficulty: this.dc(i, sl.activity, sl), result: o?.key ?? null};
+				if (helper) check.helper = helper;
+				if (o && this.assistMode(i, sl.activity) && this.helpersOf(i, sl.activity).length) check.assisted = {total: o.total, mod: o.mod};
+				if (o?.tracking) check.degree = o.tracking.key;
+				return check;
 			});
 		}
 		seg.history = {
@@ -1500,10 +1670,54 @@ export class JourneyEngine {
 	setSite (text) { return this._do("Camp site", s => { s.camp.site = text; }); }
 	toggleGuard (pid) {
 		return this._do("Watch order", s => {
-			const g = s.camp.guards;
+			const c = s.camp; const g = c.guards;
+			c.watchMates ||= {};
+			const lead = Object.keys(c.watchMates).find(l => c.watchMates[l].includes(pid));
+			if (lead) {
+				c.watchMates[lead] = c.watchMates[lead].filter(x => x !== pid);
+				if (!c.watchMates[lead].length) delete c.watchMates[lead];
+				return;
+			}
 			const k = g.indexOf(pid);
-			if (k >= 0) g.splice(k, 1); else g.push(pid);
+			if (k < 0) { g.push(pid); return; }
+			/* The watch keeps its place: the next guard on it takes over. */
+			const mates = c.watchMates[pid] || [];
+			delete c.watchMates[pid];
+			if (mates.length) {
+				g[k] = mates[0];
+				if (mates.length > 1) c.watchMates[mates[0]] = mates.slice(1);
+			} else g.splice(k, 1);
 		});
+	}
+	/** Put a hero on an existing watch beside its guard (same hours, no new watch). Guarding costs no action. */
+	joinWatch (pid, lead) {
+		const c = this.s.camp;
+		if (!c.guards.includes(lead) || pid === lead || this.watchPids(lead).includes(pid)) return null;
+		return this._do(`${this._short(pid)} shares ${this._short(lead)}'s watch`, s => {
+			const cc = s.camp;
+			cc.watchMates ||= {};
+			const was = Object.keys(cc.watchMates).find(l => cc.watchMates[l].includes(pid));
+			if (was) { cc.watchMates[was] = cc.watchMates[was].filter(x => x !== pid); if (!cc.watchMates[was].length) delete cc.watchMates[was]; }
+			const k = cc.guards.indexOf(pid);
+			if (k >= 0) {
+				const mates = cc.watchMates[pid] || [];
+				delete cc.watchMates[pid];
+				if (mates.length) { cc.guards[k] = mates[0]; if (mates.length > 1) cc.watchMates[mates[0]] = mates.slice(1); } else cc.guards.splice(k, 1);
+			}
+			(cc.watchMates[lead] ||= []).push(pid);
+			return true;
+		});
+	}
+	/** Every guard on a watch, its first guard first. */
+	watchPids (lead) { return [lead, ...(this.s.camp.watchMates?.[lead] || [])]; }
+	/** Every hero on watch tonight, in watch order. */
+	allGuards () { return this.s.camp.guards.flatMap(l => this.watchPids(l)); }
+	isGuard (pid) { return this.allGuards().includes(pid); }
+	/** The watch a guard is on ({lead, idx}) or null. */
+	watchOf (pid) {
+		const g = this.s.camp.guards;
+		const idx = g.findIndex(l => this.watchPids(l).includes(pid));
+		return idx < 0 ? null : {lead: g[idx], idx};
 	}
 	moveGuard (pid, dir) {
 		return this._do("Watch order", s => {
@@ -1535,16 +1749,33 @@ export class JourneyEngine {
 		return unknown ? {dc: null, impossible: false, notes: [unknown]} : this._campDc(FIRE_DEF);
 	}
 	fireBonus (pid) { return R.computeActivityBonus(this.player(pid), FIRE_DEF, {}); }
-	fireOutcome () { const c = this.s.camp; return c.fire.by ? this._classify(c.fire.roll, this.fireDc().dc) : null; }
-	/** Who builds the fire (null = no fire tonight). Choosing a keeper lights it. */
+	fireOutcome () {
+		const c = this.s.camp;
+		if (!c.fire.by) return null;
+		if (this.assistMode("camp", "campfire")) {
+			const r = this.resolved("camp", "campfire");
+			return r && !r.pending ? {key: r.key, dc: r.dc, total: r.total, mod: r.mod} : null;
+		}
+		return this._classify(c.fire.roll, this.fireDc().dc);
+	}
+	/** Who builds the fire (null = no fire tonight). Choosing a keeper lights it. Without a fire there is nobody to help. */
 	setFireKeeper (pid) {
 		return this._do(pid ? `${this._short(pid)} builds the fire` : "No campfire", s => {
 			s.camp.fire = {by: pid || null, roll: null, none: !pid}; s.camp.campfire = !!pid;
+			this._dropFireHelpers(s, pid ? [pid] : null);
 			if (pid) this._trimSlots(s.camp, "camp", pid); // building the fire uses one of their camp actions
 		});
 	}
+	/** Remove fire-helper slots: everyone's (no fire), or only the listed heroes'. */
+	_dropFireHelpers (s, only = null) {
+		for (const [pid, arr] of Object.entries(s.camp.slots)) {
+			if (only && !only.includes(pid)) continue;
+			s.camp.slots[pid] = arr.filter(sl => sl?.activity !== "campfire");
+			if (!s.camp.slots[pid].length) delete s.camp.slots[pid];
+		}
+	}
 	/** Back to "not decided yet". */
-	clearFireChoice () { return this._do("Campfire undecided", s => { s.camp.fire = {by: null, roll: null, none: false}; s.camp.campfire = false; }); }
+	clearFireChoice () { return this._do("Campfire undecided", s => { s.camp.fire = {by: null, roll: null, none: false}; s.camp.campfire = false; this._dropFireHelpers(s); }); }
 	/** Cook without a lit fire, for an ability or item that allows it. Per step: camp or a rest stop index. */
 	setCookNoFire (on, reason = "", i = "camp") {
 		if (this._closed(i)) return null;
@@ -1603,7 +1834,21 @@ export class JourneyEngine {
 		}
 		return {mode: adv.length && !dis.length ? "adv" : dis.length && !adv.length ? "dis" : null, adv, dis};
 	}
-	guardOutcome (pid) { const c = this.s.camp; return c.guards.includes(pid) ? this._classify(c.guardRolls[pid], this.guardDc().dc) : null; }
+	guardOutcome (pid) { const c = this.s.camp; return this.isGuard(pid) ? this._classify(c.guardRolls[pid], this.guardDc().dc) : null; }
+	/**
+	 * A watch's result. One guard: their own roll, as always. Several guards on one watch make a group check once all
+	 * have rolled: all pass = critical success, all fail = critical failure, at least half pass = success, else failure.
+	 */
+	watchOutcome (lead) {
+		const pids = this.watchPids(lead);
+		if (pids.length === 1) return this.guardOutcome(lead);
+		const rolls = pids.map(p => this.s.camp.guardRolls[p]);
+		if (rolls.some(r => r?.total == null)) return null;
+		const dc = this.guardDc().dc;
+		if (dc == null) return null;
+		const passes = rolls.map(r => r.total >= dc);
+		return {key: R.evaluateGroupCheck(passes), dc, group: true, passes: passes.filter(Boolean).length, of: pids.length};
+	}
 	_guardRoll (pid, mode = this.guardAdvantage().mode) { const r = this._d20(mode); return {mode: "auto", ...r, total: r.d20 + this.guardBonus(pid).total}; }
 	rollGuard (pid) {
 		if (this.guardDc().dc == null) return null;
@@ -1631,7 +1876,7 @@ export class JourneyEngine {
 		const n = this.s.camp.guards.length; const at = this.nightAt();
 		if (!this.s.camp.risk || this.guardDc().dc == null) return 0;
 		const mode = this.guardAdvantage().mode;
-		const rolls = this.s.camp.guards.slice(at).filter(pid => !this.s.camp.guardRolls[pid]).map(pid => [pid, this._guardRoll(pid, mode)]);
+		const rolls = this.s.camp.guards.slice(at).flatMap(l => this.watchPids(l)).filter(pid => this.s.camp.guardRolls[pid]?.total == null).map(pid => [pid, this._guardRoll(pid, mode)]);
 		this._do("Roll the rest of the night", s => {
 			for (const [pid, roll] of rolls) s.camp.guardRolls[pid] = roll;
 			s.camp.nightAt = n;
@@ -1649,7 +1894,7 @@ export class JourneyEngine {
 		if (!g.length) return [{idx: 0, pid: null, unwatched: true, from: fmt(start), to: fmt(start + 480), label: `${fmt(start)}–${fmt(start + 480)}`, n: 1, ...flag(0)}];
 		return g.map((pid, idx) => {
 			const from = fmt(start + idx * len); const to = fmt(start + (idx + 1) * len);
-			return {idx, pid, from, to, label: `${from}–${to}`, outcome: this.guardOutcome(pid), n, ...flag(idx)};
+			return {idx, pid, pids: this.watchPids(pid), from, to, label: `${from}–${to}`, outcome: this.watchOutcome(pid), n, ...flag(idx)};
 		});
 	}
 	/** Pick which watch the night's event lands in (the DM rolled it at the table). */
@@ -1666,9 +1911,12 @@ export class JourneyEngine {
 		const ws = this.watches();
 		const w = ws.find(x => x.event) || ws[0];
 		const o = w.outcome ?? null;
-		const who = w.pid ? this._short(w.pid) : null;
+		const pids = w.pids || [];
+		const who = w.pid ? pids.map(p => this._short(p)).join(" & ") : null;
+		const many = pids.length > 1;
 		const reached = !!w.unwatched || this.nightAt() >= w.idx;
-		const total = this.s.camp.guardRolls[w.pid]?.total;
+		const totals = pids.map(pid => this.s.camp.guardRolls[pid]?.total);
+		const pending = totals.some(total => total == null);
 		let text, tone;
 		if (!w.pid) {
 			text = "No one is on watch — the party is surprised.";
@@ -1676,18 +1924,18 @@ export class JourneyEngine {
 		} else if (!reached) {
 			text = `It comes during watch ${w.idx + 1} — ${who}'s watch.`;
 			tone = "neutral";
-		} else if (!o && total != null) {
-			text = `${who}'s Perception: ${total}. Original watch DC unknown. Decide surprise at the table.`;
+		} else if (!o && !pending) {
+			text = `${who}'s Perception: ${totals.join(", ")}. Original watch DC unknown. Decide surprise at the table.`;
 			tone = "neutral";
 		} else if (!o) {
 			text = `Waiting for ${who}'s Perception…`;
 			tone = "neutral";
 		} else {
 			({text, tone} = {
-				critSuccess: {text: `${who} spots it early — the party gains advantage on initiative.`, tone: "info-strong"},
-				success: {text: `${who} spots it in time — the party is not surprised.`, tone: "info"},
-				fail: {text: `${who} misses it — the party is surprised.`, tone: "neutral"},
-				critFail: {text: `${who} is asleep — enemies get a free round.`, tone: "danger"},
+				critSuccess: {text: `${who} ${many ? "spot" : "spots"} it early — the party gains advantage on initiative.`, tone: "info-strong"},
+				success: {text: `${who} ${many ? "spot" : "spots"} it in time — the party is not surprised.`, tone: "info"},
+				fail: {text: `${who} ${many ? "miss" : "misses"} it — the party is surprised.`, tone: "neutral"},
+				critFail: {text: `${who} ${many ? "are" : "is"} asleep — enemies get a free round.`, tone: "danger"},
 			}[o.key]);
 		}
 		return {
@@ -1700,7 +1948,7 @@ export class JourneyEngine {
 			outcome: o,
 			text,
 			tone,
-			pending: reached && !!w.pid && total == null,
+			pending: reached && pending,
 			reached,
 			unresolved: r.range === "intense" && !this.s.camp.encounterResolved,
 		};
@@ -1819,7 +2067,7 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		const where = i === "camp" ? "Camp" : seg.name;
 		const fireSet = this.s.camp.fire?.by || this.s.camp.fire?.none;
-		const assigned = Object.keys(seg.slots).length + (i === "camp" ? this.s.camp.guards.length + (fireSet ? 1 : 0) : 0);
+		const assigned = Object.keys(seg.slots).length + (i === "camp" ? this.allGuards().length + (fireSet ? 1 : 0) : 0);
 		const restNext = () => { let j = i + 1; while (this.s.segments[j]?.dropped) j++; return this.s.segments[j]?.name || "Camp"; };
 		const encounter = {kind: "encounter", where, text: "Run the encounter", hint: "When it's over, mark it resolved to reset Risk to 0."};
 		if (this.isRest(i) && !assigned) return {kind: "advance", where, text: "Finish the rest stop", hint: `Nobody has a job — the party just rests. On to ${restNext()}.`};
@@ -1841,7 +2089,8 @@ export class JourneyEngine {
 		if (this.isRest(i)) return {kind: "advance", where, text: `Move on to ${restNext()}`, hint: `No Risk roll at a rest stop — its changes carry into ${restNext()}.`};
 		if (i === "camp" && seg.risk && !this.nightDone()) {
 			const w = this.curWatch(); const ev = this.nightEvent();
-			if (!this.s.camp.guardRolls[w.pid]) return {kind: "guard", where, pid: w.pid, watch: w.idx, text: `${this._short(w.pid)}'s watch`, hint: "Perception — it decides whether the party is surprised if something comes."};
+			const due = w.pids.find(p => this.s.camp.guardRolls[p]?.total == null);
+			if (due) return {kind: "guard", where, pid: due, watch: w.idx, text: `${this._short(due)}'s watch`, hint: w.pids.length > 1 ? "Perception — the guards on this watch make one group check; it decides surprise." : "Perception — it decides whether the party is surprised if something comes."};
 			if (ev && ev.watch.idx === w.idx && ev.unresolved) return {...encounter, watch: w.idx, canContinue: true, hint: "It struck during this watch. Mark it resolved to reset Risk to 0, or step on — it stays flagged."};
 			return {kind: "watch", where, watch: w.idx, text: w.idx + 1 < w.n ? `On to watch ${w.idx + 2}` : "Dawn comes", hint: "The next guard takes over."};
 		}
@@ -1866,8 +2115,14 @@ export class JourneyEngine {
 		for (const {id: pid, label} of this.participantsAt(i)) {
 			this.slots(i, pid).forEach((sl, k) => {
 				if (!sl) return;
-				const act = sl.activity === "custom" ? (sl.customName || "Custom") : ACT_LABEL(sl.activity, this.campish(i));
-				out.push({pid, who: label, act, result: this.outcome(i, pid, k)?.key || null});
+				const base = sl.activity === "custom" ? (sl.customName || "Custom") : ACT_LABEL(sl.activity, this.campish(i));
+				const hr = this.helperResult(i, pid, k);
+				if (hr) {
+					const lead = this.primaryOf(i, sl.activity);
+					out.push({pid, who: label, act: `${base}, helping ${this._labelAt(i, lead.pid)}`, result: hr.kind === "pending" ? null : signed(hr.mod)});
+					return;
+				}
+				out.push({pid, who: label, act: base, result: this.outcome(i, pid, k)?.key || null});
 			});
 		}
 		return out;
@@ -2014,7 +2269,7 @@ function correctionFacts (engine, i) {
 }
 
 /** Edits refer to the original action index. Compact empty actions only after applying all edits. */
-function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []}) {
+function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = [], helpers = []}) {
 	const seg = draft.seg(i);
 	const people = seg.history.participants;
 	const assigned = [];
@@ -2022,6 +2277,7 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 		if (jobs.length || stealth.length || stealthOn != null) return {error: "Unknown check DCs. Rule on the Risk carry instead."};
 		return;
 	}
+	const leads = new Map();
 	for (const {pid, k, ...edit} of jobs) {
 		const person = people.find(p => p.id === pid);
 		if (!person || !Number.isInteger(k) || k < 0 || k >= Math.max(person.actions, draft.slots(i, pid).length)) return {error: "Choose a recorded hero and action."};
@@ -2034,6 +2290,7 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 		const def = draft.actDef(i, activity);
 		if (!def || !draft.actList(i).includes(def)) return {error: "Choose a job available at this step."};
 		const sl = prev?.activity === activity ? prev : slot(activity);
+		if (sl !== prev && draft.assistMode(i, activity) && !leads.has(activity)) leads.set(activity, draft.primaryOf(i, activity)?.slot);
 		if (sl !== prev) assigned.push(sl);
 		(seg.slots[pid] ||= [])[k] = sl;
 		if (def.isTracking && edit.terrain) {
@@ -2054,9 +2311,27 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 		seg.slots[pid] = slots.filter(Boolean);
 		if (!seg.slots[pid].length) delete seg.slots[pid];
 	}
+	for (const [activity, lead] of leads) {
+		const members = draft.participants(i, activity);
+		if (new Set(members.map(m => m.pid)).size !== members.length) return {error: "Choose a different hero to help. Each hero can take the same job only once."};
+		if (lead && members.some(m => m.slot === lead) && draft.primaryOf(i, activity)?.slot !== lead) lead.lead = true;
+	}
 	for (const sl of assigned) {
 		if (draft.dc(i, sl.activity, sl).impossible) return {error: `${ACT_LABEL(sl.activity, draft.campish(i))} isn't possible under the recorded conditions. Choose another job.`};
 	}
+	// A correction may add a new helper. Their old skill and tier cannot come from today's roster.
+	const required = [];
+	for (const [pid, slots] of Object.entries(seg.slots)) {
+		for (const [slotIdx, sl] of slots.entries()) {
+			if (sl.assistRoll || !draft.isHelper(i, pid, slotIdx)) continue;
+			const skills = R.getActivitySkills(draft.actDef(i, sl.activity));
+			const input = helpers.find(x => x.pid === pid && x.slotIdx === slotIdx);
+			if (!skills.includes(input?.skill) || ![0, 1, 2].includes(input?.tier)) {
+				required.push({pid, slotIdx, label: draft._labelAt(i, pid), skills});
+			} else sl.assistRoll = {skill: input.skill, tier: input.tier};
+		}
+	}
+	if (required.length) return {required};
 	if (stealth.length || stealthOn != null) {
 		if (!draft.stealthAvailable(i)) return {error: "Stealth was not available at this step."};
 		const issue = stealthHistoryIssue(seg);
@@ -2074,7 +2349,6 @@ function stageChecks (draft, i, {jobs = [], stealth = [], stealthOn, forage = []
 	}
 
 	// Supply the earned die before _closeSegment; no automatic d4 or live proficiency is allowed.
-	const required = [];
 	for (const {pid, slotIdx, slot: sl} of draft.participants(i, "forage")) {
 		const key = draft.outcome(i, pid, slotIdx)?.key;
 		if (key !== "success" && key !== "critSuccess") continue;

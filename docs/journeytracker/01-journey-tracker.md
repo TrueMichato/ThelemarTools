@@ -92,9 +92,11 @@ The board can show a choice before IndexedDB finishes saving. While a journey or
     riskContext: null | {ranges, manualIds},                     // ranges and adjustments present at roll time
     riskReview: null | {rm, total, range} | {unknown: true},      // comparison only; never replaces risk
     encounterResolved,
+    assist: boolean, assistDc: {[actId]: dc},                   // Primary & helpers (false = a pre-helpers step with rolls: old group checks)
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
-  camp: {status, campfire, site, cond, history, waterDrank: null | boolean, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
+  camp: {status, campfire, site, cond, history, waterDrank: null | boolean, slots, extra, guards: [pid], watchMates: {[leaderPid]: [pid]},
+         guardRolls, fire: {by, roll, none}, assist, assistDc,
          cookNoFire: {on, reason}, nightAt, risk, riskContext, riskReview, encounterResolved},
   rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"|"ruling"}],
   supplies: {autoDeplete: true, items: [
@@ -113,7 +115,9 @@ The board can show a choice before IndexedDB finishes saving. While a journey or
 
 Both extra-action fields are optional: a journey saved before they existed loads with none (`normaliseState()` fills `extraActions: {}` and drops bad `extra` values), so `STATE_VERSION` stays 1.
 
-A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice, appliedBonus?, forage?}`. An automatic roll records the die or dice and the bonus actually used for that check, not the hero's skill list. A typed total can include a natural 20 / natural 1 flag, but has no automatic bonus to add.
+A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice, appliedBonus?, forage?, lead?, assistRoll?}`. An automatic roll records the die or dice and the bonus actually used for that check, not the hero's skill list. A typed total can include a natural 20 / natural 1 flag, but has no automatic bonus to add.
+
+`lead: true` marks the Primary; otherwise the first hero placed leads. `assistRoll` keeps the skill and proficiency tier used, including for typed checks. Fire helpers use `campfire` slots; the builder leads. `guards` lists one leader per watch; `watchMates[leader]` lists others on the same watch and `guardRolls` keeps each roll separately. The shift die counts **watches**, not people.
 
 ### Completed travel and rest steps
 
@@ -121,7 +125,7 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
 
 `advance()`, a forward `goTo()` (including steps it skips), correction previews and day rollover share `_closeSegment(i)`. Dropped steps contribute nothing. Selecting a past step on the rail only views it; `goTo()` cannot move the live cursor back. The segment itself retains the inputs (`slots[pid][slotIndex]`, `stealth.rolls` and any raw dice), `cond`, the original `risk` roll and `encounterResolved`. Its `history` adds:
 
-- `participantsAt(i)` returns the ordered `{id, label, actions}` identities, including absent job owners and the display names used at closure. `history.checks[pid][slotIndex]` records the effective `difficulty`, individual `result` and optional tracking `degree`. `baseDc` and the frozen weather rules keep corrections independent of later setup changes.
+- `participantsAt(i)` returns the ordered `{id, label, actions}` identities, including absent job owners and the display names used at closure. `history.checks[pid][slotIndex]` records the effective `difficulty`, `result` and optional tracking `degree`. An assisted job has one result: the Primary's `assisted` total and modifier, with each `helper` contribution and DC on that helper's check. `baseDc` and the frozen weather rules keep corrections independent of later setup changes.
 - `history.stealth` records the tally, denominator, DC, outcome and Risk. `history.entries` contains the step's **deltas**, including the actual manual adjustments and resets. The roll's `risk.rm` is the **cumulative modifier at roll time**, not another entry. A reset after an Intense roll therefore changes the running total without changing that roll.
 - `history.forage` records gains by hero and slot. The earned die and any critical bonus stay with the slot even when another job is removed. Closing again replaces that step's contribution to `forageFound` and `forageLog`, without rolling again for unchanged successes.
 
@@ -147,6 +151,8 @@ Choose a finished **travel segment or rest stop from today** on the rail, then *
 
 Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, stealthOn, removeManual, adjustment, resolve, forage, carry})` builds an isolated, storage-free candidate from the original step. All edits are optional. Jobs use `{pid, k}` (original action index); supplied d4 results use `{pid, slotIdx, die, bonus}` on the proposed jobs. A preview returns `error`, `required` inputs, or `{before, after, steps, confirm}`. Only the latest proposal can commit via `await preview.confirm(reason)`. `draft.cancel()` invalidates it. A live edit, Undo, reload, intervening roster refresh after preview, or differing saved journey blocks a stale confirmation. The saved-state check is a read before the normal save, **not** an atomic cross-tab write lock.
 
+Corrections use the original skill and tier, not today's proficiency. If a correction introduces a helper with no recorded tier, supply their historical `helpers: [{pid, slotIdx, skill, tier}]` on the proposed jobs before previewing forage. A closed step from the first helper release has no recorded grading context: keep its original dice, Risk checkpoint and forage, and use the incomplete-history ruling rather than guessing the modifiers.
+
 ## The Day Flow
 
 `nextStep()` (UI) / `nextAction()` (engine) derive one "what should the DM do now" step from state; `doNext()` performs it. The Next button shows its label; an open Intense encounter also offers an `alt` step ("Leave it flagged · …" / "Step past · …").
@@ -160,15 +166,15 @@ Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, ste
    - **Risk roll** — `d12 + Risk`, classified by the area's ranges.
    - **Move on** — [records the completed step](#completed-travel-and-rest-steps), adds any forage, and opens the next step.
 3. **Rest stops** (optional, added at Dawn or with "+ rest" on the rail) — inserted before any upcoming travel segment. Heroes take camp jobs (plus Campfire and Guard as ordinary jobs, one job each). There is **no Risk roll**; their Risk changes carry into the next segment's roll. A lit fire is +1; a lookout who crit-fails adds no Risk. **Every 3 rest stops cost one travel segment** — the last upcoming one is marked `dropped`. Distance: 8 travel hours over 3 segments at 2 / 3 / 4 mph (slow / normal / fast); each rest stop costs a third of a segment.
-4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
-5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
+4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Other heroes can help build the fire (it resolves once all of them have rolled). Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
+5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Several heroes can share a watch: they all roll, and the watch gets one group result (all pass = critical success, all fail = critical failure, at least half = success, fewer = fail) without adding a time slot. Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
 6. **Day's end** — summary of the day, encounters still flagged, **who did what** (every hero's jobs per step, with results), supply use, tomorrow's weather (rerollable) and a note. **Start Day N+1** writes a timeline entry and opens the next Dawn.
 
 ## Risk
 
 Risk is never a free-floating counter: it is always the **sum of visible, labelled ledger entries** for the day so far (`rmNow()`, `rmThrough(i)`):
 
-- activity results (group checks collapse to one outcome — see [02](./02-journey-activities.md#group-checks)), and `rmAlways` per participant (Entertain, camp Forage);
+- activity results (a Primary and their helpers resolve to one outcome, once every assigned roll is in — see [02](./02-journey-activities.md#primary-and-helpers); old steps keep their group checks), and `rmAlways` per participant (Entertain, camp Forage);
 - party stealth's group result;
 - the campfire (lit fire +1; a plain failure still counts as lit; a critical failure is +2 smoke and no fire) and a lit rest-stop fire (+1);
 - automatic travel, fire-failure and hydration entries for the active weather rules;

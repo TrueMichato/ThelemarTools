@@ -193,6 +193,13 @@ describe("mapManual", () => {
 		expect(p).toMatchObject({id: "m1", name: "Osric Hale", short: "Osric", initials: "OH", journeyActions: 2, classes: [{name: "", level: 9}], profBonus: 4, passivePerception: 17});
 		expect(p.overrides.skillBonuses).toEqual({perception: 7});
 	});
+
+	test("a proficiency tier for helping is kept apart from the typed bonus", () => {
+		const p = mapManual({id: "m1", name: "Osric Hale", level: 9, skillBonuses: {perception: 7}, skillTiers: {perception: 2, survival: 5, nonsense: 1}});
+		expect(p.skillTiers).toEqual({perception: 2, survival: 2});
+		expect(p.overrides.skillBonuses).toEqual({perception: 7});
+		expect(p).not.toHaveProperty("skillProficiencies");
+	});
 });
 
 describe("distinctShorts", () => {
@@ -529,9 +536,14 @@ describe("party changes after Dawn", () => {
 			.mockImplementationOnce(async (key, value) => { await second.promise; return save(key, value); });
 		const list = party.manualList();
 		list[0].name = "Finch";
+		list[0].skillTiers = {survival: 2};
 		const rename = party.setManual(list);
 		await started.promise;
 		expect(e.players[0].name).toBe("Hero 1");
+		list[0].skillTiers.survival = 0;
+		party.manualList()[0].skillTiers.survival = 1;
+		expect(party.manualList()[0].skillTiers.survival).toBe(2);
+		expect(e.players[0].skillTiers).toBeUndefined();
 		const remove = party.setManual(party.manualList().slice(0, 3));
 		expect(store.pSet).toHaveBeenCalledTimes(1);
 		rosterStore.push(envelope([bram()]));
@@ -545,6 +557,7 @@ describe("party changes after Dawn", () => {
 		await remove;
 		expect(store.data[MANUAL_KEY]).toEqual(party.manualList());
 		expect(e.players.map(p => p.name)).toEqual(["Finch", "Hero 2", "Hero 3"]);
+		expect(e.players[0].skillTiers.survival).toBe(2);
 		expect(storage.set).toHaveBeenCalledTimes(1);
 		expect(e.undoDepth()).toBe(1);
 	});

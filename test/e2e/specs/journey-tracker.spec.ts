@@ -808,3 +808,98 @@ test.describe("Journey Tracker — extra actions", () => {
 		expect(errs).toEqual([]);
 	});
 });
+
+test.describe("Journey Tracker — Primary and helpers", () => {
+	const place = async (page: Page, pid: string, act: string) => {
+		await fk(page, `tok-${pid}-0`).click();
+		await expect(fk(page, `tok-${pid}-0`)).toHaveAttribute("aria-pressed", "true");
+		await fk(page, `add-${act}`).click();
+	};
+
+	test("a helper joins a job, the DM sets the helper DC, one result after every roll; guards share a watch", async ({page}) => {
+		test.setTimeout(120_000);
+		const errs = watchErrors(page);
+		await boot(page);
+		await nextBtn(page).click();
+		await expect(boardHead(page)).toHaveText(/Morning/);
+
+		await place(page, "m1", "navigate");
+		await place(page, "m2", "navigate");
+		const panel = page.locator("[data-assist='navigate']");
+		await expect(panel).toContainText("Hero 1 leads · 1 helper");
+		await expect(panel).toContainText("Waiting for 2 rolls");
+		const base = Number(await fk(page, "hdc-navigate").getAttribute("placeholder"));
+		expect(base).toBeGreaterThan(0);
+		await fk(page, "hdc-navigate").fill("9");
+		await fk(page, "hdc-navigate").press("Enter");
+		await expect(panel).toContainText(`set by the DM (usually ${base})`);
+		await fk(page, "lead-m2-0").click();
+		await expect(panel).toContainText("Hero 2 leads · 1 helper");
+
+		await toRiskRoll(page);
+		await expect(panel).not.toContainText("Waiting");
+		await expect(fk(page, "assist-sum-navigate")).toContainText(new RegExp(`Hero 2.*vs DC ${base + 5}`));
+		await expect(panel.locator(".chip")).toHaveCount(1); // one result for the whole job
+
+		await page.reload();
+		await expect(page.locator("[data-assist='navigate']")).toContainText("Hero 2 leads · 1 helper");
+		await expect(fk(page, "hdc-navigate")).toHaveValue("9");
+
+		for (let n = 0; n < 3; n++) {
+			await toRiskRoll(page);
+			await typeD12(page, 1);
+			await nextBtn(page).click();
+		}
+		await expect(boardHead(page)).toHaveText(/Camp/);
+
+		await fk(page, "fire-m3").click();
+		await fk(page, "fire-help-m4").click();
+		await expect(page.locator("[data-assist='campfire']")).toContainText("Hero 3 leads · 1 helper");
+		await fk(page, "g-add-m1").click();
+		await fk(page, "g-share-m1").selectOption("m2");
+		await expect(page.locator(".watch")).toHaveCount(1);
+		await expect(page.locator(".watch")).toContainText("Hero 1 & Hero 2");
+		await expect(page.locator(".watch")).toContainText("One group check");
+
+		for (let n = 0; n < 20 && !await fk(page, "d12-in").isVisible(); n++) await nextBtn(page).click();
+		await typeD12(page, 1);
+		for (let n = 0; n < 6 && !/Dawn comes|Review the day/.test(await nextText(page)); n++) await nextBtn(page).click();
+		await expect(page.locator(".watch")).toContainText(/Group check: .*\(\d of 2 passed\)/);
+		expect(errs).toEqual([]);
+	});
+
+	test("a correction adding a helper uses the historical skill and tier and keeps the original Risk die", async ({page}) => {
+		const errs = watchErrors(page);
+		await boot(page);
+		await nextBtn(page).click();
+		await place(page, "m1", "scout");
+		await fk(page, "rp-slot:0:m1:0").click();
+		await fk(page, "spot-input").fill("6");
+		await fk(page, "spot-input").press("Enter");
+		await expect(fk(page, "rp-slot:0:m1:0")).toContainText("Failure");
+		await typeD12(page, 9);
+		await nextBtn(page).click();
+		await fk(page, "rail-0").click();
+		await fk(page, "reopen").click();
+		await fk(page, "correct-job-m2-0").selectOption("scout");
+		await fk(page, "correct-total-m2-0").fill("5");
+		await fk(page, "correct-submit").click();
+		await fk(page, "correct-skill-m2-0").selectOption("survival");
+		await fk(page, "correct-tier-m2-0").selectOption("1");
+		await fk(page, "correct-submit").click();
+		const dialog = page.getByRole("dialog", {name: /Preview correction/});
+		await expect(dialog).toContainText("Hero 1: Scout 6 +4 = 10 vs DC 10 · Success");
+		await expect(dialog).toContainText("Hero 2: Scout, helping Hero 1 5 vs DC 5 · +4");
+		await expect(dialog).toContainText("Keep d12 9 · Moderate 9");
+		await fk(page, "correct-reason").fill("Missed the helper");
+		await fk(page, "correct-submit").click();
+		await expect.poll(() => readJourney(page)).toMatchObject({cursor: 1, segments: expect.arrayContaining([
+			expect.objectContaining({risk: expect.objectContaining({d12: 9, total: 9}), riskReview: expect.objectContaining({total: 8})}),
+		])});
+		await page.reload();
+		await fk(page, "rail-0").click();
+		await expect(fk(page, "assist-sum-scout")).toContainText("6 Hero 1 + 4 Hero 2 = 10 vs DC 10");
+		await expect(riskNow(page)).toHaveAttribute("data-risk", "-1");
+		expect(errs).toEqual([]);
+	});
+});

@@ -1,5 +1,5 @@
 // Journey Tracker page — the spotlight (one roll at a time) and the night-event card.
-import {OUTCOME, RANGE, signed} from "./journeytracker-engine.js";
+import {R, OUTCOME, RANGE, signed} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
 import {e, ui, reduceMotion, FLASH_MS, schedule, ap, bonusStr, dcls, segName, boardIdx, editable, callModel, walkKind, liveCalls, pendingOf,
 	openSpot, closeSpot, holdFlash, commitCall, autoCall, changeCall, peekNext, advanceSpot, stepSpot, rollAllHere, setShift, rerollShift, outcomeRows, pl} from "./journeytracker-ui-core.js";
@@ -8,7 +8,7 @@ import {rtone, outcomePop} from "./journeytracker-ui-board.js";
 /* ================================ SPOTLIGHT ================================ */
 function needText (m) {
 	if (m.tracking) return {v: "Terrain", n: "The trail's terrain sets the DC — the result tells you how far they follow it."};
-	const need = Math.ceil(m.dc - m.bonus);
+	const need = Math.max(m.assist?.role === "helper" ? 2 : 1, Math.ceil(m.dc - m.bonus));
 	const roll = m.adv.mode === "adv" ? "the higher d20" : m.adv.mode === "dis" ? "the lower d20" : "the d20";
 	if (need <= 1) return {v: "100%", n: `Even a natural 1 reaches DC ${m.dc}.`};
 	if (need > 20) return {v: "0%", n: `Even a natural 20 falls short of DC ${m.dc}.`};
@@ -112,6 +112,9 @@ export function renderSpot () {
 				outcomePop(outcomeRows(m.i, kind === "stealth" ? "stealth" : m.actId === "campfire" ? "fire" : m.actId), {title: m.act, fk: "oc-spot", label: "what each result does"})),
 			m.skill || m.multi ? h("p", {class: "spot__sub"}, [m.skill, m.multi].filter(Boolean).join(" · ")) : null,
 			m.group ? h("p", {class: "spot__group"}, `Group check with ${m.group.join(" & ")} — one result for the group`) : null,
+			m.assist?.role === "helper" ? h("p", {class: "spot__group"}, `Helping ${m.assist.lead} · DC ${m.dc} · meets it: ${signed(R.ASSIST_BONUS[m.assist.tier])}, natural 1: ${signed(-R.ASSIST_PENALTY[m.assist.tier])} on ${m.assist.lead}'s total (${R.ASSIST_TIER_LABEL[m.assist.tier].toLowerCase()} in ${m.skill})`) : null,
+			m.assist?.role === "primary" && m.assist.helpers.length ? h("p", {class: "spot__group", "data-fk": "spot-assist"}, `Primary — helped by ${m.assist.helpers.map(x => x.name).join(", ")} · ${m.assist.breakdown}`) : null,
+			m.watchMates ? h("p", {class: "spot__group"}, `Shares the watch with ${m.watchMates.join(" & ")} — one group check for the watch`) : null,
 			m.watch ? h("p", {class: "spot__group num"}, `🌙 ${m.watch.label}`) : null));
 
 	const facts = h("dl", {class: "sfacts"},
@@ -201,6 +204,8 @@ export function renderNightEvent () {
 	const RG = RANGE[ev.range];
 	const w = ev.watch;
 	const n = e.s.camp.guards.length;
+	const team = w.pids ? w.pids.map(x => pl(x).short).join(" & ") : null;
+	const due = w.pids?.find(x => e.s.camp.guardRolls[x]?.total == null) || ev.pid;
 	return h("section", {class: `nightev tone-${ev.pending ? "warning" : ev.tone}`, "aria-labelledby": "nightev-h", tabindex: "-1", "data-fk": "night-card"},
 		h("div", {class: "nightev__main"},
 			h("span", {class: "nightev__icon", "aria-hidden": "true"}, "⚡"),
@@ -208,11 +213,11 @@ export function renderNightEvent () {
 				h("h2", {class: "nightev__h", id: "nightev-h"}, ev.reached ? "Something comes in the night " : "Something will come tonight ", h("span", {class: `chip tone-${rtone(ev.range)}`}, RG.icon, " ", RG.label)),
 				h("p", {class: "nightev__when"}, w.unwatched
 					? ["Nobody is on watch ", h("span", {class: "num"}, `(${w.label})`), "."]
-					: ["During ", h("strong", {}, `watch ${w.idx + 1} of ${w.n}`), " ", h("span", {class: "num"}, `(${w.label})`), " — ", h("strong", {}, `${pl(w.pid).short}'s watch`), "."]),
-				h("p", {class: `nightev__out${ev.pending ? " is-pending" : ""}`}, ev.pending && ev.pid ? [h("span", {class: "nightev__spin", "aria-hidden": "true"}, "◌ "), `Waiting for ${pl(ev.pid).short}'s Perception — it decides whether the party is surprised.`] : ev.text),
+					: ["During ", h("strong", {}, `watch ${w.idx + 1} of ${w.n}`), " ", h("span", {class: "num"}, `(${w.label})`), " — ", h("strong", {}, `${team}'s watch`), "."]),
+				h("p", {class: `nightev__out${ev.pending ? " is-pending" : ""}`}, ev.pending && ev.pid ? [h("span", {class: "nightev__spin", "aria-hidden": "true"}, "◌ "), `Waiting for ${team}'s Perception — it decides whether the party is surprised.`] : ev.text),
 				ev.outcome ? h("p", {class: "muted"}, "A guard's roll only decides surprise — it never changes Risk.") : null)),
 		h("div", {class: "nightev__side"},
-			ev.pending && ed ? h("button", {class: "btn btn--primary", "data-fk": "night-roll", onclick: () => openSpot(`guard:${ev.pid}`)}, e.guardDc().dc == null ? `Enter ${pl(ev.pid).short}'s total` : `🎲 Roll ${pl(ev.pid).short}'s Perception`) : null,
+			ev.pending && ed ? h("button", {class: "btn btn--primary", "data-fk": "night-roll", onclick: () => openSpot(`guard:${due}`)}, e.guardDc().dc == null ? `Enter ${pl(due).short}'s total` : `🎲 Roll ${pl(due).short}'s Perception`) : null,
 			h("p", {class: "nightev__die"}, `Which watch: 1d${ev.die} → `, h("strong", {class: "num"}, ev.rolledShift), ev.by === "typed" ? " · typed" : " · rolled by the tracker"),
 			ed && n > 1 ? h("form", {class: "nightev__form", onsubmit: (evt) => { evt.preventDefault(); setShift(evt.target.elements.shift.value); }},
 				h("label", {for: "shift-in", class: "nightev__lbl"}, "Rolled it at the table? Watch"),

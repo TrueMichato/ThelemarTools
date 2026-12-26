@@ -23,7 +23,8 @@ The Journey Tracker is a standalone page, **not** a DM Screen panel. The old pan
 - Read closed travel/rest steps from `history` (`participantsAt`, `stealthGroup`, `segmentEntries`), not today's party or area. Mark incomplete v1/type-23 history uncertain; never supply missing historical bonuses from live players.
 - Corrections use a detached `reopen(i)` draft → `draft.preview(edits)` → `await preview.confirm(reason)` for one undoable change. Preserve the original roll and `riskContext`; `riskReview` is only a comparison. A reset or DM ruling stops a carry change.
 - Use `weatherAt(i)` for step rules. Corrections use recorded weather and Stealth DCs, not the current template. Combine pace, weather and party status once in `rollContext`; typed totals are final.
-- Guard Perception decides surprise only; it never changes Risk. Rest stops never roll Risk.
+- Resolve a Primary and helpers once, after all rolls. Respect `assist: false` for legacy checks, the helper DC override and the skill tier at roll time. Corrections must not consult current proficiency.
+- Guards on one watch share one group check and one time slot. Perception decides surprise only; it never changes Risk. Rest stops never roll Risk.
 - A hero's tokens per step come from `actionsAt()` (roster `journeyActions` + `extraActions` + `seg.extra`); never assume one job per hero. Engine mutators whose callers check the result must `return true` from the `_do` callback (no-ops return `null` so they aren't undo steps).
 - Keep the tracker system-neutral apart from what the roster's `settings.enableTgtt` unlocks.
 

@@ -134,7 +134,7 @@ export function distinctShorts (players) {
 		: p);
 }
 
-/** A manual record from Setup ({id, name, level, journeyActions, skillBonuses}) → a JourneyPlayer. */
+/** A manual record from Setup ({id, name, level, journeyActions, skillBonuses, skillTiers?}) → a JourneyPlayer. */
 export function mapManual (rec) {
 	const name = `${rec?.name || ""}`.trim() || "Hero";
 	const level = isNum(rec?.level) ? clampInt(rec.level, 1, 20) : 1;
@@ -149,6 +149,9 @@ export function mapManual (rec) {
 	};
 	const sb = pickNums(rec?.skillBonuses, Object.keys(rec?.skillBonuses || {}).filter(k => STD_SKILLS.has(k)));
 	if (sb) p.overrides = {skillBonuses: sb};
+	/* Tiers only decide a helper's +2/+4/+6; they never change the bonuses typed above. */
+	const tiers = pickNums(rec?.skillTiers, Object.keys(rec?.skillTiers || {}).filter(k => STD_SKILLS.has(k)));
+	if (tiers) p.skillTiers = Object.fromEntries(Object.entries(tiers).map(([k, v]) => [k, clampInt(v, 0, 2)]));
 	p.passivePerception = 10 + (sb?.perception ?? 0);
 	return p;
 }
@@ -183,7 +186,7 @@ function legacyIds (s) {
 		const recorded = step.history?.participants.filter(p => !p.absent).map(p => p.id);
 		if (recorded?.length) return recorded;
 		const ids = [
-			...Object.keys(step.slots), ...Object.keys(step.stealth?.rolls || {}), ...(step.guards || []),
+			...Object.keys(step.slots), ...Object.keys(step.stealth?.rolls || {}), ...(step.guards || []), ...Object.values(step.watchMates || {}).flat(),
 		];
 		if (ids.length) return ids;
 	}
@@ -278,7 +281,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		manual = manualDefault ? defaultManualParty() : saved.filter(isObj);
 	}
 
-	const copyManual = list => list.filter(isObj).map(r => ({...r, skillBonuses: {...r.skillBonuses}}));
+	const copyManual = list => list.filter(isObj).map(r => ({...r, skillBonuses: {...r.skillBonuses}, ...(r.skillTiers ? {skillTiers: {...r.skillTiers}} : {})}));
 	function setManual (list) {
 		const owner = engine;
 		const next = copyManual(list);

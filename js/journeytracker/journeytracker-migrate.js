@@ -25,6 +25,7 @@ import {
 	DEFAULT_SUPPLIES,
 	JourneyEngine,
 	createJourneyState,
+	hasJobRolls,
 	restoreLegacyHistory,
 } from "./journeytracker-engine.js";
 
@@ -492,6 +493,8 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	state.log = oLog.slice().reverse().map(e => ({t: _logTime(e), text: asStr(e.message)}));
 	state.log.unshift({t: `Day ${state.day}`, text: "Imported from the DM Screen Journey Tracker"});
 
+	// Steps with recorded rolls keep the old group checks; untouched steps use Primary and helpers.
+	for (const step of [...state.segments, state.camp]) step.assist = !hasJobRolls(step);
 	/* --- Risk: carry the old Risk Modifier over exactly --- */
 	const enginePlayers = players.map(p => ({id: p.id, name: p.name, short: p.name, journeyActions: 2, ...(rosterPlayer(p.id) || {})}));
 	if (oldRm == null) oldRm = new JourneyEngine({state, players: enginePlayers}).rmNow();

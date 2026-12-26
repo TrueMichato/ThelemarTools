@@ -1,5 +1,5 @@
 // A modal keeps Next, automatic rolls and live Undo out of a correction. The form survives roster renders.
-import {R, RANGE, OUTCOME, signed, stealthHistoryIssue} from "./journeytracker-engine.js";
+import {R, RANGE, OUTCOME, SKILL_LABEL, signed, stealthHistoryIssue} from "./journeytracker-engine.js";
 import {e, ui, toast, schedule, segName, condText, actName, stealthHeroes, showStep} from "./journeytracker-ui-core.js";
 import {h} from "./journeytracker-ui-dom.js";
 
@@ -47,8 +47,10 @@ function jobField (i, {id: pid, label, actions}, k) {
 			option("", "No crit", !original?.nat), [1, 20].map(n => option(n, `Nat ${n}`, original?.nat === n)));
 		const terrain = h("select", {class: "select", "data-fk": `correct-terrain-${key}`, "aria-label": `${who} terrain`},
 			R.TRACKING_TERRAINS.map(t => option(t.key, `${t.label} · DC ${e.trackingDc(i, t)}`, t.key === (original?.terrain || "common"))));
-		const dc = original && e.dc(i, activity, sl).dc;
-		fields.append(h("label", {}, "Total ", total), def.isTracking ? terrain : nat, note(dc != null ? `Recorded DC ${dc}` : "See DC in preview"));
+		const helper = original && e.helperResult(i, pid, k);
+		const dc = original && (helper?.dc ?? e.dc(i, activity, sl).dc);
+		fields.append(h("label", {}, "Total ", total), def.isTracking && !helper ? terrain : nat,
+			note(helper ? `Helper · ${SKILL_LABEL[helper.skill]} · ${R.ASSIST_TIER_LABEL[helper.tier]} · DC ${dc}` : dc != null ? `Recorded DC ${dc}` : "See DC in preview"));
 		read = () => ({...job, total: readNumber(total), nat: Number(nat.value) || null, terrain: terrain.value});
 	};
 	select.addEventListener("change", sync);
@@ -86,19 +88,29 @@ function editFields (i) {
 		adjustment: readNumber(adjust) ?? 0,
 		resolve: !!resolve?.checked,
 		forage: [],
+		helpers: [],
 		carry: {},
 	});
 	return {el, read};
 }
 
 function requiredFields (required, edits) {
-	return required.map(({index, before, pid, slotIdx, label, needDie, needBonus}) => {
+	return required.map(({index, before, pid, slotIdx, label, needDie, needBonus, skills}) => {
 		if (index != null) {
 			const input = number(`correct-carry-${index}`, `Risk after ${segName(index)}`, null, {required: true});
 			return {el: row(h("label", {}, `Risk after ${segName(index)} `, input), note(`Incomplete history. The ledger shows ${signed(before)}. Enter the total to carry forward, including any reset.`)),
 				commit: () => { edits.carry[index] = readNumber(input); }};
 		}
 		const key = `${pid}-${slotIdx}`;
+		if (skills) {
+			const skill = h("select", {class: "select", "data-fk": `correct-skill-${key}`, required: true},
+				skills.length > 1 ? option("", "Choose skill", true) : null,
+				skills.map(sk => option(sk, SKILL_LABEL[sk], false)));
+			const tier = h("select", {class: "select", "data-fk": `correct-tier-${key}`, required: true},
+				option("", "Choose proficiency", true), R.ASSIST_TIER_LABEL.map((text, t) => option(String(t), text, false)));
+			return {el: row(h("strong", {}, `${label} · Helper ${slotIdx + 1}`), h("label", {}, "Original skill ", skill), h("label", {}, "Original proficiency ", tier)),
+				commit: () => edits.helpers.push({pid, slotIdx, skill: skill.value, tier: Number(tier.value)})};
+		}
 		const die = number(`correct-die-${key}`, `${label} Forage d4`, null, {min: 1, max: 4, required: true});
 		const bonus = number(`correct-bonus-${key}`, `${label} proficiency at the time`, null, {min: 1, required: true});
 		return {el: row(h("strong", {}, `${label} · Forage ${slotIdx + 1}`), needDie ? h("label", {}, "d4 ", die) : note("Keeping the recorded d4."),
@@ -116,9 +128,10 @@ function resultLines (facts) {
 		(slots[id] || []).forEach((sl, k) => {
 			const job = facts.jobs[n++];
 			const recorded = history.checks[id]?.[k];
-			const dc = recorded?.difficulty.dc;
-			const result = R.TRACKING_DEGREES.find(d => d.key === recorded?.degree)?.label || OUTCOME[job.result]?.label;
-			lines.push(`${label}: ${job.act}${sl.total != null ? ` ${sl.total}` : ""}${sl.nat ? ` (nat ${sl.nat})` : ""}${dc != null ? ` vs DC ${dc}` : ""}${result ? ` · ${result}` : ""}`);
+			const dc = recorded?.helper?.dc ?? recorded?.difficulty.dc;
+			const result = R.TRACKING_DEGREES.find(d => d.key === recorded?.degree)?.label || OUTCOME[job.result]?.label || job.result;
+			const assisted = recorded?.assisted;
+			lines.push(`${label}: ${job.act}${sl.total != null ? ` ${sl.total}` : ""}${sl.nat ? ` (nat ${sl.nat})` : ""}${assisted ? ` ${signed(assisted.mod)} = ${assisted.total}` : ""}${dc != null ? ` vs DC ${dc}` : ""}${result ? ` · ${result}` : ""}`);
 		});
 		if (stealth.on && stealth.rolls[id] != null) lines.push(`${label}: Stealth ${stealth.rolls[id]}${absent && !issue ? " (left before closure, not counted)" : ""}`);
 	}

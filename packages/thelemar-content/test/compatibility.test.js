@@ -123,7 +123,7 @@ test("a complete TGTT run inventories all records and catches independent root, 
 	expect(book).toEqual(JSON.parse(raw));
 	expect(result.schemaStatus).toBe(scenesPath ? "invalid" : "unverified");
 	expect(result.summary).toMatchObject({
-		records: 1601,
+		records: 1602,
 		unsupportedCollections: {combatMethod: 321, itemMaterial: 72, itemUpgrade: 58, draconicResonance: 18, divineFavor: 4},
 		recordsInUnsupportedCollections: 473,
 		brewDiagnosticsByPath: {"/item/*/variantComponent": 15},
@@ -137,6 +137,7 @@ test("a complete TGTT run inventories all records and catches independent root, 
 	expect(diagnostics.filter(it => it.path.endsWith("/variantComponent"))).toHaveLength(15);
 	expect(result.entities["/item/5"].fields).toContain("/item/5/variantComponent/spellEffects/0/match");
 	expect(result.entities["/combatMethod/320"].disposition).toBe("blocked");
+	expect(result.entities["/variantrule/31"].identity).toMatchObject({name: "Journeys and Camping", source: "TGTT"});
 	expect(result.entities["/classFeature/0"].identity).toMatchObject({name: "Specialties", className: "Fighter", classSource: "TGTT", level: 1});
 	expect(result.entities["/classFeature/17"].identity).toMatchObject({name: "Specialties", className: "Fighter", classSource: "TGTT", level: 5});
 }, 30000);

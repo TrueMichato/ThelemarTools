@@ -24,6 +24,13 @@ test("Party bonuses reach the DC 10 preview and the dice; Roll all leaves 0 HP f
 	await expect(jt.facts).toContainText("80%");
 	await expect(jt.formula).toHaveText("d20 + 5");
 	await jt.fk("spot-nextbtn").click();
+	await expect(jt.facts).toContainText("Helper DC: the job's DC 10 − 5");
+	await expect(jt.facts).toContainText("85%");
+	await jt.fk("spot-close").click();
+	await jt.fk("hdc-navigate").fill("10");
+	await jt.fk("hdc-navigate").press("Enter");
+	await jt.fk(`rp-slot:0:${bea}:0`).click();
+	await expect(jt.facts).toContainText("Helper DC set by the DM (usually 5)");
 	await expect(jt.facts).toContainText("60%");
 	await expect(jt.facts).toContainText("Survival +5 · −4 Exhaustion 2 (2024)");
 	await expect(jt.formula).toHaveText("d20 + 1");

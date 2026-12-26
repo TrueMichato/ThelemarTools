@@ -25,6 +25,16 @@ export const GUIDE = [
 			"<b>Risk.</b> The right column always shows the Risk number, the odds and the Roll Risk button (<kbd class=\"kbd\">R</kbd>). Then <kbd class=\"kbd\">N</kbd> moves on.",
 			"<b>Camp:</b> set up (fire, watches, jobs) → the fire roll, then camp jobs → Night Risk roll → the night, one watch at a time → Day's end.",
 		]},
+	{h: "Primary and helpers",
+		list: "ul",
+		items: [
+			"<b>Every rolled job has one Primary.</b> The first hero you put on a job leads it (★ Primary); anyone else you add <b>helps</b>, and helping uses that hero's own action. “Make primary” on a helper swaps who leads.",
+			"<b>Helpers roll against an easier DC</b> — the job's DC − 5. Change it with <b>Helper DC</b> on the job. Each helper picks any of the job's skills.",
+			"<b>What a helper adds</b> depends on their proficiency in the skill they rolled: meet the helper DC → +2 (not proficient) · +4 (proficient) · +6 (expertise). A <b>natural 1</b> instead subtracts 6 · 4 · 2, even if the total met the DC. Any other miss adds nothing; a natural 20 adds nothing extra. Proficiency comes from the Party Tracker (or Setup for a manual party); tools never count.",
+			"<b>One result per job.</b> The helpers' modifiers go on the Primary's total, and the job resolves once — Risk, forage rations, tracking and the fire all follow that single result. It waits until every assigned hero has rolled. The Primary's own natural 20 / 1 still decides a critical success / failure.",
+			"<b>Not for party Stealth or Guard.</b> Party stealth stays a group check (Hide Tracks and Hide Camp are ordinary jobs and do take helpers). Guards never help each other — but several guards on the <b>same watch</b> make one group check.",
+			"Steps rolled before this rule keep their old group-check results.",
+		]},
 	{h: "Rest stops",
 		list: "ul",
 		items: [
@@ -36,10 +46,10 @@ export const GUIDE = [
 	{h: "Camp and the night",
 		list: "ul",
 		items: [
-			"<b>The campfire is a rolled job.</b> Pick who builds it (or “No campfire”). They roll Survival or Nature. A great fire gives Cook advantage. A failed fire sputters out. A critical failure fails completely, makes smoke (+2 Risk) and means no Cook. A lit fire still adds +1 Risk and makes Hide Camp harder.",
+			"<b>The campfire is a rolled job.</b> Pick who builds it (or “No campfire”). They roll Survival or Nature; other heroes can help with their camp action (Helpers, under the fire). A great fire gives Cook advantage. A failed fire sputters out. A critical failure fails completely, makes smoke (+2 Risk) and means no Cook. A lit fire still adds +1 Risk and makes Hide Camp harder.",
 			"<b>Cook without fire.</b> If an ability or item lets the party cook with no campfire, press “Cook without fire…” on Cook and (optionally) say why. It shows on the Cook job while it's on.",
 			"<b>The night is played one watch at a time.</b> After the Night Risk roll, the guard on watch 1 rolls Perception, then you press “Next watch →” and the next guard rolls, until dawn. If something comes, its watch is marked ⚡ <i>the roll that matters</i>. An Intense event is flagged, not a wall: run it, or step past it and it stays on the day-end summary. “Roll the rest of the night” skips ahead. Their result only decides surprise if something comes during their watch: critical success = the party gets advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep and enemies get a free round. <b>Guards never change Risk.</b> Rain or fog gives disadvantage; a critical Scout at camp gives advantage.",
-			"<b>The night bar.</b> The night (10 pm – 6 am) is split evenly between the guards in watch order. Drag the blocks or use ◀ ▶ to reorder.",
+			"<b>The night bar.</b> The night (10 pm – 6 am) is split evenly between the watches in order. Drag the blocks or use ◀ ▶ to reorder. “+ Share this watch…” puts a second guard on the same watch (no extra watch): they make one group check — all pass = critical success, all fail = critical failure, at least half pass = success, otherwise failure.",
 			"<b>Which watch?</b> If the Night Risk roll isn't Quiet, the tracker also rolls one die with a side for each guard to decide whose watch it happens in. You can type the number you rolled at the table, or reroll it. When the night reaches that watch, the event waits for that guard's Perception.",
 		]},
 ];
