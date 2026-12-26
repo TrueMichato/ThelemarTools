@@ -28,11 +28,19 @@ function supplyDelta (it) {
 export function jobsBlock (rows) {
 	const steps = rows.filter(r => r.jobs.length);
 	if (!steps.length) return null;
+	/* An outcome key gets its icon; a helper's modifier ("+4", "−6") is shown as it is. */
+	const resultTag = (res) => {
+		if (!res) return null;
+		const O = OUTCOME[res];
+		if (O) return h("span", {class: `sheet__res tone-${O.tone}`, title: O.label}, ` ${O.icon}`);
+		const tone = /^\+/.test(res) ? "good" : /^[\u2212-]/.test(res) ? "danger" : "neutral";
+		return h("span", {class: `sheet__res tone-${tone}`, title: "Helper's modifier"}, ` ${res}`);
+	};
 	const heroLine = (jobs) => {
 		const by = new Map();
 		for (const j of jobs) { if (!by.has(j.who)) by.set(j.who, []); by.get(j.who).push(j); }
 		return [...by].map(([who, js]) => h("span", {class: "sheet__job"}, h("strong", {}, who), " ",
-			js.map((j, n) => [n ? ", " : "", j.act, j.result ? h("span", {class: `sheet__res tone-${OUTCOME[j.result].tone}`, title: OUTCOME[j.result].label}, ` ${OUTCOME[j.result].icon}`) : null])));
+			js.map((j, n) => [n ? ", " : "", j.act, resultTag(j.result)])));
 	};
 	return h("div", {class: "sheet__block sheet__block--wide"},
 		h("h3", {class: "sheet__bh"}, "Who did what"),

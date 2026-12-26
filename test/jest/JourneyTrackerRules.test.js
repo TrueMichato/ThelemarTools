@@ -19,6 +19,7 @@ import {
 	computeActivityBonus,
 	getActivityInteractions,
 } from "../../js/journeytracker/journeytracker-rules.js";
+import * as R from "../../js/journeytracker/journeytracker-rules.js";
 
 const findAct = (list, id) => list.find(a => a.id === id);
 
@@ -397,5 +398,40 @@ describe("getActivityInteractions", () => {
 	it("flags impossible activities at fast pace", () => {
 		const acts = {p1: [{activity: "map"}]};
 		expect(getActivityInteractions(acts, players, {pace: "fast"})).toEqual(expect.arrayContaining([expect.stringContaining("NOT possible")]));
+	});
+});
+
+describe("Primary and helpers (rules)", () => {
+	it("a met helper DC adds +2 / +4 / +6 by tier, exactly at the DC included", () => {
+		expect([0, 1, 2].map(tier => R.assistModifier({total: 7, nat: null, dc: 7, tier}))).toEqual([
+			{kind: "success", mod: 2}, {kind: "success", mod: 4}, {kind: "success", mod: 6},
+		]);
+	});
+	it("a natural 1 subtracts 6 / 4 / 2 even when the total meets the DC", () => {
+		expect([0, 1, 2].map(tier => R.assistModifier({total: 20, nat: 1, dc: 7, tier}).mod)).toEqual([-6, -4, -2]);
+	});
+	it("an ordinary miss — or a missed natural 20 — adds nothing; no roll is pending", () => {
+		expect(R.assistModifier({total: 6, nat: null, dc: 7, tier: 2})).toEqual({kind: "miss", mod: 0});
+		expect(R.assistModifier({total: 6, nat: 20, dc: 7, tier: 2})).toEqual({kind: "miss", mod: 0});
+		expect(R.assistModifier({total: null, dc: 7, tier: 1}).kind).toBe("pending");
+	});
+	it("stacks mixed helpers on the Primary and resolves once with the Primary's die", () => {
+		const helpers = [{total: 9, nat: null, dc: 7, tier: 1}, {total: 12, nat: 1, dc: 7, tier: 0}, {total: 2, nat: null, dc: 7, tier: 2}];
+		expect(R.resolveAssistedCheck({primary: {total: 13, nat: null}, helpers, dc: 12})).toMatchObject({pending: false, mod: -2, total: 11, key: "fail"});
+		expect(R.resolveAssistedCheck({primary: {total: 13, nat: 1}, helpers, dc: 12}).key).toBe("critFail");
+		expect(R.resolveAssistedCheck({primary: {total: 9, nat: 20}, helpers: [helpers[0]], dc: 12}).key).toBe("critSuccess");
+		expect(R.resolveAssistedCheck({primary: {total: 13, nat: null}, helpers: [{total: null, dc: 7}], dc: 12})).toMatchObject({pending: true, key: null});
+		expect(R.resolveAssistedCheck({primary: {total: 12, nat: null}, dc: 12})).toMatchObject({total: 12, key: "success"});
+	});
+	it("the helper DC is DC − 5 unless the DM sets one", () => {
+		expect(R.assistDc(14)).toBe(9);
+		expect(R.assistDc(14, 11)).toBe(11);
+		expect(R.assistDc(null)).toBeNull();
+	});
+	it("tier comes from a manual tier first, then roster proficiency — never tools", () => {
+		expect(R.assistTier({skillProficiencies: {survival: 2}}, "survival")).toBe(2);
+		expect(R.assistTier({skillProficiencies: {survival: 2}, skillTiers: {survival: 1}}, "survival")).toBe(1);
+		expect(R.assistTier({toolProficiencies: ["Herbalism Kit"]}, "nature")).toBe(0);
+		expect(R.assistTier({skillProficiencies: {survival: 7}}, "survival")).toBe(2);
 	});
 });

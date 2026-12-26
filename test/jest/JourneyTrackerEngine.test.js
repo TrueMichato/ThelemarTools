@@ -1208,3 +1208,300 @@ describe("journey, area and weather settings", () => {
 		expect(e.wx(key).label).toBe("Ash storm");
 	});
 });
+
+/* ---------- Primary & Secondary (helpers) ---------- */
+
+describe("Primary and helpers", () => {
+	/** Morning (DC 12, Clear, Normal pace) with the given heroes on one job, in order. */
+	const onJob = (actId, pids, e = makeEngine()) => { e.startDay(); pids.forEach(p => e.assignNext(0, p, actId)); return e; };
+
+	test("the first hero assigned leads; the job stays pending until every helper has rolled", () => {
+		const e = onJob("navigate", ["kaelen", "gorrik"]);
+		expect(e.primaryOf(0, "navigate").pid).toBe("kaelen");
+		expect(e.isHelper(0, "gorrik", 0)).toBe(true);
+		expect(e.assistDcFor(0, "navigate")).toMatchObject({dc: 7, base: 7, override: null});
+		e.setTotal(0, "kaelen", 0, 9);
+		expect(e.outcome(0, "kaelen", 0)).toBeNull();
+		expect(e.nextAction()).toMatchObject({kind: "roll", pid: "gorrik"});
+		e.setTotal(0, "gorrik", 0, 7); // exactly the helper DC; Gorrik is proficient in Survival → +4
+		expect(e.helperResult(0, "gorrik", 0)).toMatchObject({kind: "success", mod: 4, tier: 1, dc: 7});
+		expect(e.outcome(0, "kaelen", 0)).toMatchObject({key: "success", total: 13, mod: 4});
+		expect(e.outcome(0, "gorrik", 0)).toBeNull();
+	});
+
+	test("a helper's natural 1 subtracts even when their total meets the helper DC", () => {
+		const e = onJob("navigate", ["kaelen", "gorrik"]);
+		e.setTotal(0, "kaelen", 0, 13);
+		e.setTotal(0, "gorrik", 0, 15, 1);
+		expect(e.helperResult(0, "gorrik", 0)).toMatchObject({kind: "critFail", mod: -4});
+		expect(e.outcome(0, "kaelen", 0)).toMatchObject({key: "fail", total: 9});
+	});
+
+	test("modifiers by tier stack on the Primary's total; each helper picks their own skill", () => {
+		const e = onJob("forage", ["gorrik", "kaelen", "osric", "mirela"]);
+		e.setSkill(0, "kaelen", 0, "nature"); // proficient → +4
+		e.setSkill(0, "mirela", 0, "nature"); // not proficient → +2 / −6
+		expect(e.helperResult(0, "kaelen", 0).skill).toBe("nature");
+		expect(e.helperResult(0, "osric", 0).skill).toBe("survival");
+		e.setTotal(0, "gorrik", 0, 6);
+		e.setTotal(0, "kaelen", 0, 8);
+		e.setTotal(0, "osric", 0, 3); // miss → ±0
+		e.setTotal(0, "mirela", 0, 4, 1); // nat 1, not proficient → −6
+		expect(e.resolved(0, "forage")).toMatchObject({pending: false, mod: -2, total: 4, key: "fail"});
+	});
+
+	test("expertise gives +6 / −2; a natural 20 that misses gives no bonus", () => {
+		const e = onJob("hideTracks", ["kaelen", "tamsin", "mirela"]);
+		e.setSkill(0, "tamsin", 0, "stealth");
+		e.setSkill(0, "mirela", 0, "stealth");
+		e.setTotal(0, "kaelen", 0, 10);
+		e.setTotal(0, "tamsin", 0, 8);
+		e.setTotal(0, "mirela", 0, 6, 20);
+		expect(e.helperResult(0, "tamsin", 0)).toMatchObject({tier: 2, mod: 6});
+		expect(e.helperResult(0, "mirela", 0)).toMatchObject({kind: "miss", mod: 0});
+		e.setTotal(0, "tamsin", 0, 15, 1);
+		expect(e.helperResult(0, "tamsin", 0).mod).toBe(-2);
+	});
+
+	test("the DM's helper DC replaces DC − 5; undo restores it", () => {
+		const e = onJob("navigate", ["kaelen", "gorrik"]);
+		e.setAssistDc(0, "navigate", 15);
+		expect(e.assistDcFor(0, "navigate")).toMatchObject({dc: 15, base: 7, override: 15});
+		e.setTotal(0, "kaelen", 0, 12);
+		e.setTotal(0, "gorrik", 0, 14);
+		expect(e.helperResult(0, "gorrik", 0)).toMatchObject({kind: "miss", mod: 0});
+		e.undo(); e.undo(); e.undo();
+		expect(e.assistDcFor(0, "navigate").override).toBeNull();
+		expect(e.setAssistDc(0, "navigate", null)).toBeNull();
+	});
+
+	test("the Primary's own die decides critical results on the final total", () => {
+		const e = onJob("scout", ["kaelen", "mirela", "tamsin"]);
+		e.setTotal(0, "kaelen", 0, 9, 20); // fails alone, but helpers lift it to a pass
+		e.setTotal(0, "mirela", 0, 10);
+		e.setTotal(0, "tamsin", 0, 10);
+		expect(e.outcome(0, "kaelen", 0)).toMatchObject({key: "critSuccess", total: 17});
+		const rolls = e.segmentEntries(0).filter(x => x.kind === "roll");
+		expect(rolls).toHaveLength(1);
+		expect(rolls[0].value).toBe(-3); // −1 per hero on the Scout job
+		expect(rolls[0].label).toMatch(/Critical success \(2 helpers \+8\)/);
+	});
+
+	test("Risk comes from the single resolved job, once — no interim helper entries", () => {
+		const e = onJob("hideTracks", ["kaelen", "gorrik"]);
+		e.setTotal(0, "gorrik", 0, 20);
+		expect(e.segmentEntries(0).filter(x => x.kind === "roll")).toEqual([]);
+		e.setTotal(0, "kaelen", 0, 9);
+		expect(e.segmentEntries(0).filter(x => x.kind === "roll").map(x => x.value)).toEqual([-1]);
+	});
+
+	test("forage rations are found once, for the Primary", () => {
+		const e = onJob("forage", ["kaelen", "gorrik"]);
+		e.setTotal(0, "kaelen", 0, 12);
+		e.setTotal(0, "gorrik", 0, 9);
+		e.queue(3).advance();
+		expect(e.s.forageFound).toBe(3);
+		expect(e.s.forageLog).toEqual([{day: 1, seg: 0, who: "kaelen", found: 3}]);
+	});
+
+	test("always-on Risk still counts per hero (Entertain noise)", () => {
+		const e = onJob("entertain", ["mirela", "osric"]);
+		expect(e.segmentEntries(0).filter(x => x.kind === "always")).toHaveLength(2);
+	});
+
+	test("tracking: helper modifiers raise the degree of success", () => {
+		const e = makeEngine();
+		e.setPace("slow");
+		onJob("track", ["kaelen", "gorrik"], e);
+		expect(e.assistDcFor(0, "track").dc).toBe(10); // Common terrain 15 − 5
+		e.setTotal(0, "kaelen", 0, 16);
+		e.setTotal(0, "gorrik", 0, 11);
+		expect(e.outcome(0, "kaelen", 0).tracking.key).toBe("solid"); // 16 + 4 = 20, margin 5
+	});
+
+	test("solo and no-roll jobs are unchanged", () => {
+		const e = onJob("navigate", ["kaelen"]);
+		e.setTotal(0, "kaelen", 0, 12, 20);
+		expect(e.outcome(0, "kaelen", 0).key).toBe("critSuccess");
+		e.assignNext(0, "osric", "custom");
+		e.assignNext(0, "gorrik", "custom");
+		expect(e.helperResult(0, "gorrik", 0)).toBeNull();
+		expect(e.assistMode(0, "custom")).toBe(false);
+	});
+
+	test("setPrimary swaps who leads; undo puts it back", () => {
+		const e = onJob("navigate", ["kaelen", "gorrik"]);
+		e.setPrimary(0, "gorrik", 0);
+		expect(e.primaryOf(0, "navigate").pid).toBe("gorrik");
+		expect(e.isHelper(0, "kaelen", 0)).toBe(true);
+		expect(e.setPrimary(0, "gorrik", 0)).toBeNull();
+		e.undo();
+		expect(e.primaryOf(0, "navigate").pid).toBe("kaelen");
+	});
+
+	test("who did what names helpers and their modifier", () => {
+		const e = onJob("navigate", ["kaelen", "gorrik"]);
+		e.setTotal(0, "kaelen", 0, 10);
+		e.setTotal(0, "gorrik", 0, 8);
+		expect(jobsText(e.jobsAt(0))).toBe("Kaelen: Navigate (Pass) · Gorrik: Navigate, helping Kaelen (+4)");
+	});
+
+	test("party stealth stays one group check; Hide Tracks with Stealth takes helpers", () => {
+		const e = makeEngine();
+		e.setPace("slow");
+		onJob("hideTracks", ["kaelen", "tamsin"], e);
+		e.setSkill(0, "tamsin", 0, "stealth");
+		expect(e.assistMode(0, "hideTracks")).toBe(true);
+		e.toggleStealth(0);
+		["kaelen", "mirela", "osric", "tamsin", "gorrik"].forEach((p, n) => e.setStealthRoll(0, p, n < 2 ? 15 : 3));
+		expect(e.stealthGroup(0)).toMatchObject({complete: true, outcome: "fail", rm: 0, passes: 2});
+	});
+
+	test("camp: helpers on the fire, resolved once with the builder's die", () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper("osric");
+		expect(e.toggleFireHelper("osric")).toBeNull();
+		e.toggleFireHelper("kaelen");
+		expect(e.slots("camp", "kaelen")[0].activity).toBe("campfire");
+		e.setFireTotal(8);
+		expect(e.fireOutcome()).toBeNull();
+		expect(e.nextAction()).toMatchObject({kind: "roll", pid: "kaelen"});
+		e.setTotal("camp", "kaelen", 0, 7);
+		expect(e.fireOutcome()).toMatchObject({key: "success", total: 12});
+		expect(e.segmentEntries("camp").map(x => x.label)).toEqual(["Campfire is lit"]);
+
+		e.setFireTotal(5, 1);
+		expect(e.fireOutcome().key).toBe("critFail"); // 5 + 4 = 9 < 12 and the builder's natural 1
+		expect(e.segmentEntries("camp").map(x => x.value)).toEqual([2]);
+
+		e.setFireKeeper(null);
+		expect(e.slots("camp", "kaelen")).toEqual([]);
+	});
+
+	test("rest stop: Campfire is a job with helpers, the lookout keeps its group check", () => {
+		const e = makeEngine();
+		e.addRestStop(1);
+		e.startDay(); e.advance();
+		expect(e.isRest(1)).toBe(true);
+		e.assignNext(1, "kaelen", "campfire");
+		e.assignNext(1, "gorrik", "campfire");
+		e.assignNext(1, "tamsin", "guard");
+		e.assignNext(1, "mirela", "guard");
+		expect(e.assistMode(1, "campfire")).toBe(true);
+		expect(e.assistMode(1, "guard")).toBe(false);
+		e.setTotal(1, "kaelen", 0, 3, 1);
+		e.setTotal(1, "gorrik", 0, 9);
+		expect(e.fireAt(1)).toMatchObject({set: true, lit: false, pid: "kaelen"}); // 3 + 4 = 7, natural 1
+	});
+});
+
+describe("guards sharing a watch", () => {
+	const twoWatches = () => {
+		const e = toCamp(makeEngine());
+		e.setFireKeeper(null);
+		e.toggleGuard("tamsin");
+		e.joinWatch("mirela", "tamsin");
+		e.toggleGuard("gorrik");
+		return e;
+	};
+
+	test("a shared watch adds no time slot and plays both guards before the next watch", () => {
+		const e = twoWatches();
+		expect(e.s.camp.guards).toEqual(["tamsin", "gorrik"]);
+		expect(e.watches().map(w => w.pids)).toEqual([["tamsin", "mirela"], ["gorrik"]]);
+		expect(e.isGuard("mirela")).toBe(true);
+		e.queue(2).rollRisk("camp", 6);
+		expect(e.s.camp.risk.shiftDie).toBe(2);
+		const order = [];
+		for (let n = 0; n < 10 && e.nextAction().kind !== "newday"; n++) {
+			const a = e.nextAction();
+			order.push(a.kind === "guard" ? `guard:${a.pid}` : a.kind);
+			if (a.kind === "guard") e.setGuardTotal(a.pid, 15);
+			else if (a.kind === "watch") e.nextWatch();
+		}
+		expect(order).toEqual(["guard:tamsin", "guard:mirela", "watch", "guard:gorrik", "watch"]);
+	});
+
+	test.each([
+		[[15, 15], "critSuccess"],
+		[[15, 3], "success"],
+		[[3, 3], "critFail"],
+	])("rolls %j make the watch a %s", (totals, key) => {
+		const e = twoWatches();
+		e.rollRisk("camp", 6);
+		e.setNightShift(0);
+		expect(e.watchOutcome("tamsin")).toBeNull();
+		e.setGuardTotal("tamsin", totals[0]);
+		expect(e.nightEvent().pending).toBe(true);
+		e.setGuardTotal("mirela", totals[1]);
+		expect(e.watchOutcome("tamsin").key).toBe(key);
+		expect(e.nightEvent().outcome.key).toBe(key);
+	});
+
+	test("three on a watch with one pass is a failure; a separate solo watch is unchanged", () => {
+		const e = twoWatches();
+		e.joinWatch("osric", "tamsin");
+		["tamsin", "mirela", "osric"].forEach((p, n) => e.setGuardTotal(p, n ? 3 : 15));
+		expect(e.watchOutcome("tamsin").key).toBe("fail");
+		e.setGuardTotal("gorrik", 25, 20);
+		expect(e.watchOutcome("gorrik").key).toBe("critSuccess");
+	});
+
+	test("taking the first guard off keeps the watch for the next one", () => {
+		const e = twoWatches();
+		e.toggleGuard("tamsin");
+		expect(e.s.camp.guards).toEqual(["mirela", "gorrik"]);
+		expect(e.s.camp.watchMates).toEqual({});
+		e.toggleGuard("tamsin");
+		expect(e.s.camp.guards).toEqual(["mirela", "gorrik", "tamsin"]);
+	});
+
+	test("finishNight rolls every guard on the remaining watches", () => {
+		const e = twoWatches();
+		e.rollRisk("camp", 1);
+		expect(e.finishNight()).toBe(3);
+	});
+});
+
+describe("saves from before Primary and helpers", () => {
+	test("a step with recorded rolls keeps its group check; an unrolled one switches to helpers", () => {
+		const s = createJourneyState({area: AREA});
+		for (const seg of [...s.segments, s.camp]) { delete seg.assist; delete seg.assistDc; }
+		delete s.camp.watchMates;
+		s.phase = "journey";
+		s.segments[0].status = "active";
+		s.segments[0].slots = {
+			kaelen: [{activity: "scout", skill: null, mode: "typed", total: 15, nat: null}],
+			tamsin: [{activity: "scout", skill: null, mode: "typed", total: 15, nat: null}],
+		};
+		s.segments[1].slots = {kaelen: [{activity: "scout", skill: null, total: null, nat: null}]};
+		s.camp.guards = ["tamsin"];
+		const store = memStorage({[DEFAULT_STORAGE_KEY]: s});
+		const e = new JourneyEngine({storage: store, players: makeParty()});
+		expect(e.s.segments[0].assist).toBe(false);
+		expect(e.s.segments[1].assist).toBe(true);
+		expect(e.s.camp.watchMates).toEqual({});
+		expect(e.watches()[0].pids).toEqual(["tamsin"]);
+		expect(e.segmentEntries(0).filter(x => x.kind === "roll").map(x => x.value)).toEqual([-2]); // old group crit, −1 per scout
+		e.nudgeRisk(1);
+		const reloaded = new JourneyEngine({storage: store, players: makeParty()});
+		expect(reloaded.s.segments[0].assist).toBe(false);
+		expect(reloaded.rmNow()).toBe(-1);
+	});
+
+	test("Primary marks, helper DCs and shared watches survive save and reload", () => {
+		const store = memStorage();
+		const e = makeEngine({storage: store});
+		e.startDay();
+		e.assignNext(0, "kaelen", "navigate");
+		e.assignNext(0, "gorrik", "navigate");
+		e.setPrimary(0, "gorrik", 0);
+		e.setAssistDc(0, "navigate", 9);
+		e.s.camp.guards.push("tamsin");
+		e.joinWatch("mirela", "tamsin");
+		const r = new JourneyEngine({storage: store, players: makeParty()});
+		expect(r.primaryOf(0, "navigate").pid).toBe("gorrik");
+		expect(r.assistDcFor(0, "navigate").dc).toBe(9);
+		expect(r.watchPids("tamsin")).toEqual(["tamsin", "mirela"]);
+	});
+});

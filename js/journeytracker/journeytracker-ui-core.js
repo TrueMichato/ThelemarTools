@@ -213,7 +213,7 @@ export function idleHeroes (i) {
 }
 export function assignedCount (i) {
 	const n = Object.keys(e.seg(i).slots).length;
-	return i === "camp" ? n + e.s.camp.guards.length + (camp().fire.by || camp().fire.none ? 1 : 0) : n;
+	return i === "camp" ? n + e.allGuards().length + (camp().fire.by || camp().fire.none ? 1 : 0) : n;
 }
 
 export function blockReason (i, id) {
@@ -256,7 +256,7 @@ export function callsFor (i, kind = "rolls") {
 	/* The night is walked one watch at a time: watches already passed plus the current one. */
 	if (kind === "guards") {
 		if (!isCamp || !e.seg("camp").risk) return [];
-		return e.s.camp.guards.slice(0, Math.min(e.nightAt() + 1, e.s.camp.guards.length)).map(pid => `guard:${pid}`);
+		return e.s.camp.guards.slice(0, Math.min(e.nightAt() + 1, e.s.camp.guards.length)).flatMap(l => e.watchPids(l)).map(pid => `guard:${pid}`);
 	}
 	const out = [];
 	/* The fire first (it decides whether Cook can happen), then the camp jobs. */
@@ -275,6 +275,47 @@ export const pendingOf = (i, kind) => liveCalls(i, kind).filter(m => !m.done);
 
 function rollBits (r) { return {total: r?.total ?? null, nat: r?.nat ?? null, mode: r?.mode ?? null, dice: r?.dice ?? null, d20: r?.d20 ?? null}; }
 
+/** What one helper's roll can do, by their tier. */
+export function helperStakes (tier) {
+	return [
+		{key: "success", text: `Meets the helper DC: ${signed(R.ASSIST_BONUS[tier])} on the Primary's total`, delta: 0},
+		{key: "fail", text: "Misses: no change", delta: 0},
+		{key: "critFail", text: `Natural 1: ${signed(-R.ASSIST_PENALTY[tier])}, even if the DC was met`, delta: 0},
+	];
+}
+/**
+ * A job under the Primary & Secondary rule, for the views: who leads, each helper's modifier, the helper DC and
+ * the final total ("15 + 4 Lyra − 2 Bo = 17 vs DC 12").
+ */
+export function assistInfo (i, id) {
+	const r = e.resolved(i, id);
+	const lead = e.primaryOf(i, id);
+	if (!lead) return null;
+	const hdc = e.assistDcFor(i, id);
+	const helpers = (r?.helpers || e.helpersOf(i, id).map(x => ({...x, res: e.helperResult(i, x.pid, x.slotIdx)}))).map(x => ({pid: x.pid, k: x.slotIdx, name: pname(x.pid), kind: x.res?.kind || "pending", mod: x.res?.mod || 0, tier: x.res?.tier || 0, skill: x.res?.skill || null}));
+	const roll = lead.fire ? camp().fire.roll : lead.slot;
+	const parts = [roll?.total != null ? `${roll.total} ${pname(lead.pid)}` : `? ${pname(lead.pid)}`, ...helpers.map(x => x.kind === "pending" ? `? ${x.name}` : `${x.mod < 0 ? "\u2212" : "+"} ${Math.abs(x.mod)} ${x.name}`)];
+	const breakdown = r && !r.pending ? `${parts.join(" ")} = ${r.total} vs DC ${r.dc}` : parts.join(" ");
+	return {
+		lead: pname(lead.pid),
+		leadPid: lead.pid,
+		leadK: lead.slotIdx,
+		helpers,
+		helperNames: helpers.filter(x => x.kind === "pending").map(x => x.name).concat(roll?.total == null ? [pname(lead.pid)] : []),
+		count: helpers.length + 1,
+		waiting: r?.waiting ?? helpers.length + 1,
+		pending: !r || r.pending,
+		total: r?.total ?? null,
+		mod: r?.mod ?? 0,
+		key: r?.key ?? null,
+		word: r?.key ? (r.tracking ? R.classifyTrackingDegree(r.total, r.dc).label : OUTCOME[r.key].label) : "pending",
+		breakdown,
+		helperDc: hdc.dc,
+		helperDcBase: hdc.base,
+		helperDcOverride: hdc.override,
+	};
+}
+
 export function callModel (key) {
 	const [type, a, b, c] = key.split(":");
 	if (type === "slot") {
@@ -291,19 +332,38 @@ export function callModel (key) {
 		if (def.rmOnFail || FAIL_TEXT[id]) stakes.push({key: "fail", text: FAIL_TEXT[id] || "", delta: def.rmOnFail || 0});
 		if (def.rmOnCritFail) stakes.push({key: "critFail", text: "", delta: def.rmOnCritFail});
 		let outcome = null;
+		const helper = e.helperResult(i, pid, k);
+		const asst = e.assistMode(i, id) ? assistInfo(i, id) : null;
+		if (helper) {
+			const lead = asst.lead;
+			const kind = helper.kind;
+			outcome = kind === "pending" ? null : {
+				key: kind === "critFail" ? "critFail" : kind === "success" ? "success" : "fail",
+				word: kind === "critFail" ? `Hinders ${signed(helper.mod)}` : kind === "success" ? `Helps ${signed(helper.mod)}` : "No help (±0)",
+				sub: kind === "critFail" ? `Natural 1 — ${signed(helper.mod)} on ${lead}'s total` : kind === "success" ? `Met DC ${helper.dc} — ${signed(helper.mod)} on ${lead}'s total` : `Missed DC ${helper.dc} — no change to ${lead}'s total`,
+				icon: kind === "critFail" ? OUTCOME.critFail.icon : kind === "success" ? OUTCOME.success.icon : OUTCOME.fail.icon,
+				tone: kind === "critFail" ? "danger" : kind === "success" ? "info" : "neutral",
+				delta: null,
+				deltaNote: asst.pending ? `${lead}'s result once all ${asst.count} have rolled` : `${lead}'s result: ${asst.word}`};
+		} else if (asst && sl.total != null && asst.pending) {
+			outcome = {key: null, word: "Waiting for helpers", sub: `${asst.waiting} roll${asst.waiting > 1 ? "s" : ""} still to come — ${asst.helperNames.join(", ")}`, icon: "◌", tone: "neutral", delta: null, deltaNote: "one result for the job once every helper has rolled"};
+		}
 		if (o) {
 			const O = OUTCOME[o.key];
 			const word = o.tracking ? (o.tracking.key === "lost" ? "Lost the trail" : o.tracking.label) : O.label;
-			const sub = o.tracking ? (o.tracking.key === "lost" ? "" : o.tracking.title || "") : (o.key === "success" || o.key === "critSuccess") ? PASS_TEXT[id] || "" : FAIL_TEXT[id] || "";
+			const sub0 = o.tracking ? (o.tracking.key === "lost" ? "" : o.tracking.title || "") : (o.key === "success" || o.key === "critSuccess") ? PASS_TEXT[id] || "" : FAIL_TEXT[id] || "";
+			const sub = asst?.helpers.length ? [asst.breakdown, sub0].filter(Boolean).join(" · ") : sub0;
 			const entry = stationEntries(i, id).find(x => x.kind === "roll");
 			let delta = null; let deltaNote = null;
-			if (parts.length > 1) {
+			if (!asst && parts.length > 1) {
 				const rolled = parts.filter(x => x.slot.total != null).length;
 				if (rolled === parts.length) { delta = entry?.value ?? 0; deltaNote = "group result"; } else deltaNote = `group result once all ${parts.length} have rolled`;
 			} else delta = d.tracking ? null : entry?.value ?? 0;
+			if (asst?.helpers.length) deltaNote = "one result for the job";
 			outcome = {key: o.key, word, sub, icon: O.icon, tone: O.tone, delta, deltaNote};
 		}
 		const label = id === "custom" ? (sl.customName || "Custom") : actName(i, id);
+		const hdc = helper ? e.assistDcFor(i, id) : null;
 		return {
 			key,
 			type,
@@ -312,24 +372,26 @@ export function callModel (key) {
 			k,
 			p,
 			icon: ACT_ICON[id],
-			act: label,
+			act: helper ? `${label} · helping ${asst.lead}` : label,
 			actId: id,
 			skill: bo.skill ? SKILL_LABEL[bo.skill] : null,
 			tool: !!bo.hasToolProf,
-			dc: d.dc,
-			dcNotes: (d.notes || []).map(plain),
-			tracking: !!d.tracking,
+			dc: helper ? helper.dc : d.dc,
+			dcNotes: helper ? [hdc.override != null ? `Helper DC set by the DM (usually ${hdc.base})` : `Helper DC: the job's DC ${d.dc} − 5`] : (d.notes || []).map(plain),
+			tracking: !helper && !!d.tracking,
 			impossible: !!d.impossible,
 			bonus: bo.total,
 			weatherBonus: e.weatherAt(i).checks?.[id]?.bonus,
 			adv,
-			stakes,
+			stakes: helper ? helperStakes(helper.tier) : stakes,
+			stakesLead: helper ? `${R.ASSIST_TIER_LABEL[helper.tier]} in ${SKILL_LABEL[helper.skill] || "the skill"}:` : null,
 			always: def.rmAlways || 0,
-			group: parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => pname(x.pid)) : null,
+			group: !asst && parts.length > 1 ? parts.filter(x => !(x.pid === pid && x.slotIdx === k)).map(x => pname(x.pid)) : null,
+			assist: asst ? {role: helper ? "helper" : "primary", ...asst, tier: helper?.tier ?? null} : null,
 			...rollBits(sl),
 			done: sl.total != null,
 			outcome,
-			natAllowed: !d.tracking,
+			natAllowed: !d.tracking || !!helper,
 			multi: actionLabel(i, pid, k),
 			commit: (v, nat) => e.setTotal(i, pid, k, v, nat),
 			auto: () => e.rollFor(i, pid, k),
@@ -343,7 +405,9 @@ export function callModel (key) {
 		const st = e.fireState();
 		const stakes = outcomeRows("camp", "fire");
 		const result = stakes.find(row => row.key === o?.key);
-		const outcome = o ? {key: o.key, word: OUTCOME[o.key].label, sub: st.text, icon: OUTCOME[o.key].icon, tone: OUTCOME[o.key].tone, delta: result.delta, deltaNote: result.why} : null;
+		const fa = e.assistMode("camp", "campfire") ? assistInfo("camp", "campfire") : null;
+		const outcome = o ? {key: o.key, word: OUTCOME[o.key].label, sub: fa?.helpers.length ? `${fa.breakdown} · ${st.text}` : st.text, icon: OUTCOME[o.key].icon, tone: OUTCOME[o.key].tone, delta: result.delta, deltaNote: result.why}
+			: c0.fire.roll?.total != null && fa?.pending ? {key: null, word: "Waiting for helpers", sub: `${fa.waiting} roll${fa.waiting > 1 ? "s" : ""} still to come — ${fa.helperNames.join(", ")}`, icon: "◌", tone: "neutral", delta: null, deltaNote: "one result for the fire once every helper has rolled"} : null;
 		return {
 			key,
 			type,
@@ -365,6 +429,7 @@ export function callModel (key) {
 			always: 0,
 			note: "Any lit fire adds +1 Risk (light and smoke) and makes Hide Camp harder (DC +2). A crit fail adds +2 instead and nobody can Cook.",
 			group: null,
+			assist: fa ? {role: "primary", ...fa} : null,
 			...rollBits(c0.fire.roll),
 			done: c0.fire.roll?.total != null,
 			outcome,
@@ -377,18 +442,28 @@ export function callModel (key) {
 	if (type === "guard") {
 		const pid = a;
 		const c0 = camp();
-		if (!c0.guards.includes(pid)) return null;
+		if (!e.isGuard(pid)) return null;
 		const p = pl(pid); const d = e.guardDc(); const bo = e.guardBonus(pid); const adv = e.guardAdvantage(); const o = e.guardOutcome(pid);
-		const w = e.watches().find(x => x.pid === pid);
+		const w = e.watches().find(x => x.pids?.includes(pid));
 		const ev = e.nightEvent();
 		const matters = !!ev && ev.watch.idx === w.idx;
-		const outcome = o ? {key: o.key,
-			word: OUTCOME[o.key].label,
-			sub: `If something comes: ${GUARD_STAKES[o.key].short.toLowerCase()}`,
-			icon: OUTCOME[o.key].icon,
-			tone: OUTCOME[o.key].tone,
+		const shared = w.pids.length > 1;
+		const mates = w.pids.filter(x => x !== pid).map(pname);
+		const pass = o ? o.key === "success" || o.key === "critSuccess" : null;
+		const outcome = !o ? null : shared ? {key: pass ? "success" : "fail",
+			word: pass ? "Pass" : "Fail",
+			sub: w.outcome ? `Watch result (group check): ${OUTCOME[w.outcome.key].label.toLowerCase()} — ${GUARD_STAKES[w.outcome.key].short.toLowerCase()}` : `Counts toward the watch's group check with ${mates.join(" & ")}`,
+			icon: pass ? OUTCOME.success.icon : OUTCOME.fail.icon,
+			tone: pass ? "info" : "neutral",
 			delta: null,
-			deltaNote: "no Risk change — it only decides surprise"} : null;
+			deltaNote: w.outcome ? "no Risk change — it only decides surprise" : `group result once all ${w.pids.length} on this watch have rolled`}
+			: {key: o.key,
+				word: OUTCOME[o.key].label,
+				sub: `If something comes: ${GUARD_STAKES[o.key].short.toLowerCase()}`,
+				icon: OUTCOME[o.key].icon,
+				tone: OUTCOME[o.key].tone,
+				delta: null,
+				deltaNote: "no Risk change — it only decides surprise"};
 		return {
 			key,
 			type,
@@ -413,6 +488,7 @@ export function callModel (key) {
 			note: matters ? `${w.label}. ⚡ Something comes during this watch — this is the roll that matters: it decides whether the party is surprised. It never changes Risk.`
 				: `${w.label}. ${ev ? `Nothing comes during this watch (it comes at watch ${ev.watch.idx + 1}).` : "A quiet night — nothing comes."} Roll anyway to see how alert ${p.short} is. It never changes Risk.`,
 			group: null,
+			watchMates: shared ? mates : null,
 			...rollBits(c0.guardRolls[pid]),
 			done: c0.guardRolls[pid]?.total != null,
 			outcome,
@@ -549,18 +625,20 @@ function nextStepInner (ignoreEnc) {
 		const w = e.curWatch();
 		const ev = e.nightEvent();
 		if (w) {
-			const p = pl(w.pid); const key = `guard:${w.pid}`; const here = !!ev && ev.watch.idx === w.idx;
+			const due = w.pids.find(x => !e.s.camp.guardRolls[x]);
+			const p = pl(due || w.pid); const key = `guard:${due || w.pid}`; const here = !!ev && ev.watch.idx === w.idx;
 			const last = w.idx + 1 >= w.n;
-			if (!e.s.camp.guardRolls[w.pid]) {
+			const team = w.pids.map(pname).join(" & ");
+			if (due) {
 				return {kind: "roll",
 					i: a,
 					key,
-					text: `Watch ${w.idx + 1} of ${w.n} · ${p.short} keeps watch`,
-					hint: here ? "⚡ Something comes during this watch — this Perception roll decides surprise." : ev ? `Quiet so far — it comes at watch ${ev.watch.idx + 1}. Roll to see how alert ${p.short} is.` : "A quiet night — roll to see how alert they are.",
+					text: `Watch ${w.idx + 1} of ${w.n} · ${w.pids.length > 1 ? `${team} keep watch — ${p.short} rolls` : `${p.short} keeps watch`}`,
+					hint: (w.pids.length > 1 ? "One group check for the watch: all pass = advantage on initiative, at least half = not surprised. " : "") + (here ? "⚡ Something comes during this watch — this Perception roll decides surprise." : ev ? `Quiet so far — it comes at watch ${ev.watch.idx + 1}. Roll to see how alert ${p.short} is.` : "A quiet night — roll to see how alert they are."),
 					label: ui.spot === key ? `Roll for ${p.short}` : `Roll ${p.short}'s Perception`};
 			}
-			if (here && openEncounter(a) && !ignoreEnc) return {...enc, hint: `It struck during ${p.short}'s watch. Mark it resolved when it's over, or step past — it stays flagged for the day's summary.`};
-			return {kind: "watch", i: a, text: last ? `${p.short}'s watch ends` : `Watch ${w.idx + 1} is over`, hint: last ? "The sun comes up — then review the day." : `${pname(e.watches()[w.idx + 1].pid)} takes the next watch.`, label: last ? "Dawn comes →" : "Next watch →"};
+			if (here && openEncounter(a) && !ignoreEnc) return {...enc, hint: `It struck during ${team}'s watch. Mark it resolved when it's over, or step past — it stays flagged for the day's summary.`};
+			return {kind: "watch", i: a, text: last ? `${team}'s watch ends` : `Watch ${w.idx + 1} is over`, hint: last ? "The sun comes up — then review the day." : `${e.watches()[w.idx + 1].pids.map(pname).join(" & ")} take${e.watches()[w.idx + 1].pids.length > 1 ? "" : "s"} the next watch.`, label: last ? "Dawn comes →" : "Next watch →"};
 		}
 		if (beat === "dayend") return {kind: "startDay", i: a, text: `Start Day ${e.s.day + 1}`, hint: openEncounter(a) ? "The night's encounter is still flagged — it goes into the timeline as unresolved." : "Check the summary and add a note first if you like.", label: `Start Day ${e.s.day + 1}`};
 		if (openEncounter(a) && !ignoreEnc) return enc;
@@ -583,7 +661,7 @@ function nextStepInner (ignoreEnc) {
 				hint: isCamp ? "Who builds the fire (or no fire), and what does everyone do this evening? Guards are set on the night bar." : a > 0 ? "Drag tokens onto jobs — or press C to copy the last segment's jobs." : "Drag tokens onto jobs, or click a token then a job.",
 				label: isCamp ? "Pick a fire-builder" : "Pick the first idle hero"};
 		}
-		const idle = idleHeroes(a).filter(p => !isCamp || !e.s.camp.guards.includes(p.id));
+		const idle = idleHeroes(a).filter(p => !isCamp || !e.isGuard(p.id));
 		if (pend.length) return {kind: "startRolls", i: a, text: `Plan set — ${pend.length} roll${pend.length > 1 ? "s" : ""} to make`, hint: isCamp && !e.s.camp.guards.length ? "Nobody is on watch yet — add guards on the night bar, or sleep unguarded." : idle.length ? `${idle.map(p => p.short).join(", ")} ${idle.length > 1 ? "have" : "has"} no job — fine if they're resting.` : "Everyone has a job.", label: isCamp ? "Start the camp rolls" : "Start the rolls"};
 		if (isRest) return {...restDone, text: "No rolls needed"};
 		const after = beatAfterRolls(a);
@@ -744,11 +822,40 @@ export function removeRest (j) {
 }
 export function toggleGuardA (pid) {
 	if (!editable("camp")) return;
-	const on = e.s.camp.guards.includes(pid);
+	const on = e.isGuard(pid);
 	if (on && ui.spot === `guard:${pid}`) closeSpot(false);
 	e.toggleGuard(pid);
 	const n = e.s.camp.guards.length;
 	toast(on ? `${pname(pid)} is off watch${n ? ` · ${n} watch${n > 1 ? "es" : ""} now` : " · nobody is on watch"}` : `${pname(pid)} takes watch ${n} · the night is split ${n} way${n > 1 ? "s" : ""}`, {undo: true});
+}
+/** Put a hero beside a watch's guard: same hours, one group check, no extra watch. */
+export function joinWatchA (pid, lead) {
+	if (!editable("camp") || !pid) return;
+	if (!e.joinWatch(pid, lead)) return;
+	const w = e.watchOf(pid);
+	toast(`${pname(pid)} shares watch ${w.idx + 1} with ${e.watchPids(lead).filter(x => x !== pid).map(pname).join(" & ")} — one group check`, {undo: true});
+}
+/** Make this hero the job's Primary; everyone else on the job helps. */
+export function setPrimaryA (i, pid, k) {
+	if (!editable(i)) return;
+	if (!e.setPrimary(i, pid, k)) return;
+	toast(`${pname(pid)} leads ${actName(i, e.slots(i, pid)[k].activity)} — the others help`, {undo: true});
+}
+/** The DM's helper DC for a job ("" = back to the job DC − 5). */
+export function setAssistDcA (i, id, raw) {
+	if (!editable(i)) return;
+	const s = String(raw ?? "").trim();
+	const v = s === "" ? null : parseInt(s, 10);
+	if (s !== "" && !(v >= 1 && v <= 40)) { toast("Helper DC: use a number from 1 to 40, or leave it empty for the usual DC − 5."); return; }
+	if (!e.setAssistDc(i, id, v)) return;
+	toast(v == null ? `${actName(i, id)}: helper DC back to ${e.assistDcFor(i, id).dc}` : `${actName(i, id)}: helpers roll against DC ${v}`, {undo: true});
+}
+export function toggleFireHelperA (pid) {
+	if (!editable("camp")) return;
+	const had = e.slots("camp", pid).some(sl => sl?.activity === "campfire");
+	if (!had && e.slots("camp", pid).length >= e.jobCapacity("camp", pid)) { toast(`${pname(pid)} has no free camp action — take them off a job first to help with the fire.`); return; }
+	if (!e.toggleFireHelper(pid)) return;
+	toast(had ? `${pname(pid)} no longer helps with the fire` : `${pname(pid)} helps build the fire (uses a camp action)`, {undo: true});
 }
 export function moveGuardTo (pid, toIdx) {
 	const g = e.s.camp.guards; const from = g.indexOf(pid);

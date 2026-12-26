@@ -28,7 +28,7 @@ The page does not implement this transport itself. It reads the roster through t
 | `classes[{name, source, level}]` | `classes` | Level → proficiency bonus |
 | `abilities` | `abilities` | Skill bonuses when no explicit bonus is given |
 | `profBonus` | `profBonus` | Critical-forage rations, tool bonuses |
-| `skillProficiencies{key: 0\|1\|2}` | `skillProficiencies` | Skill bonuses; "already proficient?" for tool bonuses |
+| `skillProficiencies{key: 0\|1\|2}` | `skillProficiencies` | Skill bonuses; "already proficient?" for tool bonuses; a helper's +2/+4/+6 (−6/−4/−2) tier ([02](./02-journey-activities.md#primary-and-helpers)) |
 | `skillBonuses{key: total}` | `overrides.skillBonuses` | Read first — wins over computed bonuses |
 | `passives.perception` | `passivePerception` | Display |
 | `toolProficiencies[]` | `toolProficiencies` | Tool bonuses ([02](./02-journey-activities.md#tool-bonuses)) |
@@ -57,7 +57,8 @@ The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.g
 
 Used whenever there is no roster. Edited in **Setup → Party** and saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey).
 
-- Record shape: `{id, name, level, journeyActions, skillBonuses}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
+- Record shape: `{id, name, level, journeyActions, skillBonuses, skillTiers?}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
+- `skillTiers{key: 0|1|2}` (Setup → Party → "Skill bonuses & proficiency", the —/Prof./Exp. select) is only the helper tier for Primary and helpers. It becomes `player.skillTiers` and never changes the typed bonus. A manual hero without a tier helps as "not proficient".
 - First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.
 - New heroes get ids like `m-<time>-<seq>`.
 

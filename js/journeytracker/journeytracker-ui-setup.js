@@ -207,7 +207,8 @@ function partySection () {
 				h("button", {class: "btn btn--sm btn--ghost setup__del", "data-fk": `set-p-del-${p.id}`, "aria-label": `Remove ${p.name}`, onclick: () => { save(list.filter((_, j) => j !== i)); toast(`Removed ${p.name}`); ui.focusNext = "set-p-add"; }}, "Remove")),
 			displayNameField(p),
 			h("details", {class: "setup__skills", open: ui.skillsOpen === p.id, ontoggle: (ev) => { ui.skillsOpen = ev.target.open ? p.id : (ui.skillsOpen === p.id ? null : ui.skillsOpen); }},
-				h("summary", {}, "Skill bonuses", h("span", {class: "muted"}, ` · ${Object.keys(p.skillBonuses || {}).length || "none"} set`)),
+				h("summary", {}, "Skill bonuses & proficiency", h("span", {class: "muted"}, ` · ${Object.keys(p.skillBonuses || {}).length || "none"} set`)),
+				h("p", {class: "muted setup__tierhint"}, "Proficiency only decides what a hero adds when they help (+2 none · +4 proficient · +6 expertise); it never changes the bonus."),
 				h("div", {class: "setup__skillgrid"}, SKILLS.map(k => h("label", {class: "setup__skill"},
 					h("span", {}, SKILL_LABEL[k]),
 					h("input", {class: "input input--num input--xs",
@@ -221,7 +222,16 @@ function partySection () {
 							const sb = {...(p.skillBonuses || {})};
 							if (ev.target.value === "") delete sb[k]; else sb[k] = num(ev.target.value);
 							upd(i, {skillBonuses: sb});
-						}})))))))) : h("p", {class: "muted"}, "No heroes yet."),
+						}}),
+					h("select", {class: "select select--sm",
+						"data-fk": `set-p-tier-${p.id}-${k}`,
+						"aria-label": `${p.name}'s proficiency in ${SKILL_LABEL[k]}`,
+						onchange: (ev) => {
+							const st = {...(p.skillTiers || {})};
+							const v = Number(ev.target.value);
+							if (v) st[k] = v; else delete st[k];
+							upd(i, {skillTiers: st});
+						}}, R.ASSIST_TIER_LABEL.map((_, t) => h("option", {value: String(t), selected: (p.skillTiers?.[k] || 0) === t}, ["—", "Prof.", "Exp."][t])))))))))) : h("p", {class: "muted"}, "No heroes yet."),
 		h("button", {class: "btn btn--sm",
 			"data-fk": "set-p-add",
 			onclick: () => {

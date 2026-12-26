@@ -292,7 +292,7 @@ export const CAMP_ACTIVITIES = [
 		critSuccessText: "If an encounter occurs, the party gains Advantage on initiative.",
 		failureText: "If an encounter occurs, the party is surprised.",
 		critFailText: "+2 RM. The guard falls asleep; enemies gain a free round if they attack.",
-		restrictionText: "Can be done alongside low-intensity tasks (Banter). Multiple Guards act in shifts."},
+		restrictionText: "Can be done alongside low-intensity tasks (Banter). Multiple Guards act in shifts; guards who share one watch make a group check. Guards never take helpers."},
 	{id: "custom",
 		label: "Custom\u2026",
 		skill: null,
@@ -544,6 +544,74 @@ export function evaluateGroupCheck (passResults) {
 	if (passes === n) return "critSuccess";
 	if (passes === 0) return "critFail";
 	return passes >= Math.ceil(n / 2) ? "success" : "fail";
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/*  Primary & Secondary (helpers)                                                                  */
+/* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * Journey and camp jobs (everything except party Stealth and Guard) are rolled by one Primary, and any
+ * number of Secondaries may help, each spending their own action. A Secondary rolls the job's skill
+ * (any of its allowed skills) against a reduced DC; the result adds to (or subtracts from) the Primary's
+ * total, by the Secondary's proficiency tier in the skill they actually rolled.
+ */
+export const ASSIST_DC_DROP = 5;
+/** Bonus on a met DC, by tier: none, proficient, expertise. */
+export const ASSIST_BONUS = [2, 4, 6];
+/** Penalty on a natural 1, by tier: none, proficient, expertise. */
+export const ASSIST_PENALTY = [6, 4, 2];
+export const ASSIST_TIER_LABEL = ["Not proficient", "Proficient", "Expertise"];
+
+const clampTier = (v) => Math.max(0, Math.min(2, Math.round(Number(v)) || 0));
+
+/**
+ * A helper's proficiency tier (0 none, 1 proficient, 2 expertise) in one skill. A manual tier
+ * (`skillTiers`) wins; otherwise the roster's `skillProficiencies`. Tool proficiencies and bonuses
+ * never imply a tier.
+ */
+export function assistTier (charData, skill) {
+	if (!skill) return 0;
+	const manual = charData?.skillTiers?.[skill];
+	if (manual != null) return clampTier(manual);
+	return clampTier(charData?.skillProficiencies?.[skill]);
+}
+
+/** The Secondary DC: the job's effective DC − 5, unless the DM set one. */
+export function assistDc (dc, override = null) {
+	if (override != null && Number.isFinite(Number(override))) return Math.round(Number(override));
+	return dc == null ? null : dc - ASSIST_DC_DROP;
+}
+
+/**
+ * One Secondary's contribution. A natural 1 always costs the penalty (even if the total meets the
+ * DC); meeting or beating the DC adds the bonus; any other miss adds nothing. No bonus for a nat 20.
+ * @returns {{kind:"pending"|"critFail"|"success"|"miss", mod:number}}
+ */
+export function assistModifier ({total = null, nat = null, dc, tier = 0}) {
+	if (total == null || Number.isNaN(total) || dc == null) return {kind: "pending", mod: 0};
+	const t = clampTier(tier);
+	if (nat === 1) return {kind: "critFail", mod: -ASSIST_PENALTY[t]};
+	if (total >= dc) return {kind: "success", mod: ASSIST_BONUS[t]};
+	return {kind: "miss", mod: 0};
+}
+
+/**
+ * Resolve a Primary's roll with every helper's modifier stacked on its total, once every assigned roll
+ * is in. Crit classification uses the Primary's die: a natural 20 that passes is a critical success, a
+ * natural 1 that fails is a critical failure.
+ * @param {{primary:{total:number|null, nat:(number|null)}, helpers?:{total:number|null, nat:(number|null), dc:number, tier:number}[], dc:number|null}} opts
+ * @returns {{pending:boolean, total:number|null, mod:number, mods:{kind:string, mod:number}[], key:string|null}}
+ */
+export function resolveAssistedCheck ({primary, helpers = [], dc}) {
+	const mods = helpers.map(x => assistModifier(x));
+	const mod = mods.reduce((a, m) => a + m.mod, 0);
+	const pending = primary?.total == null || mods.some(m => m.kind === "pending");
+	if (pending || dc == null) return {pending: true, total: null, mod, mods, key: null};
+	const total = primary.total + mod;
+	const pass = total >= dc;
+	const key = primary.nat === 20 && pass ? "critSuccess" : primary.nat === 1 && !pass ? "critFail" : pass ? "success" : "fail";
+	return {pending: false, total, mod, mods, key};
 }
 
 /** Map an outcome key to its RM delta for a given activity definition (handles per-player scout crit). */

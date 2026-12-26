@@ -9,7 +9,7 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 | Document | What it covers |
 |---|---|
 | [Journey Tracker](./01-journey-tracker.md) | Page architecture, module map, engine state, storage keys, the day flow, Risk, weather, supplies, timeline, themes, testing |
-| [Journey Activities](./02-journey-activities.md) | All 8 journey + 11 camp activities, Risk changes, DCs, pace and weather interactions, group checks, tool bonuses, tracking |
+| [Journey Activities](./02-journey-activities.md) | All 8 journey + 11 camp activities, Risk changes, DCs, pace and weather interactions, Primary and helpers, shared watches, legacy group checks, tool bonuses, tracking |
 | [Party integration & migration](./03-party-integration.md) | The Party Tracker roster contract (`partyRoster.v1` + BroadcastChannel), the manual party, importing old DM Screen journeys, the signpost |
 
 ## The System at a Glance

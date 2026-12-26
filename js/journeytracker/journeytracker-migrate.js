@@ -466,6 +466,12 @@ export function migrateJourney (rawState, {players: rosterIn = null} = {}) {
 	state.log.unshift({t: `Day ${state.day}`, text: "Imported from the DM Screen Journey Tracker"});
 
 	/* --- Risk: carry the old Risk Modifier over exactly --- */
+	/* Steps with recorded rolls keep the old group-check rule; let the engine decide each step on load. */
+	// Steps with recorded rolls keep the old group checks; untouched steps use Primary and helpers.
+	for (const step of [...state.segments, state.camp]) {
+		step.assist = !Object.values(step.slots || {}).some(arr => Array.isArray(arr) && arr.some(sl => sl?.total != null)) && step.fire?.roll?.total == null;
+		step.assistDc = {};
+	}
 	const enginePlayers = players.map(p => ({id: p.id, name: p.name, short: p.name, journeyActions: 2, ...(rosterPlayer(p.id) || {})}));
 	reconcileImportedRisk(state, oldRm, enginePlayers);
 

@@ -6,7 +6,8 @@ import {e, ui, toast, schedule, ap, fmt, bonusStr, dcls, ord, segName, status, b
 	camp, ACT_GIST, riskGist, GUARD_STAKES, idleTokens, assignedCount, blockReason, stationEntries, callsFor, callModel, liveCalls, pendingOf,
 	beatLabels, beatsFor, beatOf, setBeat, nextStep, place, toggleSel, placeSel, carry, carrySource, chooseFire, undecideFire, setCookNoFireA, toggleGuardA, moveGuardTo, openSpot, rollAllHere, rollAllKind,
 	startStealth, skipStealth, doNext, doUndo, showStep, setPace, setWeather, rollWeather, getPalette, openDrawer, openPop, closePop,
-	outcomeRows, actAlways, canBanter, addRest, removeRest, nextWatchA, wx, pl, isDay, party, PALETTES} from "./journeytracker-ui-core.js";
+	outcomeRows, actAlways, canBanter, addRest, removeRest, nextWatchA, wx, pl, isDay, party, PALETTES,
+	assistInfo, setPrimaryA, setAssistDcA, toggleFireHelperA, joinWatchA} from "./journeytracker-ui-core.js";
 
 /** The page's board root (the template's <main id="jt-app">). Read lazily: modules load before the DOM is final. */
 export const appEl = () => document.getElementById("jt-app");
@@ -187,7 +188,7 @@ export function renderRail () {
 function beatMeta (i, b) {
 	const seg = e.seg(i);
 	if (b === "plan") {
-		const n = i === "camp" ? e.players.filter(p => e.slots(i, p.id).length || e.s.camp.guards.includes(p.id) || camp().fire.by === p.id).length : e.players.filter(p => e.slots(i, p.id).length || seg.banter?.[p.id]).length;
+		const n = i === "camp" ? e.players.filter(p => e.slots(i, p.id).length || e.isGuard(p.id) || camp().fire.by === p.id).length : e.players.filter(p => e.slots(i, p.id).length || seg.banter?.[p.id]).length;
 		return `${n} of ${e.players.length} heroes busy`;
 	}
 	if (b === "rolls") {
@@ -202,7 +203,7 @@ function beatMeta (i, b) {
 	if (b === "risk") return seg.risk ? `${RANGE[seg.risk.range].icon} ${RANGE[seg.risk.range].label} ${seg.risk.total}` : `d12 + Risk ${fmt(e.rmThrough(i))}`;
 	if (b === "guards") {
 		const all = liveCalls("camp", "guards"); const done = all.filter(m => m.done).length;
-		const posted = e.s.camp.guards.length;
+		const posted = e.allGuards().length;
 		return !posted ? "nobody on watch" : !seg.risk || !all.length ? `${posted} on watch` : `${done} of ${all.length} rolled`;
 	}
 	if (b === "carry") return "no Risk roll · carries on";
@@ -341,7 +342,7 @@ function tokenEl (i, t, {small = false} = {}) {
 	const bOn = canBanter(i) && t.k === 0 && !!e.seg(i).banter?.[t.pid];
 	const showBanter = canBanter(i) && t.k === 0 && (!small || bOn);
 	const also = !!t.slot;
-	const gIdx = i === "camp" ? e.s.camp.guards.indexOf(t.pid) : -1;
+	const gIdx = i === "camp" ? (e.watchOf(t.pid)?.idx ?? -1) : -1;
 	const duty = i !== "camp" ? null : [e.s.camp.fire?.by === t.pid ? "🔥 fire" : null, gIdx >= 0 ? `🌙 watch ${gIdx + 1}` : null].filter(Boolean).join(" · ");
 	return h("div", {class: `token${sel ? " is-selected" : ""}${bOn ? " has-banter" : ""}${small ? " token--sm" : ""}${p.gone ? " is-gone" : ""}`, "data-tok": `${t.pid}:${t.k}`},
 		h("button", {
@@ -530,7 +531,9 @@ function station (i, id, n, compact) {
 	const selName = ui.sel ? pname(ui.sel.pid) : "";
 
 	let groupLine = null;
-	if (parts.length >= 2 && !block && d.dc != null && !d.tracking) {
+	const asst = !block && e.assistMode(i, id) ? assistInfo(i, id) : null;
+	if (asst && parts.length >= 2) groupLine = assistPanel(i, id, asst, ed, compact);
+	else if (!asst && parts.length >= 2 && !block && d.dc != null && !d.tracking) {
 		const rolled = parts.filter(p => p.slot.total != null);
 		const re = entries.find(x => x.kind === "roll");
 		if (rolled.length === parts.length) {
@@ -578,6 +581,35 @@ function station (i, id, n, compact) {
 	ui.sel ? `Place ${selName} here` : "+ Place a hero") : null);
 }
 
+/* Primary & Secondary: who leads, each helper's modifier, the helper DC (DM can override) and the final total. */
+function assistPanel (i, id, a, ed, compact) {
+	const res = a.pending
+		? h("span", {class: "muted"}, `Waiting for ${a.waiting} roll${a.waiting > 1 ? "s" : ""} — one result for the job`)
+		: h("span", {class: `chip tone-${OUTCOME[a.key].tone}`}, OUTCOME[a.key].icon, " ", a.word);
+	const entry = stationEntries(i, id).find(x => x.kind === "roll");
+	return h("div", {class: "group assist", "data-assist": id},
+		h("p", {class: "assist__line"},
+			h("span", {class: "group__lbl"}, `${a.lead} leads · ${a.helpers.length} helper${a.helpers.length > 1 ? "s" : ""}`),
+			res,
+			!a.pending && entry ? h("span", {class: `delta ${dcls(entry.value)}`}, `${signed(entry.value)} Risk`) : null),
+		h("p", {class: "assist__sum num", "data-fk": `assist-sum-${id}`}, a.breakdown),
+		compact ? null : h("p", {class: "assist__dc"},
+			h("label", {for: `hdc-${i}-${id}`}, "Helper DC "),
+			ed ? h("input", {class: "input input--num input--xs",
+				id: `hdc-${i}-${id}`,
+				"data-fk": `hdc-${id}`,
+				type: "number",
+				min: "1",
+				max: "40",
+				value: a.helperDcOverride ?? "",
+				placeholder: String(a.helperDcBase ?? ""),
+				"aria-describedby": `hdc-n-${i}-${id}`,
+				onclick: (ev) => ev.stopPropagation(),
+				onchange: (ev) => setAssistDcA(i, id, ev.target.value),
+				onkeydown: (ev) => { if (ev.key === "Enter") ev.target.blur(); }}) : h("strong", {class: "num"}, a.helperDc),
+			h("span", {class: "muted", id: `hdc-n-${i}-${id}`}, a.helperDcOverride != null ? ` set by the DM (usually ${a.helperDcBase})` : " = the job's DC − 5 · a met DC adds +2 / +4 / +6 (none / proficient / expertise), a natural 1 subtracts 6 / 4 / 2")));
+}
+
 function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 	const p = pl(pid); const def = e.actDef(i, id); const ed = editable(i) && !e.seg(i).risk;
 	const needs = e.needsRoll(i, sl);
@@ -586,8 +618,16 @@ function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 	const key = `slot:${i}:${pid}:${k}`;
 	const showMeta = !compact && ed;
 	const rolled = needs && !!callModel(key)?.done;
+	const assist = !block && e.assistMode(i, id) && e.participants(i, id).length > 1;
+	const hr = assist ? e.helperResult(i, pid, k) : null;
+	const role = !assist ? null : hr
+		? h("span", {class: "place__role"}, h("span", {class: "chip tone-neutral"}, "Helper"),
+			hr.kind !== "pending" ? h("span", {class: `delta ${dcls(hr.mod)}`}, hr.mod ? signed(hr.mod) : "±0") : h("span", {class: "muted"}, `DC ${hr.dc} · ${R.ASSIST_TIER_LABEL[hr.tier].toLowerCase()}`),
+			ed && !compact ? h("button", {class: "btn btn--xs btn--ghost", "data-fk": `lead-${pid}-${k}`, "aria-label": `Make ${p.short} the Primary for ${def.label}`, onclick: (ev) => { ev.stopPropagation(); setPrimaryA(i, pid, k); }}, "Make primary") : null)
+		: h("span", {class: "place__role"}, h("span", {class: "chip tone-good"}, "★ Primary"));
 	return h("li", {class: `place${ui.spot === key ? " is-spot" : ""}`},
 		tokenEl(i, {pid, k, slot: sl}, {small: compact}),
+		role,
 		showMeta ? h("div", {class: "place__meta"},
 			needs && skills.length > 1 && !rolled ? h("select", {class: "select select--sm", name: `skill-${pid}-${k}`, "aria-label": `${p.short}'s skill for ${def.label}`, "data-fk": `skill-${pid}-${k}`, onchange: (ev) => e.setSkill(i, pid, k, ev.target.value)},
 				skills.map(sk => h("option", {value: sk, selected: sk === b.skill}, `${SKILL_LABEL[sk]} ${bonusStr(R.computeActivityBonus(p, def, {skillChoice: sk}).total)}`)))
@@ -658,8 +698,32 @@ function renderFire (compact) {
 				onclick: () => chooseFire(pid)},
 			p ? [disc(p, "sm"), h("span", {class: "display"}, p.short), h("span", {class: "pick__b num"}, bonusStr(b))] : "No campfire");
 		})),
+	compact || !by ? null : fireHelpers(ed),
 	compact ? null : h("p", {class: "fire__sub", id: "fire-sub"}, "Building the fire is a Survival or Nature roll (DC ", h("strong", {class: "num"}, e.fireDc().dc), "), made before the other camp jobs. A lit fire adds ",
 		h("span", {class: "delta delta--up"}, "+1 Risk"), " and makes Hide Camp harder, even if the roll fails. A critical failure adds ", h("span", {class: "delta delta--up"}, "+2 Risk"), " instead, and nobody can Cook."));
+}
+
+/* Helpers on the fire: each uses one of their camp actions and rolls vs the fire DC − 5 (or the DM's helper DC). */
+function fireHelpers (ed) {
+	const c = camp();
+	const a = e.assistMode("camp", "campfire") ? assistInfo("camp", "campfire") : null;
+	if (!a) return null;
+	const helping = new Set(a.helpers.map(x => x.pid));
+	const others = e.players.filter(p => p.id !== c.fire.by);
+	return h("div", {class: "fire__help"},
+		h("p", {class: "fire__helph"}, h("span", {class: "label"}, "Helpers"), h("span", {class: "muted"}, " — each uses a camp action and rolls Survival or Nature vs the helper DC")),
+		ed ? h("div", {class: "fire__helpers", role: "group", "aria-label": "Who helps build the fire"}, others.map(p => {
+			const on = helping.has(p.id);
+			return h("button", {class: `btn btn--sm${on ? " is-on" : ""}`, "aria-pressed": ap(on), "data-fk": `fire-help-${p.id}`, onclick: () => toggleFireHelperA(p.id)}, on ? `✓ ${p.short}` : `+ ${p.short}`);
+		})) : null,
+		a.helpers.length ? h("div", {class: "fire__helpres"},
+			h("ul", {class: "places"}, a.helpers.map(x => h("li", {class: "place"}, disc(pl(x.pid), "sm"), h("span", {class: "display"}, x.name),
+				ed ? h("select", {class: "select select--sm", "data-fk": `fire-sk-${x.pid}`, "aria-label": `${x.name}'s skill for helping with the fire`, onchange: (ev) => e.setSkill("camp", x.pid, x.k, ev.target.value)},
+					R.getActivitySkills(e.actDef("camp", "campfire")).map(sk => h("option", {value: sk, selected: sk === x.skill}, `${SKILL_LABEL[sk]} ${bonusStr(R.computeActivityBonus(pl(x.pid), e.actDef("camp", "campfire"), {skillChoice: sk}).total)}`)))
+					: h("span", {class: "muted"}, SKILL_LABEL[x.skill] || ""),
+				h("span", {class: "muted"}, R.ASSIST_TIER_LABEL[x.tier].toLowerCase()),
+				resultPill(`slot:camp:${x.pid}:${x.k}`, {short: true})))),
+			assistPanel("camp", "campfire", a, ed, false)) : null);
 }
 
 /* After the Night Risk roll the night plays one watch at a time: passed · current · still to come. */
@@ -681,31 +745,43 @@ function watchBlock (w, ev, ed, compact) {
 	}
 	const p = pl(w.pid);
 	const o = w.outcome;
-	const key = `guard:${w.pid}`;
 	const n = e.s.camp.guards.length;
 	const night = e.seg("camp").risk && editable("camp");
 	const showNext = night && ph === "current" && !!o;
 	const phTxt = {passed: "passed", current: "on watch now", future: "still to come"}[ph];
-	return h("li", {class: `watch is-${ph}${hit ? (ph === "future" ? " is-fated" : " is-hit") : ""}${waiting ? " is-waiting" : ""}${o ? ` is-${o.key}` : ""}${ui.spot === key ? " is-spot" : ""}`,
+	const team = w.pids.map(pname).join(" & ");
+	const shared = w.pids.length > 1;
+	const free = e.players.filter(x => !e.isGuard(x.id));
+	return h("li", {class: `watch is-${ph}${hit ? (ph === "future" ? " is-fated" : " is-hit") : ""}${waiting ? " is-waiting" : ""}${o ? ` is-${o.key}` : ""}${w.pids.some(x => ui.spot === `guard:${x}`) ? " is-spot" : ""}${shared ? " is-shared" : ""}`,
 		style: {flex: "1 1 0"},
 		"data-guard": w.pid,
 		"aria-current": ph === "current" ? "step" : null,
-		"aria-label": `Watch ${w.idx + 1} of ${n}, ${w.label}: ${p.short}${phTxt ? `, ${phTxt}` : ""}${o ? `, ${OUTCOME[o.key].label}` : ph === "future" ? "" : ", not rolled"}${hit ? ". Something comes on this watch — the roll that matters." : ""}`,
+		"aria-label": `Watch ${w.idx + 1} of ${n}, ${w.label}: ${team}${shared ? " (one group check)" : ""}${phTxt ? `, ${phTxt}` : ""}${o ? `, ${OUTCOME[o.key].label}` : ph === "future" ? "" : ", not rolled"}${hit ? ". Something comes on this watch — the roll that matters." : ""}`,
 		draggable: ed ? "true" : null,
 		ondragstart: (dev) => dragStart(dev, `guard:${w.pid}`),
 		ondragend: dragEnd,
 		...dropZone(() => ed, (d) => {
 			const [kind, from] = d.split(":");
 			if (kind === "guard" && from !== w.pid) moveGuardTo(from, w.idx);
-			else if (kind === "tok" && !e.s.camp.guards.includes(from)) { toggleGuardA(from); const g = e.s.camp.guards; if (g.length - 1 !== w.idx) moveGuardTo(from, w.idx); }
+			else if (kind === "tok" && !e.isGuard(from)) { toggleGuardA(from); const g = e.s.camp.guards; if (g.length - 1 !== w.idx) moveGuardTo(from, w.idx); }
 		}),
 	},
 	h("span", {class: "watch__top"}, h("span", {class: "watch__n"}, `Watch ${w.idx + 1}`, ph === "current" ? h("span", {class: "watch__now"}, " · now") : null), h("span", {class: "watch__time num"}, w.label)),
-	h("span", {class: "watch__who"}, disc(p, "sm"), h("span", {class: "display"}, p.short)),
-	ph === "future" ? null : h("span", {class: "watch__res"}, resultPill(key, {label: o ? GUARD_STAKES[o.key].short : `Perception · DC ${e.guardDc().dc}`})),
-	!compact && !o ? h("span", {class: "watch__mean"}, ph === "plan" ? "Rolls Perception when the night reaches this watch" : ph === "future" ? "Waits for the night to reach this watch" : "Rolls Perception now — decides surprise") : null,
-	hit ? h("span", {class: "watch__hit"}, ph === "future" ? "⚡ Something comes on this watch" : waiting ? `⚡ The roll that matters — ${p.short}'s Perception` : "⚡ This was the roll that mattered") : null,
+	h("span", {class: "watch__who"}, w.pids.map(x => disc(pl(x), "sm")), h("span", {class: "display"}, team)),
+	shared ? h("span", {class: "watch__mean"}, o ? ["Group check: ", h("strong", {}, OUTCOME[o.key].label), ` (${o.passes} of ${o.of} passed)`] : "One group check — all pass: advantage on initiative · at least half: not surprised") : null,
+	ph === "future" ? null : h("span", {class: "watch__res"}, w.pids.map(x => {
+		const io = e.guardOutcome(x);
+		return resultPill(`guard:${x}`, {label: shared ? `${pname(x)}${io ? ` · ${io.key === "success" || io.key === "critSuccess" ? "pass" : "fail"}` : ` · DC ${e.guardDc().dc}`}` : io ? GUARD_STAKES[io.key].short : `Perception · DC ${e.guardDc().dc}`});
+	})),
+	!compact && !o && !shared ? h("span", {class: "watch__mean"}, ph === "plan" ? "Rolls Perception when the night reaches this watch" : ph === "future" ? "Waits for the night to reach this watch" : "Rolls Perception now — decides surprise") : null,
+	hit ? h("span", {class: "watch__hit"}, ph === "future" ? "⚡ Something comes on this watch" : waiting ? `⚡ The roll that matters — ${team}'s Perception` : "⚡ This was the roll that mattered") : null,
 	showNext ? h("button", {class: "btn btn--sm btn--primary watch__next", "data-fk": "watch-next", onclick: nextWatchA}, w.idx + 1 >= n ? "Dawn comes →" : "Next watch →") : null,
+	ed && !compact && shared ? h("span", {class: "watch__mates"}, w.pids.slice(1).map(x => h("button", {class: "btn btn--xs btn--ghost", "data-fk": `g-x-${x}`, "aria-label": `Take ${pname(x)} off watch ${w.idx + 1}`, onclick: () => toggleGuardA(x)}, `✕ ${pname(x)}`))) : null,
+	ed && !compact && free.length ? h("select", {class: "select select--sm watch__share",
+		"data-fk": `g-share-${w.pid}`,
+		"aria-label": `Add a hero to watch ${w.idx + 1} (same hours, one group check)`,
+		onchange: (ev) => { const v = ev.target.value; ev.target.value = ""; if (v) joinWatchA(v, w.pid); }},
+	h("option", {value: ""}, "+ Share this watch…"), free.map(x => h("option", {value: x.id}, x.short))) : null,
 	ed && !compact ? h("span", {class: "watch__ctl"},
 		h("button", {class: "btn btn--icon btn--ghost btn--xs", "aria-label": `Move ${p.short} to an earlier watch`, title: "Earlier", "data-fk": `g-up-${w.pid}`, disabled: w.idx === 0, onclick: () => moveGuardTo(w.pid, w.idx - 1)}, "◀"),
 		h("button", {class: "btn btn--icon btn--ghost btn--xs", "aria-label": `Move ${p.short} to a later watch`, title: "Later", "data-fk": `g-dn-${w.pid}`, disabled: w.idx === n - 1, onclick: () => moveGuardTo(w.pid, w.idx + 1)}, "▶"),
@@ -717,7 +793,7 @@ function renderNight (compact) {
 	const ws = e.watches();
 	const ev = e.nightEvent();
 	const g = e.s.camp.guards;
-	const non = e.players.filter(p => !g.includes(p.id));
+	const non = e.players.filter(p => !e.isGuard(p.id));
 	const adv = e.guardAdvantage();
 	const r = e.seg("camp").risk;
 	return h("section", {class: "night", "aria-labelledby": "night-h"},
@@ -731,15 +807,15 @@ function renderNight (compact) {
 		h("div", {class: "night__sky"},
 			h("ol", {class: "nightbar",
 				"aria-label": "The night from 10 pm to 6 am, split between the guards",
-				...dropZone(() => ed, (d) => { const [kind, pid] = d.split(":"); if (kind === "tok" && !g.includes(pid)) toggleGuardA(pid); })},
+				...dropZone(() => ed, (d) => { const [kind, pid] = d.split(":"); if (kind === "tok" && !e.isGuard(pid)) toggleGuardA(pid); })},
 			ws.map(w => watchBlock(w, ev, ed, compact))),
 			h("div", {class: "night__ticks", "aria-hidden": "true"}, ["10 pm", "12 am", "2 am", "4 am", "6 am"].map((t, n) => h("span", {style: {left: `${n * 25}%`}}, t)))),
 		ed && !compact ? h("div", {class: "night__add"},
 			h("span", {class: "label"}, "Add to the watch"),
 			non.length ? non.map(p => h("button", {class: "btn btn--sm", "data-fk": `g-add-${p.id}`, onclick: () => toggleGuardA(p.id)}, `+ ${p.short}`)) : h("span", {class: "muted"}, "Everyone is on watch."),
-			h("span", {class: "night__tip muted"}, "Drag a block to reorder, or drop a hero on the bar.")) : null,
-		compact ? null : h("p", {class: "night__rule muted"}, r ? "The night goes one watch at a time: the guard on watch rolls Perception, then “Next watch →”. Guards only decide surprise — they never change Risk."
-			: "After the Night Risk roll, the night goes one watch at a time and each guard rolls Perception when their watch comes. Guards only decide surprise — they never change Risk."));
+			h("span", {class: "night__tip muted"}, "Each button adds a new watch. To keep watch together, use “+ Share this watch…” on a watch — same hours, one group check. Drag a block to reorder.")) : null,
+		compact ? null : h("p", {class: "night__rule muted"}, r ? "The night goes one watch at a time: the guards on watch roll Perception, then “Next watch →”. Guards sharing a watch make one group check (all pass: advantage on initiative · at least half: not surprised · fewer: surprised · all fail: a free round). Guards only decide surprise — they never change Risk."
+			: "After the Night Risk roll, the night goes one watch at a time and each guard rolls Perception when their watch comes; guards sharing a watch make one group check. Guards only decide surprise — they never change Risk."));
 }
 
 function renderCampSite (compact) {
