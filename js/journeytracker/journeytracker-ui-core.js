@@ -120,9 +120,9 @@ export const stationIds = (i) => e.actList(i).map(d => d.id);
 export const actName = (i, id) => ACT_LABEL(id, e.campish(i));
 /* A hero who left the roster still owns old slots and rolls; `pl` returns a stand-in so nothing crashes. */
 export const pl = (pid) => e.player(pid) || ghost(pid);
-export const heroesAt = i => e.seg(i).history?.participants.map(({id, label, absent}) => ({
+export const heroesAt = i => e.seg(i).history ? e.participantsAt(i).map(({id, label, absent}) => ({
 	id, short: label, name: label, initials: label.slice(0, 2), absent,
-})) ?? e.players;
+})) : e.players;
 export const heroAt = (i, pid) => e.seg(i).history ? heroesAt(i).find(p => p.id === pid) : e.player(pid);
 export const stealthHeroes = i => stealthParty(heroesAt(i));
 export const ghost = (pid) => {

@@ -348,7 +348,10 @@ function renderBoardHead (i, compact) {
 function renderBanner (i) {
 	const {history} = e.seg(i);
 	if (!history) return null;
-	if (editable(i)) return h("div", {class: "banner banner--warn", role: "status"}, history.uncertain, " Clear the Risk roll to use today's conditions.");
+	if (editable(i)) {
+		return h("div", {class: "banner banner--warn", role: "status"},
+			h("p", {}, h("strong", {}, "You can continue with the saved Risk roll. "), history.uncertain, " Clearing the roll discards it and uses today's conditions instead."));
+	}
 	const a = e.activeIndex();
 	return h("div", {class: `banner${history.uncertain ? " banner--warn" : ""}`, role: "status"},
 		h("p", {}, h("strong", {}, `${segName(i)} is finished. `), history.uncertain || `${condText(e.cond(i), history)} · Base DC ${history.baseDc}. Reopen to preview a correction.`),

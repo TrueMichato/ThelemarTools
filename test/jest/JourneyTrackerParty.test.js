@@ -18,7 +18,7 @@ import {
 	DISPLAY_NAMES_KEY,
 } from "../../js/journeytracker/journeytracker-party.js";
 import {jest} from "@jest/globals";
-import {JourneyEngine, createJourneyState} from "../../js/journeytracker/journeytracker-engine.js";
+import {JourneyEngine, createJourneyState, DEFAULT_STORAGE_KEY} from "../../js/journeytracker/journeytracker-engine.js";
 import {createPartyRosterStore, PartyRosterStore} from "../../js/partytracker/partytracker-roster.js";
 
 /* ---------- Fixtures (literals, so arrays live in the test realm) ---------- */
@@ -676,6 +676,69 @@ describe("party changes after Dawn", () => {
 		rosterStore.push(null);
 		party.setEngine(new JourneyEngine({state: unknown.s}));
 		expect(party.choice().paused).toBe(true);
+	});
+
+	test("a late roster names legacy jobs by ID without supplying missing checks or overwriting recorded names", async () => {
+		const state = createJourneyState();
+		state.phase = "journey";
+		state.cursor = 1;
+		state.party = {source: "roster"};
+		Object.assign(state.segments[0], {
+			status: "resolved",
+			slots: {"c-kira": [{activity: "entertain", total: 18}], "c-bram": [{activity: "scout", total: 21}]},
+			stealth: {on: true, rolls: {"c-kira": 14, "c-bram": 15, departed: 10}},
+		});
+		Object.assign(state.segments[1], {
+			status: "active",
+			cond: {pace: "slow", weather: "clear"},
+			slots: {"c-kira": [{activity: "scout", total: 17}]},
+			risk: {d12: 7, rm: 3, total: 10, range: "intense"},
+		});
+		const saved = new JourneyEngine({state}).s;
+		delete saved.segments[0].history.labelSource;
+		saved.segments[0].history.participants[1].label = "Old name";
+		const storage = {get: () => saved, set: jest.fn()};
+		const e = await JourneyEngine.pCreate({storage});
+		const before = structuredClone(e.s.segments);
+		const rosterStore = fakeRoster();
+		const store = makeStore({[DISPLAY_NAMES_KEY]: {"roster:c-kira": "Ash", "manual:c-kira": "Paper"}});
+		const party = createPartyAdapter({store, rosterStore});
+		await party.pStart(e);
+		expect(party.choice().paused).toBe(true);
+		rosterStore.push(envelope([bram(), kira(), {id: "new", name: "New hero"}]));
+		expect(e.participantsAt(0).map(p => p.label)).toEqual(["Ash", "Old name", "departed"]);
+		expect(e.jobsAt(1)).toEqual([{pid: "c-kira", who: "Ash", act: "Scout", result: null}]);
+		expect(e.ledger()).toContainEqual(expect.objectContaining({label: "Ash · Entertain (always)", value: 1}));
+		expect(e.stealthGroup(0)).toMatchObject({count: 3, dc: null, of: null, outcome: null});
+		expect(e.rmNow()).toBe(3);
+		expect(e.s.segments).toEqual(before);
+		expect(e.canUndo()).toBe(false);
+		expect(storage.set).not.toHaveBeenCalled();
+		rosterStore.push(envelope([bram()]));
+		const preview = e.reopen(0).preview({carry: {0: 1}});
+		expect(preview.before.history.participants[0].label).toBe("Ash");
+		expect(preview.after.history.entries[0].label).toBe("Ash · Entertain (always)");
+		expect(await preview.confirm("Keep recorded Risk")).toEqual({applied: true});
+		e.advance();
+		e.newDay({nextWeather: "clear"});
+		expect(e.timelineMarkdown()).toContain("Ash: Scout");
+	});
+
+	test("a replacement manual hero with the same ID cannot name an older roster job, even after reload", async () => {
+		const state = createJourneyState();
+		state.phase = "camp";
+		state.party = {source: "roster"};
+		state.segments[0].slots = {m1: [{activity: "navigate", total: 14}]};
+		const store = makeStore({[DEFAULT_STORAGE_KEY]: state, [MANUAL_KEY]: [{id: "m1", name: "Paper"}]});
+		const storage = {get: store.pGet, set: store.pSet};
+		const e = await JourneyEngine.pCreate({storage});
+		const party = createPartyAdapter({store, rosterStore: fakeRoster()});
+		await party.pStart(e);
+		expect(await party.decide(party.choice(), "manual")).toEqual({applied: true});
+		const reloaded = await JourneyEngine.pCreate({storage});
+		party.setEngine(reloaded);
+		expect(reloaded.player("m1").short).toBe("Paper");
+		expect(reloaded.jobsAt(0)[0].who).toBe("m1");
 	});
 });
 

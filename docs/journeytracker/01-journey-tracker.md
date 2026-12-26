@@ -84,7 +84,7 @@ The board can show a choice before IndexedDB finishes saving. While a journey or
   segments: [{
     name, status: "upcoming"|"active"|"resolved",
     cond: null | {pace, weather, weatherDef?},                  // frozen on Risk roll or when the segment finishes
-    history: null | {participants, baseDc, weather, checks, stealth, entries, forage, uncertain?},
+    history: null | {participants, baseDc, weather, checks, stealth, entries, forage, uncertain?, labelSource?},
     slots: {[pid]: [slot]}, banter: {[pid]: …},
     extra: {[pid]: 1–3},                                         // this step only (＋ Extra action); absent = 0
     stealth: {on, rolls: {[pid]: total}, d20s?: {[pid]: face}},
@@ -131,7 +131,9 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
 
 Read completed work through `dc()`, `outcome()`, `stealthGroup()`, `jobsAt()` and `segmentEntries()`, not by matching to the live `players` list. `rmBefore()`, `rmThrough()`, `rmNow()` and `daySummary()` use those same results.
 
-**Older v1 saves and DM Screen imports:** `restoreLegacyHistory()` uses only recorded identities, rolls, unconditional effects, ledger evidence and forage. Missing labels fall back to IDs. A raw Party Tracker d20 from an earlier DM Screen step stays raw when its historical bonus is unknown; the current bonus is usable for an open step only. A saved cumulative modifier reconciles the earlier ledger and known changes up to the roll, not later resets. Old saves lack precise timing for manual changes, so the breakdown cannot always be reconstructed. With no checkpoint only known changes count. A labelled **Incomplete history** ledger row carries any unexplained difference (even zero), `history.uncertain` explains the gap, and the Markdown export repeats it. Missing check DCs, Stealth group size and outcomes stay unknown; reopening does not invent them or roll new forage.
+**Older v1 saves and DM Screen imports:** `restoreLegacyHistory()` uses only recorded identities, rolls, unconditional effects, ledger evidence and forage. If a step saved only a hero ID, the board, Risk breakdown, correction preview and day summary can show the matching hero's current display name. `history.labelSource` keeps roster and manual IDs separate. A recorded name always wins; without a known source and matching hero, the ID remains. Showing a name does not restore missing check details.
+
+You can continue with a saved Risk roll without clearing it. A raw Party Tracker d20 from an earlier DM Screen step stays raw when its historical bonus is unknown; the current bonus is usable for an open step only. A saved cumulative modifier reconciles the earlier ledger and known changes up to the roll, not later resets. Old saves lack precise timing for manual changes, so the breakdown cannot always be reconstructed. With no checkpoint only known changes count. A labelled **Incomplete history** ledger row carries any unexplained difference (even zero), `history.uncertain` explains the gap, and the Markdown export repeats it. Missing check DCs, Stealth group size and outcomes stay unknown; reopening does not invent them or roll new forage.
 
 A v1 `cond.weatherDef` preserves a custom weather template, not the missing party or DC. Saves with hydration rules keep explicit travel charges even on skipped steps. A saved Risk roll already includes those charges. If the original fire DC is unknown, a rainy rest with a total of 11 keeps its lit fire but does not assume a failure. An older `history.weather` with only a label and DC modifier uses the old grading rules: that modifier did not apply to tracking terrain or party Stealth. Corrections use the recorded Stealth DC and do not look up a new template with the same name.
 

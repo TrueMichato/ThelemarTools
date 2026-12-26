@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {JourneyRollsPage} from "../pages/JourneyRollsPage";
-import {backup, closeMorning, damage, fk, holdJourneyWrite, journeyPlayer, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
+import {backup, closeMorning, damage, fk, holdJourneyWrite, journeyPlayer, JT, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
 import {openTracker, PT_STORAGE, seed, watchErrors} from "../utils/partyTracker";
 
 test.beforeEach(async ({context}) => {
@@ -69,6 +69,38 @@ test("display names stay off the board after a failed save and persist on retry"
 	await page.reload();
 	await expect(fk(page, "tok-m1-0")).toContainText("Finch");
 	expect(errors).toEqual([]);
+});
+
+test("old Risk checkpoints show the linked heroes and saved nicknames before and after moving on", async ({page: pt, context}) => {
+	const page = await context.newPage();
+	const risk = {by: "typed", d12: 7, rm: 3, total: 10, range: "intense"};
+	await openLegacyPair(pt, {
+		[JT]: {
+			v: 1, day: 2, phase: "journey", cursor: 0, pace: "slow", weather: "clear", party: {source: "roster"},
+			area: {baseDc: 15, segmentNames: ["Morning"], riskRanges: {mild: {min: 1, max: 1}, moderate: {min: 2, max: 6}, intense: {min: 7, max: 99}}},
+			segments: [{
+				name: "Morning", status: "active", cond: {pace: "slow", weather: "clear"}, risk, encounterResolved: false,
+				slots: {rowan: [{activity: "scout", total: 20}], mira: [{activity: "entertain", total: 17}]},
+				stealth: {on: true, rolls: {rowan: 18, mira: 11}},
+			}],
+		},
+		[`${JT}.displayNames`]: {"roster:mira": "Finch"},
+	});
+	await openJourney(page);
+	const expectNames = async () => {
+		await expect(fk(page, "tok-rowan-0")).toContainText("Rowan");
+		await expect(fk(page, "tok-mira-0")).toHaveAccessibleName(/^Finch, on Entertain/);
+		await expect(page.getByText(/Party stealth · DC and party size unknown/)).toContainText("Rowan: 18 · Finch: 11");
+	};
+	await expectNames();
+	await expect(page.getByRole("status").filter({hasText: "Incomplete history"})).toContainText("You can continue with the saved Risk roll.");
+	await fk(page, "ledger-toggle").click();
+	await expect(page.locator("#ledger-body")).toContainText("Finch · Entertain (always)");
+	await fk(page, "next-alt").click();
+	await expect.poll(() => readJourney(page)).toMatchObject({phase: "camp", segments: [{risk, encounterResolved: false}]});
+	await page.reload();
+	await fk(page, "rail-0").click();
+	await expectNames();
 });
 
 test("a live replacement during Stealth must roll before the group is final and stays in Reopen", async ({page: pt, context}) => {

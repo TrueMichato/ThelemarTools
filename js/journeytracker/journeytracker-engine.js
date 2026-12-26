@@ -224,6 +224,7 @@ const riskBoundary = row => row.kind === "reset" || row.kind === "ruling";
 const manualEntries = (s, i) => s.rmManual
 	.filter(m => m.at === (i === "camp" ? "camp" : `seg:${i}`))
 	.map(m => ({where: i === "camp" ? "Camp" : s.segments[i].name, label: m.label, value: m.value, kind: m.kind || "manual", id: m.id}));
+const activeLegacyEntries = (s, i, entries) => [...entries.filter(x => x.kind !== "manual" && !riskBoundary(x)), ...manualEntries(s, i)];
 const participantIds = seg => new Set([
 	...Object.keys(seg.slots), ...Object.keys(seg.stealth?.rolls || {}), ...Object.keys(seg.stealth?.d20s || {}), ...Object.keys(seg.banter || {}),
 ]);
@@ -417,6 +418,11 @@ function normaliseState (s) {
 		active.cond ||= {pace: s.pace, weather: s.weather};
 		restoreLegacyHistory(s, active === c ? "camp" : s.cursor, {hasWeatherRules: hasWeatherRules && !active.riskContext});
 		if (preTemplateNight) restorePreTemplateWatch(s);
+	}
+	// An ID-only checkpoint can outlive a switch between roster and manual heroes with the same ID.
+	for (const {history} of [...(s.segments || []), c]) {
+		if (!history?.uncertain || Object.hasOwn(history, "labelSource")) continue;
+		if (history.participants?.some(p => p.label === p.id)) history.labelSource = s.party.source;
 	}
 	return s;
 }
@@ -670,9 +676,23 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		return seg?.status === "resolved" ? seg.history : null;
 	}
+	/** Old checkpoints used IDs as labels before the party attached. Project names only, not today's stats. */
+	_historyForDisplay (i) {
+		const {history} = this.seg(i);
+		if (!history?.uncertain || !history.labelSource || history.labelSource !== this.s.party.source) return history;
+		const participants = history.participants.map(p => p.label === p.id ? {...p, label: this._short(p.id)} : p);
+		const entries = history.entries.map(row => {
+			// Only generated unconditional effects encoded the ID in their text. Leave DM notes alone.
+			if (row.kind !== "always") return row;
+			const owner = history.participants.find(p => p.label === p.id && row.label.startsWith(`${p.id} · `));
+			return owner ? {...row, label: this._short(owner.id) + row.label.slice(owner.id.length)} : row;
+		});
+		return {...history, participants, entries};
+	}
 	/** Ordered display identities only. Jobs of departed heroes still belong to those heroes. */
 	participantsAt (i) {
 		const seg = this.seg(i);
+		if (seg.history?.uncertain) return this._historyForDisplay(i).participants;
 		if (this._closed(i)) return seg.history.participants;
 		const people = seg.history ? [...seg.history.participants] : this.players.map(p => ({id: p.id, label: this._short(p.id), actions: this.actionsAt(i, p.id)}));
 		for (const id of participantIds(seg)) {
@@ -1205,8 +1225,8 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		const out = [];
 		if (!seg || seg.dropped) return out;
-		if (this._closed(i)) return seg.history.entries;
-		if (seg.history?.uncertain) return [...seg.history.entries.filter(x => x.kind !== "manual" && !riskBoundary(x)), ...manualEntries(this.s, i)];
+		if (this._closed(i)) return this._historyForDisplay(i).entries;
+		if (seg.history?.uncertain) return activeLegacyEntries(this.s, i, this._historyForDisplay(i).entries);
 		const where = i === "camp" ? "Camp" : seg.name;
 		const w = this.weatherAt(i);
 		out.push(...weatherEntries(where, w, this.campish(i)
@@ -1408,7 +1428,7 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		if (seg.dropped || this._closed(i)) return;
 		if (seg.history?.uncertain) {
-			seg.history.entries = this.segmentEntries(i);
+			seg.history.entries = activeLegacyEntries(this.s, i, seg.history.entries);
 			seg.status = "resolved";
 			return;
 		}
@@ -1510,6 +1530,7 @@ export class JourneyEngine {
 			const party = this.s.party;
 			const candidate = new JourneyEngine({state: this.s, players: this.players, now: this._now, rng: () => { throw new Error("Corrections cannot roll dice or weather."); }});
 			candidate._idSeq = this._idSeq;
+			candidate._labels = new Map(this._labels);
 			const report = candidate.batch("Preview", () => stageCorrection(this, candidate, i, edits));
 			if (report.error || report.required) return report;
 			const confirm = async reason => {
@@ -2260,7 +2281,7 @@ function correctionFacts (engine, i) {
 		jobs: engine.jobsAt(i),
 		slots: seg.slots,
 		stealth: seg.stealth,
-		history: seg.history,
+		history: engine._historyForDisplay(i),
 		risk: engine.rmNow(),
 		forage: engine.s.forageFound,
 		rations: engine.supplyProjection().find(it => it.id === "rations"),
