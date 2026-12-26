@@ -166,11 +166,10 @@ function previewFields ({before, after, steps}) {
 		after.rations ? note(`Projected at day's end: ${change(before.rations.after, after.rations.after)} rations (${after.rations.used} needed). Nothing is spent now.`) : null);
 }
 
-export function openCorrection (i) {
+export function openCorrection (i, returnFk) {
 	const engine = e;
 	const draft = engine.reopen(i);
 	if (!draft) { toast("That step is no longer available for correction."); return; }
-	const back = document.activeElement?.dataset.fk;
 	const title = h("h2", {class: "imp__h display", id: "correct-h", tabindex: "-1"});
 	const form = h("form", {class: "imp__form"});
 	const dialog = h("dialog", {class: "imp correction", "aria-labelledby": "correct-h"}, form);
@@ -214,7 +213,7 @@ export function openCorrection (i) {
 	dialog.addEventListener("close", () => {
 		draft.cancel();
 		dialog.remove();
-		if (!dialog.returnValue) { ui.focusNext = back; schedule(); }
+		if (!dialog.returnValue) { ui.focusNext = returnFk; schedule(); }
 	}, {once: true});
 	dialog.addEventListener("cancel", () => draft.cancel());
 	document.getElementById("jt-root").append(dialog);

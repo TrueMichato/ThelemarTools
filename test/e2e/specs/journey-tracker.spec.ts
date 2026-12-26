@@ -288,6 +288,16 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		await expect(boardHead(page)).toContainText("Midday");
 	};
 
+	test("canceling a correction from the Risk breakdown returns focus to that adjustment", async ({page}) => {
+		await morning(page, "scout");
+		const adjustment = page.getByRole("button", {name: "Reopen Morning to edit “Tracks”"});
+		if (!await adjustment.isVisible()) await fk(page, "ledger-toggle").click();
+		await adjustment.click();
+		await fk(page, "correct-cancel").click();
+		await expect(adjustment).toBeFocused();
+		await expect(boardHead(page)).toContainText("Midday");
+	});
+
 	test("missing roll context shows known totals separately from unknown ranges and timing", async ({page}) => {
 		await morning(page, "scout", 9);
 		await typeD12(page, 11);

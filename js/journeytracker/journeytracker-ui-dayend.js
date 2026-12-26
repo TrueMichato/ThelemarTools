@@ -14,7 +14,7 @@ function unresolvedBlock (list) {
 			h("span", {class: "sheet__name"}, u.where),
 			h("span", {class: "muted"}, [`Intense ${u.total}`, u.watchLabel ? `watch ${u.watch + 1} (${u.watchLabel})` : null, u.pid ? `${pl(u.pid).short} on watch` : null].filter(Boolean).join(" · ")),
 			editable(u.index) ? h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, onclick: () => resolveEnc(u.index)}, "Mark resolved")
-				: h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, "aria-haspopup": "dialog", onclick: () => openCorrection(u.index)}, "Reopen to resolve")))),
+				: h("button", {class: "btn btn--sm", "data-fk": `flag-${u.at}`, "aria-haspopup": "dialog", onclick: ev => openCorrection(u.index, ev.currentTarget.dataset.fk)}, "Reopen to resolve")))),
 		h("p", {class: "muted"}, "You can still start the next day — the timeline keeps the flag."));
 }
 

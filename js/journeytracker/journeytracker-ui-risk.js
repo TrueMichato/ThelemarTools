@@ -99,7 +99,7 @@ function renderRiskRoll (t, seg, rm) {
 		if (r.range === "intense") {
 			kids.push(seg.encounterResolved
 				? h("p", {class: "chip tone-ok enc-done"}, "✓ Encounter resolved · Risk reset to 0")
-				: !ed ? h("button", {class: "btn", "data-fk": "enc-reopen", "aria-haspopup": "dialog", onclick: () => openCorrection(t)}, "Reopen to resolve encounter")
+				: !ed ? h("button", {class: "btn", "data-fk": "enc-reopen", "aria-haspopup": "dialog", onclick: ev => openCorrection(t, ev.currentTarget.dataset.fk)}, "Reopen to resolve encounter")
 					: h("div", {class: "encounter", role: "alert"},
 						h("p", {}, h("strong", {}, "● Intense — run an encounter now."), " When it's over, mark it resolved: Risk resets to 0 with a visible entry in the breakdown. You can also move on first — it stays flagged and shows at Day's end."),
 						h("button", {class: "btn btn--danger", "data-fk": "enc-resolve", disabled: !ed, onclick: () => resolveEnc(t)}, "Encounter resolved — reset Risk")));
@@ -120,7 +120,7 @@ function manualAction (row) {
 			"data-fk": `reopen-${row.id}`,
 			"aria-haspopup": "dialog",
 			"aria-label": `Reopen ${segName(i)} to edit “${row.label}”`,
-			onclick: () => openCorrection(i)}, "Reopen");
+			onclick: ev => openCorrection(i, ev.currentTarget.dataset.fk)}, "Reopen");
 	}
 	return h("button", {class: "btn btn--icon btn--ghost btn--xs",
 		"data-fk": `remove-${row.id}`,

@@ -353,7 +353,7 @@ function renderBanner (i) {
 	return h("div", {class: `banner${history.uncertain ? " banner--warn" : ""}`, role: "status"},
 		h("p", {}, h("strong", {}, `${segName(i)} is finished. `), history.uncertain || `${condText(e.cond(i), history)} · Base DC ${history.baseDc}. Reopen to preview a correction.`),
 		h("div", {class: "banner__actions"},
-			h("button", {class: "btn", "data-fk": "reopen", "aria-haspopup": "dialog", onclick: () => openCorrection(i)}, "↺ Reopen to edit"),
+			h("button", {class: "btn", "data-fk": "reopen", "aria-haspopup": "dialog", onclick: ev => openCorrection(i, ev.currentTarget.dataset.fk)}, "↺ Reopen to edit"),
 			h("button", {class: "btn btn--ghost", "data-fk": "back-active", onclick: () => showStep(a)}, `Back to ${segName(a)}`)));
 }
 
