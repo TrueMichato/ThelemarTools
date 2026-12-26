@@ -291,7 +291,7 @@
 
 	#jt-root .setup__skillgrid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 		gap: var(--jt-s-1) var(--jt-s-3);
 		margin-top: var(--jt-s-2);
 	}

@@ -1195,6 +1195,105 @@
 			]
 		},
 		{
+			"name": "Journeys and Camping",
+			"source": "TGTT",
+			"ruleType": "V",
+			"entries": [
+				"On a journey, each day is split into travel segments (Morning, Midday and Afternoon) followed by a night's Camp. During each segment, every character takes a Journey action, such as navigating, scouting, mapping, foraging, hiding the party's tracks, entertaining or tracking. At Camp, every character takes a Camp action, such as building the campfire, foraging, cooking, praying, tending the wounded, entertaining, scouting, researching, hiding the camp or standing guard. The Dungeon Master sets the DC of each check from the region and the conditions.",
+				{
+					"type": "entries",
+					"name": "Primary and Secondary Characters",
+					"entries": [
+						"Except for the party's Stealth group check and standing guard (both described below), every Journey or Camp action that calls for a check is made by one Primary character, helped by any number of Secondary characters.",
+						{
+							"type": "list",
+							"items": [
+								{
+									"type": "item",
+									"name": "Primary.",
+									"entry": "The character leading the task makes the check as usual, adding their own bonus, against the task's DC."
+								},
+								{
+									"type": "item",
+									"name": "Secondaries.",
+									"entry": "Any number of other characters can help with the task. Helping uses that character's Journey or Camp action. Each Secondary chooses any skill the task allows (not necessarily the one the Primary uses) and makes a check with it against a reduced DC: usually the task's DC minus 5, though the DM can set a different DC for the helpers."
+								},
+								{
+									"type": "item",
+									"name": "Helping.",
+									"entry": "A Secondary who meets or beats their DC adds a bonus to the Primary's total, based on their proficiency in the skill they rolled. A Secondary who rolls a 1 on the d20 instead subtracts a penalty from the Primary's total, even if their total met the DC. Any other failure changes nothing, and a Secondary's 20 on the d20 gives no extra bonus."
+								}
+							]
+						},
+						{
+							"type": "table",
+							"caption": "Secondary Bonus and Penalty",
+							"colLabels": [
+								"Proficiency in the Skill Rolled",
+								"Success",
+								"Rolled a 1"
+							],
+							"colStyles": [
+								"col-6",
+								"col-3 text-center",
+								"col-3 text-center"
+							],
+							"rows": [
+								[
+									"Not proficient",
+									"+2",
+									"−6"
+								],
+								[
+									"Proficient",
+									"+4",
+									"−4"
+								],
+								[
+									"Expertise",
+									"+6",
+									"−2"
+								]
+							]
+						},
+						"Add every Secondary's result to the Primary's total, then resolve the task once against its DC. The Primary's own d20 still decides a critical result: a 20 is a critical success and a 1 a critical failure. The task has a single outcome, so its Risk change, tracking result, foraged food or lit fire happens once, not once per character. Effects that always apply to each character taking part, such as the noise of entertaining, still apply to everyone. A task with only one character, or one that needs no check, works as before.",
+						"For example, Kaelen leads the navigation (DC 12) and rolls a 10. Gorrik, proficient in Survival, helps and rolls a 9 against DC 7, adding +4; Mirela helps with no proficiency and rolls a 1, subtracting 6. Kaelen's total is 10 + 4 − 6 = 8, so the party fails to navigate."
+					]
+				},
+				{
+					"type": "entries",
+					"name": "Campfire",
+					"entries": [
+						"Building the night's campfire is a Camp action like any other: one character builds it as the Primary, and others can help as Secondaries with any skill the task allows ({@skill Survival} or {@skill Nature}). The same applies to a campfire built at a rest stop."
+					]
+				},
+				{
+					"type": "entries",
+					"name": "Stealth",
+					"entries": [
+						"When the whole party tries to move unseen, it still makes a regular group {@skill Stealth} check: everyone rolls, and the party succeeds if at least half of them succeed. Hiding the party's tracks or hiding the camp are separate tasks, and they use Primary and Secondary characters even when the skill rolled is {@skill Stealth}."
+					]
+				},
+				{
+					"type": "entries",
+					"name": "Standing Guard",
+					"entries": [
+						"Guards don't use Secondaries. The night is split into watches, one for each guard. A guard alone on a watch makes a Wisdom ({@skill Perception}) check as usual.",
+						"Two or more characters can share the same watch, which doesn't add any more watches to the night. Each of them makes a Wisdom ({@skill Perception}) check against the same DC, and the watch has a single result:",
+						{
+							"type": "list",
+							"items": [
+								"If every guard succeeds, the watch is a critical success.",
+								"If every guard fails, the watch is a critical failure.",
+								"Otherwise, the watch succeeds if at least half the guards succeed, and fails if fewer do."
+							]
+						},
+						"Each watch is resolved separately. Standing guard still follows its usual action cost, and a watch's result decides whether the guards spot trouble during their watch, as usual."
+					]
+				}
+			]
+		},
+		{
 			"name": "The Dreamtime",
 			"source": "TGTT",
 			"page": 0,

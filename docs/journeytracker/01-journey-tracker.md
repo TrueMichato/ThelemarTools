@@ -80,9 +80,11 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
     stealth: {on, rolls: {[pid]: total}},
     risk: null | {d12, rm, total, range, by},
     encounterResolved,
+    assist: boolean, assistDc: {[actId]: dc},                   // Primary & helpers (false = a pre-helpers step with rolls: old group checks)
     kind?: "rest", dropped?: true, plannedWeather?, cookNoFire?,
   }],
-  camp: {status, campfire, site, cond?, waterDrank: null | boolean, slots, extra, guards: [pid], guardRolls, fire: {by, roll, none},
+  camp: {status, campfire, site, cond?, waterDrank: null | boolean, slots, extra, guards: [pid], watchMates: {[leaderPid]: [pid]}, guardRolls,
+         fire: {by, roll, none}, assist, assistDc,
          cookNoFire: {on, reason}, nightAt, risk, encounterResolved},
   rmManual: [{id, at: "seg:<i>"|"camp", value, label, kind: "manual"|"reset"}],
   supplies: {autoDeplete: true, items: [
@@ -101,7 +103,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 
 Both extra-action fields are optional: a journey saved before they existed loads with none (`normaliseState()` fills `extraActions: {}` and drops bad `extra` values), so `STATE_VERSION` stays 1.
 
-A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice}`. A roll is either automatic (d20, or 2d20 keep high/low for advantage/disadvantage, plus the bonus) or a typed total, with an optional natural 20 / natural 1 flag.
+A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain: "common", customName, dice, lead?}`. `lead: true` marks the job's Primary (otherwise the first hero placed leads); every other hero on the same job is a helper. Fire helpers are camp slots with `activity: "campfire"`. `guards` lists one leader per watch; heroes sharing a watch sit in `watchMates[leader]`, and every guard's roll is in `guardRolls`. All of `assist`, `assistDc`, `lead` and `watchMates` are optional on load: `normaliseState()` sets `assist` to `false` on any step that already has rolled jobs (so old results aren't re-scored) and `true` otherwise. A roll is either automatic (d20, or 2d20 keep high/low for advantage/disadvantage, plus the bonus) or a typed total, with an optional natural 20 / natural 1 flag.
 
 ## The Day Flow
 
@@ -115,15 +117,15 @@ A **slot** is one hero's job: `{activity, skill, mode, d20, total, nat, terrain:
    - **Risk roll** — `d12 + Risk`, classified by the area's ranges.
    - **Move on** — freezes the segment's pace and weather (`cond`), adds any forage, and opens the next step.
 3. **Rest stops** (optional, added at Dawn or with "+ rest" on the rail) — inserted before any upcoming travel segment. Heroes take camp jobs (plus Campfire and Guard as ordinary jobs, one job each). There is **no Risk roll**; their Risk changes carry into the next segment's roll. A lit fire is +1; a lookout who crit-fails adds no Risk. **Every 3 rest stops cost one travel segment** — the last upcoming one is marked `dropped`. Distance: 8 travel hours over 3 segments at 2 / 3 / 4 mph (slow / normal / fast); each rest stop costs a third of a segment.
-4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
-5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
+4. **Camp** — pick the fire-builder (or "No campfire"), camp jobs, and guards on the night bar. Other heroes can help build the fire (it resolves once all of them have rolled). Order: fire roll → camp job rolls → record water consumption if the day included Extreme Heat → **Night Risk roll** → the night.
+5. **The night** — 10 pm to 6 am split evenly between the guards in watch order. If the Night Risk roll isn't Quiet, a **shift die** `1d(number of guards)` picks the watch the event falls on. Each guard rolls Perception in turn ("Next watch →"). Several heroes can share a watch: they all roll, and the watch gets one group result (all pass = critical success, all fail = critical failure, at least half = success, fewer = fail) without adding a time slot. Their result decides **surprise only, never Risk**: critical success = advantage on initiative · success = not surprised · fail = surprised · critical failure = the guard fell asleep, enemies get a free round. No guards = surprised. Rain, heavy rain, acid rain, storm and fog give guards disadvantage; a critical camp Scout gives advantage.
 6. **Day's end** — summary of the day, encounters still flagged, **who did what** (every hero's jobs per step, with results), supply use, tomorrow's weather (rerollable) and a note. **Start Day N+1** writes a timeline entry and opens the next Dawn.
 
 ## Risk
 
 Risk is never a free-floating counter: it is always the **sum of visible, labelled ledger entries** for the day so far (`rmNow()`, `rmThrough(i)`):
 
-- activity results (group checks collapse to one outcome — see [02](./02-journey-activities.md#group-checks)), and `rmAlways` per participant (Entertain, camp Forage);
+- activity results (a Primary and their helpers resolve to one outcome, once every assigned roll is in — see [02](./02-journey-activities.md#primary-and-helpers); old steps keep their group checks), and `rmAlways` per participant (Entertain, camp Forage);
 - party stealth's group result;
 - the campfire (lit fire +1; a plain failure still counts as lit; a critical failure is +2 smoke and no fire) and a lit rest-stop fire (+1);
 - automatic travel, fire-failure and hydration entries for the active weather rules;

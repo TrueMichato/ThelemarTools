@@ -36,7 +36,7 @@ What success *means* (all text-only — the DM applies it):
 
 ## Camp Activities
 
-At **Camp**, Campfire and Guard are not jobs — they are part of camp setup (pick a fire-builder or "No campfire"; put guards on the night bar). Every other camp job is a token job. Building the fire uses the builder's camp action — give them an extra camp action and they also take a camp job. Guarding costs no action.
+At **Camp**, Campfire and Guard are not jobs — they are part of camp setup (pick a fire-builder or "No campfire"; put guards on the night bar). Every other camp job is a token job. Building the fire uses the builder's camp action — give them an extra camp action and they also take a camp job. Other heroes can **help build the fire** (Primary and helpers, [below](#primary-and-helpers)); helping uses their camp action. Guarding costs no action.
 
 | Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |
 |---|---|---|---|---|---|---|---|
@@ -66,18 +66,40 @@ Guards roll Perception (area DC + weather) one watch at a time, after the Night 
 
 The rules data still lists `rmOnCritFail: 2` for Guard; the engine deliberately ignores it.
 
+**Shared watches.** Guards never take helpers. Two or more heroes can share one watch ("+ Share this watch…" on the night bar) — the night keeps one watch per *leader*, so sharing adds no time slot and doesn't change the shift die. Everyone on the watch rolls Perception against the same DC, and the watch gets **one** result once all have rolled: all pass = critical success, all fail = critical failure, otherwise at least half pass (`passes ≥ ceil(n/2)`) = success, fewer = fail. That result is what the night event reads. Separate watches stay independent, and a lone guard rolls exactly as before. Taking a watch's leader off promotes the next guard on that watch.
+
 ## Rest Stop Activities
 
 A rest stop offers every camp job **plus** Campfire and Guard (as a "lookout") as ordinary token jobs. There is no Risk roll at a rest stop: its Risk changes carry into the next segment's roll.
 
-- A lit rest-stop fire adds **+1** ("A fire is lit"); its roll results count like any other job (crit fail +2).
-- The lookout's critical failure adds **no** Risk ("dozes off; anything that comes gets a free round").
+- A lit rest-stop fire adds **+1** ("A fire is lit"); its roll results count like any other job (crit fail +2). Campfire takes helpers like any job.
+- The lookout's critical failure adds **no** Risk ("dozes off; anything that comes gets a free round"). The lookout keeps the old group check (there are no watches at a rest stop) and takes no helpers.
 - Forage at a rest stop is the camp version (+1 Risk each) and its rations are added when the rest stop finishes.
 - Cook needs the rest stop's fire, with the same "Cook without fire" override.
 
-## Group Checks
+## Primary and helpers
 
-When two or more heroes take the same job in the same step, they make a **group check** once everyone has rolled:
+Every rolled journey, camp and rest-stop job — including the camp Campfire, Hide Tracks and Hide Camp — is made by one **Primary** and any number of **helpers** (Secondaries). Party Stealth and Guard are the exceptions.
+
+- **Primary** — the first hero placed on the job, or whoever the DM marks with "Make primary" (`slot.lead`). The camp fire's Primary is its builder (`fire.by`). Rolls normally against the job's effective DC.
+- **Helpers** — every other hero on the job. Each uses one of their actions (a slot) and picks any skill the job allows, independently of the Primary. Their DC is the job's effective DC **− 5** (tracking: the Primary's terrain DC − 5), unless the DM types a **Helper DC** on the job (`seg.assistDc[actId]`; the camp fire uses `camp.assistDc.campfire`). Helpers use the job's advantage and weather bonus.
+- **Helper result** (`assistModifier`), by proficiency tier in the skill they rolled (`assistTier`: a manual hero's `skillTiers` first, else the roster's `skillProficiencies`; tools never count):
+
+| Tier | Meets / beats the helper DC | Natural 1 (even if the DC is met) |
+|---|---|---|
+| None | +2 | −6 |
+| Proficient | +4 | −4 |
+| Expertise | +6 | −2 |
+
+  Any other miss adds 0, and a helper's natural 20 adds nothing extra.
+- **One result** (`resolveAssistedCheck`) — the helpers' modifiers are added to the Primary's total and the job resolves once against its DC. The Primary's own natural 20 / natural 1 still makes it a critical success / failure. The job stays **pending** until every assigned hero has rolled (typed or auto); the board shows "Waiting for N rolls" and no Risk entry in the meantime.
+- **Applied once** — the Risk change, tracking degree, forage rations (for the Primary only) and the fire's result come from the single resolved job. Scout's critical success is still −1 per hero on the job, and `rmAlways` (Entertain, camp Forage) still counts per hero.
+- A job with one hero, or with no roll (Cook, Custom), works as before.
+- **Old saves** — a step that already had rolled jobs when it was loaded keeps the old group checks (`seg.assist === false`) so its results don't change; untouched steps switch to Primary and helpers (`seg.assist === true`).
+
+### Legacy group checks
+
+Steps from before Primary and helpers (and the rest-stop lookout) still use the group check when two or more heroes share a job:
 
 | Group result | Condition |
 |---|---|
@@ -92,7 +114,7 @@ When two or more heroes take the same job in the same step, they make a **group 
 
 ## Party Stealth
 
-On a travel segment at **slow pace**, the DM can switch on party stealth: every hero rolls Stealth against the area's **base DC** plus any universal weather DC adjustment. Rain and Acid Rain add +2 to the roll; Storm and Fog grant advantage. The group result, once everyone has rolled: all pass **−2**, at least half **−1**, under half **±0**, all fail **+2**.
+On a travel segment at **slow pace**, the DM can switch on party stealth: every hero rolls Stealth against the area's **base DC** plus any universal weather DC adjustment. Rain and Acid Rain add +2 to the roll; Storm and Fog grant advantage. The group result, once everyone has rolled: all pass **−2**, at least half **−1**, under half **±0**, all fail **+2**. Party Stealth is unchanged by Primary and helpers; Hide Tracks / Hide Camp are separate jobs and do take helpers even when rolled with Stealth.
 
 ## Pace
 

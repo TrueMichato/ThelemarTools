@@ -179,6 +179,13 @@ describe("mapManual", () => {
 		expect(p).toMatchObject({id: "m1", name: "Osric Hale", short: "Osric", initials: "OH", journeyActions: 2, classes: [{name: "", level: 9}], profBonus: 4, passivePerception: 17});
 		expect(p.overrides.skillBonuses).toEqual({perception: 7});
 	});
+
+	test("a proficiency tier for helping is kept apart from the typed bonus", () => {
+		const p = mapManual({id: "m1", name: "Osric Hale", level: 9, skillBonuses: {perception: 7}, skillTiers: {perception: 2, survival: 5, nonsense: 1}});
+		expect(p.skillTiers).toEqual({perception: 2, survival: 2});
+		expect(p.overrides.skillBonuses).toEqual({perception: 7});
+		expect(p).not.toHaveProperty("skillProficiencies");
+	});
 });
 
 describe("distinctShorts", () => {
