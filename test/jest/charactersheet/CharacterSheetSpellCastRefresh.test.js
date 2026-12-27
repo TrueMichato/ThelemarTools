@@ -31,6 +31,83 @@ function playCaster (name = "Shield", classData = {name: "Wizard", source: "XPHB
 
 afterEach(() => jest.restoreAllMocks());
 
+function cleric () {
+	const {state, page} = playCaster("Guiding Bolt", {name: "Cleric", source: "XPHB", level: 1, spellcastingAbility: "wis"});
+	const spell = state.getSpells()[0];
+	const hook = jest.fn();
+	state.registerCommittedSpellCastHook("Cleric|XPHB", hook);
+	state.setConcentration({name: "Detect Magic", source: "XPHB", level: 1});
+	page.rollD20 = () => ({roll: 12});
+	page._rollHistory = {addRoll: jest.fn()};
+	page._currentCharacterId = state.getId();
+	page._characterLoadGeneration = 3;
+	page._saveCurrentCharacter = jest.fn().mockResolvedValue(true);
+	const toast = jest.spyOn(JqueryUtil, "doToast");
+	return {
+		spell, state, page, hook, toast,
+		cast: () => page._spells._castSpell(spell.id, {withMetamagic: false, decision: {autoSlot: true, skipComponentPrompt: true}}),
+	};
+}
+
+describe("ordinary cast payment", () => {
+	it("commits once while pending, keeps the actual cost on the result and permits the next cast", async () => {
+		const {state, cast, page, hook, toast, spell} = cleric();
+		expect(page._spells._renderSpellItem({...spell, school: null}).outerHTML).toContain("Cast · L1 slot");
+		await Promise.all([cast(), cast()]);
+		expect(state.getSpellSlotsCurrent(1)).toBe(1);
+		expect(hook).toHaveBeenCalledTimes(1);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledWith({isReturnStatus: true, expectedCharacterId: state.getId(), expectedLoadGeneration: 3});
+		const note = "Level 1 slots 2 → 1 · Detect Magic continues · Saved";
+		expect(toast.mock.calls.find(([it]) => it.content?._html?.includes("Cast Guiding Bolt"))?.[0].content.innerHTML).toContain(note);
+		const roll = page._rollHistory.addRoll.mock.calls[0][0];
+		expect(roll).toMatchObject({title: "Spell Attack: Guiding Bolt", resultNote: note});
+		await cast();
+		expect(state.getSpellSlotsCurrent(1)).toBe(0);
+		expect(hook).toHaveBeenCalledTimes(2);
+		expect(roll.resultNote).toBe(note);
+	});
+
+	it.each(["drained", "adjusted", "load", "source"])("rejects a stale choice (%s) before spending an action or publishing", async change => {
+		const {state, cast, page, hook, toast} = cleric();
+		state.startCombat();
+		const before = structuredClone(state._data.actionEconomyUsage);
+		const pending = cast();
+		if (change === "load") page._characterLoadGeneration++;
+		else if (change === "source") state._data.spellcasting.spellsKnown[0].source = "PHB";
+		else state.setSpellSlotCurrent(1, change === "drained" ? 0 : 1);
+		await pending;
+		expect(state.getSpellSlotsCurrent(1)).toBe(change === "drained" ? 0 : change === "adjusted" ? 1 : 2);
+		expect(state._data.actionEconomyUsage).toEqual(before);
+		expect(state.getConcentration().name).toBe("Detect Magic");
+		expect(hook).not.toHaveBeenCalled();
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/changed/i)}));
+	});
+
+	it("does not overwrite a later slot edit or show an uncommitted result", async () => {
+		const {state, cast, page, hook, toast} = cleric();
+		page.pAnimateD20 = async () => state.setSpellSlotCurrent(1, 0);
+		await cast();
+		expect(state.getSpellSlotsCurrent(1)).toBe(0);
+		expect(hook).not.toHaveBeenCalled();
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+		expect(toast.mock.calls.some(([it]) => it.content?._html?.includes("Cast Guiding Bolt"))).toBe(false);
+	});
+
+	it("saves the cast even when the committed hook fails", async () => {
+		const {state, cast, page, hook} = cleric();
+		hook.mockRejectedValueOnce(new Error("unavailable rider"));
+		expect(await cast()).toMatchObject({committed: true, followUpFailed: true});
+		expect(hook).toHaveBeenCalledTimes(1);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+		expect(state.getSpellSlotsCurrent(1)).toBe(1);
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Saved.*follow-up failed/i);
+	});
+});
+
 describe("successful spell cast refresh", () => {
 	it("keeps the equipped shield and the spell distinct through a real cast, expiry and detached imports", async () => {
 		const {state, cast} = playCaster();

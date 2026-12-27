@@ -642,7 +642,7 @@ class CharacterSheetSpells {
 			const btn = e.target.closest(".charsheet__spell-cast");
 			if (!btn) return;
 			const spellId = btn.closest(".charsheet__spell-item").dataset.spellId;
-			this._castSpell(spellId, {withMetamagic: false, decision: {autoSlot: true, castAsRitual: false, skipComponentPrompt: true}});
+			this._castSpell(spellId, {withMetamagic: false, decision: {autoSlot: true, castAsRitual: false, skipComponentPrompt: true, expectedPayment: btn.dataset.payment}});
 		});
 
 		document.addEventListener("click", (/** @type {*} */ e) => {
@@ -3070,12 +3070,143 @@ class CharacterSheetSpells {
 	}
 
 	async _castSpell (spellId, {withMetamagic, decision = null} = {}) {
-		const spell = this._state.getSpells().find(row => row.id === spellId);
-		if (CharacterSheetSimulacrumCast.isSpell(spell)) {
-			return CharacterSheetSimulacrumCast.run(this, spell,
-				creation => this._pCastSpell(spellId, {withMetamagic, decision, creation}));
+		return this._pRunCast(`spell:${spellId}`, () => {
+			const spell = this._state.getSpells().find(row => row.id === spellId);
+			if (CharacterSheetSimulacrumCast.isSpell(spell)) {
+				return CharacterSheetSimulacrumCast.run(this, spell,
+					creation => this._pCastSpell(spellId, {withMetamagic, decision, creation}));
+			}
+			return this._pCastSpell(spellId, {withMetamagic, decision});
+		}, {ok: false, committed: false});
+	}
+
+	async _pRunCast (key, operation, failure) {
+		this._pendingCasts ||= new Map();
+		const pending = this._pendingCasts.get(key);
+		if (pending && this._isCastActorCurrent(pending)) return failure;
+		const owner = this._createMaterialContext();
+		this._pendingCasts.set(key, owner);
+		try {
+			return await this._pRunWithMaterialErrors(operation, failure);
+		} finally {
+			if (this._pendingCasts.get(key) === owner) this._pendingCasts.delete(key);
 		}
-		return this._pRunWithMaterialErrors(() => this._pCastSpell(spellId, {withMetamagic, decision}), {ok: false, committed: false});
+	}
+
+	_getCastOptions (spell, {includeResources = true} = {}) {
+		const options = [];
+		const mastery = this._state.getSpellMasteryCastInfo?.(spell);
+		const signature = this._state.getSignatureSpellCastInfo?.(spell);
+		if (mastery) options.push({
+			isWizardCapstone: true, capstoneType: "mastery", level: mastery.castLevel, isPact: false,
+			label: `Free (Spell Mastery) — cast at level ${mastery.castLevel}`,
+		});
+		if (signature?.available) options.push({
+			isWizardCapstone: true, capstoneType: "signature", level: 3, isPact: false, current: signature.usesCurrent,
+			label: `Signature (${signature.usesCurrent}/${signature.usesMax}) — cast at level 3, no slot`,
+		});
+		if (includeResources) {
+			for (const r of this._state.getNoSlotCastResourcesForSpell?.(spell) || []) options.push({
+				isNoSlotResource: true, resourceId: r.resourceId, resourceName: r.name, current: r.current, max: r.max,
+				level: r.castLevel, isPact: false, label: `${r.name} — cast at level ${r.castLevel}, no slot (${r.current}/${r.max})`,
+			});
+		}
+		const pact = this._state.getPactSlots?.();
+		if (pact?.current > 0 && spell.level <= pact.level) options.push({
+			level: pact.level, isPact: true, current: pact.current, max: pact.max,
+			label: `Level ${pact.level} (Pact slot, ${pact.current} remaining)`,
+		});
+		for (let level = spell.level; level <= 9; ++level) {
+			const current = this._state.getSpellSlotsCurrent?.(level);
+			if (!(current > 0)) continue;
+			options.push({
+				level, isPact: false, current, max: this._state.getSpellSlotsMax?.(level),
+				label: `Level ${level} (${current} remaining)${level > spell.level ? " — upcast" : ""}`,
+			});
+		}
+		return options;
+	}
+
+	_getQuickCastOption (spell, options) {
+		return options.find(option => option.level === spell.level) || options[0];
+	}
+
+	_getCastPaymentKey (option) {
+		return option ? `${option.capstoneType || option.resourceId || (option.isPact ? "pact" : "slot")}:${option.level}` : "";
+	}
+
+	_assertCastChoice (context) {
+		this._assertMaterialContext(context);
+		const {spell, slot} = context;
+		const live = this._state.getSpells().find(row => row.id === spell.id);
+		if (!live || ["source", "name", "level", "sourceClass", "sourceClassSource", "prepared"].some(key => live[key] !== spell[key])) {
+			throw new SpellMaterialUnavailableError("The spell changed. Choose the spell again.");
+		}
+		const active = this._state.getConcentrations?.() || [];
+		if (active.length !== context.concentration.length || active.some((row, i) => row !== context.concentration[i])) {
+			throw new SpellMaterialUnavailableError("Concentration changed. Check the active effect and choose again.");
+		}
+		if (!slot || slot.isPact || slot.isWizardCapstone || slot.isNoSlotResource) return;
+		const current = this._state.getSpellSlotsCurrent(slot.level);
+		if (current !== slot.current || this._state.getSpellSlotsMax(slot.level) !== slot.max
+			|| (slot.mutationRevision != null && this._state._ordinarySpellSlotMutationRevisions?.[slot.level] !== slot.mutationRevision)) {
+			throw new SpellMaterialUnavailableError(`Level ${slot.level} slots changed (${current} remaining). Choose again.`);
+		}
+	}
+
+	async _pFinishCast ({context, spell, castResult, payment, followUp, refresh}) {
+		const concentration = this._state.getConcentrations?.() || [];
+		for (const entry of concentration) {
+			payment.push(context.concentration?.includes(entry)
+				? `${entry.name} continues`
+				: `Concentrating on ${entry.name}`);
+		}
+		let receipt;
+		let failed = false;
+		try {
+			receipt = await followUp();
+			failed = !!receipt?.followUpFailed;
+		} catch (error) {
+			failed = true;
+			// eslint-disable-next-line no-console
+			console.error("[CharSheet] Committed spell follow-up failed", error);
+		}
+		if (!this._isCastActorCurrent(context)) {
+			JqueryUtil.doToast({type: "warning", content: `${CharacterSheetClassUtils.escapeHtml(spell.name)} was cast, but the character changed. Check the original sheet before casting again.`});
+			return receipt;
+		}
+		try {
+			refresh();
+		} catch (error) {
+			failed = true;
+			// eslint-disable-next-line no-console
+			console.error("[CharSheet] Could not refresh the committed spell", error);
+		}
+		let saved;
+		try {
+			saved = this._page._saveCurrentCharacter && context.characterId
+				? await this._page._saveCurrentCharacter({isReturnStatus: true, expectedCharacterId: context.characterId, expectedLoadGeneration: context.generation})
+				: await this._page.saveCharacter?.();
+		} catch (error) {
+			saved = false;
+			// eslint-disable-next-line no-console
+			console.error("[CharSheet] Could not save the committed spell", error);
+		}
+		if (!this._isCastActorCurrent(context)) {
+			JqueryUtil.doToast({type: "warning", content: `${CharacterSheetClassUtils.escapeHtml(spell.name)} was cast. Check the original sheet's saved balance before casting again.`});
+			return receipt;
+		}
+		// A detached actor's save stub only stages changes for its owner transaction.
+		if (!this._page.getActorCastContext) {
+			if (saved === true) payment.push("Saved");
+			else if (saved === false) payment.push("Not saved. Retry saving or export a backup. Do not cast again.");
+			else payment.push("Save not confirmed");
+		}
+		if (failed) payment.push("Cast completed; follow-up failed");
+		const note = payment.join(" · ");
+		if (castResult?.showFeedback) castResult.showFeedback(note, failed || saved === false);
+		else if (failed || saved === false) JqueryUtil.doToast({type: "warning", content: CharacterSheetClassUtils.escapeHtml(`${spell.name} · ${note}`)});
+		return receipt;
 	}
 
 	async _pCastSpell (spellId, {withMetamagic, decision = null, creation = null} = {}) {
@@ -3093,6 +3224,13 @@ class CharacterSheetSpells {
 		const spells = this._state.getSpells();
 		const spell = spells.find(s => s.id === spellId);
 		if (!spell) return;
+		materialContext.spell = spell;
+		const castOptions = spell.level > 0 ? this._getCastOptions(spell) : [];
+		const quickOption = this._getQuickCastOption(spell, castOptions);
+		if (decision?.expectedPayment && decision.expectedPayment !== this._getCastPaymentKey(quickOption)) {
+			this._renderSpellList();
+			throw new SpellMaterialUnavailableError(`The cast cost changed: ${quickOption?.label || "no slot available"}. Choose again.`);
+		}
 
 		// Get full spell data for component/constraint checks
 		const spellData = this._allSpells.find(s => s.name === spell.name && s.source === spell.source);
@@ -3115,6 +3253,7 @@ class CharacterSheetSpells {
 				textNo: "Cancel",
 			}));
 			if (!confirmed) return;
+			this._assertCastChoice(materialContext);
 			shouldBreakExistingConcentration = true;
 		}
 
@@ -3347,58 +3486,6 @@ class CharacterSheetSpells {
 			// Otherwise fall through to normal slot-consuming cast
 		}
 
-		// Check pact slots first (they recharge on short rest, so use them preferentially)
-		const pactSlots = this._state.getPactSlots();
-		const hasPactSlot = pactSlots && pactSlots.current > 0 && spell.level <= pactSlots.level;
-
-		// Collect all available slot levels for upcasting
-		const availableSlotLevels = [];
-		if (hasPactSlot) {
-			availableSlotLevels.push({level: pactSlots.level, isPact: true, label: `Level ${pactSlots.level} (Pact slot, ${pactSlots.current} remaining)`});
-		}
-		for (let lvl = spell.level; lvl <= 9; lvl++) {
-			const current = this._state.getSpellSlotsCurrent(lvl);
-			if (current > 0) {
-				// Don't duplicate pact slot level if already listed
-				const upcastLabel = lvl > spell.level ? " — upcast" : "";
-				availableSlotLevels.push({level: lvl, isPact: false, label: `Level ${lvl} (${current} remaining)${upcastLabel}`});
-			}
-		}
-
-		// No-slot cast resources (e.g. Star Map → Guiding Bolt). These let the
-		// player spend a feature resource instead of a spell slot. They are
-		// first-class cast options unified with the slot options below.
-		const noSlotOptions = (this._state.getNoSlotCastResourcesForSpell?.(spell) || []).map(r => ({
-			isNoSlotResource: true,
-			resourceId: r.resourceId,
-			resourceName: r.name,
-			level: r.castLevel,
-			isPact: false,
-			label: `${r.name} — cast at level ${r.castLevel}, no slot (${r.current}/${r.max})`,
-		}));
-
-		const masteryInfo = this._state.getSpellMasteryCastInfo?.(spell);
-		const signatureInfo = this._state.getSignatureSpellCastInfo?.(spell);
-		const wizardCapstoneOptions = [
-			...(masteryInfo ? [{
-				isWizardCapstone: true,
-				capstoneType: "mastery",
-				level: masteryInfo.castLevel,
-				isPact: false,
-				label: `Free (Spell Mastery) — cast at level ${masteryInfo.castLevel}`,
-			}] : []),
-			...(signatureInfo?.available ? [{
-				isWizardCapstone: true,
-				capstoneType: "signature",
-				level: 3,
-				isPact: false,
-				label: `Signature (${signatureInfo.usesCurrent}/${signatureInfo.usesMax}) — cast at level 3, no slot`,
-			}] : []),
-		];
-
-		// Unified cast options: class-feature casts, other no-slot resources, then slots.
-		const castOptions = [...wizardCapstoneOptions, ...noSlotOptions, ...availableSlotLevels];
-
 		if (castOptions.length === 0) {
 			JqueryUtil.doToast({type: "warning", content: "No spell slots available!"});
 			return;
@@ -3419,7 +3506,7 @@ class CharacterSheetSpells {
 			// context-menu "⚡ Cast" entry): pick a slot WITHOUT prompting — prefer a
 			// base-level slot/pact, else the first available option. The "Choose Slot Level"
 			// modal below also accepts Play Mode's explicit slot/resource-selection intent.
-			selectedSlot = castOptions.find(s => s.level === spell.level) || castOptions[0];
+			selectedSlot = quickOption;
 		} else if (castOptions.length === 1) {
 			selectedSlot = castOptions[0];
 		} else {
@@ -3435,14 +3522,19 @@ class CharacterSheetSpells {
 			if (!selectedSlot) return;
 		}
 
+		materialContext.slot = selectedSlot;
+		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: selectedSlot.level, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision});
 		creation?.assertCurrent();
 		if (activeMetamagicChoice?.cancelled) return;
+		this._assertCastChoice(materialContext);
 		if (!await this._pHandleCastingConstraints(spell, spellData, activeMetamagicChoice?.metamagic || null, {enforceMaterial: true, materialContext})) return;
+		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		// Variant spell component selection
 		const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision});
+		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		if (variantComponentChoice?.cancelled) return;
 
@@ -3464,10 +3556,12 @@ class CharacterSheetSpells {
 			return;
 		}
 		const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
+		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		if (focusSelection.cancelled) return;
 		if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
 		if (!creation && !await this._pPrepareCastMaterials({spell, spellData, materialContext, variantUsed: !!variantComponentChoice?.variantComponent})) return;
+		this._assertCastChoice(materialContext);
 		const isGamblerSpell = this._state.isTgttGamblerSpell?.(spell) === true;
 		creation?.assertCurrent();
 		if (creation && isGamblerSpell && this._state.getFeatureCalculations?.().hasGamblerSpellcasting) {
@@ -3516,6 +3610,7 @@ class CharacterSheetSpells {
 			creation.assertCurrent();
 			if (creationMaterial.cancelled) return;
 		}
+		this._assertCastChoice(materialContext);
 		creation?.beginMutation();
 		const economyTransaction = this._commitSpellCastingEconomy({spellData, castMeta});
 		if (!economyTransaction.ok) {
@@ -3596,6 +3691,15 @@ class CharacterSheetSpells {
 					current - 1,
 					{isExpenditure: true},
 				);
+				if (this._state.restoreOrdinarySpellSlotExpenditure && !ordinarySlotExpenditure) {
+					this._rollbackSpellCastingEconomy(economyTransaction);
+					this._refundMetamagicCost(activeMetamagicChoice?.metamagic);
+					throw new SpellMaterialUnavailableError("The selected slot could not be spent. Check the slot count and choose again.");
+				}
+				if (ordinarySlotExpenditure) materialContext.slot = {
+					...selectedSlot, current: ordinarySlotExpenditure.currentAfter, max: ordinarySlotExpenditure.maxAtExpenditure,
+					mutationRevision: ordinarySlotExpenditure.mutationRevision,
+				};
 			}
 		}
 
@@ -3620,7 +3724,9 @@ class CharacterSheetSpells {
 				} else {
 					const restoreExpenditure = state.restoreOrdinarySpellSlotExpenditure;
 					if (typeof restoreExpenditure === "function") {
-						restoreExpenditure.call(state, ordinarySlotExpenditure);
+						if (!restoreExpenditure.call(state, ordinarySlotExpenditure)) {
+							JqueryUtil.doToast({type: "warning", content: `Level ${selectedSlot.level} slots changed during the cast. Check the original sheet and adjust the slot manually if needed.`});
+						}
 					} else {
 						const current = state.getSpellSlotsCurrent(selectedSlot.level);
 						state.setSpellSlots(selectedSlot.level, state.getSpellSlotsMax(selectedSlot.level), current + 1);
@@ -3642,12 +3748,15 @@ class CharacterSheetSpells {
 					false,
 					{
 						...castMeta,
+						deferCastFeedback: !!ordinarySlotExpenditure,
+						assertCurrent: () => this._assertCastChoice(materialContext),
 						...(effectiveSlotLevel !== selectedSlot.level
 							? {daemonologistActualSlotLevel: selectedSlot.level, daemonologistImprovedSpell: true}
 							: {}),
 					},
 				);
 			if (!creation && !castResult?.cancelled && gamblerCastResolution?.slotTransaction !== "preserve") {
+				this._assertCastChoice(materialContext);
 				await this._pConsumeMaterialComponent({spell, spellData, decision, materialContext, variantUsed: !!variantComponentChoice?.variantComponent});
 			}
 		} catch (error) {
@@ -3783,45 +3892,47 @@ class CharacterSheetSpells {
 			this._state.setConcentration?.({name: spell.name, level: selectedSlot.level, source: spell.source || spellData.source, appliedMetamagic: castMeta?.appliedMetamagic || null});
 			this._updateConcentrationUI();
 		}
-		this._materializeSummonedSpellWeapon(spellData, selectedSlot.level);
-
-		// Shadow Knight: states that explicitly end on a spell cast (e.g.
-		// Shadow Sneak invisibility) tear down first, then Devotion-style
-		// on-cast triggers fire against the committed cast.
-		this._state.consumeStatesEndingOnSpellCast?.();
-		const triggeredFeatures = this._state.applyCommittedSpellCastTriggers?.(spell) || [];
-		const receipt = gamblerCastResolution && gamblerCastResolution.status !== "committed"
-			? null
-			: await this._pPublishCommittedSpellCast({
-				spell,
-				spellData,
-				focusInventoryRow: focusSelection.focusInventoryRow,
-				focusRequirement: focusSelection.requirement,
-				damageEvidence: castResult?.damageEvidence,
-				cast: {
-					type: selectedSlot.isNoSlotResource
-						? "noSlotResource"
-						: (selectedSlot.isWizardCapstone ? "classFeature" : "slot"),
-					slotLevel: selectedSlot.level,
-					isPactSlot: !!selectedSlot.isPact,
-					resourceId: selectedSlot.isNoSlotResource ? selectedSlot.resourceId : null,
-					focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-					rolls: castResult?.rolls || [],
-				},
-			});
-		await this._pApplyCommittedEfaArcaneFirearmDamage({receipt, spell, castResult});
-
-		this.renderSlots();
-		this._page._renderQuickSpells(); // Update overview spell slots
-		if (selectedSlot.isNoSlotResource) this._page._renderResources?.(); // Refresh resource tracker (e.g. Star Map)
-		if (triggeredFeatures.length) {
-			this._page._updateAllCalculations?.();
-			this._page._renderActiveStates?.();
-		}
-		if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
-		this._refreshCommittedCast();
-		this._page.saveCharacter();
-		return receipt;
+		const payment = ordinarySlotExpenditure
+			? [`Level ${ordinarySlotExpenditure.level} slots ${ordinarySlotExpenditure.currentBefore} → ${ordinarySlotExpenditure.currentAfter}`]
+			: [];
+		let triggeredFeatures;
+		return this._pFinishCast({
+			context: materialContext, spell, castResult, payment,
+			followUp: async () => {
+				this._materializeSummonedSpellWeapon(spellData, selectedSlot.level);
+				this._state.consumeStatesEndingOnSpellCast?.();
+				triggeredFeatures = this._state.applyCommittedSpellCastTriggers?.(spell);
+				if (gamblerCastResolution && gamblerCastResolution.status !== "committed") return null;
+				const receipt = await this._pPublishCommittedSpellCast({
+					spell,
+					spellData,
+					focusInventoryRow: focusSelection.focusInventoryRow,
+					focusRequirement: focusSelection.requirement,
+					damageEvidence: castResult?.damageEvidence,
+					cast: {
+						type: selectedSlot.isNoSlotResource ? "noSlotResource" : selectedSlot.isWizardCapstone ? "classFeature" : "slot",
+						slotLevel: selectedSlot.level,
+						isPactSlot: !!selectedSlot.isPact,
+						resourceId: selectedSlot.isNoSlotResource ? selectedSlot.resourceId : null,
+						focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
+						rolls: castResult?.rolls || [],
+					},
+				});
+				if (this._isCastActorCurrent(materialContext)) await this._pApplyCommittedEfaArcaneFirearmDamage({receipt, spell, castResult});
+				return receipt;
+			},
+			refresh: () => {
+				this.renderSlots();
+				this._page._renderQuickSpells();
+				if (selectedSlot.isNoSlotResource) this._page._renderResources?.();
+				if (triggeredFeatures?.length) {
+					this._page._updateAllCalculations?.();
+					this._page._renderActiveStates?.();
+				}
+				if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
+				this._refreshCommittedCast();
+			},
+		});
 	}
 
 	/**
@@ -4285,7 +4396,18 @@ class CharacterSheetSpells {
 	}
 
 	_createMaterialContext () {
-		return {state: this._state, data: this._state._data, generation: this._page?._characterLoadGeneration, characterId: this._page?._currentCharacterId, overridden: new Set()};
+		return {
+			state: this._state, data: this._state._data, stateId: this._state.getId?.(),
+			generation: this._page?._characterLoadGeneration, characterId: this._page?._currentCharacterId,
+			concentration: [...(this._state.getConcentrations?.() || [])], overridden: new Set(),
+		};
+	}
+
+	_isCastActorCurrent (context) {
+		return this._state === context.state && this._state._data === context.data
+			&& this._state.getId?.() === context.stateId
+			&& this._page?._characterLoadGeneration === context.generation && this._page?._currentCharacterId === context.characterId
+			&& (!this._page?.getState || this._page.getState() === context.state);
 	}
 
 	_captureCastRefundState (context) {
@@ -4306,9 +4428,8 @@ class CharacterSheetSpells {
 
 	_assertMaterialContext (context) {
 		if (!context?.state) return;
-		if (this._state !== context.state || this._state._data !== context.data
-			|| this._page?._characterLoadGeneration !== context.generation || this._page?._currentCharacterId !== context.characterId) {
-			throw new SpellMaterialUnavailableError("The character changed while choosing spell materials. Cast again on the intended character.");
+		if (!this._isCastActorCurrent(context)) {
+			throw new SpellMaterialUnavailableError("The character changed while casting. Check the original sheet before casting again.");
 		}
 	}
 
@@ -5732,11 +5853,12 @@ class CharacterSheetSpells {
 						textNo: "✋ Touch Directly",
 					}));
 
+					castMeta?.assertCurrent?.();
 					if (deliverViaFamiliar) {
 						deliveredViaFamiliar = true;
 						// Use familiar's reaction
 						this._state.updateCompanion?.(activeFamiliar.id, {usedReaction: true});
-						this._page._saveCurrentCharacter?.();
+						if (!castMeta?.deferCastFeedback) this._page._saveCurrentCharacter?.();
 						this._page._renderCompanions?.();
 					}
 				}
@@ -5797,6 +5919,7 @@ class CharacterSheetSpells {
 					attackTotal: initialRoll + totalAttackBonus,
 					castMeta: normalizedCastMeta,
 				});
+				castMeta?.assertCurrent?.();
 				if (seekingCastMeta !== normalizedCastMeta) {
 					normalizedCastMeta.attackMeta = seekingCastMeta.attackMeta;
 					metamagicNotes = this._getCastMetamagicNotes({spellData, castMeta: normalizedCastMeta});
@@ -5804,6 +5927,7 @@ class CharacterSheetSpells {
 				const finalResult = normalizedCastMeta.attackMeta?.rerollResult || rollResult;
 				const finalRoll = finalResult.roll;
 				await this._page.pAnimateD20?.(finalResult);
+				castMeta?.assertCurrent?.();
 				const criticalRange = suppressCastRiders ? 20 : this._state.getCriticalRange?.({kind: "spell"}) || 20;
 				if (!suppressCastRiders && finalRoll >= criticalRange) await this._pApplyTriggeredFeatCriticalHit({spell, spellData});
 				const aimedText = aimedBonus ? ` + ${aimedBonus.total} aimed` : "";
@@ -5858,6 +5982,7 @@ class CharacterSheetSpells {
 				_rollMeta.dc = {total: saveDC, breakdown: `8 + ${spellcastingMod} + ${profBonus}${exhaustionDcPenalty ? ` - ${exhaustionDcPenalty}` : ""}${dcOtherBonuses ? ` ${dcOtherBonuses > 0 ? "+" : "-"} ${Math.abs(dcOtherBonuses)} (bonuses)` : ""}${vcDcModVal ? ` + ${vcDcModVal} (component)` : ""} (${spellData.savingThrow.join("/")})`};
 			}
 
+			castMeta?.assertCurrent?.();
 			// Parse spell effects to determine what the spell does
 			const effects = CharacterSheetState.parseSpellEffects(spellData);
 			const targetInfo = {
@@ -5881,6 +6006,7 @@ class CharacterSheetSpells {
 					castingStats: {ability: castingAbility, abilityMod: spellcastingMod},
 					effectOwner: normalizedCastMeta.effectOwner || null,
 					targetState: managedTarget,
+					deferSave: castMeta?.deferCastFeedback,
 				});
 			} else if (isExternalActingHolder && ["offer", "auto"].includes(selfTargetMode)) {
 				externalResolution = {
@@ -5936,6 +6062,7 @@ class CharacterSheetSpells {
 						committedRolls,
 						castingStats: normalizedCastMeta.castingStats || null,
 						effectOwner: normalizedCastMeta.effectOwner || null,
+						deferSave: castMeta?.deferCastFeedback,
 					},
 				);
 			} else {
@@ -5943,6 +6070,7 @@ class CharacterSheetSpells {
 				const deferredFlatDamageRider = suppressCastRiders
 					? null
 					: await this._pSelectDeferredFlatDamageRiderForSpell({spell, spellData});
+				castMeta?.assertCurrent?.();
 				damageResult = this._rollSpellDamage(
 					spellData,
 					slotLevel,
@@ -6140,20 +6268,21 @@ class CharacterSheetSpells {
 			hasGamblerFolly = true;
 		}
 
-		// Log spell roll components to roll history
+		// Keep these rolls with their own result even if a hook opens another prompt.
+		const rolls = [];
 		if (this._page._rollHistory) {
-			if (_rollMeta.attack) this._page._rollHistory.addRoll({title: `Spell Attack: ${spell.name}`, total: _rollMeta.attack.total, breakdown: _rollMeta.attack.breakdown});
-			if (_rollMeta.dc) this._page._rollHistory.addRoll({title: `Spell Save DC: ${spell.name}`, total: _rollMeta.dc.total, breakdown: _rollMeta.dc.breakdown});
-			if (damageResult?.total != null) this._page._rollHistory.addRoll({title: `Spell Damage: ${spell.name}`, total: damageResult.total, breakdown: `${damageResult.dice} ${damageResult.damageType || ""}`});
+			if (_rollMeta.attack) rolls.push({title: `Spell Attack: ${spell.name}`, total: _rollMeta.attack.total, breakdown: _rollMeta.attack.breakdown});
+			if (_rollMeta.dc) rolls.push({title: `Spell Save DC: ${spell.name}`, total: _rollMeta.dc.total, breakdown: _rollMeta.dc.breakdown});
+			if (damageResult?.total != null) rolls.push({title: `Spell Damage: ${spell.name}`, total: damageResult.total, breakdown: `${damageResult.dice} ${damageResult.damageType || ""}`});
 			if (damageInfo && !damageResult && damageInfo.includes("Healing")) {
 				const healMatch = damageInfo.match(/<strong>(\d+)<\/strong>/);
-				if (healMatch) this._page._rollHistory.addRoll({title: `Spell Healing: ${spell.name}`, total: parseInt(healMatch[1]), breakdown: damageInfo.replace(/<[^>]*>/g, "").replace(/^\s*Healing:\s*/, "").trim()});
+				if (healMatch) rolls.push({title: `Spell Healing: ${spell.name}`, total: parseInt(healMatch[1]), breakdown: damageInfo.replace(/<[^>]*>/g, "").replace(/^\s*Healing:\s*/, "").trim()});
 			}
 			if (gamblerFollyResult) {
-				this._page._rollHistory.addRoll({title: `Gambler's Folly: ${spell.name}`, total: gamblerFollyResult.roll, breakdown: `d${gamblerFollyResult.die}: ${gamblerFollyResult.roll} \u2014 ${gamblerFollyResult.won ? "Won" : "Lost"}`});
+				rolls.push({title: `Gambler's Folly: ${spell.name}`, total: gamblerFollyResult.roll, breakdown: `d${gamblerFollyResult.die}: ${gamblerFollyResult.roll} \u2014 ${gamblerFollyResult.won ? "Won" : "Lost"}`});
 			}
 			if (feywildSurgeResult) {
-				this._page._rollHistory.addRoll({title: `Feywild Shard — Wild Magic Surge: ${spell.name}`, total: feywildSurgeResult.roll, breakdown: `d100: ${feywildSurgeResult.roll} \u2014 ${feywildSurgeResult.effect}`});
+				rolls.push({title: `Feywild Shard — Wild Magic Surge: ${spell.name}`, total: feywildSurgeResult.roll, breakdown: `d100: ${feywildSurgeResult.roll} \u2014 ${feywildSurgeResult.effect}`});
 			}
 		}
 
@@ -6213,11 +6342,20 @@ class CharacterSheetSpells {
 		// feedback container uses the neutral `info` type — green is reserved for
 		// available/complete only (Rationed-Semantic). The genuinely-complete
 		// "Applied to Self" sub-confirmation below stays green.
-		JqueryUtil.doToast(/** @type {*} */ ({
-			type: "info",
-			content: toastEl,
-			...(hasGamblerFolly || offerApplyToSelf ? {autoHideTime: 12000} : {}),
-		}));
+		const showFeedback = (note = "", warning = false) => {
+			if (note) {
+				toastEl.append(e_({outer: `<span><br><strong>${CharacterSheetClassUtils.escapeHtml(note)}</strong></span>`}));
+				if (!rolls.length) rolls.push({title: `Cast: ${spell.name}`, total: "", rollType: "OTHER"});
+				rolls[0].resultNote = note;
+			}
+			for (const roll of rolls) this._page._rollHistory?.addRoll(roll);
+			JqueryUtil.doToast(/** @type {*} */ ({
+				type: warning ? "warning" : "info",
+				content: toastEl,
+				...(warning || hasGamblerFolly || offerApplyToSelf ? {autoHideTime: 12000} : {}),
+			}));
+		};
+		if (!normalizedCastMeta.deferCastFeedback) showFeedback();
 
 		// Update UI to show new active states
 		if (effectsApplied.length > 0) {
@@ -6243,6 +6381,7 @@ class CharacterSheetSpells {
 		}
 		return {
 			cancelled: false,
+			...(normalizedCastMeta.deferCastFeedback ? {showFeedback} : {}),
 			rolls: committedRolls,
 			externalResolution,
 			effectsApplied,
@@ -7910,6 +8049,7 @@ class CharacterSheetSpells {
 		castingStats = null,
 		effectOwner = null,
 		targetState = this._state,
+		deferSave = false,
 	} = {}) {
 		// A conjured weapon is created only after the cast commits and concentration
 		// replaces the previous spell. The raw damage dice belong to its item, not
@@ -8105,7 +8245,7 @@ class CharacterSheetSpells {
 		}
 
 		// Save character after applying effects
-		this._page.saveCharacter();
+		if (!deferSave) this._page.saveCharacter();
 
 		return appliedEffects;
 	}
@@ -9305,6 +9445,12 @@ class CharacterSheetSpells {
 		// BUG 5: restrict the visible spells to the active view mode BEFORE layout, so all
 		// downstream layouts (spellbook/standard) render only the intended subset.
 		filtered = this._filterSpellsForViewMode(filtered, viewMode);
+		// Only ask State to resolve no-slot grants for matching rows, not every card.
+		const grants = this._state.getFeatureCalculations?.()?.noSlotCasts || [];
+		filtered = filtered.map(spell => ({
+			...spell,
+			hasCastGrant: grants.some(grant => grant.spell?.toLowerCase() === spell.name.toLowerCase()),
+		}));
 
 		if (viewMode === "known") {
 			// KNOWN view: every known spell, grouped by level, with click-to-prepare toggles
@@ -10312,11 +10458,14 @@ class CharacterSheetSpells {
 		// sorcery points change); per-spell applicability/affordability is surfaced in the
 		// picker itself.
 		const hasActiveMetamagic = (this._state.getCastableActiveMetamagics?.({spell, spellData, slotLevel: spell.level}) || []).length > 0;
+		const quick = isCantrip ? null : this._getQuickCastOption(spell, this._getCastOptions(spell, {includeResources: spell.hasCastGrant !== false}));
 		const castLabel = masteryInfo
 			? "Cast Free"
-			: (signatureInfo?.available ? `Cast Signature (${signatureInfo.usesCurrent}/${signatureInfo.usesMax})` : "Cast");
+			: signatureInfo?.available ? `Cast Signature (${signatureInfo.usesCurrent}/${signatureInfo.usesMax})`
+				: quick?.isNoSlotResource ? `Cast · ${CharacterSheetClassUtils.escapeHtml(quick.resourceName)}`
+					: quick ? `Cast · L${quick.level} ${quick.isPact ? "Pact" : "slot"}` : "Cast";
 		let castButtonsHtml = `
-			<button class="ve-btn ve-btn-xs ve-btn-success charsheet__spell-cast" title="${masteryInfo ? "Cast free with Spell Mastery" : (signatureInfo?.available ? "Use the free Signature Spell cast" : "Cast Spell")}">
+			<button class="ve-btn ve-btn-xs ve-btn-success charsheet__spell-cast" data-payment="${CharacterSheetClassUtils.escapeHtml(this._getCastPaymentKey(quick))}" title="${masteryInfo ? "Cast free with Spell Mastery" : (signatureInfo?.available ? "Use the free Signature Spell cast" : "Cast Spell")}">
 				<span class="glyphicon glyphicon-flash mr-1"></span>${castLabel}
 			</button>
 		`;

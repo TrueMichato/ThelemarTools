@@ -1098,6 +1098,12 @@ is introduced.
 Successful Spells-owned completion calls the existing guarded Page render API
 after effect/material commit; creation refresh follows guarded persistence.
 Headless adapters must remain actor-local and need not expose `renderCharacter`.
+Ordinary `_castSpell` uses `_pRunCast` to ignore overlapping submissions for
+the same actor and spell. `_assertCastChoice` rechecks the selected source;
+refund via the State expenditure receipt, never by restoring an actor snapshot.
+`_pFinishCast` keeps the payment on the result and its session roll, separate
+from hook publication. Only a successful guarded Page save proves storage;
+the companion adapter's in-operation save is staging, not persistence.
 
 NPC exports default to Playable mechanics assembled from complete rules.
 Represented folds are reductions; unproven build-only instructions become

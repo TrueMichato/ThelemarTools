@@ -97,6 +97,36 @@ beforeEach(() => { backend = makeFakeBackend(); restoreBackend = installBackend(
 afterEach(() => { restoreBackend(); });
 
 describe("Persistence backend — Fix 1 rescue mirror", () => {
+	it("keeps a paid spell in the rescue mirror and retries storage without recasting", async () => {
+		const {CharacterSheetSpells} = await import("../../../js/charactersheet/charactersheet-spells.js");
+		const state = new CharacterSheetState();
+		state.setId("cleric");
+		state.addClass({name: "Cleric", source: "XPHB", level: 1, spellcastingAbility: "wis"});
+		const bolt = {name: "Guiding Bolt", level: 1, source: "XPHB", sourceClass: "Cleric", sourceClassSource: "XPHB", entries: ["Make a spell attack."]};
+		state.addSpell(bolt, true);
+		state.calculateSpellSlots();
+		const hook = jest.fn();
+		state.registerCommittedSpellCastHook("Cleric|XPHB", hook);
+		const host = Object.assign(makeHost({state}), {
+			_currentCharacterId: "cleric", _characterLoadGeneration: 2, _reportCharacterStorageError: jest.fn(),
+			_renderQuickSpells: jest.fn(), renderCharacter: jest.fn(), rollD20: () => ({roll: 12}),
+			pAnimateD20: jest.fn(), _rollHistory: {addRoll: jest.fn()},
+		});
+		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_page: host, _state: state, _allSpells: [bolt], renderSlots: jest.fn()});
+		await backend.pSet("charsheet-characters", [state.toJson()]);
+		StorageUtil.pSet = jest.fn(backend.pSet.bind(backend)).mockRejectedValueOnce(new Error("Full"));
+		await spells._castSpell(state.getSpells()[0].id, {withMetamagic: false, decision: {autoSlot: true, skipComponentPrompt: true}});
+		expect(host._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Level 1 slots 2 → 1.*not saved.*do not cast again/i);
+		expect(host._readActiveCharacterMirror("cleric").spellcasting.spellSlots[1].current).toBe(1);
+		expect((await backend.pGet("charsheet-characters"))[0].spellcasting.spellSlots[1].current).toBe(2);
+		expect(await host.saveCharacter()).toBe(true);
+		expect(host._readActiveCharacterMirror("cleric")).toBeFalsy();
+		const restored = new CharacterSheetState();
+		restored.loadFromJson((await backend.pGet("charsheet-characters"))[0]);
+		expect(restored.getSpellSlotsCurrent(1)).toBe(1);
+		expect(hook).toHaveBeenCalledTimes(1);
+	});
+
 	it("rechecks a queued duplicate inside the lock and refuses a same-ID replacement", async () => {
 		const host = makeHost();
 		const old = {id: "b", name: "Twin", _savedAt: 100, notes: {backstory: "Old"}};

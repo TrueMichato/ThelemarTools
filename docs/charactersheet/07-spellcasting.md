@@ -858,82 +858,25 @@ ordinary verbal cast outright. Cantrips, rituals, item spells, innate spells,
 and cast-menu choices use the same condition gate. Destructive item powers ask
 for confirmation before casting, so declining cannot alter concentration.
 
-### Basic Casting
+### Basic casting and upcasting
 
-```javascript
-async _castSpell(spellId) {
-    const spell = this._state.getKnownSpell(spellId);
-    if (!spell) return;
-    
-    // Cantrips don't require slots
-    if (spell.level === 0) {
-        this._displaySpellCast(spell);
-        return;
-    }
-    
-    // Check available slots
-    const availableSlots = this._getAvailableSlots(spell.level);
-    if (availableSlots.length === 0) {
-        JqueryUtil.doToast({
-            type: "warning",
-            content: `No spell slots available to cast ${spell.name}.`,
-        });
-        return;
-    }
-    
-    // If multiple slot levels available, show picker
-    if (availableSlots.length > 1) {
-        await this._showSlotPicker(spell, availableSlots);
-    } else {
-        this._castAtLevel(spell, availableSlots[0]);
-    }
-}
-```
+**Cast · L1 slot** spends one level-1 slot without asking for an extra
+confirmation. Check the label: the quick action can instead use a Pact slot,
+a feature, or a higher-level slot. Right-click or long-press for alternatives.
+Repeating the action while the same cast is still pending does not pay twice.
+If the selected slot changes during a prompt, check the new balance and
+choose again. Cancelling setup does not spend the slot or end concentration.
 
-### Upcasting
+The result and its session roll-history entry show the actual payment, for
+example **Level 1 slots 2 → 1 · Detect Magic continues · Saved**. That is not
+a hit or a target's saving throw. A failed follow-up does not undo the cast.
+**Not saved** means the cost was applied on this sheet but storage failed.
+Retry saving or export a backup before leaving; don't cast again to retry a
+save. After a character switch, check the original sheet, not the new one.
+The note describes that cast; later edits and retries don't rewrite it.
 
-```javascript
-async _showSlotPicker(spell, availableSlots) {
-    const {$modalInner, doClose} = await UiUtil.pGetShowModal({
-        title: `Cast ${spell.name}`,
-    });
-    
-    $modalInner.append(`<p>Choose a spell slot level:</p>`);
-    
-    availableSlots.forEach(slotLevel => {
-        const isPact = slotLevel.isPact;
-        const label = isPact ? `Pact Slot (${slotLevel.level}th)` : `${slotLevel.level}${Parser.numberToSuperscript(slotLevel.level)} Level`;
-        
-        $(`<button class="btn btn-default btn-sm">${label}</button>`)
-            .click(() => {
-                this._castAtLevel(spell, slotLevel);
-                doClose();
-            })
-            .appendTo($modalInner);
-    });
-}
-
-_castAtLevel(spell, slotInfo) {
-    // Consume the slot
-    if (slotInfo.isPact) {
-        this._state.consumePactSlot();
-    } else {
-        this._state.consumeSpellSlot(slotInfo.level);
-    }
-    
-    // Handle concentration
-    if (spell.concentration) {
-        this._startConcentration(spell);
-    }
-    
-    // Display cast message
-    this._displaySpellCast(spell, slotInfo.level);
-    
-    // Update UI
-    this._renderSpellSlots();
-    this._page.saveCharacter();
-}
-```
+See the [deployed spending audit](spending-audit.md) for other entry points,
+manual corrections and the differences between the rest paths.
 
 ---
 
