@@ -18,6 +18,20 @@ let masterState = "clean";
 
 const hasUnsavedWork = () => pending || masterState !== "clean";
 
+function updateCopySource () {
+	const [file] = byId("copy-file").files;
+	byId("copy-source").textContent = pending ? "Apply or discard the current draft before converting."
+		: file ? `Copy from file: ${file.name}.`
+			: master && master.formatVersion !== 3 ? "Copy the current master, or choose another file below."
+				: "Choose a local file to copy.";
+	byId("convert-v3").disabled = pending || (!file && (!master || master.formatVersion === 3));
+}
+
+function clearCopyFiles () {
+	byId("copy-file").value = byId("definitions").value = "";
+	updateCopySource();
+}
+
 function guardLeave (event) {
 	event.preventDefault();
 	event.returnValue = true;
@@ -29,6 +43,7 @@ function updateGuard () {
 	byId("download").disabled = pending;
 	byId("confirm-master").hidden = pending || masterState !== "requested";
 	byId("convert").disabled = pending;
+	updateCopySource();
 	byId("changes").hidden = !pending;
 	byId("pending").hidden = !pending;
 	byId("checks").hidden = pending;
@@ -144,6 +159,8 @@ async function applyMaster (next, {id = next.item[0].id, filename, changed = tru
 		byId("filename").textContent = filename || "Local file";
 		byId("restore").open = false;
 		byId("portable").value = byId("companion").value = "";
+		clearCopyFiles();
+		byId("compose").open = false;
 	}
 	byId("welcome").hidden = byId("drop-hint").hidden = true;
 	byId("work").hidden = byId("download").hidden = byId("review").hidden = false;
@@ -170,6 +187,16 @@ function openFile (file) {
 	return run("Opening local file…", async () => {
 		if (!file) throw new Error("Choose one JSON file. For two related files, use Restore pair.");
 		const json = await engine.readJsonFile(file);
+		if (json && !Object.hasOwn(json, "format") && (json.itemUpgrade || json.draconicResonance)) {
+			const pendingFile = new DataTransfer();
+			pendingFile.items.add(file);
+			byId("copy-file").files = pendingFile.files;
+			byId("definitions").value = "";
+			updateCopySource();
+			byId("compose").open = true;
+			byId("compose").querySelector("summary").focus();
+			return "Local definitions found. Review File to copy, then convert explicitly. Whole books cannot be converted.";
+		}
 		const next = await converter.openItems(json);
 		const imported = !json.format;
 		if (!await applyMaster(next, {filename: file.name, changed: imported})) return "Open cancelled.";
@@ -218,6 +245,20 @@ byId("convert").onclick = () => {
 		return "Converted a copy. Format 2 supports native downloads and preview only.";
 	});
 };
+byId("copy-file").onchange = updateCopySource;
+byId("clear-copy").onclick = clearCopyFiles;
+byId("convert-v3").onclick = () => run("Checking local definitions and links…", async () => {
+	const [file] = byId("copy-file").files;
+	const [definitions] = byId("definitions").files;
+	const input = file ? await engine.readJsonFile(file) : master;
+	const options = definitions ? await engine.readJsonFile(definitions) : {};
+	const next = await converter.convertToV3(input, options);
+	if (!file && !window.confirm("Switch to a format 3 copy? Download your current master first if you need its format. Your input file will not change.")) return "Conversion cancelled.";
+	if (!await applyMaster(next, file ? {filename: file.name} : {id: selected})) return "Conversion cancelled.";
+	clearCopyFiles();
+	byId("compose").open = false;
+	return "Converted a copy. Download the new master separately. Format 3 cannot export a portable pair.";
+});
 select.onchange = () => {
 	if (!replaceDraft()) {
 		select.value = byId("raw").hidden ? "" : selected;
@@ -263,5 +304,6 @@ async function checkSchemas () {
 }
 for (const id of ["brew", "scenes"]) byId(id).onchange = () => run("Reading local schemas…", checkSchemas);
 
+updateCopySource();
 workspace.disabled = false;
 status.textContent = "";

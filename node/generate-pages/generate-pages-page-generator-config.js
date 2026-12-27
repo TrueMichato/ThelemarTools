@@ -184,7 +184,10 @@ class _PageGeneratorItemPack extends PageGeneratorGeneric {
 		return {
 			...super._getData(),
 			assetQuery: STANDALONE_ASSET_QUERY,
-			importMap: getStandaloneImportMap(["itempack.js", ...getPageModules("itempack"), "itembuilder/itembuilder-identity.js"]),
+			importMap: getStandaloneImportMap([
+				"itempack.js", ...getPageModules("itempack"),
+				"itembuilder/itembuilder-identity.js", "itembuilder/itembuilder-composition-rules.js", "itembuilder/itembuilder-upgrade-rules.js",
+			]),
 		};
 	}
 }
