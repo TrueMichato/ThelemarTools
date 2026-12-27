@@ -7,6 +7,7 @@ import "../../js/render.js";
 import "../../js/render-dice.js";
 import "../../js/utils-dataloader.js";
 import {getCraftingReferenceReplacer} from "../../node/generate-crafting-data/crafting-utils.js";
+import {extractVariantComponents} from "../../node/generate-crafting-data/extract-variant-components.js";
 
 const catalog = JSON.parse(fs.readFileSync("data/crafting.json", "utf8"));
 
@@ -99,5 +100,18 @@ describe("Generated crafting references", () => {
 			expect(target?.name).toBe(label === "Half-Ogre" ? "Half-Ogre (Ogrillon)" : label);
 		}
 		expect(tags.find(it => it.displayText === "Bone Naga")?.source).toBe("MM");
+	});
+
+	it("fills an omitted spell source from a unique component match, never from a namesake", () => {
+		const entry = "{@spell steel wind strike}, {@spell steel wind strike|XPHB}, {@spell Shield}";
+		const item = {
+			name: "Shard",
+			source: "TGTT",
+			entries: [entry],
+			variantComponent: {spellEffects: ["steel wind strike|xge", "shield|phb", "shield|xphb"].map(spell => ({match: {spell}}))},
+		};
+		const [component] = extractVariantComponents([{item: [item]}], {}, {fnDeriveEffectTags: () => []});
+		expect(component.entries).toEqual(["{@spell steel wind strike|XGE}, {@spell steel wind strike|XPHB}, {@spell Shield}"]);
+		expect(item.entries).toEqual([entry]);
 	});
 });

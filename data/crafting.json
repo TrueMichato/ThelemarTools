@@ -38416,7 +38416,7 @@
 				"cr": 16
 			},
 			"entries": [
-				"A splinter of one of the six blades a {@creature marilith} wields, still humming with the memory of a hundred simultaneous strikes. When used as a variant spell component for {@spell steel wind strike}, you may target the same creature more than once with the spell's attacks."
+				"A splinter of one of the six blades a {@creature marilith} wields, still humming with the memory of a hundred simultaneous strikes. When used as a variant spell component for {@spell steel wind strike|XGE}, you may target the same creature more than once with the spell's attacks."
 			],
 			"variantComponent": {
 				"harvestDC": 17,

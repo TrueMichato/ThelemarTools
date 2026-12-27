@@ -151,6 +151,16 @@ export function extractVariantComponents (componentSources, arcadia8Data, {fnDer
 		if (!ent.spells.length) {
 			const inline = extractSpellRefs(item.entries);
 			if (inline.length) ent.spells = inline;
+		} else {
+			// Bare spell tags default to PHB, even when the component targets another book.
+			ent.entries = MiscUtil.getWalker().walk(MiscUtil.copyFast(ent.entries), {
+				string: str => str.replace(/\{@spell ([^{}|]+)}/g, (tag, name) => {
+					const matches = ent.spells.filter(it => it.name.toLowerCase() === name.toLowerCase());
+					if (matches.length !== 1) return tag;
+					const source = Parser.sourceJsonToJson(matches[0].source);
+					return source === Parser.SRC_PHB ? tag : `{@spell ${name}|${source}}`;
+				}),
+			});
 		}
 
 		if (item.value != null) ent.value = item.value;
