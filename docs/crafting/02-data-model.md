@@ -57,6 +57,8 @@ Everything below lives in `data/crafting.json`, which is **generated**. Do not h
 
 `isExternal` on a `usedInRecipes` entry means the craft target is a real item in another book
 (DMG, PHB, …) rather than a `craftingRecipe` we model, so it renders as an `{@item}` link.
+An optional `displayText` keeps the original wording when it names a specific example
+of the referenced item, such as “arrow of dragon slaying” for the DMG's Arrow of Slaying.
 
 ### `variantComponent`
 

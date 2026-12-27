@@ -12388,7 +12388,7 @@
 			"entries": [
 				"All creatures are different, but they're grouped into types that determine their fundamental nature.",
 				"{@b Unit value:} Determined by the creature's CR.",
-				"{@b Weapon:} Used to craft specific slaying weapons such as an {@item arrow of dragon slaying}.",
+				"{@b Weapon:} Used to craft specific slaying weapons such as an {@item Arrow of Slaying|DMG|arrow of dragon slaying}.",
 				"{@b Other:} Used to craft specific potions, alchemical concoctions, and magic items such as a {@item brazier of commanding fire elementals}."
 			],
 			"effectTags": [
@@ -12399,10 +12399,11 @@
 			],
 			"usedInRecipes": [
 				{
-					"name": "arrow of dragon slaying",
+					"name": "Arrow of Slaying",
 					"source": "DMG",
-					"uid": "arrow of dragon slaying|dmg",
-					"isExternal": true
+					"uid": "arrow of slaying|dmg",
+					"isExternal": true,
+					"displayText": "arrow of dragon slaying"
 				},
 				{
 					"name": "brazier of commanding fire elementals",
@@ -91233,7 +91234,7 @@
 							"entries": [
 								"All creatures are different, but they're grouped into types that determine their fundamental nature.",
 								"{@b Unit value:} Determined by the creature's CR.",
-								"{@b Weapon:} Used to craft specific slaying weapons such as an {@item arrow of dragon slaying}.",
+								"{@b Weapon:} Used to craft specific slaying weapons such as an {@item Arrow of Slaying|DMG|arrow of dragon slaying}.",
 								"{@b Other:} Used to craft specific potions, alchemical concoctions, and magic items such as a {@item brazier of commanding fire elementals}."
 							]
 						},

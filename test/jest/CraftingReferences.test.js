@@ -6,16 +6,16 @@ import "../../js/utils-config.js";
 import "../../js/render.js";
 import "../../js/render-dice.js";
 import "../../js/utils-dataloader.js";
+import {RenderCrafting} from "../../js/render-crafting.js";
 import {getCraftingReferenceReplacer} from "../../node/generate-crafting-data/crafting-utils.js";
 import {extractVariantComponents} from "../../node/generate-crafting-data/extract-variant-components.js";
 
 const catalog = JSON.parse(fs.readFileSync("data/crafting.json", "utf8"));
+globalThis.veT = String.raw;
+globalThis.PrereleaseUtil = globalThis.BrewUtil2 = {hasSourceJson: () => false, getBrewProcessedFromCache: () => [], pGetCustomUrl: jest.fn()};
 
 describe("Generated crafting references", () => {
 	it("loads the bundled rule on a cold hover without consulting a brew index, even after a miss", async () => {
-		const brew = {hasSourceJson: () => false, getBrewProcessedFromCache: () => [], pGetCustomUrl: jest.fn()};
-		const original = {PrereleaseUtil: globalThis.PrereleaseUtil, BrewUtil2: globalThis.BrewUtil2};
-		globalThis.PrereleaseUtil = globalThis.BrewUtil2 = brew;
 		const load = jest.spyOn(DataUtil, "loadJSON").mockResolvedValue(catalog);
 		const index = jest.spyOn(DataUtil.brew, "pLoadSourceIndex").mockResolvedValue({});
 		try {
@@ -33,7 +33,6 @@ describe("Generated crafting references", () => {
 		} finally {
 			load.mockRestore();
 			index.mockRestore();
-			Object.assign(globalThis, original);
 		}
 	});
 
@@ -113,5 +112,12 @@ describe("Generated crafting references", () => {
 		const [component] = extractVariantComponents([{item: [item]}], {}, {fnDeriveEffectTags: () => []});
 		expect(component.entries).toEqual(["{@spell steel wind strike|XGE}, {@spell steel wind strike|XPHB}, {@spell Shield}"]);
 		expect(item.entries).toEqual([entry]);
+	});
+
+	it("links the dragon example in both the description and Used to craft to the DMG Arrow of Slaying", () => {
+		const essence = catalog.craftingMaterial.find(it => it.name === "Creature Essence" && it.source === "COMCRAF");
+		expect(essence.usedInRecipes).toContainEqual(expect.objectContaining({uid: "arrow of slaying|dmg", isExternal: true}));
+		const html = `${RenderCrafting.getRenderedCrafting({...essence, __prop: "craftingMaterial"}, {isSkipExcludesRender: true})}`;
+		expect(html.match(/href="items\.html#arrow%20of%20slaying_dmg"[^>]+>arrow of dragon slaying<\/a>/g)).toHaveLength(2);
 	});
 });

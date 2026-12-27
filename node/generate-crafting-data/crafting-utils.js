@@ -66,15 +66,15 @@ export function entriesToText (entry) {
 }
 
 /** Pull every `{@item Name|SOURCE|display}` reference out of an entry tree. */
-export function extractItemRefs (entry) {
+export function extractItemRefs (entry, {isKeepDisplayText = false} = {}) {
 	const text = JSON.stringify(entry ?? "");
 	const out = [];
 	const re = /\{@item ([^}]+)\}/g;
 	let m;
 	while ((m = re.exec(text)) !== null) {
-		const [name, source] = m[1].split("|").map(it => it.replace(/\\"/g, `"`).trim());
+		const [name, source, displayText] = m[1].split("|").map(it => it.replace(/\\"/g, `"`).trim());
 		if (!name) continue;
-		out.push({name, source: source || "DMG"});
+		out.push({name, source: source || "DMG", ...(isKeepDisplayText && displayText ? {displayText} : {})});
 	}
 	return dedupeRefs(out);
 }

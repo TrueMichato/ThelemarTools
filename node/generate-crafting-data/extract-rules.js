@@ -1,4 +1,5 @@
 import {entriesToText} from "./crafting-utils.js";
+import {getCompleteCrafterMaterialEntries} from "./extract-complete-crafter.js";
 
 /**
  * Collects the crafting rules scattered across the six source books into a single `craftingRule`
@@ -82,6 +83,7 @@ const PARTS_BY_CREATURE_LINKS = new Map([
 ]);
 
 function _getRuleEntries (rule) {
+	if (rule.source === "COMCRAF" && rule.name === "Crafting Material Descriptions") return getCompleteCrafterMaterialEntries(rule);
 	if (rule.source !== "COMCRAF" || rule.name !== "Parts by Creature") return rule.entries || [];
 	return MiscUtil.getWalker().walk(MiscUtil.copyFast(rule.entries), {
 		string: str => PARTS_BY_CREATURE_LINKS.get(str) ?? str,
