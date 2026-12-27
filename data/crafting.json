@@ -93503,7 +93503,7 @@
 									"2d4 toes"
 								],
 								[
-									"{@creature Half-Ogre}",
+									"{@creature Half-Ogre (Ogrillon)|MM|Half-Ogre}",
 									"1d4 toes"
 								],
 								[
@@ -93659,11 +93659,11 @@
 									"2d4 fangs"
 								],
 								[
-									"{@creature Naga, Guardian|MM|Guardian Naga}",
+									"{@creature Guardian Naga|MM}",
 									"2d4 fangs; 2 scales; 1 poison gland"
 								],
 								[
-									"{@creature Naga, Spirit|MM|Spirit Naga}",
+									"{@creature Spirit Naga|MM}",
 									"2d4 fangs; 2 scales"
 								],
 								[
@@ -93687,7 +93687,7 @@
 									"1 claws; 1 hide"
 								],
 								[
-									"{@creature Remorhaz, Young|MM|Young Remorhaz}",
+									"{@creature Young Remorhaz|MM}",
 									"2 carapace; 1 heat organ; 2d4 legs"
 								],
 								[

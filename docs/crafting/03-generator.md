@@ -136,6 +136,11 @@ Genuine one-offs (`Hooked Horror` → `Hook Horror`) live in a small `NAME_ALIAS
 that describe a *category* rather than a stat block (`Dragon (any)`, `Mephit`, `Lycanthropes`) are
 recognised as generic and reported separately from real misses.
 
+The resolver's best candidate is not necessarily a safe link. The generated *Parts by
+Creature* table corrects only exact cells with a single matching MM identity, separately
+from harvest metadata. Do not pick an age, variant or different printing to make a
+category link pass `LinkCheck`.
+
 ### Ingredient matching
 
 Ingredient text and material names rarely agree, so `build-graph.js` indexes each material under

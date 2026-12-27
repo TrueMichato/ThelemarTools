@@ -88,4 +88,16 @@ describe("Generated crafting references", () => {
 			expect(matches).toEqual([tag.slice(1)]);
 		}
 	});
+
+	it("links the Parts by Creature rows to their own MM stat blocks, not a different printing or variant", () => {
+		const rule = catalog.craftingRule.find(it => it.name === "Parts by Creature" && it.source === "COMCRAF");
+		const mm = JSON.parse(fs.readFileSync("data/bestiary/bestiary-mm.json", "utf8")).monster;
+		const tags = [...JSON.stringify(rule.entries).matchAll(/\{@creature ([^}]+)}/g)].map(m => Renderer.utils.getTagMeta("@creature", m[1]));
+		for (const label of ["Guardian Naga", "Spirit Naga", "Young Remorhaz", "Half-Ogre"]) {
+			const link = tags.find(it => (it.displayText || it.name) === label);
+			const target = mm.find(it => UrlUtil.URL_TO_HASH_BUILDER.monster(it) === link.hash);
+			expect(target?.name).toBe(label === "Half-Ogre" ? "Half-Ogre (Ogrillon)" : label);
+		}
+		expect(tags.find(it => it.displayText === "Bone Naga")?.source).toBe("MM");
+	});
 });
