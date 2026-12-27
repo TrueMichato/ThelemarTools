@@ -156,6 +156,24 @@ unrelated new selection.
 
 All character information is stored in a private `_data` object. Understanding this structure is essential for working with the state.
 
+### Inspecting stored resource pools
+
+Use `state.getResourcePoolSnapshot()` for a read-only view, or
+`CharacterSheetState.projectResourcePools({resources, features, spellcasting})`
+for an already-normalized detached actor. Unlike `getResources()`, neither
+repairs grants, creates rows or projects gemstone and synthetic counters.
+Each stored row yields a detached `id`, `name`, `current`, `max`, `recharge`,
+`shortRestRecovery`, `featureId`, `linkedInnateSpellId`, `kind` and `issues`.
+
+`mirrored` means a matching feature use counter (even without a mirror flag)
+or a reciprocally linked innate spell. Count the balance once. An owner
+without uses or a pool with no feature ID can be `independent`. Never join by
+name. For `unresolved` rows, withhold the affected calculation and inspect
+`issues`: links can be missing or ambiguous, counters or recovery metadata
+can disagree, and `feat-link-unchecked` requires a separate feat check.
+The snapshot reports stored values, not grant validity or a recovery decision.
+Recheck the actor and live balance before using the existing writer.
+
 ### Resource mutations and manual rendering
 
 Overview, Features, and Combat read the same canonical resource state; their
