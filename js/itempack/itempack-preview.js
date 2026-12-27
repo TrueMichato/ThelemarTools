@@ -1,8 +1,4 @@
-import {element} from "./itempack-editor.js";
-
-function disclosure (title, ...content) {
-	return element("details", element("summary", title), ...content);
-}
+import {disclosure, element} from "./itempack-editor.js";
 
 function outcome ({disposition, path, reason, remedy}) {
 	const result = disposition === "preserved-outside" ? "companion-only" : disposition;

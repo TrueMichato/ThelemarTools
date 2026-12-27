@@ -31,7 +31,7 @@ function checkRequests (requests: string[], url: string) {
 		"itempack.html", "favicon.svg", "css/itempack.css", "fonts/Cinzel-Variable.woff2",
 		"js/itempack.js", "js/itembuilder/itembuilder-identity.js", "js/itembuilder/itembuilder-composition-rules.js",
 		"js/itembuilder/itembuilder-upgrade-rules.js", "js/itempack/itempack-composition.js",
-		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
+		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-inspection.js", "js/itempack/itempack-engine.js",
 	].map(path => `GET ${origin}/${path}${/\.(js|css)$/.test(path) ? STANDALONE_ASSET_QUERY : ""}`));
 	expect(requests.filter(request => !allowed.has(request))).toEqual([]);
 }
@@ -44,8 +44,182 @@ test("an unavailable converter leaves the local file untouched and offers no dow
 	const before = await editor.seedStorage();
 	await editor.drop(example());
 	await expect(editor.error).toContainText("local item converter could not load");
+	await editor.showInspection();
+	await editor.chooseBook(example());
+	await editor.inspect();
+	await expect(editor.bookError).toContainText("could not load");
+	await expect(editor.bookReport).toBeEmpty();
 	await expect(editor.button("Download master")).toHaveCount(0);
 	expect(await editor.storage()).toEqual(before);
+});
+
+test.describe("read-only book inspection", () => {
+	test.use({hasTouch: true});
+
+	test("the complete pinned book has distinct counts, paged paths and source-qualified evidence", async ({page}) => {
+		test.skip(!scenes, "Requires the separately pinned local scenes schema.");
+		const editor = new ItemPackPage(page);
+		const path = "homebrew/TravelersGuidetoThelemar.json";
+		const bytes = readFileSync(path);
+		const requests: string[] = [];
+		page.on("request", request => requests.push(`${request.method()} ${request.url()}`));
+		const downloads: string[] = [];
+		page.on("download", file => downloads.push(file.suggestedFilename()));
+		await page.setViewportSize({width: 320, height: 750});
+		await page.emulateMedia({colorScheme: "light"});
+		await editor.goto();
+		await editor.enlargeText();
+		const storage = await editor.seedStorage();
+		await editor.monitorStorageAccess();
+		await editor.showInspection();
+		await editor.bookFile.setInputFiles(path);
+		await editor.bookSchemas(scenes);
+		expect(requests.some(url => url.includes("itempack-engine"))).toBe(false);
+		await editor.inspect();
+		await expect(editor.bookError).toBeEmpty();
+		await expect(editor.bookReport.getByRole("heading", {name: /TravelersGuidetoThelemar/})).toBeFocused();
+		await expect(editor.bookReport).toContainText("Whole-book schema: invalid");
+		await expect(editor.bookReport).toContainText("1,602 records: 516 blocked, 1,086 unknown");
+		const totals = await editor.bookGroup("Collections (22)");
+		await expect(totals).toContainText("combatMethod (outside schema)321");
+		await expect(totals).toContainText("classFeature353");
+		await expect(totals).toContainText("473 records in collections outside");
+		await expect(editor.bookReport).toContainText("Findings (359)");
+		const diagnostics = await editor.bookGroup("Brew schema diagnostics (112)");
+		await expect(diagnostics).toContainText("1–15 of 112");
+		const source = await editor.bookFinding("/_meta/sources/0/json");
+		await expect(source).toContainText("6 characters");
+		await expect(source).toContainText("Check the source ID");
+		await expect(source).toContainText("TGTT");
+		await editor.checkWidth();
+		await diagnostics.getByRole("button", {name: "Next"}).tap();
+		await expect(diagnostics).toContainText("16–30 of 112");
+		await expect(diagnostics).not.toContainText("/_meta/sources/0/json");
+		await diagnostics.getByRole("button", {name: "Previous"}).press("Enter");
+		await expect(diagnostics).toContainText("/_meta/sources/0/json");
+		await editor.bookGroup("Dependencies not loaded (38)");
+		await expect(await editor.bookFinding("/_meta/dependencies/item/0")).toContainText("DMG");
+		await editor.bookGroup("Copies not verified (209)");
+		const copy = await editor.bookFinding("/item/18/_copy");
+		await expect(copy).toContainText('"name":"Black Pearl","source":"TGTT"');
+		await expect(copy).toContainText('"name":"Black Pearl","source":"DMG"');
+		await expect(copy).toContainText("External copy base not loaded");
+		await editor.checkWidth();
+		await expect(editor.button("Download master")).toHaveCount(0);
+		await expect(editor.button("Download portable")).toHaveCount(0);
+		expect(downloads).toEqual([]);
+		await editor.checkStorageUntouched();
+		expect(await editor.storage()).toEqual(storage);
+		expect(readFileSync(path).equals(bytes)).toBe(true);
+		checkRequests(requests, page.url());
+	});
+
+	test("ambiguous and failed inspections leave an invalid draft and the original master intact", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await page.setViewportSize({width: 390, height: 844});
+		await page.emulateMedia({colorScheme: "dark"});
+		await editor.goto();
+		await editor.open(example());
+		const original = await editor.download<Master>();
+		await editor.entries.fill("[");
+		await editor.apply();
+		await expect(editor.error).toContainText("JSON array");
+		await editor.showInspection();
+		const book = example();
+		book.item[1].name = "<img src='https://invalid.example/book'>";
+		book.itemMaterial!.push({name: "IRON", source: "demosample"});
+		book._meta.sources.push({...book._meta.sources[0], json: "DEMOSAMPLE"});
+		await editor.chooseBook(book);
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Whole-book schema: unverified");
+		await expect(editor.bookReport).toContainText("repeated ID");
+		await editor.bookGroup("Unresolved references (1)");
+		const issue = await editor.bookFinding("/item/1/material");
+		await expect(issue).toContainText("Ambiguous name and source");
+		await expect(issue).toContainText("Never fall back to name alone");
+		await expect(issue).toContainText("<img");
+		await expect(editor.bookReport.getByRole("img")).toHaveCount(0);
+		await editor.checkWidth();
+		await editor.bookFile.dispatchEvent("cancel");
+		await expect(editor.bookReport).toBeEmpty();
+		await expect(editor.bookStatus).toContainText("cancelled");
+		await editor.bookFile.setInputFiles({name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{")});
+		await editor.inspect();
+		await expect(editor.bookError).toContainText("Invalid JSON");
+		for (const [input, message] of [
+			[{sync: {}, async: {}, syncStyle: {}, item: []}, "site backup"],
+			[original, "not a master"],
+			[{item: Array(5001).fill({})}, "5,000 records"],
+			[{item: [], text: "x".repeat(5 * 1024 * 1024)}, "exceeds 5 MiB"],
+		] as const) {
+			await editor.chooseBook(input);
+			await editor.inspect();
+			await expect(editor.bookError).toContainText(message);
+			await expect(editor.bookReport).toBeEmpty();
+		}
+		await expect(editor.entries).toHaveValue("[");
+		await expect(editor.error).toContainText("JSON array");
+		await expect(editor.revision).toContainText("Unapplied draft");
+		await expect(editor.button("Download master")).toBeDisabled();
+		await expect(editor.button("Download portable")).toHaveCount(0);
+		await editor.discard();
+		expect(await editor.download()).toEqual(original);
+	});
+
+	test("a late file read cannot replace newer results, or revive a cleared inspection", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await editor.goto();
+		await editor.showInspection();
+		await editor.chooseBook(example());
+		await editor.holdBookRead();
+		await editor.chooseBook({spell: [{}]});
+		await editor.inspect();
+		await editor.releaseBookRead();
+		await expect(editor.bookReport).toContainText("1 record: 0 blocked, 1 unknown");
+		await editor.chooseBook(example());
+		await editor.holdBookRead();
+		await editor.button("Clear inspection").tap();
+		await editor.releaseBookRead();
+		await expect(editor.bookReport).toBeEmpty();
+		await expect(editor.bookStatus).toContainText("Inspection cleared");
+		await expect(editor.button("Run inspection")).toBeDisabled();
+	});
+
+	test("book schemas cannot grant, revoke or replace master export approvals or download confirmation", async ({page}) => {
+		test.skip(!scenes, "Requires the separately pinned local scenes schema.");
+		const editor = new ItemPackPage(page);
+		await editor.goto();
+		await editor.open(example());
+		await editor.schemas(scenes);
+		const master = await editor.download<Master>();
+		await editor.approvals.first().check();
+		await editor.showInspection();
+		const {_meta, item} = example();
+		await editor.chooseBook({_meta, item: [item[0]]});
+		await editor.bookSchemas(scenes);
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Whole-book schema: valid");
+		await expect(editor.approvals.first()).toBeChecked();
+		await expect(editor.approvals.last()).not.toBeChecked();
+		await expect(editor.button("Download portable")).toHaveCount(0);
+		await editor.approve();
+		const portable = await editor.download<Book>("portable");
+		const companion = await editor.download("companion");
+		await editor.field("Book scenes schema").setInputFiles({name: "shared.json", mimeType: "application/json", buffer: Buffer.from("{}")});
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Whole-book schema: unverified");
+		await expect(editor.bookReport).toContainText("Unexpected plutonium-scenes SHA-256");
+		await expect(editor.result).toContainText("Portable pair ready");
+		await expect(editor.confirmMaster).toBeVisible();
+		expect(await editor.download("portable")).toEqual(portable);
+		expect(await editor.download("companion")).toEqual(companion);
+		expect(await editor.download()).toEqual(master);
+		await editor.confirmMaster.click();
+		await editor.button("Clear inspection").click();
+		await expect(editor.revision).toContainText("No unsaved changes");
+		await expect(editor.confirmMaster).toBeHidden();
+	});
 });
 
 test("phone: drop is local and inert; renaming updates incoming copies without rewriting their recipes", async ({page, browserName}) => {

@@ -37,6 +37,27 @@
 				<button type="button" id="download" hidden>Download master</button>
 				<button type="button" id="confirm-master" hidden>I saved this master</button>
 				<a id="review" href="#preview" hidden>Review export</a>
+				<button type="button" id="inspect" aria-controls="inspection" aria-expanded="false">Inspect a book</button>
+			</div>
+			<div id="inspection" hidden role="region" aria-labelledby="inspect">
+				<p>Check a whole 5etools book without opening it in the editor. This read-only report never changes your master, draft or export approvals.</p>
+				<label>Book JSON<input id="book-file" type="file" accept=".json,application/json" aria-describedby="book-hint"></label>
+				<p id="book-hint">Choose a file here. Dropping a file opens it in the editor instead. Up to 5 MiB and 5,000 records.</p>
+				<details id="book-schemas">
+					<summary>Local schemas for this report (optional)</summary>
+					<p>For a schema verdict, choose the <code>schema/brew</code> folder from 5etools-utils 0.16.43 and the matching scenes <code>shared.json</code>. Nothing is uploaded. Export uses separate files.</p>
+					<div class="pair">
+						<label>Book brew schema folder<input id="book-brew" type="file" webkitdirectory multiple></label>
+						<label>Book scenes schema<input id="book-scenes" type="file" accept=".json,application/json"></label>
+					</div>
+				</details>
+				<div class="actions">
+					<button type="button" id="run-inspection" disabled>Run inspection</button>
+					<button type="button" id="clear-inspection">Clear inspection</button>
+				</div>
+				<p id="book-status" aria-live="polite"></p>
+				<p id="book-error" role="alert"></p>
+				<div id="book-report"></div>
 			</div>
 			<details id="compose">
 				<summary>Format 3: upgrades, gemstones and resonance</summary>
