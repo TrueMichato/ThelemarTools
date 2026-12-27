@@ -779,32 +779,42 @@ static CONDITION_EFFECTS = {
 };
 ```
 
-### Exhaustion (2014 Rules)
+### Exhaustion on player skill checks
 
-```javascript
-static EXHAUSTION_2014 = {
-    1: {effects: [{type: "disadvantage", target: "check:all"}]},
-    2: {effects: [{type: "speed", value: "half"}]},
-    3: {effects: [{type: "disadvantage", target: "attack"}, {type: "disadvantage", target: "save:all"}]},
-    4: {effects: [{type: "hp", value: "half"}]},
-    5: {effects: [{type: "speed", value: 0}]},
-    6: {effects: [{type: "death"}]},
-};
-```
+Overview, Abilities, Play and skills rolled with a different ability all use
+`_rollSkillCheck`. Exhaustion never changes the stored skill bonus. For a +5
+skill at exhaustion level 2, with 12 and 2 available:
 
-### Exhaustion (2024 Rules)
+| Sheet rules | Dice and adjustment | Result against DC 10 |
+|---|---|---|
+| 2014 | From level 1, roll two d20s and keep the lower one. No flat penalty. | 2 + 5 = 7, failure |
+| 2024 | Roll one d20 and subtract 2 per level. | 12 + 5 − 4 = 13, success |
+| Thelemar | Roll one d20 and subtract 1 per level. | 12 + 5 − 2 = 15, success |
 
-```javascript
-static EXHAUSTION_2024 = {
-    // Each level: -2 to d20 tests and spell save DCs
-    1: {effects: [{type: "d20penalty", value: -2}, {type: "spellDcPenalty", value: -2}]},
-    2: {effects: [{type: "d20penalty", value: -4}, {type: "spellDcPenalty", value: -4}, {type: "speed", value: "half"}]},
-    3: {effects: [{type: "d20penalty", value: -6}, {type: "spellDcPenalty", value: -6}, {type: "speed", value: "half"}]},
-    4: {effects: [{type: "d20penalty", value: -8}, {type: "spellDcPenalty", value: -8}, {type: "speed", value: "half"}]},
-    5: {effects: [{type: "d20penalty", value: -10}, {type: "spellDcPenalty", value: -10}, {type: "speed", value: "half"}]},
-    6: {effects: [{type: "death"}]},
-};
-```
+With 2014 exhaustion, Shift adds advantage and cancels disadvantage, so the
+same check uses just the first die. Poisoned or Ctrl/Command does not add a
+third die. Only chosen conditional effects count. The skill, the ability
+actually used and any linked tool can also remove advantage or disadvantage
+before the dice are rolled. This describes rolled skills, not passive scores
+or separate tool checks. See the [tier table](../partytracker/06-engine.md#exhaustion)
+for the full rules and the [Sheet exhaustion contract](13-tgtt-thelemar-homebrew.md#exhaustion-contract-phase-1-doctrine)
+for flat penalties and DCs.
+
+### Explaining a skill check
+
+In **Overview → Skills**, open **Explain a skill check** and select a skill.
+This does not roll, spend a resource or change proficiency. **Base** lists the
+standing contributions. **Now** appears when there are adjustments, such as
+an item bonus or a flat exhaustion penalty. The dice instructions describe
+an ordinary click, before modifier keys or optional choices. Extra dice are
+listed separately, not added to the flat modifier in advance.
+
+Clicking the skill still rolls it. The result and **Roll History** keep the
+sources for that particular roll, including modifier keys, removals, and
+why advantage and disadvantage cancelled. “Selected” and “Not selected”
+describe the picker decision, not extra numbers to add to the result.
+The log is in memory only. A missing or inconsistent breakdown is reported
+as unavailable rather than replacing the roll with a guessed value.
 
 ### Managing Conditions
 
@@ -952,7 +962,7 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 |---|---|---|
 | `_rollAbilityCheck` | ~L8957 | Probes `check:<ability>` |
 | `_rollSavingThrow` | ~L9060 | Probes `save:<ability>`; preserves Evasion passive alert |
-| `_rollSkillCheck` | ~L9150 | Probes both `skill:X` and `check:<ability>`, dedupes by ID |
+| `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
 | `_rollAttack` | ~L9350 | `async`; only adds the picker's bonus delta to avoid double-counting registry mods already folded into `attack.attackBonus` |
 | `pGetConcentrationCheck` | concentration helpers | Unions CON-save and concentration channels; returns selected canonical info or `null` on cancellation, without rolling or changing concentration |
@@ -989,7 +999,9 @@ ordinary reactions and independent same-named features are unaffected.
 
 ### Result Note Format — `_formatAppliedConditionalsNote(applied)`
 
-Each opted-in conditional contributes one line to the roll result note, prefixed with ⚡:
+Skill receipts label the picker choices **Selected** and **Not selected**, separately
+from the roll's breakdown. For other rolls using `_formatAppliedConditionalsNote`,
+each opted-in conditional contributes one line prefixed with ⚡:
 
 ```
 ⚡ Advantage from Dauntless Heritage against being frightened

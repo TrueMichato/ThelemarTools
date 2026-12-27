@@ -285,6 +285,7 @@ describe("Cruel feat roll integration", () => {
 			expect.stringMatching(/Cruel.*d6/i),
 			expect.any(String),
 			expect.stringMatching(/Cruel.*\+4/i),
+			expect.objectContaining({explanation: expect.stringContaining("Base +0")}),
 		);
 	});
 

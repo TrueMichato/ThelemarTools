@@ -48,6 +48,20 @@ function harness () {
 
 afterEach(() => jest.restoreAllMocks());
 
+it("the 2014 save tier can disrupt a cast without spending its slot", async () => {
+	const {state, page, picker, spells, cast} = harness();
+	state.setExhaustionRules("2014");
+	state.setExhaustion(3);
+	state.rollD20.mockReturnValueOnce(12).mockReturnValueOnce(2);
+	picker.mockResolvedValue({appliedConditionalIds: new Set()});
+	const before = state.getSpellSlotsCurrent(1);
+	await cast();
+	expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode: "disadvantage", roll: 2});
+	expect(page._showDiceResult.mock.lastCall[1]).toBe(4);
+	expect(spells._showCastResult).not.toHaveBeenCalled();
+	expect(state.getSpellSlotsCurrent(1)).toBe(before);
+});
+
 it("canonical Cast uses the Page picker and recompute once, retaining equal dice from distinct sources", async () => {
 	const {state, page, actual, picker, spells, cast} = harness();
 	picker.mockImplementation(async ({conditionalsAvailable}) => ({cancelled: false, appliedConditionalIds: new Set(conditionalsAvailable.map(row => row.id))}));

@@ -6232,7 +6232,7 @@ class CharacterSheetInventory {
 		if (!canCastWithoutCheck && spellLevel > 0) {
 			// Need to make an ability check
 			const dc = this._state.getScrollAbilityCheckDc(spellLevel);
-			const arcanaBonus = this._state.getSkillMod("arcana");
+			const arcanaBonus = this._state.getSkillModWithAbility("arcana", "int");
 
 			const confirmed = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
 				title: "Arcana Check Required",
@@ -6248,22 +6248,16 @@ class CharacterSheetInventory {
 
 			if (!confirmed) return false;
 
-			// Roll the check
-			const roll = Math.floor(Math.random() * 20) + 1;
-			const total = roll + arcanaBonus;
+			const check = await this._page._rollSkillCheck("arcana", "Arcana", null, "int", {dc});
+			if (!check) return false;
 
-			if (total < dc) {
+			if (!check.isSuccess) {
 				JqueryUtil.doToast({
 					type: "danger",
-					content: `Arcana check failed! Rolled ${roll}${arcanaBonus >= 0 ? "+" : ""}${arcanaBonus} = ${total} vs DC ${dc}. The scroll crumbles to dust!`,
+					content: `Arcana check failed! ${check.total} vs DC ${dc}. The scroll crumbles to dust!`,
 				});
 				return true; // Still consumed, just failed
 			}
-
-			JqueryUtil.doToast({
-				type: "success",
-				content: `Arcana check succeeded! Rolled ${roll}${arcanaBonus >= 0 ? "+" : ""}${arcanaBonus} = ${total} vs DC ${dc}.`,
-			});
 		}
 
 		// Cast the spell

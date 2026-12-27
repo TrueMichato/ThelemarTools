@@ -9,6 +9,7 @@
 
 import {CharacterSheetProfPicker} from "./charactersheet-prof-editor.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
+import {replaceLowerD20} from "./charactersheet-d20.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CharacterSheetSimulacrum} from "./charactersheet-simulacrum.js";
 import {CharacterSheetSimulacrumCast} from "./charactersheet-simulacrum-cast.js";
@@ -1826,7 +1827,7 @@ export class CharacterSheetPlayMode {
 				detail.textContent = fav.detail;
 			}
 
-			this._makeClickable(el, `Use favorite: ${fav.name}`, () => this._useFavorite(fav));
+			this._makeClickable(el, `Use favorite: ${fav.name}`, event => this._useFavorite(fav, event));
 
 			// E1: Drag-drop reorder
 			el.addEventListener("dragstart", () => {
@@ -4219,9 +4220,9 @@ export class CharacterSheetPlayMode {
 		}
 	}
 
-	_useFavorite (fav) {
+	_useFavorite (fav, event = null) {
 		if (fav.type === "attack" && fav.ref) {
-			this._page._rollAttack(fav.ref, null);
+			this._page._rollAttack(fav.ref, event);
 			this._logActivity(fav.icon, `Attacked with ${fav.name}`);
 		} else if (fav.type === "spell" && fav.ref) {
 			this._castSpell(fav.ref);
@@ -4587,7 +4588,7 @@ export class CharacterSheetPlayMode {
 			: this._state.makeConcentrationCheck(damage);
 		if (!checkInfo) return;
 
-		const {passed, resultText} = await this._pRollConcentrationCheck(checkInfo);
+		const {passed, resultText, dice} = await this._pRollConcentrationCheck(checkInfo);
 
 		if (passed) {
 			JqueryUtil.doToast({type: "success", content: `Concentration saved! ${resultText}`});
@@ -4595,7 +4596,7 @@ export class CharacterSheetPlayMode {
 		} else {
 			// Check for Focused Spell (Sorcerer metamagic) reroll
 			if (this._state.canUseFocusedConcentrationReroll?.()) {
-				this._showFocusedSpellPrompt(resultText, checkInfo);
+				this._showFocusedSpellPrompt(resultText, checkInfo, dice);
 				return;
 			}
 
@@ -4605,11 +4606,13 @@ export class CharacterSheetPlayMode {
 		}
 	}
 
-	async _pRollConcentrationCheck (checkInfo) {
-		const rolled = this._page.rollD20({stateAdvantage: checkInfo.advantage, stateDisadvantage: checkInfo.disadvantage});
-		const exhaustion = this._state._getExhaustionD20Penalty();
-		const stateDice = this._page._rollStateDiceBonuses("save:con");
-		const modifierDice = this._page._rollModifierDiceBonuses(checkInfo);
+	async _pRollConcentrationCheck (checkInfo, previous = null) {
+		const rolled = previous
+			? replaceLowerD20(previous.rolled, this._page.rollD20().roll, this._state.getSettings().thelemar_criticalRolls)
+			: this._page.rollD20({stateAdvantage: checkInfo.advantage, stateDisadvantage: checkInfo.disadvantage});
+		const exhaustion = previous ? previous.exhaustion : this._state._getExhaustionD20Penalty();
+		const stateDice = previous ? previous.stateDice : this._page._rollStateDiceBonuses("save:con");
+		const modifierDice = previous ? previous.modifierDice : this._page._rollModifierDiceBonuses(checkInfo);
 		const total = rolled.roll + checkInfo.bonus - exhaustion + (rolled.thelemar_critBonus || 0)
 			+ (stateDice?.total || 0) + (modifierDice?.total || 0);
 		const passed = total >= checkInfo.dc;
@@ -4624,10 +4627,10 @@ export class CharacterSheetPlayMode {
 			resultClass: passed ? "" : "charsheet__dice-result-total--fumble",
 			resultNote: sourceText ? `Sources: ${CharacterSheetClassUtils.escapeHtml(sourceText)}.` : "",
 		});
-		return {passed, resultText: `${breakdown}${sourceText ? ` (${sourceText})` : ""}`};
+		return {passed, resultText: `${breakdown}${sourceText ? ` (${sourceText})` : ""}`, dice: {rolled, exhaustion, stateDice, modifierDice}};
 	}
 
-	_showFocusedSpellPrompt (failText, checkInfo) {
+	_showFocusedSpellPrompt (failText, checkInfo, dice) {
 		const overlay = this._ce("div", "pm-modal-overlay");
 
 		const panel = this._ce("div", "pm-modal", overlay);
@@ -4636,7 +4639,7 @@ export class CharacterSheetPlayMode {
 		this._setIconLabel(title, "concentration", " Concentration FAILED");
 
 		const desc = this._ce("div", "pm-modal__subtitle", panel);
-		desc.textContent = `${failText}\n\nUse Focused Spell to spend 1 sorcery point and reroll?`;
+		desc.textContent = `${failText}\n\nUse Focused Spell to reroll one d20?`;
 		desc.style.whiteSpace = "pre-wrap";
 
 		const btnRow = this._ce("div", "pm-modal__buttons", panel);
@@ -4660,7 +4663,7 @@ export class CharacterSheetPlayMode {
 		rerollBtn.addEventListener("click", async () => {
 			close();
 			this._state.useFocusedConcentrationReroll?.();
-			const {passed, resultText: rerollText} = await this._pRollConcentrationCheck(checkInfo);
+			const {passed, resultText: rerollText} = await this._pRollConcentrationCheck(checkInfo, dice);
 
 			if (passed) {
 				JqueryUtil.doToast({type: "success", content: `Focused Spell reroll saved! ${rerollText}`});
