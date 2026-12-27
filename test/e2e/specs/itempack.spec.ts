@@ -1,5 +1,6 @@
 import {readFileSync} from "node:fs";
 import {expect, test} from "@playwright/test";
+import {STANDALONE_ASSET_QUERY} from "../../../node/standalone-assets.js";
 import {CharacterImportPage} from "../pages/CharacterImportPage";
 import {ItemPackPage} from "../pages/ItemPackPage";
 
@@ -25,7 +26,7 @@ const scenes = process.env.THELEMAR_SCENES_SCHEMA;
 
 test("an unavailable converter leaves the local file untouched and offers no download", async ({page}) => {
 	const editor = new ItemPackPage(page);
-	await page.route("**/itempack-engine.js", route => route.abort());
+	await page.route(/\/js\/itempack\/itempack-engine\.js(?:\?.*)?$/, route => route.abort());
 	await editor.goto();
 	await editor.checkWidth();
 	const before = await editor.seedStorage();
@@ -75,7 +76,7 @@ test("phone: drop is local and inert; renaming updates incoming copies without r
 		"itempack.html", "favicon.svg", "css/itempack.css", "fonts/Cinzel-Variable.woff2",
 		"js/itempack.js", "js/itembuilder/itembuilder-identity.js",
 		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
-	].map(path => `GET ${origin}/${path}`));
+	].map(path => `GET ${origin}/${path}${/\.(js|css)$/.test(path) ? STANDALONE_ASSET_QUERY : ""}`));
 	expect(requests.filter(request => !allowed.has(request))).toEqual([]);
 });
 
