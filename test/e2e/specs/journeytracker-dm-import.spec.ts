@@ -75,6 +75,8 @@ const THREE = {
 
 /** Fresh page whose DM Screen save is `save`, as if the Journey Tracker page had never been opened. */
 const boot = async (page: Page, save: unknown) => {
+	// The migration reads a saved DM Screen, not the site's optional remote books.
+	await page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
 	await page.addInitScript(() => localStorage.setItem("jt-help-seen", "1"));
 	await page.goto("/journeytracker.html");
 	await page.locator("[data-fk='journey-btn']").waitFor();
@@ -100,16 +102,15 @@ const setNight = (page: Page, night: boolean) => page.evaluate(async n => {
 	await new Promise(r => setTimeout(r, 700));
 }, night);
 
-/* Dev checkouts have no sw-injector.js; the GrimHollowPG24 loadable-URL errors are fixed separately (#414). */
+/* Dev checkouts have no sw-injector.js. */
 const watchErrors = (page: Page) => {
 	const errors: string[] = [];
 	page.on("console", m => {
 		if (m.type() !== "error") return;
 		if (m.location().url.endsWith("/sw-injector.js") && /404|Failed to load resource/i.test(m.text())) return;
-		if (/GrimHollowPG24/.test(m.text())) return;
 		errors.push(m.text());
 	});
-	page.on("pageerror", err => { if (!/GrimHollowPG24/.test(err.message)) errors.push(err.message); });
+	page.on("pageerror", err => errors.push(err.message));
 	return errors;
 };
 
