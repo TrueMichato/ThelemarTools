@@ -278,7 +278,9 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		if (!checkCol || !check) return `<td class="c-check"></td>`;
 		const odds = checkCol.cell(c, check) ?? "";
 		const edit = compact && checkCol.onEdit;
-		return `<td class="c-check">${edit ? `<button type="button" data-act="edit-check" data-fk="check:${esc(c.id)}" tabindex="${rv}">${checkCol.header(check)}${odds}<span class="pt-sr-only">Edit check</span></button>` : odds}</td>`;
+		const result = edit ? `<button type="button" data-act="edit-check" data-fk="check:${esc(c.id)}" tabindex="${rv}">${checkCol.header(check)}${odds}<span class="pt-sr-only">Edit check</span></button>` : odds;
+		if (!checkCol.onExplain || check.kind === "method") return `<td class="c-check">${result}</td>`;
+		return `<td class="c-check"><div class="ck-row">${edit ? result : `<div>${result}</div>`}<button type="button" data-act="explain-check" data-fk="why:${esc(c.id)}" tabindex="${rv}" aria-haspopup="dialog" aria-label="Why these odds for ${esc(c.name || "Unnamed")}">Why?</button></div></td>`;
 	};
 
 	const rowHtml = (c, cols) => {
@@ -691,6 +693,9 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 				break;
 			case "edit-check":
 				checkCol.onEdit();
+				break;
+			case "explain-check":
+				checkCol.onExplain(id, a);
 				break;
 			case "sort":
 				ui.sort = cycleSort(ui.sort, a.dataset.col);

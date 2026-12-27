@@ -10,7 +10,7 @@
 import {PartyTrackerStore} from "../../../js/partytracker/partytracker-store.js";
 import {createPartyRosterStore} from "../../../js/partytracker/partytracker-roster.js";
 import {createTable} from "../../../js/partytracker/partytracker-view-table.js";
-import {mountCheckbar, summaryHtml} from "../../../js/partytracker/partytracker-view-checkbar.js";
+import {evaluateRow, explainRow, mountCheckbar, summaryHtml} from "../../../js/partytracker/partytracker-view-checkbar.js";
 import E from "../../../js/partytracker/partytracker-engine.js";
 
 let uidN = 0;
@@ -118,6 +118,67 @@ describe("one check, two views", () => {
 });
 
 describe("odds column", () => {
+	test.each([
+		["2024", 0, "normal", 5, 80],
+		["2024", 2, "normal", 1, 60],
+		["standard", 2, "normal", 5, 64],
+		["standard", 2, "advantage", 5, 80],
+	])("Survival reads the evaluated row without modifying it: %s, exhaustion %i, %s", (exhaustionRules, exhaustionLevel, mode, effective, percent) => {
+		const c = {...base, abilities: {wis: 14}, skillProficiencies: {survival: 1}, exhaustionLevel, importStatus: "calculated"};
+		const settings = {exhaustionRules};
+		const check = {kind: "skill", key: "survival", dc: 10, mode};
+		const row = evaluateRow(c, settings, check);
+		const before = JSON.stringify({row, settings, check});
+		const why = explainRow(row, check, settings);
+		expect(why).toMatchObject({kind: "check", provenance: "calculated", base: 5, effective, dc: 10, cancelled: mode === "advantage"});
+		expect(why.p).toBeCloseTo(percent / 100, 10);
+		expect(explainRow(row, check, settings)).toEqual(why);
+		expect(JSON.stringify({row, settings, check})).toBe(before);
+		expect(explainRow({...row, odds: {...row.odds, rollBonus: effective - 4}}, check, settings)).toMatchObject({kind: "unknown"});
+	});
+
+	test("Why separates sheet extras, manual changes and current effects, and never writes to the store", async () => {
+		const {store, table, root, ids, cell} = await setup({settings: {exhaustionRules: "2024"}});
+		store.updateCharacter(ids.bram, {
+			importStatus: "estimated",
+			sheetBonuses: {skills: {stealth: 1}},
+			bonuses: {skills: {stealth: 1}},
+			exhaustionLevel: 2,
+			conditions: [{name: "Poisoned"}, {name: "Frightened"}],
+		});
+		table.setCheck({kind: "skill", key: "stealth", dc: 10, mode: "advantage"});
+		await store.pFlush();
+		const raw = () => JSON.stringify([store._characters, store._settings, store._undo, store._roster.get(), [...store._storage.map]]);
+		const before = raw();
+		const open = () => cell(ids.bram).querySelector("[data-act='explain-check']").click();
+		const why = () => root.querySelector("#pt-check-why").textContent;
+		open();
+		expect(why()).toMatch(/Stealth.*DC 10.*60%/);
+		expect(why()).toMatch(/Estimated.*DEX.*\+3.*Sheet extra.*\+1.*Manual bonus.*\+1/);
+		expect(why()).toMatch(/Exhaustion 2.*-4.*\+1/);
+		expect(why()).toMatch(/Check bar.*Poisoned, Frightened.*cancel/i);
+		root.querySelector("#pt-check-why button").click();
+		open();
+		expect(raw()).toBe(before);
+		store.updateCharacter(ids.bram, {overrides: {skillBonuses: {stealth: 0}}});
+		expect(why()).toMatch(/Manual override.*\+0/);
+		expect(why()).not.toMatch(/Sheet extra|Manual bonus/);
+		table.setCheck({kind: "method", key: "dex", dc: 2});
+		expect(root.querySelector("#pt-check-why")).toBeNull();
+	});
+
+	test("saves, ability checks and total overrides use different sources for the same hero", () => {
+		const c = {...base, abilities: {dex: 16}, saveProficiencies: {dex: true}, sheetBonuses: {saves: {dex: 2}}, bonuses: {saves: {dex: -1}}, conditions: [{name: "Restrained"}]};
+		const explain = kind => {
+			const check = {kind, key: "dex", dc: 10, mode: "disadvantage"};
+			return explainRow(evaluateRow(c, {}, check), check, {});
+		};
+		expect(explain("save")).toMatchObject({effective: 7, disadvantage: ["Check bar", "Restrained"], sources: [{value: 3}, {name: "Proficiency", value: 3}, {value: 2}, {value: -1}]});
+		c.overrides = {saveBonuses: {dex: -2}};
+		expect(explain("save")).toMatchObject({effective: -2, provenance: "override", sources: [{value: -2}]});
+		expect(explain("ability")).toMatchObject({effective: 3, provenance: "unknown", disadvantage: ["Check bar"], sources: [{value: 3}]});
+	});
+
 	test("each cell is the engine's chance, with the bonus it rolls", async () => {
 		const {store, table, typeDc, cell, ids, q} = await setup();
 		q("[data-ck-kind='ability']").click();
@@ -160,8 +221,8 @@ describe("odds column", () => {
 		store.setHp(ids.bram, {current: 0});
 		store.setDeathSaves(ids.bram, {fail: 3});
 		typeDc(10);
-		expect(cell(ids.vex).textContent).toBe("Down · not rolling");
-		expect(cell(ids.bram).textContent).toBe("Dead");
+		expect(cell(ids.vex).querySelector(".ck--off").textContent).toBe("Down · not rolling");
+		expect(cell(ids.bram).querySelector(".ck--off").textContent).toBe("Dead");
 		expect(q("#pt-ck-sum").textContent).toContain("At least 1 of 1 needed");
 		const kira = store.getCharacters().find(c => c.id === ids.kira);
 		expect(q(".st--hero b").textContent).toBe(pct(E.getRollOdds(kira, store.getSettings(), table.getCheck()).p));

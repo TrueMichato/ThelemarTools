@@ -135,6 +135,7 @@ pPass = sum(dp[threshold..N]); pAllPass = dp[N]; pAllFail = dp[0]
 
 - Tips open on demand (`?` or help button), not over the first-run choices. Combat ranks **Initiative bonuses**, not turns. Show **At least k of n needed** and the probability, not an outcome. Use `formatOdds` (`<1%`, `>99%`; reserve 0%/100% for certainty).
 - Below 900px the check toggle expands the controls; results follow the roster. `/`, `D` or a row's odds focus the DC/target bonus. Enter there or Esc within the expanded controls folds them first, without clearing the check.
+- The separate **Why?** button explains a Skill, Ability or Save using `getRollBonusSources` and the evaluated row. `explainRow` calls `explainSkillCheck` without applying effects again. Method targets another creature and has no such breakdown.
 - Compact rows (also when the board is narrower than 864px) keep name, HP and condition count together. Odds below the name are a separate target. **Stats** reveals the current lens's labelled values for all rows.
 
 ## Store (`PartyTrackerStore`)
