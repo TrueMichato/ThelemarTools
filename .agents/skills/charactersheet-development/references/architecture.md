@@ -354,6 +354,12 @@ active Play Mode. Do not substitute `_renderCharacter()` or `Combat.render()`:
 full Combat rendering clears an armed blade-cantrip rider and post-attack offer.
 Keep persistence outside the helper so existing transactions do not save twice.
 
+For inspection only, `state.getResourcePoolSnapshot()` delegates to
+`CharacterSheetState.projectResourcePools(rawActor)` without grant repairs.
+Count matching linked counters once, never join by name, and withhold
+`unresolved` rows. This is stored evidence only, not a substitute for
+`getResources()` in grant reconciliation or for spend/recovery eligibility.
+
 Blade-cantrip buttons and the Spells cast bridge share Combat's
 `_canChannelSpellThroughAttack()`. It accepts canonical melee mode even when the
 weapon also lists a thrown range, while preserving legacy manual rows and
