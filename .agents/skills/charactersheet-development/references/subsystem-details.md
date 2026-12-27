@@ -1812,6 +1812,15 @@ accept manual responsibility for the once-per-turn limit.
 
 ## Active States / Toggle Abilities
 
+**AC attribution.** `getAc()` is authoritative. `getAcBreakdown()` keeps the
+aggregate `state` component for non-UI readers; its `sources` capture the exact
+`getBonusFromStates("ac")` contributions through `onBonus`. Only a uniquely
+matched active state supplies spell identity and a live `roundsRemaining`
+counter. `_getAcExplanation()` checks both sums and replaces the aggregate
+with named rows for Overview (hover and modal) and Play. Don't add the
+subtotal or aggregate again, infer expiry from a spell name, or treat the
+Party drawer's imported AC as a live effect.
+
 ### ACTIVE_STATE_TYPES
 
 Core states: `rage`, `resoluteStance`, `bladesong`, `sunShield`, `wildShape`, `hybridTransformation`, `crimsonRite`, `wardingFlare`, `coronaOfLight`, `dodge`, `recklessAttack`, `steadyAim`, `patientDefense`, `stepOfTheWind`, `flurryOfBlows`, `focusedAim`, `deflectMissiles`

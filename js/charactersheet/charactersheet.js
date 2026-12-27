@@ -6984,7 +6984,7 @@ class CharacterSheetPage {
 
 	_renderCombatStats () {
 		// AC with breakdown
-		const acBreakdown = this._state.getAcBreakdown();
+		const acBreakdown = this._getAcExplanation();
 		(/** @type {*} */ (document.getElementById("charsheet-disp-ac"))).textContent = acBreakdown.total;
 		this._renderAcBreakdown(acBreakdown);
 
@@ -22367,53 +22367,74 @@ class CharacterSheetPage {
 		return lines.join("\n");
 	}
 
-	/**
-	 * Render AC breakdown popup content
-	 * @param {object} breakdown - Object from getAcBreakdown() with total and components
-	 */
+	_getAcExplanation () {
+		const total = this._state.getAc();
+		const breakdown = this._state.getAcBreakdown();
+		const unavailable = {total: Number.isFinite(total) ? total : "—", rows: []};
+		const matches = (rows, expected) => Array.isArray(rows) && !!rows.length
+			&& rows.every(row => Number.isFinite(row?.value) && typeof row.name === "string" && row.name.trim())
+			&& rows.reduce((n, row) => n + row.value, 0) === expected;
+		// A matching number alone cannot prove humanoid armor applies to a beast.
+		if (this._state.getWildShapeBeastData() || !Number.isFinite(total)
+			|| breakdown?.total !== total || !matches(breakdown.components, total)) return unavailable;
+
+		const rows = breakdown.components.filter(c => c.type !== "state");
+		const active = breakdown.components.find(c => c.type === "state");
+		if (active) {
+			if (!rows.length || !matches(active.sources, active.value)) return unavailable;
+			// This is a subtotal of today's other sources, not a prediction after expiry.
+			rows.push({type: "subtotal", name: "AC subtotal", value: total - active.value});
+			for (const source of active.sources) {
+				const rounds = source.roundsRemaining;
+				const timing = rounds == null ? null : `${rounds} round${rounds === 1 ? "" : "s"} left`;
+				const subtype = [source.isSpell ? "Spell" : "Active effect", timing].filter(Boolean).join(" · ");
+				rows.push({type: "state", name: source.name, value: source.value, icon: active.icon, subtype});
+			}
+		}
+		return {
+			total,
+			rows: rows.map(row => {
+				const isAmount = ["base", "armor", "spell", "subtotal"].includes(row.type);
+				return {...row, display: isAmount ? `${row.value}` : this._formatMod(row.value)};
+			}),
+		};
+	}
+
+	_getAcRowsHtml (rows, {modal = false} = {}) {
+		const prefix = modal ? "charsheet__ac-modal-item" : "charsheet__ac-breakdown";
+		const item = modal ? prefix : `${prefix}-item`;
+		if (!rows.length) return `<div class="${item}">AC breakdown unavailable.</div>`;
+		const esc = CharacterSheetClassUtils.escapeHtml;
+		return rows.map(row => {
+			const tone = row.display.startsWith("+") ? "positive" : row.value < 0 ? "negative" : null;
+			const subtype = row.subtype ? ` <span class="${prefix}-subtype">(${esc(row.subtype)})</span>` : "";
+			return `<div class="${item}">
+				<span class="${prefix}-name ve-min-w-0">
+					${row.icon ? `<span class="${prefix}-icon" aria-hidden="true">${esc(row.icon)}</span>` : ""}
+					<span style="overflow-wrap: anywhere">${esc(row.name)}${subtype}</span>
+				</span>
+				<span class="${prefix}-value${tone ? ` ${prefix}-value--${tone}` : ""}">${esc(row.display)}</span>
+			</div>`;
+		}).join("");
+	}
+
 	_renderAcBreakdown (breakdown) {
 		const container = document.getElementById("charsheet-ac-breakdown");
-		container.innerHTML = "";
-
-		if (!breakdown.components.length) {
-			container.innerHTML = `<div class="charsheet__ac-breakdown-item"><span>Base AC</span><span>10</span></div>`;
-			return;
-		}
-
-		breakdown.components.forEach(comp => {
-			const valueClass = comp.value > 0 && comp.type !== "base" && comp.type !== "armor" ? "charsheet__ac-breakdown-value--positive"
-				: comp.value < 0 ? "charsheet__ac-breakdown-value--negative" : "";
-			const displayValue = comp.type === "base" || comp.type === "armor" ? comp.value : this._formatMod(comp.value);
-			const subtypeHtml = comp.subtype ? `<span class="charsheet__ac-breakdown-subtype">(${comp.subtype})</span>` : "";
-
-			container.insertAdjacentHTML("beforeend", `
-				<div class="charsheet__ac-breakdown-item">
-					<span class="charsheet__ac-breakdown-name">
-						<span class="charsheet__ac-breakdown-icon">${comp.icon || ""}</span>
-						${comp.name}${subtypeHtml}
-					</span>
-					<span class="charsheet__ac-breakdown-value ${valueClass}">${displayValue}</span>
-				</div>
-			`);
-		});
-
-		// Add total line
-		container.insertAdjacentHTML("beforeend", `
+		container.innerHTML = `${this._getAcRowsHtml(breakdown.rows)}
 			<div class="charsheet__ac-breakdown-item charsheet__ac-breakdown-item--total">
 				<span class="charsheet__ac-breakdown-name">
 					<span class="charsheet__ac-breakdown-icon">🛡️</span>
-					Total AC
+					Current AC
 				</span>
 				<span class="charsheet__ac-breakdown-value charsheet__ac-breakdown-value--total">${breakdown.total}</span>
-			</div>
-		`);
+			</div>`;
 	}
 
 	/**
 	 * Show AC breakdown in a modal dialog
 	 */
 	async _showAcBreakdownModal () {
-		const breakdown = this._state.getAcBreakdown();
+		const breakdown = this._getAcExplanation();
 
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: "🛡️ Armor Class Breakdown",
@@ -22426,55 +22447,29 @@ class CharacterSheetPage {
 		const acDisplay = e_({outer: `
 			<div class="charsheet__ac-modal-total">
 				<div class="charsheet__ac-modal-total-value">${breakdown.total}</div>
-				<div class="charsheet__ac-modal-total-label">Total AC</div>
+				<div class="charsheet__ac-modal-total-label">Current AC</div>
 			</div>
 		`}); contentEl.append(acDisplay);
 
 		// Breakdown list
 		const breakdownList = e_({outer: `<div class="charsheet__ac-modal-breakdown"></div>`}); contentEl.append(breakdownList);
 
-		if (!breakdown.components.length) {
-			breakdownList.insertAdjacentHTML("beforeend", `
-				<div class="charsheet__ac-modal-item">
-					<span class="charsheet__ac-modal-item-name">
-						<span class="charsheet__ac-modal-item-icon">🧍</span>
-						Base AC (Unarmored)
-					</span>
-					<span class="charsheet__ac-modal-item-value">10</span>
-				</div>
-			`);
-		} else {
-			breakdown.components.forEach(comp => {
-				const valueClass = comp.value > 0 && comp.type !== "base" && comp.type !== "armor" ? "charsheet__ac-modal-item-value--positive"
-					: comp.value < 0 ? "charsheet__ac-modal-item-value--negative" : "";
-				const displayValue = comp.type === "base" || comp.type === "armor" ? comp.value : this._formatMod(comp.value);
-				const subtypeHtml = comp.subtype ? `<span class="charsheet__ac-modal-item-subtype">(${comp.subtype})</span>` : "";
-
-				breakdownList.insertAdjacentHTML("beforeend", `
-					<div class="charsheet__ac-modal-item">
-						<span class="charsheet__ac-modal-item-name">
-							<span class="charsheet__ac-modal-item-icon">${comp.icon || "📦"}</span>
-							${comp.name}${subtypeHtml}
-						</span>
-						<span class="charsheet__ac-modal-item-value ${valueClass}">${displayValue}</span>
-					</div>
-				`);
-			});
-		}
+		breakdownList.innerHTML = this._getAcRowsHtml(breakdown.rows, {modal: true});
 
 		// Additional info
-		const equippedArmor = this._state.getItems().find(i => i.equipped && i._isArmor);
-		const equippedShield = this._state.getItems().find(i => i.equipped && i._isShield);
+		const items = this._state.getItems();
+		const equippedArmor = items.find(i => i.equipped && i._isArmor);
+		const equippedShield = items.find(i => i.equipped && i._isShield);
 
 		if (equippedArmor || equippedShield) {
 			const equipment = e_({outer: `<div class="charsheet__ac-modal-equipment"></div>`}); contentEl.append(equipment);
 			equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-title">⚔️ Equipped Protection</div>`);
 
 			if (equippedArmor) {
-				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🛡️ ${equippedArmor.name}</div>`);
+				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🛡️ ${CharacterSheetClassUtils.escapeHtml(equippedArmor.name)}</div>`);
 			}
 			if (equippedShield) {
-				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🔰 ${equippedShield.name}</div>`);
+				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🔰 ${CharacterSheetClassUtils.escapeHtml(equippedShield.name)}</div>`);
 			}
 		}
 

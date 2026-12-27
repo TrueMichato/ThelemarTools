@@ -18317,10 +18317,10 @@ class CharacterSheetState {
 						usedDex = true;
 					}
 				} else if (armorType === "medium") {
-					const cappedDex = Math.min(2, dexMod);
+					const maxDex = this._getMediumArmorMaxDex();
+					const cappedDex = Math.min(maxDex, dexMod);
 					if (cappedDex !== 0) {
-						const isCapped = dexMod > 2;
-						components.push({type: "dex", name: `DEX modifier${isCapped ? " (max 2)" : ""}`, value: cappedDex, icon: "🎯"});
+						components.push({type: "dex", name: `DEX modifier${dexMod > maxDex ? ` (max ${maxDex})` : ""}`, value: cappedDex, icon: "🎯"});
 						usedDex = true;
 					}
 				}
@@ -18440,10 +18440,25 @@ class CharacterSheetState {
 			components.push({type: "custom", name: "Custom Modifier", value: customBonus, icon: "⚙️"});
 		}
 
-		// Active state bonuses
-		const stateBonus = this.getBonusFromStates("ac");
-		if (stateBonus !== 0) {
-			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮"});
+		// Keep the aggregate row for existing consumers (a Shield spell isn't equipped gear).
+		const sources = [];
+		const stateBonus = this.getBonusFromStates("ac", {
+			onBonus: (effect, value) => {
+				if (!value) return;
+				// Historic state ids can collide. Never borrow another effect's clock.
+				const matches = effect.stateId ? this._data.activeStates.filter(s => s.active && s.id === effect.stateId) : [];
+				const owner = matches.length === 1 ? matches[0] : null;
+				const rounds = owner?.roundsRemaining;
+				sources.push({
+					name: effect.stateName || effect.source || "Active effect",
+					value,
+					isSpell: owner?.isSpellEffect === true,
+					roundsRemaining: this.isInCombat() && Number.isInteger(rounds) && rounds > 0 ? rounds : null,
+				});
+			},
+		});
+		if (sources.length || stateBonus !== 0) {
+			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮", sources});
 		}
 		const cover = this.getCoverProjection();
 		if (cover) {
@@ -83814,26 +83829,30 @@ class CharacterSheetState {
 	 * @param {string} target - The target (e.g., "ac", "attack", "damage")
 	 * @param {object} [context]
 	 * @param {string} [context.weaponId] - Scope weapon-bound effects to the rolled weapon.
+	 * @param {(effect: {stateId?: string, stateName?: string, source?: string}, value: number) => void} [context.onBonus] Collect the exact contributions for display.
 	 * @returns {number} The total bonus
 	 */
-	getBonusFromStates (target, {weaponId = null} = {}) {
+	getBonusFromStates (target, {weaponId = null, onBonus = null} = {}) {
 		const effects = this.getActiveStateEffects();
 		let bonus = 0;
 		effects
 			.filter(e => e.type === "bonus" && e.target === target)
 			.filter(e => !e.weaponId || e.weaponId === weaponId)
 			.forEach(e => {
+				let value;
 				if (e.abilityMod) {
 					// Add ability modifier (e.g., Bladesong adds INT to AC)
 					const minimum = e.stateTypeId === "bladesong" && target === "concentration" && !this._isBladesong2024()
 						? 1
 						: (e.minimum ?? -Infinity);
-					bonus += Math.max(minimum, this.getAbilityMod(e.abilityMod));
+					value = Math.max(minimum, this.getAbilityMod(e.abilityMod));
 				} else if (e.useProficiency) {
-					bonus += this.getProficiencyBonus();
+					value = this.getProficiencyBonus();
 				} else {
-					bonus += e.value || 0;
+					value = e.value || 0;
 				}
+				bonus += value;
+				onBonus?.(e, value);
 			});
 		return bonus;
 	}

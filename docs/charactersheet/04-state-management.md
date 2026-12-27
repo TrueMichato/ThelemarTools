@@ -1461,43 +1461,21 @@ next intentional hover, focus, or score activation.
 
 ### Armor Class
 
-AC calculation is complex because it depends on armor type, class features, and active effects:
+Open **Armor Class** on Overview or **AC** in Play to see the sources of
+the current value. With Dexterity 18, Half Plate contributes 15, the armor
+limits the Dexterity bonus to +2, and the equipped shield adds +2. That's
+19 AC. Cast *Shield* in combat and the sheet shows the subtotal of 19,
+the separate spell bonus of +5 with one round left, and **Current AC 24**.
+Advancing the combat round expires the spell, leaving 19. The subtotal
+describes the other contributions now, not a saved prior character or a
+guarantee about the next round.
 
-```javascript
-getAc() {
-    // Start with base AC
-    let ac = 10;
-    let dexCap = Infinity;
-    
-    // Check equipped armor
-    const armor = this._getEquippedArmor();
-    if (armor) {
-        ac = armor.ac;
-        dexCap = armor.dexCap ?? Infinity;
-        
-        // Medium armor caps DEX at +2
-        if (armor.type === "medium") dexCap = 2;
-        // Heavy armor ignores DEX
-        if (armor.type === "heavy") dexCap = 0;
-    } else {
-        // Unarmored - check for Unarmored Defense
-        const unarmoredAc = this._getUnarmoredDefenseAc();
-        if (unarmoredAc > ac) ac = unarmoredAc;
-    }
-    
-    // Add DEX modifier (capped if applicable)
-    const dexMod = this.getAbilityMod("dex");
-    ac += Math.min(dexMod, dexCap);
-    
-    // Shield bonus
-    if (this._hasEquippedShield()) ac += 2;
-    
-    // Apply modifiers from items, features, active states
-    ac += this._getAcModifiers();
-    
-    return ac;
-}
-```
+`getAc()` owns the total. The sheet checks the components from
+`getAcBreakdown()` against it, including the actual medium armor cap from
+`_getMediumArmorMaxDex()`. If the sources are missing, disagree with the
+total, or describe the humanoid rather than a Wild Shape form, the sheet
+keeps the current AC and marks the breakdown unavailable. No timer is
+inferred from the name of an effect.
 
 Inventory-backed AC is synchronized through `CharacterSheetState.syncEquippedAcState()`.
 It rebuilds the armor and shield snapshots from the raw equipped inventory rows, then applies
