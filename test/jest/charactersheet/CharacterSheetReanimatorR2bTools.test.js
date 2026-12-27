@@ -388,6 +388,14 @@ function makeLevelUpSurface (pickerPromise, {fighterLevels = 0} = {}) {
 		ingest: false,
 	});
 	const page = makeProgressionPage(state, pickerPromise);
+	state.setId("reanimator");
+	page._currentCharacterId = state.getId();
+	page._savedCharacters = [];
+	page.pCommitCharacterCandidate = jest.fn(async ({candidate, isCurrent}) => {
+		expect(isCurrent()).toBe(true);
+		state.publishCharacterCandidate(candidate);
+		return {committed: true, published: true, after: page.getCharacterCommitContext()};
+	});
 	const levelUp = Object.create(CharacterSheetLevelUp.prototype);
 	Object.assign(levelUp, {
 		_state: state,
@@ -804,7 +812,10 @@ describe.each(SURFACES)("%s RHW Reanimator R2b picker integration", (_surfaceNam
 		});
 		expect(choice.options).not.toContain("Alchemist's Supplies");
 		expect(choice.options).not.toContain("Brewer's Supplies");
-		expectPendingFallback(harness.state);
+		if (_surfaceName === "Level Up") {
+			expect(harness.state.getTotalLevel()).toBe(2);
+			expectPendingFallback(harness.page._pPickFeatureChoice.mock.calls[0][1]);
+		} else expectPendingFallback(harness.state);
 
 		deferred.resolve(null);
 		await operation;
@@ -824,7 +835,10 @@ describe.each(SURFACES)("%s RHW Reanimator R2b picker integration", (_surfaceNam
 		await operation;
 
 		expectResolvedFallback(harness.state);
-		expect(harness.page.saveCharacter).toHaveBeenCalled();
+		if (_surfaceName === "Level Up") {
+			expect(harness.page.saveCharacter).not.toHaveBeenCalled();
+			expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(1);
+		} else expect(harness.page.saveCharacter).toHaveBeenCalled();
 	});
 });
 
@@ -847,7 +861,8 @@ describe("RHW Reanimator R2b multiclass provenance", () => {
 		const operation = harness.run();
 		await flushAsyncWork();
 
-		expectPendingFallback(harness.state, {characterLevel: 8});
+		expect(harness.state.getTotalLevel()).toBe(7);
+		expectPendingFallback(harness.page._pPickFeatureChoice.mock.calls[0][1], {characterLevel: 8});
 		deferred.resolve("Smith's Tools");
 		await operation;
 

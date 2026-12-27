@@ -19347,12 +19347,16 @@ class CharacterSheetPage {
 		state = this._state,
 		reason = "reconcile",
 		allowPrompt = false,
+		isCurrent = null,
 	} = {}) {
 		let result = state?.reconcileFeatureCompanionGrants?.({reason}) || {changed: false, pending: []};
-		if (!allowPrompt || state !== this._state) return result;
+		if (!allowPrompt || (state !== this._state && !isCurrent)) return result;
 		for (const pending of result.pending || []) {
+			if (isCurrent && !isCurrent()) return result;
 			// eslint-disable-next-line no-await-in-loop
-			await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
+			if (isCurrent) await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid, {state, isCurrent});
+			else await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
+			if (isCurrent && !isCurrent()) return result;
 		}
 		result = state.reconcileFeatureCompanionGrants?.({reason: `${reason}:afterPrompt`}) || result;
 		return result;
@@ -19361,13 +19365,15 @@ class CharacterSheetPage {
 	async _pShowFeatureCompanionSetupModal (
 		featureUid,
 		{
+			state = this._state,
+			isCurrent = null,
 			focusRestoreTarget = null,
 			getFocusRestoreTarget = null,
 		} = {},
 	) {
-		const record = this._state.getFeatureCompanionSetupRecord?.(featureUid);
+		const record = state.getFeatureCompanionSetupRecord?.(featureUid);
 		if (!record) return null;
-		const toolState = this._state.getFeatureCompanionSetupToolState(featureUid);
+		const toolState = state.getFeatureCompanionSetupToolState(featureUid);
 		let isSettled = false;
 		const {eleModalInner: modalInner, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "Create your Steel Defender",
@@ -19476,7 +19482,8 @@ class CharacterSheetPage {
 		updateStatus();
 
 		modalInner.querySelector("[data-role=defer]").addEventListener("click", () => {
-			this._state.deferFeatureCompanionSetup(featureUid, getChoices());
+			if (isCurrent && !isCurrent()) return doClose(false);
+			state.deferFeatureCompanionSetup(featureUid, getChoices());
 			isSettled = true;
 			this._announceCompanionInteraction(
 				"Steel Defender setup deferred. No defender was created.",
@@ -19484,20 +19491,21 @@ class CharacterSheetPage {
 			doClose("deferred");
 		});
 		create.addEventListener("click", () => {
+			if (isCurrent && !isCurrent()) return doClose(false);
 			if (getMissing().length) {
 				updateStatus();
 				return;
 			}
 			try {
 				if (toolState.status === "pending") {
-					const allSpells = this.getFilteredSpellData?.() || this.getSpells?.() || [];
-					if (!toolState.choiceId || !this._state.fulfillFeatureChoice(toolState.choiceId, tool.value, allSpells)) {
+					const allSpells = this.getFilteredSpellData?.({state}) || this.getSpells?.() || [];
+					if (!toolState.choiceId || !state.fulfillFeatureChoice(toolState.choiceId, tool.value, allSpells)) {
 						throw new Error("The alternate artisan's tool could not be recorded. Choose it again.");
 					}
 				}
-				this._state.completeFeatureCompanionSetup(featureUid, getChoices());
+				state.completeFeatureCompanionSetup(featureUid, getChoices());
 				isSettled = true;
-				this._announceCompanionInteraction("Steel Defender setup complete. Saving changes.");
+				this._announceCompanionInteraction(state === this._state ? "Steel Defender setup complete. Saving changes." : "Steel Defender setup added to your choices.");
 				doClose("complete");
 			} catch (error) {
 				const message = error?.message || "Steel Defender setup could not be completed.";
@@ -19529,29 +19537,38 @@ class CharacterSheetPage {
 	 * same lifecycle points (Builder finalize / LevelUp / QuickBuild).
 	 * @returns {Promise<boolean>} True if at least one choice was resolved.
 	 */
-	async processPendingFeatureChoices () {
-		if (!this._state?.hasPendingFeatureChoices?.()) return false;
+	async processPendingFeatureChoices ({state = this._state, isCurrent = () => true} = {}) {
+		if (!isCurrent() || !state?.hasPendingFeatureChoices?.()) return false;
+		const staged = state !== this._state;
 		// Single-owner processing: the Features-tab render auto-prompts pending choices
 		// fire-and-forget, which can race an explicit wizard-driven resolution (Builder /
 		// QuickBuild / LevelUp) and pop a SECOND modal over the same choice that survives
 		// teardown ("won't close" orphan; see CS-BUG #10 Centaur "Survivor"). Hold a
 		// re-entrancy lock so only one processor drains the queue at a time.
-		if (this._isProcessingFeatureChoices) return false;
+		if (this._isProcessingFeatureChoices) {
+			if (staged) throw new Error("Finish the open feature choice before leveling up.");
+			return false;
+		}
 		this._isProcessingFeatureChoices = true;
 		try {
-			const allSpells = this.getFilteredSpellData?.() || this.getSpells?.() || [];
+			const allSpells = this.getFilteredSpellData?.({state}) || this.getSpells?.() || [];
 			let resolvedAny = false;
 
-			// Snapshot then re-validate each choice against live state (a choice may have
-			// been cleared by a concurrent feature removal / respec between iterations).
-			const queued = this._state.getPendingFeatureChoices();
-			for (const snapshot of queued) {
-				const live = this._state.getPendingFeatureChoices().find(c => c.id === snapshot.id);
+			// A staged subfeature can grant another prompt. Iterate each ID once,
+			// including newly appended children but never a deferred parent twice.
+			const queued = new Set(state.getPendingFeatureChoices().map(choice => choice.id));
+			for (const id of queued) {
+				if (!isCurrent()) return false;
+				const live = state.getPendingFeatureChoices().find(c => c.id === id);
 				if (!live) continue;
 				// eslint-disable-next-line no-await-in-loop
-				const selection = await this._pPickFeatureChoice(live);
+				const selection = staged ? await this._pPickFeatureChoice(live, state) : await this._pPickFeatureChoice(live);
+				if (!isCurrent()) return false;
 				if (selection == null) continue; // player deferred — leave it queued
-				if (this._state.fulfillFeatureChoice(live.id, selection, allSpells)) resolvedAny = true;
+				if (state.fulfillFeatureChoice(live.id, selection, allSpells)) {
+					resolvedAny = true;
+					if (staged && live.kind === "subfeature") state.getPendingFeatureChoices().forEach(choice => queued.add(choice.id));
+				} else if (staged) throw new Error(`Could not apply the choice for ${live.featureName}. Choose again.`);
 				else if (live.fromClassSkillList) {
 					JqueryUtil.doToast({type: "warning", content: "That skill is already proficient or no longer available. Choose another skill."});
 				}
@@ -19565,9 +19582,11 @@ class CharacterSheetPage {
 				// → processPendingFeatureChoices), so without this re-run the grant lands a
 				// whole level late. `applyClassFeatureEffects()` is idempotent — every
 				// `levelUp()` already calls it — so this is safe for every other choice.
-				this._state.applyClassFeatureEffects?.();
-				await this.saveCharacter?.();
-				this.renderCharacter?.();
+				state.applyClassFeatureEffects?.();
+				if (!staged) {
+					await this.saveCharacter?.();
+					this.renderCharacter?.();
+				}
 			}
 			return resolvedAny;
 		} finally {
@@ -19582,12 +19601,12 @@ class CharacterSheetPage {
 	 * @param {{id: string, featureName?: string, kind: "skill"|"tool"|"cantrip"|"subfeature", options: Array}} choice
 	 * @returns {Promise<string|Array<string>|{name: string, source: string}|null>}
 	 */
-	async _pPickFeatureChoice (choice) {
+	async _pPickFeatureChoice (choice, state = this._state) {
 		if (!choice || !Array.isArray(choice.options) || !choice.options.length) return null;
 		const count = Number(choice.count) || 1;
 		const isSkill = choice.kind === "skill";
 		const options = choice.fromClassSkillList
-			? choice.options.filter(skill => this._state.getEffectiveSkillProficiency(skill) === 0)
+			? choice.options.filter(skill => state.getEffectiveSkillProficiency(skill) === 0)
 			: choice.options;
 		if (!options.length) {
 			JqueryUtil.doToast({type: "warning", content: `No untrained skills remain in ${choice.featureName}'s class skill list. The choice will remain pending.`});
@@ -24532,10 +24551,10 @@ class CharacterSheetPage {
 	 *
 	 * @returns {Array} Fully prepared spell array
 	 */
-	getFilteredSpellData () {
+	getFilteredSpellData ({state = this._state} = {}) {
 		const all = this._spellsData || [];
 		const filtered = this.filterByAllowedSources(all);
-		const augmented = this._augmentSpellPoolWithSubclassGrants(filtered, all);
+		const augmented = this._augmentSpellPoolWithSubclassGrants(filtered, all, state);
 		if (this._spells) return this._spells.applyThelemarSpellRarity(augmented);
 		return augmented;
 	}
@@ -24548,13 +24567,13 @@ class CharacterSheetPage {
 	 * @param {Array} all - Full unfiltered pool
 	 * @returns {Array}
 	 */
-	_augmentSpellPoolWithSubclassGrants (filtered, all) {
+	_augmentSpellPoolWithSubclassGrants (filtered, all, state = this._state) {
 		if (!Array.isArray(all) || !all.length) return filtered;
 		// Skip the walk entirely when no source filter is active — `filtered === all`.
 		if (filtered === all || filtered.length === all.length) return filtered;
 
 		let classes;
-		try { classes = this._state?.getClasses?.() || []; } catch (e) { classes = []; }
+		try { classes = state?.getClasses?.() || []; } catch (e) { classes = []; }
 		if (!classes.length) return filtered;
 
 		// Collect (subclass, subclassChoice, additionalClassNames) tuples for every class.
@@ -24564,7 +24583,7 @@ class CharacterSheetPage {
 			const classData = (this._classes || []).find(c => c.name === cls.name && c.source === cls.source);
 			const subclass = CharacterSheetClassUtils.resolveFullSubclass(cls.subclass, classData);
 			if (!subclass) continue;
-			const subclassChoice = cls.subclassChoice || this._state.getSubclassChoice?.(cls.name) || null;
+			const subclassChoice = cls.subclassChoice || state.getSubclassChoice?.(cls.name) || null;
 			const additionalClassNames = CharacterSheetClassUtils.getAdditionalSpellListClasses({
 				className: cls.name,
 				subclass,
