@@ -78,6 +78,14 @@ matching mirror, not a newer queued edit. New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
 
+Rest Undo is a conditional replacement, not an ordinary edit. It passes
+`expectedRecordJson` to `_saveCurrentCharacter`. Under the roster lock the
+writer checks the full expected row, absence of another rescue, and the live
+owner and data before staging its own mirror. An unsuccessful write clears
+only that attempt's matching mirror, so a failed Undo cannot win on reload.
+Ordinary edits still stage their rescue synchronously before waiting for the
+lock and keep it on failure.
+
 **Class rules unavailable.** Before loading even a temporary State, the Sheet
 checks the winning raw save (including a newer rescue) against its loaded classes
 and their attached subclasses. A different book's same-named choice is not a

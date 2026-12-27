@@ -66,7 +66,7 @@ function makeRest (state) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		rollDice: jest.fn(() => 1),
 		getMaterialsModule: () => null,
@@ -360,11 +360,11 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 
 		createdElements.length = 0;
 		await rest._showShortRestDialog();
-		createdElements.find(element => element.textContent === "✓ Finish Short Rest").click();
+		await createdElements.find(element => element.textContent === "✓ Finish Short Rest")._handlers.click();
 		expect(getFlash(state).current).toBe(2);
 		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
 
-		expect(rest._onUndoRest()).toBe(true);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(getFlash(state).current).toBe(1);
 	});
 });

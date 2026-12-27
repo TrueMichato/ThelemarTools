@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import {jest} from "@jest/globals";
 
 import "./setup.js";
@@ -38,7 +37,7 @@ function makeRest (state) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(async () => {}),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	rest._state = state;
@@ -144,29 +143,40 @@ describe("EFA Arcane Firearm Long Rest choice", () => {
 		expect(state.getEfaArcaneFirearmStatus().binding.inventoryItemId).toBe(current.id);
 	}));
 
-	it("rest undo restores the prior binding after a committed re-carve", () => {
+	it("rest undo restores the prior binding after a committed re-carve", async () => {
 		const state = makeState();
 		const current = addCandidate(state, {id: "current", name: "Current Wand"});
 		const replacement = addCandidate(state, {id: "replacement", name: "Replacement Wand"});
 		state.setEfaArcaneFirearmBinding(current.id);
 		const {rest} = makeRest(state);
 
-		rest._captureRestSnapshot("long");
+		const snapshot = rest._captureRestSnapshot("long");
 		state.resetTurnEconomy();
 		state.setEfaArcaneFirearmBinding(replacement.id);
 		expect(state.getEfaArcaneFirearmStatus().binding.inventoryItemId).toBe(replacement.id);
 
-		expect(rest._onUndoRest()).toBe(true);
+		rest._sealRestSnapshot(snapshot);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(state.getEfaArcaneFirearmStatus().binding.inventoryItemId).toBe(current.id);
 	});
 
-	it("guards failed Long Rest persistence with snapshot rollback before closing", () => {
-		const source = fs.readFileSync("js/charactersheet/charactersheet-rest.js", "utf8");
-		expect(source).toContain("if (!restSnapshot?.json)");
-		expect(source).toContain("No changes were made.");
-		expect(source).toContain("await this._page._saveCurrentCharacter({isReturnStatus: true})");
-		expect(source).toContain("if (saveResult === false) throw new Error");
-		expect(source).toContain("this._state.loadFromJson(restSnapshot.json)");
-		expect(source).toContain("this._page._lastRestSnapshot = previousRestSnapshot");
+	it("rolls a failed Long Rest save back to the prior firearm without publishing Undo", async () => {
+		const state = makeState();
+		const current = addCandidate(state, {id: "current", name: "Current Wand"});
+		const replacement = addCandidate(state, {id: "replacement", name: "Replacement Wand"});
+		state.setEfaArcaneFirearmBinding(current.id);
+		const {rest, page} = makeRest(state);
+		const saves = [];
+		page._saveCurrentCharacter = jest.fn(async () => {
+			saves.push(state.getEfaArcaneFirearmStatus().binding.inventoryItemId);
+			return saves.length === 2;
+		});
+		const result = await rest._commitLongRestTransaction({
+			applyModalChoices: () => state.setEfaArcaneFirearmBinding(replacement.id),
+		});
+		expect(result).toMatchObject({ok: false, rolledBack: true});
+		expect(saves).toEqual([replacement.id, current.id]);
+		expect(state.getEfaArcaneFirearmStatus().binding.inventoryItemId).toBe(current.id);
+		expect(rest.hasRestUndoAvailable()).toBe(false);
 	});
 });

@@ -765,20 +765,33 @@ merging never change stored rows, source identity, ownership, or resource uses.
 ## CharacterSheetRest
 
 **File**: `js/charactersheet/charactersheet-rest.js`  
-**Lines**: ~391  
 **Role**: Rest Mechanics
 
 ### Key Methods
 
 ```javascript
-// Short Rest
 _showShortRestDialog()
-_performShortRest(hitDiceSpent)
-
-// Long Rest
 _showLongRestDialog({focusAdventurersAtlas = false, focusSimulacrum = null} = {})
-_performLongRest()
+await _onUndoRest()
 ```
+
+### Confirming and undoing a rest
+
+Only **Finish** applies a rest. A rolled Hit Die stays in the dialog until
+confirmation. A repeated click cannot spend it or advance the clock twice.
+If the character changes while the dialog is open, reopen the rest and check
+the current HP, dice and choices. A failed save normally restores the sheet
+and leaves the previous Undo intact. If the sheet changed during the save,
+no older snapshot is applied; check the original character before retrying.
+
+**Undo Short Rest** or **Undo Long Rest** in Quick Actions restores the last
+completed rest once, in this session only. Use it before making other edits.
+Switching or reloading the character, changing the saved copy, or applying a
+follow-up such as an item repair can make Undo unsafe. Instead of losing those
+changes, correct the affected HP, Hit Dice, slots, counters and time manually.
+If Undo fails to save and nothing else has changed, the rested state is
+restored and Undo can be retried. A failed optional prompt never reverses a
+saved rest.
 
 ### Short Rest Effects
 
@@ -808,8 +821,8 @@ opens this ordinary owner Long Rest dialog and focuses that copy's amount input.
 PHB copies use their separate alchemical laboratory repair flow, not this fieldset.
 The owner's recovery completes first, then `repairSimulacrum` commits only paid HP
 before the normal awaited owner save. The copy never rests or refills its pools.
-Payment/projection/save failures roll back the whole rest; **Undo Rest** restores
-pre-rest companion snapshots and the exact currency denominations together.
+Payment/projection/save failures use the same guarded rollback; **Undo Rest**
+restores pre-rest companion snapshots and the exact currency denominations together.
 Duplicate confirmation and stale character identity/navigation are guarded.
 
 Focused coverage: `CharacterSheetSimulacrumRest.test.js` drives the actual dialog

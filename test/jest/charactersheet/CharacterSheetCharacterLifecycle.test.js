@@ -164,6 +164,129 @@ afterEach(() => {
 	jest.restoreAllMocks();
 });
 
+describe("Rest Undo through Page storage", () => {
+	async function finishRest () {
+		const page = makePage();
+		await seed(page, {hp: 3});
+		const rest = new globalThis.CharacterSheetRest(page);
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), doClose: jest.fn()});
+		await rest._showLongRestDialog();
+		await dialogElements.find(el => el.textContent === "🌙 Finish Long Rest")._handlers.click();
+		expect(backend.roster[0].hp.current).toBe(page.getState().getMaxHp());
+		expect(backend.roster[0].hp.current).toBeGreaterThan(3);
+		return {page, rest};
+	}
+
+	test("failed Undo does not leave a winning rescue copy; retry restores the saved HP on reload", async () => {
+		const {page, rest} = await finishRest();
+		const saved = clone(backend.roster);
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("IndexedDB unavailable"));
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		expect(await rest._onUndoRest()).toBe(false);
+		expect(backend.roster).toEqual(saved);
+		expect(page._readActiveCharacterMirror("a")).toBeNull();
+		expect(page.getState().getCurrentHp()).toBe(saved[0].hp.current);
+		expect(await rest._onUndoRest()).toBe(true);
+		expect(await rest._onUndoRest()).toBe(false);
+		const reloaded = makePage();
+		await reloaded._pLoadCharacter("a");
+		expect(reloaded.getState().getCurrentHp()).toBe(3);
+		expect(reloaded.getState().getGameTimeMinutes()).toBe(0);
+	});
+
+	test.each(["roster", "mirror"])("a replacement in the %s is not overwritten by Undo", async store => {
+		const {page, rest} = await finishRest();
+		const next = clone(backend.roster[0]);
+		next.notes.backstory = "Independent edit";
+		if (store === "mirror") page._writeActiveCharacterMirror({...next, _savedAt: next._savedAt + 1});
+		else backend.roster[0] = next;
+		const before = page._getCharacterSnapshot("a", clone(backend.roster[0]));
+		const writes = StorageUtil.pSet.mock.calls.length;
+		expect(await rest._onUndoRest()).toBe(false);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(writes);
+		expect(page._getCharacterSnapshot("a", backend.roster[0])).toEqual(before);
+		expect(page.getState().getGameTimeMinutes()).toBe(480);
+	});
+
+	test.each(["roster", "mirror"])("a queued Undo rechecks the %s inside the write lock before staging recovery", async store => {
+		const {page, rest} = await finishRest();
+		const saved = clone(backend.roster[0]);
+		const replacement = {...saved, notes: {...saved.notes, backstory: "Another tab"}};
+		const writer = page._saveCurrentCharacter.bind(page);
+		const read = page._pReadCharacterRoster.bind(page);
+		let readStarted;
+		jest.spyOn(page, "_saveCurrentCharacter").mockImplementation(opts => {
+			jest.spyOn(page, "_pReadCharacterRoster").mockImplementationOnce(() => {
+				readStarted = true;
+				if (store === "roster") backend.roster[0] = replacement;
+				else page._writeActiveCharacterMirror(replacement);
+				return read();
+			});
+			return writer(opts);
+		});
+		StorageUtil.syncSet.mockClear();
+		StorageUtil.pSet.mockClear();
+		expect(await rest._onUndoRest()).toBe(false);
+		expect(readStarted).toBe(true);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(StorageUtil.syncSet).toHaveBeenCalledTimes(store === "roster" ? 0 : 1);
+		expect(backend.roster[0]).toEqual(store === "roster" ? replacement : saved);
+		expect(page._readActiveCharacterMirror("a")).toEqual(store === "mirror" ? replacement : null);
+		expect(page.getState().getGameTimeMinutes()).toBe(480);
+	});
+
+	test("a queued Undo updates just the matching owner, preserving another row's in-flight edit", async () => {
+		const {page, rest} = await finishRest();
+		const other = {...clone(backend.roster[0]), id: "b", name: "Second"};
+		backend.roster.push(clone(other));
+		expect(await rest._onUndoRest()).toBe(true);
+		expect(backend.roster[0].hp.current).toBe(3);
+		expect(backend.roster[1]).toEqual(other);
+		expect(page._readActiveCharacterMirror("a")).toBeNull();
+	});
+
+	test("a failed Undo cannot clear a later rescue or undo an edit made during IndexedDB persistence", async () => {
+		const {page, rest} = await finishRest();
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		const staged = deferred();
+		const finish = deferred();
+		StorageUtil.pSet.mockImplementationOnce(async () => {
+			staged.resolve();
+			await finish.promise;
+			throw new Error("Interrupted");
+		});
+		const pending = rest._onUndoRest();
+		await staged.promise;
+		expect(page._readActiveCharacterMirror("a").hp.current).toBe(3);
+		page.getState().setNote("backstory", "Keep the new draft");
+		page._mirrorCurrentCharacterOnUnload();
+		const newer = page._readActiveCharacterMirror("a");
+		finish.resolve();
+		expect(await pending).toBe(false);
+		expect(page._readActiveCharacterMirror("a")).toEqual(newer);
+		expect(page.getState().getNote("backstory")).toBe("Keep the new draft");
+		expect(await rest._onUndoRest()).toBe(false);
+	});
+
+	test("a rejected rest cannot retry over a changed row or leave the rejected rest as a rescue", async () => {
+		const page = makePage();
+		await seed(page, {hp: 3});
+		const rest = new globalThis.CharacterSheetRest(page);
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), doClose: jest.fn()});
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		await rest._showLongRestDialog();
+		StorageUtil.pSet.mockClear().mockImplementationOnce(async () => {
+			backend.roster[0].notes.backstory = "A newer rescue was restored";
+			throw new Error("Write unavailable");
+		});
+		await dialogElements.find(el => el.textContent === "🌙 Finish Long Rest")._handlers.click();
+		expect(backend.roster[0].notes.backstory).toBe("A newer rescue was restored");
+		expect(page._readActiveCharacterMirror("a")).toBeNull();
+		expect(page.getState().getGameTimeMinutes()).toBe(0);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("device-local character reopening", () => {
 	let sheet;
 	let start;

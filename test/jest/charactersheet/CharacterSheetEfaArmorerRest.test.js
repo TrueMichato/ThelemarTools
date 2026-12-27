@@ -58,7 +58,7 @@ function getPage (state, {subclassFeatures = DATA.subclassFeature} = {}) {
 		getFilteredSpellData: () => [],
 		getSkillsList: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		_updateTabVisibility: jest.fn(),
 		processPendingFeatureChoices: jest.fn().mockResolvedValue(undefined),
@@ -418,18 +418,19 @@ describe("EFA Armorer Armor Model rest switching", () => {
 			.toMatchObject({name: "Customized Thunder Knuckle", customAttackBonus: 2});
 	});
 
-	it("Undo Rest restores the previous canonical model and active generated row", () => {
+	it("Undo Rest restores the previous canonical model and active generated row", async () => {
 		const {state, armor} = seedEfaArmorer();
 		const initialIds = Object.fromEntries(getGeneratedRows(state)
 			.map(item => [item._efaArmorerWeaponId, item.id]));
 		const {rest, page} = makeRest(state);
-		rest._captureRestSnapshot("short");
+		const snapshot = rest._captureRestSnapshot("short");
 		const staged = rest._buildEfaArmorModelSection({restType: "short"});
 		staged.control.value = "Dreadnaught";
 		expect(staged.apply()).toMatchObject({changed: true});
 		expectOneModelEverywhere(state, "Dreadnaught");
 
-		expect(rest._onUndoRest()).toBe(true);
+		rest._sealRestSnapshot(snapshot);
+		expect(await rest._onUndoRest()).toBe(true);
 		expectOneModelEverywhere(state, "Guardian");
 		expect(state.getEfaArcaneArmorBindingStatus().boundItemId).toBe(armor.id);
 		expect(Object.fromEntries(getGeneratedRows(state)

@@ -1090,7 +1090,7 @@ describe("EFA Spell-Storing Item long-rest interaction", () => {
 		rest._page = {
 			_lastRestSnapshot: null,
 			getState: () => state,
-			saveCharacter: jest.fn(),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 			getMaterialsModule: () => null,
 		};
@@ -1109,7 +1109,7 @@ describe("EFA Spell-Storing Item long-rest interaction", () => {
 		spellSelect.value = "Cure Wounds|XPHB";
 		spellSelect._handlers.change();
 		const confirm = createdElements.find(element => element.textContent === "🌙 Finish Long Rest");
-		confirm.click();
+		await confirm._handlers.click();
 
 		expect(state.getCurrentHp()).toBe(state.getMaxHp());
 		expect(state.getEfaSpellStoringItem()).toMatchObject({

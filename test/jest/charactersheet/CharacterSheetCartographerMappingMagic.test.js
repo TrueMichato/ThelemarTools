@@ -106,7 +106,7 @@ function makeRest (state) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	rest._state = state;
@@ -1148,7 +1148,7 @@ describe("EFA Cartographer — Mapping Magic persistence and rests", () => {
 		expect(filtered.toJson().cartographerMappingMagic.castReceipts).toEqual([valid]);
 	});
 
-	test("Long Rest recharges both uses and rest undo restores the expended snapshot", () => {
+	test("Long Rest recharges both uses and rest undo restores the expended snapshot", async () => {
 		const state = makeCartographer({level: 15});
 		createSelfAtlas(state);
 		for (let i = 0; i < 3; ++i) {
@@ -1162,14 +1162,15 @@ describe("EFA Cartographer — Mapping Magic persistence and rests", () => {
 		});
 
 		const {rest} = makeRest(state);
-		rest._captureRestSnapshot("long");
+		const snapshot = rest._captureRestSnapshot("long");
 		state.restoreCartographerMappingMagicUses();
 		expect(state.getCartographerMappingMagicSnapshot()).toMatchObject({
 			illuminatedCartography: {usesCurrent: 3},
 			unerringPath: {usesCurrent: 1},
 			castReceipts: [],
 		});
-		expect(rest._onUndoRest()).toBe(true);
+		rest._sealRestSnapshot(snapshot);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(state.getCartographerMappingMagicSnapshot()).toMatchObject({
 			illuminatedCartography: {usesCurrent: 0},
 			unerringPath: {usesCurrent: 0},
