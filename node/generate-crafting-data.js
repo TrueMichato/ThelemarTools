@@ -14,7 +14,7 @@ import {extractArcadiaRecipes, extractCompleteCrafterRecipes, extractHamundRecip
 import {extractCraftingRules} from "./generate-crafting-data/extract-rules.js";
 import {extractDraconicResonances, extractItemMaterials} from "./generate-crafting-data/extract-item-materials.js";
 import {buildCraftingGraph, markDuplicates} from "./generate-crafting-data/build-graph.js";
-import {getUid} from "./generate-crafting-data/crafting-utils.js";
+import {getCraftingReferenceReplacer, getUid} from "./generate-crafting-data/crafting-utils.js";
 
 /**
  * Generates `data/crafting.json` for `crafting.html` and the sheet's startup projection.
@@ -109,6 +109,7 @@ class GenCrafting {
 
 		// Match committed reference-key ordering regardless of upstream book formatting.
 		MiscUtil.getWalker().walk(output, {
+			string: getCraftingReferenceReplacer({books, rules}),
 			object: obj => obj.type === "statblock"
 				? {type: obj.type, tag: obj.tag, source: obj.source, name: obj.name, ...obj}
 				: obj,

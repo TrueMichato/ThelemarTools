@@ -83,7 +83,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Aarakocra|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -345,7 +345,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Aboleth|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -503,7 +503,7 @@
 			},
 			"entries": [
 				"1d4 teeth harvestable from {@creature Aboleth|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -648,7 +648,7 @@
 			},
 			"entries": [
 				"3 hide harvestable from {@creature Abominable Yeti|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -722,7 +722,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Abominable Yeti|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -1649,7 +1649,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Allosaurus|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -1676,7 +1676,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Allosaurus|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -2304,7 +2304,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Androsphinx|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -2331,7 +2331,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Androsphinx|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -2627,7 +2627,7 @@
 			},
 			"entries": [
 				"4 carapace harvestable from {@creature Ankheg|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -2683,7 +2683,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Ankheg|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -2770,7 +2770,7 @@
 			},
 			"entries": [
 				"6 hide harvestable from {@creature Ankylosaurus|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -3020,7 +3020,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Ape|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -4014,7 +4014,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Axe Beak|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -4220,7 +4220,7 @@
 			},
 			"entries": [
 				"1 1/2 hide harvestable from {@creature Baboon|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -4247,7 +4247,7 @@
 			},
 			"entries": [
 				"1 1/4 pelt harvestable from {@creature Badger|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -4628,7 +4628,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Banshee|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -4840,7 +4840,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Barbed Devil|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5191,7 +5191,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Barlgura|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5361,7 +5361,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Basilisk|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5389,7 +5389,7 @@
 			},
 			"entries": [
 				"1d4 teeth harvestable from {@creature Basilisk|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5527,7 +5527,7 @@
 			},
 			"entries": [
 				"1 1/4 wings harvestable from {@creature Bat|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5751,7 +5751,7 @@
 			},
 			"entries": [
 				"4d4 claws harvestable from {@creature Behir|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -5803,7 +5803,7 @@
 			},
 			"entries": [
 				"9 hide harvestable from {@creature Behir|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -6303,7 +6303,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Black Bear|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -6757,7 +6757,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Blink Dog|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -6784,7 +6784,7 @@
 			},
 			"entries": [
 				"1 1/2 feathers harvestable from {@creature Blood Hawk|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -6994,7 +6994,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Blue Slaad|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -7046,7 +7046,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Blue Slaad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -7073,7 +7073,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Boar|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -7100,7 +7100,7 @@
 			},
 			"entries": [
 				"1 tusks harvestable from {@creature Boar|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -8339,7 +8339,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Brown Bear|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -8465,7 +8465,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Bulette|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -8527,7 +8527,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Bulette|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -8899,7 +8899,7 @@
 			},
 			"entries": [
 				"1 wings harvestable from {@creature Cambion|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -8926,7 +8926,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Camel|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -9250,7 +9250,7 @@
 			},
 			"entries": [
 				"1 1/4 pelt harvestable from {@creature Cat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -9732,7 +9732,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Chasme|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -9868,7 +9868,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Chasme|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -9983,7 +9983,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Chimera|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -10227,7 +10227,7 @@
 			},
 			"entries": [
 				"1 young red dragon scales harvestable from {@creature Chimera|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -10254,7 +10254,7 @@
 			},
 			"entries": [
 				"4 young red dragon wings harvestable from {@creature Chimera|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -10543,7 +10543,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Chuul|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -10909,7 +10909,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Cloaker|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -11447,7 +11447,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Cockatrice|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -11603,7 +11603,7 @@
 			},
 			"entries": [
 				"2 skin harvestable from {@creature Constrictor Snake|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12097,7 +12097,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Couatl|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12124,7 +12124,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Couatl|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12257,7 +12257,7 @@
 			},
 			"entries": [
 				"1 1/4 carapace harvestable from {@creature Crab|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12467,7 +12467,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Crocodile|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12494,7 +12494,7 @@
 			},
 			"entries": [
 				"2 teeth harvestable from {@creature Crocodile|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -12913,7 +12913,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Darkmantle|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13202,7 +13202,7 @@
 			},
 			"entries": [
 				"1 pelt harvestable from {@creature Death Dog|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13396,7 +13396,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Death Slaad|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13448,7 +13448,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Death Slaad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13475,7 +13475,7 @@
 			},
 			"entries": [
 				"3 ectoplasm harvestable from {@creature Death Tyrant|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13600,7 +13600,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Deer|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -13662,7 +13662,7 @@
 			},
 			"entries": [
 				"1 1/4 ectoplasm harvestable from {@creature Demilich|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -14135,7 +14135,7 @@
 			},
 			"entries": [
 				"1 deva feathers harvestable from {@creature Deva|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -14859,7 +14859,7 @@
 			},
 			"entries": [
 				"2 pelt harvestable from {@creature Dire Wolf|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -14920,7 +14920,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Displacer Beast|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -15051,7 +15051,7 @@
 			},
 			"entries": [
 				"Distilled from the blood of an adult dragon.",
-				"When you cast a spell using this component, choose {@b three} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+				"When you cast a spell using this component, choose {@b three} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 			],
 			"variantComponent": {
 				"harvestDC": 10,
@@ -15068,7 +15068,7 @@
 						"effects": [
 							{
 								"type": "text",
-								"text": "Choose {@b three} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+								"text": "Choose {@b three} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 							}
 						]
 					}
@@ -15162,7 +15162,7 @@
 			},
 			"entries": [
 				"Distilled from the blood of an ancient dragon. No alchemist has ever coaxed more than four uses from a single vial, and the ones who tried hardest are not available for comment.",
-				"When you cast a spell using this component, choose {@b four} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+				"When you cast a spell using this component, choose {@b four} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 			],
 			"variantComponent": {
 				"harvestDC": 10,
@@ -15179,7 +15179,7 @@
 						"effects": [
 							{
 								"type": "text",
-								"text": "Choose {@b four} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+								"text": "Choose {@b four} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 							}
 						]
 					}
@@ -15273,7 +15273,7 @@
 			},
 			"entries": [
 				"Raw dragon's blood boosts a spell of the wyrm's own element \u2014 see {@item Dragon Blood (Wyrmling)|Ar8}. Distilled, it does far stranger work.",
-				"When you cast a spell using this component, choose {@b one} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+				"When you cast a spell using this component, choose {@b one} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 			],
 			"variantComponent": {
 				"harvestDC": 10,
@@ -15352,7 +15352,7 @@
 						"effects": [
 							{
 								"type": "text",
-								"text": "Choose {@b one} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+								"text": "Choose {@b one} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 							}
 						]
 					}
@@ -15384,7 +15384,7 @@
 			},
 			"entries": [
 				"Distilled from the blood of a young dragon. Stronger stock holds more of the lore at once.",
-				"When you cast a spell using this component, choose {@b two} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+				"When you cast a spell using this component, choose {@b two} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 			],
 			"variantComponent": {
 				"harvestDC": 10,
@@ -15401,7 +15401,7 @@
 						"effects": [
 							{
 								"type": "text",
-								"text": "Choose {@b two} of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}."
+								"text": "Choose {@b two} of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}."
 							}
 						]
 					}
@@ -15776,7 +15776,7 @@
 			},
 			"entries": [
 				"1 Same as adult dragon, but only 1d6 units of scales harvestable from {@creature Dracolich|XMM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -15804,7 +15804,7 @@
 			},
 			"entries": [
 				"1 Same as ancient dragon, but only 1d8 units of scales harvestable from {@creature Dracolich|XMM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -17115,7 +17115,7 @@
 			},
 			"entries": [
 				"6d6 claws harvestable from {@creature Dragon Turtle|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -17142,7 +17142,7 @@
 			},
 			"entries": [
 				"12 hide harvestable from {@creature Dragon Turtle|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -17203,7 +17203,7 @@
 			},
 			"entries": [
 				"12 shell fragments harvestable from {@creature Dragon Turtle|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -17510,7 +17510,7 @@
 			},
 			"entries": [
 				"1 web sac harvestable from {@creature Drider|MM}.",
-				"Counts as {@b Shadowsilk} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Shadowsilk} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -18233,7 +18233,7 @@
 			},
 			"entries": [
 				"1 1/2 feathers harvestable from {@creature Eagle|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -18898,7 +18898,7 @@
 			},
 			"entries": [
 				"6 hide harvestable from {@creature Elephant|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -18925,7 +18925,7 @@
 			},
 			"entries": [
 				"2 tusks harvestable from {@creature Elephant|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -18952,7 +18952,7 @@
 			},
 			"entries": [
 				"1 antlers harvestable from {@creature Elk|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -18979,7 +18979,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Elk|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -19499,7 +19499,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Erinyes|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -19738,7 +19738,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Ettercap|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -19945,7 +19945,7 @@
 			},
 			"entries": [
 				"1 silk gland harvestable from {@creature Ettercap|MM}.",
-				"Counts as {@b Shadowsilk} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Shadowsilk} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -20123,7 +20123,7 @@
 			},
 			"entries": [
 				"2 tusks harvestable from {@creature Ettin|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -20315,7 +20315,7 @@
 			},
 			"entries": [
 				"1 1/4 scales harvestable from {@creature Faerie Dragon (any)}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -21363,7 +21363,7 @@
 			},
 			"entries": [
 				"1 scales harvestable from {@creature Fire Snake|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -21536,7 +21536,7 @@
 					]
 				},
 				"Tuna, trout, squid, salmon, crabs, scallops, etc.",
-				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@skill Cooking|Arcadia11}) check."
+				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check."
 			],
 			"value": 300,
 			"weight": 5,
@@ -22093,7 +22093,7 @@
 			},
 			"entries": [
 				"1 1/4 feathers harvestable from {@creature Flying Snake|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -22120,7 +22120,7 @@
 			},
 			"entries": [
 				"1 1/4 hide harvestable from {@creature Flying Snake|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -22863,7 +22863,7 @@
 					]
 				},
 				"No check required to harvest.",
-				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@skill Cooking|Arcadia11}) check."
+				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check."
 			],
 			"value": 50,
 			"weight": 4,
@@ -23015,7 +23015,7 @@
 			},
 			"entries": [
 				"1 rocky skin harvestable from {@creature Galeb Duhr|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -23085,7 +23085,7 @@
 			},
 			"entries": [
 				"1 rocky skin harvestable from {@creature Gargoyle|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -23818,7 +23818,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Ghast|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -23995,7 +23995,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Ghost|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24108,7 +24108,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Ghoul|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24262,7 +24262,7 @@
 			},
 			"entries": [
 				"3 hide harvestable from {@creature Giant Ape|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24289,7 +24289,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Giant Badger|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24316,7 +24316,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Giant Bat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24343,7 +24343,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Giant Bat|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24370,7 +24370,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Giant Boar|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24397,7 +24397,7 @@
 			},
 			"entries": [
 				"2 tusks harvestable from {@creature Giant Boar|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24449,7 +24449,7 @@
 			},
 			"entries": [
 				"4 skin harvestable from {@creature Giant Constrictor Snake|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24476,7 +24476,7 @@
 			},
 			"entries": [
 				"1 carapace harvestable from {@creature Giant Crab|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24503,7 +24503,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Giant Crocodile|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24530,7 +24530,7 @@
 			},
 			"entries": [
 				"3 teeth harvestable from {@creature Giant Crocodile|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24557,7 +24557,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Giant Eagle|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24584,7 +24584,7 @@
 			},
 			"entries": [
 				"1 antlers harvestable from {@creature Giant Elk|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24611,7 +24611,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Giant Elk|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24638,7 +24638,7 @@
 			},
 			"entries": [
 				"1 carapace harvestable from {@creature Giant Fire Beetle|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24690,7 +24690,7 @@
 			},
 			"entries": [
 				"1 skin harvestable from {@creature Giant Frog|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24742,7 +24742,7 @@
 			},
 			"entries": [
 				"1 horns harvestable from {@creature Giant Goat|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24769,7 +24769,7 @@
 			},
 			"entries": [
 				"2 pelt harvestable from {@creature Giant Goat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24796,7 +24796,7 @@
 			},
 			"entries": [
 				"2 pelt harvestable from {@creature Giant Hyena|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24823,7 +24823,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Giant Lizard|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24900,7 +24900,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Giant Owl|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24952,7 +24952,7 @@
 			},
 			"entries": [
 				"1 skin harvestable from {@creature Giant Poisonous Snake|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -24979,7 +24979,7 @@
 			},
 			"entries": [
 				"1 1/2 hide harvestable from {@creature Giant Rat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25006,7 +25006,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Giant Scorpion|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25033,7 +25033,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Giant Scorpion|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25110,7 +25110,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Giant Sea Horse|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25137,7 +25137,7 @@
 			},
 			"entries": [
 				"4 skin harvestable from {@creature Giant Shark|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25189,7 +25189,7 @@
 			},
 			"entries": [
 				"1 web sac harvestable from {@creature Giant Spider|MM}.",
-				"Counts as {@b Shadowsilk} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Shadowsilk} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25327,7 +25327,7 @@
 			},
 			"entries": [
 				"2 skin harvestable from {@creature Giant Toad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25379,7 +25379,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Giant Vulture|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25406,7 +25406,7 @@
 			},
 			"entries": [
 				"1 stinger harvestable from {@creature Giant Wasp|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25433,7 +25433,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Giant Weasel|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -25485,7 +25485,7 @@
 			},
 			"entries": [
 				"1 web sac harvestable from {@creature Giant Wolf Spider|MM}.",
-				"Counts as {@b Shadowsilk} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Shadowsilk} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -26238,7 +26238,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Glabrezu|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -26265,7 +26265,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Glabrezu|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -26877,7 +26877,7 @@
 			},
 			"entries": [
 				"1 pelt harvestable from {@creature Goat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -27380,7 +27380,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Gorgon|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -27463,7 +27463,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Gorgon|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -27634,7 +27634,7 @@
 			},
 			"entries": [
 				"6 hide harvestable from {@creature Goristro|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -27730,7 +27730,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Goristro|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28026,7 +28026,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Gray Slaad|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28078,7 +28078,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Gray Slaad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28276,7 +28276,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Green Slaad|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28328,7 +28328,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Green Slaad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28355,7 +28355,7 @@
 			},
 			"entries": [
 				"1 beak harvestable from {@creature Grell|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28519,7 +28519,7 @@
 			},
 			"entries": [
 				"1 beak harvestable from {@creature Grick Alpha|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28546,7 +28546,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Grick Alpha|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28599,7 +28599,7 @@
 			},
 			"entries": [
 				"1 beak harvestable from {@creature Grick|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28626,7 +28626,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Grick|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28794,7 +28794,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Griffon|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -28974,7 +28974,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Griffon|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -29635,7 +29635,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Gynosphinx|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -29662,7 +29662,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Gynosphinx|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -30257,7 +30257,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Harpy|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -30372,7 +30372,7 @@
 			},
 			"entries": [
 				"1 1/4 feathers harvestable from {@creature Hawk|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -30625,7 +30625,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Hell Hound|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -30652,7 +30652,7 @@
 			},
 			"entries": [
 				"1 teeth harvestable from {@creature Hell Hound|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -31074,7 +31074,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Hezrou|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -31422,7 +31422,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Hippogriff|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -31585,7 +31585,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Hippogriff|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -31846,7 +31846,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Hook Horror|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32104,7 +32104,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Horned Devil|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32232,7 +32232,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Horned Devil|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32366,7 +32366,7 @@
 			},
 			"entries": [
 				"2 skin harvestable from {@creature Hunter Shark|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32672,7 +32672,7 @@
 			},
 			"entries": [
 				"9 scales harvestable from {@creature Hydra|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32734,7 +32734,7 @@
 			},
 			"entries": [
 				"4d4 teeth harvestable from {@creature Hydra|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32913,7 +32913,7 @@
 			},
 			"entries": [
 				"1 pelt harvestable from {@creature Hyena|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -32974,7 +32974,7 @@
 			},
 			"entries": [
 				"4 carapace harvestable from {@creature Ice Devil|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -33499,7 +33499,7 @@
 			},
 			"entries": [
 				"1 1/4 wings harvestable from {@creature Imp|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -33686,7 +33686,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Incubus|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -33713,7 +33713,7 @@
 			},
 			"entries": [
 				"1 wings harvestable from {@creature Incubus|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -33833,7 +33833,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Intellect Devourer|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -34052,7 +34052,7 @@
 			},
 			"entries": [
 				"1 pelt harvestable from {@creature Jackal|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -34322,7 +34322,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Kenku|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -34729,7 +34729,7 @@
 			},
 			"entries": [
 				"4 skin harvestable from {@creature Killer Whale|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -35282,7 +35282,7 @@
 			},
 			"entries": [
 				"15 hide harvestable from {@creature Kraken|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -35567,7 +35567,7 @@
 			},
 			"entries": [
 				"15 scales harvestable from {@creature Kraken|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -35601,7 +35601,7 @@
 			},
 			"entries": [
 				"6d4 teeth harvestable from {@creature Kraken|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -36015,7 +36015,7 @@
 			},
 			"entries": [
 				"2 claws harvestable from {@creature Lamia|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -36439,7 +36439,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Lich|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -36592,7 +36592,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Lion|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -36811,7 +36811,7 @@
 			},
 			"entries": [
 				"1 1/4 scales harvestable from {@creature Lizard|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -37850,7 +37850,7 @@
 			},
 			"entries": [
 				"1 molten skin harvestable from {@creature Magmin|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -37974,7 +37974,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Mammoth|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -38001,7 +38001,7 @@
 			},
 			"entries": [
 				"2 tusks harvestable from {@creature Mammoth|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -38197,7 +38197,7 @@
 			},
 			"entries": [
 				"2 teeth harvestable from {@creature Manticore|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -38286,7 +38286,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Manticore|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -39498,7 +39498,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Mastiff|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -40199,7 +40199,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Merfolk|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -40503,7 +40503,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Merrow|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -41275,7 +41275,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Minotaur|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -42309,7 +42309,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Mule|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43136,7 +43136,7 @@
 			},
 			"entries": [
 				"2d4 fangs harvestable from {@creature Bone Naga|XMM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43165,7 +43165,7 @@
 			},
 			"entries": [
 				"2d4 fangs harvestable from {@creature Guardian Naga|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43219,7 +43219,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Guardian Naga|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43248,7 +43248,7 @@
 			},
 			"entries": [
 				"2d4 fangs harvestable from {@creature Spirit Naga|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43276,7 +43276,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Spirit Naga|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43475,7 +43475,7 @@
 			},
 			"entries": [
 				"2 tusks harvestable from {@creature Nalfeshnee|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -43544,7 +43544,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Nalfeshnee|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -44184,7 +44184,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Night Hag|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -44728,7 +44728,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Nothic|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -45730,7 +45730,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Oni|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -45890,7 +45890,7 @@
 			},
 			"entries": [
 				"1 ivory horns harvestable from {@creature Oni|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46339,7 +46339,7 @@
 			},
 			"entries": [
 				"2 teeth harvestable from {@creature Otyugh|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46459,7 +46459,7 @@
 			},
 			"entries": [
 				"1 1/4 feathers harvestable from {@creature Owl|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46486,7 +46486,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Owlbear|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46513,7 +46513,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Owlbear|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46568,7 +46568,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Owlbear|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -46736,7 +46736,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Panther|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -47068,7 +47068,7 @@
 			},
 			"entries": [
 				"2 feathers harvestable from {@creature Pegasus|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -47256,7 +47256,7 @@
 			},
 			"entries": [
 				"1 antlers harvestable from {@creature Peryton|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -47283,7 +47283,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Peryton|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -47610,7 +47610,7 @@
 			},
 			"entries": [
 				"1 web sac harvestable from {@creature Phase Spider|MM}.",
-				"Counts as {@b Shadowsilk} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Shadowsilk} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -47968,7 +47968,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Piercer|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -48194,7 +48194,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Pit Fiend|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -48221,7 +48221,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Pit Fiend|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -48396,7 +48396,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Pit Fiend|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -48871,7 +48871,7 @@
 			},
 			"entries": [
 				"4 planetar feathers harvestable from {@creature Planetar|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -48969,7 +48969,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Plesiosaurus|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -49090,7 +49090,7 @@
 			},
 			"entries": [
 				"1 1/4 skin harvestable from {@creature Poisonous Snake|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -49117,7 +49117,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Polar Bear|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -49255,7 +49255,7 @@
 					]
 				},
 				"Chicken, turkey, duck, quail, pheasant, etc.",
-				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@skill Cooking|Arcadia11}) check."
+				"Can be converted to {@item broth|Arcadia11} (×4) or {@item fats|Arcadia11} (×2) with a successful {@dc 8} Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check."
 			],
 			"value": 100,
 			"weight": 5,
@@ -49600,7 +49600,7 @@
 			},
 			"entries": [
 				"1 1/4 scales harvestable from {@creature Pseudodragon|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -49871,7 +49871,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Pteranodon|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50079,7 +50079,7 @@
 			},
 			"entries": [
 				"8 hide harvestable from {@creature Purple Worm|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50171,7 +50171,7 @@
 			},
 			"entries": [
 				"4d4 teeth harvestable from {@creature Purple Worm|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50330,7 +50330,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Quaggoth|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50385,7 +50385,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Quaggoth|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50821,7 +50821,7 @@
 			},
 			"entries": [
 				"1 1/4 pelt harvestable from {@creature Rat|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50848,7 +50848,7 @@
 			},
 			"entries": [
 				"1 1/4 feathers harvestable from {@creature Raven|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -50944,7 +50944,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Red Slaad|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51022,7 +51022,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Red Slaad|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51117,7 +51117,7 @@
 			},
 			"entries": [
 				"1 skin harvestable from {@creature Reef Shark|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51269,7 +51269,7 @@
 			},
 			"entries": [
 				"4 carapace harvestable from {@creature Remorhaz|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51402,7 +51402,7 @@
 			},
 			"entries": [
 				"2 carapace harvestable from {@creature Young Remorhaz|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51589,7 +51589,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Rhinoceros|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51616,7 +51616,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Rhinoceros|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -51849,7 +51849,7 @@
 			},
 			"entries": [
 				"8 feathers harvestable from {@creature Roc|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52038,7 +52038,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Roper|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52122,7 +52122,7 @@
 			},
 			"entries": [
 				"1d4 teeth harvestable from {@creature Roper|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52459,7 +52459,7 @@
 			},
 			"entries": [
 				"1 carapace harvestable from {@creature Rust Monster|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52674,7 +52674,7 @@
 			},
 			"entries": [
 				"1 fangs harvestable from {@creature Saber-Toothed Tiger|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52701,7 +52701,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Saber-Toothed Tiger|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -52948,7 +52948,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Salamander|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -53796,7 +53796,7 @@
 			},
 			"entries": [
 				"1 essential organ and scales (and other parts) become 'shadow dragon' variants harvestable from {@creature Shadow Dragon|XMM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -53944,7 +53944,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Shadow|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -56566,7 +56566,7 @@
 			},
 			"entries": [
 				"4 solar feathers harvestable from {@creature Solar|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -57074,7 +57074,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Specter|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -57449,7 +57449,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Spined Devil|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -57516,7 +57516,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Spined Devil|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -59175,7 +59175,7 @@
 			},
 			"entries": [
 				"1 claws harvestable from {@creature Succubus|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -59202,7 +59202,7 @@
 			},
 			"entries": [
 				"1 wings harvestable from {@creature Succubus|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -59770,7 +59770,7 @@
 			},
 			"entries": [
 				"15 carapace harvestable from {@creature Tarrasque|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -59988,7 +59988,7 @@
 			},
 			"entries": [
 				"15 hide harvestable from {@creature Tarrasque|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -60060,7 +60060,7 @@
 			},
 			"entries": [
 				"6d4 horns harvestable from {@creature Tarrasque|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -60121,7 +60121,7 @@
 			},
 			"entries": [
 				"6d4 teeth harvestable from {@creature Tarrasque|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -60489,7 +60489,7 @@
 			},
 			"entries": [
 				"1 carapace harvestable from {@creature Thri-kreen|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -60656,7 +60656,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Tiger|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -61575,7 +61575,7 @@
 			},
 			"entries": [
 				"6 hide harvestable from {@creature Triceratops|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -61602,7 +61602,7 @@
 			},
 			"entries": [
 				"3 horns harvestable from {@creature Triceratops|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -62289,7 +62289,7 @@
 			},
 			"entries": [
 				"6 hide harvestable from {@creature Tyrannosaurus Rex|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -62352,7 +62352,7 @@
 			},
 			"entries": [
 				"4d4 teeth harvestable from {@creature Tyrannosaurus Rex|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -62585,7 +62585,7 @@
 			},
 			"entries": [
 				"3 carapace harvestable from {@creature Umber Hulk|MM}.",
-				"Counts as {@b Chitin} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Chitin} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -63284,7 +63284,7 @@
 			},
 			"entries": [
 				"1 horn harvestable from {@creature Unicorn|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -63485,7 +63485,7 @@
 			},
 			"entries": [
 				"1 fangs harvestable from {@creature Vampire|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -63733,7 +63733,7 @@
 			},
 			"entries": [
 				"1 fangs harvestable from {@creature Vampire Spawn|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -64525,7 +64525,7 @@
 			},
 			"entries": [
 				"4 hide harvestable from {@creature Vrock|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -64886,7 +64886,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Vrock|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -64913,7 +64913,7 @@
 			},
 			"entries": [
 				"1 feathers harvestable from {@creature Vulture|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65157,7 +65157,7 @@
 			},
 			"entries": [
 				"1 1/4 pelt harvestable from {@creature Weasel|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65424,7 +65424,7 @@
 			},
 			"entries": [
 				"1 1/4 ectoplasm harvestable from {@creature Will-o'-Wisp|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65616,7 +65616,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Winter Wolf|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65766,7 +65766,7 @@
 			},
 			"entries": [
 				"1 hide harvestable from {@creature Wolf|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65902,7 +65902,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Worg|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -65954,7 +65954,7 @@
 			},
 			"entries": [
 				"1 ectoplasm harvestable from {@creature Wraith|MM}.",
-				"Counts as {@b Creature Essence} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Creature Essence} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66318,7 +66318,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Wyvern|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66345,7 +66345,7 @@
 			},
 			"entries": [
 				"1 stinger harvestable from {@creature Wyvern|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66400,7 +66400,7 @@
 			},
 			"entries": [
 				"1 teeth harvestable from {@creature Wyvern|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66487,7 +66487,7 @@
 			},
 			"entries": [
 				"2 wings harvestable from {@creature Wyvern|MM}.",
-				"Counts as {@b Monster Feathers} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Feathers} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66548,7 +66548,7 @@
 			},
 			"entries": [
 				"1 rocky hide harvestable from {@creature Xorn|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -66638,7 +66638,7 @@
 			},
 			"entries": [
 				"1d4 teeth harvestable from {@creature Xorn|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -67147,7 +67147,7 @@
 			},
 			"entries": [
 				"2 hide harvestable from {@creature Yeti|MM}.",
-				"Counts as {@b Ellond Hide} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Ellond Hide} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -67221,7 +67221,7 @@
 			},
 			"entries": [
 				"2 horns harvestable from {@creature Yeti|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -67726,7 +67726,7 @@
 			},
 			"entries": [
 				"1 fangs harvestable from {@creature Yuan-ti Abomination|MM}.",
-				"Counts as {@b Bone} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Bone} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -67753,7 +67753,7 @@
 			},
 			"entries": [
 				"2 scales harvestable from {@creature Yuan-ti Abomination|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -67947,7 +67947,7 @@
 			},
 			"entries": [
 				"1 scales harvestable from {@creature Yuan-ti Malison (Type 1)|MM}.",
-				"Counts as {@b Monster Scales} for the {@variantrule Crafting Material Descriptions|COMCRAF} rules."
+				"Counts as {@b Monster Scales} for the {@craftingRule Crafting Material Descriptions|COMCRAF} rules."
 			],
 			"hasUseEffect": false,
 			"effectTags": [
@@ -72657,7 +72657,7 @@
 			"entries": [
 				"{@i Three tastes in one animal...what's not to like?}",
 				"portions chimera meat",
-				"{@i Note: Each of the chimera's three heads yields a portion of meat. Each portion requires a separate Dexterity ({@skill Harvesting|Arcadia11}) check.}"
+				"{@i Note: Each of the chimera's three heads yields a portion of meat. Each portion requires a separate Dexterity ({@craftingRule Skill: Harvesting|Arcadia11|Harvesting}) check.}"
 			],
 			"resultItem": {
 				"type": "FD",
@@ -80335,7 +80335,7 @@
 			"itemType": "FD",
 			"entries": [
 				"{@i Or 6, 7, or 8 ways, depending on how quickly you kill it.}",
-				"{@i Note: Each of the hydra's heads yields a portion of meat. Each portion requires a separate Dexterity ({@skill Harvesting|Arcadia11}) check.}"
+				"{@i Note: Each of the hydra's heads yields a portion of meat. Each portion requires a separate Dexterity ({@craftingRule Skill: Harvesting|Arcadia11|Harvesting}) check.}"
 			],
 			"resultItem": {
 				"type": "FD",
@@ -80738,7 +80738,7 @@
 			"itemType": "FD",
 			"entries": [
 				"{@i For the busy adventurer on the go.}",
-				"{@i Note: After a successful Wisdom ({@skill Cooking|Arcadia11}) check, jerky takes {@dice 1d6} days to dry before it can be eaten. It makes six strips that each have a shelf life of {@dice 1d6} weeks and take an action to eat.}"
+				"{@i Note: After a successful Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check, jerky takes {@dice 1d6} days to dry before it can be eaten. It makes six strips that each have a shelf life of {@dice 1d6} weeks and take an action to eat.}"
 			],
 			"resultItem": {
 				"type": "FD",
@@ -91111,7 +91111,7 @@
 			"ruleType": "O",
 			"entries": [
 				"Creating a magic item requires more than just time, effort, and materials. It is a long-term process that involves one or more adventures to track down rare materials and the lore needed to create the item.",
-				"{@i Potions of healing} and {@i spell scrolls} are exceptions; see the {@variantrule Brewing Potions of Healing|COMCRAF} and {@variantrule Scribing a Spell Scroll|COMCRAF} entries.",
+				"{@i Potions of healing} and {@i spell scrolls} are exceptions; see the {@craftingRule Brewing Potions of Healing|COMCRAF} and {@craftingRule Scribing a Spell Scroll|COMCRAF} entries.",
 				"A character needs a formula for a magic item in order to create it. The formula lists the materials needed and the steps required to make the item.",
 				"An item invariably requires an exotic material to complete it. This material can range from the skin of a yeti to a vial of water taken from a whirlpool on the Elemental Plane of Water. Finding that material should take place as part of an adventure.",
 				"The Magic Item Ingredients table suggests the challenge rating of a creature the characters need to face to acquire materials. Facing a creature does not necessarily mean the characters must collect items from its corpse; the creature might guard a location or resource that the characters need to access.",
@@ -91932,7 +91932,7 @@
 			"ruleCategory": "cooking",
 			"ruleType": "V",
 			"entries": [
-				"{@skill Cooking|Arcadia11} and {@skill Harvesting|Arcadia11} are a fantastic way to add an extra layer of depth to a food-focused campaign, but if you don't want to add new skills, use Wisdom ({@skill Survival}) checks instead of {@skill Harvesting|Arcadia11} and Dexterity checks using {@item cook's utensils|PHB} instead of {@skill Cooking|Arcadia11}. All harvesting and recipe DCs remain the same. A campaign that isn't focused on cooking but uses these rules can also ignore the shelf life of ingredients to give the characters fewer numbers to track."
+				"{@craftingRule Skill: Cooking|Arcadia11|Cooking} and {@craftingRule Skill: Harvesting|Arcadia11|Harvesting} are a fantastic way to add an extra layer of depth to a food-focused campaign, but if you don't want to add new skills, use Wisdom ({@skill Survival}) checks instead of {@craftingRule Skill: Harvesting|Arcadia11|Harvesting} and Dexterity checks using {@item cook's utensils|PHB} instead of {@craftingRule Skill: Cooking|Arcadia11|Cooking}. All harvesting and recipe DCs remain the same. A campaign that isn't focused on cooking but uses these rules can also ignore the shelf life of ingredients to give the characters fewer numbers to track."
 			]
 		},
 		{
@@ -92957,7 +92957,7 @@
 			"ruleCategory": "harvesting",
 			"entries": [
 				"The following tables list example materials a character can harvest from creatures. They do not include weapons, armor, or gear the creature wears or carries. Every creature also has 1 unit of its creature type essence, extractable with an {@i essence extraction device}.",
-				"Some creatures list particular organs because they grant the creature special features (such as the essential organ that powers a dragon's breath weapon). See the {@variantrule Collecting Creature Parts|COMCRAF} rules for the number of harvest checks the characters can make per creature.",
+				"Some creatures list particular organs because they grant the creature special features (such as the essential organ that powers a dragon's breath weapon). See the {@craftingRule Collecting Creature Parts|COMCRAF} rules for the number of harvest checks the characters can make per creature.",
 				{
 					"type": "entries",
 					"name": "Aberrations and Oddities",
@@ -94387,7 +94387,7 @@
 					"type": "inset",
 					"name": "Reading Harvest Quantities",
 					"entries": [
-						"Quantities like \"2d4\" or \"1d6\" indicate a die roll the DM uses to set the maximum number of units available from that part. The unit type (e.g., {@i hide}, {@i scales}, {@i venom sac}) is named on the part listing. All counts assume the maximum number of harvest checks for the creature's size; see the {@variantrule Collecting Creature Parts|COMCRAF} rules."
+						"Quantities like \"2d4\" or \"1d6\" indicate a die roll the DM uses to set the maximum number of units available from that part. The unit type (e.g., {@i hide}, {@i scales}, {@i venom sac}) is named on the part listing. All counts assume the maximum number of harvest checks for the creature's size; see the {@craftingRule Collecting Creature Parts|COMCRAF} rules."
 					]
 				}
 			]
@@ -94962,7 +94962,7 @@
 					"name": "Recipe",
 					"page": 23,
 					"entries": [
-						"A successful Wisdom ({@skill Cooking|Arcadia11}) check grants a benefit to creatures who eat the prepared food. If the check succeeds by 5 or more, the recipe is delicious, granting an alternate benefit a creature may choose instead. If the {@dice d20} roll for the check is 20 and the check succeeds, the recipe is extra delicious, granting both previous benefits or a third alternative (as noted in the recipe)."
+						"A successful Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check grants a benefit to creatures who eat the prepared food. If the check succeeds by 5 or more, the recipe is delicious, granting an alternate benefit a creature may choose instead. If the {@dice d20} roll for the check is 20 and the check succeeds, the recipe is extra delicious, granting both previous benefits or a third alternative (as noted in the recipe)."
 					]
 				}
 			]
@@ -94998,7 +94998,7 @@
 					"name": "Recipe",
 					"page": 23,
 					"entries": [
-						"A successful Wisdom ({@skill Cooking|Arcadia11}) check grants a benefit to creatures who eat the prepared food. If the check succeeds by 5 or more, the recipe is delicious, granting an alternate benefit a creature may choose instead. If the {@dice d20} roll for the check is 20 and the check succeeds, the recipe is extra delicious, granting both previous benefits or a third alternative (as noted in the recipe)."
+						"A successful Wisdom ({@craftingRule Skill: Cooking|Arcadia11|Cooking}) check grants a benefit to creatures who eat the prepared food. If the check succeeds by 5 or more, the recipe is delicious, granting an alternate benefit a creature may choose instead. If the {@dice d20} roll for the check is 20 and the check succeeds, the recipe is extra delicious, granting both previous benefits or a third alternative (as noted in the recipe)."
 					]
 				}
 			]
@@ -95280,7 +95280,7 @@
 					"name": "Distilled Dragon's Blood, and the Twelve Uses",
 					"entries": [
 						"The supplementary table gave dragon's blood the power to double a spell's range, duration, area {@i and} targets while making its targets vulnerable to its damage type, all at once, for a flat 10,000 gp. That is four metamagics and doubled damage on a single consumable.",
-						"Thelemar instead follows the alchemical tradition of {@variantrule The Twelve Uses of Dragon's Blood|TGTT}, which is now the canonical rule. Arcadia 8's raw {@item Dragon Blood (Wyrmling)|Ar8} and its kin are preserved unchanged \u2014 they remain the narrow, undistilled form \u2014 and Arcadia 8's {@item Dragon Blood (Protection)|Ar8} appears among the twelve as {@i Warding}."
+						"Thelemar instead follows the alchemical tradition of {@craftingRule The Twelve Uses of Dragon's Blood|TGTT}, which is now the canonical rule. Arcadia 8's raw {@item Dragon Blood (Wyrmling)|Ar8} and its kin are preserved unchanged \u2014 they remain the narrow, undistilled form \u2014 and Arcadia 8's {@item Dragon Blood (Protection)|Ar8} appears among the twelve as {@i Warding}."
 					]
 				},
 				{

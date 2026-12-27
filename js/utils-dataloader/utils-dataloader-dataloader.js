@@ -1599,6 +1599,14 @@ export class DataLoader {
 		const dataLoader = this._pCache_getDataTypeLoader({pageClean, isSilent});
 		if (!dataLoader) return this._getVerifiedRequiredEntity({pageClean, sourceClean, hashClean, ent: null, isRequired});
 
+		// The bundled catalog retains the original books' non-site source IDs.
+		// A missing optional book must not veto an exact hit in that catalog.
+		if (dataLoader instanceof DataTypeLoaderCrafting) {
+			await this.pCacheAndGetAllSite(page, {lockToken2});
+			const bundled = this.getFromCache(page, source, hash, {isCopy});
+			if (bundled) return bundled;
+		}
+
 		const isUnavailablePrerelease = await this._PrereleasePreloader._pPreloadMissing({parent: this, sourceClean, isOptimisticPrereleaseBrew});
 		if (isUnavailablePrerelease) return this._getVerifiedRequiredEntity({pageClean, sourceClean, hashClean, ent: null, isRequired});
 

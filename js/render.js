@@ -5162,6 +5162,7 @@ Renderer.utils = class {
 			case "@action": out.page = UrlUtil.PG_ACTIONS; break;
 			case "@language": out.page = UrlUtil.PG_LANGUAGES; break;
 			case "@charoption": out.page = UrlUtil.PG_CHAR_CREATION_OPTIONS; break;
+			case "@craftingRule": out.page = UrlUtil.PG_CRAFTING; break;
 			case "@recipe": out.page = UrlUtil.PG_RECIPES; break;
 			case "@crochet": out.page = UrlUtil.PG_HOMECRAFTS; break;
 			case "@deck": out.page = UrlUtil.PG_DECKS; break;
@@ -6198,6 +6199,12 @@ Renderer.tag = class {
 		page = "raceFluff";
 	};
 
+	static TagCraftingRule = class extends this._TagPipedDisplayTextThird {
+		tagName = "craftingRule";
+		defaultSource = "COMCRAF";
+		page = UrlUtil.PG_CRAFTING;
+	};
+
 	static TagRecipe = class extends this._TagPipedDisplayTextThird {
 		tagName = "recipe";
 		defaultSource = Parser.SRC_HF;
@@ -6497,6 +6504,7 @@ Renderer.tag = class {
 		new this.TagCharoption(),
 		new this.TagClass(),
 		new this.TagCondition(),
+		new this.TagCraftingRule(),
 		new this.TagCreature(),
 		new this.TagCreatureFluff(),
 		new this.TagCult(),
@@ -15871,6 +15879,7 @@ Renderer.crafting = class {
 
 		const ptSubtitle = [
 			Parser.craftingCategoryToFull(ent.materialCategory || ent.recipeCategory || ent.ruleCategory),
+			ent.skillAbility ? `${Parser.attAbvToFull(ent.skillAbility)}-based skill` : null,
 			ent.rarity && ent.rarity !== "none" && ent.rarity !== "unknown" ? ent.rarity.toTitleCase() : null,
 			ent.crafter ? `crafted by ${ent.crafter}` : null,
 		].filter(Boolean).join(" \u2022 ");

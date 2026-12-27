@@ -11,6 +11,26 @@
 
 export const getUid = (name, source) => `${(name || "").toLowerCase().trim()}|${(source || "").toLowerCase().trim()}`;
 
+/** Link to the bundled projection only when the original tag's type and full UID match. */
+export function getCraftingReferenceReplacer ({books, rules}) {
+	const variants = new Set(Object.values(books).flatMap(book => book.variantrule || []).map(it => getUid(it.name, it.source)));
+	const targets = new Map();
+	for (const rule of rules) {
+		const uid = getUid(rule.name, rule.source);
+		if (rule.skillAbility) targets.set(`skill:${getUid(rule.name.replace(/^Skill: /, ""), rule.source)}`, rule);
+		else if (variants.has(uid)) targets.set(`variantrule:${uid}`, rule);
+	}
+
+	return str => str.replace(/\{@(variantrule|skill) ([^{}]+)}/g, (original, tag, text) => {
+		const [name, source, display, ...others] = Renderer.splitTagByPipe(text);
+		if (!source || others.length) return original;
+		const target = targets.get(`${tag}:${getUid(name, source)}`);
+		if (!target) return original;
+		const label = display || name;
+		return `{@craftingRule ${target.name}|${target.source}${label === target.name ? "" : `|${label}`}}`;
+	});
+}
+
 /* -------------------------------------------- */
 /* Text                                         */
 /* -------------------------------------------- */

@@ -53,6 +53,14 @@ attention rather than silent data loss.
 Embedded statblock references use the committed `type`, `tag`, `source`, `name` key order.
 Upstream property ordering therefore cannot create a byte-only freshness mismatch.
 
+### References in the generated catalog
+
+The catalog keeps each book's source ID. After extraction, a source-qualified variant rule or
+skill with a matching projection links to `{@craftingRule Name|source|display}` on `crafting.html`.
+The skill prefix belongs to the destination, not the visible link. Hovers check the bundled
+catalog before trying optional books, even if an earlier lookup already missed that source.
+Ordinary `{@variantrule}` and `{@skill}` references outside the catalog are unchanged.
+
 ## Pipeline
 
 ```
