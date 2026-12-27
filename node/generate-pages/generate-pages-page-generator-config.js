@@ -163,6 +163,13 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_assetModules = [...getTrackerModules("partytracker"), "charactersheet/charactersheet-class-utils.js"];
 }
 
+class _PageGeneratorItemPack extends PageGeneratorGeneric {
+	_filename = "page/template-page-itempack.hbs";
+	_page = "itempack.html";
+	_pageTitle = "Item Pack Workspace";
+	_pageDescription = "Edit local item packs and review 5etools exports without installing homebrew.";
+}
+
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
 	_filename = "page/template-page-blocklist.hbs";
 	_page = "blocklist.html";
@@ -514,6 +521,7 @@ export const PAGE_GENERATORS = 	[
 	new _PageGeneratorEncounterWorkspace(),
 	new _PageGeneratorJourneyTracker(),
 	new _PageGeneratorPartyTracker(),
+	new _PageGeneratorItemPack(),
 	new _PageGeneratorBlocklist(),
 	new _PageGeneratorChangelog(),
 	new _PageGeneratorConverter(),

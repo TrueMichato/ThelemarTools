@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="description" content="Edit local item packs and review 5etools exports without installing homebrew.">
+	<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+	<title>Item Pack Workspace - ThelemarTools</title>
+	<link rel="icon" href="favicon.svg">
+	<link rel="stylesheet" href="css/itempack.css">
+	<script type="module" src="js/itempack.js"></script>
+</head>
+<body>
+<header>
+	<a href="index.html">ThelemarTools</a>
+	<h1>Item Pack Workspace</h1>
+</header>
+<main>
+	<p id="status" role="status">Loading the workspace…</p>
+	<p id="error" role="alert" tabindex="-1"></p>
+	<noscript>This editor needs JavaScript. Your files stay on this device.</noscript>
+	<fieldset id="workspace" disabled>
+		<section class="files" aria-label="Local files">
+			<div id="welcome">
+				<h2>Start with an item file</h2>
+				<p>Open a native master or an item-only 5etools JSON file. A new import gets new IDs. To recover existing IDs and materials, restore both export files together.</p>
+			</div>
+			<div class="actions">
+				<input id="file" type="file" accept=".json,application/json" hidden aria-label="Item file">
+				<button type="button" id="open" class="primary">Open JSON file</button>
+				<span id="drop-hint">or drop one file here</span>
+				<strong id="filename"></strong>
+				<button type="button" id="download" hidden>Download master</button>
+				<a id="review" href="#preview" hidden>Review export</a>
+			</div>
+			<details id="restore">
+				<summary>Restore a portable file and companion</summary>
+				<div class="pair">
+					<label>Portable JSON<input id="portable" type="file" accept=".json,application/json"></label>
+					<label>Companion JSON<input id="companion" type="file" accept=".json,application/json"></label>
+				</div>
+				<button type="button" id="restore-pair">Restore pair</button>
+			</details>
+			<p class="note">Files stay in this tab. Nothing is uploaded, installed or autosaved. Download the master to keep your work.</p>
+		</section>
+		<div id="work" hidden>
+			<section aria-labelledby="master-title">
+				<h2 id="master-title" tabindex="-1"></h2>
+				<p id="revision" class="note"></p>
+				<label>Record<select id="record"></select></label>
+				<div class="actions" id="add"></div>
+				<p id="incoming"></p>
+				<form id="editor" autocomplete="off">
+					<div id="fields"></div>
+					<div class="actions" id="changes" hidden>
+						<button type="submit" class="primary">Apply changes</button>
+						<button type="button" id="discard">Discard draft</button>
+					</div>
+				</form>
+				<details id="raw">
+					<summary>Applied record and source metadata</summary>
+					<pre></pre>
+				</details>
+				<div id="conversion">
+					<h3>Need resonance definitions?</h3>
+					<p>Format 2 adds local links and resonances. It cannot export to 5etools. Keep a format 1 master for portable exports.</p>
+					<button type="button" id="convert">Convert a copy to format 2</button>
+				</div>
+			</section>
+			<section aria-labelledby="preview">
+				<h2 id="preview" tabindex="-1">5etools export preview</h2>
+				<p id="target" class="note"></p>
+				<p id="pending" hidden>Apply or discard your draft to check the current master. Previous approvals no longer apply.</p>
+				<fieldset id="checks">
+					<details id="schemas">
+						<summary>Verify with local schemas</summary>
+						<p>Select the pinned <code>schema/brew</code> directory and the scenes <code>shared.json</code>. The browser may call this an upload, but the files are only read locally.</p>
+						<label>Brew schema folder<input id="brew" type="file" webkitdirectory multiple></label>
+						<label>Scenes schema<input id="scenes" type="file" accept=".json,application/json"></label>
+						<p id="pins" class="note"></p>
+					</details>
+					<div id="result"></div>
+				</fieldset>
+				<a href="#master-title">Back to editor</a>
+			</section>
+		</div>
+	</fieldset>
+</main>
+</body>
+</html>

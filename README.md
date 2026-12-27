@@ -34,7 +34,7 @@ Open [localhost:5050](http://localhost:5050/index.html) rather than opening the 
 
 [Character Sheet](docs/charactersheet/README.md) · [Party Tracker](docs/partytracker/README.md) · [Journey Tracker](docs/journeytracker/README.md) · [DM Screen](docs/dmscreen/README.md) · [Crafting](docs/crafting/README.md)
 
-For content authors, the [compatibility report and item conversion pilot](packages/thelemar-content/README.md) check books against a pinned 5etools format. Conversion is limited to a small item subset, not entire books or character saves.
+For content authors, **Utilities → [Item Pack Workspace](itempack.html)** opens a local item file without installing it. [Edit a master and review a 5etools export](docs/itempack.md), or use the [compatibility report](packages/thelemar-content/README.md) to check a whole book. Conversion is limited to a small item subset, not entire books or character saves.
 
 The **Campaign Hub is private** and is not part of this standalone release. For recent standalone changes, see the [product branch history](https://github.com/TrueMichato/ThelemarTools/commits/character-sheet-wip/). For development, see [Contributing](CONTRIBUTING.md) and the [product brief](PRODUCT.md).
 
