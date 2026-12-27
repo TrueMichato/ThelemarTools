@@ -35,6 +35,8 @@ import {
 import {acts, btn, field, getErrorText, input, lbl, plural, seg, tip} from "./prep-ui.js";
 
 const PARTY_TRACKER_HREF = "partytracker.html";
+const PARTY_STATS = {hpCurrent: "Current HP", hpMax: "Max HP", hpTemp: "Temp HP", ac: "AC"};
+const REVIEW_CHANGED = "The party or fight changed. Nothing was applied. Review the latest values before confirming.";
 
 const PC_DEFAULTS = Object.freeze({name: "", ac: "14", hp: "30", init: "2", passive: "12"});
 
@@ -160,33 +162,57 @@ async function pAddPartyMembers (api, members, {isApprox = false, label = null, 
 	return result.addedIds;
 }
 
-/** Everyone in the Party Tracker's roster; members already in the encounter are skipped with a reason. */
-export async function pAddPrepRosterParty (api, envelope = PartyRosterStore.get()) {
-	const members = getEncounterPartyFromRoster(envelope);
+/** Only the missing, uniquely identified members offered by the Add button. */
+async function pAddPrepRosterParty (api, envelope, fresh) {
+	const ids = new Set(fresh.map(it => it.characterId));
+	const members = getEncounterPartyFromRoster(envelope).filter(it => ids.has(it.characterId));
 	if (!members.length) {
-		api.toast("The Party Tracker has no party yet — open it and add your characters.", {kind: "error"});
+		api.toast("No new party members to add.", {kind: "error"});
 		return null;
 	}
 	const note = members.some(it => it.missing.some(key => key !== "hpTemp")) ? "copied from Party Tracker with defaults for missing stats" : "copied from Party Tracker";
 	return pAddPartyMembers(api, members, {label: "Add party from Party Tracker", note});
 }
 
-/** Copy HP, temp HP and AC from the roster onto matching party members; initiative and combat state stay put. */
-export async function pRefreshPrepRosterParty (api, envelope = PartyRosterStore.get()) {
-	if (!withEncounterPartyRefreshedFromRoster(api.getState(), envelope).updated.length) {
-		api.toast("HP and AC already match Party Tracker.");
-		return [];
+function getPartyReview (state) {
+	const {updated, members, disconnected} = withEncounterPartyRefreshedFromRoster(state, PartyRosterStore.get());
+	return {base: state, updated, members, disconnected};
+}
+
+function isSameReview (review, state, latest) {
+	return review.base === state && CollectionUtil.deepEquals(review.members, latest.members) && CollectionUtil.deepEquals(review.updated, latest.updated);
+}
+
+function getPartyNotes ({members, disconnected}) {
+	const notes = [];
+	if (disconnected.length) notes.push(`Not linked to this party: ${disconnected.join(", ")}.`);
+	for (const member of members) {
+		if (member.isAmbiguous) notes.push(`${member.name}: duplicate ID. Skipped.`);
+		else if (!member.characterId) notes.push(`${member.name}: missing ID. Skipped.`);
+		else if (member.fightId) {
+			const missing = Object.keys(PARTY_STATS).filter(key => member.values[key] == null);
+			if (missing.length) notes.push(`${member.name} · Missing from Party Tracker: ${missing.map(key => PARTY_STATS[key]).join(", ")}.`);
+		}
 	}
-	let updated = [];
-	const next = await api.pCommit("Refresh party from Party Tracker", state => {
-		const result = withEncounterPartyRefreshedFromRoster(state, envelope);
-		updated = result.updated;
-		if (!updated.length) throw new Error("HP and AC already match Party Tracker");
-		return result.state;
-	});
-	if (!next) return null;
-	api.toast(`Refreshed HP and AC for ${updated.map(it => it.name).join(", ")} from Party Tracker.`, {isUndo: true});
-	return updated;
+	return notes.map(text => h("p.ewc-add__ptsum", null, text));
+}
+
+function renderPartyChanges ({name, changes}, member) {
+	const label = name === member.name ? name : `${name} (Party: ${member.name})`;
+	return h("table.ewc-add__changes", null,
+		h("caption", null, label, member.isEstimated ? " · Estimated" : null),
+		h("thead", null, h("tr", null, ["Stat", "In fight", "Party now"].map(text => h("th", {scope: "col"}, text)))),
+		h("tbody", null, changes.map(({key, before, after}) => {
+			const incoming = member.values[key];
+			return h("tr", null,
+				h("th", {scope: "row"}, PARTY_STATS[key]),
+				h("td", null, before ?? "Unknown"),
+				h("td", null, incoming === after
+					? h("b", null, after)
+					: [incoming ?? "Not set", h("b", null, ` · Use ${after} (${after === 0 ? "minimum" : "max HP"})`)]),
+			);
+		})),
+	);
 }
 
 /* -------------------------------------------- Prep Add tab -------------------------------------------- */
@@ -223,23 +249,51 @@ export class PrepAddDialog {
 		this._monsters = null;
 		this._loadError = null;
 		this._lastSel = null;
+		this._review = null;
+		this._saving = false;
 		this._dlg = h("dialog.ewc-dialog.ewc-add", {
 			"aria-labelledby": "ewc-add-title",
-			onclick: evt => { if (evt.target === this._dlg) this.close(); },
+			onclick: evt => { if (evt.target === this._dlg) this._dismiss(); },
+			oncancel: evt => { evt.preventDefault(); this._dismiss(); },
 			onkeydown: evt => this._onKeydown(evt),
-			onclose: () => { this._A.saved = null; },
+			onclose: () => {
+				if (this._dlg.open) return;
+				this._A.saved = null;
+				this._review = null;
+			},
 		});
 		api.getRegion("layer").append(this._dlg);
-		// The Party Tracker page may publish while this dialog is open (another tab): keep its block current.
-		PartyRosterStore.subscribe(() => { if (this._dlg.open && this._A.tab === "party") this._render(); });
+		const onChange = () => {
+			if (!this._dlg.open || this._A.tab !== "party" || this._saving) return;
+			if (!this._review) {
+				const hadFocus = this._dlg.contains(document.activeElement);
+				this._render();
+				if (hadFocus && !this._dlg.contains(document.activeElement)) this._focusFirst();
+				return;
+			}
+			const latest = getPartyReview(api.getState());
+			if (!isSameReview(this._review, latest.base, latest)) this._showReview({review: latest, isStale: true});
+		};
+		PartyRosterStore.subscribe(onChange);
+		api.engine.subscribe(onChange);
 	}
 
 	get isOpen () { return this._dlg.open; }
 
 	close () { if (this._dlg.open) this._dlg.close(); }
 
+	_dismiss () {
+		if (this._saving) return;
+		if (!this._review) return this.close();
+		this._review = null;
+		this._render();
+		(this._dlg.querySelector("[data-ewc-fk=add-pt-refresh]:enabled") || this._dlg.querySelector("[data-ewc-fk=add-tab-party]")).focus();
+	}
+
 	open (tab = null) {
 		const A = this._A;
+		this._review = null;
+		this._openerKey = document.activeElement?.dataset?.ewcFk;
 		if (tab) A.tab = tab;
 		A.q = "";
 		A.sel = null;
@@ -319,6 +373,7 @@ export class PrepAddDialog {
 	}
 
 	_render () {
+		if (this._review) return;
 		const A = this._A;
 		const head = h("div.ewc-dialog__head", null,
 			h("div", null,
@@ -430,28 +485,88 @@ export class PrepAddDialog {
 		return [body, foot];
 	}
 
+	_showReview ({review = getPartyReview(this._api.getState()), isStale = false} = {}) {
+		this._review = review;
+		const {members, updated} = review;
+		const byId = new Map(members.map(it => [it.fightId, it]));
+		const title = h("h2.ewc-dialog__title", {id: "ewc-add-title", tabindex: "-1"}, "Review HP & AC");
+		const body = h("div.ewc-add__body.ewc-add__review", null,
+			isStale ? h("p", {role: "alert"}, REVIEW_CHANGED) : null,
+			updated.length
+				? h("p", null, `Update ${plural(updated.length, "combatant")} in this fight only.`)
+				: h("p", null, members.length ? "No HP or AC changes to apply." : "No shared party in this browser."),
+			updated.map(change => renderPartyChanges(change, byId.get(change.id))),
+			getPartyNotes(review),
+			updated.some(it => it.changes.some(change => change.key === "ac")) ? h("p.ewc-add__ptsum", null, "AC is shown before combat effects.") : null,
+			updated.length ? h("p.ewc-add__ptsum", null, "Party Tracker stays unchanged. Undo restores the fight.") : null,
+		);
+		const foot = h("div.ewc-add__foot.ewc-add__review", null,
+			btn("Cancel", () => this._dismiss(), {key: "add-pt-cancel"}),
+			!updated.length ? null : isStale
+				? btn("Review latest changes", () => this._showReview(), {key: "add-pt-latest", kind: "primary"})
+				: btn("Confirm all changes", () => this._pConfirmReview(review), {key: "add-pt-confirm", kind: "primary"}),
+		);
+		this._dlg.replaceChildren(h("div.ewc-dialog__head", null, title), body, foot);
+		if (body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+		title.focus();
+	}
+
+	async _pConfirmReview (review) {
+		if (this._saving || this._review !== review || !this._dlg.open) return;
+		const api = this._api;
+		const current = getPartyReview(api.getState());
+		if (!isSameReview(review, current.base, current)) return this._showReview({review: current, isStale: true});
+		this._saving = true;
+		this._dlg.querySelectorAll("button").forEach(button => { button.disabled = true; });
+		let isStale = false;
+		const next = await api.pCommit("Refresh party from Party Tracker", async state => {
+			// Other writes can finish while queued, or another tab can replace the saved encounter.
+			const saved = await api.pLoadSavedEncounter();
+			if (!CollectionUtil.deepEquals(saved, state)) throw new Error("The saved fight changed. Reload the workspace before reviewing it again");
+			const latest = withEncounterPartyRefreshedFromRoster(state, PartyRosterStore.get());
+			if (!isSameReview(review, api.getState(), latest)) {
+				isStale = true;
+				throw new Error("The party or fight changed. Review the latest values");
+			}
+			return latest.state;
+		});
+		this._saving = false;
+		if (isStale) return this._showReview({isStale: true});
+		this.close();
+		// Committing rebuilds the toolbar and prep drawer, disconnecting the dialog's native return target.
+		const root = api.getRegion("layer").parentElement;
+		const opener = this._openerKey && root.querySelector(`[data-ewc-fk="${CSS.escape(this._openerKey)}"]`);
+		(opener || root.querySelector("[data-ewc-act=menu]"))?.focus();
+		if (next) api.toast(`Refreshed HP and AC for ${review.updated.map(it => it.name).join(", ")} from Party Tracker.`, {isUndo: true});
+	}
+
 	/** "From the Party Tracker": the whole roster in one click, or a refresh of the members already here. */
 	_renderRoster (state) {
 		const envelope = PartyRosterStore.get();
-		const members = getEncounterPartyFromRoster(envelope);
+		const preview = withEncounterPartyRefreshedFromRoster(state, envelope);
+		const {members, updated: changes} = preview;
 		const openLink = h("a.ewc-btn.ewc-btn--sm.ewc-btn--ghost", {href: PARTY_TRACKER_HREF, target: "_blank", rel: "noopener", dataset: {ewcFk: "add-pt-open"}}, "Open Party Tracker");
+		if (!members || !this._api.pLoadSavedEncounter) return h("p.ewc-error", {role: "alert"}, "Reload the workspace to use the latest Party Tracker tools.");
 		if (!members.length) {
 			return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "empty"}},
 				lbl("Party Tracker"),
 				h("p.ewc-muted", null, "No shared party in this browser. Add characters in Party Tracker to see them here."),
+				getPartyNotes(preview),
 				h("div.ewc-add__ptacts", null,
 					btn("Add whole party", null, {key: "add-pt-go", kind: "primary", disabled: true}),
 					openLink,
 				),
 			);
 		}
-		const have = new Set(state.instances.map(it => it.party?.characterId).filter(Boolean));
-		const isIn = it => !!it.characterId && have.has(it.characterId);
-		const fresh = members.filter(it => !isIn(it));
-		const here = members.length - fresh.length;
+		const fresh = members.filter(it => it.characterId && !it.fightId && !it.isAmbiguous);
+		const here = members.filter(it => it.fightId && !it.isAmbiguous).length;
+		const addLabel = fresh.length
+			? fresh.length === members.length ? "Add whole party" : `Add ${plural(fresh.length, "missing member")}`
+			: here === members.length ? "All members added" : "No members to add";
+		const notes = getPartyNotes(preview);
+		const changesById = new Map(changes.map(it => [it.id, it.changes.length]));
 		const age = getEncounterRosterAgeText(envelope.updatedAt);
 		const updated = Number.isFinite(envelope.updatedAt) ? new Date(envelope.updatedAt).toLocaleString() : null;
-		const close = fn => async () => { this.close(); await fn(this._api, envelope); };
 		return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "ready"}},
 			lbl("Party Tracker"),
 			h("p.ewc-add__ptsum", null,
@@ -460,19 +575,26 @@ export class PrepAddDialog {
 				here ? h("span.ewc-muted", null, ` · ${here} already in the fight`) : null,
 			),
 			h("p.ewc-add__ptsum", null, "This list updates live in this browser. Adding members makes a separate copy in the fight."),
-			h("ul.ewc-add__ptlist", null, members.map(it => h("li", null,
-				h("b", null, it.name, it.isEstimated ? " · Estimated" : null),
-				h("small", null, [it.classLine, `AC ${it.ac}`, `${it.hpCurrent ?? it.hpMax}/${it.hpMax} HP`, isIn(it) ? "in the fight" : null].filter(Boolean).join(" · ")),
-			))),
-			here ? h("p.ewc-add__ptsum", null, h("b", null, "Refresh"), " replaces only current, max and temporary HP and AC for members in the fight. Initiative, conditions and other combat state stay unchanged.") : null,
+			h("ul.ewc-add__ptlist", null, members.map(it => {
+				const {ac, hpCurrent, hpMax, hpTemp} = it.values;
+				const count = changesById.get(it.fightId);
+				return h("li", null,
+					h("b", null, it.name, it.isEstimated ? " · Estimated" : null),
+					h("small", null, [it.classLine, `AC ${ac ?? "—"}`, `${hpCurrent ?? "—"}/${hpMax ?? "—"} HP`, hpTemp ? `${hpTemp} temp` : null, it.fightId ? "in the fight" : null].filter(Boolean).join(" · ")),
+					count ? h("strong", null, plural(count, "change")) : it.isLimited ? h("span", null, "No change after HP limits") : null,
+				);
+			})),
+			notes,
+			here ? h("p.ewc-add__ptsum", null, h("b", null, "Refresh"), " lets you review current, max and temporary HP and AC before updating the fight. Initiative, conditions and other combat state stay unchanged.") : null,
+			here && !changes.length && !notes.length && !members.some(it => it.isLimited) ? h("p.ewc-add__ptsum", null, "HP and AC match for linked members.") : null,
 			h("div.ewc-add__ptacts", null,
-				btn(!fresh.length ? "All members added" : here ? `Add ${plural(fresh.length, "missing member")}` : "Add whole party", close(pAddPrepRosterParty), {
+				btn(addLabel, () => { this.close(); return pAddPrepRosterParty(this._api, envelope, fresh); }, {
 					key: "add-pt-go",
 					kind: "primary",
 					disabled: !fresh.length,
-					title: fresh.length ? "Copy the party, skipping members already in the fight." : "Everyone in the Party Tracker is already in the fight.",
+					title: fresh.length ? "Copy the party, skipping members already in the fight." : null,
 				}),
-				here ? btn("Refresh HP & AC", close(pRefreshPrepRosterParty), {key: "add-pt-refresh", title: "Copy current, max and temp HP and AC from the Party Tracker onto the members already here. Initiative and combat state are left alone."}) : null,
+				here ? btn("Refresh HP & AC…", () => this._showReview(), {key: "add-pt-refresh", disabled: !changes.length, title: "Review all changes before updating the fight."}) : null,
 				openLink,
 			),
 		);
