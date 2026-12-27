@@ -18,6 +18,12 @@ const server = httpServer.createServer({
 	root,
 	cache: 600,
 	before: [(req, res) => {
+		// HTTP-only contexts block registration. The worker test installs the actual build separately.
+		if (req.url === "/ThelemarTools/sw-injector.js" && req.headers["sec-fetch-dest"] === "script") {
+			res.writeHead(200, {"Content-Type": "text/javascript"});
+			res.end();
+			return;
+		}
 		// Keep optional book downloads out of the asset-cache test without disabling Chromium caching.
 		if (req.url === "/ThelemarTools/homebrew/index.json") {
 			res.writeHead(200, {"Content-Type": "application/json"});
@@ -111,10 +117,12 @@ async function checkEncounter (t, legacy) {
 }
 
 async function checkFreshResources (page, files) {
-	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name.split("?")[0], r.transferSize]));
+	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name, r.transferSize]));
+	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js']").src).search);
+	assert.ok(revision, "Expected versioned standalone scripts");
 	for (const file of files) {
-		const matches = resources.filter(([url]) => url === file);
-		assert.equal(matches.length, 1, file);
+		const matches = resources.filter(([url]) => url.split("?")[0] === file);
+		assert.deepEqual(matches.map(([url]) => url), [`${file}${revision}`], file);
 		assert.ok(matches[0][1] > 0, `Expected fresh ${file}`);
 	}
 }
@@ -123,7 +131,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
 	const sheet = `${base}charactersheet.html`;
-	const files = ["charactersheet", "charactersheet-state", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
+	const files = ["charactersheet", "charactersheet-state", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades"]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
 	await Promise.all([
@@ -141,6 +149,50 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
 	await checkFreshResources(page, files);
 });
+
+if (process.argv.includes("--worker")) {
+	test("offline: the installed worker serves only its matching standalone revision", {timeout: 120000}, async t => {
+		release = "new";
+		const page = await browser.newPage();
+		t.after(() => page.close());
+		await page.goto(`${base}favicon.svg`);
+		await page.evaluate(async () => {
+			const registration = await navigator.serviceWorker.register("./sw.js");
+			const worker = registration.installing;
+			if (worker) {
+				await new Promise((resolve, reject) => worker.addEventListener("statechange", () => {
+					if (worker.state === "redundant") reject(new Error("Service worker installation failed"));
+					if (worker.state === "activated") resolve();
+				}));
+			}
+			await navigator.serviceWorker.ready;
+		});
+		await page.reload();
+		assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
+		await page.context().setOffline(true);
+		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen"];
+		const assets = new Set([`${base}js/navigation.js`]);
+		let revision;
+		for (const name of pages) {
+			const html = readFileSync(`${root}/new/${name}.html`, "utf8");
+			const imports = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
+			const query = new URL(imports["./js/partytracker/partytracker-engine.js"], base).search;
+			assert.ok(query);
+			revision ??= query;
+			for (const url of [...Object.values(imports), ...Array.from(html.matchAll(/(?:src|href)="((?:js|css)\/[^"]+\?tracker-[^"]+)"/g), m => m[1])]) {
+				const asset = new URL(url, base);
+				assert.equal(asset.search, revision, `${name}: ${url}`);
+				assets.add(asset.href);
+			}
+		}
+		const differentRevision = `${base}js/navigation.js?tracker-999999`;
+		const misses = await page.evaluate(async urls => {
+			const results = await Promise.allSettled(urls.map(async url => (await fetch(url, {cache: "no-store"})).ok));
+			return urls.filter((url, i) => results[i].status !== "fulfilled" || !results[i].value);
+		}, [...assets, differentRevision]);
+		assert.deepEqual(misses, [differentRevision]);
+	});
+}
 
 async function prime (page, from) {
 	release = "old";
