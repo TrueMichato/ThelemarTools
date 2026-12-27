@@ -1338,9 +1338,10 @@ through generic companion controls. Play Mode also reports Arcane Firearm
 binding and Shimmering Field cover without persisting duplicate effect state.
 
 Short Rest now uses the same awaited save boundary as Long Rest. If persistence
-fails after cannon expiry, the complete pre-rest snapshot is reloaded and the
-previous Rest Undo snapshot remains available; the failed rest cannot strand a
-retired cannon or replace the player's last valid undo point.
+fails after cannon expiry and the owner is unchanged, the complete pre-rest
+snapshot restores the cannon and the previous Rest Undo remains available.
+[Rest safeguards](03-components-reference.md#confirming-and-undoing-a-rest)
+prevent replaying a snapshot over later edits.
 
 Explosive Cannon is a damage-triggered, one-shot level-9 Reaction opportunity.
 Only a surviving exact-owner cannon within 60 feet can arm it. Acceptance

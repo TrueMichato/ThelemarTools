@@ -42,7 +42,7 @@ function makeRest (state) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	rest._state = state;
@@ -436,13 +436,13 @@ describe("Cartographer — Long Rest atomicity and undo", () => {
 		expect(state.getAdventurersAtlas().generation).toBe(0);
 	});
 
-	test("rest undo restores the complete previous Atlas snapshot", () => {
+	test("rest undo restores the complete previous Atlas snapshot", async () => {
 		const state = makeCartographer();
 		createAtlas(state);
 		const before = state.getAdventurersAtlas();
 		const {rest} = makeRest(state);
 
-		rest._captureRestSnapshot("long");
+		const snapshot = rest._captureRestSnapshot("long");
 		expect(rest._applyAdventurersAtlasLongRestPlan({
 			mode: "recreate",
 			holders: [SELF, ALLY_TWO],
@@ -450,7 +450,8 @@ describe("Cartographer — Long Rest atomicity and undo", () => {
 		}).ok).toBe(true);
 		expect(state.getAdventurersAtlas().generation).toBe(2);
 
-		expect(rest._onUndoRest()).toBe(true);
+		rest._sealRestSnapshot(snapshot);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(state.getAdventurersAtlas()).toEqual(before);
 	});
 
@@ -942,12 +943,12 @@ describe("Cartographer — Superior Atlas Safe Haven", () => {
 		});
 	});
 
-	test("persists destruction, recreates cleanly, reports teardown reasons, and remains rest-undo safe", () => {
+	test("persists destruction, recreates cleanly, reports teardown reasons, and remains rest-undo safe", async () => {
 		const state = makeSafeHavenCartographer();
 		state.setHp(50, 80);
 		const self = state.getAdventurersAtlas().holders.find(holder => holder.isSelf);
 		const {rest} = makeRest(state);
-		rest._captureRestSnapshot("short");
+		const snapshot = rest._captureRestSnapshot("short");
 		dropToZero(state, 50);
 		state.applyZeroHpIntervention(
 			CharacterSheetState.SAFE_HAVEN_ZERO_HP_INTERVENTION_ID,
@@ -966,7 +967,8 @@ describe("Cartographer — Superior Atlas Safe Haven", () => {
 			unavailableReason: "Safe Haven is unavailable because Mira's map is destroyed.",
 		});
 
-		expect(rest._onUndoRest()).toBe(true);
+		rest._sealRestSnapshot(snapshot);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(state.getCurrentHp()).toBe(50);
 		expect(state.getAdventurersAtlas().holders.find(holder => holder.id === self.id).status).toBe("active");
 

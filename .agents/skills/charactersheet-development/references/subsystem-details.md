@@ -5015,6 +5015,41 @@ Close | Refresh | **Copy JSON** | Download JSON | Save to Homebrew. In-dialog va
 
 ## Rest Mechanics
 
+### Rest commit and one-step Undo
+
+Both dialogs and the separate elixir transaction use `CharacterSheetRest._pCommitRest`.
+Bind the dialog to State, its raw `_data` object, both character IDs, navigation
+generation and a raw fingerprint. Never inspect with `toJson()`; it reconciles
+grants and omits the pending zero-HP offer. `_captureRestSnapshot` is a private
+pre-commit copy, **not** a published Undo point. Check for changes across the
+save starting just after Page's synchronous serialization, then render and
+`_sealRestSnapshot` before launching independent follow-ups. Rollback/Undo
+restores raw live-format fields in place, not via save-file migrations.
+
+`await _onUndoRest()` requires the same load and post-rest fingerprint and
+checks both stored copies. Page rechecks `expectedRecordJson` under the write
+lock before staging the Undo rescue. Only an acknowledged save consumes a
+safe Undo; never compensate for a conflict by blindly saving another snapshot.
+See `CharacterSheetRestSafety`, `CharacterSheetRestUndo` and the Page storage
+controls in `CharacterSheetCharacterLifecycle`.
+
+### Passive recovery and commitment
+
+`state.getRestRecovery(restType)` supplies detached automatic counter, slot
+and charge rows. Read the [row contract and exclusions](../../../../docs/charactersheet/04-state-management.md#rest-recovery-calculation).
+Never call `getResources()`, `toJson()` or a manual recharge preview to paint
+the dialog. `Rest._getRestInspection()` isolates older option readers that
+reconcile equipment, class choices or companion summaries. Dialog choices
+must still apply against the original owner, not this inspection copy.
+
+`recoverResources()` returns the feature IDs already credited. Pass that
+set to `recoverFeatureUses()`; use `isFeatUsePool` for the exact feat link.
+`restoreInnateSpells(..., {fromRest:true})` leaves resource-backed spells to
+their writer. `recoverRestSlots` distinguishes the two slot pools;
+`_rechargeItemsOnRest` invokes `rechargeItemCharges` once per eligible
+wrapper. Keep the returned roll amount distinct from the capped `restored`.
+`CharacterSheetRestRecovery` and `CharacterSheetRestSafety` cover both paths.
+
 ### Fighter Second Wind recovery
 
 `Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's
@@ -5026,8 +5061,8 @@ not the feature's printing. XPHB/TGTT Second Wind has `recharge: "long"` and
 `shortRestRecovery: 1` on both feature uses and its mirrored resource; PHB
 retains full short-rest recovery of its single use. Action Surge is unchanged.
 Both State recovery and the Rest dialog normalize older metadata before
-recovering. `mirrorsFeatureUses: true` prevents the dialog from adding the
-same partial recovery twice. Never follow the generic short-rest loop with
+recovering. The recovered feature ID set prevents a second credit even without
+`mirrorsFeatureUses: true`. Never follow the generic short-rest loop with
 `restoreSecondWind()`; that method deliberately remains a full/manual reset.
 
 ### True Name and manual Illrigger recovery
@@ -5154,14 +5189,14 @@ This does not change the generic modal front door or other sheet layouts.
 EFA Experimental Elixir is the reference state/controller transaction layered
 over the existing rest and undo contracts. The controller calls
 `prepareEfaExperimentalElixirLongRestDraft()` before mutation, then
-`commitEfaExperimentalElixirLongRestDraft()` captures the ordinary full-state
+`await commitEfaExperimentalElixirLongRestDraft()` captures the ordinary full-state
 rest snapshot, runs `state.onLongRest()`, and commits the exact-owner batch
-replacement. Invalid selected production fails before the rest; any later
-failure restores the captured snapshot. Missing exact held
+replacement. Invalid selected production fails before the rest; later failures
+use the same guarded rollback. Missing exact held
 `Alchemist's Supplies|XPHB` demotes requested production to a committed empty
-replacement rather than blocking the rest. Existing `_onUndoRest()` therefore
+replacement rather than blocking the rest. A safe `await _onUndoRest()` therefore
 restores the prior generated-item wrapper IDs, generated IDs, metadata, and all
-other pre-rest state through the same load boundary.
+other pre-rest state.
 
 Slot-funded vial creation stays state-owned:
 `commitEfaExperimentalElixirSpellSlotVial()` reuses the canonical exact-focus

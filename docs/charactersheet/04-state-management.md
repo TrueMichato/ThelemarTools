@@ -78,6 +78,17 @@ matching mirror, not a newer queued edit. New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
 
+Rest Undo is a conditional replacement, not an ordinary edit. It passes
+`expectedRecordJson` to `_saveCurrentCharacter`. Under the roster lock the
+writer checks the full expected row, absence of another rescue, and the live
+owner and data before staging its own mirror. An unsuccessful write clears
+only that attempt's matching mirror, so a failed Undo cannot win on reload.
+Compensating a failed or cancelled rest uses the same locked comparison,
+allowing only the exact failed attempt's rescue if present. A failed
+compensation retains its own pre-rest rescue without clearing a later edit.
+Ordinary edits still stage their rescue synchronously before waiting for the
+lock and keep it on failure.
+
 **Class rules unavailable.** Before loading even a temporary State, the Sheet
 checks the winning raw save (including a newer rescue) against its loaded classes
 and their attached subclasses. A different book's same-named choice is not a
@@ -173,6 +184,43 @@ name. For `unresolved` rows, withhold the affected calculation and inspect
 can disagree, and `feat-link-unchecked` requires a separate feat check.
 The snapshot reports stored values, not grant validity or a recovery decision.
 Recheck the actor and live balance before using the existing writer.
+
+### Rest recovery calculation
+
+`state.getRestRecovery("short" | "long")` reads the current actor without
+grant repairs, time advancement, rolling, saving or creating an Undo point.
+It returns `{restType, available, duration, rows}` (a forbidden actor instead
+gets `available: false`, a reason and no rows). A row identifies its `kind`
+and `id`, current balance and maximum. A level-2 ordinary slot and level-2
+Pact slots are separate rows. `fixed` includes the capped `change` and `next`;
+`full` and `unchanged` cost nothing. `expires` identifies an above-cap slot
+that returns to its limit. `roll` supplies only the pending `formula`;
+`unresolved` withholds the amount. Neither is a promise of a refill.
+
+Resource rows start with `getResourcePoolSnapshot()`. Linked uses appear once,
+including older features without a mirror flag. Feat ownership requires
+`CharacterSheetState.isFeatUsePool`, not just a matching feat ID. A registry
+grant or triggered die can be a separate balance. The calculation projects
+legacy Fighter limits without mutating them. Stale Channel Divinity metadata,
+an expiring Tinker Drain cap, ambiguous links and unsupported formulas are
+examples where a definite amount is withheld.
+
+This is the automatic counter and charge calculation, **not** a simulated
+rest. Conditional choices (including Arcane/Natural Recovery), special class
+effects such as Sorcerous Restoration, companions, item powers and gemstone
+runtime retain their own operations. `projectDialogHitDice` marks a short
+rest spend as a `choice` and computes long-rest recovery by die type. The
+direct State path retains its different total-allocation rule. Likewise,
+the dialog's legacy long-rest fallback for nonstandard resource and feature
+triggers is not a rule for direct State calls. Such rules are not forecast.
+
+Sheet and Play use the Rest dialogs. The separate elixir transaction,
+`completeLongRest()` after its interruption check, and eligible companion
+actors use the State path. Both call the same slot, counter and item recovery
+helpers; never call a full `onShortRest()` or `onLongRest()` in addition to
+dialog confirmation. Apply via the existing writers against current values,
+not by writing back preview rows. Passive previews never use
+`rechargeItemCharges({commit:false})`: that is an explicit manual roll.
 
 ### Resource mutations and manual rendering
 

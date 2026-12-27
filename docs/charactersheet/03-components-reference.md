@@ -776,34 +776,52 @@ merging never change stored rows, source identity, ownership, or resource uses.
 ## CharacterSheetRest
 
 **File**: `js/charactersheet/charactersheet-rest.js`  
-**Lines**: ~391  
 **Role**: Rest Mechanics
 
 ### Key Methods
 
 ```javascript
-// Short Rest
 _showShortRestDialog()
-_performShortRest(hitDiceSpent)
-
-// Long Rest
 _showLongRestDialog({focusAdventurersAtlas = false, focusSimulacrum = null} = {})
-_performLongRest()
+await _onUndoRest()
 ```
+
+### Confirming and undoing a rest
+
+Only **Finish** applies a rest. A rolled Hit Die stays in the dialog until
+confirmation. A repeated click cannot spend it or advance the clock twice.
+If the character changes while the dialog is open, reopen the rest and check
+the current HP, dice and choices. A failed save normally restores the sheet
+and leaves the previous Undo intact. If the sheet changed during the save,
+no older snapshot is applied; check the original character before retrying.
+
+**Undo Short Rest** or **Undo Long Rest** in Quick Actions restores the last
+completed rest once, in this session only. Use it before making other edits.
+Switching or reloading the character, changing the saved copy, or applying a
+follow-up such as an item repair can make Undo unsafe. Instead of losing those
+changes, correct the affected HP, Hit Dice, slots, counters and time manually.
+If Undo fails to save and nothing else has changed, the rested state is
+restored and Undo can be retried. A failed optional prompt never reverses a
+saved rest.
 
 ### Short Rest Effects
 
-1. Spend hit dice to heal
-2. Recover certain class features
-3. Recover Warlock pact slots
+1. Optionally spend Hit Dice to heal.
+2. Recover eligible counters, including standalone feat and innate spell uses.
+   A shared feature and resource recover once, even on a partial refill.
+3. Refill Pact slots. Ordinary spell slots need a separate eligible recovery choice.
+4. Recharge items marked for short rests, not time-of-day items.
 
 ### Long Rest Effects
 
-1. Regain all HP
-2. Recover hit dice (up to half total)
-3. Recover all spell slots
-4. Recover all class features
-5. Reset death saves
+1. Regain all HP and reset death saves.
+2. Recover half the dice of each type, rounded down (minimum one, capped at maximum).
+3. Refill ordinary and Pact slots and recover eligible counters.
+4. Recharge items marked for long rests, dawn, dusk or midnight. A short-rest-only
+   item does not recharge here. Rolled recharges are capped by the missing charges.
+
+See the [recovery calculation](04-state-management.md#rest-recovery-calculation)
+for direct State differences and the boundaries of the projection.
 
 ### XPHB Simulacrum repair during the owner's Long Rest
 
@@ -819,8 +837,8 @@ opens this ordinary owner Long Rest dialog and focuses that copy's amount input.
 PHB copies use their separate alchemical laboratory repair flow, not this fieldset.
 The owner's recovery completes first, then `repairSimulacrum` commits only paid HP
 before the normal awaited owner save. The copy never rests or refills its pools.
-Payment/projection/save failures roll back the whole rest; **Undo Rest** restores
-pre-rest companion snapshots and the exact currency denominations together.
+Payment/projection/save failures use the same guarded rollback; **Undo Rest**
+restores pre-rest companion snapshots and the exact currency denominations together.
 Duplicate confirmation and stale character identity/navigation are guarded.
 
 Focused coverage: `CharacterSheetSimulacrumRest.test.js` drives the actual dialog

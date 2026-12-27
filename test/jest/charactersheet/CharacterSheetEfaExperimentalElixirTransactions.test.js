@@ -88,7 +88,7 @@ function makeRest (state) {
 	const rest = Object.create(CharacterSheetRest.prototype);
 	const page = {
 		_lastRestSnapshot: null,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	rest._state = state;
@@ -97,7 +97,7 @@ function makeRest (state) {
 }
 
 describe("EFA Experimental Elixir Long Rest transactions", () => {
-	test("produces a complete chosen batch only after the generic Long Rest commits", () => {
+	test("produces a complete chosen batch only after the generic Long Rest commits", async () => {
 		const state = makeState();
 		addSupplies(state);
 		const old = seedBatch(state, {rolls: [1, 2, 3], batchId: "old"});
@@ -116,7 +116,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 			},
 		});
 
-		const result = rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
+		const result = await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
 
 		expect(result).toMatchObject({
 			ok: true,
@@ -142,14 +142,14 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(rest.hasRestUndoAvailable()).toBe(true);
 	});
 
-	test("an explicit decline commits the rest and expires the prior batch", () => {
+	test("an explicit decline commits the rest and expires the prior batch", async () => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		seedBatch(state, {rolls: [1, 2]});
 		const {rest} = makeRest(state);
 		const prepared = rest.prepareEfaExperimentalElixirLongRestDraft({decision: "decline"});
 
-		const result = rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
+		const result = await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
 
 		expect(result).toMatchObject({
 			ok: true,
@@ -165,7 +165,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(state.getEfaExperimentalElixirRows()).toEqual([]);
 	});
 
-	test("missing supplies demote requested production to an empty committed replacement", () => {
+	test("missing supplies demote requested production to an empty committed replacement", async () => {
 		const state = makeState({level: 3});
 		seedBatch(state, {rolls: [1, 2]});
 		const {rest} = makeRest(state);
@@ -184,7 +184,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 			},
 		});
 
-		const result = rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
+		const result = await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft});
 
 		expect(result).toMatchObject({
 			ok: true,
@@ -205,7 +205,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		["unheld XPHB supplies", {equipped: false}],
 		["unproficient XPHB supplies", {proficient: false}],
 		["unrelated proficient tools", {name: "Smith's Tools", source: "XPHB"}],
-	])("%s do not block the rest and cannot produce a batch", (_label, supplies) => {
+	])("%s do not block the rest and cannot produce a batch", async (_label, supplies) => {
 		const state = makeState({level: 3});
 		addSupplies(state, supplies);
 		seedBatch(state, {rolls: [1, 2]});
@@ -220,7 +220,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 			hasRequiredSupplies: false,
 			draft: {requestedDecision: "produce", decision: "decline", plan: null},
 		});
-		expect(rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).toMatchObject({
+		expect(await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).toMatchObject({
 			ok: true,
 			restCommitted: true,
 			experimentalElixir: {
@@ -233,7 +233,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(state.getEfaExperimentalElixirRows()).toEqual([]);
 	});
 
-	test("cancelling the entire rest preserves the prior batch and every pre-rest value", () => {
+	test("cancelling the entire rest preserves the prior batch and every pre-rest value", async () => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		seedBatch(state, {rolls: [1, 2]});
@@ -244,7 +244,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 			plan: planBatch(state, {rolls: [3, 4]}),
 		});
 
-		expect(rest.commitEfaExperimentalElixirLongRestDraft({
+		expect(await rest.commitEfaExperimentalElixirLongRestDraft({
 			draft: prepared.draft,
 			cancelled: true,
 		})).toEqual({
@@ -278,7 +278,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(page._lastRestSnapshot).toBeNull();
 	});
 
-	test("a failed replacement restores the full pre-rest transaction boundary", () => {
+	test("a failed replacement restores the full pre-rest transaction boundary", async () => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		seedBatch(state, {rolls: [1, 2], batchId: "before-failure"});
@@ -291,7 +291,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		jest.spyOn(state, "createGeneratedFeatureItem")
 			.mockReturnValue({ok: false, code: "forced-rest-item-failure"});
 
-		expect(rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).toMatchObject({
+		expect(await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).toMatchObject({
 			ok: false,
 			committed: false,
 			restCommitted: false,
@@ -307,7 +307,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(page.renderCharacter).not.toHaveBeenCalled();
 	});
 
-	test.each(["produce", "decline"])("generic rest undo restores exact prior vial identities after %s", decision => {
+	test.each(["produce", "decline"])("generic rest undo restores exact prior vial identities after %s", async decision => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		seedBatch(state, {rolls: [1, 2], batchId: "before-undo"});
@@ -320,9 +320,9 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 				: {}),
 		});
 
-		expect(rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft}).ok).toBe(true);
+		expect((await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).ok).toBe(true);
 		expect(getVialIdentities(state)).not.toEqual(beforeIdentities);
-		expect(rest._onUndoRest()).toBe(true);
+		expect(await rest._onUndoRest()).toBe(true);
 
 		expect(getVialIdentities(state)).toEqual(beforeIdentities);
 		expect(state.getHp().current).toBe(7);
@@ -331,7 +331,44 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		expect(page.renderCharacter).toHaveBeenCalledTimes(2);
 	});
 
-	test("rest expiry removes only supported exact-owner EFA vials", () => {
+	test("the same draft cannot rest twice or undo a later inventory edit", async () => {
+		const state = makeState({level: 3});
+		seedBatch(state, {rolls: [1, 2]});
+		const {rest, page} = makeRest(state);
+		const {draft} = rest.prepareEfaExperimentalElixirLongRestDraft({decision: "decline"});
+		const save = Promise.withResolvers();
+		page.saveCharacter.mockReturnValueOnce(save.promise);
+		const pending = rest.commitEfaExperimentalElixirLongRestDraft({draft});
+		expect((await rest.commitEfaExperimentalElixirLongRestDraft({draft})).ok).toBe(false);
+		save.resolve(true);
+		expect((await pending).ok).toBe(true);
+		expect((await rest.commitEfaExperimentalElixirLongRestDraft({draft})).ok).toBe(false);
+		state.addItem({id: "new", name: "New Item", source: "TST", type: "G", _isCustom: true});
+		expect(await rest._onUndoRest()).toBe(false);
+		expect(state.getItems().some(item => item.id === "new")).toBe(true);
+		expect(state.getGameTimeMinutes()).toBe(480);
+		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+	});
+
+	test("a rejected save restores the batch and keeps the last safe Undo", async () => {
+		const state = makeState({level: 3});
+		addSupplies(state);
+		const {rest, page} = makeRest(state);
+		const {draft} = rest.prepareEfaExperimentalElixirLongRestDraft({
+			decision: "produce",
+			plan: planBatch(state, {rolls: [1, 2]}),
+		});
+		expect((await rest.commitEfaExperimentalElixirLongRestDraft({draft})).ok).toBe(true);
+		const before = getVialIdentities(state);
+		const next = rest.prepareEfaExperimentalElixirLongRestDraft({decision: "decline"});
+		page.saveCharacter.mockRejectedValueOnce(new Error("Not saved"));
+		expect(await rest.commitEfaExperimentalElixirLongRestDraft(next)).toMatchObject({ok: false, rolledBack: true});
+		expect(getVialIdentities(state)).toEqual(before);
+		expect(await rest._onUndoRest()).toBe(true);
+		expect(getVialIdentities(state)).toEqual([]);
+	});
+
+	test("rest expiry removes only supported exact-owner EFA vials", async () => {
 		const state = makeState({level: 3});
 		const exact = seedBatch(state, {rolls: [1, 2]});
 		const unsupported = state.createEfaExperimentalElixirSpellSlotVial({
@@ -355,7 +392,7 @@ describe("EFA Experimental Elixir Long Rest transactions", () => {
 		const {rest} = makeRest(state);
 		const prepared = rest.prepareEfaExperimentalElixirLongRestDraft({decision: "decline"});
 
-		expect(rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft}).ok).toBe(true);
+		expect((await rest.commitEfaExperimentalElixirLongRestDraft({draft: prepared.draft})).ok).toBe(true);
 		expect(state.getItems().some(item => exact.createdItemIds.includes(item.id))).toBe(false);
 		expect(state.getItems().map(item => item.id)).toEqual(expect.arrayContaining([
 			unsupported.itemId,

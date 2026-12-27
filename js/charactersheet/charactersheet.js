@@ -5172,6 +5172,8 @@ class CharacterSheetPage {
 		isReturnStatus = false,
 		expectedCharacterId = null,
 		expectedLoadGeneration = null,
+		expectedRecordJson = null,
+		restRollbackMirror = undefined,
 	} = {}) {
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration;
@@ -5183,6 +5185,11 @@ class CharacterSheetPage {
 
 		const snapshot = this._state.toJson();
 		if (!this._canPersistCharacter(snapshot)) return isReturnStatus ? false : undefined;
+		const guard = expectedRecordJson == null ? null : {
+			state: this._state,
+			data: this._state._data,
+			fingerprint: JSON.stringify(this._state._data),
+		};
 		this._updateSaveIndicator("saving");
 
 		const charData = this._stampCharacterSnapshot({...snapshot, id: characterId});
@@ -5193,7 +5200,8 @@ class CharacterSheetPage {
 		// SYNCHRONOUS rescue mirror FIRST — before any await — so an un-awaited saveCharacter()
 		// call followed by a refresh/switch still leaves the newest state recoverable by the
 		// loader even if the async IndexedDB write below never settles.
-		this._writeActiveCharacterMirror(charData);
+		// Rest Undo and compensation must check both copies before staging a rescue.
+		if (!guard) this._writeActiveCharacterMirror(charData);
 
 		try {
 			const isSaved = await this._pWithCharacterStorageLock(async () => {
@@ -5201,10 +5209,21 @@ class CharacterSheetPage {
 				const isExpectedTransaction = () => (!expectedCharacterId || this._currentCharacterId === expectedCharacterId)
 					&& (expectedLoadGeneration == null || (this._characterLoadGeneration || 0) === expectedLoadGeneration);
 				if (!isExpectedTransaction()) {
-					this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
+					if (!guard) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 					return false;
 				}
 				const existingIndex = characters.findIndex(c => c.id === characterId);
+				if (guard) {
+					if (this._state !== guard.state || this._state._data !== guard.data
+						|| JSON.stringify(guard.data) !== guard.fingerprint) return false;
+					const mirror = this._readActiveCharacterMirror(characterId, {isStrict: true});
+					if (mirror && JSON.stringify(mirror) !== JSON.stringify(restRollbackMirror)) return false;
+					if ((existingIndex < 0 && restRollbackMirror === undefined)
+						|| JSON.stringify(characters[existingIndex] ?? null) !== expectedRecordJson) {
+						if (mirror) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: mirror});
+						return false;
+					}
+				}
 				if (this._readCharacterDeletionMarker(characterId)) {
 					if (existingIndex < 0) {
 						this._clearActiveCharacterMirror(characterId);
@@ -5213,7 +5232,7 @@ class CharacterSheetPage {
 					// A prepared marker with a surviving canonical row is an aborted delete.
 					// Clear it before restoring normal rescue behavior.
 					StorageUtil.syncRemove(this._getCharacterDeletionKey(characterId));
-					this._writeActiveCharacterMirror(charData);
+					if (!guard) this._writeActiveCharacterMirror(charData);
 				}
 				if (existingIndex >= 0) {
 					// A later same-ID save from another tab may have acquired the lock first.
@@ -5224,6 +5243,7 @@ class CharacterSheetPage {
 					characters[existingIndex] = charData;
 				} else characters.push(charData);
 
+				if (guard) this._writeActiveCharacterMirror(charData);
 				await StorageUtil.pSet("charsheet-characters", characters);
 				this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 				this._updateCharacterDropdown(characters);
@@ -5241,7 +5261,8 @@ class CharacterSheetPage {
 			}
 			return isReturnStatus ? isSaved : undefined;
 		} catch (err) {
-			// Leave the sync mirror in place: it is the only surviving copy of this write.
+			// Ordinary saves and compensation retain their rescue. A failed Undo must not win on reload.
+			if (guard && restRollbackMirror === undefined) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 			if (this._currentCharacterId === characterId) this._updateSaveIndicator("error");
 			this._reportCharacterStorageError("Could not save this character. Your sheet has been kept; retry or export a backup before leaving.", err);
 			return isReturnStatus ? false : undefined;
