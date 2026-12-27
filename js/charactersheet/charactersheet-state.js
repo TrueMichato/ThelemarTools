@@ -73012,6 +73012,7 @@ class CharacterSheetState {
 
 		const result = {
 			bonus: 0,
+			standingBonusContributions: [], // Raw checks use the aggregate itself, not the display cache.
 			conditionalBonusContributions: [], // Selected flats, separate from already cached grants.
 			advantage: false,
 			disadvantage: false,
@@ -73087,6 +73088,7 @@ class CharacterSheetState {
 			const value = this._resolveNamedModifierNumericValue(mod);
 
 			result.bonus += value;
+			if (!mod.conditional && value) result.standingBonusContributions.push({name: sourceName || mod.note || "Modifier", value});
 			if (mod.conditional && value) {
 				result.conditionalBonusContributions.push({
 					id: mod.id || CharacterSheetState._buildConditionalModId(mod),
@@ -83757,18 +83759,15 @@ class CharacterSheetState {
 		return true;
 	}
 
-	/**
-	 * Check if character has advantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type (e.g., "check:str", "save:dex", "attack", "attack:melee:str")
-	 * @returns {boolean} True if advantage applies
-	 */
-	hasAdvantageFromStates (rollType) {
+	// A receipt needs every matching source, not just the first one that set the flag.
+	_hasRollModeFromStates (rollType, effect, modeSources, phbUnarmed = false) {
 		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "advantage") return false;
+		const matches = e => {
+			if (e.type !== effect) return false;
 			if (e.conditional) return false;
 			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
 			if (e.target?.includes("Against")) return false;
+			if (phbUnarmed) return e.stateTypeId !== "recklessAttack" && this._effectMatchesType(e.target, rollType);
 			// Exact match
 			if (e.target === rollType) return true;
 			if (e.target === `${rollType.split(":")[0]}:all`) return true;
@@ -83786,47 +83785,25 @@ class CharacterSheetState {
 				if (e.target.startsWith(rollType)) return true;
 			}
 			return false;
-		});
+		};
+		if (!modeSources) return effects.some(matches);
+		const matching = effects.filter(matches);
+		for (const e of matching) modeSources.push({effect, source: e.stateName || e.source});
+		return matching.length > 0;
 	}
 
-	hasAdvantageFromStatesForAttack (attack, rollType) {
+	hasAdvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources);
+	}
+
+	hasAdvantageFromStatesForAttack (attack, rollType, modeSources = null) {
 		const phbBarbarian = this._data.classes.some(cls => cls.name === "Barbarian" && cls.source === "PHB");
-		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType);
-		return this.getActiveStateEffects().some(effect =>
-			effect.type === "advantage"
-			&& effect.stateTypeId !== "recklessAttack"
-			&& !effect.conditional
-			&& !effect.target?.includes("Against")
-			&& this._effectMatchesType(effect.target, rollType),
-		);
+		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType, modeSources);
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources, true);
 	}
 
-	/**
-	 * Check if character has disadvantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type
-	 * @returns {boolean} True if disadvantage applies
-	 */
-	hasDisadvantageFromStates (rollType) {
-		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "disadvantage") return false;
-			if (e.conditional) return false;
-			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
-			if (e.target?.includes("Against")) return false;
-			// Exact match
-			if (e.target === rollType) return true;
-			if (e.target === `${rollType.split(":")[0]}:all`) return true;
-			// Generic "check" applies to all ability checks
-			if (e.target === "check" && rollType.startsWith("check:")) return true;
-			// Generic "save" applies to all saving throws
-			if (e.target === "save" && rollType.startsWith("save:")) return true;
-			// Hierarchical attack matching (same logic as advantage)
-			if (e.target.startsWith("attack") && rollType.startsWith("attack")) {
-				if (rollType.startsWith(e.target)) return true;
-				if (e.target.startsWith(rollType)) return true;
-			}
-			return false;
-		});
+	hasDisadvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "disadvantage", modeSources);
 	}
 
 	/**

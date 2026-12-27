@@ -19,6 +19,30 @@ test("a saved flat bonus is optional on every skill, save and initiative roll", 
 	await sheet.expectTrailRollHistory();
 });
 
+test("loaded checks, saves and both weapon routes keep the original sources when history reopens", async ({page}) => {
+	const sheet = new PlayerD20Page(page);
+	await sheet.openSavedRanger();
+	await sheet.saveTrailBonuses();
+	const history = [];
+	for (const [action, type, base, accepted] of [
+		["ability", "Ability Check", 2, true],
+		["save", "Saving Throw", 2, true],
+		["weapon", "Attack", 6, false],
+		["combat", "Attack", 6, true],
+	] as const) {
+		const receipt = await sheet.rollOnTrail(action, accepted);
+		const why = receipt.why.join("");
+		expect(receipt.total).toBe(String(12 + base + (accepted ? 2 : 0)));
+		expect(why).toContain(base === 2 ? "Base +2: WIS modifier +2" : "Base +6: DEX modifier +2, Proficiency +3, Weapon +1");
+		if (accepted) {
+			expect(why).toContain(`Now +${base + 2}: Compass +2`);
+			expect(receipt.notes).toContain("Selected: +2 from Compass on trails");
+		} else expect(why).not.toContain("Compass");
+		history.unshift({type, total: receipt.total, note: [...receipt.notes, why].join("\n")});
+	}
+	expect(await sheet.readHistoryAfterAbilityChange()).toEqual(history);
+});
+
 test("2014 initiative, keyboard saves and persisted death failure use their own tiers", async ({page}) => {
 	const sheet = new PlayerD20Page(page);
 	await sheet.openSavedRanger();

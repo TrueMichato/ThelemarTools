@@ -1,7 +1,7 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
 import {explainSkillCheck} from "../shared/check-explanation.js";
-import {getD20Sources, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
+import {getD20Sources, getExhaustionLabel, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -19354,16 +19354,15 @@ class CharacterSheetPage {
 
 	/**
 	 * Build a result-note suffix for a roll that applied conditional modifiers.
-	 * Renders one ⚡-prefixed line per applied entry so the player can see at
-	 * a glance which conditionals contributed to the result.
+	 * Receipts distinguish the player's selection from its resolved effects.
 	 * @param {Array<object>} applied - Entries returned by `_pPickConditionalModifiers`.
+	 * @param {{asSelection?: boolean}} [opts]
 	 * @returns {string}
 	 */
-	_formatAppliedConditionalsNote (applied) {
+	_formatAppliedConditionalsNote (applied, {asSelection = false} = {}) {
 		if (!applied || !applied.length) return "";
-		return applied
-			.map(c => `⚡ ${this._formatConditionalModifierDisplay(c).summary}`)
-			.join("\n");
+		const summaries = applied.map(c => this._formatConditionalModifierDisplay(c).summary);
+		return asSelection ? `Selected: ${summaries.join("; ")}` : summaries.map(summary => `⚡ ${summary}`).join("\n");
 	}
 
 	/**
@@ -19819,10 +19818,23 @@ class CharacterSheetPage {
 			: probe;
 		const customBonus = aggregated.bonus;
 		const totalMod = baseMod + customBonus;
+		const flatModifier = totalMod - exhaustionPenalty;
 
-		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated});
-		const {stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage} = sources;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated, explain: true});
 		const rollResult = this._rollD20(sources);
+		const initial = {...rollResult};
+		const {lines} = this._explainD20({
+			key: aggType,
+			base: baseMod,
+			sources: [{name: `${(substitutedAbility || ability).toUpperCase()} modifier${substitutedAbility ? ` (${ability.toUpperCase()} substitution)` : ""}`, value: baseMod}],
+			adjustments: [...(aggregated.standingBonusContributions || []), ...(aggregated.conditionalBonusContributions || [])],
+			effective: flatModifier,
+			exhaustionPenalty,
+			modeSources: sources.modeSources,
+			mode: initial.mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
 
 		// Apply minimum if set (e.g., Reliable Talent, custom abilities)
 		let effectiveRoll = rollResult.roll;
@@ -19859,7 +19871,7 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		let total = effectiveRoll + totalMod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		let total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
@@ -19883,7 +19895,7 @@ class CharacterSheetPage {
 			resultNote = "Natural 1! (-5 Thelemar)";
 		}
 		if (minimumApplied) {
-			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${rollResult.roll})`;
+			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${initial.roll})`;
 		}
 		if (totalFloor.note) {
 			resultNote = resultNote ? `${resultNote}\n${totalFloor.note}` : totalFloor.note;
@@ -19895,15 +19907,15 @@ class CharacterSheetPage {
 			resultNote = resultNote ? `${resultNote}\n${fortune.note}` : fortune.note;
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
 
 		// Build breakdown string
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const customBonusStr = customBonus !== 0 ? ` + ${customBonus} (custom)` : "";
-		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
+		const stateEffectStr = this._getActiveStateEffectLabel(sources.stateAdvantage, sources.stateDisadvantage);
+		if (redCant.applied || fortune.applied) lines.unshift(this._formatInitialD20(initial));
 		const modifierDiceSources = new Set((modifierDice?.parts || []).map(part => part.source));
 		const numericSources = aggregated.sources.filter(source => !modifierDiceSources.has(source));
 		const sourcesStr = numericSources.length > 0 ? ` [${numericSources.join(", ")}]` : "";
@@ -19913,13 +19925,14 @@ class CharacterSheetPage {
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const acBreakdown = this._formatD20BreakdownWithCustom(rollResult, baseMod, customBonus, exhaustionStr, minimumApplied ? aggregated.minimum : (redCant.applied ? redCant.effectiveRoll : null)) + sourcesStr + diceBonusStr;
+		const acBreakdown = this._formatD20BreakdownWithCustom(rollResult, baseMod, customBonus, exhaustionStr, effectiveRoll !== rollResult.roll ? effectiveRoll : null) + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Check${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			total,
 			acBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "ABILITY", explanation: lines.join("\n")},
 		);
 
 		const abilityFlashResult = await this._pMaybeApplyEfaFlashOfGenius({
@@ -20171,10 +20184,21 @@ class CharacterSheetPage {
 			: probe;
 		// The standing save already includes unconditional named modifiers.
 		const mod = baseMod + (aggregated.bonus - probe.bonus);
+		const flatModifier = mod - exhaustionPenalty;
 
-		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated});
-		const {stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage} = sources;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated, explain: true});
 		const rollResult = this._rollD20(sources);
+		const initial = {...rollResult};
+		const {lines} = this._explainCheckComponents(this._state.getSaveBreakdown?.(ability), {
+			key: aggType,
+			ability: this._state.getActiveAbilitySubstitution?.(aggType) || ability,
+			selectedFlats: aggregated.conditionalBonusContributions,
+			effective: flatModifier,
+			modeSources: sources.modeSources,
+			mode: initial.mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
 
 		// Apply minimum if set
 		let effectiveRoll = rollResult.roll;
@@ -20195,7 +20219,7 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const total = effectiveRoll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Bless's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
@@ -20217,7 +20241,7 @@ class CharacterSheetPage {
 			resultNote = "Natural 1! (-5 Thelemar)";
 		}
 		if (minimumApplied) {
-			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${rollResult.roll})`;
+			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${initial.roll})`;
 		}
 		if (totalFloor.note) {
 			resultNote = resultNote ? `${resultNote}\n${totalFloor.note}` : totalFloor.note;
@@ -20238,13 +20262,14 @@ class CharacterSheetPage {
 				: reminderLines.join("\n");
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
+		const stateEffectStr = this._getActiveStateEffectLabel(sources.stateAdvantage, sources.stateDisadvantage);
+		if (fortune.applied) lines.unshift(this._formatInitialD20(initial));
 		const modifierDiceSources = new Set((modifierDice?.parts || []).map(part => part.source));
 		const numericSources = aggregated.sources.filter(source => !modifierDiceSources.has(source));
 		const sourcesStr = numericSources.length > 0 ? ` [${numericSources.join(", ")}]` : "";
@@ -20254,13 +20279,14 @@ class CharacterSheetPage {
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const saveBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? aggregated.minimum : null) + sourcesStr + diceBonusStr;
+		const saveBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, effectiveRoll !== rollResult.roll ? effectiveRoll : null) + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Save${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			totalWithDice,
 			saveBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "SAVE", explanation: lines.join("\n")},
 		);
 		const rollFollowup = CharacterSheetModal.buildRollFollowup({
 			label: `${Parser.attAbvToFull(ability)} Save`,
@@ -20723,7 +20749,7 @@ class CharacterSheetPage {
 		const level = this._state.getExhaustion();
 		const exhaustionDisadvantage = exhaustionRules === "2014"
 			&& getExhaustionEffects(level, EXHAUSTION_RULES.PHB).disadvantage.checks;
-		const exhaustionName = `Exhaustion ${level} (${exhaustionRules === "thelemar" ? "Thelemar" : exhaustionRules})`;
+		const exhaustionName = getExhaustionLabel(level, exhaustionRules);
 		// Keep both sides of a cancellation. Apply removals after all sources, including keys.
 		const advState = this._state.getAdvantageState(skillType, {appliedConditionalIds, overrideAbility});
 		const pools = [aggregated, checkAggregated, toolAggregated].filter(Boolean);
@@ -20759,27 +20785,54 @@ class CharacterSheetPage {
 	_explainSkillCheck (probe, resolved, {mode, dc = null, appliedConditionalIds = null}) {
 		const {skillKey, overrideAbility, mergedAvailable} = probe;
 		const {modeSources, exhaustionRules, exhaustionName, flatModifier, selectedFlats} = resolved;
-		const {canonical, components, ability} = this._state.getSkillBreakdown(skillKey, {overrideAbility});
+		return this._explainCheckComponents(this._state.getSkillBreakdown(skillKey, {overrideAbility}), {
+			key: skillKey,
+			modeSources: resolved.missingSources ? null : modeSources,
+			exhaustionRules,
+			exhaustionName,
+			effective: flatModifier,
+			selectedFlats,
+			mode,
+			dc,
+			mergedAvailable,
+			appliedConditionalIds,
+		});
+	}
+
+	_formatInitialD20 ({mode, roll1, roll2, roll}) {
+		return `Initial roll: ${mode} (${[roll1, roll2].filter(it => it != null).join(", ")}), kept ${roll}.`;
+	}
+
+	_explainCheckComponents (breakdown, {selectedFlats = [], ability = breakdown?.ability, ...facts}) {
+		const {canonical, components} = breakdown || {};
+		if (!Array.isArray(components)) return this._explainD20({...facts, base: canonical, sources: [], adjustments: []});
 		const sources = components.filter(c => c.isCanonical).map(({name, value}) => ({name, value}));
 		if (!sources.length && canonical === 0) sources.push({name: ability ? `${ability.toUpperCase()} modifier` : "Skill modifier", value: canonical});
-		const adjustments = components.filter(c => !c.isCanonical)
-			.map(c => ({name: c.type === "penalty" && c.name === "Exhaustion" ? exhaustionName : c.name, value: c.value}));
-		adjustments.push(...selectedFlats);
-		const names = effect => [...new Set(modeSources.filter(s => s.effect === effect).map(s => s.source))];
+		const adjustments = [...components.filter(c => !c.isCanonical), ...selectedFlats];
+		return this._explainD20({...facts, base: canonical, sources, adjustments});
+	}
+
+	_explainD20 ({
+		key, base, sources, adjustments, effective, modeSources, mode, dc = null, mergedAvailable = [], appliedConditionalIds,
+		exhaustionRules = this._state.getExhaustionRules?.(), exhaustionName = getExhaustionLabel(this._state.getExhaustion?.(), exhaustionRules), exhaustionPenalty = 0,
+	}) {
+		const names = effect => [...new Set((modeSources || []).filter(s => s.effect === effect).map(s => s.source))];
 		const advantage = names("advantage");
 		const disadvantage = names("disadvantage");
 		const removeAdv = names("removeAdvantage");
 		const removeDis = names("removeDisadvantage");
+		const rows = adjustments.map(c => c.type === "penalty" && c.name === "Exhaustion" ? {name: exhaustionName, value: c.value} : c);
+		if (exhaustionPenalty) rows.push({name: exhaustionName, value: -exhaustionPenalty});
 		const check = explainSkillCheck({
 			view: "sheet",
-			skill: skillKey,
+			skill: key,
 			provenance: "sheet",
-			unavailable: resolved.missingSources ? "Reload the sheet to see dice sources" : null,
+			unavailable: !modeSources ? "Reload the sheet to see dice sources" : null,
 			exhaustionRules,
-			base: canonical,
+			base,
 			sources,
-			adjustments,
-			effective: flatModifier,
+			adjustments: rows,
+			effective,
 			advantage: removeAdv.length ? [] : advantage,
 			disadvantage: removeDis.length ? [] : disadvantage,
 			mode,
@@ -20805,6 +20858,42 @@ class CharacterSheetPage {
 			}
 		}
 		return {check, lines};
+	}
+
+	getAttackRollReceipt ({
+		attack, attackBreakdown, attackType, mode, modeSources, flatRollModifier, exhaustionPenalty,
+		probe, appliedConditionalIds, appliedConditionals, localAdjustments = [],
+	}) {
+		if (attack.isSpell || attack.isSpellAttack || attack.sourceItem?._summonedSpell) return {};
+		const {
+			abilityResolution, effectiveAbility, proficiency, intrinsicLocal, total,
+			passiveFeatureContributions = [], activeStateContributions = [], externalItemContributions = [],
+		} = attackBreakdown || {};
+		const ability = abilityResolution?.ability;
+		const sources = [
+			{name: abilityResolution?.attribution || (ability && `${ability.toUpperCase()} modifier`), value: effectiveAbility},
+			{name: "Proficiency", value: proficiency},
+		];
+		if (intrinsicLocal) sources.push({name: "Weapon", value: intrinsicLocal});
+		sources.push(...passiveFeatureContributions, ...activeStateContributions, ...externalItemContributions);
+		// These handlers pay the picked rows, not the full re-aggregated attack pool.
+		const adjustments = appliedConditionals.filter(c => c.bonus).map(c => ({name: c.sourceName || c.name, value: c.bonus}));
+		const {lines} = this._explainD20({
+			key: attackType,
+			base: total,
+			sources,
+			adjustments: [...adjustments, ...localAdjustments],
+			effective: flatRollModifier,
+			exhaustionPenalty,
+			modeSources,
+			mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
+		for (const choice of appliedConditionals) {
+			if (choice.bonusDie) lines.push(`${choice.sourceName || choice.name}: ${choice.bonusDie} was not rolled for this attack.`);
+		}
+		return {rollType: "ATTACK", explanation: `To hit: ${lines.join("\n")}`};
 	}
 
 	_previewSkillCheck (skillKey) {
@@ -20956,8 +21045,8 @@ class CharacterSheetPage {
 		}
 
 		// A selection is evidence of the player's choice, not a second flat bonus.
-		const selected = appliedConditionals.map(c => this._formatConditionalModifierDisplay(c).summary);
-		if (selected.length) resultNote = [resultNote, `Selected: ${selected.join("; ")}`].filter(Boolean).join("\n");
+		const selected = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
+		if (selected) resultNote = [resultNote, selected].filter(Boolean).join("\n");
 
 		// Against a DC, say plainly whether it landed. The crafting flows branch on this, and every
 		// other skill check gets the annotation for free when a caller supplies one.
@@ -21252,7 +21341,7 @@ class CharacterSheetPage {
 		}
 		const bladesongEnded = this._state.endBladesongForWeaponAttack(attack);
 
-		const sources = getD20Sources(this._state, attackType, {event, attack, aggregate: aggregated});
+		const sources = getD20Sources(this._state, attackType, {event, attack, aggregate: aggregated, explain: true});
 		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
 		const rollResult = this._rollD20({...sources, isAttack: true});
 		// Only add the opted-in conditional numeric bonus on top of the canonical
@@ -21260,7 +21349,20 @@ class CharacterSheetPage {
 		const conditionalAttackBonus = appliedConditionals.reduce((acc, c) => acc + (c.bonus || 0), 0);
 		const attackBreakdown = this._state.getAttackBonusBreakdown?.(attack);
 		const standingAttackBonus = attackBreakdown?.total ?? 0;
-		const attackTotal = rollResult.roll + standingAttackBonus + conditionalAttackBonus - exhaustionPenalty;
+		const flatRollModifier = standingAttackBonus + conditionalAttackBonus - exhaustionPenalty;
+		const attackTotal = rollResult.roll + flatRollModifier;
+		const receipt = this.getAttackRollReceipt({
+			attack,
+			attackBreakdown,
+			attackType,
+			mode: rollResult.mode,
+			modeSources: sources.modeSources,
+			flatRollModifier,
+			exhaustionPenalty,
+			probe,
+			appliedConditionalIds,
+			appliedConditionals,
+		});
 
 		// Buff dice (e.g. Bless's 1d4) rolled into the attack total.
 		const stateDice = this._rollStateDiceBonuses(attackType);
@@ -21278,7 +21380,7 @@ class CharacterSheetPage {
 			resultNote = "Critical Miss!";
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: !!receipt.explanation});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
@@ -21310,6 +21412,7 @@ class CharacterSheetPage {
 			 Damage: ${attack.damage} ${weaponDamageType || ""} = ${damageResult}${abilityDamageStr}${baseDamageStr}${featureDamageStr}${itemDamageStr}${stateDamageStr}${rageDamageStr}${hybridDamageStr}${totalBonusDamage ? ` → ${totalDamage}` : ""}`,
 			resultClass,
 			resultNote,
+			receipt,
 		);
 		if (bladesongEnded) {
 			this._renderCharacter();
@@ -21366,7 +21469,7 @@ class CharacterSheetPage {
 		}
 		// New object format — pure toast.
 		const breakdown = opts.subtitle || `1d20 (${opts.roll}) ${opts.modifier >= 0 ? "+" : ""}${opts.modifier}`;
-		if (opts.rollType != null) return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote, {rollType: opts.rollType});
+		if (opts.rollType != null) return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote, {rollType: opts.rollType, explanation: opts.explanation});
 		return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote);
 	}
 

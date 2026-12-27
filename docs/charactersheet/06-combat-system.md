@@ -739,6 +739,21 @@ DC 18 at 17. Choosing a +2 Compass bonus makes it 19 for this check only.
 The log is in memory only. A missing or inconsistent breakdown is reported
 as unavailable rather than replacing the roll with a guessed value.
 
+### Reading a check, save or weapon result
+
+Standard ability checks, saving throws and weapon attacks (Overview and
+Combat) also keep their explanations in **Roll History**. **Base** shows
+the ability on a check, the ability and any proficiency on a save, or the
+standing weapon bonus on an attack. **Now** is the adjusted modifier, not
+another bonus. For example, with +6 to hit, choosing +2 makes **Now +8**.
+A roll of 12 totals **20**, before any extra dice. **To hit** does not
+explain or modify damage.
+
+The reasons beside the dice describe the original roll. If Extra Luck
+cancels disadvantage, **Initial roll** keeps both faces and the note says
+which die replaced the result. A separate reroll such as Indomitable has
+its own entry. Opening the log never rerolls or spends a use.
+
 ### Managing Conditions
 
 The Combat **Add** button delegates to Page `_onAddCondition()`, the same picker
@@ -885,12 +900,11 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 |---|---|---|
 | `_rollAbilityCheck` | ~L8957 | Probes `check:<ability>` |
 | `_rollSavingThrow` | save handler | Adds only selected flats to the standing save, including on an Indomitable reroll; preserves Evasion passive alert |
-| `_rollInitiative` | Overview and Combat | Unions `check:dex` and `initiative` by source before applying selections |
+| `_rollInitiative` | Overview and Combat | Unions `check:dex` and `initiative` by source before bonus dice or recovery |
 | `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
-| `_rollInitiative` | Sheet and Combat | Dex and initiative choices, before bonus dice or recovery |
 | `_rollSpellAttack`, `_rollSpellsTabAttack` | Quick-roll badges | Query `attack:spell`, not every melee and ranged effect |
-| `_rollAttack` | ~L9350 | `async`; only adds the picker's bonus delta to avoid double-counting registry mods already folded into `attack.attackBonus` |
+| `_rollAttack` | Page and Combat | Adds picked flats to `getAttackBonusBreakdown().total`, not the entire aggregate |
 | `pGetConcentrationCheck` | concentration helpers | Unions CON-save and concentration channels; returns selected canonical info or `null` on cancellation, without rolling or changing concentration |
 
 ### Picker UI — `_pPickConditionalModifiers({rollLabel, conditionalsAvailable})`
@@ -925,8 +939,8 @@ ordinary reactions and independent same-named features are unaffected.
 
 ### Result Note Format — `_formatAppliedConditionalsNote(applied)`
 
-Skill receipts label the picker choices **Selected** and **Not selected**, separately
-from the roll's breakdown. For other rolls using `_formatAppliedConditionalsNote`,
+Skill, ability, save and weapon receipts label picker choices **Selected** and
+declined dice choices **Not selected**. For other rolls using `_formatAppliedConditionalsNote`,
 each opted-in conditional contributes one line prefixed with ⚡:
 
 ```

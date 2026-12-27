@@ -1479,23 +1479,21 @@ class CharacterSheetCombat {
 		// "attack:melee:str") onto every roll, granting advantage to ranged attacks.
 		const pendingAttackStates = (this._state.getPendingAttackRiders?.() || [])
 			.filter(rider => rider.qualifier !== "nextAttackAction" || !attack.isSpell);
-		const maneuverAdvantage = !!this._pendingBattleMasterAttackAdvantage;
-		const shadowTargetAdvantage = !!this._shadowKnightDarkTarget && !!attack.isManifestShadowWeapon;
-		const pendingAttackAdvantage = pendingAttackStates.some(state => state.advantage);
+		const advantageSources = pendingAttackStates.filter(rider => rider.advantage).map(rider => rider.source);
+		if (this._pendingBattleMasterAttackAdvantage) advantageSources.push("Battle Master maneuver");
+		if (this._shadowKnightDarkTarget && attack.isManifestShadowWeapon) advantageSources.push("Shadow Knight");
+		if (summonedBenefits?.targetLightAdvantage && (
+			opts.targetInDimLightOrDarkness ?? !!this._summonedWeaponDimTargets?.has(attack.sourceItem?.id)
+		)) advantageSources.push("Dim light or darkness");
 		const barbarian = this._getBrutalStrikeBarbarian();
-		const extraAdvantage = maneuverAdvantage
-			|| shadowTargetAdvantage
-			|| (summonedBenefits?.targetLightAdvantage && (
-				opts.targetInDimLightOrDarkness ?? !!this._summonedWeaponDimTargets?.has(attack.sourceItem?.id)
-			))
-			|| pendingAttackAdvantage;
 		const resoluteWeaponDisadvantage = this._state.isStateTypeActive?.("resoluteStance") && !attack.isSpell;
 		const sources = getD20Sources(this._state, attackType, {
 			event,
 			attack,
 			aggregate: conditionalAggregate,
-			advantage: extraAdvantage,
+			advantage: advantageSources.length > 0,
 			disadvantage: resoluteWeaponDisadvantage,
+			explain: true,
 		});
 		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
 		const isBrutalRequested = opts.brutalStrike === true;
@@ -1607,6 +1605,25 @@ class CharacterSheetCombat {
 		const flatRollModifier = totalBonus - exhaustionPenalty;
 		const rollModifier = flatRollModifier + stateDiceTotal;
 		const total = rollResult.roll + rollModifier;
+		for (const source of advantageSources) sources.modeSources?.push({effect: "advantage", source});
+		if (resoluteWeaponDisadvantage) sources.modeSources?.push({effect: "disadvantage", source: "Resolute Stance"});
+		if (brutalReceipt) sources.modeSources?.push({effect: "removeAdvantage", source: "Brutal Strike"});
+		const localAdjustments = (localContribution.parts || []).map(({label, value}) => ({name: label, value}));
+		if (extraBonusValue) localAdjustments.push({name: extraBonus.label, value: extraBonusValue});
+		if (ammoAttackBonus) localAdjustments.push({name: selectedAmmo.name, value: ammoAttackBonus});
+		const receipt = this._page.getAttackRollReceipt?.({
+			attack,
+			attackBreakdown,
+			attackType,
+			mode: rollResult.mode,
+			modeSources: sources.modeSources,
+			flatRollModifier,
+			exhaustionPenalty,
+			probe: conditionalProbe,
+			appliedConditionalIds,
+			appliedConditionals,
+			localAdjustments,
+		});
 
 		// Check for crit/fumble
 		const critRange = this._state.getCriticalRange?.({attack}) || 20;
@@ -1623,14 +1640,14 @@ class CharacterSheetCombat {
 			resultClass = "charsheet__dice-result-total--fumble";
 			resultNote = "Critical Miss!";
 		}
-		const conditionalNote = this._page._formatAppliedConditionalsNote?.(appliedConditionals);
+		const conditionalNote = this._page._formatAppliedConditionalsNote?.(appliedConditionals, {asSelection: !!receipt?.explanation});
 		if (conditionalNote) resultNote = resultNote ? `${resultNote}\n${conditionalNote}` : conditionalNote;
 
 		// Build state effect label for display
 		const gestureCancelled = hasAdvantage && hasDisadvantage;
 		const stateEffectLabel = brutalReceipt
 			? " (Brutal Strike: all Advantage forgone)"
-			: gestureCancelled ? " (adv+disadv cancel)" : this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
+			: gestureCancelled ? " (adv+disadv cancel)" : receipt?.explanation ? "" : this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
 		// Always-on prose riders ride the roll title so the player is reminded at the
 		// moment the roll resolves (e.g. "ignores half cover" on a ranged coin attack).
 		const riderNotes = this._state.getAttackRiderNotes?.(attack) || [];
@@ -1675,6 +1692,7 @@ class CharacterSheetCombat {
 			resultClass,
 			resultNote: resultNote,
 			subtitle: rollBreakdown,
+			...receipt,
 		});
 		const rollFollowup = CharacterSheetModal.buildRollFollowup({
 			label: `${attack.name} Attack`,

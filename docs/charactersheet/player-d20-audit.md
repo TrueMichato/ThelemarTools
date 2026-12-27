@@ -122,6 +122,23 @@ not necessarily clicked separately.
   was obstructed before rolling (CS-BUG-184). No physical-device trial,
   release, offline upgrade or human acceptance claim.
 
+## Receipt follow-up (standalone Sheet)
+
+`player-d20.spec.ts` reloads a saved Ranger, rolls a 12 through the actual
+controls, changes both ability scores and exhaustion, then opens history.
+Wisdom check and save (+2, selected Compass +2) retain **16**. The same
++6 weapon retains **18** on Overview without Compass and **20** on Combat
+with it. Each entry keeps its original type, total, choices and explanation.
+
+`CharacterSheetExhaustionRolls` checks opposing sources, removals, one-shot
+bonuses and post-roll changes. Receipts explain the **initial** modifier,
+not subsequent spends. Missing or inconsistent sources (e.g. a save bonus
+absent from the breakdown) are unavailable. Weapon picker dice not rolled
+are identified, not credited. The mixed choice used `attack:all`; a named
+`attack:melee` conditional did not reach the `attack:melee:str` picker.
+No change to targeting or legacy attack caches. Damage, spell attacks
+and automatic saves are outside this receipt coverage.
+
 ## Repeat and integrate
 
 Run `npm run test:unit -- --runInBand --no-coverage 'CharacterSheet(Exhaustion.*|D20ModeResolution|ConcentrationConsumers|CastingConcentrationIntegration|Marathoner|RogueSpecialtyDice|BrutalStrikeCombat|RecklessAttack)\.test'`.

@@ -420,6 +420,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Poison Expert/i),
 			expect.any(String),
 			expect.stringMatching(/\+d10 from Poison Expert against poison/i),
+			expect.objectContaining({rollType: "SAVE", explanation: expect.stringContaining("Base +0: CON modifier +0")}),
 		);
 	});
 
