@@ -1,12 +1,22 @@
 import {jest} from "@jest/globals";
 import "./setup.js";
 import {CharacterSheetState} from "../../../js/charactersheet/charactersheet-state.js";
+import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
 
 let Page, state, page, combat, nextInt;
-const previous = {window: globalThis.window, document: globalThis.document};
+const previous = {window: globalThis.window, document: globalThis.document, e_: globalThis.e_};
 const initiative = {};
 
 beforeAll(async () => {
+	globalThis.e_ = opts => {
+		const element = previous.e_(opts);
+		const children = new Map();
+		element.querySelector = selector => {
+			if (!children.has(selector)) children.set(selector, previous.e_());
+			return children.get(selector);
+		};
+		return element;
+	};
 	globalThis.window = {addEventListener () {}};
 	globalThis.document = {
 		getElementById: id => id === "charsheet-initiative-value" ? initiative : null,
@@ -141,4 +151,71 @@ test("initiative does not re-enable a declined active effect or lose a cancelled
 	dice(12);
 	await page._rollInitiative({ctrlKey: true});
 	expectRoll("normal", 14);
+});
+
+describe("inventory skill checks", () => {
+	function scroll (level = 4) {
+		state.addItem({name: "Spell Scroll", source: "DMG", type: "SC", attachedSpells: [{name: "Test spell", level}]}, 2);
+		const inventory = Object.assign(Object.create(globalThis.CharacterSheetInventory.prototype), {
+			_page: page, _state: state, _renderItemList: jest.fn(), _updateEncumbrance: jest.fn(),
+		});
+		const {id} = state.getItems()[0];
+		return () => inventory._useConsumable(id);
+	}
+
+	test.each([
+		["2014", 0, 17, true],
+		["2014", 1, 7, false],
+		["2024", 2, 13, false],
+		["thelemar", 2, 15, true],
+	])("scroll DC 14: %s level %i consumes once but casts only on success", async (rules, level, total, cast) => {
+		state.setSkillProficiency("arcana", 1);
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		const use = scroll();
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		jest.spyOn(Math, "random").mockReturnValue(0.56);
+		await use();
+		expect(state.getItems()[0].quantity).toBe(1);
+		expect(toast.mock.calls.some(([{content}]) => content.includes("Cast Test spell"))).toBe(cast);
+		expectRoll(rules === "2014" && level ? "disadvantage" : "normal", total);
+	});
+
+	test("cancelling Arcana consumes nothing, in-range scrolls don't roll", async () => {
+		state.addNamedModifier({name: "Book", type: "skill:arcana", advantage: true, conditional: "spell copied"});
+		page._pPickConditionalModifiers = async () => ({cancelled: true});
+		await scroll()();
+		expect(state.getItems()[0].quantity).toBe(2);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		state.removeItem(state.getItems()[0].id);
+		await scroll(0)();
+		expect(state.getItems()[0].quantity).toBe(1);
+		expect(nextInt).not.toHaveBeenCalled();
+	});
+
+	test("Gem Empowerment cancellation leaves the gem; only the kept natural face overrides the DC", async () => {
+		state.addCustomSkill("Gem Empowerment", "int");
+		state.addNamedModifier({name: "Workshop", type: "check:int", advantage: true, conditional: "at home"});
+		state.addItem({name: "Ruby", source: "DMG", type: "G"}, 1);
+		const upgrades = new globalThis.CharacterSheetUpgrades(page);
+		const modal = e_();
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: modal, doClose: jest.fn()});
+		const apply = jest.spyOn(upgrades, "_applyEmpowermentToInventory").mockImplementation(() => {});
+		await upgrades._showCraftingRollModal("Glowing", "TGTT", 1, {fromInventoryGem: state.getItems()[0]});
+		const button = modal.children[0].querySelector(".charsheet__empower-roll-btn");
+		page._pPickConditionalModifiers = async () => ({cancelled: true});
+		await button._handlers.click();
+		expect(nextInt).not.toHaveBeenCalled();
+		expect(state.getItems()).toHaveLength(1);
+		expect(apply).not.toHaveBeenCalled();
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		expect(button.disabled).toBe(false);
+		picked(false);
+		dice(20, 1);
+		await button._handlers.click();
+		expect(nextInt).toHaveBeenCalledTimes(2);
+		expect(state.getItems()).toHaveLength(0);
+		expect(apply).not.toHaveBeenCalled();
+		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+	});
 });

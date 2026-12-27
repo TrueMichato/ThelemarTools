@@ -831,16 +831,22 @@ class CharacterSheetUpgrades {
 		const rollBtn = content.querySelector(".charsheet__empower-roll-btn");
 		const resultDiv = content.querySelector(".charsheet__empower-result");
 
-		rollBtn.addEventListener("click", () => {
-			const roll = Math.floor(Math.random() * 20) + 1;
-			const total = roll + gemEmpowermentMod;
-			const success = total >= dc;
-			const nat20 = roll === 20;
-			const nat1 = roll === 1;
+		rollBtn.addEventListener("click", async event => {
+			if (rollBtn.disabled) return;
+			rollBtn.disabled = true;
+			// Empowerment grades natural faces specially, unlike a normal skill DC.
+			let check;
+			try {
+				check = await this._page._rollSkillCheck("gemempowerment", "Gem Empowerment", event);
+			} finally {
+				if (!check) rollBtn.disabled = false;
+			}
+			if (!check) return;
+			const {total, isNat20: nat20, isNat1: nat1} = check;
 
 			rollBtn.style.display = "none";
 
-			if (nat20 || (success && !nat1)) {
+			if (nat20 || (total >= dc && !nat1)) {
 				const gemEntity = this.getGemstoneUpgrades().find(
 					g => g.name === gemName && g.source === gemSource,
 				);
@@ -851,7 +857,7 @@ class CharacterSheetUpgrades {
 				resultDiv.innerHTML = `
 					<div class="charsheet__empower-result--success" style="text-align: center;">
 						<div class="charsheet__empower-result-title">${nat20 ? "🎯 Natural 20! " : "✨ "}Success!</div>
-						<div class="ve-small ve-muted">Rolled ${roll} + ${gemEmpowermentMod} = <strong>${total}</strong> vs DC ${dc}</div>
+						<div class="ve-small ve-muted">Total <strong>${total}</strong> vs DC ${dc}</div>
 						<div class="ve-small">${opts.fromInventoryGem ? "Gemstone empowered!" : "Added to inventory."} Socket it into equipment.</div>
 					</div>
 				`;
@@ -871,7 +877,7 @@ class CharacterSheetUpgrades {
 				resultDiv.innerHTML = `
 					<div class="charsheet__empower-result--failure" style="text-align: center;">
 						<div class="charsheet__empower-result-title">${nat1 ? "💥 Natural 1! " : "💔 "}Failed</div>
-						<div class="ve-small ve-muted">Rolled ${roll} + ${gemEmpowermentMod} = <strong>${total}</strong> vs DC ${dc}</div>
+						<div class="ve-small ve-muted">Total <strong>${total}</strong> vs DC ${dc}</div>
 						<div class="ve-small">The gemstone shatters and is destroyed.</div>
 					</div>
 				`;
