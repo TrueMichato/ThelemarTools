@@ -4,6 +4,7 @@ import "../../../js/charactersheet/charactersheet-upgrades.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import {ItemBuilderCore} from "../../../js/itembuilder/itembuilder-core.js";
 import {
+	getAggregatedUpgradeEffects,
 	getGemstoneDescriptor,
 	getUpgradeDescriptor,
 	resetItemUpgradeCatalog,
@@ -56,6 +57,21 @@ describe("source-agnostic Item Builder mechanics", () => {
 		setItemUpgradeCatalog([{name: "Balanced", source: "TCAH", bonusWeaponAttack: 3}]);
 
 		expect(getUpgradeDescriptor({name: "Balanced", source: "TCAH"}).bonusWeaponAttack).toBe(3);
+	});
+
+	test("authored-only previews never infer mechanics from installed or built-in names", () => {
+		const upgrade = {name: "Balanced", source: "TCAH"};
+		const gem = {name: "Journey", source: "TGTT"};
+		const item = {appliedUpgrades: [upgrade]};
+		setItemUpgradeCatalog([{...upgrade, bonusWeaponAttack: 9}]);
+		expect(getAggregatedUpgradeEffects(item).bonusWeaponAttack).toBe(9);
+		expect(getGemstoneDescriptor(gem).effects[0].value).toBe(10);
+		expect(getAggregatedUpgradeEffects(item, {authoredOnly: true}).bonusWeaponAttack).toBe(0);
+		expect(getGemstoneDescriptor(gem, {authoredOnly: true})).toBeNull();
+		const local = {authoredOnly: true, catalog: [{...upgrade, bonusWeaponAttack: 2}, {...gem, effects: upgrades[1].effects}]};
+		expect(getAggregatedUpgradeEffects(item, local).bonusWeaponAttack).toBe(2);
+		expect(getGemstoneDescriptor(gem, local).effects).toEqual(upgrades[1].effects);
+		expect(getAggregatedUpgradeEffects(item).bonusWeaponAttack).toBe(9);
 	});
 
 	test("uses the preview catalog instead of a stale sheet catalog", () => {

@@ -7,6 +7,7 @@ const TARGET = `5etools@${RELEASE}/${BREW_TARGET.id}`;
 const FORMAT_VERSION = 1;
 export const PACK = "thelemar.item-pack";
 export const RULES_VERSION = "thelemar.item-material/1";
+export const COMPOSITION_RULES_VERSION = "thelemar.item-composition/1";
 const COMPANION = "thelemar.item-companion";
 
 function closed (properties, required = Object.keys(properties)) {
@@ -30,7 +31,12 @@ const header = {
 };
 // Shape and reference checks on the actual composition belong to the existing reporter.
 const native = {type: "object", minProperties: 1, propertyNames: {enum: ITEM_COMPOSITION_KEYS}};
-const inputSchema = ajv.compile(closed({_meta: object, item: list(object), itemMaterial: list(object), combatMethod: list(object)}, ["_meta", "item"]));
+const input = {_meta: object, item: list(object), itemMaterial: list(object), combatMethod: list(object)};
+const inputSchema = ajv.compile(closed(input, ["_meta", "item"]));
+const components = {itemMaterial: list(object), itemUpgrade: list(object), draconicResonance: list(object)};
+const sliceSchema = ajv.compile(closed({...input, ...components}, ["_meta", "item"]));
+const sources = list({type: "object", required: ["json"], properties: {json: text}});
+const conversionSchema = ajv.compile(closed({definitions: closed(components, []), sources}, []));
 const packSchema = ajv.compile(closed({
 	format: {const: PACK},
 	...header,
@@ -57,17 +63,25 @@ const identified = {
 	required: ["name", "source"],
 	properties: {name: text, source: text},
 };
-const v2Schema = ajv.compile(closed({
+const entries = list({anyOf: [text, object, {type: "integer"}]});
+const upgrade = {
+	type: "object",
+	required: ["name", "source", "upgradeType"],
+	properties: {
+		...identified.properties,
+		upgradeType: {...list({type: "string", pattern: "^(?:(?:WU|AU)(?::[^\\s:]+)?|GS:[^\\s:]+)$"}), uniqueItems: true},
+		entries,
+	},
+};
+const envelope = {
 	format: {const: PACK},
 	...header,
-	formatVersion: {const: 2},
 	packId: text,
-	rulesVersion: {const: RULES_VERSION},
 	_meta: {
 		type: "object",
 		required: ["sources"],
 		properties: {
-			sources: list({type: "object", required: ["json"], properties: {json: text}}),
+			sources,
 			edition: {enum: ["classic", "one"]},
 		},
 	},
@@ -76,14 +90,42 @@ const v2Schema = ajv.compile(closed({
 		base: {...identified, properties: {...identified.properties, _copy: identified}},
 		native,
 	}, ["id", "base"])),
-	native: closed({
-		itemMaterial: list(closed({id: text, value: identified})),
-		draconicResonance: list(closed({id: text, value: resonance})),
-		combatMethod: definition,
-	}, []),
+};
+const collections = {
+	itemMaterial: list(closed({id: text, value: identified})),
+	draconicResonance: list(closed({id: text, value: resonance})),
+	combatMethod: definition,
+};
+const v2Schema = ajv.compile(closed({
+	...envelope,
+	formatVersion: {const: 2},
+	rulesVersion: {const: RULES_VERSION},
+	native: closed(collections, []),
 	dependencies: {
 		type: "array",
 		items: closed({from: text, kind: {enum: ["item", "itemMaterial", "draconicResonance"]}, to: text}),
+	},
+}));
+const v3Schema = ajv.compile(closed({
+	...envelope,
+	formatVersion: {const: 3},
+	rulesVersion: {const: COMPOSITION_RULES_VERSION},
+	native: closed({
+		...collections,
+		itemUpgrade: list(closed({id: text, value: upgrade})),
+		draconicResonance: list(closed({
+			id: text,
+			value: {type: "object", required: resonance.required, properties: {...resonance.properties, entries}},
+		})),
+	}, []),
+	dependencies: {
+		type: "array",
+		items: closed({
+			from: text,
+			kind: {enum: ["item", "itemMaterial", "draconicResonance", "itemUpgrade"]},
+			role: {enum: ["copy", "material", "resonance", "upgrade", "gemstone"]},
+			to: text,
+		}),
 	},
 }));
 
@@ -101,24 +143,25 @@ export function canonical (value) {
 		: part);
 }
 
-export function importBook (book, newId, withDigests) {
-	requireShape(inputSchema, book);
+export function importBook (book, newId, withDigests, toV3) {
+	requireShape(toV3 ? sliceSchema : inputSchema, book);
 	const {_meta, item, ...collections} = structuredClone(book);
 	const {data, isModified} = getDataWithoutItemComposition({item});
 	const legacy = isModified || Object.keys(collections).length > 0;
-	return withDigests([book], ([sha256]) => ({
-		format: PACK,
-		formatVersion: FORMAT_VERSION,
-		target: TARGET,
-		provenance: {inputFormat: legacy ? "thelemar-item-slice" : "5etools-brew", sha256},
-		_meta,
-		item: data.item.map((base, i) => ({
-			id: newId(),
-			base,
-			...(hasItemComposition(item[i]) && {native: getItemComposition(item[i])}),
-		})),
-		native: Object.fromEntries(Object.entries(collections).map(([kind, rows]) => [kind, rows.map(value => ({id: newId(), value}))])),
-	}));
+	return withDigests([book], ([sha256]) => {
+		const content = {
+			target: TARGET,
+			provenance: {inputFormat: legacy ? "thelemar-item-slice" : "5etools-brew", sha256},
+			_meta,
+			item: data.item.map((base, i) => ({
+				id: newId(),
+				base,
+				...(hasItemComposition(item[i]) && {native: getItemComposition(item[i])}),
+			})),
+			native: Object.fromEntries(Object.entries(collections).map(([kind, rows]) => [kind, rows.map(value => ({id: newId(), value}))])),
+		};
+		return toV3 ? toV3(content) : {format: PACK, formatVersion: FORMAT_VERSION, ...content};
+	});
 }
 
 export function checkPack (pack) {
@@ -126,8 +169,12 @@ export function checkPack (pack) {
 	checkOwnership(pack);
 }
 
-export function checkV2Envelope (pack) {
-	requireShape(v2Schema, pack);
+export function checkConversionOptions (options) {
+	requireShape(conversionSchema, options);
+}
+
+export function checkNativeEnvelope (pack) {
+	requireShape(pack.formatVersion === 3 ? v3Schema : v2Schema, pack);
 	checkOwnership(pack);
 }
 

@@ -22,7 +22,7 @@ function showFields (report, records) {
 		groups.get(field.entity).push(field);
 	}
 	const details = disclosure(`Field outcomes (${report.fields.length})`,
-		element("p", report.formatVersion === 2 ? "Paths refer to the native master." : "Paths refer to the source book, before omissions."),
+		element("p", report.formatVersion !== 1 ? "Paths refer to the native master." : "Paths refer to the source book, before omissions."),
 	);
 	for (const [path, fields] of groups) {
 		const name = records.get(fields[0].id)?.label ?? path;
@@ -38,9 +38,9 @@ function showFields (report, records) {
 
 function showLinks (report, records) {
 	const details = disclosure(`References (${report.dependencies.length})`);
-	for (const {from, to, kind, path, reference} of report.dependencies) {
+	for (const {from, to, kind, role, path, reference} of report.dependencies) {
 		const target = records.get(to)?.label ?? `Unresolved: ${JSON.stringify(reference)}`;
-		details.append(element("p", `${records.get(from)?.label ?? "Book"} → ${kind}: ${target}`,
+		details.append(element("p", `${records.get(from)?.label ?? "Book"} → ${role ?? kind}: ${target}`,
 			element("br"), element("code", path), element("br"), element("code", `${from ?? "Book"} → ${to ?? "?"}`)));
 	}
 	return details;
@@ -80,7 +80,7 @@ export function showPreview ({container, records, result, onApprove, onDownload}
 		state.dataset.result = value;
 		status.append(element("dt", label), state);
 	}
-	container.replaceChildren(status, element("h3", ready ? "Portable pair ready" : report.formatVersion === 2 ? "Preview only" : "Export blocked"));
+	container.replaceChildren(status, element("h3", ready ? "Portable pair ready" : report.formatVersion !== 1 ? "Preview only" : "Export blocked"));
 	for (const issue of report.gameplayFindings) container.append(outcome(issue));
 	const omissions = report.findings.filter(it => it.code === "approval-required");
 	const canApprove = omissions.length && report.formatVersion === 1 && report.schemaStatus === "valid" && omissions.length === report.findings.length;

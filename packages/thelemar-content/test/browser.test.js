@@ -59,3 +59,21 @@ test("file reads reject bad bytes, syntax, overflow and unsupported roots rather
 	await expect(c.openItems(mixed)).rejects.toThrow(/spell/);
 	expect(mixed.item[1].material).toEqual(example().item[1].material);
 });
+
+test("offline v3 snapshots both inputs before Web Crypto yields and cannot emit a pair", async () => {
+	const c = await createBrowserItemConverter();
+	const {itemUpgrade, ...slice} = JSON.parse(readFileSync(new URL("../examples/beacon-blade.json", import.meta.url)));
+	const pending = c.convertToV3(slice, {definitions: {itemUpgrade}});
+	slice.item[0].native = {lost: true};
+	slice.item[0].appliedUpgrades.reverse();
+	itemUpgrade[0].name = "Changed while hashing";
+	const master = await c.openItems(await readJsonFile(jsonBlob(await pending)));
+	expect(master.native.itemUpgrade[0].value.name).toBe("Clear Sight");
+	expect(master.item[0].native.appliedUpgrades[0].name).toBe("Clear Sight");
+	expect(master.item[0].base.native).toBeUndefined();
+	const result = await c.exportItems(master);
+	expect(Object.keys(result)).toEqual(["report"]);
+	expect(result.report).toMatchObject({schemaStatus: "unverified", dependencyStatus: "resolved", formatVersion: 3});
+	master.dependencies.find(it => it.role === "gemstone").to = master.native.itemUpgrade[1].id;
+	await expect(c.openItems(await readJsonFile(jsonBlob(master)))).rejects.toThrow(/stale/);
+});

@@ -861,6 +861,11 @@ Heart Stone −2) and clamps at both ends. The rules' off-ladder equivalents (`2
 labels, explanations, and progression live in `Parser.ITEM_MATERIAL_RULES` and
 `Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION`, so the picker and Crafting page cannot drift.
 
+`js/itembuilder/itembuilder-composition-rules.js` shares the host and role tests, die steps,
+material axes and numeric upgrade projection with the [file editor](../itempack.md).
+The Sheet supplies the Parser progression and computes degradation first. The file editor
+uses the dependency-free fallback progression, no degradation, and only authored local effects.
+
 `CharacterSheetUpgrades.increaseDamageDie` **delegates to this same ladder**. It extracts the
 bare die from its input first, then calls `stepDamageDie`. `Superior` is the only author of a
 damage-die step in the setting, so this is one channel, not a sweep.

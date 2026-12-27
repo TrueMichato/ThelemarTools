@@ -368,11 +368,11 @@ export function getEligibleUpgrades ({item, upgrades = []}) {
 	});
 }
 
-export function getUpgradeDescriptor (upgrade, {catalog = _itemUpgradeCatalog} = {}) {
+export function getUpgradeDescriptor (upgrade, {authoredOnly = false, catalog = authoredOnly ? [] : _itemUpgradeCatalog} = {}) {
 	if (!upgrade?.name) return null;
 	const entity = _getResolvedEntity(upgrade, catalog);
 	const identity = entity || upgrade;
-	const builtIn = _getBuiltInUpgradeDescriptor(identity, {appliedRef: upgrade});
+	const builtIn = authoredOnly ? null : _getBuiltInUpgradeDescriptor(identity, {appliedRef: upgrade});
 	const structured = _getStructuredUpgradeDescriptor(entity);
 	const descriptor = _mergeUpgradeDescriptor(builtIn, structured, {isNumericOverride: true});
 	return Object.keys(descriptor).length ? descriptor : null;
@@ -405,10 +405,10 @@ export function isUpgradeMagical (ref, {catalog = _itemUpgradeCatalog} = {}) {
 	return _getResolvedEntity(ref, catalog)?.isMagical === true;
 }
 
-export function getAggregatedUpgradeEffects (item, {catalog = _itemUpgradeCatalog} = {}) {
+export function getAggregatedUpgradeEffects (item, {authoredOnly = false, catalog = authoredOnly ? [] : _itemUpgradeCatalog} = {}) {
 	let out = _copy(_UPGRADE_EFFECT_DEFAULTS);
 	for (const upgrade of item?.appliedUpgrades || []) {
-		out = _mergeUpgradeDescriptor(out, getUpgradeDescriptor(upgrade, {catalog}));
+		out = _mergeUpgradeDescriptor(out, getUpgradeDescriptor(upgrade, {catalog, authoredOnly}));
 	}
 	return out;
 }
@@ -427,13 +427,13 @@ export function getAggregatedArmorUpgradeEffects (item, {catalog = _itemUpgradeC
 	return out;
 }
 
-export function getGemstoneDescriptor (gem, {catalog = _itemUpgradeCatalog} = {}) {
+export function getGemstoneDescriptor (gem, {authoredOnly = false, catalog = authoredOnly ? [] : _itemUpgradeCatalog} = {}) {
 	if (!gem?.name && typeof gem !== "string") return null;
 	const ref = typeof gem === "string" ? {name: gem} : gem;
 	const entity = _getResolvedEntity(ref, catalog);
 	const identity = entity || ref;
 	const source = _key(identity.source);
-	const builtIn = (!source || source === "tgtt") ? _GEMSTONE_EFFECTS_TGTT[_key(identity.name)] : null;
+	const builtIn = !authoredOnly && (!source || source === "tgtt") ? _GEMSTONE_EFFECTS_TGTT[_key(identity.name)] : null;
 	const structured = _getStructuredGemstoneDescriptor(entity);
 	if (!builtIn && !structured) return null;
 	const out = {..._copy(builtIn || {}), ..._copy(structured || {})};

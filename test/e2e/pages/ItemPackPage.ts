@@ -21,6 +21,22 @@ export class ItemPackPage {
 	get record () { return this.choice("Record"); }
 	get confirmMaster () { return this.button("I saved this master"); }
 	get revision () { return this.page.locator("#revision"); }
+	get stats () { return this.page.locator("#composition-preview dl"); }
+	get fields () { return this.page.locator("#fields"); }
+	get quantity () { return this.field("Quantity (optional)"); }
+
+	async copyToV3 ({input, extra}: {input?: unknown; extra?: unknown} = {}) {
+		const details = this.page.locator("#compose");
+		if (await details.getAttribute("open") == null) await details.locator("summary").first().click();
+		await this.field("File to copy").setInputFiles(input ? file(input) : []);
+		await this.field("Additional definitions (optional)").setInputFiles(extra ? file(extra) : []);
+		await this.button("Convert a copy to format 3").click();
+		await this.idle();
+	}
+
+	async enlargeText () {
+		await this.page.addStyleTag({content: "html {font-size: 150%}"});
+	}
 
 	field (name: string) { return this.page.getByLabel(name, {exact: true}); }
 	choice (name: string) { return this.page.getByRole("combobox", {name, exact: true}); }

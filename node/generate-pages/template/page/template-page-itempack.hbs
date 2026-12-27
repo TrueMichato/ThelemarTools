@@ -38,6 +38,27 @@
 				<button type="button" id="confirm-master" hidden>I saved this master</button>
 				<a id="review" href="#preview" hidden>Review export</a>
 			</div>
+			<details id="compose">
+				<summary>Format 3: upgrades, gemstones and resonance</summary>
+				<p>Convert an item-only file or a format 1 or 2 master. Keep the original for older export options. Format 3 has a native download and a 5etools preview only.</p>
+				<p id="copy-source">Choose a local file to copy.</p>
+				<div class="pair">
+					<label>File to copy<input id="copy-file" type="file" accept=".json,application/json"></label>
+					<label>Additional definitions (optional)<input id="definitions" type="file" accept=".json,application/json"></label>
+				</div>
+				<p>Include missing references in a separate JSON file, or add new definitions after conversion.</p>
+				<details>
+					<summary>Additional definitions example</summary>
+					<p>Use the source ID from your file. Include <code>sources</code> only for new source declarations.</p>
+					<pre>{"definitions": {"itemUpgrade": [
+  {"name": "Fine Edge", "source": "DemoSample", "upgradeType": ["WU"], "bonusWeaponDamage": 2}
+]}}</pre>
+				</details>
+				<div class="actions">
+					<button type="button" id="convert-v3">Convert a copy to format 3</button>
+					<button type="button" id="clear-copy">Clear files</button>
+				</div>
+			</details>
 			<details id="restore">
 				<summary>Restore a portable file and companion</summary>
 				<div class="pair">
