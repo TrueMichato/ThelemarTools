@@ -534,7 +534,11 @@ BEM-like naming: `.charsheet__element--modifier`
    debounced `MutationObserver` over `.charsheet-page` plus `input`/`change`
    listeners — `.value` writes mutate a property, which the observer cannot see.
    The strip is appended to `<body>`, outside the observed subtree, so it cannot
-   observe itself.
+   observe itself. A separate `ResizeObserver` measures the tab bar and strip
+   border boxes into `--cs-tabbar-height` and `--cs-status-height` (safe area
+   already included). Quick Actions clears both, without changing stacking.
+   Keep the fixed controls within `visualViewport`: at large text sizes the
+   layout viewport can be substantially larger. Teardown removes the offsets.
 6. **`max-height` is a transition device, never a resting state.**
    `_initCollapsibleSections()` wraps each section's content and animates it with
    `max-height`; an expanded wrapper must rest at `none`. Pinning it to a pixel

@@ -221,15 +221,6 @@ Two authoring rules came out of it, both preset-safety issues:
 
 ## Open
 
-### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — OPEN
-
-**Repro**: Run the phone case in `player-d20.spec.ts` in WebKit at 390×844,
-changing `openSavedRanger()` to `openSavedRanger({largeText: true})`. At
-night, `#charsheet-mobile-status` intercepted the Quick Actions toggle tap
-on the saved ranger (Favored Foe label). No roll started. Default-size
-initiative and death saves worked. Check the status strip and FAB geometry
-at large sizes; don't force the tap or treat this as a failed d20 calculation.
-
 ### CS-BUG-178 — E2E Primal Champion checks expect the obsolete unqualified source label — OPEN
 
 **Status**: Open harness issue; explicitly deferred during Round 69 publication.
@@ -520,6 +511,20 @@ issue numbers stay stable.
 ---
 
 ## Resolved
+
+### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — FIXED
+
+**Reproduction on `c7f7136ee`**: At 390×844, night, the saved Ranger's
+Quick Actions button occupied y=676–724. At 100% the strip started at
+y=739. At 200% it started at y=646; both the center hit test and an
+ordinary tap hit Favored Foe instead. This was not a dice failure.
+
+**Fix**: Measure both bottom bars including safe-area padding and anchor
+them and Quick Actions to the visual viewport. A wider Chromium layout
+viewport can otherwise put the whole stack off-screen. `player-d20.spec.ts`
+checks the real targets at both sizes, taps initiative at 390×844 and death
+save at 320×640, then opens the AC breakdown from the strip. Both WebKit
+and Chromium phone emulation passed without forced taps.
 
 ### CS-BUG-183 — Player checks, saves and attacks bypassed exhaustion tiers — FIXED
 
