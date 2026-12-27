@@ -886,6 +886,20 @@ waives only missing supplies for this cast, not owned supplies or slot costs.
 See the [deployed spending audit](spending-audit.md) for other entry points,
 manual corrections and the differences between the rest paths.
 
+### Casting from an item
+
+An Inventory spell spends the selected item's charges or uses, not a spell
+slot. The source is checked again after each setup decision. If it changed,
+reopen the item's powers and choose again. For example, if a Staff of Power
+drops from two charges to one while you are deciding whether to end Detect
+Magic, Levitate won't roll or replace concentration. Declining destruction
+also leaves the item untouched.
+
+Once the item payment is accepted, a failed follow-up or failed save is not
+a refund. Check the result for the actual balance. Save again or export the
+sheet rather than invoking the power twice. Spell scrolls and EFA Spell-Storing
+Items use their own rules.
+
 ---
 
 ### Shadow Blade (XGE): summoned weapon
