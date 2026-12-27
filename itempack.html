@@ -7,8 +7,19 @@
 	<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 	<title>Item Pack Workspace - ThelemarTools</title>
 	<link rel="icon" href="favicon.svg">
-	<link rel="stylesheet" href="css/itempack.css">
-	<script type="module" src="js/itempack.js"></script>
+	<link rel="stylesheet" href="css/itempack.css?tracker-6">
+	<script type="importmap">
+{
+	"imports": {
+		"./js/itempack.js": "./js/itempack.js?tracker-6",
+		"./js/itempack/itempack-editor.js": "./js/itempack/itempack-editor.js?tracker-6",
+		"./js/itempack/itempack-engine.js": "./js/itempack/itempack-engine.js?tracker-6",
+		"./js/itempack/itempack-preview.js": "./js/itempack/itempack-preview.js?tracker-6",
+		"./js/itembuilder/itembuilder-identity.js": "./js/itembuilder/itembuilder-identity.js?tracker-6"
+	}
+}
+	</script>
+	<script type="module" src="js/itempack.js?tracker-6"></script>
 </head>
 <body>
 <header>

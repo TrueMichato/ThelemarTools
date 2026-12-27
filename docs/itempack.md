@@ -32,8 +32,24 @@ Only supported **format 1** files can produce a pair. Review each omission and a
 
 Use **Restore a portable file and companion** to recover the original master even if the portable items changed order. A changed base, changed metadata, missing file or mismatched pair cannot restore it. Opening the portable file alone starts a new import without the old IDs or native content.
 
+## Why a whole book is not an item pack
+
+Keep the book as the original. Opening the full *Traveler's Guide to Thelemar* as an item file is deliberately refused, not a request to delete the other sections. For example, **Black Pearl** and **Pearl of Power** refer to base items in the DMG. Copying only their two rows would not bring those definitions with them.
+
+The [read-only whole-book report](../packages/thelemar-content/README.md#whole-book-compatibility-report) and a count of the source at `49ec65ab3` give two different views of the same 1,602 records:
+
+| Question | Result |
+|---|---|
+| Which records concern item composition? | 42 items, 72 materials, 58 upgrades (including 39 gemstones) and 18 resonances. These 190 records are candidates for review, not 190 verified imports. None of the 42 items already uses a composition field. |
+| What would an item-only rewrite lose? | 321 combat methods that the workspace can preserve as read-only data, plus 1,091 records in 17 other collections, including spells and class features. Even inside the items, 21 have `effects` and five have `attachedSpells`; preserving a field does not implement it. |
+| Will the unmodified book work as stock brew? | The pinned target rejects it. The reporter marks 516 records blocked and 1,086 unknown, not accepted. It also reports 38 unverified dependency declarations and 209 unverified copies. These are overlapping diagnostics, not additional records. Without the pinned schemas the verdict is unverified. |
+
+Use a separate item file for authoring. Any future mixed-book editor must preserve untouched collections and metadata, verify external references before rewriting them, and compare a reopened copy with the original. The report itself never extracts, installs or overwrites a book.
+
 ## Local checks
 
 Regenerate with `npm run gen:pages` and `npx sass --style=compressed --no-source-map scss/itempack.scss css/itempack.css`. The page deliberately omits the ordinary navbar bootstrap, which loads installed brew. Its engine import starts only on a file action. The standard site service worker's build-wide precache policy is unchanged.
+
+The workspace has its own import map. Its editor, preview, identity helper, lazy engine and CSS use the [coordinated standalone revision](partytracker/01-overview.md#upgrading-with-a-warm-browser-cache). The upgrade check opens the sample file after an earlier visit, so a stale converter cannot silently handle a newer file format.
 
 Run `THELEMAR_SCENES_SCHEMA=/path/to/shared.json PW_PORT=52367 npx playwright test test/e2e/specs/itempack.spec.ts --workers=1 --reporter=list` on an unused port. Without the external schema the successful portable pair case skips; the unverified and rejection checks still run.
