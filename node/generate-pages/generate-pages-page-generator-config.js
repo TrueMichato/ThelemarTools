@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import {STANDALONE_ASSET_QUERY} from "../standalone-assets.js";
 import {PAGE_GENERATORS_LISTPAGE} from "./generate-pages-page-generator-config-list.js";
 import {PAGE_GENERATORS_REDIRECT} from "./generate-pages-page-generator-config-redirect.js";
 import {PAGE_GENERATORS_ADVENTURE_BOOK} from "./generate-pages-page-generator-config-advbook.js";
@@ -46,7 +47,7 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_getData () {
 		// An entry query does not propagate to imports. Map the same URLs for static and
 		// dynamic imports so each page has only one store, including on subpath hosts.
-		const assetQuery = "?tracker-4";
+		const assetQuery = STANDALONE_ASSET_QUERY;
 		const entry = this._page.replace(/\.html$/, ".js");
 		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
 		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
