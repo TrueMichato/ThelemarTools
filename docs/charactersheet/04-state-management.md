@@ -71,7 +71,7 @@ fallback where Web Locks are unavailable. Saves capture their target and payload
 before awaiting; each locked write rereads the current roster so a queued save,
 import, or bulk confirmation cannot erase a newer survivor.
 
-Respec and ordinary Level Up use `getCharacterCommitContext()` to pin the raw actor and the whole
+Respec, Level Up and Add Class use `getCharacterCommitContext()` to pin the raw actor and the whole
 row actually loaded or saved (not a subsequent library refresh).
 `createCharacterCandidate(context)` gives editors a detached State. The
 awaited `pCommitCharacterCandidate({context, candidate, isCurrent})` rechecks the
@@ -83,7 +83,7 @@ and `after.isCurrent()` still holds. Surface `warning` without rolling back.
 An unverified write or conflict pauses further saves for that actor until
 reload; export unsaved live edits before leaving.
 
-Level Up pins the context before class selection. Its wizard and each award
+Level Up and Add Class pin the context before class selection. The wizard and each award
 calculation use separate detached States. Pass `{state: candidate, isCurrent}`
 through pending spell (including scribing) and feature pickers, and the same
 options plus `allowPrompt: true` to companion reconciliation. These calls
@@ -91,6 +91,15 @@ must not render or save intermediate choices. A closed wizard, changed draft
 or changed actor invalidates the pending operation. Recheck after each await,
 sync the canonical ledger before recalculating HP, and commit the reviewed
 candidate once. An accepted save with a warning is not a retry.
+
+Add Class carries the original context from the selector into Level 1
+Choices, not a new snapshot taken after the prerequisite prompt. Both paths
+use `_applyLevelUp` with `isMulticlass: true`. `_awardMulticlass` appends
+class level 1 at the next **character** level, never overwriting an existing
+history row. It reads `multiclassing.proficienciesGained` rather than
+starting proficiencies and records reversible grants. An existing tool
+is not a new reversible grant. Use `getClassSpellcastingModel` for spell
+ownership: a `preparedSpellsProgression` table can also size a known list.
 
 Recent edits have a synchronous per-character rescue mirror
 (`charsheet-active-mirror__<id>`). Page persistence metadata `_savedAt` is ordered

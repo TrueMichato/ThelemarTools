@@ -11191,7 +11191,7 @@ class CharacterSheetSpells {
 	 * @param {function} onSelect - Callback when spell is selected
 	 * @returns {Promise<void>} Resolves once the picker has closed.
 	 */
-	async showFilteredSpellPicker (choice, onSelect, {state = this._state} = {}) {
+	async showFilteredSpellPicker (choice, onSelect, {state = this._state, onCancel = null} = {}) {
 		const criteria = this._parseSpellFilter(choice.filter);
 		const filterDescription = this._getFilterDescription(criteria);
 
@@ -11218,7 +11218,10 @@ class CharacterSheetSpells {
 			title: `Choose Spell: ${choice.featureName}`,
 			isMinHeight0: true,
 			zIndex: 10002, // Above QuickBuild/LevelUp modals
-			cbClose: () => resolveClosed(),
+			cbClose: accepted => {
+				if (!accepted) onCancel?.();
+				resolveClosed();
+			},
 		});
 
 		// Description
@@ -11288,12 +11291,22 @@ class CharacterSheetSpells {
 		search.addEventListener("input", () => renderList(search.value.toLowerCase()));
 		renderList();
 
-		// Cancel button
-		{ const _cl = ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
-			<button class="ve-btn ve-btn-default">Cancel</button>
-		</div>`; modalInner.append(_cl); _cl.querySelector("button").addEventListener("click", () => doClose(false)); }
+		const actions = e_({tag: "div", clazz: "ve-flex-v-center ve-flex-h-right mt-3"});
+		this._appendPendingSpellActions(actions, doClose, onCancel);
+		modalInner.append(actions);
 
 		return pClosed;
+	}
+
+	_appendPendingSpellActions (host, doClose, onCancel) {
+		if (onCancel) {
+			const defer = e_({outer: `<button class="ve-btn ve-btn-default mr-2">Decide later</button>`});
+			defer.addEventListener("click", () => doClose(true));
+			host.append(defer);
+		}
+		const cancel = e_({outer: `<button class="ve-btn ve-btn-default">Cancel</button>`});
+		cancel.addEventListener("click", () => doClose(false));
+		host.append(cancel);
 	}
 
 	/**
@@ -11531,12 +11544,12 @@ class CharacterSheetSpells {
 	/**
 	 * Process all pending spell choices, showing the picker for each
 	 */
-	async processPendingSpellChoices ({state = this._state, isCurrent = () => true} = {}) {
+	async processPendingSpellChoices ({state = this._state, isCurrent = () => true, onCancel = null} = {}) {
 		if (!isCurrent()) return;
 		const staged = state !== this._state;
 		for (const choice of state.getPendingSpellChoices() || []) {
 			let selected;
-			await this.showFilteredSpellPicker(choice, spell => { selected = spell; }, {state});
+			await this.showFilteredSpellPicker(choice, spell => { selected = spell; }, {state, onCancel});
 			if (!isCurrent()) return;
 			if (!selected) continue;
 			state.fulfillSpellChoice(choice.id, selected);
@@ -11547,7 +11560,7 @@ class CharacterSheetSpells {
 		}
 
 		// Process pending scribing spellbook picks (Spell Scribing Adept)
-		await this.processScribingSpellPicks({state, isCurrent});
+		await this.processScribingSpellPicks({state, isCurrent, onCancel});
 		if (!staged) globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({page: this._page, state});
 	}
 
@@ -11556,7 +11569,7 @@ class CharacterSheetSpells {
 	 * Shows a spell picker for each remaining pick, filtering to the chosen class's spell list
 	 * at 1st level (initial picks) or up to max scribing level (later scribing).
 	 */
-	async processScribingSpellPicks ({state = this._state, isCurrent = () => true} = {}) {
+	async processScribingSpellPicks ({state = this._state, isCurrent = () => true, onCancel = null} = {}) {
 		let remaining = state.getPendingScribingPicks();
 		if (!remaining) return;
 
@@ -11571,6 +11584,7 @@ class CharacterSheetSpells {
 		while (remaining > 0 && isCurrent()) {
 			const spell = await this._pShowScribingSpellPicker({
 				state,
+				onCancel,
 				title: `Scribing Spellbook: Choose Spell (${remaining} remaining)`,
 				className: scribingClass,
 				maxLevel,
@@ -11749,7 +11763,7 @@ class CharacterSheetSpells {
 	 * @param {object} opts - {title, className, maxLevel, allSpells, existingIds}
 	 * @returns {Promise<object|null>} - Selected spell or null if cancelled
 	 */
-	async _pShowScribingSpellPicker ({title, className, maxLevel, allSpells, existingIds, state = this._state}) {
+	async _pShowScribingSpellPicker ({title, className, maxLevel, allSpells, existingIds, state = this._state, onCancel = null}) {
 		// Resolve the scribing class's stored entry so we can honour its subclass
 		// and any expanded/granted spell lists (e.g. Divine Soul Sorcerer → Cleric)
 		// when building the scribable pool. Resolve the (possibly shallow) stored
@@ -11780,7 +11794,10 @@ class CharacterSheetSpells {
 					title,
 					isMinHeight0: true,
 					zIndex: 10002,
-					cbClose: () => resolve(null),
+					cbClose: accepted => {
+						if (!accepted) onCancel?.();
+						resolve(null);
+					},
 				});
 
 				modalInner.insertAdjacentHTML("beforeend", `<p class="mb-2">Select a <strong>${className} spell</strong> (level 1–${maxLevel}) for your scribing spellbook:</p>`);
@@ -11820,7 +11837,7 @@ class CharacterSheetSpells {
 							// modal's cbClose synchronously (inside an async function),
 							// which races and wins if we call doClose first.
 							resolve(spell);
-							doClose();
+							doClose(true);
 						});
 						list.append(item);
 					});
@@ -11829,9 +11846,9 @@ class CharacterSheetSpells {
 				search.addEventListener("input", (/** @type {*} */ e) => renderList(e.target.value.toLowerCase()));
 				renderList();
 
-				const cancelBtn = e_({outer: `<button class="ve-btn ve-btn-default mt-2">Cancel</button>`});
-				cancelBtn.addEventListener("click", () => { resolve(null); doClose(); });
-				modalInner.append(cancelBtn);
+				const actions = e_({tag: "div", clazz: "mt-2"});
+				this._appendPendingSpellActions(actions, doClose, onCancel);
+				modalInner.append(actions);
 			})().catch(reject);
 		});
 	}

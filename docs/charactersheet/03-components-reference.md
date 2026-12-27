@@ -870,6 +870,7 @@ second repair implementation.
 
 ```javascript
 showLevelUp(className)
+showMulticlass()
 _buildLevelUpCandidate(choices, draft)
 _reviewLevelUp(candidate, choices, draft)
 _applyLevelUp(choices, draft)
@@ -894,7 +895,22 @@ the new die is recorded.
 This is not a rest. For example, leveling an XPHB or TGTT Fighter from 3 to 4
 changes a partly used Second Wind from 1/2 to 1/3 and a full one from 2/2 to
 3/3. PHB retains one use. Spell slots and other pools keep their own scaling
-rules. Adding a new class and Quick Build are separate operations.
+rules.
+
+**Add Class** adds the first level of a different class. If there are no
+level-one choices, **What changes** appears in the class list. Otherwise
+it appears beside **Confirm & Add** in Level 1 Choices. The review shows
+the class and source, character level, recalculated HP, grants and changes
+to slots and uses. Pact slots stay separate from ordinary spell slots.
+The original starting class and its saving throws do not change.
+
+**Add Anyway** overrides only the listed ability prerequisites. Required
+choices still have to be made, but a skill already learned does not count
+as an available pick. Spells and cantrips can be left for the Spells tab.
+**Decide later** keeps a queued choice pending. Cancelling a late picker
+returns to the last dialog without applying the class. A refused save keeps
+the choices for retry; after a confirmed save, a refresh warning means
+reload the character, not add the class again.
 
 ### Level Up Choices
 

@@ -1055,7 +1055,7 @@ written row before publication. Render only for `published && after.isCurrent()`
 Do not retry an uncertain write or roll back on a display error. Detached
 Respec test adapters must acknowledge `saveCharacter(candidate)` with `true`.
 
-Ordinary Level Up pins this context **before** selecting the class. Never
+Level Up and Add Class pin this context **before** selecting the class. Never
 swap a Page, module or global State for preview or late picks. The wizard and
 its award worker use separate detached actors. Resolve subfeatures first
 because they can grant more choices. The late-pick API is
@@ -1065,9 +1065,20 @@ scribing even without filter picks), and `page.reconcileFeatureCompanionGrants({
 allowPrompt: true, reason})`. Use `page.getFilteredSpellData({state})` for
 candidate subclass grants. Detached pickers stage only; recheck the guard
 after each await. Sync the ledger before `recalculateHp({syncCurrent: true})`
-for ordinary Level Up; sync may fill missing rows. Preserve the bare die
+for both paths; sync may fill missing rows. Preserve the bare die
 across retries. See `CharacterSheetLevelUpSafety.test.js` for the guarded
 Page flow, not the direct headless award fixtures.
+
+`CharacterSheetLevelUp.pResolveLevelChoices({page, state, isCurrent, stopOnCancel: true})`
+drains the above pickers in order on a detached candidate. `false` means
+stop: recheck the caller's guard to distinguish stale inputs from cancellation.
+Explicit **Decide later** leaves a queued pick; it is not Cancel. Do not
+interpret the feature processor's boolean as consent. Add Class opts in;
+ordinary Level Up retains its deferral policy. Both Add Class dialogs use
+`_bindLevelReview`, `_pSubmitLevel` and `_applyLevelUp` with named selections
+(`isMulticlass: true`). Keep the same context across the dialog handoff and
+the prepared candidate across an unchanged retry. The positional
+`_applyMulticlass` adapter is for direct callers, not a second save path.
 
 `CharacterSheetProgressionReview.compare({before, after, beforeManifest,
 afterManifest})` accepts two States and optional manifests. It reads detached

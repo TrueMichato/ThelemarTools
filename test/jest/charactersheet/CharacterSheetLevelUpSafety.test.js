@@ -14,7 +14,11 @@ globalThis.e_ = ({outer, tag = "div", clazz, txt, val} = {}) => {
 	if (val != null) el.value = val;
 	return el;
 };
-globalThis.ee = (strings, ...values) => e_({outer: String.raw({raw: strings}, ...values)});
+globalThis.ee = (strings, ...values) => {
+	const el = e_({outer: String.raw({raw: strings}, ...values.map((value, i) => value instanceof Node ? `<slot data-i="${i}"></slot>` : value))});
+	el.querySelectorAll("slot[data-i]").forEach(slot => slot.replaceWith(values[slot.dataset.i]));
+	return el;
+};
 HTMLElement.prototype.scrollIntoView = jest.fn();
 MiscUtil.pDelay = async () => {};
 
@@ -483,4 +487,442 @@ test("a capped ASI and limited feat on the same level retain separate effects an
 	expect(state.getFeats().find(row => row.name === "Signal").uses.current).toBe(1);
 	state.recoverResources("long");
 	expect(pool(state, "Signal")[0].current).toBe(2);
+});
+
+describe("Add Class", () => {
+	const monk = {name: "Monk", source: "TGTT", hd: {faces: 8}, classFeatures: ["Focus|Monk|TGTT|1"]};
+	const rogue = {name: "Rogue", source: "TGTT", hd: {faces: 8}, classFeatures: []};
+	const action = label => [...document.querySelectorAll("button")].find(btn => label.test(btn.textContent.trim()));
+	const open = async ({page, levelUp}, cls) => {
+		page._classes.push(cls);
+		await levelUp.showMulticlass();
+		document.querySelector(`[data-class-name="${cls.name}"]`).click();
+		return action(/^Add /);
+	};
+	const chooseSkill = () => document.querySelector(".charsheet__skill-choice-item input[value=stealth]").click();
+
+	test("a reload during the first asynchronous modal open invalidates the original selection", async () => {
+		const {levelUp, page} = setup();
+		page._classes.push(monk);
+		const opening = levelUp.showMulticlass();
+		page._characterLoadGeneration++;
+		await opening;
+		expect(CharacterSheetModal.pGetShow).toHaveBeenCalledTimes(1);
+		expect(document.querySelector("[data-class-name]")).toBeNull();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("the fast path reviews a TGTT addition and retries a failed write without healing or granting early", async () => {
+		const fixture = setup({source: "TGTT"});
+		const {state, page, roster} = fixture;
+		state.setSetting("enableTgtt", true);
+		state.useHitDie("d10");
+		state.setCurrentHp(7);
+		page._classes.push({...monk, source: "XPHB", classFeatures: []});
+		const original = JSON.stringify(state._data);
+		const add = await open(fixture, monk);
+		await tick();
+		const preview = reviewText();
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("quota"));
+		add.click();
+		add.click();
+		await tick();
+		expect(state.getClasses()).toHaveLength(1);
+		expect(JSON.stringify(state._data)).toBe(original);
+		expect(globalThis.__csState).toBe(state);
+		expect(roster[0].levelHistory).toHaveLength(3);
+		expect(page.renderCharacter).not.toHaveBeenCalled();
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(preview).toContain("Monk [TGTT]");
+		expect(preview).toContain("HP 7/22 → 27/27");
+		expect(preview).toContain("Second Wind stays 1/2");
+		expect(add.isConnected && !add.disabled).toBe(true);
+		add.click();
+		await tick();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(2);
+		expect(page.renderCharacter).toHaveBeenCalledTimes(1);
+		expect(add.isConnected).toBe(false);
+		expect(roster[0].levelHistory.at(-1)).toMatchObject({level: 4, classLevel: 1, class: {name: "Monk", source: "TGTT"}});
+		const loaded = CharacterSheetState.deserialize(JSON.stringify(roster[0]));
+		for (const actor of [state, loaded]) {
+			expect(actor.getHp()).toMatchObject({current: 27, max: 27});
+			expect(actor.getHitDiceByType()).toMatchObject({d10: {current: 2, max: 3}, d8: {current: 1, max: 1}});
+			expect(actor.getFeatures().filter(row => row.name === "Focus")).toEqual([expect.objectContaining({className: "Monk", classSource: "TGTT", level: 1})]);
+			expect(pool(actor, "Second Wind")).toEqual([expect.objectContaining({current: 1, max: 2})]);
+			expect(pool(actor, "Unrelated")[0].current).toBe(2);
+			expect(actor.useSecondWind()).toBe(true);
+			expect(actor.useSecondWind()).toBe(false);
+		}
+	});
+
+	test.each(["cancel", "reload", "override"])("prerequisite warning pins the original class selection: %s", async outcome => {
+		const fixture = setup();
+		const {page, state, roster} = fixture;
+		page._classes[0].primaryAbility = [{str: true}];
+		const decision = deferred();
+		InputUiUtil.pGetUserBoolean.mockReturnValueOnce(decision.promise);
+		const add = await open(fixture, {...monk, primaryAbility: [{wis: true}]});
+		add.click();
+		const warning = InputUiUtil.pGetUserBoolean.mock.calls[0][0].htmlDescription;
+		expect(warning).toContain("Fighter requires Strength");
+		expect(warning).toContain("Monk requires Wisdom");
+		if (outcome === "reload") page._characterLoadGeneration++;
+		decision.resolve(outcome !== "cancel");
+		await tick();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(outcome === "override" ? 1 : 0);
+		expect(state.getClasses()).toHaveLength(outcome === "override" ? 2 : 1);
+		expect(roster[0].levelHistory).toHaveLength(outcome === "override" ? 4 : 3);
+		if (outcome === "cancel") expect(add.isConnected && !add.disabled).toBe(true);
+	});
+
+	test.each(["class", "choices", "last prompt"])("cancelling at %s leaves no class, skill, or history and cannot replay a stale button", async phase => {
+		const fixture = setup({source: "TGTT"});
+		const {state, page} = fixture;
+		state.addPendingFeatureChoice({featureName: "Training", kind: "skill", options: ["history", "arcana"]});
+		const original = JSON.stringify(state._data);
+		const add = await open(fixture, rogue);
+		if (phase !== "class") {
+			add.click();
+			await tick();
+			chooseSkill();
+		}
+		if (phase === "last prompt") {
+			action(/^Confirm & Add/).click();
+			await tick();
+			expect(document.querySelector(".charsheet__feature-choice")).not.toBeNull();
+			const modal = await CharacterSheetModal.pGetShow.mock.results.at(-1).value;
+			modal.doClose(false);
+			await tick();
+			expect(action(/^Confirm & Add/)?.disabled).toBe(false);
+		}
+		const stale = action(/^Confirm & Add/) || add;
+		action(/^Cancel$/).click();
+		stale.click();
+		await tick();
+		expect(JSON.stringify(state._data)).toBe(original);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(page.renderCharacter).not.toHaveBeenCalled();
+		expect(document.querySelector("[data-class-name], .charsheet__skill-choice-item")).toBeNull();
+	});
+
+	test("prompted choices are validated, reviewed and retained through refusal, not replayed after a render failure", async () => {
+		const fixture = setup({source: "TGTT"});
+		const {state, page, roster} = fixture;
+		state.addPendingFeatureChoice({featureName: "Training", kind: "skill", options: ["history", "arcana"]});
+		page._pPickFeatureChoice = jest.fn(async () => "history");
+		const add = await open(fixture, rogue);
+		add.click();
+		await tick();
+		const finish = action(/^Confirm & Add/);
+		finish.click();
+		expect(page._pPickFeatureChoice).not.toHaveBeenCalled();
+		chooseSkill();
+		await tick();
+		const preview = reviewText();
+		const commit = jest.spyOn(page, "pCommitCharacterCandidate").mockResolvedValueOnce(false);
+		finish.click();
+		finish.click();
+		await tick();
+		expect(state.getClasses()).toHaveLength(1);
+		expect(state.getSkillProficiency("stealth")).toBe(0);
+		expect(state.getSkillProficiency("history")).toBe(0);
+		expect(preview).toContain("Gain Stealth proficiency");
+		expect(reviewText()).toContain("Gain History proficiency");
+		expect(commit).toHaveBeenCalledTimes(1);
+		expect(finish.isConnected && !finish.disabled).toBe(true);
+		expect(JqueryUtil.doToast).not.toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
+		page.renderCharacter.mockImplementation(() => { throw new Error("refresh failed"); });
+		finish.click();
+		await tick();
+		finish.click();
+		await tick();
+		expect(finish.isConnected).toBe(false);
+		expect(page._pPickFeatureChoice).toHaveBeenCalledTimes(1);
+		expect(commit.mock.calls[1][0].candidate).toBe(commit.mock.calls[0][0].candidate);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(roster[0].levelHistory).toHaveLength(4);
+		expect(roster[0].levelHistory.at(-1)).toMatchObject({classLevel: 1, choices: {skills: ["stealth"]}});
+		expect(state.getSkillProficiency("stealth")).toBe(1);
+		expect(state.getSkillProficiency("history")).toBe(1);
+		expect(JqueryUtil.doToast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.objectContaining({textContent: expect.stringMatching(/saved.*refresh/i)})}));
+		expect(JqueryUtil.doToast).not.toHaveBeenCalledWith(expect.objectContaining({type: "success"}));
+	});
+
+	test("Wizard → Warlock requires a patron, not a full spell list; spent slots and overlapping grants stay separate", async () => {
+		const fixture = setup({name: "Wizard", source: "PHB"});
+		const {page, state, roster} = fixture;
+		const patron = {
+			name: "Beacon",
+			shortName: "Beacon",
+			source: "TST",
+			className: "Warlock",
+			classSource: "PHB",
+			additionalSpells: [{prepared: {1: ["spark|phb", "glow|phb"], 3: ["later|phb"]}}],
+			subclassFeatures: [[{name: "Beacon Light", level: 1, entries: ["A guiding light."]}]],
+		};
+		const warlock = {
+			name: "Warlock",
+			source: "PHB",
+			hd: {faces: 8},
+			casterProgression: "pact",
+			spellcastingAbility: "cha",
+			classFeatures: [{classFeature: "Patron|Warlock|PHB|1", gainSubclassFeature: true}],
+			subclasses: [patron],
+			spellsKnownProgression: [2],
+			cantripProgression: [2],
+			proficiency: ["wis", "cha"],
+		};
+		const hex = {...spell, name: "Hex", classes: {fromClassList: [{name: "Warlock", source: "PHB"}]}};
+		state.setSpellData([spell, hex, {...spell, name: "Glow"}]);
+		state.addSpell({...spell, sourceClass: "Wizard", sourceClassSource: "PHB", sourceFeature: "Wizard Spellbook", inSpellbook: true});
+		state.addSaveProficiency("int");
+		state.useSpellSlot(1);
+		state.useSpellSlot(2);
+		jest.spyOn(CharacterSheetPage, "getSubclassHoverLink").mockReturnValue("Beacon");
+		jest.spyOn(CharacterSheetSpellPicker, "renderKnownSpellPicker").mockImplementation(({onSelect}) => {
+			const select = e_({tag: "button", txt: "Learn Hex"});
+			select.addEventListener("click", () => onSelect([hex], []));
+			return select;
+		});
+		page.getFilteredSpellData = () => [spell, hex];
+		(await open(fixture, warlock)).click();
+		await tick();
+		const finish = action(/^Confirm & Add/);
+		finish.click();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		document.querySelector("[name=subclass-choice-wizard]").click();
+		action(/^Learn Hex/).click();
+		await tick();
+		expect(reviewText()).toContain("Level 1 Pact slots none → 1/1");
+		expect(reviewText()).toContain("Beacon Light [TST]");
+		expect(reviewText()).toContain("Gain Hex [PHB]");
+		expect(state.getPactSlots().max).toBe(0);
+		finish.click();
+		await tick();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(roster[0].levelHistory.at(-1)).toMatchObject({
+			level: 4,
+			class: {name: "Warlock", source: "PHB"},
+			classLevel: 1,
+			choices: {subclass: {name: "Beacon", source: "TST"}, knownSpells: [{name: "Hex", source: "PHB"}]},
+		});
+		const loaded = CharacterSheetState.deserialize(JSON.stringify(roster[0]));
+		for (const actor of [state, loaded]) {
+			expect(actor.getSpellsKnown().map(s => s.name.toLowerCase()).sort()).toEqual(["glow", "hex", "spark"]);
+			expect(actor.getSpellsKnown().find(s => s.name === "Hex")).toMatchObject({sourceClass: "Warlock", sourceClassSource: "PHB"});
+			expect(actor.getSpellsKnown().find(s => s.name === "Spark")).toMatchObject({inSpellbook: true, alwaysPrepared: true});
+			expect(actor.hasSaveProficiency("int")).toBe(true);
+			expect(actor.hasSaveProficiency("cha")).toBe(false);
+			expect(actor.hasArmorProficiency("light")).toBe(true);
+			expect(actor.getSpellSlots()).toMatchObject({1: {current: 3, max: 4}, 2: {current: 1, max: 2}});
+			expect(actor.usePactSlot()).toBe(true);
+			expect(actor.usePactSlot()).toBe(false);
+			expect(actor.getSpellSlots()[1].current).toBe(3);
+			actor.recoverRestSlots("short");
+			expect(actor.getPactSlots().current).toBe(1);
+			expect(actor.getSpellSlots()[2].current).toBe(1);
+		}
+	});
+
+	test("the last spell prompt distinguishes Cancel from Decide later even when no skill remains", async () => {
+		const fixture = setup();
+		const {state, roster, page} = fixture;
+		for (const skill of Object.keys(Parser.SKILL_TO_ATB_ABV)) state.setSkillProficiency(skill.replace(/\s/g, ""), 1);
+		state.addPendingSpellChoice({featureName: "Study", filter: "level=1"});
+		page.getFilteredSpellData = () => [];
+		const add = await open(fixture, rogue);
+		add.click();
+		await tick();
+		const picker = document.querySelector(".spell-choice-list");
+		expect(picker).not.toBeNull();
+		picker.parentElement.querySelector("button:last-child").click();
+		await tick();
+		expect(state.getClasses()).toHaveLength(1);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(add.isConnected && !add.disabled).toBe(true);
+		add.click();
+		await tick();
+		action(/^Decide later/).click();
+		await tick();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(roster[0].pendingSpellChoices).toHaveLength(1);
+		expect(roster[0].levelHistory.at(-1).choices.skills).toBeUndefined();
+	});
+
+	test("cancelling scribing after an earlier feature choice discards both; explicitly deferring keeps both queued", async () => {
+		const fixture = setup({name: "Wizard", source: "PHB"});
+		const {state, page, roster} = fixture;
+		state.setScribingClass("Wizard");
+		state.setPendingScribingPicks(1);
+		state.addPendingFeatureChoice({featureName: "Training", kind: "skill", options: ["history", "arcana"]});
+		page.getFilteredSpellData = () => [];
+		const add = await open(fixture, monk);
+		add.click();
+		await tick();
+		document.querySelector(".charsheet__feature-choice-opt").click();
+		await tick();
+		const scribing = await CharacterSheetModal.pGetShow.mock.results.at(-1).value;
+		expect(scribing.eleModalInner.textContent).toContain("scribing spellbook");
+		scribing.doClose(false);
+		await tick();
+		expect(state.getSkillProficiency("history")).toBe(0);
+		expect(state.getClasses()).toHaveLength(1);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		add.click();
+		await tick();
+		action(/^Decide later/).click();
+		await tick();
+		action(/^Decide later/).click();
+		await tick();
+		expect(roster[0].pendingFeatureChoices).toHaveLength(1);
+		expect(roster[0].spellcasting.pendingScribingPicks).toBe(1);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+	});
+
+	test.each([
+		["Warlock", "Spells Known", "knownSpells", false],
+		["Druid", "Prepared Spells", "preparedSpells", true],
+	])("the %s progression table does not determine spell ownership by itself", async (name, sourceFeature, historyKey, prepared) => {
+		const {page, levelUp, roster} = setup({source: "TGTT"});
+		const cls = {name, source: "TGTT", preparedSpellsProgression: [2], classFeatures: []};
+		page._classes.push(cls);
+		await levelUp._applyMulticlass(cls, [], {}, {}, [], [spell]);
+		expect(roster[0].spellcasting.spellsKnown).toEqual([expect.objectContaining({name: "Spark", sourceClass: name, sourceClassSource: "TGTT", sourceFeature, prepared})]);
+		expect(roster[0].levelHistory.at(-1).choices[historyKey]).toEqual([{name: "Spark", source: "PHB", level: 1}]);
+	});
+
+	test.each([false, true])("a fixed multiclass tool can be reversed without losing an existing grant (%s)", async known => {
+		const fixture = setup({source: "TGTT"});
+		const {state, roster} = fixture;
+		if (known) state.addToolProficiency("Thieves' Tools");
+		const proficienciesGained = {armor: ["light"], toolProficiencies: [{"thieves' tools": true}], skills: [{choose: {from: ["stealth"], count: 1}}]};
+		(await open(fixture, {...rogue, multiclassing: {proficienciesGained}})).click();
+		await tick();
+		expect(document.querySelectorAll(".charsheet__skill-choice-item")).toHaveLength(1);
+		chooseSkill();
+		action(/^Confirm & Add/).click();
+		await tick();
+		expect(state.hasToolProficiency("Thieves' Tools")).toBe(true);
+		const loaded = CharacterSheetState.deserialize(JSON.stringify(roster[0]));
+		expect(loaded.removeClassLastLevel("Rogue", "TGTT").success).toBe(true);
+		expect(loaded.hasToolProficiency("Thieves' Tools")).toBe(known);
+	});
+
+	test.each(["cancel", "damage", "selection", "roster"])("%s while waiting for the lock blocks Add Class, even with the same actor ID", async reason => {
+		const fixture = setup();
+		const {state, page, roster} = fixture;
+		const lock = deferred();
+		page._pWithCharacterStorageLock = jest.fn(async fn => { await lock.promise; return fn(); });
+		(await open(fixture, rogue)).click();
+		await tick();
+		chooseSkill();
+		action(/^Confirm & Add/).click();
+		await tick();
+		expect(page._pWithCharacterStorageLock).toHaveBeenCalledTimes(1);
+		if (reason === "cancel") action(/^Cancel$/).click();
+		if (reason === "damage") state.setCurrentHp(5);
+		if (reason === "selection") chooseSkill();
+		if (reason === "roster") roster[0].hp.current = 2;
+		lock.resolve();
+		await tick();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(state.getHp().current).toBe(reason === "damage" ? 5 : 7);
+		expect(roster[0].hp.current).toBe(reason === "roster" ? 2 : 7);
+		expect(state.getLevelHistory()).toHaveLength(3);
+	});
+
+	test("a third class appends after interleaved levels and uses only that edition's multiclass grants", async () => {
+		const fixture = setup({name: "Wizard", source: "PHB", level: 2});
+		const {page, roster, state} = fixture;
+		const wizard = {name: "Wizard", source: "PHB"};
+		const warlock = {name: "Warlock", source: "PHB"};
+		state.applyFirstClassStartingProficiencies({...wizard, proficiency: ["int", "wis"]});
+		state.addClass({...warlock, level: 2, casterProgression: "pact"});
+		page._classes.push({...warlock, classFeatures: []});
+		state.recordLevelChoice({level: 2, class: warlock, classLevel: 1, choices: {hpRoll: 7}});
+		state.recordLevelChoice({level: 3, class: wizard, classLevel: 2, choices: {hpRoll: 4}});
+		state.recordLevelChoice({level: 4, class: warlock, classLevel: 2, choices: {hpRoll: 6}});
+		state.usePactSlot();
+		state.useSpellSlot(1);
+		const druid = {
+			name: "Druid",
+			source: "TGTT",
+			hd: {faces: 8},
+			classFeatures: [],
+			startingProficiencies: {armor: ["medium"]},
+			multiclassing: {proficienciesGained: {armor: ["light", "shield"]}},
+		};
+		(await open(fixture, druid)).click();
+		await tick();
+		expect(roster[0].levelHistory.map(row => [row.class.name, row.class.source, row.classLevel, row.choices.hpRoll])).toEqual([
+			["Wizard", "PHB", 1, undefined],
+			["Warlock", "PHB", 1, 7],
+			["Wizard", "PHB", 2, 4],
+			["Warlock", "PHB", 2, 6],
+			["Druid", "TGTT", 1, undefined],
+		]);
+		expect(roster[0]._firstClassStartGrants).toMatchObject({className: "Wizard", classSource: "PHB", saves: ["int", "wis"]});
+		expect(state.hasArmorProficiency("light")).toBe(true);
+		expect(state.hasArmorProficiency("medium")).toBe(false);
+		expect(state.hasArmorProficiency("shield")).toBe(true);
+		expect(state.getPactSlots()).toMatchObject({current: 1, max: 2});
+		expect(state.getSpellSlots()).toMatchObject({1: {current: 3, max: 4}, 2: {current: 2, max: 2}});
+	});
+
+	test("an explicit authored prerequisite cannot be skipped by a class without primaryAbility", async () => {
+		const fixture = setup({source: "TGTT"});
+		const {state} = fixture;
+		const cls = {name: "Dreamwalker", source: "TGTT", classFeatures: [], multiclassing: {requirements: {con: 15}}};
+		InputUiUtil.pGetUserBoolean.mockResolvedValueOnce(false);
+		const add = await open(fixture, cls);
+		add.click();
+		await tick();
+		expect(InputUiUtil.pGetUserBoolean).toHaveBeenCalledWith(expect.objectContaining({htmlDescription: expect.stringContaining("Constitution 15+")}));
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(state.getClasses()).toHaveLength(1);
+	});
+
+	test("optional feature and nested feat share one acquisition and the feat affects final HP", async () => {
+		const fixture = setup({name: "Wizard", source: "PHB"});
+		const {page, state, roster} = fixture;
+		const opt = {
+			name: "Training",
+			source: "XPHB",
+			featureType: ["FS:F"],
+			prerequisite: [{level: {level: 1, class: {name: "Fighter"}}}],
+			featProgression: [{name: "Origin Feat", category: ["O"], progression: {"*": 1}}],
+		};
+		page._optionalFeaturesData = [opt];
+		page._featsData = [{name: "Tough", source: "PHB", category: "O"}];
+		const fighter = {
+			name: "Fighter",
+			source: "XPHB",
+			hd: {faces: 10},
+			classFeatures: [],
+			optionalfeatureProgression: [{name: "Style", featureType: ["FS:F"], progression: {"1": 1}}],
+		};
+		(await open(fixture, fighter)).click();
+		await tick();
+		const training = document.querySelector(".charsheet__levelup-opt-item input");
+		expect(training.disabled).toBe(false);
+		training.click();
+		const finish = action(/^Confirm & Add/);
+		finish.click();
+		const feat = document.querySelector(".charsheet__levelup-opt-feat-progression select");
+		expect(document.activeElement).toBe(feat);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		feat.selectedIndex = 1;
+		feat.dispatchEvent(new Event("change", {bubbles: true}));
+		await tick();
+		expect(reviewText()).toContain("HP 7/14 → 28/28");
+		finish.click();
+		await tick();
+		const feature = state.getFeatures().find(row => row.name === "Training");
+		expect(opt.id).toBeUndefined();
+		expect(feature.id).toBeTruthy();
+		expect(roster[0].feats).toEqual([expect.objectContaining({name: "Tough", linkedToOptFeature: expect.objectContaining({id: feature.id})})]);
+		expect(state.getHp()).toMatchObject({current: 28, max: 28});
+	});
 });
