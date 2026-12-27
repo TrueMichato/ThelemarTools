@@ -156,6 +156,24 @@ unrelated new selection.
 
 All character information is stored in a private `_data` object. Understanding this structure is essential for working with the state.
 
+### Inspecting stored resource pools
+
+Use `state.getResourcePoolSnapshot()` for a read-only view, or
+`CharacterSheetState.projectResourcePools({resources, features, spellcasting})`
+for an already-normalized detached actor. Unlike `getResources()`, neither
+repairs grants, creates rows or projects gemstone and synthetic counters.
+Each stored row yields a detached `id`, `name`, `current`, `max`, `recharge`,
+`shortRestRecovery`, `featureId`, `linkedInnateSpellId`, `kind` and `issues`.
+
+`mirrored` means a matching feature use counter (even without a mirror flag)
+or a reciprocally linked innate spell. Count the balance once. An owner
+without uses or a pool with no feature ID can be `independent`. Never join by
+name. For `unresolved` rows, withhold the affected calculation and inspect
+`issues`: links can be missing or ambiguous, counters or recovery metadata
+can disagree, and `feat-link-unchecked` requires a separate feat check.
+The snapshot reports stored values, not grant validity or a recovery decision.
+Recheck the actor and live balance before using the existing writer.
+
 ### Resource mutations and manual rendering
 
 Overview, Features, and Combat read the same canonical resource state; their
@@ -168,6 +186,11 @@ the same balance. A feat's own pool updates its card by matching `featId`
 and name, never by name alone. Separate registry grants and triggered dice
 do not change the feat's uses. Activation pays the full cost or nothing. Deactivating is
 free, and a manual **+1** restores one point, not the cost of the last use.
+
+On opening a Fighter, class reconciliation prepares Second Wind and Action
+Surge before Overview renders. Second Wind uses belong to the feature. The
+loader keeps its explicitly linked mirror ID so favorites and custom abilities
+survive a reload, but still removes stale independent Fighter counters.
 
 After a successful counter mutation, save through the Page controller, then call
 `Page._refreshResourceDisplays()`. This shared, render-only path updates the

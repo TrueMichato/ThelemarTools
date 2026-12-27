@@ -26729,6 +26729,9 @@ class CharacterSheetPage {
 			// setClassFeatureCatalog — reconcileClassFeatures above ran before the catalog
 			// was resolved, so its backfill had only empty stubs to copy from. Idempotent.
 			this._state.reconcileSubclassFeatureEntries();
+			// Overview paints before Combat. Initialize the feature-owned counters
+			// here, not as a side effect of first reading Combat's synthetic pips.
+			if (this._state.getClassLevel("Fighter")) this._state.ensureFighterFeatureUses();
 			// Repair manually-learned combat methods whose entity markers were lost so they
 			// resurface in getCombatMethods. Catalog-gated + idempotent; runs here (the
 			// post-catalog reconcile path) because the load-time effect apply happens before

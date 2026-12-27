@@ -226,6 +226,137 @@ beforeEach(() => {
 	});
 });
 
+describe("Stored resource inspection", () => {
+	const balance = {current: 1, max: 3, recharge: "long", shortRestRecovery: 1};
+	const pool = {id: "pool", name: "Shared name", ...balance};
+
+	test("repeated live reads leave a stale grant, raw references, pending play and persistence alone", () => {
+		const state = page._state;
+		state.addClass({name: "Cleric", source: "XPHB", level: 6});
+		state.addFeature({name: "Channel Divinity", uses: {current: 1, max: 2, recharge: "short"}});
+		state._data.activeStates.push({id: "active", stateTypeId: "custom"});
+		state._data.inventory.push({id: "equipment", item: {name: "Shield"}});
+		state._data.pendingFeatureChoices.push({featureId: "waiting"});
+		state._data.levelHistory.push({level: 6, complete: false});
+		const undo = page._lastRestSnapshot = {restType: "short", json: state.toJson()};
+		const undoBefore = structuredClone(undo);
+		const before = structuredClone(state._data);
+		const detached = structuredClone(before);
+		const refs = {...state._data};
+		const random = jest.spyOn(Math, "random");
+		const uid = jest.spyOn(CryptUtil, "uid");
+		const first = state.getResourcePoolSnapshot();
+		expect(first).toEqual([expect.objectContaining({name: "Channel Divinity", current: 1, max: 2, shortRestRecovery: null})]);
+		expect(state.getResourcePoolSnapshot()).toEqual(first);
+		expect(State.projectResourcePools(detached)).toEqual(first);
+		expect(detached).toEqual(before);
+		expect(state._data).toEqual(before);
+		for (const [key, ref] of Object.entries(refs)) expect(state._data[key]).toBe(ref);
+		expect(page._lastRestSnapshot).toBe(undo);
+		expect(undo).toEqual(undoBefore);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(StorageUtil.syncSet).not.toHaveBeenCalled();
+		expect(random).not.toHaveBeenCalled();
+		expect(uid).not.toHaveBeenCalled();
+		// Positive control: this input really would change on the existing reconciling read.
+		expect(state.getResources().find(r => r.name === "Channel Divinity")).toMatchObject({current: 2, max: 3, shortRestRecovery: 1});
+	});
+
+	test("inspection of a migrated Fighter does not mint a missing Second Wind pool", () => {
+		const legacy = {
+			classes: [{name: "Fighter", source: "XPHB", level: 5}],
+			features: [{id: "wind", name: "Second Wind", className: "Fighter", classSource: "XPHB", uses: {current: 1, max: 2, recharge: "short"}}],
+		};
+		const state = new State({isDetached: true});
+		state.loadFromJson(legacy);
+		const before = structuredClone(state._data);
+		expect(state.getResourcePoolSnapshot()).toEqual([]);
+		expect(state._data).toEqual(before);
+		expect(globalThis.__csState).toBe(page._state);
+		const control = new State({isDetached: true});
+		control.loadFromJson(legacy);
+		control.getSecondWindUsesRemaining();
+		expect(control.getResourcePoolSnapshot()).toEqual([expect.objectContaining({...balance, featureId: "wind", kind: "mirrored"})]);
+	});
+
+	test("an unmarked linked use counter is one pool across a real spend and partial recovery", () => {
+		const state = page._state;
+		state.addFeature({id: "ability", name: pool.name, uses: {...balance}});
+		const [resource] = state._data.resources;
+		expect(resource.mirrorsFeatureUses).toBeUndefined();
+		state.addResource({...pool, id: "other", current: 2});
+		const before = state.getResourcePoolSnapshot();
+		expect(before).toEqual([
+			expect.objectContaining({...balance, id: resource.id, featureId: "ability", kind: "mirrored", issues: []}),
+			expect.objectContaining({id: "other", featureId: null, current: 2, kind: "independent"}),
+		]);
+		expect(state.spendResourceUse(resource.id)).toMatchObject({ok: true, resourceRemaining: 0});
+		const spent = state.getResourcePoolSnapshot();
+		expect(spent[0]).toMatchObject({kind: "mirrored", current: 0});
+		expect(state._data.features[0].uses.current).toBe(0);
+		const recoveredFeatureIds = state.recoverResources("short");
+		state.recoverFeatureUses("short", {recoveredFeatureIds});
+		expect(state.getResourcePoolSnapshot()[0]).toEqual(before[0]);
+		expect(spent[0].current).toBe(0);
+		expect(before[1].current).toBe(2);
+	});
+
+	test("an owner without uses and a deliberately featureless pool are not phantom mirrors", () => {
+		const detached = {
+			resources: [{...pool, featureId: "owner"}, {...pool, id: "standalone", mirrorsFeatureUses: true}],
+			features: [{id: "owner"}, {id: "different", name: pool.name, uses: balance}],
+		};
+		expect(State.projectResourcePools(detached)).toEqual([
+			expect.objectContaining({kind: "independent", featureId: "owner", issues: []}),
+			expect.objectContaining({kind: "independent", featureId: null, issues: []}),
+		]);
+	});
+
+	test("innate uses require a unique reciprocal link and take recharge from the spell", () => {
+		const state = page._state;
+		state.addResource({...pool, shortRestRecovery: null, linkedInnateSpellId: "spell"});
+		state.addInnateSpell({id: "spell", name: "Light", source: "PHB", uses: 1, maxUses: 3, recharge: "long", linkedResourceId: pool.id});
+		const [initial] = state.getResourcePoolSnapshot();
+		expect(initial).toMatchObject({kind: "mirrored", current: 1, linkedInnateSpellId: "spell", issues: []});
+		expect(state.useInnateSpell("spell")).toBe(true);
+		expect(state.getResourcePoolSnapshot()[0]).toMatchObject({kind: "mirrored", current: 0});
+		expect(initial.current).toBe(1);
+		const data = structuredClone(state._data);
+		data.spellcasting.innateSpells[0].recharge = "short";
+		expect(State.projectResourcePools(data)[0].issues).toEqual([{code: "innate-mismatch", field: "recharge", actual: "short"}]);
+		data.spellcasting.innateSpells[0].recharge = "long";
+		data.spellcasting.innateSpells[0].linkedResourceId = "other";
+		data.resources.push({...pool, id: "other"});
+		for (const row of State.projectResourcePools(data)) expect(row.kind).toBe("unresolved");
+		data.spellcasting.innateSpells.push({...data.spellcasting.innateSpells[0], linkedResourceId: pool.id});
+		expect(State.projectResourcePools(data)[0].issues).toEqual([{code: "ambiguous-innate-link"}]);
+	});
+
+	test("ambiguous, missing and disagreeing evidence stays unresolved without choosing a namesake", () => {
+		const resources = [
+			{...pool, featureId: "missing"}, {...pool, id: "conflict", featureId: "conflict"},
+			{...pool, id: "one", featureId: "shared"}, {...pool, id: "two", featureId: "shared"},
+			{...pool, id: "duplicate"}, {...pool, id: "duplicate"}, {...pool, id: "broken", current: 4},
+			{...pool, id: "feat", featId: "not-a-feature"},
+		];
+		const features = [{id: "conflict", name: pool.name, uses: {...balance, current: 0, shortRestRecovery: 2}}, {id: "shared", uses: balance}];
+		const rows = State.projectResourcePools({resources, features});
+		expect(rows.map(r => r.id)).toEqual(resources.map(r => r.id));
+		for (const row of rows) {
+			expect(row.kind).toBe("unresolved");
+			expect(row.issues.length).toBeGreaterThan(0);
+		}
+		expect(rows[1]).toMatchObject({
+			current: 1,
+			issues: [
+				{code: "feature-mismatch", field: "current", actual: 0},
+				{code: "feature-mismatch", field: "shortRestRecovery", actual: 2},
+			],
+		});
+		expect(rows.at(-1).issues).toEqual([{code: "feat-link-unchecked"}]);
+	});
+});
+
 describe("Resource mutations update the other rendered surfaces", () => {
 	test("a disabled Thelemar sheet with only a self-contained ability needs no class pool or Stamina", async () => {
 		page._state.setSetting("enableTgtt", false);
