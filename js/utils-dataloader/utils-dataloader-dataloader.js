@@ -201,6 +201,8 @@ class DataTypeLoaderCrafting extends DataTypeLoaderSingleSource {
 	static PAGE = UrlUtil.PG_CRAFTING;
 
 	_filename = "crafting.json";
+
+	async _pGetSiteData () { return DataUtil.craftingMaterial.loadJSON(); }
 }
 
 class DataTypeLoaderCombatMethod extends DataTypeLoaderSingleSource {

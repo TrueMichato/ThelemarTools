@@ -53,12 +53,14 @@ For incompatible changes, bump `STANDALONE_ASSET_QUERY` in `node/standalone-asse
 
 The Sheet's resource and rest controls, history and spell-material readers must use the same revision as State. Party's lazy character import also uses the spell-material reader. The file-only Item Pack Workspace uses its own map and the same revision, without pulling in site navigation, Party or installed homebrew. Keep its on-demand converter in the map, not the initial script list. Both the Sheet and workspace import Item Builder's composition and upgrade rules. Version those on both pages, including the Sheet's direct Materials script and its import-map entry.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-5`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together.
+
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-6`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 49ec65ab320f7eaebc2fec8fed8e99d69933d3f9 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 5e0b63338ec044a4faf15655df83be3c71682126 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```

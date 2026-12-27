@@ -136,7 +136,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		"charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine",
 		"charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades", "charactersheet-rest",
 		"charactersheet-features", "charactersheet-customabilities", "charactersheet-spell-materials", "charactersheet-rollhistory",
-		"charactersheet-materials",
+		"charactersheet-materials", "charactersheet-levelup", "charactersheet-quickbuild", "charactersheet-progression",
 	]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
@@ -155,8 +155,41 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
 	await checkFreshResources(page, [
 		...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
+		`${base}js/charactersheet/charactersheet-progression-review.js`,
+		`${base}js/render.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
 		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
 	]);
+	assert.equal(await page.evaluate(() => typeof window.charSheet.pCommitCharacterCandidate), "function");
+});
+
+test("warm upgrade: bundled crafting links use the new catalog, renderer and hover loader", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	release = "old";
+	await page.goto(`${base}favicon.svg`);
+	const files = ["js/render.js", "js/crafting.js", "js/render-crafting.js", "js/utils-dataloader/utils-dataloader-dataloader.js", "data/crafting.json"];
+	for (const file of files) {
+		if (!existsSync(`${root}/old/${file}`)) continue;
+		const response = await page.evaluate(async url => {
+			const res = await fetch(url);
+			await res.arrayBuffer();
+			return res.status;
+		}, `${base}${file}`);
+		assert.equal(response, 200);
+	}
+	release = "new";
+	await page.goto(`${base}crafting.html#aarakocra%20feathers_comcraf`);
+	const name = "Crafting Material Descriptions";
+	const link = page.locator(`#pagecontent a[data-vet-page="crafting.html"][data-vet-source="COMCRAF"]`).filter({hasText: name}).first();
+	await expect(link).toBeVisible();
+	assert.equal(await link.evaluate(async el => {
+		const {vetPage, vetSource, vetHash} = el.dataset;
+		const entity = await DataLoader.pCacheAndGet(vetPage, vetSource, vetHash, {isRequired: true});
+		return `${entity.__prop}:${entity.name}|${entity.source}`;
+	}), `craftingRule:${name}|COMCRAF`);
+	await link.click();
+	await expect(page.locator("#pagecontent .ve-stats__h-name")).toHaveText(name);
+	await checkFreshResources(page, files.map(file => `${base}${file}`));
 });
 
 test("warm upgrade: opening an item file loads the matching editor and lazy converter", async t => {
@@ -177,10 +210,15 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 	await page.locator("#file").setInputFiles("packages/thelemar-content/examples/road-token.json");
 	await expect(page.locator("#record")).toContainText("Road Token|DemoSample");
 	await expect(page.locator("#result")).toContainText(/unverified/i);
+	await page.locator("#inspect").click();
+	await page.locator("#book-file").setInputFiles("homebrew/TravelersGuidetoThelemar.json");
+	await page.locator("#run-inspection").click();
+	await expect(page.locator("#book-report")).toContainText("Whole-book schema: unverified");
+	await expect(page.locator("#record")).toContainText("Road Token|DemoSample");
 	await checkFreshResources(page, [
 		"css/itempack.css", "js/itempack.js", "js/itembuilder/itembuilder-identity.js",
 		"js/itembuilder/itembuilder-composition-rules.js", "js/itembuilder/itembuilder-upgrade-rules.js", "js/itempack/itempack-composition.js",
-		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
+		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-inspection.js", "js/itempack/itempack-engine.js",
 	].map(file => `${base}${file}`));
 });
 
@@ -204,13 +242,13 @@ if (process.argv.includes("--worker")) {
 		await page.reload();
 		assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
 		await page.context().setOffline(true);
-		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen", "itempack"];
+		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen", "itempack", "crafting"];
 		const assets = new Set([`${base}js/navigation.js`]);
 		let revision;
 		for (const name of pages) {
 			const html = readFileSync(`${root}/new/${name}.html`, "utf8");
 			const imports = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
-			const query = new URL(imports[name === "itempack" ? "./js/itempack.js" : "./js/partytracker/partytracker-engine.js"], base).search;
+			const query = new URL(Object.values(imports)[0], base).search;
 			assert.ok(query);
 			revision ??= query;
 			for (const url of [...Object.values(imports), ...Array.from(html.matchAll(/(?:src|href)="((?:js|css)\/[^"]+\?tracker-[^"]+)"/g), m => m[1])]) {
@@ -219,12 +257,13 @@ if (process.argv.includes("--worker")) {
 				assets.add(asset.href);
 			}
 		}
-		const differentRevision = `${base}js/navigation.js?tracker-999999`;
+		assets.add(`${base}data/crafting.json${revision}`);
+		const differentRevision = ["js/navigation.js", "data/crafting.json"].map(file => `${base}${file}?tracker-999999`);
 		const misses = await page.evaluate(async urls => {
 			const results = await Promise.allSettled(urls.map(async url => (await fetch(url, {cache: "no-store"})).ok));
 			return urls.filter((url, i) => results[i].status !== "fulfilled" || !results[i].value);
-		}, [...assets, differentRevision]);
-		assert.deepEqual(misses, [differentRevision]);
+		}, [...assets, ...differentRevision]);
+		assert.deepEqual(misses, differentRevision);
 	});
 }
 

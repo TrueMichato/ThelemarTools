@@ -25356,14 +25356,13 @@ class CharacterSheetPage {
 	getMaterialsModule () { return this._materials; }
 
 	async _pLoadCraftingData ({isMaterialsOnly = false} = {}) {
-		const path = isMaterialsOnly ? "data/generated/gendata-item-materials.json" : "data/crafting.json";
-		const url = `${Renderer.get().baseUrl}${path}`;
+		const url = isMaterialsOnly ? `${Renderer.get().baseUrl}data/generated/gendata-item-materials.json` : DataUtil.craftingMaterial.getDataUrl();
 		// Keep loadJSON's entity metadata, but let the sheet report failures without a deferred global throw.
 		const data = await DataUtil.loadRawJSON(url, {isSilent: true});
 		const shared = ["itemMaterial", "draconicResonance"];
 		for (const prop of isMaterialsOnly ? shared : [...shared, "craftingMaterial", "craftingRecipe", "craftingRule"]) {
 			const entries = data?.[prop];
-			if (!Array.isArray(entries) || !entries.length || entries.some(it => !it?.name || !it.source)) throw new Error(`Missing or invalid ${prop} in ${path}`);
+			if (!Array.isArray(entries) || !entries.length || entries.some(it => !it?.name || !it.source)) throw new Error(`Missing or invalid ${prop} in ${url}`);
 		}
 		await DataUtil.pDoMetaMerge(url, data);
 		if (!isMaterialsOnly && this._siteItemMaterials && shared.some(prop => !CollectionUtil.deepEquals(data[prop], this._siteItemMaterials[prop]))) {

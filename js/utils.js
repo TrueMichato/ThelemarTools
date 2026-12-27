@@ -4953,6 +4953,15 @@ class _DataUtilPropConfigSingleSource extends _DataUtilPropConfig {
 	static async loadUnmergedJSON () { return DataUtil.loadRawJSON(this.getDataUrl()); }
 }
 
+// Only shells with the matching renderer opt in. Node data tools use the bare catalog path.
+class _DataUtilPropConfigCrafting extends _DataUtilPropConfigSingleSource {
+	static _PAGE = UrlUtil.PG_CRAFTING;
+	static _FILENAME = "crafting.json";
+	static _query = globalThis.document?.currentScript?.dataset?.craftingQuery || "";
+
+	static getDataUrl () { return super.getDataUrl() + this._query; }
+}
+
 class _DataUtilPropConfigMultiSource extends _DataUtilPropConfig {
 	static _DIR = null;
 	static _PROP = null;
@@ -7938,25 +7947,10 @@ globalThis.DataUtil = class {
 		static _FILENAME = "itemupgrades.json";
 	};
 
-	static craftingMaterial = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static craftingRecipe = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static craftingRule = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static itemMaterial = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
+	static craftingMaterial = class extends _DataUtilPropConfigCrafting {};
+	static craftingRecipe = class extends _DataUtilPropConfigCrafting {};
+	static craftingRule = class extends _DataUtilPropConfigCrafting {};
+	static itemMaterial = class extends _DataUtilPropConfigCrafting {};
 
 	static combatmethod = class extends _DataUtilPropConfigSingleSource {
 		static _PAGE = UrlUtil.PG_COMBAT_METHODS;

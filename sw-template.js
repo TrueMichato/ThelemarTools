@@ -120,7 +120,8 @@ https://stackoverflow.com/questions/52423473
 precacheAndRoute(self.__WB_PRECACHE_MANIFEST, {
 	// Workbox stores bare paths. Never give a newer page this worker's older modules.
 	urlManipulation: ({url}) => {
-		if (url.search !== STANDALONE_ASSET_QUERY || !/\.(?:js|css)$/.test(url.pathname)) return [];
+		if (url.search !== STANDALONE_ASSET_QUERY) return [];
+		if (!/\.(?:js|css)$/.test(url.pathname) && !url.pathname.endsWith("/data/crafting.json")) return [];
 		url.search = "";
 		return [url];
 	},

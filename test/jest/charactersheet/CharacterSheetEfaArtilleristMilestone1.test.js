@@ -28,6 +28,7 @@ beforeAll(async () => {
 	};
 	globalThis.DataUtil = {
 		...(savedDataUtil || {}),
+		craftingMaterial: {getDataUrl: () => "data/crafting.json"},
 		loadRawJSON: dataUtilLoadJSON,
 		pDoMetaMerge: async () => {},
 	};
