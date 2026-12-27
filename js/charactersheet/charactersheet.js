@@ -19348,14 +19348,17 @@ class CharacterSheetPage {
 		reason = "reconcile",
 		allowPrompt = false,
 		isCurrent = null,
+		onCancel = null,
 	} = {}) {
 		let result = state?.reconcileFeatureCompanionGrants?.({reason}) || {changed: false, pending: []};
 		if (!allowPrompt || (state !== this._state && !isCurrent)) return result;
 		for (const pending of result.pending || []) {
 			if (isCurrent && !isCurrent()) return result;
 			// eslint-disable-next-line no-await-in-loop
-			if (isCurrent) await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid, {state, isCurrent});
-			else await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
+			if (isCurrent) {
+				const outcome = await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid, {state, isCurrent});
+				if (!outcome) onCancel?.();
+			} else await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
 			if (isCurrent && !isCurrent()) return result;
 		}
 		result = state.reconcileFeatureCompanionGrants?.({reason: `${reason}:afterPrompt`}) || result;
@@ -19537,7 +19540,7 @@ class CharacterSheetPage {
 	 * same lifecycle points (Builder finalize / LevelUp / QuickBuild).
 	 * @returns {Promise<boolean>} True if at least one choice was resolved.
 	 */
-	async processPendingFeatureChoices ({state = this._state, isCurrent = () => true} = {}) {
+	async processPendingFeatureChoices ({state = this._state, isCurrent = () => true, onCancel = null} = {}) {
 		if (!isCurrent() || !state?.hasPendingFeatureChoices?.()) return false;
 		const staged = state !== this._state;
 		// Single-owner processing: the Features-tab render auto-prompts pending choices
@@ -19562,7 +19565,7 @@ class CharacterSheetPage {
 				const live = state.getPendingFeatureChoices().find(c => c.id === id);
 				if (!live) continue;
 				// eslint-disable-next-line no-await-in-loop
-				const selection = staged ? await this._pPickFeatureChoice(live, state) : await this._pPickFeatureChoice(live);
+				const selection = staged ? await this._pPickFeatureChoice(live, state, onCancel) : await this._pPickFeatureChoice(live);
 				if (!isCurrent()) return false;
 				if (selection == null) continue; // player deferred — leave it queued
 				if (state.fulfillFeatureChoice(live.id, selection, allSpells)) {
@@ -19601,7 +19604,7 @@ class CharacterSheetPage {
 	 * @param {{id: string, featureName?: string, kind: "skill"|"tool"|"cantrip"|"subfeature", options: Array}} choice
 	 * @returns {Promise<string|Array<string>|{name: string, source: string}|null>}
 	 */
-	async _pPickFeatureChoice (choice, state = this._state) {
+	async _pPickFeatureChoice (choice, state = this._state, onCancel = null) {
 		if (!choice || !Array.isArray(choice.options) || !choice.options.length) return null;
 		const count = Number(choice.count) || 1;
 		const isSkill = choice.kind === "skill";
@@ -19649,7 +19652,11 @@ class CharacterSheetPage {
 			isMinHeight0: true,
 			...(isOverlayUp ? {zIndex: 10001} : {}),
 			cbClose: () => {
-				if (resolveOuter && !isResolved) { isResolved = true; resolveOuter(null); }
+				if (resolveOuter && !isResolved) {
+					isResolved = true;
+					onCancel?.();
+					resolveOuter(null);
+				}
 			},
 		});
 
