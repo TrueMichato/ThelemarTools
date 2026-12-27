@@ -9,6 +9,7 @@ const clone = value => value == null ? value : JSON.parse(JSON.stringify(value))
 let Page;
 let Features;
 let Combat;
+let CustomAbilities;
 let page;
 let roots;
 let roster;
@@ -169,6 +170,7 @@ beforeAll(async () => {
 	({CharacterSheetPage: Page} = await import("../../../js/charactersheet/charactersheet.js"));
 	({CharacterSheetFeatures: Features} = await import("../../../js/charactersheet/charactersheet-features.js"));
 	({CharacterSheetCombat: Combat} = await import("../../../js/charactersheet/charactersheet-combat.js"));
+	({CharacterSheetCustomAbilities: CustomAbilities} = await import("../../../js/charactersheet/charactersheet-customabilities.js"));
 	restoreGlobals = () => Object.assign(globalThis, originals);
 });
 
@@ -185,6 +187,7 @@ beforeEach(() => {
 	].map(id => [id, new Element()]));
 	globalThis.document = {
 		getElementById: id => roots[id] || null,
+		createElement: tag => new Element(tag),
 		querySelector: selector => Object.values(roots).map(root => root.querySelector(selector)).find(Boolean) || null,
 		querySelectorAll: selector => Object.values(roots).flatMap(root => root.querySelectorAll(selector)),
 	};
@@ -203,10 +206,11 @@ beforeEach(() => {
 	page._updateCharacterDropdown = jest.fn();
 	page._setCharacterUrl = jest.fn();
 	page._getFeatureHoverLink = feature => feature.name;
+	page.getHoverLink = (_prop, name) => name;
 	page._getActionHoverAttrs = () => "";
 	page._renderReachChip = jest.fn();
 	page._renderSizeChip = jest.fn();
-	page._features = Object.assign(Object.create(Features.prototype), {_page: page, _state: page._state});
+	page._features = Object.assign(Object.create(Features.prototype), {_page: page, _state: page._state, _expandedFeatures: new Set()});
 	page._combat = Object.assign(Object.create(Combat.prototype), {
 		_page: page,
 		_state: page._state,
@@ -223,6 +227,206 @@ beforeEach(() => {
 });
 
 describe("Resource mutations update the other rendered surfaces", () => {
+	test("a disabled Thelemar sheet with only a self-contained ability needs no class pool or Stamina", async () => {
+		page._state.setSetting("enableTgtt", false);
+		const id = page._state.addCustomAbility({name: "Beacon", mode: "limited", uses: {max: 1, recharge: "long"}});
+		render();
+		expect(resourceRow("charsheet-resources", "stamina")).toBeNull();
+		expect(resourceRow("charsheet-resources-list", "stamina")).toBeNull();
+		await click(resourceRow("charsheet-resources-list", id, "ability-id").querySelector(".charsheet__ability-use-btn"));
+		expect(current("charsheet-resources", id, "ability-id")).toBe(0);
+		expect(savedState().getCustomAbilityUsesDisplay(id).current).toBe(0);
+	});
+
+	test("a triggered die favourite is not a manual spend and a stale trigger cannot roll or charge", async () => {
+		const state = page._state;
+		state.addFeat({name: "Cruel", source: "TalDoreiCampaignSettingReborn"});
+		const pool = state.getResources().find(it => it.name === "Cruelty Dice");
+		const before = pool.current;
+		expect(page._buildFavouriteActionButton({type: "resource"}, pool)).toBeNull();
+		page.rollDice = jest.fn(() => 4);
+		const prompt = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockImplementationOnce(async () => {
+			page._characterLoadGeneration = 1;
+			return true;
+		}).mockResolvedValue(true);
+		const request = {trigger: "damage", context: {damageSource: "weapon"}};
+		await expect(page._pRollTriggeredFeatDie(request)).resolves.toBeNull();
+		expect(prompt).toHaveBeenCalledTimes(1);
+		expect(pool.current).toBe(before);
+		expect(page.rollDice).not.toHaveBeenCalled();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		await Promise.all([page._pRollTriggeredFeatDie(request), page._pRollTriggeredFeatDie(request)]);
+		expect(page.rollDice).toHaveBeenCalledTimes(1);
+		expect(current("charsheet-resources", pool.id)).toBe(before - 1);
+		expect(savedState().getResources().find(it => it.id === pool.id).current).toBe(before - 1);
+	});
+
+	test("a Combat cost choice cannot spend a reloaded actor's Stamina", async () => {
+		const method = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8")).combatMethod.find(it => it.name === "Reactive Ward");
+		page._state.addFeature({...method, _entityType: "combatMethod"});
+		page._state.setStaminaMax(6);
+		page._state.setStaminaCurrent(3);
+		const prompt = jest.spyOn(InputUiUtil, "pGetUserNumber").mockImplementation(async () => {
+			page._characterLoadGeneration = 1;
+			return 2;
+		});
+		const result = await page._combat._pUseCombatMethod(method);
+		expect(prompt).toHaveBeenCalledTimes(1);
+		expect(page._state.getStaminaCurrent()).toBe(3);
+		expect(result.ok).toBe(false);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("a reaction's damage choice cannot spend a reloaded character's use or Reaction", async () => {
+		const state = page._state;
+		state.addFeature({
+			name: "Wrath of the Storm",
+			source: "PHB",
+			description: "As a reaction, the creature takes 2d8 lightning or thunder damage (your choice) on a failed saving throw.",
+			uses: {max: 1, recharge: "long"},
+		});
+		state.startCombat();
+		const pool = state.getResource("Wrath of the Storm");
+		const pick = jest.spyOn(InputUiUtil, "pGetUserEnum").mockImplementation(async ({values}) => {
+			page._characterLoadGeneration = 2;
+			return values[0];
+		});
+		render();
+		await click(roots["charsheet-combat-actions"].querySelector(".charsheet__combat-action-use"));
+		expect(pick).toHaveBeenCalledTimes(1);
+		expect(pool.current).toBe(1);
+		expect(state.getFeatureUses("Wrath of the Storm")).toBe(1);
+		expect(state.isActionTypeAvailable("reaction")).toBe(true);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("arming Destructive Wrath does not pay Channel Divinity until the first eligible damage", async () => {
+		const state = page._state;
+		state.addClass({name: "Cleric", source: "PHB", level: 2, subclass: {name: "Tempest Domain", shortName: "Tempest", source: "PHB"}});
+		state.addFeature({name: "Channel Divinity", source: "PHB", className: "Cleric", level: 2});
+		state.addFeature({name: "Channel Divinity: Destructive Wrath", source: "PHB", className: "Cleric", description: "When you roll lightning or thunder damage, you can use your Channel Divinity to deal maximum damage, instead of rolling."});
+		const pool = state.getResource("Channel Divinity");
+		const feature = state.getFeature("Channel Divinity: Destructive Wrath");
+		state.startCombat();
+		await page._combat._useCombatAction(feature);
+		await page._pWithCharacterStorageLock(async () => {});
+		expect(state.getPendingDamageMaximization()?.sourceFeatureId).toBe(feature.id);
+		expect(state.isActionTypeAvailable("action")).toBe(true);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(state.consumePendingDamageMaximization("fire")).toBe(false);
+		expect(pool.current).toBe(1);
+		expect(state.consumePendingDamageMaximization("lightning")).toBe(true);
+		expect(state.consumePendingDamageMaximization("lightning")).toBe(false);
+		expect(pool.current).toBe(0);
+	});
+
+	test("a feature and its favourite use their mirrored ID, never a namesake, and refresh every control without clearing a pending attack", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "XPHB", level: 5});
+		const other = state.addResource({name: "Shared Flash", sourceDecisionKey: "other", max: 5});
+		state.addFeature({name: "Shared Flash", source: "TST", featureType: "Class", className: "Fighter", sourceDecisionKey: "test", uses: {max: 1, recharge: "short"}, description: "As an action, send a flash."});
+		const feature = state.getFeature("Shared Flash");
+		const pool = state.getResources().find(it => it.featureId === feature.id);
+		const rider = page._combat._pendingSpellRider = {attackId: "armed"};
+		roots["charsheet-class-features"] = new Element();
+		page._renderCharacter = jest.fn();
+		const featureButton = () => roots["charsheet-class-features"].querySelector(".charsheet__feature-use");
+		const combatButton = () => roots["charsheet-combat-actions"].querySelector(".charsheet__combat-action-use");
+		render();
+		page._features._renderClassFeatures();
+		expect(featureButton().disabled).toBe(false);
+		await click(page._buildFavouriteActionButton({type: "feature"}, feature));
+		expect([other.current, pool.current, feature.uses.current]).toEqual([5, 0, 0]);
+		expect(current("charsheet-resources", pool.id)).toBe(0);
+		expect(current("charsheet-combat-resources", pool.id)).toBe(0);
+		expect(combatButton().disabled).toBe(true);
+		expect(featureButton().disabled).toBe(true);
+		await click(resourceRow("charsheet-combat-resources", pool.id).querySelector(".charsheet__resource-pip"));
+		expect(featureButton().disabled).toBe(false);
+		expect(combatButton().disabled).toBe(false);
+		await click(combatButton());
+		expect([other.current, pool.current, feature.uses.current]).toEqual([5, 0, 0]);
+		expect(savedState().getFeature("Shared Flash").uses.current).toBe(0);
+		expect(page._combat._pendingSpellRider).toBe(rider);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(3);
+	});
+
+	test("Inspiring Leader and its featId counter share exhaustion, correction and saved uses; Apply to Self stays on its owner", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "PHB", level: 5});
+		state.addFeat({name: "Inspiring Leader", source: "PHB", description: "Inspire your allies."});
+		const [feat] = state.getFeats();
+		const pool = state.getResources().find(it => it.featId === feat.id);
+		const other = state.addResource({name: feat.name, max: 4, sourceDecisionKey: "other"});
+		state._data.resources.reverse();
+		roots["charsheet-feats"] = new Element();
+		const button = () => roots["charsheet-feats"].querySelector(".charsheet__feat-activate");
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		render();
+		page._features._renderFeats();
+		await click(button());
+		expect([other.current, pool.current, feat.uses.current]).toEqual([4, 0, 0]);
+		expect(button().disabled).toBe(true);
+		expect(current("charsheet-combat-resources", pool.id)).toBe(0);
+		const apply = toast.mock.calls.find(([{content}]) => content instanceof Element)[0].content.querySelector(".btn-apply-to-self");
+		await click(resourceRow("charsheet-resources-list", pool.id).querySelector(".charsheet__resource-restore-btn"));
+		expect(button().disabled).toBe(false);
+		expect(savedState().getFeats()[0].uses.current).toBe(1);
+		await click(resourceRow("charsheet-resources", pool.id).querySelector(".charsheet__resource-use-btn"));
+		expect(button().disabled).toBe(true);
+		expect(savedState().getFeats()[0].uses.current).toBe(0);
+		page._characterLoadGeneration = 1;
+		await click(apply);
+		expect(state.getTempHp()).toBe(0);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(3);
+	});
+
+	test("custom linked cost 2 updates the real card, favourite, Combat and exact owner; 1 left cannot pay", async () => {
+		const state = page._state;
+		const other = state.addResource({name: "Fuel", max: 5, sourceDecisionKey: "other"});
+		const pool = state.addResource({name: "Fuel", max: 3, sourceDecisionKey: "mine"});
+		const id = state.addCustomAbility({name: "Flare", mode: "limited", resourceSource: {type: "linked", resourceId: pool.id, cost: 2}});
+		const ability = state.getCustomAbility(id);
+		let card;
+		page._customAbilities = Object.assign(Object.create(CustomAbilities.prototype), {
+			_sheet: page,
+			render () { card = this._buildAbilityCard(ability, {icon: "!", color: "black"}); },
+		});
+		page._customAbilities.render();
+		render();
+		const favorite = () => page._buildFavouriteActionButton({type: "customAbility"}, ability);
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		await click(card.querySelector(".custom-abilities__use-btn"));
+		expect([other.current, pool.current]).toEqual([5, 1]);
+		expect(card.querySelector(".custom-abilities__use-btn").disabled).toBe(true);
+		expect(favorite().disabled).toBe(true);
+		expect(resourceRow("charsheet-combat-actions", id, "ability-id").querySelector(".charsheet__combat-action-use").disabled).toBe(true);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({content: expect.stringMatching(/Flare.*Fuel 3 → 1.*Saved/)}));
+		await click(resourceRow("charsheet-resources", pool.id).querySelector(".charsheet__resource-restore-btn"));
+		await click(favorite());
+		expect(savedState().getCustomAbilityUsesDisplay(id).current).toBe(0);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(3);
+	});
+
+	test("a resource favourite spends its ID once, reports failed persistence, and saving again does not charge twice", async () => {
+		const state = page._state;
+		const other = state.addResource({name: "Dice", max: 4, sourceDecisionKey: "other"});
+		const pool = state.addResource({name: "Dice", max: 2, sourceDecisionKey: "mine"});
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		page._reportCharacterStorageError = jest.fn();
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("offline"));
+		render();
+		await click(page._buildFavouriteActionButton({type: "resource"}, pool));
+		expect([other.current, pool.current]).toEqual([4, 1]);
+		expect(roster).toHaveLength(0);
+		expect(page._readActiveCharacterMirror(page._currentCharacterId).resources.find(it => it.id === pool.id).current).toBe(1);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/Dice 2 → 1.*not saved/i)}));
+		await page._saveCurrentCharacter();
+		expect(savedState().getResources().find(it => it.id === pool.id).current).toBe(1);
+		expect(page._readActiveCharacterMirror(page._currentCharacterId)).toBeFalsy();
+	});
+
 	test.each([
 		["cancel", 1], ["cancel", 2], ["reload", 1], ["reload", 2],
 		["pool swap", 1], ["balance", 2], ["cost", 2], ["concentration", 2], ["grant removed", 2],

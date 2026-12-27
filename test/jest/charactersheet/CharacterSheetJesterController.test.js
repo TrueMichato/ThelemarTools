@@ -46,6 +46,9 @@ function makePage () {
 	page._spells = {render: jest.fn()};
 	page._saveCurrentCharacter = jest.fn(async () => {});
 	page._renderResources = jest.fn();
+	page._renderFavouritesOverview = jest.fn();
+	page._renderOverviewActions = jest.fn();
+	page._updateAllCalculations = jest.fn();
 	page._renderActiveStates = jest.fn();
 	page._renderCompanions = jest.fn();
 	page._renderCharacter = jest.fn();
@@ -137,7 +140,7 @@ describe("Bardic Inspiration payment", () => {
 		expect(toasts.at(-1)).toMatchObject({type: "warning", content: expect.stringMatching(/Bardic Inspiration 3 → 2.*not saved.*retry saving/i)});
 		await page._pUseResource(pool.id);
 		expect(state.getResource("Bardic Inspiration").current).toBe(1);
-		expect(toasts.at(-1).content).toMatch(/Bardic Inspiration 2 → 1.*Saved/);
+		expect(toasts.at(-1)).toEqual({type: "success", content: "Bardic Inspiration 2 → 1 · Saved"});
 	});
 
 	it.each(["cancel", "changed rider", "reloaded actor"])("rechecks the rider after the DC prompt: %s", async change => {
@@ -167,6 +170,7 @@ describe("College of Jesters controller activation", () => {
 		const {page, state} = makePage();
 		const feature = addAct(state, "Pantomime");
 		const row = state.getActivatableFeatures().find(it => it.feature.id === feature.id);
+		const pool = state.addResource({name: "Bardic Inspiration", max: 3});
 		const present = jest.spyOn(page, "_pPresentTargetResolution");
 
 		await page._activateFeatureState(feature, row.stateTypeId, row.activationInfo.stateType, row.resource, 0, row.activationInfo);
@@ -176,6 +180,7 @@ describe("College of Jesters controller activation", () => {
 			summary: expect.stringMatching(/charmed/i),
 		}), {dc: expect.any(Number)});
 		expect(state.getActiveStates().some(it => it.sourceFeatureId === feature.id)).toBe(false);
+		expect(pool.current).toBe(3);
 	});
 
 	it("activates Jester's Agility with its duration and AC effect", async () => {
