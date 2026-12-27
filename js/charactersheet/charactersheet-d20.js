@@ -19,6 +19,7 @@ export function getD20Sources (state, type, {
 		? state.hasAdvantageFromStatesForAttack(attack, type)
 		: state.hasAdvantageFromStates?.(type);
 	return {
+		preventAdvantage: !!(aggregate?.removeAdvantage || extra?.removeAdvantage),
 		stateAdvantage: !aggregate?.removeAdvantage && !extra?.removeAdvantage
 			&& !!(advantage || event?.shiftKey || aggregate?.advantage || extra?.advantage || activeAdvantage),
 		stateDisadvantage: !aggregate?.removeDisadvantage && !extra?.removeDisadvantage
