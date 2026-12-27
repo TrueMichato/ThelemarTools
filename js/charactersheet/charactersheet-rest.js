@@ -13,6 +13,7 @@ const {e_, ee} = /** @type {*} */ (globalThis);
 
 class CharacterSheetRest {
 	static _UNDO_REST_BTN_ID = "charsheet-btn-undo-rest";
+	static _nextControlId = 0;
 	static _EFA_ARMOR_MODEL_NAMES = ["Dreadnaught", "Guardian", "Infiltrator"];
 	static _EFA_ARMOR_MODEL_PREVIEWS = {
 		Dreadnaught: "Force Demolisher (melee, Reach); Giant Stature",
@@ -69,38 +70,50 @@ class CharacterSheetRest {
 		return {dialog, modalInner: modal.eleModalInner, btnCancel, close, isCurrent};
 	}
 
+	// Some legacy option readers reconcile equipment or companion summaries. Isolate
+	// their character data without cloning the site catalogs or migrating a save.
+	_getRestInspection () {
+		return Object.assign(Object.create(this._state), {
+			_data: MiscUtil.copyFast(this._state._data),
+			_isDetached: true,
+			_suppressAutomaticEquipment: true,
+		});
+	}
+
 	async _showShortRestDialog () {
-		const currentHp = this._state.getHp().current;
-		const maxHp = this._state.getHp().max;
-		const hitDice = this._state.getHitDice();
-		const availableHitDice = hitDice.filter(hd => hd.current > 0);
-		const companionHitDieTargets = (this._state.getCompanions?.() || []).filter(companion =>
+		const read = this._getRestInspection();
+		const {current: currentHp, max: maxHp} = read.getHp();
+		const hitDice = read.getHitDice();
+		const availableHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "short").some(row => row.status === "choice");
+		const companionHitDieTargets = (read.getCompanions?.() || []).filter(companion =>
 			companion.featureGrant?.uid
 			&& companion.hitDice?.current > 0
 			&& companion.hp?.current > 0
 			&& companion.hp.current < companion.hp.max,
 		);
-		const conditions = this._state.getConditionNames?.() || [];
-		const isConcentrating = this._state.isConcentrating?.();
-		const concentration = this._state.getConcentration?.();
-		const calcEarly = this._state.getFeatureCalculations?.() || {};
-		const canReduceExhaustion = calcEarly.hasTireless && (this._state.getExhaustion?.() || 0) > 0;
+		const conditions = read.getConditionNames?.() || [];
+		const isConcentrating = read.isConcentrating?.();
+		const concentration = read.getConcentration?.();
+		const calc = read.getFeatureCalculations();
+		const canReduceExhaustion = calc.hasTireless && (read.getExhaustion?.() || 0) > 0;
+		const recovery = this._state.getRestRecovery("short");
 
 		// Memorize Spell (2024 Wizard) is usable on a Short Rest even at full HP, so
 		// it must keep the dialog from short-circuiting when there's a swap available.
-		const memorizeCandidates = calcEarly.hasMemorizeSpell
-			? CharacterSheetRest.getMemorizeSpellCandidates(this._state)
+		const memorizeCandidates = calc.hasMemorizeSpell
+			? CharacterSheetRest.getMemorizeSpellCandidates(read)
 			: null;
 		const canMemorizeSpell = !!(memorizeCandidates && memorizeCandidates.prepared.length && memorizeCandidates.spellbook.length);
-		const canRetuneEfaArmorModel = !!this._state.getEfaArmorerModel?.();
-		const activeEfaCannons = this._state.listEfaEldritchCannons?.() || [];
+		const canRetuneEfaArmorModel = !!read.getEfaArmorerModel?.();
+		const activeEfaCannons = read.listEfaEldritchCannons?.() || [];
 
 		if (currentHp >= maxHp
-			&& !availableHitDice.length
+			&& !availableHitDice
 			&& !companionHitDieTargets.length
 			&& !conditions.length
 			&& !isConcentrating
-			&& !(calcEarly.relentlessRageDc > 10)
+			&& !(calc.relentlessRageDc > 10)
+			&& !recovery.rows.some(row => row.status === "fixed" || row.status === "roll")
 			&& !canReduceExhaustion
 			&& !canMemorizeSpell
 			&& !canRetuneEfaArmorModel
@@ -170,7 +183,7 @@ class CharacterSheetRest {
 				cbConc.onChange(() => { shouldBreakConcentration = cbConc.checked; });
 				ee`<label class="charsheet__rest-option">
 					${cbConc}
-					<span>🔮 Break Concentration (${this._state.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
+					<span>🔮 Break Concentration (${read.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
 				</label>`.appendTo(condContainer);
 			}
 
@@ -194,7 +207,7 @@ class CharacterSheetRest {
 				let remaining = companion.hitDice.current;
 				let projectedHp = companion.hp.current;
 				const dieSides = Number(String(companion.hitDice.die || "d8").replace(/^d/i, "")) || 8;
-				const constitutionModifier = this._state.getCompanionAbilityMod(companion.id, "con");
+				const constitutionModifier = read.getCompanionAbilityMod(companion.id, "con");
 				const eleRemaining = e_({tag: "span", txt: `${remaining}`});
 				const eleProjectedHp = e_({tag: "span", txt: `${projectedHp}/${companion.hp.max} HP`});
 				const btn = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", txt: `🎲 Roll ${companion.hitDice.die || "d8"}`});
@@ -291,7 +304,7 @@ class CharacterSheetRest {
 		// Applied here rather than in `useHitDie()`, which this modal deliberately never calls
 		// (see the confirm handler). Wiring it there would leave the only path a player
 		// actually uses untouched.
-		const restBonuses = this._state.getShortRestHealingBonuses?.() || [];
+		const restBonuses = read.getShortRestHealingBonuses?.() || [];
 		const suppressedBonuses = new Set();
 		let eleBonusRows = [];
 
@@ -312,7 +325,6 @@ class CharacterSheetRest {
 		};
 
 		// --- Spell Slot Recovery Features (Arcane Recovery / Natural Recovery) ---
-		const calc = this._state.getFeatureCalculations();
 		let hasSlotRecovery = calc.hasArcaneRecovery || calc.hasNaturalRecovery;
 		let slotRecoverySelections = {}; // {level: amount}
 		let slotRecoveryMaxLevels = 0;
@@ -406,9 +418,9 @@ class CharacterSheetRest {
 		// --- Sorcerous Restoration display ---
 		const hasSorcRestore = calc.hasSorcerousRestoration;
 		if (hasSorcRestore) {
-			const sp = this._state.getSorceryPoints();
+			const sp = recovery.rows.find(row => row.kind === "resource" && row.name === "Sorcery Points" && row.status !== "unresolved");
 			const restoreAmt = calc.sorcerousRestorationAmount || 0;
-			const willRecover = Math.min(restoreAmt, sp.max - sp.current);
+			const willRecover = sp ? Math.min(restoreAmt, sp.max - sp.current) : 0;
 			if (willRecover > 0) {
 				const sorcSection = ee`<div class="charsheet__rest-section">
 					<div class="charsheet__rest-section-title">⚡ Sorcerous Restoration</div>
@@ -421,7 +433,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Hunter's Prey swap control ---
-		const huntersPreySwap = this._buildHuntersPreySwapSection();
+		const huntersPreySwap = this._buildHuntersPreySwapSection(read);
 		if (huntersPreySwap) {
 			const hpTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (hpTarget?.parentNode) hpTarget.parentNode.insertBefore(huntersPreySwap.section, hpTarget);
@@ -436,7 +448,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Tireless exhaustion reduction (TGTT Ranger) ---
-		const tirelessExhaustion = this._buildTirelessExhaustionSection();
+		const tirelessExhaustion = this._buildTirelessExhaustionSection(calc);
 		if (tirelessExhaustion) {
 			const teTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (teTarget?.parentNode) teTarget.parentNode.insertBefore(tirelessExhaustion.section, teTarget);
@@ -444,7 +456,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Memorize Spell swap control (2024 Wizard) ---
-		const memorizeSpell = this._buildMemorizeSpellSection();
+		const memorizeSpell = this._buildMemorizeSpellSection(memorizeCandidates);
 		if (memorizeSpell) {
 			const msTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (msTarget?.parentNode) msTarget.parentNode.insertBefore(memorizeSpell.section, msTarget);
@@ -518,11 +530,7 @@ class CharacterSheetRest {
 				this._restoreResources("short");
 				this._state.restoreSignatureSpells?.();
 
-				// Restore Warlock pact slots on short rest
-				const pactSlots = this._state.getPactSlots();
-				if (pactSlots && pactSlots.max > 0) {
-					this._state.setPactSlotsCurrent(pactSlots.max);
-				}
+				this._state.recoverRestSlots("short");
 
 				// Remove selected conditions
 				conditionsToRemove.forEach(condition => {
@@ -727,11 +735,12 @@ class CharacterSheetRest {
 	 * Returns null when the feature is absent or there is nothing to swap.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildMemorizeSpellSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
-		if (!calc.hasMemorizeSpell) return null;
-
-		const {prepared, spellbook} = CharacterSheetRest.getMemorizeSpellCandidates(this._state);
+	_buildMemorizeSpellSection (candidates) {
+		if (candidates === undefined && this._state.getFeatureCalculations().hasMemorizeSpell) {
+			candidates = CharacterSheetRest.getMemorizeSpellCandidates(this._state);
+		}
+		if (!candidates) return null;
+		const {prepared, spellbook} = candidates;
 		if (!prepared.length || !spellbook.length) return null;
 
 		const selOut = e_({tag: "select", clazz: "form-control input-sm charsheet__memorize-spell-out"});
@@ -791,7 +800,7 @@ class CharacterSheetRest {
 		const hasSupplies = suppliesRows.length > 0;
 		const existingCount = this._state.getEfaExperimentalElixirRows?.().length || 0;
 		const classLevel = this._state._getEfaAlchemistClassEntry?.()?.level || 0;
-		const radioName = `efa-elixir-rest-${CryptUtil.uid()}`;
+		const radioName = `efa-elixir-rest-${++CharacterSheetRest._nextControlId}`;
 		const section = e_({outer: `<section class="charsheet__rest-section charsheet__efa-elixir-rest" aria-labelledby="${radioName}-title">
 			<div class="charsheet__rest-section-title" id="${radioName}-title">Experimental Elixir</div>
 			<p class="mb-2">Finishing this rest expires ${existingCount} supported vial${existingCount === 1 ? "" : "s"} from the prior batch and replaces them with this choice.</p>
@@ -967,22 +976,23 @@ class CharacterSheetRest {
 	}
 
 	async _showLongRestDialog ({focusAdventurersAtlas = false, focusSimulacrum = null} = {}) {
-		const currentHp = this._state.getHp().current;
-		const maxHp = this._state.getHp().max;
-		const hitDice = this._state.getHitDice();
+		const read = this._getRestInspection();
+		const {current: currentHp, max: maxHp} = read.getHp();
+		const hitDice = read.getHitDice();
 		const totalMaxHd = hitDice.reduce((sum, hd) => sum + hd.max, 0);
 		const totalCurrentHd = hitDice.reduce((sum, hd) => sum + hd.current, 0);
-		const currentExhaustion = this._state.getExhaustion();
-		const newHdTotal = Math.min(totalMaxHd, totalCurrentHd + Math.max(1, Math.floor(totalMaxHd / 2)));
-		const conditions = this._state.getConditionNames?.() || [];
-		const isConcentrating = this._state.isConcentrating?.();
-		const concentration = this._state.getConcentration?.();
+		const currentExhaustion = read.getExhaustion();
+		const recoveredHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "long");
+		const newHdTotal = recoveredHitDice.reduce((sum, row) => sum + row.next, 0);
+		const conditions = read.getConditionNames?.() || [];
+		const isConcentrating = read.isConcentrating?.();
+		const concentration = read.getConcentration?.();
+		const calc = read.getFeatureCalculations();
 
 		// Items whose recharge period is satisfied by a long rest — surfaced so the
 		// player knows what will refresh (dice-based ones are rolled on apply).
-		const rechargingItems = (this._state.getItems() || [])
-			.filter(it => CharacterSheetState.itemRechargesOnRest(it, "long") && (it.chargesCurrent ?? it.charges) < it.charges)
-			.map(it => ({name: it.name, formula: CharacterSheetState.getItemRechargeFormula(it)}));
+		const rechargingItems = this._state.getRestRecovery("long").rows
+			.filter(row => row.kind === "item" && ["fixed", "roll"].includes(row.status));
 
 		const opened = await this._pOpenRestDialog("🌙 Long Rest");
 		if (!opened.isCurrent()) return;
@@ -1105,7 +1115,7 @@ class CharacterSheetRest {
 			if (isConcentrating) {
 				ee`<label class="charsheet__rest-option">
 					${cbBreakConcentration}
-					<span>🔮 Break Concentration (${this._state.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
+					<span>🔮 Break Concentration (${read.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
 				</label>`.appendTo(condContainer);
 			}
 
@@ -1126,14 +1136,14 @@ class CharacterSheetRest {
 		}
 
 		// --- Hunter's Prey swap control ---
-		const huntersPreySwap = this._buildHuntersPreySwapSection();
+		const huntersPreySwap = this._buildHuntersPreySwapSection(read);
 		if (huntersPreySwap) {
 			const hpTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (hpTarget?.parentNode) hpTarget.parentNode.insertBefore(huntersPreySwap.section, hpTarget);
 			else modalInner.append(huntersPreySwap.section);
 		}
 
-		const arcaneFirearmChoice = this._buildEfaArcaneFirearmLongRestSection();
+		const arcaneFirearmChoice = this._buildEfaArcaneFirearmLongRestSection(read);
 		if (arcaneFirearmChoice) {
 			const afTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (afTarget?.parentNode) afTarget.parentNode.insertBefore(arcaneFirearmChoice.section, afTarget);
@@ -1141,7 +1151,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Primal Focus mode selector (TGTT Ranger) ---
-		const primalFocusSelect = this._buildPrimalFocusModeSection();
+		const primalFocusSelect = this._buildPrimalFocusModeSection(read);
 		if (primalFocusSelect) {
 			const pfTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (pfTarget?.parentNode) pfTarget.parentNode.insertBefore(primalFocusSelect.section, pfTarget);
@@ -1163,7 +1173,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Forked Tongue language swap (Illrigger) ---
-		const forkedTongueSwap = this._buildForkedTongueLanguageSwapSection();
+		const forkedTongueSwap = this._buildForkedTongueLanguageSwapSection(read, calc);
 		if (forkedTongueSwap) {
 			const ftTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (ftTarget?.parentNode) ftTarget.parentNode.insertBefore(forkedTongueSwap.section, ftTarget);
@@ -1171,7 +1181,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Terrorizing Force damage-type re-choice (Illrigger L11) ---
-		const terrorizingForceChoice = this._buildTerrorizingForceDamageTypeSection();
+		const terrorizingForceChoice = this._buildTerrorizingForceDamageTypeSection(calc);
 		if (terrorizingForceChoice) {
 			const tfTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (tfTarget?.parentNode) tfTarget.parentNode.insertBefore(terrorizingForceChoice.section, tfTarget);
@@ -1186,16 +1196,16 @@ class CharacterSheetRest {
 		if (adventurersAtlas) modalInner.append(adventurersAtlas.section);
 		const replicateMagicItemProduction = this._buildEfaReplicateMagicItemProductionSection();
 		if (replicateMagicItemProduction) modalInner.append(replicateMagicItemProduction.section);
-		const spellStoringItemChoice = this._buildEfaSpellStoringItemSection();
+		const spellStoringItemChoice = this._buildEfaSpellStoringItemSection(read);
 		if (spellStoringItemChoice) modalInner.append(spellStoringItemChoice.section);
-		const steelDefenderReplacement = this._buildEfaSteelDefenderReplacementSection();
+		const steelDefenderReplacement = this._buildEfaSteelDefenderReplacementSection(read);
 		if (steelDefenderReplacement) modalInner.append(steelDefenderReplacement.section);
 		let syncValidity = () => {};
 		const experimentalElixir = this._createEfaExperimentalElixirLongRestSection({
 			onChange: () => syncValidity(),
 		});
 		if (experimentalElixir) modalInner.append(experimentalElixir.element);
-		const simulacrumRepairs = this._buildSimulacrumLongRestRepairSection({onChange: () => syncValidity()});
+		const simulacrumRepairs = this._buildSimulacrumLongRestRepairSection({read, onChange: () => syncValidity()});
 		if (simulacrumRepairs) modalInner.append(simulacrumRepairs.section);
 
 		const btnConfirm = e_({tag: "button", clazz: "ve-btn ve-btn-primary", txt: "🌙 Finish Long Rest"});
@@ -1255,25 +1265,9 @@ class CharacterSheetRest {
 				// Full HP recovery
 				this._state.setHp(maxHp, maxHp, cbResetTempHp.checked ? 0 : this._state.getHp().temp);
 
-				// Recover half hit dice (minimum 1)
-				this._state.setHitDice(hitDice.map(hd => {
-					const recovery = Math.max(1, Math.floor(hd.max / 2));
-					return {...hd, current: Math.min(hd.max, hd.current + recovery)};
-				}));
+				this._state.setHitDice(recoveredHitDice.map(row => ({type: row.id, current: row.next, max: row.max})));
 
-				// Restore all spell slots
-				for (let level = 1; level <= 9; level++) {
-					const max = this._state.getSpellSlotsMax(level);
-					if (max > 0) {
-						this._state.setSpellSlots(level, max, max);
-					}
-				}
-
-				// Restore Warlock pact slots on long rest as well
-				const pactSlots = this._state.getPactSlots();
-				if (pactSlots && pactSlots.max > 0) {
-					this._state.setPactSlotsCurrent(pactSlots.max);
-				}
+				this._state.recoverRestSlots("long");
 
 				// Restore long-rest and short-rest resources
 				this._restoreResources("long");
@@ -1427,8 +1421,8 @@ class CharacterSheetRest {
 		}
 	}
 
-	_buildSimulacrumLongRestRepairSection ({onChange = () => {}} = {}) {
-		const companions = (this._state.getCompanions?.() || []).filter(companion =>
+	_buildSimulacrumLongRestRepairSection ({read = this._getRestInspection(), onChange = () => {}} = {}) {
+		const companions = (read.getCompanions?.() || []).filter(companion =>
 			companion.active !== false
 			&& companion.actorSnapshot?.kind === "simulacrum"
 			&& companion.actorSnapshot.spell?.source === "XPHB"
@@ -1477,9 +1471,11 @@ class CharacterSheetRest {
 		const validate = () => {
 			let isValid = true;
 			let costGp = 0;
+			const requests = getRequests();
+			const inspection = requests.length ? this._getRestInspection() : null;
 			for (const row of rows) {
-				const request = getRequests().find(it => it.companionId === row.companionId);
-				const quote = request ? this._getSimulacrumLongRestRepairQuote(request) : null;
+				const request = requests.find(it => it.companionId === row.companionId);
+				const quote = request ? this._getSimulacrumLongRestRepairQuote(request, inspection) : null;
 				row.invalid = !!quote && !quote.ok;
 				if (row.invalid) isValid = false;
 				if (quote?.ok) costGp += quote.costGp;
@@ -1513,14 +1509,14 @@ class CharacterSheetRest {
 		};
 	}
 
-	_getSimulacrumLongRestRepairQuote (request) {
-		const companion = this._state.getCompanion(request.companionId);
+	_getSimulacrumLongRestRepairQuote (request, state = this._state) {
+		const companion = state.getCompanion(request.companionId);
 		const snapshot = companion?.actorSnapshot;
 		if (!snapshot || companion.active === false || snapshot.actorId !== request.actorId || snapshot.revision !== request.revision
 			|| snapshot.spell?.source !== "XPHB" || snapshot.lifecycle !== "active") {
 			return {ok: false, message: "This copy changed while Long Rest was open. Reopen the dialog before repairing it."};
 		}
-		return this._state.getSimulacrumRepairQuote(request.companionId, {
+		return state.getSimulacrumRepairQuote(request.companionId, {
 			amount: request.amount, ownerLongRest: true, withinFiveFeet: request.withinFiveFeet,
 		});
 	}
@@ -1766,10 +1762,10 @@ class CharacterSheetRest {
 		};
 	}
 
-	_buildEfaSpellStoringItemSection () {
-		const options = this._state.getEfaSpellStoringItemOptions?.();
+	_buildEfaSpellStoringItemSection (read = this._getRestInspection()) {
+		const options = read.getEfaSpellStoringItemOptions?.();
 		if (!options?.available) return null;
-		const current = this._state.getEfaSpellStoringItem?.();
+		const current = read.getEfaSpellStoringItem?.();
 		const section = e_({tag: "fieldset", clazz: "charsheet__rest-section charsheet__spell-storage-rest"});
 		const title = e_({tag: "legend", clazz: "charsheet__rest-section-title", txt: "Spell-Storing Item — Optional"});
 		const summary = e_({
@@ -1779,8 +1775,8 @@ class CharacterSheetRest {
 				? `Currently storing ${current.storage.spell.name} in ${current.item?.name || current.storage.host.name}. Leave both choices blank to keep it unchanged.`
 				: "Choose one held eligible item and one exact EFA Artificer spell. Leave both choices blank to skip this feature.",
 		});
-		const hostId = `efa-spell-storage-host-${CryptUtil.uid()}`;
-		const spellId = `efa-spell-storage-spell-${CryptUtil.uid()}`;
+		const hostId = `efa-spell-storage-host-${++CharacterSheetRest._nextControlId}`;
+		const spellId = `efa-spell-storage-spell-${++CharacterSheetRest._nextControlId}`;
 		const hostSelect = e_({tag: "select", clazz: "form-control input-sm"});
 		hostSelect.id = hostId;
 		hostSelect.setAttribute("aria-describedby", `${hostId}-help`);
@@ -1850,16 +1846,16 @@ class CharacterSheetRest {
 			|| {ok: false, committed: false, reason: "storage-unavailable"};
 	}
 
-	_buildEfaSteelDefenderReplacementSection () {
-		const ownerUid = this._state.constructor?.EFA_BATTLE_SMITH_FEATURE_UIDS?.STEEL_DEFENDER;
+	_buildEfaSteelDefenderReplacementSection (read = this._getRestInspection()) {
+		const ownerUid = read.constructor?.EFA_BATTLE_SMITH_FEATURE_UIDS?.STEEL_DEFENDER;
 		if (!ownerUid) return null;
-		const companion = (this._state.getFeatureOwnedCompanions?.(ownerUid) || []).find(candidate =>
+		const companion = (read.getFeatureOwnedCompanions?.(ownerUid) || []).find(candidate =>
 			String(candidate?.name || "").trim().toLowerCase() === "steel defender"
 			&& String(candidate?.source || "").trim().toUpperCase() === "EFA",
 		);
 		if (!companion) return null;
 
-		const toolRows = this._state.getFeatureCompanionReplacementToolRows?.(companion.id) || [];
+		const toolRows = read.getFeatureCompanionReplacementToolRows?.(companion.id) || [];
 		const section = e_({
 			tag: "fieldset",
 			clazz: "charsheet__rest-section charsheet__steel-defender-replacement",
@@ -2136,7 +2132,7 @@ class CharacterSheetRest {
 	}
 
 	_buildTemporalMasteryAgeSection () {
-		const hasTemporalMastery = (this._state.getFeatures?.() || []).some(feature =>
+		const hasTemporalMastery = this._state._data.features.some(feature =>
 			(feature?.name || "").trim().toLowerCase() === "temporal mastery"
 			&& (feature?.source || feature?.subclassSource) === "TGTT",
 		);
@@ -2548,12 +2544,12 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Hunter's Prey.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildHuntersPreySwapSection () {
-		if (!this._state.hasHuntersPrey?.()) return null;
+	_buildHuntersPreySwapSection (read) {
+		if (!read.hasHuntersPrey?.()) return null;
 
-		const options = this._state.getHuntersPreyOptions?.() || [];
+		const options = read.getHuntersPreyOptions?.() || [];
 		if (options.length < 2) return null;
-		const currentOption = this._state.getHuntersPreyOption?.() || "colossus";
+		const currentOption = read.getHuntersPreyOption?.() || "colossus";
 
 		const sel = e_({tag: "select", clazz: "form-control input-sm charsheet__hunters-prey-rest-select"});
 		options.forEach(o => {
@@ -2584,11 +2580,11 @@ class CharacterSheetRest {
 	 * The returned apply callback is the only UI path which changes the binding.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildEfaArcaneFirearmLongRestSection () {
-		const status = this._state.getEfaArcaneFirearmStatus?.();
+	_buildEfaArcaneFirearmLongRestSection (read = this._getRestInspection()) {
+		const status = read.getEfaArcaneFirearmStatus?.();
 		if (!status?.available) return null;
 
-		const candidates = this._state.getEfaArcaneFirearmEligibleInventoryRows?.() || [];
+		const candidates = read.getEfaArcaneFirearmEligibleInventoryRows?.() || [];
 		const currentId = status.binding?.inventoryItemId || null;
 		const currentIsLegal = !!currentId && candidates.some(item => item.id === currentId);
 		const section = e_({outer: `<div class="charsheet__rest-section charsheet__arcane-firearm-rest">
@@ -2671,10 +2667,10 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Primal Focus.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildPrimalFocusModeSection () {
-		if (!this._state.hasPrimalFocus?.()) return null;
+	_buildPrimalFocusModeSection (read) {
+		if (!read.hasPrimalFocus?.()) return null;
 
-		const currentMode = this._state.getPrimalFocusMode?.() || "predator";
+		const currentMode = read.getPrimalFocusMode?.() || "predator";
 		const modes = [
 			{id: "predator", name: "🎯 Predator"},
 			{id: "prey", name: "🛡️ Prey"},
@@ -2742,8 +2738,8 @@ class CharacterSheetRest {
 	 * changeable on a long rest. Returns null when the character lacks Terrorizing Force.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildTerrorizingForceDamageTypeSection () {
-		if (!this._state.getFeatureCalculations?.()?.hasTerrorizingForce) return null;
+	_buildTerrorizingForceDamageTypeSection (calc) {
+		if (!calc.hasTerrorizingForce) return null;
 
 		const currentType = this._state.getTerrorizingForceDamageType?.() || "fire";
 		const types = this._state.constructor?.TERRORIZING_FORCE_DAMAGE_TYPES
@@ -2819,11 +2815,10 @@ class CharacterSheetRest {
 	 * Tongue or has not yet chosen any swappable languages.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildForkedTongueLanguageSwapSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
+	_buildForkedTongueLanguageSwapSection (read = this._getRestInspection(), calc = read.getFeatureCalculations()) {
 		if (!calc.hasForkedTongue) return null;
 
-		const swappable = this._state.getForkedTongueSwappableLanguages?.() || [];
+		const swappable = read.getForkedTongueSwappableLanguages?.() || [];
 		if (!swappable.length) return null;
 
 		// Candidate replacement languages: the TGTT set minus anything already known.
@@ -2967,8 +2962,7 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Tireless or has no exhaustion.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildTirelessExhaustionSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
+	_buildTirelessExhaustionSection (calc) {
 		if (!calc.hasTireless) return null;
 		const currentExhaustion = this._state.getExhaustion?.() || 0;
 		if (currentExhaustion <= 0) return null;
@@ -2998,32 +2992,11 @@ class CharacterSheetRest {
 
 	_restoreResources (restType) {
 		this._state.resetRelentlessRageDc();
-		this._state.ensureFighterFeatureUses?.();
-		// Restore class resources
-		const resources = this._state.getResources();
-		resources.forEach(resource => {
-			if (resource.gemstoneResource) return;
-			if (restType === "short" && resource.shortRestRecovery) {
-				this._state.setResourceCurrent(resource.id, Math.min(resource.max, resource.current + resource.shortRestRecovery));
-			} else if (restType === "long" || resource.recharge === "short") {
-				// Use state method to persist the change
-				this._state.setResourceCurrent(resource.id, resource.max);
-			}
-		});
-
-		// Also restore feature uses
-		const features = this._state.getFeatures();
-		features.forEach(feature => {
-			if (feature.uses) {
-				if (resources.some(resource => resource.mirrorsFeatureUses && resource.featureId === feature.id)) return;
-				if (restType === "short" && feature.uses.shortRestRecovery) {
-					this._state.setFeatureUses(feature.id, Math.min(feature.uses.max, feature.uses.current + feature.uses.shortRestRecovery));
-				} else if (restType === "long" || feature.uses.recharge === "short") {
-					// Use state method to persist the change
-					this._state.setFeatureUses(feature.id, feature.uses.max);
-				}
-			}
-		});
+		// Keep existing grant repairs at confirmation, never in the passive preview.
+		this._state.getResources();
+		const recoveredFeatureIds = this._state.recoverResources(restType, {isDialog: true});
+		this._state.recoverFeatureUses(restType, {recoveredFeatureIds, isDialog: true});
+		this._state.restoreInnateSpells(restType, {fromRest: true, isDialog: true});
 		if (restType === "short") this._state.restoreEfaFlashOfGeniusOnShortRest?.();
 		this._state.applyFeatureCompanionRest?.(restType);
 
@@ -3082,31 +3055,24 @@ class CharacterSheetRest {
 		// recharges are rolled once here and logged to roll history. Runs inside the
 		// existing rest undo snapshot, so these changes are covered by rest undo.
 		const items = this._state.getItems();
-		const restoredItems = [];
-		items.forEach(item => {
-			if (!CharacterSheetState.itemRechargesOnRest(item, restType)) return;
-			if ((item.chargesCurrent ?? item.charges) >= item.charges) return;
-			try {
-				const result = this._state.rechargeItemCharges(item.id);
-				if (result?.committed) {
-					restoredItems.push({name: item.name, restored: result.restored, total: result.newCharges, max: item.charges});
-					this._page?._rollHistory?.addRoll({
-						title: `Recharge: ${item.name}`,
-						total: result.restored,
-						breakdown: result.breakdown,
-					});
-				}
-			} catch (e) {
-				// A single malformed item must not abort the rest.
+		const restoredItems = this._state._rechargeItemsOnRest(restType, {
+			onError: (item, error) => {
 				// eslint-disable-next-line no-console
-				console.warn(`[CharSheet Rest] Failed to recharge item "${item.name}":`, e);
-			}
+				console.warn(`[CharSheet Rest] Failed to recharge item "${item.name}":`, error);
+			},
 		});
+		for (const result of restoredItems) {
+			this._page?._rollHistory?.addRoll({
+				title: `Recharge: ${result.name}`,
+				total: result.restored,
+				breakdown: result.breakdown,
+			});
+		}
 		this._state.restoreItemPowerUses?.(restType);
 
 		// Show toast for restored item charges
 		if (restoredItems.length > 0) {
-			const itemList = restoredItems.map(i => `${i.name}: +${i.restored} (${i.total}/${i.max})`).join(", ");
+			const itemList = restoredItems.map(i => `${i.name}: +${i.restored} (${i.newCharges}/${i.max})`).join(", ");
 			JqueryUtil.doToast({
 				type: "info",
 				content: `Item charges restored: ${itemList}`,
@@ -3146,6 +3112,7 @@ class CharacterSheetRest {
 		if (restType === "long") {
 			this._state.rechargeAllGemstones();
 		}
+		return restoredItems;
 	}
 
 	/**

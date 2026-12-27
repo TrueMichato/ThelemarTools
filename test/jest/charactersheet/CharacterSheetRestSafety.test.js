@@ -61,6 +61,68 @@ async function open (rest, kind) {
 }
 
 describe.each(routes)("%s rest", (kind, minutes) => {
+	test("opening twice and cancelling never repairs live grants or rolls a recharge", async () => {
+		const {rest, page, state} = sheet();
+		state.addClass({name: "Sorcerer", level: 20, source: "PHB"});
+		state._data.resources = state._data.resources.filter(r => r.name !== "Sorcery Points");
+		state._data.inventory.push(
+			{id: "old-chain", item: {_isChainedFuryChain: true, name: "Expired chain"}},
+			{id: "wand", item: {name: "Wand", charges: 5, chargesCurrent: 4, recharge: kind === "short" ? "restShort" : "dawn", rechargeAmount: "1d6"}},
+		);
+		state._data.pendingFeatureChoices.push({id: "unresolved"});
+		const undo = page._lastRestSnapshot = {restType: "short"};
+		const before = structuredClone(state._data);
+		const refs = {...state._data};
+		const random = jest.spyOn(Math, "random");
+		const recharge = jest.spyOn(state, "rechargeItemCharges");
+		for (let i = 0; i < 2; ++i) (await open(rest, kind)).cancel();
+		expect(state._data).toEqual(before);
+		for (const [key, value] of Object.entries(refs)) expect(state._data[key]).toBe(value);
+		expect(page._lastRestSnapshot).toBe(undo);
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(page.rollDice).not.toHaveBeenCalled();
+		expect(random).not.toHaveBeenCalled();
+		expect(recharge).not.toHaveBeenCalled();
+		state.getFeatureCalculations();
+		expect(state._data.inventory.some(row => row.id === "old-chain")).toBe(false);
+	});
+
+	test("inspecting Ranger choices cannot initialize a missing mode on the live character", async () => {
+		const {rest, state} = sheet();
+		state.addClass({name: "Ranger", source: "TGTT", level: 5, subclass: {name: "Hunter", source: "TGTT"}});
+		delete state._data.huntersPrey;
+		delete state._data.primalFocus;
+		const before = structuredClone(state._data);
+		(await open(rest, kind)).cancel();
+		expect(state._data).toEqual(before);
+		expect(state.getHuntersPreyOption()).toBe("colossus");
+		expect(state._data.huntersPrey).toBeDefined();
+	});
+
+	test("the actual dialog recovers a partial linked feature once, standalone uses and only eligible slots", async () => {
+		const {rest, state} = sheet();
+		const uses = {current: 0, max: 3, recharge: "long", shortRestRecovery: 1};
+		state.addFeature({id: "linked", name: "Reserve", uses});
+		const pool = state._data.resources.find(row => row.featureId === "linked");
+		state.setResourceCurrent(pool.id, 0);
+		state._data.feats.push({id: "feat", name: "Standalone", uses: {current: 0, max: 1, recharge: "short"}});
+		state.addInnateSpell({name: "Spark", source: "TST", level: 1, uses: {current: 0, max: 1}, recharge: "short"});
+		state.setSpellSlots(1, 2, 0);
+		state.setPactSlots({current: 0, max: 1, level: 1});
+		await (await open(rest, kind)).finish();
+		expect(state.getGameTimeMinutes()).toBe(minutes);
+		expect(state.getPactSlots().current).toBe(1);
+		expect(state.getSpellSlotsCurrent(1)).toBe(kind === "long" ? 2 : 0);
+		expect(pool.current).toBe(kind === "long" ? 3 : 1);
+		expect(state.getFeature("Reserve").uses.current).toBe(pool.current);
+		expect(state._data.feats[0].uses.current).toBe(1);
+		expect(state._data.spellcasting.innateSpells[0].uses.current).toBe(1);
+		expect(await rest._onUndoRest()).toBe(true);
+		expect(state.getPactSlots().current).toBe(0);
+		expect(state._data.feats[0].uses.current).toBe(0);
+		expect(state._data.spellcasting.innateSpells[0].uses.current).toBe(0);
+	});
+
 	test("ignores a second submission both during and after the save; Undo saves once for the same load", async () => {
 		const {rest, page, state} = sheet();
 		const dialog = await open(rest, kind);
@@ -270,6 +332,45 @@ test("a hit die stays a draft until confirmation and pays once after a failed sa
 	expect(state.getCurrentHp()).toBe(7);
 	expect(state.getHitDice()[0].current).toBe(2);
 	expect(page.rollDice).toHaveBeenCalledTimes(1);
+});
+
+test("depleted Pact slots alone keep Short Rest available at full HP and no Hit Dice", async () => {
+	const {rest, state} = sheet();
+	state.setCurrentHp(state.getMaxHp());
+	state.adjustHitDieCurrent("d10", -3);
+	state.setSpellSlots(1, 2, 0);
+	state.setPactSlots({level: 1, max: 1, current: 0});
+	const {finish} = await open(rest, "short");
+	await finish();
+	expect(state.getSpellSlotsCurrent(1)).toBe(0);
+	expect(state.getPactSlots().current).toBe(1);
+});
+
+test("the dialog rolls a pending recharge once, even on repeated confirmation, and honors the next trigger", async () => {
+	const {rest, state, page} = sheet();
+	const first = {name: "Twin", charges: 5, chargesCurrent: 4, recharge: "restShort", rechargeAmount: "1d6"};
+	const second = {...first, recharge: "dusk"};
+	state._data.inventory.push({id: "first", item: first}, {id: "second", item: second});
+	const original = RollerUtil.randomise;
+	const roll = RollerUtil.randomise = jest.fn(() => 3);
+	page._rollHistory = {addRoll: jest.fn()};
+	try {
+		const dialog = await open(rest, "short");
+		expect(roll).not.toHaveBeenCalled();
+		await Promise.all([dialog.finish(), dialog.finish()]);
+		expect([first.chargesCurrent, second.chargesCurrent]).toEqual([5, 4]);
+		expect(roll).toHaveBeenCalledTimes(1);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({total: 1, breakdown: expect.stringContaining("[3]")}));
+		const next = await open(rest, "long");
+		expect(roll).toHaveBeenCalledTimes(1);
+		await next.finish();
+		expect([first.chargesCurrent, second.chargesCurrent]).toEqual([5, 5]);
+		expect(roll).toHaveBeenCalledTimes(2);
+		expect(state.getGameTimeMinutes()).toBe(540);
+	} finally {
+		if (original === undefined) delete RollerUtil.randomise;
+		else RollerUtil.randomise = original;
+	}
 });
 
 test("follow-up failure cannot reverse a saved rest, and follow-up edits are not owned by Undo", async () => {

@@ -25604,14 +25604,14 @@ class CharacterSheetState {
 		}
 	}
 
-	restoreInnateSpells (restType = "long") {
+	restoreInnateSpells (restType = "long", {fromRest = false, isDialog = false} = {}) {
 		if (!this._data.spellcasting.innateSpells) return;
 		this._data.spellcasting.innateSpells.forEach(spell => {
-			if (spell.uses && spell.recharge) {
-				if (restType === "long" || (restType === "short" && spell.recharge === "short")) {
-					spell.uses.current = spell.uses.max;
-				}
-			}
+			if (!spell.uses || !spell.recharge) return;
+			if (fromRest && spell.id && this._data.resources.some(r => r.linkedInnateSpellId === spell.id)) return;
+			const target = CharacterSheetState._getRecoveryTarget({...spell.uses, recharge: spell.recharge}, restType);
+			if (target != null) spell.uses.current = target;
+			else if (!isDialog && restType === "long") spell.uses.current = spell.uses.max;
 		});
 	}
 
@@ -31365,22 +31365,13 @@ class CharacterSheetState {
 				case "Fighter": {
 					const source = cls.source || "PHB";
 					const is2024 = source === "XPHB" || source === "TGTT";
+					const limits = CharacterSheetState._getFighterUseLimits(cls);
 
-					// Second Wind healing (1d10 + fighter level), uses scale in XPHB
 					if (level >= 1) {
 						calculations.secondWindHealing = `1d10+${level}`;
-						// XPHB: Uses = 2 at level 1, +1 at levels 4, 10, 16; PHB: 1 use per rest
-						if (is2024) {
-							calculations.secondWindUses = level >= 16 ? 5 : level >= 10 ? 4 : level >= 4 ? 3 : 2;
-						} else {
-							calculations.secondWindUses = 1;
-						}
+						calculations.secondWindUses = limits.secondWindUses;
 					}
-
-					// Action Surge uses
-					if (level >= 2) {
-						calculations.actionSurgeUses = level >= 17 ? 2 : 1;
-					}
+					if (level >= 2) calculations.actionSurgeUses = limits.actionSurgeUses;
 
 					// Stamina Enthusiast (TGTT specialty): +2 stamina max (handled by the generic
 					// resource:stamina modifier parser) AND an alternate Second Wind mode that
@@ -47522,9 +47513,10 @@ class CharacterSheetState {
 	 * Classify + roll a recharge amount for an item WITHOUT mutating it.
 	 * @param {object} itemData - Normalized item (has `charges`, `rechargeAmount`).
 	 * @param {number} previous - Current charges before recharge.
-	 * @returns {{amount:number, isDice:boolean, formula:string, rolls:number[], parsed:boolean}}
+	 * @param {{roll?:boolean}} [opts] With roll disabled, valid dice have a pending (null) amount.
+	 * @returns {{amount:?number, isDice:boolean, formula:string, rolls:number[], parsed:boolean}}
 	 */
-	static _computeItemRechargeAmount (itemData, previous) {
+	static _computeItemRechargeAmount (itemData, previous, {roll = true} = {}) {
 		const maxCharges = itemData.charges;
 		const formula = CharacterSheetState.getItemRechargeFormula(itemData);
 		const raw = itemData.rechargeAmount;
@@ -47543,11 +47535,12 @@ class CharacterSheetState {
 		}
 		// Numeric string (no dice) → fixed amount.
 		if (!/d/i.test(trimmed)) {
+			if (!roll && !/^[+-]?\d+$/.test(trimmed)) return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 			const n = parseInt(trimmed, 10);
 			if (!Number.isNaN(n)) return {amount: Math.max(0, n), isDice: false, formula, rolls: [], parsed: true};
 			return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 		}
-		const rolled = CharacterSheetState._rollItemDiceFormula(trimmed);
+		const rolled = CharacterSheetState._rollItemDiceFormula(trimmed, {roll});
 		if (!rolled.parsed) return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 		return {amount: rolled.total, isDice: true, formula, rolls: rolled.rolls, parsed: true};
 	}
@@ -47557,6 +47550,7 @@ class CharacterSheetState {
 		const diceStr = formula.replace(/\{@dice\s*([^}]+)\}/i, "$1").trim();
 		const match = diceStr.match(/^(\d*)d(\d+)\s*(?:([+-])\s*(\d+))?$/i);
 		if (!match) return {total: 0, rolls: [], parsed: false};
+		if (!roll) return {total: null, rolls: [], parsed: true};
 		const numDice = parseInt(match[1] || "1", 10);
 		const dieSize = parseInt(match[2], 10);
 		const sign = match[3] === "-" ? -1 : 1;
@@ -47564,14 +47558,13 @@ class CharacterSheetState {
 		const rolls = [];
 		let total = modifier;
 		for (let i = 0; i < numDice; i++) {
-			if (!roll) continue;
 			const r = (typeof RollerUtil !== "undefined" && RollerUtil.randomise)
 				? RollerUtil.randomise(dieSize)
 				: Math.floor(Math.random() * dieSize) + 1;
 			rolls.push(r);
 			total += r;
 		}
-		return {total: roll ? Math.max(0, total) : null, rolls, parsed: true};
+		return {total: Math.max(0, total), rolls, parsed: true};
 	}
 
 	resolveItemChargeMaximum (raw, {roll = true} = {}) {
@@ -55185,9 +55178,13 @@ class CharacterSheetState {
 		});
 	}
 
-	restoreEfaFlashOfGeniusOnShortRest () {
+	_canFullyRestoreEfaFlashOnShortRest () {
 		const cls = this._getEfaArtificerClass();
-		if ((Number(cls?.level) || 0) < 20 || this.getAttunedMagicItems().length < 1) return 0;
+		return Number(cls?.level) >= 20 && this.getAttunedMagicItems().length > 0;
+	}
+
+	restoreEfaFlashOfGeniusOnShortRest () {
+		if (!this._canFullyRestoreEfaFlashOnShortRest()) return 0;
 		const resource = this._ensureEfaFlashOfGeniusResource();
 		if (!resource) return 0;
 		const restored = Math.max(0, resource.max - resource.current);
@@ -55665,6 +55662,18 @@ class CharacterSheetState {
 		return 0;
 	}
 
+	static _getChannelDivinityRecovery (classes) {
+		let desiredMax = 0;
+		let shortRestRecovery = null;
+		for (const cls of classes) {
+			const max = CharacterSheetState._getChannelDivinityUsesForClass(cls);
+			if (!max) continue;
+			desiredMax = Math.max(desiredMax, max);
+			if (cls.source === "XPHB" || cls.source === "TGTT") shortRestRecovery = 1;
+		}
+		return {desiredMax, shortRestRecovery};
+	}
+
 	/**
 	 * Re-scale the player-facing "Channel Divinity" pool to the character's current level.
 	 *
@@ -55686,17 +55695,8 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_ensureChannelDivinityUses () {
-		const desiredMax = (this._data.classes || [])
-			.reduce((max, cls) => Math.max(max, CharacterSheetState._getChannelDivinityUsesForClass(cls)), 0);
+		const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes || []);
 		if (desiredMax <= 0) return;
-		const has2024Grant = (this._data.classes || []).some(cls => {
-			const source = cls?.source;
-			const name = (cls?.name || "").toLowerCase();
-			return (source === "XPHB" || source === "TGTT")
-				&& CharacterSheetState._getChannelDivinityUsesForClass(cls) > 0
-				&& (name === "cleric" || name === "paladin");
-		});
-		const shortRestRecovery = has2024Grant ? 1 : null;
 
 		let resource = (this._data.resources || []).find(r => r.name === "Channel Divinity");
 		const feature = (resource && this._data.features?.find(f => f.id === resource.featureId))
@@ -55750,7 +55750,7 @@ class CharacterSheetState {
 			resource.max = desiredMax;
 			resource.current = wasFull
 				? desiredMax
-				: has2024Grant
+				: shortRestRecovery
 					? Math.max(0, desiredMax - spent)
 					: Math.min(resource.current ?? 0, desiredMax);
 		}
@@ -59778,16 +59778,201 @@ class CharacterSheetState {
 		return out;
 	}
 
-	recoverResources (rechargeType) {
+	static _getRecoveryTarget ({current, max, recharge, shortRestRecovery}, trigger) {
+		if (trigger === "short" && shortRestRecovery) return Math.min(max, current + shortRestRecovery);
+		if (recharge === trigger || (trigger === "long" && recharge === "short")) return max;
+		return null;
+	}
+
+	static _projectRestCounter (row, restType) {
+		const {current, max, recharge, shortRestRecovery} = row;
+		const recognized = recharge === "short" || recharge === "long" || (row.kind === "resource" && recharge === "dawn");
+		if (row.issues?.length || !row.id || !Number.isSafeInteger(current) || !Number.isSafeInteger(max)
+			|| current < 0 || current > max || !recognized
+			|| (shortRestRecovery != null && (!Number.isSafeInteger(shortRestRecovery) || shortRestRecovery < 0))) {
+			return {...row, status: "unresolved", reason: "check-rule", change: null, next: null};
+		}
+		const target = CharacterSheetState._getRecoveryTarget(row, restType) ??
+			(restType === "long" && row.kind === "resource" ? CharacterSheetState._getRecoveryTarget(row, "dawn") : null);
+		if (current === max) return {...row, status: "full", reason: "at-cap", change: 0, next: current};
+		if (target == null) return {...row, status: "unchanged", reason: recharge, change: 0, next: current};
+		const reason = restType === "short" && shortRestRecovery ? "partial" : recharge;
+		return {...row, status: "fixed", reason, change: target - current, next: target};
+	}
+
+	_getRestSlotRecovery (restType) {
+		const {spellSlots, pactSlots} = this._data.spellcasting;
+		const slots = Object.entries(spellSlots).filter(([, slot]) => slot.max > 0 || slot.current > 0).map(([level, slot]) => ({
+			kind: "slot",
+			id: level,
+			level: Number(level),
+			current: slot.current,
+			max: slot.max,
+			recharge: "long",
+		}));
+		if (pactSlots?.max > 0) {
+			slots.push({
+				kind: "pact",
+				id: "pact",
+				level: pactSlots.level,
+				current: pactSlots.current,
+				max: pactSlots.max,
+				recharge: "short",
+			});
+		}
+		return slots.map(slot => {
+			if (this._isCompanionSlotRecoveryBlocked()) return {...slot, status: "unchanged", reason: "no-slot-recovery", change: 0, next: slot.current};
+			if (slot.current > slot.max && restType === "long") {
+				return {...slot, status: "expires", reason: "above-cap", change: slot.max - slot.current, next: slot.max};
+			}
+			return CharacterSheetState._projectRestCounter(slot, restType);
+		});
+	}
+
+	recoverRestSlots (restType) {
+		if (this._companionActorPolicy?.recovery === "no-rests") return;
+		for (const row of this._getRestSlotRecovery(restType)) {
+			if (row.status !== "fixed" && row.status !== "expires") continue;
+			if (row.kind === "pact") this.setPactSlotsCurrent(row.next);
+			else this.setSpellSlots(row.level, row.max, row.next);
+		}
+	}
+
+	_getRestItemRecovery (restType) {
+		const rows = [];
+		const ids = new Set();
+		const duplicates = new Set();
+		for (const {id} of this._data.inventory) {
+			if (ids.has(id)) duplicates.add(id);
+			ids.add(id);
+		}
+		for (const entry of this._data.inventory) {
+			const item = entry.item || entry;
+			if (!item.charges) continue;
+			const current = item.chargesCurrent ?? item.charges;
+			const row = {
+				kind: "item",
+				id: entry.id,
+				name: item.name,
+				current,
+				max: item.charges,
+				recharge: item.recharge,
+				formula: CharacterSheetState.getItemRechargeFormula(item),
+			};
+			if (!row.id || duplicates.has(row.id) || !Number.isSafeInteger(current) || !Number.isSafeInteger(row.max) || current < 0 || row.max < 1) {
+				rows.push({...row, status: "unresolved", reason: "invalid-item", change: null, next: null});
+			} else if (current >= item.charges) {
+				rows.push({...row, status: "full", reason: "at-cap", change: 0, next: current});
+			} else if (!CharacterSheetState.itemRechargesOnRest(item, restType)) {
+				rows.push({...row, status: "unchanged", reason: item.recharge || "manual", change: 0, next: current});
+			} else {
+				const {amount, parsed, isDice} = CharacterSheetState._computeItemRechargeAmount(item, current, {roll: false});
+				if (!parsed || (!isDice && !Number.isSafeInteger(amount))) rows.push({...row, status: "unresolved", reason: "unsupported-formula", change: null, next: null});
+				else if (isDice) rows.push({...row, status: "roll", reason: item.recharge, change: null, next: null});
+				else {
+					const change = Math.min(item.charges - current, amount);
+					rows.push({...row, status: "fixed", reason: item.recharge, change, next: current + change});
+				}
+			}
+		}
+		return rows;
+	}
+
+	/** The dialog recovers by die type. Direct State rests allocate a total across types instead. */
+	static projectDialogHitDice (hitDice, restType) {
+		return hitDice.map(({type, className, current, max}) => {
+			const row = {kind: "hitDie", id: type, name: className, current, max};
+			if (restType === "short") {
+				return current > 0
+					? {...row, status: "choice", reason: "spend-to-heal", change: null, next: null}
+					: {...row, status: "unchanged", reason: "no-dice", change: 0, next: current};
+			}
+			const next = Math.min(max, current + Math.max(1, Math.floor(max / 2)));
+			return {...row, status: current === max ? "full" : "fixed", reason: "half-per-type", change: next - current, next};
+		});
+	}
+
+	/** Passive, detached evidence only. Never run grant reconciliation or draw item dice here. */
+	getRestRecovery (restType) {
+		if (!["short", "long"].includes(restType)) throw new TypeError("Expected a short or long rest.");
+		const policy = this._companionActorPolicy;
+		if (policy && (policy.lifecycle !== "active" || policy.recovery === "no-rests")) {
+			return {restType, available: false, reason: "actor-rest-forbidden", rows: []};
+		}
+		const rows = this._getRestSlotRecovery(restType);
+		const {resources, features, feats, spellcasting} = this._data;
+		const drainLevel = this._data.efaArtificerTinker?.drainSlotLevel;
+		if (restType === "long" && drainLevel) {
+			const slot = rows.find(row => row.kind === "slot" && row.level === Number(drainLevel));
+			if (slot) Object.assign(slot, {status: "unresolved", reason: "drain-expires", change: null, next: null});
+		}
+		const featureIds = new Set();
+		const featIds = new Set();
+		const spellIds = new Set();
+		const fighter = this._data.classes.find(cls => cls.name === "Fighter");
+		const fighterUses = new Map();
+		if (fighter) {
+			const limits = CharacterSheetState._getFighterUseLimits(fighter);
+			for (const [name, max, partial] of [["second wind", limits.secondWindUses, limits.shortRestRecovery], ["action surge", limits.actionSurgeUses, null]]) {
+				const feature = features.find(f => f.name?.toLowerCase() === name);
+				if (feature?.id && max) fighterUses.set(feature.id, CharacterSheetState._getScaledFighterUses(feature.uses, max, partial));
+			}
+		}
+		const add = row => {
+			const id = row.kind === "feature" ? row.id : row.featureId;
+			rows.push(CharacterSheetState._projectRestCounter({...row, ...fighterUses.get(id)}, restType));
+		};
+		this.getResourcePoolSnapshot().forEach((pool, index) => {
+			const resource = resources[index];
+			if (resource?.gemstoneResource) return;
+			if (pool.featureId) featureIds.add(pool.featureId);
+			if (pool.linkedInnateSpellId) spellIds.add(pool.linkedInnateSpellId);
+			const issues = pool.issues.filter(issue => issue.code !== "feat-link-unchecked");
+			let featId = null;
+			if (resource?.featId != null) {
+				const owners = feats.filter(feat => feat.id === resource.featId);
+				if (owners.length !== 1) issues.push({code: "missing-or-ambiguous-feat"});
+				else if (CharacterSheetState.isFeatUsePool(resource, owners[0])) {
+					const feat = owners[0];
+					featId = feat.id;
+					featIds.add(feat.id);
+					if (resources.filter(r => CharacterSheetState.isFeatUsePool(r, feat)).length !== 1
+						|| ["current", "max", "recharge"].some(key => feat.uses[key] !== pool[key])) {
+						issues.push({code: "feat-mismatch"});
+					}
+				}
+			}
+			if (pool.name === "Channel Divinity" && pool.featureId) {
+				const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes);
+				if (desiredMax && (pool.max !== desiredMax || pool.shortRestRecovery !== shortRestRecovery)) {
+					issues.push({code: "grant-needs-reconciliation"});
+				}
+			}
+			const fullFlash = restType === "short" && resource?.featureUid === CharacterSheetState.EFA_FLASH_OF_GENIUS_UID
+				&& this._canFullyRestoreEfaFlashOnShortRest();
+			add({...pool, kind: "resource", featId, issues, ...(fullFlash ? {recharge: "short", shortRestRecovery: null} : {})});
+		});
+		for (const [kind, owners, linked] of [["feature", features, featureIds], ["feat", feats, featIds], ["innate", spellcasting.innateSpells || [], spellIds]]) {
+			for (const owner of owners) {
+				if (!owner.uses || linked.has(owner.id)) continue;
+				const {current, max, shortRestRecovery} = owner.uses;
+				const recharge = kind === "innate" ? owner.recharge : owner.uses.recharge;
+				const issues = kind === "innate" && owner.linkedResourceId ? [{code: "missing-innate-link"}] : [];
+				add({kind, id: owner.id, name: owner.name, current, max, recharge, shortRestRecovery, issues});
+			}
+		}
+		rows.push(...this._getRestItemRecovery(restType));
+		return {restType, available: true, duration: this.getRestRequirements(restType).duration, rows};
+	}
+
+	recoverResources (rechargeType, {isDialog = false} = {}) {
 		this.ensureFighterFeatureUses();
 		const recoveredFeatureIds = new Set();
 		this._data.resources.forEach(r => {
-			let current = null;
-			if (rechargeType === "short" && r.shortRestRecovery) {
-				current = Math.min(r.max, r.current + r.shortRestRecovery);
-			} else if (r.recharge === rechargeType || (rechargeType === "long" && r.recharge === "short")) {
-				current = r.max;
-			}
+			if (r.gemstoneResource) return;
+			// Retain the dialog's historical long-rest fallback for nonstandard triggers.
+			const current = CharacterSheetState._getRecoveryTarget(r, rechargeType) ??
+				(isDialog && rechargeType === "long" ? r.max : null);
 			if (current == null) return;
 			if (r.id) this.setResourceCurrent(r.id, current);
 			else r.current = current;
@@ -59819,27 +60004,22 @@ class CharacterSheetState {
 		return recoveredFeatureIds;
 	}
 
-	recoverFeatureUses (rechargeType, {recoveredFeatureIds = null} = {}) {
+	recoverFeatureUses (rechargeType, {recoveredFeatureIds = null, isDialog = false} = {}) {
 		(this._data.features || []).forEach(feature => {
 			if (!feature.uses) return;
 			if (recoveredFeatureIds?.has(feature.id)) return;
-			if (rechargeType === "short" && feature.uses.shortRestRecovery) {
-				feature.uses.current = Math.min(feature.uses.max, feature.uses.current + feature.uses.shortRestRecovery);
-			} else if (
-				feature.uses.recharge === rechargeType
-				|| (rechargeType === "long" && feature.uses.recharge === "short")
-			) {
-				feature.uses.current = feature.uses.max;
-			}
+			const current = CharacterSheetState._getRecoveryTarget(feature.uses, rechargeType) ??
+				(isDialog && rechargeType === "long" ? feature.uses.max : null);
+			if (current == null) return;
+			if (isDialog && feature.id) this.setFeatureUses(feature.id, current);
+			else feature.uses.current = current;
 		});
 
-		// Feat use pools are not mirrored by class resources.
-		this._data.feats?.forEach(f => {
-			if (f.uses) {
-				if (f.uses.recharge === rechargeType || (rechargeType === "long" && f.uses.recharge === "short")) {
-					f.uses.current = f.uses.max;
-				}
-			}
+		this._data.feats?.forEach(feat => {
+			if (!feat.uses) return;
+			if (recoveredFeatureIds && this._data.resources.some(r => CharacterSheetState.isFeatUsePool(r, feat))) return;
+			const current = CharacterSheetState._getRecoveryTarget(feat.uses, rechargeType);
+			if (current != null) feat.uses.current = current;
 		});
 	}
 
@@ -67710,6 +67890,26 @@ class CharacterSheetState {
 		return this.getClassLevel("Fighter") > 0 || this.hasBattleTactics();
 	}
 
+	static _getFighterUseLimits ({level, source}) {
+		const modern = source === "XPHB" || source === "TGTT";
+		const wind = modern ? 2 + Number(level >= 4) + Number(level >= 10) + Number(level >= 16) : 1;
+		return {
+			secondWindUses: level >= 1 ? wind : 0,
+			actionSurgeUses: level >= 17 ? 2 : level >= 2 ? 1 : 0,
+			shortRestRecovery: modern ? 1 : null,
+		};
+	}
+
+	static _getScaledFighterUses (uses, max, shortRestRecovery) {
+		const wasFull = (uses?.current ?? 0) >= (uses?.max ?? 0);
+		return {
+			current: wasFull ? max : Math.min(uses?.current ?? 0, max),
+			max,
+			recharge: shortRestRecovery ? "long" : "short",
+			shortRestRecovery,
+		};
+	}
+
 	/**
 	 * Re-derive the per-rest `max` for a Fighter action feature from the live feature
 	 * calculations and write it back to BOTH `feature.uses` and its mirrored resource.
@@ -67729,16 +67929,9 @@ class CharacterSheetState {
 		const feature = this._data.features.find(f => f.name?.toLowerCase() === featureName.toLowerCase());
 		if (!feature) return;
 
-		if (!feature.uses) {
-			feature.uses = {current: desiredMax, max: desiredMax, recharge: "short"};
-		} else {
-			const wasFull = (feature.uses.current ?? 0) >= (feature.uses.max ?? 0);
-			feature.uses.max = desiredMax;
-			feature.uses.current = wasFull ? desiredMax : Math.min(feature.uses.current ?? 0, desiredMax);
-		}
-		feature.uses.recharge = shortRestRecovery ? "long" : "short";
-		if (shortRestRecovery) feature.uses.shortRestRecovery = shortRestRecovery;
-		else delete feature.uses.shortRestRecovery;
+		const scaled = CharacterSheetState._getScaledFighterUses(feature.uses, desiredMax, shortRestRecovery);
+		Object.assign(feature.uses ||= {}, scaled);
+		if (!shortRestRecovery) delete feature.uses.shortRestRecovery;
 
 		// Sync the mirrored resource that addFeature creates (Combat Resources pips read it).
 		const resource = this._data.resources.find(r => r.featureId === feature.id)
@@ -95497,10 +95690,10 @@ class CharacterSheetState {
 		this.recoverGemstoneResources("short");
 
 		// Warlock pact slots
-		this.setPactSlotsCurrent(this._data.spellcasting.pactSlots.max);
+		this.recoverRestSlots("short");
 
 		// Recover short rest innate spells
-		this.restoreInnateSpells("short");
+		this.restoreInnateSpells("short", {fromRest: true});
 		this.restoreSignatureSpells();
 
 		// Recover stamina (Thelemar: recovers on short rest)
@@ -95510,7 +95703,7 @@ class CharacterSheetState {
 		this.applySorcerousRestoration();
 
 		// Recharge magic items that recharge on short rest
-		this._rechargeItems("restShort");
+		this._rechargeItemsOnRest("short");
 
 		// Undying Protector's escalating ferocity cost resets on either rest, and a rest
 		// means the encounter is over, so the companion's ferocity settles too.
@@ -95547,11 +95740,7 @@ class CharacterSheetState {
 		// Recover hit dice (half, minimum 1)
 		this.recoverHitDice();
 
-		// Recover all spell slots
-		this.recoverSpellSlots();
-
-		// Recover pact slots (Warlock)
-		this.setPactSlotsCurrent(this._data.spellcasting.pactSlots.max);
+		this.recoverRestSlots("long");
 
 		// Recover all resources and source feature use pools
 		const recoveredFeatureIds = new Set([
@@ -95575,7 +95764,7 @@ class CharacterSheetState {
 		this.resetMysticArcanum();
 
 		// Recover all innate spells
-		this.restoreInnateSpells("long");
+		this.restoreInnateSpells("long", {fromRest: true});
 		this.restoreSignatureSpells();
 
 		// Reduce exhaustion by 1 level (if any) - applies to both 2014 and 2024 rules.
@@ -95671,14 +95860,17 @@ class CharacterSheetState {
 		return results;
 	}
 
-	_rechargeItemsOnRest (restType) {
-		const items = this._data.inventory || [];
+	_rechargeItemsOnRest (restType, {onError = null} = {}) {
 		const results = [];
-		for (const entry of items) {
-			const itemData = entry.item || entry;
-			if (!CharacterSheetState.itemRechargesOnRest(itemData, restType) || !entry.id) continue;
-			const result = this.rechargeItemCharges(entry.id);
-			if (result?.committed) results.push(result);
+		for (const row of this._getRestItemRecovery(restType)) {
+			if (row.status !== "roll" && row.status !== "fixed") continue;
+			try {
+				const result = this.rechargeItemCharges(row.id);
+				if (result?.committed) results.push({...result, max: row.max});
+			} catch (error) {
+				if (!onError) throw error;
+				onError(row, error);
+			}
 		}
 		return results;
 	}

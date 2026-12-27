@@ -185,6 +185,43 @@ can disagree, and `feat-link-unchecked` requires a separate feat check.
 The snapshot reports stored values, not grant validity or a recovery decision.
 Recheck the actor and live balance before using the existing writer.
 
+### Rest recovery calculation
+
+`state.getRestRecovery("short" | "long")` reads the current actor without
+grant repairs, time advancement, rolling, saving or creating an Undo point.
+It returns `{restType, available, duration, rows}` (a forbidden actor instead
+gets `available: false`, a reason and no rows). A row identifies its `kind`
+and `id`, current balance and maximum. A level-2 ordinary slot and level-2
+Pact slots are separate rows. `fixed` includes the capped `change` and `next`;
+`full` and `unchanged` cost nothing. `expires` identifies an above-cap slot
+that returns to its limit. `roll` supplies only the pending `formula`;
+`unresolved` withholds the amount. Neither is a promise of a refill.
+
+Resource rows start with `getResourcePoolSnapshot()`. Linked uses appear once,
+including older features without a mirror flag. Feat ownership requires
+`CharacterSheetState.isFeatUsePool`, not just a matching feat ID. A registry
+grant or triggered die can be a separate balance. The calculation projects
+legacy Fighter limits without mutating them. Stale Channel Divinity metadata,
+an expiring Tinker Drain cap, ambiguous links and unsupported formulas are
+examples where a definite amount is withheld.
+
+This is the automatic counter and charge calculation, **not** a simulated
+rest. Conditional choices (including Arcane/Natural Recovery), special class
+effects such as Sorcerous Restoration, companions, item powers and gemstone
+runtime retain their own operations. `projectDialogHitDice` marks a short
+rest spend as a `choice` and computes long-rest recovery by die type. The
+direct State path retains its different total-allocation rule. Likewise,
+the dialog's legacy long-rest fallback for nonstandard resource and feature
+triggers is not a rule for direct State calls. Such rules are not forecast.
+
+Sheet and Play use the Rest dialogs. The separate elixir transaction,
+`completeLongRest()` after its interruption check, and eligible companion
+actors use the State path. Both call the same slot, counter and item recovery
+helpers; never call a full `onShortRest()` or `onLongRest()` in addition to
+dialog confirmation. Apply via the existing writers against current values,
+not by writing back preview rows. Passive previews never use
+`rechargeItemCharges({commit:false})`: that is an explicit manual roll.
+
 ### Resource mutations and manual rendering
 
 Overview, Features, and Combat read the same canonical resource state; their

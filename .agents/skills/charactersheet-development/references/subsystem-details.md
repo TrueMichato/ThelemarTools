@@ -5026,6 +5026,23 @@ safe Undo; never compensate for a conflict by blindly saving another snapshot.
 See `CharacterSheetRestSafety`, `CharacterSheetRestUndo` and the Page storage
 controls in `CharacterSheetCharacterLifecycle`.
 
+### Passive recovery and commitment
+
+`state.getRestRecovery(restType)` supplies detached automatic counter, slot
+and charge rows. Read the [row contract and exclusions](../../../../docs/charactersheet/04-state-management.md#rest-recovery-calculation).
+Never call `getResources()`, `toJson()` or a manual recharge preview to paint
+the dialog. `Rest._getRestInspection()` isolates older option readers that
+reconcile equipment, class choices or companion summaries. Dialog choices
+must still apply against the original owner, not this inspection copy.
+
+`recoverResources()` returns the feature IDs already credited. Pass that
+set to `recoverFeatureUses()`; use `isFeatUsePool` for the exact feat link.
+`restoreInnateSpells(..., {fromRest:true})` leaves resource-backed spells to
+their writer. `recoverRestSlots` distinguishes the two slot pools;
+`_rechargeItemsOnRest` invokes `rechargeItemCharges` once per eligible
+wrapper. Keep the returned roll amount distinct from the capped `restored`.
+`CharacterSheetRestRecovery` and `CharacterSheetRestSafety` cover both paths.
+
 ### Fighter Second Wind recovery
 
 `Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's
@@ -5037,8 +5054,8 @@ not the feature's printing. XPHB/TGTT Second Wind has `recharge: "long"` and
 `shortRestRecovery: 1` on both feature uses and its mirrored resource; PHB
 retains full short-rest recovery of its single use. Action Surge is unchanged.
 Both State recovery and the Rest dialog normalize older metadata before
-recovering. `mirrorsFeatureUses: true` prevents the dialog from adding the
-same partial recovery twice. Never follow the generic short-rest loop with
+recovering. The recovered feature ID set prevents a second credit even without
+`mirrorsFeatureUses: true`. Never follow the generic short-rest loop with
 `restoreSecondWind()`; that method deliberately remains a full/manual reset.
 
 ### True Name and manual Illrigger recovery

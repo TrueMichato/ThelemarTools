@@ -795,17 +795,22 @@ saved rest.
 
 ### Short Rest Effects
 
-1. Spend hit dice to heal
-2. Recover certain class features
-3. Recover Warlock pact slots
+1. Optionally spend Hit Dice to heal.
+2. Recover eligible counters, including standalone feat and innate spell uses.
+   A shared feature and resource recover once, even on a partial refill.
+3. Refill Pact slots. Ordinary spell slots need a separate eligible recovery choice.
+4. Recharge items marked for short rests, not time-of-day items.
 
 ### Long Rest Effects
 
-1. Regain all HP
-2. Recover hit dice (up to half total)
-3. Recover all spell slots
-4. Recover all class features
-5. Reset death saves
+1. Regain all HP and reset death saves.
+2. Recover half the dice of each type, rounded down (minimum one, capped at maximum).
+3. Refill ordinary and Pact slots and recover eligible counters.
+4. Recharge items marked for long rests, dawn, dusk or midnight. A short-rest-only
+   item does not recharge here. Rolled recharges are capped by the missing charges.
+
+See the [recovery calculation](04-state-management.md#rest-recovery-calculation)
+for direct State differences and the boundaries of the projection.
 
 ### XPHB Simulacrum repair during the owner's Long Rest
 

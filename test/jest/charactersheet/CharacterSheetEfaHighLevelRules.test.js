@@ -306,6 +306,7 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 		const spoon = state.getInventory().find(row => row.item.name === "Ordinary Spoon");
 		state.setItemAttuned(spoon.id, true);
 		state.setResourceCurrent(resource.id, 0);
+		expect(state.getRestRecovery("short").rows.find(row => row.id === resource.id)).toMatchObject({next: 1, change: 1});
 		state.onShortRest();
 		expect(getFlash(state).current).toBe(1);
 
@@ -313,6 +314,7 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 		const ring = state.getInventory().find(row => row.item.name === "Proof Ring");
 		state.setItemAttuned(ring.id, true);
 		state.setResourceCurrent(resource.id, 0);
+		expect(state.getRestRecovery("short").rows.find(row => row.id === resource.id)).toMatchObject({next: resource.max, change: resource.max});
 		state.onShortRest();
 		expect(getFlash(state).current).toBe(resource.max);
 	});
