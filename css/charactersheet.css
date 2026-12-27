@@ -4374,6 +4374,50 @@ body[data-font="readable"] {
 	--cs-skill-del: calc(1rem * var(--cs-text-scale, 1));
 }
 
+.charsheet__skill-why {
+	min-width: 0;
+	padding-inline: var(--cs-space-sm, 0.5rem);
+	font-size: calc(var(--cs-text-sm, 0.875rem) * var(--cs-text-scale, 1));
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.charsheet__skill-why summary {
+	padding-block: 0.5em;
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--cs-primary-text, var(--rgb-link));
+}
+
+.charsheet__skill-why summary:hover {
+	text-decoration: underline;
+}
+
+.charsheet__skill-why :focus-visible {
+	outline: 2px solid currentcolor;
+	outline-offset: 2px;
+}
+
+.charsheet__skill-why select {
+	width: 100%;
+	min-width: 0;
+	height: auto;
+	min-height: 2.4em;
+	font-size: inherit;
+}
+
+.charsheet__skill-why [role="status"] {
+	margin-block: 0.5em 0.75em;
+	white-space: pre-line;
+}
+
+@media (pointer: coarse) {
+	.charsheet__skill-why summary,
+	.charsheet__skill-why select {
+		min-height: 44px;
+	}
+}
+
 .charsheet__skill-row {
 	padding: var(--cs-space-xs, 0.25rem) var(--cs-space-sm, 0.5rem);
 	cursor: pointer;
@@ -11839,6 +11883,17 @@ body.is-charsheet-page.ve-ui-modal__body-active .charsheet__dice-result {
 	text-align: center;
 	margin-top: 0.5rem;
 	font-style: italic;
+}
+
+.charsheet__dice-result-why {
+	max-width: 40ch;
+	margin-top: 0.6em;
+	padding-top: 0.6em;
+	border-top: 1px solid var(--rgb-border-grey);
+	font-size: 0.9em;
+	line-height: 1.5;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 .charsheet__dice-result-total.success {
@@ -24019,6 +24074,8 @@ body.is-charsheet-page .ve-ui-modal__scroller:has(.charsheet__custom-item-layout
 	font-weight: 500;
 	margin-top: 2px;
 	color: var(--cs-warning, #f59e0b);
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 /* Responsive */

@@ -38,6 +38,64 @@ describe("player skill rolls under exhaustion", () => {
 		return page._rollSkillCheck(skill, skill.toTitleCase(), event, ability, {dc: 10});
 	}
 
+	test("preview uses the real breakdown and both sides of a cancellation without touching the actor or dice", () => {
+		state.addCondition({name: "Poisoned", source: "PHB"});
+		state.addActiveState("custom", {name: "Scout", sourceFeatureId: "scout", customEffects: [{type: "advantage", target: "skill:survival"}]});
+		state.addActiveState("custom", {name: "Guidance", sourceFeatureId: "guidance", customEffects: [{type: "rollBonus", target: "check", dice: "1d4"}]});
+		state.addNamedModifier({name: "Reading tracks", type: "skill:advantage:survival:tracks", value: 1});
+		state.addNamedModifier({name: "Compass", type: "skill:survival", value: 1});
+		const next = jest.fn();
+		state.setD20RollSource({nextInt: next});
+		const before = structuredClone(state._data);
+		const preview = page._previewSkillCheck("survival");
+		expect(preview.check).toMatchObject({
+			kind: "check",
+			base: 5,
+			sources: [{name: "WIS modifier", value: 2}, {name: "Proficiency", value: 3}],
+			adjustments: [{name: "Compass", value: 1}],
+			effective: 6,
+			advantage: ["Scout"],
+			disadvantage: ["Poisoned", "Exhaustion 2 (2014)"],
+			cancelled: true,
+			mode: "normal",
+		});
+		expect(preview.lines.join("\n")).toContain("Reading tracks");
+		expect(preview.lines).toContain("Guidance: +1d4");
+		expect(page._previewSkillCheck("survival")).toEqual(preview);
+		expect(state._data).toEqual(before);
+		expect(next).not.toHaveBeenCalled();
+		expect(page._showDiceResult).not.toHaveBeenCalled();
+	});
+
+	test("Stealth shows armor separately from the flat exhaustion penalty, and rejects contradictory totals", () => {
+		state.setAbilityBase("dex", 14);
+		state.setSkillProficiency("stealth", 1);
+		state.setExhaustionRules("2024");
+		state.setArmor({name: "Scale mail", type: "medium", stealth: true});
+		state.addArmorProficiency("medium");
+		const before = structuredClone(state._data);
+		expect(page._previewSkillCheck("stealth").check).toMatchObject({
+			base: 5,
+			adjustments: [{name: "Exhaustion 2 (2024)", value: -4}],
+			effective: 1,
+			mode: "disadvantage",
+			disadvantage: ["Armor"],
+		});
+		expect(state._data).toEqual(before);
+		jest.spyOn(state, "getSkillMod").mockReturnValueOnce(1);
+		expect(page._previewSkillCheck("stealth").check.kind).toBe("unknown");
+		const actual = state.getAdvantageState("skill:stealth");
+		jest.spyOn(state, "getAdvantageState").mockReturnValueOnce({...actual, modeSources: []});
+		expect(page._previewSkillCheck("stealth").check.kind).toBe("unknown");
+	});
+
+	test("missing source metadata never prevents a roll or silently invents an explanation", async () => {
+		const actual = state.getAdvantageState("skill:survival");
+		jest.spyOn(state, "getAdvantageState").mockReturnValueOnce({...actual, modeSources: undefined});
+		expect(await roll()).toMatchObject({mode: "disadvantage", total: 7});
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain("Breakdown unavailable");
+	});
+
 	test.each([
 		["2014", 0, "normal", 12, 17],
 		["2014", 1, "disadvantage", 2, 7],
@@ -57,7 +115,12 @@ describe("player skill rolls under exhaustion", () => {
 			lower ? "Survival Check (Disadvantage)" : "Survival Check", total,
 			expect.stringContaining(lower ? "2d20kl (12, 2) → 2 + 5" : "1d20 (12) + 5"),
 			"", total >= 10 ? "Success vs DC 10" : "Failure vs DC 10",
+			expect.objectContaining({explanation: expect.stringContaining("Base +5: WIS modifier +2, Proficiency +3")}),
 		);
+		const {explanation} = page._showDiceResult.mock.lastCall[5];
+		if (level) expect(explanation).toContain(`Exhaustion ${level} (${rules === "thelemar" ? "Thelemar" : rules})`);
+		if (lower) expect(explanation).toContain("Disadvantage: Exhaustion");
+		if (rules === "2024") expect(explanation).toContain("Now +1: Exhaustion 2 (2024) -4");
 		expect(state.getSkillMod("survival")).toBe(5);
 		expect(state.getSkillBreakdown("survival")).toMatchObject({canonical: 5, total: total - kept});
 		expect(state.getExhaustionRules()).toBe(rules);
@@ -68,6 +131,7 @@ describe("player skill rolls under exhaustion", () => {
 		expect(await roll({event: {shiftKey: true}})).toMatchObject({mode: "normal", total: 17});
 		expect(nextInt).toHaveBeenCalledTimes(1);
 		expect(page._showDiceResult.mock.lastCall[0]).toContain("Adv+Disadv cancel");
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain("Advantage: Shift");
 		for (const event of [{ctrlKey: true}, {metaKey: true}]) {
 			expect(await roll({event, dice: [2, 12]})).toMatchObject({mode: "disadvantage", roll: 2});
 			expect(nextInt).toHaveBeenCalledTimes(2);
@@ -104,6 +168,9 @@ describe("player skill rolls under exhaustion", () => {
 				return {applied, appliedConditionalIds: new Set(applied.map(c => c.id))};
 			};
 			expect(await roll()).toMatchObject({mode: accept ? "normal" : "disadvantage", total: accept ? 17 : 7});
+			const {explanation} = page._showDiceResult.mock.lastCall[5];
+			expect(explanation).toContain(accept ? "Advantage: Trail sense" : "Not selected: Trail sense");
+			expect(explanation.includes("cancel")).toBe(accept);
 			expect(nextInt).toHaveBeenCalledTimes(accept ? 1 : 2);
 		}
 		page._pPickConditionalModifiers = async () => ({cancelled: true});
@@ -117,6 +184,9 @@ describe("player skill rolls under exhaustion", () => {
 		expect(await roll({ability: "int"})).toMatchObject({mode: "normal", total: 15});
 		state.addNamedModifier({type: "check:int", name: "Clarity", removeDisadvantage: true});
 		expect(await roll({ability: "int", event: {ctrlKey: true}, dice: [2, 12]})).toMatchObject({mode: "advantage", total: 15});
+		const {explanation} = page._showDiceResult.mock.lastCall[5];
+		expect(explanation).toContain("Disadvantage removed by Clarity");
+		expect(explanation).not.toContain("WIS modifier");
 		expect(await roll()).toMatchObject({mode: "disadvantage", total: 7});
 	});
 

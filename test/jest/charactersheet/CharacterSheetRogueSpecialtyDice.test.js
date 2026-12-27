@@ -375,6 +375,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Shadow Skulk/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Base +0")}),
 		);
 	});
 
@@ -395,6 +396,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Graceful Leap/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Base +0")}),
 		);
 	});
 
@@ -482,6 +484,7 @@ describe("linked tool custom skills", () => {
 		expect(page._rollD20).toHaveBeenCalledWith(expect.objectContaining({stateAdvantage: false}));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 12, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Proficiency +2")}),
 		);
 		expect(state.getSkillBreakdown(key).components.filter(it => it.type === "proficiency")).toEqual([
 			expect.objectContaining({value: 2}),
@@ -530,6 +533,7 @@ describe("linked tool custom skills", () => {
 		expect(state.getSkillMod(key)).toBe(2);
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 12, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Advantage: Tool and skill proficiency")}),
 		);
 	});
 
@@ -550,6 +554,7 @@ describe("linked tool custom skills", () => {
 		expect(page._rollD20).toHaveBeenCalledWith(expect.objectContaining({stateAdvantage: false}));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 15, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Now +5: Skeleton Key +1")}),
 		);
 	});
 
@@ -648,6 +653,7 @@ describe("linked tool custom skills", () => {
 		]));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 14, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Now +4: Fine Picks +2")}),
 		);
 		expect(state.hasToolSkillAdvantage(key)).toBe(false);
 	});
@@ -746,6 +752,7 @@ describe("linked tool custom skills", () => {
 			expect.stringMatching(/d10.*Skeleton Key/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Advantage: Tool and skill proficiency")}),
 		);
 	});
 

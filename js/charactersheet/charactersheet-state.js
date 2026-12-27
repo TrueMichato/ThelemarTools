@@ -18612,9 +18612,10 @@ class CharacterSheetState {
 	 * so renderers can offer dual canonical-vs-effective displays.
 	 *
 	 * @param {string} skill - The skill key (e.g., "athletics", "stealth")
+	 * @param {{overrideAbility?: string|null}} [opts] Ability chosen for this roll only.
 	 * @returns {{total: number, canonical: number, components: Array<{type: string, name: string, value: number, icon: string, isCanonical: boolean}>, ability: string|null}}
 	 */
-	getSkillBreakdown (skill) {
+	getSkillBreakdown (skill, {overrideAbility = null} = {}) {
 		const normalizedSkill = skill.toLowerCase().replace(/\s+/g, "");
 
 		const derivedModifier = this._getDerivedSkillModifier(normalizedSkill);
@@ -18685,7 +18686,7 @@ class CharacterSheetState {
 		const components = [];
 
 		// Determine effective ability via the single resolver (base + pin + feature auto-MAX).
-		const resolved = this._resolveSkillAbility(normalizedSkill);
+		const resolved = this._resolveSkillAbility(normalizedSkill, {overrideAbility});
 		const ability = resolved.ability;
 		const canonicalResolved = resolved.requiresStateTypeId
 			? this._resolveSkillAbility(normalizedSkill, {ignoreStateGatedSwaps: true})
@@ -73013,6 +73014,7 @@ class CharacterSheetState {
 			halfOnSave: false,
 			noneOnSave: false,
 			sources: [], // Names of modifier sources for display
+			modeSources: [], // Keep direction separate from numeric bonuses and floors.
 			conditionals: [], // Conditional text for display (legacy)
 			conditionalsAvailable: [], // Structured entries for the opt-in picker
 		};
@@ -73075,10 +73077,11 @@ class CharacterSheetState {
 			result.bonus += value;
 
 			// Advantage/Disadvantage
-			if (mod.advantage) result.advantage = true;
-			if (mod.disadvantage) result.disadvantage = true;
-			if (mod.removeAdvantage) result.removeAdvantage = true;
-			if (mod.removeDisadvantage) result.removeDisadvantage = true;
+			for (const effect of ["advantage", "disadvantage", "removeAdvantage", "removeDisadvantage"]) {
+				if (!mod[effect]) continue;
+				result[effect] = true;
+				result.modeSources.push({effect, source: sourceName || mod.note || "Modifier"});
+			}
 
 			// Minimum/Maximum values (take the best minimum, worst maximum)
 			if (mod.setMinimum != null) {
@@ -73139,6 +73142,7 @@ class CharacterSheetState {
 		// net-advantage rules, exactly like any other modType disadvantage.
 		if (this._armorPenaltyAppliesToRollType(type)) {
 			result.disadvantage = true;
+			result.modeSources.push({effect: "disadvantage", source: "Non-Proficient Armor"});
 			if (!result.sources.includes("Non-Proficient Armor")) {
 				result.sources.push("Non-Proficient Armor");
 			}
@@ -73308,12 +73312,18 @@ class CharacterSheetState {
 	/**
 	 * Check if a roll type has advantage from modifiers
 	 * @param {string} type - The roll type
-	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[]}}
+	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[], modeSources: Array<{effect: string, source: string}>}}
 	 */
 	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds, overrideAbility = null} = {}) {
 		const agg = this.aggregateModifiers(type, {appliedConditionalIds, overrideAbility});
 		let hasAdvantage = agg.advantage;
 		let hasDisadvantage = agg.disadvantage;
+		const addSource = (effect, source) => {
+			if (effect === "advantage") hasAdvantage = true;
+			else hasDisadvantage = true;
+			agg.modeSources.push({effect, source});
+			if (!agg.sources.includes(source)) agg.sources.push(source);
+		};
 
 		// Also check active states for advantage/disadvantage
 		const activeStates = this.getActiveStates() || [];
@@ -73349,13 +73359,8 @@ class CharacterSheetState {
 			allEffects.forEach(effect => {
 				// The skill and ability pools already gate these through the per-roll picker.
 				if (effect.conditional && appliedConditionalIds && type.startsWith("skill:")) return;
-				if (effect.type === "advantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasAdvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
-				}
-				if (effect.type === "disadvantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasDisadvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
+				if ((effect.type === "advantage" || effect.type === "disadvantage") && this._effectMatchesType(effect.target, type, {overrideAbility})) {
+					addSource(effect.type, stateName);
 				}
 			});
 		});
@@ -73364,13 +73369,11 @@ class CharacterSheetState {
 		// check and save families; soul strain 3+ hits death saves. Folded in before
 		// the removal pass so "you can't have disadvantage" effects still cancel it.
 		if (this.hasStrainDisadvantage(type) || (type === "deathSave" && this.hasStrainDeathSaveDisadvantage())) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Psionic Strain")) agg.sources.push("Psionic Strain");
+			addSource("disadvantage", "Psionic Strain");
 		}
 
 		if (type === "skill:stealth" && this.hasArmorStealthDisadvantage()) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Armor")) agg.sources.push("Armor");
+			addSource("disadvantage", "Armor");
 		}
 
 		// Apply removals
@@ -73382,6 +73385,7 @@ class CharacterSheetState {
 			disadvantage: hasDisadvantage && !hasAdvantage,
 			cancelled: hasAdvantage && hasDisadvantage,
 			sources: agg.sources,
+			modeSources: agg.modeSources,
 		});
 	}
 

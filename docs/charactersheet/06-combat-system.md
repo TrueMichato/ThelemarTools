@@ -800,6 +800,22 @@ or separate tool checks. See the [tier table](../partytracker/06-engine.md#exhau
 for the full rules and the [Sheet exhaustion contract](13-tgtt-thelemar-homebrew.md#exhaustion-contract-phase-1-doctrine)
 for flat penalties and DCs.
 
+### Explaining a skill check
+
+In **Overview → Skills**, open **Explain a skill check** and select a skill.
+This does not roll, spend a resource or change proficiency. **Base** lists the
+standing contributions. **Now** appears when there are adjustments, such as
+an item bonus or a flat exhaustion penalty. The dice instructions describe
+an ordinary click, before modifier keys or optional choices. Extra dice are
+listed separately, not added to the flat modifier in advance.
+
+Clicking the skill still rolls it. The result and **Roll History** keep the
+sources for that particular roll, including modifier keys, removals, and
+why advantage and disadvantage cancelled. “Selected” and “Not selected”
+describe the picker decision, not extra numbers to add to the result.
+The log is in memory only. A missing or inconsistent breakdown is reported
+as unavailable rather than replacing the roll with a guessed value.
+
 ### Managing Conditions
 
 The Combat **Add** button delegates to Page `_onAddCondition()`, the same picker
@@ -983,7 +999,9 @@ ordinary reactions and independent same-named features are unaffected.
 
 ### Result Note Format — `_formatAppliedConditionalsNote(applied)`
 
-Each opted-in conditional contributes one line to the roll result note, prefixed with ⚡:
+Skill receipts label the picker choices **Selected** and **Not selected**, separately
+from the roll's breakdown. For other rolls using `_formatAppliedConditionalsNote`,
+each opted-in conditional contributes one line prefixed with ⚡:
 
 ```
 ⚡ Advantage from Dauntless Heritage against being frightened

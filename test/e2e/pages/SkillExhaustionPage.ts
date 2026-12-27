@@ -2,7 +2,11 @@ import {expect, type Locator} from "@playwright/test";
 import {CharacterSheetPage} from "./CharacterSheetPage";
 
 interface SkillSheet {
+	_currentCharacterId: string;
+	_rollHistory: {getRollCount(): number};
 	_state: {
+		_data: unknown;
+		addNamedModifier(modifier: {name: string; type: string; conditional: string; advantage: boolean}): void;
 		getAbilityBonus(ability: string): number;
 		setAbilityBase(ability: string, value: number): void;
 		setSkillProficiency(skill: string, level: number): void;
@@ -58,6 +62,76 @@ export class SkillExhaustionPage extends CharacterSheetPage {
 		await expect.poll(center).toMatchObject({reachable: true});
 		const {x, y} = await center();
 		await this.page.touchscreen.tap(x, y);
+	}
+
+	async addTrailChoice () {
+		await this.page.evaluate(() => {
+			const {_state} = Reflect.get(globalThis, "charSheet") as SkillSheet;
+			_state.addNamedModifier({name: "Trail sense", type: "check:wis", advantage: true, conditional: "when following tracks"});
+		});
+	}
+
+	async inspectSurvival (touch = false) {
+		const witness = () => this.page.evaluate(async () => {
+			const sheet = Reflect.get(globalThis, "charSheet") as SkillSheet;
+			const storage = Reflect.get(globalThis, "StorageUtil") as {pGet(key: string): Promise<{id: string}[]>};
+			const saved = (await storage.pGet("charsheet-characters")).find(c => c.id === sheet._currentCharacterId);
+			if (!saved) throw new Error("Expected the saved ranger");
+			return {
+				raw: JSON.stringify(sheet._state._data),
+				saved,
+				mirror: localStorage.getItem(`charsheet-active-mirror__${sheet._currentCharacterId}`),
+				rolls: sheet._rollHistory.getRollCount(),
+			};
+		});
+		const before = await witness();
+		const details = this.page.locator(".charsheet__skill-why");
+		const summary = details.locator("summary");
+		const toggle = () => touch ? this.tapVisible(summary) : summary.press("Enter");
+		await toggle();
+		const select = details.getByRole("combobox", {name: "Skill to explain"});
+		const status = details.getByRole("status");
+		await select.selectOption({label: "Stealth"});
+		await expect(status).toContainText("Exhaustion 2 (2014)");
+		await select.selectOption({label: "Survival"});
+		await expect(status).toContainText("Base +5: WIS modifier +2, Proficiency +3");
+		await expect(status).toContainText("Disadvantage: Exhaustion 2 (2014)");
+		await expect(status).toContainText("keep the lower one");
+		await expect(status).not.toContainText("Advantage: Trail sense");
+		expect(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+		const text = await status.innerText();
+		await toggle();
+		await expect(select).toBeHidden();
+		expect(await witness()).toEqual(before);
+		return text;
+	}
+
+	async rollWithTrailChoice (accept: boolean) {
+		await this.page.evaluate(() => {
+			const {_state} = Reflect.get(globalThis, "charSheet") as SkillSheet;
+			_state.setD20RollSequence([12, 2]);
+		});
+		await this.page.locator("#charsheet-skills [data-skill=survival] .charsheet__skill-mod").click();
+		const dialog = this.page.getByRole("dialog", {name: /Conditional Modifiers/});
+		if (accept) await dialog.getByRole("checkbox", {name: /Trail sense/}).check();
+		await dialog.getByRole("button", {name: accept ? "Apply selected & Roll" : "Roll without"}).click();
+		const result = this.page.locator(".charsheet__dice-result");
+		await expect(result.locator(".charsheet__dice-result-total")).toHaveText(accept ? "17" : "7");
+		await expect(result.locator(".charsheet__dice-result-why")).toContainText("Disadvantage: Exhaustion 2 (2014)");
+		await expect(result.locator(".charsheet__dice-result-why")).toContainText(accept ? "Advantage: Trail sense" : "Not selected: Trail sense");
+		if (accept) await expect(result.locator(".charsheet__dice-result-note")).toContainText("Advantage from Trail sense when following tracks");
+		else await expect(result.locator(".charsheet__dice-result-note")).toHaveCount(0);
+		await result.getByRole("button", {name: "Dismiss roll result"}).click();
+	}
+
+	async expectTrailHistory () {
+		await this.page.locator("#charsheet-btn-rolllog").click();
+		const notes = this.page.locator(".charsheet__roll-history-entry-note");
+		await expect(this.page.locator(".charsheet__roll-history-entry-type").first()).toHaveText("Skill Check");
+		await expect(notes.nth(0)).toContainText("Not selected: Trail sense");
+		await expect(notes.nth(1)).toContainText("Advantage and disadvantage cancel");
+		await expect(notes.nth(1)).toContainText("Advantage from Trail sense when following tracks");
+		await expect(notes.nth(2)).toContainText("Not selected: Trail sense");
 	}
 
 	async rollSurvival (action: "click" | "tap" | "shift" | "command" | "alternate" | "abilities" | "play") {

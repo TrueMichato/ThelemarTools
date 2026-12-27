@@ -3,6 +3,15 @@ import {SkillExhaustionPage} from "../pages/SkillExhaustionPage";
 
 test.use({reducedMotion: "reduce"});
 
+test("keyboard inspection is read-only and the receipt remembers only this roll's choices", async ({page}) => {
+	const sheet = new SkillExhaustionPage(page);
+	await sheet.openSavedRanger();
+	await sheet.addTrailChoice();
+	expect(await sheet.inspectSurvival()).toContain("Optional when rolling: Advantage from Trail sense when following tracks");
+	for (const accept of [false, true, false]) await sheet.rollWithTrailChoice(accept);
+	await sheet.expectTrailHistory();
+});
+
 const disadvantaged = {
 	title: "Survival Check (Disadvantage)", total: "7", breakdown: "2d20kl (12, 2) → 2 + 5",
 };
@@ -30,5 +39,6 @@ test.describe("phone", () => {
 		await sheet.openSavedRanger({largeText: true});
 		await sheet.enableNightMode();
 		expect(await sheet.rollSurvival("tap")).toEqual(disadvantaged);
+		await sheet.inspectSurvival(true);
 	});
 });
