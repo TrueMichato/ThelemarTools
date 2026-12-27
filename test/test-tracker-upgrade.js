@@ -147,7 +147,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await page.goto(`${sheet}?upgrade`);
 	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
-	await checkFreshResources(page, files);
+	await checkFreshResources(page, [...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`]);
 });
 
 if (process.argv.includes("--worker")) {
@@ -344,6 +344,7 @@ for (const [from, to] of [
 		assert.deepEqual(errors, []);
 		if (to === "partytracker") await checkParty(page, from);
 		else await checkJourney(page, from);
+		await checkFreshResources(page, [`${base}js/shared/check-explanation.js`]);
 		for (const name of ["navigation", "utils"]) {
 			const scripts = resources.filter(r => r.url.split("?")[0] === `${base}js/${name}.js`);
 			assert.deepEqual(scripts.map(r => r.cached), [false], `Expected one fresh ${name}.js for Save State`);

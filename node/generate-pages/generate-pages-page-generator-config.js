@@ -149,7 +149,7 @@ class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["journeytracker"];
 	_scriptsModules = ["journeytracker.js"];
-	_assetModules = getTrackerModules("journeytracker");
+	_assetModules = [...getTrackerModules("journeytracker"), "shared/check-explanation.js"];
 }
 
 class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
@@ -163,6 +163,7 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_scriptsModules = ["partytracker.js"];
 	_assetModules = [
 		...getTrackerModules("partytracker"),
+		"shared/check-explanation.js",
 		"charactersheet/charactersheet-class-utils.js",
 		"charactersheet/charactersheet-state.js",
 	];
