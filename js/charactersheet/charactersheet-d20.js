@@ -79,6 +79,17 @@ export function getAttackMode (state, type, options = {}) {
 	return CharacterSheetClassUtils.resolveD20Mode(getD20Sources(state, type, options));
 }
 
+// A one-die reroll replaces the lower face, not the whole test. Preserve the
+// other face and the original order for animation and history.
+export function replaceLowerD20 (original, replacement, criticalRolls = false) {
+	const pair = original.roll2 != null;
+	const replaceFirst = !pair || original.roll1 <= original.roll2;
+	const roll1 = replaceFirst ? replacement : original.roll1;
+	const roll2 = replaceFirst ? original.roll2 : replacement;
+	const roll = !pair ? roll1 : original.mode === "advantage" ? Math.max(roll1, roll2) : Math.min(roll1, roll2);
+	return {...original, roll1, roll2, roll, thelemar_critBonus: criticalRolls ? (roll === 20 ? 5 : roll === 1 ? -5 : 0) : 0};
+}
+
 export function getSpellAttackRoll (state, event, probe, picked) {
 	const aggregate = picked ? state.aggregateModifiers("attack:spell", {appliedConditionalIds: picked.appliedConditionalIds}) : probe;
 	const sources = getD20Sources(state, "attack:spell", {event, aggregate});

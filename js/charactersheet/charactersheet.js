@@ -11513,7 +11513,7 @@ class CharacterSheetPage {
 			});
 			btn.addEventListener("click", (e) => {
 				e.stopPropagation();
-				try { handler(); } catch (err) {
+				try { handler(e); } catch (err) {
 					// eslint-disable-next-line no-console
 					console.warn("[CharSheet Favourites] action handler error:", err);
 				}
@@ -11523,7 +11523,7 @@ class CharacterSheetPage {
 
 		switch (fav.type) {
 			case "attack":
-				return make("🎲 Roll", "ve-btn-primary", () => this._rollAttack(entity, null), {title: "Roll attack"});
+				return make("🎲 Roll", "ve-btn-primary", event => this._rollAttack(entity, event), {title: "Roll attack"});
 			case "spell":
 				return make("✨ Cast", "ve-btn-primary", () => {
 					if (this._spells?._castSpell) this._spells._castSpell(entity.id);
@@ -16350,7 +16350,7 @@ class CharacterSheetPage {
 				</div>
 			`});
 
-			row.querySelector("button").addEventListener("click", () => this._rollAttack(attack));
+			row.querySelector("button").addEventListener("click", event => this._rollAttack(attack, event));
 
 			// Star (favourite) toggle — append into the row's action area so users can
 			// pin attacks (including weapon-derived auto-attacks) to the Overview.

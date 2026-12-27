@@ -361,6 +361,36 @@ describe("attack rolls", () => {
 		});
 	});
 
+	test.each(["overview", "favorite", "playFavorite"])("%s forwards Shift to cancel disadvantage at the real click boundary", async origin => {
+		const event = {shiftKey: true, stopPropagation () {}};
+		const roll = jest.spyOn(page, "_rollAttack");
+		if (origin === "overview") {
+			const container = e_();
+			jest.spyOn(document, "getElementById").mockReturnValue(container);
+			page._renderFavouriteStar = () => null;
+			page._renderAttacks();
+			container.children[0].querySelector("button")._handlers.click(event);
+		} else if (origin === "favorite") {
+			page._buildFavouriteActionButton({type: "attack"}, attack)._handlers.click(event);
+		} else {
+			const {CharacterSheetPlayMode} = await import("../../../js/charactersheet/charactersheet-playmode.js");
+			state.addFavorite({id: "attack:sword", type: "attack", name: "Sword", ref: attack});
+			const tile = e_();
+			const play = Object.assign(Object.create(CharacterSheetPlayMode.prototype), {
+				_page: page,
+				_state: state,
+				_makeCard: () => e_(),
+				_ce: (tag, cls) => cls === "pm-favorite" ? tile : e_(),
+				_setIcon: jest.fn(),
+				_logActivity: jest.fn(),
+			});
+			play._renderFavoritesBar();
+			tile._handlers.click(event);
+		}
+		await roll.mock.results[0].value;
+		expectRoll("normal", 17);
+	});
+
 	test.each(["weapon", "combatWeapon"])("%s conditional only cancels when selected; cancel costs no roll", async name => {
 		state.addActiveState("custom", {name: "Elevation", customEffects: [{type: "advantage", target: "attack", conditional: "uphill"}]});
 		for (const accept of [false, true, false]) {

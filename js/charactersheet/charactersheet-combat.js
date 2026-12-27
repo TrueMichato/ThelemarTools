@@ -3,7 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
-import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
+import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, replaceLowerD20, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -14845,7 +14845,7 @@ class CharacterSheetCombat {
 			if (concentrationCheck === null) return;
 			const dc = concentrationCheck.dc;
 			const totalBonus = concentrationCheck.bonus;
-			const rolled = this._page.rollD20({stateAdvantage: concentrationCheck.advantage, stateDisadvantage: concentrationCheck.disadvantage});
+			let rolled = this._page.rollD20({stateAdvantage: concentrationCheck.advantage, stateDisadvantage: concentrationCheck.disadvantage});
 			const exhaustion = this._state._getExhaustionD20Penalty();
 			const stateDice = this._page._rollStateDiceBonuses("save:con");
 			const modifierDice = this._page._rollModifierDiceBonuses(concentrationCheck);
@@ -14855,16 +14855,7 @@ class CharacterSheetCombat {
 
 			if (!success && this._state.canUseFocusedConcentrationReroll?.()) {
 				this._state.useFocusedConcentrationReroll?.();
-				const rerolledValue = this._page.rollDice(1, 20);
-				if (rolled.roll2 != null) {
-					const replaceFirst = rolled.roll1 <= rolled.roll2;
-					if (replaceFirst) rolled.roll1 = rerolledValue;
-					else rolled.roll2 = rerolledValue;
-					rolled.roll = rolled.mode === "advantage" ? Math.max(rolled.roll1, rolled.roll2) : Math.min(rolled.roll1, rolled.roll2);
-				} else {
-					rolled.roll1 = rolled.roll = rerolledValue;
-				}
-				rolled.thelemar_critBonus = this._state.getSettings().thelemar_criticalRolls ? (rolled.roll === 20 ? 5 : rolled.roll === 1 ? -5 : 0) : 0;
+				rolled = replaceLowerD20(rolled, this._page.rollDice(1, 20), this._state.getSettings().thelemar_criticalRolls);
 				success = rolled.roll + totalBonus + extra + rolled.thelemar_critBonus >= dc;
 				rerollMessage = " Focused Spell rerolled the concentration die.";
 			}

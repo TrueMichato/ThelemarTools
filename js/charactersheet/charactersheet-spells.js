@@ -1,5 +1,5 @@
 import {CharacterSheetModal} from "./charactersheet-modal.js";
-import {getAttackMode, getSpellAttackRoll} from "./charactersheet-d20.js";
+import {getAttackMode, getSpellAttackRoll, replaceLowerD20} from "./charactersheet-d20.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
 import {CharacterSheetGamblerRules} from "./charactersheet-gambler.js";
 import {CharacterSheetSimulacrumCast} from "./charactersheet-simulacrum-cast.js";
@@ -5327,18 +5327,8 @@ class CharacterSheetSpells {
 
 		if (!shouldReroll) return castMeta;
 
-		const rerollResult = this._page.rollD20({isAttack: true});
-		// Seeking replaces one d20. The other face still constrains the attack.
-		if (rollResult?.roll2 != null) {
-			const roll1 = Math.max(rollResult.roll1, rollResult.roll2);
-			const roll2 = rerollResult.roll;
-			Object.assign(rerollResult, {
-				mode: rollResult.mode,
-				roll1,
-				roll2,
-				roll: rollResult.mode === "advantage" ? Math.max(roll1, roll2) : Math.min(roll1, roll2),
-			});
-		}
+		const replacement = this._page.rollD20({isAttack: true});
+		const rerollResult = rollResult ? replaceLowerD20(rollResult, replacement.roll) : replacement;
 
 		return {
 			...(castMeta || {}),
