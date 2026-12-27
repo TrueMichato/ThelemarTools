@@ -63,8 +63,9 @@ test.describe("Operational item powers in Active States", () => {
 			await status.expectActive(deactivateFrom, id, "Boots of Speed");
 			await status.openFromStatusWithKeyboard(deactivateFrom, id);
 			await status.deactivateFocusedPower(powerName);
-			await status.expectAbsent(deactivateFrom, id);
+			// Check the modal's restoration before expectAbsent clicks the tab again.
 			await status.expectFallbackFocus(deactivateFrom);
+			await status.expectAbsent(deactivateFrom, id);
 			await status.expectWalkSpeed(30);
 			for (const surface of ["overview", "combat", "play"] as const) await status.expectAbsent(surface, id);
 			await status.waitForPersistedPower(id, speedPower.id, false);
@@ -103,8 +104,8 @@ test.describe("Operational item powers in Active States", () => {
 		await status.expectStatusFocus("combat", ids[0]);
 		await status.openFromStatusWithKeyboard("combat", ids[0]);
 		await status.deactivateFocusedPower("Quick Step");
-		await status.expectAbsent("combat", ids[0]);
 		await status.expectFallbackFocus("combat");
+		await status.expectAbsent("combat", ids[0]);
 		await status.expectWalkSpeed(30);
 
 		await status.invokeFromInventory(ids[1], "Quick Step", "Activate");
