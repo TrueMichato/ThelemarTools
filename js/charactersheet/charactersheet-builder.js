@@ -2574,10 +2574,11 @@ class CharacterSheetBuilder {
 	 * free of navigation, toasts and the Quick Build handoff so a headless driver (the
 	 * spawner) can finish a character without the wizard chrome firing.
 	 *
-	 * @returns {Promise<?*>} Quick Build launch data when a target level above 1 was
+	 * @param {{save?: boolean, isCurrent?: Function}} [options] Spawn defers storage to its final candidate.
+	 * @returns {Promise<?*>} False if saving failed, or Quick Build launch data when a target level above 1 was
 	 *   requested, so the caller can decide how (or whether) to continue the build.
 	 */
-	async _finishCharacterCore () {
+	async _finishCharacterCore ({save = true, isCurrent = () => true} = {}) {
 		// Builder/spawner-created state may not yet carry the page's feature catalogs. Attach
 		// them before finalization so wrapper features with refSubclassFeature children grant
 		// those children immediately (rather than only after a later save/load reconciliation).
@@ -2600,19 +2601,23 @@ class CharacterSheetBuilder {
 		const allSpells = typeof this._page.getFilteredSpellData === "function" ? this._page.getFilteredSpellData() : [];
 		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, this._state.getFeatures?.() || [], {allSpells: allSpells || []});
 		// Drain seeded bonus-cantrip picks (spell choices) first, then the fixed-list
-		// skill/feature choices — same order as QuickBuild.
+		// skill/feature choices.
 		if (this._page._spells?.processPendingSpellChoices) {
-			await this._page._spells.processPendingSpellChoices();
+			await this._page._spells.processPendingSpellChoices({isCurrent});
+			if (!isCurrent()) return false;
 		}
 		if (this._page.processPendingFeatureChoices) {
-			await this._page.processPendingFeatureChoices();
+			await this._page.processPendingFeatureChoices({isCurrent});
+			if (!isCurrent()) return false;
 		}
 		if (this._page.reconcileFeatureCompanionGrants) {
 			await this._page.reconcileFeatureCompanionGrants({
 				state: this._state,
 				reason: "builderFinalization",
 				allowPrompt: true,
+				...(!save ? {isCurrent} : {}),
 			});
+			if (!isCurrent()) return false;
 		}
 
 		globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
@@ -2622,8 +2627,16 @@ class CharacterSheetBuilder {
 		});
 		this._abilityAcquisitionEvidence = null;
 
-		// Save the character
-		await this._page.saveCharacter();
+		// The spawner owns its one final save, after Quick Build and metadata.
+		if (save) {
+			const generation = this._page._characterLoadGeneration;
+			const data = this._state._data;
+			if (await this._page.saveCharacter() === false) return false;
+			if (this._state._data !== data || this._page._characterLoadGeneration !== generation) {
+				JqueryUtil.doToast({type: "warning", content: "The starting character was saved, but the sheet changed. Reopen that character to continue."});
+				return false;
+			}
+		}
 
 		// Update tab visibility (hide builder, show respec)
 		this._page._updateTabVisibility();
@@ -2635,6 +2648,7 @@ class CharacterSheetBuilder {
 
 		if (this._quickBuildTargetLevel > 1 && this._selectedClass) {
 			return {
+				context: this._page.getCharacterCommitContext?.(),
 				classData: this._selectedClass,
 				targetLevel: this._quickBuildTargetLevel,
 				subclass: this._selectedSubclass || null,
@@ -2646,6 +2660,7 @@ class CharacterSheetBuilder {
 
 	async _finishCharacter () {
 		const quickBuildLaunchData = await this._finishCharacterCore();
+		if (quickBuildLaunchData === false) return;
 
 		// Check if Quick Build target level is set
 		if (quickBuildLaunchData && this._page._quickBuild) {

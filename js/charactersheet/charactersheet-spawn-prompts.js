@@ -49,7 +49,7 @@ class CharacterSheetSpawnPrompts {
 		this._patch(this._page, "_pPickFeatureChoice", (/** @type {*} */ choice) => this._answerFeatureChoice(choice));
 
 		if (this._page._spells) {
-			this._patch(this._page._spells, "showFilteredSpellPicker", (/** @type {*} */ choice, /** @type {*} */ onSelect) => this._answerFilteredSpellPicker(choice, onSelect));
+			this._patch(this._page._spells, "showFilteredSpellPicker", (choice, onSelect, opts) => this._answerFilteredSpellPicker(choice, onSelect, opts));
 			this._patch(this._page._spells, "_pShowScribingSpellPicker", (/** @type {*} */ opts) => this._answerScribingSpellPicker(opts));
 		}
 
@@ -143,21 +143,20 @@ class CharacterSheetSpawnPrompts {
 	 * @param {*} choice
 	 * @param {*} onSelect
 	 */
-	async _answerFilteredSpellPicker (choice, onSelect) {
+	async _answerFilteredSpellPicker (choice, onSelect, {state = this._page._spells._state || this._page.getState?.()} = {}) {
 		const spells = this._page._spells;
 		let candidates = [];
 		try {
 			const criteria = spells._parseSpellFilter(choice.filter);
-			candidates = spells._filterSpellsByCriteria(this._page.getFilteredSpellData(), criteria) || [];
+			candidates = spells._filterSpellsByCriteria(this._page.getFilteredSpellData({state}), criteria) || [];
 		} catch (e) {
 			this._report.warn(`Could not evaluate spell filter for "${choice?.featureName}": ${(/** @type {*} */ (e)).message}`);
 			candidates = [];
 		}
 
-		const stateObj = spells._state || this._page.getState?.();
 		const known = new Set([
-			...(stateObj?.getSpells?.() || []),
-			...(stateObj?.getInnateSpells?.() || []),
+			...(state?.getSpells?.() || []),
+			...(state?.getInnateSpells?.() || []),
 		].map((/** @type {*} */ s) => `${s.name}|${s.source}`));
 		const fresh = candidates.filter((/** @type {*} */ s) => !known.has(`${s.name}|${s.source}`));
 
@@ -187,7 +186,7 @@ class CharacterSheetSpawnPrompts {
 
 		let candidates = [];
 		try {
-			const stateObj = spells._state || this._page.getState?.();
+			const stateObj = opts?.state || spells._state || this._page.getState?.();
 			const classEntry = (stateObj?.getClasses?.() || []).find((/** @type {*} */ c) => c.name === className);
 			const classDataForSubclass = classEntry
 				? this._page?.getClasses?.()?.find((/** @type {*} */ c) => c.name === classEntry.name && c.source === classEntry.source)

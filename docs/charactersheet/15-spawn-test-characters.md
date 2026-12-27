@@ -151,7 +151,16 @@ charactersheet.html?spawnJson=<url-encoded JSON spec>
 ```
 
 Extra convenience params: `&race=`, `&subrace=`, `&background=`.
-`save=0` spawns without persisting to local storage.
+`save=0` (console: `save: false`) builds a temporary character on the sheet.
+Neither Builder nor Quick Build saves it. Switching away or closing the page
+doesn't save it or leave a recovery copy. Export it before leaving if you
+want to keep it. The previous character still gets the usual save-before-switch
+protection.
+
+By default, spawn saves the completed character **once**, including the seed
+and choices, not a level-1 placeholder followed by subsequent saves. A pinned
+subclass belongs to the level where its class earns it. If Quick Build stops
+on a missing choice or a refused save, fix it in the open wizard and retry.
 
 **This is the form to paste into a bug report.**
 
@@ -256,6 +265,7 @@ Two rules keep this robust, both learned from real breakage:
 |-------|--------|
 | `test/jest/charactersheet/CharacterSheetSpawnCore.test.js` | Spec parsing, DSL round-trip, seeded RNG, name resolution, report pinning |
 | `test/jest/charactersheet/CharacterSheetSpawnPrompts.test.js` | Override precedence, ability-priority allocation, source preference, prompt interception |
+| `test/jest/charactersheet/CharacterSheetQuickBuildSafety.test.js` | Builder handoff, temporary spawn, unload and switch, and one final saved spawn with metadata |
 | `test/e2e/specs/spawn.spec.ts` | A build matrix, multiclass, determinism, pinned-spec replay, the `?spawn=` URL, `respawn()`, and bad-input handling — all asserting **zero** unresolved choices |
 
 Run them with:

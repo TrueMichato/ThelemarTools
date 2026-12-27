@@ -912,6 +912,28 @@ returns to the last dialog without applying the class. A refused save keeps
 the choices for retry; after a confirmed save, a refresh warning means
 reload the character, not add the class again.
 
+**Quick Build** advances an existing character or continues after Builder
+has created and saved level 1. In **Review & Confirm**, expand **What
+changes** to see the net result and each level in class allocation order.
+The character level and the level in that class are separate. For example,
+after Fighter 2, the next row can be **Level 3: Warlock [PHB] 1**. Feature
+reference cards describe rules; the disclosure reports what the sheet gains
+or loses, including remaining uses and the recalculated full HP.
+
+Quick Build uses the dice entered or rolled on **Hit Points**; opening
+Review doesn't roll them again. Unlike advancing one level at a time,
+the spellbook and prepared-spell pickers collect a batch, and weapon
+masteries are a final loadout. Known spells retain their individual level
+owners. Matching choices and dice use the same class rules; a batch is not
+a sequence of rests.
+
+**Build Character** collects outstanding feature, spell, scribing and
+companion choices, asks about material losses, then saves the batch once.
+Cancel a late choice to return to Review without applying any levels.
+Invalid choices return to their step. A refused save keeps the choices
+and dice for retry. If a save succeeded but the sheet couldn't refresh,
+reload the saved character rather than submitting the build again.
+
 ### Level Up Choices
 
 - Class features automatically applied
