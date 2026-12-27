@@ -142,6 +142,28 @@ test("v2 never emits a pair even without native assignments; unverified external
 	expectBlocked(converter.exportItems(plain), "", "preview-only");
 });
 
+test("v1 and v2 preserve upgrade and gemstone references without accepting definitions or inventing pins", () => {
+	const book = JSON.parse(readFileSync(new URL("../examples/beacon-blade.json", import.meta.url)));
+	const {itemUpgrade, draconicResonance, ...slice} = book;
+	delete slice.item[0].material.resonance;
+	expect(() => converter.openItems({...slice, itemUpgrade})).toThrow(/itemUpgrade/);
+	const v1 = converter.importItems(slice);
+	for (const master of [v1, converter.convertToV2(v1)]) {
+		const reopened = converter.openItems(serialized(master));
+		expect(reopened.item[0].native).toMatchObject({
+			appliedUpgrades: slice.item[0].appliedUpgrades,
+			socketedGemstones: slice.item[0].socketedGemstones,
+		});
+		const result = converter.exportItems(reopened);
+		expectBlocked(result, master === v1 ? "/item/0/appliedUpgrades/1" : "/item/0/native/appliedUpgrades/1", "unresolved-reference");
+		expect(result.report.dependencies.filter(link => link.kind === "itemUpgrade" && link.to)).toEqual([]);
+		if (master === v1) continue;
+		expect(master.dependencies.some(link => link.kind === "itemUpgrade")).toBe(false);
+		reopened.native.draconicResonance = [{id: converter.newId(), value: draconicResonance[0]}];
+		expect(() => converter.openItems(reopened)).toThrow(/page/);
+	}
+});
+
 test.each([
 	["missing pins", p => delete p.dependencies, /dependencies/],
 	["missing pin", p => p.dependencies.pop(), /missing endpoint/],

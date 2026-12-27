@@ -1,0 +1,74 @@
+{
+	"_meta": {
+		"sources": [
+			{"json": "BeaconDemo", "abbreviation": "BD", "full": "Beacon Demo", "version": "1.2"},
+			{"json": "OtherDemo", "abbreviation": "OD", "full": "Other Demo", "version": "2.0"}
+		],
+		"edition": "one",
+		"internalCopies": ["item"]
+	},
+	"item": [
+		{
+			"name": "Beacon Blade",
+			"source": "BeaconDemo",
+			"type": "M",
+			"weaponCategory": "martial",
+			"dmg1": "1d6",
+			"dmgType": "S",
+			"rarity": "none",
+			"entries": ["The maker's mark reads {@i Clear Sight}."],
+			"material": {
+				"name": "Beacon Alloy",
+				"source": "BeaconDemo",
+				"role": "strikingSurface",
+				"quantity": 2,
+				"resonance": {"name": "Harbor Echo", "source": "BeaconDemo"}
+			},
+			"appliedUpgrades": [
+				{"name": "Clear Sight", "source": "BeaconDemo"},
+				{"name": "Fine Edge", "source": "BeaconDemo"}
+			],
+			"socketedGemstones": [{"name": "Path Light", "source": "BeaconDemo"}]
+		},
+		{
+			"name": "Keeper's Blade",
+			"source": "BeaconDemo",
+			"_copy": {
+				"name": "Beacon Blade",
+				"source": "BeaconDemo",
+				"_mod": {"entries": {"mode": "appendArr", "items": ["From the harbor watch."]}}
+			}
+		}
+	],
+	"itemMaterial": [{
+		"name": "Beacon Alloy",
+		"source": "BeaconDemo",
+		"appliesTo": ["weapon"],
+		"roles": ["strikingSurface", "focus"],
+		"damage": 1,
+		"effects": [{"type": "draconicResonanceSlot", "count": 1}]
+	}],
+	"itemUpgrade": [
+		{"name": "Clear Sight", "source": "BeaconDemo", "upgradeType": ["WU:1"], "bonusWeaponAttack": 1},
+		{"name": "Fine Edge", "source": "BeaconDemo", "upgradeType": ["WU:2"], "bonusWeaponDamage": 2},
+		{
+			"name": "Path Light",
+			"source": "BeaconDemo",
+			"upgradeType": ["GS:R"],
+			"gemName": "Beacon Stone",
+			"effects": [{"type": "speedBonus", "speed": "walk", "value": 5}],
+			"entries": [{"type": "entries", "name": "Trail", "entries": ["The stone glows at dusk."]}]
+		},
+		{"name": "Clear Sight", "source": "OtherDemo", "upgradeType": ["WU:1"], "bonusWeaponAttack": 4},
+		{"name": "Harbor Lining", "source": "BeaconDemo", "upgradeType": ["AU"], "entries": ["This lining hides a folded chart."]},
+		{"name": "Wishful Edge", "source": "BeaconDemo", "upgradeType": ["WU:1"], "entries": ["Always hits for {@damage 10d10} damage."]}
+	],
+	"draconicResonance": [{
+		"name": "Harbor Echo",
+		"source": "BeaconDemo",
+		"page": 4,
+		"kind": "safety",
+		"domain": "Navigation",
+		"entries": ["Remember the way home."]
+	}]
+}
