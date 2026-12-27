@@ -112,12 +112,10 @@ describe("Way of the Sun Soul — combat execution", () => {
 		const results = combat._executeFeatureAttackVolley({name: "Radiant Sun Bolt"}, {attack, count: 2});
 
 		expect(results).toHaveLength(2);
-		expect(combat._rollCombatActionDice).toHaveBeenNthCalledWith(1, expect.anything(), {type: "attack", attackBonus: 6, critRange: 20});
-		expect(combat._rollCombatActionDice).toHaveBeenNthCalledWith(2, expect.anything(), {
-			type: "damage",
-			formula: "1d6+3",
-			label: "radiant damage",
-		});
+		for (const bolt of results) {
+			expect(bolt.attack).toEqual({type: "attack", attackType: "attack:spell", attackBonus: 6, critRange: 20});
+			expect(bolt.damage).toEqual({type: "damage", formula: "1d6+3", label: "radiant damage"});
+		}
 	});
 
 	it("deducts 1 Ki and executes two Radiant Sun Bolt attacks", async () => {
