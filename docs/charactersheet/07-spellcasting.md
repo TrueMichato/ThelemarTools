@@ -875,6 +875,14 @@ Retry saving or export a backup before leaving; don't cast again to retry a
 save. After a character switch, check the original sheet, not the new one.
 The note describes that cast; later edits and retries don't rewrite it.
 
+Pact slots and ordinary slots of the same level are different choices. A
+Signature cast, Star Map, innate spell or Cartographer grant shows its own
+uses. Cantrips, rituals and Spell Mastery don't spend a slot, but can still
+have other costs. A paid metamagic or variant stack appears on the same
+result. Wallet totals are in copper pieces. **Keep it** proceeds without
+optional consumption; closing the choice cancels the cast. DM permission
+waives only missing supplies for this cast, not owned supplies or slot costs.
+
 See the [deployed spending audit](spending-audit.md) for other entry points,
 manual corrections and the differences between the rest paths.
 

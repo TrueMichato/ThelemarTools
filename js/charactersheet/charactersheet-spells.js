@@ -207,22 +207,39 @@ class CharacterSheetSpells {
 	 * @param {object|null} metamagic entry from `getCastableActiveMetamagics()`.
 	 * @returns {boolean} false when the character cannot afford it (caller aborts).
 	 */
-	_spendMetamagicCost (metamagic) {
+	_spendMetamagicCost (metamagic, context = null) {
 		if (!metamagic) return true;
+		const before = context && this._state.getSorceryPoints();
+		const boon = metamagic.lunarBoonApplied && this._state.getLunarBoonUses?.();
 		if (!this._state.useSorceryPoint(metamagic.cost)) return false;
-		if (metamagic.lunarBoonApplied) this._state.consumeLunarBoon(metamagic.lunarBoonSchool);
+		if (metamagic.lunarBoonApplied && !this._state.consumeLunarBoon(metamagic.lunarBoonSchool)) {
+			if (before && metamagic.cost) this._state.setSorceryPoints(before);
+			return false;
+		}
+		if (context) {
+			context.validateMetamagic = null;
+			context.paidSp = this._state.getSorceryPoints();
+			context.costs.push(`Sorcery points ${before.current} → ${context.paidSp.current}`);
+			if (boon) {
+				context.paidBoon = this._state.getLunarBoonUses();
+				context.costs.push(`Lunar Boons ${boon.current} → ${context.paidBoon.current}`);
+			}
+		}
 		return true;
 	}
 
-	_refundMetamagicCost (metamagic, state = this._state) {
+	_refundMetamagicCost (metamagic, state = this._state, context = null) {
 		if (!metamagic) return;
 		if (metamagic.cost) {
 			const sp = state.getSorceryPoints();
-			state.setSorceryPoints({current: Math.min(sp.max, sp.current + metamagic.cost), max: sp.max});
+			if (context?.paidSp && (sp.current !== context.paidSp.current || sp.max !== context.paidSp.max)) {
+				JqueryUtil.doToast({type: "warning", content: "Sorcery points changed during casting. Check the balance and adjust it manually."});
+			} else state.setSorceryPoints({current: Math.min(sp.max, sp.current + metamagic.cost), max: sp.max});
 		}
 		if (metamagic.lunarBoonApplied) {
 			const boon = state.getResources().find(r => r.name === CharacterSheetState.LUNAR_BOONS_RESOURCE);
-			if (boon) state.setResourceCurrent(boon.id, boon.current + 1);
+			if (boon && (!context?.paidBoon || (boon.current === context.paidBoon.current && boon.max === context.paidBoon.max))) state.setResourceCurrent(boon.id, boon.current + 1);
+			else JqueryUtil.doToast({type: "warning", content: "Lunar Boons changed. Check the remaining uses manually."});
 		}
 		if (state === this._state) this._refreshSorceryPointUI();
 	}
@@ -2865,7 +2882,7 @@ class CharacterSheetSpells {
 	}
 
 	async pCastFeatureSpellGrant (grantId) {
-		return this._pRunWithMaterialErrors(() => this._pCastFeatureSpellGrant(grantId), {ok: false, cancelled: true, reason: "material-unavailable"});
+		return this._pRunCast(`feature:${grantId}`, () => this._pCastFeatureSpellGrant(grantId), {ok: false, cancelled: true, reason: "material-unavailable"});
 	}
 
 	async _pCastFeatureSpellGrant (grantId) {
@@ -2875,6 +2892,14 @@ class CharacterSheetSpells {
 			JqueryUtil.doToast({type: "warning", content: grant?.reason || "That feature-granted spell is not available."});
 			return {ok: false, cancelled: false, reason: "feature-spell-unavailable"};
 		}
+		const assertGrant = expected => {
+			const current = this._state.getFeatureSpellCastGrant(grantId);
+			if (!current || current.sourceFeatureUid !== grant.sourceFeatureUid || current.usesCurrent !== expected.usesCurrent
+				|| current.usesMax !== grant.usesMax || current.spell.name !== grant.spell.name || current.spell.source !== grant.spell.source) {
+				throw new SpellMaterialUnavailableError(`${grant.label} changed (${current?.usesCurrent || 0} remaining). Choose again.`);
+			}
+		};
+		materialContext.validateGrant = () => assertGrant(grant);
 		const spellData = this._allSpells.find(spell =>
 			spell.name?.toLowerCase() === grant.spell.name.toLowerCase()
 			&& spell.source?.toUpperCase() === grant.spell.source.toUpperCase());
@@ -2904,6 +2929,7 @@ class CharacterSheetSpells {
 				textNo: "Cancel",
 			}));
 			if (!shouldBreakConcentration) return {ok: false, cancelled: true, reason: "concentration-cancelled"};
+			this._assertCastChoice(materialContext);
 		}
 
 		const componentWaivers = [...grant.componentWaivers];
@@ -2916,15 +2942,17 @@ class CharacterSheetSpells {
 		})) {
 			return {ok: false, cancelled: true, reason: "casting-constraint"};
 		}
+		this._assertCastChoice(materialContext);
 		if (!waivesMaterial && !await this._pPrepareCastMaterials({spell, spellData, materialContext})) return {ok: false, cancelled: true, reason: "material-cancelled"};
 
-		this._assertMaterialContext(materialContext);
+		this._assertCastChoice(materialContext);
 		const committed = this._state.commitFeatureSpellCast?.(grant.id);
 		if (!committed?.ok) {
 			JqueryUtil.doToast({type: "warning", content: committed?.error || "That feature-granted cast could not be committed."});
 			return {ok: false, cancelled: false, reason: committed?.reason || "feature-spell-commit-failed"};
 		}
 
+		materialContext.validateGrant = () => assertGrant(committed.grant);
 		const getRefundState = this._captureCastRefundState(materialContext);
 		let castResult;
 		try {
@@ -2935,13 +2963,14 @@ class CharacterSheetSpells {
 				false,
 				{
 					freeCastSource: grant.label,
+					deferCastFeedback: true,
+					assertCurrent: () => this._assertCastChoice(materialContext),
 					sourceFeatureUid: grant.sourceFeatureUid,
 					componentWaivers: [...grant.componentWaivers],
 					castingEconomy: MiscUtil.copyFast(grant.economy),
 				},
 			);
-			if (!castResult?.cancelled) this._assertMaterialContext(materialContext);
-			if (!castResult?.cancelled && !waivesMaterial) await this._pConsumeMaterialComponent({spell, spellData, materialContext});
+			if (!castResult?.cancelled) this._commitCastMaterials(materialContext);
 		} catch (e) {
 			getRefundState().rollbackFeatureSpellCast?.(committed.receipt);
 			throw e;
@@ -2959,26 +2988,36 @@ class CharacterSheetSpells {
 				source: spell.source,
 				sourceFeatureUid: grant.sourceFeatureUid,
 			});
-			this._updateConcentrationUI();
 		}
-		this._materializeSummonedSpellWeapon(spellData, grant.spell.castLevel);
-		this._state.consumeStatesEndingOnSpellCast?.();
-		const triggeredFeatures = this._state.applyCommittedSpellCastTriggers?.(spell) || [];
-		this.renderSlots?.();
-		this._page._renderQuickSpells?.();
-		this._page._renderResources?.();
-		this._page._features?.render?.();
-		if (triggeredFeatures.length) {
-			this._page._updateAllCalculations?.();
-			this._page._renderActiveStates?.();
-		}
-		this._page._combat?.renderCombatActionEconomy?.();
-		this._refreshCommittedCast();
-		this._page.saveCharacter?.();
+		let triggeredFeatures;
+		await this._pFinishCast({
+			context: materialContext,
+			spell,
+			castResult,
+			payment: [`${grant.label} ${grant.usesCurrent} → ${committed.grant.usesCurrent}`],
+			followUp: () => {
+				this._materializeSummonedSpellWeapon(spellData, grant.spell.castLevel);
+				this._state.consumeStatesEndingOnSpellCast?.();
+				triggeredFeatures = this._state.applyCommittedSpellCastTriggers?.(spell);
+			},
+			refresh: () => {
+				if (requiresConcentration) this._updateConcentrationUI();
+				this.renderSlots?.();
+				this._page._renderQuickSpells?.();
+				this._page._renderResources?.();
+				this._page._features?.render?.();
+				if (triggeredFeatures?.length) {
+					this._page._updateAllCalculations?.();
+					this._page._renderActiveStates?.();
+				}
+				this._page._combat?.renderCombatActionEconomy?.();
+				this._refreshCommittedCast();
+			},
+		});
 		return {ok: true, cancelled: false, receipt: committed.receipt, spell, grant};
 	}
 
-	async _pResolveGamblerCastReceipt (resolution) {
+	async _pResolveGamblerCastReceipt (resolution, context) {
 		if (!resolution) return {resolution, cancelled: false};
 		let current = resolution;
 		if (current.status === "awaiting-choice") {
@@ -2996,6 +3035,7 @@ class CharacterSheetSpells {
 				}),
 			});
 			if (selected == null) return {resolution: current, cancelled: true};
+			this._assertCastChoice(context);
 			const choice = values.indexOf(selected) + 1;
 			current = this._state.chooseGamblerTableResult?.(current.resolutionId, choice) || current;
 		}
@@ -3011,6 +3051,7 @@ class CharacterSheetSpells {
 				}),
 			});
 			if (!confirmed) return {resolution: current, cancelled: true};
+			this._assertCastChoice(context);
 			current = this._state.applyGamblingTableResolution?.(current.resolutionId, {confirmAutomatic: true}) || current;
 		}
 		return {
@@ -3097,30 +3138,57 @@ class CharacterSheetSpells {
 		const options = [];
 		const mastery = this._state.getSpellMasteryCastInfo?.(spell);
 		const signature = this._state.getSignatureSpellCastInfo?.(spell);
-		if (mastery) options.push({
-			isWizardCapstone: true, capstoneType: "mastery", level: mastery.castLevel, isPact: false,
-			label: `Free (Spell Mastery) — cast at level ${mastery.castLevel}`,
-		});
-		if (signature?.available) options.push({
-			isWizardCapstone: true, capstoneType: "signature", level: 3, isPact: false, current: signature.usesCurrent,
-			label: `Signature (${signature.usesCurrent}/${signature.usesMax}) — cast at level 3, no slot`,
-		});
-		if (includeResources) {
-			for (const r of this._state.getNoSlotCastResourcesForSpell?.(spell) || []) options.push({
-				isNoSlotResource: true, resourceId: r.resourceId, resourceName: r.name, current: r.current, max: r.max,
-				level: r.castLevel, isPact: false, label: `${r.name} — cast at level ${r.castLevel}, no slot (${r.current}/${r.max})`,
+		if (mastery) {
+			options.push({
+				isWizardCapstone: true,
+				capstoneType: "mastery",
+				level: mastery.castLevel,
+				isPact: false,
+				label: `Free (Spell Mastery) — cast at level ${mastery.castLevel}`,
 			});
 		}
+		if (signature?.available) {
+			options.push({
+				isWizardCapstone: true,
+				capstoneType: "signature",
+				level: 3,
+				isPact: false,
+				current: signature.usesCurrent,
+				label: `Signature (${signature.usesCurrent}/${signature.usesMax}) — cast at level 3, no slot`,
+			});
+		}
+		if (includeResources) {
+			for (const r of this._state.getNoSlotCastResourcesForSpell?.(spell) || []) {
+				options.push({
+					isNoSlotResource: true,
+					resourceId: r.resourceId,
+					resourceName: r.name,
+					current: r.current,
+					max: r.max,
+					level: r.castLevel,
+					isPact: false,
+					label: `${r.name} — cast at level ${r.castLevel}, no slot (${r.current}/${r.max})`,
+				});
+			}
+		}
 		const pact = this._state.getPactSlots?.();
-		if (pact?.current > 0 && spell.level <= pact.level) options.push({
-			level: pact.level, isPact: true, current: pact.current, max: pact.max,
-			label: `Level ${pact.level} (Pact slot, ${pact.current} remaining)`,
-		});
+		if (pact?.current > 0 && spell.level <= pact.level) {
+			options.push({
+				level: pact.level,
+				isPact: true,
+				current: pact.current,
+				max: pact.max,
+				label: `Level ${pact.level} (Pact slot, ${pact.current} remaining)`,
+			});
+		}
 		for (let level = spell.level; level <= 9; ++level) {
 			const current = this._state.getSpellSlotsCurrent?.(level);
 			if (!(current > 0)) continue;
 			options.push({
-				level, isPact: false, current, max: this._state.getSpellSlotsMax?.(level),
+				level,
+				isPact: false,
+				current,
+				max: this._state.getSpellSlotsMax?.(level),
 				label: `Level ${level} (${current} remaining)${level > spell.level ? " — upcast" : ""}`,
 			});
 		}
@@ -3132,21 +3200,58 @@ class CharacterSheetSpells {
 	}
 
 	_getCastPaymentKey (option) {
-		return option ? `${option.capstoneType || option.resourceId || (option.isPact ? "pact" : "slot")}:${option.level}` : "";
+		return option ? `${option.capstoneType || (option.resourceId ? `resource:${option.resourceId}` : option.isPact ? "pact" : "slot")}:${option.level}` : "";
 	}
 
 	_assertCastChoice (context) {
 		this._assertMaterialContext(context);
-		const {spell, slot} = context;
-		const live = this._state.getSpells().find(row => row.id === spell.id);
-		if (!live || ["source", "name", "level", "sourceClass", "sourceClassSource", "prepared"].some(key => live[key] !== spell[key])) {
-			throw new SpellMaterialUnavailableError("The spell changed. Choose the spell again.");
+		const {spell, slot, focus} = context;
+		if (spell) {
+			const pool = spell.level ? this._state.getSpellsKnown?.() : this._state.getCantripsKnown?.();
+			const live = (pool || this._state.getSpells()).find(row => (row.id || `${row.name}|${row.source}`) === spell.id);
+			if (!live || ["source", "name", "sourceClass", "sourceClassSource", "sourceFeature"].some(key => live[key] !== spell[key])
+				|| (spell.level && (live.level !== spell.level || live.prepared !== spell.prepared))) {
+				throw new SpellMaterialUnavailableError("The spell changed. Choose the spell again.");
+			}
+			if (context.ritual && !this._state.canCastAsRitual?.(live)) throw new SpellMaterialUnavailableError("Ritual casting is no longer available. Choose again.");
 		}
+		if (focus?.requirement && !this._page.pConfirmSpellSupplies) {
+			const row = this._state.resolveSpellCastFocusReference(focus.focusReference);
+			if (!row || !this._state.getEligibleSpellCastFocusInventoryRows(focus.requirement).some(it => it.id === row.id)) {
+				throw new SpellMaterialUnavailableError("The selected focus changed. Choose an equipped focus again.");
+			}
+		}
+		context.validateGrant?.();
+		context.validateMetamagic?.();
+		context.validateVariants?.();
+		context.prepared?.validate?.();
+		if (context.turn && context.turn !== this._state._data.actionEconomyUsage) throw new SpellMaterialUnavailableError("The turn changed. Check your actions and choose again.");
 		const active = this._state.getConcentrations?.() || [];
 		if (active.length !== context.concentration.length || active.some((row, i) => row !== context.concentration[i])) {
 			throw new SpellMaterialUnavailableError("Concentration changed. Check the active effect and choose again.");
 		}
-		if (!slot || slot.isPact || slot.isWizardCapstone || slot.isNoSlotResource) return;
+		if (!slot) return;
+		if (slot.isPact) {
+			const pact = this._state.getPactSlots();
+			if (pact?.level !== slot.level || pact.current !== slot.current || pact.max !== slot.max) {
+				throw new SpellMaterialUnavailableError(`Pact slots changed (${pact?.current || 0} remaining). Choose again.`);
+			}
+			return;
+		}
+		if (slot.isWizardCapstone) {
+			if (slot.capstoneType === "mastery" ? !this._state.getSpellMasteryCastInfo(spell) : this._state.getSignatureSpellCastInfo(spell)?.usesCurrent !== slot.current) {
+				throw new SpellMaterialUnavailableError("The free cast changed. Check the spell and choose again.");
+			}
+			return;
+		}
+		if (slot.isNoSlotResource) {
+			const res = this._state.getResources().find(row => row.id === slot.resourceId);
+			if (!res || res.current !== slot.current || res.max !== slot.max
+				|| (!slot.paid && !this._state.getNoSlotCastResourcesForSpell(spell).some(row => row.resourceId === res.id && row.castLevel === slot.level))) {
+				throw new SpellMaterialUnavailableError(`${slot.resourceName} changed (${res?.current || 0} remaining). Choose again.`);
+			}
+			return;
+		}
 		const current = this._state.getSpellSlotsCurrent(slot.level);
 		if (current !== slot.current || this._state.getSpellSlotsMax(slot.level) !== slot.max
 			|| (slot.mutationRevision != null && this._state._ordinarySpellSlotMutationRevisions?.[slot.level] !== slot.mutationRevision)) {
@@ -3155,7 +3260,11 @@ class CharacterSheetSpells {
 	}
 
 	async _pFinishCast ({context, spell, castResult, payment, followUp, refresh}) {
+		payment.push(...context.costs);
+		if (context.overridden.size) payment.push("Missing materials waived with DM permission");
 		const concentration = this._state.getConcentrations?.() || [];
+		const ended = context.concentration.filter(entry => !concentration.includes(entry));
+		for (const entry of ended) payment.push(`${entry.name} ended`);
 		for (const entry of concentration) {
 			payment.push(context.concentration?.includes(entry)
 				? `${entry.name} continues`
@@ -3168,6 +3277,7 @@ class CharacterSheetSpells {
 			failed = !!receipt?.followUpFailed;
 		} catch (error) {
 			failed = true;
+			receipt = {committed: true, ok: true, followUpFailed: true};
 			// eslint-disable-next-line no-console
 			console.error("[CharSheet] Committed spell follow-up failed", error);
 		}
@@ -3205,11 +3315,13 @@ class CharacterSheetSpells {
 		if (failed) payment.push("Cast completed; follow-up failed");
 		const note = payment.join(" · ");
 		if (castResult?.showFeedback) castResult.showFeedback(note, failed || saved === false);
-		else if (failed || saved === false) JqueryUtil.doToast({type: "warning", content: CharacterSheetClassUtils.escapeHtml(`${spell.name} · ${note}`)});
+		else if (failed || saved === false || castResult?.cancelled === false) {
+			JqueryUtil.doToast({type: failed || saved === false ? "warning" : "info", content: CharacterSheetClassUtils.escapeHtml(`${spell.name} · ${note}`)});
+		}
 		return receipt;
 	}
 
-	async _pCastSpell (spellId, {withMetamagic, decision = null, creation = null} = {}) {
+	async _pCastSpell (spellId, {withMetamagic, decision = null, creation = null, blessing = null} = {}) {
 		creation?.assertCurrent();
 		const materialContext = this._createMaterialContext();
 		// Metamagic prompt runs unless the caller explicitly opts out (withMetamagic === false).
@@ -3225,9 +3337,19 @@ class CharacterSheetSpells {
 		const spell = spells.find(s => s.id === spellId);
 		if (!spell) return;
 		materialContext.spell = spell;
+		if (blessing) {
+			materialContext.validateGrant = () => {
+				const current = this._getMoonbeamBlessingInfo(spell);
+				if (!current || current.feature.id !== blessing.feature.id || current.usesLeft !== blessing.usesLeft || current.max !== blessing.max) {
+					throw new SpellMaterialUnavailableError("Blessing of Moonlight changed. Check the remaining uses and choose again.");
+				}
+			};
+			this._assertCastChoice(materialContext);
+		}
 		const castOptions = spell.level > 0 ? this._getCastOptions(spell) : [];
 		const quickOption = this._getQuickCastOption(spell, castOptions);
-		if (decision?.expectedPayment && decision.expectedPayment !== this._getCastPaymentKey(quickOption)) {
+		if (decision?.expectedPayment && (decision.expectedPayment !== this._getCastPaymentKey(quickOption)
+			|| (decision.expectedCurrent != null && decision.expectedCurrent !== quickOption?.current))) {
 			this._renderSpellList();
 			throw new SpellMaterialUnavailableError(`The cast cost changed: ${quickOption?.label || "no slot available"}. Choose again.`);
 		}
@@ -3257,28 +3379,43 @@ class CharacterSheetSpells {
 			shouldBreakExistingConcentration = true;
 		}
 
-		// Cantrips don't use slots
-		if (spell.level === 0) {
+		let isRitual = false;
+		if (spell.level > 0 && decision?.slotLevel == null && this._state.canCastAsRitual?.(spell)) {
+			const hasSlots = castOptions.some(it => !it.isWizardCapstone && !it.isNoSlotResource);
+			isRitual = !hasSlots || (decision?.castAsRitual ?? await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
+				title: "Cast as Ritual?",
+				htmlDescription: `<strong>${spell.name}</strong> has the ritual tag. You can cast it as a ritual (no spell slot used, but casting takes 10 extra minutes).`,
+				textYes: "🔮 Cast as Ritual (no slot)",
+				textNo: "⚡ Cast Normally (use slot)",
+			})));
+			if (isRitual == null) return;
+			materialContext.ritual = isRitual;
+			this._assertCastChoice(materialContext);
+		}
+
+		if (spell.level === 0 || isRitual) {
 			// A weapon-channel cantrip (Booming/Green-Flame Blade) normally routes the whole
 			// cast through the weapon-attack channel flow (prompt for weapon → arm the on-hit
 			// rider). The cast-options menu's "Roll secondary" entry opts out via
 			// `decision.secondaryOnly` so it rolls ONLY the standalone secondary/movement
 			// damage (the later, target-moved hit) instead of channelling a fresh attack.
-			const weaponChannelChoice = (CharacterSheetSpells.getWeaponChannelCantripInfo(spellData) && !decision?.secondaryOnly)
+			const weaponChannelChoice = (!isRitual && CharacterSheetSpells.getWeaponChannelCantripInfo(spellData) && !decision?.secondaryOnly)
 				? {spell, spellData}
 				: null;
-			const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: 0, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision});
+			const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: spell.level, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision, materialContext});
 			if (activeMetamagicChoice?.cancelled) return;
+			this._assertCastChoice(materialContext);
 			if (!await this._pHandleCastingConstraints(spell, spellData, activeMetamagicChoice?.metamagic || null, {enforceMaterial: true, materialContext})) return;
+			this._assertCastChoice(materialContext);
 
-			// Variant spell component selection (cantrips)
-			const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision});
+			const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision, materialContext});
 			if (variantComponentChoice?.cancelled) return;
+			this._assertCastChoice(materialContext);
 
 			const castMeta = this._getNormalizedCastMeta({
 				spell,
 				spellData,
-				slotLevel: 0,
+				slotLevel: spell.level,
 				castMeta: {
 					...(activeMetamagicChoice?.metamagic ? {appliedMetamagic: activeMetamagicChoice.metamagic} : {}),
 					...(variantComponentChoice?.variantComponent ? {variantComponent: variantComponentChoice.variantComponent} : {}),
@@ -3287,6 +3424,8 @@ class CharacterSheetSpells {
 			});
 			const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
 			if (focusSelection.cancelled) return;
+			materialContext.focus = focusSelection;
+			this._assertCastChoice(materialContext);
 			if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
 			if (!await this._pPrepareCastMaterials({spell, spellData, materialContext, variantUsed: !!variantComponentChoice?.variantComponent})) return;
 
@@ -3299,12 +3438,22 @@ class CharacterSheetSpells {
 				return;
 			}
 
-			const economyTransaction = this._commitSpellCastingEconomy({spellData, castMeta});
+			this._assertCastChoice(materialContext);
+			const economyTransaction = this._commitSpellCastingEconomy({spellData, castMeta, isRitual});
 			if (!economyTransaction.ok) return;
+			materialContext.turn = economyTransaction.turn;
 			castMeta.castingEconomy = MiscUtil.copyFast(economyTransaction.economy);
 
+			const getRefundState = this._captureCastRefundState(materialContext);
 			if (weaponChannelChoice) {
-				const didChannel = await this._page._combat?.pChannelSpellFromCast?.(weaponChannelChoice);
+				let didChannel;
+				try {
+					didChannel = await this._page._combat?.pChannelSpellFromCast?.(weaponChannelChoice);
+					this._assertCastChoice(materialContext);
+				} catch (error) {
+					this._rollbackSpellCastingEconomy(economyTransaction, getRefundState());
+					throw error;
+				}
 				if (!didChannel) {
 					this._rollbackSpellCastingEconomy(economyTransaction);
 					if (!this._page._combat?.pChannelSpellFromCast) {
@@ -3314,176 +3463,69 @@ class CharacterSheetSpells {
 				}
 			}
 
-			if (!this._spendMetamagicCost(activeMetamagicChoice?.metamagic)) {
+			if (!this._spendMetamagicCost(activeMetamagicChoice?.metamagic, materialContext)) {
 				this._rollbackSpellCastingEconomy(economyTransaction);
 				JqueryUtil.doToast({type: "warning", content: "Not enough sorcery points for that metamagic."});
 				return;
 			}
 			if (activeMetamagicChoice?.metamagic) this._refreshSorceryPointUI();
 
-			const getRefundState = this._captureCastRefundState(materialContext);
 			let castResult = {cancelled: false};
 			try {
-				if (!weaponChannelChoice) castResult = await this._showCastResult(spell, 0, false, false, castMeta);
-				if (!castResult?.cancelled) await this._pConsumeMaterialComponent({spell, spellData, decision, materialContext, variantUsed: !!variantComponentChoice?.variantComponent});
+				if (!weaponChannelChoice) {
+					castResult = await this._showCastResult(spell, spell.level, false, isRitual, {
+						...castMeta, deferCastFeedback: true, assertCurrent: () => this._assertCastChoice(materialContext),
+					});
+				}
+				if (!castResult?.cancelled) this._commitCastMaterials(materialContext);
 			} catch (e) {
 				this._rollbackSpellCastingEconomy(economyTransaction, getRefundState());
-				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState());
+				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState(), materialContext);
 				throw e;
 			}
 			if (castResult?.cancelled) {
 				this._rollbackSpellCastingEconomy(economyTransaction, getRefundState());
-				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState());
+				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState(), materialContext);
 				return;
 			}
-			if (variantComponentChoice?.variantComponent) {
-				for (const id of (variantComponentChoice.variantComponent.itemIds || [variantComponentChoice.variantComponent.itemId])) {
-					this._state.consumeVariantComponent(id);
-				}
-			}
-			// Set concentration for concentration cantrips (rare but possible)
 			const vcRemovesConc0 = castMeta.variantComponent?.effects?.some(e => e.type === "removeConcentration");
 			if (requiresConcentration && !vcRemovesConc0) {
 				if (shouldBreakExistingConcentration) this._state.breakConcentration?.();
-				this._state.setConcentration?.({name: spell.name, level: 0, source: spell.source || spellData.source, appliedMetamagic: castMeta?.appliedMetamagic || null});
-				this._updateConcentrationUI();
+				this._state.setConcentration?.({name: spell.name, level: spell.level, source: spell.source || spellData.source, appliedMetamagic: castMeta?.appliedMetamagic || null});
 			}
-			this._state.consumeStatesEndingOnSpellCast?.();
-			this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
-			const receipt = await this._pPublishCommittedSpellCast({
+			return this._pFinishCast({
+				context: materialContext,
 				spell,
-				spellData,
-				focusInventoryRow: focusSelection.focusInventoryRow,
-				focusRequirement: focusSelection.requirement,
-				damageEvidence: castResult?.damageEvidence,
-				cast: {
-					type: "cantrip",
-					slotLevel: 0,
-					focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-					rolls: castResult?.rolls || [],
+				castResult,
+				payment: [isRitual ? "Ritual, no slot" : "Cantrip, no slot"],
+				followUp: async () => {
+					this._state.consumeStatesEndingOnSpellCast?.();
+					this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
+					const receipt = await this._pPublishCommittedSpellCast({
+						spell,
+						spellData,
+						focusInventoryRow: focusSelection.focusInventoryRow,
+						focusRequirement: focusSelection.requirement,
+						damageEvidence: castResult?.damageEvidence,
+						cast: {
+							type: isRitual ? "ritual" : "cantrip",
+							slotLevel: spell.level,
+							isRitual,
+							focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
+							rolls: castResult?.rolls || [],
+						},
+					});
+					if (!this._isCastActorCurrent(materialContext)) return receipt;
+					if (weaponChannelChoice) this._page._combat?.attachCommittedSpellCastToPendingChannelRider?.(receipt);
+					await this._pApplyCommittedEfaArcaneFirearmDamage({receipt, spell, castResult});
+					return receipt;
+				},
+				refresh: () => {
+					if (requiresConcentration && !vcRemovesConc0) this._updateConcentrationUI();
+					if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
+					this._refreshCommittedCast();
 				},
 			});
-			if (weaponChannelChoice) this._page._combat?.attachCommittedSpellCastToPendingChannelRider?.(receipt);
-			await this._pApplyCommittedEfaArcaneFirearmDamage({receipt, spell, castResult});
-			if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
-			this._refreshCommittedCast();
-			this._page.saveCharacter();
-			return receipt;
-		}
-
-		// Check if spell can be cast as a ritual (no slot needed, +10 min casting time)
-		const canRitual = this._state.canCastAsRitual?.(spell);
-		if (canRitual) {
-			// Check if there ARE slots available — if so, offer choice
-			let hasSlots = false;
-			const pactSlots = this._state.getPactSlots();
-			if (pactSlots && pactSlots.current > 0 && spell.level <= pactSlots.level) hasSlots = true;
-			if (!hasSlots) {
-				for (let lvl = spell.level; lvl <= 9; lvl++) {
-					if (this._state.getSpellSlotsCurrent(lvl) > 0) { hasSlots = true; break; }
-				}
-			}
-
-			// If no slots available, auto-ritual; if slots available, ask — unless the cast
-			// came from the context menu, which resolves the ritual choice up front
-			// (decision.castAsRitual: false = the plain "Cast" item; the menu has a separate
-			// "Cast as Ritual" entry that routes through _castSpellAsRitual).
-			let castAsRitual = !hasSlots;
-			if (hasSlots) {
-				if (decision && decision.castAsRitual != null) {
-					castAsRitual = decision.castAsRitual;
-				} else {
-					castAsRitual = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
-						title: "Cast as Ritual?",
-						htmlDescription: `<strong>${spell.name}</strong> has the ritual tag. You can cast it as a ritual (no spell slot used, but casting takes 10 extra minutes).`,
-						textYes: "🔮 Cast as Ritual (no slot)",
-						textNo: "⚡ Cast Normally (use slot)",
-					}));
-				}
-			}
-
-			if (castAsRitual) {
-				const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: spell.level, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision});
-				if (activeMetamagicChoice?.cancelled) return;
-				if (!await this._pHandleCastingConstraints(spell, spellData, activeMetamagicChoice?.metamagic || null, {enforceMaterial: true, materialContext})) return;
-				// Variant spell component selection (ritual)
-				const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision});
-				if (variantComponentChoice?.cancelled) return;
-
-				const castMeta = this._getNormalizedCastMeta({
-					spell,
-					spellData,
-					slotLevel: spell.level,
-					castMeta: {
-						...(activeMetamagicChoice?.metamagic ? {appliedMetamagic: activeMetamagicChoice.metamagic} : {}),
-						...(variantComponentChoice?.variantComponent ? {variantComponent: variantComponentChoice.variantComponent} : {}),
-						...(activeMetamagicChoice?.feywildShard ? {feywildShard: true} : {}),
-					},
-				});
-				const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
-				if (focusSelection.cancelled) return;
-				if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
-				if (!await this._pPrepareCastMaterials({spell, spellData, materialContext, variantUsed: !!variantComponentChoice?.variantComponent})) return;
-				const economyTransaction = this._commitSpellCastingEconomy({spellData, castMeta, isRitual: true});
-				if (!economyTransaction.ok) return;
-				castMeta.castingEconomy = MiscUtil.copyFast(economyTransaction.economy);
-				if (!this._spendMetamagicCost(activeMetamagicChoice?.metamagic)) {
-					this._rollbackSpellCastingEconomy(economyTransaction);
-					JqueryUtil.doToast({type: "warning", content: "Not enough sorcery points for that metamagic."});
-					return;
-				}
-				if (activeMetamagicChoice?.metamagic) this._refreshSorceryPointUI();
-
-				// Ritual cast: no slot consumed
-				const getRefundState = this._captureCastRefundState(materialContext);
-				let castResult;
-				try {
-					castResult = await this._showCastResult(spell, spell.level, false, true, castMeta); // ritual = true
-					if (!castResult?.cancelled) await this._pConsumeMaterialComponent({spell, spellData, decision, materialContext, variantUsed: !!variantComponentChoice?.variantComponent});
-				} catch (e) {
-					this._rollbackSpellCastingEconomy(economyTransaction, getRefundState());
-					this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState());
-					throw e;
-				}
-				if (castResult?.cancelled) {
-					this._rollbackSpellCastingEconomy(economyTransaction, getRefundState());
-					this._refundMetamagicCost(activeMetamagicChoice?.metamagic, getRefundState());
-					return;
-				}
-				if (variantComponentChoice?.variantComponent) {
-					for (const id of (variantComponentChoice.variantComponent.itemIds || [variantComponentChoice.variantComponent.itemId])) {
-						this._state.consumeVariantComponent(id);
-					}
-				}
-				const vcRemovesConcR = castMeta.variantComponent?.effects?.some(e => e.type === "removeConcentration");
-				if (requiresConcentration && !vcRemovesConcR) {
-					if (shouldBreakExistingConcentration) this._state.breakConcentration?.();
-					this._state.setConcentration?.({name: spell.name, level: spell.level, source: spell.source || spellData.source, appliedMetamagic: castMeta?.appliedMetamagic || null});
-					this._updateConcentrationUI();
-				}
-				this._state.consumeStatesEndingOnSpellCast?.();
-				this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
-				const receipt = await this._pPublishCommittedSpellCast({
-					spell,
-					spellData,
-					focusInventoryRow: focusSelection.focusInventoryRow,
-					focusRequirement: focusSelection.requirement,
-					damageEvidence: castResult?.damageEvidence,
-					cast: {
-						type: "ritual",
-						slotLevel: spell.level,
-						isRitual: true,
-						focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-						rolls: castResult?.rolls || [],
-					},
-				});
-				await this._pApplyCommittedEfaArcaneFirearmDamage({receipt, spell, castResult});
-				if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
-				this._refreshCommittedCast();
-				this._page.saveCharacter();
-				return receipt;
-			}
-			// Otherwise fall through to normal slot-consuming cast
 		}
 
 		if (castOptions.length === 0) {
@@ -3500,6 +3542,9 @@ class CharacterSheetSpells {
 			if (!selectedSlot) {
 				JqueryUtil.doToast({type: "warning", content: `No level ${decision.slotLevel} slot available.`});
 				return;
+			}
+			if (decision.expectedCurrent != null && decision.expectedCurrent !== selectedSlot.current) {
+				throw new SpellMaterialUnavailableError(`Level ${selectedSlot.level} slots changed (${selectedSlot.current} remaining). Choose again.`);
 			}
 		} else if ((decision && decision.autoSlot) || (!isExplicitMetamagic && !decision?.chooseSlot)) {
 			// Quick auto-cast (left-click, combat/overview/favourites quick-cast, and the
@@ -3525,7 +3570,7 @@ class CharacterSheetSpells {
 		materialContext.slot = selectedSlot;
 		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
-		const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: selectedSlot.level, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision});
+		const activeMetamagicChoice = await this._resolveMetamagicChoice({spell, spellData, slotLevel: selectedSlot.level, isExplicit: isExplicitMetamagic, shouldPrompt: shouldPromptMetamagic, decision, materialContext});
 		creation?.assertCurrent();
 		if (activeMetamagicChoice?.cancelled) return;
 		this._assertCastChoice(materialContext);
@@ -3533,7 +3578,7 @@ class CharacterSheetSpells {
 		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		// Variant spell component selection
-		const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision});
+		const variantComponentChoice = await this._resolveVariantComponentChoice({spell, spellData, decision, materialContext});
 		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		if (variantComponentChoice?.cancelled) return;
@@ -3556,6 +3601,7 @@ class CharacterSheetSpells {
 			return;
 		}
 		const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
+		if (!focusSelection.cancelled) materialContext.focus = focusSelection;
 		this._assertCastChoice(materialContext);
 		creation?.assertCurrent();
 		if (focusSelection.cancelled) return;
@@ -3580,7 +3626,15 @@ class CharacterSheetSpells {
 			});
 			if (gamblerCastResolution) castMeta.gamblerCastResolution = gamblerCastResolution;
 		}
-		const gamblerResolutionDecision = await this._pResolveGamblerCastReceipt(gamblerCastResolution);
+		const getGamblerState = gamblerCastResolution && this._captureCastRefundState(materialContext);
+		let gamblerResolutionDecision;
+		try {
+			gamblerResolutionDecision = await this._pResolveGamblerCastReceipt(gamblerCastResolution, materialContext);
+			this._assertCastChoice(materialContext);
+		} catch (error) {
+			if (gamblerCastResolution) getGamblerState().cancelGamblerCastResolution?.(gamblerCastResolution.resolutionId);
+			throw error;
+		}
 		if (gamblerResolutionDecision.cancelled) {
 			if (gamblerCastResolution) this._state.cancelGamblerCastResolution?.(gamblerCastResolution.resolutionId);
 			return;
@@ -3611,6 +3665,16 @@ class CharacterSheetSpells {
 			if (creationMaterial.cancelled) return;
 		}
 		this._assertCastChoice(materialContext);
+		const effects = variantComponentChoice?.variantComponent?.effects || [];
+		const skipSlotConsumption = effects.some(effect => effect.type === "noSlot") || gamblerCastResolution?.slotTransaction === "preserve";
+		const reduction = effects.find(effect => effect.type === "lowerSlot");
+		if (reduction && !skipSlotConsumption && !selectedSlot.isNoSlotResource && !selectedSlot.isWizardCapstone && !selectedSlot.isPact) {
+			const level = Math.max(1, selectedSlot.level - (reduction.reduction || 1));
+			const current = this._state.getSpellSlotsCurrent(level);
+			if (current < 1) throw new SpellMaterialUnavailableError(`No level ${level} slots remaining for that component. Choose again.`);
+			selectedSlot = {...selectedSlot, level, current, max: this._state.getSpellSlotsMax(level)};
+			materialContext.slot = selectedSlot;
+		}
 		creation?.beginMutation();
 		const economyTransaction = this._commitSpellCastingEconomy({spellData, castMeta});
 		if (!economyTransaction.ok) {
@@ -3618,35 +3682,18 @@ class CharacterSheetSpells {
 			return;
 		}
 		castMeta.castingEconomy = MiscUtil.copyFast(economyTransaction.economy);
+		materialContext.turn = economyTransaction.turn;
 
 		// Resolve all cast-scoped Gambling Table decisions before spending any
 		// metamagic, consuming a component, or mutating a spell slot. Cancelling
 		// a pending choice must be a true no-op for the rest of the cast setup.
-		if (!this._spendMetamagicCost(activeMetamagicChoice?.metamagic)) {
+		if (!this._spendMetamagicCost(activeMetamagicChoice?.metamagic, materialContext)) {
 			this._rollbackSpellCastingEconomy(economyTransaction);
 			JqueryUtil.doToast({type: "warning", content: "Not enough sorcery points for that metamagic."});
 			if (gamblerCastResolution) this._state.cancelGamblerCastResolution?.(gamblerCastResolution.resolutionId);
 			return;
 		}
 		if (activeMetamagicChoice?.metamagic && !creation) this._refreshSorceryPointUI();
-
-		// Handle variant component slot modifications (noSlot / lowerSlot)
-		let skipSlotConsumption = false;
-		if (variantComponentChoice?.variantComponent) {
-			const vcEffects = variantComponentChoice.variantComponent.effects;
-			if (vcEffects.some(e => e.type === "noSlot")) {
-				skipSlotConsumption = true;
-			} else {
-				const lowerSlotEffect = vcEffects.find(e => e.type === "lowerSlot");
-				if (lowerSlotEffect && !selectedSlot.isNoSlotResource) {
-					const reducedLevel = Math.max(1, selectedSlot.level - (lowerSlotEffect.reduction || 1));
-					if (reducedLevel < selectedSlot.level) {
-						selectedSlot = {...selectedSlot, level: reducedLevel};
-					}
-				}
-			}
-		}
-		if (gamblerCastResolution?.slotTransaction === "preserve") skipSlotConsumption = true;
 
 		// Result 49 is an atomic failed cast: preserve the chosen slot and do not
 		// run spell targeting, attack rolls, saves, damage, or concentration.
@@ -3663,25 +3710,39 @@ class CharacterSheetSpells {
 		// so it is always spent — a variant component's "noSlot" effect waives
 		// spell *slots*, not feature resources.
 		let ordinarySlotExpenditure = null;
+		const payment = [];
 		if (selectedSlot.isWizardCapstone) {
 			if (selectedSlot.capstoneType === "signature" && !this._state.useSignatureSpell?.(spell)) {
 				this._rollbackSpellCastingEconomy(economyTransaction);
+				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, this._state, materialContext);
 				JqueryUtil.doToast({type: "warning", content: `${spell.name}'s Signature Spell cast has already been used. Cast it with a spell slot instead.`});
-				return {ok: true, committed: true, gamblerResolution: gamblerCastResolution};
+				return;
 			}
+			if (selectedSlot.capstoneType === "signature") {
+				const current = this._state.getSignatureSpellCastInfo(spell).usesCurrent;
+				materialContext.slot = {...selectedSlot, current};
+				payment.push(`Signature uses ${selectedSlot.current} → ${current}`);
+			} else payment.push("Spell Mastery, no slot");
 		} else if (selectedSlot.isNoSlotResource) {
 			const res = this._state.getResources().find(r => r.id === selectedSlot.resourceId);
 			if (!res || (res.current || 0) <= 0) {
 				this._rollbackSpellCastingEconomy(economyTransaction);
+				this._refundMetamagicCost(activeMetamagicChoice?.metamagic, this._state, materialContext);
 				JqueryUtil.doToast({type: "warning", content: `No ${selectedSlot.resourceName || "resource"} charges remaining.`});
 				return;
 			}
 			this._state.setResourceCurrent(selectedSlot.resourceId, res.current - 1);
+			const current = this._state.getResources().find(row => row.id === selectedSlot.resourceId)?.current;
+			materialContext.slot = {...selectedSlot, current, paid: true};
+			payment.push(`${selectedSlot.resourceName} ${selectedSlot.current} → ${current}`);
 		} else if (!skipSlotConsumption) {
 			if (selectedSlot.isPact) {
 				const current = this._state.getPactSlots().current;
 				if (creation && current <= 0) throw new Error("The selected Pact slot is no longer available.");
 				this._state.setPactSlotsCurrent(current - 1);
+				const after = this._state.getPactSlots().current;
+				materialContext.slot = {...selectedSlot, current: after};
+				payment.push(`Pact level ${selectedSlot.level} slots ${current} → ${after}`);
 			} else {
 				const current = this._state.getSpellSlotsCurrent(selectedSlot.level);
 				if (creation && current <= 0) throw new Error("The selected spell slot is no longer available.");
@@ -3696,12 +3757,17 @@ class CharacterSheetSpells {
 					this._refundMetamagicCost(activeMetamagicChoice?.metamagic);
 					throw new SpellMaterialUnavailableError("The selected slot could not be spent. Check the slot count and choose again.");
 				}
-				if (ordinarySlotExpenditure) materialContext.slot = {
-					...selectedSlot, current: ordinarySlotExpenditure.currentAfter, max: ordinarySlotExpenditure.maxAtExpenditure,
-					mutationRevision: ordinarySlotExpenditure.mutationRevision,
-				};
+				if (ordinarySlotExpenditure) {
+					materialContext.slot = {
+						...selectedSlot,
+						current: ordinarySlotExpenditure.currentAfter,
+						max: ordinarySlotExpenditure.maxAtExpenditure,
+						mutationRevision: ordinarySlotExpenditure.mutationRevision,
+					};
+				}
+				if (ordinarySlotExpenditure) payment.push(`Level ${ordinarySlotExpenditure.level} slots ${ordinarySlotExpenditure.currentBefore} → ${ordinarySlotExpenditure.currentAfter}`);
 			}
-		}
+		} else payment.push("No slot spent");
 
 		const getRefundState = this._captureCastRefundState(materialContext);
 		const refundCastPayment = () => {
@@ -3709,18 +3775,18 @@ class CharacterSheetSpells {
 			const state = getRefundState();
 			this._rollbackSpellCastingEconomy(economyTransaction, state);
 			if (gamblerCastResolution) state.cancelGamblerCastResolution?.(gamblerCastResolution.resolutionId);
-			this._refundMetamagicCost(activeMetamagicChoice?.metamagic, state);
+			this._refundMetamagicCost(activeMetamagicChoice?.metamagic, state, materialContext);
 			if (selectedSlot.isWizardCapstone) {
-				if (selectedSlot.capstoneType === "signature") state.restoreSignatureSpellUse?.(spell);
+				if (selectedSlot.capstoneType === "signature" && state.getSignatureSpellCastInfo(spell)?.usesCurrent === materialContext.slot.current) state.restoreSignatureSpellUse?.(spell);
 			} else if (selectedSlot.isNoSlotResource) {
 				const res = state.getResources().find(r => r.id === selectedSlot.resourceId);
-				if (res) state.setResourceCurrent(selectedSlot.resourceId, (res.current || 0) + 1);
+				if (res && res.current === materialContext.slot.current && res.max === selectedSlot.max) state.setResourceCurrent(selectedSlot.resourceId, selectedSlot.current);
+				else JqueryUtil.doToast({type: "warning", content: "The spell resource changed. Check its remaining uses manually."});
 			} else if (!skipSlotConsumption) {
 				if (selectedSlot.isPact) {
-					// getPactSlots() returns the live object, so `pactSlots.current`
-					// was already decremented by the spend above — read it fresh and +1.
 					const slots = state.getPactSlots();
-					state.setPactSlotsCurrent((slots.current ?? 0) + 1);
+					if (slots.level === selectedSlot.level && slots.max === selectedSlot.max && slots.current === materialContext.slot.current) state.setPactSlotsCurrent(selectedSlot.current);
+					else JqueryUtil.doToast({type: "warning", content: "Pact slots changed. Check the remaining slots manually."});
 				} else {
 					const restoreExpenditure = state.restoreOrdinarySpellSlotExpenditure;
 					if (typeof restoreExpenditure === "function") {
@@ -3748,7 +3814,7 @@ class CharacterSheetSpells {
 					false,
 					{
 						...castMeta,
-						deferCastFeedback: !!ordinarySlotExpenditure,
+						deferCastFeedback: true,
 						assertCurrent: () => this._assertCastChoice(materialContext),
 						...(effectiveSlotLevel !== selectedSlot.level
 							? {daemonologistActualSlotLevel: selectedSlot.level, daemonologistImprovedSpell: true}
@@ -3756,8 +3822,11 @@ class CharacterSheetSpells {
 					},
 				);
 			if (!creation && !castResult?.cancelled && gamblerCastResolution?.slotTransaction !== "preserve") {
-				this._assertCastChoice(materialContext);
-				await this._pConsumeMaterialComponent({spell, spellData, decision, materialContext, variantUsed: !!variantComponentChoice?.variantComponent});
+				this._commitCastMaterials(materialContext);
+				if (blessing) {
+					this._state.setFeatureUses(blessing.feature.id, blessing.usesLeft - 1);
+					payment.push(`Blessing of Moonlight ${blessing.usesLeft} → ${this._getMoonbeamBlessingInfo(spell).usesLeft}`);
+				}
 			}
 		} catch (error) {
 			refundCastPayment();
@@ -3817,13 +3886,9 @@ class CharacterSheetSpells {
 				const surge = this._rollVariantWildMagicSurge(castMeta.variantComponent.componentCount);
 				JqueryUtil.doToast({type: "info", content: `Variant component Wild Magic: ${surge.roll} - ${surge.surged ? surge.effect : "no surge"}`});
 			}
-			JqueryUtil.doToast({type: "success", content: `Created ${spell.source} Simulacrum. Its companion record has been saved.`});
+			const costs = [...payment, ...materialContext.costs].join(" · ");
+			JqueryUtil.doToast({type: "success", content: `Created ${spell.source} Simulacrum. Its companion record has been saved. ${CharacterSheetClassUtils.escapeHtml(costs)}`});
 			return {...receipt, ok: true, committed: true, companionId: creation.companionId};
-		}
-		if (variantComponentChoice?.variantComponent) {
-			for (const id of (variantComponentChoice.variantComponent.itemIds || [variantComponentChoice.variantComponent.itemId])) {
-				this._state.consumeVariantComponent(id);
-			}
 		}
 		if (gamblerCastResolution) {
 			const descriptor = gamblerCastResolution.descriptor;
@@ -3837,6 +3902,10 @@ class CharacterSheetSpells {
 					textYes: "Mark resolved",
 					textNo: "Leave pending",
 				});
+				if (!this._isCastActorCurrent(materialContext)) {
+					JqueryUtil.doToast({type: "warning", content: "The cast was paid before the character changed. Check the original sheet's Gambling Table receipt."});
+					return;
+				}
 				if (acknowledge) gamblerCastResolution = this._state.acknowledgeGamblingTableResolution?.(gamblerCastResolution.resolutionId) || gamblerCastResolution;
 				else canCommit = false;
 			}
@@ -3877,12 +3946,18 @@ class CharacterSheetSpells {
 
 		// Result 49 never reaches the spell effect pipeline.
 		if (gamblerCastResolution?.slotTransaction === "preserve") {
-			if (gamblerCastResolution) this._state.commitGamblerCastResolution?.(gamblerCastResolution.resolutionId);
-			this.renderSlots();
-			this._page._renderQuickSpells();
-			if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
-			this._page.saveCharacter();
-			return;
+			return this._pFinishCast({
+				context: materialContext,
+				spell,
+				castResult,
+				payment: ["Gambler's Folly: spell failed", ...payment],
+				followUp: () => {},
+				refresh: () => {
+					this.renderSlots();
+					this._page._renderQuickSpells();
+					if (typeof document !== "undefined") this._page._combat?.renderCombatActionEconomy?.();
+				},
+			});
 		}
 
 		// Set concentration if spell requires it
@@ -3890,15 +3965,15 @@ class CharacterSheetSpells {
 		if (requiresConcentration && !vcRemovesConcN) {
 			if (shouldBreakExistingConcentration) this._state.breakConcentration?.();
 			this._state.setConcentration?.({name: spell.name, level: selectedSlot.level, source: spell.source || spellData.source, appliedMetamagic: castMeta?.appliedMetamagic || null});
-			this._updateConcentrationUI();
 		}
-		const payment = ordinarySlotExpenditure
-			? [`Level ${ordinarySlotExpenditure.level} slots ${ordinarySlotExpenditure.currentBefore} → ${ordinarySlotExpenditure.currentAfter}`]
-			: [];
 		let triggeredFeatures;
 		return this._pFinishCast({
-			context: materialContext, spell, castResult, payment,
+			context: materialContext,
+			spell,
+			castResult,
+			payment,
 			followUp: async () => {
+				if (blessing) this._showMoonbeamBlessing();
 				this._materializeSummonedSpellWeapon(spellData, selectedSlot.level);
 				this._state.consumeStatesEndingOnSpellCast?.();
 				triggeredFeatures = this._state.applyCommittedSpellCastTriggers?.(spell);
@@ -3922,6 +3997,7 @@ class CharacterSheetSpells {
 				return receipt;
 			},
 			refresh: () => {
+				if (requiresConcentration && !vcRemovesConcN) this._updateConcentrationUI();
 				this.renderSlots();
 				this._page._renderQuickSpells();
 				if (selectedSlot.isNoSlotResource) this._page._renderResources?.();
@@ -3941,13 +4017,11 @@ class CharacterSheetSpells {
 	 * @param {string} spellId - The spell ID
 	 */
 	async _castSpellAsRitual (spellId) {
-		return this._pRunWithMaterialErrors(() => this._pCastSpellAsRitual(spellId));
+		return this._pRunCast(`spell:${spellId}`, () => this._pCastSpellAsRitual(spellId));
 	}
 
 	async _pCastSpellAsRitual (spellId) {
-		const materialContext = this._createMaterialContext();
-		const spells = this._state.getSpells();
-		const spell = spells.find(s => s.id === spellId);
+		const spell = this._state.getSpells().find(s => s.id === spellId);
 		if (!spell) return;
 
 		if (!this._state.canCastAsRitual?.(spell)) {
@@ -3955,54 +4029,7 @@ class CharacterSheetSpells {
 			return;
 		}
 
-		// Check concentration
-		const spellData = this._allSpells.find(s => s.name === spell.name && s.source === spell.source);
-		const requiresConcentration = spell.concentration || spellData?.duration?.some?.(d => d.concentration);
-
-		if (requiresConcentration && this._state.isConcentrating?.()) {
-			const currentConc = this._state.getConcentration?.();
-			const confirmed = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
-				title: "Break Concentration?",
-				htmlDescription: `You are currently concentrating on <strong>${currentConc?.spellName || "a spell"}</strong>. Casting <strong>${spell.name}</strong> as a ritual will break that concentration.`,
-				textYes: "Cast and break concentration",
-				textNo: "Cancel",
-			}));
-			if (!confirmed) return;
-		}
-
-		// Cast as ritual — no slot consumed
-		if (!await this._pHandleCastingConstraints(spell, spellData, null, {enforceMaterial: true, materialContext})) return;
-		const castMeta = this._getNormalizedCastMeta({spell, spellData, slotLevel: spell.level});
-		const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta});
-		if (focusSelection.cancelled) return;
-		if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
-		if (!await this._pPrepareCastMaterials({spell, spellData, materialContext})) return;
-		const castResult = await this._showCastResult(spell, spell.level, false, true, castMeta);
-		if (castResult?.cancelled) return;
-		await this._pConsumeMaterialComponent({spell, spellData, materialContext, variantUsed: false});
-
-		if (requiresConcentration) {
-			this._state.setConcentration?.({name: spell.name, level: spell.level, source: spell.source || spellData.source});
-			this._updateConcentrationUI();
-		}
-
-		this._state.consumeStatesEndingOnSpellCast?.();
-		this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
-		const receipt = await this._pPublishCommittedSpellCast({
-			spell,
-			spellData,
-			focusInventoryRow: focusSelection.focusInventoryRow,
-			damageEvidence: castResult?.damageEvidence,
-			cast: {
-				type: "ritual",
-				slotLevel: spell.level,
-				isRitual: true,
-				focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-			},
-		});
-		this._refreshCommittedCast();
-		this._page.saveCharacter();
-		return receipt;
+		return this._pCastSpell(spellId, {withMetamagic: false, decision: {castAsRitual: true, skipComponentPrompt: true}});
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -4028,21 +4055,6 @@ class CharacterSheetSpells {
 	}
 
 	/**
-	 * Count the spell slots (including a Warlock pact slot) currently usable to cast the
-	 * given spell at its base level or higher. Used to detect whether a cast actually
-	 * consumed a slot, so the 1/Long-Rest Blessing use is only spent on a real cast.
-	 * @param {object} spell
-	 * @returns {number}
-	 */
-	_countUsableSlotsForSpell (spell) {
-		let n = 0;
-		const pact = this._state.getPactSlots?.();
-		if (pact && spell.level <= pact.level) n += pact.current || 0;
-		for (let lvl = spell.level; lvl <= 9; lvl++) n += this._state.getSpellSlotsCurrent?.(lvl) || 0;
-		return n;
-	}
-
-	/**
 	 * Cast Moonbeam with the College of the Moon "Blessing of Moonlight" modification:
 	 * reminds the player of the three effects, casts Moonbeam normally (auto-slot, no
 	 * chained prompts), spends the feature's 1/Long-Rest use, and rolls the 2d4 ally heal.
@@ -4051,18 +4063,28 @@ class CharacterSheetSpells {
 	 * @param {string} spellId
 	 */
 	async _castSpellWithBlessing (spellId) {
+		return this._pRunCast(`spell:${spellId}`, () => this._pCastSpellWithBlessing(spellId));
+	}
+
+	async _pCastSpellWithBlessing (spellId) {
 		const spell = this._state.getSpells().find(s => s.id === spellId);
 		if (!spell) return;
 		const info = this._getMoonbeamBlessingInfo(spell);
 		if (!info) return;
 
+		if (!info.feature.id || !info.feature.uses) {
+			JqueryUtil.doToast({type: "warning", content: "Blessing of Moonlight has no use counter. Check the feature before casting."});
+			return;
+		}
 		if (info.usesLeft <= 0) {
 			JqueryUtil.doToast({type: "warning", content: "Blessing of Moonlight is already spent — finish a Long Rest to use it again."});
 			return;
 		}
 
-		const slotsBefore = this._countUsableSlotsForSpell(spell);
-		if (slotsBefore <= 0) {
+		const context = this._createMaterialContext();
+		context.spell = spell;
+		context.slot = this._getQuickCastOption(spell, this._getCastOptions(spell, {includeResources: false}).filter(it => !it.isWizardCapstone));
+		if (!context.slot) {
 			JqueryUtil.doToast({type: "warning", content: "No spell slot available to cast Moonbeam."});
 			return;
 		}
@@ -4077,31 +4099,26 @@ class CharacterSheetSpells {
 					<li>Moonlight glows from you; you shed <strong>Dim Light in a 5-foot radius</strong> for the spell's duration.</li>
 					<li>When a creature <strong>fails</strong> a save against the Moonbeam, one creature of your choice within 60 feet of you (you may choose yourself) <strong>regains 2d4 Hit Points</strong>.</li>
 				</ul>
-				<p class="ve-muted ve-small">This spends your Blessing of Moonlight use until you finish a Long Rest.</p>`,
+				<p class="ve-muted ve-small">This spends your Blessing of Moonlight use until you finish a Long Rest and one slot: ${context.slot.label}.</p>`,
 			textYes: "🌙 Cast with Blessing",
 			textNo: "Cancel",
 		}));
 		if (!confirmed) return;
 
-		// Cast Moonbeam normally: auto-slot, no metamagic / component / ritual prompts.
-		const receipt = await this._castSpell(spellId, {withMetamagic: false, decision: {autoSlot: true, castAsRitual: false, skipComponentPrompt: true}});
+		this._assertCastChoice(context);
+		return this._pCastSpell(spellId, {
+			withMetamagic: false,
+			decision: {slotLevel: context.slot.level, isPact: context.slot.isPact, castAsRitual: false, skipComponentPrompt: true},
+			blessing: info,
+		});
+	}
 
-		// _castSpell doesn't report success; if no slot was consumed the cast was cancelled
-		// (e.g. the player declined the break-concentration prompt) — don't spend the use.
-		const slotsAfter = this._countUsableSlotsForSpell(spell);
-		if (slotsAfter >= slotsBefore) return;
-
-		this._state.useFeature("Blessing of Moonlight");
-
+	_showMoonbeamBlessing () {
 		const heal = (1 + Math.floor(Math.random() * 4)) + (1 + Math.floor(Math.random() * 4));
 		JqueryUtil.doToast(/** @type {*} */ ({
 			type: "success",
 			content: `🌙 <strong>Blessing of Moonlight</strong>: you shed Dim Light in a 5-ft radius. On a failed save, a creature within 60 ft regains <strong>${heal}</strong> HP <span class="ve-muted">(2d4)</span>.`,
 		}));
-
-		this._page.saveCharacter();
-		this._renderSpellList();
-		return receipt;
 	}
 
 	/**
@@ -4136,8 +4153,10 @@ class CharacterSheetSpells {
 		}
 		if (this._page?.pConfirmSpellSupplies
 			&& !await this._page.pConfirmSpellSupplies({spell, spellData, ...opts})) return false;
+		this._assertMaterialContext(opts.materialContext);
 		if (opts.enforceMaterial && !opts.componentWaivers?.includes("m")
 			&& !await this._pResolveMissingMaterials(spell, spellData, opts.materialContext || {})) return false;
+		this._assertMaterialContext(opts.materialContext);
 		if (checks.length) {
 			// TGTT gives no DC for these condition checks; the sheet's minimum
 			// concentration DC (zero damage) is 10. One check covers all conditions.
@@ -4145,6 +4164,7 @@ class CharacterSheetSpells {
 				? await this._page.pGetConcentrationCheck(0, {rollLabel: `${spell.name} — Concentration Check`})
 				: this._state.makeConcentrationCheck?.(0);
 			if (check === null) return false;
+			this._assertMaterialContext(opts.materialContext);
 			if (!check || !Number.isFinite(check.dc) || !Number.isFinite(check.bonus)) {
 				JqueryUtil.doToast({type: "warning", content: "Concentration check unavailable; the spell was not cast."});
 				return false;
@@ -4181,6 +4201,7 @@ class CharacterSheetSpells {
 			const diceBreakdown = [stateDice?.breakdownStr, modifierDice?.breakdownStr].filter(Boolean).join(" ");
 			const breakdown = `${this._page.formatD20Breakdown(rollResult, check.bonus, exhaustion ? ` - ${exhaustion} (exhaustion)` : "")}${diceBreakdown ? ` ${diceBreakdown}` : ""} = ${total} vs DC ${check.dc}`;
 			await this._page.pAnimateD20(rollResult);
+			this._assertMaterialContext(opts.materialContext);
 			this._page.showDiceResult({
 				title: `${CharacterSheetClassUtils.escapeHtml(spell.name)} — Concentration Check`,
 				total,
@@ -4397,9 +4418,14 @@ class CharacterSheetSpells {
 
 	_createMaterialContext () {
 		return {
-			state: this._state, data: this._state._data, stateId: this._state.getId?.(),
-			generation: this._page?._characterLoadGeneration, characterId: this._page?._currentCharacterId,
-			concentration: [...(this._state.getConcentrations?.() || [])], overridden: new Set(),
+			state: this._state,
+			data: this._state._data,
+			stateId: this._state.getId?.(),
+			generation: this._page?._characterLoadGeneration,
+			characterId: this._page?._currentCharacterId,
+			concentration: [...(this._state.getConcentrations?.() || [])],
+			overridden: new Set(),
+			costs: [],
 		};
 	}
 
@@ -4497,6 +4523,17 @@ class CharacterSheetSpells {
 		return true;
 	}
 
+	_commitCastMaterials (context) {
+		this._assertCastChoice(context);
+		if (!context.variants?.length) return context.prepared?.commit?.();
+		const itemIds = context.variants.map(row => row.id);
+		this._state.commitSpellMaterialPayment({itemIds});
+		for (const row of context.variants) {
+			const after = this._state.getInventory().find(it => it.id === row.id)?.quantity ?? 0;
+			context.costs.push(`${row.name} ${row.quantity} → ${after}`);
+		}
+	}
+
 	_refreshCommittedCast () {
 		if (typeof this._page?.renderCharacter === "function") this._page.renderCharacter();
 		else this._page?._renderCharacter?.();
@@ -4591,13 +4628,15 @@ class CharacterSheetSpells {
 			if (requirement.manual && !await this._pResolveMissingMaterials(spell, spellData, context, {allowVariant: false, qualificationRequirements: [requirement]})) return {consumed: null, cancelled: true};
 			let consumeCurrency = requirement.kind === "currency" && !!requirement.consume && requirement.timing === "cast";
 			if (consumeCurrency && requirement.consume === "optional") {
-				consumeCurrency = await InputUiUtil.pGetUserBoolean({
+				const spend = await InputUiUtil.pGetUserBoolean({
 					title: `${spell.name} — Consume Currency?`,
 					htmlDescription: `Optionally spend ${requirement.cost} cp (${requirement.cost / 100} gp) from your wallet for this spell's lasting effect?`,
 					textYes: "Spend currency",
 					textNo: "Keep it",
-				}) === true;
+				});
 				this._assertMaterialContext(context);
+				if (spend == null) return {consumed: null, cancelled: true};
+				consumeCurrency = spend === true;
 			}
 			routes.push({root, route, consumeCurrency});
 			if (!requirement.consume || requirement.timing !== "cast" || requirement.kind === "currency") continue;
@@ -4611,7 +4650,7 @@ class CharacterSheetSpells {
 					: await this._pPromptConsumeComponentChoice({spell, cost: requirement.cost, candidates: available, isOptional: requirement.consume === "optional"});
 				this._assertMaterialContext(context);
 				if (!chosen) {
-					if (isRequired && requirement.consume !== "optional") return {consumed: null, cancelled: true};
+					if (isRequired && chosen !== false) return {consumed: null, cancelled: true};
 					break;
 				}
 				selected.push({chosen, requirement});
@@ -4626,8 +4665,11 @@ class CharacterSheetSpells {
 			let requiredCp = 0;
 			for (const {route} of routes) {
 				const requirement = route.requirement;
-				if (requirement.kind === "currency") requiredCp += requirement.cost;
-				else {
+				if (requirement.kind === "currency") {
+					requiredCp += requirement.cost;
+					const balance = Math.round(this._state.getTotalGold() * 100);
+					if (balance !== route.balanceCp) throw new SpellMaterialUnavailableError(`Wallet changed (${balance} cp remaining). Choose the payment again.`);
+				} else {
 					const ids = new Set(route.candidates.map(row => row.id));
 					const count = this._state.getSpellMaterialCandidates(requirement).filter(row => ids.has(row.id)).reduce((sum, row) => sum + row.quantity, 0);
 					if (count < requirement.quantity) throw new SpellMaterialUnavailableError("The selected material source is no longer available. Nothing was consumed; choose supplies again.");
@@ -4639,6 +4681,9 @@ class CharacterSheetSpells {
 				counts.set(chosen.id, (counts.get(chosen.id) || 0) + 1);
 				const current = this._state.getSpellMaterialCandidates(requirement).find(row => row.id === chosen.id);
 				if (!current || current.quantity < counts.get(chosen.id)) throw new SpellMaterialUnavailableError("The selected material component is no longer available.");
+				if (current.quantity !== chosen.quantity || current.name !== chosen.name || current.value !== chosen.value) {
+					throw new SpellMaterialUnavailableError(`${chosen.name} changed (${current.quantity} remaining). Choose the supply again.`);
+				}
 			}
 		};
 		const commit = () => {
@@ -4647,6 +4692,21 @@ class CharacterSheetSpells {
 			const costCp = routes.reduce((sum, {route: {requirement}, consumeCurrency}) => sum + (consumeCurrency ? requirement.cost : 0), 0);
 			if (selected.length || costCp) this._state.commitSpellMaterialPayment({itemIds: selected.map(({chosen}) => chosen.id), costCp});
 			committed = true;
+			if (materialContext?.costs) {
+				for (const row of new Map(selected.map(({chosen}) => [chosen.id, chosen])).values()) {
+					const after = this._state.getInventory().find(it => it.id === row.id)?.quantity ?? 0;
+					context.costs.push(`${row.name} ${row.quantity} → ${after}`);
+				}
+				if (costCp) {
+					const after = Math.round(this._state.getTotalGold() * 100);
+					context.costs.push(`Wallet ${after + costCp} → ${after} cp`);
+				}
+				for (const {route: {requirement}, consumeCurrency} of routes) {
+					if (!requirement.consume || (requirement.consume === "optional" && !consumeCurrency && !selected.some(row => row.requirement === requirement))) {
+						context.costs.push(`${requirement.kind === "currency" ? `${requirement.cost} cp` : requirement.name} kept`);
+					}
+				}
+			}
 			if (selected.length && !isPrepareOnly) JqueryUtil.doToast({type: "info", content: `Consumed ${selected.map(row => CharacterSheetClassUtils.escapeHtml(row.chosen.name)).join(", ")} casting ${CharacterSheetClassUtils.escapeHtml(spell.name)}.`});
 			return {consumed: selected[0] ? {id: selected[0].chosen.id, name: selected[0].chosen.name, value: selected[0].chosen.value} : null, currencySpentCp: costCp};
 		};
@@ -4667,7 +4727,7 @@ class CharacterSheetSpells {
 	 * @param {number} args.cost Required component value, in copper.
 	 * @param {Array<{id:string, name:string, value:number}>} args.candidates
 	 * @param {boolean} args.isOptional The spell only optionally consumes the component.
-	 * @returns {Promise<(null|{id:string, name:string, value:number})>} The chosen item, or null to keep all.
+	 * @returns {Promise<(null|false|{id:string, name:string, value:number})>} The chosen item, false to keep, or null to cancel.
 	 */
 	async _pPromptConsumeComponentChoice ({spell, cost, candidates, isOptional}) {
 		const labelOf = c => `${c.name}${c.value ? ` (${Math.floor(c.value / 100)} gp)` : ""}`;
@@ -4686,22 +4746,22 @@ class CharacterSheetSpells {
 				textYes: "Consume it",
 				textNo: "Keep it",
 			}));
-			return ok ? c : null;
+			return ok == null ? null : ok ? c : false;
 		}
 
 		const note = isOptional
 			? `Casting <strong>${nm}</strong> can optionally consume a material component. Choose one to spend, or keep them all.`
 			: `Casting <strong>${nm}</strong> consumes a material component, and you own more than one that qualifies. Choose which to spend.`;
 
+		const keep = {keep: true};
 		const picked = await InputUiUtil.pGetUserEnum(/** @type {*} */ ({
 			title: `${spell.name} — Consume Component`,
-			values: candidates,
+			values: isOptional ? [keep, ...candidates] : candidates,
 			isResolveItem: true,
-			isAllowNull: true,
 			elePost: ee`<p class="ve-muted ve-small ve-mt-2 ve-mb-0">${note}</p>`,
-			fnDisplay: (c, ix) => (ix === -1 || c == null) ? "Keep them all — I'll track it manually" : labelOf(c),
+			fnDisplay: c => c === keep ? "Keep all" : labelOf(c),
 		}));
-		// null = cancelled / "keep all"; a symbol = skipped → all mean "don't consume".
+		if (picked === keep) return false;
 		return (picked && typeof picked !== "symbol") ? picked : null;
 	}
 
@@ -4739,7 +4799,19 @@ class CharacterSheetSpells {
 	 * never under-charges. Otherwise falls back to the interactive picker (or none).
 	 * @returns {Promise<{cancelled: boolean, metamagic: (object|null)}>}
 	 */
-	async _resolveMetamagicChoice ({spell, spellData, slotLevel, isExplicit = false, shouldPrompt = true, decision = null}) {
+	async _resolveMetamagicChoice ({spell, spellData, slotLevel, isExplicit = false, shouldPrompt = true, decision = null, materialContext = null}) {
+		const guard = (choice, points) => {
+			const meta = choice?.metamagic;
+			if (!materialContext || !meta) return choice;
+			materialContext.validateMetamagic = () => {
+				const sp = this._state.getSorceryPoints();
+				const option = this._state.getCastableActiveMetamagics({spell, spellData, slotLevel}).find(it => it.key === meta.key);
+				if (sp.current !== points.current || sp.max !== points.max || !option?.isAvailable || option.cost !== meta.cost || option.lunarBoonApplied !== meta.lunarBoonApplied) {
+					throw new SpellMaterialUnavailableError(`Metamagic changed (${sp.current} sorcery points remaining). Choose again.`);
+				}
+			};
+			return choice;
+		};
 		if (decision && Object.prototype.hasOwnProperty.call(decision, "metamagic")) {
 			if (!decision.metamagic) return {cancelled: false, metamagic: null};
 			const options = this._state.getCastableActiveMetamagics?.({spell, spellData, slotLevel}) || [];
@@ -4748,10 +4820,13 @@ class CharacterSheetSpells {
 				JqueryUtil.doToast({type: "warning", content: `${decision.metamagic.name || "That metamagic"} is not available for this cast.`});
 				return {cancelled: true, metamagic: null};
 			}
-			return {cancelled: false, metamagic: match, feywildShard: !!decision.feywildShard};
+			if (decision.metamagic.cost != null && decision.metamagic.cost !== match.cost) throw new SpellMaterialUnavailableError(`Metamagic now costs ${match.cost} sorcery points. Choose again.`);
+			return guard({cancelled: false, metamagic: match, feywildShard: !!decision.feywildShard}, this._state.getSorceryPoints());
 		}
 		if (!shouldPrompt) return {cancelled: false, metamagic: null};
-		return this._pChooseActiveMetamagic({spell, spellData, slotLevel, isExplicit});
+		const points = this._state.getSorceryPoints?.();
+		const choice = await this._pChooseActiveMetamagic({spell, spellData, slotLevel, isExplicit});
+		return guard(choice, points);
 	}
 
 	/**
@@ -4760,9 +4835,9 @@ class CharacterSheetSpells {
 	 * dedicated "Cast with components…" entry leaves it enabled.
 	 * @returns {Promise<{cancelled: boolean, variantComponent: (object|null)}>}
 	 */
-	async _resolveVariantComponentChoice ({spell, spellData, decision = null}) {
+	async _resolveVariantComponentChoice ({spell, spellData, decision = null, materialContext = null}) {
 		if (decision && decision.skipComponentPrompt) return {cancelled: false, variantComponent: null};
-		return this._pChooseVariantComponent({spell, spellData});
+		return this._pChooseVariantComponent({spell, spellData, materialContext});
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -4799,11 +4874,13 @@ class CharacterSheetSpells {
 		// Basic cast (no metamagic, no component/ritual/slot prompt → a true one-click cast).
 		// `autoSlot` picks a base-level slot without prompting; `castAsRitual:false` skips the
 		// ritual prompt (the menu has a dedicated ritual entry below).
+		const quick = isCantrip ? null : this._getQuickCastOption(spell, this._getCastOptions(spell));
 		const baseDecision = isCantrip
 			? {skipComponentPrompt: true}
-			: {autoSlot: true, castAsRitual: false, skipComponentPrompt: true};
+			: {autoSlot: true, castAsRitual: false, skipComponentPrompt: true, expectedPayment: this._getCastPaymentKey(quick), expectedCurrent: quick?.current};
 		items.push({
-			label: isCantrip ? "⚡ Cast" : `⚡ Cast (level ${spell.level})`,
+			label: isCantrip ? "⚡ Cast" : `⚡ Cast (level ${quick?.level ?? spell.level})`,
+			sublabel: quick?.label,
 			onSelect: () => this._castSpell(spellId, {withMetamagic: false, decision: {...baseDecision}}),
 		});
 
@@ -4815,17 +4892,17 @@ class CharacterSheetSpells {
 				items.push({
 					label: `⬆ Upcast to level ${lvl}`,
 					sublabel: `${current} slot${current === 1 ? "" : "s"} remaining`,
-					onSelect: () => this._castSpell(spellId, {withMetamagic: false, decision: {slotLevel: lvl, castAsRitual: false, skipComponentPrompt: true}}),
+					onSelect: () => this._castSpell(spellId, {withMetamagic: false, decision: {slotLevel: lvl, expectedCurrent: current, castAsRitual: false, skipComponentPrompt: true}}),
 				});
 			}
 		}
 
-		// Metamagic — one entry per currently-available active metamagic (at base level).
+		// Quote the level quick cast will actually use, including automatic upcasts.
 		// Feywild Shard (TCE): when attuned, a metamagic cast (including a cantrip) can also
 		// discharge the shard to roll a PHB Wild Magic Surge — surfaced as a metamagic-gated
 		// variant (never on a plain cast), mirroring the toggle in the metamagic picker modal.
 		const isFeywildShardAttuned = (this._state.getAttunedItems?.() || []).some(it => (it?.item?.name || it?.name) === "Feywild Shard");
-		const metamagics = this._state.getCastableActiveMetamagics?.({spell, spellData, slotLevel: isCantrip ? 0 : spell.level}) || [];
+		const metamagics = this._state.getCastableActiveMetamagics?.({spell, spellData, slotLevel: quick?.level ?? spell.level}) || [];
 		const availableMm = metamagics.filter(m => m.isAvailable);
 		for (const meta of availableMm) {
 			items.push({
@@ -5089,17 +5166,35 @@ class CharacterSheetSpells {
 	 * @returns {Promise<{cancelled: boolean, variantComponent: object|null}>}
 	 *   variantComponent: {itemIds, itemName, effects, componentCount} or null
 	 */
-	async _pChooseVariantComponent ({spell, spellData = null}) {
+	async _pChooseVariantComponent ({spell, spellData = null, materialContext = null}) {
 		const matches = this._state.getMatchingVariantComponents(spell, spellData);
 		if (!matches.length) return {cancelled: false, variantComponent: null};
 
 		const selected = [];
-		let remaining = [...matches];
+		let remaining = matches.map(({invItem, spellEffect}) => ({
+			invItem,
+			spellEffect,
+			id: invItem.id,
+			name: invItem.item.name,
+			quantity: invItem.quantity ?? 1,
+			effect: JSON.stringify(spellEffect),
+		}));
+		if (materialContext) {
+			materialContext.variants = [];
+			materialContext.validateVariants = () => {
+				const live = this._state.getMatchingVariantComponents(spell, spellData);
+				for (const row of materialContext.variants) {
+					if (!live.some(({invItem, spellEffect}) => invItem.id === row.id && (invItem.quantity ?? 1) === row.quantity
+						&& invItem.item.name === row.name && JSON.stringify(spellEffect) === row.effect)) {
+						throw new SpellMaterialUnavailableError(`${row.name} changed. Choose the variant component again.`);
+					}
+				}
+			};
+		}
 
 		// Loop: pick one component at a time, offer to add more if available
 		while (remaining.length > 0) {
 			const labels = [`${selected.length ? "Done — no more components" : "None — cast normally"}`];
-			const matchMap = [];
 			for (const {invItem, spellEffect} of remaining) {
 				const qty = invItem.quantity || 1;
 				const effectSummary = (spellEffect.effects || [])
@@ -5108,7 +5203,6 @@ class CharacterSheetSpells {
 					.join(", ");
 				const desc = spellEffect.description || effectSummary || "Enhanced casting";
 				labels.push(`🧪 ${invItem.item.name} (×${qty}) — ${desc}`);
-				matchMap.push({invItem, spellEffect});
 			}
 
 			const selectedNames = selected.map(s => s.itemName).join(", ");
@@ -5130,12 +5224,15 @@ class CharacterSheetSpells {
 			});
 
 			if (choice == null) return {cancelled: true, variantComponent: null};
+			if (materialContext) this._assertCastChoice(materialContext);
 			if (choice === labels[0]) break; // "None" or "Done"
 
 			const idx = labels.indexOf(choice) - 1;
-			if (idx < 0 || idx >= matchMap.length) break;
+			if (idx < 0 || idx >= remaining.length) return {cancelled: true, variantComponent: null};
 
-			const pick = matchMap[idx];
+			const pick = remaining[idx];
+			materialContext?.variants.push(pick);
+			materialContext?.validateVariants();
 			selected.push({
 				itemId: pick.invItem.id,
 				itemName: pick.invItem.item.name,
@@ -5143,7 +5240,7 @@ class CharacterSheetSpells {
 			});
 
 			// Remove from remaining so the same component can't be picked twice
-			remaining = remaining.filter((_, i) => i !== idx);
+			remaining = remaining.filter(row => row.id !== pick.id);
 
 			// If only one was selected and there are more available, loop continues
 			// If no more remain, break automatically
@@ -5156,6 +5253,7 @@ class CharacterSheetSpells {
 		// which of them to invoke. Potency decides how many, not which.
 		for (const pick of selected) {
 			const chosen = await this._pChooseComponentUses(pick);
+			if (materialContext) this._assertCastChoice(materialContext);
 			if (chosen === null) return {cancelled: true, variantComponent: null};
 			if (chosen.length) {
 				pick.uses = chosen;
@@ -5632,11 +5730,12 @@ class CharacterSheetSpells {
 			JqueryUtil.doToast({type: "warning", content: `Your ${economy.type} is already used this turn.`});
 			return {ok: false, economy, receipt: null};
 		}
-		return {ok: true, economy, receipt};
+		return {ok: true, economy, receipt, turn: receipt.tracked ? this._state._data?.actionEconomyUsage : null};
 	}
 
 	_rollbackSpellCastingEconomy (transaction, state = this._state) {
 		if (!transaction?.receipt) return true;
+		if (transaction.turn && state._data.actionEconomyUsage !== transaction.turn) return false;
 		return state.rollbackActionEconomy?.(transaction.receipt) ?? true;
 	}
 
@@ -6286,6 +6385,7 @@ class CharacterSheetSpells {
 			}
 		}
 
+		castMeta?.assertCurrent?.();
 		const toastEl = e_({tag: "span", html: toastContent});
 
 		// Attach direct click handler for Gambling Table button (stopPropagation prevents toast close)
@@ -6300,13 +6400,15 @@ class CharacterSheetSpells {
 		// Wire the non-blocking "apply to self" button — rolls/applies the payload ONCE.
 		const applyToSelfBtn = toastEl.querySelector(".btn-apply-to-self");
 		if (applyToSelfBtn && offerApplyToSelf) {
-			// Replace any still-visible apply-to-self toast from a previous cast so rapid casts
-			// don't pile up a stack of competing "Apply to Self" prompts (the latest cast wins).
-			this._replacePriorApplyToSelfToast(toastEl);
+			const owner = this._createMaterialContext();
 			applyToSelfBtn.addEventListener("click", async (evt) => {
 				evt.stopPropagation();
 				if (applyToSelfBtn.disabled) return;
 				applyToSelfBtn.disabled = true;
+				if (!this._isCastActorCurrent(owner)) {
+					JqueryUtil.doToast({type: "warning", content: "The character changed. This spell cannot be applied to the new sheet."});
+					return;
+				}
 				const applyEffect = () => this._applySpellEffectsToSelf(
 					offerApplyToSelf.spell,
 					offerApplyToSelf.spellData,
@@ -6343,9 +6445,10 @@ class CharacterSheetSpells {
 		// available/complete only (Rationed-Semantic). The genuinely-complete
 		// "Applied to Self" sub-confirmation below stays green.
 		const showFeedback = (note = "", warning = false) => {
+			if (applyToSelfBtn && offerApplyToSelf) this._replacePriorApplyToSelfToast(toastEl);
 			if (note) {
 				toastEl.append(e_({outer: `<span><br><strong>${CharacterSheetClassUtils.escapeHtml(note)}</strong></span>`}));
-				if (!rolls.length) rolls.push({title: `Cast: ${spell.name}`, total: "", rollType: "OTHER"});
+				if (!rolls.length) rolls.push({title: `Cast: ${spell.name}`, total: "", rollType: "SPELL_CAST"});
 				rolls[0].resultNote = note;
 			}
 			for (const roll of rolls) this._page._rollHistory?.addRoll(roll);
@@ -10136,7 +10239,7 @@ class CharacterSheetSpells {
 	 * Cast an innate spell (use one charge)
 	 */
 	async _castInnateSpell (spellId, {decision = null} = {}) {
-		return this._pRunWithMaterialErrors(() => this._pCastInnateSpell(spellId, {decision}));
+		return this._pRunCast(`innate:${spellId}`, () => this._pCastInnateSpell(spellId, {decision}));
 	}
 
 	async _pCastInnateSpell (spellId, {decision = null} = {}) {
@@ -10150,11 +10253,34 @@ class CharacterSheetSpells {
 			JqueryUtil.doToast({type: "warning", content: `No uses remaining for ${spell.name}`});
 			return;
 		}
+		const identity = {...spell, uses: spell.uses && {...spell.uses}};
+		materialContext.validateGrant = () => {
+			const live = this._state.getInnateSpells().find(row => row.id === spellId);
+			if (!live || ["name", "source", "atWill", "linkedResourceId", "grantId", "ownerUid", "sourceFeatureUid"].some(key => live[key] !== identity[key])
+				|| live.uses?.current !== identity.uses?.current || live.uses?.max !== identity.uses?.max
+				|| !(this._state.canExecuteInnateSpellCast?.(live) ?? !live.castExecutionBlocked)) {
+				throw new SpellMaterialUnavailableError(`Innate cast changed (${live?.uses?.current || 0} remaining). Choose again.`);
+			}
+		};
+		const requiresConcentration = spellData.duration?.some?.(duration => duration.concentration);
+		if (requiresConcentration && materialContext.concentration.length) {
+			const confirmed = await InputUiUtil.pGetUserBoolean({
+				title: "Break Concentration?",
+				htmlDescription: `Casting ${CharacterSheetClassUtils.escapeHtml(spell.name)} will end concentration on ${CharacterSheetClassUtils.escapeHtml(materialContext.concentration.map(it => it.name).join(", "))}.`,
+				textYes: "Cast and break concentration",
+				textNo: "Cancel",
+			});
+			if (!confirmed) return;
+			this._assertCastChoice(materialContext);
+		}
 
 		// Check for conditions that prevent spellcasting
 		const focusRequirement = this._state.getSpellCastFocusRequirement?.(spell, spell) || null;
 		if (!await this._pHandleCastingConstraints(spell, spellData, null, {enforceMaterial: !!focusRequirement, materialContext})) return;
+		this._assertCastChoice(materialContext);
 		const castMeta = {
+			deferCastFeedback: true,
+			assertCurrent: () => this._assertCastChoice(materialContext),
 			...(this._state.isSpellCastMaterialComponentWaived?.(spell, spell) ? {ignoresMaterialComponents: true} : {}),
 			...(spell.spellcastingFocusRequirement
 				? {spellcastingFocusRequirement: MiscUtil.copyFast(spell.spellcastingFocusRequirement)}
@@ -10162,77 +10288,61 @@ class CharacterSheetSpells {
 		};
 		const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
 		if (focusSelection.cancelled) return;
+		materialContext.focus = focusSelection;
+		this._assertCastChoice(materialContext);
 		if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
-		const focusText = focusSelection.focusReference?.name ? ` using ${focusSelection.focusReference.name}` : "";
 		const castLevel = Number(spellData.level ?? spell.level ?? 0);
 		if (focusRequirement?.addsMaterialComponent && !await this._pPrepareCastMaterials({spell, spellData, materialContext})) return;
+		this._assertCastChoice(materialContext);
 		const castResult = await this._showCastResult(spell, castLevel, false, false, castMeta);
 		if (castResult?.cancelled) return;
-
-		if (focusRequirement?.addsMaterialComponent) {
-			await this._pConsumeMaterialComponent({spell, spellData, decision, materialContext, variantUsed: false});
-		}
-
+		this._assertCastChoice(materialContext);
 		const committedSpell = this._state.getInnateSpells().find(s => s.id === spellId);
-		if (!committedSpell || !(this._state.canExecuteInnateSpellCast?.(committedSpell) ?? !committedSpell.castExecutionBlocked)) return;
 		const committedFocusRow = focusSelection.focusReference
 			? this._state.resolveSpellCastFocusReference?.(focusSelection.focusReference)
 			: null;
-		if (focusSelection.requirement && !committedFocusRow) return;
-
-		if (committedSpell.atWill) {
-			this._state.consumeStatesEndingOnSpellCast?.();
-			this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
-			const receipt = await this._pPublishCommittedSpellCast({
-				spell: committedSpell,
-				spellData,
-				focusInventoryRow: committedFocusRow,
-				focusRequirement: focusSelection.requirement,
-				damageEvidence: castResult?.damageEvidence,
-				cast: {
-					type: "innate",
-					slotLevel: castLevel,
-					innateSpellId: committedSpell.id,
-					focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-					rolls: castResult?.rolls || [],
-				},
-			});
-			JqueryUtil.doToast({type: "info", content: `Cast ${committedSpell.name}${focusText} (at will)`});
-			this._refreshCommittedCast();
-			this._page.saveCharacter();
-			return receipt;
+		if (!committedSpell.atWill && !this._state.useInnateSpell(spellId)) {
+			throw new SpellMaterialUnavailableError("The innate use is no longer available. Choose again.");
 		}
-
-		if (!this._state.useInnateSpell(spellId)) return;
-		this._state.consumeStatesEndingOnSpellCast?.();
-		this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
-		const receipt = await this._pPublishCommittedSpellCast({
-			spell: committedSpell,
-			spellData,
-			focusInventoryRow: committedFocusRow,
-			focusRequirement: focusSelection.requirement,
-			damageEvidence: castResult?.damageEvidence,
-			cast: {
-				type: "innate",
-				slotLevel: castLevel,
-				innateSpellId: committedSpell.id,
-				resourceId: committedSpell.linkedResourceId || null,
-				focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
-				rolls: castResult?.rolls || [],
+		try {
+			materialContext.prepared?.commit?.();
+		} catch (error) {
+			if (!committedSpell.atWill) this._state.restoreInnateSpell(spellId);
+			throw error;
+		}
+		if (requiresConcentration) {
+			this._state.setConcentration({name: spell.name, level: castLevel, source: spell.source});
+		}
+		return this._pFinishCast({
+			context: materialContext,
+			spell,
+			castResult,
+			payment: [committedSpell.atWill ? "At will, no slot" : `Innate uses ${identity.uses.current} → ${committedSpell.uses.current}`],
+			followUp: () => {
+				this._state.consumeStatesEndingOnSpellCast?.();
+				this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
+				return this._pPublishCommittedSpellCast({
+					spell: committedSpell,
+					spellData,
+					focusInventoryRow: committedFocusRow,
+					focusRequirement: focusSelection.requirement,
+					damageEvidence: castResult?.damageEvidence,
+					cast: {
+						type: "innate",
+						slotLevel: castLevel,
+						innateSpellId: committedSpell.id,
+						resourceId: committedSpell.linkedResourceId || null,
+						focusInventoryItemId: focusSelection.focusReference?.inventoryItemId || null,
+						rolls: castResult?.rolls || [],
+					},
+				});
+			},
+			refresh: () => {
+				if (requiresConcentration) this._updateConcentrationUI();
+				this._refreshCommittedCast();
+				if (!committedSpell.atWill) this._refreshInnateCastUi();
 			},
 		});
-		const isExactSourceOwnedCast = committedSpell.sourceType === "subclassInnateSpell"
-			&& committedSpell.ownerUid === CharacterSheetState.EFA_ALCHEMIST_SUBCLASS_UID;
-		if (isExactSourceOwnedCast && !receipt) {
-			this._state.restoreInnateSpell(spellId);
-			this._refreshInnateCastUi();
-			return;
-		}
-		JqueryUtil.doToast({type: "info", content: `Cast ${committedSpell.name}${focusText} (${committedSpell.uses.current}/${committedSpell.uses.max} remaining)`});
-		this._refreshCommittedCast();
-		this._page.saveCharacter();
-		this._refreshInnateCastUi();
-		return receipt;
 	}
 
 	_refreshInnateCastUi () {

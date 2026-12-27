@@ -31,7 +31,7 @@ describe("R17 Bug #3a: quick auto-cast skips the 'Choose Slot Level' modal", () 
 			getSpellSlotsMax: lvl => ((lvl === 3 || lvl === 4) ? 2 : 0),
 			setSpellSlots,
 			getNoSlotCastResourcesForSpell: () => [],
-			getCastableActiveMetamagics: () => [],
+			getCastableActiveMetamagics: () => [{key: "twinned", cost: 2, isAvailable: true}],
 			getSorceryPoints: () => ({current: 3, max: 5}),
 			useSorceryPoint: () => true,
 			getAttunedItems: () => [],
@@ -87,6 +87,19 @@ describe("R17 Bug #3a: quick auto-cast skips the 'Choose Slot Level' modal", () 
 		expect(useSp).toHaveBeenCalledWith(2);
 		expect(setSpellSlots).toHaveBeenCalledWith(4, 2, 1, {isExpenditure: true});
 	});
+
+	it("rejects an option that changed price while the picker was open", async () => {
+		spells._pChooseActiveMetamagic = jest.fn(async () => {
+			spells._state.getCastableActiveMetamagics = () => [{key: "twinned", cost: 3, isAvailable: true}];
+			return {metamagic: {key: "twinned", cost: 2}};
+		});
+		const spend = jest.spyOn(spells._state, "useSorceryPoint");
+		await spells._castSpell("fb", {withMetamagic: true});
+		expect(spend).not.toHaveBeenCalled();
+		expect(setSpellSlots).not.toHaveBeenCalled();
+		expect(spells._showCastResult).not.toHaveBeenCalled();
+		expect(JqueryUtil.doToast).toHaveBeenCalledWith(expect.objectContaining({content: expect.stringContaining("Metamagic changed")}));
+	});
 });
 // endregion
 
@@ -108,7 +121,7 @@ describe("R17 Bug #3b: Feywild Shard only fires under an applied metamagic", () 
 			getSpellSlotsMax: lvl => (lvl === 3 ? 2 : 0),
 			setSpellSlots: jest.fn(),
 			getNoSlotCastResourcesForSpell: () => [],
-			getCastableActiveMetamagics: () => [],
+			getCastableActiveMetamagics: () => ["twinned", "quickened"].map(key => ({key, cost: 2, isAvailable: true})),
 			getSorceryPoints: () => ({current: 3, max: 5}),
 			useSorceryPoint: () => true,
 			getAttunedItems: () => [{item: {name: "Feywild Shard", source: "TCE"}, attuned: true}],

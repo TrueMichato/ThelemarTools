@@ -44,7 +44,11 @@ function cleric () {
 	page._saveCurrentCharacter = jest.fn().mockResolvedValue(true);
 	const toast = jest.spyOn(JqueryUtil, "doToast");
 	return {
-		spell, state, page, hook, toast,
+		spell,
+		state,
+		page,
+		hook,
+		toast,
 		cast: () => page._spells._castSpell(spell.id, {withMetamagic: false, decision: {autoSlot: true, skipComponentPrompt: true}}),
 	};
 }
@@ -97,6 +101,37 @@ describe("ordinary cast payment", () => {
 		expect(toast.mock.calls.some(([it]) => it.content?._html?.includes("Cast Guiding Bolt"))).toBe(false);
 	});
 
+	it("requires the actual debit before resolving or saving a spell", async () => {
+		const {state, page, hook, cast} = cleric();
+		state.startCombat();
+		const writer = jest.spyOn(state, "setSpellSlots").mockReturnValueOnce(null);
+		await cast();
+		expect(writer).toHaveBeenCalledWith(1, 2, 1, {isExpenditure: true});
+		expect(state.getSpellSlotsCurrent(1)).toBe(2);
+		expect(state.isActionTypeAvailable("action")).toBe(true);
+		expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(hook).not.toHaveBeenCalled();
+	});
+
+	it("never saves the replacement actor if a hook switches characters after commitment", async () => {
+		const {state, page, hook, cast, toast} = cleric();
+		const replacement = new State();
+		replacement.setId("other");
+		const before = replacement.toJson();
+		hook.mockImplementation(() => {
+			page._currentCharacterId = "other";
+			page._characterLoadGeneration++;
+			page._spells._state = replacement;
+		});
+		expect(await cast()).toMatchObject({committed: true});
+		expect(state.getSpellSlotsCurrent(1)).toBe(1);
+		expect(replacement.toJson()).toEqual(before);
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(page.renderCharacter).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringContaining("was cast, but the character changed")}));
+	});
+
 	it("saves the cast even when the committed hook fails", async () => {
 		const {state, cast, page, hook} = cleric();
 		hook.mockRejectedValueOnce(new Error("unavailable rider"));
@@ -109,6 +144,49 @@ describe("ordinary cast payment", () => {
 });
 
 describe("successful spell cast refresh", () => {
+	it("does not switch a stale same-level Pact selection to ordinary or pay with a changed pool", async () => {
+		const {state, page, cast} = playCaster();
+		state.setPactSlots({level: 2, max: 2, current: 2});
+		const pending = cast({level: 2, isPact: true});
+		state.setPactSlotsCurrent(1);
+		await pending;
+		expect(state.getPactSlots().current).toBe(1);
+		expect(state.getSpellSlotsCurrent(2)).toBe(2);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+	});
+
+	it("distinguishes a closed ritual choice from casting normally and records the explicit ritual", async () => {
+		const {state, spell, page, play} = playCaster("Identify", {name: "Wizard", source: "PHB", level: 3, spellcastingAbility: "int"});
+		for (const item of Materials.buildCatalog([spell])) state.addItem(CharacterSheetItemUtils.getNormalizedCatalogItem({item, state}));
+		page._rollHistory = {addRoll: jest.fn()};
+		jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValue(null);
+		const before = state.toJson();
+		await play._castSpell(state.getSpells()[0]);
+		expect(state.toJson()).toEqual(before);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		await page._spells._castSpellAsRitual(state.getSpells()[0].id);
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Ritual.*no slot.*kept/i);
+		expect(state.getSpellSlots()).toEqual(before.spellcasting.spellSlots);
+	});
+
+	it("charges a limited innate use once, with no slot, and rejects a stale grant", async () => {
+		const {state, page} = playCaster();
+		state.addInnateSpell({...shield, uses: {current: 2, max: 2}, recharge: "long"});
+		const id = state.getInnateSpells()[0].id;
+		const spells = page._spells;
+		spells._renderSpellList = jest.fn();
+		page._rollHistory = {addRoll: jest.fn()};
+		const pending = spells._castInnateSpell(id);
+		state.useInnateSpell(id);
+		await pending;
+		expect(state.getInnateSpells()[0].uses.current).toBe(1);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		await Promise.all([spells._castInnateSpell(id), spells._castInnateSpell(id)]);
+		expect(state.getInnateSpells()[0].uses.current).toBe(0);
+		expect(state.getSpellSlotsCurrent(1)).toBe(4);
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toContain("Innate uses 1 → 0");
+	});
+
 	it("keeps the equipped shield and the spell distinct through a real cast, expiry and detached imports", async () => {
 		const {state, cast} = playCaster();
 		state.setAbilityBase("dex", 18);
@@ -203,6 +281,7 @@ describe("successful spell cast refresh", () => {
 
 	it.each([false, true])("applies real Play Mode Shield with the selected ordinary/pact vehicle (pact=%s), charged once", async isPact => {
 		const {state, cast, page} = playCaster();
+		page._rollHistory = {addRoll: jest.fn()};
 		state.setPactSlots({current: 2, max: 2, level: 2});
 		const ac = state.getAc();
 		const ordinary = state.getSpellSlotsCurrent(2);
@@ -212,7 +291,9 @@ describe("successful spell cast refresh", () => {
 		expect(state.getPactSlots().current).toBe(isPact ? 1 : 2);
 		expect(state.getSpellSlotsCurrent(2)).toBe(ordinary - (isPact ? 0 : 1));
 		expect(page.renderCharacter).toHaveBeenCalledTimes(1);
-		expect(page.saveCharacter).toHaveBeenCalled();
+		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+		expect(page._rollHistory.addRoll.mock.calls[0][0]).toMatchObject({title: "Cast: Shield", rollType: "SPELL_CAST", total: ""});
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toContain(isPact ? "Pact level 2 slots 2 → 1" : "Level 2 slots 2 → 1");
 	});
 
 	it("keeps Play Mode material permission default-off, invocation-scoped, and normally charged", async () => {

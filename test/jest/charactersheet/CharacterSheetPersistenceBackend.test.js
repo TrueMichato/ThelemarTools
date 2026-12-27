@@ -108,9 +108,14 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		const hook = jest.fn();
 		state.registerCommittedSpellCastHook("Cleric|XPHB", hook);
 		const host = Object.assign(makeHost({state}), {
-			_currentCharacterId: "cleric", _characterLoadGeneration: 2, _reportCharacterStorageError: jest.fn(),
-			_renderQuickSpells: jest.fn(), renderCharacter: jest.fn(), rollD20: () => ({roll: 12}),
-			pAnimateD20: jest.fn(), _rollHistory: {addRoll: jest.fn()},
+			_currentCharacterId: "cleric",
+			_characterLoadGeneration: 2,
+			_reportCharacterStorageError: jest.fn(),
+			_renderQuickSpells: jest.fn(),
+			renderCharacter: jest.fn(),
+			rollD20: () => ({roll: 12}),
+			pAnimateD20: jest.fn(),
+			_rollHistory: {addRoll: jest.fn()},
 		});
 		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_page: host, _state: state, _allSpells: [bolt], renderSlots: jest.fn()});
 		await backend.pSet("charsheet-characters", [state.toJson()]);

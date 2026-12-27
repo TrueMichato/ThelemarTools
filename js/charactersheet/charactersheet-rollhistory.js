@@ -13,6 +13,7 @@ export class CharacterSheetRollHistory {
 	static ROLL_TYPES = {
 		ATTACK: {label: "Attack", color: "#dc3545"},
 		SPELL_ATTACK: {label: "Spell Attack", color: "#e65100"},
+		SPELL_CAST: {label: "Spell cast", color: "#1565c0"},
 		DAMAGE: {label: "Damage", color: "#8b0000"},
 		SPELL_DAMAGE: {label: "Spell Damage", color: "#8b0000"},
 		SAVE: {label: "Saving Throw", color: "#1976d2"},
