@@ -1,6 +1,6 @@
-import {randomUUID} from "node:crypto";
-import {canonical, companionFor, digest, identity, importItems, RELEASE, restoreItems} from "./item-format.js";
+import {companionFor, digestInputs, identity, importBook, RELEASE, restoreBook} from "./item-format.js";
 import {masterPath, nativeItems, sourceBook} from "./native-items.js";
+import {child, compatibilityReporter, inspectNative} from "./reporter.js";
 import pkg from "./package.json" with {type: "json"};
 
 const REMEDY = "Keep the native master. This pilot cannot export that mechanic.";
@@ -35,7 +35,7 @@ function fieldReport (entities, records, decisions, verified) {
 	return fields;
 }
 
-function checkItem ({entity, row, block, child, omit, previewOnly}) {
+function checkItem ({entity, row, block, omit, previewOnly}) {
 	for (const field of UNRESOLVED_LINKS) {
 		if (Object.hasOwn(row.base, field)) block(`${entity}/${field}`, "unverified-dependency", `The pilot cannot resolve ${field} links.`, "Verify the linked content before export.");
 	}
@@ -46,9 +46,10 @@ function checkItem ({entity, row, block, child, omit, previewOnly}) {
 	}
 	for (const [field, assignment] of Object.entries(row.native ?? {})) {
 		const path = `${entity}/${field}`;
-		if (assignment?.resonance) block(`${path}/resonance`, "unsupported-effect", "No stock resonance mapping. No substitute text or bonus was added.");
-		else if (field !== "material" || previewOnly) block(path, "unsupported-effect", "No target representation for this composition effect.");
-		else omit(path, row, `${row.base.name}: ${assignment?.name} ${assignment?.role} is absent from the portable item. No effect is baked into its stats.`);
+		if (field !== "material" || previewOnly || assignment?.resonance) {
+			block(path, "unsupported-effect", "No target representation for this composition effect.");
+			if (assignment?.resonance) block(`${path}/resonance`, "unsupported-effect", "No stock resonance mapping. No substitute text or bonus was added.");
+		} else omit(path, row, `${row.base.name}: ${assignment?.name} ${assignment?.role} is absent from the portable item. No effect is baked into its stats.`);
 	}
 }
 
@@ -58,7 +59,7 @@ function getGameplayFindings (pack, dependencies) {
 	for (const {from, kind, to, path} of dependencies) {
 		if (kind !== "itemMaterial" || !to || !pack.item.find(row => row.id === from)?.native?.material?.resonance) continue;
 		const material = materials.get(to);
-		if (!material || (material.effects != null && !Array.isArray(material.effects))) continue;
+		if (!material || material._copy || (material.effects != null && !Array.isArray(material.effects))) continue;
 		if (material.effects?.some(fx => fx?.type === "draconicResonanceSlot" && (fx.count ?? 1) > 0)) continue;
 		findings.push({
 			id: from,
@@ -72,7 +73,7 @@ function getGameplayFindings (pack, dependencies) {
 	return findings;
 }
 
-function getItemReport ({pack, input, output, approvedOmissions, child, packSha256}) {
+function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
 	const previewOnly = pack.formatVersion === 2;
 	const approvals = new Set(approvedOmissions);
 	const records = new Map();
@@ -150,7 +151,7 @@ function getItemReport ({pack, input, output, approvedOmissions, child, packSha2
 			}
 			omit(entity, row, "The material definition is not part of standard brew.");
 		} else {
-			checkItem({entity, row, block, child, omit, previewOnly});
+			checkItem({entity, row, block, omit, previewOnly});
 			if (output.schemaStatus === "unverified" && Object.hasOwn(row.base, "_versions")) {
 				block(`${entity}/_versions`, "unsupported-versions", "The pinned item target does not support _versions.", "Retain the unexpanded versions in the master.");
 			}
@@ -191,15 +192,25 @@ function getItemReport ({pack, input, output, approvedOmissions, child, packSha2
 	};
 }
 
-export function itemConverter (inspect, child, inspectNative) {
-	const {checkMaster, ...actions} = nativeItems({inspectNative, newId: randomUUID, importItems, canonical});
-	function exportItems (pack, {approvedOmissions = []} = {}) {
+export function itemConverter ({profile, composition, newId, withDigests}) {
+	const inspect = compatibilityReporter(profile, composition);
+	const importItems = book => importBook(book, newId, withDigests);
+	const restoreItems = (portable, companion) => restoreBook(portable, companion, withDigests);
+	const {checkMaster, ...actions} = nativeItems({inspectNative: book => inspectNative(book, composition), newId, importItems});
+	function exportItems (master, options = {}) {
+		// Web Crypto yields. Validate, hash and emit only the same detached snapshot.
+		const pack = structuredClone(master);
+		const approvedOmissions = [...(options.approvedOmissions ?? [])];
 		checkMaster(pack);
 		const portable = {_meta: pack._meta, item: pack.item.map(row => row.base)};
-		const report = getItemReport({pack, input: inspect(sourceBook(pack)), output: inspect(portable), approvedOmissions, child, packSha256: digest(pack)});
-		if (report.blocked) return {report};
-		return structuredClone({report, portable, companion: companionFor(pack)});
+		const input = inspect(sourceBook(pack));
+		const output = inspect(portable);
+		return withDigests(pack.formatVersion === 1 ? digestInputs(pack) : [], hashes => {
+			const report = getItemReport({pack, input, output, approvedOmissions, packSha256: hashes[0]});
+			if (report.blocked) return {report};
+			return {report, portable, companion: companionFor(pack, hashes)};
+		});
 	}
 
-	return {importItems, exportItems, restoreItems, newId: randomUUID, ...actions};
+	return {importItems, exportItems, restoreItems, newId, ...actions};
 }

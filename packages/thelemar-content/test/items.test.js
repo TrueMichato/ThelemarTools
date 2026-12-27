@@ -125,6 +125,7 @@ test("source-qualified stable links survive reorder; no-slot gameplay and previe
 	});
 	expect(result.report.dependencies).toContainEqual(expect.objectContaining({from, to: id, kind: "draconicResonance"}));
 	expect(result.report.fields).toContainEqual(expect.objectContaining({path: "/native/draconicResonance/1/value/domain", disposition: "blocked", id}));
+	expect(result.report.fields).toContainEqual(expect.objectContaining({path: "/item/0/native/material/role", disposition: "blocked", id: from}));
 	expect(reopened).toEqual(master);
 	reopened.native.itemMaterial[0].value.effects = [{type: "draconicResonanceSlot", count: 1}];
 	expect(converter.exportItems(reopened).report).toMatchObject({gameplayStatus: "unverified", gameplayFindings: []});

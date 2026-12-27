@@ -1,4 +1,5 @@
-import {checkPack, checkV2Envelope, identity, PACK, RULES_VERSION} from "./item-format.js";
+import {canonical, checkPack, checkV2Envelope, identity, PACK, RULES_VERSION} from "./item-format.js";
+import {ITEM_COMPOSITION_KEYS} from "./composition.js";
 
 export function sourceBook (pack) {
 	return {
@@ -11,13 +12,14 @@ export function sourceBook (pack) {
 export function masterPath (path) {
 	return path
 		.replace(/^\/(itemMaterial|combatMethod|draconicResonance)\/(\d+)/, "/native/$1/$2/value")
-		.replace(/^(\/item\/\d+)\/([^/]+)/, (match, root, field) => `${root}/${["material", "appliedUpgrades", "socketedGemstones"].includes(field) ? "native" : "base"}/${field}`);
+		.replace(/^(\/item\/\d+)\/([^/]+)/, (match, root, field) => `${root}/${ITEM_COMPOSITION_KEYS.includes(field) ? "native" : "base"}/${field}`);
 }
 
 function indexRecords (pack) {
+	if (!Array.isArray(pack._meta.sources)) throw new TypeError("/_meta/sources: expected source declarations.");
 	const sources = new Set();
-	for (const [index, source] of (pack._meta.sources ?? []).entries()) {
-		const key = source?.json?.trim().toLowerCase();
+	for (const [index, source] of pack._meta.sources.entries()) {
+		const key = typeof source?.json === "string" && source.json.trim().toLowerCase();
 		if (!key || sources.has(key)) throw new TypeError(`/_meta/sources/${index}: missing or ambiguous source declaration.`);
 		sources.add(key);
 	}
@@ -79,7 +81,7 @@ function checkPins (stored, resolved) {
 	if (expected.size) throw new TypeError("/dependencies: missing endpoint. Restore the original pins.");
 }
 
-export function nativeItems ({inspectNative, newId, importItems, canonical}) {
+export function nativeItems ({inspectNative, newId, importItems}) {
 	function checkMaster (pack) {
 		if (pack?.formatVersion !== 2) return checkPack(pack);
 		checkV2Envelope(pack);

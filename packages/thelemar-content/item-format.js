@@ -1,7 +1,6 @@
-import {createHash, randomUUID} from "node:crypto";
 import Ajv2020 from "ajv/dist/2020.js";
-import {getDataWithoutItemComposition, getItemComposition, hasItemComposition, ITEM_COMPOSITION_KEYS} from "../../test/util-item-composition-schema.js";
-import {BREW_TARGET} from "./brew-profile.js";
+import {getDataWithoutItemComposition, getItemComposition, hasItemComposition, ITEM_COMPOSITION_KEYS} from "./composition.js";
+import {BREW_TARGET} from "./target.js";
 
 export const RELEASE = "2.35.0";
 const TARGET = `5etools@${RELEASE}/${BREW_TARGET.id}`;
@@ -102,28 +101,24 @@ export function canonical (value) {
 		: part);
 }
 
-export function digest (value) {
-	return createHash("sha256").update(canonical(value)).digest("hex");
-}
-
-export function importItems (book) {
+export function importBook (book, newId, withDigests) {
 	requireShape(inputSchema, book);
 	const {_meta, item, ...collections} = structuredClone(book);
 	const {data, isModified} = getDataWithoutItemComposition({item});
 	const legacy = isModified || Object.keys(collections).length > 0;
-	return {
+	return withDigests([book], ([sha256]) => ({
 		format: PACK,
 		formatVersion: FORMAT_VERSION,
 		target: TARGET,
-		provenance: {inputFormat: legacy ? "thelemar-item-slice" : "5etools-brew", sha256: digest(book)},
+		provenance: {inputFormat: legacy ? "thelemar-item-slice" : "5etools-brew", sha256},
 		_meta,
 		item: data.item.map((base, i) => ({
-			id: randomUUID(),
+			id: newId(),
 			base,
 			...(hasItemComposition(item[i]) && {native: getItemComposition(item[i])}),
 		})),
-		native: Object.fromEntries(Object.entries(collections).map(([kind, rows]) => [kind, rows.map(value => ({id: randomUUID(), value}))])),
-	};
+		native: Object.fromEntries(Object.entries(collections).map(([kind, rows]) => [kind, rows.map(value => ({id: newId(), value}))])),
+	}));
 }
 
 export function checkPack (pack) {
@@ -147,14 +142,14 @@ function checkOwnership (pack) {
 	});
 }
 
-export function companionFor (pack) {
+export function companionFor (pack, [packSha256, metaSha256, ...bases]) {
 	const {_meta, item, ...header} = pack;
 	return {
 		...header,
 		format: COMPANION,
-		metaSha256: digest(_meta),
-		packSha256: digest(pack),
-		item: item.map(({base, ...mapping}) => ({...mapping, name: base.name, source: base.source, baseSha256: digest(base)})),
+		metaSha256,
+		packSha256,
+		item: item.map(({base, ...mapping}, i) => ({...mapping, name: base.name, source: base.source, baseSha256: bases[i]})),
 	};
 }
 
@@ -162,14 +157,11 @@ export function identity ({name, source}) {
 	return JSON.stringify([source, name].map(value => typeof value === "string" ? value.trim().toLowerCase() : ""));
 }
 
-export function restoreItems (portable, companion) {
-	if (!companion) throw new TypeError("Missing companion. Import the portable file as a new base only; native details cannot be recovered.");
-	requireShape(companionSchema, companion);
-	requireShape(inputSchema, portable);
-	const {metaSha256, packSha256, item, ...header} = companion;
-	if (portable.itemMaterial || portable.combatMethod || portable.item.some(hasItemComposition)) throw new Error("Expected a portable file without native fields.");
-	if (digest(portable._meta) !== metaSha256) throw new Error("/_meta changed. Review source, edition and dependency changes before reattaching.");
+export function digestInputs (pack) {
+	return [pack, pack._meta, ...pack.item.map(row => row.base)];
+}
 
+function rejoin (portable, item, header) {
 	const bases = new Map();
 	for (const base of portable.item) {
 		const key = identity(base);
@@ -181,13 +173,30 @@ export function restoreItems (portable, companion) {
 		const base = bases.get(key);
 		if (!base) throw new Error(`Missing or repeated /item identity ${key} for ${mapping.id}.`);
 		bases.delete(key);
-		const actual = digest(base);
-		if (actual !== baseSha256) throw new Error(`Changed base ${key} for ${mapping.id}: expected ${baseSha256}, got ${actual}. Compare with the master before reattaching.`);
 		return {...mapping, base};
 	});
 	if (bases.size) throw new Error("Unmapped items in portable file. Review additions before reattaching.");
 	const pack = {...header, format: PACK, _meta: portable._meta, item: restored};
 	checkPack(pack);
-	if (digest(pack) !== packSha256) throw new Error("Companion no longer restores the exported pack. Recover the original pair.");
-	return structuredClone(pack);
+	return pack;
+}
+
+export function restoreBook (input, companion, withDigests) {
+	if (!companion) throw new TypeError("Missing companion. Import the portable file as a new base only; native details cannot be recovered.");
+	requireShape(companionSchema, companion);
+	requireShape(inputSchema, input);
+	const portable = structuredClone(input);
+	const {metaSha256, packSha256, item, ...header} = structuredClone(companion);
+	if (portable.itemMaterial || portable.combatMethod || portable.item.some(hasItemComposition)) throw new Error("Expected a portable file without native fields.");
+	return withDigests([portable._meta], ([actualMeta]) => {
+		if (actualMeta !== metaSha256) throw new Error("/_meta changed. Review source, edition and dependency changes before reattaching.");
+		const pack = rejoin(portable, item, header);
+		return withDigests([pack, ...pack.item.map(row => row.base)], ([actualPack, ...actualBases]) => {
+			for (const [i, row] of item.entries()) {
+				if (actualBases[i] !== row.baseSha256) throw new Error(`Changed base ${identity(row)} for ${row.id}: expected ${row.baseSha256}, got ${actualBases[i]}. Compare with the master before reattaching.`);
+			}
+			if (actualPack !== packSha256) throw new Error("Companion no longer restores the exported pack. Recover the original pair.");
+			return pack;
+		});
+	});
 }
