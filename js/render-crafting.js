@@ -71,7 +71,7 @@ class _RenderCraftingMaterialImpl extends RenderPageImplBase {
 		const usedIn = ent.usedInRecipes?.length
 			? ent.usedInRecipes
 				.map(ref => (ref.isExternal
-					? renderer.render(`{@item ${ref.name}|${ref.source || ""}}`)
+					? renderer.render(`{@item ${ref.name}|${ref.source || ""}${ref.displayText ? `|${ref.displayText}` : ""}}`)
 					: `<a href="#${UrlUtil.URL_TO_HASH_BUILDER[UrlUtil.PG_CRAFTING](ref)}">${ref.name.qq()}</a>`))
 				.join(", ")
 			: null;

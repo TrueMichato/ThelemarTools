@@ -53,6 +53,19 @@ attention rather than silent data loss.
 Embedded statblock references use the committed `type`, `tag`, `source`, `name` key order.
 Upstream property ordering therefore cannot create a byte-only freshness mismatch.
 
+### References in the generated catalog
+
+The catalog keeps each book's source ID. After extraction, a source-qualified variant rule or
+skill with a matching projection links to `{@craftingRule Name|source|display}` on `crafting.html`.
+The skill prefix belongs to the destination, not the visible link. Hovers check the bundled
+catalog before trying optional books, even if an earlier lookup already missed that source.
+Ordinary `{@variantrule}` and `{@skill}` references outside the catalog are unchanged.
+
+Item links can use `{@craftingMaterial}` for converted spell components and food ingredients,
+or `{@craftingRecipe}` for matching item UIDs whose entries are retained. A harvest-table row
+with the same name is not an item. Links to unbundled equipment, tables, spells, creatures
+and other entities still require their original books; a site-only check reports those links.
+
 ## Pipeline
 
 ```
@@ -122,6 +135,11 @@ keeps them distinct *and* makes them match the ingredient references that name t
 Genuine one-offs (`Hooked Horror` → `Hook Horror`) live in a small `NAME_ALIASES` table. Names
 that describe a *category* rather than a stat block (`Dragon (any)`, `Mephit`, `Lycanthropes`) are
 recognised as generic and reported separately from real misses.
+
+The resolver's best candidate is not necessarily a safe link. The generated *Parts by
+Creature* table corrects only exact cells with a single matching MM identity, separately
+from harvest metadata. Do not pick an age, variant or different printing to make a
+category link pass `LinkCheck`.
 
 ### Ingredient matching
 
