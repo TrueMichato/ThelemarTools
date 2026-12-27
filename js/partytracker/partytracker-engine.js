@@ -166,9 +166,37 @@ export function getLinguisticsBonus (char) {
 export function getSkillBonusRaw (char, skill) {
 	const ability = SKILL_TO_ABILITY[skill];
 	if (!ability) return 0;
-	const profLevel = char?.skillProficiencies?.[skill] || 0;
-	return getAbilityMod(char, ability) + (profLevel * getProficiencyBonus(char));
+	return getAbilityMod(char, ability) + skillTraining(char, skill);
 }
+
+const skillTraining = (char, skill) => (char?.skillProficiencies?.[skill] || 0) * getProficiencyBonus(char);
+
+/** The same standing contributors for display and odds. A total override replaces even flat bonuses. */
+export function getRollBonusSources (char, settings, {kind, key}) {
+	const skill = kind === "skill";
+	const ability = skill ? SKILL_TO_ABILITY[key] : key;
+	const override = skill ? char?.overrides?.skillBonuses?.[key] : kind === "save" ? char?.overrides?.saveBonuses?.[key] : null;
+	if (override != null) return [{name: "Manual override", value: override, override: true}];
+	if (!ability) return [];
+	const rows = [{name: `${ability.toUpperCase()} modifier`, value: getAbilityMod(char, ability)}];
+	if (kind === "ability") return rows;
+	const training = skill ? skillTraining(char, key) : char?.saveProficiencies?.[key] ? getProficiencyBonus(char) : 0;
+	if (training) {
+		const label = skill && char?.skillProficiencies?.[key] === 2 ? "Expertise" : "Proficiency";
+		rows.push({name: char?.overrides?.proficiencyBonus != null ? `${label} (PB override)` : label, value: training});
+	}
+	if (skill && key === "linguistics" && isTgttOn(settings) && settings?.thelemar_linguisticsBonus) {
+		rows.push({name: "Languages", value: getLinguisticsBonus(char)});
+	}
+	const group = skill ? "skills" : "saves";
+	const extra = char?.sheetBonuses?.[group]?.[key];
+	const flat = char?.bonuses?.[group]?.[key];
+	if (extra) rows.push({name: "Sheet extra", value: extra});
+	if (flat) rows.push({name: "Manual bonus", value: flat});
+	return rows;
+}
+
+const sumSources = rows => rows.reduce((total, row) => total + row.value, 0);
 
 /**
  * The displayed skill bonus: `overrides.skillBonuses[skill]` if set, otherwise the raw bonus, plus
@@ -178,14 +206,7 @@ export function getSkillBonusRaw (char, skill) {
  * character sheet.
  */
 export function getSkillBonus (char, settings, skill) {
-	const override = char?.overrides?.skillBonuses?.[skill];
-	if (override != null) return override;
-	if (!SKILL_TO_ABILITY[skill]) return 0;
-	let bonus = getSkillBonusRaw(char, skill);
-	if (skill === "linguistics" && isTgttOn(settings) && settings?.thelemar_linguisticsBonus) bonus += getLinguisticsBonus(char);
-	bonus += char?.sheetBonuses?.skills?.[skill] || 0;
-	bonus += char?.bonuses?.skills?.[skill] || 0;
-	return bonus;
+	return sumSources(getRollBonusSources(char, settings, {kind: "skill", key: skill}));
 }
 
 /**
@@ -193,12 +214,7 @@ export function getSkillBonus (char, settings, skill) {
  * `bonuses.saves`. Excludes exhaustion.
  */
 export function getSaveBonus (char, ability) {
-	const override = char?.overrides?.saveBonuses?.[ability];
-	if (override != null) return override;
-	const isProf = !!char?.saveProficiencies?.[ability];
-	return getAbilityMod(char, ability) + (isProf ? getProficiencyBonus(char) : 0)
-		+ (char?.sheetBonuses?.saves?.[ability] || 0)
-		+ (char?.bonuses?.saves?.[ability] || 0);
+	return sumSources(getRollBonusSources(char, null, {kind: "save", key: ability}));
 }
 
 /** The flat initiative bonus the drawer edits (`bonuses.initiative`); 0 when unset or not a number. */
@@ -701,6 +717,7 @@ export const PartyTrackerEngine = Object.freeze({
 	pD20Success,
 	getConditionRollEffects,
 	getRollStatus,
+	getRollBonusSources,
 	getRollOdds,
 
 	getGroupCheckThreshold,

@@ -51,6 +51,10 @@ The best roller is the highest chance above 0 that isn't an automatic failure. T
 
 The Chance column is sortable, and its header names the check, for example "Odds vs DC 15 / Athletics · Adv". Under Method the header reads "Lands vs +3".
 
+**Why?** beside a Skill, Ability or Save opens that hero's breakdown. Tap it or use Tab and Enter; Close or Escape returns to the button without clearing the check. The compact odds target still edits the DC. The breakdown follows the current row, including all sources of disadvantage, the check bar's choice, cancellation, the exhaustion setting and any automatic failure. A downed hero is excluded, not a 0% roll. Method is a target's save, not this hero's roll.
+
+An imported sheet is a snapshot, not a live effect clock. **Sheet extra** is the stored difference, not a list of features. **Estimated** means some bonuses may be missing. Manual values and older imports without evidence of their origin can't always be distinguished. **Manual bonus** adds to the standing value; **Manual override** replaces it. Current conditions and exhaustion still apply.
+
 ### Readout
 
 | Check | Readout |

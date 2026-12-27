@@ -13,6 +13,7 @@
  * Mount with `registerArea(AREAS.checkbar, mountCheckbar)`.
  */
 
+import {explainSkillCheck} from "../shared/check-explanation.js";
 import {
 	ABILITIES,
 	ROLL_MODES,
@@ -21,7 +22,9 @@ import {
 	SKILL_TO_ABILITY,
 	getCharExhaustion,
 	getCombatMethodDc,
+	getRollBonusSources,
 	getRollOdds,
+	getRollStatus,
 	groupCheckDistribution,
 	isDowned,
 	isTgttCritsOn,
@@ -29,7 +32,7 @@ import {
 	pD20Success,
 } from "./partytracker-engine.js";
 import {ABILITY_NAMES, ABILITY_SHORT, formatOdds, hpState, shortName, signed, skillName} from "./partytracker-view-columns.js";
-import {esc, iconHtml} from "./partytracker-dom.js";
+import {esc, h, iconHtml} from "./partytracker-dom.js";
 import {morphHtml} from "./partytracker-morph.js";
 
 export const CHECK_KINDS = Object.freeze([["skill", "Skill"], ["ability", "Ability"], ["save", "Save"], ["method", "Method"]]);
@@ -66,6 +69,55 @@ export function evaluateRow (c, settings, check) {
 	}
 	const odds = getRollOdds(c, settings, check);
 	return {c, p: odds.p, bonus: odds.rollBonus, odds};
+}
+
+/** Explain the displayed odds, including both sides of a cancellation, without resolving a second roll. */
+export function explainRow ({c, odds, off}, check, settings) {
+	const context = {view: "party", skill: checkKeyLabel(check)};
+	if (!odds) {
+		const {blocked} = getRollStatus(c, settings, check);
+		return explainSkillCheck({...context, unavailable: off === "Dead" && blocked === "0 HP" ? off : blocked || off});
+	}
+	const {exhaustion, bonus, rollBonus, disadvantage, mode, p} = odds;
+	const sources = getRollBonusSources(c, settings, check);
+	return explainSkillCheck({
+		...context,
+		provenance: sources[0]?.override ? "override" : c.importStatus,
+		exhaustionRules: exhaustion.variant,
+		base: bonus,
+		sources,
+		adjustments: exhaustion.d20Penalty ? [{name: `Exhaustion ${exhaustion.level}`, value: exhaustion.d20Penalty}] : [],
+		effective: rollBonus,
+		advantage: check.mode === ROLL_MODES.ADVANTAGE ? ["Check bar"] : [],
+		disadvantage: check.mode === ROLL_MODES.DISADVANTAGE ? ["Check bar", ...disadvantage] : disadvantage,
+		mode,
+		dc: check.dc,
+		p,
+	});
+}
+
+function explanationHtml (row, check, settings) {
+	const why = explainRow(row, check, settings);
+	if (row.off) return `<b>DC ${check.dc} · ${esc(why.reason)} · not rolling</b><div>Excluded from the group check.</div>`;
+	if (why.kind !== "check") return `Breakdown unavailable: ${esc(why.reason)}`;
+	const origin = row.c.importStatus === "calculated" ? "Imported sheet snapshot, not live effects."
+		: row.c.importStatus === "estimated" ? "Estimated import. Sheet bonuses may be missing."
+			: row.c.characterSheetId || row.c.sheetBonuses ? "Import status unknown." : "Party values (manual or older import).";
+	const line = ({name, value}) => `<div class="ck-line"><span>${esc(name)}</span> <b>${signed(value)}</b></div>`;
+	const dice = why.cancelled ? "Advantage and disadvantage cancel. Roll one d20."
+		: why.mode === "normal" ? "Normal roll: one d20." : `Roll two d20s, keep the ${why.mode === "advantage" ? "higher" : "lower"}.`;
+	return [
+		`<b>DC ${why.dc} · ${esc(formatOdds(why.p))} to pass</b>`,
+		row.odds.autoFail ? `<div>Auto-fails: ${esc(row.odds.autoFail)}. No die roll.</div>` : "",
+		`<div class="ck-origin">${origin}</div>`,
+		...why.sources.map(line),
+		...why.adjustments.map(line),
+		`<strong class="ck-line">${row.odds.autoFail ? "Unused modifier" : "Current modifier"} <span>${signed(why.effective)}</span></strong>`,
+		why.advantage.length ? `<div>Advantage: ${esc(why.advantage.join(", "))}</div>` : "",
+		why.disadvantage.length ? `<div>Disadvantage: ${esc(why.disadvantage.join(", "))}</div>` : "",
+		row.odds.autoFail ? "" : `<div>${dice}</div>`,
+		`<div class="ck-origin">Exhaustion rules: ${esc(row.odds.exhaustion.label)}${isTgttCritsOn(settings) ? " · Thelemar critical rolls on" : ""}</div>`,
+	].join("");
 }
 
 /**
@@ -195,11 +247,49 @@ export function mountCheckbar (ctx) {
 		return ev;
 	};
 
+	let explanation = null;
+	const closeWhy = (restore = true) => {
+		if (!explanation) return false;
+		const {pop, trigger} = explanation;
+		explanation = null;
+		pop.remove();
+		if (restore) trigger.focus({preventScroll: true});
+		return true;
+	};
+	const refreshWhy = () => {
+		if (!explanation) return;
+		const {id, trigger, body, title} = explanation;
+		const check = table.getCheck();
+		const row = check && evaluate(check).byId.get(id);
+		if (!row || check.kind === "method" || !trigger.isConnected) { closeWhy(false); return; }
+		title.textContent = `${row.c.name || "Unnamed"} · ${checkKeyLabel(check)}`;
+		morphHtml(body, explanationHtml(row, check, S()));
+	};
+	const openWhy = (id, trigger) => {
+		if (explanation?.id === id) { closeWhy(); return; }
+		closeWhy(false);
+		const title = h("strong", {id: "pt-why-title"});
+		const body = h("div", {class: "ck-facts", id: "pt-why-facts", "aria-live": "polite"});
+		const close = h("button", {type: "button", class: "btn btn--ghost", "data-fk": "ck-close", onclick: () => closeWhy()}, "Close");
+		const pop = h("div", {id: "pt-check-why", class: "pop", role: "dialog", "aria-labelledby": title.id, "aria-describedby": body.id},
+			h("div", {class: "pop__head"}, title, close), body);
+		explanation = {id, trigger, body, title, pop};
+		ctx.root.append(pop);
+		refreshWhy();
+		close.focus({preventScroll: true});
+	};
+	const dismissWhy = evt => {
+		if (explanation && !explanation.pop.contains(evt.target) && !explanation.trigger.contains(evt.target)) closeWhy(false);
+	};
+	doc.addEventListener("pointerdown", dismissWhy, true);
+	doc.addEventListener("focusin", dismissWhy);
+
 	table.setCheckColumn({
 		title: check => (check.kind === "method" ? `Lands vs ${signed(check.dc)}` : `Odds vs DC ${check.dc}`),
 		header: check => `<span>${esc(checkKeyLabel(check))}${MODE_SHORT[check.mode] ? ` · ${MODE_SHORT[check.mode]}` : ""}</span>`,
 		cell: (c, check) => { const ev = evaluate(check); return checkCellHtml(ev.byId.get(c.id), ev); },
 		onEdit: () => focusDc(),
+		onExplain: openWhy,
 		sortVal: (c, check) => evaluate(check).byId.get(c.id)?.p ?? -1,
 		rowClass: (c, check) => (evaluate(check).best?.c.id === c.id ? "is-best" : ""),
 	});
@@ -254,6 +344,7 @@ export function mountCheckbar (ctx) {
 	const dcInput = () => mount.querySelector("[data-fk='ck-dc']");
 
 	function render () {
+		refreshWhy();
 		const hasParty = store.getCharacters().length > 0;
 		mount.hidden = !hasParty;
 		if (!hasParty) { mount.replaceChildren(); phoneReadout.remove(); expanded = false; return; }
@@ -428,6 +519,7 @@ export function mountCheckbar (ctx) {
 		focusDc,
 		getDraft: () => ({...draft}),
 		handleEscape: () => {
+			if (closeWhy()) return true;
 			if (!phone?.matches || !expanded || !mount.contains(doc.activeElement)) return false;
 			collapse();
 			return true;
@@ -435,6 +527,9 @@ export function mountCheckbar (ctx) {
 		/** `/` or `d`: jump to the DC (or the target's save bonus). */
 		handleKey: (evt) => (evt.key === "/" || evt.key === "d" || evt.key === "D" ? focusDc() : false),
 		destroy: () => {
+			closeWhy(false);
+			doc.removeEventListener("pointerdown", dismissWhy, true);
+			doc.removeEventListener("focusin", dismissWhy);
 			phone?.removeEventListener?.("change", onResize);
 			phoneReadout.remove();
 			mount.removeEventListener("keydown", onKeyDown);

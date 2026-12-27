@@ -58,6 +58,16 @@ test.describe("Party Tracker page: check bar", () => {
 		await expect(cell(page, eve).locator(".ck__note.bad")).toHaveText("Auto-fails · Paralyzed");
 		await expect(cell(page, eve).locator(".ck")).toHaveAttribute("aria-label", /0% to pass, automatically fails/);
 
+		const why = cell(page, eve).getByRole("button", {name: /Why/});
+		await why.press("Enter");
+		const detail = page.getByRole("dialog", {name: /Eve.*DEX save/});
+		await expect(detail).toContainText(/DC 12.*0%.*Auto-fails.*Paralyzed/);
+		await page.keyboard.press("Escape");
+		await expect(why).toBeFocused();
+		await cell(page, dee).getByRole("button", {name: /Why/}).click();
+		await expect(page.getByRole("dialog", {name: /Dee/})).toContainText(/0 HP.*not rolling/);
+		await page.keyboard.press("Escape");
+
 		// Esc (focus outside an input) clears the check and the column.
 		await page.locator("#pt-ck-dc").blur();
 		await page.keyboard.press("Escape");
@@ -175,7 +185,8 @@ test.describe("Party Tracker page: check bar", () => {
 				await expect(sum(page).locator(".st--pair b").first()).toHaveText("<1%");
 
 				const hp = row(page, rowan).locator(".hp-btn");
-				const odds = cell(page, rowan).getByRole("button");
+				const odds = cell(page, rowan).getByRole("button", {name: /Edit check/});
+				const why = cell(page, rowan).getByRole("button", {name: /Why/});
 				await expect(odds).toContainText("55%");
 				await expect(odds).toHaveAccessibleName(/Athletics.*55% to pass.*Edit check/);
 				await expect(row(page, lark).locator(".hp-btn")).toContainText("Critical");
@@ -185,7 +196,7 @@ test.describe("Party Tracker page: check bar", () => {
 				const vitals = (await hp.boundingBox())!;
 				const chance = (await odds.boundingBox())!;
 				expect(chance.y).toBeGreaterThanOrEqual(vitals.y + vitals.height);
-				for (const target of [hp, odds, cond, row(page, rowan).locator(".nm")]) {
+				for (const target of [hp, odds, why, cond, row(page, rowan).locator(".nm")]) {
 					const box = (await target.boundingBox())!;
 					expect(box.width).toBeGreaterThanOrEqual(44);
 					expect(box.height).toBeGreaterThanOrEqual(44);
@@ -198,6 +209,11 @@ test.describe("Party Tracker page: check bar", () => {
 				expect((await sum(page).boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
 				expect((await page.locator("#pt-glance").boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
 
+				await why.tap();
+				const detail = page.getByRole("dialog", {name: /Rowan.*Athletics/});
+				await expect(detail).toContainText(/DC 15.*55%.*STR.*\+5/);
+				await detail.getByRole("button", {name: /Close/}).tap();
+				await expect(why).toBeFocused();
 				await hp.tap();
 				const editor = row(page, rowan).getByRole("textbox");
 				await expect(editor).toBeFocused();

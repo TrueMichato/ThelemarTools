@@ -103,6 +103,8 @@ TGTT skill abilities:
 
 Skill and save bonuses **exclude exhaustion**, matching the Character Sheet. Exhaustion applies to the roll instead (see [d20 odds](#d20-odds)).
 
+`getRollBonusSources(char, settings, {kind, key})` supplies the standing components used by the skill and save getters, or the ability modifier alone. The check bar's `explainRow` projects them and the evaluated `getRollOdds` row into `js/shared/check-explanation.js`. It checks the sums and dice sources without applying the modifiers again or changing group odds.
+
 ## Carry, load and jump
 
 | Function | Rule |
