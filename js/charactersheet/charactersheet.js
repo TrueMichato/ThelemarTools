@@ -1,5 +1,6 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
+import {explainSkillCheck} from "../shared/check-explanation.js";
 import {getD20Sources, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
@@ -6254,6 +6255,9 @@ class CharacterSheetPage {
 		const container = document.getElementById("charsheet-skills");
 		container.innerHTML = "";
 
+		const allSkills = this.getSkillsList();
+		if (allSkills.length) container.append(this._getSkillCheckDisclosure(allSkills));
+
 		// Add header row with column labels
 		container.append(e_({outer: `
 			<div class="charsheet__skills-header">
@@ -6265,7 +6269,6 @@ class CharacterSheetPage {
 		`}));
 
 		// Get skills from loaded data (dynamic, supports homebrew)
-		const allSkills = this.getSkillsList();
 		const skills = allSkills.filter(s => !s.isLoreSkill);
 		const loreSkills = allSkills.filter(s => s.isLoreSkill);
 
@@ -6391,6 +6394,26 @@ class CharacterSheetPage {
 
 		// Lore Skills section (TGTT variant rule)
 		this._renderLoreSkillsSection(container, loreSkills);
+	}
+
+	_getSkillCheckDisclosure (skills) {
+		const options = skills.map(({name}) => `<option>${CharacterSheetClassUtils.escapeHtml(name)}</option>`).join("");
+		const details = e_({outer: `
+			<details class="charsheet__skill-why">
+				<summary>Explain a skill check</summary>
+				<select class="ve-form-control" aria-label="Skill to explain">${options}</select>
+				<div role="status" aria-atomic="true"></div>
+			</details>
+		`});
+		const render = () => {
+			if (!details.open) return;
+			const skillKey = details.querySelector("select").value.toLowerCase().replace(/\s+/g, "");
+			const {lines} = this._previewSkillCheck(skillKey);
+			details.querySelector("[role=status]").textContent = lines.join("\n");
+		};
+		details.addEventListener("toggle", render);
+		details.addEventListener("change", render);
+		return details;
 	}
 
 	/**
@@ -20634,17 +20657,7 @@ class CharacterSheetPage {
 		return {total: totalFloor.total, roll: rollResult.roll, mode: rollResult.mode};
 	}
 
-	/**
-	 * @param {string} skillKey
-	 * @param {string} skillName
-	 * @param {MouseEvent|KeyboardEvent} [event]
-	 * @param {?string} [overrideAbility]
-	 * @param {object} [opts]
-	 * @param {?number} [opts.dc] When given, the result is annotated with success or failure and
-	 *   the outcome is returned — used by the crafting flows, which must branch on the result.
-	 * @returns {Promise<{total: number, roll: number, mode: string, isSuccess: ?boolean, isNat20: boolean, isNat1: boolean}>}
-	 */
-	async _rollSkillCheck (skillKey, skillName, event, overrideAbility = null, opts = {}) {
+	_getSkillCheckProbe (skillKey, overrideAbility = null) {
 		const mod = overrideAbility
 			? this._state.getSkillModWithAbility(skillKey, overrideAbility)
 			: this._state.getSkillMod(skillKey);
@@ -20678,17 +20691,11 @@ class CharacterSheetPage {
 			}
 		});
 
-		let appliedConditionalIds = new Set();
-		let appliedConditionals = [];
-		if (mergedAvailable.length) {
-			const picked = await this._pPickConditionalModifiers({
-				rollLabel: `${skillName} Check`,
-				conditionalsAvailable: mergedAvailable,
-			});
-			if (picked.cancelled) return;
-			appliedConditionalIds = picked.appliedConditionalIds;
-			appliedConditionals = picked.applied;
-		}
+		return {skillKey, overrideAbility, skillAbility, mod, exhaustionPenalty, skillType, checkType, toolType, skillProbe, checkProbe, toolProbe, mergedAvailable};
+	}
+
+	_resolveSkillCheck (probe, appliedConditionalIds, event = null) {
+		const {skillKey, overrideAbility, skillType, checkType, toolType, skillProbe, checkProbe, toolProbe} = probe;
 		const aggregated = appliedConditionalIds.size
 			? this._state.aggregateModifiers(skillType, {appliedConditionalIds, overrideAbility})
 			: skillProbe;
@@ -20701,18 +20708,125 @@ class CharacterSheetPage {
 				: toolProbe)
 			: null;
 
-		const exhaustionDisadvantage = this._state.getExhaustionRules() === "2014"
-			&& getExhaustionEffects(this._state.getExhaustion(), EXHAUSTION_RULES.PHB).disadvantage.checks;
+		const exhaustionRules = this._state.getExhaustionRules();
+		const level = this._state.getExhaustion();
+		const exhaustionDisadvantage = exhaustionRules === "2014"
+			&& getExhaustionEffects(level, EXHAUSTION_RULES.PHB).disadvantage.checks;
+		const exhaustionName = `Exhaustion ${level} (${exhaustionRules === "thelemar" ? "Thelemar" : exhaustionRules})`;
 		// Keep both sides of a cancellation. Apply removals after all sources, including keys.
 		const advState = this._state.getAdvantageState(skillType, {appliedConditionalIds, overrideAbility});
 		const pools = [aggregated, checkAggregated, toolAggregated].filter(Boolean);
+		const toolAdvantage = this._state.hasToolSkillAdvantage(skillKey);
 		const effAdvantage = !pools.some(pool => pool.removeAdvantage)
 			&& (event?.shiftKey || advState.advantage || advState.cancelled
-				|| this._state.hasToolSkillAdvantage(skillKey) || pools.some(pool => pool.advantage));
+				|| toolAdvantage || pools.some(pool => pool.advantage));
 		const effDisadvantage = !pools.some(pool => pool.removeDisadvantage)
 			&& (event?.ctrlKey || event?.metaKey || advState.disadvantage || advState.cancelled
 				|| exhaustionDisadvantage || pools.some(pool => pool.disadvantage));
+		// getAdvantageState includes the skill pool. A stale state module may not report
+		// direction yet; that should disable the explanation, never the actual roll.
+		const evidence = [advState, checkAggregated, toolAggregated].filter(Boolean);
+		const missingSources = evidence.some(pool => !Array.isArray(pool.modeSources));
+		const modeSources = evidence.flatMap(pool => pool.modeSources || []);
+		if (toolAdvantage) modeSources.push({effect: "advantage", source: "Tool and skill proficiency"});
+		if (exhaustionDisadvantage) modeSources.push({effect: "disadvantage", source: exhaustionName});
+		if (event?.shiftKey) modeSources.push({effect: "advantage", source: "Shift"});
+		if (event?.ctrlKey) modeSources.push({effect: "disadvantage", source: "Ctrl"});
+		if (event?.metaKey) modeSources.push({effect: "disadvantage", source: "Command"});
+		const toolFlatBonus = (toolAggregated?.bonus || 0) - (toolProbe?.bonus || 0);
+		const flatModifier = probe.mod + toolFlatBonus - probe.exhaustionPenalty;
+		return {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, modeSources, missingSources, exhaustionName, exhaustionRules, toolFlatBonus, flatModifier};
+	}
+
+	_explainSkillCheck (probe, resolved, {mode, dc = null, appliedConditionalIds = null}) {
+		const {skillKey, overrideAbility, mergedAvailable} = probe;
+		const {modeSources, exhaustionRules, exhaustionName, flatModifier, toolFlatBonus} = resolved;
+		const {canonical, components, ability} = this._state.getSkillBreakdown(skillKey, {overrideAbility});
+		const sources = components.filter(c => c.isCanonical).map(({name, value}) => ({name, value}));
+		if (!sources.length && canonical === 0) sources.push({name: ability ? `${ability.toUpperCase()} modifier` : "Skill modifier", value: canonical});
+		const adjustments = components.filter(c => !c.isCanonical)
+			.map(c => ({name: c.type === "penalty" && c.name === "Exhaustion" ? exhaustionName : c.name, value: c.value}));
+		if (toolFlatBonus) adjustments.push({name: "Tool bonus", value: toolFlatBonus});
+		const names = effect => [...new Set(modeSources.filter(s => s.effect === effect).map(s => s.source))];
+		const advantage = names("advantage");
+		const disadvantage = names("disadvantage");
+		const removeAdv = names("removeAdvantage");
+		const removeDis = names("removeDisadvantage");
+		const check = explainSkillCheck({
+			view: "sheet",
+			skill: skillKey,
+			provenance: "sheet",
+			unavailable: resolved.missingSources ? "Reload the sheet to see dice sources" : null,
+			exhaustionRules,
+			base: canonical,
+			sources,
+			adjustments,
+			effective: flatModifier,
+			advantage: removeAdv.length ? [] : advantage,
+			disadvantage: removeDis.length ? [] : disadvantage,
+			mode,
+			dc,
+		});
+		if (check.kind !== "check") return {check, lines: [`Breakdown unavailable: ${check.reason}.`]};
+		const parts = rows => rows.map(row => `${row.name} ${this._formatMod(row.value)}`).join(", ");
+		const lines = [`Base ${this._formatMod(check.base)}: ${parts(check.sources)}`];
+		if (check.adjustments.length) lines.push(`Now ${this._formatMod(check.effective)}: ${parts(check.adjustments)}`);
+		if (check.advantage.length) lines.push(`Advantage: ${check.advantage.join(", ")}`);
+		if (check.disadvantage.length) lines.push(`Disadvantage: ${check.disadvantage.join(", ")}`);
+		if (advantage.length && removeAdv.length) lines.push(`Advantage removed by ${removeAdv.join(", ")} (${advantage.join(", ")})`);
+		if (disadvantage.length && removeDis.length) lines.push(`Disadvantage removed by ${removeDis.join(", ")} (${disadvantage.join(", ")})`);
+		if (check.cancelled) lines.push("Advantage and disadvantage cancel. One d20.");
+		else if (!appliedConditionalIds) lines.push(check.mode === "normal" ? "Roll one d20." : `Roll two d20s and keep the ${check.mode === "advantage" ? "higher" : "lower"} one.`);
+		const unused = mergedAvailable.filter(c => !appliedConditionalIds?.has(c.id));
+		if (unused.length) {
+			if (appliedConditionalIds || this._state.getSettings().skipConditionalPrompt) lines.push(`Not selected: ${unused.map(c => `${c.sourceName} (${c.conditional})`).join(", ")}`);
+			else unused.forEach(c => lines.push(`Optional when rolling: ${this._formatConditionalModifierDisplay(c).summary}`));
+		}
+		return {check, lines};
+	}
+
+	_previewSkillCheck (skillKey) {
+		const probe = this._getSkillCheckProbe(skillKey);
+		const resolved = this._resolveSkillCheck(probe, new Set());
+		const mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage: resolved.effAdvantage, stateDisadvantage: resolved.effDisadvantage});
+		const preview = this._explainSkillCheck(probe, resolved, {mode});
+		if (preview.check.kind !== "check") return preview;
+		const dice = [
+			...this._state.getRollBonusDice(probe.checkType),
+			...this.constructor._mergeModifierDiceContributions(resolved.aggregated, resolved.checkAggregated, resolved.toolAggregated),
+		];
+		for (const die of dice) preview.lines.push(`${die.source}: ${die.sign < 0 ? "-" : "+"}${die.dice === "martial" ? "Martial Arts die" : die.dice}`);
+		return preview;
+	}
+
+	/**
+	 * @param {string} skillKey
+	 * @param {string} skillName
+	 * @param {MouseEvent|KeyboardEvent} [event]
+	 * @param {?string} [overrideAbility]
+	 * @param {object} [opts]
+	 * @param {?number} [opts.dc] When given, the result is annotated with success or failure and
+	 *   the outcome is returned — used by the crafting flows, which must branch on the result.
+	 * @returns {Promise<{total: number, roll: number, mode: string, isSuccess: ?boolean, isNat20: boolean, isNat1: boolean}>}
+	 */
+	async _rollSkillCheck (skillKey, skillName, event, overrideAbility = null, opts = {}) {
+		const probe = this._getSkillCheckProbe(skillKey, overrideAbility);
+		const {mod, exhaustionPenalty, skillAbility, checkType, mergedAvailable} = probe;
+		let appliedConditionalIds = new Set();
+		let appliedConditionals = [];
+		if (mergedAvailable.length) {
+			const picked = await this._pPickConditionalModifiers({
+				rollLabel: `${skillName} Check`,
+				conditionalsAvailable: mergedAvailable,
+			});
+			if (picked.cancelled) return;
+			appliedConditionalIds = picked.appliedConditionalIds;
+			appliedConditionals = picked.applied;
+		}
+		const resolved = this._resolveSkillCheck(probe, appliedConditionalIds, event);
+		const {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, toolFlatBonus, flatModifier} = resolved;
 		const rollResult = this._rollD20({stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage});
+		const {lines} = this._explainSkillCheck(probe, resolved, {mode: rollResult.mode, dc: opts.dc, appliedConditionalIds});
 
 		// Apply minimum if set (take the highest minimum from skill and check modifiers)
 		let effectiveRoll = rollResult.roll;
@@ -20753,9 +20867,8 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const toolFlatBonus = (toolAggregated?.bonus || 0) - (toolProbe?.bonus || 0);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const triggerTotal = effectiveRoll + mod + toolFlatBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const triggerTotal = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 		const triggerBreakdown = `${this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null))}${toolFlatBonus ? ` ${toolFlatBonus >= 0 ? "+" : "-"} ${Math.abs(toolFlatBonus)} (tool bonus)` : ""}`;
 		const triggeredFeatDie = await this._pRollTriggeredFeatDie({
 			trigger: "skillCheck",
@@ -20769,7 +20882,7 @@ class CharacterSheetPage {
 				outcome: [redCant.note, fortune.note].filter(Boolean).join("\n"),
 			}),
 		});
-		const total = effectiveRoll + mod + toolFlatBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total. Match against the
 		// underlying ability check so generic "check" buffs apply to skills.
@@ -20820,10 +20933,9 @@ class CharacterSheetPage {
 			resultNote = resultNote ? `${resultNote}\n${note}` : note;
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
-		if (appliedCondsStr) {
-			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
-		}
+		// A selection is evidence of the player's choice, not a second flat bonus.
+		const selected = appliedConditionals.map(c => this._formatConditionalModifierDisplay(c).summary);
+		if (selected.length) resultNote = [resultNote, `Selected: ${selected.join("; ")}`].filter(Boolean).join("\n");
 
 		// Against a DC, say plainly whether it landed. The crafting flows branch on this, and every
 		// other skill check gets the annotation for free when a caller supplies one.
@@ -20859,6 +20971,7 @@ class CharacterSheetPage {
 			skillBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "SKILL", explanation: lines.join("\n")},
 		);
 
 		// Tactical Mind (XPHB Fighter L2): skill checks are ability checks, so offer the
@@ -22047,15 +22160,16 @@ class CharacterSheetPage {
 		});
 	}
 
-	_showDiceResult (title, total, breakdown, resultClass = "", resultNote = "", {duration = 5000, rollType} = {}) {
+	_showDiceResult (title, total, breakdown, resultClass = "", resultNote = "", {duration = 5000, rollType, explanation = ""} = {}) {
 		// Log to roll history
-		this._rollHistory?.addRoll({title, total, breakdown, resultClass, resultNote, ...(rollType == null ? {} : {rollType})});
+		const historyNote = explanation ? [resultNote, explanation].filter(Boolean).join("\n") : resultNote;
+		this._rollHistory?.addRoll({title, total, breakdown, resultClass, resultNote: historyNote, ...(rollType == null ? {} : {rollType})});
 
 		// Remove existing result
 		this._dismissDiceResult(document.querySelector(".charsheet__dice-result"));
 
 		const totalClass = resultClass ? ` ${resultClass}` : "";
-		const noteHtml = resultNote ? `<div class="charsheet__dice-result-note">${resultNote}</div>` : "";
+		const noteHtml = resultNote ? `<div class="charsheet__dice-result-note">${explanation ? CharacterSheetClassUtils.escapeHtml(resultNote) : resultNote}</div>` : "";
 
 		const resultEl = e_({outer: `
 			<div class="charsheet__dice-result" role="status" aria-live="assertive">
@@ -22065,6 +22179,7 @@ class CharacterSheetPage {
 				<div class="charsheet__dice-result-body" tabindex="0" role="region" aria-label="Roll breakdown">
 					<div class="charsheet__dice-result-breakdown">${breakdown}</div>
 					${noteHtml}
+					${explanation ? `<div class="charsheet__dice-result-why">${CharacterSheetClassUtils.escapeHtml(explanation)}</div>` : ""}
 				</div>
 			</div>
 		`});
