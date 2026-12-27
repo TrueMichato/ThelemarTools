@@ -50,6 +50,19 @@ test("host restrictions, unverified prerequisites and unsupported mechanics stay
 	}
 });
 
+test("the file editor offers only local host matches seen by the Item Builder", () => {
+	const upgrades = [sight, gem, namesake, lining];
+	setItemUpgradeCatalog(upgrades);
+	for (const type of ["M", "R", "LA", "HA", "S", "G"]) {
+		const draft = {item: {type}};
+		expect(ItemBuilderCore.getEligibleUpgrades({draft})).toEqual([]);
+		expect(ItemBuilderCore.getEligibleGemstones({draft})).toEqual([]);
+		expect(ItemBuilderCore.getEligibleMaterials({draft, materials: [material]})).toEqual(fitIssue(draft.item, "material", material) ? [] : [material]);
+		expect(ItemBuilderCore.getEligibleUpgrades({draft, upgrades})).toEqual([sight, namesake, lining].filter(value => !fitIssue(draft.item, "upgrade", value)));
+		expect(ItemBuilderCore.getEligibleGemstones({draft, upgrades})).toEqual(fitIssue(draft.item, "gemstone", gem) ? [] : [gem]);
+	}
+});
+
 test("the file fallback follows the Sheet ladder and applies material before upgrade steps", () => {
 	const upgrade = {...edge, damageDieIncrease: 1};
 	const host = {type: "M", dmg1: "2d4", dmg2: "3d6", bonusWeaponDamage: "+1"};

@@ -207,6 +207,11 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	await editor.open({...renamed, dependencies: [...renamed.dependencies, renamed.dependencies[0]]});
 	await expect(editor.error).toContainText(/duplicate/i);
 	expect(await editor.download()).toEqual(renamed);
+	if (scenes) {
+		await editor.schemas(scenes);
+		await expect(editor.result).toContainText("5etools schemavalid");
+		await expect(editor.button("Download portable")).toHaveCount(0);
+	}
 	editor.confirm();
 	await editor.copyToV3();
 	const copy = await editor.download<Master>();
@@ -218,7 +223,10 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	await editor.choice("Resonance").selectOption("");
 	await editor.apply();
 	await expect(editor.choice("Resonance")).toBeDisabled();
+	if (scenes) await expect(editor.result).toContainText("5etools schemavalid");
+	await expect(editor.result).toContainText("Preview only");
 	await expect(editor.button("Download portable")).toHaveCount(0);
+	await expect(editor.button("Download companion")).toHaveCount(0);
 });
 
 test("format 3: raw copy, local preview, stable endpoints and namesakes after a real download and reopen", async ({page}) => {
