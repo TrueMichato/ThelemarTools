@@ -1109,6 +1109,10 @@ resource and innate grants, and Cartographer's own receipt. Variant rows
 use `commitSpellMaterialPayment` so all selected stacks succeed or none do.
 Keep Simulacrum creation in its guarded journal; a deferred item cast belongs
 to the Inventory transaction, not a second spell-slot payment.
+`_pInvokeItemPower` provides the item identity check, destructive confirmation
+and synchronous `invokeItemPower` callback to `pCastItemSpell`. Revalidate
+before payment; only then resolve effects and publish the pending receipt.
+Standalone `deferCommit` retains its caller-owned publication contract.
 
 NPC exports default to Playable mechanics assembled from complete rules.
 Represented folds are reductions; unproven build-only instructions become

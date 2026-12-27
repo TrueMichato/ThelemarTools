@@ -2716,10 +2716,11 @@ class CharacterSheetSpells {
 	}
 
 	async pCastItemSpell (power, options = {}) {
+		if (options.itemPayment) return this._pRunCast(`item:${power.itemId}:${power.id}`, () => this._pCastItemSpell(power, options), false);
 		return this._pRunWithMaterialErrors(() => this._pCastItemSpell(power, options), false);
 	}
 
-	async _pCastItemSpell (power, {deferCommit = false, decision = null} = {}) {
+	async _pCastItemSpell (power, {deferCommit = false, decision = null, itemPayment = null} = {}) {
 		const materialContext = this._createMaterialContext();
 		const spellData = this._allSpells.find(spell =>
 			spell.name?.toLowerCase() === power?.spellName?.toLowerCase()
@@ -2727,6 +2728,15 @@ class CharacterSheetSpells {
 		if (!spellData) {
 			JqueryUtil.doToast({type: "warning", content: `Spell data for ${power?.spellName || "that item power"} is unavailable.`});
 			return false;
+		}
+		if (itemPayment) {
+			materialContext.validateGrant = () => {
+				const block = itemPayment.getBlock(this._state);
+				if (block) throw new SpellMaterialUnavailableError(block);
+			};
+			this._assertCastChoice(materialContext);
+			if (power.isDestructive && !await itemPayment.pConfirm(power)) return false;
+			this._assertCastChoice(materialContext);
 		}
 		const slotLevel = power.castLevel || spellData.level || 0;
 		const spell = {
@@ -2746,6 +2756,7 @@ class CharacterSheetSpells {
 		};
 		const focusRequirement = this._state.getSpellCastFocusRequirement?.(spell, power) || null;
 		if (!await this._pHandleCastingConstraints(spell, spellData, null, {enforceMaterial: !!focusRequirement, materialContext})) return false;
+		this._assertCastChoice(materialContext);
 		const castMeta = {
 			sourceItem: power.itemName,
 			castType: "item",
@@ -2754,8 +2765,11 @@ class CharacterSheetSpells {
 		};
 		const focusSelection = await this._pResolveSpellCastFocus({spell, castMeta, decision});
 		if (focusSelection.cancelled) return false;
+		materialContext.focus = focusSelection;
+		this._assertCastChoice(materialContext);
 		if (focusSelection.focusReference) castMeta.spellcastingFocus = focusSelection.focusReference;
 		if (focusRequirement?.addsMaterialComponent && !await this._pPrepareCastMaterials({spell, spellData, materialContext})) return false;
+		this._assertCastChoice(materialContext);
 		const requiresConcentration = spellData.duration?.some?.(duration => duration.concentration);
 		if (requiresConcentration && this._state.isConcentrating?.()) {
 			const current = this._state.getConcentration?.();
@@ -2767,25 +2781,54 @@ class CharacterSheetSpells {
 			}));
 			if (!confirmed) return false;
 		}
-		const castResult = await this._showCastResult(spell, slotLevel, false, false, castMeta);
-		if (castResult?.cancelled) return false;
-		if (focusRequirement?.addsMaterialComponent) {
-			await this._pConsumeMaterialComponent({
-				spell,
-				spellData,
-				decision,
-				materialContext,
-				variantUsed: false,
-			});
-		}
-		if (requiresConcentration && this._state.isConcentrating?.()) this._state.breakConcentration?.();
-		if (requiresConcentration) {
-			this._state.setConcentration?.({name: spell.name, level: slotLevel, source: spell.source || spellData.source});
-			this._updateConcentrationUI();
-		}
-		this._state.consumeStatesEndingOnSpellCast?.();
-		this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
+		this._assertCastChoice(materialContext);
 		const item = this._state.getItemRaw?.(power.itemId);
+		// Inventory owns the only debit. A failed setup rolls no spell effects;
+		// once the writer accepts, a failed effect must not trigger another debit.
+		let result;
+		const payment = [];
+		if (itemPayment) {
+			result = itemPayment.commit(!!power.isDestructive);
+			if (result?.needsConfirmation) {
+				if (!await itemPayment.pConfirm(result.power)) return false;
+				this._assertCastChoice(materialContext);
+				result = itemPayment.commit(true);
+			}
+			if (!result?.ok) throw new SpellMaterialUnavailableError(result?.reason || "The item power could not be paid.");
+			materialContext.validateGrant = null;
+			if (result.chargesCost) payment.push(`${power.itemName} charges ${power.chargesCurrent} → ${result.chargesCurrent}`);
+			if (power.usesMax && result.usesCurrent != null) payment.push(`${power.itemName} uses ${power.usesCurrent} → ${result.usesCurrent}`);
+			if (result.resourceCurrent != null) payment.push(`${power.resourceName || power.itemName} ${power.resourceCurrent} → ${result.resourceCurrent}`);
+			if (result.destroyed) payment.push(`${power.itemName} destroyed`);
+			if (!payment.length) payment.push(`${power.itemName}, no slot`);
+		}
+		let castResult;
+		let resolutionFailure;
+		try {
+			if (itemPayment) {
+				materialContext.prepared?.commit?.();
+				materialContext.prepared = null;
+				castMeta.deferCastFeedback = true;
+				castMeta.assertCurrent = () => this._assertCastChoice(materialContext);
+			}
+			castResult = await this._showCastResult(spell, slotLevel, false, false, castMeta);
+			this._assertCastChoice(materialContext);
+			if (castResult?.cancelled) {
+				if (!itemPayment) return false;
+				throw new Error("The spell did not resolve after the item was spent.");
+			}
+			if (!itemPayment) materialContext.prepared?.commit?.();
+			if (requiresConcentration && this._state.isConcentrating?.()) this._state.breakConcentration?.();
+			if (requiresConcentration) {
+				this._state.setConcentration?.({name: spell.name, level: slotLevel, source: spell.source || spellData.source});
+				this._updateConcentrationUI();
+			}
+			this._state.consumeStatesEndingOnSpellCast?.();
+			this._state.applyCommittedSpellCastTriggers?.(spellData, castMeta);
+		} catch (error) {
+			if (!itemPayment) throw error;
+			resolutionFailure = error;
+		}
 		const pendingSpellCast = {
 			spell,
 			spellData,
@@ -2804,11 +2847,23 @@ class CharacterSheetSpells {
 				rolls: castResult?.rolls || [],
 			},
 		};
+		if (itemPayment) {
+			const receipt = await this._pFinishCast({
+				context: materialContext,
+				spell,
+				castResult,
+				payment,
+				resolutionFailure,
+				followUp: () => this.pCommitPendingSpellCast(pendingSpellCast, materialContext),
+				refresh: itemPayment.refresh,
+			});
+			return this._isCastActorCurrent(materialContext) ? {result, receipt} : false;
+		}
 		if (deferCommit) return {ok: true, pendingSpellCast};
 		return await this.pCommitPendingSpellCast(pendingSpellCast) || true;
 	}
 
-	async pCommitPendingSpellCast (pendingSpellCast) {
+	async pCommitPendingSpellCast (pendingSpellCast, context = null) {
 		if (!pendingSpellCast?.spell) return null;
 		const focusInventoryRow = pendingSpellCast.focusReference
 			? this._state.resolveSpellCastFocusReference?.(pendingSpellCast.focusReference)
@@ -2821,13 +2876,14 @@ class CharacterSheetSpells {
 			damageEvidence: pendingSpellCast.damageEvidence,
 			cast: pendingSpellCast.cast,
 		});
+		if (context && !this._isCastActorCurrent(context)) return receipt;
 		if (receipt) this._materializeSummonedSpellWeapon(pendingSpellCast.spellData, pendingSpellCast.cast.slotLevel);
 		await this._pApplyCommittedEfaArcaneFirearmDamage({
 			receipt,
 			spell: pendingSpellCast.spell,
 			castResult: pendingSpellCast.spellEffectResult,
 		});
-		this._refreshCommittedCast();
+		if (!context || this._isCastActorCurrent(context)) this._refreshCommittedCast();
 		return receipt;
 	}
 
@@ -3259,7 +3315,11 @@ class CharacterSheetSpells {
 		}
 	}
 
-	async _pFinishCast ({context, spell, castResult, payment, followUp, refresh}) {
+	async _pFinishCast ({context, spell, castResult, payment, followUp, refresh, resolutionFailure = null}) {
+		if (!this._isCastActorCurrent(context)) {
+			JqueryUtil.doToast({type: "warning", content: "The character changed after payment. Check the original sheet before using this action again."});
+			return;
+		}
 		payment.push(...context.costs);
 		if (context.overridden.size) payment.push("Missing materials waived with DM permission");
 		const concentration = this._state.getConcentrations?.() || [];
@@ -3273,6 +3333,7 @@ class CharacterSheetSpells {
 		let receipt;
 		let failed = false;
 		try {
+			if (resolutionFailure) throw resolutionFailure;
 			receipt = await followUp();
 			failed = !!receipt?.followUpFailed;
 		} catch (error) {
@@ -3312,7 +3373,8 @@ class CharacterSheetSpells {
 			else if (saved === false) payment.push("Not saved. Retry saving or export a backup. Do not cast again.");
 			else payment.push("Save not confirmed");
 		}
-		if (failed) payment.push("Cast completed; follow-up failed");
+		if (resolutionFailure) payment.push("Item spent; spell resolution failed. Check the effect manually.");
+		else if (failed) payment.push("Cast completed; follow-up failed");
 		const note = payment.join(" · ");
 		if (castResult?.showFeedback) castResult.showFeedback(note, failed || saved === false);
 		else if (failed || saved === false || castResult?.cancelled === false) {

@@ -437,6 +437,7 @@ describe("TGTT casting constraints — committed casts only", () => {
 			id: "power",
 			itemId: "item",
 			itemName: "Magic Wand",
+			name: "Bless",
 			kind: "spell",
 			spellName: "Bless",
 			spellSource: "XPHB",
@@ -444,8 +445,8 @@ describe("TGTT casting constraints — committed casts only", () => {
 			isDestructive: true,
 			chargesCost: 1,
 		};
-		state.getItemPower = jest.fn(() => power);
-		state.invokeItemPower = jest.fn();
+		state.addItem({id: "item", name: power.itemName, source: "Custom", equipped: true, charges: 3, itemPowers: [power]});
+		jest.spyOn(state, "invokeItemPower");
 		const inventory = Object.create(CharacterSheetInventory.prototype);
 		inventory._state = state;
 		inventory._page = {_spells: spells};
@@ -460,6 +461,7 @@ describe("TGTT casting constraints — committed casts only", () => {
 		expect(state.rollD20).toHaveBeenCalled();
 		expect(state.invokeItemPower).not.toHaveBeenCalled();
 		expect(state.getConcentratingSpell().spellName).toBe("Haste");
+		expect(state.getItemRaw("item")).not.toBeNull();
 	});
 
 	it("confirms a destructive item spell before casting and commits its charge once", async () => {
@@ -478,8 +480,8 @@ describe("TGTT casting constraints — committed casts only", () => {
 			isDestructive: true,
 			chargesCost: 1,
 		};
-		state.getItemPower = jest.fn(() => power);
-		state.invokeItemPower = jest.fn(() => ({ok: true, power, chargesMax: 3, chargesCurrent: 2}));
+		state.addItem({id: "item", name: power.itemName, source: "Custom", equipped: true, charges: 3, itemPowers: [power]});
+		jest.spyOn(state, "invokeItemPower");
 		const inventory = Object.create(CharacterSheetInventory.prototype);
 		inventory._state = state;
 		inventory._page = {_spells: spells};
@@ -493,5 +495,6 @@ describe("TGTT casting constraints — committed casts only", () => {
 		expect(state.invokeItemPower).toHaveBeenCalledTimes(1);
 		expect(state.invokeItemPower).toHaveBeenCalledWith("item", "power", {chargesCost: 1, confirmed: true});
 		expect(state.getConcentratingSpell().spellName).toBe("Bless");
+		expect(state.getItemRaw("item")).toBeNull();
 	});
 });
