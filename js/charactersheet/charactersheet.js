@@ -12911,7 +12911,7 @@ class CharacterSheetPage {
 	 * @param {number} [resourceCost]
 	 * @returns {Promise<boolean>} true if handled
 	 */
-	async _pHandleR20FeatureActivation (feature, resource, resourceCost = 1) {
+	async _pHandleR20FeatureActivation (feature, resource, resourceCost = 1, combatAction = null) {
 		const activationInfo = CharacterSheetState.detectActivatableFeature?.(feature);
 		if (activationInfo?.deferredDamageMaximization) {
 			const armed = this._state.armDamageMaximization({
@@ -12989,7 +12989,7 @@ class CharacterSheetPage {
 		// (`calculations.resourceCastSpells`, e.g. Eyes of the Dark's *darkness* for 2
 		// Sorcery Points) gets a cast affordance without a name-matched branch.
 		if (this._state.getResourceCastableSpells?.().some(s => s.grantedBy === feature?.name)) {
-			return this._pCastSpellWithResource(feature);
+			return this._pCastSpellWithResource(feature, combatAction);
 		}
 		// (S2 contract) Generic save-prompt for any synthesized Divine Manifestation option that
 		// carries a save (_manifestationRequiresSave). Surfaces the DC + ability so the player
@@ -14487,10 +14487,42 @@ class CharacterSheetPage {
 	 * subclass adds a data entry rather than a handler.
 	 * @private
 	 */
-	async _pCastSpellWithResource (feature) {
-		const offers = (this._state.getResourceCastableSpells() || [])
-			.filter(s => !feature?.name || s.grantedBy === feature.name);
-		if (!offers.length) return false;
+	async _pCastSpellWithResource (feature, combatAction = null) {
+		return this._pRunResourceAction(`resource-spell:${feature?.id || feature?.name}`, owner =>
+			this._pCastSpellWithResourceOnce(owner, feature, combatAction), {committed: false});
+	}
+
+	async _pCastSpellWithResourceOnce (owner, feature, combatAction) {
+		const cancelled = {committed: false};
+		const changed = () => {
+			this._warnResourceChange();
+			return cancelled;
+		};
+		// State's legacy cast boundary accepts a spell name, then a pool name.
+		// Only cross it when both identify exactly the rows the player chose.
+		const getOffers = () => {
+			const all = this._state.getResourceCastableSpells();
+			const resources = this._state.getResources();
+			return all.filter(s => !feature?.name || s.grantedBy === feature.name).map(offer => {
+				const pools = resources.filter(r => r.name === offer.resourceName);
+				const unique = all.filter(s => s.spell.toLowerCase() === offer.spell.toLowerCase()).length === 1;
+				return {...offer, resourceId: unique && pools.length === 1 ? pools[0].id : null};
+			});
+		};
+		const offers = getOffers();
+		if (!offers.length) return changed();
+		const quotes = offers.map(offer => JSON.stringify(offer));
+		const concentration = JSON.stringify(this._state.getConcentrations());
+		const previous = JSON.stringify(this._state.getActiveResourceCastSpells());
+		const grantId = feature?.id;
+		const grantName = feature?.name;
+		const grantSource = feature?.source;
+		const isCurrent = choice => owner.isCurrent()
+			&& (!grantId || this._state.getFeatures().some(it => it.id === grantId && it.name === grantName && it.source === grantSource))
+			&& JSON.stringify(this._state.getConcentrations()) === concentration
+			&& JSON.stringify(this._state.getActiveResourceCastSpells()) === previous
+			&& choice.resourceId && getOffers().some(it => JSON.stringify(it) === quotes[offers.indexOf(choice)])
+			&& (!combatAction || this._combat.isActionTypeAvailable(combatAction));
 
 		let choice = offers[0];
 		if (offers.length > 1) {
@@ -14500,12 +14532,17 @@ class CharacterSheetPage {
 				fnDisplay: o => `${o.spell} (${o.cost} ${o.resourceName})`,
 				isResolveItem: true,
 			});
-			if (!choice) return true;
+			if (!choice) return cancelled;
+			if (!isCurrent(choice)) return changed();
 		}
 
+		if (!choice.resourceId) {
+			JqueryUtil.doToast({type: "warning", content: "Cannot identify a unique spell and resource pool. Check the grants before casting."});
+			return cancelled;
+		}
 		if (!choice.available) {
 			JqueryUtil.doToast(/** @type {*} */ ({type: "warning", content: `Not enough ${choice.resourceName} (need ${choice.cost}, have ${choice.resourceCurrent}).`}));
-			return true;
+			return cancelled;
 		}
 
 		// PLAYER CHOICE: some resource casts let you waive Concentration (Shadow Sorcery's
@@ -14516,12 +14553,13 @@ class CharacterSheetPage {
 		if (choice.concentrationOptional) {
 			const waiveLabel = `Without Concentration (${choice.waivedDurationMinutes ?? 1} minute${(choice.waivedDurationMinutes ?? 1) === 1 ? "" : "s"})`;
 			const picked = await InputUiUtil.pGetUserEnum({
-				title: `${choice.spell} — Concentration`,
+				title: `${choice.spell} — Concentration (${choice.cost} ${choice.resourceName})`,
 				htmlDescription: `<div>Casting without Concentration shortens the duration and lets you concentrate on something else. Recasting ends the earlier summon either way.</div>`,
 				values: ["With Concentration (full duration)", waiveLabel],
 				isResolveItem: true,
 			});
-			if (picked == null) return true;
+			if (picked == null) return cancelled;
+			if (!isCurrent(choice)) return changed();
 			waiveConcentration = picked === waiveLabel;
 		}
 
@@ -14533,28 +14571,27 @@ class CharacterSheetPage {
 				values: choice.summon.forms,
 				isResolveItem: true,
 			});
-			if (!summonForm) return true;
+			if (!summonForm) return cancelled;
+			if (!choice.summon.forms.includes(summonForm)) return changed();
 		}
 
+		if (!isCurrent(choice)) return changed();
 		const res = this._state.castSpellWithResource(choice.spell, {waiveConcentration, summonForm});
 		if (!res) {
 			JqueryUtil.doToast(/** @type {*} */ ({type: "warning", content: `Could not cast ${choice.spell}.`}));
-			return true;
+			return cancelled;
 		}
 
-		this._saveCurrentCharacter();
-		this._renderResources();
-		this._renderActiveStates?.();
-		this._renderCompanions?.();
-		this._spells?.render?.();
-		this._features?.render?.();
+		if (combatAction) this._combat.consumeActionType(combatAction);
 		const summonNote = res.companion ? ` ${res.companion.name} appears (HP ${res.companion.hp?.max}, AC ${res.companion.ac}).` : "";
 		const concNote = res.concentrationWaived ? ` No Concentration — lasts ${res.durationMinutes ?? 1} minute(s).` : (res.concentration ? " Concentration." : "");
-		JqueryUtil.doToast(/** @type {*} */ ({
-			type: "success",
-			content: `🌑 Cast <strong>${res.spell}</strong> for ${res.spent} ${res.resourceName} (${res.resourceRemaining} left).${summonNote}${concNote}${res.note ? ` ${res.note}` : ""}`,
-		}));
-		return true;
+		const note = `Cast ${res.spell} · ${res.resourceName} ${choice.resourceCurrent} → ${res.resourceRemaining}.${summonNote}${concNote}${res.note ? ` ${res.note}` : ""}`;
+		await this._pFinishResourceAction(owner, note, () => {
+			this._refreshResourceDisplays();
+			this._renderCompanions?.();
+			this._spells?.render?.();
+		});
+		return {committed: true, handledByPage: true, resourceId: choice.resourceId, spent: res.spent};
 	}
 
 	/**
@@ -15106,7 +15143,7 @@ class CharacterSheetPage {
 	 * @param {object} feature
 	 * @returns {Promise<boolean|object>} true if handled as an ability, or its atomic activation result
 	 */
-	async _pUseFeatureAbility (feature) {
+	async _pUseFeatureAbility (feature, {combatAction = null} = {}) {
 		const af = this._getActivatableAbilityForFeature(feature);
 		if (!af) return false;
 		// An already-running interdict boon is managed from "Currently Active" (Section 1);
@@ -15114,8 +15151,8 @@ class CharacterSheetPage {
 		if (af.isActive && CharacterSheetState.isInterdictBoonEntry(af)) return true;
 		const stateType = af.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[af.stateTypeId];
 		const resourceCost = af.resource?.cost ?? af.activationInfo?.resourceCost ?? stateType?.resourceCost ?? 1;
-		const activationResult = await this._activateFeatureState(af.feature, af.stateTypeId, stateType, af.resource, resourceCost, af.activationInfo);
-		this._features?.render?.();
+		const activationResult = await this._activateFeatureState(af.feature, af.stateTypeId, stateType, af.resource, resourceCost, af.activationInfo, combatAction);
+		if (!activationResult?.handledByPage && activationResult?.committed !== false) this._features?.render?.();
 		return activationResult == null ? true : activationResult;
 	}
 
@@ -15332,9 +15369,10 @@ class CharacterSheetPage {
 	 * @returns {Promise<boolean>}
 	 * @private
 	 */
-	async _pResolveRolledSaveDc (feature, spec) {
+	async _pResolveRolledSaveDc (feature, spec, {present = true} = {}) {
 		const result = await this._rollSkillCheck(spec.skill, spec.skillLabel, null, spec.ability);
 		if (!result) return null;
+		if (!present) return {dc: result.total, roll: result};
 		const saveFull = typeof Parser !== "undefined" ? Parser.attAbvToFull(spec.saveAbility) : String(spec.saveAbility).toUpperCase();
 		const rangeTxt = spec.range ? ` within ${spec.range} ft.` : "";
 		JqueryUtil.doToast({
@@ -15379,7 +15417,7 @@ class CharacterSheetPage {
 			{feature: null, label: `Plain ${resource.name}`, available: true, description: "Spend the resource without an additional rider."},
 			...augments.map(it => ({
 				...it,
-				label: it.feature.name,
+				label: it.ownUses ? `${it.feature.name} · also uses 1 (${it.ownUses.current}/${it.ownUses.max})` : it.feature.name,
 				description: it.activationInfo?.targetResolution?.summary || it.feature.description || "",
 			})),
 		];
@@ -15412,63 +15450,151 @@ class CharacterSheetPage {
 		eleModalInner.append(list, controls);
 		await pGetResolved();
 		if (!committed) return null;
-		return options.find(it => (it.feature?.id || "") === selectedId) || options[0];
+		return options.find(it => (it.feature?.id || "") === selectedId) || null;
+	}
+
+	_getResourceActionOwner () {
+		const state = this._state;
+		const data = state._data;
+		const stateId = state.getId?.();
+		const characterId = this._currentCharacterId;
+		const loadGeneration = this._characterLoadGeneration || 0;
+		return {
+			characterId,
+			loadGeneration,
+			isCurrent: () => this._state === state && state._data === data && state.getId?.() === stateId
+				&& this._isCharacterTransactionCurrent({characterId, loadGeneration}),
+		};
+	}
+
+	async _pRunResourceAction (key, perform, blocked = false) {
+		this._pendingResourceActions ||= new Map();
+		if (this._pendingResourceActions.get(key)?.isCurrent()) return blocked;
+		const owner = this._getResourceActionOwner();
+		this._pendingResourceActions.set(key, owner);
+		try {
+			return await perform(owner);
+		} finally {
+			if (this._pendingResourceActions.get(key) === owner) this._pendingResourceActions.delete(key);
+		}
+	}
+
+	_warnResourceChange () {
+		JqueryUtil.doToast({type: "warning", content: "The character or cost changed. Nothing spent. Check the current balance and choose again."});
+		return false;
+	}
+
+	async _pFinishResourceAction (owner, note, refresh = () => this._refreshResourceDisplays()) {
+		let saved;
+		let refreshFailed = false;
+		if (owner.isCurrent()) {
+			try {
+				refresh();
+			} catch (error) {
+				refreshFailed = true;
+				// eslint-disable-next-line no-console
+				console.error("[CharSheet] Could not refresh resource displays", error);
+			}
+		}
+		if (owner.isCurrent()) {
+			try {
+				saved = await this._saveCurrentCharacter({
+					isReturnStatus: true,
+					expectedCharacterId: owner.characterId,
+					expectedLoadGeneration: owner.loadGeneration,
+				});
+			} catch (error) {
+				saved = false;
+				// eslint-disable-next-line no-console
+				console.error("[CharSheet] Could not save resource change", error);
+			}
+		}
+		const current = owner.isCurrent();
+		const status = !current ? "Character changed. Check the original sheet before repeating."
+			: saved === true ? "Saved"
+				: saved === false ? "Not saved. Retry saving or export a backup. Do not repeat the action."
+					: "Save not confirmed";
+		JqueryUtil.doToast({
+			type: current && saved === true && !refreshFailed ? "success" : "warning",
+			content: CharacterSheetClassUtils.escapeHtml(`${note} · ${status}${refreshFailed ? " · Follow-up failed. Check the effect before repeating." : ""}`),
+		});
 	}
 
 	/**
 	 * Canonical resource-use transaction. Resource panels and "when you use X"
 	 * features both route here so riders cannot double-spend or bypass their own uses.
 	 */
-	async _pUseResource (resourceId, {preselectedAugmentId = null} = {}) {
+	async _pUseResource (resourceId, {preselectedAugmentId = null, combatAction = null} = {}) {
+		return this._pRunResourceAction(`pool:${resourceId}`, owner => this._pUseResourceOnce(owner, resourceId, preselectedAugmentId, combatAction));
+	}
+
+	async _pUseResourceOnce (owner, resourceId, preselectedAugmentId, combatAction) {
 		const resource = (this._state.getResources() || []).find(it => it.id === resourceId);
-		if (!resource || resource.current <= 0) {
-			JqueryUtil.doToast({type: "warning", content: `${resource?.name || "Resource"} has no uses remaining.`});
+		if (!resource || resource.current < 1 || resource.contextualOnly) {
+			JqueryUtil.doToast({type: "warning", content: resource?.contextualOnly ? "Use this resource on its trigger." : `${CharacterSheetClassUtils.escapeHtml(resource?.name || "Resource")} has no uses remaining.`});
 			return false;
 		}
 
+		const {name, current, max, featureId, sourceDecisionKey} = resource;
 		const augments = this._state.getResourceUseAugments?.(resource.name) || [];
+		const describe = row => JSON.stringify([row.feature.id, row.feature.name, row.feature.source, row.ownUses, row.activationInfo, row.resource?.id, row.resource?.cost]);
+		const offered = new Map(augments.map(row => [row.feature.id, describe(row)]));
+		if (preselectedAugmentId && !offered.has(preselectedAugmentId)) return this._warnResourceChange();
 		const choice = augments.length
 			? await this._pChooseResourceUseAugment(resource, augments, {preselectedAugmentId})
 			: {feature: null};
 		if (!choice) return false;
+		const augmentFeatureId = choice.feature?.id ?? null;
+		const stillAvailable = () => {
+			if (!owner.isCurrent()) return false;
+			const live = this._state.getResources().find(it => it.id === resourceId);
+			if (!live || live.contextualOnly || live.name !== name || live.current !== current || live.max !== max
+				|| live.featureId !== featureId || live.sourceDecisionKey !== sourceDecisionKey) return false;
+			if (!choice.feature) return true;
+			const row = this._state.getResourceUseAugments(name).find(it => it.feature.id === augmentFeatureId);
+			return row?.available && offered.get(augmentFeatureId) === describe(row);
+		};
 		if (choice.available === false) {
 			JqueryUtil.doToast({type: "warning", content: choice.unavailableReason});
 			return false;
 		}
+		if (augments.length && !stillAvailable()) return this._warnResourceChange();
 
 		let resolvedSaveDc = null;
 		if (choice.activationInfo?.rolledSaveDc) {
-			const resolved = await this._pResolveRolledSaveDc(choice.feature, choice.activationInfo.rolledSaveDc);
+			const resolved = await this._pResolveRolledSaveDc(choice.feature, choice.activationInfo.rolledSaveDc, {present: !choice.activationInfo.targetResolution});
 			if (!resolved) return false;
+			if (!stillAvailable()) return this._warnResourceChange();
 			resolvedSaveDc = resolved.dc;
 		}
 
-		const spent = this._state.spendResourceUse(resource.id, {augmentFeatureId: choice.feature?.id || null});
+		if (combatAction && !this._combat.isActionTypeAvailable(combatAction)) return this._warnResourceChange();
+		const spent = this._state.spendResourceUse(resourceId, {augmentFeatureId});
 		if (!spent.ok) {
 			JqueryUtil.doToast({type: "warning", content: spent.error});
 			return false;
 		}
 
+		if (combatAction) this._combat.consumeActionType(combatAction);
+		let note = `${name} ${current} → ${spent.resourceRemaining}`;
 		if (choice.feature) {
-			const af = choice;
-			const stateType = af.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[af.stateTypeId];
-			await this._activateFeatureState(
-				af.feature,
-				af.stateTypeId,
-				stateType,
-				null,
-				0,
-				{
-					...af.activationInfo,
-					resourceTriggerResolved: true,
-					rolledSaveDc: null,
-					resolvedSaveDc,
-				},
-			);
-		} else {
-			await this._saveCurrentCharacter?.();
-			this._refreshResourceDisplays();
+			note += ` · ${choice.feature.name}`;
+			if (spent.augmentUsesRemaining != null) note += ` ${choice.ownUses.current} → ${spent.augmentUsesRemaining}`;
 		}
+		await this._pFinishResourceAction(owner, note, () => {
+			// Both costs are paid. Apply the resolved rider without reopening
+			// ordinary activation or yielding to a different actor.
+			if (choice.feature) {
+				this._applyFeatureActivation({
+					feature: choice.feature,
+					stateTypeId: choice.stateTypeId,
+					activationInfo: choice.activationInfo,
+					stateType: choice.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[choice.stateTypeId],
+					resolvedSaveDc,
+				});
+			}
+			this._refreshResourceDisplays();
+		});
 		return true;
 	}
 
@@ -15808,7 +15934,12 @@ class CharacterSheetPage {
 		return true;
 	}
 
-	async _activateFeatureState (feature, stateTypeId, stateType, resource, resourceCost, activationInfo = null) {
+	async _activateFeatureState (feature, stateTypeId, stateType, resource, resourceCost, activationInfo = null, combatAction = null) {
+		return this._pRunResourceAction(`feature:${feature.id || stateTypeId}`, owner =>
+			this._pActivateFeatureOnce(owner, feature, stateTypeId, stateType, resource, resourceCost, activationInfo, combatAction), {committed: false});
+	}
+
+	async _pActivateFeatureOnce (owner, feature, stateTypeId, stateType, resource, resourceCost, activationInfo, combatAction) {
 		if (stateTypeId === "rage" && this._isChainedFuryRageChoiceAvailable() && !this._state.isStateTypeActive("rage")) {
 			return this._pActivateChainedFuryRage(feature);
 		}
@@ -15819,15 +15950,15 @@ class CharacterSheetPage {
 				return;
 			}
 		}
-		if (activationInfo?.resourceTrigger && !activationInfo.resourceTriggerResolved) {
-			const triggerResource = (this._state.getResources() || []).find(it =>
+		if (activationInfo?.resourceTrigger) {
+			const triggers = this._state.getResources().filter(it =>
 				String(it.name || "").toLowerCase() === String(activationInfo.resourceTrigger.resourceName || "").toLowerCase());
-			if (!triggerResource) {
-				JqueryUtil.doToast({type: "warning", content: `${activationInfo.resourceTrigger.resourceName} is unavailable.`});
-				return;
+			if (triggers.length !== 1) {
+				JqueryUtil.doToast({type: "warning", content: "Cannot identify a unique trigger pool. Use the intended resource row instead."});
+				return {committed: false};
 			}
-			await this._pUseResource(triggerResource.id, {preselectedAugmentId: feature.id});
-			return;
+			const committed = await this._pUseResource(triggers[0].id, {preselectedAugmentId: feature.id, combatAction});
+			return {committed, handledByPage: true};
 		}
 		if (
 			(feature?.name || "").toLowerCase() === "flash of genius"
@@ -15855,7 +15986,7 @@ class CharacterSheetPage {
 			JqueryUtil.doToast({type: "warning", content: `Not enough ${resource.name} remaining.`});
 			return;
 		}
-		if (await this._pHandleFeatureInteraction(feature, stateTypeId, stateType, resource, resolvedCost, activationInfo)) return;
+		if (activationInfo?.interactionKind && await this._pHandleFeatureInteraction(feature, stateTypeId, stateType, resource, resolvedCost, activationInfo)) return;
 
 		let activationTargets = null;
 		let targeting = stateType?.targeting || null;
@@ -15868,12 +15999,15 @@ class CharacterSheetPage {
 			activationTargets = await this._pChooseActiveStateTargets(feature, targeting);
 			if (activationTargets == null) return;
 		}
-		if (!this._tryConsumeActiveStateToggleAction(stateTypeId, stateType, activationInfo)) return;
+		if (!owner.isCurrent()) return {committed: false};
+		if (!this._tryConsumeActiveStateToggleAction(stateTypeId, stateType, activationInfo)) return {committed: false};
 		// ===== R20: name-keyed homebrew ability "Use" behaviors =====
 		// Intercept the Illrigger/Hochling abilities that need bespoke effects BEFORE the
 		// generic resource/toggle pipeline. Each handler owns its own resource consumption
 		// and UI, then returns true to short-circuit. Generic features fall through unchanged.
-		if (await this._pHandleR20FeatureActivation(feature, resource, resourceCost)) return;
+		const handled = await this._pHandleR20FeatureActivation(feature, resource, resourceCost, combatAction);
+		if (handled) return handled;
+		if (!owner.isCurrent()) return {committed: false};
 
 		if (stateTypeId === "hybridTransformation") {
 			if (!this._state.activateHybridTransformation()) {
@@ -16099,6 +16233,15 @@ class CharacterSheetPage {
 			return;
 		}
 
+		this._applyFeatureActivation({feature, stateTypeId, stateType, activationInfo, resolvedSaveDc, resource, weaponScopedEffects, wrathPlacement, activationTargets, variableSpend});
+		this._saveCurrentCharacter();
+		this._renderResources();
+		this._renderActiveStates();
+		if (stateType?.trigger?.onActivate) this._combat?._useActiveStateTrigger?.(stateTypeId, {skipActionCost: true});
+		this._renderCharacter();
+	}
+
+	_applyFeatureActivation ({feature, stateTypeId, stateType, activationInfo, resolvedSaveDc, resource, weaponScopedEffects, wrathPlacement, activationTargets, variableSpend}) {
 		const interactionMode = activationInfo?.interactionMode || (activationInfo?.isToggle ? "toggle" : "limited");
 		if (activationInfo?.targetResolution) {
 			const dc = resolvedSaveDc ?? (activationInfo.targetResolution.dcSource === "jesterAct" ? activationInfo.actDc : null);
@@ -16106,13 +16249,7 @@ class CharacterSheetPage {
 		}
 
 		// Passive features should not create active states.
-		if (interactionMode === "passive") {
-			this._saveCurrentCharacter();
-			this._renderResources();
-			this._renderActiveStates();
-			this._renderCharacter();
-			return;
-		}
+		if (interactionMode === "passive") return;
 
 		// Determine if we need to parse effects from description
 		// Parse effects for: custom states, generic state types (like combatStance), or state types with empty effects
@@ -16154,10 +16291,6 @@ class CharacterSheetPage {
 				});
 			}
 
-			this._saveCurrentCharacter();
-			this._renderResources();
-			this._renderActiveStates();
-			this._renderCharacter();
 			return;
 		}
 
@@ -16200,13 +16333,6 @@ class CharacterSheetPage {
 		if (stateTypeId === "combatStance") {
 			this._state.activateStance(feature.name);
 		}
-
-		this._saveCurrentCharacter();
-		this._renderResources();
-		this._renderActiveStates();
-		if (stateType?.trigger?.onActivate) this._combat?._useActiveStateTrigger?.(stateTypeId, {skipActionCost: true});
-		this._combat?.renderCombatStates?.();
-		this._renderCharacter();
 	}
 
 	_isChainedFuryRageChoiceAvailable () {

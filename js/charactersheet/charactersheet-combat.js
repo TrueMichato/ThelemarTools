@@ -10926,7 +10926,8 @@ class CharacterSheetCombat {
 			// Whirlpool Strike) are NOT classified activatable abilities and fall through unchanged.
 			const activatableAbility = this._page?._getActivatableAbilityForFeature?.(feature);
 			if (activatableAbility) {
-				const handled = await this._page._pUseFeatureAbility(feature);
+				const handled = await this._page._pUseFeatureAbility(feature, {combatAction: actionType});
+				if (handled?.handledByPage) return handled;
 				if (handled) {
 					const isAtomicTransaction = typeof handled === "object" && Object.hasOwn(handled, "committed");
 					const isCommitted = !isAtomicTransaction || handled.committed;

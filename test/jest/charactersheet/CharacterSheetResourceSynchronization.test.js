@@ -141,6 +141,25 @@ function savedState () {
 	return state;
 }
 
+function addResourceSpell () {
+	const state = page._state;
+	state.addClass({name: "Sorcerer", source: "XPHB", level: 6, subclass: {name: "Shadow Sorcery", shortName: "Shadow", source: "RHW"}});
+	state.addFeature({
+		name: "Beasts of Ill Omen",
+		source: "RHW",
+		consumes: {name: "Sorcery Point", amount: 3},
+		description: "You can expend 3 Sorcery Points to cast Summon Beast as a Bonus Action.",
+	});
+	state.applyClassFeatureEffects();
+	state.startCombat();
+	page._renderCompanions = jest.fn();
+	page._features.render = jest.fn();
+	const feature = state.getFeature("Beasts of Ill Omen");
+	const pool = state.getResources().find(it => it.name === "Sorcery Points");
+	expect(page._getActivatableAbilityForFeature(feature).resource.id).toBe(pool.id);
+	return {state, feature, pool};
+}
+
 beforeAll(async () => {
 	const originals = {window: globalThis.window, document: globalThis.document, e_: globalThis.e_};
 	for (const key of ["pGet", "pSet", "syncGet", "syncSet", "syncRemove"]) StorageUtil[key] ||= () => null;
@@ -204,6 +223,51 @@ beforeEach(() => {
 });
 
 describe("Resource mutations update the other rendered surfaces", () => {
+	test.each([
+		["cancel", 1], ["cancel", 2], ["reload", 1], ["reload", 2],
+		["pool swap", 1], ["balance", 2], ["cost", 2], ["concentration", 2], ["grant removed", 2],
+	])("resource spell: %s at choice %i leaves payment, action and summon untouched", async (change, stopAt) => {
+		const {state, feature, pool} = addResourceSpell();
+		const originalOffers = state.getResourceCastableSpells.bind(state);
+		const pick = jest.spyOn(InputUiUtil, "pGetUserEnum").mockImplementation(async ({values}) => {
+			if (pick.mock.calls.length === stopAt) {
+				if (change === "cancel") return null;
+				if (change === "reload") page._characterLoadGeneration = 1;
+				if (change === "pool swap") pool.id = "replacement";
+				if (change === "balance") state.setResourceCurrent(pool.id, 5);
+				if (change === "cost") jest.spyOn(state, "getResourceCastableSpells").mockImplementation(() => originalOffers().map(o => ({...o, cost: 2})));
+				if (change === "concentration") state.setConcentration({name: "Bless", level: 1});
+				if (change === "grant removed") state.removeFeature(feature.id);
+			}
+			return values[0];
+		});
+		await page._combat._useCombatAction(feature);
+		expect(pick).toHaveBeenCalledTimes(stopAt);
+		expect(pool.current).toBe(change === "balance" ? 5 : 6);
+		expect(state.getConcentrations().map(it => it.name)).toEqual(change === "concentration" ? ["Bless"] : []);
+		expect(state.getActiveResourceCastSpells()).toEqual([]);
+		expect(state.getCompanions()).toHaveLength(0);
+		expect(state.isBonusActionAvailable()).toBe(true);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("one Combat resource spell pays once for the chosen form and saves the Bonus Action with it", async () => {
+		const {state, feature, pool} = addResourceSpell();
+		const pick = jest.spyOn(InputUiUtil, "pGetUserEnum").mockImplementation(async ({values}) => values[1]);
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		await Promise.all([page._combat._useCombatAction(feature), page._combat._useCombatAction(feature)]);
+		await page._pWithCharacterStorageLock(async () => {});
+		expect(pick).toHaveBeenCalledTimes(2);
+		expect(pool.current).toBe(3);
+		expect(state.isBonusActionAvailable()).toBe(false);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		const restored = savedState();
+		expect(restored.getResource("Sorcery Points").current).toBe(3);
+		expect(restored.getActiveResourceCastSpells()).toMatchObject([{spell: "Summon Beast", concentration: false}]);
+		expect(restored.getCompanions().map(it => it.name)).toEqual([pick.mock.calls[1][0].values[1]]);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({content: expect.stringMatching(/Summon Beast.*Sorcery Points 6 → 3.*Saved/)}));
+	});
+
 	test("Overview Use and restore update Combat pips and disabled controls", async () => {
 		const id = addPool();
 		render();
