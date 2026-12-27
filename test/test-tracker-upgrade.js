@@ -9,6 +9,9 @@ import {chromium, expect} from "@playwright/test";
 
 const root = process.argv[2];
 assert.ok(root, "Pass the directory containing old/ and new/ static releases");
+const oldEncounter = readFileSync(`${root}/old/encounterworkspace.html`, "utf8");
+const oldMap = oldEncounter.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+const oldImports = oldMap ? JSON.parse(oldMap[1]).imports : {};
 const cleric = JSON.parse(readFileSync("test/jest/charactersheet/fixtures/lorian-tempest-cleric.json", "utf8"));
 let release;
 const server = httpServer.createServer({
@@ -68,20 +71,22 @@ async function checkEncounter (t, legacy) {
 	release = "old";
 	await page.goto(`${base}favicon.svg`);
 	const model = `${base}js/encounterworkspace/cockpit/model.js`;
+	const oldUrl = url => new URL(oldImports[`./${url.slice(base.length)}`] || url, base).href;
 	const [primed] = await Promise.all([
-		page.waitForResponse(model),
-		page.evaluate(async url => { await import(url); }, model),
+		page.waitForResponse(oldUrl(model)),
+		page.evaluate(async url => { await import(url); }, oldUrl(model)),
 	]);
 	assert.equal(primed.status(), 200);
 	assert.match(primed.headers()["cache-control"], /max-age=600/);
 	// New cockpit imports need the turn and save helpers even if the old model alone still works.
-	const dependencies = legacy ? [] : ["state", "massroll"].map(name => `${base}js/encounterworkspace/encounterworkspace-${name}.js`);
+	const dependencies = legacy ? [] : ["encounterworkspace-state", "encounterworkspace-massroll", "encounterworkspace-party", "cockpit/cockpit", "cockpit/features/prep-add"]
+		.map(name => `${base}js/encounterworkspace/${name}.js`);
 	for (const url of dependencies) {
 		const response = await page.evaluate(async url => {
 			const res = await fetch(url);
 			await res.arrayBuffer();
 			return {status: res.status, cache: res.headers.get("cache-control")};
-		}, url);
+		}, oldUrl(url));
 		assert.equal(response.status, 200);
 		assert.match(response.cache, /max-age=600/);
 	}
@@ -94,7 +99,7 @@ async function checkEncounter (t, legacy) {
 	]);
 	await loaded.finished();
 	if (legacy) {
-		await page.waitForFunction(url => performance.getEntriesByName(url).some(r => !r.transferSize && r.decodedBodySize), model, {timeout: 5000});
+		await page.waitForFunction(url => performance.getEntriesByName(url).some(r => !r.transferSize && r.decodedBodySize), oldUrl(model), {timeout: 5000});
 	}
 	await page.waitForFunction(() => window.ewCockpit, null, {timeout: 15000}).catch(err => {
 		assert.deepEqual(errors, []);
@@ -123,7 +128,7 @@ test("warm upgrade: the Sheet opens its start actions with the matching Play and
 	release = "old";
 	await Promise.all([
 		...files.map(async file => {
-			const response = await page.waitForResponse(file);
+			const response = await page.waitForResponse(r => r.url().split("?")[0] === file);
 			assert.equal(response.status(), 200);
 			assert.equal(await response.finished(), null);
 		}),
@@ -143,7 +148,7 @@ async function prime (page, from) {
 	if (from === "dmscreen" || from === "partytracker") files.push("dmscreen/partytracker/dmscreen-partytracker-serial.js");
 	await Promise.all([
 		...files.map(async file => {
-			const res = await page.waitForResponse(`${base}js/${file}`);
+			const res = await page.waitForResponse(r => r.url().split("?")[0] === `${base}js/${file}`);
 			assert.equal(res.status(), 200);
 			assert.match(res.headers()["cache-control"], /max-age=600/);
 			assert.ok(res.headers().etag);
