@@ -70,9 +70,9 @@ skills, tools, expertise, languages, subclasses, feature/optional-feature
 choices, ASIs, feats, masteries, permanent spell acquisition/replacement, HP,
 and historical class assignment.
 
-All edits occur in an isolated candidate state. Apply is atomic and rolls back a
-failed persistence attempt; Cancel discards the candidate; one-step Undo restores
-the last applied snapshot. Semantic decision keys preserve still-legal choices
+All edits occur in an isolated candidate state. Apply waits for verified Page
+persistence; Cancel discards the candidate. One-step Undo requires the exact
+post-Apply actor and state. Semantic decision keys preserve still-legal choices
 when class levels move to a different chronological position, while recomputed
 opportunities mark missing/invalid decisions for repair.
 

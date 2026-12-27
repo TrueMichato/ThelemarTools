@@ -1664,6 +1664,17 @@ export class CharacterSheetPage {
 		await this.page.locator("#charsheet-respec-cancel").click();
 	}
 
+	async getSavedRespecSkills (): Promise<string[]> {
+		return this.page.evaluate(async () => {
+			const sheet = Reflect.get(globalThis, "charSheet");
+			const storage = Reflect.get(globalThis, "StorageUtil");
+			const rows: Array<{id: string; skillProficiencies: Record<string, number>}> = await storage.pGet("charsheet-characters");
+			const saved = rows.find(row => row.id === sheet._currentCharacterId);
+			if (!saved) throw new Error("The active character was not saved.");
+			return Object.entries(saved.skillProficiencies).filter(([, level]) => level >= 1).map(([skill]) => skill).sort();
+		});
+	}
+
 	async applyRespecDraft (): Promise<void> {
 		const apply = this.page.locator("#charsheet-respec-apply");
 		if (!await apply.isEnabled()) {
@@ -1702,6 +1713,7 @@ export class CharacterSheetPage {
 
 	async undoAppliedRespec (): Promise<void> {
 		await this.page.locator("#charsheet-respec-undo").click();
+		await expect(this.page.locator("#charsheet-level-history")).toHaveAttribute("aria-busy", "false");
 		await expect(this.page.locator("#charsheet-respec-undo")).toBeDisabled();
 	}
 

@@ -21,6 +21,7 @@ class CharacterSheetRespec {
 		this._btnCancel = null;
 		this._btnReview = null;
 		this._btnApply = null;
+		this._isSubmitting = false;
 	}
 
 	/**
@@ -122,14 +123,20 @@ class CharacterSheetRespec {
 			? `${blockers ? `${blockers} blocking repair item${blockers === 1 ? "" : "s"}` : "Changes may be applied"}${remaining ? ` · ${remaining} unchanged issue${remaining === 1 ? "" : "s"} will remain` : ""}${spellDetail}${changeCount ? ` · ${changeCount} staged change${changeCount === 1 ? "" : "s"}` : ""}`
 			: `${changeCount} staged change${changeCount === 1 ? "" : "s"} · Ready to apply`;
 		this._draftStatus.classList.toggle("charsheet__respec-draft-status--invalid", attention > 0);
-		if (this._btnApply) this._btnApply.disabled = !this._engine.isDirty || !validation.canApply;
-		if (this._btnCancel) this._btnCancel.disabled = !this._engine.isDirty;
-		if (this._btnReview) this._btnReview.disabled = !this._engine.isDirty && !attention;
-		if (this._btnUndo) this._btnUndo.disabled = !this._engine.canUndo;
+		if (this._engine.undoUnavailableReason) this._draftStatus.textContent += ` · ${this._engine.undoUnavailableReason}`;
+		this._updateDraftButtons(validation);
+	}
+
+	_updateDraftButtons (validation) {
+		this._container?.setAttribute("aria-busy", String(this._isSubmitting));
+		if (this._btnApply) this._btnApply.disabled = this._isSubmitting || !this._engine.isDirty || !validation?.canApply;
+		if (this._btnCancel) this._btnCancel.disabled = this._isSubmitting || !this._engine.isDirty;
+		if (this._btnReview) this._btnReview.disabled = this._isSubmitting || (!this._engine.isDirty && !validation?.errors.length);
+		if (this._btnUndo) this._btnUndo.disabled = this._isSubmitting || !this._engine.canUndo;
 	}
 
 	_onCancelDraft () {
-		if (!this._engine?.isDraftActive) return;
+		if (this._isSubmitting || !this._engine?.isDraftActive) return;
 		this._engine.cancel();
 		this._state = this._liveState;
 		this.render();
@@ -137,10 +144,13 @@ class CharacterSheetRespec {
 	}
 
 	async _onApplyDraft () {
-		if (!this._engine) return;
+		if (this._isSubmitting || !this._engine?.isDirty) return;
+		this._isSubmitting = true;
+		this._updateDraftButtons();
 		try {
 			const validation = this._engine.getValidation();
 			const remaining = validation.carriedForwardIssues;
+			const isCurrent = this._engine.getDraftGuard();
 			if (validation.canApply && remaining.length) {
 				const description = e_({tag: "div"});
 				description.append(e_({tag: "p", txt: `These changes do not repair all of this character's problems. ${remaining.length} unchanged issue${remaining.length === 1 ? "" : "s"} will remain after Apply:`}));
@@ -155,27 +165,45 @@ class CharacterSheetRespec {
 				}));
 				if (!confirmed) return;
 			}
-			await this._engine.apply();
-			this._state = this._liveState;
-			this.render();
-			JqueryUtil.doToast(remaining.length
-				? {type: "warning", content: `Changes applied; ${remaining.length} unresolved issue${remaining.length === 1 ? "" : "s"} remain for review. You can undo until you start another draft.`}
-				: {type: "success", content: "Respec applied. You can undo it until you start another draft."});
+			if (!await this._engine.apply(isCurrent)) return;
+			this._finishCommit(remaining.length
+				? {type: "warning", content: `Changes applied; ${remaining.length} unresolved issue${remaining.length === 1 ? "" : "s"} remain for review. You can undo before your next change.`}
+				: {type: "success", content: "Respec applied. You can undo it before your next change."});
 		} catch (error) {
 			JqueryUtil.doToast({type: "danger", content: error.message || "Could not apply the Respec draft."});
+		} finally {
+			this._isSubmitting = false;
+			this._updateDraftButtons(this._engine.isDraftActive ? this._engine.getValidation() : null);
 		}
 	}
 
 	async _onUndo () {
-		if (!this._engine?.canUndo) return;
+		if (this._isSubmitting || !this._engine) return;
+		this._isSubmitting = true;
+		this._updateDraftButtons();
 		try {
-			await this._engine.undo();
-			this._state = this._liveState;
-			this.render();
-			JqueryUtil.doToast({type: "success", content: "The previous character state was restored."});
+			if (!await this._engine.undo()) {
+				if (this._engine.undoUnavailableReason) JqueryUtil.doToast({type: "warning", content: this._engine.undoUnavailableReason});
+				return;
+			}
+			this._finishCommit({type: "success", content: "The previous character state was restored."});
 		} catch (error) {
 			JqueryUtil.doToast({type: "danger", content: error.message || "Could not undo the Respec."});
+		} finally {
+			this._isSubmitting = false;
+			this._updateDraftButtons(this._engine.isDraftActive ? this._engine.getValidation() : null);
 		}
+	}
+
+	_finishCommit (toast) {
+		this._state = this._engine.state;
+		if (this._engine.lastCommitWarning) return JqueryUtil.doToast({type: "warning", content: this._engine.lastCommitWarning});
+		try {
+			this.render();
+		} catch (error) {
+			return JqueryUtil.doToast({type: "warning", content: `Saved, but Respec could not refresh: ${error.message}. Reload the character.`});
+		}
+		JqueryUtil.doToast(toast);
 	}
 
 	async _showDraftReview () {

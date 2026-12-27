@@ -119,6 +119,7 @@ beforeAll(async () => {
 	};
 	({CharacterSheetState} = await import("../../../js/charactersheet/charactersheet-state.js"));
 	({CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js"));
+	await import("../../../js/charactersheet/charactersheet-respec.js");
 	({CharacterSheetExport} = await import("../../../js/charactersheet/charactersheet-export.js"));
 	({CharacterSheetModal} = await import("../../../js/charactersheet/charactersheet-modal.js"));
 	({CharacterSheetSpawner, CharacterSheetSpawnBuilderDriver} = await import("../../../js/charactersheet/charactersheet-spawn-drivers.js"));
@@ -162,6 +163,234 @@ beforeEach(() => {
 afterEach(() => {
 	restoreGlobals();
 	jest.restoreAllMocks();
+});
+
+describe("Respec through Page storage", () => {
+	const fighter = {
+		name: "Fighter",
+		source: "XPHB",
+		hd: {number: 1, faces: 10},
+		classFeatures: [],
+		startingProficiencies: {skills: [{choose: {from: ["athletics", "perception"], count: 1}}]},
+	};
+
+	async function stage ({firstSave = false} = {}) {
+		const page = makePage();
+		page._classes = [fighter];
+		page._createNewCharacter();
+		const state = page.getState();
+		const id = state.getId();
+		state.addClass({name: "Fighter", source: "XPHB", level: 1});
+		state.recordLevelChoice({level: 1, class: {name: "Fighter", source: "XPHB"}, choices: {skills: ["athletics"]}});
+		state.addSkillProficiency("athletics");
+		const key = state.getLevelHistoryEntry(1).decisions.find(item => item.type === "skills").semanticKey;
+		state.claimProgressionOwnership("skills", "athletics", key);
+		state._data.progressionOwnership.initialized = true;
+		state.setCurrentHp(8);
+		state.advanceGameTimeMinutes(17);
+		state._data.pendingFeatureChoices = [{id: "old", featureName: "Old", kind: "skill", options: ["history"], count: 1}];
+		if (!firstSave) expect(await page.saveCharacter()).toBe(true);
+		const sibling = {...state.toJson(), id: "sibling"};
+		backend.roster.push(clone(sibling));
+		const respec = new globalThis.CharacterSheetRespec({page, state});
+		const engine = respec._engine;
+		respec._state = engine.begin();
+		const decision = engine.manifest.decisions.find(row => row.type === "skills");
+		await engine.stageGraphMutation(decision.id, ["perception"], {
+			reverseParent: true,
+			apply: ({state: candidate}) => respec._applyManifestSelectionMechanics(decision, ["perception"], decision.options, candidate),
+		});
+		expect(engine.getValidation().canApply).toBe(true);
+		expect(engine.state.getSkillProficiency("perception")).toBe(1);
+		expect(engine.state.getSkillProficiency("athletics")).toBe(0);
+		page._renderCharacter.mockClear();
+		StorageUtil.pSet.mockClear();
+		StorageUtil.syncSet.mockClear();
+		JqueryUtil.doToast.mockClear();
+		return {page, state, id, respec, engine, key: {athletics: key, perception: decision.semanticKey}, sibling};
+	}
+
+	function checkSkills (state, skill, key) {
+		const other = skill === "athletics" ? "perception" : "athletics";
+		expect(state.getSkillProficiency(skill)).toBe(1);
+		expect(state.getSkillProficiency(other)).toBe(0);
+		expect(state.getSkillBreakdown(skill).components).toContainEqual(expect.objectContaining({type: "proficiency", value: 2}));
+		expect(state._data.progressionOwnership.values.skills[skill].sources).toEqual([key[skill]]);
+		expect(state.getGameTimeMinutes()).toBe(17);
+		expect(state._data.pendingFeatureChoices).toContainEqual(expect.objectContaining({id: "old"}));
+	}
+
+	test.each([true, false])("Apply and Undo publish only after acceptance, once per click pair (first save: %s)", async firstSave => {
+		const {page, state, respec, engine, id, key, sibling} = await stage({firstSave});
+		for (const undo of [false, true]) {
+			const original = clone(state._data);
+			const entered = deferred();
+			const finish = deferred();
+			const write = StorageUtil.pSet.getMockImplementation();
+			StorageUtil.pSet.mockClear().mockImplementationOnce(async (...args) => {
+				entered.resolve();
+				await finish.promise;
+				return write(...args);
+			});
+			const submit = () => undo ? respec._onUndo() : respec._onApplyDraft();
+			const pending = submit();
+			await entered.promise;
+			const duplicate = submit();
+			const during = clone(state._data);
+			const mirror = page._readActiveCharacterMirror(id);
+			finish.resolve();
+			await Promise.all([pending, duplicate]);
+			expect(during).toEqual(original);
+			expect(mirror).toBeNull();
+			expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+			expect(page._draftCharacter).toBeNull();
+			expect(backend.roster).toHaveLength(2);
+			expect(backend.roster.find(row => row.id === "sibling")).toEqual(sibling);
+			expect(engine.canUndo).toBe(!undo);
+			const reloaded = makePage();
+			reloaded._classes = [fighter];
+			await reloaded._pLoadCharacter(id);
+			for (const actor of [state, reloaded.getState()]) checkSkills(actor, undo ? "athletics" : "perception", key);
+		}
+	});
+
+	test.each(["Apply", "Undo"])("a rejected %s keeps the same live actor and a retryable transaction", async action => {
+		const {page, state, respec, engine, id, key} = await stage();
+		if (action === "Undo") await engine.apply();
+		const before = clone(backend.roster);
+		const live = state._data;
+		const draft = engine.state;
+		const submit = () => action === "Undo" ? respec._onUndo() : respec._onApplyDraft();
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("Unavailable"));
+		await submit();
+		expect(backend.roster).toEqual(before);
+		expect(page._readActiveCharacterMirror(id)).toBeNull();
+		expect(state._data).toBe(live);
+		expect(engine.state).toBe(draft);
+		expect(engine.isDirty).toBe(action === "Apply");
+		expect(engine.canUndo).toBe(action === "Undo");
+		expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({type: "danger"}));
+		await submit();
+		checkSkills(state, action === "Apply" ? "perception" : "athletics", key);
+	});
+
+	test.each(["damage", "clock", "pending", "generation", "reload", "switch"])("Undo refuses an independent %s change", async action => {
+		const {page, state, respec, engine} = await stage();
+		await engine.apply();
+		if (action === "damage") state.setCurrentHp(4);
+		if (action === "clock") state.advanceGameTimeMinutes(1);
+		if (action === "pending") state._data._pendingZeroHpIntervention = {id: "decision"};
+		if (action === "generation") page._beginCharacterNavigation();
+		if (action === "reload") state._data = clone(state._data);
+		if (action === "switch") page._currentCharacterId = "sibling";
+		const before = clone(state._data);
+		const saved = clone(backend.roster);
+		StorageUtil.pSet.mockClear();
+		await respec._onUndo();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(backend.roster).toEqual(saved);
+		expect(clone(state._data)).toEqual(before);
+		expect(engine.canUndo).toBe(false);
+		expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({content: expect.stringMatching(/changed.*[Uu]ndo|[Uu]ndo.*changed/)}));
+	});
+
+	test.each(["row", "rescue", "deletion", "reload", "draft"].flatMap(target => ["Apply", "Undo"].map(action => [action, target])))("%s checks %s under the Page write lock", async (action, target) => {
+		const {page, state, id, engine, respec} = await stage();
+		if (action === "Undo") await engine.apply();
+		const replacement = clone(backend.roster[0]);
+		replacement.notes.backstory = "Independent edit with identical stamp";
+		const read = page._pReadCharacterRoster.bind(page);
+		jest.spyOn(page, "_pReadCharacterRoster").mockImplementationOnce(() => {
+			if (target === "row") backend.roster[0] = replacement;
+			if (target === "rescue") page._writeActiveCharacterMirror(replacement);
+			if (target === "deletion") backend.roster.shift();
+			if (target === "reload") state._data = clone(state._data);
+			if (target === "draft") {
+				if (action === "Undo") state.setCurrentHp(4);
+				else engine.state.setName("Unreviewed");
+			}
+			return read();
+		});
+		StorageUtil.pSet.mockClear();
+		await (action === "Undo" ? respec._onUndo() : respec._onApplyDraft());
+		expect(page._pReadCharacterRoster).toHaveBeenCalled();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(page._readActiveCharacterMirror(id)).toEqual(target === "rescue" ? replacement : null);
+		if (target === "row") expect(backend.roster[0]).toEqual(replacement);
+		if (target === "deletion") expect(backend.roster.some(row => row.id === id)).toBe(false);
+		expect(state.getSkillProficiency("perception")).toBe(action === "Undo" ? 1 : 0);
+		expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({type: "danger"}));
+	});
+
+	test.each(["Apply", "Undo"])("a display error after %s does not roll back an accepted write or invite replay", async action => {
+		const {page, state, respec, engine, key} = await stage();
+		if (action === "Undo") await engine.apply();
+		page._renderCharacter.mockImplementationOnce(() => { throw new Error("Paint failed"); });
+		await (action === "Undo" ? respec._onUndo() : respec._onApplyDraft());
+		checkSkills(state, action === "Undo" ? "athletics" : "perception", key);
+		expect(engine.isDirty).toBe(false);
+		expect(engine.canUndo).toBe(action === "Apply");
+		expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/refresh/i)}));
+	});
+
+	test.each(["interrupted", "accepted", "unknown", "late edit", "late rescue"])("readback distinguishes a write that was %s", async action => {
+		const {page, state, id, engine, respec} = await stage();
+		const write = StorageUtil.pSet.getMockImplementation();
+		const rescue = {...clone(backend.roster[0]), name: "Newer rescue", _savedAt: Date.now() + 10000};
+		StorageUtil.pSet.mockImplementationOnce(async (...args) => {
+			if (action === "interrupted") return false;
+			await write(...args);
+			if (action === "late edit") {
+				state.setCurrentHp(4);
+				page._mirrorCurrentCharacterOnUnload();
+			}
+			if (action === "late rescue") page._writeActiveCharacterMirror(rescue);
+			if (action === "unknown") StorageUtil.pGet.mockRejectedValueOnce(new Error("Readback unavailable"));
+			throw new Error("Write interrupted");
+		});
+		await respec._onApplyDraft();
+		const saved = clone(backend.roster);
+		expect(saved[0].skillProficiencies.perception || 0).toBe(action === "interrupted" ? 0 : 1);
+		expect(state.getSkillProficiency("perception")).toBe(action === "accepted" ? 1 : 0);
+		expect(state.getCurrentHp()).toBe(action === "late edit" ? 4 : 8);
+		expect(engine.canUndo).toBe(action === "accepted");
+		expect(JqueryUtil.doToast).toHaveBeenLastCalledWith(expect.objectContaining({
+			type: ["unknown", "interrupted"].includes(action) ? "danger" : "warning",
+		}));
+		if (!["interrupted", "accepted"].includes(action)) {
+			await respec._onApplyDraft();
+			expect(await page.saveCharacter()).toBe(false);
+			page._mirrorCurrentCharacterOnUnload();
+			expect(backend.roster).toEqual(saved);
+			expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		}
+		expect(page._readActiveCharacterMirror(id)).toEqual(action === "late rescue" ? rescue : null);
+	});
+
+	test("a real first save cannot replace a colliding row, even after the library refreshes", async () => {
+		const {page, state, id, respec} = await stage({firstSave: true});
+		const collision = {...state.toJson(), name: "Another actor", id};
+		backend.roster.push(clone(collision));
+		await page._pLoadCharacters();
+		await respec._onApplyDraft();
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(backend.roster.find(row => row.id === id)).toEqual(collision);
+		expect(page._draftCharacter.id).toBe(id);
+	});
+
+	test("the reusable Page candidate is detached; a pending zero-HP decision cannot disappear on serialization", async () => {
+		const {page, state} = await stage();
+		state._data._pendingZeroHpIntervention = {id: "resolve-me"};
+		const context = page.getCharacterCommitContext();
+		const candidate = page.createCharacterCandidate(context);
+		candidate.setCurrentHp(2);
+		expect(globalThis.__csState).toBe(state);
+		expect(state.getCurrentHp()).toBe(8);
+		await expect(page.pCommitCharacterCandidate({context, candidate, isCurrent: () => true})).rejects.toThrow(/pending zero-HP/);
+		expect(state._data._pendingZeroHpIntervention).toEqual({id: "resolve-me"});
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
 });
 
 describe("Rest Undo through Page storage", () => {

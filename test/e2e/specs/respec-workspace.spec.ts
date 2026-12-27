@@ -553,10 +553,12 @@ test.describe("Respec workspace", () => {
 		expect(beforeApply).toEqual(staged);
 		await charSheet.applyRespecDraft();
 		expect((await charSheet.getRespecSkillSnapshot()).live).toEqual(beforeApply.draft);
+		expect(await charSheet.getSavedRespecSkills()).toEqual(beforeApply.draft);
 		expect((await charSheet.getRespecValidationSnapshot()).validation.carriedForwardIssues).toEqual(validation.carriedForwardIssues);
 
 		await charSheet.undoAppliedRespec();
 		expect(await charSheet.getRespecSkillSnapshot()).toEqual(missing);
+		expect(await charSheet.getSavedRespecSkills()).toEqual(missing.live);
 
 		await page.setViewportSize({width: 390, height: 844});
 		await charSheet.openRespec();

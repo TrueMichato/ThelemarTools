@@ -753,7 +753,7 @@ describe("EFA cannon integration boundaries", () => {
 			getClassFeatures: () => [],
 			getSubclassFeatures: () => [],
 			getOptionalFeatures: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state});

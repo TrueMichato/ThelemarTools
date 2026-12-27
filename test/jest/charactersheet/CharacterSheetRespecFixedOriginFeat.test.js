@@ -68,7 +68,7 @@ function getPage (state) {
 		getRaces: () => [],
 		getBackgrounds: () => [copy(CRIMINAL)],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 }

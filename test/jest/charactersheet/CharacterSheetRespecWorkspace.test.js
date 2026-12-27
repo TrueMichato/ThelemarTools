@@ -699,7 +699,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		respec = new CharacterSheetRespec({page, state});
@@ -845,7 +845,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: async () => {},
+			saveCharacter: async () => true,
 			renderCharacter: () => {},
 		};
 		respec = new CharacterSheetRespec({page, state});
@@ -1019,7 +1019,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: async () => {},
+			saveCharacter: async () => true,
 			renderCharacter: () => {},
 		};
 		respec = new CharacterSheetRespec({page, state});

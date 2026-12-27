@@ -71,6 +71,18 @@ fallback where Web Locks are unavailable. Saves capture their target and payload
 before awaiting; each locked write rereads the current roster so a queued save,
 import, or bulk confirmation cannot erase a newer survivor.
 
+Respec uses `getCharacterCommitContext()` to pin the raw actor and the whole
+row actually loaded or saved (not a subsequent library refresh).
+`createCharacterCandidate(context)` gives editors a detached State. The
+awaited `pCommitCharacterCandidate({context, candidate, isCurrent})` rechecks the
+draft predicate, actor, row, deletion marker and recovery copy under the Page
+lock. Only a real first save may insert an absent row. The candidate does not
+become an unload mirror. Page rereads the stamped row even on a write error;
+only a match returns `committed: true`. Render only when `published` is true
+and `after.isCurrent()` still holds. Surface `warning` without rolling back.
+An unverified write or conflict pauses further saves for that actor until
+reload; export unsaved live edits before leaving.
+
 Recent edits have a synchronous per-character rescue mirror
 (`charsheet-active-mirror__<id>`). Page persistence metadata `_savedAt` is ordered
 and `_saveRevision` is unique per snapshot. A successful write clears only the

@@ -75,7 +75,7 @@ function getFixture ({classic = false, asi = false} = {}) {
 		getRaces: () => [],
 		getBackgrounds: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const respec = new CharacterSheetRespec({page, state});

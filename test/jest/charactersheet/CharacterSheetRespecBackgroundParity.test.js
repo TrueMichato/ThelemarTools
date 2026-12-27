@@ -56,7 +56,7 @@ function fixture ({race = {name: "Elf", source: "PHB", ability: [{dex: 2}]}, bac
 		getRaces: () => [race],
 		getBackgrounds: () => [oldBackground, variable, ...backgrounds],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	state.loadFromJson(state.toJson());

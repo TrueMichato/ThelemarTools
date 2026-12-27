@@ -21,7 +21,7 @@ function fixture () {
 		getSubclassFeatures: () => [],
 		getOptionalFeatures: () => [],
 		getFeats: () => [],
-		saveCharacter: jest.fn().mockResolvedValue(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const engine = new Engine({state, page});

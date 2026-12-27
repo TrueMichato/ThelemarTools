@@ -38,7 +38,7 @@ async function fixture ({pairedFeat = feat, pairedChoices = null, legacy = false
 		getSubclassFeatures: () => [],
 		getOptionalFeatures: () => [],
 		getFeats: () => [pairedFeat],
-		saveCharacter: jest.fn().mockResolvedValue(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const seed = new Engine({state, page});
@@ -115,8 +115,7 @@ describe("Observed ASI end boundary and exact retained paired feat ownership", (
 		expect(data.engine.state.getAbilityBase("con")).toBe(con);
 		expect(data.engine.state.getFeats().find(row => row.sourceDecisionKey === data.pairedKey).appliedEffects.abilityDeltas).toEqual({str: 1});
 		await data.engine.apply();
-		data.state.loadFromJson(data.state.toJson());
-		const reopened = new Engine({state: data.state, page: data.page});
+		const reopened = new Engine({state: State.deserialize(data.state.serialize()), page: data.page});
 		reopened.begin();
 		expect(reopened.manifest.decisions.find(row => row.semanticKey === data.ordinaryKey).receipt).toEqual(receipt);
 		expect(reopened.state.getAbilityBase("str")).toBe(str);
@@ -124,7 +123,7 @@ describe("Observed ASI end boundary and exact retained paired feat ownership", (
 		expect(reopened.state.getAbilityBase("str")).toBe(19);
 		expect(reopened.state.getAbilityBase("con")).toBe(10);
 		expect(reopened.state.getAbilityBase("dex")).toBe(12);
-		await data.engine.undo();
+		expect(await data.engine.undo()).toBe(true);
 		expect(data.state.toJson()).toEqual(original);
 	});
 

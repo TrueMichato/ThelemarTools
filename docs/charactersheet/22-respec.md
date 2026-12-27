@@ -13,11 +13,11 @@ Three layers divide discovery, mutation, and presentation:
 | Layer | File | Responsibility |
 |---|---|---|
 | Progression contract | `charactersheet-progression.js` | Builds the level-by-level decision manifest, assigns stable semantic keys, normalizes legacy history, validates selections, and projects decisions back to compatibility `choices`. |
-| Transaction engine | `charactersheet-respec-engine.js` | Clones the live state, owns the candidate manifest, validates the draft, computes the review summary, applies atomically, rolls back failed saves, and retains one undo snapshot. |
+| Transaction engine | `charactersheet-respec-engine.js` | Owns the candidate manifest, validates and reviews the draft, commits through Page, and retains one guarded Undo snapshot. |
 | Workspace UI | `charactersheet-respec.js` | Renders the timeline and attention states, opens decision editors, performs candidate-only mechanics, and exposes Cancel, Review, Apply, and Undo. |
 
 The live `CharacterSheetState` is never used as the editing surface. Opening
-Respec creates a candidate from `state.toJson()`. All controls target that
+Respec copies the raw data into a detached State. All controls target that
 candidate until Apply succeeds. An untouched candidate refreshes if the live
 character changes before editing begins; a dirty candidate is never replaced
 silently.
@@ -128,8 +128,8 @@ failures, even if present before editing. An uncertain targeted legacy ASI
 replacement is not grandfathered; unrelated changes do not require inventing
 its missing acquisition evidence.
 
-Apply/save rollback and one-step Undo restore the exact raw live snapshot, not
-only a migrated reload that could lose an unrelated resource. Failed graph and
+Apply never publishes an unconfirmed save. One-step Undo starts from the raw
+live snapshot, not a migrated reload that could lose an unrelated resource. Failed graph and
 background draft edits also restore their exact raw candidate data, including
 invalid duplicate evidence, rather than silently normalizing it during rejection.
 
@@ -718,11 +718,9 @@ mechanics are applied, the manifest is rediscovered, and only exact child
 identities which remain legal are retained. Any failure restores both the
 candidate state and the manifest snapshot.
 
-If saving Apply or Undo fails, the live character's exact pre-transaction
-data is restored. Reloading an older save can create migration fields and
-regenerate unrelated modifier IDs, so rollback also restores the original
-data snapshot after rebuilding state internals; the user can retry without a
-false concurrent-change conflict.
+If saving Apply or Undo fails before commit, the live character retains its
+original data object. Retry uses the staged choices rather than running the
+editor or its grant callbacks again.
 
 All legacy editors use the same engine-level candidate snapshot boundary. Their
 mechanics callback runs inside the staged mutation; no controller mutates the
@@ -751,12 +749,20 @@ pre-existing sparse-history array entry.
 
 - **Cancel** discards the candidate without touching the live character.
 - **Review** lists staged decision/base changes and all blocking decisions.
-- **Apply** validates first, loads the candidate into the live state, persists it,
-  and rolls back the live snapshot if persistence fails. If another sheet tab
-  changed the live character after the draft opened, Apply refuses to overwrite
-  those newer changes.
+- **Apply** validates the reviewed draft and saves a detached candidate. A
+  changed draft, actor, load generation, saved row or recovery copy stops the
+  operation. A refused write leaves the choices staged for retry. If the save
+  succeeded but the sheet could not refresh, reload instead of applying again.
 - **Undo** restores the snapshot from immediately before the last successful
-  Apply. Starting another edit consumes that undo opportunity.
+  Apply, only while the same character still has the exact post-Apply state.
+  Damage, spending, edits, switching or reloading invalidate it. A new draft
+  hides Undo; discarding the draft can reveal the previous safe Undo again.
+  A failed write does not consume it. There is no persisted Undo history.
+
+If the sheet cannot verify the saved copy, or detects conflicting edits,
+export any unsaved live changes and reload before continuing. Autosave and
+unload recovery are paused for that actor so they cannot overwrite the other
+copy. A pending zero-HP decision must be resolved before committing.
 
 Re-selecting an unchanged skill is a clean no-op only when its canonical
 proficiency/expertise, decision ownership, resolved status, and receipt are all

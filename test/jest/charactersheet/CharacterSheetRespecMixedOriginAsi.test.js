@@ -46,7 +46,7 @@ function build ({raceName = "Half-Elf", raceSource = "PHB", backgroundName = "Ou
 		getFilteredSpellData: () => [],
 		getSkillsList: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const builder = Object.create(CharacterSheetBuilder.prototype);

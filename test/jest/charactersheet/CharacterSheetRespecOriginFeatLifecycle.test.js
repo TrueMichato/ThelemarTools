@@ -32,7 +32,7 @@ function fixture () {
 		getFeats: () => [originFeat],
 		getBackgrounds: () => [oldBackground, background],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	state.loadFromJson(state.toJson());
@@ -101,7 +101,10 @@ describe("Canonical origin feat lifecycle", () => {
 		expect(state.toJson()).toEqual(original);
 		await respec._stageBackgroundDraft(draft);
 		await respec._engine.apply();
-		state.loadFromJson(state.toJson());
+		const applied = state.toJson();
+		expect(await respec._engine.undo()).toBe(true);
+		expect(state.toJson()).toEqual(original);
+		state.loadFromJson(applied);
 		expect(state.getPendingSpellChoices()).toEqual([]);
 		const reopened = new Respec({page, state});
 		reopened._engine.begin();
@@ -133,8 +136,9 @@ describe("Canonical origin feat lifecycle", () => {
 		expect(JSON.parse(JSON.stringify(removal._state.getInnateSpells()))).toEqual([independentInnate]);
 		expect(removal._state.getCantripsKnown()).toEqual([]);
 		expect(removal._state.getSpellsKnown()).toContainEqual(expect.objectContaining({name: "Shield", sourceFeature: "Independent Spell"}));
-		await respec._engine.undo();
-		expect(state.toJson()).toEqual(original);
+		const current = state.toJson();
+		expect(await respec._engine.undo()).toBe(false);
+		expect(state.toJson()).toEqual(current);
 	});
 
 	it("keeps default pending fulfillment coalescing unchanged and only creates a separate innate copy for an explicit grant ID", () => {
@@ -199,10 +203,10 @@ describe("Canonical origin feat lifecycle", () => {
 		expect(state.toJson()).toEqual(before);
 		await respec._stageBackgroundDraft(draft);
 		await respec._engine.apply();
-		state.loadFromJson(state.toJson());
-		expect(state.getBackground()).toMatchObject({name: next.name, source: next.source});
-		expect(Object.fromEntries(Parser.ABIL_ABVS.map(ability => [ability, state.getAbilityScore(ability)]))).toEqual(scores);
-		const reopened = new Respec({page, state});
+		const loaded = State.deserialize(state.serialize());
+		expect(loaded.getBackground()).toMatchObject({name: next.name, source: next.source});
+		expect(Object.fromEntries(Parser.ABIL_ABVS.map(ability => [ability, loaded.getAbilityScore(ability)]))).toEqual(scores);
+		const reopened = new Respec({page: {...page, getState: () => loaded}, state: loaded});
 		reopened._engine.begin();
 		reopened._state = reopened._engine.state;
 		const replacement = await reopened._createBackgroundDraft(old, {choices: {}});
@@ -269,9 +273,8 @@ describe("Canonical origin feat lifecycle", () => {
 		expect(replacement._state.getAbilityScore("dex")).toBe(13);
 		await final._stageBackgroundDraft(replacement);
 		await final._engine.apply();
-		state.loadFromJson(state.toJson());
-		expect(state.getAbilityScore("dex")).toBe(13);
-		await final._engine.undo();
+		expect(State.deserialize(state.serialize()).getAbilityScore("dex")).toBe(13);
+		expect(await final._engine.undo()).toBe(true);
 		expect(state.toJson()).toEqual(beforeReplacement);
 		expect(state.getAbilityScore("dex")).toBe(15);
 	});
@@ -369,9 +372,8 @@ describe("Canonical origin feat lifecycle", () => {
 		await choose(retarget, "nestedAbility", "wis");
 		await reopened._stageBackgroundDraft(retarget);
 		await reopened._engine.apply();
-		state.loadFromJson(state.toJson());
-		expect(state._data.abilityBonuses).toMatchObject({dex: 2, con: 2, int: 0, wis: 1});
-		await reopened._engine.undo();
+		expect(State.deserialize(state.serialize())._data.abilityBonuses).toMatchObject({dex: 2, con: 2, int: 0, wis: 1});
+		expect(await reopened._engine.undo()).toBe(true);
 		expect(state.toJson()).toEqual(firstApplied);
 		const final = new Respec({page, state});
 		final._engine.begin();
@@ -543,9 +545,8 @@ describe("Canonical origin feat lifecycle", () => {
 		expect(replacement._state.getAbilityScore("str")).toBe(20);
 		await reopened._stageBackgroundDraft(replacement);
 		await reopened._engine.apply();
-		state.loadFromJson(state.toJson());
-		expect(state.getAbilityScore("con")).toBe(17);
-		await reopened._engine.undo();
+		expect(State.deserialize(state.serialize()).getAbilityScore("con")).toBe(17);
+		expect(await reopened._engine.undo()).toBe(true);
 		expect(state.toJson()).toEqual(beforeReplacement);
 		expect(state.getFeats()[0]).toMatchObject({choices: {ability: "con"}, appliedEffects: {abilityDeltas: {con: 1}}});
 		expect(state.getAbilityScore("con")).toBe(18);

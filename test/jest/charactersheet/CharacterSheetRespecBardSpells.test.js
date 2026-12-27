@@ -144,7 +144,7 @@ function getPage (state, bard = state.getClasses()[0]) {
 		getFilteredSpellData: () => copy(BARD_SPELLS),
 		getSkillsList: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 }

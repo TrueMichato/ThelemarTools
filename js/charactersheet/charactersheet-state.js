@@ -6091,8 +6091,8 @@ class CharacterSheetState {
 
 	static COMPANION_ACTOR_VERSION = 1;
 
-	/** Clone catalogs without invoking acquisition setters or replacing live global handles. */
-	_createDetachedActorState (data, context = null) {
+	/** Isolate mutable data and runtime receipts, sharing only read-only sheet catalogs. */
+	createDetachedCopy (data = this._data, {cloneCatalogs = false} = {}) {
 		const actor = new CharacterSheetState({isDetached: true});
 		for (const key of [
 			"_allSpells", "_allItems", "_allFeats", "_classCatalog", "_classFeatureCatalog",
@@ -6100,14 +6100,26 @@ class CharacterSheetState {
 			"_itemMaterialCatalog", "_draconicResonanceCatalog", "_divineFavorCatalog",
 			"_classSummonTemplateCatalog",
 		]) {
-			if (this[key]) actor[key] = MiscUtil.copyFast(this[key]);
+			if (this[key]) actor[key] = cloneCatalogs ? MiscUtil.copyFast(this[key]) : this[key];
 		}
 		if (this._psionicCatalog) {
-			actor._psionicCatalog = new Map(
+			actor._psionicCatalog = cloneCatalogs ? new Map(
 				[...this._psionicCatalog].map(([key, value]) => [key, MiscUtil.copyFast(value)]),
-			);
+			) : this._psionicCatalog;
 		}
 		actor._data = MiscUtil.copyFast(data);
+		return actor;
+	}
+
+	/** The candidate already ran migrations and reconciliation. Do not replay them on the live actor. */
+	publishCharacterCandidate (candidate) {
+		this._data = MiscUtil.copyFast(candidate._data);
+		this._improvedPotentSpellcastingReceipts.clear();
+	}
+
+	/** Clone catalogs without invoking acquisition setters or replacing live global handles. */
+	_createDetachedActorState (data, context = null) {
+		const actor = this.createDetachedCopy(data, {cloneCatalogs: true});
 		actor._companionActorContext = context ? MiscUtil.copyFast(context) : null;
 		actor._suppressAutomaticEquipment = true;
 		return actor;

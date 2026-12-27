@@ -209,7 +209,7 @@ CharacterSheetPage (charactersheet.js, ~6,500 lines)
 │   These modules own plan decisions only and never mutate inventory.
 │
 ├── CharacterSheetRespecEngine (charactersheet-respec-engine.js)
-│   Isolated candidate transaction: validate, review, atomic Apply/rollback,
+│   Isolated candidate transaction: validate, review, guarded Apply,
 │   Cancel, and one-step Undo.
 │
 ├── CharacterSheetRespec (charactersheet-respec.js)
@@ -1045,9 +1045,15 @@ issues may carry forward through valid edits, but touched, changed, worsened
 or structural errors block Apply. Semantic source/selection/contract/lineage
 fingerprints, not error counts, establish unchanged problems. Review and the
 explicit Apply confirmation keep remaining issues visible; their ledger and
-pending choices survive saving. Failed candidate edits, save rollback and Undo
-preserve the exact raw snapshot alongside reload-compatible data; rejection
-must not silently deduplicate invalid evidence.
+pending choices survive saving. Failed candidate edits and Undo use raw data;
+`toJson()` both reconciles and omits fields. Never use it for a live guard.
+Page `getCharacterCommitContext()` binds State, raw data, generation and the
+activated row. Edit `createCharacterCandidate(context)` off-sheet, then await
+`pCommitCharacterCandidate({context, candidate, isCurrent})` with a synchronous
+draft guard. The Page compares both stores under its own lock and checks the
+written row before publication. Render only for `published && after.isCurrent()`.
+Do not retry an uncertain write or roll back on a display error. Detached
+Respec test adapters must acknowledge `saveCharacter(candidate)` with `true`.
 
 Subclass-change preview and mutation use the same exact old-subclass identity:
 legacy history may have only `name|source`, while stored features identify their

@@ -1,4 +1,4 @@
-import {CharacterSheetState} from "./charactersheet-state.js";
+import "./charactersheet-state.js";
 import {CharacterSheetProgression} from "./charactersheet-progression.js";
 
 class CharacterSheetRespecEngine {
@@ -10,7 +10,10 @@ class CharacterSheetRespecEngine {
 		this._manifest = null;
 		this._originalManifest = null;
 		this._undoSnapshot = null;
-		this._undoRawData = null;
+		this._draftContext = null;
+		this._isSubmitting = false;
+		this._pendingMutations = 0;
+		this.lastCommitWarning = null;
 		this._isDirty = false;
 		this._preexistingPendingKeys = new Set();
 		this._baselineDecisionIssues = new Map();
@@ -22,7 +25,12 @@ class CharacterSheetRespecEngine {
 	get manifest () { return this._manifest; }
 	get isDraftActive () { return !!this._candidateState; }
 	get isDirty () { return this._isDirty; }
-	get canUndo () { return !!this._undoSnapshot; }
+	get canUndo () { return !this._isDirty && !!this._undoSnapshot?.after.isCurrent(); }
+	get undoUnavailableReason () {
+		return this._undoSnapshot && !this._isDirty && !this.canUndo
+			? "The character changed after Respec. Undo would overwrite newer changes."
+			: null;
+	}
 
 	getStartingAbilityDistribution () {
 		const state = this.state;
@@ -136,19 +144,35 @@ class CharacterSheetRespecEngine {
 			return true;
 		}
 		if (this._isDirty) return false;
-		if (JSON.stringify(this._liveState.toJson()) === JSON.stringify(this._originalSnapshot)) return false;
+		if (this._draftContext.isCurrent()) return false;
 		this.begin();
 		return true;
 	}
 
+	_captureContext () {
+		if (this._page.getCharacterCommitContext) return this._page.getCharacterCommitContext();
+		// Detached editors have no roster. Still bind their save acknowledgement to one actor.
+		const state = this._liveState;
+		const data = state._data;
+		const fingerprint = JSON.stringify(data);
+		const characterId = this._page._currentCharacterId;
+		const generation = this._page._characterLoadGeneration;
+		return {
+			state,
+			data,
+			isCurrent: () => state._data === data && JSON.stringify(data) === fingerprint
+				&& this._page._currentCharacterId === characterId && this._page._characterLoadGeneration === generation
+				&& (!this._page.getState || this._page.getState() === state)
+				&& (characterId == null || state.getId() === characterId),
+		};
+	}
+
 	begin () {
-		this._originalSnapshot = this._liveState.toJson();
-		this._candidateState = new CharacterSheetState();
-		this._candidateState.setItemMaterialCatalog?.(this._liveState.getItemMaterialCatalog?.() || []);
-		this._candidateState.setDraconicResonanceCatalog?.(this._liveState.getDraconicResonanceCatalog?.() || []);
+		this._draftContext = this._captureContext();
+		this._originalSnapshot = CharacterSheetProgression._copy(this._liveState._data);
+		this._candidateState = this._liveState.createDetachedCopy();
 		this._candidateState.setSpellData?.(this._page.getSpells?.() || this._liveState._allSpells || []);
 		this._candidateState.setClassCatalog?.(this._page.getClasses?.() || []);
-		this._candidateState.setClassSummonTemplateCatalog?.(this._liveState.getClassSummonTemplateCatalog?.() || []);
 		if (this._candidateState.loadFromJson(this._originalSnapshot) === false) {
 			throw new Error("Could not initialize the Respec draft.");
 		}
@@ -183,6 +207,7 @@ class CharacterSheetRespecEngine {
 
 	cancel () {
 		this._candidateState = null;
+		this._draftContext = null;
 		this._manifest = null;
 		this._originalManifest = null;
 		this._originalSnapshot = null;
@@ -477,7 +502,7 @@ class CharacterSheetRespecEngine {
 	_getFreeOriginEvidenceFingerprint () {
 		return JSON.stringify(CharacterSheetRespecEngine._getSemanticValue({
 			selectedAbilityBonuses: this._candidateState.getBaseBackgroundUserChoices()?.selectedAbilityBonuses,
-			abilityBonuses: this._candidateState.toJson().abilityBonuses,
+			abilityBonuses: this._candidateState._data.abilityBonuses,
 		}));
 	}
 
@@ -519,9 +544,9 @@ class CharacterSheetRespecEngine {
 	}
 
 	_setDirty () {
+		// First-save admission and load-time repairs can finish after the initial clean render.
+		if (!this._isDirty && this._draftContext?.isCurrent()) this._draftContext = this._captureContext();
 		this._isDirty = true;
-		this._undoSnapshot = null;
-		this._undoRawData = null;
 	}
 
 	getDecision (decisionId) {
@@ -958,6 +983,7 @@ class CharacterSheetRespecEngine {
 	 * materialise features, resources, or spells before a descriptor is refreshed.
 	 */
 	stageGraphMutation (decisionId, selection, {status = null, apply = null, reverseParent = false, legacyLanguageResolution = null} = {}) {
+		if (this._isSubmitting) throw new Error("Wait for Respec to finish saving before editing.");
 		const decision = this.getDecision(decisionId);
 		if (!decision) throw new Error("That progression decision is no longer available.");
 		if (!this._candidateState) throw new Error("No Respec draft is active.");
@@ -1000,8 +1026,6 @@ class CharacterSheetRespecEngine {
 		const manifestSnapshot = CharacterSheetProgression._copy(this._manifest);
 		const pendingSnapshot = this._getPendingCompatibilityItems(this._candidateState);
 		const isDirtySnapshot = this._isDirty;
-		const undoSnapshot = this._undoSnapshot;
-		const undoRawData = this._undoRawData;
 		const touchedSnapshot = new Set(this._touchedDecisionKeys);
 
 		const {container} = this._getDecisionStore(decision);
@@ -1025,8 +1049,6 @@ class CharacterSheetRespecEngine {
 			this._restoreStateSnapshot(this._candidateState, stateSnapshot, rawStateSnapshot);
 			this._manifest = manifestSnapshot;
 			this._isDirty = isDirtySnapshot;
-			this._undoSnapshot = undoSnapshot;
-			this._undoRawData = undoRawData;
 			this._touchedDecisionKeys = touchedSnapshot;
 			throw error;
 		};
@@ -1257,9 +1279,11 @@ class CharacterSheetRespecEngine {
 				? apply({decision, stored, state: this._candidateState, captureReceiptBaseline, captureReceiptResult})
 				: null;
 			if (applyResult && typeof applyResult.then === "function") {
+				this._pendingMutations++;
 				return Promise.resolve(applyResult)
 					.then(finalize)
-					.catch(rollback);
+					.catch(rollback)
+					.finally(() => { this._pendingMutations--; });
 			}
 			return finalize(applyResult);
 		} catch (error) {
@@ -1274,6 +1298,7 @@ class CharacterSheetRespecEngine {
 	 * rollback and discovery refresh.
 	 */
 	async stageCandidateMutation (apply) {
+		if (this._isSubmitting) throw new Error("Wait for Respec to finish saving before editing.");
 		if (typeof apply !== "function") throw new Error("A candidate mutation callback is required.");
 		if (!this._candidateState) throw new Error("No Respec draft is active.");
 		const stateSnapshot = this._candidateState.toJson();
@@ -1281,9 +1306,8 @@ class CharacterSheetRespecEngine {
 		const manifestSnapshot = CharacterSheetProgression._copy(this._manifest);
 		const pendingSnapshot = this._getPendingCompatibilityItems(this._candidateState);
 		const isDirtySnapshot = this._isDirty;
-		const undoSnapshot = this._undoSnapshot;
-		const undoRawData = this._undoRawData;
 		const touchedSnapshot = new Set(this._touchedDecisionKeys);
+		this._pendingMutations++;
 		try {
 			const result = await apply({state: this._candidateState});
 			this._setDirty();
@@ -1296,10 +1320,10 @@ class CharacterSheetRespecEngine {
 			this._restoreStateSnapshot(this._candidateState, stateSnapshot, rawStateSnapshot);
 			this._manifest = manifestSnapshot;
 			this._isDirty = isDirtySnapshot;
-			this._undoSnapshot = undoSnapshot;
-			this._undoRawData = undoRawData;
 			this._touchedDecisionKeys = touchedSnapshot;
 			throw error;
+		} finally {
+			this._pendingMutations--;
 		}
 	}
 
@@ -1399,7 +1423,7 @@ class CharacterSheetRespecEngine {
 				status: newDecision ? (oldDecision ? "changed" : "added") : "removed",
 			});
 		}
-		const candidate = this._candidateState.toJson();
+		const candidate = this._candidateState._data;
 		for (const [key, label] of [["race", "Species"], ["background", "Background"]]) {
 			const oldValue = this._originalSnapshot[key] || null;
 			const newValue = candidate[key] || null;
@@ -1427,63 +1451,79 @@ class CharacterSheetRespecEngine {
 		}
 	}
 
-	_restoreLiveSnapshot (snapshot, rawData) {
-		this._restoreStateSnapshot(this._liveState, snapshot, rawData);
+	getDraftGuard () {
+		const candidate = this._candidateState;
+		const data = candidate?._data;
+		const fingerprint = JSON.stringify([data, this._manifest]);
+		return () => candidate === this._candidateState && data === candidate?._data
+			&& !this._pendingMutations && JSON.stringify([data, this._manifest]) === fingerprint;
 	}
 
-	async apply () {
+	async apply (isCurrent = this.getDraftGuard()) {
+		if (this._isSubmitting) return false;
+		if (!isCurrent()) throw new Error("The draft changed. Review it again before applying.");
 		if (!this._candidateState) throw new Error("No Respec draft is active.");
 		const validation = this.getValidation();
 		if (!validation.canApply) {
 			throw new Error(`Resolve ${validation.blockingErrors.length} required Respec item${validation.blockingErrors.length === 1 ? "" : "s"} before applying.`);
 		}
 
-		const beforeApply = this._liveState.toJson();
-		if (JSON.stringify(beforeApply) !== JSON.stringify(this._originalSnapshot)) {
+		const context = this._draftContext;
+		if (context.state !== this._liveState || !context.isCurrent()) {
 			throw new Error("The live character changed while this Respec draft was open. Cancel and reopen Respec to preserve those newer changes.");
 		}
-		const beforeApplyData = CharacterSheetProgression._copy(this._liveState._data);
-		const candidate = this._candidateState.toJson();
-
-		try {
-			if (this._liveState.loadFromJson(candidate) === false) throw new Error("The rebuilt character could not be loaded.");
-			this._liveState.reconcileFeatureCompanionGrants?.({reason: "respecApply"});
-			await this._page.saveCharacter();
-			this._page.renderCharacter();
-		} catch (error) {
-			this._restoreLiveSnapshot(beforeApply, beforeApplyData);
-			throw error;
-		}
-
-		this._undoSnapshot = beforeApply;
-		this._undoRawData = beforeApplyData;
-		this._originalSnapshot = this._liveState.toJson();
-		this._candidateState = null;
-		this._manifest = null;
-		this._originalManifest = null;
-		this._isDirty = false;
-		this._baselineDecisionIssues = new Map();
-		this._baselineFreeOriginEvidence = null;
-		this._touchedDecisionKeys = new Set();
-		return true;
+		const candidate = this._liveState.createDetachedCopy();
+		if (candidate.loadFromJson(this._candidateState._data) === false) throw new Error("The rebuilt character could not be loaded.");
+		candidate.reconcileFeatureCompanionGrants?.({reason: "respecApply"});
+		return this._commit({context, candidate, isCurrent, isUndo: false});
 	}
 
 	async undo () {
-		if (!this._undoSnapshot) return false;
-		const restore = this._undoSnapshot;
-		const current = this._liveState.toJson();
-		const currentData = CharacterSheetProgression._copy(this._liveState._data);
+		if (this._isSubmitting || !this.canUndo) return false;
+		const snapshot = this._undoSnapshot;
+		const candidate = this._liveState.createDetachedCopy(snapshot.data);
+		const isCurrent = () => !this._pendingMutations && !this._isDirty && this._undoSnapshot === snapshot;
+		return this._commit({context: snapshot.after, candidate, isCurrent, isUndo: true});
+	}
+
+	async _saveCandidate ({context, candidate, isCurrent}) {
+		if (this._page.pCommitCharacterCandidate) return this._page.pCommitCharacterCandidate({context, candidate, isCurrent});
+		if (this._page._pReadCharacterRoster) throw new Error("The sheet must be reloaded before saving.");
+		if (!isCurrent() || !context.isCurrent()) throw new Error("The character or draft changed before saving.");
+		if (await this._page.saveCharacter(candidate) !== true) throw new Error("The character could not be saved. Retry or export your edits.");
+		if (!isCurrent() || !context.isCurrent()) throw new Error("The character changed during the save. Check the original character before continuing.");
+		this._liveState.publishCharacterCandidate(candidate);
+		return {committed: true, published: true, after: this._captureContext()};
+	}
+
+	async _commit ({context, candidate, isCurrent, isUndo}) {
+		const before = this._originalSnapshot;
+		this._isSubmitting = true;
+		this.lastCommitWarning = null;
 		try {
-			this._restoreLiveSnapshot(restore, CharacterSheetProgression._copy(this._undoRawData));
-			await this._page.saveCharacter();
-			this._page.renderCharacter();
-		} catch (error) {
-			this._restoreLiveSnapshot(current, currentData);
-			throw error;
+			const result = await this._saveCandidate({context, candidate, isCurrent});
+			if (result?.committed !== true) throw new Error("The character could not be saved. Retry or export your edits.");
+			this.lastCommitWarning = result.warning;
+			this._undoSnapshot = null;
+			if (!result.published || !result.after?.isCurrent()) {
+				this.lastCommitWarning ||= "Saved, but the character changed. Check the original character before continuing.";
+				return true;
+			}
+			this.cancel();
+			try {
+				this._page.renderCharacter();
+			} catch (error) {
+				this.lastCommitWarning = `${isUndo ? "Undo" : "Respec"} saved, but the sheet could not refresh: ${error.message}. Reload the character.`;
+			}
+			// Rendering reconciles derived values. Seal only after that synchronous pass.
+			if (!isUndo) {
+				const after = this._captureContext();
+				if (after.data === result.after.data && after.loadGeneration === result.after.loadGeneration) this._undoSnapshot = {data: before, after};
+			}
+			return true;
+		} finally {
+			this._isSubmitting = false;
 		}
-		this._undoSnapshot = null;
-		this._undoRawData = null;
-		return true;
 	}
 }
 

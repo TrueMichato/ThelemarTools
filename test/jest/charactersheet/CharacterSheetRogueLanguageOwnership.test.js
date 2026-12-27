@@ -24,7 +24,7 @@ function makePage () {
 		getSpells: () => [],
 		getFilteredSpellData: () => [],
 		renderCharacter: () => {},
-		saveCharacter: async () => {},
+		saveCharacter: async () => true,
 	};
 }
 

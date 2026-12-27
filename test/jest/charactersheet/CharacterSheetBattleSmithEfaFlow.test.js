@@ -827,7 +827,7 @@ describe("Battle Smith Respec isolation and exact-source rebinding", () => {
 			getFeats: () => [],
 			getSkillsList: () => [],
 			getSpells: () => [],
-			saveCharacter: jest.fn(async () => {}),
+			saveCharacter: jest.fn(async () => true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state: live});

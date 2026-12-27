@@ -2274,6 +2274,8 @@ class CharacterSheetPage {
 					|| JSON.stringify(this._readActiveCharacterMirror(charId, {isStrict: true})) !== JSON.stringify(mirror)) return "retry";
 				this._currentCharacterId = charId;
 				this._draftCharacter = null;
+				this._activeCharacterRecord = canonical;
+				this._characterCommitConflict = null;
 				this._isLevelUpBannerDismissed = false;
 				this._state.loadFromJson(loadState.toJson());
 				this._updateCharacterDropdown(latest.some(c => c.id === charId) ? latest : [...latest, character]);
@@ -2381,10 +2383,11 @@ class CharacterSheetPage {
 		this._state.reset();
 		this._state.setClassFeatureCatalog(this._classFeatures || [], this._subclassFeatures || [], this._optionalFeaturesData || []);
 		this._state.setId(this._currentCharacterId);
+		this._draftCharacter = {id: this._currentCharacterId, signature: null};
 		this._builder?.resetSelections();
 		this._builder?._goToStep(0);
 		this._renderCharacter();
-		this._draftCharacter = {id: this._currentCharacterId, signature: JSON.stringify(this._state.toJson())};
+		this._draftCharacter.signature = JSON.stringify(this._state.toJson());
 		this._updateSaveIndicator("draft");
 		this._updateCharacterDropdown();
 		this._setCharacterUrl(null);
@@ -2711,6 +2714,7 @@ class CharacterSheetPage {
 		this._clearLastHpChange();
 		this._currentCharacterId = newId;
 		this._draftCharacter = null;
+		this._activeCharacterRecord = charData;
 		this._isLevelUpBannerDismissed = false;
 		this._state.loadFromJson(charData);
 		this._reconcileClassFeatures();
@@ -5070,7 +5074,7 @@ class CharacterSheetPage {
 	}
 
 	_mirrorCurrentCharacterOnUnload () {
-		if (!this._currentCharacterId || this._isPristineCharacterDraft()) return;
+		if (!this._currentCharacterId || this._isCharacterCommitProtected() || this._isPristineCharacterDraft()) return;
 		const snapshot = this._state.toJson();
 		if (this.getMissingClassRules(snapshot).length) return;
 		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
@@ -5168,6 +5172,136 @@ class CharacterSheetPage {
 		return false;
 	}
 
+	/** A roster refresh is not an activation. Pin the row actually loaded or saved by this sheet. */
+	getCharacterCommitContext () {
+		const state = this._state;
+		const data = state._data;
+		const characterId = this._currentCharacterId;
+		const loadGeneration = this._characterLoadGeneration;
+		const isFirstSave = !!characterId && this._draftCharacter?.id === characterId;
+		const record = isFirstSave ? null : this._activeCharacterRecord?.id === characterId
+			? this._activeCharacterRecord
+			: this._savedCharacters.find(row => row.id === characterId);
+		const fingerprint = JSON.stringify(data);
+		return {
+			characterId,
+			loadGeneration,
+			state,
+			data,
+			fingerprint,
+			recordJson: JSON.stringify(record ?? null),
+			isFirstSave,
+			isCurrent: () => this._state === state && state._data === data && state.getId() === characterId
+				&& (!characterId || this._characterCommitConflict !== characterId)
+				&& this._isCharacterTransactionCurrent({characterId, loadGeneration})
+				&& JSON.stringify(data) === fingerprint,
+		};
+	}
+
+	createCharacterCandidate (context) {
+		if (!context.isCurrent()) throw new Error("The live character changed. Reopen the editor to use the current character.");
+		return context.state.createDetachedCopy();
+	}
+
+	_isCharacterCommitProtected () {
+		return !!this._currentCharacterId && (this._writingCharacterCandidate === this._currentCharacterId
+			|| this._characterCommitConflict === this._currentCharacterId);
+	}
+
+	/** Persist an isolated candidate before publishing. Never stage an unaccepted edit as an unload rescue. */
+	async pCommitCharacterCandidate ({context, candidate, isCurrent}) {
+		const {characterId, state, recordJson, isFirstSave} = context;
+		const recovery = "Export any unsaved edits and reload the character before continuing.";
+		if (!characterId || state !== this._state || !candidate?._isDetached || candidate.getId() !== characterId || candidate._data === state._data) {
+			throw new Error("The candidate does not belong to the selected character. Reopen the editor.");
+		}
+		if (this._isCharacterCommitProtected()) throw new Error(`A save is in progress or needs recovery. ${recovery}`);
+		if (context.data._pendingZeroHpIntervention || candidate._data._pendingZeroHpIntervention) {
+			throw new Error("Resolve the pending zero-HP decision before saving changes.");
+		}
+		const snapshot = candidate.toJson();
+		if (!this._canPersistCharacter(snapshot)) throw new Error("The changes could not be saved. Restore the missing rules and reload.");
+		const fingerprint = JSON.stringify(candidate._data);
+		const current = () => context.isCurrent() && isCurrent() && JSON.stringify(candidate._data) === fingerprint;
+		const conflict = message => {
+			if (state._data === context.data) {
+				this._characterCommitConflict = characterId;
+				this._updateSaveIndicator("error");
+			}
+			return new Error(`${message} ${recovery}`);
+		};
+		return this._pWithCharacterStorageLock(async () => {
+			const characters = await this._pReadCharacterRoster();
+			if (!current()) throw new Error("The live character or draft changed before saving. Review the changes again.");
+			const index = characters.findIndex(row => row.id === characterId);
+			const hasRecoveryCopy = () => this._readCharacterDeletionMarker(characterId) || this._readActiveCharacterMirror(characterId, {isStrict: true});
+			let recoveryCopy;
+			try {
+				recoveryCopy = hasRecoveryCopy();
+			} catch (error) {
+				throw conflict(`Could not check the recovery copy: ${error.message}.`);
+			}
+			if (this._isCharacterCommitProtected()
+				|| (index < 0 && (!isFirstSave || this._draftCharacter?.id !== characterId))
+				|| JSON.stringify(characters[index] ?? null) !== recordJson
+				|| recoveryCopy) {
+				throw conflict("The saved character or recovery copy changed. Nothing was applied.");
+			}
+
+			const record = this._stampCharacterSnapshot({...snapshot, _savedAt: characters[index]?._savedAt});
+			const expected = JSON.stringify(record);
+			characters[index < 0 ? characters.length : index] = record;
+			this._writingCharacterCandidate = characterId;
+			try {
+				let writeError;
+				try {
+					await StorageUtil.pSet("charsheet-characters", characters);
+				} catch (error) {
+					// A metadata error can follow an accepted write. The stored row decides.
+					writeError = error;
+				}
+				let latest;
+				let hasRescue;
+				try {
+					latest = await this._pReadCharacterRoster();
+					hasRescue = hasRecoveryCopy();
+				} catch (error) {
+					throw conflict(`Could not verify the save: ${error.message}.`);
+				}
+				const actual = JSON.stringify(latest.find(row => row.id === characterId) ?? null);
+				if (actual !== expected) {
+					if (actual !== recordJson || hasRescue) throw conflict("The saved character changed during the save.");
+					throw new Error(`Changes were not saved. ${writeError?.message || "Please retry."}`);
+				}
+				if (!current() || hasRescue) {
+					return {committed: true, published: false, warning: conflict("Changes were saved, but the character or recovery copy changed. The newer edits were left alone.").message};
+				}
+
+				state.publishCharacterCandidate(candidate);
+				this._activeCharacterRecord = record;
+				this._savedCharacters = latest;
+				if (isFirstSave) this._draftCharacter = null;
+				const result = {
+					committed: true,
+					published: true,
+					after: this.getCharacterCommitContext(),
+					warning: writeError ? `Saved, but storage reported: ${writeError.message}. Export a backup.` : null,
+				};
+				try {
+					this._updateCharacterDropdown(latest);
+					this._setCharacterUrl(characterId);
+					if (isFirstSave) this._rememberCharacter(characterId);
+					this._updateSaveIndicator("saved");
+				} catch (error) {
+					result.warning = `Saved, but the sheet could not refresh: ${error.message}. Reload the character.`;
+				}
+				return result;
+			} finally {
+				this._writingCharacterCandidate = null;
+			}
+		});
+	}
+
 	async _saveCurrentCharacter ({
 		isReturnStatus = false,
 		expectedCharacterId = null,
@@ -5180,6 +5314,16 @@ class CharacterSheetPage {
 		if (!characterId
 			|| (expectedCharacterId && characterId !== expectedCharacterId)
 			|| (expectedLoadGeneration != null && (this._characterLoadGeneration || 0) !== expectedLoadGeneration)) {
+			return isReturnStatus ? false : undefined;
+		}
+		if (this._isCharacterCommitProtected()) {
+			this._updateSaveIndicator("error");
+			JqueryUtil.doToast({
+				type: "danger",
+				content: this._writingCharacterCandidate === characterId
+					? "Wait for the current character save to finish. This edit was not saved."
+					: "Saving is paused to protect a conflicting copy. Export your edits and reload the character.",
+			});
 			return isReturnStatus ? false : undefined;
 		}
 
@@ -5246,6 +5390,7 @@ class CharacterSheetPage {
 				if (guard) this._writeActiveCharacterMirror(charData);
 				await StorageUtil.pSet("charsheet-characters", characters);
 				this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
+				if (this._isCharacterTransactionCurrent({characterId, loadGeneration})) this._activeCharacterRecord = charData;
 				this._updateCharacterDropdown(characters);
 				if (this._currentCharacterId === characterId) this._setCharacterUrl(characterId);
 				// Admission of a new draft/copy is its first saved activation. All

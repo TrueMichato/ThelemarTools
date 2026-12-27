@@ -307,7 +307,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 			getItems: () => planItems,
 			filterByAllowedSources: values => values,
 			getSkillsList: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state: liveState});
@@ -476,7 +476,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 			getItems: () => planItems,
 			filterByAllowedSources: values => values,
 			getSkillsList: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state});

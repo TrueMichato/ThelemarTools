@@ -37,7 +37,7 @@ describe("CharacterSheetRespecEngine", () => {
 			getClassFeatures: () => [],
 			getSubclassFeatures: () => [],
 			getOptionalFeatures: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		engine = new CharacterSheetRespecEngine({page, state});
@@ -270,6 +270,45 @@ describe("CharacterSheetRespecEngine", () => {
 
 		await expect(engine.apply()).rejects.toThrow("save failed");
 		expect(state.getLevelHistoryEntry(1).choices.skills).toEqual(["athletics"]);
+	});
+
+	it.each([false, undefined])("does not publish a draft or consume safe Undo on save status %s", async status => {
+		engine.begin();
+		await engine.stageCandidateMutation(({state: candidate}) => candidate.setName("First edit"));
+		await engine.apply();
+		engine.begin();
+		await engine.stageCandidateMutation(({state: candidate}) => candidate.setName("Second edit"));
+		const draft = engine.state;
+		const live = state._data;
+		page.saveCharacter.mockResolvedValueOnce(status);
+		await expect(engine.apply()).rejects.toThrow(/sav/i);
+		expect(state._data).toBe(live);
+		expect(state.getName()).toBe("First edit");
+		expect(engine.state).toBe(draft);
+		expect(engine.state.getName()).toBe("Second edit");
+		expect(engine.isDirty).toBe(true);
+		expect(page.renderCharacter).toHaveBeenCalledTimes(1);
+		engine.cancel();
+		expect(engine.canUndo).toBe(true);
+		page.saveCharacter.mockResolvedValueOnce(status);
+		await expect(engine.undo()).rejects.toThrow(/sav/i);
+		expect(engine.canUndo).toBe(true);
+		expect(state._data).toBe(live);
+		expect(await engine.undo()).toBe(true);
+		expect(state.getName()).not.toBe("First edit");
+	});
+
+	it("does not reconcile the live actor or replace the global sheet handle when opening or checking a draft", async () => {
+		state._data.hp.temp = -2;
+		const original = structuredClone(state._data);
+		engine.begin();
+		expect(globalThis.__csState).toBe(state);
+		expect(engine.syncCleanDraft()).toBe(false);
+		await engine.stageCandidateMutation(({state: candidate}) => candidate.setName("Staged"));
+		state._data._pendingZeroHpIntervention = {id: "needs-a-decision"};
+		await expect(engine.apply()).rejects.toThrow(/character changed/i);
+		expect(state._data).toEqual({...original, _pendingZeroHpIntervention: {id: "needs-a-decision"}});
+		expect(page.saveCharacter).not.toHaveBeenCalled();
 	});
 
 	it("Undo restores exact original raw resources instead of accepting migration loss", async () => {

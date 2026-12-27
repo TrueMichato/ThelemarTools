@@ -62,7 +62,7 @@ function fixture ({skills = [], multiclass = false, freeOrigin = false} = {}) {
 		getRaces: () => [race, otherRace],
 		getBackgrounds: () => [background],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const respec = new Respec({page, state});
@@ -397,6 +397,35 @@ describe("Respec partial repairs distinguish unchanged problems from unsafe chan
 		expect(engine.getValidation().carriedForwardIssues).toHaveLength(2);
 		await engine.apply();
 		expect(reopen(state, page)._engine.getValidation().errors).toHaveLength(2);
+	});
+
+	it.each(["changed", "replaced"])("refuses a %s draft after confirmation and admits only one prompt", async action => {
+		const {state, page, respec, engine} = fixture();
+		const before = structuredClone(state._data);
+		await repair(respec, "skills", ["athletics"]);
+		const gate = Promise.withResolvers();
+		const confirm = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockReturnValue(gate.promise);
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		try {
+			const pending = respec._onApplyDraft();
+			const duplicate = respec._onApplyDraft();
+			if (action === "replaced") {
+				engine.cancel();
+				engine.begin();
+				respec._state = engine.state;
+				await repair(respec, "skills", ["athletics"]);
+			} else engine.state.setName("Unreviewed edit");
+			gate.resolve(true);
+			await Promise.all([pending, duplicate]);
+			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(page.saveCharacter).not.toHaveBeenCalled();
+			expect(state._data).toEqual(before);
+			expect(engine.isDirty).toBe(true);
+			expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({type: "danger", content: expect.stringMatching(/draft changed/i)}));
+		} finally {
+			confirm.mockRestore();
+			toast.mockRestore();
+		}
 	});
 
 	it("requires explicit remaining-issue confirmation and keeps the character untouched when declined", async () => {
