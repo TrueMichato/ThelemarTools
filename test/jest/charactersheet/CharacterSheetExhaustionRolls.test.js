@@ -276,6 +276,160 @@ describe.each(["Sheet", "Combat"])("%s death saves", origin => {
 		expect(state.getDeathSaves()).toEqual({successes: 0, failures: 0});
 	});
 });
+describe("attack rolls", () => {
+	let attack, spells;
+	const bolt = {name: "Test Bolt", level: 0, source: "PHB", duration: [{type: "instant"}], entries: ["Make a ranged spell attack."]};
+	beforeEach(() => {
+		state.setAbilityBase("str", 14);
+		state.setSetting("thelemar_criticalRolls", true);
+		attack = {id: "sword", name: "Sword", isMelee: true, abilityMod: "str", range: "melee", damage: "1d6"};
+		state.addAttack(attack);
+		Renderer.dice ||= {};
+		Renderer.dice.parseRandomise2 ||= () => 3;
+		page.pAnimateDamageDice = jest.fn();
+		page.pAnimateDiceSpec = jest.fn();
+		page._offerGuidedStrikePostAttack = jest.fn();
+		spells = Object.assign(Object.create(globalThis.CharacterSheetSpells.prototype), {_page: page, _state: state, _allSpells: [bolt]});
+		Object.assign(combat, {
+			_battleTacticToggles: {},
+			_runPostAttackHooks: jest.fn(async () => {}),
+			_stagePostAttackOffers: jest.fn(),
+			_renderSneakAttackToggle: jest.fn(),
+			_isSneakAttackAvailableThisTurn: () => false,
+			_consumeOnAttackStates: jest.fn(),
+			_clearPendingSpellRider: jest.fn(),
+		});
+	});
+
+	const run = {
+		weapon: event => page._rollAttack(attack, event),
+		combatWeapon: event => combat._rollAttack(attack.id, event),
+		combatSpell: event => combat._rollSpellAttack(event),
+		classSpell: event => spells._rollSpellsTabAttack(event, "Wizard", 5),
+	};
+	describe.each(Object.entries(run))("%s", (name, roll) => {
+		test.each([
+			["2014", 2, "normal", 17],
+			["2014", 3, "disadvantage", 7],
+			["2024", 2, "normal", 13],
+			["thelemar", 2, "normal", 15],
+		])("%s level %i", async (rules, level, mode, total) => {
+			state.setExhaustionRules(rules);
+			state.setExhaustion(level);
+			await roll();
+			expectRoll(mode, total);
+			if (name === "combatWeapon") expect(combat._lastAttackContext).toMatchObject({mode, total});
+		});
+
+		test("Poisoned plus Shift cancels; removal beats Command, even with multiple sources", async () => {
+			state.addCondition({name: "Poisoned", source: "PHB"});
+			await roll({shiftKey: true});
+			expectRoll("normal", 17);
+			state.addNamedModifier({type: "attack:all", name: "Clear shot", removeDisadvantage: true});
+			dice(12, 2);
+			await roll({shiftKey: true, metaKey: true});
+			expectRoll("advantage", 17);
+		});
+	});
+
+	test.each(["weapon", "combatWeapon"])("%s conditional only cancels when selected; cancel costs no roll", async name => {
+		state.addActiveState("custom", {name: "Elevation", customEffects: [{type: "advantage", target: "attack", conditional: "uphill"}]});
+		for (const accept of [false, true, false]) {
+			picked(accept);
+			dice(12, 2);
+			await run[name]();
+			expectRoll(accept ? "normal" : "disadvantage", accept ? 17 : 7);
+		}
+		page._pPickConditionalModifiers = async () => ({cancelled: true});
+		dice();
+		await run[name]();
+		expect(page.pAnimateD20).toHaveBeenCalledTimes(3);
+	});
+
+	test.each(["combatSpell", "classSpell"])("%s accepts a conditional for this roll only", async origin => {
+		state.addNamedModifier({type: "attack:spell", name: "Sight", advantage: true, conditional: "in daylight"});
+		for (const accept of [false, true, false]) {
+			dice(12, 2);
+			picked(accept);
+			await run[origin]();
+			expectRoll(accept ? "normal" : "disadvantage", accept ? 17 : 7);
+		}
+		page._pPickConditionalModifiers = async () => ({cancelled: true});
+		dice();
+		await run[origin]();
+		expect(page.pAnimateD20).toHaveBeenCalledTimes(3);
+	});
+
+	test("a melee-only advantage never cancels a class-card spell penalty", () => {
+		state.addActiveState("custom", {name: "Melee", customEffects: [{type: "advantage", target: "attack:melee:str"}]});
+		run.classSpell();
+		expectRoll("disadvantage", 7);
+	});
+
+	test.each([
+		["2014", 2, 17, 1],
+		["2014", 3, 7, 2],
+		["2024", 2, 13, 1],
+		["thelemar", 2, 15, 1],
+	])("cast attack %s level %i commits the kept face to history", async (rules, level, total, count) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		await spells._handleSpellEffects(bolt);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({
+			title: "Spell Attack: Test Bolt", total, breakdown: expect.stringContaining(count === 1 ? "1d20 (12)" : "2d20kl (12, 2)"),
+		}));
+		expect(nextInt).toHaveBeenCalledTimes(count);
+	});
+
+	test("Seeking Spell replaces one die, not the entire disadvantaged pair", async () => {
+		dice(12, 2, 20);
+		jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(true);
+		const crit = jest.spyOn(spells, "_pApplyTriggeredFeatCriticalHit");
+		await spells._handleSpellEffects(bolt, 0, false, false, {appliedMetamagic: {key: "seeking", name: "Seeking Spell"}});
+		expect(nextInt).toHaveBeenCalledTimes(3);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({total: 17, breakdown: expect.stringContaining("2d20kl (12, 20)")}));
+		expect(crit).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["2014", 2, 17, 1],
+		["2014", 3, 7, 2],
+		["2024", 2, 13, 1],
+		["thelemar", 2, 15, 1],
+	])("feature attack %s level %i preserves the natural crit check; target DC prompts never roll", (rules, level, total, count) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		const feature = {name: "Volley"};
+		combat._rollCombatActionDice(feature, {type: "save", dc: 15});
+		expect(nextInt).not.toHaveBeenCalled();
+		expect(combat._rollCombatActionDice(feature, {type: "attack", attackBonus: 5})).toMatchObject({total, isCritical: false});
+		expect(nextInt).toHaveBeenCalledTimes(count);
+	});
+
+	test.each([["2014", 3, 4, 7], ["2024", 2, 2, 13], ["thelemar", 2, 2, 15]])("Whirlpool %s level %i applies the adjustment per target", async (rules, level, count, total) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		dice(...(count === 4 ? [12, 2, 12, 2] : [12, 12]));
+		const modal = e_();
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: modal, doClose: jest.fn(), pGetResolved: jest.fn()});
+		await combat._showWhirlpoolStrikeModal({name: "Whirlpool"});
+		modal.children.find(el => el.outerHTML.includes("Roll Attacks")).click();
+		expect(nextInt).toHaveBeenCalledTimes(count);
+		const table = modal.children.find(el => el._clazz === "charsheet__whirlpool-results");
+		expect(table.innerHTML.split(`<td>${total}</td>`)).toHaveLength(3);
+	});
+
+	test.each([["2014", 3, 4, 7], ["2024", 2, 2, 13], ["thelemar", 2, 2, 15]])("Flurry %s level %i applies the adjustment per strike", async (rules, level, count, total) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		dice(...(count === 4 ? [12, 2, 12, 2] : [12, 12]));
+		jest.spyOn(state, "getUnarmedStrike").mockReturnValue({...attack, isUnarmedStrike: true});
+		await combat._executeFlurryOfBlows({name: "Flurry of Blows"}, {});
+		expect(nextInt).toHaveBeenCalledTimes(count);
+		expect(page._showDiceResult.mock.lastCall[2].split(`${total} to hit —`)).toHaveLength(3);
+	});
+});
+
 describe("inventory skill checks", () => {
 	function scroll (level = 4) {
 		state.addItem({name: "Spell Scroll", source: "DMG", type: "SC", attachedSpells: [{name: "Test spell", level}]}, 2);

@@ -21116,11 +21116,9 @@ class CharacterSheetPage {
 		}
 		const bladesongEnded = this._state.endBladesongForWeaponAttack(attack);
 
-		// Check for advantage/disadvantage from active states + opted-in conditionals.
-		const hasAdvantage = this._state.hasAdvantageFromStatesForAttack(attack, attackType) || aggregated.advantage;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates(attackType) || aggregated.disadvantage;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, isAttack: true});
+		const sources = getD20Sources(this._state, attackType, {event, attack, aggregate: aggregated});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollResult = this._rollD20({...sources, isAttack: true});
 		// Only add the opted-in conditional numeric bonus on top of the canonical
 		// standing total. This keeps roll-only choices outside the row projection.
 		const conditionalAttackBonus = appliedConditionals.reduce((acc, c) => acc + (c.bonus || 0), 0);

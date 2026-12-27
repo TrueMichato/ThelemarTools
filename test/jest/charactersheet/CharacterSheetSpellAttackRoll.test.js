@@ -23,15 +23,9 @@ function makePage (forcedRoll) {
 	return {
 		rollD20Calls,
 		diceResults,
-		// Mirror the real legacy rollD20 path: shift→advantage, ctrl/meta→disadvantage
-		// override the passed state mode; otherwise the state mode (or "normal") stands.
-		rollD20: ({event, mode, isAttack} = {}) => {
-			let m = mode;
-			if (event?.shiftKey) m = "advantage";
-			else if (event?.ctrlKey || event?.metaKey) m = "disadvantage";
-			m = m || "normal";
-			rollD20Calls.push({event, mode: m, isAttack});
-			return {roll: forcedRoll, roll1: forcedRoll, roll2: forcedRoll, mode: m, thelemar_critBonus: 0};
+		rollD20: ({mode, isAttack} = {}) => {
+			rollD20Calls.push({mode, isAttack});
+			return {roll: forcedRoll, roll1: forcedRoll, roll2: forcedRoll, mode, thelemar_critBonus: 0};
 		},
 		getModeLabel: (mode) => mode === "advantage" ? " (Advantage)" : mode === "disadvantage" ? " (Disadvantage)" : "",
 		formatD20Breakdown: (rollResult, modifier, extra = "") => `1d20 (${rollResult.roll}) + ${modifier}${extra}`,
@@ -90,9 +84,7 @@ describe("Spell-attack quick roll (#3b)", () => {
 			combat._rollSpellAttack(event);
 
 			expect(page.rollD20Calls).toHaveLength(1);
-			// Forwards the event (so Shift/Ctrl reach rollD20) and flags it as an attack
-			// so the Thelemar Nat1/Nat20 check/save rule never leaks into the breakdown.
-			expect(page.rollD20Calls[0].event).toBe(event);
+			expect(page.rollD20Calls[0].mode).toBe("normal");
 			expect(page.rollD20Calls[0].isAttack).toBe(true);
 			expect(page.diceResults).toHaveLength(1);
 			const res = page.diceResults[0];
@@ -190,22 +182,22 @@ describe("Spell-attack quick roll (#3b)", () => {
 			expect(page.rollD20Calls[0].mode).toBe("disadvantage");
 		});
 
-		it("lets a Shift-click override a disadvantage state (→ advantage)", () => {
+		it("cancels a disadvantage state with Shift", () => {
 			const page = makePage(15);
 			const combat = makeCombat(makeState({
 				hasDisadvantageFromStates: () => true,
 			}), page);
 			combat._rollSpellAttack({shiftKey: true});
-			expect(page.rollD20Calls[0].mode).toBe("advantage");
+			expect(page.rollD20Calls[0].mode).toBe("normal");
 		});
 
-		it("lets a Ctrl-click override an advantage state (→ disadvantage)", () => {
+		it("cancels an advantage state with Ctrl", () => {
 			const page = makePage(5);
 			const combat = makeCombat(makeState({
 				hasAdvantageFromStates: () => true,
 			}), page);
 			combat._rollSpellAttack({ctrlKey: true});
-			expect(page.rollD20Calls[0].mode).toBe("disadvantage");
+			expect(page.rollD20Calls[0].mode).toBe("normal");
 		});
 
 		it("cancels to normal when state advantage and disadvantage both apply", () => {

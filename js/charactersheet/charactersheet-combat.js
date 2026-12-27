@@ -3,7 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
-import {getInitiativeModifiers, getInitiativeRoll, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
+import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -1477,29 +1477,27 @@ class CharacterSheetCombat {
 		// "attack" effect from this specific query, so we must NOT also query a bare
 		// "attack" — doing so would wrongly bubble a SPECIFIC effect (e.g. Reckless's
 		// "attack:melee:str") onto every roll, granting advantage to ranged attacks.
-		let stateMode;
 		const pendingAttackStates = (this._state.getPendingAttackRiders?.() || [])
 			.filter(rider => rider.qualifier !== "nextAttackAction" || !attack.isSpell);
 		const maneuverAdvantage = !!this._pendingBattleMasterAttackAdvantage;
 		const shadowTargetAdvantage = !!this._shadowKnightDarkTarget && !!attack.isManifestShadowWeapon;
 		const pendingAttackAdvantage = pendingAttackStates.some(state => state.advantage);
 		const barbarian = this._getBrutalStrikeBarbarian();
-		const stateAdvantage = this._state.hasAdvantageFromStatesForAttack?.(attack, attackType) ??
-			this._state.hasAdvantageFromStates?.(attackType);
-		const hasAdvantage = stateAdvantage
-			|| conditionalAggregate.advantage
-			|| maneuverAdvantage
+		const extraAdvantage = maneuverAdvantage
 			|| shadowTargetAdvantage
 			|| (summonedBenefits?.targetLightAdvantage && (
 				opts.targetInDimLightOrDarkness ?? !!this._summonedWeaponDimTargets?.has(attack.sourceItem?.id)
 			))
 			|| pendingAttackAdvantage;
 		const resoluteWeaponDisadvantage = this._state.isStateTypeActive?.("resoluteStance") && !attack.isSpell;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.(attackType)
-			|| conditionalAggregate.disadvantage
-			|| resoluteWeaponDisadvantage;
-		if (hasAdvantage && !hasDisadvantage) stateMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) stateMode = "disadvantage";
+		const sources = getD20Sources(this._state, attackType, {
+			event,
+			attack,
+			aggregate: conditionalAggregate,
+			advantage: extraAdvantage,
+			disadvantage: resoluteWeaponDisadvantage,
+		});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
 		const isBrutalRequested = opts.brutalStrike === true;
 		const brutalDescriptor = isBrutalRequested && ["XPHB", "TGTT"].includes(barbarian?.source)
 			? this._getBrutalStrikeReceipt()
@@ -1514,13 +1512,11 @@ class CharacterSheetCombat {
 			&& abilityUsed === "str"
 			&& (this._state.isStateTypeActive?.("recklessAttack") || opts.activateRecklessOnCommit)
 			&& !hasDisadvantage
-			&& !event?.ctrlKey
-			&& !event?.metaKey
 			&& !brutalUsed;
 		if (isBrutalRequested && !isBrutalEligible) {
 			const reason = brutalUsed
 				? "already used this turn"
-				: hasDisadvantage || event?.ctrlKey || event?.metaKey
+				: hasDisadvantage
 					? "a Disadvantage source is present"
 					: "this attack does not qualify";
 			JqueryUtil.doToast({type: "warning", content: `Brutal Strike unavailable: ${reason}. No attack rolled; Reckless Attack unchanged.`});
@@ -1593,11 +1589,8 @@ class CharacterSheetCombat {
 		// Brutal Strike alone removes every Advantage source before the roll.
 		let rollResult;
 		try {
-			rollResult = this._page.rollD20(brutalReceipt
-				? {mode: "normal", isAttack: true}
-				: isBrutalRequested || event?.shiftKey || event?.ctrlKey || event?.metaKey
-					? {event, stateAdvantage: !!hasAdvantage, stateDisadvantage: !!hasDisadvantage, isAttack: true}
-					: {event, mode: stateMode, isAttack: true});
+			const mode = brutalReceipt ? "normal" : CharacterSheetClassUtils.resolveD20Mode(sources);
+			rollResult = this._page.rollD20({mode, isAttack: true});
 		} catch (error) {
 			if (brutalReceipt) this._state.rollbackTurnReceipt(brutalReceipt);
 			throw error;
@@ -1633,9 +1626,7 @@ class CharacterSheetCombat {
 		if (conditionalNote) resultNote = resultNote ? `${resultNote}\n${conditionalNote}` : conditionalNote;
 
 		// Build state effect label for display
-		const gestureCancelled = rollResult.mode === "normal"
-			&& (hasAdvantage || event?.shiftKey)
-			&& (hasDisadvantage || event?.ctrlKey || event?.metaKey);
+		const gestureCancelled = hasAdvantage && hasDisadvantage;
 		const stateEffectLabel = brutalReceipt
 			? " (Brutal Strike: all Advantage forgone)"
 			: gestureCancelled ? " (adv+disadv cancel)" : this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
@@ -1999,7 +1990,7 @@ class CharacterSheetCombat {
 	 * character's spell attack bonus instead of a weapon's.
 	 * @param {*} event - The triggering click/keyboard event (for shift/ctrl modifiers).
 	 */
-	_rollSpellAttack (event) {
+	async _rollSpellAttack (event) {
 		const info = this._getSpellAttackRollInfo();
 		if (info.gambler) {
 			JqueryUtil?.doToast?.({type: "info", content: "Spell attacks use a dice formula — roll it from the spell entry."});
@@ -2016,21 +2007,21 @@ class CharacterSheetCombat {
 		// generic "attack" effect (e.g. Bless) from this query, so we must NOT also
 		// query a bare "attack" — that would wrongly bubble a SPECIFIC effect (e.g.
 		// Reckless Attack's "attack:melee:str") onto spell-attack rolls.
-		const hasAdvantage = this._state.hasAdvantageFromStates?.("attack:spell");
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack:spell");
-		let stateMode;
-		if (hasAdvantage && !hasDisadvantage) stateMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) stateMode = "disadvantage";
+		const probe = this._state.aggregateModifiers?.("attack:spell");
+		const picked = probe?.conditionalsAvailable?.length
+			? await this._page._pPickConditionalModifiers({rollLabel: "Spell Attack", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mode, stateAdvantage, stateDisadvantage, conditionalBonus, penalty: exhaustionPenalty} = getSpellAttackRoll(this._state, event, probe, picked);
 
 		// Numeric "+N to attacks" bonuses from active states (generic + spell-specific).
 		const stateAttackBonus = (this._state.getBonusFromStates?.("attack") || 0)
 			+ (this._state.getBonusFromStates?.("attack:spell") || 0);
-		const totalBonus = info.bonus + stateAttackBonus;
-		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
+		const totalBonus = info.bonus + stateAttackBonus + conditionalBonus;
 
 		// Spell attacks ARE attacks: pass isAttack so the Thelemar Nat1/Nat20 ±5
 		// check/save rule does not leak into the breakdown.
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
+		const rollResult = this._page.rollD20({mode, isAttack: true});
 		const stateDice = this._page._rollStateDiceBonuses?.("attack:spell") || null;
 		const stateDiceTotal = stateDice?.total || 0;
 		const rollModifier = totalBonus - exhaustionPenalty + stateDiceTotal;
@@ -2050,7 +2041,7 @@ class CharacterSheetCombat {
 			resultNote = "Critical Miss!";
 		}
 
-		const stateEffectLabel = this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
+		const stateEffectLabel = this._getStateEffectLabel(stateAdvantage, stateDisadvantage);
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const diceBonusStr = stateDice?.breakdownStr ? ` ${stateDice.breakdownStr}` : "";
@@ -11264,16 +11255,21 @@ class CharacterSheetCombat {
 		if (type === "attack") {
 			const bonus = diceConfig.attackBonus || 0;
 			const critRange = diceConfig.critRange || 20;
-			const mode = diceConfig.mode || "normal";
-			const result = this._page.rollD20?.({mode}) || {roll: 10, roll1: 10, roll2: 10, mode};
-			const total = result.roll + bonus;
+			const mode = getAttackMode(this._state, diceConfig.attackType || "attack:feature", {
+				advantage: diceConfig.mode === "advantage",
+				disadvantage: diceConfig.mode === "disadvantage",
+				event: diceConfig.event,
+			});
+			const result = this._page.rollD20({mode, isAttack: true});
+			const penalty = this._state._getExhaustionD20Penalty?.() || 0;
+			const total = result.roll + bonus - penalty;
 			const bonusStr = bonus >= 0 ? `+${bonus}` : `${bonus}`;
 			const modeNote = mode !== "normal" ? ` (${mode})` : "";
 			void this._page.pAnimateD20?.(result);
 			this._page._showDiceResult?.(
 				`${feature.name} — Attack Roll`,
 				total,
-				`d20(${result.roll}) ${bonusStr}${modeNote}`,
+				this._page.formatD20Breakdown?.(result, bonus, penalty ? ` - ${penalty} (exhaustion)` : "") || `d20(${result.roll}) ${bonusStr}${modeNote}`,
 				result.roll >= critRange ? "charsheet__dice-crit" : result.roll === 1 ? "charsheet__dice-fumble" : "",
 			);
 			return {type: "attack", total, roll: result.roll, isCritical: result.roll >= critRange, isNat20: result.roll === 20, isNat1: result.roll === 1};
@@ -11483,7 +11479,7 @@ class CharacterSheetCombat {
 		// melee-scoped contributions — a ranged-only modifier (Archery) must never
 		// buff Flurry of Blows.
 		const attackBreakdown = this._state.getAttackBonusBreakdown?.(unarmedStrike);
-		const totalBonus = attackBreakdown?.total || 0;
+		const totalBonus = (attackBreakdown?.total || 0) - (this._state._getExhaustionD20Penalty?.() || 0);
 
 		// Resolve damage parameters once
 		const damageBreakdown = this._state.getWeaponDisplayDamageBreakdown?.(unarmedStrike);
@@ -11491,12 +11487,10 @@ class CharacterSheetCombat {
 			+ (damageBreakdown?.total ?? (Number(unarmedStrike.damageBonus) || 0));
 
 		// Check advantage/disadvantage
-		const hasAdvantage = this._state.hasAdvantageFromStatesForAttack(unarmedStrike, "attack:melee:str");
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack:melee:str")
-			|| this._state.hasDisadvantageFromStates?.("attack");
-		let rollMode;
-		if (hasAdvantage && !hasDisadvantage) rollMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) rollMode = "disadvantage";
+		const ability = this._state.getWeaponAbilityResolution?.(unarmedStrike)?.ability || "str";
+		const sources = getD20Sources(this._state, `attack:melee:${ability}`, {attack: unarmedStrike});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollMode = CharacterSheetClassUtils.resolveD20Mode(sources);
 
 		// Roll all strikes and collect results
 		const results = [];
@@ -11504,7 +11498,7 @@ class CharacterSheetCombat {
 		let handOfHarmApplied = false;
 		const dmgType = unarmedStrike.damageType || "bludgeoning";
 		for (let i = 0; i < strikes; i++) {
-			const rollResult = this._page.rollD20?.({mode: rollMode}) || {roll: 10, mode: "normal"};
+			const rollResult = this._page.rollD20({mode: rollMode, isAttack: true});
 			const attackTotal = rollResult.roll + totalBonus;
 			const isCrit = rollResult.roll >= critRange;
 			const isFumble = rollResult.roll === 1;
@@ -11902,17 +11896,19 @@ class CharacterSheetCombat {
 		modalInner.append(resultArea);
 
 		const rollBtn = e_({outer: `<button class="ve-btn ve-btn-sm ve-btn-primary mb-2">🎲 Roll Attacks</button>`});
-		rollBtn.addEventListener("click", () => {
+		rollBtn.addEventListener("click", event => {
 			const numTargets = Math.max(1, Math.min(10, parseInt(numInput.value) || 2));
 			const selectedAtkId = select.value;
 			const selectedAtk = attacks.find(a => String(a.id) === String(selectedAtkId)) || attacks[0];
-			const bonus = this._state.getAttackBonusBreakdown?.(selectedAtk)?.total || 0;
+			const bonus = (this._state.getAttackBonusBreakdown?.(selectedAtk)?.total || 0) - this._state._getExhaustionD20Penalty();
+			const ability = this._state.getWeaponAbilityResolution(selectedAtk).ability;
+			const mode = getAttackMode(this._state, `attack:melee:${ability}`, {attack: selectedAtk, event});
 			const critRange = this._state.getCriticalRange?.({attack: selectedAtk}) || 20;
 
 			resultArea.innerHTML = "";
 			const rows = [];
 			for (let i = 0; i < numTargets; i++) {
-				const result = this._page.rollD20?.({mode: "normal"}) || {roll: 10};
+				const result = this._page.rollD20({mode, isAttack: true});
 				const total = result.roll + bonus;
 				const bonusDamage = i > 0 ? `+${i}d6` : "—";
 				const critClass = result.roll >= critRange ? "text-success bold" : result.roll === 1 ? "text-danger bold" : "";
@@ -12024,7 +12020,7 @@ class CharacterSheetCombat {
 		const results = [];
 		for (let ix = 0; ix < count; ++ix) {
 			results.push({
-				attack: this._rollCombatActionDice(feature, {type: "attack", attackBonus, critRange}),
+				attack: this._rollCombatActionDice(feature, {type: "attack", attackType: "attack:spell", attackBonus, critRange}),
 				damage: this._rollCombatActionDice(feature, {type: "damage", formula, label: `${attack.damageType} damage`}),
 			});
 		}
@@ -12217,12 +12213,12 @@ class CharacterSheetCombat {
 		const section = e_({outer: `<div class="charsheet__action-modal-rolls mb-3 p-2" style="background: var(--bg-faint, #f8f9fa); border-radius: 4px;"></div>`});
 		section.append(e_({outer: `<div class="bold mb-2">🎲 Dice</div>`}));
 
-		// Determine advantage/disadvantage from active states
-		const hasAdvantage = this._state.hasAdvantageFromStates?.("attack") || false;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack") || false;
-		let rollMode = "normal";
-		if (hasAdvantage && !hasDisadvantage) rollMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) rollMode = "disadvantage";
+		const rollMode = diceConfig.type === "attack"
+			? getAttackMode(this._state, diceConfig.attackType || "attack:feature", {
+				advantage: diceConfig.mode === "advantage",
+				disadvantage: diceConfig.mode === "disadvantage",
+			})
+			: "normal";
 
 		// Advantage/disadvantage indicator
 		if (rollMode !== "normal") {
@@ -12244,8 +12240,8 @@ class CharacterSheetCombat {
 			const resultArea = e_({tag: "div", clazz: "charsheet__action-modal-roll-result mt-1"});
 
 			const atkBtn = e_({outer: `<button class="ve-btn ve-btn-sm ve-btn-primary mr-2">🎯 Roll Attack (d20${bonusStr})</button>`});
-			atkBtn.addEventListener("click", () => {
-				const result = this._rollCombatActionDice(feature, {...diceConfig, mode: rollMode});
+			atkBtn.addEventListener("click", event => {
+				const result = this._rollCombatActionDice(feature, {...diceConfig, event});
 				if (result) {
 					const critClass = result.isNat20 ? "bold text-success" : result.isNat1 ? "bold text-danger" : "";
 					const critLabel = result.isNat20 ? " — Critical Hit!" : result.isNat1 ? " — Critical Miss!" : "";

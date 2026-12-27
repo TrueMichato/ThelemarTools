@@ -1,4 +1,5 @@
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {getAttackMode, getSpellAttackRoll} from "./charactersheet-d20.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
 import {CharacterSheetGamblerRules} from "./charactersheet-gambler.js";
 import {CharacterSheetSimulacrumCast} from "./charactersheet-simulacrum-cast.js";
@@ -5304,7 +5305,7 @@ class CharacterSheetSpells {
 	 * @param {*} [opts]
 	 */
 	async _pMaybeApplySeekingSpell (opts = {}) {
-		const {spell, attackRoll = 0, attackTotal = 0, castMeta = null} = opts;
+		const {spell, attackRoll = 0, attackTotal = 0, castMeta = null, rollResult} = opts;
 		if (castMeta?.appliedMetamagic?.key !== "seeking") return castMeta;
 		const attackBonus = attackTotal - attackRoll;
 
@@ -5317,7 +5318,9 @@ class CharacterSheetSpells {
 				label: `${spell?.name || "Spell"} Attack`,
 				total: attackTotal,
 				naturalRoll: attackRoll,
-				breakdown: `1d20 (${attackRoll}) ${attackBonus >= 0 ? "+" : "-"} ${Math.abs(attackBonus)}`,
+				breakdown: rollResult?.roll2 != null
+					? this._page.formatD20Breakdown(rollResult, attackBonus)
+					: `1d20 (${attackRoll}) ${attackBonus >= 0 ? "+" : "-"} ${Math.abs(attackBonus)}`,
 				outcome: "Confirm whether the spell attack missed",
 			}),
 		}));
@@ -5325,7 +5328,17 @@ class CharacterSheetSpells {
 		if (!shouldReroll) return castMeta;
 
 		const rerollResult = this._page.rollD20({isAttack: true});
-		const rerolledRoll = rerollResult?.roll ?? attackRoll;
+		// Seeking replaces one d20. The other face still constrains the attack.
+		if (rollResult?.roll2 != null) {
+			const roll1 = Math.max(rollResult.roll1, rollResult.roll2);
+			const roll2 = rerollResult.roll;
+			Object.assign(rerollResult, {
+				mode: rollResult.mode,
+				roll1,
+				roll2,
+				roll: rollResult.mode === "advantage" ? Math.max(roll1, roll2) : Math.min(roll1, roll2),
+			});
+		}
 
 		return {
 			...(castMeta || {}),
@@ -5333,7 +5346,8 @@ class CharacterSheetSpells {
 				...(castMeta?.attackMeta || {}),
 				seekingRerollUsed: true,
 				originalRoll: attackRoll,
-				rerolledRoll,
+				rerolledRoll: rerollResult.roll,
+				rerollResult,
 			},
 		};
 	}
@@ -5779,12 +5793,16 @@ class CharacterSheetSpells {
 				const aimedBonus = appliedMetamagic?.key === "aimed"
 					? this._rollMetamagicAimedBonus()
 					: null;
-				// Spell attacks are attacks, so use isAttack: true (no Thelemar crit bonus)
-				const rollResult = this._page.rollD20({isAttack: true});
+				// A stored cast supplies its own stats; companion rolls are actor-owned.
+				const isPlayerAttack = !suppressCastRiders && !normalizedCastMeta.actorId;
+				const mode = isPlayerAttack ? getAttackMode(this._state, "attack:spell") : "normal";
+				const penalty = isPlayerAttack ? this._state._getExhaustionD20Penalty() : 0;
+				const rollResult = this._page.rollD20({isAttack: true, mode});
 				const initialRoll = rollResult.roll;
-				const totalAttackBonus = attackBonus + (aimedBonus?.total || 0);
+				const totalAttackBonus = attackBonus + (aimedBonus?.total || 0) - penalty;
 				const seekingCastMeta = await this._pMaybeApplySeekingSpell({
 					spell,
+					rollResult,
 					attackRoll: initialRoll,
 					attackTotal: initialRoll + totalAttackBonus,
 					castMeta: normalizedCastMeta,
@@ -5793,11 +5811,9 @@ class CharacterSheetSpells {
 					normalizedCastMeta.attackMeta = seekingCastMeta.attackMeta;
 					metamagicNotes = this._getCastMetamagicNotes({spellData, castMeta: normalizedCastMeta});
 				}
-				const finalRoll = normalizedCastMeta.attackMeta?.seekingRerollUsed
-					? normalizedCastMeta.attackMeta.rerolledRoll
-					: initialRoll;
-				// Animate the spell-attack d20 (lands on the resolved roll).
-				await this._page.pAnimateDiceSpec?.({groups: [{sides: 20, values: [finalRoll]}]});
+				const finalResult = normalizedCastMeta.attackMeta?.rerollResult || rollResult;
+				const finalRoll = finalResult.roll;
+				await this._page.pAnimateD20?.(finalResult);
 				const criticalRange = suppressCastRiders ? 20 : this._state.getCriticalRange?.({kind: "spell"}) || 20;
 				if (!suppressCastRiders && finalRoll >= criticalRange) await this._pApplyTriggeredFeatCriticalHit({spell, spellData});
 				const aimedText = aimedBonus ? ` + ${aimedBonus.total} aimed` : "";
@@ -5805,8 +5821,13 @@ class CharacterSheetSpells {
 					? ` <span class="ve-muted">(rerolled from ${normalizedCastMeta.attackMeta.originalRoll})</span>`
 					: "";
 				const gamblerAttackNote = gamblerModRoll ? ` <span class="ve-muted">(🎲 ${gamblerModRoll.dice}: ${gamblerModRoll.total})</span>` : "";
-				attackInfo = `<br>Spell Attack: ${finalRoll} + ${attackBonus}${aimedText} = <strong>${finalRoll + totalAttackBonus}</strong>${seekingText}${gamblerAttackNote}`;
-				_rollMeta.attack = {total: finalRoll + totalAttackBonus, breakdown: `1d20 (${finalRoll}) + ${attackBonus}${aimedText}`};
+				const extra = `${aimedText}${penalty ? ` - ${penalty} (exhaustion)` : ""}`;
+				const breakdown = finalResult.roll2 != null
+					? this._page.formatD20Breakdown(finalResult, attackBonus, extra)
+					: `1d20 (${finalRoll}) + ${attackBonus}${extra}`;
+				const summary = finalResult.roll2 != null ? breakdown : `${finalRoll} + ${attackBonus}${extra}`;
+				attackInfo = `<br>Spell Attack: ${summary} = <strong>${finalRoll + totalAttackBonus}</strong>${seekingText}${gamblerAttackNote}`;
+				_rollMeta.attack = {total: finalRoll + totalAttackBonus, breakdown};
 			}
 
 			// Check for save DC
@@ -10618,25 +10639,24 @@ class CharacterSheetSpells {
 	 * @param {string} className
 	 * @param {number} bonus
 	 */
-	_rollSpellsTabAttack (event, className, bonus) {
+	async _rollSpellsTabAttack (event, className, bonus) {
 		if (!Number.isFinite(bonus)) return;
 
-		const hasAdvantage = this._state.hasAdvantageFromStates?.("attack:spell")
-			|| this._state.hasAdvantageFromStates?.("attack");
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack:spell")
-			|| this._state.hasDisadvantageFromStates?.("attack");
-		let stateMode;
-		if (hasAdvantage && !hasDisadvantage) stateMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) stateMode = "disadvantage";
+		const probe = this._state.aggregateModifiers?.("attack:spell");
+		const picked = probe?.conditionalsAvailable?.length
+			? await this._page._pPickConditionalModifiers({rollLabel: "Spell Attack", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mode, conditionalBonus, penalty} = getSpellAttackRoll(this._state, event, probe, picked);
 
 		const stateAttackBonus = (this._state.getBonusFromStates?.("attack") || 0)
 			+ (this._state.getBonusFromStates?.("attack:spell") || 0);
-		const totalBonus = bonus + stateAttackBonus;
+		const totalBonus = bonus + stateAttackBonus + conditionalBonus;
 
 		// Spell attacks ARE attacks: pass isAttack so any Nat1/Nat20 check/save rule
 		// does not leak into the breakdown.
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
-		const total = rollResult.roll + totalBonus;
+		const rollResult = this._page.rollD20({mode, isAttack: true});
+		const total = rollResult.roll + totalBonus - penalty;
 
 		const critRange = this._state.getCriticalRange?.({kind: "spell"}) || 20;
 		let resultClass = "";
@@ -10654,11 +10674,11 @@ class CharacterSheetSpells {
 		this._page.showDiceResult({
 			title: `${className ? `${className} ` : ""}Spell Attack${modeLabel}`,
 			roll: rollResult.roll,
-			modifier: totalBonus,
+			modifier: totalBonus - penalty,
 			total,
 			resultClass,
 			resultNote,
-			subtitle: this._page.formatD20Breakdown(rollResult, totalBonus),
+			subtitle: this._page.formatD20Breakdown(rollResult, totalBonus, penalty ? ` - ${penalty} (exhaustion)` : ""),
 		});
 		if (rollResult.roll >= critRange) {
 			void this._pApplyTriggeredFeatCriticalHit({

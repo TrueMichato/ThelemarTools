@@ -1,4 +1,5 @@
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
+import {CharacterSheetClassUtils} from "./charactersheet-class-utils.js";
 
 export function hasExhaustionDisadvantage (state, family) {
 	return state.getExhaustionRules?.() === "2014"
@@ -72,4 +73,19 @@ export function rollDeathSave (page, state, event) {
 	const natRange = calc.hasChampionSurvivorDefyDeath ? (calc.championSurvivorDeathSaveNatRange || 18) : 20;
 	const subtitle = page.formatD20Breakdown?.(rollResult, profBonus, penalty ? ` - ${penalty} (exhaustion)` : "");
 	return {rollResult, total, profBonus, penalty, natRange, subtitle};
+}
+
+export function getAttackMode (state, type, options = {}) {
+	return CharacterSheetClassUtils.resolveD20Mode(getD20Sources(state, type, options));
+}
+
+export function getSpellAttackRoll (state, event, probe, picked) {
+	const aggregate = picked ? state.aggregateModifiers("attack:spell", {appliedConditionalIds: picked.appliedConditionalIds}) : probe;
+	const sources = getD20Sources(state, "attack:spell", {event, aggregate});
+	return {
+		...sources,
+		mode: CharacterSheetClassUtils.resolveD20Mode(sources),
+		penalty: state._getExhaustionD20Penalty?.() || 0,
+		conditionalBonus: picked ? aggregate.bonus - probe.bonus : 0,
+	};
 }
