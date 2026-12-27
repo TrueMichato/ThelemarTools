@@ -81,8 +81,8 @@
 			"page": 274,
 			"srd": false,
 			"entries": [
-				"The slaadi are enormous, frog-like humanoids native to Limbo, the plane of pure chaos. They embody unfettered disorder — vicious, capricious, and driven by an ever-shifting compulsion to reproduce, hunt, and multiply. Their society, such as it is, is loosely ruled by the {@creature Slaad, Death|MM|Death Slaadi} and the twin slaad lords Ssendam and Ygorl, but any given slaad is more likely to devour its siblings than serve them.",
-				"Slaadi are categorized by the color of their hides, which corresponds to a rigid ecological hierarchy: {@creature Slaad, Red|MM|Red} and {@creature Slaad, Blue|MM|Blue} are the numerous “infectors,” spreading the slaad race through implanted eggs and Chaos Phage; {@creature Slaad, Green|MM|Green} are shape-shifting spies and wanderers; {@creature Slaad, Gray|MM|Gray} and {@creature Slaad, Death|MM|Death} are the powerful, spellcasting elders."
+				"The slaadi are enormous, frog-like humanoids native to Limbo, the plane of pure chaos. They embody unfettered disorder — vicious, capricious, and driven by an ever-shifting compulsion to reproduce, hunt, and multiply. Their society, such as it is, is loosely ruled by the {@creature Death Slaad|MM|Death Slaadi} and the twin slaad lords Ssendam and Ygorl, but any given slaad is more likely to devour its siblings than serve them.",
+				"Slaadi are categorized by the color of their hides, which corresponds to a rigid ecological hierarchy: {@creature Red Slaad|MM|Red} and {@creature Blue Slaad|MM|Blue} are the numerous “infectors,” spreading the slaad race through implanted eggs and Chaos Phage; {@creature Green Slaad|MM|Green} are shape-shifting spies and wanderers; {@creature Gray Slaad|MM|Gray} and {@creature Death Slaad|MM|Death} are the powerful, spellcasting elders."
 			],
 			"additionalSources": [
 				{
