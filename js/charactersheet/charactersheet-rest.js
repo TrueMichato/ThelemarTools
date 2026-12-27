@@ -80,9 +80,109 @@ class CharacterSheetRest {
 		});
 	}
 
+	static _getRestRowName (row) {
+		switch (row.kind) {
+			case "slot": return `Level ${row.level} slots`;
+			case "pact": return `Pact slots (level ${row.level})`;
+			case "hitDie": return `Hit Dice (${row.id})`;
+			case "feat": return `${row.name || "Unnamed feat"} (feat)`;
+			case "innate": return `${row.name || "Unnamed spell"} (innate)`;
+			default: return row.name || "Unnamed counter";
+		}
+	}
+
+	static _getRestLine (row) {
+		const label = CharacterSheetRest._getRestRowName(row);
+		const balance = `${row.current}/${row.max}`;
+		if (row.status === "unresolved") {
+			if (row.reason === "unsupported-formula") return [label, `Unsupported formula: ${row.formula}`];
+			if (row.reason === "drain-expires") return [label, "Drain expires; check the new limit"];
+			return [label, "Recovery rule or balance unclear"];
+		}
+		if (row.status === "roll") return [label, `${balance} · Roll ${row.formula} on Finish (at most +${row.max - row.current})`];
+		if (row.status === "full") return [label, `Already full · ${balance}`];
+		if (row.status === "unchanged") {
+			const timing = {
+				short: "Short or long rest",
+				long: "Long rest",
+				restShort: "Short rest only",
+				restLong: "Long rest",
+				dawn: "Dawn or long rest",
+				dusk: "Dusk or long rest",
+				midnight: "Midnight or long rest",
+				round: "New round",
+				"no-slot-recovery": "Cannot regain slots",
+			};
+			return [label, `${balance} · ${timing[row.reason] || "No automatic refill"}`];
+		}
+		const change = `${row.current} → ${row.next}/${row.max}`;
+		if (row.status === "expires") return [label, `${change} · Extra slot expires`];
+		return [label, `${change} · +${row.change}`];
+	}
+
+	static _appendRestRows (parent, lines, {limit = 4, disclosure = null} = {}) {
+		if (!lines.length) return;
+		const list = rows => {
+			const ul = e_({tag: "ul", clazz: "charsheet__rest-lines"});
+			for (const [label, value] of rows) {
+				const li = e_({tag: "li", clazz: "charsheet__rest-line"});
+				li.append(e_({tag: "span", txt: label}), e_({tag: "strong", txt: value}));
+				ul.append(li);
+			}
+			return ul;
+		};
+		if (!disclosure) parent.append(list(lines.slice(0, limit)));
+		const more = disclosure ? lines : lines.slice(limit);
+		if (!more.length) return;
+		const details = e_({tag: "details", clazz: "charsheet__rest-details"});
+		details.append(e_({tag: "summary", txt: disclosure ? `${disclosure} (${more.length})` : `${more.length} more`}), list(more));
+		parent.append(details);
+	}
+
+	static _getRestPreview ({recovery, read, calc, hp, hitDice = []}) {
+		const preview = e_({tag: "div", clazz: "charsheet__rest-preview"});
+		const gains = [];
+		const rolls = [];
+		const checks = [];
+		const other = [];
+		const isLong = recovery.restType === "long";
+		if (isLong && hp.current < hp.max) gains.push(["HP", `${hp.current} → ${hp.max} · +${hp.max - hp.current}`]);
+		const slotChoice = !isLong && (calc.hasArcaneRecovery || calc.hasNaturalRecovery);
+		const slotBudget = calc.hasArcaneRecovery ? calc.arcaneRecoverySlotLevels : calc.naturalRecoverySlots;
+		const canChoose = slotChoice && !(read.getFeature(calc.hasArcaneRecovery ? "Arcane Recovery" : "Natural Recovery")?.uses?.current <= 0);
+		for (const row of [...hitDice, ...recovery.rows]) {
+			if (row.status === "unchanged" && row.kind === "slot" && canChoose && row.level <= Math.min(5, slotBudget)) continue;
+			if (!isLong && calc.hasSorcerousRestoration && row.kind === "resource" && row.name === "Sorcery Points" && row.status === "unchanged") continue;
+			const line = CharacterSheetRest._getRestLine(row);
+			if (row.status === "unresolved") checks.push(line);
+			else if (row.status === "roll") rolls.push(line);
+			else if (row.status === "fixed") gains.push(line);
+			else if (row.status === "expires") other.unshift(line);
+			else other.push(line);
+		}
+		const cannons = read.listEfaEldritchCannons?.().length || 0;
+		if (cannons) other.unshift([cannons === 1 ? "Eldritch Cannon" : "Eldritch Cannons", cannons === 1 ? "Expires" : `${cannons} expire`]);
+		if (isLong) {
+			for (const companion of CharacterSheetRest._getWildShapeCompanions(read)) {
+				other.unshift([companion.customName || companion.name, "Dismissed"]);
+			}
+		}
+		if (gains.length || rolls.length) {
+			preview.append(e_({tag: "h4", txt: "Will recover"}));
+			CharacterSheetRest._appendRestRows(preview, [...rolls, ...gains]);
+		}
+		if (checks.length) {
+			preview.append(e_({tag: "h4", txt: "Check manually"}));
+			CharacterSheetRest._appendRestRows(preview, checks, {limit: 2});
+		}
+		CharacterSheetRest._appendRestRows(preview, other, {disclosure: "Won’t recover / expires"});
+		return preview;
+	}
+
 	async _showShortRestDialog () {
 		const read = this._getRestInspection();
-		const {current: currentHp, max: maxHp} = read.getHp();
+		const hp = read.getHp();
+		const {current: currentHp, max: maxHp} = hp;
 		const hitDice = read.getHitDice();
 		const availableHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "short").some(row => row.status === "choice");
 		const companionHitDieTargets = (read.getCompanions?.() || []).filter(companion =>
@@ -97,6 +197,7 @@ class CharacterSheetRest {
 		const calc = read.getFeatureCalculations();
 		const canReduceExhaustion = calc.hasTireless && (read.getExhaustion?.() || 0) > 0;
 		const recovery = this._state.getRestRecovery("short");
+		if (!recovery.available) return JqueryUtil.doToast({type: "warning", content: "This character cannot take a short rest."});
 
 		// Memorize Spell (2024 Wizard) is usable on a Short Rest even at full HP, so
 		// it must keep the dialog from short-circuiting when there's a swap available.
@@ -113,7 +214,8 @@ class CharacterSheetRest {
 			&& !conditions.length
 			&& !isConcentrating
 			&& !(calc.relentlessRageDc > 10)
-			&& !recovery.rows.some(row => row.status === "fixed" || row.status === "roll")
+			&& !calc.hasArcaneRecovery && !calc.hasNaturalRecovery && !calc.hasSorcerousRestoration
+			&& !recovery.rows.some(row => ["fixed", "roll", "unresolved"].includes(row.status))
 			&& !canReduceExhaustion
 			&& !canMemorizeSpell
 			&& !canRetuneEfaArmorModel
@@ -131,7 +233,8 @@ class CharacterSheetRest {
 		const spentDice = {};
 		const pendingCompanionHitDice = [];
 
-		const eleTotalHealing = e_({tag: "span", clazz: "charsheet__rest-healing-value", txt: "0"});
+		const eleTotalHealing = e_({tag: "output", clazz: "charsheet__rest-healing-value", attrs: {"aria-live": "polite"}});
+		const preview = CharacterSheetRest._getRestPreview({recovery, read, calc, hp});
 
 		// Track which conditions to remove
 		const conditionsToRemove = new Set();
@@ -139,9 +242,11 @@ class CharacterSheetRest {
 
 		ee`<div class="charsheet__rest-modal">
 			<div class="charsheet__rest-intro">
-				<p class="mb-1">During a short rest (typically 1 hour), you can spend Hit Dice to recover hit points.</p>
-				<p class="mb-0">Current HP: <span class="charsheet__rest-current-hp">❤️ ${currentHp}/${maxHp}</span></p>
+				<strong>1 hour · ${currentHp}/${maxHp} HP</strong>
+				<span>Roll Hit Dice now. You spend them only when you finish.</span>
 			</div>
+			${preview}
+			<h4 class="charsheet__rest-choices">Your choices</h4>
 			
 			<div class="charsheet__rest-section">
 				<div class="charsheet__rest-section-title">🎲 Available Hit Dice</div>
@@ -157,10 +262,8 @@ class CharacterSheetRest {
 			` : ""}
 			
 			<div class="charsheet__rest-healing-display">
-				<span class="charsheet__rest-healing-icon">💚</span>
-				<span class="charsheet__rest-healing-label">Total Healing:</span>
+				<span class="charsheet__rest-healing-label">Healing on Finish</span>
 				${eleTotalHealing}
-				<span class="charsheet__rest-healing-label">HP</span>
 			</div>
 			
 			${conditions.length > 0 || isConcentrating ? `
@@ -210,6 +313,7 @@ class CharacterSheetRest {
 				const constitutionModifier = read.getCompanionAbilityMod(companion.id, "con");
 				const eleRemaining = e_({tag: "span", txt: `${remaining}`});
 				const eleProjectedHp = e_({tag: "span", txt: `${projectedHp}/${companion.hp.max} HP`});
+				const draft = e_({tag: "span", clazz: "charsheet__rest-die-draft", attrs: {role: "status"}});
 				const btn = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", txt: `🎲 Roll ${companion.hitDice.die || "d8"}`});
 
 				btn.onClick(() => {
@@ -224,10 +328,7 @@ class CharacterSheetRest {
 					eleRemaining.txt(`${remaining}`);
 					eleProjectedHp.txt(`${projectedHp}/${companion.hp.max} HP`);
 					if (remaining <= 0 || projectedHp >= companion.hp.max) btn.disabled = true;
-					JqueryUtil.doToast({
-						type: "success",
-						content: `${companion.customName || companion.name}: ${companion.hitDice.die || "d8"} (${roll}) + CON (${constitutionModifier >= 0 ? "+" : ""}${constitutionModifier}) = ${actual} HP`,
-					});
+					draft.txt(`Rolled ${roll} · ${constitutionModifier >= 0 ? "+" : ""}${constitutionModifier} CON · +${actual} HP on Finish`);
 					this._page._rollHistory?.addRoll({
 						title: `${companion.customName || companion.name} Hit Die`,
 						total: actual,
@@ -242,6 +343,7 @@ class CharacterSheetRest {
 					</div>
 					<span class="charsheet__hit-die-remaining">${eleRemaining} / ${companion.hitDice.max} remaining • ${eleProjectedHp}</span>
 					${btn}
+					${draft}
 				</div>`.appendTo(companionHdContainer);
 			});
 		}
@@ -255,6 +357,7 @@ class CharacterSheetRest {
 				// Track remaining locally for display
 				let remaining = hd.current;
 				const eleRemaining = e_({tag: "span", txt: `${remaining}`});
+				const draft = e_({tag: "span", clazz: "charsheet__rest-die-draft", attrs: {role: "status"}});
 				const btn = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", txt: "🎲 Roll"});
 				if (hd.current <= 0) btn.disabled = true;
 
@@ -281,10 +384,7 @@ class CharacterSheetRest {
 
 					if (remaining <= 0) btn.disabled = true;
 
-					JqueryUtil.doToast({
-						type: "success",
-						content: `🎲 Rolled d${hd.die} (${roll}) + CON (${conMod >= 0 ? "+" : ""}${conMod}) = ${healing} HP`,
-					});
+					draft.txt(`Last roll: ${roll} · ${conMod >= 0 ? "+" : ""}${conMod} CON · ${healing} healing before the HP cap`);
 
 					this._page._rollHistory?.addRoll({title: `Hit Die: ${hd.className}`, total: healing, breakdown: `d${hd.die} (${roll}) + CON (${conMod >= 0 ? "+" : ""}${conMod})`});
 				});
@@ -296,6 +396,7 @@ class CharacterSheetRest {
 					</div>
 					<span class="charsheet__hit-die-remaining">${eleRemaining} / ${hd.max} remaining</span>
 					${btn}
+					${draft}
 				</div>`.appendTo(hdContainer);
 			});
 		}
@@ -316,7 +417,8 @@ class CharacterSheetRest {
 		const refreshHealingTotal = () => {
 			const hasSpent = Object.keys(spentDice).length > 0;
 			const {total} = CharacterSheetRest.computeRestBonusHealing({bonuses: restBonuses, suppressedNames: suppressedBonuses, hasSpentHitDice: hasSpent});
-			eleTotalHealing.txt(`${totalHealing + total}`);
+			const gain = Math.max(0, Math.min(maxHp - currentHp, totalHealing + total));
+			eleTotalHealing.txt(`+${gain} HP · ${currentHp} → ${currentHp + gain}${gain < totalHealing + total ? " (capped)" : ""}`);
 			eleBonusRows.forEach(({bonus, eleState, cb}) => {
 				if (!cb.checked) return void eleState.txt("suppressed");
 				if (bonus.requiresHitDice && !hasSpent) return void eleState.txt("spend a Hit Die");
@@ -379,8 +481,8 @@ class CharacterSheetRest {
 
 					slotRecoverySelections[lvl] = 0;
 					const eleCount = e_({tag: "span", txt: "0"});
-					const btnAdd = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-primary", txt: "+"});
-					const btnRemove = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-default", txt: "−"});
+					const btnAdd = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-primary", txt: "+", attrs: {"aria-label": `Recover another level ${lvl} slot`}});
+					const btnRemove = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-default", txt: "−", attrs: {"aria-label": `Recover one fewer level ${lvl} slot`}});
 					btnRemove.disabled = true;
 
 					const updateTotal = () => {
@@ -521,13 +623,15 @@ class CharacterSheetRest {
 
 				// Material rest bonuses land AFTER the dice healing and are reported separately,
 				// so the log distinguishes "you rolled well" from "the pearl paid out".
-				const bonusHealing = this._applyRestBonusHealing({
+				const afterSave = [];
+				this._applyRestBonusHealing({
 					bonuses: restBonuses,
 					suppressedNames: suppressedBonuses,
 					hasSpentHitDice: Object.keys(spentDice).length > 0,
+					afterSave,
 				});
 
-				this._restoreResources("short");
+				const items = this._restoreResources("short");
 				this._state.restoreSignatureSpells?.();
 
 				this._state.recoverRestSlots("short");
@@ -560,7 +664,7 @@ class CharacterSheetRest {
 				}
 
 				// Sorcerous Restoration is auto-applied via onShortRest → applySorcerousRestoration
-				const spRecovered = this._state.applySorcerousRestoration();
+				this._state.applySorcerousRestoration();
 
 				// Apply Hunter's Prey option swap, if changed
 				huntersPreySwap?.apply();
@@ -575,12 +679,9 @@ class CharacterSheetRest {
 				const armorModelOutcome = armorModelSwitch?.apply() || null;
 				const armorModelFeedback = CharacterSheetRest.getEfaArmorModelRestFeedback(armorModelOutcome);
 
-				let message = `😴 Short rest complete!`;
-				if (totalHealing > 0) message += ` Recovered ${totalHealing} HP.`;
+				let message = "";
 				if (companionHealing > 0) message += ` Companions recovered ${companionHealing} HP.`;
-				if (bonusHealing > 0) message += ` Materials added ${bonusHealing} HP.`;
 				if (slotsRecovered > 0) message += ` Recovered ${slotsRecovered} spell slot(s) via ${slotRecoveryFeatureName}.`;
-				if (spRecovered > 0) message += ` Recovered ${spRecovered} sorcery point(s).`;
 				if (conditionsToRemove.size > 0) message += ` Removed ${conditionsToRemove.size} condition(s).`;
 				if (shouldBreakConcentration) message += ` Broke concentration.`;
 				if (tirelessReduced > 0) message += ` Tireless reduced exhaustion by ${tirelessReduced}.`;
@@ -588,7 +689,7 @@ class CharacterSheetRest {
 				message += armorModelFeedback.successSuffix;
 				if (efaCannonExpiry?.count) message += ` ${efaCannonExpiry.count} Eldritch Cannon${efaCannonExpiry.count === 1 ? "" : "s"} expired.`;
 
-				return {ok: true, message, warning: armorModelFeedback.warning};
+				return {ok: true, message, warning: armorModelFeedback.warning, items, afterSave};
 			};
 			const result = await this._pCommitRest({restType: "short", context, dialog, apply});
 			if (!result.ok) {
@@ -598,7 +699,7 @@ class CharacterSheetRest {
 				return;
 			}
 			close(true);
-			if (this._isRestOwnerCurrent(context)) this._showRestResult(result);
+			if (this._isRestOwnerCurrent(context)) this._showRestResult(result, {hp, hitDice, recovery});
 		});
 
 		ee`<div class="charsheet__modal-footer">
@@ -637,18 +738,25 @@ class CharacterSheetRest {
 	 * a player who sees a single combined number cannot tell a lucky die from a material
 	 * paying out, and the toast plus roll-history entry are what make the pearl legible.
 	 *
-	 * @param {{bonuses?: *[], suppressedNames?: Set<string>, hasSpentHitDice?: boolean}} opts
+	 * @param {{bonuses?: *[], suppressedNames?: Set<string>, hasSpentHitDice?: boolean, afterSave?: Function[]}} opts
 	 * @returns {number} Hit points actually added.
 	 */
 	_applyRestBonusHealing (opts) {
 		const {total, applied} = CharacterSheetRest.computeRestBonusHealing(opts);
 		if (total <= 0) return 0;
 
+		const hp = this._state.getHp().current;
 		this._state.heal(total);
+		const gained = this._state.getHp().current - hp;
+		if (!gained) return 0;
 		const names = applied.map(it => it.name).join(", ");
-		JqueryUtil.doToast({type: "success", content: `💠 ${names}: +${total} HP`});
-		this._page._rollHistory?.addRoll({title: `Short Rest: ${names}`, total, breakdown: "material rest bonus"});
-		return total;
+		const report = () => {
+			JqueryUtil.doToast({type: "success", content: `💠 ${CharacterSheetClassUtils.escapeHtml(names)}: +${gained} HP`});
+			this._page._rollHistory?.addRoll({title: `Short Rest: ${names}`, total: gained, breakdown: "material rest bonus"});
+		};
+		if (opts.afterSave) opts.afterSave.push(report);
+		else report();
+		return gained;
 	}
 
 	/**
@@ -977,22 +1085,19 @@ class CharacterSheetRest {
 
 	async _showLongRestDialog ({focusAdventurersAtlas = false, focusSimulacrum = null} = {}) {
 		const read = this._getRestInspection();
-		const {current: currentHp, max: maxHp} = read.getHp();
+		const hp = read.getHp();
+		const {current: currentHp, max: maxHp} = hp;
 		const hitDice = read.getHitDice();
-		const totalMaxHd = hitDice.reduce((sum, hd) => sum + hd.max, 0);
-		const totalCurrentHd = hitDice.reduce((sum, hd) => sum + hd.current, 0);
 		const currentExhaustion = read.getExhaustion();
 		const recoveredHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "long");
-		const newHdTotal = recoveredHitDice.reduce((sum, row) => sum + row.next, 0);
 		const conditions = read.getConditionNames?.() || [];
 		const isConcentrating = read.isConcentrating?.();
 		const concentration = read.getConcentration?.();
 		const calc = read.getFeatureCalculations();
 
-		// Items whose recharge period is satisfied by a long rest — surfaced so the
-		// player knows what will refresh (dice-based ones are rolled on apply).
-		const rechargingItems = this._state.getRestRecovery("long").rows
-			.filter(row => row.kind === "item" && ["fixed", "roll"].includes(row.status));
+		const recovery = this._state.getRestRecovery("long");
+		if (!recovery.available) return JqueryUtil.doToast({type: "warning", content: "This character cannot take a long rest."});
+		const preview = CharacterSheetRest._getRestPreview({recovery, read, calc, hp, hitDice: recoveredHitDice});
 
 		const opened = await this._pOpenRestDialog("🌙 Long Rest");
 		if (!opened.isCurrent()) return;
@@ -1013,75 +1118,24 @@ class CharacterSheetRest {
 		// Track which conditions to remove
 		const conditionsToRemove = new Set(conditions); // All checked by default for long rest
 		const conditionCheckboxes = [];
+		const hasOptions = hp.temp > 0 || currentExhaustion > 0 || hasAbilityDamage;
 
 		ee`<div class="charsheet__rest-modal">
 			<div class="charsheet__rest-intro">
-				<p class="mb-0">A long rest (typically 8 hours) restores all hit points and recovers spent Hit Dice.</p>
+				<strong>8 hours · ${currentHp}/${maxHp} HP</strong>
+				<span>Recover half your Hit Dice of each type, rounded down, at least one per type.</span>
 			</div>
-			
-			<div class="charsheet__rest-section">
-				<div class="charsheet__rest-section-title">📊 Recovery Summary</div>
-				<ul class="charsheet__rest-recovery-list">
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">❤️ Hit Points</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${currentHp}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${maxHp}</span>
-							<span class="ve-muted">(full)</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">🎲 Hit Dice</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${totalCurrentHd}/${totalMaxHd}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${newHdTotal}/${totalMaxHd}</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">✨ Spell Slots</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">All recovered</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">⚡ Class Resources</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">All recovered</span>
-						</div>
-					</li>
-					${rechargingItems.length ? `
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">🔋 Item Recharges</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">${rechargingItems.map(it => `${it.name} (${it.formula})`).join(", ")}</span>
-						</div>
-					</li>
-					` : ""}
-					${currentExhaustion > 0 ? `
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">😫 Exhaustion</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${currentExhaustion}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${currentExhaustion - 1}</span>
-						</div>
-					</li>
-					` : ""}
-				</ul>
-			</div>
-			
-			<div class="charsheet__rest-section">
-				<div class="charsheet__rest-section-title">⚙️ Options</div>
+			${preview}
+			${hasOptions || conditions.length || isConcentrating ? `<h4 class="charsheet__rest-choices">Your choices</h4>` : ""}
+			<div class="charsheet__rest-section ${hasOptions ? "" : "ve-hidden"}">
 				<div class="charsheet__rest-options" id="long-rest-options-container">
-					<label class="charsheet__rest-option">
+					<label class="charsheet__rest-option ${hp.temp ? "" : "ve-hidden"}">
 						${cbResetTempHp}
-						<span>Reset temporary HP to 0</span>
+						<span>Clear temporary HP (${hp.temp} → 0)</span>
 					</label>
-					<label class="charsheet__rest-option ${currentExhaustion === 0 ? "charsheet__rest-option--disabled" : ""}">
+					<label class="charsheet__rest-option ${currentExhaustion ? "" : "ve-hidden"}">
 						${cbClearExhaustion}
-						<span>Reduce exhaustion by 1 level ${currentExhaustion === 0 ? "(none to reduce)" : ""}</span>
+						<span>Reduce exhaustion by 1 level (${currentExhaustion} → ${Math.max(0, currentExhaustion - 1)})</span>
 					</label>
 				</div>
 			</div>
@@ -1270,7 +1324,7 @@ class CharacterSheetRest {
 				this._state.recoverRestSlots("long");
 
 				// Restore long-rest and short-rest resources
-				this._restoreResources("long");
+				const items = this._restoreResources("long");
 				this._state.restoreSignatureSpells?.();
 				this._state.restoreCartographerMappingMagicUses?.();
 
@@ -1358,7 +1412,7 @@ class CharacterSheetRest {
 				}
 				const repairReceipts = this._commitSimulacrumLongRestRepairs(repairRequests);
 
-				let message = "🌙 Long rest complete! All resources restored.";
+				let message = "";
 				if (primalFocusChanged) message += ` Primal Focus set to ${primalFocusChanged}.`;
 				if (daemonologistSideChanged) message += ` Fair and Foul set to ${daemonologistSideChanged}.`;
 				if (forkedTongueChanged) message += ` Forked Tongue: swapped ${forkedTongueChanged}.`;
@@ -1396,7 +1450,7 @@ class CharacterSheetRest {
 				}
 				for (const repair of repairReceipts) message += ` Simulacrum repaired by ${repair.actualHp} HP for ${repair.costGp} gp.`;
 
-				return {ok: true, message, warning: armorModelFeedback.warning, calcs};
+				return {ok: true, message, warning: armorModelFeedback.warning, calcs, items};
 			};
 			const result = await this._pCommitRest({restType: "long", context, dialog, apply});
 			if (!result.ok) {
@@ -1408,7 +1462,7 @@ class CharacterSheetRest {
 				return;
 			}
 			close(true);
-			if (this._isRestOwnerCurrent(context)) this._showRestResult(result);
+			if (this._isRestOwnerCurrent(context)) this._showRestResult(result, {hp, hitDice, recovery, currentExhaustion});
 		});
 
 		ee`<div class="charsheet__modal-footer">
@@ -2249,21 +2303,22 @@ class CharacterSheetRest {
 	 * @private
 	 */
 	_removeWildShapeCompanionsOnLongRest () {
-		const T = CharacterSheetState.COMPANION_TYPES || {};
-		const companions = this._state.getCompanions?.() || [];
 		let removed = 0;
-		for (const c of companions) {
-			const isWildShapeForm = c.type === T.WILD_SHAPE;
-			const isWildCompanionFamiliar = c.type === T.FAMILIAR && /^wild companion\b/i.test(c.origin || "");
-			if (isWildShapeForm || isWildCompanionFamiliar) {
-				if (this._state.removeCompanion?.(c.id)) removed++;
-			}
+		for (const c of CharacterSheetRest._getWildShapeCompanions(this._state)) {
+			if (this._state.removeCompanion?.(c.id)) removed++;
 		}
 		// Drop any lingering Wild Shape active state so derived stats reset too.
 		if (this._state.isStateTypeActive?.("wildShape")) {
 			this._state.deactivateState?.("wildShape");
 		}
 		return removed;
+	}
+
+	static _getWildShapeCompanions (state) {
+		const T = CharacterSheetState.COMPANION_TYPES;
+		return (state.getCompanions?.() || []).filter(c =>
+			c.type === T.WILD_SHAPE || (c.type === T.FAMILIAR && /^wild companion\b/i.test(c.origin || "")),
+		);
 	}
 
 	_getEfaArmorModelOptions () {
@@ -3050,37 +3105,22 @@ class CharacterSheetRest {
 			this._state.restoreFocusPool?.();
 		}
 
-		// Restore item charges — routes through the canonical state operation so the
-		// parse/roll/clamp behavior matches the inventory-row Recharge button. Roll-based
-		// recharges are rolled once here and logged to roll history. Runs inside the
-		// existing rest undo snapshot, so these changes are covered by rest undo.
-		const items = this._state.getItems();
+		// Keep the real roll, including zero gains, for feedback after the save.
 		const restoredItems = this._state._rechargeItemsOnRest(restType, {
+			includeRolls: true,
 			onError: (item, error) => {
 				// eslint-disable-next-line no-console
 				console.warn(`[CharSheet Rest] Failed to recharge item "${item.name}":`, error);
 			},
 		});
-		for (const result of restoredItems) {
-			this._page?._rollHistory?.addRoll({
-				title: `Recharge: ${result.name}`,
-				total: result.restored,
-				breakdown: result.breakdown,
-			});
-		}
 		this._state.restoreItemPowerUses?.(restType);
+		if (restType === "long") this._state.rechargeAllGemstones();
+		return restoredItems;
+	}
 
-		// Show toast for restored item charges
-		if (restoredItems.length > 0) {
-			const itemList = restoredItems.map(i => `${i.name}: +${i.restored} (${i.newCharges}/${i.max})`).join(", ");
-			JqueryUtil.doToast({
-				type: "info",
-				content: `Item charges restored: ${itemList}`,
-			});
-		}
-
+	_showSpellwardReminder (restType) {
 		// Remind players about choose-N spell immunities (Threefold Spellward, etc.)
-		const spellwardItems = items.filter(it => {
+		const spellwardItems = this._state.getItems().filter(it => {
 			if (!it.spellImmunitySlots?.count) return false;
 			if (!it.equipped) return false;
 			if (it.requiresAttunement && !it.attuned) return false;
@@ -3107,12 +3147,6 @@ class CharacterSheetRest {
 				}
 			}
 		}
-
-		// Recharge socketed gemstones on long rest (dawn recharge)
-		if (restType === "long") {
-			this._state.rechargeAllGemstones();
-		}
-		return restoredItems;
 	}
 
 	/**
@@ -3431,12 +3465,53 @@ class CharacterSheetRest {
 		return {...result, restType, committed: true, restCommitted: true};
 	}
 
-	_showRestResult ({restType, message, warning, calcs}) {
-		JqueryUtil.doToast({type: "success", content: message});
+	_getRestResultContent ({restType, message, items}, {hp, hitDice, recovery, currentExhaustion}) {
+		const content = e_({tag: "div", clazz: "charsheet__rest-result", attrs: {role: "status"}});
+		const title = restType === "short" ? "Short rest complete" : "Long rest complete";
+		content.append(e_({tag: "strong", txt: `${title} · Saved`}));
+		const lines = [];
+		const now = this._state.getHp();
+		if (hp.current !== now.current) lines.push(["HP", `${hp.current} → ${now.current}`]);
+		if (hp.temp !== now.temp) lines.push(["Temporary HP", `${hp.temp} → ${now.temp}`]);
+		for (const item of items) {
+			const roll = item.isDice ? `${item.formula} rolled ${item.rolls.join(" + ")} · ` : "";
+			lines.push([item.name, `${roll}+${item.restored} (${item.previous} → ${item.newCharges}/${item.max})`]);
+		}
+		for (const die of this._state.getHitDice()) {
+			const prior = hitDice.find(it => it.type === die.type);
+			if (prior && prior.current !== die.current) lines.push([`Hit Dice (${die.type})`, `${prior.current} → ${die.current}/${die.max}`]);
+		}
+		if (currentExhaustion > 0 && currentExhaustion !== this._state.getExhaustion()) {
+			lines.push(["Exhaustion", `${currentExhaustion} → ${this._state.getExhaustion()}`]);
+		}
+		const after = this._state.getRestRecovery(restType).rows;
+		for (const row of recovery.rows) {
+			if (row.kind === "item") {
+				if (row.reason === "unsupported-formula") lines.push([row.name, "Unsupported formula · check manually"]);
+				continue;
+			}
+			const next = after.find(it => it.kind === row.kind && it.id === row.id);
+			if (!next || !row.id || !Number.isFinite(row.current) || !Number.isFinite(next.current) || next.current === row.current) continue;
+			lines.push([CharacterSheetRest._getRestRowName(row), `${row.current} → ${next.current}/${next.max}`]);
+		}
+		CharacterSheetRest._appendRestRows(content, lines, {limit: 3});
+		if (message) content.append(e_({tag: "div", txt: message.trim()}));
+		return content;
+	}
+
+	_showRestResult (result, before) {
+		const {restType, items, warning, calcs, afterSave} = result;
+		const content = this._getRestResultContent(result, before);
+		JqueryUtil.doToast({type: "success", content, isDismissOnClick: !content.querySelector("details"), autoHideTime: 12000});
 		if (warning) JqueryUtil.doToast({type: "warning", content: warning});
 		const snapshot = this._page._lastRestSnapshot;
 		const report = error => JqueryUtil.doToast({type: "warning", content: `Rest saved, but a follow-up failed: ${error.message}`});
 		try {
+			for (const item of items) {
+				this._page._rollHistory?.addRoll({title: `Recharge: ${item.name}`, total: item.restored, breakdown: item.breakdown});
+			}
+			for (const publish of afterSave || []) publish();
+			this._showSpellwardReminder(restType);
 			if (calcs?.hasGamblerSpellcasting) this._showGamblerPreparedRollModal(snapshot).catch(report);
 			if (calcs?.hasSpellScribingAdept && calcs.scribingSpellbookCount > 0) this._showScribingMemorizeModal(snapshot).catch(report);
 			this._page.getMaterialsModule?.()?.notifyOverloadedItemsOnRest(restType);

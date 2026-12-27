@@ -15318,27 +15318,20 @@ body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-m
    ======================================================================== */
 .charsheet__rest-modal {
 	padding: var(--cs-space-md, 0.75rem);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
 }
 
 .charsheet__rest-intro {
-	font-size: var(--cs-text-sm, 0.9rem);
-	color: var(--cs-text-muted, var(--rgb-text-muted));
+	display: grid;
+	gap: var(--cs-space-xs);
 	margin-bottom: var(--cs-space-md, 0.75rem);
-	padding: var(--cs-space-sm, 0.5rem);
-	background: var(--cs-bg-base, rgba(0, 0, 0, 0.1));
-	border-radius: var(--cs-radius-md, 10px);
+	color: var(--cs-text-secondary);
 }
 
-.charsheet__rest-current-hp {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--cs-space-sm, 0.5rem);
-	padding: var(--cs-space-xs, 0.25rem) var(--cs-space-sm, 0.5rem);
-	background: rgba(16, 185, 129, 0.1);
-	border: 1px solid rgba(16, 185, 129, 0.3);
-	border-radius: var(--cs-radius-md, 10px);
-	font-family: var(--cs-font-mono, monospace);
-	font-weight: 600;
+.charsheet__rest-intro strong {
+	color: var(--cs-text-primary);
+	font-size: 1.1em;
 }
 
 .charsheet__rest-section {
@@ -15510,6 +15503,7 @@ body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-m
 
 .charsheet__hit-die-row {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--cs-space-md, 0.75rem);
 	padding: var(--cs-space-sm, 0.5rem);
@@ -15522,8 +15516,10 @@ body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-m
 .charsheet__hit-die-info {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: var(--cs-space-sm, 0.5rem);
-	min-width: 140px;
+	flex: 1 1 9em;
+	min-width: 0;
 }
 
 .charsheet__hit-die-class {
@@ -15542,81 +15538,123 @@ body.is-charsheet-page .ve-ui-modal__inner.cs-modal:has(.charsheet__conditions-m
 	color: var(--cs-text-muted, var(--rgb-text-muted));
 }
 
+.charsheet__rest-die-draft {
+	flex-basis: 100%;
+	color: var(--cs-text-secondary);
+}
+
+.charsheet__rest-die-draft:empty {
+	display: none;
+}
+
 .charsheet__rest-healing-display {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	justify-content: center;
-	gap: var(--cs-space-md, 0.75rem);
-	padding: var(--cs-space-md, 0.75rem);
-	background: linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0.05) 100%);
-	border: 2px solid rgba(16, 185, 129, 0.3);
-	border-radius: var(--cs-radius-lg, 16px);
-	margin-top: var(--cs-space-md, 0.75rem);
+	justify-content: space-between;
+	gap: var(--cs-space-xs) var(--cs-space-md);
+	margin-block: var(--cs-space-sm) var(--cs-space-lg);
 }
 
 .charsheet__rest-healing-label {
-	font-size: var(--cs-text-sm, 0.9rem);
-	color: var(--cs-text-muted, var(--rgb-text-muted));
+	color: var(--cs-text-secondary);
 }
 
 .charsheet__rest-healing-value {
-	font-size: 1.5rem;
+	padding: 0;
+	font-size: 1.1em;
 	font-weight: 700;
-	font-family: var(--cs-font-mono, monospace);
-	color: var(--cs-success, #10b981);
+	font-variant-numeric: tabular-nums;
+	color: var(--cs-text-primary);
 }
 
-.charsheet__rest-healing-icon {
-	font-size: 1.5rem;
+.charsheet__rest-preview h4,
+.charsheet__rest-choices {
+	font: inherit;
+	font-weight: 700;
+	color: var(--cs-text-primary);
+	margin: var(--cs-space-lg) 0 var(--cs-space-xs);
 }
 
-/* Long rest recovery summary */
-.charsheet__rest-recovery-list {
+.charsheet__rest-lines {
 	list-style: none;
 	padding: 0;
 	margin: 0;
 }
 
-.charsheet__rest-recovery-item {
+.charsheet__rest-line {
 	display: flex;
-	align-items: center;
+	flex-wrap: wrap;
+	align-items: baseline;
 	justify-content: space-between;
-	padding: var(--cs-space-sm, 0.5rem);
-	background: var(--cs-bg-base, rgba(0, 0, 0, 0.1));
-	border-radius: var(--cs-radius-md, 10px);
-	margin-bottom: var(--cs-space-xs, 0.25rem);
-	border: 1px solid var(--cs-border, rgba(99, 102, 241, 0.1));
+	gap: 0.15em 1em;
+	padding-block: 0.4em;
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
 }
 
-.charsheet__rest-recovery-item:last-child {
-	margin-bottom: 0;
+.charsheet__rest-line + .charsheet__rest-line {
+	border-top: 1px solid var(--cs-border);
 }
 
-.charsheet__rest-recovery-label {
-	font-weight: 500;
-	display: flex;
-	align-items: center;
-	gap: var(--cs-space-sm, 0.5rem);
+.charsheet__rest-line strong {
+	font-weight: 600;
 }
 
-.charsheet__rest-recovery-values {
-	display: flex;
-	align-items: center;
-	gap: var(--cs-space-sm, 0.5rem);
-	font-family: var(--cs-font-mono, monospace);
+.charsheet__rest-details > summary {
+	display: list-item;
+	padding-block: 0.55em;
+	font-weight: 600;
+	cursor: pointer;
 }
 
-.charsheet__rest-recovery-old {
-	color: var(--cs-text-muted, var(--rgb-text-muted));
+.charsheet__rest-details > summary:hover {
+	text-decoration: underline;
 }
 
-.charsheet__rest-recovery-arrow {
-	color: var(--cs-primary-text, #6366f1);
+.charsheet__rest-details > summary:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
 }
 
-.charsheet__rest-recovery-new {
-	font-weight: 700;
-	color: var(--cs-success, #10b981);
+.toast:has(.charsheet__rest-result) {
+	max-width: 34rem;
+}
+
+.charsheet__rest-result {
+	overflow-wrap: anywhere;
+	font-family: var(--cs-font-family, inherit);
+}
+
+.charsheet__rest-modal .charsheet__rest-section-title::before {
+	display: none;
+}
+
+.charsheet__rest-modal .charsheet__rest-section-title {
+	font-size: inherit;
+}
+
+.charsheet__rest-modal .charsheet__rest-options:first-child {
+	margin-top: 0;
+}
+
+.cs-modal:has(.charsheet__rest-modal) .charsheet__modal-footer {
+	flex-wrap: wrap;
+}
+
+@media (width <= 640px) {
+	.charsheet__rest-modal {
+		padding: 0;
+	}
+
+	.cs-modal:has(.charsheet__rest-modal) :is(.charsheet__hit-die-row .ve-btn, .charsheet__modal-footer .ve-btn, .charsheet__rest-option, summary) {
+		min-height: 44px;
+		min-width: 44px;
+	}
+
+	.charsheet__rest-details > summary {
+		padding-block: 0.8em;
+	}
 }
 
 /* Rest options checkboxes */

@@ -95860,13 +95860,13 @@ class CharacterSheetState {
 		return results;
 	}
 
-	_rechargeItemsOnRest (restType, {onError = null} = {}) {
+	_rechargeItemsOnRest (restType, {onError = null, includeRolls = false} = {}) {
 		const results = [];
 		for (const row of this._getRestItemRecovery(restType)) {
 			if (row.status !== "roll" && row.status !== "fixed") continue;
 			try {
 				const result = this.rechargeItemCharges(row.id);
-				if (result?.committed) results.push({...result, max: row.max});
+				if (result?.committed || (includeRolls && result?.rolls.length)) results.push({...result, max: row.max});
 			} catch (error) {
 				if (!onError) throw error;
 				onError(row, error);
