@@ -1,4 +1,5 @@
 import {expect, test, type Locator, type Page} from "@playwright/test";
+import {createJourneyState} from "../../../js/journeytracker/journeytracker-engine.js";
 import {holdJourneyWrite, JT, readJourney, restore, warnsBeforeLeaving} from "../utils/partyJourney";
 
 /*
@@ -44,6 +45,11 @@ const boot = async (page: Page) => {
 	});
 	await page.goto("/journeytracker.html");
 	await expect(nextBtn(page)).toBeVisible();
+};
+
+const prepareArchive = async (page: Page) => {
+	await page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+	await page.goto("/index.html");
 };
 
 /** Give every idle hero on the active board a job: click the hero token, then a job. */
@@ -123,6 +129,22 @@ test("custom weather inherits a rules template and preferred names survive reloa
 });
 
 test.describe("Journey Tracker — a full day", () => {
+	test("Dawn never infers unfinished encounters from an older day or an Intense roll", async ({page}) => {
+		await prepareArchive(page);
+		const older = {day: 1, segments: [], rmEnd: 0, encounters: 1, unresolved: [{where: "Old ford"}]};
+		const yesterday = {day: 2, segments: [{name: "Morning", range: "intense", total: 12}], rmEnd: 0, encounters: 1};
+		for (const timeline of [[older], [older, yesterday], [older, {...yesterday, unresolved: []}]]) {
+			await restore(page, {[JT]: {...createJourneyState(), day: 3, timeline}});
+			await page.goto("/journeytracker.html");
+			await expect(page.getByRole("heading", {name: "Dawn · Day 3"})).toBeVisible();
+			await expect(page.getByRole("button", {name: "View yesterday"})).toHaveCount(0);
+			await expect(page.locator(".dawn")).not.toContainText("unfinished");
+			await fk(page, "open-timeline").click();
+			await expect(page.locator(".tl__day")).toHaveCount(timeline.length);
+			await expect(page.locator(".tl__day").last()).toContainText("Left flagged: Old ford");
+		}
+	});
+
 	test("dawn → travel + rest stop → camp → Intense night → day end → next dawn", async ({page}) => {
 		test.setTimeout(120_000);
 		const errs = watchErrors(page);
@@ -130,6 +152,8 @@ test.describe("Journey Tracker — a full day", () => {
 
 		/* ---- Dawn: stock supplies and add a rest stop after the Morning. ---- */
 		await expect(page.getByRole("heading", {name: /Dawn · Day 1/i})).toBeVisible();
+		const yesterday = page.getByRole("button", {name: "View yesterday"});
+		await expect(yesterday).toHaveCount(0);
 		await setSupply(page, "rations", 10);
 		await setSupply(page, "water", 10);
 		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText("10");
@@ -223,22 +247,36 @@ test.describe("Journey Tracker — a full day", () => {
 		await expect(riskNow(page)).toHaveAttribute("data-risk", "0");
 		await expect(page.locator("tr", {has: fk(page, "dw-sup-rations")})).toContainText(rationsLeft);
 
-		/* ---- Timeline: Day 1 is there, with its Intense camp and the encounters. ---- */
-		await fk(page, "open-timeline").click();
+		/* ---- Only the unfinished second watch, not the resolved Midday encounter. ---- */
+		await expect.poll(() => readJourney(page)).toMatchObject({day: 2, timeline: [{unresolved: [{where: "Camp", watch: 1}]}]});
+		const archived = await readJourney(page);
+		await expect(page.locator(".dawn")).toContainText("1 encounter left unfinished yesterday: Camp, watch 2");
+		await yesterday.press("Enter");
 		const day1 = page.locator(".tl__day").filter({has: page.locator(".tl__dh", {hasText: /^Day 1/})});
-		await expect(day1).toHaveCount(1);
+		await expect(day1.locator(".tl__dh")).toBeFocused();
 		await expect(day1).toContainText("Rest stop");
 		await expect(day1.locator(".tl__segs > li", {hasText: "Camp"})).toContainText("Intense");
 		await expect(day1.locator(".tl__meta").first()).toContainText("Encounters 2");
-		await expect(day1.locator(".tl__meta").nth(1)).toContainText("Left flagged: Camp");
+		await expect(day1.locator(".tl__meta").nth(1)).toContainText("Left flagged: Camp, watch 2");
 		await page.keyboard.press("Escape");
+		await expect(yesterday).toBeFocused();
+		expect(await readJourney(page)).toEqual(archived);
+
+		/* ---- Reviewing the archive hasn't taken the rollover's Undo step. ---- */
+		await fk(page, "undo-btn").click();
+		await expect(yesterday).toHaveCount(0);
+		await expect(page.getByText("Encounter left flagged")).toBeVisible();
+		await expect.poll(() => readJourney(page)).toMatchObject({day: 1, phase: "camp", timeline: [], camp: {encounterResolved: false}});
+		await nextBtn(page).click();
+		await expect(yesterday).toBeVisible();
 
 		/* ---- It all survives a reload. ---- */
-		const saved = await page.evaluate(() => (globalThis as Win).StorageUtil.pGet("journeyTracker.v1"));
-		expect(JSON.stringify(saved)).toContain("\"day\":2");
+		await expect.poll(() => readJourney(page)).toMatchObject({day: 2, timeline: [{unresolved: [{where: "Camp", watch: 1}]}]});
 		await page.reload();
 		await expect(page.getByRole("heading", {name: /Dawn · Day 2/i})).toBeVisible();
+		await expect(page.locator(".dawn")).toContainText("1 encounter left unfinished yesterday: Camp, watch 2");
 		await fk(page, "open-timeline").click();
+		await expect(fk(page, "drawer-close")).toBeFocused();
 		await expect(page.locator(".tl__day .tl__dh", {hasText: /^Day 1/})).toBeVisible();
 
 		expect(errs).toEqual([]);
@@ -492,6 +530,67 @@ test.describe("Journey Tracker — current decisions", () => {
 			return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
 		}), {message: "control is not covered by a sticky row"}).toBe(true);
 	};
+
+	test("phone Dawn links only yesterday's flags, without writing or displacing Next", async ({page}) => {
+		const errs = watchErrors(page);
+		await page.setViewportSize({width: 320, height: 720});
+		await prepareArchive(page);
+		const timeline = [
+			{day: 4, segments: [], rmEnd: 2, encounters: 3, unresolved: [{where: "Morning"}, {where: "High pass"}, {where: "Camp"}]},
+			{day: 1, segments: [], rmEnd: 0, encounters: 1, unresolved: [{where: "Camp", watch: 0}], note: "Old log entry. ".repeat(90)},
+		];
+		await restore(page, {[JT]: {...createJourneyState(), day: 5, timeline}});
+		await boot(page);
+		const yesterday = page.getByRole("button", {name: "View yesterday"});
+		await expect(page.locator(".dawn")).toContainText("3 encounters left unfinished yesterday: Morning; High pass; Camp.");
+		await expect(page.locator(".dawn")).not.toContainText("watch");
+		await expect(page.getByRole("button", {name: /Start the day/})).toHaveCount(1);
+		await reachable(nextBtn(page));
+		await reachable(yesterday);
+		const before = await readJourney(page);
+		const finish = await holdJourneyWrite(page);
+		await yesterday.tap();
+		const drawer = page.getByRole("dialog", {name: "Timeline"});
+		const day4 = drawer.getByRole("heading", {name: "Day 4", exact: true});
+		await expect(day4).toBeFocused();
+		await reachable(day4);
+		await expect(drawer.getByText(/Left flagged: Morning; High pass; Camp/)).toBeInViewport();
+		await expect(drawer).toContainText("Left flagged: Camp, watch 1");
+		await fk(page, "drawer-close").tap();
+		await expect(yesterday).toBeFocused();
+		await reachable(yesterday);
+		expect(await warnsBeforeLeaving(page)).toBe(false);
+		finish(null);
+		expect(await readJourney(page)).toEqual(before);
+		await expect(fk(page, "undo-btn")).toBeDisabled();
+
+		await fk(page, "journey-btn").tap();
+		await fk(page, "jr-new").tap();
+		await expect(page.getByRole("heading", {name: "Dawn · Day 1"})).toBeVisible();
+		await expect(yesterday).toHaveCount(0);
+		await fk(page, "journey-btn").tap();
+		await fk(page, "jr-go-main").tap();
+		await expect(yesterday).toBeVisible();
+		await fk(page, "dw-wx").scrollIntoViewIfNeeded();
+		await expect(yesterday).not.toBeInViewport();
+		await reachable(nextBtn(page));
+		await nextBtn(page).tap();
+		await expect(boardHead(page)).toContainText("Morning");
+		await expect(yesterday).toHaveCount(0);
+		for (const step of ["Morning", "Midday", "Afternoon"]) {
+			await expect(boardHead(page)).toContainText(step);
+			await typeD12(page, 1);
+			await nextBtn(page).tap();
+		}
+		await fk(page, "fire-none").tap();
+		await typeD12(page, 1);
+		await nextBtn(page).tap();
+		await nextBtn(page).tap();
+		await expect(page.getByRole("heading", {name: "Dawn · Day 6"})).toBeVisible();
+		await expect(yesterday).toHaveCount(0);
+		await expect.poll(() => readJourney(page)).toMatchObject({day: 6, timeline: [...timeline, {day: 5, unresolved: []}]});
+		expect(errs).toEqual([]);
+	});
 
 	const grantExtraAction = async (page: Page) => {
 		const plus = fk(page, "xa-plus-p0");

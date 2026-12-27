@@ -128,6 +128,20 @@ describe("new journey", () => {
 		named.newDay({nextWeather: "clear"});
 		expect(named.timelineMarkdown()).toMatch(/^# Road to Vel Anor\n\*.+ · started 14 Leafturn\*\n\n## Day 1 — 15 Leafturn\n/);
 	});
+
+	test("reading partial archived flags keeps recorded locations and never invents a watch", () => {
+		const day = {day: 1, segments: [], unresolved: [null, {where: "Ford"}, {where: "Camp", watch: -1}, {watch: 0}]};
+		const e = makeEngine({state: {...createJourneyState(), day: 2, timeline: [day]}});
+		const before = JSON.stringify(e.s);
+		expect(e.archivedEncounterLocations(e.s.timeline[0])).toEqual(["Ford", "Camp", "location not recorded, watch 1"]);
+		expect(e.timelineMarkdown().split("\n").filter(line => line.includes("Unresolved encounter"))).toEqual([
+			"- ⚠ Unresolved encounter · Ford",
+			"- ⚠ Unresolved encounter · Camp",
+			"- ⚠ Unresolved encounter · location not recorded, watch 1",
+		]);
+		expect(JSON.stringify(e.s)).toBe(before);
+		expect(e.undoDepth()).toBe(0);
+	});
 });
 
 /* ---------- Dice injection ---------- */

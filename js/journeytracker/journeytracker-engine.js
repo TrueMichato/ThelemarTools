@@ -2242,7 +2242,15 @@ export class JourneyEngine {
 		});
 	}
 
-	/* --- timeline export --- */
+	/* --- timeline --- */
+	archivedEncounterLocations (day) {
+		if (!Array.isArray(day?.unresolved)) return [];
+		return day.unresolved.filter(flag => flag && typeof flag === "object" && !Array.isArray(flag)).map(({where, watch}) => {
+			const location = typeof where === "string" && where.trim() ? where : "location not recorded";
+			return Number.isInteger(watch) && watch >= 0 ? `${location}, watch ${watch + 1}` : location;
+		});
+	}
+
 	timelineMarkdown () {
 		const s = this.s;
 		const sub = [s.area.name, s.startDate ? `started ${s.startDate}` : ""].filter(Boolean).join(" · ");
@@ -2264,7 +2272,7 @@ export class JourneyEngine {
 				lines.push(`- **Camp** · ${[d.fire, d.camp ? `${RANGE[d.camp.range].label} (${d.camp.total})` : "no roll", d.campWeather?.label].filter(Boolean).join(" · ")}`);
 				jobLine(d.campJobs);
 			}
-			for (const u of d.unresolved || []) lines.push(`- ⚠ Unresolved encounter · ${u.where}${u.watch != null ? `, watch ${u.watch + 1}` : ""}`);
+			for (const location of this.archivedEncounterLocations(d)) lines.push(`- ⚠ Unresolved encounter · ${location}`);
 			if (d.rmEnd != null) lines.push(`- Risk at end: ${signed(d.rmEnd)}${d.forageFound ? ` · Rations found: ${d.forageFound}` : ""}`);
 			if (d.note) lines.push("", `> ${d.note}`);
 			lines.push("");

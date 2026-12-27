@@ -139,10 +139,26 @@ function routeCard () {
 		h("p", {class: "dawn__plain"}, "Area: ", h("button", {class: "linkish", "data-fk": "dw-area", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "dw-area")}, e.s.area.name || "Set the area"), ` · base DC ${e.s.area.baseDc}`));
 }
 
-export function renderDawn (narrow) {
+function yesterdayReminder (openTimelineDay) {
+	const {day, timeline} = e.s;
+	if (!openTimelineDay || day <= 1 || !Array.isArray(timeline)) return null;
+	const yesterday = timeline.findLast(d => d?.day === day - 1);
+	const locations = e.archivedEncounterLocations?.(yesterday);
+	if (!locations?.length) return null;
+	return h("p", {class: "dawn__plain tl__locations", role: "note"},
+		h("strong", {}, `${locations.length} ${locations.length === 1 ? "encounter" : "encounters"} left unfinished yesterday:`),
+		` ${locations.join("; ")}. `,
+		h("button", {class: "linkish",
+			"data-fk": "dw-yesterday",
+			"aria-haspopup": "dialog",
+			onclick: ev => openTimelineDay(yesterday.day, ev.currentTarget.dataset.fk)}, "View yesterday"));
+}
+
+export function renderDawn (narrow, openTimelineDay) {
 	const plan = h("div", {class: "dawn__col"}, routeCard(), paceCard(), weatherCard());
 	const checks = h("div", {class: "dawn__col"}, suppliesCard(), partyCard());
 	return h("section", {class: "dawn", "aria-labelledby": "dawn-title"},
 		h("h2", {class: narrow ? "sr-only" : "dawn__title display", id: "dawn-title"}, `Dawn · Day ${e.s.day}`),
+		yesterdayReminder(openTimelineDay),
 		h("div", {class: "dawn__grid"}, narrow ? [checks, plan] : [plan, h("div", {class: "dawn__col"}, restCard()), checks]));
 }

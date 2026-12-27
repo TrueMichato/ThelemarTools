@@ -61,6 +61,17 @@ function tlJobs (d) {
 		h("ul", {}, rows.map(([name, jobs]) => h("li", {}, h("span", {class: "tl__sn"}, name), " ", jobsText(jobs)))));
 }
 
+function openTimelineDay (day, returnFk) {
+	openDrawer("timeline", returnFk);
+	ui.focusNext = `tl-day-${day}`;
+}
+
+function tlFlags (day) {
+	// A cached older engine still has the original location-only Timeline.
+	const locations = e.archivedEncounterLocations?.(day) ?? day.unresolved?.map(u => u.where);
+	return locations?.length ? h("p", {class: "tl__meta tl__locations"}, `⚡ Left flagged: ${locations.join("; ")}`) : null;
+}
+
 function timelineBody () {
 	const s = e.s;
 	const md = e.timelineMarkdown();
@@ -79,7 +90,7 @@ function timelineBody () {
 			h("ul", {class: "tl__log"}, (log.length ? log : [{t: "", text: "Nothing logged yet today."}]).map(l => h("li", {}, h("span", {class: "muted"}, l.t.replace(/^Day \d+ · /, "")), " ", plain(l.text))))),
 		s.timeline.length ? null : h("p", {class: "muted"}, "Finished days appear here, newest first."),
 		...[...s.timeline].reverse().map(d => h("section", {class: "tl__day inset"},
-			h("h3", {class: "tl__dh"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
+			h("h3", {class: "tl__dh", "data-fk": `tl-day-${d.day}`, tabindex: "-1"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
 			h("ul", {class: "tl__segs"},
 				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
 					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
@@ -88,7 +99,7 @@ function timelineBody () {
 			d.segments.some(sg => !sg.dropped && (!sg.history || sg.history.uncertain)) ? h("p", {class: "tl__meta"}, "Incomplete history · some original checks are unknown.") : null,
 			tlJobs(d),
 			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
-			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
+			tlFlags(d),
 			d.note ? h("blockquote", {class: "tl__note"}, d.note) : null)),
 	];
 }
@@ -343,7 +354,7 @@ function render () {
 	const banner = choice?.pending && !choice.kept ? partyChange(choice) : null;
 	const content = choice?.paused ? [renderImportReport(), banner] : [
 		...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow)), renderRiskCol()) : h("div", {class: "layout"},
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow, openTimelineDay)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
 				banner,
 				renderImportReport(),
@@ -379,7 +390,9 @@ function render () {
 		const spotEl = target.closest(".spot");
 		const behavior = reduceMotion ? "auto" : "smooth";
 		// The site can scroll the viewport wrapper instead of window. Honor both sticky offsets via scroll-margin.
-		if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
+		if (target.matches(".tl__dh")) {
+			target.closest(".tl__day").scrollIntoView({block: "start"});
+		} else if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
 			app.querySelector("#jt-itinerary").scrollIntoView({block: "start"});
 		} else if (narrow && fk === "next-btn" && (bi0 !== bi || dawn !== wasDawn)) {
 			app.querySelector(".flow__context").scrollIntoView({block: "start"});
