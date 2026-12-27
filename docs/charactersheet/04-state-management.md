@@ -169,6 +169,11 @@ and name, never by name alone. Separate registry grants and triggered dice
 do not change the feat's uses. Activation pays the full cost or nothing. Deactivating is
 free, and a manual **+1** restores one point, not the cost of the last use.
 
+On opening a Fighter, class reconciliation prepares Second Wind and Action
+Surge before Overview renders. Second Wind uses belong to the feature. The
+loader keeps its explicitly linked mirror ID so favorites and custom abilities
+survive a reload, but still removes stale independent Fighter counters.
+
 After a successful counter mutation, save through the Page controller, then call
 `Page._refreshResourceDisplays()`. This shared, render-only path updates the
 Overview and Features rows, activation availability, Combat resource/Fighter/

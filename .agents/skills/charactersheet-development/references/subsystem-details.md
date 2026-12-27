@@ -5010,6 +5010,10 @@ Close | Refresh | **Copy JSON** | Download JSON | Save to Homebrew. In-dialog va
 
 ### Fighter Second Wind recovery
 
+`Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's
+first read. Load strips stale synthetic duplicates but keeps one marked
+Second Wind mirror with the exact `featureId`; do not regenerate its row ID.
+
 `ensureFighterFeatureUses()` derives edition from the Fighter class source,
 not the feature's printing. XPHB/TGTT Second Wind has `recharge: "long"` and
 `shortRestRecovery: 1` on both feature uses and its mirrored resource; PHB

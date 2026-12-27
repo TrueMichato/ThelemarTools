@@ -9386,6 +9386,12 @@ class CharacterSheetState {
 
 		// (b) Remove duplicate generic resource rows owned by the synthetic system.
 		if (this._data.resources?.length) {
+			const wind = this.getFeature("Second Wind");
+			// A marked, exact mirror is not an independent tracker. Keep its ID:
+			// linked custom abilities and favorites refer to this row across loads.
+			const windMirror = wind?.id && wind.uses && this._data.resources.find(r =>
+				r.id && r.name === wind.name && r.mirrorsFeatureUses === true && r.featureId === wind.id,
+			);
 			this._data.resources = this._data.resources.filter(r => {
 				// (CS-BUG-112) Canonicalise so the classic-PHB `(N uses)` upgrade rows
 				// ("Indomitable (two uses)") resolve onto the base pool they duplicate.
@@ -9397,7 +9403,7 @@ class CharacterSheetState {
 				// (not just the derived has*() gate) is sufficient — this also keeps Arcane
 				// Shot removal decoupled from subclass-detection repair (S1), whose fix only
 				// affects whether the SYNTHETIC row renders, not whether the duplicate is stale.
-				if (n === "second wind") return !this.hasFeature?.("Second Wind");
+				if (n === "second wind") return !wind || r === windMirror;
 				if (n === "arcane shot") return !(this.hasArcaneShot?.() || this.hasFeature?.("Arcane Shot"));
 				if (n === "indomitable") return !(this.hasIndomitable?.() || this.hasFeature?.("Indomitable"));
 				return true;
