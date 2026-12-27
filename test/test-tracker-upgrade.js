@@ -2,7 +2,7 @@
 // Playwright routing and the normal E2E server both disable the HTTP cache this test needs.
 import assert from "node:assert/strict";
 import {once} from "node:events";
-import {readFileSync} from "node:fs";
+import {existsSync, readFileSync} from "node:fs";
 import {after, before, test} from "node:test";
 import httpServer from "http-server";
 import {chromium, expect} from "@playwright/test";
@@ -118,7 +118,7 @@ async function checkEncounter (t, legacy) {
 
 async function checkFreshResources (page, files) {
 	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name, r.transferSize]));
-	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js']").src).search);
+	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js'], script[src*='js/itempack.js']").src).search);
 	assert.ok(revision, "Expected versioned standalone scripts");
 	for (const file of files) {
 		const matches = resources.filter(([url]) => url.split("?")[0] === file);
@@ -131,7 +131,12 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
 	const sheet = `${base}charactersheet.html`;
-	const files = ["charactersheet", "charactersheet-state", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades"]
+	const files = [
+		"charactersheet", "charactersheet-state", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode",
+		"charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine",
+		"charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades", "charactersheet-rest",
+		"charactersheet-features", "charactersheet-customabilities", "charactersheet-spell-materials", "charactersheet-rollhistory",
+	]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
 	await Promise.all([
@@ -148,6 +153,30 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
 	await checkFreshResources(page, [...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`]);
+});
+
+test("warm upgrade: opening an item file loads the matching editor and lazy converter", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	const editor = `${base}itempack.html`;
+	if (existsSync(`${root}/old/itempack.html`)) {
+		release = "old";
+		await page.goto(editor);
+		await expect(page.locator("#workspace")).toBeEnabled();
+		await page.evaluate(async () => { await import("./js/itempack/itempack-engine.js"); });
+		await page.goto("about:blank");
+	} else t.diagnostic("The previous release predates Item Pack Workspace; testing a first visit.");
+	release = "new";
+	await page.goto(`${editor}?upgrade`);
+	await expect(page.locator("#workspace")).toBeEnabled();
+	assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.includes("itempack-engine.js"))), false);
+	await page.locator("#file").setInputFiles("packages/thelemar-content/examples/road-token.json");
+	await expect(page.locator("#record")).toContainText("Road Token|DemoSample");
+	await expect(page.locator("#result")).toContainText(/unverified/i);
+	await checkFreshResources(page, [
+		"css/itempack.css", "js/itempack.js", "js/itembuilder/itembuilder-identity.js",
+		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
+	].map(file => `${base}${file}`));
 });
 
 if (process.argv.includes("--worker")) {
@@ -170,13 +199,13 @@ if (process.argv.includes("--worker")) {
 		await page.reload();
 		assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
 		await page.context().setOffline(true);
-		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen"];
+		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen", "itempack"];
 		const assets = new Set([`${base}js/navigation.js`]);
 		let revision;
 		for (const name of pages) {
 			const html = readFileSync(`${root}/new/${name}.html`, "utf8");
 			const imports = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
-			const query = new URL(imports["./js/partytracker/partytracker-engine.js"], base).search;
+			const query = new URL(imports[name === "itempack" ? "./js/itempack.js" : "./js/partytracker/partytracker-engine.js"], base).search;
 			assert.ok(query);
 			revision ??= query;
 			for (const url of [...Object.values(imports), ...Array.from(html.matchAll(/(?:src|href)="((?:js|css)\/[^"]+\?tracker-[^"]+)"/g), m => m[1])]) {
@@ -273,7 +302,10 @@ async function checkParty (page, from) {
 	assert.ok(!("estimateHash" in hero));
 	if (from === "partytracker") {
 		assert.equal(saved.find(c => c.id === "old").nt, "Private");
-		await checkFreshResources(page, [`${base}js/charactersheet/charactersheet-state.js`]);
+		await checkFreshResources(page, [
+			`${base}js/charactersheet/charactersheet-state.js`,
+			`${base}js/charactersheet/charactersheet-spell-materials.js`,
+		]);
 	}
 	if (from === "journeytracker") assert.equal(await page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1")).dawn.route), "North");
 

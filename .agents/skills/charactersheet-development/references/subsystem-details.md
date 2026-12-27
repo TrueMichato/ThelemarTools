@@ -5285,6 +5285,12 @@ Applied via `combatTradition` effect type during feature calculations. Cleared a
 
 ## Custom Abilities
 
+For a linked limited use (`resourceSource`) or toggle activation (`resourceCost`), check
+the whole cost against the exact pool ID, then use `setResourceCurrent` to synchronize
+feature, feat and innate spell uses. `CharacterSheetState.isFeatUsePool(resource, feat)`
+identifies the matching feat's own uses, not a separately granted pool or die.
+Manual restoration is one point. Stamina uses its own setter.
+
 ### Data Structure
 ```javascript
 {

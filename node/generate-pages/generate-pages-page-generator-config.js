@@ -41,6 +41,11 @@ const ENCOUNTER_SHARED_MODULES = [
 	"encounterworkspace/encounterworkspace-state.js",
 ];
 
+function getStandaloneImportMap (modules) {
+	const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${STANDALONE_ASSET_QUERY}`]));
+	return JSON.stringify({imports}, null, "\t");
+}
+
 class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_assetModules = [];
 
@@ -50,12 +55,11 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 		const assetQuery = STANDALONE_ASSET_QUERY;
 		const entry = this._page.replace(/\.html$/, ".js");
 		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
-		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
 		return {
 			...super._getData(),
 			scriptsModules: this._scriptsModules.map(file => file === entry ? `${file}${assetQuery}` : file),
 			assetQuery,
-			importMap: JSON.stringify({imports}, null, "\t"),
+			importMap: getStandaloneImportMap(modules),
 		};
 	}
 }
@@ -135,10 +139,10 @@ class _PageGeneratorEncounterWorkspace extends _PageGeneratorStandalone {
 	];
 }
 
-const getTrackerModules = tracker => fs.readdirSync(`js/${tracker}`)
+const getPageModules = directory => fs.readdirSync(`js/${directory}`)
 	.filter(file => /^[\w.-]+\.js$/.test(file))
 	.sort()
-	.map(file => `${tracker}/${file}`);
+	.map(file => `${directory}/${file}`);
 
 class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 	_filename = "page/template-page-journeytracker.hbs";
@@ -149,7 +153,7 @@ class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["journeytracker"];
 	_scriptsModules = ["journeytracker.js"];
-	_assetModules = [...getTrackerModules("journeytracker"), "shared/check-explanation.js"];
+	_assetModules = [...getPageModules("journeytracker"), "shared/check-explanation.js"];
 }
 
 class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
@@ -162,9 +166,10 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_stylesheets = ["partytracker"];
 	_scriptsModules = ["partytracker.js"];
 	_assetModules = [
-		...getTrackerModules("partytracker"),
+		...getPageModules("partytracker"),
 		"shared/check-explanation.js",
 		"charactersheet/charactersheet-class-utils.js",
+		"charactersheet/charactersheet-spell-materials.js",
 		"charactersheet/charactersheet-state.js",
 	];
 }
@@ -174,6 +179,14 @@ class _PageGeneratorItemPack extends PageGeneratorGeneric {
 	_page = "itempack.html";
 	_pageTitle = "Item Pack Workspace";
 	_pageDescription = "Edit local item packs and review 5etools exports without installing homebrew.";
+
+	_getData () {
+		return {
+			...super._getData(),
+			assetQuery: STANDALONE_ASSET_QUERY,
+			importMap: getStandaloneImportMap(["itempack.js", ...getPageModules("itempack"), "itembuilder/itembuilder-identity.js"]),
+		};
+	}
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
