@@ -134,6 +134,34 @@ async function rollModal (page) {
 }
 
 describe("Concentration actual picker, modal, dice and history", () => {
+	it.each([
+		["2014", 2, false, "normal", 14],
+		["2014", 3, false, "disadvantage", 4],
+		["2014", 3, true, "normal", 14],
+		["2024", 2, false, "normal", 10],
+		["thelemar", 2, false, "normal", 12],
+	])("%s level %i concentration (War Caster %s) grades the kept die once", async (rules, level, warCaster, mode, total) => {
+		const {page, state} = makePage({warCaster});
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		state.setD20RollSequence([12, 2]);
+		const dice = jest.spyOn(state, "rollD20");
+		await rollModal(page);
+		expect(dice).toHaveBeenCalledTimes(mode === "normal" ? 1 : 2);
+		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode, roll: mode === "normal" ? 12 : 2});
+		expect(page._rollHistory.addRoll.mock.lastCall[0].total).toBe(total);
+		expect(state.isConcentrating()).toBe(total >= 10);
+	});
+
+	it("concentration-specific removal suppresses 2014 exhaustion on the shared check", async () => {
+		const {page, state} = makePage({warCaster: true});
+		state.setExhaustionRules("2014");
+		state.setExhaustion(3);
+		state.addNamedModifier({name: "Ward", type: "concentration", removeDisadvantage: true});
+		const info = await page.pGetConcentrationCheck(12);
+		expect(info).toMatchObject({advantage: true, disadvantage: false});
+	});
+
 	it("uses actual War Caster producer attribution and two real d20 draws in the normal modal/history", async () => {
 		const {page, state} = makePage({warCaster: true});
 		const dice = jest.spyOn(state, "rollD20").mockReturnValueOnce(4).mockReturnValueOnce(17);

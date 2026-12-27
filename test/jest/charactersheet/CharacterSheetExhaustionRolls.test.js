@@ -4,10 +4,11 @@ import {CharacterSheetState} from "../../../js/charactersheet/charactersheet-sta
 import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
 
 let Page, state, page, combat, nextInt;
-const previous = {window: globalThis.window, document: globalThis.document, e_: globalThis.e_};
+const previous = {window: globalThis.window, document: globalThis.document, e_: globalThis.e_, RollerUtil: globalThis.RollerUtil};
 const initiative = {};
 
 beforeAll(async () => {
+	globalThis.RollerUtil = {...previous.RollerUtil, randomise: () => 12};
 	globalThis.e_ = opts => {
 		const element = previous.e_(opts);
 		const children = new Map();
@@ -153,6 +154,121 @@ test("initiative does not re-enable a declined active effect or lose a cancelled
 	expectRoll("normal", 14);
 });
 
+describe("saving throws", () => {
+	test.each([["2014", 2, 18, 1], ["2014", 3, 8, 0], ["2024", 2, 14, 0], ["thelemar", 2, 16, 1]])("Strength of the Grave %s level %i resolves HP and records the same DC 15 total", async (rules, level, total, hp) => {
+		state._data.classes = [{name: "Sorcerer", source: "PHB", level: 1, subclass: {name: "Shadow Magic", shortName: "Shadow", source: "XGE"}}];
+		state.setAbilityBase("cha", 18);
+		state.addSaveProficiency("cha");
+		state.addFeature({level: 1, name: "Strength of the Grave", source: "XGE", description: "When damage reduces you to 0 hit points, make a Charisma saving throw."});
+		state.applyClassFeatureEffects();
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		state.setHp(10, 40);
+		state.takeDamage(10, {damageType: "cold"});
+		jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+		await page._pOfferZeroHpIntervention();
+		expect(state.getCurrentHp()).toBe(hp);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({total, breakdown: expect.stringContaining("vs DC 15")}));
+	});
+
+	test.each([
+		["2014", 2, "normal", 14],
+		["2014", 3, "disadvantage", 4],
+		["2024", 2, "normal", 10],
+		["thelemar", 2, "normal", 12],
+	])("%s level %i Constitution", async (rules, level, mode, total) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		await page._rollSavingThrow("con");
+		expectRoll(mode, total);
+	});
+
+	test("a declined save effect cannot cancel exhaustion; removal beats keys; auto-fail draws nothing", async () => {
+		state.addActiveState("custom", {name: "Shelter", customEffects: [{type: "advantage", target: "save:con", conditional: "inside"}]});
+		for (const accept of [false, true, false]) {
+			picked(accept);
+			dice(12, 2);
+			await page._rollSavingThrow("con");
+			expectRoll(accept ? "normal" : "disadvantage", accept ? 14 : 4);
+		}
+		state.addNamedModifier({type: "save:con", name: "Protected", removeDisadvantage: true});
+		dice(12, 2);
+		await page._rollSavingThrow("con", {shiftKey: true, ctrlKey: true});
+		expectRoll("advantage", 14);
+		state.addCondition({name: "Paralyzed", source: "PHB"});
+		dice();
+		await page._rollSavingThrow("dex");
+		expect(page._showDiceResult.mock.lastCall[1]).toBe("FAIL");
+	});
+
+	test("Indomitable rerolls the failed save in its resolved mode and spends once", async () => {
+		state.addClass({name: "Fighter", source: "XPHB", level: 9});
+		jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(true);
+		dice(12, 2, 18, 4);
+		await page._rollSavingThrow("con");
+		expect(state.getIndomitableUsed()).toBe(1);
+		expect(nextInt).toHaveBeenCalledTimes(4);
+		expect(page._showDiceResult.mock.lastCall.slice(0, 3)).toEqual([
+			expect.stringContaining("Indomitable"), 15, expect.stringContaining("2d20kl (18, 4)"),
+		]);
+	});
+
+	test.each([["2014", 2, 14, 2], ["2014", 3, 4, 4], ["2024", 3, 8, 4], ["thelemar", 2, 12, 2]])("Dance of the Country %s level %i applies the actual DC consequence", async (rules, level, total, final) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		await page._pResolveStateEndSave("dancing");
+		expect(state.getExhaustion()).toBe(final);
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(total);
+	});
+
+	test.each([["2014", 2, 14], ["2014", 3, 4], ["2024", 3, 8], ["thelemar", 2, 12]])("Bloodlust %s level %i retains its own DC and auto-failure", (rules, level, total) => {
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		const check = {dc: 8, bonus: 2, advantage: false};
+		jest.spyOn(state, "getHybridBloodlustCheck").mockReturnValue(check);
+		combat._resolveHybridBloodlustAtTurnStart();
+		expect(page.showDiceResult.mock.lastCall[0]).toMatchObject({total, resultNote: expect.stringContaining(total >= 8 ? "Success" : "Failure")});
+		dice();
+		check.automaticFailure = true;
+		combat._resolveHybridBloodlustAtTurnStart();
+		expect(nextInt).not.toHaveBeenCalled();
+	});
+});
+
+describe.each(["Sheet", "Combat"])("%s death saves", origin => {
+	const run = () => origin === "Sheet" ? page._onDeathSave() : combat._rollDeathSave();
+	test.each([
+		["2014", 2, 12, 1, 0],
+		["2014", 3, 2, 0, 1],
+		["2024", 2, 8, 0, 1],
+		["thelemar", 2, 10, 1, 0],
+	])("%s level %i grades the adjusted total but keeps the die natural", async (rules, level, total, successes, failures) => {
+		state.setHp(0, 30);
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		await run();
+		expect(state.getDeathSaves()).toEqual({successes, failures});
+		expectRoll(total === 2 ? "disadvantage" : "normal", total);
+	});
+
+	test("only the kept face decides natural death outcomes; manual marks don't roll", async () => {
+		state.setSetting("thelemar_criticalRolls", true);
+		state.setHp(0, 30);
+		dice(20, 1);
+		await run();
+		expect(state.getCurrentHp()).toBe(0);
+		expect(state.getDeathSaves().failures).toBe(2);
+		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({roll: 1, thelemar_critBonus: 0});
+		dice();
+		combat._rollDeathSave(true);
+		expect(state.getDeathSaves().successes).toBe(1);
+		state.setExhaustionRules("2024");
+		dice(20);
+		await run();
+		expect(state.getCurrentHp()).toBe(1);
+		expect(state.getDeathSaves()).toEqual({successes: 0, failures: 0});
+	});
+});
 describe("inventory skill checks", () => {
 	function scroll (level = 4) {
 		state.addItem({name: "Spell Scroll", source: "DMG", type: "SC", attachedSpells: [{name: "Test spell", level}]}, 2);

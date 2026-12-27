@@ -236,6 +236,21 @@ function makeForcedMarchPage (state, rolls = [3, 19]) {
 }
 
 describe("player-facing forced-march action", () => {
+	it("2014 tier 3 applies to both forced-march saves without charging two Hit Dice", async () => {
+		const state = makeBarbarian();
+		pickSpecialty(state, 1);
+		state.setExhaustionRules("2014");
+		state.setExhaustion(3);
+		state.setD20RollSequence([12, 2, 18, 8]);
+		const page = makeForcedMarchPage(state);
+		delete page._rollD20;
+		jest.spyOn(InputUiUtil, "pGetUserNumber").mockResolvedValue(10);
+		jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(true);
+		expect(await page._pRollForcedMarch()).toMatchObject({initialTotal: 6, finalTotal: 12, hitDiceSpent: 1, passed: true});
+		expect(state.getExhaustion()).toBe(3);
+		expect(state.getHitDiceByType().d12.current).toBe(2);
+	});
+
 	it("rolls a real-brew Marathoner Endurance skill check with the proficiency bonus", async () => {
 		const state = makeBarbarian();
 		const baseline = state.getSkillMod("endurance");

@@ -3,7 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
-import {getInitiativeModifiers, getInitiativeRoll} from "./charactersheet-d20.js";
+import {getInitiativeModifiers, getInitiativeRoll, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -5688,29 +5688,12 @@ class CharacterSheetCombat {
 				deathSaves.failures = Math.min(3, deathSaves.failures + 1);
 			}
 		} else {
-			// Roll death save. Champion Survivor's Defy Death (XPHB L18) grants advantage
-			// via `deathSave:advantage` (see `getDeathSaveRollMode()`); Thelemar's crit-roll
-			// homebrew is suppressed (isAttack: true) since death saves already hardcode
-			// their own nat-1/nat-20(+Defy Death 18-20) special cases below.
-			const deathMode = this._state.getDeathSaveRollMode?.() || {advantage: false, disadvantage: false};
-			const rollResult = this._page.rollD20({stateAdvantage: deathMode.advantage, stateDisadvantage: deathMode.disadvantage, isAttack: true});
+			const {rollResult, profBonus, penalty: exhaustionPenalty, total, subtitle, natRange} = rollDeathSave(this._page, this._state);
 			const roll = rollResult.roll;
 			void this._page.pAnimateD20?.(rollResult);
 
 			const modeLabel = this._page.getModeLabel?.(rollResult.mode) || "";
-			// C9: Disciplined Survivor adds proficiency bonus to death saves
-			const calc = this._state.getFeatureCalculations?.() || {};
-			const profBonus = calc.hasDeathSaveProficiency ? (this._state.getProficiencyBonus?.() || 0) : 0;
-			const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
-			const total = roll + profBonus - exhaustionPenalty;
 			const profNote = profBonus > 0 ? ` (+${profBonus} prof)` : "";
-			const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-			const subtitle = this._page.formatD20Breakdown?.(rollResult, profBonus, exhaustionStr);
-
-			// Champion Survivor's Defy Death (XPHB L18): a roll of 18-20 counts as a
-			// natural 20 (regain 1 HP, stabilize). PHB/pre-18 characters keep the strict
-			// natural-20-only rule.
-			const natRange = calc.hasChampionSurvivorDefyDeath ? (calc.championSurvivorDeathSaveNatRange || 18) : 20;
 
 			if (roll >= natRange) {
 				// Natural 20 (or Defy Death's 18-20): regain 1 HP
@@ -6021,17 +6004,16 @@ class CharacterSheetCombat {
 			JqueryUtil.doToast({type: "danger", content: "Bloodlust automatically fails: move toward the nearest creature and take the Attack action against it."});
 			return;
 		}
-		const rollResult = this._page.rollD20({mode: check.advantage ? "advantage" : "normal"});
-		const total = rollResult.roll + check.bonus;
+		const {rollResult, total, breakdown} = rollFeatureSave(this._page, this._state, "wis", check.bonus, check.advantage);
 		const failed = total < check.dc;
 		this._page.showDiceResult({
-			title: `Bloodlust Wisdom Save${check.advantage ? " (Advantage)" : ""}`,
+			title: `Bloodlust Wisdom Save${this._page.getModeLabel(rollResult.mode)}`,
 			roll: rollResult.roll,
-			modifier: check.bonus,
+			modifier: total - rollResult.roll,
 			total,
 			resultClass: failed ? "charsheet__dice-result-total--fumble" : "",
 			resultNote: failed ? "Failure — attack the nearest creature." : "Success — you retain control.",
-			subtitle: this._page.formatD20Breakdown(rollResult, check.bonus),
+			subtitle: breakdown,
 		});
 	}
 

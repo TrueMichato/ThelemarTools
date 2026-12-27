@@ -1,6 +1,6 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
-import {getD20Sources, getInitiativeModifiers, getInitiativeRoll} from "./charactersheet-d20.js";
+import {getD20Sources, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -1627,7 +1627,7 @@ class CharacterSheetPage {
 		const boxInitiative = bind("charsheet-box-initiative", "click", (e) => this._rollInitiative(e));
 		if (boxInitiative) this._bindActivate(boxInitiative, {label: "Roll initiative"});
 		bind("charsheet-btn-use-hitdie", "click", (e) => this._onUseHitDie(e));
-		bind("charsheet-btn-deathsave", "click", () => this._onDeathSave());
+		bind("charsheet-btn-deathsave", "click", e => this._onDeathSave(e));
 
 		// Rest - handled by CharacterSheetRest module
 
@@ -15120,10 +15120,7 @@ class CharacterSheetPage {
 		}
 
 		const ability = endSave.ability;
-		const mod = this._state.getSaveMod(ability);
-		const exhaustionPenalty = this._getExhaustionPenalty?.() || 0;
-		const roll = typeof RollerUtil !== "undefined" ? RollerUtil.randomise(20) : Math.ceil(Math.random() * 20);
-		const total = roll + mod - exhaustionPenalty;
+		const {total, breakdown} = rollFeatureSave(this, this._state, ability, this._state.getSaveMod(ability));
 
 		const outcome = pendingId
 			? this._state.resolvePendingStateEndSave(pendingId, total)
@@ -15131,7 +15128,6 @@ class CharacterSheetPage {
 		if (!outcome) return;
 
 		const abilityFull = typeof Parser !== "undefined" ? Parser.attAbvToFull(ability) : ability.toUpperCase();
-		const breakdown = `d20 (${roll}) ${mod >= 0 ? "+" : "−"} ${Math.abs(mod)}${exhaustionPenalty ? ` − ${exhaustionPenalty} (exhaustion)` : ""} vs DC ${outcome.dc}`;
 		const note = outcome.success
 			? `${endSave.label || "State"} ended — save succeeded.`
 			: `${endSave.label || "State"} ended — save FAILED${outcome.exhaustionGained ? `; gained ${outcome.exhaustionGained} level${outcome.exhaustionGained === 1 ? "" : "s"} of exhaustion (now ${this._state.getExhaustion()}).` : "."}`;
@@ -15139,7 +15135,7 @@ class CharacterSheetPage {
 		this._showDiceResult(
 			`${abilityFull} Save — ${endSave.label || "End of state"}`,
 			total,
-			breakdown,
+			`${breakdown} vs DC ${outcome.dc}`,
 			outcome.success ? "" : "charsheet__dice-result-total--fumble",
 			note,
 			{duration: 8000},
@@ -16889,9 +16885,10 @@ class CharacterSheetPage {
 		});
 		if (!use) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
 
-		let result;
+		let result, save;
 		try {
-			result = this._state.applyZeroHpIntervention(candidate.id, {damageType, isCritical});
+			if (recheck.saveAbility) save = rollFeatureSave(this, this._state, recheck.saveAbility, recheck.saveModifier);
+			result = this._state.applyZeroHpIntervention(candidate.id, {damageType, isCritical, roll: save?.rollResult.roll, total: save?.total});
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.error("[CharSheet State] Zero-HP intervention failed:", error);
@@ -16910,7 +16907,7 @@ class CharacterSheetPage {
 			this._rollHistory?.addRoll({
 				title: `${result.name} (${abv} save)`,
 				total: result.total,
-				breakdown: `d20 [${result.roll}] ${result.total - result.roll >= 0 ? "+" : ""}${result.total - result.roll} vs DC ${result.dc}`,
+				breakdown: `${save.breakdown} vs DC ${result.dc}`,
 			});
 		}
 		this._saveCurrentCharacter();
@@ -16940,11 +16937,12 @@ class CharacterSheetPage {
 	 * @returns {Promise<object|null>} Prepared check, or null when cancelled.
 	 */
 	async pGetConcentrationCheck (damageTaken, {rollLabel = "Concentration Check"} = {}) {
-		const probe = this._state.makeConcentrationCheck(damageTaken);
+		const exhaustionDisadvantage = hasExhaustionDisadvantage(this._state, "saves");
+		const probe = this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage});
 		if (!probe.conditionalsAvailable?.length) return probe;
 		const selection = await this._pPickConditionalModifiers({rollLabel, conditionalsAvailable: probe.conditionalsAvailable});
 		if (selection.cancelled) return null;
-		return this._state.makeConcentrationCheck(damageTaken, {appliedConditionalIds: selection.appliedConditionalIds});
+		return this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage, appliedConditionalIds: selection.appliedConditionalIds});
 	}
 
 	async _promptConcentrationCheck (damageTaken) {
@@ -16952,8 +16950,9 @@ class CharacterSheetPage {
 		if (!concentration) return;
 
 		const spellName = this._state.getConcentrationLabel?.() || concentration.spellName || "Unknown Spell";
-		const probe = this._state.makeConcentrationCheck(damageTaken);
-		const checkInfo = probe.conditionalsAvailable?.length ? await this.pGetConcentrationCheck(damageTaken) : probe;
+		const checkInfo = this.pGetConcentrationCheck
+			? await this.pGetConcentrationCheck(damageTaken)
+			: this._state.makeConcentrationCheck(damageTaken);
 		if (checkInfo === null) return;
 		let {dc, bonus, advantage, disadvantage, sources, rollNeeded} = checkInfo;
 		const mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage: advantage, stateDisadvantage: disadvantage});
@@ -17208,7 +17207,7 @@ class CharacterSheetPage {
 		);
 	}
 
-	async _onDeathSave () {
+	async _onDeathSave (event) {
 		// Death saves are only meaningful at 0 HP, and rolling one while conscious
 		// is actively destructive: a natural 20 calls `setCurrentHp(1)`, so a stray
 		// tap on a healthy character silently drops them from full health to 1 HP
@@ -17224,33 +17223,34 @@ class CharacterSheetPage {
 			return;
 		}
 
-		const roll = RollerUtil.randomise(20);
+		const {rollResult, total, natRange, subtitle} = rollDeathSave(this, this._state, event);
+		const {roll} = rollResult;
 		let result = "";
 
-		if (roll === 20) {
+		if (roll >= natRange) {
 			// Nat 20 - regain 1 HP
 			this._state.setCurrentHp(1);
 			this._state.setDeathSaves(0, 0);
-			result = "Natural 20! You regain 1 HP and are stable.";
+			result = `${roll === 20 ? "Natural 20" : "Defy Death"}! You regain 1 HP and are stable.`;
 		} else if (roll === 1) {
 			// Nat 1 - two failures
 			const deathSaves = this._state.getDeathSaves();
 			const newFailures = Math.min(3, deathSaves.failures + 2);
 			this._state.setDeathSaves(deathSaves.successes, newFailures);
 			result = "Natural 1! Two death save failures.";
-		} else if (roll >= 10) {
+		} else if (total >= 10) {
 			// Success
 			const deathSaves = this._state.getDeathSaves();
 			const newSuccesses = Math.min(3, deathSaves.successes + 1);
 			this._state.setDeathSaves(newSuccesses, deathSaves.failures);
-			result = `Success (${roll})`;
+			result = `Success (${total})`;
 			if (newSuccesses >= 3) result += " - You are stable!";
 		} else {
 			// Failure
 			const deathSaves = this._state.getDeathSaves();
 			const newFailures = Math.min(3, deathSaves.failures + 1);
 			this._state.setDeathSaves(deathSaves.successes, newFailures);
-			result = `Failure (${roll})`;
+			result = `Failure (${total})`;
 			if (newFailures >= 3) result += " - You have died.";
 		}
 
@@ -17259,8 +17259,8 @@ class CharacterSheetPage {
 		this._renderDeathSaves();
 		this._renderConditions(); // Update bloodied condition display
 
-		await this.pAnimateD20({roll, mode: "normal"});
-		this._showDiceResult("Death Save", roll, result);
+		await this.pAnimateD20(rollResult);
+		this._showDiceResult(`Death Save${this._getModeLabel(rollResult.mode)}`, total, subtitle, "", result);
 	}
 
 	async _onShortRest () {
@@ -20004,10 +20004,7 @@ class CharacterSheetPage {
 			// conditional bonuses are new relative to the unselected aggregate.
 			const mod = this._state.getSaveMod("con") + aggregated.bonus - probe.bonus;
 			const exhaustionPenalty = this._getExhaustionPenalty();
-			const advState = this._state.getAdvantageState?.("save:con", {appliedConditionalIds});
-			const hasAdvantage = advState?.advantage || aggregated.advantage || this._state.hasAdvantageFromStates("save:con");
-			const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || this._state.hasDisadvantageFromStates("save:con");
-			const firstRoll = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+			const firstRoll = this._rollD20(getD20Sources(this._state, "save:con", {event, aggregate: aggregated}));
 			const stateDice = this._rollStateDiceBonuses("save:con");
 			const modifierDice = this._rollModifierDiceBonuses(aggregated);
 			const diceBonus = (stateDice?.total || 0) + (modifierDice?.total || 0);
@@ -20141,18 +20138,9 @@ class CharacterSheetPage {
 		// Note: baseMod already includes custom save modifiers, avoid double-counting
 		const mod = baseMod;
 
-		// Check for advantage/disadvantage from active states and aggregated modifiers
-		const advState = this._state.getAdvantageState?.(`save:${ability}`, {appliedConditionalIds});
-		const hasAdvantage = advState?.advantage || aggregated.advantage || this._state.hasAdvantageFromStates(`save:${ability}`);
-		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || this._state.hasDisadvantageFromStates(`save:${ability}`);
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated});
+		const {stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage} = sources;
+		const rollResult = this._rollD20(sources);
 
 		// Apply minimum if set
 		let effectiveRoll = rollResult.roll;
@@ -20276,6 +20264,7 @@ class CharacterSheetPage {
 		// reroll. Player-driven, post-roll (no DC known to the sheet).
 		await this._pMaybeApplyIndomitable({
 			ability,
+			mode: rollResult.mode,
 			exhaustionPenalty,
 			stateEffectStr,
 			...(bloodPriceResult || saveFollowupContext),
@@ -20456,7 +20445,7 @@ class CharacterSheetPage {
 	 * remains, and the player opts in.
 	 * @private
 	 */
-	async _pMaybeApplyIndomitable ({ability, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
+	async _pMaybeApplyIndomitable ({ability, mode, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
 		if (!this._state.hasIndomitable?.()) return;
 		if ((this._state.getIndomitableRemaining?.() || 0) <= 0) return;
 		if ((/** @type {*} */ (this._state.getSettings?.() || {})).skipIndomitablePrompt) return;
@@ -20496,15 +20485,11 @@ class CharacterSheetPage {
 
 		const mod = this._state.getSaveMod(ability);
 		const bonus = this._state.getIndomitableRerollBonus?.() || 0;
-		const reroll = this._rollD20({});
+		const reroll = this._rollD20({mode});
 		const newTotal = reroll.roll + mod + bonus - exhaustionPenalty + (reroll.thelemar_critBonus || 0);
 
-		const modStr = mod >= 0 ? `+ ${mod}` : `- ${Math.abs(mod)}`;
 		const bonusStr = bonus ? ` + ${bonus} (Fighter level)` : "";
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const thelemarStr = reroll.thelemar_critBonus
-			? (reroll.thelemar_critBonus > 0 ? ` + ${reroll.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(reroll.thelemar_critBonus)} [Nat 1]`)
-			: "";
 		const left = this._state.getIndomitableRemaining();
 		const indomNote = `🛡️ Indomitable: rerolled d20 [${reroll.roll}]${bonus ? ` + ${bonus}` : ""} → save total ${newTotal} (${left} use${left === 1 ? "" : "s"} left)`;
 		const mergedNote = resultNote ? `${resultNote}\n${indomNote}` : indomNote;
@@ -20513,7 +20498,7 @@ class CharacterSheetPage {
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Save${this._getModeLabel(reroll.mode)}${stateEffectStr} [Indomitable]`,
 			newTotal,
-			`1d20 (${reroll.roll}) ${modStr}${bonusStr}${thelemarStr}${exhaustionStr}`,
+			this._formatD20Breakdown(reroll, mod, bonusStr + exhaustionStr),
 			"",
 			mergedNote,
 		);

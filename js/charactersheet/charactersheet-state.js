@@ -86222,7 +86222,7 @@ class CharacterSheetState {
 		return {advantage, disadvantage, sources};
 	}
 
-	_getConcentrationModifiers ({appliedConditionalIds} = {}) {
+	_getConcentrationModifiers ({appliedConditionalIds, exhaustionDisadvantage = false} = {}) {
 		const types = ["save:con:concentration", "save:con", "concentration"];
 		const modifiers = this.aggregateModifiers(types[0], {appliedConditionalIds, additionalTypes: types.slice(1)});
 		for (const effect of this.getActiveStateEffects()) {
@@ -86235,6 +86235,10 @@ class CharacterSheetState {
 		if (this.hasStrainDisadvantage("save:con")) {
 			modifiers.disadvantage = true;
 			if (!modifiers.sources.includes("Psionic Strain")) modifiers.sources.push("Psionic Strain");
+		}
+		if (exhaustionDisadvantage && !modifiers.removeDisadvantage) {
+			modifiers.disadvantage = true;
+			modifiers.sources.push("Exhaustion");
 		}
 		if (modifiers.removeAdvantage) modifiers.advantage = false;
 		if (modifiers.removeDisadvantage) modifiers.disadvantage = false;

@@ -41,3 +41,31 @@ export function getInitiativeRoll (state, event, probe, picked) {
 	});
 	return {sources, mod: state.getInitiative() + aggregate.bonus - probe.bonus, aggregate};
 }
+
+// Automatic feature saves have their own outcomes, not the ordinary save's
+// post-roll prompts. Pass the resolved total to the existing transaction.
+export function rollFeatureSave (page, state, ability, bonus, advantage = false) {
+	const rollResult = page.rollD20(getD20Sources(state, `save:${ability}`, {advantage}));
+	const penalty = state._getExhaustionD20Penalty();
+	const total = rollResult.roll + bonus - penalty + (rollResult.thelemar_critBonus || 0);
+	const breakdown = page.formatD20Breakdown(rollResult, bonus, penalty ? ` - ${penalty} (exhaustion)` : "");
+	return {rollResult, total, breakdown};
+}
+
+export function rollDeathSave (page, state, event) {
+	const sources = getD20Sources(state, "deathSave", {
+		event,
+		extra: state.aggregateModifiers?.("save:all"),
+		advantage: state.hasAdvantageFromStates?.("save:all"),
+		disadvantage: state.hasDisadvantageFromStates?.("save:all") || state.hasStrainDeathSaveDisadvantage?.(),
+	});
+	// Death saves have their own natural-face outcomes, never Thelemar +/-5.
+	const rollResult = page.rollD20({...sources, isAttack: true});
+	const calc = state.getFeatureCalculations?.() || {};
+	const profBonus = calc.hasDeathSaveProficiency ? state.getProficiencyBonus() : 0;
+	const penalty = state._getExhaustionD20Penalty();
+	const total = rollResult.roll + profBonus - penalty;
+	const natRange = calc.hasChampionSurvivorDefyDeath ? (calc.championSurvivorDeathSaveNatRange || 18) : 20;
+	const subtitle = page.formatD20Breakdown?.(rollResult, profBonus, penalty ? ` - ${penalty} (exhaustion)` : "");
+	return {rollResult, total, profBonus, penalty, natRange, subtitle};
+}
