@@ -137,6 +137,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		"charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades", "charactersheet-rest",
 		"charactersheet-features", "charactersheet-customabilities", "charactersheet-spell-materials", "charactersheet-rollhistory",
 		"charactersheet-materials", "charactersheet-levelup", "charactersheet-quickbuild", "charactersheet-progression",
+		"charactersheet-builder", "charactersheet-spawn-drivers", "charactersheet-spawn-prompts",
 	]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
@@ -156,10 +157,13 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await checkFreshResources(page, [
 		...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
-		`${base}js/render.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
+		`${base}js/render.js`, `${base}js/utils-dataloader.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
 		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
 	]);
 	assert.equal(await page.evaluate(() => typeof window.charSheet.pCommitCharacterCandidate), "function");
+	assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.includes("/data/crafting.json"))), false);
+	assert.ok(await page.evaluate(async () => (await window.charSheet.pGetCraftingCatalog())?.recipes.length));
+	await checkFreshResources(page, [`${base}data/crafting.json`]);
 });
 
 test("warm upgrade: bundled crafting links use the new catalog, renderer and hover loader", async t => {
@@ -167,7 +171,7 @@ test("warm upgrade: bundled crafting links use the new catalog, renderer and hov
 	t.after(() => page.close());
 	release = "old";
 	await page.goto(`${base}favicon.svg`);
-	const files = ["js/render.js", "js/crafting.js", "js/render-crafting.js", "js/utils-dataloader/utils-dataloader-dataloader.js", "data/crafting.json"];
+	const files = ["js/render.js", "js/crafting.js", "js/render-crafting.js", "js/utils-dataloader.js", "js/utils-dataloader/utils-dataloader-dataloader.js", "data/crafting.json"];
 	for (const file of files) {
 		if (!existsSync(`${root}/old/${file}`)) continue;
 		const response = await page.evaluate(async url => {
