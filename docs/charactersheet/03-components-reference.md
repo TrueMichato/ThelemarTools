@@ -864,24 +864,37 @@ second repair implementation.
 ## CharacterSheetLevelUp
 
 **File**: `js/charactersheet/charactersheet-levelup.js`  
-**Lines**: ~3,628  
 **Role**: Level Progression
 
 ### Key Methods
 
 ```javascript
-// Main flow
-showLevelUpDialog(className)
-_applyLevelUp(choices)
-
-// Feature options
-_findFeatureOptions(feature, characterLevel)
-_renderFeatureChoices(features)
-
-// ASI/Feats
-_renderASIChoice()
-_applyASI(choices)
+showLevelUp(className)
+_buildLevelUpCandidate(choices, draft)
+_reviewLevelUp(candidate, choices, draft)
+_applyLevelUp(choices, draft)
 ```
+
+**Ordinary Level Up** adds one level to an existing class. Expand **What
+changes** beside Finish to compare actual gains, losses and remaining uses.
+Missing required choices return to the relevant section. Unfilled spell or
+weapon mastery slots are optional; a deferred feature or companion setup
+remains pending. Only a material loss adds a confirmation.
+
+The preview does not roll dice. Finish collects the late choices, rolls HP
+once if requested and records the bare die. A rejected save keeps the wizard
+open; retrying with the same selections reuses the completed choices and
+die. Changing the selections rebuilds the candidate, not the die. HP returns
+to the recalculated maximum, including earlier levels affected by Constitution
+or a feat. The calculation uses the same level history as reload. Missing
+earlier levels use inferred class order and averages, not invented rolls. If
+the resulting history is still inconsistent, State uses averages even though
+the new die is recorded.
+
+This is not a rest. For example, leveling an XPHB or TGTT Fighter from 3 to 4
+changes a partly used Second Wind from 1/2 to 1/3 and a full one from 2/2 to
+3/3. PHB retains one use. Spell slots and other pools keep their own scaling
+rules. Adding a new class and Quick Build are separate operations.
 
 ### Level Up Choices
 

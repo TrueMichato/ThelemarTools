@@ -11191,12 +11191,12 @@ class CharacterSheetSpells {
 	 * @param {function} onSelect - Callback when spell is selected
 	 * @returns {Promise<void>} Resolves once the picker has closed.
 	 */
-	async showFilteredSpellPicker (choice, onSelect) {
+	async showFilteredSpellPicker (choice, onSelect, {state = this._state} = {}) {
 		const criteria = this._parseSpellFilter(choice.filter);
 		const filterDescription = this._getFilterDescription(criteria);
 
 		// Get filtered spells with rarity/legality tags
-		const filteredSpells = this._page.getFilteredSpellData();
+		const filteredSpells = this._page.getFilteredSpellData({state});
 		const matchingSpells = this._filterSpellsByCriteria(filteredSpells, criteria)
 			.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -11207,8 +11207,8 @@ class CharacterSheetSpells {
 
 		// Get spells already known to mark them
 		const knownSpellIds = [
-			...this._state.getSpells().map(s => `${s.name}|${s.source}`),
-			...this._state.getInnateSpells().map(s => `${s.name}|${s.source}`),
+			...state.getSpells().map(s => `${s.name}|${s.source}`),
+			...state.getInnateSpells().map(s => `${s.name}|${s.source}`),
 		];
 
 		let resolveClosed;
@@ -11270,7 +11270,7 @@ class CharacterSheetSpells {
 					item.querySelector(".spell-choice-select").addEventListener("click", () => {
 						onSelect(spell);
 						doClose(true);
-						JqueryUtil.doToast({type: "success", content: `Selected ${spell.name} for ${choice.featureName}`});
+						if (state === this._state) JqueryUtil.doToast({type: "success", content: `Selected ${spell.name} for ${choice.featureName}`});
 					});
 
 					// Show spell info on item click (not on button)
@@ -11531,28 +11531,24 @@ class CharacterSheetSpells {
 	/**
 	 * Process all pending spell choices, showing the picker for each
 	 */
-	async processPendingSpellChoices () {
-		const pendingChoices = this._state.getPendingSpellChoices();
-		if (!pendingChoices) return;
-
-		for (const choice of pendingChoices) {
-			await this.showFilteredSpellPicker(choice, (spell) => {
-				this._state.fulfillSpellChoice(choice.id, spell);
-				this._renderSpellList();
-				globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
-					page: this._page,
-					state: this._state,
-				});
-				this._page.saveCharacter();
-			});
+	async processPendingSpellChoices ({state = this._state, isCurrent = () => true} = {}) {
+		if (!isCurrent()) return;
+		const staged = state !== this._state;
+		for (const choice of state.getPendingSpellChoices() || []) {
+			let selected;
+			await this.showFilteredSpellPicker(choice, spell => { selected = spell; }, {state});
+			if (!isCurrent()) return;
+			if (!selected) continue;
+			state.fulfillSpellChoice(choice.id, selected);
+			if (staged) continue;
+			this._renderSpellList();
+			globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({page: this._page, state});
+			this._page.saveCharacter();
 		}
 
 		// Process pending scribing spellbook picks (Spell Scribing Adept)
-		await this.processScribingSpellPicks();
-		globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
-			page: this._page,
-			state: this._state,
-		});
+		await this.processScribingSpellPicks({state, isCurrent});
+		if (!staged) globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({page: this._page, state});
 	}
 
 	/**
@@ -11560,20 +11556,21 @@ class CharacterSheetSpells {
 	 * Shows a spell picker for each remaining pick, filtering to the chosen class's spell list
 	 * at 1st level (initial picks) or up to max scribing level (later scribing).
 	 */
-	async processScribingSpellPicks () {
-		let remaining = this._state.getPendingScribingPicks();
+	async processScribingSpellPicks ({state = this._state, isCurrent = () => true} = {}) {
+		let remaining = state.getPendingScribingPicks();
 		if (!remaining) return;
 
-		const scribingClass = this._state.getScribingClass();
+		const scribingClass = state.getScribingClass();
 		if (!scribingClass) return;
 
 		const maxLevel = 1; // Initial picks are always 1st-level
-		const allSpells = this._page.getFilteredSpellData() || this._page.getSpells() || [];
-		const existingBook = this._state.getScribingSpellbook();
+		const allSpells = this._page.getFilteredSpellData({state}) || this._page.getSpells() || [];
+		const existingBook = state.getScribingSpellbook();
 		const existingIds = new Set(existingBook.map(s => `${s.name}|${s.source}`));
 
-		while (remaining > 0) {
+		while (remaining > 0 && isCurrent()) {
 			const spell = await this._pShowScribingSpellPicker({
+				state,
 				title: `Scribing Spellbook: Choose Spell (${remaining} remaining)`,
 				className: scribingClass,
 				maxLevel,
@@ -11581,16 +11578,15 @@ class CharacterSheetSpells {
 				existingIds,
 			});
 
-			if (!spell) break; // User cancelled
+			if (!isCurrent() || !spell) break; // User cancelled
 
-			this._state.addScribingSpell(spell);
+			if (!state.addScribingSpell(spell)) throw new Error("That spell is already in the scribing spellbook. Choose another spell.");
 			existingIds.add(`${spell.name}|${spell.source}`);
 			remaining--;
-			this._state.setPendingScribingPicks(remaining);
+			state.setPendingScribingPicks(remaining);
 		}
 
-		if (remaining === 0) {
-			this._state.setPendingScribingPicks(0);
+		if (remaining === 0 && state === this._state) {
 			this._renderSpellList();
 			this._page.saveCharacter();
 		}
@@ -11753,12 +11749,12 @@ class CharacterSheetSpells {
 	 * @param {object} opts - {title, className, maxLevel, allSpells, existingIds}
 	 * @returns {Promise<object|null>} - Selected spell or null if cancelled
 	 */
-	async _pShowScribingSpellPicker ({title, className, maxLevel, allSpells, existingIds}) {
+	async _pShowScribingSpellPicker ({title, className, maxLevel, allSpells, existingIds, state = this._state}) {
 		// Resolve the scribing class's stored entry so we can honour its subclass
 		// and any expanded/granted spell lists (e.g. Divine Soul Sorcerer → Cleric)
 		// when building the scribable pool. Resolve the (possibly shallow) stored
 		// subclass ref to its full object so `additionalSpells` is available.
-		const classEntry = (this._state.getClasses?.() || []).find(c => c.name === className);
+		const classEntry = (state.getClasses?.() || []).find(c => c.name === className);
 		const classDataForSubclass = classEntry
 			? this._page?.getClasses?.()?.find(c => c.name === classEntry.name && c.source === classEntry.source)
 			: null;
@@ -11778,7 +11774,7 @@ class CharacterSheetSpells {
 			existingIds,
 		});
 
-		return new Promise((resolve) => {
+		return new Promise((resolve, reject) => {
 			(async () => {
 				const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 					title,
@@ -11836,7 +11832,7 @@ class CharacterSheetSpells {
 				const cancelBtn = e_({outer: `<button class="ve-btn ve-btn-default mt-2">Cancel</button>`});
 				cancelBtn.addEventListener("click", () => { resolve(null); doClose(); });
 				modalInner.append(cancelBtn);
-			})();
+			})().catch(reject);
 		});
 	}
 	// #endregion

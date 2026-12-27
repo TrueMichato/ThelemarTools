@@ -123,11 +123,13 @@ describe("R20 #15 — level-up wizard surfaces picked passive effects", () => {
 	});
 
 	test("the apply pass runs before recalculateHp (hpBonus effects reflected)", () => {
-		const applyIdx = LEVELUP_SRC.indexOf("this._state.applyClassFeatureEffects()");
-		const recalcIdx = LEVELUP_SRC.indexOf("this._state.recalculateHp({syncCurrent: true})");
+		const finish = LEVELUP_SRC.slice(LEVELUP_SRC.indexOf("async _applyLevelUp ("));
+		const applyIdx = finish.indexOf("this._buildLevelUpCandidate(");
+		const recalcIdx = finish.indexOf("this._reviewLevelUp(");
 		expect(applyIdx).toBeGreaterThan(-1);
 		expect(recalcIdx).toBeGreaterThan(-1);
 		expect(applyIdx).toBeLessThan(recalcIdx);
+		expect(LEVELUP_SRC).toContain("candidate.recalculateHp({syncCurrent: true})");
 	});
 });
 

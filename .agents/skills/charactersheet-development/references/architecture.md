@@ -1055,6 +1055,20 @@ written row before publication. Render only for `published && after.isCurrent()`
 Do not retry an uncertain write or roll back on a display error. Detached
 Respec test adapters must acknowledge `saveCharacter(candidate)` with `true`.
 
+Ordinary Level Up pins this context **before** selecting the class. Never
+swap a Page, module or global State for preview or late picks. The wizard and
+its award worker use separate detached actors. Resolve subfeatures first
+because they can grant more choices. The late-pick API is
+`page.processPendingFeatureChoices({state, isCurrent})`, then
+`page._spells.processPendingSpellChoices({state, isCurrent})` (including
+scribing even without filter picks), and `page.reconcileFeatureCompanionGrants({state, isCurrent,
+allowPrompt: true, reason})`. Use `page.getFilteredSpellData({state})` for
+candidate subclass grants. Detached pickers stage only; recheck the guard
+after each await. Sync the ledger before `recalculateHp({syncCurrent: true})`
+for ordinary Level Up; sync may fill missing rows. Preserve the bare die
+across retries. See `CharacterSheetLevelUpSafety.test.js` for the guarded
+Page flow, not the direct headless award fixtures.
+
 `CharacterSheetProgressionReview.compare({before, after, beforeManifest,
 afterManifest})` accepts two States and optional manifests. It reads detached
 data and `getResourcePoolSnapshot()`, not the repairing `getResources()`.

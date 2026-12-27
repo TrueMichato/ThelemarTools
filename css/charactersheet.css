@@ -17868,6 +17868,30 @@ body.is-charsheet-page .ve-ui-modal__scroller:has(.charsheet__levelup-wizard) {
 	padding-top: var(--cs-space-md, 0.75rem);
 	border-top: 1px solid var(--rgb-border-grey);
 	width: 100%;
+	flex-wrap: wrap;
+}
+
+.charsheet__levelup-review {
+	flex: 1 1 26rem;
+	min-width: 0;
+	max-height: 32vh;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+
+.charsheet__levelup-review .charsheet__progression-review {
+	margin: 0 var(--cs-space-md, 0.75rem) 0 0;
+}
+
+.charsheet__levelup-review summary:focus-visible {
+	outline-offset: -2px;
+}
+
+@media (width <= 768px) {
+	.charsheet__levelup-review {
+		flex-basis: 100%;
+	}
 }
 
 body.is-charsheet-page .ve-ui-modal__inner h4,

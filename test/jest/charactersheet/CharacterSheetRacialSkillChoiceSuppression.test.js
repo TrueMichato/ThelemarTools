@@ -132,22 +132,13 @@ describe("#10 single-owner feature-choice processing lock", () => {
 	// module top level), so extract the real `processPendingFeatureChoices` body and run
 	// it bound to a stub. This pins the ACTUAL lock behavior, not a reimplementation.
 	const charsheetSrc = readFileSync(resolve(REPO_ROOT, "js/charactersheet/charactersheet.js"), "utf8");
-	const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-
-	const methodBody = (() => {
-		const m = charsheetSrc.match(/async processPendingFeatureChoices \(\) \{([\s\S]*?)\n\t\}/);
-		return m ? m[1] : "";
-	})();
-
-	test("the extracted method guards re-entry with a lock cleared in finally", () => {
-		expect(methodBody.length).toBeGreaterThan(0);
-		expect(methodBody).toMatch(/if \(this\._isProcessingFeatureChoices\) return false;/);
-		expect(methodBody).toMatch(/this\._isProcessingFeatureChoices = true;/);
-		expect(methodBody).toMatch(/finally \{[\s\S]*this\._isProcessingFeatureChoices = false;[\s\S]*\}/);
-	});
 
 	test("a second concurrent processor no-ops while the first holds the lock", async () => {
-		const fn = new AsyncFunction(methodBody);
+		const originalWindow = globalThis.window;
+		globalThis.window = {addEventListener () {}};
+		const {CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js")
+			.finally(() => { globalThis.window = originalWindow; });
+		const fn = CharacterSheetPage.prototype.processPendingFeatureChoices;
 
 		let activePicks = 0;
 		let maxConcurrent = 0;
@@ -180,12 +171,14 @@ describe("#10 single-owner feature-choice processing lock", () => {
 		expect(maxConcurrent).toBe(1);
 		// Exactly one of the two calls did the work; the other was locked out.
 		expect([r1, r2].filter(Boolean)).toHaveLength(1);
+		expect(await fn.call(stub)).toBe(true);
+		expect(remaining).toBe(0);
 	});
 
 	test("the feature-choice modal stacks above the QuickBuild overlay so Finish never hides it", () => {
 		// `_pPickFeatureChoice` must lift its z-index above the 9999 quickbuild overlay
 		// when present, else the pick renders behind it ("Finish does nothing").
-		const m = charsheetSrc.match(/async _pPickFeatureChoice \(choice\) \{([\s\S]*?)\n\t\}/);
+		const m = charsheetSrc.match(/async _pPickFeatureChoice \([^)]*\) \{([\s\S]*?)\n\t\}/);
 		const body = m ? m[1] : "";
 		expect(body.length).toBeGreaterThan(0);
 		expect(body).toMatch(/has-quickbuild-overlay/);

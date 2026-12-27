@@ -150,8 +150,16 @@ const flushAsyncWork = async () => {
 
 const makeSurfacePage = (state, pickerPromise) => {
 	const page = Object.create(CharacterSheetPage.prototype);
+	state.setId("artillerist");
 	Object.assign(page, {
 		_state: state,
+		_currentCharacterId: state.getId(),
+		_savedCharacters: [],
+		pCommitCharacterCandidate: jest.fn(async ({candidate, isCurrent}) => {
+			expect(isCurrent()).toBe(true);
+			state.publishCharacterCandidate(candidate);
+			return {committed: true, published: true, after: page.getCharacterCommitContext()};
+		}),
 		_classFeatures: artificerData.classFeature,
 		_subclassFeatures: artificerData.subclassFeature,
 		_pPickFeatureChoice: jest.fn(() => pickerPromise),
@@ -408,6 +416,12 @@ const SURFACES = [
 const expectPendingSurfaceTransaction = ({state, page}) => {
 	expect(page._pPickFeatureChoice).toHaveBeenCalledTimes(1);
 	expect(page.saveCharacter).not.toHaveBeenCalled();
+	expect(page.pCommitCharacterCandidate).not.toHaveBeenCalled();
+	const candidate = page._pPickFeatureChoice.mock.calls[0][1];
+	if (candidate) {
+		expect(state.getTotalLevel()).toBe(2);
+		state = candidate;
+	}
 	expect(page._pPickFeatureChoice.mock.calls[0][0]).toMatchObject({
 		featureUid: ARTILLERIST_UID,
 		kind: "tool",
@@ -421,6 +435,7 @@ const expectPendingSurfaceTransaction = ({state, page}) => {
 		status: "pending",
 		selection: null,
 	});
+	expectNoResolvedFallbackDecision(state);
 };
 
 const expectNoResolvedFallbackDecision = state => {
@@ -819,7 +834,6 @@ describe.each(SURFACES)("%s fixed proficiency fallback integration", (_surfaceNa
 		await flushAsyncWork();
 
 		expectPendingSurfaceTransaction(harness);
-		expectNoResolvedFallbackDecision(harness.state);
 
 		deferred.resolve(null);
 		await operation;
@@ -829,7 +843,8 @@ describe.each(SURFACES)("%s fixed proficiency fallback integration", (_surfaceNa
 			status: "pending",
 			selection: null,
 		});
-		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(1);
+		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 0 : 1);
+		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 1 : 0);
 	});
 
 	test("awaits the shared picker and persists the resolved exact-owner grant and decision", async () => {
@@ -839,13 +854,13 @@ describe.each(SURFACES)("%s fixed proficiency fallback integration", (_surfaceNa
 		await flushAsyncWork();
 
 		expectPendingSurfaceTransaction(harness);
-		expectNoResolvedFallbackDecision(harness.state);
 
 		deferred.resolve("Smith's Tools");
 		await operation;
 
 		expectResolvedFallbackDecision(harness.state);
-		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(2);
+		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 0 : 2);
+		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 1 : 0);
 	});
 });
 
@@ -876,8 +891,10 @@ describe("multiclass fixed proficiency fallback acquisition provenance", () => {
 			sourceKey: "subclass",
 			slot: 0,
 		});
-		expect(harness.state.getTotalLevel()).toBe(8);
-		expect(harness.state.getFixedProficiencyFallbackTransaction(ARTILLERIST_UID)).toMatchObject({
+		expect(harness.state.getTotalLevel()).toBe(7);
+		const candidate = harness.page._pPickFeatureChoice.mock.calls[0][1];
+		expect(candidate.getTotalLevel()).toBe(8);
+		expect(candidate.getFixedProficiencyFallbackTransaction(ARTILLERIST_UID)).toMatchObject({
 			characterLevel: 8,
 			sourceDecisionKey: parentSemanticKey,
 			status: "pending",

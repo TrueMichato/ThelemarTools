@@ -283,17 +283,13 @@ describe("Bug #18 — Moloch's Blessing skill choice queues at the level it's ga
 describe("Bug #18 — apply flushes pending feature choices (source guards)", () => {
 	const SRC = read("js/charactersheet/charactersheet-levelup.js");
 
-	it("single-class _applyLevelUp drains pending feature choices before the final save", () => {
-		// The flush must appear inside _applyLevelUp, before its saveCharacter() call,
-		// so the Moloch's Blessing choice queued during the newFeatures loop surfaces at L3.
+	it("single-class _applyLevelUp drains the awarded candidate before the guarded commit", () => {
 		const applyStart = SRC.indexOf("async _applyLevelUp (");
 		expect(applyStart).toBeGreaterThan(-1);
 		const applyBody = SRC.slice(applyStart, SRC.indexOf("async showMulticlass"));
-		const flushIdx = applyBody.indexOf("await this._processFeatSpellChoices();");
-		const saveIdx = applyBody.lastIndexOf("await this._page.saveCharacter();");
-		expect(flushIdx).toBeGreaterThan(-1);
-		// The last flush precedes the final save.
-		expect(applyBody.lastIndexOf("await this._processFeatSpellChoices();")).toBeLessThan(saveIdx);
+		const flushIdx = applyBody.indexOf("await this._page.processPendingFeatureChoices");
+		expect(flushIdx).toBeGreaterThan(applyBody.indexOf("this._buildLevelUpCandidate("));
+		expect(flushIdx).toBeLessThan(applyBody.indexOf("await this._page.pCommitCharacterCandidate("));
 	});
 
 	it("multiclass _applyMulticlass also drains pending feature choices before its save", () => {

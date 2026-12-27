@@ -65,8 +65,7 @@ describe("S1 Arcane Archer creation path (non-migration)", () => {
 	});
 
 	it("the level-up wizard writes targetClass.subclass when a subclass is selected", () => {
-		// _applyLevelUp must, when selectedSubclass is truthy, assign targetClass.subclass.
-		const applyIdx = LEVELUP_SRC.indexOf("async _applyLevelUp (");
+		const applyIdx = LEVELUP_SRC.indexOf("_awardLevelUp (");
 		expect(applyIdx).toBeGreaterThan(-1);
 		const applyBody = LEVELUP_SRC.slice(applyIdx, applyIdx + 4000);
 		expect(applyBody).toMatch(/if\s*\(selectedSubclass\)\s*\{/);
