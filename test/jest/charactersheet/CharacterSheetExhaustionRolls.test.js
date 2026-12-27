@@ -133,6 +133,13 @@ describe.each(Object.entries(checks))("%s check", (name, run) => {
 	});
 });
 
+test("accepting a mixed initiative effect applies advantage without a second flat bonus", async () => {
+	state.addNamedModifier({type: "initiative", name: "Quick", value: 2, advantage: true, conditional: "at dawn"});
+	picked(true);
+	await page._rollInitiative();
+	expectRoll("normal", 16);
+});
+
 test("a tool's paired proficiency cancels the tier, until tool-specific removal", async () => {
 	state.addToolProficiency("Thieves' Tools");
 	state.setSkillProficiency("investigation", 1);

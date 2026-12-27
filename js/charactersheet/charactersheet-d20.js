@@ -28,7 +28,11 @@ export function getD20Sources (state, type, {
 }
 
 export function getInitiativeModifiers (state, appliedConditionalIds) {
-	return state.aggregateModifiers("initiative", {additionalTypes: ["check:dex"], appliedConditionalIds});
+	const aggregate = state.aggregateModifiers("initiative", {additionalTypes: ["check:dex"], appliedConditionalIds});
+	// Flat initiative modifiers are already in getInitiative(), even conditional
+	// ones. Don't offer an ineffective choice or add the cached number twice.
+	aggregate.conditionalsAvailable = aggregate.conditionalsAvailable.filter(it => !it.bonus || it.advantage || it.disadvantage || it.bonusDie);
+	return aggregate;
 }
 
 export function getInitiativeRoll (state, event, probe, picked) {
@@ -39,7 +43,7 @@ export function getInitiativeRoll (state, event, probe, picked) {
 		advantage: state.hasAdvantageFromStates("initiative"),
 		disadvantage: state.hasDisadvantageFromStates("initiative"),
 	});
-	return {sources, mod: state.getInitiative() + aggregate.bonus - probe.bonus, aggregate};
+	return {sources, mod: state.getInitiative(), aggregate};
 }
 
 // Automatic feature saves have their own outcomes, not the ordinary save's
