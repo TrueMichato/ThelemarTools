@@ -37,13 +37,16 @@ describe("Generated crafting references", () => {
 	});
 
 	it.each([
-		["Aarakocra Feathers", "COMCRAF", "Crafting Material Descriptions", "Crafting Material Descriptions"],
-		["Distilled Dragon's Blood (Adult)", "TGTT", "The Twelve Uses of Dragon's Blood", "The Twelve Uses of Dragon's Blood"],
-		["Fish", "Arcadia11", "Skill: Cooking", "Cooking"],
-	])("links %s to the exact rule on both click and hover", (from, source, name, label) => {
-		const entry = catalog.craftingMaterial.find(it => it.name === from && it.source === source);
-		const rule = catalog.craftingRule.find(it => it.name === name && it.source === source);
-		const hash = UrlUtil.URL_TO_HASH_BUILDER.craftingRule(rule);
+		["Aarakocra Feathers", "COMCRAF", "craftingRule", "Crafting Material Descriptions", "COMCRAF", "Crafting Material Descriptions"],
+		["Distilled Dragon's Blood (Adult)", "TGTT", "craftingRule", "The Twelve Uses of Dragon's Blood", "TGTT", "The Twelve Uses of Dragon's Blood"],
+		["Fish", "Arcadia11", "craftingRule", "Skill: Cooking", "Arcadia11", "Cooking"],
+		["Fish", "Arcadia11", "craftingMaterial", "Broth", "Arcadia11", "broth"],
+		["Enhanced Troll Blood", "TGTT", "craftingMaterial", "Troll Blood", "Ar8", "Troll Blood"],
+		["Demon Wing", "HHHVIII", "craftingRecipe", "Infernal Wings", "HHHVI", "infernal wings"],
+	])("links %s (%s) to %s %s on click and hover", (from, fromSource, prop, name, source, label) => {
+		const entry = catalog.craftingMaterial.find(it => it.name === from && it.source === fromSource);
+		const target = catalog[prop].find(it => it.name === name && it.source === source);
+		const hash = UrlUtil.URL_TO_HASH_BUILDER[prop](target);
 		const html = Renderer.get().render({entries: entry.entries});
 		expect(html).toContain(`href="crafting.html#${hash.qq()}"`);
 		expect(html).toContain(`data-vet-page="crafting.html"`);
@@ -55,10 +58,34 @@ describe("Generated crafting references", () => {
 	it("keeps display text and leaves wrong-source, wrong-type and unprojected rules alone", () => {
 		const rule = {name: "Brew", source: "ABC"};
 		const books = {example: {variantrule: [rule, {name: "Not bundled", source: "ABC"}]}};
-		const replace = getCraftingReferenceReplacer({books, rules: [rule]});
+		const replace = getCraftingReferenceReplacer({books, rules: [rule], materials: [], recipes: []});
 		expect(replace("{@i See {@variantrule brew|abc|brewing}}")).toBe("{@i See {@craftingRule Brew|ABC|brewing}}");
 		for (const tag of ["{@variantrule Brew|OTHER}", "{@skill Brew|ABC}", "{@variantrule Not bundled|ABC}", "{@variantrule Brew}"]) {
 			expect(replace(tag)).toBe(tag);
+		}
+	});
+
+	it("links source items to their own projections without treating every namesake as an item", () => {
+		const recipe = {name: "Wings", source: "ABC", itemUid: "wings|abc", entries: ["Fly."]};
+		const material = {name: "Blood", source: "ABC", variantComponent: {}, entries: ["Cast."]};
+		const namesake = {name: "Ship", source: "ABC"};
+		const replace = getCraftingReferenceReplacer({books: {}, rules: [], recipes: [recipe], materials: [material, namesake]});
+		expect(replace("{@item wings|abc}")).toBe("{@craftingRecipe Wings|ABC|wings}");
+		expect(replace("{@item Blood|ABC|a drop}")).toBe("{@craftingMaterial Blood|ABC|a drop}");
+		for (const tag of ["{@item Ship|ABC}", "{@vehicle Wings|ABC}", "{@item Blood|DEF}", "{@item Blood}"]) {
+			expect(replace(tag)).toBe(tag);
+		}
+	});
+
+	it("has exactly one row of the right kind for every generated catalog link", () => {
+		const props = UrlUtil.PAGE_TO_PROPS[UrlUtil.PG_CRAFTING];
+		const links = new Set(JSON.stringify(catalog).match(/\{@crafting\w+ [^}]+}/g));
+		expect(links.size).toBeGreaterThan(0);
+		for (const link of links) {
+			const [tag, text] = Renderer.splitFirstSpace(link.slice(1, -1));
+			const {hash} = Renderer.utils.getTagMeta(tag, text);
+			const matches = props.flatMap(prop => catalog[prop].filter(it => UrlUtil.URL_TO_HASH_BUILDER[prop](it) === hash).map(() => prop));
+			expect(matches).toEqual([tag.slice(1)]);
 		}
 	});
 });

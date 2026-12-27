@@ -109,7 +109,7 @@ class GenCrafting {
 
 		// Match committed reference-key ordering regardless of upstream book formatting.
 		MiscUtil.getWalker().walk(output, {
-			string: getCraftingReferenceReplacer({books, rules}),
+			string: getCraftingReferenceReplacer({books, rules, materials, recipes}),
 			object: obj => obj.type === "statblock"
 				? {type: obj.type, tag: obj.tag, source: obj.source, name: obj.name, ...obj}
 				: obj,

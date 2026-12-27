@@ -5162,6 +5162,8 @@ Renderer.utils = class {
 			case "@action": out.page = UrlUtil.PG_ACTIONS; break;
 			case "@language": out.page = UrlUtil.PG_LANGUAGES; break;
 			case "@charoption": out.page = UrlUtil.PG_CHAR_CREATION_OPTIONS; break;
+			case "@craftingMaterial":
+			case "@craftingRecipe":
 			case "@craftingRule": out.page = UrlUtil.PG_CRAFTING; break;
 			case "@recipe": out.page = UrlUtil.PG_RECIPES; break;
 			case "@crochet": out.page = UrlUtil.PG_HOMECRAFTS; break;
@@ -6199,6 +6201,18 @@ Renderer.tag = class {
 		page = "raceFluff";
 	};
 
+	static TagCraftingMaterial = class extends this._TagPipedDisplayTextThird {
+		tagName = "craftingMaterial";
+		defaultSource = "Ar8";
+		page = UrlUtil.PG_CRAFTING;
+	};
+
+	static TagCraftingRecipe = class extends this._TagPipedDisplayTextThird {
+		tagName = "craftingRecipe";
+		defaultSource = "HHHVI";
+		page = UrlUtil.PG_CRAFTING;
+	};
+
 	static TagCraftingRule = class extends this._TagPipedDisplayTextThird {
 		tagName = "craftingRule";
 		defaultSource = "COMCRAF";
@@ -6504,6 +6518,8 @@ Renderer.tag = class {
 		new this.TagCharoption(),
 		new this.TagClass(),
 		new this.TagCondition(),
+		new this.TagCraftingMaterial(),
+		new this.TagCraftingRecipe(),
 		new this.TagCraftingRule(),
 		new this.TagCreature(),
 		new this.TagCreatureFluff(),

@@ -12,22 +12,35 @@
 export const getUid = (name, source) => `${(name || "").toLowerCase().trim()}|${(source || "").toLowerCase().trim()}`;
 
 /** Link to the bundled projection only when the original tag's type and full UID match. */
-export function getCraftingReferenceReplacer ({books, rules}) {
+export function getCraftingReferenceReplacer ({books, rules, materials, recipes}) {
 	const variants = new Set(Object.values(books).flatMap(book => book.variantrule || []).map(it => getUid(it.name, it.source)));
 	const targets = new Map();
 	for (const rule of rules) {
 		const uid = getUid(rule.name, rule.source);
-		if (rule.skillAbility) targets.set(`skill:${getUid(rule.name.replace(/^Skill: /, ""), rule.source)}`, rule);
-		else if (variants.has(uid)) targets.set(`variantrule:${uid}`, rule);
+		const target = {prop: "craftingRule", entity: rule};
+		if (rule.skillAbility) targets.set(`skill:${getUid(rule.name.replace(/^Skill: /, ""), rule.source)}`, target);
+		else if (variants.has(uid)) targets.set(`variantrule:${uid}`, target);
 	}
 
-	return str => str.replace(/\{@(variantrule|skill) ([^{}]+)}/g, (original, tag, text) => {
+	// These extractors carry over the original item's entries. Harvest-table rows
+	// are not items, and a dish splits its text into separate outcomes.
+	for (const material of materials) {
+		if (!material.variantComponent && material.materialCategory !== "food ingredient") continue;
+		targets.set(`item:${getUid(material.name, material.source)}`, {prop: "craftingMaterial", entity: material});
+	}
+	for (const recipe of recipes) {
+		if (recipe.outcomes || recipe.itemUid !== getUid(recipe.name, recipe.source)) continue;
+		targets.set(`item:${recipe.itemUid}`, {prop: "craftingRecipe", entity: recipe});
+	}
+
+	return str => str.replace(/\{@(variantrule|skill|item) ([^{}]+)}/g, (original, tag, text) => {
 		const [name, source, display, ...others] = Renderer.splitTagByPipe(text);
 		if (!source || others.length) return original;
 		const target = targets.get(`${tag}:${getUid(name, source)}`);
 		if (!target) return original;
+		const {prop, entity} = target;
 		const label = display || name;
-		return `{@craftingRule ${target.name}|${target.source}${label === target.name ? "" : `|${label}`}}`;
+		return `{@${prop} ${entity.name}|${entity.source}${label === entity.name ? "" : `|${label}`}}`;
 	});
 }
 

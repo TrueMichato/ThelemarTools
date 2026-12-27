@@ -61,6 +61,11 @@ The skill prefix belongs to the destination, not the visible link. Hovers check 
 catalog before trying optional books, even if an earlier lookup already missed that source.
 Ordinary `{@variantrule}` and `{@skill}` references outside the catalog are unchanged.
 
+Item links can use `{@craftingMaterial}` for converted spell components and food ingredients,
+or `{@craftingRecipe}` for matching item UIDs whose entries are retained. A harvest-table row
+with the same name is not an item. Links to unbundled equipment, tables, spells, creatures
+and other entities still require their original books; a site-only check reports those links.
+
 ## Pipeline
 
 ```
