@@ -66,7 +66,8 @@ const THREE = {
 			n: "Session 4",
 			ps: [
 				{x: 0, y: 0, w: 1, h: 1, t: JT_PANEL, s: oldJourney("Road to Waterdeep")},
-				{x: 1, y: 0, w: 1, h: 1, t: 10, s: {}, a: [{t: 10, s: {}}, {t: JT_PANEL, s: oldJourney("Misty Vale", {timeline: {journeyName: "Misty Vale", currentDayIndex: 2, days: [{dayNumber: 1}, {dayNumber: 2}]}}), r: "Vale trip"}], b: 0},
+				{x: 1, y: 0, w: 1, h: 1, t: 10, s: {}, a: [{t: 10, s: {}}, {t: JT_PANEL, s: oldJourney("Misty Vale", {timeline: {journeyName: "Misty Vale", currentDayIndex: 2,
+					days: [{dayNumber: 1}, {dayNumber: 2, riskRollResults: [{segment: "Ford", range: "intense", total: 12}]}]}}), r: "Vale trip"}], b: 0},
 			],
 			ex: [{x: 0, y: 1, w: 1, h: 1, t: JT_PANEL, s: oldJourney("Sunken Pass")}],
 		},
@@ -218,6 +219,13 @@ test.describe("Journey Tracker — import from the DM Screen", () => {
 		await expect(page.locator(".imp-report")).toContainText("Imported “Misty Vale” from the DM Screen.");
 		expect((await indexIds(page)).map(j => j.name)).toEqual(["Road to Waterdeep", "Sunken Pass", "Misty Vale"]);
 		await expect(page.locator("[data-fk='journey-btn']")).toContainText("Misty Vale");
+		await expect(page.getByRole("heading", {name: "Dawn · Day 3"})).toBeVisible();
+		await expect(page.getByRole("button", {name: "View yesterday"})).toHaveCount(0);
+		await page.locator("[data-fk='open-timeline']").click();
+		const day2 = page.locator(".tl__day").filter({hasText: "Ford"});
+		await expect(day2).toContainText("Intense");
+		await expect(day2).not.toContainText("Left flagged");
+		await page.keyboard.press("Escape");
 
 		await importFromSwitcher(page);
 		await expect(page.locator(".next__notice")).toContainText("Everything from the DM Screen is already here.");
