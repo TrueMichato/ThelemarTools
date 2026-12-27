@@ -72830,7 +72830,7 @@ class CharacterSheetState {
 		}
 	}
 
-	getModifiersForType (type, {overrideAbility = null} = {}) {
+	getModifiersForType (type, {overrideAbility = null, isWeaponAttack = false} = {}) {
 		if (!type) return [];
 		const parts = type.split(":");
 		const category = parts[0];
@@ -72858,6 +72858,13 @@ class CharacterSheetState {
 			const modExtra = modParts.slice(2).join(":"); // Additional qualifiers like "magic"
 
 			let matches = false;
+
+			// A weapon picker asks for the resolved ability, e.g. attack:melee:int.
+			// Include its parent once, but never interpret another ability as a circumstance.
+			if (isWeaponAttack && category === "attack" && modCategory === "attack") {
+				if (Parser.ABIL_ABVS.includes(modParts[2]) && modParts[2] !== parts[2]) return;
+				if (modSpecific === specific && !modExtra && mod.conditional) matches = true;
+			}
 
 			// Exact match (with or without advantage/disadvantage in original)
 			if (baseType === type || mod.type === type) matches = true;
@@ -72992,13 +72999,14 @@ class CharacterSheetState {
 	 * @param {string[]} [opts.additionalTypes] - Optional queries to union without
 	 *   counting the same source twice.
 	 * @param {?string} [opts.overrideAbility] - Ability chosen for this skill roll only.
+	 * @param {boolean} [opts.isWeaponAttack] - Match scoped conditional rows on a standard weapon roll.
 	 * @returns {Object} Aggregated result with {bonus, advantage, disadvantage,
 	 *   minimum, maximum, bonusDice, conditionalsAvailable, …}.
 	 */
-	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = [], overrideAbility = null} = {}) {
+	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = [], overrideAbility = null, isWeaponAttack = false} = {}) {
 		const seenModifiers = new Set();
 		const modifiers = [type, ...additionalTypes].flatMap(query => [
-			...this.getModifiersForType(query, {overrideAbility}),
+			...this.getModifiersForType(query, {overrideAbility, isWeaponAttack}),
 			...this._getConditionalActiveStateModifiersForType(query),
 		]).filter(mod => {
 			// A union query must not add the same save/d20 source through two channels.

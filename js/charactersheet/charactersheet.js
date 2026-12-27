@@ -1,7 +1,7 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
 import {explainSkillCheck} from "../shared/check-explanation.js";
-import {getD20Sources, getExhaustionLabel, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
+import {getD20Sources, getExhaustionLabel, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, isStandardWeaponAttack, rollAttackBonusDice, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -20862,7 +20862,7 @@ class CharacterSheetPage {
 
 	getAttackRollReceipt ({
 		attack, attackBreakdown, attackType, mode, modeSources, flatRollModifier, exhaustionPenalty,
-		probe, appliedConditionalIds, appliedConditionals, localAdjustments = [],
+		probe, appliedConditionalIds, appliedConditionals, bonusDice, localAdjustments = [],
 	}) {
 		if (attack.isSpell || attack.isSpellAttack || attack.sourceItem?._summonedSpell) return {};
 		const {
@@ -20891,7 +20891,9 @@ class CharacterSheetPage {
 			appliedConditionalIds,
 		});
 		for (const choice of appliedConditionals) {
-			if (choice.bonusDie) lines.push(`${choice.sourceName || choice.name}: ${choice.bonusDie} was not rolled for this attack.`);
+			if (choice.bonusDie && !bonusDice.modifierParts.some(part => part.id === choice.id)) {
+				lines.push(`${choice.sourceName || choice.name}: ${choice.bonusDie} was not rolled for this attack.`);
+			}
 		}
 		return {rollType: "ATTACK", explanation: `To hit: ${lines.join("\n")}`};
 	}
@@ -21312,7 +21314,8 @@ class CharacterSheetPage {
 
 		// Probe for conditional attack modifiers (e.g. "advantage on attacks
 		// against frightened creatures") and let the player opt in per roll.
-		const probe = this._state.aggregateModifiers(attackType);
+		const isWeaponAttack = isStandardWeaponAttack(attack, classification);
+		const probe = this._state.aggregateModifiers(attackType, {isWeaponAttack});
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (probe.conditionalsAvailable && probe.conditionalsAvailable.length) {
@@ -21325,7 +21328,7 @@ class CharacterSheetPage {
 			appliedConditionals = picked.applied;
 		}
 		const aggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(attackType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(attackType, {appliedConditionalIds, isWeaponAttack})
 			: probe;
 		const weaponId = attack.riteWeaponId || attack.id;
 		const weaponDamageTypes = this._state.getWeaponDamageTypeChoices?.(weaponId, attack.damageType) || [attack.damageType];
@@ -21350,7 +21353,8 @@ class CharacterSheetPage {
 		const attackBreakdown = this._state.getAttackBonusBreakdown?.(attack);
 		const standingAttackBonus = attackBreakdown?.total ?? 0;
 		const flatRollModifier = standingAttackBonus + conditionalAttackBonus - exhaustionPenalty;
-		const attackTotal = rollResult.roll + flatRollModifier;
+		const bonusDice = rollAttackBonusDice(this, attackType, isWeaponAttack ? appliedConditionals : []);
+		const attackTotalWithDice = rollResult.roll + flatRollModifier + bonusDice.total;
 		const receipt = this.getAttackRollReceipt({
 			attack,
 			attackBreakdown,
@@ -21362,11 +21366,8 @@ class CharacterSheetPage {
 			probe,
 			appliedConditionalIds,
 			appliedConditionals,
+			bonusDice,
 		});
-
-		// Buff dice (e.g. Bless's 1d4) rolled into the attack total.
-		const stateDice = this._rollStateDiceBonuses(attackType);
-		const attackTotalWithDice = attackTotal + (stateDice ? stateDice.total : 0);
 
 		// Check for crit/fumble
 		let resultClass = "";
@@ -21402,7 +21403,7 @@ class CharacterSheetPage {
 		const stateDamageStr = standingDamage?.state ? ` + ${standingDamage.state} (states)` : "";
 		const itemDamageStr = standingDamage?.item ? ` + ${standingDamage.item} (items)` : "";
 		const hybridDamageStr = standingDamage?.hybrid ? ` + ${standingDamage.hybrid} (hybrid)` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = bonusDice.breakdownStr ? ` ${bonusDice.breakdownStr}` : "";
 
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(
@@ -22303,7 +22304,7 @@ class CharacterSheetPage {
 				<div class="charsheet__dice-result-header">${title}</div>
 				<div class="charsheet__dice-result-total${totalClass}">${total}</div>
 				<div class="charsheet__dice-result-body" tabindex="0" role="region" aria-label="Roll breakdown">
-					<div class="charsheet__dice-result-breakdown">${breakdown}</div>
+					<div class="charsheet__dice-result-breakdown">${rollType === "ATTACK" ? CharacterSheetClassUtils.escapeHtml(breakdown) : breakdown}</div>
 					${noteHtml}
 					${explanation ? `<div class="charsheet__dice-result-why">${CharacterSheetClassUtils.escapeHtml(explanation)}</div>` : ""}
 				</div>

@@ -134,11 +134,28 @@ with it. Each entry keeps its original type, total, choices and explanation.
 `CharacterSheetExhaustionRolls` checks opposing sources, removals, one-shot
 bonuses and post-roll changes. Receipts explain the **initial** modifier,
 not subsequent spends. Missing or inconsistent sources (e.g. a save bonus
-absent from the breakdown) are unavailable. Weapon picker dice not rolled
-are identified, not credited. The mixed choice used `attack:all`; a named
-`attack:melee` conditional did not reach the `attack:melee:str` picker.
-No change to targeting or legacy attack caches. Damage, spell attacks
-and automatic saves are outside this receipt coverage.
+absent from the breakdown) are unavailable. Damage, spell attacks and
+automatic saves are outside this receipt coverage.
+
+### Weapon picker follow-up
+
+On `38ab65ee4`, both standard weapon handlers missed a named `attack:melee`
+choice on `attack:melee:str` and instead offered a DEX-only row. Even a
+reachable `attack:all` die was not rolled. `CharacterSheetExhaustionRolls`
+now checks decline / accept / decline through both handlers:
+
+- With 2014 exhaustion 3 and +6 standing, choosing melee advantage and +2
+  cancels disadvantage: **8 / 20 / 8** with faces 12 and 2.
+- With no exhaustion, 12 + 5 and Bless rolling 1, a separate chosen d4
+  rolling 3 gives **18 / 21 / 18**, not 18 every time. Overview damage
+  stays 6. The Combat Fortune control keeps both rolled bonuses on revision.
+
+`player-d20.spec.ts` checks a saved DEX weapon: only the selected attacks
+add the displayed Aim d10 to the 18 or 20 above. History retains the exact
+die after ability changes. `CharacterSheetBattleReadyRuntime` checks INT
+instead of STR and cancels without rolling. Only ordinary weapon picker
+choices changed, not always-on dice, unarmed, summoned or spell paths,
+damage, or legacy attack caches. An unavailable die is reported, not paid.
 
 ## Repeat and integrate
 

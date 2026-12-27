@@ -749,6 +749,12 @@ another bonus. For example, with +6 to hit, choosing +2 makes **Now +8**.
 A roll of 12 totals **20**, before any extra dice. **To hit** does not
 explain or modify damage.
 
+On a standard weapon attack, the picker includes matching melee or ranged
+choices and uses the ability actually chosen for that weapon. A selected
+bonus die is rolled once and shown next to its source, separately from
+active effects such as Bless. It changes the attack total, not the standing
+bonus or damage. Cancelling the picker rolls nothing.
+
 The reasons beside the dice describe the original roll. If Extra Luck
 cancels disadvantage, **Initial roll** keeps both faces and the note says
 which die replaced the result. A separate reroll such as Indomitable has
@@ -904,7 +910,7 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 | `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
 | `_rollSpellAttack`, `_rollSpellsTabAttack` | Quick-roll badges | Query `attack:spell`, not every melee and ranged effect |
-| `_rollAttack` | Page and Combat | Adds picked flats to `getAttackBonusBreakdown().total`, not the entire aggregate |
+| `_rollAttack` | Page and Combat | Adds picked flats to `getAttackBonusBreakdown().total`, not the entire aggregate. Standard weapons also roll selected bonus dice. |
 | `pGetConcentrationCheck` | concentration helpers | Unions CON-save and concentration channels; returns selected canonical info or `null` on cancellation, without rolling or changing concentration |
 
 ### Picker UI — `_pPickConditionalModifiers({rollLabel, conditionalsAvailable})`

@@ -243,36 +243,36 @@ describe("Combat-tab active-state roll bonus/penalty dice", () => {
 		}
 	});
 
-	test("post-attack Fortune rerolls retain the rolled die total and labeled source", async () => {
+	test("post-attack Fortune retains the actual picked and active dice without rolling them again", async () => {
 		const state = makeState();
+		state.addAttack(makeAttack());
+		addRollDie(state, {name: "Bless"});
+		state.addNamedModifier({type: "attack:melee", name: "Aim", conditional: "on deck", bonusDie: "1d6"});
+		const random = mockDice(3, 4);
 		const page = makePage(state, 10);
+		page._pPickConditionalModifiers = async ({conditionalsAvailable: applied}) => ({applied, appliedConditionalIds: new Set(applied.map(c => c.id))});
 		page._pMaybeApplyFortuneIntervention = jest.fn(async ({rollResult}) => {
 			rollResult.roll = 20;
 			rollResult.roll1 = 20;
 			return {applied: true, effectiveRoll: 20, note: "Fortune changed the d20."};
 		});
 		const combat = makeCombat(state, page);
-		const ctx = {
-			attack: makeAttack(),
-			attackId: "sword",
-			rollResult: {roll: 10, roll1: 10, roll2: 10, mode: "normal", thelemar_critBonus: 0},
-			totalBonus: 6,
-			flatRollModifier: 6,
-			rollModifier: 9,
-			stateDice: {total: 3, breakdownStr: "+ 3 [1d4 Bless]"},
+		combat._runPostAttackHooks = async ctx => {
+			await combat._pOfferFortuneIntervention(ctx);
+			expect(ctx.total).toBe(33);
+			expect(ctx.rollFollowup.breakdown).toContain("+ 3 [1d4 Bless] + 4 [1d6 Aim]");
 		};
-
-		await combat._pOfferFortuneIntervention(ctx);
-
-		expect(page._pMaybeApplyFortuneIntervention).toHaveBeenCalledWith(expect.objectContaining({totalMod: 9}));
-		expect(page.showDiceResult).toHaveBeenCalledWith(expect.objectContaining({
-			total: 29,
-			modifier: 9,
+		await combat._rollAttack("sword", {});
+		expect(random.mock.calls).toEqual([["1d4"], ["1d6"]]);
+		expect(page._pMaybeApplyFortuneIntervention).toHaveBeenCalledWith(expect.objectContaining({totalMod: 13}));
+		expect(page.showDiceResult.mock.calls[0][0].total).toBe(23);
+		expect(page.showDiceResult).toHaveBeenLastCalledWith(expect.objectContaining({
+			total: 33,
+			modifier: 13,
 			resultNote: expect.stringContaining("Critical Hit!"),
-			subtitle: expect.stringContaining("+ 3 [1d4 Bless]"),
+			subtitle: expect.stringContaining("+ 3 [1d4 Bless] + 4 [1d6 Aim]"),
 		}));
-		expect(ctx.total).toBe(29);
-		expect(ctx.rollFollowup.breakdown).toContain("+ 3 [1d4 Bless]");
+		expect(combat._lastAttackContext.total).toBe(33);
 	});
 
 	test("EFA Experimental Elixir Boldness reaches both dedicated Combat-tab attack paths", async () => {

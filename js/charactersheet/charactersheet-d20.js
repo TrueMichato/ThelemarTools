@@ -93,6 +93,25 @@ export function getAttackMode (state, type, options = {}) {
 	return CharacterSheetClassUtils.resolveD20Mode(getD20Sources(state, type, options));
 }
 
+export function isStandardWeaponAttack (attack, classification) {
+	return classification?.kind === "weapon" && !attack.sourceSpell && attack.source !== "spell"
+		&& !attack.sourceItem?._summonedSpell && attack.abilityMode !== "spellcasting";
+}
+
+// Pay only the picker rows, just like weapon flats. State dice are independent
+// grants. Keep both results for post-attack interventions; never roll them again.
+export function rollAttackBonusDice (page, attackType, selected) {
+	const stateDice = page._rollStateDiceBonuses?.(attackType);
+	const bonusDiceContributions = selected.filter(c => typeof c.bonusDie === "string" && c.bonusDie)
+		.map(c => ({id: c.id, dice: c.bonusDie, source: c.sourceName || c.name, conditional: c.conditional}));
+	const modifierDice = bonusDiceContributions.length ? page._rollModifierDiceBonuses({bonusDiceContributions}) : null;
+	return {
+		total: (stateDice?.total || 0) + (modifierDice?.total || 0),
+		breakdownStr: [stateDice?.breakdownStr, modifierDice?.breakdownStr].filter(Boolean).join(" "),
+		modifierParts: modifierDice?.parts || [],
+	};
+}
+
 // A one-die reroll replaces the lower face, not the whole test. Preserve the
 // other face and the original order for animation and history.
 export function replaceLowerD20 (original, replacement, criticalRolls = false) {
