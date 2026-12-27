@@ -14232,11 +14232,13 @@ class CharacterSheetPage {
 	 * a durational buff). Returns null for sustained non-boon toggles/stances, custom
 	 * abilities, and non-activatable features — those are NOT driven from the features area.
 	 * @param {object} feature
+	 * @param {{entries?: Array}} [classification] Shared only within a synchronous filter pass.
 	 * @returns {object|null}
 	 */
-	_getActivatableAbilityForFeature (feature) {
+	_getActivatableAbilityForFeature (feature, classification = {}) {
 		if (!feature?.id) return null;
-		const af = this._state.getActivatableFeatures().find(a => a.feature?.id === feature.id);
+		const entries = classification.entries ??= this._state.getActivatableFeatures();
+		const af = entries.find(a => a.feature?.id === feature.id);
 		if (!af) return null;
 		// A legacy name fallback can return another grant before the exact mirror.
 		if (af.activationInfo?.matchedBy === "featureUses" && !af.activationInfo.resourceTrigger && af.resource?.featureId !== feature.id) {

@@ -9407,7 +9407,8 @@ class CharacterSheetCombat {
 
 		const features = this._state.getFeatures();
 
-		// Filter for combat-relevant features that have action economy
+		// Share the lazy scan only while filtering. Card availability and clicks read live state.
+		const classification = {};
 		const combatActions = features.filter(f => {
 			const nameLower = f.name?.toLowerCase() || "";
 			if (this._state.isFeatureActiveForCurrentForm?.(f) === false) return false;
@@ -9453,7 +9454,7 @@ class CharacterSheetCombat {
 			// methods / metamagic are re-checked here, so this surfaces abilities by genuine
 			// classification without flooding the list with passive features.
 			const isClassifiedAbility = classificationOverride === "ability"
-				|| !!this._page?._getActivatableAbilityForFeature?.(f);
+				|| !!this._page?._getActivatableAbilityForFeature?.(f, classification);
 			if (isClassifiedAbility) {
 				if (CharacterSheetClassUtils.isCombatMethod(f)) return false;
 				if (f.optionalFeatureTypes?.includes("MM")) return false;
