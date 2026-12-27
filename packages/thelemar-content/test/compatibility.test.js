@@ -1,11 +1,20 @@
-import {readFileSync} from "node:fs";
+import {readdirSync, readFileSync} from "node:fs";
 import {beforeAll, expect, test} from "@jest/globals";
+import {createBrowserCompatibilityReporter, readJsonFile} from "../../../js/itempack/itempack-engine.js";
 import {BREW_TARGET, createCompatibilityReporter} from "../index.js";
 
 const scenesPath = process.env.THELEMAR_SCENES_SCHEMA;
+const brew = new URL("../../../node_modules/5etools-utils/schema/brew/", import.meta.url);
+const brewFiles = readdirSync(brew, {recursive: true}).filter(name => name.endsWith(".json")).map(path => {
+	const relative = path.replaceAll("\\", "/");
+	const file = new File([readFileSync(new URL(relative, brew))], relative.split("/").at(-1));
+	return Object.assign(file, {webkitRelativePath: `brew/${relative}`});
+});
 let report;
+let inspect;
 beforeAll(async () => {
 	report = await createCompatibilityReporter({scenesPath});
+	inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile: scenesPath && new File([readFileSync(scenesPath)], "shared.json")});
 }, 30000);
 
 function ordinary () {
@@ -22,6 +31,7 @@ function ordinary () {
 
 test("the ordinary control has no schema diagnostics, but only pinned bytes permit a verdict", () => {
 	const result = report(ordinary());
+	expect(inspect(ordinary())).toEqual(result);
 	expect(result.schemaStatus).toBe(scenesPath ? "valid" : "unverified");
 	expect(result.findings.map(it => it.code)).toEqual(scenesPath ? [] : ["unverified-profile"]);
 	expect(result.entities["/item/0"].disposition).toBe("unknown");
@@ -29,11 +39,33 @@ test("the ordinary control has no schema diagnostics, but only pinned bytes perm
 });
 
 test("a different local JSON file cannot stand in for the pinned scenes dependency", async () => {
-	const check = await createCompatibilityReporter({scenesPath: new URL("../package.json", import.meta.url)});
+	const wrong = new URL("../package.json", import.meta.url);
+	const check = await createCompatibilityReporter({scenesPath: wrong});
+	const browser = await createBrowserCompatibilityReporter({brewFiles, scenesFile: new File([readFileSync(wrong)], "shared.json")});
 	const result = check(ordinary());
+	expect(browser(ordinary())).toEqual(result);
 	expect(result.schemaStatus).toBe("unverified");
 	expect(result.caveats[0]).toMatch(/Unexpected plutonium-scenes SHA-256/);
 }, 30000);
+
+test("missing or changed brew bytes disable classification, not inventory or local link checks", async () => {
+	const book = ordinary();
+	book.item[0].material = {name: "Iron", source: "DemoSample"};
+	book.itemMaterial = [{...book.item[0].material}];
+	const changed = new File(["{}"], "homebrew.json");
+	for (const files of [[], brewFiles.map(file => file.name === changed.name ? changed : file)]) {
+		const browser = await createBrowserCompatibilityReporter({brewFiles: files});
+		const result = browser(book);
+		expect(result.schemaStatus).toBe("unverified");
+		expect(result.summary).toMatchObject({records: 2, unsupportedCollections: null, recordsInUnsupportedCollections: null});
+		expect(result.findings).toContainEqual(expect.objectContaining({
+			code: "unverified-profile",
+			reason: expect.stringMatching(files.length ? /Unexpected brew schema set/ : /not supplied/),
+			remedy: expect.stringContaining("shared.json"),
+		}));
+		expect(result.findings).toContainEqual(expect.objectContaining({path: "/item/0/material", matchedPath: "/itemMaterial/0"}));
+	}
+});
 
 test("the pinned scenes definition actually constrains image walls", () => {
 	const book = ordinary();
@@ -42,6 +74,7 @@ test("the pinned scenes definition actually constrains image walls", () => {
 	expect(report(book).schemaStatus).toBe(scenesPath ? "valid" : "unverified");
 	image.foundrySceneWalls = [];
 	const result = report(book);
+	expect(inspect(book)).toEqual(result);
 	expect(result.schemaStatus).toBe(scenesPath ? "invalid" : "unverified");
 	expect(result.findings).toContainEqual(expect.objectContaining({
 		path: "/item/0/entries/0/foundrySceneWalls",
@@ -97,7 +130,9 @@ test("native shape, source-qualified links and brew rejection are independent; t
 	]));
 	book.item[0].material.role = "invalid";
 	book.itemMaterial.push({name: "IRON", source: "demosample"});
-	expect(report(book).findings).toEqual(expect.arrayContaining([
+	const ambiguous = report(book);
+	expect(inspect(book)).toEqual(ambiguous);
+	expect(ambiguous.findings).toEqual(expect.arrayContaining([
 		expect.objectContaining({path: "/item/0/material/role", code: "invalid-composition"}),
 		expect.objectContaining({path: "/item/0/material", code: "unresolved-reference", reason: expect.stringMatching(/ambiguous/i)}),
 	]));
@@ -116,11 +151,15 @@ test("external copy dependencies remain unverified, and a local copy only matche
 	expect(report(book).findings).toContainEqual(expect.objectContaining({path: "/item/1/_copy", code: "matched-reference", matchedPath: "/item/0"}));
 });
 
-test("a complete TGTT run inventories all records and catches independent root, metadata, item and deep schema failures", () => {
-	const raw = readFileSync(new URL("../../../homebrew/TravelersGuidetoThelemar.json", import.meta.url), "utf8");
-	const book = JSON.parse(raw);
+test("a complete TGTT run inventories all records and catches independent root, metadata, item and deep schema failures", async () => {
+	const raw = readFileSync(new URL("../../../homebrew/TravelersGuidetoThelemar.json", import.meta.url));
+	const book = await readJsonFile(new File([raw], "TGTT.json"));
 	const result = report(book);
+	expect(inspect(book)).toEqual(result);
 	expect(book).toEqual(JSON.parse(raw));
+	const records = Object.values(result.entities).filter(it => it.identity);
+	expect(records.filter(it => it.disposition === "blocked")).toHaveLength(scenesPath ? 516 : 473);
+	expect(records.filter(it => it.disposition === "unknown")).toHaveLength(scenesPath ? 1086 : 1129);
 	expect(result.schemaStatus).toBe(scenesPath ? "invalid" : "unverified");
 	expect(result.summary).toMatchObject({
 		records: 1602,
