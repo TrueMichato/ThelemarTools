@@ -3845,7 +3845,7 @@ class CharacterSheetLevelUp {
 					</div>
 				`});
 
-				const filteredFeats = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, pick.category)
+				const filteredFeats = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, pick.category, {isClassGrant: !!opt._isClassFeatProgression})
 					.filter((/** @type {*} */ f) => !knownFeatNames.has(`${f.name}|${f.source}`.toLowerCase()))
 					.sort((/** @type {*} */ a, /** @type {*} */ b) => a.name.localeCompare(b.name));
 
@@ -4799,7 +4799,7 @@ class CharacterSheetLevelUp {
 	}
 
 	/** Resolve newly granted choices on a detached actor. A deferred pick stays in its queue. */
-	static async pResolveLevelChoices ({page, state, isCurrent, stopOnCancel = false, isHeadless = false}) {
+	static async pResolveLevelChoices ({page, state, isCurrent, stopOnCancel = false, isHeadless = false, reason = "levelUpFinalization"}) {
 		let cancelled = false;
 		const opts = {
 			state,
@@ -4818,7 +4818,7 @@ class CharacterSheetLevelUp {
 			else if (!isHeadless) throw new Error("The spell picker is unavailable. Reload the sheet before leveling up.");
 			if (!opts.isCurrent()) return false;
 		}
-		await page.reconcileFeatureCompanionGrants?.({...opts, reason: "levelUpFinalization", allowPrompt: true});
+		await page.reconcileFeatureCompanionGrants?.({...opts, reason, allowPrompt: true});
 		return opts.isCurrent();
 	}
 
@@ -5587,8 +5587,8 @@ class CharacterSheetLevelUp {
 		this._state.applyClassFeatureEffects();
 
 		// Seed before draining once, including choices from the last feature awarded.
-		const seedAllSpells = this._page.getFilteredSpellData?.({state: this._state}) || [];
-		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, newFeatures, {allSpells: seedAllSpells || []});
+		const allSpells = typeof this._page.getFilteredSpellData === "function" ? this._page.getFilteredSpellData({state: this._state}) : [];
+		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, newFeatures, {allSpells});
 	}
 
 	/**

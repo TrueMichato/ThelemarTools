@@ -3844,6 +3844,7 @@ class CharacterSheetProgression {
 				const categoryFeats = CharacterSheetClassUtils.filterFeatsByCategory(
 					page?.filterByAllowedSources?.(page?.getFeats?.() || []) || page?.getFeats?.() || [],
 					gain.category || [],
+					{isClassGrant: true},
 				);
 				for (let slot = 0; slot < (gain.count || 1); ++slot) {
 					const current = legacySelections[slot];

@@ -1833,7 +1833,7 @@ class CharacterSheetQuickBuild {
 			.filter(f => !CharacterSheetClassUtils.isInterdictBoonEntry(f));
 		if (categoryFilter && categoryFilter.length) {
 			// Class-level featProgression (e.g. Fighting Style): constrain to the given categories.
-			feats = CharacterSheetClassUtils.filterFeatsByCategory(feats, categoryFilter);
+			feats = CharacterSheetClassUtils.filterFeatsByCategory(feats, categoryFilter, {isClassGrant: true});
 		} else if (!isEpicBoon) feats = feats.filter(f => f.category !== "EB");
 		feats = CharacterSheetClassUtils.getEligibleFeats(feats, this._state, {
 			featCatalog: this._page.getFeats() || [],
@@ -2694,6 +2694,8 @@ class CharacterSheetQuickBuild {
 						className: analysis.className,
 						classSource: analysis.classSource,
 						totalLevel: analysis.characterLevel,
+						// The granting feature (e.g. Fighting Style) isn't on the live sheet yet.
+						grantedFeatures: analysis.features,
 						ownedFeats: this._getProjectedQuickBuildFeats({excludeSelection: slot}),
 						featCatalog: this._page.getFeats() || [],
 					},
@@ -5184,7 +5186,7 @@ class CharacterSheetQuickBuild {
 		if (!draft.prepared) {
 			const candidate = batch.candidate.createDetachedCopy();
 			const ready = await CharacterSheetLevelUp.pResolveLevelChoices({
-				page: this._page, state: candidate, isCurrent, stopOnCancel: true, isHeadless: !context,
+				page: this._page, state: candidate, isCurrent, stopOnCancel: true, isHeadless: !context, reason: "quickBuildFinalization",
 			});
 			check();
 			if (!ready) return false;

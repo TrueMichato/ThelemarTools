@@ -10005,15 +10005,17 @@ class CharacterSheetClassUtils {
 	 *
 	 * @param {Array<*>} feats - The pool of feats to filter
 	 * @param {Array<string>} categories - Category codes to allow
+	 * @param {{isClassGrant?: boolean}} [opts] Class progression lists permitted subtypes explicitly.
 	 * @returns {Array<*>} Filtered feats
 	 */
-	static filterFeatsByCategory (/** @type {*} */ feats, /** @type {*} */ categories) {
+	static filterFeatsByCategory (/** @type {*} */ feats, /** @type {*} */ categories, {isClassGrant = false} = {}) {
 		if (!Array.isArray(feats)) return [];
 		if (!Array.isArray(categories) || !categories.length) return feats;
 		const allowed = new Set(categories);
 		return feats.filter((/** @type {*} */ f) => {
 			if (!f?.category) return false;
 			if (allowed.has(f.category)) return true;
+			if (isClassGrant) return false;
 			// FS:P matches FS, EB:foo matches EB, etc.
 			const colon = f.category.indexOf(":");
 			if (colon > 0 && allowed.has(f.category.slice(0, colon))) return true;
@@ -10031,7 +10033,7 @@ class CharacterSheetClassUtils {
 	 *
 	 * @param {*} feat - Feat data.
 	 * @param {*} state - CharacterSheetState-compatible candidate.
-	 * @param {{totalLevel?: number, excludeFeatUid?: string}} [opts]
+	 * @param {{totalLevel?: number, excludeFeatUid?: string, grantedFeatures?: Array<{name: string}>}} [opts]
 	 * @returns {{eligible: boolean, reasons: string[]}}
 	 */
 	static evaluateFeatPrerequisites (/** @type {*} */ feat, /** @type {*} */ state, /** @type {*} */ opts = {}) {
@@ -10144,7 +10146,7 @@ class CharacterSheetClassUtils {
 			}
 
 			if (Array.isArray(block.feature) && block.feature.length) {
-				if (!block.feature.some(name => state?.hasFeature?.(name))) reasons.push("Required feature not present");
+				if (!block.feature.some(name => state?.hasFeature?.(name) || opts.grantedFeatures?.some(feature => normalize(feature.name) === normalize(name)))) reasons.push("Required feature not present");
 			}
 
 			if (block.campaign || block.other || block.otherSummary) reasons.push("Special prerequisite requires manual validation");

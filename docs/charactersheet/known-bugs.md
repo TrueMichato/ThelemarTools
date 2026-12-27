@@ -512,6 +512,26 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-186 — Quick Build lost the level that granted a subclass — FIXED
+
+On `5e0b63338`, take the same XPHB Fighter from 1 to 3 with Champion and average
+HP, either one level at a time or in Quick Build. Both granted the same features,
+but after reload only the ordinary route had a resolved
+`fighter|xphb:cl3:subclass:subclass:slot0`. Rebuilding the wizard removed the
+completed picker, and the history writer mistook that for no acquisition.
+`d8cf05458` separates earning a subclass from needing to pick it. See
+`CharacterSheetQuickBuildSafety.test.js` and `respec-workspace.spec.ts`; the
+Respec fixture now checks the actual level-3 choice instead of writing one.
+
+### CS-BUG-185 — Temporary spawns persisted a character and recovery copy — FIXED
+
+On `5e0b63338`, `charSheet.spawn("fighter/champion/5", {save: false})` could
+write once from Builder and again from Quick Build. Leaving the sheet also
+mirrored the supposedly temporary actor. `d8cf05458` keeps the actor temporary
+through both wizards and commits only a requested saved build, with its
+metadata. `spawn.spec.ts` keeps a saved sibling and checks both the roster
+and the temporary actor's recovery key after navigation.
+
 ### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — FIXED
 
 **Reproduction on `c7f7136ee`**: At 390×844, night, the saved Ranger's

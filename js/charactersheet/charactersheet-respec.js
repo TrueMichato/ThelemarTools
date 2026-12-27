@@ -4675,7 +4675,7 @@ class CharacterSheetRespec {
 		const knownFeatNames = new Set((this._state.getFeats() || [])
 			.filter(f => !(f.name === entry.name && f.source === entry.source))
 			.map(f => `${f.name}|${f.source}`.toLowerCase()));
-		const pool = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, entry.category || ["FS"])
+		const pool = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, entry.category || ["FS"], {isClassGrant: !!entry.category?.length})
 			.filter(f => !knownFeatNames.has(`${f.name}|${f.source}`.toLowerCase()))
 			.sort((a, b) => a.name.localeCompare(b.name));
 

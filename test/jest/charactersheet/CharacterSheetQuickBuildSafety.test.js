@@ -119,6 +119,51 @@ afterEach(() => {
 	jest.restoreAllMocks();
 });
 
+test("an earned class feat can require the feature from this level, not a future feature or another class's style", () => {
+	const {page, qb, state} = setup();
+	page.getFeats = () => [
+		{name: "Archery", source: "XPHB", category: "FS", prerequisite: [{feature: ["Fighting Style"]}]},
+		{name: "Future", source: "TST", category: "FS", prerequisite: [{feature: ["Extra Attack"]}]},
+		{name: "Restricted", source: "TST", category: "FS", prerequisite: [{feature: ["Fighting Style"], level: 7}]},
+		{name: "Other Class", source: "TST", category: "FS:P"},
+	];
+	jest.spyOn(CharacterSheetPage, "getHoverLink").mockImplementation((page, name) => name);
+	const content = document.createElement("div");
+	const grant = {progressionName: "Fighting Style", category: ["FS", "FS:R"], count: 1};
+	qb._renderClassFeatProgressionStep(content, [{
+		className: "Ranger",
+		classSource: "XPHB",
+		classLevel: 2,
+		characterLevel: 3,
+		features: [{name: "Fighting Style"}],
+		classFeatProgressionGains: [grant],
+	}]);
+	expect([...content.querySelectorAll(".charsheet__quickbuild-option strong")].map(el => el.textContent)).toEqual(["Archery"]);
+	content.querySelector(".charsheet__quickbuild-option").click();
+	expect(qb._selections.classFeatProgression.Ranger_2[0].feat.name).toBe("Archery");
+	expect(state.hasFeature("Fighting Style")).toBe(false);
+	expect(state.getFeats()).toHaveLength(0);
+});
+
+test("the shared Builder and Level Up class picker respects explicitly listed subcategories", () => {
+	const {page} = setup();
+	page.getFeats = () => [
+		{name: "Archery", source: "XPHB", category: "FS"},
+		{name: "Blessed Warrior", source: "XPHB", category: "FS:P"},
+		{name: "Druidic Warrior", source: "XPHB", category: "FS:R"},
+	];
+	const levelUp = new CharacterSheetLevelUp(page);
+	const offered = category => {
+		const host = document.createElement("div");
+		levelUp._renderOptFeatureFeatProgressionPicker({_isClassFeatProgression: true, _progressionFeats: []}, [
+			{progressionName: "Fighting Style", category, count: 1},
+		], host);
+		return [...host.querySelectorAll("option")].map(el => el.value).filter(Boolean);
+	};
+	expect(offered(["FS"])).toEqual(["Archery|XPHB"]);
+	expect(offered(["FS", "FS:R"])).toEqual(["Archery|XPHB", "Druidic Warrior|XPHB"]);
+});
+
 test("repeated Review and cancellation never roll, alter the actor, change the picks or stage a write", async () => {
 	const fixture = setup();
 	const {state, qb, champion, page} = fixture;
@@ -365,6 +410,11 @@ test("the last picker can cancel after skill, spell and scribing choices; a refu
 	const commit = jest.spyOn(page, "pCommitCharacterCandidate");
 	await review(fixture, 2, {hpMethod: "roll", hpRolls: {Fighter_2: 9}});
 	await qb._nextStep();
+	expect(page.reconcileFeatureCompanionGrants).toHaveBeenCalledWith(expect.objectContaining({
+		state: seen[0],
+		reason: "quickBuildFinalization",
+		allowPrompt: true,
+	}));
 	expect(seen[0]).not.toBe(state);
 	expect(seen[0].getSkillProficiency("history")).toBe(1);
 	expect(seen[0].getSpells().map(s => s.name)).toContain("Spark");

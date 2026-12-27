@@ -24,6 +24,7 @@ import "./setup.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import {CharacterSheetLevelUp} from "../../../js/charactersheet/charactersheet-levelup.js";
+import {CharacterSheetQuickBuild} from "../../../js/charactersheet/charactersheet-quickbuild.js";
 
 import {readFileSync} from "fs";
 import {fileURLToPath} from "url";
@@ -280,16 +281,17 @@ describe("Bug #18 — Moloch's Blessing skill choice queues at the level it's ga
 		expect(state.hasPendingFeatureChoices()).toBe(true);
 	});
 
-	it.each(["Level Up", "Add Class"])("%s resolves the new feature's skill on the detached award before the headless save callback", async route => {
+	it.each(["Level Up", "Add Class", "Quick Build"])("%s resolves the new feature's skill on the detached award before the headless save callback", async route => {
 		const state = new CharacterSheetState();
 		const cls = {name: "Illrigger", source: "IllriggerRevised", classFeatures: []};
 		const adding = route === "Add Class";
 		state.addClass(adding ? {name: "Fighter", source: "PHB", level: 2} : {...cls, level: 2});
 		const features = [{name: "Moloch's Blessing", source: cls.source, level: adding ? 1 : 3, description: MOLOCH_DESC}];
 		const events = [];
-		const levelUp = new CharacterSheetLevelUp({
+		const page = {
 			getState: () => state,
 			getClasses: () => [cls],
+			getFilteredSpellData: () => [],
 			processPendingFeatureChoices: async ({state: candidate}) => {
 				expect(candidate).not.toBe(state);
 				const [choice] = candidate.getPendingFeatureChoices();
@@ -302,18 +304,28 @@ describe("Bug #18 — Moloch's Blessing skill choice queues at the level it's ga
 				expect(candidate.getSkillProficiency("deception")).toBe(1);
 				events.push("save");
 			},
-		});
-		if (adding) await levelUp._applyMulticlass(cls, features, {}, {});
+		};
+		const levelUp = new CharacterSheetLevelUp(page);
+		if (route === "Quick Build") {
+			const qb = new CharacterSheetQuickBuild(page);
+			qb._fromLevel = 2;
+			qb._targetLevel = 3;
+			qb._levelAnalysis = [{
+				characterLevel: 3,
+				className: cls.name,
+				classSource: cls.source,
+				classLevel: 3,
+				classData: cls,
+				features,
+				optionalFeatureGains: [],
+				featureOptions: [],
+				expertiseGrants: [],
+				languageGrants: [],
+			}];
+			await qb._applyQuickBuild();
+		} else if (adding) await levelUp._applyMulticlass(cls, features, {}, {});
 		else await levelUp._applyLevelUp({classEntry: state.getClasses()[0], classData: cls, newLevel: 3, newFeatures: features});
 		expect(events).toEqual(["pick", "save"]);
 		expect(state.getSkillProficiency("deception")).toBe(1);
-	});
-});
-
-describe("Bug #18 — QuickBuild already flushes (no regression expected)", () => {
-	const QB_SRC = read("js/charactersheet/charactersheet-quickbuild.js");
-
-	it("processes pending feature choices at the end of its apply", () => {
-		expect(QB_SRC).toMatch(/processPendingFeatureChoices\(\)/);
 	});
 });

@@ -1384,22 +1384,17 @@ export class CharacterSheetPage {
 					unresolved: report.unresolved,
 				})}`);
 			}
-			// Spawn records the subclass on level 1, while this Fighter's subclass opportunity is at level 3.
-			state.recordLevelChoice({
-				level: 3,
-				class: {name: "Fighter", source: "XPHB"},
-				choices: {subclass: {name: champion.name, shortName: champion.shortName, source: champion.source}},
-			});
-			await cs._saveCurrentCharacter();
-			cs._renderCharacter();
+			const history: Array<{level: number; choices?: {subclass?: {name: string; source: string}; feat?: {name: string}}}> = state.getLevelHistory();
 			return {
-				oldFeat: state.getLevelHistory().find((entry: any) => entry.level === 4)?.choices?.feat?.name,
+				acquisitions: history.flatMap(({level, choices}) => choices?.subclass ? [[level, choices.subclass.name, choices.subclass.source]] : []),
+				oldFeat: history.find(entry => entry.level === 4)?.choices?.feat?.name,
 				unresolved: report.unresolved,
 				unhandledPrompts: report.unhandledPrompts,
 			};
 		});
 		expect(result.unresolved).toEqual([]);
 		expect(result.unhandledPrompts).toEqual([]);
+		expect(result.acquisitions).toEqual([[3, "Champion", "XPHB"]]);
 		expect(result.oldFeat).toBeTruthy();
 		expect(result.oldFeat).not.toBe("Skill Expert");
 		return result.oldFeat;

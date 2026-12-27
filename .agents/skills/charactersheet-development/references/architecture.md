@@ -1079,6 +1079,11 @@ ordinary Level Up retains its deferral policy. Both Add Class dialogs use
 the prepared candidate across an unchanged retry. The positional
 `_applyMulticlass` adapter is for direct callers, not a second save path.
 
+Class `featProgression` lists exact categories (`FS` alone, or e.g. `FS` and
+`FS:R`). Pass `isClassGrant` to `filterFeatsByCategory` for these slots only.
+Keep generic category searches subtype-aware. Quick Build passes the current
+level's `grantedFeatures` to prerequisite evaluation, not later awards.
+
 Quick Build pins the same context on entry (before Builder's delayed
 handoff). `_getBatch` gives the award worker a detached actor and copied
 selections; `_awardQuickBuild` records each acquisition in allocation order

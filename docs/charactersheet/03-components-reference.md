@@ -949,6 +949,11 @@ cross-source discovery requires an exact catalog match for class, class source,
 feature source, name, and level. Complete feature data does not silently fall
 back to standard levels. Level-19 Epic Boons retain their separate feat policy.
 
+For class-granted feats, the class lists the permitted categories explicitly:
+`FS` alone does not grant `FS:R` or `FS:P`. Quick Build checks prerequisites
+against the feature gained at that level as well as the existing sheet. A
+Ranger can choose a Fighting Style at level 2 without first saving that level.
+
 Both wizards use canonical feat eligibility, so an already-owned repeatable ASI
 remains available at another improvement opportunity even when saved feat
 metadata is shallow. Thelemar's enabled level-4 ASI-and-feat policy keeps its
