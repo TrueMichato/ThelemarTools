@@ -31,6 +31,71 @@ export async function publishEncounterRoster (page: Page, chars: Record<string, 
 	}, {chars, agoMin});
 }
 
+/** Older/partial records don't pass through the current writer, which fills in defaults. */
+export async function setEncounterRoster (page: Page, characters: Record<string, unknown>[], {notify = true} = {}) {
+	await page.evaluate(async ({characters, notify}) => {
+		const {PartyRosterStore} = await import(new URL("js/partytracker/partytracker-roster.js", location.href).href);
+		const envelope = {v: 1, updatedAt: 1000, characters};
+		if (!notify) localStorage.setItem(PartyRosterStore.ROSTER_KEY, JSON.stringify(envelope));
+		else if (!PartyRosterStore.publishEnvelope(envelope)) throw new Error("Could not publish test roster");
+	}, {characters, notify});
+}
+
+/** Change the roster after the button's check, while the queued recipe is reading the saved fight. */
+export async function changeRosterDuringReviewSave (page: Page, characters: Record<string, unknown>[]) {
+	await page.evaluate(chars => {
+		const {StorageUtil} = globalThis as typeof globalThis & {StorageUtil: {pGetForPage: (key: string, options: {page: string}) => Promise<unknown>}};
+		const read = StorageUtil.pGetForPage.bind(StorageUtil);
+		StorageUtil.pGetForPage = async (key, options) => {
+			if (key === "encounterWorkspaceState") {
+				StorageUtil.pGetForPage = read;
+				localStorage.setItem("partyRoster.v1", JSON.stringify({v: 1, updatedAt: 1000, characters: chars}));
+			}
+			return read(key, options);
+		};
+	}, characters);
+}
+
+type PartyFight = {instances: {id: string, party?: {characterId: string, ac: number}, hp: {current: number, max: number, temp: number}}[]};
+
+export async function savedPartyCopies (page: Page) {
+	return page.evaluate(async () => {
+		const {EncounterWorkspaceStore} = await import(new URL("js/encounterworkspace/encounterworkspace-state.js", location.href).href);
+		const saved: PartyFight = await new EncounterWorkspaceStore().pLoad();
+		return saved.instances.filter(it => it.party).map(it => ({characterId: it.party?.characterId, hp: it.hp, ac: it.party?.ac}));
+	});
+}
+
+/** A combat edit from the running engine, or one saved independently in another workspace. */
+export async function changePartyCopyHp (page: Page, current: number, {external = false} = {}) {
+	await page.evaluate(async ({current, external}) => {
+		const {EncounterWorkspaceState, EncounterWorkspaceStore} = await import(new URL("js/encounterworkspace/encounterworkspace-state.js", location.href).href);
+		const update = (fight: PartyFight) => {
+			const member = fight.instances.find(it => it.party);
+			if (!member) throw new Error("No party copy");
+			return EncounterWorkspaceState.withHp(fight, {id: member.id, prop: "current", value: current});
+		};
+		if (external) {
+			const store = new EncounterWorkspaceStore();
+			await store.pSave(update(await store.pLoad()));
+		} else {
+			const {ewCockpit} = globalThis as typeof globalThis & {ewCockpit: {pCommit: (label: string, recipe: typeof update) => Promise<PartyFight | null>}};
+			if (!await ewCockpit.pCommit("Edit combat HP", update)) throw new Error("Fight edit failed");
+		}
+	}, {current, external});
+}
+
+export async function reviewOverflow (page: Page, {night, largeText}: {night: boolean, largeText: boolean}) {
+	return page.locator("dialog.ewc-add").evaluate((dialog, {night, largeText}) => {
+		document.documentElement.classList.toggle("ve-night-mode", night);
+		if (largeText) {
+			const sizes = [dialog, ...dialog.querySelectorAll<HTMLElement>("*")].map(el => [el, parseFloat(getComputedStyle(el).fontSize)] as const);
+			for (const [el, px] of sizes) el.style.fontSize = `${px * 2}px`;
+		}
+		return Math.max(...[dialog, ...dialog.querySelectorAll(".ewc-add__review, th, td, caption, button")].map(el => el.scrollWidth - el.clientWidth));
+	}, {night, largeText});
+}
+
 export async function readEncounterCockpitLayout (page: Page) {
 	return page.evaluate(() => {
 		const rect = (selector: string) => {

@@ -350,6 +350,7 @@ export class EncounterCockpit {
 		return {
 			engine: this._engine,
 			getState: () => this._engine.getState(),
+			pLoadSavedEncounter: () => this._store.pLoad(),
 			getUi: () => ({...this._ui, selectedIds: [...this._ui.selectedIds], tab: this._dock.tab}),
 			getTargetIds: () => this._getTargets(this._engine.getState()).ids,
 			/** fn(instance, state) → {ac, acText, speedText, notes, saves} overlays on the rail and statblock. */

@@ -2,6 +2,7 @@ import "../../js/parser.js";
 import "../../js/utils.js";
 import {EncounterWorkspaceState, getEncounterEffectiveMonster} from "../../js/encounterworkspace/encounterworkspace-state.js";
 import {getEncounterMonsterXp} from "../../js/encounterworkspace/encounterworkspace-assessment.js";
+import {getEncounterDerived} from "../../js/encounterworkspace/encounterworkspace-derived.js";
 import {
 	ENCOUNTER_PARTY_DEFAULTS,
 	getEncounterCombatSummary,
@@ -241,12 +242,72 @@ describe("Encounter Cockpit party", () => {
 			expect(getEncounterRosterAgeText(now + 60_000, {now})).toBe("just now");
 		});
 
+		it("never picks a winner for duplicate identities on either side or matches by name", async () => {
+			const bram = getPtCharacter({characterSheetId: "sheet-bram"});
+			const cara = getPtCharacter({id: "cara", name: "Cara"});
+			const members = getEncounterPartyFromRoster(getRoster([bram, cara]));
+			const {state} = withEncounterPartyMembers(await pGetCockpitState([]), {members, fnUid: newIds()});
+			const changed = {...bram, ac: 21};
+			const twin = {...changed, id: "other", ac: 14};
+			for (const roster of [[changed, twin], [twin, changed], [{...changed, characterSheetId: "replacement"}]]) {
+				const preview = withEncounterPartyRefreshedFromRoster(state, getRoster([...roster, {...cara, ac: 22}]));
+				expect(preview.updated.map(it => it.id)).toEqual(["p2"]);
+				expect(byId(preview.state, "p1")).toEqual(byId(state, "p1"));
+			}
+			const duplicate = {...byId(state, "p1"), id: "p3"};
+			const fight = EncounterWorkspaceState.validate({...state, instances: [...state.instances, duplicate]});
+			expect(withEncounterPartyRefreshedFromRoster(fight, getRoster([changed])).state).toBe(fight);
+		});
+
+		it("previews the exact capped values without inventing absent HP or resetting a combat copy", async () => {
+			const members = getEncounterPartyFromRoster(getRoster([getPtCharacter(), getPtCharacter({id: "pc2"})]));
+			const {state} = withEncounterPartyMembers(await pGetCockpitState([]), {members, fnUid: newIds()});
+			const before = structuredClone(state);
+			const roster = {
+				v: 1,
+				characters: [
+					{id: "pc1", hp: {current: 99}},
+					{id: "pc2", hp: {max: 12, temp: 0}},
+				],
+			};
+			const originalRoster = structuredClone(roster);
+			const result = withEncounterPartyRefreshedFromRoster(state, roster);
+			expect(state).toEqual(before);
+			expect(roster).toEqual(originalRoster);
+			expect(result.updated.map(it => it.changes)).toEqual([
+				[{key: "hpCurrent", before: 20, after: 38}],
+				[{key: "hpCurrent", before: 20, after: 12}, {key: "hpMax", before: 38, after: 12}, {key: "hpTemp", before: 2, after: 0}],
+			]);
+			expect(result.members).toMatchObject([
+				{fightId: "p1", values: {hpCurrent: 99, hpMax: null, hpTemp: null, ac: null}, isLimited: true},
+				{fightId: "p2", values: {hpCurrent: null, hpMax: 12, hpTemp: 0, ac: null}, isLimited: true},
+			]);
+			expect(byId(result.state, "p1").hp).toEqual({current: 38, max: 38, temp: 2});
+			expect(byId(result.state, "p2").hp).toEqual({current: 12, max: 12, temp: 0});
+			expect(byId(result.state, "p2").party).toEqual(byId(state, "p2").party);
+			const unknown = structuredClone(state);
+			byId(unknown, "p1").hp.current = null;
+			byId(unknown, "p2").hp.current = 42;
+			expect(withEncounterPartyRefreshedFromRoster(unknown, {characters: [{id: "pc1"}, {id: "pc2"}]}).state).toBe(unknown);
+			const partial = withEncounterPartyRefreshedFromRoster(unknown, {characters: [{id: "pc1", hp: {max: 15}}, {id: "pc2", ac: 17}]});
+			expect(byId(partial.state, "p1").hp.current).toBeNull();
+			expect(byId(partial.state, "p2").hp.current).toBe(42);
+		});
+
 		it("refreshes HP, temp HP and AC without touching initiative or combat state", async () => {
 			let state = await pGetCockpitState([["Goblin", 1]]);
 			state = withEncounterPartyMembers(state, {members: getEncounterPartyFromRoster(getRoster([getPtCharacter()])), fnUid: newIds()}).state;
 			state = EncounterWorkspaceState.validate({
 				...state,
-				instances: state.instances.map(it => it.id === "p1" ? {...it, initiative: 17, conditions: ["Prone"], deathSaves: {successes: 1, failures: 2, stable: false, dead: false}} : it),
+				turn: {round: 2, activeId: "p1"},
+				combat: {status: "active"},
+				instances: state.instances.map(it => it.id === "p1" ? {
+					...it,
+					initiative: 17,
+					conditions: ["Prone"],
+					effects: [{id: "ward", name: "Ward", rounds: 2, mods: [{target: "ac", kind: "flat", value: 2}]}],
+					deathSaves: {successes: 1, failures: 2, stable: false, dead: false},
+				} : it),
 			});
 			const before = byId(state, "p1");
 
@@ -264,7 +325,8 @@ describe("Encounter Cockpit party", () => {
 			expect(after.hp).toMatchObject({current: 7, max: 40, temp: 4});
 			expect(after.party).toEqual({...before.party, ac: 20});
 			expect(getEncounterEffectiveMonster(after).ac).toEqual([20]);
-			expect(after).toMatchObject({initiative: 17, conditions: before.conditions, deathSaves: before.deathSaves});
+			expect(after).toMatchObject({initiative: 17, conditions: before.conditions, effects: before.effects, deathSaves: before.deathSaves});
+			expect(getEncounterDerived(next, after).ac).toMatchObject({base: 20, value: 22});
 			expect(next.turn).toEqual(state.turn);
 			expect(next.combat).toEqual(state.combat);
 			expect(byId(next, "c1")).toEqual(byId(state, "c1"));
@@ -275,7 +337,9 @@ describe("Encounter Cockpit party", () => {
 			expect(byId(kept.state, "p1").hp).toMatchObject({current: 5, max: 40, temp: 4});
 			expect(byId(kept.state, "p1").party.ac).toBe(20);
 			const same = withEncounterPartyRefreshedFromRoster(kept.state, partial);
-			expect(same).toEqual({state: kept.state, updated: []});
+			expect(same.state).toBe(kept.state);
+			expect(same.updated).toEqual([]);
+			expect(same.members[0].values).toEqual({hpCurrent: 5, hpMax: null, hpTemp: null, ac: null});
 			expect(withEncounterPartyRefreshedFromRoster(kept.state, null).state).toBe(kept.state);
 		});
 	});
