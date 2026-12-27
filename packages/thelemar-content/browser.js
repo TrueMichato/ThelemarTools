@@ -3,6 +3,7 @@ import compositionSchema from "../../schema/site/item-composition.json" with {ty
 import {brewValidator} from "./brew-validator.js";
 import {canonical} from "./item-format.js";
 import {itemConverter} from "./items.js";
+import {compatibilityReporter} from "./reporter.js";
 
 const REMEDY = "Select the locked 5etools-utils 0.16.43 schema/brew folder and matching shared.json locally. No files are fetched.";
 const composition = {validate: new Ajv2020({allErrors: true}).compile(compositionSchema)};
@@ -32,7 +33,8 @@ async function sha256 (bytes) {
 }
 
 async function loadProfile (brewFiles, scenesFile) {
-	if (!brewFiles?.length) return {problem: "Local target schemas not supplied.", remedy: REMEDY};
+	if (!brewFiles?.length) return {problem: "Local target schemas not supplied."};
+	if (!globalThis.crypto?.subtle) return {problem: "Open this workspace over HTTPS or localhost to verify local schemas."};
 	try {
 		const json = Array.from(brewFiles).filter(file => file.name.endsWith(".json"));
 		const files = await Promise.all(json.map(async file => {
@@ -40,18 +42,23 @@ async function loadProfile (brewFiles, scenesFile) {
 			return [name, new Uint8Array(await file.arrayBuffer())];
 		}));
 		const scenes = scenesFile ? {bytes: new Uint8Array(await scenesFile.arrayBuffer())} : {problem: "No local plutonium-scenes schema supplied."};
-		const profile = await brewValidator({files, scenes, hash: async parts => sha256(await new Blob(parts).arrayBuffer())});
-		return {...profile, remedy: REMEDY};
+		return await brewValidator({files, scenes, hash: async parts => sha256(await new Blob(parts).arrayBuffer())});
 	} catch (error) {
 		if (!(error instanceof DOMException) && !error.missingRef) throw error;
-		return {problem: `Cannot read the local target profile: ${error.message}`, remedy: REMEDY};
+		return {problem: `Cannot read the local target profile: ${error.message}`};
 	}
+}
+
+export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile} = {}) {
+	const profile = await loadProfile(brewFiles, scenesFile);
+	// Only an absent brew validator needs a browser-specific remedy instead of npm ci.
+	return compatibilityReporter(profile.check ? profile : {...profile, remedy: REMEDY}, composition);
 }
 
 export async function createBrowserItemConverter ({brewFiles, scenesFile} = {}) {
 	if (!globalThis.crypto?.subtle || !globalThis.crypto.randomUUID) throw new Error("Open this editor over HTTPS or localhost to use Web Crypto.");
 	const engine = itemConverter({
-		profile: await loadProfile(brewFiles, scenesFile),
+		profile: {...await loadProfile(brewFiles, scenesFile), remedy: REMEDY},
 		composition,
 		newId: () => crypto.randomUUID(),
 		withDigests: async (values, done) => done(await Promise.all(values.map(value => sha256(encoder.encode(canonical(value)))))),

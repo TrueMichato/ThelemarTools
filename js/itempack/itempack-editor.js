@@ -12,6 +12,10 @@ export function element (tag, ...children) {
 	return node;
 }
 
+export function disclosure (title, ...content) {
+	return element("details", element("summary", title), ...content);
+}
+
 function labelFor (value) {
 	if (typeof value?.name !== "string" || typeof value.source !== "string") return "Incomplete identity";
 	return packItemUid(value) || "Unnamed record";

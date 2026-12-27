@@ -24,6 +24,74 @@ export class ItemPackPage {
 	get stats () { return this.page.locator("#composition-preview dl"); }
 	get fields () { return this.page.locator("#fields"); }
 	get quantity () { return this.field("Quantity (optional)"); }
+	get bookReport () { return this.page.locator("#book-report"); }
+	get bookError () { return this.page.locator("#book-error"); }
+	get bookStatus () { return this.page.locator("#book-status"); }
+	get bookFile () { return this.field("Book JSON"); }
+
+	async showInspection () {
+		const toggle = this.button("Inspect a book");
+		await expect(toggle).toBeEnabled();
+		await toggle.press("Enter");
+		await expect(this.bookFile).toBeFocused();
+	}
+
+	async chooseBook (value: unknown) {
+		await this.bookFile.setInputFiles(file(value));
+		await expect(this.bookReport).toBeEmpty();
+	}
+
+	async bookSchemas (scenes?: string) {
+		const details = this.page.locator("#book-schemas");
+		if (await details.getAttribute("open") == null) await details.locator("summary").click();
+		await this.field("Book brew schema folder").setInputFiles(resolve("node_modules/5etools-utils/schema/brew"));
+		await this.field("Book scenes schema").setInputFiles(scenes ?? file({}));
+		await expect(this.bookReport).toBeEmpty();
+	}
+
+	async inspect () {
+		const run = this.button("Run inspection");
+		await run.click();
+		await expect(run).toBeEnabled({timeout: 30000});
+	}
+
+	async bookGroup (title: string) {
+		const summary = this.bookReport.getByText(title, {exact: true});
+		await summary.press("Enter");
+		return summary.locator("..");
+	}
+
+	async bookFinding (path: string) {
+		const summary = this.bookReport.locator("summary").filter({hasText: path});
+		await summary.click();
+		return summary.locator("..");
+	}
+
+	async holdBookRead () {
+		await this.bookFile.evaluate((input: HTMLInputElement) => {
+			delete input.dataset.read;
+			// WebKit can return a different JS wrapper for the same selected File.
+			const read = File.prototype.arrayBuffer;
+			File.prototype.arrayBuffer = async function () {
+				File.prototype.arrayBuffer = read;
+				const bytes = await read.call(this);
+				await new Promise<void>(resolve => {
+					input.addEventListener("resume-read", () => resolve(), {once: true});
+					input.dataset.read = "waiting";
+				});
+				return bytes;
+			};
+		});
+		await this.button("Run inspection").click();
+		await expect(this.bookFile).toHaveAttribute("data-read", "waiting");
+	}
+
+	async releaseBookRead () {
+		await this.bookFile.evaluate(async input => {
+			input.dispatchEvent(new Event("resume-read"));
+			await new Promise(requestAnimationFrame);
+		});
+	}
 
 	async copyToV3 ({input, extra}: {input?: unknown; extra?: unknown} = {}) {
 		const details = this.page.locator("#compose");
@@ -87,6 +155,25 @@ export class ItemPackPage {
 	}
 
 	storage () { return this.page.context().storageState({indexedDB: true}); }
+
+	async monitorStorageAccess () {
+		await this.page.evaluate(() => {
+			for (const key of ["localStorage", "sessionStorage", "indexedDB"] as const) {
+				const value = window[key];
+				Object.defineProperty(window, key, {
+					configurable: true,
+					get () {
+						document.body.dataset.storageAccess = key;
+						return value;
+					},
+				});
+			}
+		});
+	}
+
+	async checkStorageUntouched () {
+		await expect(this.page.locator("body")).not.toHaveAttribute("data-storage-access");
+	}
 
 	async checkWidth () {
 		expect(await this.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

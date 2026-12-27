@@ -2,6 +2,17 @@
 
 Use **Utilities → Item Pack Workspace** (`itempack.html`) over HTTPS or localhost to edit a local JSON file without installing it. This is separate from **Homebrew Builder**. The workspace has no account, upload, autosave, character integration or site backup. Work stays in the tab. **Download master** and check your browser's downloads before closing it.
 
+## Inspect a book
+
+1. Choose **Inspect a book** → **Book JSON**. Choose the original 5etools book, not a site backup, item master or companion. **Open JSON file** and drag-and-drop still use the item editor. You can inspect a book with no master open, or while keeping an unfinished draft.
+2. Optionally expand **Local schemas for this report** and select the [pinned brew folder and scenes file](../packages/thelemar-content/README.md#target-and-offline-operation). These inputs are independent of **Verify with local schemas** in the export preview. The browser may call folder selection an upload, but the files stay local.
+3. Choose **Run inspection**. The verdict covers the whole book's structure only. Without both matching inputs it is **unverified**. With just the matching brew folder, some diagnostics are still available, but missing scene definitions can cause extra errors. Inventory and local composition checks work without either input.
+4. Expand **Collections** for all counts. A **blocked** record needs review, not deletion. An **unknown** record has not been proved compatible. Findings can overlap: expand a group and a path for its source, reason and next step. **Next** and **Previous** page through 15 findings at a time without dropping any from the counts. The workspace separately flags the first repeated source ID; this warning is not part of the CLI verdict or totals.
+
+Inspection does not fetch dependencies, read installed books, extract items, convert files or enable downloads. Changing or cancelling a file choice clears old findings. **Clear inspection** also releases the selected files. Neither action changes the editor's draft, approval choices or master download confirmation.
+
+The browser accepts up to 5 MiB, 100 root collections, 5,000 records, 125,000 nested fields (including list elements) and 50 levels of nesting. Over-limit files are refused, never sampled. For larger books use the [local CLI](../packages/thelemar-content/README.md#whole-book-compatibility-report).
+
 ## Try one item
 
 1. Use **Open JSON file** or drop the [Road Token example](../packages/thelemar-content/examples/road-token.json) anywhere on the page. An ordinary import creates a format 1 master with new record IDs. Opening that master again keeps its IDs and format.
@@ -61,6 +72,6 @@ Use a separate item file for authoring. Any future mixed-book editor must preser
 
 Regenerate with `npm run gen:pages` and `npx sass --style=compressed --no-source-map scss/itempack.scss css/itempack.css`. The page deliberately omits the ordinary navbar bootstrap, which loads installed brew. Its engine import starts only on a file action. The standard site service worker's build-wide precache policy is unchanged.
 
-The workspace has its own import map. Its editor, preview, composition and identity helpers, lazy engine and CSS use the [coordinated standalone revision](partytracker/01-overview.md#upgrading-with-a-warm-browser-cache). The upgrade check opens the sample file after an earlier visit, so a stale converter cannot silently handle a newer file format. `js/itempack/itempack-composition.js` uses the pure `itembuilder-composition-rules.js` and explicit authored-only catalogs in `itembuilder-upgrade-rules.js`, not the Sheet-dependent `ItemBuilderCore` entry point.
+The workspace has its own import map. Its editor, book inspector, preview, composition and identity helpers, lazy engine and CSS use the [coordinated standalone revision](partytracker/01-overview.md#upgrading-with-a-warm-browser-cache). The upgrade check opens the sample file after an earlier visit, so a stale converter cannot silently handle a newer file format. `js/itempack/itempack-composition.js` uses the pure `itembuilder-composition-rules.js` and explicit authored-only catalogs in `itembuilder-upgrade-rules.js`, not the Sheet-dependent `ItemBuilderCore` entry point.
 
 Run `THELEMAR_SCENES_SCHEMA=/path/to/shared.json PW_PORT=52367 npx playwright test test/e2e/specs/itempack.spec.ts --workers=1 --reporter=list` on an unused port. Without the external schema the successful portable pair case skips; the unverified and rejection checks still run.

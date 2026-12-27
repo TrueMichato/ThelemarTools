@@ -1,4 +1,5 @@
 import {getRecords, showEditor, showRecords} from "./itempack/itempack-editor.js";
+import {initBookInspection} from "./itempack/itempack-inspection.js";
 import {showPreview} from "./itempack/itempack-preview.js";
 
 const byId = id => document.getElementById(id);
@@ -54,15 +55,19 @@ function updateGuard () {
 	}[masterState];
 }
 
+function loadEngine () {
+	return import("./itempack/itempack-engine.js").catch(cause => {
+		throw new Error("The local item converter could not load. Reload the workspace before retrying.", {cause});
+	});
+}
+
 async function run (message, action) {
 	if (workspace.disabled) return;
 	workspace.disabled = true;
 	error.textContent = "";
 	status.textContent = message;
 	try {
-		engine ??= await import("./itempack/itempack-engine.js").catch(cause => {
-			throw new Error("The local item converter could not load. Reload the workspace before retrying.", {cause});
-		});
+		engine ??= await loadEngine();
 		converter ??= await engine.createBrowserItemConverter();
 		status.textContent = await action();
 	} catch (cause) {
@@ -304,6 +309,7 @@ async function checkSchemas () {
 }
 for (const id of ["brew", "scenes"]) byId(id).onchange = () => run("Reading local schemas…", checkSchemas);
 
+initBookInspection(loadEngine);
 updateCopySource();
 workspace.disabled = false;
 status.textContent = "";

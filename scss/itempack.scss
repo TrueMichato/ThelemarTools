@@ -128,6 +128,7 @@ fieldset {
 }
 
 #error,
+#book-error,
 [data-result="invalid"],
 [data-result="illegal"],
 [data-result="unresolved"],
@@ -165,6 +166,32 @@ fieldset {
 #welcome {
 	margin-bottom: 1.5rem;
 }
+
+#inspection {
+	max-width: 52rem;
+	padding-block: 0.5rem;
+	border-top: 1px solid var(--line);
+
+	summary {
+		min-height: 2.75rem;
+	}
+}
+
+#book-status,
+#book-error {
+	padding: 0.65rem;
+	background: var(--tint);
+}
+
+#book-report:not(:empty) {
+	margin-block: 1rem;
+	font-variant-numeric: tabular-nums;
+
+	h2 {
+		font-family: inherit;
+	}
+}
+
 section {
 	padding: var(--gap);
 	min-width: 0;
