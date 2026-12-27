@@ -108,6 +108,7 @@ export function mapCharacter (c, {enableTgtt = false, exhaustionRules} = {}) {
 			conditions: status.conditions?.map(name => ({name})),
 		}, {exhaustionRules}, {kind: "skill"});
 		p.checkStatus = {
+			exhaustionRules: exhaustion.variant,
 			penalty: exhaustion.d20Penalty,
 			exhaustion: exhaustion.level ? `Exhaustion ${exhaustion.level} (${exhaustion.label}${exhaustion.variant === exhaustionRules ? "" : " default"})` : null,
 			disadvantage,
@@ -140,6 +141,7 @@ export function mapManual (rec) {
 	const level = isNum(rec?.level) ? clampInt(rec.level, 1, 20) : 1;
 	const p = {
 		id: `${rec.id}`,
+		manual: true,
 		name,
 		short: shortOf(name),
 		initials: initialsOf(name),

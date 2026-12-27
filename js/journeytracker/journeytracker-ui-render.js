@@ -6,7 +6,7 @@ import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, 
 	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY, actionLabel, grantActionA, segName} from "./journeytracker-ui-core.js";
 import {appEl, renderHeader, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
 import {renderDawn, restCard} from "./journeytracker-ui-dawn.js";
-import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
+import {checkPop, renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
 import {renderRiskCol} from "./journeytracker-ui-risk.js";
 import {renderDayEnd} from "./journeytracker-ui-dayend.js";
 import {lookPop} from "./journeytracker-ui-look.js";
@@ -281,7 +281,7 @@ function extraPop (P) {
 			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "xa-setup", onclick: () => openDrawer("setup", "extra-btn")}, "Every step? Set it in Setup"))];
 }
 
-const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop};
+const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop, why: checkPop};
 
 function renderPop () {
 	popLayer.replaceChildren();
@@ -342,6 +342,12 @@ function render () {
 	const narrow = narrowScreen.matches;
 	const dayEnd = !dawn && isCamp && editable("camp") && beatOf("camp") === "dayend";
 	const spot = dawn ? null : renderSpot();
+	// Focus moves into the explanation and back, so the focused-input restoration below cannot keep this draft.
+	if (spot && ui.spot === ui.lastSpotKey && (ui.pop?.type === "why" || popLayer.querySelector(".popover--why"))) {
+		const input = spot.querySelector("#spot-in");
+		const previous = app.querySelector("#spot-in");
+		if (input && previous) input.value = previous.value;
+	}
 	const compact = !!spot || dayEnd;
 	/* Camp is night: a distinct ground, with a firelight glow that follows the fire's state. */
 	const fs = e.fireState();

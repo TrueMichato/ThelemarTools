@@ -132,7 +132,7 @@ describe("mapCharacter", () => {
 			passivePerception: 16,
 			toolProficiencies: ["Cartographer's Tools"],
 			status: {hp: {current: 31, max: 44, temp: 5}, exhaustion: 1, conditions: ["Poisoned"]},
-			checkStatus: {penalty: -1, exhaustion: "Exhaustion 1 (Thelemar default)", disadvantage: ["Poisoned"], blocked: null},
+			checkStatus: {exhaustionRules: "thelemar", penalty: -1, exhaustion: "Exhaustion 1 (Thelemar default)", disadvantage: ["Poisoned"], blocked: null},
 		});
 	});
 
