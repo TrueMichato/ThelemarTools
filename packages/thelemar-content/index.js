@@ -6,7 +6,13 @@ export {BREW_TARGET};
 /** Load the optional item pilot without making the read-only reporter depend on its validators. */
 export async function createItemConverter (options) {
 	const {itemConverter} = await import("./items.js");
-	return itemConverter(await createCompatibilityReporter(options), child);
+	const composition = await loadComposition();
+	return itemConverter(await createCompatibilityReporter(options), child, book => {
+		if (composition.problem) throw new Error(`Cannot verify native composition: ${composition.problem}`);
+		const findings = [];
+		inspectLinks(book, composition, findings);
+		return findings;
+	});
 }
 
 const COMPOSITION_TARGET = "schema/site/item-composition.json";

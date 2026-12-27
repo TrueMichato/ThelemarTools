@@ -1,6 +1,6 @@
 # Thelemar content
 
-This private Node 24 package has two separate entry points: a read-only whole-book report and a [reversible item pilot](#reversible-item-pilot). Neither contacts a server or writes files.
+This private package has a read-only whole-book report, a [reversible format-1 item route](#reversible-item-pilot) and a [format-2 native master](#format-2-native-master). None contacts a server, installs content or writes files.
 
 ## Whole-book compatibility report
 
@@ -49,7 +49,7 @@ Run the focused tests offline with `npm run test:unit -- --runInBand packages/th
 
 ## Reversible item pilot
 
-`@thelemar/content` **0.2.0** exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
+`@thelemar/content` **0.3.0** exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
 
 ```js
 import {readFileSync} from "node:fs";
@@ -77,7 +77,7 @@ const restored = converter.restoreItems(portable, companion);
 
 The pilot also blocks `reprintedAs` links, even when the UID is schema-valid: it cannot verify the reprinted item.
 
-`report.fields` uses original JSON Pointers and stable IDs. `exact` means unchanged data, not equivalent rules. `preserved-outside` means the companion holds some or all of that field. `blocked` needs intervention; see `report.findings` for the reason and remedy. Only a simple material assignment and its name/source definition can be omitted with explicit approval bound to the target and record contents. **Iron focus rules do not run on the portable Road Token.** No bonuses are baked in. Combat methods, mechanical material fields, upgrades, sockets and resonances have no pilot mapping, not even a text fallback. No approval overrides those blockers.
+`report.fields` uses original JSON Pointers and stable IDs. `exact` means unchanged data, not equivalent rules. `preserved-outside` means the companion holds some or all of that field. `blocked` needs intervention; see `report.findings` for the reason and remedy. `unverified` is not proof of exportability. Only a simple material assignment and its name/source definition can be omitted with explicit approval bound to the **entire current master** (including its target) and row ID. Discard previous approvals after any edit; even extra stale tokens block the pair. **Iron focus rules do not run on the portable Road Token.** No bonuses are baked in. Combat methods, mechanical material fields, upgrades, sockets and resonances have no pilot mapping, not even a text fallback. No approval overrides those blockers.
 
 **Returning from another editor.** A format-1 `thelemar.item-companion` contains native details, provenance, IDs, qualified identities and comparison digests, not the standard bases or metadata. `restoreItems` matches by source and name plus the entire base digest, never by position. Object key order and portable item order may change; nested array order matters. It restores master order and verifies the reconstructed pack digest. These are change detectors, not signatures. A changed base, edited metadata, missing/extra records, duplicate identity, missing companion or unfamiliar format/target throws instead of returning a partial pack. Compare edits against the saved master and re-export. With only `portable`, `importItems` starts a **new** base-only pack; it cannot recover the previous IDs or material. Malformed envelopes or duplicate ownership also throw.
 
@@ -86,3 +86,27 @@ THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand --r
 ```
 
 Without that file the successful export/restore tests skip; the offline blocker checks still run. The independent site check is **not** a Jest or schema result. For this pilot, an unmodified local archive of upstream `v2.35.0` (`302acbe2a868b830f9f2d827048bc16ec40d437d`) was opened in a fresh Chromium profile. Only the serialized `portable` was passed to `BrewUtil2.pAddBrewsFromFiles([{name: "demo.json", json: portable}])` on `items.html`. After reload, the stock item links displayed Road Token without Iron, Brass Token with its formatted text and die, and Bright Token with the inherited text and exactly one extra mark. Remote source-index requests were blocked and the stock loader logged its offline network errors. This checks local import and display for that example, not online dependencies, legality of the focus assignment, gameplay automation or any other release.
+
+## Format 2 native master
+
+`openItems` accepts parsed JSON. Ordinary input still imports to format 1; a native master reopens as a detached copy with the same IDs. A mixed book, unknown version, malformed envelope or invalid format-2 link throws, never returning a partial master. Keep the original. **Only `convertToV2` upgrades**, on a copy. There is no downgrade or format-2 companion.
+
+```js
+// Continue with the converter and Road Token input above.
+const original = converter.openItems(input);
+const master = converter.convertToV2(original);
+const draft = structuredClone(master);
+const ref = {name: "Waypost Echo", source: "DemoSample"};
+draft.native.draconicResonance = [{
+    id: converter.newId(),
+    value: {...ref, kind: "safety", domain: "Wayfinding", entries: ["Repeat the last direction."]},
+}];
+draft.item[1].native.material.resonance = ref;
+const edited = converter.editItems(master, draft);
+const {report} = converter.exportItems(edited); // report only, never a portable pair
+```
+
+- The closed envelope in `item-format.js` adds `packId`, `rulesVersion` (`thelemar.item-material/1`) and `dependencies`. `formatVersion` governs the file, `converterVersion` identifies the reporting software, and `target` names the independent stock profile. The source revision and edition stay in `_meta` as supplied. Conversion preserves provenance, row IDs and raw values; it never expands tags, `_copy._mod` or `_versions`.
+- An address is **pack ID + collection + row ID**, not a display name or index. Row IDs are unique across collections within a master. `_meta.sources[].json` is unique ignoring case and surrounding spaces. Each row names one exact declaration; qualified names are unique per collection ignoring case and surrounding spaces. Links are local `{from, kind, to}` pins: item to item (`_copy`), `itemMaterial`, or `draconicResonance`. The authored name/source references remain in their original fields. Opening re-resolves each and compares the complete set of pins independent of order. Missing, duplicate, stale, self-referencing or cyclic links fail. This detects mistakes, not deliberate edits of both the data and the pins.
+- Edit a full copy, not a lossy projection. Add rows with fresh IDs. Preserve existing IDs, provenance and pins; update all incoming references when renaming. Clear a reference in a separate edit before redirecting it. `editItems` checks the old master and the new endpoints, then derives the new pins. This editing surface does not delete existing records. Composition follows the repository schema; resonance definitions are closed, with nonblank name/source/domain, `fear` or `safety`, and one or more plain string entries. Treat unknown base and material fields, combat methods, upgrades and sockets as opaque, read-only data. They are not new resolvable collections. Keep external item copies and incomplete drafts in format 1 until their local references can be verified.
+- `structureStatus` concerns native shape and identities, `dependencyStatus` the checked links and declared dependencies, `schemaStatus` the projected ordinary brew, `displayStatus` actual target display, and `gameplayStatus` the separate slot check. The synthetic Iron has **no resonance slot**: Echo resolves but appears in `gameplayFindings` as illegal. Even a slot declaration cannot prove full legality or gameplay execution. Format-2 paths point into the master; format-1 paths still describe the source book. Format 2 always returns **only `{report}`**, even for bare items with valid projected brew.

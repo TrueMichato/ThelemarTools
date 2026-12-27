@@ -6,7 +6,8 @@ import {BREW_TARGET} from "./brew-profile.js";
 export const RELEASE = "2.35.0";
 const TARGET = `5etools@${RELEASE}/${BREW_TARGET.id}`;
 const FORMAT_VERSION = 1;
-const PACK = "thelemar.item-pack";
+export const PACK = "thelemar.item-pack";
+export const RULES_VERSION = "thelemar.item-material/1";
 const COMPANION = "thelemar.item-companion";
 
 function closed (properties, required = Object.keys(properties)) {
@@ -45,6 +46,48 @@ const companionSchema = ajv.compile(closed({
 	item: list(closed({id: text, name: text, source: text, baseSha256: sha256, native}, ["id", "name", "source", "baseSha256"])),
 }));
 
+const resonance = closed({
+	name: text,
+	source: text,
+	kind: {enum: ["fear", "safety"]},
+	domain: text,
+	entries: list(text),
+});
+const identified = {
+	type: "object",
+	required: ["name", "source"],
+	properties: {name: text, source: text},
+};
+const v2Schema = ajv.compile(closed({
+	format: {const: PACK},
+	...header,
+	formatVersion: {const: 2},
+	packId: text,
+	rulesVersion: {const: RULES_VERSION},
+	_meta: {
+		type: "object",
+		required: ["sources"],
+		properties: {
+			sources: list({type: "object", required: ["json"], properties: {json: text}}),
+			edition: {enum: ["classic", "one"]},
+		},
+	},
+	item: list(closed({
+		id: text,
+		base: {...identified, properties: {...identified.properties, _copy: identified}},
+		native,
+	}, ["id", "base"])),
+	native: closed({
+		itemMaterial: list(closed({id: text, value: identified})),
+		draconicResonance: list(closed({id: text, value: resonance})),
+		combatMethod: definition,
+	}, []),
+	dependencies: {
+		type: "array",
+		items: closed({from: text, kind: {enum: ["item", "itemMaterial", "draconicResonance"]}, to: text}),
+	},
+}));
+
 function requireShape (validate, value) {
 	if (validate(value)) return;
 	const [error] = validate.errors;
@@ -53,11 +96,14 @@ function requireShape (validate, value) {
 }
 
 // Object key order is not significant. Array order (entries, _mod operations, etc.) is.
-export function digest (value) {
-	const json = JSON.stringify(value, (key, part) => part && typeof part === "object" && !Array.isArray(part)
+export function canonical (value) {
+	return JSON.stringify(value, (key, part) => part && typeof part === "object" && !Array.isArray(part)
 		? Object.fromEntries(Object.keys(part).sort().map(k => [k, part[k]]))
 		: part);
-	return createHash("sha256").update(json).digest("hex");
+}
+
+export function digest (value) {
+	return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
 export function importItems (book) {
@@ -82,6 +128,15 @@ export function importItems (book) {
 
 export function checkPack (pack) {
 	requireShape(packSchema, pack);
+	checkOwnership(pack);
+}
+
+export function checkV2Envelope (pack) {
+	requireShape(v2Schema, pack);
+	checkOwnership(pack);
+}
+
+function checkOwnership (pack) {
 	const ids = new Set();
 	for (const {id} of [...pack.item, ...Object.values(pack.native).flat()]) {
 		if (ids.has(id)) throw new TypeError(`Duplicate native ID: ${id}`);
