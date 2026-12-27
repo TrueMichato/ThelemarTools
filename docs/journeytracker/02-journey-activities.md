@@ -22,6 +22,16 @@ The Spotlight and **Roll all remaining** use the same check for each hero, inclu
 - **Typed totals are final.** Include all adjustments yourself. A manual party has no synced conditions or exhaustion. Other skills, such as Perception on Scout, still use the activity rules alone. The roster doesn't publish the Thelemar critical-roll switch; enter any special natural 1/20 modifiers yourself. Only explicitly estimated roster bonuses are labelled **Estimated**.
 - Live status changes affect the next roll. Automatic rolls keep the actual dice, bonus and reasons (`appliedBonus`; for Stealth, optional `stealth.auto[pid]` alongside `d20s` and `rolls`). Replacing one with a typed total removes its automatic details. Earlier saves without those details still work; [finished steps and corrections](./01-journey-tracker.md#completed-travel-and-rest-steps) don't borrow today's status.
 
+### Why this roll?
+
+In the Spotlight, choose **Why?** with a tap, click or Enter. Close or Escape returns to the button and keeps a partly typed total. Opening the explanation during a result pauses the automatic move to the next roll. On a finished step, choose the result itself to inspect it without reopening the step.
+
+- **Next roll** shows the skill, applicable tools, pace, weather, and the sources of advantage or disadvantage, including cancellation. Survival and Stealth also show personal effects and the chance of success. A helper's chance is the chance to help (a natural 1 always hinders); the Primary's chance is before help. The job resolves once.
+- **Recorded roll** uses the saved dice and bonuses. On an open step, the target is labelled **Current** because it can change. A finished step uses its recorded DC and helper result. Missing details remain unknown: in particular, only estimates are marked on saved automatic rolls. The original source of another bonus may not be recorded.
+- **Typed total** is the number called at the table. A typed 13 stays 13; a separate helper contribution changes the job result, not that roll. A raw die without a recorded total is not a typed total.
+
+`explainCall` in `journeytracker-ui-core.js` projects the Spotlight's `rollContext` or recorded `appliedBonus` into `js/shared/check-explanation.js`. It doesn't roll, write a save or add Undo. Night watches keep their separate Perception and surprise rules.
+
 ## Journey Activities (travel segments)
 
 | Job | Skill(s) | Crit success | Success | Fail | Crit fail | Always | DC / restrictions |

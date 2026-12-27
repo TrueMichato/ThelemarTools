@@ -91,6 +91,8 @@ test("old Risk checkpoints show the linked heroes and saved nicknames before and
 		await expect(fk(page, "tok-rowan-0")).toContainText("Rowan");
 		await expect(fk(page, "tok-mira-0")).toHaveAccessibleName(/^Finch, on Entertain/);
 		await expect(page.getByText(/Party stealth · DC and party size unknown/)).toContainText("Rowan: 18 · Finch: 11");
+		const jt = new JourneyRollsPage(page);
+		await jt.checkWhy(/Rowan.*DC unknown.*Recorded total 20.*Roll details not recorded/, "rp-slot:0:rowan:0");
 		await expect(page.locator(".banner--warn")).toHaveCount(0);
 		await expect(page.locator(".rres__f")).toHaveText("d12 7 + Risk 3 · typed");
 	};

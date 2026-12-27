@@ -9,6 +9,18 @@ const hero = (fields = {}) => ({id: "a", name: "Ana", overrides: {skillBonuses: 
 const poisoned = {conditions: [{name: "Poisoned"}]};
 const players = (chars, rules = settings) => mapRoster(buildEnvelope(chars, rules));
 
+let calls;
+beforeAll(async () => {
+	const old = globalThis.matchMedia;
+	globalThis.matchMedia = () => ({matches: true});
+	try { calls = await import("../../js/journeytracker/journeytracker-ui-core.js"); } finally {
+		if (old) globalThis.matchMedia = old;
+		else delete globalThis.matchMedia;
+	}
+});
+
+const explain = key => calls.explainCall(calls.callModel(key));
+
 function start (party, dice, pace = "normal") {
 	const e = new JourneyEngine({players: party, dice});
 	e.setPace(pace);
@@ -30,6 +42,10 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		const e = start(players([char]), () => dice.shift());
 		e.assignNext(0, "a", job);
 		e.setSkill(0, "a", 0, "survival");
+		calls.setEngine(e);
+		const preview = explain("slot:0:a:0");
+		expect(preview).toMatchObject({kind: "check", dc: 10, effective: bonus, base: 5, recorded: false});
+		expect(preview.p).toBeCloseTo(p, 10);
 		let passes = 0;
 		for (let a = 1; a <= 20; ++a) {
 			for (let b = 1; b <= 20; ++b) {
@@ -45,6 +61,38 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		expect(e.player("a").overrides.skillBonuses.survival).toBe(5);
 	});
 
+	test("the visible call reads each hero's tools and helper tier once; recorded facts survive a different roster", () => {
+		const dice = jest.fn(() => 8);
+		const e = start(players([
+			hero({toolProficiencies: ["Navigator's tools"], exhaustionLevel: 2, importStatus: "estimated"}),
+			hero({id: "b", name: "Bea", skillProficiencies: {survival: 1}, toolProficiencies: ["Navigator's tools"]}),
+		]), dice);
+		for (const p of e.players) e.assignNext(0, p.id, "navigate");
+		e.setAssistDc(0, "navigate", 12);
+		calls.setEngine(e);
+		const lead = "slot:0:a:0"; const helper = "slot:0:b:0";
+		expect(explain(lead)).toMatchObject({provenance: "estimated", adjustments: [{value: 2}, {value: -4}], effective: 3});
+		expect(explain(helper)).toMatchObject({base: 5, adjustments: [], effective: 5, dc: 12});
+		e.rollFor(0, "a", 0);
+		e.setTotal(0, "b", 0, 13);
+		e.rollRisk(0, 6);
+		e.advance();
+		e.setArea({baseDc: 30});
+		e.setPlayers(players([hero({overrides: {skillBonuses: {survival: 17}}}), hero({id: "b", skillProficiencies: {survival: 2}})]));
+		const raw = () => structuredClone([e.players, e.s, e.undoDepth()]);
+		const before = raw();
+		const expected = {kind: "check", recorded: true, total: 11, base: 5, effective: 3, dc: 10, p: null, provenance: "estimated"};
+		expect(explain(lead)).toMatchObject(expected);
+		expect(calls.callModel(lead).assist).toMatchObject({mod: 4, total: 15});
+		expect(explain(helper)).toEqual({view: "journey", skill: "survival", recorded: true, kind: "typed", total: 13});
+		expect(calls.callModel(helper)).toMatchObject({dc: 12, assist: {role: "helper", tier: 1}});
+		expect(explain(lead)).toMatchObject(expected);
+		expect(raw()).toEqual(before);
+		expect(dice).toHaveBeenCalledTimes(1);
+		delete e.slots(0, "a")[0].appliedBonus;
+		expect(explain(lead)).toMatchObject({kind: "unknown", recorded: true, total: 11});
+	});
+
 	test.each(["fog", "storm"])("Slow Scout cancels all opposing sources once in %s; Perception keeps just the travel rules", weather => {
 		const dice = jest.fn(() => 9);
 		const e = start(players([hero({...poisoned, exhaustionLevel: 1})], {exhaustionRules: "standard"}), dice, "slow");
@@ -56,6 +104,8 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		e.rollFor(0, "a", 0);
 		expect(e.slots(0, "a")[0]).toMatchObject({dice: [9], appliedBonus: {adv: {mode: null, adv: ["slow pace"], dis: expect.arrayContaining(["Poisoned", "Exhaustion 1", e.wx(weather).label])}}});
 		e.toggleStealth(0);
+		calls.setEngine(e);
+		expect(explain("stealth:0:a")).toMatchObject({mode: "normal", cancelled: true, advantage: [e.wx(weather).label], disadvantage: ["Poisoned", "Exhaustion 1"]});
 		e.rollStealthFor(0, "a");
 		expect(e.seg(0).stealth.auto.a).toMatchObject({dice: [9], appliedBonus: {total: 5, adv: {mode: null, adv: [e.wx(weather).label], dis: ["Poisoned", "Exhaustion 1"]}}});
 		e.setWeather("clear");
@@ -128,10 +178,13 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		const e = start(mapRoster({settings: rules, characters: [{id: "a", name: "Ana", exhaustion: 2, skillBonuses: {survival: 5}}]}), dice);
 		e.goTo("camp");
 		e.setFireKeeper("a");
+		calls.setEngine(e);
+		expect(explain("fire")).toMatchObject({kind: "check", skill: "survival", effective: total - 8});
 		e.rollFire();
 		expect(e.s.camp.fire.roll.total).toBe(total);
 		expect(dice).toHaveBeenCalledTimes(count);
 		e.setPlayers(players([hero({exhaustionLevel: 2, overrides: {skillBonuses: {nature: 8}}})]));
+		expect(explain("fire")).toMatchObject({recorded: true, skill: "survival", total});
 		e.rollFire();
 		expect(e.s.camp.fire.roll.total).toBe(16);
 	});
@@ -142,11 +195,14 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		e.toggleStealth(0);
 		e.rollStealthFor(0, "a");
 		e.rollStealthFor(0, "b");
+		calls.setEngine(e);
+		expect(explain("stealth:0:a")).toMatchObject({recorded: true, effective: 5, disadvantage: ["Poisoned"], total: 12});
 		expect(e.seg(0).stealth).toMatchObject({d20s: {a: 7, b: 8}, rolls: {a: 12, b: 9}});
 		expect(e.stealthGroup(0)).toMatchObject({passes: 1, rm: -1});
 		e.advance();
 		const saved = JSON.stringify(e.seg(0));
 		e.setPlayers(players([hero({exhaustionLevel: 6})]));
+		expect(explain("stealth:0:b")).toMatchObject({recorded: true, effective: 1, total: 9, dc: 10});
 		expect(e.rollStealthFor(0, "a")).toBeNull();
 		const preview = e.reopen(0).preview({stealth: [{pid: "b", total: 10}]});
 		expect(preview.after.history.stealth).toMatchObject({passes: 2, of: 2, rm: -2});
@@ -160,9 +216,12 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 	test("manual heroes still use their entered bonus and typed totals stay final", () => {
 		const e = start([mapManual({id: "m", name: "Mel", skillBonuses: {stealth: 7}})], () => 4, "slow");
 		e.toggleStealth(0);
+		calls.setEngine(e);
+		expect(explain("stealth:0:m")).toMatchObject({provenance: "manual", effective: 7});
 		e.rollStealthFor(0, "m");
 		expect(e.seg(0).stealth.rolls.m).toBe(11);
 		e.setStealthRoll(0, "m", 9);
+		expect(explain("stealth:0:m")).toMatchObject({kind: "typed", total: 9});
 		expect(e.stealthGroup(0)).toMatchObject({passes: 0, rm: 2});
 	});
 
@@ -181,6 +240,20 @@ describe("Party → Journey: Survival and Stealth checks", () => {
 		expect(loaded.outcome(0, "a", 0).key).toBe("success");
 		expect(loaded.slots(0, "a")[0]).not.toHaveProperty("appliedBonus");
 		expect(loaded.rollContext(0, "a", 0)).toMatchObject({eligible: false, p: null, appliedBonus: {total: null}});
+	});
+
+	test("an old raw die and missing DC are not evidence of a roll with today's modifier", () => {
+		const e = start(players([hero()]), () => 8);
+		e.assignNext(0, "a", "navigate");
+		e.advance();
+		e.slots(0, "a")[0].d20 = 13;
+		delete e.seg(0).history.checks.a[0];
+		e.setArea({baseDc: 25});
+		calls.setEngine(e);
+		const model = calls.callModel("slot:0:a:0");
+		expect(model).toMatchObject({dc: null, d20: 13, total: null});
+		expect(calls.explainCall(model)).toMatchObject({kind: "unknown", recorded: true});
+		expect(calls.explainCall(model)).not.toHaveProperty("total");
 	});
 
 	test("a legal 0% check can still roll and fail; a blocked one consumes neither dice nor undo", () => {

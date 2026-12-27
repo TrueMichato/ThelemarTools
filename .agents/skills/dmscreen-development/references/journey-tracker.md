@@ -87,6 +87,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 - Only the Party editor shares a verified save. A saved empty party or verified deletion of a tracked party by Load State clears the roster. At Dawn a missing roster falls back to manual heroes. Later, a source switch or disjoint membership requires a choice. Keep the last party in memory or pause if unavailable. Match by ID, not name.
 - `setPlayers()` notifies **without saving or taking Undo**. A journey edit or explicit decision persists `party.ids`, `preferManual` and `manualDefault`, not player documents. See `docs/journeytracker/03-party-integration.md`.
 - **Live checks:** `checkStatus` for Survival and Stealth uses HP, exhaustion, conditions and `settings.exhaustionRules` (default `thelemar`). `importStatus` flags estimates (absent → `unknown`). Typed totals are final. Down/dead and TGTT critical adjustments stay manual; the crit switch is not published. Optional `stealth.auto[pid]` keeps faces/bonus alongside `d20s` until a typed correction.
+- **Why?** on Spotlight and finished results: `explainCall` projects the preview or saved roll into `explainSkillCheck`. `checkPop` shows the current or recorded DC separately; use recorded `helper` and `assisted` facts after closure, never live player values.
 - The Party Tracker link is `PARTY_TRACKER_HREF` = `partytracker.html`. Cross-tab E2E: `test/e2e/specs/partytracker-journey.spec.ts`.
 
 ## UI Conventions
