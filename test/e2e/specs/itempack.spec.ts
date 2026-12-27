@@ -35,7 +35,7 @@ test("an unavailable converter leaves the local file untouched and offers no dow
 	expect(await editor.storage()).toEqual(before);
 });
 
-test("phone: drop is local and inert; renaming updates incoming copies without rewriting their recipes", async ({page}) => {
+test("phone: drop is local and inert; renaming updates incoming copies without rewriting their recipes", async ({page, browserName}) => {
 	const editor = new ItemPackPage(page);
 	await page.setViewportSize({width: 320, height: 700});
 	const requests: string[] = [];
@@ -54,7 +54,8 @@ test("phone: drop is local and inert; renaming updates incoming copies without r
 	await expect(editor.button("Download portable")).toHaveCount(0);
 	await editor.checkWidth();
 	await editor.record.focus();
-	await page.keyboard.press("Tab");
+	// On macOS, WebKit's plain Tab skips buttons; Option+Tab traverses all controls.
+	await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
 	await expect(editor.button("Add item")).toBeFocused();
 	await editor.name.fill("Old Brass");
 	await editor.name.press("Enter");
@@ -68,7 +69,13 @@ test("phone: drop is local and inert; renaming updates incoming copies without r
 	await editor.checkInert();
 	expect(await editor.storage()).toEqual(before);
 	expect(requests.some(url => url.includes("itempack-engine"))).toBe(true);
-	expect(requests.filter(url => !/^GET http:\/\/localhost:\d+\/(?:js\/|css\/|fonts\/|itempack\.html|favicon\.svg)/.test(url))).toEqual([]);
+	const {origin} = new URL(page.url());
+	const allowed = new Set([
+		"itempack.html", "favicon.svg", "css/itempack.css", "fonts/Cinzel-Variable.woff2",
+		"js/itempack.js", "js/itembuilder/itembuilder-identity.js",
+		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
+	].map(path => `GET ${origin}/${path}`));
+	expect(requests.filter(request => !allowed.has(request))).toEqual([]);
 });
 
 test("bad input, cancelled replacement and an invalid draft cannot replace the applied master", async ({page}) => {
