@@ -1,5 +1,5 @@
 import {companionFor, digestInputs, identity, importBook, RELEASE, restoreBook} from "./item-format.js";
-import {masterPath, nativeItems, sourceBook} from "./native-items.js";
+import {masterPath, nativeItems, relationshipRole, sourceBook} from "./native-items.js";
 import {child, compatibilityReporter, inspectNative} from "./reporter.js";
 import pkg from "./package.json" with {type: "json"};
 
@@ -58,9 +58,32 @@ function checkItem ({entity, row, block, omit, previewOnly}) {
 
 function getGameplayFindings (pack, dependencies) {
 	const findings = [];
+	const items = new Map(pack.item.map(row => [row.id, row]));
 	const materials = new Map((pack.native.itemMaterial ?? []).map(row => [row.id, row.value]));
-	for (const {from, kind, to, path} of dependencies) {
-		if (kind !== "itemMaterial" || !to || !pack.item.find(row => row.id === from)?.native?.material?.resonance) continue;
+	const upgrades = new Map((pack.native.itemUpgrade ?? []).map(row => [row.id, row.value]));
+	for (const {from, kind, to, path, role} of dependencies) {
+		const row = items.get(from);
+		if (!row || !to) continue;
+		if (kind === "itemUpgrade" && role && !row.base._copy) {
+			const type = String(row.base.type || "").split("|")[0];
+			const weapon = row.base.weapon || ["M", "R"].includes(type);
+			const armorOrShield = row.base.armor || row.base.shield || ["LA", "MA", "HA", "S"].includes(type);
+			const definition = upgrades.get(to);
+			const eligible = role === "gemstone"
+				? weapon || armorOrShield
+				: definition.upgradeType.some(tag => tag.startsWith("WU") ? weapon : armorOrShield);
+			if (!eligible) {
+				findings.push({
+					id: from,
+					path,
+					code: "incompatible-host",
+					disposition: "blocked",
+					reason: `${definition.name} | ${definition.source} does not fit this item type.`,
+					remedy: role === "gemstone" ? "Only weapons, armor and shields can host a gemstone." : "Choose a weapon upgrade for a weapon or an armor upgrade for armor or a shield.",
+				});
+			}
+		}
+		if (kind !== "itemMaterial" || !row.native?.material?.resonance) continue;
 		const material = materials.get(to);
 		if (!material || material._copy || (material.effects != null && !Array.isArray(material.effects))) continue;
 		if (material.effects?.some(fx => fx?.type === "draconicResonanceSlot" && (fx.count ?? 1) > 0)) continue;
@@ -77,7 +100,7 @@ function getGameplayFindings (pack, dependencies) {
 }
 
 function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
-	const previewOnly = pack.formatVersion === 2;
+	const previewOnly = pack.formatVersion !== 1;
 	const approvals = new Set(approvedOmissions);
 	const records = new Map();
 	for (const [kind, rows] of Object.entries({item: pack.item, ...pack.native})) {
@@ -116,7 +139,16 @@ function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
 	for (const {code, path, entity, reference, matchedPath, target, reason, remedy} of input.findings) {
 		if (code === "brew-schema" || code === "unverified-profile" || code === "composition-shape") continue;
 		const resolved = records.get(matchedPath)?.row;
-		if (reference) dependencies.push({path, from: records.get(entity)?.row.id, kind: target.slice("book:".length), reference, to: resolved?.id});
+		if (reference) {
+			dependencies.push({
+				path,
+				from: records.get(entity)?.row.id,
+				kind: target.slice("book:".length),
+				reference,
+				to: resolved?.id,
+				...(pack.formatVersion === 3 && resolved && {role: relationshipRole(path)}),
+			});
+		}
 		if (code !== "matched-reference") block(path, code, reason, remedy);
 		else if (target === "book:item" && path.endsWith("/_copy")) {
 			if (resolved.base._copy || !Array.isArray(pack._meta.internalCopies) || !pack._meta.internalCopies.includes("item")) {
@@ -125,7 +157,7 @@ function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
 		}
 	}
 	if (pack._meta.includes) block("/_meta/includes", "unverified-dependency", "Included books are not loaded.", "Verify the external books before export.");
-	if (previewOnly) block("", "preview-only", "Format 2 has no portable writer or companion.", "Download the native master. Use the original format-1 file for supported exports.");
+	if (previewOnly) block("", "preview-only", `Format ${pack.formatVersion} has no portable writer or companion.`, "Download the native master. Use the original format-1 file for supported exports.");
 
 	const names = new Set();
 	const sources = Array.isArray(pack._meta.sources) ? pack._meta.sources : [];
@@ -146,8 +178,8 @@ function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
 		}
 		if (kind === "combatMethod") {
 			block(entity, "unsupported-effect", "Combat methods have no item representation; no rule was translated to text or automated.");
-		} else if (kind === "draconicResonance" || (kind === "itemMaterial" && previewOnly)) {
-			block(entity, "unsupported-effect", "Native definition only. No format-2 companion or equivalent stock mechanic.");
+		} else if (previewOnly && kind !== "item") {
+			block(entity, "unsupported-effect", `Native definition only. No format-${pack.formatVersion} companion or equivalent stock mechanic.`);
 		} else if (kind === "itemMaterial") {
 			for (const field of Object.keys(value)) {
 				if (field !== "name" && field !== "source") block(child(entity, field), "unsupported-effect", "Only material identities without mechanical fields are supported.");
@@ -191,6 +223,7 @@ function getItemReport ({pack, input, output, approvedOmissions, packSha256}) {
 		caveats: [
 			"Schema status covers only the projected brew structure. No site loading or rules automation was tested by this converter.",
 			"Exact means unchanged data, not verified behavior. Inline tags and inheritance operations are preserved, not evaluated.",
+			...(pack.formatVersion === 3 ? ["A local match does not verify prerequisites or effects. Only direct upgrade host types and declared resonance slots are checked; prose is never interpreted."] : []),
 		],
 	};
 }
@@ -199,7 +232,7 @@ export function itemConverter ({profile, composition, newId, withDigests}) {
 	const inspect = compatibilityReporter(profile, composition);
 	const importItems = book => importBook(book, newId, withDigests);
 	const restoreItems = (portable, companion) => restoreBook(portable, companion, withDigests);
-	const {checkMaster, ...actions} = nativeItems({inspectNative: book => inspectNative(book, composition), newId, importItems});
+	const {checkMaster, ...actions} = nativeItems({inspectNative: book => inspectNative(book, composition), newId, importItems, withDigests});
 	function exportItems (master, options = {}) {
 		// Web Crypto yields. Validate, hash and emit only the same detached snapshot.
 		const pack = structuredClone(master);

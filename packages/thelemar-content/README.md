@@ -1,6 +1,6 @@
 # Thelemar content
 
-This private package has a read-only whole-book report, a [reversible format-1 item route](#reversible-item-pilot) and a [format-2 native master](#format-2-native-master). None contacts a server, installs content or writes files.
+This private package has a read-only whole-book report, a [reversible format-1 item route](#reversible-item-pilot), a [format-2 native master](#format-2-native-master) and a [format-3 composition master](#format-3-composition-master). None contacts a server, installs content or writes files.
 
 ## Whole-book compatibility report
 
@@ -49,7 +49,7 @@ Run the focused tests offline with `npm run test:unit -- --runInBand packages/th
 
 ## Reversible item pilot
 
-`@thelemar/content` **0.3.0** exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
+`@thelemar/content` exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
 
 ```js
 import {readFileSync} from "node:fs";
@@ -89,7 +89,7 @@ Without that file the successful export/restore tests skip; the offline blocker 
 
 ## Format 2 native master
 
-`openItems` accepts parsed JSON. Ordinary input still imports to format 1; a native master reopens as a detached copy with the same IDs. A mixed book, unknown version, malformed envelope or invalid format-2 link throws, never returning a partial master. Keep the original. **Only `convertToV2` upgrades**, on a copy. There is no downgrade or format-2 companion.
+`openItems` accepts parsed JSON. Ordinary input still imports to format 1; a native master reopens as a detached copy with the same IDs. A mixed book, unknown version, malformed envelope or invalid format-2 link throws, never returning a partial master. Keep the original. **Only `convertToV2` creates format 2**, on a copy. There is no downgrade or format-2 companion.
 
 ```js
 // Continue with the converter and Road Token input above.
@@ -119,6 +119,30 @@ At `49ec65ab3`, `homebrew/TravelersGuidetoThelemar.json` contains 42 items (none
 - [Beacon Blade](examples/beacon-blade.json) is a synthetic item slice, not an extract. It has two weapon upgrades, a gemstone, a material with a resonance slot and a local copy. The other source's Clear Sight has a different bonus. Harbor Lining is armor-only; Wishful Edge is prose, not a damage rule. The fixture distinguishes a resolved identity from host eligibility and from supported mechanics.
 - [`item-composition.json`](../../schema/site/item-composition.json) owns assignments: references contain only name and source. Material also permits role, positive integer quantity and resonance. Omit unused arrays; multiple distinct upgrades and at most one gem are allowed. Both arrays target `itemUpgrade`. Format 1 and 2 retain the references but cannot carry those definitions or verify those endpoints.
 
+## Format 3 composition master
+
+**Convert a copy explicitly.** `convertToV3` accepts a checked format-1 or format-2 master, or a raw slice with `_meta`, nonempty `item`, and optionally `itemMaterial`, `itemUpgrade`, `draconicResonance` and `combatMethod`. `openItems` and `importItems` do not guess that a slice should be converted. Do not pass a mixed book, companion or character save. Unsupported roots fail even if empty.
+
+```js
+const slice = JSON.parse(readFileSync("packages/thelemar-content/examples/beacon-blade.json", "utf8"));
+const master3 = converter.convertToV3(slice);
+const draft3 = structuredClone(master3);
+draft3.native.itemUpgrade[0].value.name = "Clearer Sight";
+draft3.item[0].native.appliedUpgrades.reverse();
+const edited3 = converter.editItems(master3, draft3);
+const reopened3 = converter.openItems(JSON.parse(JSON.stringify(edited3)));
+const result3 = converter.exportItems(reopened3); // {report} only, never a portable pair
+console.table(result3.report.dependencies);
+```
+
+For a file with references but missing definitions, use `convertToV3(input, {definitions: {itemUpgrade: [upgrade, gem]}, sources: [extraSource]})`. Both options are optional. `definitions` accepts raw, nonempty arrays of `itemUpgrade`, `itemMaterial` and/or `draconicResonance`. `sources` appends new `_meta.sources` declarations on the copy; omit declarations already present. This does not fetch or install a catalog. A broken format-2 pin must be corrected in the original before conversion, not filled in by guessing a new target.
+
+- **Identity.** Each conversion assigns a fresh `packId`. Existing row IDs, order, `_meta` including edition and source revisions, target and provenance survive. For raw input the provenance hash covers the original slice, not separately supplied additions. `formatVersion: 3`, `rulesVersion: "thelemar.item-composition/1"`, the report's package `converterVersion` and the stock `target` are independent. The master stores authored bases and definitions, not projected items. Tags, `_copy._mod`, `_versions`, structured entries, page and opaque fields are retained without expansion.
+- **Definitions.** `native.itemUpgrade` holds `{id, value}` rows for both upgrades and gems. Supply a name, declared source and nonempty `upgradeType` array: `WU` or `AU` (optionally suffixed, e.g. `WU:1`), or `GS:<tier>`, never both an ordinary upgrade and a gem. `gemName` is not the identity. Resonances still require name, source, domain, `fear`/`safety` and entries. Component assignments contain references only. Reusable charge limits, material degradation rules and authored effects are not character balances, paid costs, degradation stacks, runtime effects or projection caches; the latter do not belong in this file.
+- **Links.** Pins are `{from, kind, role, to}`: source item ID, target collection, relationship and target ID. The roles are `copy` → `item`, `material` → `itemMaterial`, `resonance` → `draconicResonance`, and `upgrade` / `gemstone` → `itemUpgrade`. Several distinct upgrade IDs may belong to one item. The report adds `path` and `reference`; paths track the current order and are never IDs. Resolve by trimmed case-insensitive name **and** source, with no fallback. Opening and export check every pin as an unordered set, rejecting duplicates, cycles, missing and stale endpoints. As in format 2, pins are consistency checks, not signatures on externally edited files.
+- **Edits.** Pass the complete draft, including the old pins. Add rows with `newId()` and use lean references in `item[i].native`; do not write the pins yourself. `editItems` updates incoming references to renamed IDs without changing prose or namesakes. Remove assignments by omitting empty fields, not by deleting definitions. Clear and apply before replacing a target in the same role or reusing an old identity. A thrown error leaves both inputs untouched. Keep the original and save successful copies separately.
+- **Limits.** A resolved link is not a gameplay verdict. A gem in the upgrade array (or vice versa) is a structural error. Known incompatible host types and a missing resonance slot are separate `gameplayFindings`; no finding means **unverified**, not legal. No prerequisite inference, inherited stat calculation, projection or effect execution occurs. Stock preview reports the ordinary base's schema status separately from blocked native fields, even with all local pins supplied. Only the original format-1 route can produce a portable file and companion.
+
 ## Browser adapter
 
 Load the single generated ESM **only in the editor**, over HTTPS or localhost (Web Crypto). The Node methods above remain synchronous after their async factory. In the browser, `newId()` and `jsonBlob(value)` are synchronous; await the other operations.
@@ -144,4 +168,4 @@ THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand pac
 THELEMAR_SCENES_SCHEMA=/path/to/shared.json node packages/thelemar-content/test/browser-smoke.mjs
 ```
 
-The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares browser and Node reports and files including canonical SHA-256, tests a changed scene pin and an edit during hashing, then closes both browsers. It does not test the workspace UI or the stock site.
+The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares browser and Node reports and files including canonical SHA-256, tests a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control, then closes both browsers. It does not test the workspace UI or the stock site.

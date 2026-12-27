@@ -9,8 +9,10 @@ const scenesPath = process.env.THELEMAR_SCENES_SCHEMA;
 if (!scenesPath) throw new Error("Set THELEMAR_SCENES_SCHEMA to the pinned local shared.json. No browser parity checks ran.");
 const path = relative => fileURLToPath(new URL(relative, import.meta.url));
 const example = JSON.parse(readFileSync(path("../examples/road-token.json")));
+const beacon = JSON.parse(readFileSync(path("../examples/beacon-blade.json")));
 const node = await createItemConverter({scenesPath});
 const master = node.importItems(example);
+const blade = node.convertToV3(beacon);
 const preview = node.exportItems(master);
 assert.equal(preview.report.schemaStatus, "valid", "Unverified target. No browser parity checks ran.");
 const approvedOmissions = preview.report.findings.map(it => it.approval);
@@ -36,7 +38,7 @@ for (const type of [chromium, webkit]) {
 		await page.goto("http://localhost/");
 		await page.locator("#brew").setInputFiles(path("../../../node_modules/5etools-utils/schema/brew"));
 		await page.locator("#scenes").setInputFiles(scenesPath);
-		const result = await page.evaluate(async ({example, master, approvedOmissions}) => {
+		const result = await page.evaluate(async ({example, master, approvedOmissions, beacon, blade}) => {
 			const {createBrowserItemConverter, readJsonFile, jsonBlob} = await import("/js/itempack/itempack-engine.js");
 			const brewFiles = document.querySelector("#brew").files;
 			const [scenesFile] = document.querySelector("#scenes").files;
@@ -58,10 +60,26 @@ for (const type of [chromium, webkit]) {
 			draft.item[1].native.material.resonance = ref;
 			const native = await c.openItems(await readJsonFile(jsonBlob(await c.editItems(v2, draft))));
 			const echo = await c.exportItems(native, {approvedOmissions});
+			const copy = await c.convertToV3(native);
+			const importedBlade = await c.convertToV3(await readJsonFile(jsonBlob(beacon)));
+			const edited = structuredClone(blade);
+			edited.native.itemUpgrade[0].value.name = "Clearer Sight";
+			edited.native.itemUpgrade.reverse();
+			edited.item[0].native.appliedUpgrades.reverse();
+			const saved = await c.openItems(await readJsonFile(jsonBlob(await c.editItems(blade, edited))));
+			const v3 = await c.exportItems(saved, {approvedOmissions});
+			const redirect = structuredClone(saved);
+			redirect.item[0].native.appliedUpgrades[1] = {name: "Clear Sight", source: "OtherDemo"};
+			let refusal;
+			try {
+				await c.openItems(await readJsonFile(jsonBlob(redirect)));
+			} catch (error) {
+				refusal = error.message;
+			}
 			const wrong = await createBrowserItemConverter({brewFiles, scenesFile: new File(["{}"], "shared.json")});
 			const mismatch = await wrong.exportItems(restored, {approvedOmissions});
-			return {imported, preview, pair, bytes: await file.text(), restored, native, echo, mismatch};
-		}, {example, master, approvedOmissions});
+			return {imported, preview, pair, bytes: await file.text(), restored, native, echo, mismatch, copy, importedBlade, saved, v3, refusal};
+		}, {example, master, approvedOmissions, beacon, blade});
 		assert.equal(result.imported.provenance.sha256, master.provenance.sha256);
 		assert.notEqual(result.imported.item[0].id, master.item[0].id);
 		assert.deepEqual(result.preview, preview);
@@ -72,11 +90,20 @@ for (const type of [chromium, webkit]) {
 		assert.equal(result.echo.report.gameplayStatus, "illegal");
 		assert.equal(result.echo.report.dependencyStatus, "resolved");
 		assert.deepEqual(Object.keys(result.echo), ["report"]);
+		assert.deepEqual(node.openItems(result.copy).item, result.native.item);
+		assert.deepEqual(result.importedBlade.provenance, blade.provenance);
+		assert.equal(node.openItems(result.importedBlade).dependencies.length, 6);
+		assert.equal(result.saved.item[0].native.appliedUpgrades[1].name, "Clearer Sight");
+		assert.deepEqual(result.v3, node.exportItems(node.openItems(result.saved)));
+		assert.deepEqual(Object.keys(result.v3), ["report"]);
+		assert.equal(result.v3.report.dependencyStatus, "resolved");
+		assert.equal(result.v3.report.dependencies.find(link => link.path === "/item/0/native/appliedUpgrades/1").to, blade.native.itemUpgrade[0].id);
+		assert.match(result.refusal, /stale/);
 		assert.deepEqual(Object.keys(result.mismatch), ["report"]);
 		assert.equal(result.mismatch.report.schemaStatus, "unverified");
 		assert.ok(result.mismatch.report.findings.some(it => it.reason.includes("Unexpected plutonium-scenes SHA-256")));
 		assert.deepEqual(unexpected, []);
-		process.stdout.write(`${type.name()} engine only: Node parity, approved pair, reorder/restore, v2 no-slot refusal and wrong pin passed. No external requests. Not a UI or stock display test.\n`);
+		process.stdout.write(`${type.name()} engine only: Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
 	} finally {
 		await browser.close();
 	}
