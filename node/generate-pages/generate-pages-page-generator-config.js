@@ -160,7 +160,11 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["partytracker"];
 	_scriptsModules = ["partytracker.js"];
-	_assetModules = [...getTrackerModules("partytracker"), "charactersheet/charactersheet-class-utils.js"];
+	_assetModules = [
+		...getTrackerModules("partytracker"),
+		"charactersheet/charactersheet-class-utils.js",
+		"charactersheet/charactersheet-state.js",
+	];
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {

@@ -119,11 +119,11 @@ async function checkFreshResources (page, files) {
 	}
 }
 
-test("warm upgrade: the Sheet opens its start actions with the matching Play and export modules", async t => {
+test("warm upgrade: the Sheet opens with matching state, Play and export modules", async t => {
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
 	const sheet = `${base}charactersheet.html`;
-	const files = ["charactersheet", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
+	const files = ["charactersheet", "charactersheet-state", "charactersheet-class-utils", "charactersheet-combat", "charactersheet-playmode", "charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine", "charactersheet-spells"]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
 	await Promise.all([
@@ -160,6 +160,8 @@ async function prime (page, from) {
 		await page.evaluate(async () => {
 			const {store, ready} = await import("./js/partytracker.js");
 			await ready;
+			// A previous calculated import can leave the Sheet model in the HTTP cache.
+			await import("./js/charactersheet/charactersheet-state.js");
 			store.addCharacter({id: "old", name: "Rowan", notes: "Private", hp: {current: 17, max: 30}, conditions: [{name: "Poisoned"}, {name: "Frightened"}]});
 			await store.pFlush();
 		});
@@ -217,7 +219,10 @@ async function checkParty (page, from) {
 	assert.equal(hero.characterSheetId, "sheet");
 	assert.equal(hero.hp.current, 13);
 	assert.ok(!("estimateHash" in hero));
-	if (from === "partytracker") assert.equal(saved.find(c => c.id === "old").nt, "Private");
+	if (from === "partytracker") {
+		assert.equal(saved.find(c => c.id === "old").nt, "Private");
+		await checkFreshResources(page, [`${base}js/charactersheet/charactersheet-state.js`]);
+	}
 	if (from === "journeytracker") assert.equal(await page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1")).dawn.route), "North");
 
 	// A browser can accept the save but refuse the roster removal. Retrying must not write a second save.

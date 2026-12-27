@@ -45,7 +45,7 @@ The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the initi
 
 ### Upgrading with a warm browser cache
 
-Party, Journey, the DM Screen and Encounter Workspace can load the same scripts. A new Party page must not get an older roster writer or serializer; a new Journey page needs the matching Party roll helpers. A query on an entry script alone does **not** change its relative imports.
+Party, Journey, the DM Screen and Encounter Workspace can load the same scripts. A new Party page must not get an older roster writer or serializer; a new Journey page needs the matching Party roll helpers. Keep `charactersheet-state.js` in both the Sheet and Party import maps: Party loads it lazily to calculate imported characters. A query on an entry script alone does **not** change its relative imports.
 
 `_PageGeneratorStandalone` in `node/generate-pages/generate-pages-page-generator-config.js` gives both tracker pages, the home page, DM Screen and Encounter Workspace one stable `assetQuery`. Their relative import maps precede the first module and cover the entry, the tracker directories on their own pages and the listed dependencies. This also makes `import("./js/partytracker.js")` reuse the page's one store. The entry `src`, page CSS and classic scripts need explicit queries because import maps do not apply to those URLs. Keep `js/navigation.js` (Save State) and `js/utils.js` (storage) together so the handler can show incomplete-backup warnings.
 
