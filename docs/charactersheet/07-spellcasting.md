@@ -895,6 +895,12 @@ drops from two charges to one while you are deciding whether to end Detect
 Magic, Levitate won't roll or replace concentration. Declining destruction
 also leaves the item untouched.
 
+Starting an item power in Combat checks the same turn and action again at
+payment. The action is included in the save with the charges, including
+when you pick a charge cost in the item's dialog. If multiple pools match a
+legacy resource label, the sheet asks you to resolve it instead of choosing
+the first one. Manual charge adjustments do not spend an action.
+
 Once the item payment is accepted, a failed follow-up or failed save is not
 a refund. Check the result for the actual balance. Save again or export the
 sheet rather than invoking the power twice. Spell scrolls and EFA Spell-Storing

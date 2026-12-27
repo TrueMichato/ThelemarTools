@@ -1118,6 +1118,9 @@ to the Inventory transaction, not a second spell-slot payment.
 `_pInvokeItemPower` provides the item identity check, destructive confirmation
 and synchronous `invokeItemPower` callback to `pCastItemSpell`. Revalidate
 before payment; only then resolve effects and publish the pending receipt.
+Combat passes the original turn and its action consumer to Inventory. Pay
+before saving, not on return from the spell dialog. Respect action receipts
+owned by armor transactions and per-holder reservations on stored effects.
 Standalone `deferCommit` retains its caller-owned publication contract.
 
 NPC exports default to Playable mechanics assembled from complete rules.

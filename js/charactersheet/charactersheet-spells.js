@@ -2610,7 +2610,7 @@ class CharacterSheetSpells {
 		return `${dur.duration?.amount || ""} ${dur.duration?.type || ""}`.trim();
 	}
 
-	async pUseEfaSpellStoringItem ({itemId, holder} = {}) {
+	async pUseEfaSpellStoringItem ({itemId, holder, canCommit = null} = {}) {
 		const reserved = this._state.reserveEfaSpellStoringItemUse?.({itemId, holder});
 		if (!reserved?.ok) return reserved || {ok: false, committed: false, reason: "storage-unavailable"};
 		const storage = reserved.storage;
@@ -2641,7 +2641,7 @@ class CharacterSheetSpells {
 				textYes: "Use and replace concentration",
 				textNo: "Cancel",
 			}));
-			if (!confirmed) {
+			if (!confirmed || (canCommit && !canCommit())) {
 				releaseReservation();
 				return {ok: false, committed: false, reason: "cancelled"};
 			}

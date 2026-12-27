@@ -147,7 +147,7 @@ function makeInventoryConsumer (state) {
 		},
 		_playMode: {_renderActionsHub: () => {}},
 		renderCharacter: () => {},
-		_saveCurrentCharacter: () => {},
+		_saveCurrentCharacter: async ({isReturnStatus} = {}) => isReturnStatus ? true : undefined,
 	};
 	inventory._updateItemBonuses = () => {};
 	inventory._renderItemList = () => {};

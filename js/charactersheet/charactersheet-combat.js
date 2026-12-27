@@ -10500,13 +10500,16 @@ class CharacterSheetCombat {
 			JqueryUtil.doToast({type: "warning", content: `${actionLabel} already used this turn.`});
 			return false;
 		}
+		const combatTurn = this._state?.isInCombat?.() ? {
+			usage: this._state._data.actionEconomyUsage,
+			consume: type => this._consumeActionType(type),
+		} : null;
 		if (power.chargesCostMax > power.chargesCost) {
-			await this._page?._inventory?._showItemPowersModal?.(power.itemId);
+			await this._page?._inventory?._showItemPowersModal?.(power.itemId, {combatTurn});
 			return false;
 		}
-		const used = await this._page?._inventory?._pInvokeItemPower?.(power.itemId, power.id, {returnResult: true});
+		const used = await this._page?._inventory?._pInvokeItemPower?.(power.itemId, power.id, {returnResult: true, ...(combatTurn ? {combatTurn} : {})});
 		if (!used) return false;
-		if (actionType && !used?.actionConsumed) this._consumeActionType(actionType);
 		this.renderCombatItemPowers();
 		this.renderCombatActionEconomy();
 		return true;

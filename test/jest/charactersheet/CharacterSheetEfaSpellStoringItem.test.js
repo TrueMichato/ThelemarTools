@@ -958,6 +958,32 @@ describe("EFA Spell-Storing Item use transaction", () => {
 		]));
 	});
 
+	test("a stale holder confirmation releases the reservation without applying the stored effect", async () => {
+		const state = makeState();
+		state.commitEfaSpellStoringItemAtLongRest({hostItemId: "host-longsword", spellUid: "Faerie Fire|PHB"});
+		const spells = makeSpells(state);
+		const holder = state.getEfaSpellStoringItemSelfHolder();
+		state.setConcentration("Detect Magic", 1);
+		const inventory = Object.create(Inventory.prototype);
+		inventory._state = state;
+		inventory._page = {_spells: spells, _characterLoadGeneration: 1, _saveCurrentCharacter: jest.fn()};
+		const power = state.getItemPowers().find(it => it.kind === "storedSpell");
+		const prompt = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockImplementationOnce(async () => {
+			inventory._page._characterLoadGeneration++;
+			return true;
+		}).mockResolvedValue(true);
+		try {
+			await expect(inventory._pInvokeItemPower(power.itemId, power.id, {holder})).resolves.toBe(false);
+			expect(prompt).toHaveBeenCalledWith(expect.objectContaining({title: "Replace Holder Concentration?"}));
+			expect(spells._showCastResult).not.toHaveBeenCalled();
+			expect(state.getConcentration().name).toBe("Detect Magic");
+			expect(inventory._page._saveCurrentCharacter).not.toHaveBeenCalled();
+			await expect(spells.pUseEfaSpellStoringItem({itemId: power.itemId, holder})).resolves.toMatchObject({ok: true, usesCurrent: power.usesCurrent - 1});
+		} finally {
+			prompt.mockRestore();
+		}
+	});
+
 	test("routes Inventory and Actions invocation through the stored-effect transaction", async () => {
 		const state = makeState();
 		state.commitEfaSpellStoringItemAtLongRest({hostItemId: "host-longsword", spellUid: "Cure Wounds|XPHB"});

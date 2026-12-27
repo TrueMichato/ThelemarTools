@@ -5579,19 +5579,14 @@ class CharacterSheetInventory {
 
 	// Inventory IDs can survive a reload or exist on a different character. Hold
 	// the original row only while the choice is open, never across unrelated uses.
-	async _pWithItemChoice (itemId, action) {
+	_getItemChoice (itemId) {
 		const state = this._state;
 		const findRow = () => {
 			const matches = state.getInventory().filter(it => it.id === itemId);
 			return matches.length === 1 ? matches[0] : null;
 		};
 		const row = findRow();
-		if (!row?.item || row.quantity <= 0) {
-			JqueryUtil.doToast({type: "warning", content: "Can't identify the item to use. Check the inventory."});
-			return false;
-		}
-		this._pendingItemChoices ||= new WeakSet();
-		if (this._pendingItemChoices.has(row)) return false;
+		if (!row?.item || row.quantity <= 0) return null;
 		const data = state._data;
 		const ownerId = state.getId();
 		const characterId = this._page._currentCharacterId;
@@ -5601,21 +5596,29 @@ class CharacterSheetInventory {
 		const isOwner = () => this._state === state && state._data === data && state.getId() === ownerId
 			&& (!this._page.getState || this._page.getState() === state)
 			&& this._page._currentCharacterId === characterId && this._page._characterLoadGeneration === generation;
+		const isCurrent = () => isOwner() && findRow() === row && row.item === item && row.equipped === equipped
+			&& row.attuned === attuned && row.quantity === quantity && JSON.stringify(item) === original;
+		return {isCurrent, isOwner};
+	}
+
+	async _pWithItemChoice (itemId, action) {
+		const choice = this._getItemChoice(itemId);
+		if (!choice?.isOwner()) {
+			JqueryUtil.doToast({type: "warning", content: "Can't identify the character or item. Check the inventory."});
+			return false;
+		}
+		this._pendingItemChoices ||= new Map();
+		if (this._pendingItemChoices.get(itemId)?.isOwner()) return false;
 		const isCurrent = () => {
-			if (isOwner() && findRow() === row && row.item === item && row.equipped === equipped
-				&& row.attuned === attuned && row.quantity === quantity && JSON.stringify(item) === original) return true;
+			if (choice.isCurrent()) return true;
 			JqueryUtil.doToast({type: "warning", content: "The item or character changed. Check the inventory and choose again."});
 			return false;
 		};
-		if (!isOwner()) {
-			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen the inventory."});
-			return false;
-		}
-		this._pendingItemChoices.add(row);
+		this._pendingItemChoices.set(itemId, choice);
 		try {
-			return await action(isCurrent, isOwner);
+			return await action(isCurrent, choice);
 		} finally {
-			this._pendingItemChoices.delete(row);
+			if (this._pendingItemChoices.get(itemId) === choice) this._pendingItemChoices.delete(itemId);
 		}
 	}
 
@@ -5625,7 +5628,9 @@ class CharacterSheetInventory {
 		const characterId = this._page._currentCharacterId;
 		let saved;
 		try {
-			saved = await this._page.saveCharacter?.();
+			saved = this._page.saveCharacter
+				? await this._page.saveCharacter()
+				: await this._page._saveCurrentCharacter?.({isReturnStatus: true});
 		} catch (error) {
 			saved = false;
 			// eslint-disable-next-line no-console
@@ -5849,7 +5854,7 @@ class CharacterSheetInventory {
 	 * @param {string} itemId - The inventory item id.
 	 */
 	async _pCastHealingStaff (itemId) {
-		return this._pWithItemChoice(itemId, (isCurrent, isOwner) => this._pChooseStaffSpell(itemId, isCurrent, isOwner));
+		return this._pWithItemChoice(itemId, (isCurrent, {isOwner}) => this._pChooseStaffSpell(itemId, isCurrent, isOwner));
 	}
 
 	async _pChooseStaffSpell (itemId, isCurrent, isOwner) {
@@ -7080,27 +7085,27 @@ class CharacterSheetInventory {
 		}
 	}
 
-	_getItemSpellGuard (power) {
+	_getItemPowerGuard (power, choice) {
 		const state = this._state;
-		const generation = this._page._characterLoadGeneration;
-		const characterId = this._page._currentCharacterId;
-		const row = state.getInventory().find(it => it.id === power.itemId);
-		const item = row?.item;
-		const quantity = row?.quantity;
-		const linkedId = power.resourceName && state.getResource(power.resourceName)?.id;
+		const link = power.gemResourceId || power.resourceName;
+		const getLinkedId = () => {
+			const matches = state.getResources().filter(it => it.name === link || it.id === link);
+			return matches.length === 1 ? matches[0].id : null;
+		};
+		const linkedId = link && getLinkedId();
 		const keys = [
-			"kind", "itemName", "itemSource", "spellName", "spellSource", "castLevel", "isVariableChargeCast", "isDestructive",
+			"kind", "name", "actionType", "isActive", "itemName", "itemSource", "spellName", "spellSource", "castLevel", "isVariableChargeCast", "isDestructive",
 			"chargesCost", "chargesCostMax", "chargesCurrent", "chargesMax", "usesKey", "usesCurrent", "usesMax",
 			"resourceName", "resourceCost", "resourceCurrent", "resourceMax", "gemResourceId", "sourceClass", "sourceClassSource",
 		];
 		return (caster = state) => {
-			if (caster !== state || this._state !== state || this._page._characterLoadGeneration !== generation || this._page._currentCharacterId !== characterId
-				|| !row || row.item !== item || row.quantity !== quantity || !state.getInventory().includes(row)) {
+			if (caster !== state || !choice?.isCurrent()) {
 				return "The character or item changed. Reopen the item and choose again.";
 			}
 			const live = state.getItemPower(power.itemId, power.id);
 			if (!live?.isAvailable) return live?.unavailableReason || "This item power is no longer available.";
-			if (keys.some(key => power[key] !== live[key]) || (linkedId && state.getResource(live.resourceName)?.id !== linkedId)) {
+			if (link && (!linkedId || getLinkedId() !== linkedId)) return "Can't identify a single resource for this item. Check its linked pool.";
+			if (keys.some(key => power[key] !== live[key])) {
 				const balance = live.chargesMax ? ` (${live.chargesCurrent} charges remaining)` : "";
 				return `${power.itemName} changed${balance}. Reopen its powers and choose again.`;
 			}
@@ -7108,18 +7113,38 @@ class CharacterSheetInventory {
 		};
 	}
 
-	async _pInvokeItemPower (itemId, powerId, {closeModal = null, chargesCost = null, returnResult = false, holder = null, spellGuard = null} = {}) {
-		const changed = spellGuard?.();
-		if (changed) {
-			JqueryUtil.doToast({type: "warning", content: CharacterSheetClassUtils.escapeHtml(changed)});
+	async _pInvokeItemPower (itemId, powerId, options = {}) {
+		const power = this._state.getItemPower?.(itemId, powerId);
+		if (!power) {
+			JqueryUtil.doToast({type: "warning", content: "That item power is no longer available."});
 			return false;
 		}
-		const power = this._state.getItemPower?.(itemId, powerId);
+		// Stored effects already reserve capacity per holder, not per inventory row.
+		if (power.kind === "storedSpell") return this._pInvokeItemPowerOnce(power, options, this._getItemChoice(itemId));
+		return this._pWithItemChoice(itemId, (_isCurrent, choice) => this._pInvokeItemPowerOnce(power, options, choice));
+	}
+
+	async _pInvokeItemPowerOnce (power, {closeModal = null, chargesCost = null, returnResult = false, holder = null, powerGuard = null, combatTurn = null}, choice) {
+		const {itemId, id: powerId} = power;
+		const checkPower = powerGuard || this._getItemPowerGuard(power, choice);
+		const action = combatTurn && ["action", "bonus", "reaction"].includes(power.actionType) ? power.actionType : null;
+		const getBlock = caster => {
+			if (action && (combatTurn.usage !== this._state._data.actionEconomyUsage || !this._state.isActionTypeAvailable(action))) {
+				return "The turn or available actions changed. Choose the item power again.";
+			}
+			return checkPower(caster);
+		};
+		const canCommit = () => {
+			const changed = getBlock();
+			if (changed) JqueryUtil.doToast({type: "warning", content: CharacterSheetClassUtils.escapeHtml(changed)});
+			return !changed;
+		};
+		if (!canCommit()) return false;
 		let efaArmorer = null;
 		if (power?.kind === "storedSpell") {
 			const actingHolder = holder || await this._pGetSpellStoringItemHolder(power);
-			if (!actingHolder) return false;
-			const storedResult = await this._page?._spells?.pUseEfaSpellStoringItem?.({itemId, holder: actingHolder});
+			if (!actingHolder || !canCommit()) return false;
+			const storedResult = await this._page?._spells?.pUseEfaSpellStoringItem?.({itemId, holder: actingHolder, canCommit});
 			if (!storedResult?.ok) {
 				const message = storedResult?.reason === "alreadyUsed"
 					? `${actingHolder.label} already used this exact stored spell this turn.`
@@ -7129,20 +7154,32 @@ class CharacterSheetInventory {
 				if (message) JqueryUtil.doToast({type: "warning", content: message});
 				return false;
 			}
-			JqueryUtil.doToast({
-				type: "success",
-				content: `Used ${power.name} from ${power.itemName} as ${actingHolder.label} (${storedResult.usesCurrent}/${storedResult.usesMax} uses remaining).`,
-			});
+			if (!choice.isOwner()) {
+				JqueryUtil.doToast({type: "warning", content: "The stored spell was used. Check the original sheet before repeating."});
+				return false;
+			}
+			if (action && combatTurn.usage === this._state._data.actionEconomyUsage && !storedResult.actionConsumed) combatTurn.consume(action);
 			closeModal?.();
 			this._updateItemBonuses(this._state.getItems());
 			this._renderItemList();
 			this._page?._combat?.renderCombatItemPowers?.();
 			this._page?._combat?.renderCombatActionEconomy?.();
 			this._page?._playMode?._renderActionsHub?.();
-			this._page?._saveCurrentCharacter?.();
+			await this._pSaveItemResult(`Used ${power.name} from ${power.itemName} as ${actingHolder.label} · ${storedResult.usesCurrent}/${storedResult.usesMax} uses remaining`, "success");
 			return storedResult;
 		}
-		const selectedChargesCost = chargesCost == null ? power?.chargesCost : Number(chargesCost);
+		// Ordinary items pay synchronously before results or saves. Arcane Armor
+		// model transactions own their action and can return an async follow-up.
+		const commit = confirmed => {
+			const result = this._state.invokeItemPower(itemId, powerId, {
+				chargesCost,
+				...(confirmed ? {confirmed: true} : {}),
+				...(efaArmorer ? {efaArmorer} : {}),
+			});
+			if (result?.ok && action && !result.actionConsumed) combatTurn.consume(action);
+			return result;
+		};
+		const selectedChargesCost = chargesCost == null ? power.chargesCost : Number(chargesCost);
 		if (power?.chargesCostMax && !(power.isToggle && power.isActive) && (
 			selectedChargesCost < power.chargesCost
 			|| selectedChargesCost > power.chargesCostMax
@@ -7166,15 +7203,16 @@ class CharacterSheetInventory {
 				: power.castLevel;
 			const cast = await this._page._spells.pCastItemSpell({...power, castLevel}, {
 				itemPayment: {
-					getBlock: spellGuard || this._getItemSpellGuard(power),
+					getBlock,
 					pConfirm: current => this._pConfirmDestructiveItemPower(current),
-					commit: confirmed => this._state.invokeItemPower(itemId, powerId, {chargesCost, ...(confirmed ? {confirmed: true} : {})}),
+					commit,
 					refresh: () => {
 						closeModal?.();
 						this._updateItemBonuses(this._state.getItems());
 						this._renderItemList();
 						this._page._combat?.renderCombatItemPowers?.();
 						this._page._combat?.renderCombatActionEconomy?.();
+						if (power.resourceName || power.gemResourceId) this._page._refreshResourceDisplays?.();
 						this._page._playMode?._renderActionsHub?.();
 					},
 				},
@@ -7212,18 +7250,13 @@ class CharacterSheetInventory {
 			if (confirmed !== true) return false;
 			efaArmorer = {cancelled: false};
 		}
-		let result = await this._state.invokeItemPower?.(itemId, powerId, {
-			chargesCost,
-			...(efaArmorer ? {efaArmorer} : {}),
-		});
+		if (efaArmorer && !canCommit()) return false;
+		let result = commit(false);
+		if (power.efaArcaneArmorModelAction) result = await result;
 		if (result?.needsConfirmation) {
 			const confirmed = await this._pConfirmDestructiveItemPower(result.power);
-			if (!confirmed) return false;
-			result = await this._state.invokeItemPower(itemId, powerId, {
-				confirmed: true,
-				chargesCost,
-				...(efaArmorer ? {efaArmorer} : {}),
-			});
+			if (!confirmed || !canCommit()) return false;
+			result = commit(true);
 		}
 		if (!result?.ok) {
 			JqueryUtil.doToast({type: "warning", content: result?.reason || "That item power cannot be used."});
@@ -7232,16 +7265,18 @@ class CharacterSheetInventory {
 		if (power?.efaArcaneArmorModelAction === "perfected-guardian") {
 			result = await this._pResolveEfaPerfectedGuardianFollowUp(result);
 		}
-		const chargeText = result.chargesMax
-			? ` (${result.chargesCurrent}/${result.chargesMax} charges remaining)`
-			: "";
+		if (!choice.isOwner()) {
+			JqueryUtil.doToast({type: "warning", content: "The item was used. Check the original sheet before repeating."});
+			return false;
+		}
 		const verb = result.power.isToggle
 			? result.isActive ? "Activated" : "Deactivated"
-			: result.power.kind === "spell" ? "Cast" : "Invoked";
-		JqueryUtil.doToast({
-			type: result.followUpFailed ? "warning" : "success",
-			content: result.message || `${verb} ${result.power.name} from ${result.power.itemName}${chargeText}.`,
-		});
+			: "Invoked";
+		const details = [result.message || `${verb} ${power.name} from ${power.itemName}`];
+		if (result.chargesCost) details.push(`Charges ${power.chargesCurrent} → ${result.chargesCurrent}`);
+		if (result.usesCurrent != null && power.usesCurrent != null) details.push(`Uses ${power.usesCurrent} → ${result.usesCurrent}`);
+		if (result.resourceCurrent != null && power.resourceCurrent != null) details.push(`${power.resourceName || power.name} ${power.resourceCurrent} → ${result.resourceCurrent}`);
+		if (result.destroyed) details.push("Item destroyed");
 		closeModal?.();
 		this._updateItemBonuses(this._state.getItems());
 		this._renderItemList();
@@ -7256,11 +7291,12 @@ class CharacterSheetInventory {
 		this._page?._combat?.renderCombatItemPowers?.();
 		this._page?._combat?.renderCombatActionEconomy?.();
 		this._page?._playMode?._renderActionsHub?.();
-		this._page?._saveCurrentCharacter?.();
-		return returnResult ? result : true;
+		if (result.resourceCurrent != null) this._page._refreshResourceDisplays?.();
+		await this._pSaveItemResult(details.join(" · "), result.followUpFailed ? "warning" : "success");
+		return choice.isOwner() && (returnResult ? result : true);
 	}
 
-	async _showItemPowersModal (itemId, {focusPowerId = null, getFocusRestoreTarget = null} = {}) {
+	async _showItemPowersModal (itemId, {focusPowerId = null, getFocusRestoreTarget = null, combatTurn = null} = {}) {
 		const item = this._state.getItems().find(it => it.id === itemId);
 		const powers = this._state.getItemPowers?.()
 			.filter(power => power.itemId === itemId && !power.isInlinePrimary) || [];
@@ -7268,7 +7304,8 @@ class CharacterSheetInventory {
 			if (focusPowerId) JqueryUtil.doToast({type: "warning", content: "This item power is no longer available."});
 			return;
 		}
-		const spellGuards = new Map(powers.filter(it => it.kind === "spell").map(power => [power.id, this._getItemSpellGuard(power)]));
+		const choice = this._getItemChoice(itemId);
+		const powerGuards = new Map(powers.map(power => [power.id, this._getItemPowerGuard(power, choice)]));
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: `${item.name} — Powers`,
 			isMinHeight0: true,
@@ -7338,11 +7375,12 @@ class CharacterSheetInventory {
 				use.title = power.unavailableReason || `${power.invokeLabel || (power.kind === "spell" ? "Cast" : power.kind === "storedSpell" ? "Use" : "Invoke")} ${power.name}`;
 				use.addEventListener("click", async () => {
 					const chargesCost = chargeChoice ? Number(chargeChoice.value) : null;
-					const guard = spellGuards.get(power.id);
+					const guard = powerGuards.get(power.id);
 					const used = await this._pInvokeItemPower(itemId, power.id, {
-						spellGuard: guard && (caster => chargeChoice && Number(chargeChoice.value) !== chargesCost
+						combatTurn,
+						powerGuard: caster => chargeChoice && Number(chargeChoice.value) !== chargesCost
 							? "The selected charge cost changed. Choose again."
-							: guard(caster)),
+							: guard(caster),
 						closeModal: focusPowerId ? null : () => doClose(true),
 						chargesCost,
 					});
