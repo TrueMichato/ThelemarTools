@@ -121,23 +121,19 @@ describe("Follow-up C — Blessing of Moonlight Moonbeam cast action", () => {
 	const makeSpells = ({blessingUses, moonbeamLevelSlots = 1} = {}) => {
 		const spells = Object.create(CharacterSheetSpells.prototype);
 		spells._allSpells = [{name: "Moonbeam", source: "XPHB", level: 2}];
-		spells._page = {saveCharacter: jest.fn()};
+		spells._page = {saveCharacter: jest.fn(), _renderQuickSpells: jest.fn()};
 		spells._renderSpellList = jest.fn();
-		spells._castSpell = jest.fn(async () => { slots = Math.max(0, slots - 1); });
-		let slots = moonbeamLevelSlots;
-		const feature = blessingUses == null
-			? null
-			: {name: "Blessing of Moonlight", uses: {current: blessingUses, max: 1, recharge: "long"}};
-		spells._state = {
-			getSpells: () => [{id: "mb", name: "Moonbeam", source: "XPHB", level: 2}],
-			getFeature: name => (name === "Blessing of Moonlight" ? feature : null),
-			getPactSlots: () => null,
-			getSpellSlotsCurrent: lvl => (lvl === 2 ? slots : 0),
-			useFeature: jest.fn(name => {
-				if (feature && name === "Blessing of Moonlight" && feature.uses.current > 0) { feature.uses.current--; return true; }
-				return false;
-			}),
-		};
+		spells.renderSlots = jest.fn();
+		const state = spells._state = new CharacterSheetState();
+		state.addClass({name: "Bard", source: "TGTT", level: 6});
+		state.addSpell({...spells._allSpells[0], sourceClass: "Bard", sourceClassSource: "TGTT"}, true);
+		state._data.spellcasting.spellsKnown[0].id = "mb";
+		state.setSpellSlots(2, 3, moonbeamLevelSlots);
+		state.setSpellSlots(3, 3, 0);
+		if (blessingUses != null) state.addFeature({name: "Blessing of Moonlight", source: "TGTT", uses: {current: blessingUses, max: 1, recharge: "long"}});
+		const feature = state.getFeature("Blessing of Moonlight");
+		jest.spyOn(state, "setFeatureUses");
+		jest.spyOn(spells, "_showCastResult");
 		return {spells, feature};
 	};
 
@@ -163,9 +159,11 @@ describe("Follow-up C — Blessing of Moonlight Moonbeam cast action", () => {
 		const {spells, feature} = makeSpells({blessingUses: 1});
 		globalThis.InputUiUtil.pGetUserBoolean = jest.fn(async () => true);
 		const toast = jest.spyOn(globalThis.JqueryUtil, "doToast");
-		await spells._castSpellWithBlessing("mb");
-		expect(spells._castSpell).toHaveBeenCalledTimes(1);
-		expect(spells._state.useFeature).toHaveBeenCalledWith("Blessing of Moonlight");
+		await Promise.all([spells._castSpellWithBlessing("mb"), spells._castSpellWithBlessing("mb")]);
+		expect(spells._showCastResult).toHaveBeenCalledTimes(1);
+		expect(spells._state.setFeatureUses).toHaveBeenCalledWith(feature.id, 0);
+		expect(spells._state.getSpellSlotsCurrent(2)).toBe(0);
+		expect(spells._page.saveCharacter).toHaveBeenCalledTimes(1);
 		expect(feature.uses.current).toBe(0);
 		const healToast = toast.mock.calls.map(c => c[0]).find(a => /Blessing of Moonlight/.test(a.content));
 		expect(healToast).toBeTruthy();
@@ -177,17 +175,18 @@ describe("Follow-up C — Blessing of Moonlight Moonbeam cast action", () => {
 		const {spells} = makeSpells({blessingUses: 0});
 		globalThis.InputUiUtil.pGetUserBoolean = jest.fn(async () => true);
 		await spells._castSpellWithBlessing("mb");
-		expect(spells._castSpell).not.toHaveBeenCalled();
-		expect(spells._state.useFeature).not.toHaveBeenCalled();
+		expect(spells._showCastResult).not.toHaveBeenCalled();
+		expect(spells._state.setFeatureUses).not.toHaveBeenCalled();
 	});
 
 	it("does NOT spend the use when the cast is cancelled (no slot consumed)", async () => {
 		const {spells, feature} = makeSpells({blessingUses: 1});
 		globalThis.InputUiUtil.pGetUserBoolean = jest.fn(async () => true);
-		spells._castSpell = jest.fn(async () => {}); // simulate cancelled cast — slot unchanged
+		spells._showCastResult.mockResolvedValueOnce({cancelled: true});
 		await spells._castSpellWithBlessing("mb");
-		expect(spells._castSpell).toHaveBeenCalledTimes(1);
-		expect(spells._state.useFeature).not.toHaveBeenCalled();
+		expect(spells._showCastResult).toHaveBeenCalledTimes(1);
+		expect(spells._state.setFeatureUses).not.toHaveBeenCalled();
+		expect(spells._state.getSpellSlotsCurrent(2)).toBe(1);
 		expect(feature.uses.current).toBe(1);
 	});
 
@@ -195,7 +194,7 @@ describe("Follow-up C — Blessing of Moonlight Moonbeam cast action", () => {
 		const {spells} = makeSpells({blessingUses: 1, moonbeamLevelSlots: 0});
 		globalThis.InputUiUtil.pGetUserBoolean = jest.fn(async () => true);
 		await spells._castSpellWithBlessing("mb");
-		expect(spells._castSpell).not.toHaveBeenCalled();
-		expect(spells._state.useFeature).not.toHaveBeenCalled();
+		expect(spells._showCastResult).not.toHaveBeenCalled();
+		expect(spells._state.setFeatureUses).not.toHaveBeenCalled();
 	});
 });

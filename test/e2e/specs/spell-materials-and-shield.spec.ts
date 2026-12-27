@@ -28,6 +28,7 @@ test.describe("Required spell materials and committed display refresh", () => {
 		await testInfo.attach("permission-layouts", {body: JSON.stringify(layouts), contentType: "application/json"});
 		expect(layouts).toEqual(layouts.map(({name}) => ({name, overflow: false, wrappedControlsFit: true, mobileTargetsFit: true})));
 		await sheet.override();
+		await sheet.expectPayment("Continual Flame", "Missing materials waived with DM permission");
 		await expect.poll(async () => (await sheet.snapshot()).slot2).toBe(before.slot2 - 1);
 		expect((await sheet.snapshot()).inventory).toEqual(before.inventory);
 		expect((await sheet.snapshot()).ignored).toBe(false);
@@ -44,6 +45,7 @@ test.describe("Required spell materials and committed display refresh", () => {
 
 		await sheet.addSupply("Continual Flame", "Powdered Ruby (50 gp)");
 		await sheet.cast("Continual Flame");
+		await sheet.expectPayment("Continual Flame", "Powdered Ruby (50 gp) 1 → 0");
 		await expect.poll(async () => (await sheet.snapshot()).inventory.some(row => row.name === "Powdered Ruby (50 gp)")).toBe(false);
 		expect((await sheet.snapshot()).slot2).toBe(before.slot2 - 3);
 		await sheet.addSupply("Identify", "Pearl (100 gp)");
@@ -76,6 +78,7 @@ test.describe("Required spell materials and committed display refresh", () => {
 		await expect.poll(async () => (await sheet.snapshot()).walletCp).toBe(8);
 		expect((await sheet.snapshot()).slot2).toBe(before.slot2 - 2);
 		await sheet.cast("Gentle Repose", {play: true});
+		await sheet.expectPayment("Gentle Repose", "Wallet 8 → 6 cp");
 		await expect.poll(async () => (await sheet.snapshot()).walletCp).toBe(6);
 		expect((await sheet.snapshot()).slot2).toBe(before.slot2 - 3);
 		expect((await sheet.snapshot()).inventory).toEqual(before.inventory);
@@ -89,6 +92,7 @@ test.describe("Required spell materials and committed display refresh", () => {
 		await sheet.cancelPlaySlotChoice("Shield");
 		expect(await sheet.snapshot()).toEqual(before);
 		await sheet.cast("Shield");
+		await sheet.expectPayment("Shield", `Level 1 slots ${before.slot1} → ${before.slot1 - 1}`);
 		await sheet.expectVisibleAc(before.ac + 5);
 		await sheet.expectShieldExplanation(before.ac, {active: true});
 		expect((await sheet.snapshot()).slot1).toBe(before.slot1 - 1);
@@ -96,11 +100,15 @@ test.describe("Required spell materials and committed display refresh", () => {
 		await sheet.expectVisibleAc(before.ac);
 		await sheet.expectShieldExplanation(before.ac, {active: false});
 		await sheet.cast("Shield", {play: true});
+		await sheet.expectPayment("Shield", `Level 1 slots ${before.slot1 - 1} → ${before.slot1 - 2}`);
 		await sheet.expectVisibleAc(before.ac + 5, {play: true});
 		await sheet.expectShieldExplanation(before.ac, {active: true, play: true});
 		expect((await sheet.snapshot()).slot1).toBe(before.slot1 - 2);
 		await sheet.nextRound();
 		await sheet.expectVisibleAc(before.ac);
+		await sheet.expectShieldHistory(before.slot1);
+		await sheet.simulacrum.reload();
+		expect((await sheet.snapshot()).slot1).toBe(before.slot1 - 2);
 	});
 
 	test("missing ruby does not prevent Simulacrum preview; explicit permission completes one saved actor", async ({page}) => {

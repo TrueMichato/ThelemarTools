@@ -127,7 +127,7 @@ describe("canonical wallet-backed casting", () => {
 		expect(prompt).toHaveBeenCalledWith(expect.objectContaining({title: "Gentle Repose — Consume Currency?", textNo: "Keep it"}));
 		expect(Math.round(state.getTotalGold() * 100)).toBe(approved ? 3 : 10);
 		if (!approved) expect(state._data.currency).toBe(wallet);
-		expect(state.getSpellSlotsCurrent(2)).toBe(2);
+		expect(state.getSpellSlotsCurrent(2)).toBe(approved == null ? 3 : 2);
 	});
 
 	it("checks reusable currency using total value without exchanging or mutating wallet", async () => {
@@ -199,13 +199,28 @@ describe("canonical wallet-backed casting", () => {
 	});
 
 	it("charges a ritual's currency once without spending a slot", async () => {
-		const {state, spells, permission} = harness();
+		const {state, spells, permission, page} = harness();
+		page._rollHistory = {addRoll: jest.fn()};
 		state.setCurrency("cp", 3);
 		const slots = state.getSpellSlotsCurrent(2);
 		await spells._castSpellAsRitual(state.getSpells()[0].id);
 		expect(state.getCurrency("cp")).toBe(1);
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toContain("Wallet 3 → 1 cp");
 		expect(state.getSpellSlotsCurrent(2)).toBe(slots);
 		expect(permission).not.toHaveBeenCalled();
+	});
+
+	it("does not silently spend from a changed but still sufficient wallet", async () => {
+		const {state, spells, cast, page} = harness();
+		state.setCurrency("cp", 10);
+		jest.spyOn(spells, "_showCastResult").mockImplementation(async () => {
+			state.setCurrency("cp", 6);
+			return {cancelled: false};
+		});
+		await cast();
+		expect(state.getCurrency("cp")).toBe(6);
+		expect(state.getSpellSlotsCurrent(2)).toBe(3);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
 	});
 
 	it("cancels insufficient funds with precise copy and asks fresh after a material-only override", async () => {

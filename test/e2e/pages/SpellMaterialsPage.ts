@@ -144,6 +144,21 @@ export class SpellMaterialsPage {
 		await expect(modal).toBeHidden();
 	}
 
+	async expectPayment (name: string, cost: string): Promise<void> {
+		const result = this.page.locator(".toast__wrp-content").filter({hasText: `Cast ${name}`}).filter({hasText: cost});
+		await expect(result).toContainText("Saved");
+	}
+
+	async expectShieldHistory (initial: number): Promise<void> {
+		await this.page.locator("#charsheet-btn-rolllog").press("Enter");
+		const rows = this.page.locator(".charsheet__roll-history-entry").filter({hasText: "Cast: Shield"});
+		await expect(rows).toHaveCount(2);
+		await expect(rows.first().locator(".charsheet__roll-history-entry-type")).toHaveText("Spell cast");
+		for (const [index, before] of [initial - 1, initial].entries()) {
+			await expect(rows.nth(index).locator(".charsheet__roll-history-entry-note")).toContainText(`Level 1 slots ${before} → ${before - 1} · Saved`);
+		}
+	}
+
 	permission () {
 		return this.page.getByRole("dialog").filter({hasText: "Missing Materials"}).last();
 	}
