@@ -208,11 +208,13 @@ function identityHtml (c, s) {
 function vitalsHtml (c, s) {
 	const maxExh = getMaxExhaustion(s);
 	const cap = getCarryCapacity(c, s);
+	const imported = c.characterSheetId || c.importStatus === "calculated" || c.importStatus === "estimated";
+	const acHint = imported ? `<span id="pt-dr-ac-hint" class="hint">Party copy. Edit AC here when sheet effects expire.</span>` : "";
 	return `<section class="dr__sec" data-key="sec:vitals"><h3>Vitals</h3><div class="fgrid fgrid--3">
 		${fld({label: "Current HP", f: "hp:current", value: c.hp?.current || 0, type: "number", attrs: `min="0"${c.hp?.max ? ` max="${c.hp.max}"` : ""}`})}
 		${fld({label: "Max HP", f: "hp:max", value: c.hp?.max || 0, type: "number", attrs: "min=\"0\""})}
 		${fld({label: "Temp HP", f: "hp:temp", value: c.hp?.temp || 0, type: "number", attrs: "min=\"0\""})}
-		${fld({label: "Armor Class", f: "ac", value: c.ac, type: "number", attrs: "min=\"0\" max=\"99\""})}
+		${fld({label: "Armor Class", f: "ac", value: c.ac, type: "number", attrs: `min="0" max="99"${imported ? ` aria-describedby="pt-dr-ac-hint"` : ""}`, hint: acHint})}
 		${fld({label: `Exhaustion (0–${maxExh})`, f: "exh", value: c.exhaustionLevel || 0, type: "number", attrs: `min="0" max="${maxExh}"`})}
 		${sel({label: "Journey activities", f: "ja", value: c.journeyActions ?? 1, options: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]]})}
 		${fld({label: "Carried weight (lb)", f: "weight", value: c.currentWeight || 0, type: "number", attrs: "min=\"0\" step=\"any\"", hint: `<span class="hint fld__hint">Capacity ${cap} lb${c.powerfulBuild ? " (Powerful Build)" : ""}</span>`})}

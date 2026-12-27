@@ -591,7 +591,7 @@ export class CharacterSheetPlayMode {
 		elLabel.textContent = label;
 		if (onClick) {
 			chip.style.cursor = "pointer";
-			this._makeClickable(chip, `Roll ${label}`, onClick);
+			this._makeClickable(chip, label === "AC" ? "Show armor class breakdown" : `Roll ${label}`, onClick);
 		}
 	}
 
@@ -5443,17 +5443,10 @@ export class CharacterSheetPlayMode {
 	_showBreakdown (type) {
 		let lines = [];
 		if (type === "ac") {
-			const breakdown = this._state.getAcBreakdown?.();
-			if (breakdown && typeof breakdown === "object") {
-				if (breakdown.base) lines.push(`Base: ${breakdown.base}`);
-				if (breakdown.armor) lines.push(`Armor: ${breakdown.armor}`);
-				if (breakdown.shield) lines.push(`Shield: ${breakdown.shield}`);
-				if (breakdown.dexMod !== undefined) lines.push(`DEX: ${this._fmtMod(breakdown.dexMod)}`);
-				if (breakdown.bonus) lines.push(`Bonus: ${this._fmtMod(breakdown.bonus)}`);
-				lines.push(`Total: ${this._state.getAc()?.total ?? this._state.getAc()}`);
-			} else {
-				lines.push(`AC: ${this._state.getAc()?.total ?? this._state.getAc()}`);
-			}
+			const {total, rows} = this._page._getAcExplanation?.() ?? {total: this._state.getAc(), rows: []};
+			if (!rows.length) lines.push("AC breakdown unavailable.");
+			for (const row of rows) lines.push(`${row.name}${row.subtype ? ` (${row.subtype})` : ""}: ${row.display}`);
+			lines.push(`Current AC: ${total}`);
 		} else if (type === "speed") {
 			// Walk is always shown (matches the vital chip's `|| 30` default, so a
 			// default character still gets a breakdown). Other movement types only
