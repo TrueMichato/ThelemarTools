@@ -28,6 +28,18 @@ function approvals (pack) {
 	return converter.exportItems(pack).report.findings.filter(it => it.code === "approval-required").map(it => it.approval);
 }
 
+function withEcho () {
+	const master = converter.convertToV2(converter.openItems(example()));
+	const draft = structuredClone(master);
+	const ref = {name: "Waypost Echo", source: "DemoSample"};
+	draft.native.draconicResonance = [{
+		id: converter.newId(),
+		value: {...ref, kind: "safety", domain: "Wayfinding", entries: ["Repeat the last direction."]},
+	}];
+	draft.item[1].native.material.resonance = ref;
+	return converter.editItems(master, draft);
+}
+
 function expectBlocked (result, path, code) {
 	expect(result.portable).toBeUndefined();
 	expect(result.companion).toBeUndefined();
@@ -61,6 +73,128 @@ test("one editable source per field, qualified dependencies and explicit, edit-s
 	pack.item[1].native.material.quantity = 2;
 	expectBlocked(converter.exportItems(pack, {approvedOmissions}), "/item/1/material", "approval-required");
 	expect(book).toEqual(example());
+});
+
+test("conversion is explicit, scoped and lossless, including opaque fields and unexpanded recipes", () => {
+	const book = example();
+	book.item[0]._versions = [{name: "Alternate", source: "DemoSample"}];
+	book.item[0]["future/field~"] = {nested: [1, "unchanged"]};
+	book.itemMaterial[0].future = {value: "keep"};
+	book.combatMethod = [{name: "Leap", source: "DemoSample", unknown: true}];
+	const original = converter.openItems(book);
+	expect(original.formatVersion).toBe(1);
+	const before = serialized(original);
+	const master = converter.convertToV2(original);
+	expect(master).toMatchObject({...before, formatVersion: 2, rulesVersion: expect.any(String), packId: expect.any(String)});
+	expect(master.packId).not.toBe(converter.convertToV2(original).packId);
+	expect(converter.openItems(serialized(master))).toEqual(master);
+	expect(converter.exportItems(master)).toMatchObject({report: {blocked: true, structureStatus: "valid"}});
+	master.item[0].base.entries.length = 0;
+	expect(original).toEqual(before);
+	expect(() => converter.convertToV2(master)).toThrow(/formatVersion|properties/);
+	expect(() => converter.openItems({...book, spell: []})).toThrow(/spell/);
+	expect(() => converter.openItems({...original, formatVersion: 3})).toThrow(/formatVersion/);
+	expect(() => converter.openItems({...original, native: withEcho().native})).toThrow(/draconicResonance/);
+});
+
+test("source-qualified stable links survive reorder; no-slot gameplay and preview-only export are separate verdicts", () => {
+	const master = withEcho();
+	const id = master.native.draconicResonance[0].id;
+	const from = master.item[1].id;
+	master._meta.sources.push({json: "OtherBook", full: "Other Book", abbreviation: "OB", version: "2.0"});
+	master.native.draconicResonance.unshift({id: converter.newId(), value: {...master.native.draconicResonance[0].value, source: "OtherBook"}});
+	master.item.unshift(master.item.splice(1, 1)[0]);
+	master.dependencies.reverse();
+	const reopened = converter.openItems(serialized(master));
+	expect(reopened.dependencies).toEqual(expect.arrayContaining([
+		{from, kind: "draconicResonance", to: id},
+		{from, kind: "itemMaterial", to: master.native.itemMaterial[0].id},
+		{from: master.item[2].id, kind: "item", to: master.item[1].id},
+	]));
+	const result = converter.exportItems(reopened, {approvedOmissions: approvals(converter.importItems(example()))});
+	expectBlocked(result, "/item/0/native/material/resonance", "unsupported-effect");
+	expectBlocked(result, "/native/draconicResonance/1/value", "unsupported-effect");
+	expectBlocked(result, "", "preview-only");
+	expect(result.report).toMatchObject({
+		structureStatus: "valid",
+		dependencyStatus: "resolved",
+		gameplayStatus: "illegal",
+		displayStatus: "unverified",
+		gameplayFindings: [{id: from, path: "/item/0/native/material/resonance", code: "missing-resonance-slot"}],
+		schemaStatus: scenesPath ? "valid" : "unverified",
+	});
+	expect(result.report.dependencies).toContainEqual(expect.objectContaining({from, to: id, kind: "draconicResonance"}));
+	expect(result.report.fields).toContainEqual(expect.objectContaining({path: "/native/draconicResonance/1/value/domain", disposition: "blocked", id}));
+	expect(result.report.fields).toContainEqual(expect.objectContaining({path: "/item/0/native/material/role", disposition: "blocked", id: from}));
+	expect(reopened).toEqual(master);
+	reopened.native.itemMaterial[0].value.effects = [{type: "draconicResonanceSlot", count: 1}];
+	expect(converter.exportItems(reopened).report).toMatchObject({gameplayStatus: "unverified", gameplayFindings: []});
+});
+
+test("v2 never emits a pair even without native assignments; unverified external books stay visible", () => {
+	const book = standard();
+	book._meta.dependencies = {item: ["DMG"]};
+	const result = converter.exportItems(converter.convertToV2(converter.importItems(book)));
+	expectBlocked(result, "", "preview-only");
+	expectBlocked(result, "/_meta/dependencies/item/0", "unverified-dependency");
+	expect(result.report.dependencyStatus).toBe("unverified");
+	const plain = converter.convertToV2(converter.importItems(standard()));
+	expectBlocked(converter.exportItems(plain), "", "preview-only");
+});
+
+test.each([
+	["missing pins", p => delete p.dependencies, /dependencies/],
+	["missing pin", p => p.dependencies.pop(), /missing endpoint/],
+	["duplicated pin", p => p.dependencies.push(p.dependencies[0]), /duplicate/],
+	["foreign link", p => p.dependencies[0].packId = "other", /packId/],
+	["changed endpoint", p => p.native.draconicResonance[0].id = "new", /stale/],
+	["wrong kind", p => p.dependencies[0].kind = "item", /unexpected|stale/],
+	["duplicate ID", p => p.item[0].id = p.native.draconicResonance[0].id, /Duplicate native ID/],
+	["duplicate identity", p => p.native.itemMaterial.push({id: "second", value: {name: "IRON", source: "DemoSample"}}), /ambiguous/],
+	["ambiguous source", p => p._meta.sources.push({json: "demosample"}), /ambiguous source/],
+	["missing material", p => delete p.native.itemMaterial, /material/],
+	["missing resonance", p => delete p.native.draconicResonance, /resonance/],
+	["removed reference", p => delete p.item[1].native.material.resonance, /stale/],
+	["unknown rules", p => p.rulesVersion = "other", /rulesVersion/],
+	["unknown target", p => p.target = "other", /target/],
+	["bad role", p => p.item[1].native.material.role = "ring", /role/],
+	["incomplete definition", p => delete p.native.draconicResonance[0].value.domain, /domain/],
+	["unexpected definition key", p => p.native.draconicResonance[0].value.bonusAc = "+9", /bonusAc/],
+	["missing copy", p => p.item[2].base._copy.name = "Missing", /_copy/],
+	["cycle", p => p.item[0].base._copy = {name: "Bright Token", source: "DemoSample"}, /Cyclic/],
+])("reject %s on open and export without rewriting the master", (name, change, message) => {
+	const master = withEcho();
+	change(master);
+	const before = serialized(master);
+	expect(() => converter.openItems(master)).toThrow(message);
+	expect(() => converter.exportItems(master)).toThrow(message);
+	expect(master).toEqual(before);
+});
+
+test.each([1, 2])("editing v%i checks incoming links before changing names or accepting a replacement", version => {
+	const master = version === 1 ? converter.importItems(example()) : withEcho();
+	const draft = structuredClone(master);
+	draft.native.itemMaterial[0].value.name = "Copper";
+	expect(() => converter.editItems(master, draft)).toThrow(/material/);
+	draft.native.itemMaterial.push({id: converter.newId(), value: {name: "Iron", source: "DemoSample"}});
+	expect(() => converter.editItems(master, draft)).toThrow(/endpoint/);
+	draft.item[1].native.material.name = "Copper";
+	const renamed = converter.editItems(master, draft);
+	expect(converter.openItems(renamed)).toEqual(renamed);
+	expect(master.item[1].native.material.name).toBe("Iron");
+	draft.item[0].id = "replacement";
+	expect(() => converter.editItems(master, draft)).toThrow(/IDs/);
+});
+
+test("unrelated edits and extra or altered approvals invalidate the entire decision set", () => {
+	const pack = converter.importItems(example());
+	const approvedOmissions = approvals(pack);
+	expectBlocked(converter.exportItems(pack, {approvedOmissions: [...approvedOmissions, "stale"]}), "", "stale-approval");
+	expectBlocked(converter.exportItems(pack, {approvedOmissions: [approvedOmissions[0], `${approvedOmissions[1]}x`]}), "/itemMaterial/0", "approval-required");
+	pack.item[0].base.entries.push("Another direction.");
+	const changed = converter.exportItems(pack, {approvedOmissions});
+	expectBlocked(changed, "/item/1/material", "approval-required");
+	expectBlocked(changed, "/itemMaterial/0", "approval-required");
 });
 
 test("invalid composition, missing or ambiguous links and external dependencies cannot be approved away", () => {
