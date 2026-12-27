@@ -1812,6 +1812,15 @@ accept manual responsibility for the once-per-turn limit.
 
 ## Active States / Toggle Abilities
 
+**AC attribution.** `getAc()` is authoritative. `getAcBreakdown()` keeps the
+aggregate `state` component for non-UI readers; its `sources` capture the exact
+`getBonusFromStates("ac")` contributions through `onBonus`. Only a uniquely
+matched active state supplies spell identity and a live `roundsRemaining`
+counter. `_getAcExplanation()` checks both sums and replaces the aggregate
+with named rows for Overview (hover and modal) and Play. Don't add the
+subtotal or aggregate again, infer expiry from a spell name, or treat the
+Party drawer's imported AC as a live effect.
+
 ### ACTIVE_STATE_TYPES
 
 Core states: `rage`, `resoluteStance`, `bladesong`, `sunShield`, `wildShape`, `hybridTransformation`, `crimsonRite`, `wardingFlare`, `coronaOfLight`, `dodge`, `recklessAttack`, `steadyAim`, `patientDefense`, `stepOfTheWind`, `flurryOfBlows`, `focusedAim`, `deflectMissiles`
@@ -2364,8 +2373,9 @@ purely through this hook.
 
 ### Death Save Roll Mode & Nat-Range Override
 
-`CharacterSheetState#getDeathSaveRollMode()` returns `{advantage, disadvantage}`
-consumed by the death-save roll handler in `charactersheet-combat.js` (e.g.
+`CharacterSheetState#getDeathSaveRollMode()` describes standing mode. Sheet
+and Combat player rolls use `rollDeathSave` in `charactersheet-d20.js` to
+merge death-save and all-save sources, strain, keys and exhaustion (e.g.
 XPHB Champion Survivor's Defy Death, L18, sets `advantage: true` via a
 declarative `deathSave:advantage` named modifier). Separately,
 `calc.hasChampionSurvivorDefyDeath` + `calc.championSurvivorDeathSaveNatRange`
@@ -5154,7 +5164,21 @@ Recognizes recharge types: `restLong`, `dawn`, `dusk`, `midnight` (on long rest)
 ## Exhaustion Penalty Routing
 **Flat penalties**: `CharacterSheetState._getExhaustionD20Penalty()` returns the amount to subtract: twice the level for `"2024"`, the level for `"thelemar"`, and zero for `"2014"`.
 
+**Player d20s outside skills**: `charactersheet-d20.js` is a UI-side adapter to
+the pure Party tiers. `getD20Sources` collects raw reasons and removals;
+resolve once with `CharacterSheetClassUtils.resolveD20Mode`, without passing
+the event a second time. Initiative is `check:dex` plus `initiative`. Page
+passes `exhaustionDisadvantage` into concentration before removals; don't
+infer the roll from a passive getter. An optional single-die reroll uses
+`replaceLowerD20`; a whole-save reroll keeps its resolved mode. Keep raw
+`rollD20()` neutral for companions and scripted effects. See
+`docs/charactersheet/player-d20-audit.md` for actual entry points and limits.
+
 **Player skill dice**: `_rollSkillCheck` maps Sheet `"2014"` explicitly to `EXHAUSTION_RULES.PHB` (`"standard"`) for the pure Party engine's `getExhaustionEffects(...).disadvantage.checks`. Do not pass `"2014"` directly: unknown settings there default to Thelemar. Pass `overrideAbility` to both skill aggregation and `getAdvantageState`; conditional active effects come through the picker, not a second ungated pass. A `cancelled` result contributes both sides. Combine them with the linked tool, check, exhaustion and keys before removals, then let `_rollD20` resolve the mode once. Do not write disadvantage into passive scores or the save.
+
+**Skill explanations**: `_previewSkillCheck` and `_rollSkillCheck` share `_getSkillCheckProbe` and `_resolveSkillCheck`. Preview with an empty conditional-ID set, no event and `resolveD20Mode`; the receipt uses the actual IDs, keys and rolled mode. `aggregateModifiers` and `getAdvantageState` expose directional `modeSources` (`{effect, source}`); never infer direction from the mixed `sources` list. `_explainSkillCheck` compares `getSkillBreakdown(skill, {overrideAbility})` components against the real flat roll modifier via `js/shared/check-explanation.js`. The projection validates, not applies, adjustments. Only the page imports it; no state, storage or DOM in the shared module. Use `{view, skill, recorded: {...facts}}` for historical evidence and `typedTotal` for a final called total. Sheet history keeps the text from roll time, not a live reference.
+
+**Sheet roll receipts**: Page `_explainD20` shares that validator and formatter. `getD20Sources(..., {explain: true})` collects direction from the actual state matchers, keys, strain and exhaustion before removals. Raw ability checks itemize the chosen aggregate, saves use `getSaveBreakdown` plus selected flats, and both weapon handlers pass the standing breakdown and actual paid rows to `getAttackRollReceipt`. Capture before interventions or consuming riders. Keep bonus dice out of the flat sum. Never rebuild a log entry from today's character or reuse the initial mode as a reroll explanation.
 
 **Invariant — displayed bonuses are unaffected by exhaustion.** Display methods (`getSaveMod`, `getSkillModWithAbility`, `getInitiative`, party-tracker `getSaveBonus`/`getSkillBonus`) return the pure modifier with no exhaustion subtraction. The penalty is applied **once**, at the roll level, by `_rollAbilityCheck`, `_rollSavingThrow`, `_rollSkillCheck`, `_rollAttack`, and `_rollInitiative` — all of which read the canonical `state._getExhaustionD20Penalty()`. Do NOT add exhaustion to any new display getter or you will reintroduce the double-application bug.
 
@@ -5338,8 +5362,9 @@ Both flow through the same gating + picker pipeline:
 - `getModifiersForType` synthesizes a `conditional` field on registry sub-typed entries when queried via base type (e.g. `save:dex`), so both encodings appear identical to the aggregator
 - `aggregateModifiers(type, {appliedConditionalIds = new Set()})` gates conditionals off by default, surfaces them in `result.conditionalsAvailable: [{id, name, conditional, advantage?, disadvantage?, bonus?, target?}]`, dedupes via `_buildConditionalModId`
 - `getAdvantageState(type, opts)` / `getModifierBonus(type, opts)` forward opts unchanged
-- Roll handlers (`_rollAbilityCheck`, `_rollSavingThrow`, `_rollSkillCheck`, `_rollAttack`) probe → `_pPickConditionalModifiers` modal → re-aggregate → emit `⚡ Name (effect, condition)` lines in the result note via `_formatAppliedConditionalsNote`
-- `_rollAttack` is `async` and only adds the picker's bonus delta (not the full re-aggregated bonus) to avoid double-counting registry mods already folded into `attack.attackBonus`
+- A disabled ordinary row is off. Explicit `conditional` text still reaches the picker when `enabled: false` (parser default); neither flag state puts it into a standing check, skill, save or initiative total. `_isRollOnlyFlat` also excludes trailing qualifiers from those caches. Pre-adjustment initiative saves subtract the **old** named total to avoid turning a cached conditional into a manual grant.
+- Roll handlers probe → `_pPickConditionalModifiers` modal → re-aggregate. `_resolveSkillCheck` merges selected `conditionalBonusContributions` by source ID across skill, effective check and linked tool. The receipt names selected flats in **Now**, not declined flats. `_rollSavingThrow` and both initiative handlers add only the selected-minus-probe delta; Indomitable retains the chosen save modifier. Direct ability and tool rolls already use the full aggregate instead of the cache.
+- Page and Combat `_rollAttack` add the picked rows' `bonus` values to `getAttackBonusBreakdown().total`, not the full re-aggregated bonus.
 - Escape hatch: `settings.skipConditionalPrompt` suppresses the picker; conditionals simply don't apply (no "always apply" mode by design — that would re-introduce the Dauntless Heritage bug)
 
 ## Initiative-triggered resource recovery

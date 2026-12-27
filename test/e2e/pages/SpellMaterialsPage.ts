@@ -194,6 +194,32 @@ export class SpellMaterialsPage {
 		expect((await this.snapshot()).breakdown).toBe(expected);
 	}
 
+	async expectShieldExplanation (standing: number, {active, play = false}: {active: boolean; play?: boolean}): Promise<void> {
+		const before = await this.snapshot();
+		if (play) {
+			await this.page.locator(".pm-status__vital").filter({hasText: "AC"}).press("Enter");
+			const toast = this.page.locator(".toast__wrp-content").filter({hasText: "Current AC:"});
+			await expect(toast).toContainText(`AC subtotal: ${standing}`);
+			await expect(toast).toContainText("Shield (Spell · 1 round left): +5");
+		} else {
+			await this.page.locator("#charsheet-box-ac").press("Enter");
+			const dialog = this.page.getByRole("dialog", {name: /Armor Class Breakdown/});
+			await expect(dialog.locator(".charsheet__ac-modal-total-value")).toHaveText(String(before.ac));
+			for (const list of [this.page.locator("#charsheet-ac-breakdown"), dialog.locator(".charsheet__ac-modal-breakdown")]) {
+				if (active) {
+					await expect(list).toContainText(`AC subtotal ${standing}`);
+					await expect(list).toContainText("Shield (Spell · 1 round left) +5");
+				} else {
+					await expect(list).not.toContainText("Shield (Spell");
+					await expect(list).not.toContainText("AC subtotal");
+				}
+			}
+			await this.page.keyboard.press("Escape");
+			await expect(dialog).toBeHidden();
+		}
+		expect(await this.snapshot()).toEqual(before);
+	}
+
 	async startCombat (): Promise<void> {
 		const sheet = this.simulacrum.sheet;
 		await this.exitPlayMode();

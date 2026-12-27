@@ -1,7 +1,14 @@
 {
 	"name": "@thelemar/content",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"private": true,
 	"type": "module",
-	"exports": "./index.js"
+	"exports": {
+		".": "./index.js",
+		"./browser": "./browser.js"
+	},
+	"scripts": {
+		"build:browser": "node build-browser.mjs",
+		"check:browser": "node build-browser.mjs --check"
+	}
 }

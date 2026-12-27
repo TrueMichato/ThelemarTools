@@ -97,7 +97,7 @@ describe("College of Jesters combat integration", () => {
 		expect(state.getPendingAttackRiders()).toEqual([]);
 
 		await expect(combat._rollAttack("longsword", null)).resolves.toBe(true);
-		expect(rollModes).toEqual(["advantage", undefined]);
+		expect(rollModes).toEqual(["advantage", "normal"]);
 		expect(combat._pendingActiveStateDamageRiders.riders).toEqual([
 			{name: "Laughing Lunge", dice: "1d6", damageType: "psychic"},
 		]);
@@ -112,7 +112,7 @@ describe("College of Jesters combat integration", () => {
 
 		await expect(combat._rollAttack("fire-bolt", null)).resolves.toBe(true);
 
-		expect(rollModes).toEqual([undefined]);
+		expect(rollModes).toEqual(["normal"]);
 		expect(combat._pendingActiveStateDamageRiders).toBeUndefined();
 		expect(state.getPendingAttackRiders()).toHaveLength(1);
 	});

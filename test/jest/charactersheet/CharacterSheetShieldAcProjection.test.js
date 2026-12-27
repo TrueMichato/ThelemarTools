@@ -103,6 +103,45 @@ function getShieldContribution (state) {
 }
 
 describe("shield AC projection through the Inventory equip flow", () => {
+	it("escapes source names in both Sheet breakdowns and refuses to invent a missing subtotal or clock", async () => {
+		const {CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js");
+		const state = new CharacterSheetState({isDetached: true});
+		state.setAbilityBase("dex", 18);
+		state.setArmor({name: "Half Plate", type: "medium", ac: 15});
+		state.setShield({name: "Shield", ac: 2});
+		state.activateState("custom", {
+			name: "Shield <b>ward</b>",
+			sourceFeatureId: "ward",
+			isSpellEffect: true,
+			customEffects: [{type: "bonus", target: "ac", value: 5}],
+		});
+		const page = Object.assign(Object.create(CharacterSheetPage.prototype), {_state: state});
+		const raw = structuredClone(state._data);
+		const {rows, total} = page._getAcExplanation();
+		expect(total).toBe(24);
+		expect(rows).toMatchObject([
+			{name: "Half Plate", display: "15"},
+			{name: "DEX modifier (max 2)", display: "+2"},
+			{name: "Shield", display: "+2"},
+			{name: "AC subtotal", display: "19"},
+			{name: "Shield <b>ward</b>", subtype: "Spell", display: "+5"},
+		]);
+		for (const modal of [false, true]) {
+			const html = page._getAcRowsHtml(rows, {modal});
+			expect(html).toContain("Shield &lt;b&gt;ward&lt;/b&gt;");
+			expect(html).not.toMatch(/<b>|rounds? left/);
+		}
+		const incomplete = state.getAcBreakdown();
+		incomplete.components.at(-1).sources = [];
+		jest.spyOn(state, "getAcBreakdown").mockReturnValueOnce(incomplete).mockReturnValueOnce({total: 19, components: []});
+		for (const modal of [false, true]) {
+			const result = page._getAcExplanation();
+			expect(result).toEqual({total: 24, rows: []});
+			expect(page._getAcRowsHtml(result.rows, {modal})).toContain("AC breakdown unavailable");
+		}
+		expect(state._data).toEqual(raw);
+	});
+
 	it("reproduces the reported 28 to 29 correction and remains stable across repeated renders", () => {
 		const {state, inventory, page, rendered, shieldId} = makeArmorHarness();
 		expect(DRAGON_SCALES).toBeTruthy();

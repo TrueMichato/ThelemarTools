@@ -1,4 +1,5 @@
 import {CharacterSheetMaterials} from "../charactersheet/charactersheet-materials.js";
+import {getItemReference as _ref, packItemUid} from "./itembuilder-identity.js";
 import {
 	getAggregatedUpgradeEffects,
 	getEligibleUpgrades,
@@ -34,7 +35,6 @@ const _COMPOSITION_COLLECTION_PROPS = [
 
 const _copy = value => value == null ? value : JSON.parse(JSON.stringify(value));
 const _key = value => String(value || "").trim().toLowerCase();
-const _ref = ent => ent?.name ? {name: ent.name, source: ent.source || ""} : null;
 const _materialRef = ent => {
 	const out = _ref(ent);
 	if (!out) return null;
@@ -459,7 +459,7 @@ export class ItemBuilderCore {
 	}
 
 	static packUid (ent) {
-		return ent?.name ? `${ent.name}|${ent.source || ""}` : null;
+		return packItemUid(ent);
 	}
 
 	static applyPreset (draft, preset, {source = null} = {}) {

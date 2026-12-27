@@ -582,6 +582,10 @@
 		font-size: var(--jt-f-s);
 	}
 
+	#jt-root .tl__locations {
+		overflow-wrap: anywhere;
+	}
+
 	#jt-root .tl__note {
 		padding: var(--jt-s-2) var(--jt-s-3);
 		border-radius: var(--jt-r-sm);

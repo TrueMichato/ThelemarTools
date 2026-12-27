@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import {STANDALONE_ASSET_QUERY} from "../standalone-assets.js";
 import {PAGE_GENERATORS_LISTPAGE} from "./generate-pages-page-generator-config-list.js";
 import {PAGE_GENERATORS_REDIRECT} from "./generate-pages-page-generator-config-redirect.js";
 import {PAGE_GENERATORS_ADVENTURE_BOOK} from "./generate-pages-page-generator-config-advbook.js";
@@ -46,7 +47,7 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_getData () {
 		// An entry query does not propagate to imports. Map the same URLs for static and
 		// dynamic imports so each page has only one store, including on subpath hosts.
-		const assetQuery = "?tracker-4";
+		const assetQuery = STANDALONE_ASSET_QUERY;
 		const entry = this._page.replace(/\.html$/, ".js");
 		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
 		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
@@ -148,7 +149,7 @@ class _PageGeneratorJourneyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["journeytracker"];
 	_scriptsModules = ["journeytracker.js"];
-	_assetModules = getTrackerModules("journeytracker");
+	_assetModules = [...getTrackerModules("journeytracker"), "shared/check-explanation.js"];
 }
 
 class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
@@ -162,9 +163,17 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 	_scriptsModules = ["partytracker.js"];
 	_assetModules = [
 		...getTrackerModules("partytracker"),
+		"shared/check-explanation.js",
 		"charactersheet/charactersheet-class-utils.js",
 		"charactersheet/charactersheet-state.js",
 	];
+}
+
+class _PageGeneratorItemPack extends PageGeneratorGeneric {
+	_filename = "page/template-page-itempack.hbs";
+	_page = "itempack.html";
+	_pageTitle = "Item Pack Workspace";
+	_pageDescription = "Edit local item packs and review 5etools exports without installing homebrew.";
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {
@@ -518,6 +527,7 @@ export const PAGE_GENERATORS = 	[
 	new _PageGeneratorEncounterWorkspace(),
 	new _PageGeneratorJourneyTracker(),
 	new _PageGeneratorPartyTracker(),
+	new _PageGeneratorItemPack(),
 	new _PageGeneratorBlocklist(),
 	new _PageGeneratorChangelog(),
 	new _PageGeneratorConverter(),

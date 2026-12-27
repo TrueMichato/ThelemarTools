@@ -6,7 +6,7 @@ import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, 
 	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY, actionLabel, grantActionA, segName} from "./journeytracker-ui-core.js";
 import {appEl, renderHeader, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
 import {renderDawn, restCard} from "./journeytracker-ui-dawn.js";
-import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
+import {checkPop, renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
 import {renderRiskCol} from "./journeytracker-ui-risk.js";
 import {renderDayEnd} from "./journeytracker-ui-dayend.js";
 import {lookPop} from "./journeytracker-ui-look.js";
@@ -61,6 +61,17 @@ function tlJobs (d) {
 		h("ul", {}, rows.map(([name, jobs]) => h("li", {}, h("span", {class: "tl__sn"}, name), " ", jobsText(jobs)))));
 }
 
+function openTimelineDay (day, returnFk) {
+	openDrawer("timeline", returnFk);
+	ui.focusNext = `tl-day-${day}`;
+}
+
+function tlFlags (day) {
+	// A cached older engine still has the original location-only Timeline.
+	const locations = e.archivedEncounterLocations?.(day) ?? day.unresolved?.map(u => u.where);
+	return locations?.length ? h("p", {class: "tl__meta tl__locations"}, `⚡ Left flagged: ${locations.join("; ")}`) : null;
+}
+
 function timelineBody () {
 	const s = e.s;
 	const md = e.timelineMarkdown();
@@ -79,7 +90,7 @@ function timelineBody () {
 			h("ul", {class: "tl__log"}, (log.length ? log : [{t: "", text: "Nothing logged yet today."}]).map(l => h("li", {}, h("span", {class: "muted"}, l.t.replace(/^Day \d+ · /, "")), " ", plain(l.text))))),
 		s.timeline.length ? null : h("p", {class: "muted"}, "Finished days appear here, newest first."),
 		...[...s.timeline].reverse().map(d => h("section", {class: "tl__day inset"},
-			h("h3", {class: "tl__dh"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
+			h("h3", {class: "tl__dh", "data-fk": `tl-day-${d.day}`, tabindex: "-1"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
 			h("ul", {class: "tl__segs"},
 				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
 					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
@@ -88,7 +99,7 @@ function timelineBody () {
 			d.segments.some(sg => !sg.dropped && (!sg.history || sg.history.uncertain)) ? h("p", {class: "tl__meta"}, "Incomplete history · some original checks are unknown.") : null,
 			tlJobs(d),
 			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
-			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
+			tlFlags(d),
 			d.note ? h("blockquote", {class: "tl__note"}, d.note) : null)),
 	];
 }
@@ -270,7 +281,7 @@ function extraPop (P) {
 			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "xa-setup", onclick: () => openDrawer("setup", "extra-btn")}, "Every step? Set it in Setup"))];
 }
 
-const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop};
+const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop, why: checkPop};
 
 function renderPop () {
 	popLayer.replaceChildren();
@@ -331,6 +342,12 @@ function render () {
 	const narrow = narrowScreen.matches;
 	const dayEnd = !dawn && isCamp && editable("camp") && beatOf("camp") === "dayend";
 	const spot = dawn ? null : renderSpot();
+	// Focus moves into the explanation and back, so the focused-input restoration below cannot keep this draft.
+	if (spot && ui.spot === ui.lastSpotKey && (ui.pop?.type === "why" || popLayer.querySelector(".popover--why"))) {
+		const input = spot.querySelector("#spot-in");
+		const previous = app.querySelector("#spot-in");
+		if (input && previous) input.value = previous.value;
+	}
 	const compact = !!spot || dayEnd;
 	/* Camp is night: a distinct ground, with a firelight glow that follows the fire's state. */
 	const fs = e.fireState();
@@ -343,7 +360,7 @@ function render () {
 	const banner = choice?.pending && !choice.kept ? partyChange(choice) : null;
 	const content = choice?.paused ? [renderImportReport(), banner] : [
 		...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow)), renderRiskCol()) : h("div", {class: "layout"},
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow, openTimelineDay)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
 				banner,
 				renderImportReport(),
@@ -379,7 +396,9 @@ function render () {
 		const spotEl = target.closest(".spot");
 		const behavior = reduceMotion ? "auto" : "smooth";
 		// The site can scroll the viewport wrapper instead of window. Honor both sticky offsets via scroll-margin.
-		if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
+		if (target.matches(".tl__dh")) {
+			target.closest(".tl__day").scrollIntoView({block: "start"});
+		} else if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
 			app.querySelector("#jt-itinerary").scrollIntoView({block: "start"});
 		} else if (narrow && fk === "next-btn" && (bi0 !== bi || dawn !== wasDawn)) {
 			app.querySelector(".flow__context").scrollIntoView({block: "start"});

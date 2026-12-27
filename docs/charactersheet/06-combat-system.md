@@ -377,45 +377,12 @@ use the same key, so a summoner Jolt blocks a defender Jolt and vice versa until
 
 ### Rolling Attacks
 
-Attack rolls support advantage/disadvantage via modifier keys:
-
-```javascript
-_rollAttack(attackId, event) {
-    const attack = this._getAttackById(attackId);
-    if (!attack) return;
-    
-    const isAdvantage = event.shiftKey;
-    const isDisadvantage = event.ctrlKey || event.metaKey;
-    
-    // Roll the d20(s)
-    const roll1 = Renderer.dice.randomNumber(1, 20);
-    const roll2 = (isAdvantage || isDisadvantage) 
-        ? Renderer.dice.randomNumber(1, 20) 
-        : null;
-    
-    // Determine which to use
-    let finalRoll = roll1;
-    if (isAdvantage && roll2 !== null) {
-        finalRoll = Math.max(roll1, roll2);
-    } else if (isDisadvantage && roll2 !== null) {
-        finalRoll = Math.min(roll1, roll2);
-    }
-    
-    // Calculate total
-    const total = finalRoll + attack.attackBonus;
-    
-    // Check for critical hit/miss
-    const isCritical = this._isCriticalHit(finalRoll, attack);
-    const isCriticalMiss = finalRoll === 1;
-    
-    // Display result
-    this._displayAttackRoll(attack, {
-        roll1, roll2, finalRoll, total,
-        isAdvantage, isDisadvantage,
-        isCritical, isCriticalMiss,
-    });
-}
-```
+Shift adds advantage; Ctrl or Command adds disadvantage. A key does not
+override another source. The Sheet combines eligible effects, keys and the
+2014 attack tier (exhaustion 3+), applies removals, then rolls once. Any
+advantage and any disadvantage together mean one die. Attack rolls never
+receive the optional Thelemar natural-face adjustment. For the individual
+callers, rerolls and exceptions see the [player d20 audit](player-d20-audit.md).
 
 ### Critical Hit Detection
 
@@ -473,14 +440,13 @@ const riderRoll = this._parseDamage(rider.dice, isCrit && !criticalOnly);
 
 ### Rolling Initiative
 
-```javascript
-const mod = state.getInitiative();
-const mode = state.getInitiativeRollMode();
-const bonusDice = state.getRollBonusDiceFromStates("initiative");
-
-// The controller rolls the d20 using the resolved advantage/disadvantage mode,
-// adds the flat modifier once, then rolls and adds each bonus die.
-```
+Initiative is a Dexterity check. Overview and Combat use `getInitiativeModifiers`
+to offer conditional Dex check and initiative bonuses together, including
+flat-only choices. Cancelling rolls no dice and triggers no recovery.
+`getInitiativeRoll` adds the selected adjustment to `state.getInitiative()` once and
+keeps both sides of a cancellation until keys and removals have been applied.
+The standing `getInitiativeRollMode()` (also used by NPC export) is not the
+player roll. The 2014 check tier begins at exhaustion 1, not 3.
 
 ### Initiative Modifiers
 
@@ -502,8 +468,8 @@ Alert therefore names its existing bonus accurately: **PHB Alert adds +5**;
 resolved from the existing source-feature ID, including older parser-owned
 rows without `sourceType`. No effect is registered again or added twice,
 and these cached-channel contributions remain effective-only, not canonical.
-Disabled and conditional modifiers do not become unconditional named grants;
-the existing conditional opt-in mechanics are unchanged.
+Disabled ordinary modifiers do not contribute. Conditional grants are not
+standing bonuses; the result names the ones the player selected.
 
 Temporal Awareness adds the **current Intelligence modifier once**, including
 zero or negative modifiers. Rakish Audacity similarly adds the current Charisma
@@ -522,9 +488,11 @@ generated history is ambiguous. Such retained rows may still need manual review.
 `customModifiers.initiativeAdjustment` preserves the initiative-only raw scalar
 remainder across reconciliation and saved reloads. The existing
 `setCustomModifier("initiative", value)` API still sets the cached-channel total;
-its adjustment is that total minus the current enabled named contributions.
-Old saves retain their stored total's unassigned remainder without inventing a
-feature owner. A nonzero legacy remainder beside proven generated copies may
+its adjustment is that total minus the current standing named contributions.
+Old saves without an adjustment subtract the named amounts the old cache
+included, so a previously included conditional does not turn into a manual
+bonus. They retain the unassigned remainder without inventing a feature
+owner. A nonzero legacy remainder beside proven generated copies may
 represent a user adjustment or a stale ability cache; the migration warns rather
 than guessing which it was. Other custom-modifier channels are unchanged.
 
@@ -551,8 +519,9 @@ two values differ. Clicking the card still rolls initiative.
 
 Regression coverage uses real catalog acquisition, two save/load/reconcile
 cycles, score changes, exact removal, down-level and subclass Respec. Both actual
-roll handlers must contribute the effective breakdown total, applying exhaustion
-once. `initiative-feature-ownership.spec.ts` verifies the real PHB Chronurgy
+roll handlers must match the effective breakdown total, applying exhaustion
+once, before any selected adjustments or extra dice.
+`initiative-feature-ownership.spec.ts` verifies the real PHB Chronurgy
 Builder/LevelUp path, displayed value and tooltip, ability edits, actual roll
 control and two persisted browser reloads. The existing TGTT Chronurgy matrix's
 skipped, minimum-only Temporal Awareness probe does **not** certify this fix.
@@ -579,66 +548,17 @@ _data.deathSaves = {
 
 ### Rolling Death Saves
 
-```javascript
-_rollDeathSave(isSuccess) {
-    const current = this._state.getDeathSaves();
-    
-    if (isSuccess) {
-        const newSuccesses = current.successes + 1;
-        this._state.setDeathSaveSuccesses(newSuccesses);
-        
-        if (newSuccesses >= 3) {
-            // Stabilized!
-            JqueryUtil.doToast({
-                type: "success",
-                content: "Stabilized! You regain consciousness with 1 HP.",
-            });
-            this._state.setHp(1);
-            this._resetDeathSaves();
-        }
-    } else {
-        const newFailures = current.failures + 1;
-        this._state.setDeathSaveFailures(newFailures);
-        
-        if (newFailures >= 3) {
-            // Dead
-            JqueryUtil.doToast({
-                type: "danger",
-                content: "You have died.",
-            });
-        }
-    }
-    
-    this._renderDeathSaves();
-}
-```
+The Sheet button and mobile Quick Actions use `_onDeathSave` (only at 0 HP).
+Combat's `_rollDeathSave()` also uses `rollDeathSave` in `charactersheet-d20.js`.
+Explicit success/failure marks and Play pips are manual; they do not draw dice.
 
 ### Special Death Save Rules
 
-```javascript
-// Critical on death save roll
-_handleDeathSaveRoll() {
-    const roll = Renderer.dice.randomNumber(1, 20);
-    
-    if (roll === 20) {
-        // Natural 20: Regain 1 HP
-        this._state.setHp(1);
-        this._resetDeathSaves();
-        JqueryUtil.doToast({
-            type: "success",
-            content: "Natural 20! You regain 1 HP and regain consciousness!",
-        });
-    } else if (roll === 1) {
-        // Natural 1: Two failures
-        this._rollDeathSave(false);
-        this._rollDeathSave(false);
-    } else if (roll >= 10) {
-        this._rollDeathSave(true);
-    } else {
-        this._rollDeathSave(false);
-    }
-}
-```
+Use the **kept face** for the natural rules: a 1 marks two failures; a 20
+(18–20 with Defy Death) restores 1 HP and resets the marks. Otherwise grade
+the adjusted **total** at 10. Disciplined Survivor can add proficiency. Apply
+the save tier or the flat exhaustion penalty, never the generic Thelemar
+natural 1/20 adjustment. Three ordinary successes are not a natural 20.
 
 ---
 
@@ -800,6 +720,40 @@ or separate tool checks. See the [tier table](../partytracker/06-engine.md#exhau
 for the full rules and the [Sheet exhaustion contract](13-tgtt-thelemar-homebrew.md#exhaustion-contract-phase-1-doctrine)
 for flat penalties and DCs.
 
+### Explaining a skill check
+
+In **Overview → Skills**, open **Explain a skill check** and select a skill.
+This does not roll, spend a resource or change proficiency. **Base** lists the
+standing contributions. **Now** appears when there are adjustments, such as
+an item bonus or a flat exhaustion penalty. The dice instructions describe
+an ordinary click, before modifier keys or optional choices. Extra dice are
+listed separately, not added to the flat modifier in advance.
+
+Clicking the skill still rolls it. The result and **Roll History** keep the
+sources for that particular roll, including modifier keys, removals, and
+why advantage and disadvantage cancelled. “Selected” and “Not selected”
+describe the picker decision, not extra numbers to add to the result.
+Declined dice choices can explain the mode, but a flat bonus appears in the
+receipt only when applied. For example, a +5 Survival check with a 12 fails
+DC 18 at 17. Choosing a +2 Compass bonus makes it 19 for this check only.
+The log is in memory only. A missing or inconsistent breakdown is reported
+as unavailable rather than replacing the roll with a guessed value.
+
+### Reading a check, save or weapon result
+
+Standard ability checks, saving throws and weapon attacks (Overview and
+Combat) also keep their explanations in **Roll History**. **Base** shows
+the ability on a check, the ability and any proficiency on a save, or the
+standing weapon bonus on an attack. **Now** is the adjusted modifier, not
+another bonus. For example, with +6 to hit, choosing +2 makes **Now +8**.
+A roll of 12 totals **20**, before any extra dice. **To hit** does not
+explain or modify damage.
+
+The reasons beside the dice describe the original roll. If Extra Luck
+cancels disadvantage, **Initial roll** keeps both faces and the note says
+which die replaced the result. A separate reroll such as Indomitable has
+its own entry. Opening the log never rerolls or spends a use.
+
 ### Managing Conditions
 
 The Combat **Add** button delegates to Page `_onAddCondition()`, the same picker
@@ -945,10 +899,12 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 | Roll site | Line | Notes |
 |---|---|---|
 | `_rollAbilityCheck` | ~L8957 | Probes `check:<ability>` |
-| `_rollSavingThrow` | ~L9060 | Probes `save:<ability>`; preserves Evasion passive alert |
+| `_rollSavingThrow` | save handler | Adds only selected flats to the standing save, including on an Indomitable reroll; preserves Evasion passive alert |
+| `_rollInitiative` | Overview and Combat | Unions `check:dex` and `initiative` by source before bonus dice or recovery |
 | `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
-| `_rollAttack` | ~L9350 | `async`; only adds the picker's bonus delta to avoid double-counting registry mods already folded into `attack.attackBonus` |
+| `_rollSpellAttack`, `_rollSpellsTabAttack` | Quick-roll badges | Query `attack:spell`, not every melee and ranged effect |
+| `_rollAttack` | Page and Combat | Adds picked flats to `getAttackBonusBreakdown().total`, not the entire aggregate |
 | `pGetConcentrationCheck` | concentration helpers | Unions CON-save and concentration channels; returns selected canonical info or `null` on cancellation, without rolling or changing concentration |
 
 ### Picker UI — `_pPickConditionalModifiers({rollLabel, conditionalsAvailable})`
@@ -983,7 +939,9 @@ ordinary reactions and independent same-named features are unaffected.
 
 ### Result Note Format — `_formatAppliedConditionalsNote(applied)`
 
-Each opted-in conditional contributes one line to the roll result note, prefixed with ⚡:
+Skill, ability, save and weapon receipts label picker choices **Selected** and
+declined dice choices **Not selected**. For other rolls using `_formatAppliedConditionalsNote`,
+each opted-in conditional contributes one line prefixed with ⚡:
 
 ```
 ⚡ Advantage from Dauntless Heritage against being frightened

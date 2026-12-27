@@ -31,6 +31,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ### Editing
 
+- **Armor Class.** An imported AC is an editable copy, not a live link. For example, a calculated import made while *Shield* raises AC from 19 to 24 stays at 24 when the spell expires on the sheet. Edit AC in Vitals or re-import a fresh export. Editing Party's AC never changes the original sheet.
 - **Commits.** Each field commits on `change`, and on Enter (which then selects the text) through `store.updateCharacter` or the dedicated store methods.
 - **Invalid input.** Invalid input puts the stored value back.
 - **Store changes.** The drawer re-renders on store changes with `morphHtml`, so the focused field, its caret and the scroll position survive. The Adjustments `<details>` remembers whether it was open.

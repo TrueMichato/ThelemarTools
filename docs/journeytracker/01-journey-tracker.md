@@ -161,7 +161,7 @@ Corrections use the original skill and tier, not today's proficiency. If a corre
 
 `nextStep()` (UI) / `nextAction()` (engine) derive one "what should the DM do now" step from state; `doNext()` performs it. The Next button shows its label; an open Intense encounter also offers an `alt` step ("Leave it flagged · …" / "Step past · …").
 
-1. **Dawn** — plan the day: pace, weather (roll from the area table or pick), rest stops, supplies, party status (HP, exhaustion, conditions from the roster) and the route. Next → **Start the day**.
+1. **Dawn** — if you left encounters unfinished yesterday, **View yesterday** opens [Timeline](#timeline) at that day. Plan today's pace, weather (roll from the area table or pick), rest stops, supplies, party status (HP, exhaustion, conditions from the roster) and route. Next → **Start the day**.
 2. **Travel segments** (Morning → Midday → Afternoon by default). Each has beats:
    - **Plan** — put heroes on jobs: drag a token onto a station, or pick a token and then a job (or press its number <kbd>1</kbd>–<kbd>9</kbd>). Next on an empty plan only *selects* the first idle hero. **Now assigning** names the selected hero and action above the jobs. Placing one selects the next idle hero; tapping that automatic choice keeps it selected. **Cancel** or <kbd>Esc</kbd> clears the selection. On phones the list includes jobs already in play, so another hero can join without scrolling past the assigned jobs. The 💬 button adds banter.
    - For a repeat plan, **Copy jobs, not rolls** (<kbd>C</kbd>) copies the previous matching step's jobs and skills. **Roll all remaining** handles outstanding checks; each travel segment still has its own Risk roll.
@@ -242,6 +242,10 @@ A hero normally has `journeyActions` tokens per step (1 for a manual hero; the r
 - Tokens read "Hero 1 · 2nd action" to screen readers, and a small number marks which of a hero's tokens is which.
 
 ## Timeline
+
+At Dawn a reminder counts encounters **left unfinished yesterday**, listing the recorded segment or Camp and the watch if known. It describes the end of that day, not whether the encounter is still open now. **View yesterday** focuses the archived day's heading. Close the drawer or press <kbd>Esc</kbd> to return to the reminder. Reviewing it changes neither Risk nor Undo.
+
+Only this journey's archive for `day - 1` counts. If the day or its `unresolved` list is missing or empty, no reminder appears. An Intense roll alone is not evidence of unfinished business. Starting travel hides the reminder; earlier days remain available in Timeline.
 
 Each **Start Day** archives the day, date, note, segments, camp roll and entries, jobs, fire, end Risk, forage, supply use, encounters and unresolved flags. Completed segments keep their history, slot and Stealth inputs, roll and resolution flag alongside the existing pace, weather, range and total. `jobs` / `campJobs` remain `[{who, act, result}]` with hero **names**; `fire` is a past-tense line ("Bo built the fire — lit"). The Timeline drawer lists the days newest first, each with a folded **Who did what**. `timelineMarkdown()` includes end Risk, rations found and one `  - Bo: Navigate (Pass), Scout · Lyra: Forage` line under each step. Days recorded before jobs were kept simply have none.
 

@@ -120,7 +120,7 @@ describe("#7 _rollRecklessAttack — activates state then rolls with scoped adva
 		expect(ok).toBe(true);
 		expect(state.isStateTypeActive("recklessAttack")).toBe(true);
 		// Reckless only helps melee-STR: the ranged roll must be a NORMAL roll.
-		expect(rollModes).toEqual([undefined]);
+		expect(rollModes).toEqual(["normal"]);
 	});
 
 	it("applies melee-STR advantage to a FINESSE weapon when Strength is the better mod", () => {
@@ -140,7 +140,7 @@ describe("#7 _rollRecklessAttack — activates state then rolls with scoped adva
 
 		combat._rollRecklessAttack("dagger", null);
 
-		expect(rollModes).toEqual([undefined]); // normal roll (reckless doesn't apply)
+		expect(rollModes).toEqual(["normal"]); // normal roll (reckless doesn't apply)
 	});
 
 	it("real-state: reckless advantage still CANCELS with a disadvantage source (Prone) on the melee-STR roll", () => {
@@ -154,7 +154,7 @@ describe("#7 _rollRecklessAttack — activates state then rolls with scoped adva
 		combat._rollRecklessAttack("sword", null);
 
 		expect(state.isStateTypeActive("recklessAttack")).toBe(true);
-		expect(rollModes).toEqual([undefined]); // adv + disadv → normal
+		expect(rollModes).toEqual(["normal"]); // adv + disadv → normal
 	});
 
 	it("bails without touching state for an unknown attackId (never flips reckless on with no roll)", async () => {
@@ -245,7 +245,7 @@ describe("#7 _rollAttack — reckless advantage still cancels with disadvantage"
 	it("advantage AND disadvantage → they cancel to a normal roll (no forced advantage)", async () => {
 		const {combat, rollModes} = mkModeCombat({advantage: true, disadvantage: true});
 		await expect(combat._rollAttack("sword", null)).resolves.toBe(true);
-		expect(rollModes).toEqual([undefined]); // normal — neither adv nor disadv
+		expect(rollModes).toEqual(["normal"]); // normal — neither adv nor disadv
 	});
 
 	it("offers named active-state targets and applies advantage only when selected", async () => {
@@ -374,7 +374,7 @@ describe("#7 _rollSpellAttack — reckless advantage does NOT leak onto spell at
 
 		combat._rollSpellAttack(null);
 
-		expect(rollModes).toEqual([undefined]); // normal — reckless does not apply to spell attacks
+		expect(rollModes).toEqual(["normal"]); // normal — reckless does not apply to spell attacks
 	});
 
 	it("genuinely generic attack advantage (Steady Aim) STILL reaches spell attacks", () => {

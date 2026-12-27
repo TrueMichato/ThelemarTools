@@ -6,10 +6,8 @@
  * advantage/disadvantage, silently dropping everything the pipeline knew. The numeric path already
  * worked (it folds into `customModifiers.initiative` → `getInitiative()`); only adv/dis was lost.
  *
- * The fix adds `state.getInitiativeRollMode()` (delegating to `getAdvantageState("initiative")`),
- * which both `_rollInitiative` handlers now feed into `_rollD20`. These tests pin that seam — the
- * exact value the roll handlers consume — plus the aggregate the modifiers window shows, so they
- * can't drift apart again.
+ * Check the public standing mode and the raw modifier inputs used at roll time.
+ * CharacterSheetExhaustionRolls covers both real handlers with gestures and conditionals.
  */
 
 import "./setup.js";
@@ -103,7 +101,7 @@ describe("Bug #4 — the initiative ROLL HANDLER consumes the mode", () => {
 	// advantage/disadvantage. This guards that regression directly: we invoke the handler with a
 	// stubbed `this` and assert the exact adv/dis flags it forwards to rollD20. (Both _rollInitiative
 	// handlers — charactersheet.js and charactersheet-combat.js — share this contract; we exercise
-	// the synchronous combat one as the representative.)
+	// the Combat handler without a picker as the representative.)
 	function runHandler ({advantage, disadvantage}) {
 		let received = null;
 		let shown = null;
@@ -113,7 +111,9 @@ describe("Bug #4 — the initiative ROLL HANDLER consumes the mode", () => {
 			const fakeThis = {
 				_state: {
 					getInitiative: () => 2,
-					getInitiativeRollMode: () => ({advantage, disadvantage}),
+					aggregateModifiers: () => ({advantage, disadvantage, conditionalsAvailable: [], bonus: 0}),
+					hasAdvantageFromStates: () => false,
+					hasDisadvantageFromStates: () => false,
 					getRollBonusDiceFromStates: () => [],
 					_getExhaustionD20Penalty: () => 0,
 				},
@@ -164,7 +164,9 @@ describe("Bug #4 — the initiative ROLL HANDLER consumes the mode", () => {
 			const fakeThis = {
 				_state: {
 					getInitiative: () => 2,
-					getInitiativeRollMode: () => ({advantage: false, disadvantage: false}),
+					aggregateModifiers: () => ({conditionalsAvailable: [], bonus: 0}),
+					hasAdvantageFromStates: () => false,
+					hasDisadvantageFromStates: () => false,
 					getRollBonusDiceFromStates: () => [],
 					_getExhaustionD20Penalty: () => 4,
 				},

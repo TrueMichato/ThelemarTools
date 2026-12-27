@@ -442,6 +442,21 @@ export function resultPill (key, {label = null, short = false} = {}) {
 	const who = `${m.p.short}'s ${m.act}`;
 	if (m.impossible) return h("span", {class: "rpill rpill--off"}, "⊘ not possible");
 	const ed = editable(m.i) && (m.type === "guard" || !e.seg(m.i).history?.uncertain);
+	if (!ed && m.breakdown && (m.done || m.d20 != null)) {
+		const anchor = `rp-${key}`;
+		return h("button", {class: `rpill tone-${m.outcome?.tone || "neutral"}`,
+			"data-fk": anchor,
+			"aria-label": `${who}: ${m.total ?? "total unknown"}. Why?`,
+			"aria-haspopup": "dialog",
+			"aria-expanded": ap(ui.pop?.anchor === anchor),
+			onclick: ev => {
+				ev.stopPropagation();
+				if (ui.pop?.anchor === anchor) closePop();
+				else openPop("why", anchor, {key});
+			}},
+		h("span", {class: "rpill__total num"}, m.total ?? `d20 ${m.d20}`),
+		h("span", {class: "rpill__lbl"}, `${label || m.outcome?.word || "Recorded"} · Why?`));
+	}
 	if (m.done) {
 		const o = m.outcome;
 		return h("button", {class: `rpill tone-${o ? o.tone : "neutral"}${cur ? " is-current" : ""}${isNew ? " is-new" : ""}`,
@@ -650,11 +665,11 @@ function assistPanel (i, id, a, ed, compact) {
 function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 	const p = heroAt(i, pid) || pl(pid); const def = e.actDef(i, id); const ed = editable(i) && !e.seg(i).risk;
 	const needs = e.needsRoll(i, sl);
-	const b = needs ? e.bonus(i, pid, k) : null;
+	const rolled = sl.total != null;
+	const b = !needs ? null : rolled ? sl.appliedBonus : e.bonus(i, pid, k);
 	const skills = R.getActivitySkills(def);
 	const key = `slot:${i}:${pid}:${k}`;
 	const showMeta = !compact && ed;
-	const rolled = needs && !!callModel(key)?.done;
 	const assist = !block && e.assistMode(i, id) && e.participants(i, id).length > 1;
 	const hr = assist ? e.helperResult(i, pid, k) : null;
 	const role = !assist ? null : hr
@@ -668,7 +683,7 @@ function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 		showMeta ? h("div", {class: "place__meta"},
 			needs && skills.length > 1 && !rolled ? h("select", {class: "select select--sm", name: `skill-${pid}-${k}`, "aria-label": `${p.short}'s skill for ${def.label}`, "data-fk": `skill-${pid}-${k}`, onchange: (ev) => e.setSkill(i, pid, k, ev.target.value)},
 				skills.map(sk => h("option", {value: sk, selected: sk === b.skill}, `${SKILL_LABEL[sk]} ${bonusStr(R.computeActivityBonus(p, def, {skillChoice: sk}).total)}`)))
-				: needs ? h("span", {class: "place__bonus"}, h("span", {class: "place__skill"}, SKILL_LABEL[b.skill]), h("strong", {class: "num"}, bonusStr(b.total))) : null,
+				: b && Number.isFinite(b.total) ? h("span", {class: "place__bonus"}, h("span", {class: "place__skill"}, SKILL_LABEL[b.skill]), h("strong", {class: "num"}, bonusStr(b.total))) : null,
 			def.isTracking && !hr ? h("select", {class: "select select--sm", name: `ter-${pid}-${k}`, "aria-label": `Terrain for ${p.short}'s tracking`, "data-fk": `ter-${pid}-${k}`, onchange: (ev) => e.setTerrain(i, pid, k, ev.target.value)},
 				R.TRACKING_TERRAINS.map(t => h("option", {value: t.key, selected: t.key === sl.terrain}, `${t.label} · DC ${e.trackingDc(i, t)}`))) : null,
 			id === "custom" ? h("input", {class: "input input--sm",
@@ -679,7 +694,7 @@ function placeRow (i, id, {pid, slotIdx: k, slot: sl}, block, compact) {
 				value: sl.customName || "",
 				onchange: (ev) => e.setCustomName(i, pid, k, ev.target.value),
 				onkeydown: (ev) => { if (ev.key === "Enter") ev.target.blur(); }}) : null,
-			b?.hasToolProf ? h("span", {class: "place__tool", title: "Tool proficiency applies"}, "🛠 Tool") : null) : null,
+			b?.toolBonus ? h("span", {class: "place__tool", title: "Tool proficiency applies"}, "🛠 Tool") : null) : null,
 		h("div", {class: "place__res"},
 			!ed && def.isTracking && e.dc(i, id, sl).dc != null ? h("span", {class: "muted"}, `DC ${hr?.dc ?? e.dc(i, id, sl).dc}`) : null,
 			block ? h("span", {class: "place__warn"}, "⊘ move them") : needs ? resultPill(key, {short: showMeta}) : h("span", {class: "place__noroll"}, "No roll")),

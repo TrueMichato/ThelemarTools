@@ -6,6 +6,8 @@ import "../../../js/charactersheet/charactersheet-spells.js";
 import {CharacterSheetPlayMode} from "../../../js/charactersheet/charactersheet-playmode.js";
 import {CharacterSheetSpellMaterials as Materials} from "../../../js/charactersheet/charactersheet-spell-materials.js";
 import {CharacterSheetItemUtils} from "../../../js/charactersheet/charactersheet-item-utils.js";
+import {pDeriveSheetValues} from "../../../js/partytracker/partytracker-cs-derive.js";
+import {PartyTrackerImporter} from "../../../js/dmscreen/partytracker/dmscreen-partytracker-import.js";
 
 const State = globalThis.CharacterSheetState;
 const Spells = globalThis.CharacterSheetSpells;
@@ -30,6 +32,55 @@ function playCaster (name = "Shield", classData = {name: "Wizard", source: "XPHB
 afterEach(() => jest.restoreAllMocks());
 
 describe("successful spell cast refresh", () => {
+	it("keeps the equipped shield and the spell distinct through a real cast, expiry and detached imports", async () => {
+		const {state, cast} = playCaster();
+		state.setAbilityBase("dex", 18);
+		state.addArmorProficiency("medium");
+		state.addArmorProficiency("shield");
+		state.addItem({name: "Half Plate", type: "MA", armor: true, armorType: "medium", source: "PHB", ac: 15}, 1, true);
+		state.addItem({name: "Shield", type: "S", source: "PHB", shield: true, ac: 2}, 1, true);
+		state.startCombat();
+		const read = () => {
+			const raw = structuredClone(state._data);
+			const breakdown = state.getAcBreakdown();
+			expect(state.getAcBreakdown()).toEqual(breakdown);
+			expect(breakdown.total).toBe(state.getAc());
+			expect(state._data).toEqual(raw);
+			return breakdown;
+		};
+		const snapshot = async () => {
+			const file = state.toJson();
+			const original = structuredClone(file);
+			const derived = await pDeriveSheetValues(file, {pLoadState: async () => State});
+			expect(derived).not.toBeNull();
+			const copy = PartyTrackerImporter.mapCharacterSheetData(file, {derived});
+			expect(file).toEqual(original);
+			return copy;
+		};
+		const standing = read();
+		expect(standing.total).toBe(19);
+		expect(standing.components).toMatchObject([
+			{type: "armor", name: "Half Plate", value: 15},
+			{type: "dex", name: "DEX modifier (max 2)", value: 2},
+			{type: "shield", name: "Shield", value: 2},
+		]);
+		const before = await snapshot();
+		await cast({level: 1, current: 4, max: 4, isPact: false});
+		const current = read();
+		expect(current.total).toBe(24);
+		expect(current.components.at(-1)).toMatchObject({
+			type: "state",
+			value: 5,
+			sources: [{name: "Shield", isSpell: true, value: 5, roundsRemaining: 1}],
+		});
+		const during = await snapshot();
+		expect(state.advanceRound()).toContain("Shield");
+		expect(read()).toEqual(standing);
+		const after = await snapshot();
+		expect([before.ac, during.ac, after.ac]).toEqual([19, 24, 19]);
+		expect(current.components.at(-1).sources[0].roundsRemaining).toBe(1);
+	});
+
 	it("updates the visible projection on normal Shield Cast, without requiring a feature trigger", async () => {
 		const state = new State();
 		state.setId("caster");

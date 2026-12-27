@@ -50,6 +50,8 @@ class CharacterSheetMobile {
 		this._tabObserver = null;
 		this._elStatusStrip = null;
 		this._statusObserver = null;
+		this._chromeResizeObserver = null;
+		this._boundPositionChrome = this._positionBottomChrome.bind(this);
 		this._statusModels = null;
 		this._statusSyncQueued = false;
 		this._boundSyncStatus = null;
@@ -1527,6 +1529,27 @@ class CharacterSheetMobile {
 		this._elStatusStrip = this._createStatusStrip();
 		document.body.appendChild(this._elStatusStrip);
 
+		window.visualViewport?.addEventListener("resize", this._boundPositionChrome);
+		window.visualViewport?.addEventListener("scroll", this._boundPositionChrome);
+		this._positionBottomChrome();
+
+		// Text scaling can grow either bar independently. Border boxes already
+		// include the tab bar's safe-area padding.
+		if (window.ResizeObserver) {
+			const tabs = document.getElementById("charsheet-tabs");
+			this._chromeResizeObserver = new ResizeObserver(entries => {
+				this._positionBottomChrome();
+				for (const entry of entries) {
+					const key = entry.target === tabs ? "--cs-tabbar-height" : "--cs-status-height";
+					const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+					if (height) document.body.style.setProperty(key, `${height}px`);
+					else document.body.style.removeProperty(key);
+				}
+			});
+			if (tabs) this._chromeResizeObserver.observe(tabs, {box: "border-box"});
+			this._chromeResizeObserver.observe(this._elStatusStrip, {box: "border-box"});
+		}
+
 		// One debounced observer over the sheet rather than one per source: the
 		// numbers this mirrors are re-rendered wholesale by their owning modules,
 		// so watching individual nodes would miss the replacements. The strip
@@ -1550,6 +1573,17 @@ class CharacterSheetMobile {
 		document.addEventListener("change", this._boundSyncStatus);
 
 		this._syncStatusStrip();
+	}
+
+	_positionBottomChrome () {
+		// Large text can make Chromium's fixed-position viewport much wider
+		// and taller than the phone. Follow the visible edges, including pans.
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		const style = document.body.style;
+		style.setProperty("--cs-mobile-left", `${viewport.offsetLeft}px`);
+		style.setProperty("--cs-mobile-right", `${viewport.offsetLeft + viewport.width}px`);
+		style.setProperty("--cs-mobile-bottom", `${viewport.offsetTop + viewport.height}px`);
 	}
 
 	_createStatusStrip () {
@@ -1656,6 +1690,15 @@ class CharacterSheetMobile {
 	}
 
 	_teardownStatusStrip () {
+		window.visualViewport?.removeEventListener("resize", this._boundPositionChrome);
+		window.visualViewport?.removeEventListener("scroll", this._boundPositionChrome);
+		document.body.style.removeProperty("--cs-mobile-left");
+		document.body.style.removeProperty("--cs-mobile-right");
+		document.body.style.removeProperty("--cs-mobile-bottom");
+		this._chromeResizeObserver?.disconnect();
+		this._chromeResizeObserver = null;
+		document.body.style.removeProperty("--cs-tabbar-height");
+		document.body.style.removeProperty("--cs-status-height");
 		this._statusObserver?.disconnect();
 		this._statusObserver = null;
 		if (this._boundSyncStatus) {

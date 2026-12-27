@@ -1,18 +1,20 @@
 // Journey Tracker page — the spotlight (one roll at a time) and the night-event card.
 import {R, OUTCOME, RANGE, signed} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
-import {e, ui, reduceMotion, FLASH_MS, schedule, ap, bonusStr, dcls, segName, boardIdx, editable, callModel, walkKind, liveCalls, pendingOf,
+import {e, ui, reduceMotion, FLASH_MS, schedule, ap, bonusStr, dcls, segName, boardIdx, editable, callModel, explainCall, openPop, closePop, walkKind, liveCalls, pendingOf,
 	openSpot, closeSpot, holdFlash, commitCall, autoCall, changeCall, peekNext, advanceSpot, stepSpot, rollAllHere, setShift, rerollShift, outcomeRows, pl} from "./journeytracker-ui-core.js";
 import {rtone, outcomePop} from "./journeytracker-ui-board.js";
 
 /* ================================ SPOTLIGHT ================================ */
+const chanceText = p => `${Math.round(p * 10000) / 100}%`;
+
 function needText (m) {
 	if (m.tracking) return {v: "Terrain", n: "The trail's terrain sets the DC — the result tells you how far they follow it."};
 	const need = Math.max(m.assist?.role === "helper" ? 2 : 1, Math.ceil(m.dc - m.bonus));
 	const roll = m.adv.mode === "adv" ? "the higher d20" : m.adv.mode === "dis" ? "the lower d20" : "the d20";
 	if (need <= 1) return {v: "100%", n: `Even a natural 1 reaches DC ${m.dc}.`};
 	if (need > 20) return {v: "0%", n: `Even a natural 20 falls short of DC ${m.dc}.`};
-	const chance = m.chance == null ? "" : `${Math.round(m.chance * 10000) / 100}% · `;
+	const chance = m.chance == null ? "" : `${chanceText(m.chance)} · `;
 	return {v: `${need}+`, n: `${chance}${need} or more on ${roll}`};
 }
 function advFact (adv) {
@@ -22,10 +24,74 @@ function advFact (adv) {
 	return {v: "Normal", n: "One d20"};
 }
 function howText (m) {
-	if (m.mode !== "auto") return `typed${m.nat ? ` · natural ${m.nat}` : ""}`;
+	if (m.mode === "typed" && m.d20 == null) return `typed${m.nat ? ` · natural ${m.nat}` : ""}`;
+	if (!Number.isFinite(m.d20)) return "Die not recorded";
 	const bonus = m.total - m.d20;
 	return `🎲 d20${m.dice?.length > 1 ? ` (${m.dice.join(", ")})` : ""} → ${m.d20} ${bonus < 0 ? "−" : "+"} ${Math.abs(bonus)}`;
 }
+
+export function checkPop ({key}) {
+	const m = callModel(key);
+	if (!m?.breakdown) return null;
+	const why = explainCall(m);
+	const helper = m.assist?.role === "helper";
+	const dc = m.dc == null ? "DC unknown" : `${m.historical ? "Recorded" : "Current"} ${helper ? "helper " : ""}DC ${m.dc}`;
+	const odds = why.p == null ? "" : ` · ${chanceText(why.p)} ${helper ? "to help" : m.assist?.helpers.length ? "before help" : "to pass"}`;
+	const note = text => h("p", {class: "pop__note"}, text);
+	const rows = [
+		h("div", {class: "pop__row"},
+			h("h3", {class: "pop__h", id: "pop-h"}, `${m.p.short} · ${m.act}`),
+			h("button", {class: "btn btn--sm", "data-fk": "pop-done", onclick: closePop}, "Close")),
+		h("strong", {class: "num"}, `${dc}${odds}`),
+		m.dc != null && m.dcNotes.length ? note(m.dcNotes.join(" · ")) : null,
+	];
+	if (why.kind === "typed") {
+		rows.push(note(`Typed total ${why.total}. Used as entered, with no modifiers added.${m.nat ? ` Natural ${m.nat}.` : ""}`));
+	} else if (why.kind === "unknown") {
+		rows.push(note(`${why.total != null ? `Recorded total ${why.total}. ` : ""}${why.reason}`));
+		if (why.recorded && m.d20 != null) rows.push(note(`Recorded d20: ${m.d20}.`));
+		if (!why.recorded && m.manualOnly) rows.push(note("Enter the final total at the table."));
+	} else {
+		const origin = why.provenance === "estimated" ? "Estimated import" : why.provenance === "calculated" ? "Imported sheet snapshot"
+			: why.provenance === "manual" ? "Manual party" : why.recorded ? "Source not recorded" : "Import status unknown";
+		const rule = why.exhaustionRules === "standard" ? "2014" : why.exhaustionRules === "thelemar" ? "Thelemar" : why.exhaustionRules;
+		const reminder = !why.recorded && checkNote(m);
+		rows.push(
+			note(`${why.recorded ? "Recorded roll" : "Next roll"} · ${origin}`),
+			!why.recorded && m.p.overrides?.skillBonuses?.[why.skill] == null ? note("No supplied skill total. Journey uses its own calculation.") : null,
+			h("div", {class: "num"}, [...why.sources, ...why.adjustments].map(row => `${row.name} ${bonusStr(row.value)}`).join(" · ")),
+			m.breakdown.hasToolProf && m.breakdown.toolBonus === 0 ? note("Skill proficiency already counts. Tools add nothing.") : null,
+			h("strong", {class: "num"}, `${why.recorded ? "Applied" : "Current"} modifier ${bonusStr(why.effective)}`),
+			note(why.cancelled ? advFact(m.adv).n : why.mode === "normal" ? "Normal · one d20" : `${why.mode === "advantage" ? "Advantage" : "Disadvantage"}: ${advFact(m.adv).n}`),
+			why.recorded ? h("strong", {class: "num"}, m.d20 == null ? `Recorded total ${why.total}. Die unknown.` : `${howText(m)} = ${why.total}`) : null,
+			rule && !m.breakdown.penalty ? note(`Exhaustion rules: ${rule}`) : null,
+			reminder ? note(reminder) : null,
+		);
+	}
+	if (m.assist?.helpers.length && m.historical) {
+		const checks = e.seg(m.i).history.checks;
+		const primary = checks[m.assist.leadPid]?.[m.assist.leadK];
+		const contribution = checks[m.pid]?.[m.k]?.helper;
+		if (helper && contribution && Number.isFinite(contribution.mod)) {
+			rows.push(note(`${R.ASSIST_TIER_LABEL[contribution.tier] ?? "Tier unknown"} · ${signed(contribution.mod)} on ${m.assist.lead}'s total.`));
+		} else if (e.isHelper(m.i, m.pid, m.k)) rows.push(note("Helper contribution unknown."));
+		const applied = primary?.assisted;
+		rows.push(note(Number.isFinite(applied?.total) && Number.isFinite(applied.mod)
+			? `Recorded job total: ${applied.total}, including ${signed(applied.mod)} from helpers.`
+			: "Assisted total not recorded."));
+		return rows;
+	}
+	if (helper) {
+		const contribution = m.assist.helpers.find(x => x.pid === m.pid && x.k === m.k);
+		const tier = R.ASSIST_TIER_LABEL[m.assist.tier];
+		if (!tier || !contribution) rows.push(note("Helper contribution unknown."));
+		else if (contribution.kind === "pending") rows.push(note(`${tier}: meet the DC for +${R.ASSIST_BONUS[m.assist.tier]}. A natural 1 gives ${signed(-R.ASSIST_PENALTY[m.assist.tier])} instead.`));
+		else rows.push(note(`${tier} · ${signed(contribution.mod)} on ${m.assist.lead}'s total.`));
+	}
+	if (m.assist?.helpers.length) rows.push(note(`One result for the job: ${m.assist.breakdown}`));
+	return rows;
+}
+
 function bonusText (m) {
 	const bo = m.breakdown;
 	const base = bo?.penalty || bo?.toolBonus || bo?.weatherBonus ? ` ${bonusStr(bo.skillBonus)}` : "";
@@ -109,6 +175,15 @@ export function renderSpot () {
 		h("div", {class: "spot__whotxt"},
 			h("h2", {class: "spot__name display", id: "spot-h"}, m.p.short),
 			h("p", {class: "spot__what"}, h("span", {"aria-hidden": "true"}, m.icon), h("strong", {}, m.act),
+				m.breakdown ? h("button", {class: "btn btn--sm btn--ghost",
+					"data-fk": "spot-why",
+					"aria-haspopup": "dialog",
+					"aria-expanded": ap(ui.pop?.type === "why"),
+					onclick: () => {
+						if (ui.pop?.type === "why") { closePop(); return; }
+						if (flashing) holdFlash();
+						openPop("why", "spot-why", {key});
+					}}, "Why?") : null,
 				outcomePop(outcomeRows(m.i, kind === "stealth" ? "stealth" : m.actId === "campfire" ? "fire" : m.actId), {title: m.act, fk: "oc-spot", label: "what each result does"})),
 			m.skill || m.multi ? h("p", {class: "spot__sub"}, [m.skill, m.multi].filter(Boolean).join(" · ")) : null,
 			m.group ? h("p", {class: "spot__group"}, `Group check with ${m.group.join(" & ")} — one result for the group`) : null,

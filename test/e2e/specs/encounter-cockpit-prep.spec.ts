@@ -1,5 +1,7 @@
 import {expect, test, type Page} from "@playwright/test";
-import {publishEncounterRoster} from "../utils/encounterWorkspaceUi";
+import {changePartyCopyHp, changeRosterDuringReviewSave, publishEncounterRoster, reviewOverflow, savedPartyCopies, setEncounterRoster} from "../utils/encounterWorkspaceUi";
+import {damage, heroRow, openJourney, readLocal} from "../utils/partyJourney";
+import {getChars, openTracker, ROSTER_KEY} from "../utils/partyTracker";
 
 /*
  * Prep mode (Q), Add (Shift+A) and the battlefield strip of the Lantern Cockpit (encounterworkspace.html?ew=2),
@@ -295,7 +297,7 @@ test.describe("Encounter cockpit prep mode (?ew=2)", () => {
 		expect(errors).toEqual([]);
 	});
 
-	test("Shift+A → Party adds the whole Party Tracker roster, then refreshes HP and AC from it", async ({page}) => {
+	test("Shift+A → Party adds the whole Party Tracker roster, then refreshes HP and AC from it", async ({page, browserName}) => {
 		const errors = trackConsoleErrors(page);
 		await seed(page);
 		await publishEncounterRoster(page, []);
@@ -351,7 +353,28 @@ test.describe("Encounter cockpit prep mode (?ew=2)", () => {
 		await fk(page, "add-pt-refresh").focus();
 		await expect(fk(page, "add-pt-refresh")).toBeInViewport({ratio: 1});
 		await page.keyboard.press("Enter");
+		const confirm = dialog.getByRole("button", {name: "Confirm all changes"});
+		await expect(confirm).toBeVisible();
+		const diff = dialog.getByRole("table", {name: /Bram/});
+		await expect(diff.getByRole("columnheader")).toHaveText(["Stat", "In fight", "Party now"]);
+		await expect(diff.getByRole("rowheader")).toHaveText(["Current HP", "Max HP", "Temp HP", "AC"]);
+		await expect(diff.getByRole("cell")).toHaveText(["20", "7", "38", "40", "0", "4", "18", "20"]);
+		await expect(dialog.getByRole("table")).toHaveCount(1);
+		await expect(bramRow.locator(".ewc-row__hp")).toHaveAttribute("aria-label", /^20 of 38 hit points/);
+		expect(await reviewOverflow(page, {night: false, largeText: false})).toBeLessThanOrEqual(1);
+		await page.keyboard.press("Escape");
+		await expect(fk(page, "add-pt-refresh")).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(dialog.getByRole("heading", {name: "Review HP & AC"})).toBeFocused();
+		// macOS WebKit skips buttons on plain Tab unless full keyboard access is enabled.
+		const tab = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+		await page.keyboard.press(tab);
+		await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
+		await page.keyboard.press(tab);
+		await expect(confirm).toBeFocused();
+		await page.keyboard.press("Enter");
 		await expect(dialog).toBeHidden();
+		await expect(page.getByRole("button", {name: "Encounter settings"})).toBeFocused();
 		await expect(page.locator(".ewc-toast").last()).toContainText("Refreshed HP and AC for Bram");
 		await expect(bramRow.locator(".ewc-row__hp")).toHaveAttribute("aria-label", /7 of 40 hit points.*4 temporary/);
 		await expect(bramRow.locator(".ewc-row__ac")).toContainText("20");
@@ -370,5 +393,146 @@ test.describe("Encounter cockpit prep mode (?ew=2)", () => {
 		await expect(dialog).toBeHidden();
 		await expect(page.locator(".ewc-row")).toHaveCount(6);
 		expect(errors).toEqual([]);
+	});
+});
+
+test.describe("Encounter party review", () => {
+	const kira = {id: "k", name: "Kira", characterSheetId: "sheet-k", hp: {current: 30, max: 44, temp: 0}, ac: 17};
+	const bo = {id: "b", name: "Bo", hp: {current: 20, max: 25, temp: 4}, ac: 13};
+
+	test.beforeEach(async ({context, page}) => {
+		await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+		await page.goto("/encounterworkspace.html");
+		await page.locator("#ew-cockpit[aria-busy='false']").waitFor();
+	});
+
+	test("stale party, late arrival, replacement and combat edits invalidate the whole review", async ({page}) => {
+		const errors = trackConsoleErrors(page);
+		await publishEncounterRoster(page, [kira, bo]);
+		await page.keyboard.press("Shift+A");
+		await fk(page, "add-tab-party").click();
+		await fk(page, "add-pt-go").click();
+		await expect(page.locator(".ewc-row")).toHaveCount(2);
+		const initial = await savedPartyCopies(page);
+		await page.keyboard.press("Shift+A");
+		const refresh = fk(page, "add-pt-refresh");
+		const dialog = page.getByRole("dialog");
+		const confirm = dialog.getByRole("button", {name: "Confirm all changes"});
+		const latest = dialog.getByRole("button", {name: "Review latest changes"});
+		await expect(refresh).toBeDisabled();
+		await expect(dialog).toContainText("HP and AC match for linked members");
+
+		const changed = {...kira, hp: {current: 23, max: 44, temp: 0}};
+		await setEncounterRoster(page, [changed, {...changed, id: "duplicate", ac: 12}, {id: "b", name: "Bo"}]);
+		await expect(dialog).toContainText("duplicate ID");
+		await expect(dialog).toContainText("Missing from Party Tracker: Current HP, Max HP, Temp HP, AC");
+		await expect(dialog).not.toContainText("HP and AC match");
+		await expect(refresh).toBeDisabled();
+		await setEncounterRoster(page, [changed, bo]);
+		await refresh.click();
+		await expect(confirm).toBeVisible();
+		const late = {id: "late", name: "Late arrival"};
+		await setEncounterRoster(page, [changed, bo, late]);
+		await expect(latest).toBeVisible();
+		await expect(confirm).toHaveCount(0);
+		await latest.click();
+		await expect(dialog.getByRole("cell")).toHaveText(["30", "23"]);
+
+		const injured = {...changed, hp: {...changed.hp, current: 21}};
+		await changeRosterDuringReviewSave(page, [injured, bo, late]);
+		await confirm.click();
+		await expect(latest).toBeVisible();
+		await expect(dialog.getByRole("cell")).toHaveText(["30", "21"]);
+		expect(await savedPartyCopies(page)).toEqual(initial);
+		await latest.click();
+
+		// No notification or timestamp change. Same name and numbers, different stable identity.
+		await setEncounterRoster(page, [{...injured, characterSheetId: "replacement"}, bo, late], {notify: false});
+		await confirm.click();
+		await expect(dialog.getByRole("alert")).toContainText("Nothing was applied");
+		await expect(dialog).toContainText("Not linked to this party: Kira");
+		await expect(confirm).toHaveCount(0);
+		expect(await savedPartyCopies(page)).toEqual(initial);
+		await publishEncounterRoster(page, []);
+		await expect(dialog).toContainText("No shared party");
+		await dialog.getByRole("button", {name: "Cancel"}).click();
+		await expect(fk(page, "add-tab-party")).toBeFocused();
+
+		await setEncounterRoster(page, [changed, {...bo, hp: {max: 12}, ac: 15}, late]);
+		await expect(fk(page, "add-pt-go")).toHaveText("Add 1 missing member");
+		await refresh.click();
+		await expect(dialog.getByRole("table", {name: "Bo"}).getByRole("cell")).toHaveText(["20", "Not set · Use 12 (max HP)", "25", "12", "13", "15"]);
+		await changePartyCopyHp(page, 28);
+		await expect(latest).toBeVisible();
+		await latest.click();
+		await expect(dialog.getByRole("table", {name: "Kira"}).getByRole("cell")).toHaveText(["28", "23"]);
+		expect(await reviewOverflow(page, {night: false, largeText: false})).toBeLessThanOrEqual(1);
+		await confirm.dblclick();
+		await expect(dialog).toBeHidden();
+		expect(await savedPartyCopies(page)).toEqual([
+			{characterId: "sheet-k", hp: changed.hp, ac: 17},
+			{characterId: "pt:b", hp: {current: 12, max: 12, temp: 4}, ac: 15},
+		]);
+		await page.keyboard.press("ControlOrMeta+z");
+		await expect.poll(() => savedPartyCopies(page)).toEqual([{...initial[0], hp: {...kira.hp, current: 28}}, initial[1]]);
+
+		await page.keyboard.press("Shift+A");
+		await refresh.click();
+		await changePartyCopyHp(page, 26, {external: true});
+		await confirm.click();
+		await expect(page.locator(".ewc-toast").last()).toContainText("Reload the workspace");
+		expect(await savedPartyCopies(page)).toMatchObject([{hp: {current: 26}}, {hp: bo.hp}]);
+		expect(errors).toEqual([]);
+	});
+
+	test.describe("Touch", () => {
+		test.use({hasTouch: true, viewport: {width: 320, height: 720}});
+
+		test("Kira changes in Party and Journey; Cancel, Confirm and Undo affect only the fight", async ({page, context}) => {
+			const pt = await context.newPage();
+			const jt = await context.newPage();
+			const errors = [page, pt, jt].map(trackConsoleErrors);
+			const [id] = await openTracker(pt, {chars: [kira]});
+			await openJourney(jt);
+			await expect(heroRow(jt, "Kira")).toContainText("30 / 44");
+			await page.bringToFront();
+			const openAdd = async () => {
+				await page.getByRole("button", {name: "Encounter settings"}).tap();
+				await page.getByRole("menuitem", {name: /Add creature or party member/}).tap();
+			};
+			await openAdd();
+			await fk(page, "add-tab-party").tap();
+			await fk(page, "add-pt-go").tap();
+			const hp = page.locator(".ewc-row__hp");
+			await expect(hp).toHaveAttribute("aria-label", /^30 of 44 hit points/);
+			await pt.bringToFront();
+			await damage(pt, id, 7);
+			await expect(heroRow(jt, "Kira")).toContainText("23 / 44");
+			const roster = await readLocal(pt, ROSTER_KEY);
+			await page.bringToFront();
+			await openAdd();
+			const refresh = fk(page, "add-pt-refresh");
+			await refresh.tap();
+			const dialog = page.getByRole("dialog");
+			await expect(dialog.getByRole("cell")).toHaveText(["30", "23"]);
+			await expect(hp).toHaveAttribute("aria-label", /^30 of 44 hit points/);
+			await dialog.getByRole("button", {name: "Cancel"}).tap();
+			await expect(refresh).toBeFocused();
+			expect(await savedPartyCopies(page)).toMatchObject([{hp: kira.hp}]);
+			await refresh.tap();
+			const confirm = dialog.getByRole("button", {name: "Confirm all changes"});
+			expect(await reviewOverflow(page, {night: true, largeText: true})).toBeLessThanOrEqual(1);
+			await expect(confirm).toBeInViewport({ratio: 1});
+			await confirm.tap();
+			await expect(hp).toHaveAttribute("aria-label", /^23 of 44 hit points/);
+			await page.locator(".ewc-toast").last().getByRole("button", {name: "Undo"}).tap();
+			await expect(hp).toHaveAttribute("aria-label", /^30 of 44 hit points/);
+			await page.reload();
+			await expect(hp).toHaveAttribute("aria-label", /^30 of 44 hit points/);
+			await expect(heroRow(jt, "Kira")).toContainText("23 / 44");
+			expect(await readLocal(pt, ROSTER_KEY)).toBe(roster);
+			expect(await getChars(pt)).toMatchObject([{hp: {current: 23, max: 44}}]);
+			expect(errors.flat()).toEqual([]);
+		});
 	});
 });

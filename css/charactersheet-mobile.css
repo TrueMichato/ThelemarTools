@@ -18,12 +18,17 @@
 
 @media (max-width: 768px), (max-height: 480px) and (orientation: landscape) and (pointer: coarse) {
 
+	body.is-charsheet-mobile {
+		--cs-mobile-inset-right: max(0px, 100% - var(--cs-mobile-right, 100%));
+		--cs-mobile-inset-bottom: max(0px, 100% - var(--cs-mobile-bottom, 100%));
+	}
+
 	.charsheet__dice-result {
 		/* Measured occupied chrome includes its safe area; do not add it twice. */
 		--cs-roll-bottom: calc(max(var(--cs-roll-bottom-offset, 0px), env(safe-area-inset-bottom, 0px)) + 12px);
 		bottom: var(--cs-roll-bottom);
-		right: max(12px, env(safe-area-inset-right, 0px));
-		width: min(420px, calc(100% - max(12px, env(safe-area-inset-left, 0px)) - max(12px, env(safe-area-inset-right, 0px))));
+		right: calc(var(--cs-mobile-inset-right, 0px) + max(12px, env(safe-area-inset-right, 0px)));
+		width: min(420px, calc(var(--cs-mobile-right, 100%) - var(--cs-mobile-left, 0px) - max(12px, env(safe-area-inset-left, 0px)) - max(12px, env(safe-area-inset-right, 0px))));
 		min-width: 0;
 		box-sizing: border-box;
 		max-height: calc(var(--cs-roll-viewport-height, 100dvh) - var(--cs-roll-viewport-top, 0px) - var(--cs-roll-bottom) - max(12px, env(safe-area-inset-top, 0px)));
@@ -407,9 +412,9 @@
 	   ==================================================================== */
 	#charsheet-tabs {
 		position: fixed;
-		bottom: 0;
-		left: 0;
-		right: 0;
+		bottom: var(--cs-mobile-inset-bottom, 0px);
+		left: var(--cs-mobile-left, 0px);
+		right: var(--cs-mobile-inset-right, 0px);
 		z-index: var(--cs-z-tabbar, 1050);
 		display: flex !important;
 		flex-wrap: nowrap !important;
@@ -602,9 +607,9 @@
 	   ==================================================================== */
 	.charsheet-mobile__status {
 		position: fixed;
-		left: 0;
-		right: 0;
-		bottom: var(--cs-tabbar-height, 56px);
+		left: var(--cs-mobile-left, 0px);
+		right: var(--cs-mobile-inset-right, 0px);
+		bottom: calc(var(--cs-mobile-inset-bottom, 0px) + var(--cs-tabbar-height, 56px));
 		z-index: var(--cs-z-panel, 1040);
 		background: var(--cs-bg-surface, #1e293b);
 		border-top: 1px solid var(--cs-border, rgba(255, 255, 255, 0.1));
@@ -752,12 +757,6 @@
 	/* …plus the strip's own height once it is actually showing something. */
 	body.charsheet-mobile__has-status .charsheet-page .tab-content {
 		padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
-	}
-
-	/* The FAB clears the tab bar; once the strip exists it has to clear that too,
-	   or the two fight for the same thumb arc. */
-	body.charsheet-mobile__has-status .charsheet-mobile__fab {
-		bottom: calc(120px + env(safe-area-inset-bottom, 0px));
 	}
 
 	/* ====================================================================
@@ -1364,13 +1363,17 @@
 	   ==================================================================== */
 	.charsheet-mobile__fab {
 		position: fixed;
-		bottom: calc(72px + env(safe-area-inset-bottom, 0px));
-		right: 16px;
+		bottom: calc(var(--cs-mobile-inset-bottom, 0px) + var(--cs-tabbar-height) + 16px);
+		right: calc(var(--cs-mobile-inset-right, 0px) + 16px);
 		z-index: var(--cs-z-panel, 1040);
 		display: flex;
 		flex-direction: column-reverse;
 		align-items: flex-end;
 		gap: 8px;
+	}
+
+	body.charsheet-mobile__has-status .charsheet-mobile__fab {
+		bottom: calc(var(--cs-mobile-inset-bottom, 0px) + var(--cs-tabbar-height) + var(--cs-status-height, 48px) + 16px);
 	}
 
 	.charsheet-mobile__fab-main {
@@ -2229,6 +2232,11 @@
    Extra Small Devices (< 480px)
    ======================================================================== */
 @media (max-width: 480px) {
+	/* Keep a scrollport for the roll breakdown below a wrapped, scaled title. */
+	.charsheet__dice-result-header {
+		line-height: 1.1;
+	}
+
 	/* At 320px the six tabs are 56.5px wide and "Overview" measures 55px at the
 	   12px label size. The 2px side padding was the entire difference between a
 	   whole word and "Overvie…". Reclaim it here rather than dropping below the
@@ -2296,10 +2304,6 @@
 		display: inline;
 	}
 
-	.charsheet-mobile__fab {
-		bottom: calc(60px + env(safe-area-inset-bottom, 0px));
-	}
-
 	/* Landscape gives us width but almost no height, so the strip trades its
 	   stacked label/value for one line. Same four segments, half the height. */
 	.charsheet-mobile__status-row {
@@ -2324,7 +2328,7 @@
 	}
 
 	body.charsheet-mobile__has-status .charsheet-mobile__fab {
-		bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+		bottom: calc(var(--cs-mobile-inset-bottom, 0px) + var(--cs-tabbar-height) + var(--cs-status-height, 44px) + 8px);
 	}
 
 	/* More horizontal space — use 2 columns */

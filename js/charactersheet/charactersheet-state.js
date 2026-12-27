@@ -6753,9 +6753,10 @@ class CharacterSheetState {
 		this._data.customModifiers.speed = {...this._getDefaultState().customModifiers.speed, ...this._data.customModifiers.speed};
 		this._data.customModifiers.senses = {...this._getDefaultState().customModifiers.senses, ...this._data.customModifiers.senses};
 		if (!Object.hasOwn(data.customModifiers || {}, "initiativeAdjustment")) {
-			// Retain the old scalar remainder, without guessing a historical feature owner.
+			// Subtract what the old cache included, not just today's standing bonuses.
+			// Otherwise a leaked conditional becomes a permanent manual adjustment.
 			this._data.customModifiers.initiativeAdjustment = (this._data.customModifiers.initiative || 0)
-				- this._getNamedInitiativeTotal();
+				- this._getNamedInitiativeTotal({includeLegacyConditionals: true});
 			if (this._data.customModifiers.initiativeAdjustment
 				&& (this._data.namedModifiers || []).some(mod => this._isGeneratedLiveInitiativeModifier(mod))) {
 				// eslint-disable-next-line no-console
@@ -17644,7 +17645,7 @@ class CharacterSheetState {
 	 */
 	_getDynamicSkillFeatureComponents (skill) {
 		const out = [];
-		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`);
+		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`, {includeConditional: false});
 
 		skillModifiers.forEach(mod => {
 			if (mod.derivedSkill) return;
@@ -18317,10 +18318,10 @@ class CharacterSheetState {
 						usedDex = true;
 					}
 				} else if (armorType === "medium") {
-					const cappedDex = Math.min(2, dexMod);
+					const maxDex = this._getMediumArmorMaxDex();
+					const cappedDex = Math.min(maxDex, dexMod);
 					if (cappedDex !== 0) {
-						const isCapped = dexMod > 2;
-						components.push({type: "dex", name: `DEX modifier${isCapped ? " (max 2)" : ""}`, value: cappedDex, icon: "🎯"});
+						components.push({type: "dex", name: `DEX modifier${dexMod > maxDex ? ` (max ${maxDex})` : ""}`, value: cappedDex, icon: "🎯"});
 						usedDex = true;
 					}
 				}
@@ -18440,10 +18441,25 @@ class CharacterSheetState {
 			components.push({type: "custom", name: "Custom Modifier", value: customBonus, icon: "⚙️"});
 		}
 
-		// Active state bonuses
-		const stateBonus = this.getBonusFromStates("ac");
-		if (stateBonus !== 0) {
-			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮"});
+		// Keep the aggregate row for existing consumers (a Shield spell isn't equipped gear).
+		const sources = [];
+		const stateBonus = this.getBonusFromStates("ac", {
+			onBonus: (effect, value) => {
+				if (!value) return;
+				// Historic state ids can collide. Never borrow another effect's clock.
+				const matches = effect.stateId ? this._data.activeStates.filter(s => s.active && s.id === effect.stateId) : [];
+				const owner = matches.length === 1 ? matches[0] : null;
+				const rounds = owner?.roundsRemaining;
+				sources.push({
+					name: effect.stateName || effect.source || "Active effect",
+					value,
+					isSpell: owner?.isSpellEffect === true,
+					roundsRemaining: this.isInCombat() && Number.isInteger(rounds) && rounds > 0 ? rounds : null,
+				});
+			},
+		});
+		if (sources.length || stateBonus !== 0) {
+			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮", sources});
 		}
 		const cover = this.getCoverProjection();
 		if (cover) {
@@ -18612,9 +18628,10 @@ class CharacterSheetState {
 	 * so renderers can offer dual canonical-vs-effective displays.
 	 *
 	 * @param {string} skill - The skill key (e.g., "athletics", "stealth")
+	 * @param {{overrideAbility?: string|null}} [opts] Ability chosen for this roll only.
 	 * @returns {{total: number, canonical: number, components: Array<{type: string, name: string, value: number, icon: string, isCanonical: boolean}>, ability: string|null}}
 	 */
-	getSkillBreakdown (skill) {
+	getSkillBreakdown (skill, {overrideAbility = null} = {}) {
 		const normalizedSkill = skill.toLowerCase().replace(/\s+/g, "");
 
 		const derivedModifier = this._getDerivedSkillModifier(normalizedSkill);
@@ -18685,7 +18702,7 @@ class CharacterSheetState {
 		const components = [];
 
 		// Determine effective ability via the single resolver (base + pin + feature auto-MAX).
-		const resolved = this._resolveSkillAbility(normalizedSkill);
+		const resolved = this._resolveSkillAbility(normalizedSkill, {overrideAbility});
 		const ability = resolved.ability;
 		const canonicalResolved = resolved.requiresStateTypeId
 			? this._resolveSkillAbility(normalizedSkill, {ignoreStateGatedSwaps: true})
@@ -20592,10 +20609,11 @@ class CharacterSheetState {
 		});
 	}
 
-	_getNamedInitiativeTotal () {
+	_getNamedInitiativeTotal ({includeLegacyConditionals = false} = {}) {
 		return (this._data.namedModifiers || []).reduce((total, mod) => {
 			if (!mod.enabled || (!["initiative", "check:all", "d20:all", "check:dex"].includes(mod.type)
 				&& !mod.type?.startsWith("check:dex:"))) return total;
+			if (!includeLegacyConditionals && CharacterSheetState._isRollOnlyFlat(mod)) return total;
 			const {advantage, disadvantage} = this._parseModifierType(mod.type);
 			if (advantage || disadvantage) return total;
 			return total + this._getNamedModifierEffectiveValue(mod);
@@ -20845,6 +20863,7 @@ class CharacterSheetState {
 				// attacks always use STR or DEX; spell attacks (cha/int/wis) are excluded.
 				// Finesse weapons (and TGTT natural weapons) encode "finesse" here — those
 				// resolve to STR *or* DEX, both penalised, so they are penalised too.
+				if (!parts[2] && ["spell", "feature"].includes(parts[1])) return false;
 				const ability = parts[2] || (parts[1] === "ranged" ? "dex" : "str");
 				return ability === "str" || ability === "dex" || ability === "finesse";
 			}
@@ -28338,10 +28357,11 @@ class CharacterSheetState {
 	 * @param {number} ctx.naturalRoll The natural d20 the player rolled.
 	 * @param {number} [ctx.effectiveRoll] The die after minimums/floors (defaults to naturalRoll).
 	 * @param {boolean} [ctx.isAdvantage] True when the roll already had advantage.
+	 * @param {boolean} [ctx.isDisadvantage] Extra Luck cancels this source instead of rolling another die.
 	 * @param {string} [ctx.rollType] "check" | "save" | "attack" (informational).
 	 * @returns {Array<{id: string, name: string, kind: string, remaining: number, max: number, description: string}>}
 	 */
-	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, rollType = "check"} = {}) {
+	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, isDisadvantage = false, rollType = "check"} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : null;
 		if (natural == null) return [];
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
@@ -28365,7 +28385,9 @@ class CharacterSheetState {
 					kind: "advantage",
 					remaining: extraLuck.remaining,
 					max: extraLuck.max,
-					description: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
+					description: isDisadvantage
+						? "Bonus action: cancel disadvantage and use the first d20. Rolls once on the Gambling Table."
+						: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
 				});
 			}
 		}
@@ -28394,9 +28416,10 @@ class CharacterSheetState {
 	 * @param {object} ctx
 	 * @param {number} ctx.naturalRoll
 	 * @param {number} [ctx.effectiveRoll]
+	 * @param {number} [ctx.disadvantageFirstDie] The face a normal roll would have used.
 	 * @returns {{applied: boolean, effectiveRoll: number, naturalRoll: number, secondDie?: number, tableRoll?: object, remaining?: number, name?: string}}
 	 */
-	applyD20Intervention (id, {naturalRoll, effectiveRoll} = {}) {
+	applyD20Intervention (id, {naturalRoll, effectiveRoll, disadvantageFirstDie} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : 0;
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
 		const fail = {applied: false, effectiveRoll: effective, naturalRoll: natural};
@@ -28404,7 +28427,7 @@ class CharacterSheetState {
 		switch (id) {
 			case "gamblerExtraLuck": {
 				if (!this.useExtraLuck()) return fail;
-				const secondDie = this._rollGamblerRandomInt(20, "extra-luck");
+				const secondDie = disadvantageFirstDie == null ? this._rollGamblerRandomInt(20, "extra-luck") : null;
 				const tableRoll = this.getGamblerLastTableRoll();
 				const receipt = this.createGamblerFortuneResolution(tableRoll, "Extra Luck");
 				if (receipt) {
@@ -28414,8 +28437,8 @@ class CharacterSheetState {
 				return {
 					applied: true,
 					name: "Extra Luck",
-					naturalRoll: Math.max(natural, secondDie),
-					effectiveRoll: Math.max(effective, secondDie),
+					naturalRoll: disadvantageFirstDie ?? Math.max(natural, secondDie),
+					effectiveRoll: Math.max(effective, disadvantageFirstDie ?? secondDie),
 					secondDie,
 					tableRoll,
 					resolutionId: receipt?.resolutionId,
@@ -38281,9 +38304,8 @@ class CharacterSheetState {
 
 		// Steel Hawk (TGS2 Fighter): Eagle Eye's automatic Perception proficiency,
 		// Predatory Instinct's initiative advantage, and Bird Caller's conditional
-		// Animal Handling advantage. Advantage-carrying modifiers stay `enabled: true`
-		// even when conditional (only NUMERIC conditionals must be disabled — see
-		// CS-BUG-065); `aggregateModifiers` still routes them into `conditionalsAvailable`.
+		// Animal Handling advantage. `aggregateModifiers` routes conditional
+		// grants to the picker regardless of the registry's initial enabled flag.
 		if (calculations.hasEagleEye && !alreadyProcessed("Eagle Eye")) {
 			effects.push({
 				type: "skillProficiency",
@@ -40069,22 +40091,9 @@ class CharacterSheetState {
 
 			// ===== GENERIC MODIFIERS =====
 			case "modifier": {
-				// Conditional modifiers that carry an advantage/disadvantage flag (e.g.
-				// Danger Sense's "save:dex:advantage … against effects you can see")
-				// stay ENABLED: they contribute 0 to the numeric quick-total (the
-				// adv/dis sentinel is zeroed in _recalculateCustomModifiers), so the
-				// only thing being enabled buys them is visibility to
-				// getModifiersForType()/getAdvantageState().
-				//
-				// A purely NUMERIC conditional bonus (e.g. Increase Gravity's "+INT to
-				// Athletics when you shove") must stay DISABLED. `_recalculateCustomModifiers`
-				// gates on `enabled` alone and never on `conditional`, so enabling one
-				// leaks its value into customModifiers and therefore into getSkillMod()/
-				// getSaveMod() — i.e. it would apply to EVERY roll, not just the
-				// conditional one. Disabling costs nothing: aggregateModifiers() still
-				// surfaces disabled conditionals in `conditionalsAvailable`, so the
-				// per-roll opt-in picker keeps offering them. (CS-BUG-065 was withdrawn
-				// after this was measured; see docs/charactersheet/known-bugs.md.)
+				// Preserve the registry's disabled-by-default numeric conditionals.
+				// The picker still offers them (CS-BUG-053); neither enabled state
+				// makes a conditional check or save bonus a standing grant.
 				const {advantage: advFromType, disadvantage: disFromType} = this._parseModifierType(effect.modType);
 				const carriesAdvFlag = advFromType || disFromType || effect.advantage || effect.disadvantage;
 				this._addClassFeatureModifier({
@@ -56455,8 +56464,7 @@ class CharacterSheetState {
 	 * Eagle Eye (10): toggle the sight-based Wisdom (Perception) doubling. Modelled as
 	 * an active state rather than a numeric conditional modifier because
 	 * `getSkillBonusFromStates` is consumed by BOTH the displayed skill modifier and
-	 * the roll total, whereas an opted-in numeric conditional currently moves neither
-	 * (see CS-BUG-065's "genuine follow-up left open").
+	 * the roll total, whereas an opted-in numeric conditional changes only one roll.
 	 * @param {boolean} on
 	 * @returns {boolean} True when the toggle was applied.
 	 */
@@ -72062,7 +72070,7 @@ class CharacterSheetState {
 	_getSkillNamedModifierComponents (normalizedSkill, {includeAll = true} = {}) {
 		const out = [];
 		(this._data.namedModifiers || []).forEach(mod => {
-			if (!mod.enabled) return;
+			if (!mod.enabled || mod.conditional) return;
 			if (mod.type !== `skill:${normalizedSkill}` && (mod.type !== "skill:all" || !includeAll)) return;
 			if (mod.derivedSkill) return;
 			const value = this._getNamedModifierEffectiveValue(mod);
@@ -72093,6 +72101,13 @@ class CharacterSheetState {
 			out.push({name: mod.name || "Custom Modifier", value});
 		});
 		return out;
+	}
+
+	// A third segment is a qualifier synthesized by getModifiersForType, or a
+	// mode sentinel. Neither belongs in a standing skill, check or save total.
+	static _isRollOnlyFlat (mod) {
+		if (mod.type === "initiative" || mod.type === "d20:all") return !!mod.conditional;
+		return /^(check|save|skill):/.test(mod.type) && (!!mod.conditional || mod.type.split(":").length > 2);
 	}
 
 	/**
@@ -72165,6 +72180,10 @@ class CharacterSheetState {
 			const {advantage: _advFromType, disadvantage: _disFromType} = this._parseModifierType(mod.type);
 			if (_advFromType || _disFromType) value = 0;
 
+			// The legacy attack channel has separate consumers from checks and saves.
+			if (mod.type === "d20:all") cm.attackBonus += value;
+			if (CharacterSheetState._isRollOnlyFlat(mod)) return;
+
 			switch (mod.type) {
 				case "ac": cm.ac += value; break;
 				case "initiative": cm.initiative += value; break;
@@ -72218,7 +72237,6 @@ class CharacterSheetState {
 					// writing to both buckets double-counted a single d20:all custom mod
 					// as +2N on every skill roll (CharacterSheet bug 6.4). The
 					// `abilityChecks[abl]` write below already covers skill reads.
-					cm.attackBonus += value;
 					cm.initiative += value;
 					Parser.ABIL_ABVS.forEach(abl => {
 						cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -72228,7 +72246,6 @@ class CharacterSheetState {
 				default:
 					// Handle save:str, save:dex, etc.
 					if (mod.type.startsWith("save:")) {
-						if (mod.type === "save:con:concentration") break;
 						const abl = mod.type.split(":")[1];
 						if (abl !== "all") {
 							cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -72995,6 +73012,8 @@ class CharacterSheetState {
 
 		const result = {
 			bonus: 0,
+			standingBonusContributions: [], // Raw checks use the aggregate itself, not the display cache.
+			conditionalBonusContributions: [], // Selected flats, separate from already cached grants.
 			advantage: false,
 			disadvantage: false,
 			removeAdvantage: false,
@@ -73013,6 +73032,7 @@ class CharacterSheetState {
 			halfOnSave: false,
 			noneOnSave: false,
 			sources: [], // Names of modifier sources for display
+			modeSources: [], // Keep direction separate from numeric bonuses and floors.
 			conditionals: [], // Conditional text for display (legacy)
 			conditionalsAvailable: [], // Structured entries for the opt-in picker
 		};
@@ -73036,12 +73056,7 @@ class CharacterSheetState {
 							conditional: mod.conditional,
 							advantage: !!mod.advantage,
 							disadvantage: !!mod.disadvantage,
-							// Advantage/disadvantage modifiers whose effect is encoded in the
-							// modType string carry value:1 as a *presence sentinel* (the effect
-							// lives in the ":advantage"/":disadvantage" modType), so the picker
-							// must NOT show a phantom "+1" chip for them. Modifiers that carry an
-							// explicit numeric `value` alongside an `advantage` field still show it.
-							bonus: mod._advFromType ? 0 : (typeof mod.value === "number" ? mod.value : 0),
+							bonus: this._resolveNamedModifierNumericValue(mod),
 							bonusDie: mod.bonusDie || null,
 							target: mod._baseType || mod.type || "",
 						});
@@ -73073,12 +73088,21 @@ class CharacterSheetState {
 			const value = this._resolveNamedModifierNumericValue(mod);
 
 			result.bonus += value;
+			if (!mod.conditional && value) result.standingBonusContributions.push({name: sourceName || mod.note || "Modifier", value});
+			if (mod.conditional && value) {
+				result.conditionalBonusContributions.push({
+					id: mod.id || CharacterSheetState._buildConditionalModId(mod),
+					name: sourceName,
+					value,
+				});
+			}
 
 			// Advantage/Disadvantage
-			if (mod.advantage) result.advantage = true;
-			if (mod.disadvantage) result.disadvantage = true;
-			if (mod.removeAdvantage) result.removeAdvantage = true;
-			if (mod.removeDisadvantage) result.removeDisadvantage = true;
+			for (const effect of ["advantage", "disadvantage", "removeAdvantage", "removeDisadvantage"]) {
+				if (!mod[effect]) continue;
+				result[effect] = true;
+				result.modeSources.push({effect, source: sourceName || mod.note || "Modifier"});
+			}
 
 			// Minimum/Maximum values (take the best minimum, worst maximum)
 			if (mod.setMinimum != null) {
@@ -73139,6 +73163,7 @@ class CharacterSheetState {
 		// net-advantage rules, exactly like any other modType disadvantage.
 		if (this._armorPenaltyAppliesToRollType(type)) {
 			result.disadvantage = true;
+			result.modeSources.push({effect: "disadvantage", source: "Non-Proficient Armor"});
 			if (!result.sources.includes("Non-Proficient Armor")) {
 				result.sources.push("Non-Proficient Armor");
 			}
@@ -73226,13 +73251,12 @@ class CharacterSheetState {
 			.filter(effect => effect.conditional && ["advantage", "disadvantage"].includes(effect.type))
 			.filter(effect => effect.target === type
 				|| (type.startsWith("skill:") && ["skill", "skill:all", "check:all"].includes(effect.target))
-				|| (effect.target === "save" && type.startsWith("save:"))
-				|| (effect.target === "check" && type.startsWith("check:"))
-				|| (effect.target === "attack" && type.startsWith("attack")))
+				|| (/^(check|save|attack)(:|$)/.test(type) && this._effectMatchesType(effect.target, type)))
 			.map(effect => ({
 				id: `active-state-${effect.stateId}-${effect.type}-${effect.target}`,
 				name: effect.stateName || "Active State",
-				type,
+				// One broad effect can appear in both the skill and ability pools.
+				type: effect.target,
 				value: 0,
 				advantage: effect.type === "advantage",
 				disadvantage: effect.type === "disadvantage",
@@ -73308,12 +73332,18 @@ class CharacterSheetState {
 	/**
 	 * Check if a roll type has advantage from modifiers
 	 * @param {string} type - The roll type
-	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[]}}
+	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[], modeSources: Array<{effect: string, source: string}>}}
 	 */
 	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds, overrideAbility = null} = {}) {
 		const agg = this.aggregateModifiers(type, {appliedConditionalIds, overrideAbility});
 		let hasAdvantage = agg.advantage;
 		let hasDisadvantage = agg.disadvantage;
+		const addSource = (effect, source) => {
+			if (effect === "advantage") hasAdvantage = true;
+			else hasDisadvantage = true;
+			agg.modeSources.push({effect, source});
+			if (!agg.sources.includes(source)) agg.sources.push(source);
+		};
 
 		// Also check active states for advantage/disadvantage
 		const activeStates = this.getActiveStates() || [];
@@ -73349,13 +73379,8 @@ class CharacterSheetState {
 			allEffects.forEach(effect => {
 				// The skill and ability pools already gate these through the per-roll picker.
 				if (effect.conditional && appliedConditionalIds && type.startsWith("skill:")) return;
-				if (effect.type === "advantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasAdvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
-				}
-				if (effect.type === "disadvantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasDisadvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
+				if ((effect.type === "advantage" || effect.type === "disadvantage") && this._effectMatchesType(effect.target, type, {overrideAbility})) {
+					addSource(effect.type, stateName);
 				}
 			});
 		});
@@ -73364,13 +73389,11 @@ class CharacterSheetState {
 		// check and save families; soul strain 3+ hits death saves. Folded in before
 		// the removal pass so "you can't have disadvantage" effects still cancel it.
 		if (this.hasStrainDisadvantage(type) || (type === "deathSave" && this.hasStrainDeathSaveDisadvantage())) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Psionic Strain")) agg.sources.push("Psionic Strain");
+			addSource("disadvantage", "Psionic Strain");
 		}
 
 		if (type === "skill:stealth" && this.hasArmorStealthDisadvantage()) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Armor")) agg.sources.push("Armor");
+			addSource("disadvantage", "Armor");
 		}
 
 		// Apply removals
@@ -73382,6 +73405,7 @@ class CharacterSheetState {
 			disadvantage: hasDisadvantage && !hasAdvantage,
 			cancelled: hasAdvantage && hasDisadvantage,
 			sources: agg.sources,
+			modeSources: agg.modeSources,
 		});
 	}
 
@@ -83735,20 +83759,18 @@ class CharacterSheetState {
 		return true;
 	}
 
-	/**
-	 * Check if character has advantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type (e.g., "check:str", "save:dex", "attack", "attack:melee:str")
-	 * @returns {boolean} True if advantage applies
-	 */
-	hasAdvantageFromStates (rollType) {
+	// A receipt needs every matching source, not just the first one that set the flag.
+	_hasRollModeFromStates (rollType, effect, modeSources, phbUnarmed = false) {
 		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "advantage") return false;
+		const matches = e => {
+			if (e.type !== effect) return false;
 			if (e.conditional) return false;
 			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
 			if (e.target?.includes("Against")) return false;
+			if (phbUnarmed) return e.stateTypeId !== "recklessAttack" && this._effectMatchesType(e.target, rollType);
 			// Exact match
 			if (e.target === rollType) return true;
+			if (e.target === `${rollType.split(":")[0]}:all`) return true;
 			// Generic "check" applies to all ability checks (check:str, check:dex, etc.)
 			if (e.target === "check" && rollType.startsWith("check:")) return true;
 			// Generic "save" applies to all saving throws
@@ -83763,46 +83785,25 @@ class CharacterSheetState {
 				if (e.target.startsWith(rollType)) return true;
 			}
 			return false;
-		});
+		};
+		if (!modeSources) return effects.some(matches);
+		const matching = effects.filter(matches);
+		for (const e of matching) modeSources.push({effect, source: e.stateName || e.source});
+		return matching.length > 0;
 	}
 
-	hasAdvantageFromStatesForAttack (attack, rollType) {
+	hasAdvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources);
+	}
+
+	hasAdvantageFromStatesForAttack (attack, rollType, modeSources = null) {
 		const phbBarbarian = this._data.classes.some(cls => cls.name === "Barbarian" && cls.source === "PHB");
-		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType);
-		return this.getActiveStateEffects().some(effect =>
-			effect.type === "advantage"
-			&& effect.stateTypeId !== "recklessAttack"
-			&& !effect.conditional
-			&& !effect.target?.includes("Against")
-			&& this._effectMatchesType(effect.target, rollType),
-		);
+		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType, modeSources);
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources, true);
 	}
 
-	/**
-	 * Check if character has disadvantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type
-	 * @returns {boolean} True if disadvantage applies
-	 */
-	hasDisadvantageFromStates (rollType) {
-		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "disadvantage") return false;
-			if (e.conditional) return false;
-			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
-			if (e.target?.includes("Against")) return false;
-			// Exact match
-			if (e.target === rollType) return true;
-			// Generic "check" applies to all ability checks
-			if (e.target === "check" && rollType.startsWith("check:")) return true;
-			// Generic "save" applies to all saving throws
-			if (e.target === "save" && rollType.startsWith("save:")) return true;
-			// Hierarchical attack matching (same logic as advantage)
-			if (e.target.startsWith("attack") && rollType.startsWith("attack")) {
-				if (rollType.startsWith(e.target)) return true;
-				if (e.target.startsWith(rollType)) return true;
-			}
-			return false;
-		});
+	hasDisadvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "disadvantage", modeSources);
 	}
 
 	/**
@@ -83810,26 +83811,30 @@ class CharacterSheetState {
 	 * @param {string} target - The target (e.g., "ac", "attack", "damage")
 	 * @param {object} [context]
 	 * @param {string} [context.weaponId] - Scope weapon-bound effects to the rolled weapon.
+	 * @param {(effect: {stateId?: string, stateName?: string, source?: string}, value: number) => void} [context.onBonus] Collect the exact contributions for display.
 	 * @returns {number} The total bonus
 	 */
-	getBonusFromStates (target, {weaponId = null} = {}) {
+	getBonusFromStates (target, {weaponId = null, onBonus = null} = {}) {
 		const effects = this.getActiveStateEffects();
 		let bonus = 0;
 		effects
 			.filter(e => e.type === "bonus" && e.target === target)
 			.filter(e => !e.weaponId || e.weaponId === weaponId)
 			.forEach(e => {
+				let value;
 				if (e.abilityMod) {
 					// Add ability modifier (e.g., Bladesong adds INT to AC)
 					const minimum = e.stateTypeId === "bladesong" && target === "concentration" && !this._isBladesong2024()
 						? 1
 						: (e.minimum ?? -Infinity);
-					bonus += Math.max(minimum, this.getAbilityMod(e.abilityMod));
+					value = Math.max(minimum, this.getAbilityMod(e.abilityMod));
 				} else if (e.useProficiency) {
-					bonus += this.getProficiencyBonus();
+					value = this.getProficiencyBonus();
 				} else {
-					bonus += e.value || 0;
+					value = e.value || 0;
 				}
+				bonus += value;
+				onBonus?.(e, value);
 			});
 		return bonus;
 	}
@@ -86196,9 +86201,8 @@ class CharacterSheetState {
 		// Replace only the named portion genuinely cached by getSaveMod. Manual,
 		// item and active-state bonuses remain intact; contextual names are opt-in.
 		const cachedNamedBonus = this._data.namedModifiers.reduce((total, mod) => {
-			if (!mod.enabled || mod.type === "save:con:concentration" || !(["save:all", "d20:all"].includes(mod.type) || (mod.type?.startsWith("save:") && mod.type.split(":")[1] === "con"))) return total;
-			const {advantage, disadvantage} = this._parseModifierType(mod.type);
-			return total + (advantage || disadvantage ? 0 : this._getNamedModifierEffectiveValue(mod));
+			if (!mod.enabled || mod.conditional || !["save:con", "save:all", "d20:all"].includes(mod.type)) return total;
+			return total + this._getNamedModifierEffectiveValue(mod);
 		}, 0);
 		bonus += modifiers.bonus - cachedNamedBonus;
 
@@ -86222,7 +86226,7 @@ class CharacterSheetState {
 		return {advantage, disadvantage, sources};
 	}
 
-	_getConcentrationModifiers ({appliedConditionalIds} = {}) {
+	_getConcentrationModifiers ({appliedConditionalIds, exhaustionDisadvantage = false} = {}) {
 		const types = ["save:con:concentration", "save:con", "concentration"];
 		const modifiers = this.aggregateModifiers(types[0], {appliedConditionalIds, additionalTypes: types.slice(1)});
 		for (const effect of this.getActiveStateEffects()) {
@@ -86235,6 +86239,10 @@ class CharacterSheetState {
 		if (this.hasStrainDisadvantage("save:con")) {
 			modifiers.disadvantage = true;
 			if (!modifiers.sources.includes("Psionic Strain")) modifiers.sources.push("Psionic Strain");
+		}
+		if (exhaustionDisadvantage && !modifiers.removeDisadvantage) {
+			modifiers.disadvantage = true;
+			modifiers.sources.push("Exhaustion");
 		}
 		if (modifiers.removeAdvantage) modifiers.advantage = false;
 		if (modifiers.removeDisadvantage) modifiers.disadvantage = false;
@@ -92340,11 +92348,8 @@ class CharacterSheetState {
 				if (!Number.isInteger(natural) || natural < 1 || natural > 20) {
 					return {ok: false, committed: false, reason: "invalidRoll", requestIndex: index};
 				}
-				attack = {
-					natural,
-					bonus: summon.calculations.attackBonus,
-					total: natural + summon.calculations.attackBonus,
-				};
+				const bonus = summon.calculations.attackBonus - this._getExhaustionD20Penalty();
+				attack = {natural, bonus, total: natural + bonus};
 			}
 			prepared.push({...current, effect, attack});
 		}

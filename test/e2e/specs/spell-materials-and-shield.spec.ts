@@ -90,11 +90,14 @@ test.describe("Required spell materials and committed display refresh", () => {
 		expect(await sheet.snapshot()).toEqual(before);
 		await sheet.cast("Shield");
 		await sheet.expectVisibleAc(before.ac + 5);
+		await sheet.expectShieldExplanation(before.ac, {active: true});
 		expect((await sheet.snapshot()).slot1).toBe(before.slot1 - 1);
 		await sheet.nextRound();
 		await sheet.expectVisibleAc(before.ac);
+		await sheet.expectShieldExplanation(before.ac, {active: false});
 		await sheet.cast("Shield", {play: true});
 		await sheet.expectVisibleAc(before.ac + 5, {play: true});
+		await sheet.expectShieldExplanation(before.ac, {active: true, play: true});
 		expect((await sheet.snapshot()).slot1).toBe(before.slot1 - 2);
 		await sheet.nextRound();
 		await sheet.expectVisibleAc(before.ac);

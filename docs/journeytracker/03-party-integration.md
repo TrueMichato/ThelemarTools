@@ -34,7 +34,7 @@ The page does not implement this transport itself. It reads the roster through t
 | `toolProficiencies[]` | `toolProficiencies` | Tool bonuses ([02](./02-journey-activities.md#tool-bonuses)) |
 | `journeyActions` (1–4) | `journeyActions` (default 1) | Tokens per step (before the journey's own extra actions, which live in the journey, not the roster) |
 | `hp{current, max, temp}`, `exhaustion`, `conditions[{name}]` | `status`, `checkStatus` | Read-only status at Dawn and live Survival/Stealth modifiers and eligibility |
-| `settings.exhaustionRules` | `checkStatus` | Uses Party Tracker's exhaustion rules (default `thelemar`); do not subtract a second time from a called total |
+| `settings.exhaustionRules` | `checkStatus.exhaustionRules` | The adapter exposes the resolved variant for [Why?](./02-journey-activities.md#why-this-roll) (default `thelemar`); do not subtract a second time from a called total |
 | `importStatus` | `importStatus` | Flags estimated bonuses. Older rosters without this field are `unknown`, not verified. |
 
 **Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `ac`, `initiativeBonus`, `characterSheetId`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional bonus stays absent — it is never read as zero.

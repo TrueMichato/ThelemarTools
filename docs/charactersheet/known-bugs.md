@@ -512,6 +512,29 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — FIXED
+
+**Reproduction on `c7f7136ee`**: At 390×844, night, the saved Ranger's
+Quick Actions button occupied y=676–724. At 100% the strip started at
+y=739. At 200% it started at y=646; both the center hit test and an
+ordinary tap hit Favored Foe instead. This was not a dice failure.
+
+**Fix**: Measure both bottom bars including safe-area padding and anchor
+them and Quick Actions to the visual viewport. A wider Chromium layout
+viewport can otherwise put the whole stack off-screen. `player-d20.spec.ts`
+checks the real targets at both sizes, taps initiative at 390×844 and death
+save at 320×640, then opens the AC breakdown from the strip. Both WebKit
+and Chromium phone emulation passed without forced taps.
+
+### CS-BUG-183 — Player checks, saves and attacks bypassed exhaustion tiers — FIXED
+
+On `65439acf9`, a 2014 level-3 Wisdom save at +2 used 12 for 14 instead of
+keeping 2 for 4. Several direct rolls also missed flat penalties. Separate
+fixes through `e98c3c394` cover the actual player callers. See the
+[roll audit](player-d20-audit.md) for controls, remaining exceptions and the
+numeric conditional follow-up in `85a231831`. `player-d20.spec.ts` checks the rendered
+save and persisted death failure.
+
 ### CS-BUG-181 — Player skill checks ignored 2014 exhaustion — FIXED
 
 **Reproduction on `9f180a230`**: With 2014 exhaustion 2, Survival +5 and
@@ -3686,8 +3709,8 @@ green-on-revert and proved nothing.
 
 ### What the change actually did
 
-`_recalculateCustomModifiers()` gates on `mod.enabled` **alone** and never on
-`mod.conditional`. So storing a numeric conditional `enabled: true` leaks its
+At the time, `_recalculateCustomModifiers()` gated on `mod.enabled` **alone** and never on
+`mod.conditional`. So storing a numeric conditional `enabled: true` leaked its
 value into `customModifiers.skills` — and from there into `getSkillMod()`,
 which is both the number printed on the sheet and the modifier every skill
 roll uses.
@@ -3699,18 +3722,11 @@ Measured, same character, INT +1:
 | original code | **5** (correct) |
 | with the "fix" | **6** — the shove-only bonus applied to *every* Athletics check |
 
-This violates the documented invariant that conditional modifiers are not
-auto-applied. It is also inconsistent across the three roll handlers, because
-they compose differently:
-
-- `_rollSkillCheck` / `_rollSavingThrow` use `getSkillMod()` / `baseMod` only
-  and never add `aggregated.bonus` -> the conditional applies **always**.
-- `_rollAbilityCheck` adds `aggregated.bonus` **on top of** `baseMod` -> an
-  opted-in conditional `check:*` modifier is **double-counted**.
-
-So the change traded "offered but inert at roll time" for "silently always on,
-and double-counted on ability checks". Both are wrong; the second is worse
-because it puts a wrong number on the character sheet.
+This violated the documented invariant that conditional modifiers are not
+auto-applied. Skill and ordinary save rolls used the standing total without
+adding a selected adjustment. The suspected double count on direct ability
+checks did **not** reproduce in the follow-up: their starting point is the
+ability modifier alone, not the standing check total.
 
 ### Resolution
 
@@ -3720,8 +3736,8 @@ Reverted to:
 enabled: effect.enabled !== false && (carriesAdvFlag || !effect.conditional),
 ```
 
-Disabling a numeric conditional costs nothing (the picker still offers it) and
-is currently the only thing keeping it out of the quick-total.
+Disabling a numeric conditional kept it out of the old quick-total without
+removing it from the picker.
 
 ### Regression pins (falsified)
 
@@ -3746,15 +3762,16 @@ under the regression. It also needs an explicit `_recalculateCustomModifiers()`
 
 Full charactersheet suite: 432 suites / 13,100 tests green.
 
-### Genuine follow-up left open
+### Numeric follow-up — fixed separately
 
-Opting a **numeric** conditional in via the picker does not change a skill or
-save roll total, because `_rollSkillCheck` and `_rollSavingThrow` never consume
-`aggregated.bonus`. That is a real, pre-existing gap — it predates this batch
-and is not what CS-BUG-065 described. Fixing it means reconciling the three
-roll handlers' composition conventions (and removing the resulting
-double-count risk in `_rollAbilityCheck`), which is a generic change, not a
-subclass one.
+Both enabled and parser-default-off conditionals now stay out of standing
+skill, check, save and initiative bonuses. The [roll handlers](06-combat-system.md#conditional-modifier-picker-pre-roll-flow)
+apply the selected amount once. `CharacterSheetExhaustionSkills` exercises
+both registrations on a +5 skill with a fixed 12 against DC 18: clear,
+decline, accept, decline, remove gives **17, 17, 19, 17, 17**.
+`CharacterSheetExhaustionRolls` covers saves, both initiative handlers and
+the unchanged direct ability and tool controls. This does not change the
+withdrawn finding about picker reachability.
 
 ---
 

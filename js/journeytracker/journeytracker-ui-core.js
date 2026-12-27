@@ -3,6 +3,7 @@
 // `e` is the live JourneyEngine; it is swapped (setEngine) when the DM switches journeys.
 import {R, ACT_LABEL, ACT_ICON, SKILL_LABEL, OUTCOME, RANGE, PACE, MAX_EXTRA, signed, stealthParty} from "./journeytracker-engine.js";
 import {PAGE_THEMES, createPageThemeModel} from "../shared/page-themes.js";
+import {explainSkillCheck} from "../shared/check-explanation.js";
 
 export const HELP_SEEN_KEY = "jt-help-seen";
 export const PARTY_TRACKER_HREF = "partytracker.html";
@@ -295,11 +296,15 @@ function rollBits (r) { return {total: r?.total ?? null, nat: r?.nat ?? null, mo
 
 function checkBits (key, check, roll) {
 	const done = roll?.total != null;
-	const showingResult = done && ui.editing !== key;
-	const bo = showingResult && roll.appliedBonus ? roll.appliedBonus : check.appliedBonus;
+	const historical = !!e.seg(callSeg(key)).history;
+	const showingResult = (done && ui.editing !== key) || historical;
+	// A typed total or older roll may have no breakdown. Never substitute the next roll's bonus.
+	const bo = showingResult ? roll?.appliedBonus ?? {skill: roll?.assistRoll?.skill ?? roll?.skill} : check.appliedBonus;
 	return {
 		...rollBits(roll),
 		done,
+		historical,
+		showingResult,
 		skill: SKILL_LABEL[bo.skill],
 		tool: bo.toolBonus > 0,
 		bonus: bo.total,
@@ -307,8 +312,38 @@ function checkBits (key, check, roll) {
 		breakdown: bo,
 		manualOnly: check.blocked,
 		chance: showingResult ? null : check.p,
-		recorded: showingResult && !!roll.appliedBonus?.adv,
+		recorded: showingResult && Number.isFinite(bo.total) && Array.isArray(bo.adv?.adv) && Array.isArray(bo.adv?.dis),
 	};
+}
+
+/** Read the same applied bonus as the Spotlight; a live DC is not evidence of the DC when dice were rolled. */
+export function explainCall (m) {
+	const b = m.breakdown;
+	const skill = b?.skill || (m.type === "stealth" ? "stealth" : "Unknown skill");
+	const input = {view: "journey", skill};
+	const saved = m.showingResult;
+	if (saved && m.mode === "typed" && m.d20 == null) return explainSkillCheck({...input, recorded: {typedTotal: m.total}});
+	if (saved && !m.recorded) return explainSkillCheck({...input, recorded: {total: m.total, unavailable: "Roll details not recorded."}});
+	if (!saved && m.manualOnly) return explainSkillCheck({...input, unavailable: m.manualOnly});
+	const status = !saved && ["survival", "stealth"].includes(skill) ? m.p.checkStatus : null;
+	const facts = {
+		provenance: b.estimated ? "estimated" : saved ? "unknown" : m.p.manual ? "manual" : m.p.importStatus,
+		exhaustionRules: status?.exhaustionRules ?? null,
+		base: b.skillBonus,
+		sources: [{name: SKILL_LABEL[skill] || skill, value: b.skillBonus}],
+		adjustments: [
+			...(b.toolBonus ? [{name: "Tool proficiency", value: b.toolBonus}] : []),
+			...(b.weatherBonus ? [{name: b.weatherLabel, value: b.weatherBonus}] : []),
+			...(b.penalty ? [{name: b.exhaustion, value: b.penalty}] : []),
+		],
+		effective: b.total,
+		advantage: b.adv.adv,
+		disadvantage: b.adv.dis,
+		mode: b.adv.mode === "adv" ? "advantage" : b.adv.mode === "dis" ? "disadvantage" : b.adv.mode === null ? "normal" : null,
+		dc: !saved || m.historical ? m.dc : null,
+		p: m.chance,
+	};
+	return explainSkillCheck(saved ? {...input, recorded: {...facts, total: m.total}} : {...input, ...facts});
 }
 
 /** What one helper's roll can do, by their tier. */
@@ -404,7 +439,10 @@ export function callModel (key) {
 			outcome = {key: o.key, word, sub, icon: O.icon, tone: O.tone, delta, deltaNote};
 		}
 		const label = id === "custom" ? (sl.customName || "Custom") : actName(i, id);
+		const history = e.seg(i).history;
 		const hdc = helper ? e.assistDcFor(i, id) : null;
+		const recordedCheck = history?.checks[pid]?.[k];
+		const dc = history ? e.isHelper(i, pid, k) ? recordedCheck?.helper?.dc : recordedCheck?.difficulty?.dc : d.dc;
 		return {
 			key,
 			type,
@@ -416,7 +454,7 @@ export function callModel (key) {
 			act: helper ? `${label} · helping ${asst.lead}` : label,
 			actId: id,
 			...checkBits(key, check, sl),
-			dc: d.dc,
+			dc: dc ?? null,
 			dcNotes: helper ? [hdc.override != null ? `Helper DC set by the DM (usually ${hdc.base})` : `Helper DC: the job's DC ${hdc.base + R.ASSIST_DC_DROP} − 5`] : (d.notes || []).map(plain),
 			tracking: !helper && !!d.tracking,
 			impossible: !!d.impossible,
@@ -537,7 +575,7 @@ export function callModel (key) {
 		const check = e.rollContext(i, pid, "stealth");
 		const d20 = seg.stealth.d20s?.[pid];
 		const {dice, appliedBonus} = seg.stealth.auto?.[pid] ?? {};
-		const roll = total == null ? null : {total, d20, dice, appliedBonus, mode: d20 == null ? "typed" : "auto"};
+		const roll = {skill: "stealth", total, d20, dice, appliedBonus, mode: total == null ? null : d20 == null && !appliedBonus ? "typed" : "auto"};
 		const pass = total != null ? total >= g.dc : null;
 		const outcome = total != null && g.dc != null ? {key: pass ? "success" : "fail",
 			word: pass ? "Pass" : "Fail",
@@ -958,6 +996,7 @@ export function autoCall (key) {
 	afterCommit(key);
 }
 function afterCommit (key) {
+	ui.editing = null;
 	ui.justResolved.add(key);
 	if (walkKind(key) === "stealth") { const i = callSeg(key); if (e.stealthGroup(i).complete) ui.stealthAsked.add(segKey(i)); }
 	sayResult(key);

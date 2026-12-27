@@ -248,6 +248,69 @@ $root: "#pt-root";
 	}
 
 	// ---------- Odds cells ----------
+	#{$root} .ck-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+
+		> :first-child {
+			min-width: 0;
+		}
+
+		[data-act="explain-check"] {
+			flex: none;
+			background: transparent;
+			border: 0;
+			color: var(--pt-accent-text);
+			font-size: var(--pt-f-xs);
+			text-decoration: underline;
+			text-underline-offset: 3px;
+			min-width: 44px;
+			min-height: 44px;
+			padding: 0 4px;
+
+			&:hover {
+				background: var(--pt-accent-tint);
+			}
+		}
+	}
+
+	#pt-root #pt-check-why {
+		inset: 0;
+		margin: auto;
+		height: fit-content;
+		max-height: calc(100dvh - 24px);
+		max-width: calc(100vw - 24px);
+		overflow-wrap: anywhere;
+		font-size: var(--pt-f-sm);
+
+		.pop__head,
+		.ck-line {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+		}
+
+		.ck-facts {
+			display: grid;
+			gap: 6px;
+			padding: 12px;
+			overflow: auto;
+			font-variant-numeric: tabular-nums;
+		}
+
+		strong.ck-line {
+			border-top: 1px solid var(--pt-border);
+			padding-top: 6px;
+		}
+
+		.ck-origin {
+			color: var(--pt-ink-2);
+		}
+	}
+
 	#{$root} .ck {
 		display: flex;
 		align-items: center;

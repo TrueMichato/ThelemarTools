@@ -9,6 +9,24 @@ export class JourneyRollsPage {
 	get formula () { return this.page.locator(".spot .entry__hint.mono"); }
 	get result () { return this.page.locator(".spot .result__how"); }
 	get total () { return this.page.locator(".spot .result__total"); }
+	get why () { return this.page.locator(".popover--why"); }
+
+	async checkWhy (text: RegExp, anchor = "spot-why") {
+		await this.fk(anchor).press("Enter");
+		await expect(this.why).toContainText(text);
+		await expect(this.fk("pop-done")).toBeFocused();
+		await this.page.keyboard.press("Escape");
+		await expect(this.fk(anchor)).toBeFocused();
+	}
+
+	async enlargeText () {
+		await this.page.locator("#jt-root").evaluate(root => {
+			const styles = getComputedStyle(root);
+			for (const key of Array.from(styles).filter(k => k.startsWith("--jt-f-"))) {
+				root.style.setProperty(key, `${1.5 * parseFloat(styles.getPropertyValue(key))}px`);
+			}
+		});
+	}
 
 	async start ({slow = false, rain = false, roster = null}: {slow?: boolean, rain?: boolean, roster?: object | null} = {}) {
 		await this.page.addInitScript(({key, roster}) => {
