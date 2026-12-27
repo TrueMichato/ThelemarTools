@@ -49,7 +49,10 @@ function checkItem ({entity, row, block, omit, previewOnly}) {
 		if (field !== "material" || previewOnly || assignment?.resonance) {
 			block(path, "unsupported-effect", "No target representation for this composition effect.");
 			if (assignment?.resonance) block(`${path}/resonance`, "unsupported-effect", "No stock resonance mapping. No substitute text or bonus was added.");
-		} else omit(path, row, `${row.base.name}: ${assignment?.name} ${assignment?.role} is absent from the portable item. No effect is baked into its stats.`);
+		} else {
+			const material = [assignment?.name, assignment?.role].filter(Boolean).join(" ");
+			omit(path, row, `${row.base.name}: ${material} is absent from the portable item. No effect is baked into its stats.`);
+		}
 	}
 }
 

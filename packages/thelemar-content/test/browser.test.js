@@ -10,6 +10,15 @@ test("the editor receives the current self-contained bundle, with no external ta
 	execFileSync(process.execPath, [fileURLToPath(new URL("../build-browser.mjs", import.meta.url)), "--check"]);
 });
 
+test("the omission notice names a material with or without its optional role", async () => {
+	const c = await createBrowserItemConverter();
+	const pack = await c.openItems(example());
+	const notice = async () => (await c.exportItems(pack)).report.findings.find(it => it.path === "/item/1/material").reason;
+	expect(await notice()).toContain("Iron focus is absent");
+	delete pack.item[1].native.material.role;
+	expect(await notice()).toContain("Iron is absent");
+});
+
 test("native work survives absent or mismatched local assets but no omission releases a pair", async () => {
 	const file = new File(["not a schema"], "homebrew.json");
 	const book = example();
