@@ -46,7 +46,7 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_getData () {
 		// An entry query does not propagate to imports. Map the same URLs for static and
 		// dynamic imports so each page has only one store, including on subpath hosts.
-		const assetQuery = "?tracker-3";
+		const assetQuery = "?tracker-4";
 		const entry = this._page.replace(/\.html$/, ".js");
 		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
 		const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${assetQuery}`]));
@@ -160,7 +160,11 @@ class _PageGeneratorPartyTracker extends _PageGeneratorStandalone {
 
 	_stylesheets = ["partytracker"];
 	_scriptsModules = ["partytracker.js"];
-	_assetModules = [...getTrackerModules("partytracker"), "charactersheet/charactersheet-class-utils.js"];
+	_assetModules = [
+		...getTrackerModules("partytracker"),
+		"charactersheet/charactersheet-class-utils.js",
+		"charactersheet/charactersheet-state.js",
+	];
 }
 
 class _PageGeneratorBlocklist extends PageGeneratorGeneric {

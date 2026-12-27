@@ -45,23 +45,23 @@ The module exports `AREAS`, `store`, `shell`, `registerArea`, `ready` (the initi
 
 ### Upgrading with a warm browser cache
 
-Party, Journey, the DM Screen and Encounter Workspace can load the same scripts. A new Party page must not get an older roster writer or serializer; a new Journey page needs the matching Party roll helpers. A query on an entry script alone does **not** change its relative imports.
+Party, Journey, the DM Screen and Encounter Workspace can load the same scripts. A new Party page must not get an older roster writer or serializer; a new Journey page needs the matching Party roll helpers. Keep `charactersheet-state.js` in both the Sheet and Party import maps: Party loads it lazily to calculate imported characters. A query on an entry script alone does **not** change its relative imports.
 
 `_PageGeneratorStandalone` in `node/generate-pages/generate-pages-page-generator-config.js` gives both tracker pages, the home page, DM Screen and Encounter Workspace one stable `assetQuery`. Their relative import maps precede the first module and cover the entry, the tracker directories on their own pages and the listed dependencies. This also makes `import("./js/partytracker.js")` reuse the page's one store. The entry `src`, page CSS and classic scripts need explicit queries because import maps do not apply to those URLs. Keep `js/navigation.js` (Save State) and `js/utils.js` (storage) together so the handler can show incomplete-backup warnings.
 
 For incompatible changes, bump `assetQuery`, update `_assetModules` for newly coupled dependencies and regenerate the HTML. `PARTY_RESTORE_MODULES` includes the lazy store import used when a restore removes the destination party. `ENCOUNTER_SHARED_MODULES` keeps DM Screen and Encounter on the same state and creature editor code. Keep the hand-authored `charactersheet.html` in sync for the Sheet controller, library, class resolver, spells, Play, export, mobile, both Respec scripts and shared scripts. Deploy HTML and assets together. This takes effect **when the new HTML loads** in a browser with import-map support. Wait for saves and close old editing tabs before switching versions. An older writer does not preserve import provenance; reverting the HTML alone is not a safe rollback. Never clear browser storage to refresh scripts.
 
-To replay the Round 74 upgrade locally, run from the repository root with Chromium installed. Repeat with `f4b7bfff2c9e8ada45a488932f479624d1f05bae` as the older, pre-Round 74 control:
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-3`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 23cf40636b61a48f0f2dc788f3e41b605ef42da4 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 9f180a23022dfcea5868c01884d2cc13aa777a01 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
 
-The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers the home page, a selectively cached Encounter model and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. The two trees can also be extracted release archives.
+The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers Home, the Sheet, a selectively cached Encounter model, the coupled party refresh modules and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. Encounter priming uses the **old** page's import map so a cached versioned dependency is actually exercised. The two trees can also be extracted release archives.
 
 ## Shell (`partytracker-shell.js`)
 
