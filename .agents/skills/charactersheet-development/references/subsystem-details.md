@@ -3124,9 +3124,10 @@ An item may carry `material: {name, source}` — a **non-destructive reference**
   Many carry an `appliesTo` gate — Darkmetal's `+1 AC` is `["shield"]` only.
 - Axes are **tri-state**: `number` / `"na"` (cannot apply) / `null` (Varies).
   `magicCapacity` also accepts `"infinity"` / `"-infinity"`.
-- `CharacterSheetMaterials.stepDamageDie` uses an **11-step ladder** (`1d4 … 3d10`) with
-  negative steps. `CharacterSheetUpgrades.increaseDamageDie` is a *different*, narrower
-  ladder capped at `1d12` — do not merge them.
+- `CharacterSheetMaterials.stepDamageDie` uses the **11-step ladder** (`1d4 … 3d10`) with
+  negative steps. Sheet upgrades delegate after extracting the bare die. Keep the fallback
+  in `js/itembuilder/itembuilder-composition-rules.js` aligned with Parser: Item Pack uses
+  those pure helpers without loading the Sheet, Parser or an installed catalog.
 - ⚠️ `_data.ac.armor` / `_data.ac.shield` are snapshots stamped at `equip()` time.
   `_onItemMaterialChanged()` must call `_refreshEquippedAcSlots()` or an equipped item's
   material change never reaches AC / Dex cap / STR penalty.

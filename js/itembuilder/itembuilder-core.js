@@ -1,5 +1,6 @@
 import {CharacterSheetMaterials} from "../charactersheet/charactersheet-materials.js";
 import {getItemReference as _ref, packItemUid} from "./itembuilder-identity.js";
+import {formatDamageDie as _formatDamageDie, increaseDamageDie, parseDamageDie as _parseDamageDie, projectUpgradeStats} from "./itembuilder-composition-rules.js";
 import {
 	getAggregatedUpgradeEffects,
 	getEligibleUpgrades,
@@ -116,43 +117,8 @@ function _removeMatching (base, removals, getKey = it => JSON.stringify(it)) {
 	return _copy(base || []).filter(it => !removalKeys.has(getKey(it)));
 }
 
-function _parseDamageDie (damageDie) {
-	const match = String(damageDie || "").match(/^(\s*)(\d+)d(\d+)(\s*[+-]\s*\d+)?(\s*)$/i);
-	if (!match) return null;
-	return {
-		prefix: match[1],
-		count: Number(match[2]),
-		sides: Number(match[3]),
-		modifier: match[4] || "",
-		suffix: match[5],
-	};
-}
-
-function _formatDamageDie ({prefix = "", count, sides, modifier = "", suffix = ""}) {
-	return `${prefix}${count}d${sides}${modifier}${suffix}`;
-}
-
-/**
- * The builder's own die-stepper, which unlike the sheet's PRESERVES prefix, modifier and
- * suffix — the builder edits an authored string a human typed and must hand it back in the
- * same shape.
- *
- * It walks the same Thelemar progression as `CharacterSheetUpgrades.increaseDamageDie`, and
- * must: this is on the `Superior` path (`upgradeEffects.damageDieIncrease`, applied to
- * `dmg1`/`dmg2` below), so a private ladder here would make the builder's preview disagree
- * with the sheet's combat tab about the same weapon.
- *
- * The count is no longer fixed. `1d12 -> 2d6` moves both terms, which is exactly why the
- * sides-only ladder capped out and did nothing.
- */
 function _increaseDamageDie (damageDie, steps = 1) {
-	if (!damageDie || !steps) return damageDie;
-	const parsed = _parseDamageDie(damageDie);
-	if (!parsed) return damageDie;
-	const stepped = CharacterSheetMaterials.stepDamageDie(`${parsed.count}d${parsed.sides}`, steps);
-	const match = /^(\d+)d(\d+)$/.exec(stepped);
-	if (!match) return damageDie;
-	return _formatDamageDie({...parsed, count: Number(match[1]), sides: Number(match[2])});
+	return increaseDamageDie(damageDie, steps, CharacterSheetMaterials.stepDamageDie);
 }
 
 function _getGeneratedEntries ({material, upgrades, gemstone, upgradeCatalog}) {
@@ -603,25 +569,7 @@ export class ItemBuilderCore {
 		}
 
 		const upgradeEffects = getAggregatedUpgradeEffects({appliedUpgrades: upgrades}, {catalog: catalogs.upgrades});
-		for (const prop of [
-			"bonusWeaponAttack",
-			"bonusWeaponDamage",
-			"bonusSpellAttack",
-			"bonusSpellSaveDc",
-			"bonusAc",
-			"bonusSavingThrow",
-			"bonusAbilityCheck",
-			"bonusProficiencyBonus",
-			"bonusSavingThrowConcentration",
-			"bonusSpellDamage",
-		]) {
-			if (upgradeEffects[prop]) out[prop] = (Number(out[prop]) || 0) + upgradeEffects[prop];
-		}
-		if (upgradeEffects.critThresholdReduction) out.critThreshold = Math.max(2, (Number(out.critThreshold) || 20) - upgradeEffects.critThresholdReduction);
-		if (upgradeEffects.damageDieIncrease) {
-			out.dmg1 = _increaseDamageDie(out.dmg1, upgradeEffects.damageDieIncrease);
-			out.dmg2 = _increaseDamageDie(out.dmg2, upgradeEffects.damageDieIncrease);
-		}
+		out = projectUpgradeStats(out, upgradeEffects, CharacterSheetMaterials.stepDamageDie);
 		if (upgradeEffects.tags.length || upgradeEffects.notes.length || upgradeEffects.effects.length) {
 			out.effects = _mergeUnique(
 				out.effects,
