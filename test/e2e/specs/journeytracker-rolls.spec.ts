@@ -12,6 +12,11 @@ const chars = [
 	{name: "Dan", overrides, hp: {current: 0, max: 12}},
 ];
 
+test.beforeEach(async ({context}) => {
+	// Both tabs use the local roster. Optional book downloads can race the history reload.
+	await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+});
+
 test("Party bonuses reach the DC 10 preview and the dice; Roll all leaves 0 HP for the DM", async ({context, page}) => {
 	const errors = watchErrors(page);
 	const pt = await context.newPage();
