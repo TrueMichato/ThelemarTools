@@ -412,6 +412,16 @@ dd[data-result="resolved"] {
 		}
 	}
 
+	@media (width <= 390px) {
+		:root {
+			--gap: 3.5vw;
+		}
+
+		#composition-preview {
+			padding: var(--gap);
+		}
+	}
+
 	.files:has(#welcome:not([hidden])) {
 		margin-top: 0;
 	}
