@@ -814,6 +814,20 @@ or partially mutate method state. Random target effects such as Spell
 Shattering Strike are transient reminders; they are not persisted as conditions
 on the player character.
 
+### Spending and correcting counters
+
+Combat checks the action and the full price before use. A linked custom
+ability that costs two points is unavailable with one left; **+** restores
+one point. A Fighter's Second Wind result shows the roll and actual HP change
+after the cap. Its pip is a correction only: it never rolls healing.
+
+Using Bardic Inspiration can also spend an optional rider's own use. Both
+balances are checked after the last choice and paid together. This differs
+from arming Destructive Wrath: that reserves no Action and spends Channel
+Divinity only on eligible damage. A triggered feat die likewise belongs to
+the qualifying roll, not a generic Use button. See [counter ownership and
+save failures](04-state-management.md#resource-mutations-and-manual-rendering).
+
 ---
 
 ## Combat Tab Rendering

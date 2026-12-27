@@ -347,8 +347,15 @@ User action → Module event handler → state.setX() → module.render() → pa
 
 No reactive system — renders are explicit. Related modules re-render together (e.g., adding a feature triggers combat + features re-render).
 
-Resource controls use `state` mutation → existing save boundary →
-`page._refreshResourceDisplays()`. This render-only helper synchronizes Overview,
+Page resource controls use `_pRunResourceAction` for per-load duplicate
+suppression. Check `owner.isCurrent()` and the original price after choices;
+mutate through the existing exact-ID writer, then await `_pFinishResourceAction`.
+It does the synchronous follow-up and guarded save, reporting the original
+balance change separately from persistence. A `handledByPage` result requires
+no second action charge, refresh or save in Combat. Detached companion roll
+hooks stage changes for the owning actor operation, never the player's save.
+
+`page._refreshResourceDisplays()` is render-only. It synchronizes Overview,
 Features, Combat resources/actions, stamina and dependent custom counters, plus
 active Play Mode. Do not substitute `_renderCharacter()` or `Combat.render()`:
 full Combat rendering clears an armed blade-cantrip rider and post-attack offer.

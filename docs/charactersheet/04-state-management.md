@@ -192,14 +192,27 @@ Surge before Overview renders. Second Wind uses belong to the feature. The
 loader keeps its explicitly linked mirror ID so favorites and custom abilities
 survive a reload, but still removes stale independent Fighter counters.
 
-After a successful counter mutation, save through the Page controller, then call
-`Page._refreshResourceDisplays()`. This shared, render-only path updates the
+The Page's resource actions capture the actor, raw data, character ID and load
+generation. A second submission of the same pending action is ignored; a new
+load can act immediately. Recheck the chosen grant and price after each choice.
+For example, changing a Bard's uses while choosing an Inspiration rider cancels
+the old choice, even if the new balance would still cover it. A pool with a
+duplicate ID or conflicting mirrored counts cannot authorize payment. Combat
+pips remain manual corrections, not an invitation to apply a rider.
+
+`Page._pFinishResourceAction()` refreshes the committed change and requests
+the result of a guarded save. The transient result shows the pool before and
+after payment. **Not saved** means the spend is already on the sheet. Retry
+saving or export a backup; do not use the ability again to save it. If the
+character changed during storage, inspect the original character first.
+There is no separate transaction log or automatic refund on a save failure.
+
+`Page._refreshResourceDisplays()` is the shared, render-only path. It updates the
 Overview and Features rows, activation availability, Combat resource/Fighter/
-action displays, Stamina number, custom-ability panel, and the active Play Mode
-view. It does not spend, save, or recursively call the full character renderer.
-The Combat method wrapper also uses it after its transaction has already saved,
-without saving a second time. Invalid pips and clamped Stamina adjustments do
-neither.
+action displays, Stamina number, feature and feat Use buttons, Overview
+favourites, custom-ability panel, and the active Play Mode view. It does not
+spend, save, or recursively call the full character renderer. Invalid pips
+and clamped Stamina adjustments do neither.
 
 Do not replace this targeted refresh with `Combat.render()`: that full renderer
 clears an armed spell rider and can dismiss a pending post-attack offer. Resource
@@ -207,6 +220,11 @@ corrections must preserve the ongoing attack flow. Augmented resource Use still
 goes through the existing resource-use transaction and feature activation path;
 cancellation spends and saves nothing. Pending state-end saves retain their
 separate resolution, persistence, and full-render lifecycle.
+
+**Scope:** Overview favourites use the same exact-ID payment paths as the
+corresponding cards. Play Mode's separate quick-feature, menu, ability and
+favourite shortcuts still call `useFeature` directly; they do not inherit
+these guarantees. Bespoke class handlers continue to own their own rules.
 
 ### Progression History
 

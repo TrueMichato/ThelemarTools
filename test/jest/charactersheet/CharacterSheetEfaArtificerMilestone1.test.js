@@ -247,7 +247,9 @@ describe("EFA Artificer Milestone 1 source separation", () => {
 			expect(body).toContain("_pMaybeApplyEfaFlashOfGenius");
 		}
 
-		const activationStart = source.indexOf("async _activateFeatureState (");
+		const entryStart = source.indexOf("async _activateFeatureState (");
+		expect(source.slice(entryStart, source.indexOf("\n\t}", entryStart))).toContain("this._pActivateFeatureOnce(");
+		const activationStart = source.indexOf("async _pActivateFeatureOnce (");
 		const activationBody = source.slice(activationStart, source.indexOf("\n\t}", activationStart) + 3);
 		expect(activationBody.indexOf("_pActivateEfaFlashOfGenius")).toBeGreaterThan(-1);
 		expect(activationBody.indexOf("_pActivateEfaFlashOfGenius")).toBeLessThan(activationBody.indexOf("_tryConsumeActiveStateToggleAction"));

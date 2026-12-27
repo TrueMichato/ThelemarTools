@@ -1642,7 +1642,12 @@ four keys the pipeline now understands:
 waiver **only when the descriptor offers it**, dismisses any previous summon,
 and creates a real companion via `_createResourceCastSummon()`.
 `charactersheet.js` `_pCastSpellWithResource()` asks both questions at cast
-time, so the concentration choice is surfaced rather than assumed.
+time, so the concentration choice is surfaced rather than assumed. It checks
+the same actor, feature, spell offer, exact pool, balance, concentration and
+previous summon after the choices. The legacy State writer accepts names,
+so Page refuses ambiguous spell or pool matches. Cancel or a stale choice
+leaves the payment and Combat action untouched. The cast and Combat action
+share one guarded save; the result reports the actual pool change.
 `getSummonSpiritStats({spellLevel, baseLevel})` is the extracted stat
 arithmetic, shared with the Spells tab's own summon picker.
 

@@ -358,18 +358,18 @@ class CharacterSheetCustomAbilities {
 				this._toggleAbility(ability.id);
 			});
 			leftControls.appendChild(toggleBtn);
-		} else if (ability.mode === "limited" && ability.uses) {
-			const usesDisplay = state.getCustomAbilityUsesDisplay?.(ability.id) || ability.uses;
+		} else if (ability.mode === "limited") {
+			const usesDisplay = state.getCustomAbilityUsesDisplay(ability.id);
 			const usesDiv = document.createElement("div");
 			usesDiv.className = "custom-abilities__uses";
-			usesDiv.innerHTML = `
-				<button class="custom-abilities__use-btn" ${usesDisplay.current <= 0 ? "disabled" : ""}>Use</button>
+			usesDiv.innerHTML = usesDisplay ? `
+				<button class="custom-abilities__use-btn" ${state.canUseCustomAbility(ability.id) ? "" : "disabled"}>${this._sheet._getLimitedAbilityUseLabel(ability)}</button>
 				<span class="custom-abilities__use-counter">${usesDisplay.current}/${usesDisplay.max}</span>
 				<span class="custom-abilities__recharge" title="${usesDisplay.recharge === "short" ? "Recharges on Short Rest" : "Recharges on Long Rest"}">
 					${usesDisplay.recharge === "short" ? "⚡SR" : "🌙LR"}
 				</span>
-			`;
-			(/** @type {*} */ (usesDiv.querySelector(".custom-abilities__use-btn"))).addEventListener("click", (/** @type {*} */ e) => {
+			` : "Resource unavailable. Edit the ability to choose a pool.";
+			usesDiv.querySelector(".custom-abilities__use-btn")?.addEventListener("click", (/** @type {*} */ e) => {
 				e.stopPropagation();
 				this._useAbility(ability.id);
 			});
@@ -1186,14 +1186,7 @@ class CharacterSheetCustomAbilities {
 	}
 
 	_useAbility (id) {
-		const state = this._sheet.getState();
-		if (state.useCustomAbility(id)) {
-			this.render();
-			this._sheet._updateAllCalculations?.();
-			this._sheet._renderResources?.();
-			this._sheet._combat?.renderCombatActions?.();
-			this._sheet._saveCurrentCharacter?.();
-		}
+		return this._sheet._pUseLimitedAbility(id);
 	}
 
 	async _confirmDelete (id, name) {
