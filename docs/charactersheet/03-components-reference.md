@@ -642,6 +642,17 @@ _renderSpellList()
 **Lines**: ~2,008  
 **Role**: Items & Equipment
 
+**Using items.** Inventory and Combat share one pending choice per inventory
+row. Closing a prompt, switching characters, replacing the item or changing
+its quantity, charges, equipment or attunement invalidates the choice.
+A cancelled scroll check costs nothing; a completed failed check consumes
+the scroll. Healing reports HP actually gained, not the uncapped roll.
+Staff healing still goes to the chosen recipient; **Apply to Self** works
+only on the original character. A manual recharge reuses the displayed roll.
+Gemstone buttons spend or restore the socket's uses, not the host's charges.
+If the result says **Not saved**, retry Save or export a backup instead of
+repeating the action.
+
 ### Key Methods
 
 ```javascript

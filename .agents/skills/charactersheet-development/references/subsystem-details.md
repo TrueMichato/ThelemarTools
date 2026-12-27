@@ -2614,6 +2614,12 @@ A Divine Soul Sorcerer's affinity grants ONE always-prepared spell (Good → cur
 
 ## Inventory Item Format
 
+Inventory `_pWithItemChoice` binds a pending consumable, gear, healing staff
+or manual recharge to the live character, generation and stored row, not a
+projected item. Recheck after prompts and before payment. Consume the stack
+before healing or applying dish effects. `_pSaveItemStatus` distinguishes
+the local effect from persistence. Socket buttons carry `gemInstanceId`.
+
 ### Items (`_data.inventory[]`)
 ```javascript
 {
