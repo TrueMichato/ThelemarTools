@@ -19,6 +19,8 @@ export class ItemPackPage {
 	get entries () { return this.field("Entries (JSON array)"); }
 	get name () { return this.field("Name"); }
 	get record () { return this.choice("Record"); }
+	get confirmMaster () { return this.button("I saved this master"); }
+	get revision () { return this.page.locator("#revision"); }
 
 	field (name: string) { return this.page.getByLabel(name, {exact: true}); }
 	choice (name: string) { return this.page.getByRole("combobox", {name, exact: true}); }
@@ -88,6 +90,22 @@ export class ItemPackPage {
 	async discard () {
 		this.confirm();
 		await this.button("Discard draft").click();
+	}
+
+	async preventMasterDownload () {
+		await this.page.evaluate(() => {
+			const click = HTMLAnchorElement.prototype.click;
+			HTMLAnchorElement.prototype.click = function () {
+				HTMLAnchorElement.prototype.click = click;
+				this.addEventListener("click", event => {
+					event.preventDefault();
+					document.body.dataset.prevented = this.download;
+				}, {once: true});
+				click.call(this);
+			};
+		});
+		await this.button("Download master").click();
+		await expect(this.page.locator("body")).toHaveAttribute("data-prevented", /[.]master[.]json$/);
 	}
 
 	async download<T> (kind = "master"): Promise<T> {

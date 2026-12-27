@@ -64,6 +64,7 @@ test("phone: drop is local and inert; renaming updates incoming copies without r
 	const saved = await editor.download<Master>();
 	expect(saved.item[0].base).toEqual({...book.item[0], name: "Old Brass"});
 	expect(saved.item[2].base._copy).toEqual({...book.item[2]._copy, name: "Old Brass"});
+	await editor.confirmMaster.click();
 	await editor.open(saved);
 	expect(await editor.download()).toEqual(saved);
 	await editor.checkInert();
@@ -76,6 +77,41 @@ test("phone: drop is local and inert; renaming updates incoming copies without r
 		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
 	].map(path => `GET ${origin}/${path}`));
 	expect(requests.filter(request => !allowed.has(request))).toEqual([]);
+});
+
+test("a prevented master download retains both guards until confirmation, and a new edit resets it", async ({page}) => {
+	const editor = new ItemPackPage(page);
+	const prompts: string[] = [];
+	page.on("dialog", async dialog => {
+		prompts.push(dialog.type());
+		await dialog.dismiss();
+	});
+	await editor.goto();
+	await editor.open(example());
+	await editor.name.fill("Keep this edit");
+	await editor.apply();
+	await editor.preventMasterDownload();
+	await expect(editor.revision).toContainText("not confirmed");
+	await editor.open(example());
+	await expect(editor.status).toContainText("cancelled");
+	await editor.site.click();
+	await expect(editor.name).toHaveValue("Keep this edit");
+	expect(prompts).toEqual(["confirm", "beforeunload"]);
+
+	const saved = await editor.download<Master>();
+	expect(saved.item[0].base.name).toBe("Keep this edit");
+	await editor.confirmMaster.click();
+	await editor.open(saved);
+	await editor.open(saved);
+	await expect(editor.revision).toHaveText("No unsaved changes");
+	expect(prompts).toHaveLength(2);
+
+	await editor.name.fill("Next revision");
+	await editor.apply();
+	await expect(editor.confirmMaster).toBeHidden();
+	await editor.open(saved);
+	await expect(editor.name).toHaveValue("Next revision");
+	expect(prompts).toEqual(["confirm", "beforeunload", "confirm"]);
 });
 
 test("bad input, cancelled replacement and an invalid draft cannot replace the applied master", async ({page}) => {
@@ -150,6 +186,7 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	expect(master.dependencies).toContainEqual({from: original.item[1].id, kind: "draconicResonance", to: echo.id});
 	master.native.draconicResonance.reverse();
 	master.item.reverse();
+	await editor.confirmMaster.click();
 	await editor.open(master);
 	await editor.record.selectOption(echo.id);
 	await expect(editor.incoming).toContainText("Used by Road Token");
@@ -210,9 +247,14 @@ test("format 1: approved omissions, portable and companion restore; edits or mis
 	await editor.discard();
 	await expect(editor.approvals.first()).not.toBeChecked();
 	await editor.approve();
-	const master = await editor.download<Master>();
 	const portable = await editor.download<Book>("portable");
 	const companion = await editor.download("companion");
+	await expect(editor.confirmMaster).toBeHidden();
+	editor.confirm(false);
+	await editor.open(book);
+	await expect(editor.status).toContainText("cancelled");
+	const master = await editor.download<Master>();
+	await editor.confirmMaster.click();
 	expect(portable).toEqual({_meta: book._meta, item: book.item});
 	expect(master.item[1].native?.material).toEqual({name: "Iron", source: "DemoSample", role: "focus"});
 	await editor.restore(portable);

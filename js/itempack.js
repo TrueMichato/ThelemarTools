@@ -14,7 +14,9 @@ let preview;
 let selected;
 let readDraft;
 let pending = false;
-let unsaved = false;
+let masterState = "clean";
+
+const hasUnsavedWork = () => pending || masterState !== "clean";
 
 function guardLeave (event) {
 	event.preventDefault();
@@ -22,14 +24,19 @@ function guardLeave (event) {
 }
 
 function updateGuard () {
-	if (pending || unsaved) window.addEventListener("beforeunload", guardLeave);
+	if (hasUnsavedWork()) window.addEventListener("beforeunload", guardLeave);
 	else window.removeEventListener("beforeunload", guardLeave);
 	byId("download").disabled = pending;
+	byId("confirm-master").hidden = pending || masterState !== "requested";
 	byId("convert").disabled = pending;
 	byId("changes").hidden = !pending;
 	byId("pending").hidden = !pending;
 	byId("checks").hidden = pending;
-	byId("revision").textContent = pending ? "Unapplied draft" : unsaved ? "Master not downloaded" : "No unsaved changes";
+	byId("revision").textContent = pending ? "Unapplied draft" : {
+		clean: "No unsaved changes",
+		dirty: "Master not downloaded",
+		requested: "Master download not confirmed. Check your downloads before confirming.",
+	}[masterState];
 }
 
 async function run (message, action) {
@@ -127,12 +134,12 @@ function replaceDraft () {
 
 async function applyMaster (next, {id = next.item[0].id, filename, changed = true} = {}) {
 	const result = await converter.exportItems(next, {approvedOmissions: []});
-	if (filename != null && (pending || unsaved) && !window.confirm("Replace this workspace and lose any undownloaded changes?")) return false;
+	if (filename != null && hasUnsavedWork() && !window.confirm("Replace this workspace and lose any unsaved changes?")) return false;
 	master = next;
 	records = getRecords(master);
 	preview = result;
 	selected = id;
-	unsaved = changed;
+	masterState = changed ? "dirty" : "clean";
 	if (filename != null) {
 		byId("filename").textContent = filename || "Local file";
 		byId("restore").open = false;
@@ -193,8 +200,16 @@ byId("restore-pair").onclick = () => run("Checking both files…", async () => {
 });
 byId("download").onclick = () => {
 	download("master", master);
-	unsaved = false;
+	// A download request has no completion signal: Save As can still be cancelled.
+	if (masterState !== "clean") masterState = "requested";
 	updateGuard();
+};
+byId("confirm-master").onclick = () => {
+	if (pending || masterState !== "requested") return;
+	masterState = "clean";
+	status.textContent = "You confirmed you saved this master.";
+	updateGuard();
+	byId("download").focus();
 };
 byId("convert").onclick = () => {
 	if (!window.confirm("Work on a format 2 copy instead? Download format 1 first if you need its export route. Your input file will not change.")) return;

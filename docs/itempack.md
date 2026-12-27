@@ -7,7 +7,7 @@ Use **Utilities → Item Pack Workspace** (`itempack.html`) over HTTPS or localh
 1. Use **Open JSON file** or drop the [Road Token example](../packages/thelemar-content/examples/road-token.json) anywhere on the page. An ordinary import creates a format 1 master with new record IDs. Opening that master again keeps its IDs and format.
 2. Select `Road Token|DemoSample`. The name after `|` is the source. Edit **Entries** as a JSON array, for example `["Point toward the road."]`. The editor shows literal tags, not rendered HTML or calculated stats.
 3. **Apply changes** checks a copy. **Discard draft** returns to the applied version. Selecting another record or opening a replacement asks before discarding edits. Your browser may also warn on leaving, but closing a mobile tab can lose work without warning.
-4. **Download master** keeps the complete native file. The input is never written back. **Review export** explains what can go to the named 5etools target.
+4. Choose **Download master**. Check that the complete native file was saved, then choose **I saved this master**. The workspace cannot tell if a download was blocked or cancelled. It keeps warning before replacement or navigation until you confirm. A new edit restores the warning. Downloading a portable file or companion does not count as saving the master. The input is never written back.
 
 Ordinary files need `_meta` and a nonempty `item` list. The only optional root lists are `itemMaterial` and `combatMethod`. A mixed book, unsupported version or bad pair is not partially opened. Keep the original and prepare an item-only copy separately. A format 1 file with broken or ambiguous identities may be inspectable but cannot be safely edited until the original links are repaired.
 
