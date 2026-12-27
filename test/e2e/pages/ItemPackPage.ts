@@ -18,9 +18,10 @@ export class ItemPackPage {
 	get approvals () { return this.page.getByRole("checkbox", {name: /^Omit /}); }
 	get entries () { return this.field("Entries (JSON array)"); }
 	get name () { return this.field("Name"); }
-	get record () { return this.field("Record"); }
+	get record () { return this.choice("Record"); }
 
 	field (name: string) { return this.page.getByLabel(name, {exact: true}); }
+	choice (name: string) { return this.page.getByRole("combobox", {name, exact: true}); }
 	button (name: string) { return this.page.getByRole("button", {name, exact: true}); }
 	confirm (yes = true) { this.page.once("dialog", dialog => yes ? dialog.accept() : dialog.dismiss()); }
 	async idle () { await expect(this.page.locator("#workspace")).toBeEnabled(); }
@@ -102,8 +103,19 @@ export class ItemPackPage {
 		if (await details.getAttribute("open") == null) await details.locator("summary").click();
 		await this.field("Brew schema folder").setInputFiles(resolve("node_modules/5etools-utils/schema/brew"));
 		await this.idle();
+		await this.changeScenes(scenes);
+	}
+
+	async changeScenes (scenes?: string) {
 		await this.field("Scenes schema").setInputFiles(scenes ?? file({}));
-		await this.idle();
+		await expect(this.page.locator("#workspace")).toBeEnabled({timeout: 20000});
+	}
+
+	async outcomes (name: string) {
+		await this.result.getByText(/^Field outcomes/).click();
+		const summary = this.result.locator("summary").filter({hasText: name});
+		await summary.click();
+		return summary.locator("..");
 	}
 
 	async approve () {

@@ -146,6 +146,22 @@ fieldset {
 	margin: clamp(1rem, 6vh, 5rem) auto 0;
 }
 
+.files:has(#welcome[hidden]) {
+	padding-block: 0.5rem;
+
+	.actions {
+		margin-block: 0.25rem;
+	}
+
+	details {
+		margin-top: 0.5rem;
+	}
+
+	.note {
+		display: none;
+	}
+}
+
 #welcome {
 	margin-bottom: 1.5rem;
 }
@@ -192,7 +208,7 @@ section {
 }
 
 #filename {
-	flex: 1 1 13rem;
+	flex: 1 1 7rem;
 }
 
 button,
@@ -225,7 +241,6 @@ summary {
 button {
 	color: var(--accent);
 	border-color: var(--line);
-	transition: background-color 120ms ease-out;
 
 	&:enabled:hover {
 		background: var(--tint);
@@ -238,10 +253,6 @@ button {
 		&:enabled:hover {
 			background: color-mix(in srgb, var(--fill) 85%, #000);
 		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		transition: none;
 	}
 }
 

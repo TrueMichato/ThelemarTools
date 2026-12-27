@@ -81,13 +81,16 @@ test("bad input, cancelled replacement and an invalid draft cannot replace the a
 	await expect(editor.error).toContainText("JSON array");
 	await expect(editor.button("Download master")).toBeDisabled();
 	await expect(editor.entries).toHaveValue("[");
+	await editor.entries.fill("[9007199254740993]");
+	await editor.apply();
+	await expect(editor.error).toContainText("Cannot preserve the number");
 	editor.confirm(false);
 	await editor.open(example());
 	await expect(editor.status).toContainText("cancelled");
-	await expect(editor.entries).toHaveValue("[");
+	await expect(editor.entries).toHaveValue("[9007199254740993]");
 	editor.confirm(false);
 	await editor.site.click();
-	await expect(editor.entries).toHaveValue("[");
+	await expect(editor.entries).toHaveValue("[9007199254740993]");
 	await editor.discard();
 	await editor.open({...example(), spell: []});
 	await expect(editor.error).toContainText("spell");
@@ -118,14 +121,14 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	for (const source of ["DemoSample", "OtherBook"]) {
 		await editor.button("Add resonance").click();
 		await editor.name.fill("Waypost Echo");
-		await editor.field("Source").selectOption(source);
+		await editor.choice("Source").selectOption(source);
 		await editor.field("Domain").fill("Wayfinding");
 		await editor.entries.fill('["Repeat the last direction."]');
 		await editor.apply();
 		await expect(editor.error).toBeEmpty();
 	}
 	await editor.record.selectOption({label: "Road Token|DemoSample"});
-	await editor.field("Resonance").selectOption({label: "Waypost Echo|DemoSample"});
+	await editor.choice("Resonance").selectOption({label: "Waypost Echo|DemoSample"});
 	await editor.apply();
 	await expect(editor.result).toContainText("Dependenciesresolved");
 	await expect(editor.result).toContainText("Gameplayillegal");
@@ -155,6 +158,29 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	expect(await editor.download()).toEqual(renamed);
 });
 
+test("a material link must be cleared before a new definition can take its place", async ({page}) => {
+	const editor = new ItemPackPage(page);
+	await editor.goto();
+	await editor.open(example());
+	await editor.button("Add material").click();
+	await editor.name.fill("Tin");
+	await editor.apply();
+	const added = await editor.download<Master>();
+	await editor.record.selectOption({label: "Road Token|DemoSample"});
+	const material = editor.choice("Material");
+	await expect(material.getByRole("option", {name: "Tin|DemoSample"})).toHaveCount(0);
+	await material.selectOption({label: "None"});
+	await editor.apply();
+	const cleared = await editor.download<Master>();
+	expect(cleared.item[1]).toEqual({id: added.item[1].id, base: added.item[1].base});
+	await material.selectOption({label: "Tin|DemoSample"});
+	await editor.apply();
+	await expect(editor.result).toContainText("Tin is absent from the portable item");
+	const next = await editor.download<Master>();
+	expect(next.item[1].native?.material).toEqual({name: "Tin", source: "DemoSample"});
+	expect(next.native).toEqual(added.native);
+});
+
 test("format 1: approved omissions, portable and companion restore; edits or mismatched pairs fail closed", async ({page}) => {
 	test.skip(!scenes, "Requires the separately pinned local scenes schema.");
 	const editor = new ItemPackPage(page);
@@ -163,12 +189,15 @@ test("format 1: approved omissions, portable and companion restore; edits or mis
 	delete book.item[1].material;
 	await editor.open(book);
 	await editor.record.selectOption({label: "Road Token|DemoSample"});
-	await editor.field("Material").selectOption({label: "Iron|DemoSample"});
-	await editor.field("Material role").selectOption("focus");
+	await editor.choice("Material").selectOption({label: "Iron|DemoSample"});
+	await editor.choice("Material role").selectOption("focus");
 	await editor.apply();
 	await editor.schemas(scenes);
 	await editor.approve();
 	await expect(editor.result).toContainText("Portable pair ready");
+	const fields = await editor.outcomes("Road Token|DemoSample");
+	await expect(fields).toContainText("companion-only /item/1/material");
+	await expect(fields).toContainText("exact /item/1/entries");
 	await editor.name.fill("Temporary name");
 	await expect(editor.button("Download portable")).toHaveCount(0);
 	await editor.discard();
@@ -191,7 +220,14 @@ test("format 1: approved omissions, portable and companion restore; edits or mis
 	await expect(editor.status).toContainText("Restored");
 	expect(await editor.download()).toEqual(master);
 	await editor.approve();
-	await editor.schemas();
+	await editor.name.fill("Weathered Brass");
+	await editor.apply();
+	await expect(editor.approvals).toHaveCount(2);
+	await expect(editor.approvals.first()).not.toBeChecked();
+	await expect(editor.button("Download portable")).toHaveCount(0);
+	await editor.approve();
+	await editor.changeScenes();
+	await expect(editor.result).toContainText("Unexpected plutonium-scenes SHA-256");
 	await expect(editor.button("Download portable")).toHaveCount(0);
 });
 

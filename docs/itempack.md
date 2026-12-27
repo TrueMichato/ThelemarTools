@@ -1,6 +1,6 @@
 # Item Pack Workspace
 
-Use **Utilities → Item Pack Workspace** (`itempack.html`) to edit a local JSON file without installing it. This is separate from **Homebrew Builder**. The workspace has no account, upload, autosave, character integration or site backup. Work stays in the tab. **Download master** and check your browser's downloads before closing it.
+Use **Utilities → Item Pack Workspace** (`itempack.html`) over HTTPS or localhost to edit a local JSON file without installing it. This is separate from **Homebrew Builder**. The workspace has no account, upload, autosave, character integration or site backup. Work stays in the tab. **Download master** and check your browser's downloads before closing it.
 
 ## Try one item
 

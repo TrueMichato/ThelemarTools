@@ -87,6 +87,12 @@ function markDraft () {
 }
 
 function renderEditor (adding) {
+	select.querySelector("option[value='']")?.remove();
+	if (adding) {
+		const option = new Option("New record (draft)", "");
+		option.disabled = true;
+		select.prepend(option);
+	}
 	select.value = adding ? "" : selected;
 	byId("raw").hidden = !!adding;
 	const {format, formatVersion, packId, rulesVersion, provenance, _meta} = master;
@@ -100,6 +106,7 @@ function renderEditor (adding) {
 		selected,
 		adding,
 		newId: converter.newId,
+		readJsonFile: engine.readJsonFile,
 	});
 	pending = false;
 	updateGuard();
@@ -120,14 +127,14 @@ function replaceDraft () {
 
 async function applyMaster (next, {id = next.item[0].id, filename, changed = true} = {}) {
 	const result = await converter.exportItems(next, {approvedOmissions: []});
-	if (filename && (pending || unsaved) && !window.confirm("Replace this workspace and lose any undownloaded changes?")) return false;
+	if (filename != null && (pending || unsaved) && !window.confirm("Replace this workspace and lose any undownloaded changes?")) return false;
 	master = next;
 	records = getRecords(master);
 	preview = result;
 	selected = id;
 	unsaved = changed;
-	if (filename) {
-		byId("filename").textContent = filename;
+	if (filename != null) {
+		byId("filename").textContent = filename || "Local file";
 		byId("restore").open = false;
 		byId("portable").value = byId("companion").value = "";
 	}
@@ -198,7 +205,7 @@ byId("convert").onclick = () => {
 };
 select.onchange = () => {
 	if (!replaceDraft()) {
-		select.value = selected;
+		select.value = byId("raw").hidden ? "" : selected;
 		return;
 	}
 	selected = select.value;
@@ -209,7 +216,7 @@ byId("editor").onsubmit = event => {
 	event.preventDefault();
 	if (!pending) return;
 	run("Checking the draft…", async () => {
-		const {draft, id} = readDraft();
+		const {draft, id} = await readDraft();
 		await applyMaster(await converter.editItems(master, draft), {id});
 		return "Changes applied. Download the master to keep them.";
 	});

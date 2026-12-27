@@ -116,7 +116,7 @@ function composition ({container, records, dependencies, row, version}) {
 	};
 }
 
-export function showEditor ({container, incoming, master, records, dependencies, selected, adding, newId}) {
+export function showEditor ({container, incoming, master, records, dependencies, selected, adding, newId, readJsonFile}) {
 	const sources = Array.isArray(master._meta.sources) ? master._meta.sources.map(source => source?.json).filter(id => typeof id === "string") : [];
 	const record = records.get(selected);
 	const kind = adding || record.kind;
@@ -167,14 +167,14 @@ export function showEditor ({container, incoming, master, records, dependencies,
 		container.append(element("label", "Entries (JSON array)", entries), element("p", kind === "item"
 			? "Keep tags and nested entries as written. Leave blank for no entries."
 			: "Use one or more strings, for example [\"Repeat the last direction.\"]."));
-		inputs.push(out => {
+		inputs.push(async out => {
 			if (entries.value === initial && !adding) return;
 			if (!entries.value.trim() && kind === "item") {
 				delete out.entries;
 				return;
 			}
 			try {
-				out.entries = JSON.parse(entries.value);
+				out.entries = await readJsonFile(new Blob([entries.value]));
 			} catch (error) {
 				throw new Error(`Entries must be a JSON array: ${error.message}`, {cause: error});
 			}
@@ -184,7 +184,7 @@ export function showEditor ({container, incoming, master, records, dependencies,
 	const applyComposition = kind === "item" && composition({container, row, records, dependencies, version: master.formatVersion});
 	const initialName = name.value;
 	const initialSource = source.value;
-	return () => {
+	return async () => {
 		const draft = structuredClone(master);
 		const rows = kind === "item" ? draft.item : draft.native[kind] ??= [];
 		if (adding) rows.push(structuredClone(row));
@@ -198,7 +198,7 @@ export function showEditor ({container, incoming, master, records, dependencies,
 				Object.assign(getReference(from, kind), getItemReference(out));
 			}
 		}
-		for (const apply of inputs) apply(out);
+		for (const apply of inputs) await apply(out);
 		if (applyComposition) applyComposition(updated);
 		return {draft, id: updated.id};
 	};
