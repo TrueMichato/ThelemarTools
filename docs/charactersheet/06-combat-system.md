@@ -377,45 +377,12 @@ use the same key, so a summoner Jolt blocks a defender Jolt and vice versa until
 
 ### Rolling Attacks
 
-Attack rolls support advantage/disadvantage via modifier keys:
-
-```javascript
-_rollAttack(attackId, event) {
-    const attack = this._getAttackById(attackId);
-    if (!attack) return;
-    
-    const isAdvantage = event.shiftKey;
-    const isDisadvantage = event.ctrlKey || event.metaKey;
-    
-    // Roll the d20(s)
-    const roll1 = Renderer.dice.randomNumber(1, 20);
-    const roll2 = (isAdvantage || isDisadvantage) 
-        ? Renderer.dice.randomNumber(1, 20) 
-        : null;
-    
-    // Determine which to use
-    let finalRoll = roll1;
-    if (isAdvantage && roll2 !== null) {
-        finalRoll = Math.max(roll1, roll2);
-    } else if (isDisadvantage && roll2 !== null) {
-        finalRoll = Math.min(roll1, roll2);
-    }
-    
-    // Calculate total
-    const total = finalRoll + attack.attackBonus;
-    
-    // Check for critical hit/miss
-    const isCritical = this._isCriticalHit(finalRoll, attack);
-    const isCriticalMiss = finalRoll === 1;
-    
-    // Display result
-    this._displayAttackRoll(attack, {
-        roll1, roll2, finalRoll, total,
-        isAdvantage, isDisadvantage,
-        isCritical, isCriticalMiss,
-    });
-}
-```
+Shift adds advantage; Ctrl or Command adds disadvantage. A key does not
+override another source. The Sheet combines eligible effects, keys and the
+2014 attack tier (exhaustion 3+), applies removals, then rolls once. Any
+advantage and any disadvantage together mean one die. Attack rolls never
+receive the optional Thelemar natural-face adjustment. For the individual
+callers, rerolls and exceptions see the [player d20 audit](player-d20-audit.md).
 
 ### Critical Hit Detection
 
@@ -473,10 +440,13 @@ const riderRoll = this._parseDamage(rider.dice, isCrit && !criticalOnly);
 
 ### Rolling Initiative
 
-Overview and Combat use `getInitiativeModifiers` and `getInitiativeRoll`.
-Both offer conditional Dexterity check and initiative bonuses before rolling,
-including flat-only choices. The roll adds the selected adjustment to
-`state.getInitiative()` once. Cancelling rolls no dice and triggers no recovery.
+Initiative is a Dexterity check. Overview and Combat use `getInitiativeModifiers`
+to offer conditional Dex check and initiative bonuses together, including
+flat-only choices. Cancelling rolls no dice and triggers no recovery.
+`getInitiativeRoll` adds the selected adjustment to `state.getInitiative()` once and
+keeps both sides of a cancellation until keys and removals have been applied.
+The standing `getInitiativeRollMode()` (also used by NPC export) is not the
+player roll. The 2014 check tier begins at exhaustion 1, not 3.
 
 ### Initiative Modifiers
 
@@ -578,66 +548,17 @@ _data.deathSaves = {
 
 ### Rolling Death Saves
 
-```javascript
-_rollDeathSave(isSuccess) {
-    const current = this._state.getDeathSaves();
-    
-    if (isSuccess) {
-        const newSuccesses = current.successes + 1;
-        this._state.setDeathSaveSuccesses(newSuccesses);
-        
-        if (newSuccesses >= 3) {
-            // Stabilized!
-            JqueryUtil.doToast({
-                type: "success",
-                content: "Stabilized! You regain consciousness with 1 HP.",
-            });
-            this._state.setHp(1);
-            this._resetDeathSaves();
-        }
-    } else {
-        const newFailures = current.failures + 1;
-        this._state.setDeathSaveFailures(newFailures);
-        
-        if (newFailures >= 3) {
-            // Dead
-            JqueryUtil.doToast({
-                type: "danger",
-                content: "You have died.",
-            });
-        }
-    }
-    
-    this._renderDeathSaves();
-}
-```
+The Sheet button and mobile Quick Actions use `_onDeathSave` (only at 0 HP).
+Combat's `_rollDeathSave()` also uses `rollDeathSave` in `charactersheet-d20.js`.
+Explicit success/failure marks and Play pips are manual; they do not draw dice.
 
 ### Special Death Save Rules
 
-```javascript
-// Critical on death save roll
-_handleDeathSaveRoll() {
-    const roll = Renderer.dice.randomNumber(1, 20);
-    
-    if (roll === 20) {
-        // Natural 20: Regain 1 HP
-        this._state.setHp(1);
-        this._resetDeathSaves();
-        JqueryUtil.doToast({
-            type: "success",
-            content: "Natural 20! You regain 1 HP and regain consciousness!",
-        });
-    } else if (roll === 1) {
-        // Natural 1: Two failures
-        this._rollDeathSave(false);
-        this._rollDeathSave(false);
-    } else if (roll >= 10) {
-        this._rollDeathSave(true);
-    } else {
-        this._rollDeathSave(false);
-    }
-}
-```
+Use the **kept face** for the natural rules: a 1 marks two failures; a 20
+(18–20 with Defy Death) restores 1 HP and resets the marks. Otherwise grade
+the adjusted **total** at 10. Disciplined Survivor can add proficiency. Apply
+the save tier or the flat exhaustion penalty, never the generic Thelemar
+natural 1/20 adjustment. Three ordinary successes are not a natural 20.
 
 ---
 
@@ -967,6 +888,8 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 | `_rollInitiative` | Overview and Combat | Unions `check:dex` and `initiative` by source before applying selections |
 | `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
+| `_rollInitiative` | Sheet and Combat | Dex and initiative choices, before bonus dice or recovery |
+| `_rollSpellAttack`, `_rollSpellsTabAttack` | Quick-roll badges | Query `attack:spell`, not every melee and ranged effect |
 | `_rollAttack` | ~L9350 | `async`; only adds the picker's bonus delta to avoid double-counting registry mods already folded into `attack.attackBonus` |
 | `pGetConcentrationCheck` | concentration helpers | Unions CON-save and concentration channels; returns selected canonical info or `null` on cancellation, without rolling or changing concentration |
 

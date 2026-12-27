@@ -562,6 +562,52 @@ describe("attack rolls", () => {
 	});
 });
 
+describe("Gambler post-roll interventions", () => {
+	function gambler (level, id) {
+		state.addClass({name: "Rogue", source: "TGTT", level, subclass: {name: "Gambler", shortName: "Gambler", source: "TGTT"}});
+		const gambles = jest.fn(max => max === 100 ? 10 : 18);
+		state.setGamblerRollSource({nextInt: gambles});
+		page._pPromptFortuneIntervention = jest.fn(async ({offers}) => offers.find(it => it.id === id));
+		return gambles;
+	}
+
+	test.each([false, true])("Master of Fortune converts a kept 1, with critical adjustment enabled=%s", async enabled => {
+		gambler(17, "gamblerMasterOfFortune");
+		state.setSetting("thelemar_criticalRolls", enabled);
+		dice(12, 1);
+		await page._rollSavingThrow("con");
+		expect(state.getMasterOfFortuneUses().remaining).toBe(state.getMasterOfFortuneUses().max - 1);
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(enabled ? 27 : 22);
+	});
+
+	test.each([[12, 2], [2, 12]])("Extra Luck cancels disadvantage on %i, %i without drawing a third die", async (first, second) => {
+		const gambles = gambler(9, "gamblerExtraLuck");
+		const before = state.getExtraLuckUses().remaining;
+		dice(first, second);
+		await page._rollSavingThrow("con");
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(first + 2);
+		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode: "normal", roll: first, roll2: null});
+		expect(gambles.mock.calls.map(([max]) => max)).toEqual([100]);
+		expect(state.getExtraLuckUses().remaining).toBe(before - 1);
+	});
+
+	test("Extra Luck on a normal roll reports both actual faces", async () => {
+		gambler(9, "gamblerExtraLuck");
+		state.setExhaustion(0);
+		dice(2);
+		await page._rollSavingThrow("con");
+		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode: "advantage", roll1: 2, roll2: 18, roll: 18});
+	});
+
+	test("an already cancelled pair cannot buy advantage again", async () => {
+		const gambles = gambler(9, "gamblerExtraLuck");
+		dice(2);
+		await page._rollSavingThrow("con", {shiftKey: true});
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(4);
+		expect(gambles).not.toHaveBeenCalled();
+	});
+});
+
 describe("Force Ballista", () => {
 	test.each([
 		["2014", 2, 1, 19],

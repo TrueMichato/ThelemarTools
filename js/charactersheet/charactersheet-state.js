@@ -28342,10 +28342,11 @@ class CharacterSheetState {
 	 * @param {number} ctx.naturalRoll The natural d20 the player rolled.
 	 * @param {number} [ctx.effectiveRoll] The die after minimums/floors (defaults to naturalRoll).
 	 * @param {boolean} [ctx.isAdvantage] True when the roll already had advantage.
+	 * @param {boolean} [ctx.isDisadvantage] Extra Luck cancels this source instead of rolling another die.
 	 * @param {string} [ctx.rollType] "check" | "save" | "attack" (informational).
 	 * @returns {Array<{id: string, name: string, kind: string, remaining: number, max: number, description: string}>}
 	 */
-	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, rollType = "check"} = {}) {
+	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, isDisadvantage = false, rollType = "check"} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : null;
 		if (natural == null) return [];
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
@@ -28369,7 +28370,9 @@ class CharacterSheetState {
 					kind: "advantage",
 					remaining: extraLuck.remaining,
 					max: extraLuck.max,
-					description: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
+					description: isDisadvantage
+						? "Bonus action: cancel disadvantage and use the first d20. Rolls once on the Gambling Table."
+						: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
 				});
 			}
 		}
@@ -28398,9 +28401,10 @@ class CharacterSheetState {
 	 * @param {object} ctx
 	 * @param {number} ctx.naturalRoll
 	 * @param {number} [ctx.effectiveRoll]
+	 * @param {number} [ctx.disadvantageFirstDie] The face a normal roll would have used.
 	 * @returns {{applied: boolean, effectiveRoll: number, naturalRoll: number, secondDie?: number, tableRoll?: object, remaining?: number, name?: string}}
 	 */
-	applyD20Intervention (id, {naturalRoll, effectiveRoll} = {}) {
+	applyD20Intervention (id, {naturalRoll, effectiveRoll, disadvantageFirstDie} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : 0;
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
 		const fail = {applied: false, effectiveRoll: effective, naturalRoll: natural};
@@ -28408,7 +28412,7 @@ class CharacterSheetState {
 		switch (id) {
 			case "gamblerExtraLuck": {
 				if (!this.useExtraLuck()) return fail;
-				const secondDie = this._rollGamblerRandomInt(20, "extra-luck");
+				const secondDie = disadvantageFirstDie == null ? this._rollGamblerRandomInt(20, "extra-luck") : null;
 				const tableRoll = this.getGamblerLastTableRoll();
 				const receipt = this.createGamblerFortuneResolution(tableRoll, "Extra Luck");
 				if (receipt) {
@@ -28418,8 +28422,8 @@ class CharacterSheetState {
 				return {
 					applied: true,
 					name: "Extra Luck",
-					naturalRoll: Math.max(natural, secondDie),
-					effectiveRoll: Math.max(effective, secondDie),
+					naturalRoll: disadvantageFirstDie ?? Math.max(natural, secondDie),
+					effectiveRoll: Math.max(effective, disadvantageFirstDie ?? secondDie),
 					secondDie,
 					tableRoll,
 					resolutionId: receipt?.resolutionId,

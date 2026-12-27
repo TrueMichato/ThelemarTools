@@ -1590,7 +1590,8 @@ class CharacterSheetCombat {
 		let rollResult;
 		try {
 			const mode = brutalReceipt ? "normal" : CharacterSheetClassUtils.resolveD20Mode(sources);
-			rollResult = this._page.rollD20({mode, isAttack: true});
+			const preventAdvantage = !!brutalReceipt || sources.preventAdvantage || (hasAdvantage && hasDisadvantage);
+			rollResult = this._page.rollD20({mode, isAttack: true, preventAdvantage});
 		} catch (error) {
 			if (brutalReceipt) this._state.rollbackTurnReceipt(brutalReceipt);
 			throw error;

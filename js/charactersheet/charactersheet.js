@@ -18594,14 +18594,13 @@ class CharacterSheetPage {
 	 * @param {boolean} [opts.isAttack=false] - Whether this is an attack roll (does not use Thelemar crit rules)
 	 * @returns {{roll: number, roll1, roll2, mode, thelemar_critBonus}} Roll result
 	 */
-	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, isAttack = false} = {}) {
+	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, isAttack = false, preventAdvantage = false} = {}) {
 		// Cancel-aware path: callers pass explicit state booleans so adv + disadv (from any
 		// combination of passive state and event keys) properly cancel to a normal roll.
 		if (stateAdvantage !== undefined || stateDisadvantage !== undefined) {
 			mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage, stateDisadvantage, event});
 		} else {
-			// Legacy path: event modifier keys override the precomputed mode (used by
-			// _rollInitiative and the public rollD20 pass-through, which have no state mode).
+			// Legacy callers without source flags may still supply a forced mode.
 			if (event) {
 				if ((/** @type {*} */ (event)).shiftKey) mode = "advantage";
 				else if ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey) mode = "disadvantage";
@@ -18630,7 +18629,8 @@ class CharacterSheetPage {
 			else if (roll === 20) thelemar_critBonus = 5;
 		}
 
-		return {roll, roll1, roll2, mode, thelemar_critBonus};
+		const canGainAdvantage = !preventAdvantage && !(stateAdvantage && stateDisadvantage);
+		return {roll, roll1, roll2, mode, thelemar_critBonus, canGainAdvantage};
 	}
 
 	/**
@@ -19591,7 +19591,8 @@ class CharacterSheetPage {
 		const offers = this._state.getD20InterventionOffers?.({
 			naturalRoll: rollResult.roll,
 			effectiveRoll,
-			isAdvantage: rollResult.mode === "advantage",
+			isAdvantage: rollResult.mode === "advantage" || rollResult.canGainAdvantage === false,
+			isDisadvantage: rollResult.mode === "disadvantage",
 			rollType,
 		}) || [];
 		if (!offers.length) return noChange;
@@ -19599,24 +19600,34 @@ class CharacterSheetPage {
 		const picked = await this._pPromptFortuneIntervention({offers, rollResult, effectiveRoll, rollLabel, totalMod, exhaustionPenalty});
 		if (!picked) return noChange;
 
-		const result = this._state.applyD20Intervention?.(picked.id, {naturalRoll: rollResult.roll, effectiveRoll});
+		const cancels = picked.kind === "advantage" && rollResult.mode === "disadvantage";
+		const result = this._state.applyD20Intervention?.(picked.id, {
+			naturalRoll: rollResult.roll,
+			effectiveRoll,
+			disadvantageFirstDie: cancels ? rollResult.roll1 : undefined,
+		});
 		if (!result?.applied) return noChange;
 
 		// The die genuinely changed, so downstream crit/fumble handling must see the new
 		// natural value (a Master of Fortune 1→20 is a natural 20 for crit purposes, and
 		// no longer a Thelemar critical fumble).
 		const previousNatural = rollResult.roll;
-		const hadThelemarCrits = rollResult.thelemar_critBonus != null;
+		const hadThelemarCrits = rollType !== "attack" && this._state.getSettings().thelemar_criticalRolls;
 		rollResult.roll = result.naturalRoll;
 		if (hadThelemarCrits && previousNatural !== result.naturalRoll) {
 			// Recompute the Thelemar critical bonus for the NEW natural die rather than
 			// merely clearing it, so a 1 → 20 conversion earns the +5 it is now entitled to.
 			rollResult.thelemar_critBonus = result.naturalRoll === 20 ? 5 : result.naturalRoll === 1 ? -5 : 0;
 		}
-		if (picked.kind === "advantage") rollResult.mode = "advantage";
+		if (picked.kind === "advantage") {
+			rollResult.mode = cancels ? "normal" : "advantage";
+			rollResult.roll2 = result.secondDie;
+		}
 
 		const noteParts = [];
-		if (picked.kind === "advantage") {
+		if (cancels) {
+			noteParts.push(`${result.name}: disadvantage cancelled; using the first d20 (${rollResult.roll1}). Uses left: ${result.remaining}.`);
+		} else if (picked.kind === "advantage") {
 			noteParts.push(`\uD83C\uDFB2 ${result.name}: rolled a second d20 (${result.secondDie}) \u2014 keeping ${result.effectiveRoll} (uses left: ${result.remaining})`);
 		} else {
 			noteParts.push(`\uD83C\uDFB2 ${result.name}: natural 1 treated as a natural 20 (uses left: ${result.remaining})`);

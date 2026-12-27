@@ -57,7 +57,7 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		await expect(notes.nth(2)).not.toContainText("Compass");
 	}
 
-	async roll (action: "initiative" | "save" | "death", level: number, shift = false) {
+	async roll (action: "initiative" | "save" | "death", level: number, {shift = false, quick = false} = {}) {
 		await this.page.evaluate(({level, action}) => {
 			const sheet = Reflect.get(globalThis, "charSheet");
 			sheet._state.setExhaustion(level);
@@ -70,7 +70,10 @@ export class PlayerD20Page extends SkillExhaustionPage {
 			save: ".charsheet__save-row[data-save=wis]",
 			death: "#charsheet-btn-deathsave",
 		}[action]);
-		if (action === "save") await button.press("Enter");
+		if (quick) {
+			await this.page.locator("#charsheet-mobile-fab-toggle").tap();
+			await this.page.locator(`.charsheet-mobile__fab-action[data-action=${action === "death" ? "death-save" : "initiative"}]`).tap();
+		} else if (action === "save") await button.press("Enter");
 		else await button.click({modifiers: shift ? ["Shift"] : []});
 		const result = this.page.locator(".charsheet__dice-result");
 		await expect(result).toBeVisible();

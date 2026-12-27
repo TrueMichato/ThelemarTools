@@ -718,8 +718,8 @@ Every consumer branches on `isRolledPrepared` **before** reading `saveDc`/`attac
 
 Generic hook for features that alter a d20 result *after* it is rolled (Gambler's Extra Luck, Master of Fortune):
 
-- `getD20InterventionOffers({naturalRoll, effectiveRoll, isAdvantage, rollType})` → array of `{id, name, kind, remaining, …}`; `kind` is `"advantage"` (re-roll and take the better) or `"natOneToTwenty"`.
-- `applyD20Intervention(id, ctx)` → `{applied, name, naturalRoll, effectiveRoll, secondDie, tableRoll, remaining}`. Note the field is **`secondDie`**, not `secondRoll`.
+- `getD20InterventionOffers({naturalRoll, effectiveRoll, isAdvantage, isDisadvantage, rollType})` → array of `{id, name, kind, remaining, …}`; `kind` is `"advantage"` or `"natOneToTwenty"`. A cancelled pair cannot gain a second advantage.
+- `applyD20Intervention(id, ctx)` → `{applied, name, naturalRoll, effectiveRoll, secondDie, tableRoll, remaining}`. Pass `disadvantageFirstDie` to cancel disadvantage with Extra Luck: the first face survives, `secondDie` is null and no third d20 is drawn. The resource and Gambling Table still apply.
 
 The page layer (`charactersheet.js` `_pMaybeApplyFortuneIntervention` / `_pPromptFortuneIntervention`) is wired into `_rollAbilityCheck`, `_rollSkillCheck`, `_rollSavingThrow` and, via a post-attack hook, `charactersheet-combat.js` `_rollAttack`. Escape hatch: `settings.skipFortuneInterventionPrompt`.
 

@@ -221,6 +221,15 @@ Two authoring rules came out of it, both preset-safety issues:
 
 ## Open
 
+### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — OPEN
+
+**Repro**: Run the phone case in `player-d20.spec.ts` in WebKit at 390×844,
+changing `openSavedRanger()` to `openSavedRanger({largeText: true})`. At
+night, `#charsheet-mobile-status` intercepted the Quick Actions toggle tap
+on the saved ranger (Favored Foe label). No roll started. Default-size
+initiative and death saves worked. Check the status strip and FAB geometry
+at large sizes; don't force the tap or treat this as a failed d20 calculation.
+
 ### CS-BUG-178 — E2E Primal Champion checks expect the obsolete unqualified source label — OPEN
 
 **Status**: Open harness issue; explicitly deferred during Round 69 publication.
@@ -511,6 +520,15 @@ issue numbers stay stable.
 ---
 
 ## Resolved
+
+### CS-BUG-183 — Player checks, saves and attacks bypassed exhaustion tiers — FIXED
+
+On `65439acf9`, a 2014 level-3 Wisdom save at +2 used 12 for 14 instead of
+keeping 2 for 4. Several direct rolls also missed flat penalties. Separate
+fixes through `e98c3c394` cover the actual player callers. See the
+[roll audit](player-d20-audit.md) for controls, remaining exceptions and the
+numeric conditional follow-up in `85a231831`. `player-d20.spec.ts` checks the rendered
+save and persisted death failure.
 
 ### CS-BUG-181 — Player skill checks ignored 2014 exhaustion — FIXED
 
