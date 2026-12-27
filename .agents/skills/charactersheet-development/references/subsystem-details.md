@@ -2364,8 +2364,9 @@ purely through this hook.
 
 ### Death Save Roll Mode & Nat-Range Override
 
-`CharacterSheetState#getDeathSaveRollMode()` returns `{advantage, disadvantage}`
-consumed by the death-save roll handler in `charactersheet-combat.js` (e.g.
+`CharacterSheetState#getDeathSaveRollMode()` describes standing mode. Sheet
+and Combat player rolls use `rollDeathSave` in `charactersheet-d20.js` to
+merge death-save and all-save sources, strain, keys and exhaustion (e.g.
 XPHB Champion Survivor's Defy Death, L18, sets `advantage: true` via a
 declarative `deathSave:advantage` named modifier). Separately,
 `calc.hasChampionSurvivorDefyDeath` + `calc.championSurvivorDeathSaveNatRange`
@@ -5153,6 +5154,16 @@ Recognizes recharge types: `restLong`, `dawn`, `dusk`, `midnight` (on long rest)
 
 ## Exhaustion Penalty Routing
 **Flat penalties**: `CharacterSheetState._getExhaustionD20Penalty()` returns the amount to subtract: twice the level for `"2024"`, the level for `"thelemar"`, and zero for `"2014"`.
+
+**Player d20s outside skills**: `charactersheet-d20.js` is a UI-side adapter to
+the pure Party tiers. `getD20Sources` collects raw reasons and removals;
+resolve once with `CharacterSheetClassUtils.resolveD20Mode`, without passing
+the event a second time. Initiative is `check:dex` plus `initiative`. Page
+passes `exhaustionDisadvantage` into concentration before removals; don't
+infer the roll from a passive getter. An optional single-die reroll uses
+`replaceLowerD20`; a whole-save reroll keeps its resolved mode. Keep raw
+`rollD20()` neutral for companions and scripted effects. See
+`docs/charactersheet/player-d20-audit.md` for actual entry points and limits.
 
 **Player skill dice**: `_rollSkillCheck` maps Sheet `"2014"` explicitly to `EXHAUSTION_RULES.PHB` (`"standard"`) for the pure Party engine's `getExhaustionEffects(...).disadvantage.checks`. Do not pass `"2014"` directly: unknown settings there default to Thelemar. Pass `overrideAbility` to both skill aggregation and `getAdvantageState`; conditional active effects come through the picker, not a second ungated pass. A `cancelled` result contributes both sides. Combine them with the linked tool, check, exhaustion and keys before removals, then let `_rollD20` resolve the mode once. Do not write disadvantage into passive scores or the save.
 
