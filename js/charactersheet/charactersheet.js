@@ -1,5 +1,6 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
 import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
+import {getD20Sources, getInitiativeModifiers, getInitiativeRoll} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -19785,19 +19786,9 @@ class CharacterSheetPage {
 		const customBonus = aggregated.bonus;
 		const totalMod = baseMod + customBonus;
 
-		// Determine advantage/disadvantage from aggregated modifiers and active states
-		const hasAdvantageFromStates = this._state.hasAdvantageFromStates(`check:${ability}`);
-		const hasDisadvantageFromStates = this._state.hasDisadvantageFromStates(`check:${ability}`);
-		const hasAdvantage = aggregated.advantage || hasAdvantageFromStates;
-		const hasDisadvantage = aggregated.disadvantage || hasDisadvantageFromStates;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated});
+		const {stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage} = sources;
+		const rollResult = this._rollD20(sources);
 
 		// Apply minimum if set (e.g., Reliable Talent, custom abilities)
 		let effectiveRoll = rollResult.roll;
@@ -20576,10 +20567,15 @@ class CharacterSheetPage {
 		const proficiencyLevel = Math.max(toolLevel, skillLevel);
 		const proficiencyBonus = proficiencyLevel * this._state.getProficiencyBonus();
 		const hasSkillAdvantage = toolLevel > 0 && skillLevel > 0;
-		const advantageState = this._state.getAdvantageState?.(checkType, {appliedConditionalIds});
-		const hasAdvantage = hasSkillAdvantage || advantageState?.advantage || checkAggregate.advantage || toolAggregate.advantage;
-		const hasDisadvantage = advantageState?.disadvantage || checkAggregate.disadvantage || toolAggregate.disadvantage;
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const sources = getD20Sources(this._state, checkType, {
+			event,
+			aggregate: checkAggregate,
+			extra: toolAggregate,
+			advantage: hasSkillAdvantage || this._state.hasAdvantageFromStates(toolType),
+			disadvantage: this._state.hasDisadvantageFromStates(toolType),
+		});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollResult = this._rollD20(sources);
 		const exhaustionPenalty = this._getExhaustionPenalty();
 		const substitutedAbility = this._state.getActiveAbilitySubstitution?.(checkType);
 		const abilityMod = this._state.getAbilityMod(substitutedAbility || ability);
@@ -20635,13 +20631,14 @@ class CharacterSheetPage {
 		const toolBonusStr = toolAggregate.bonus ? ` ${toolAggregate.bonus >= 0 ? "+" : "-"} ${Math.abs(toolAggregate.bonus)} (tool bonus)` : "";
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
 			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "");
-		const abilityModStr = `${abilityMod >= 0 ? "+" : "-"} ${Math.abs(abilityMod)} (${Parser.attAbvToFull(ability)})`;
+		const checkBonusStr = checkAggregate.bonus ? ` ${checkAggregate.bonus >= 0 ? "+" : "-"} ${Math.abs(checkAggregate.bonus)} (check bonus)` : "";
+		const extras = ` (${Parser.attAbvToFull(ability)})${checkBonusStr}${proficiencyStr}${toolBonusStr}${exhaustionStr}${diceBonusStr}`;
 
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(
 			`${toolName} Check${modeLabel}${stateEffectStr}`,
 			totalFloor.total,
-			`1d20 (${rollResult.roll}) ${abilityModStr}${proficiencyStr}${toolBonusStr}${exhaustionStr}${diceBonusStr}`,
+			this._formatD20BreakdownWithMinimum(rollResult, abilityMod, extras, effectiveRoll !== rollResult.roll ? effectiveRoll : null),
 			rollResult.thelemar_critBonus === 5
 				? "charsheet__dice-result-total--crit"
 				: rollResult.thelemar_critBonus === -5
@@ -21029,20 +21026,21 @@ class CharacterSheetPage {
 	}
 
 	async _rollInitiative (event) {
-		const mod = this._state.getInitiative();
+		const probe = getInitiativeModifiers(this._state);
+		const picked = probe.conditionalsAvailable.length
+			? await this._pPickConditionalModifiers({rollLabel: "Initiative", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mod, sources, aggregate} = getInitiativeRoll(this._state, event, probe, picked);
 		const exhaustionPenalty = this._getExhaustionPenalty();
-		// Initiative advantage/disadvantage from the modifier pipeline (custom items granting
-		// "advantage on initiative", Feral Instinct, active states, …). Previously dropped here —
-		// only the numeric bonus reached the roll (Bug #4). getInitiativeRollMode() resolves the
-		// cancel-aware adv/dis state; event keys still combine via _rollD20.
-		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._rollD20(sources);
 		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses("initiative");
+		const modifierDice = this._rollModifierDiceBonuses(aggregate);
 		const maneuverBonus = this._combat?.consumeBattleMasterCheckBonus?.("initiative");
-		const totalWithDice = total + (stateDice ? stateDice.total : 0) + (maneuverBonus?.roll || 0);
+		const totalWithDice = total + (stateDice?.total || 0) + (modifierDice?.total || 0) + (maneuverBonus?.roll || 0);
 
 		// Thelemar crit visual cues
 		let resultClass = "";
@@ -21057,6 +21055,7 @@ class CharacterSheetPage {
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : "");
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(

@@ -3,6 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {getInitiativeModifiers, getInitiativeRoll} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -5492,13 +5493,15 @@ class CharacterSheetCombat {
 		return damageDie;
 	}
 
-	_rollInitiative (event) {
-		const mod = this._state.getInitiative();
+	async _rollInitiative (event) {
+		const probe = getInitiativeModifiers(this._state);
+		const picked = probe.conditionalsAvailable.length
+			? await this._page._pPickConditionalModifiers({rollLabel: "Initiative", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mod, sources, aggregate} = getInitiativeRoll(this._state, event, probe, picked);
 		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
-		// Consume initiative advantage/disadvantage from the modifier pipeline (Bug #4) — mirrors
-		// the primary handler in charactersheet.js. rollD20 combines this with event keys.
-		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._page.rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._page.rollD20(sources);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDiceList = this._state.getRollBonusDice?.("initiative") || this._state.getRollBonusDiceFromStates?.("initiative") || [];
@@ -5511,7 +5514,8 @@ class CharacterSheetCombat {
 		}
 
 		const maneuverBonus = this.consumeBattleMasterCheckBonus("initiative");
-		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0) + diceTotal + (maneuverBonus?.roll || 0);
+		const modifierDice = this._page._rollModifierDiceBonuses?.(aggregate);
+		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0) + diceTotal + (modifierDice?.total || 0) + (maneuverBonus?.roll || 0);
 
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
@@ -5523,6 +5527,7 @@ class CharacterSheetCombat {
 			total,
 			subtitle: this._page.formatD20Breakdown(rollResult, mod, exhaustionStr)
 				+ diceStr
+				+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 				+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : ""),
 		});
 
