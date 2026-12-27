@@ -20845,6 +20845,7 @@ class CharacterSheetState {
 				// attacks always use STR or DEX; spell attacks (cha/int/wis) are excluded.
 				// Finesse weapons (and TGTT natural weapons) encode "finesse" here — those
 				// resolve to STR *or* DEX, both penalised, so they are penalised too.
+				if (!parts[2] && ["spell", "feature"].includes(parts[1])) return false;
 				const ability = parts[2] || (parts[1] === "ranged" ? "dex" : "str");
 				return ability === "str" || ability === "dex" || ability === "finesse";
 			}
@@ -73226,13 +73227,12 @@ class CharacterSheetState {
 			.filter(effect => effect.conditional && ["advantage", "disadvantage"].includes(effect.type))
 			.filter(effect => effect.target === type
 				|| (type.startsWith("skill:") && ["skill", "skill:all", "check:all"].includes(effect.target))
-				|| (effect.target === "save" && type.startsWith("save:"))
-				|| (effect.target === "check" && type.startsWith("check:"))
-				|| (effect.target === "attack" && type.startsWith("attack")))
+				|| (/^(check|save|attack)(:|$)/.test(type) && this._effectMatchesType(effect.target, type)))
 			.map(effect => ({
 				id: `active-state-${effect.stateId}-${effect.type}-${effect.target}`,
 				name: effect.stateName || "Active State",
-				type,
+				// One broad effect can appear in both the skill and ability pools.
+				type: effect.target,
 				value: 0,
 				advantage: effect.type === "advantage",
 				disadvantage: effect.type === "disadvantage",
@@ -83749,6 +83749,7 @@ class CharacterSheetState {
 			if (e.target?.includes("Against")) return false;
 			// Exact match
 			if (e.target === rollType) return true;
+			if (e.target === `${rollType.split(":")[0]}:all`) return true;
 			// Generic "check" applies to all ability checks (check:str, check:dex, etc.)
 			if (e.target === "check" && rollType.startsWith("check:")) return true;
 			// Generic "save" applies to all saving throws
@@ -83792,6 +83793,7 @@ class CharacterSheetState {
 			if (e.target?.includes("Against")) return false;
 			// Exact match
 			if (e.target === rollType) return true;
+			if (e.target === `${rollType.split(":")[0]}:all`) return true;
 			// Generic "check" applies to all ability checks
 			if (e.target === "check" && rollType.startsWith("check:")) return true;
 			// Generic "save" applies to all saving throws
@@ -92344,11 +92346,8 @@ class CharacterSheetState {
 				if (!Number.isInteger(natural) || natural < 1 || natural > 20) {
 					return {ok: false, committed: false, reason: "invalidRoll", requestIndex: index};
 				}
-				attack = {
-					natural,
-					bonus: summon.calculations.attackBonus,
-					total: natural + summon.calculations.attackBonus,
-				};
+				const bonus = summon.calculations.attackBonus - this._getExhaustionD20Penalty();
+				attack = {natural, bonus, total: natural + bonus};
 			}
 			prepared.push({...current, effect, attack});
 		}

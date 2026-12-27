@@ -29,7 +29,7 @@ export function getD20Sources (state, type, {
 }
 
 export function getInitiativeModifiers (state, appliedConditionalIds) {
-	const aggregate = state.aggregateModifiers("initiative", {additionalTypes: ["check:dex"], appliedConditionalIds});
+	const aggregate = state.aggregateModifiers("check:dex", {additionalTypes: ["initiative"], appliedConditionalIds});
 	// Flat initiative modifiers are already in getInitiative(), even conditional
 	// ones. Don't offer an ineffective choice or add the cached number twice.
 	aggregate.conditionalsAvailable = aggregate.conditionalsAvailable.filter(it => !it.bonus || it.advantage || it.disadvantage || it.bonusDie);

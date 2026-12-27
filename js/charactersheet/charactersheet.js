@@ -27137,7 +27137,7 @@ class CharacterSheetPage {
 		abilityEl.addEventListener("change", renderAction);
 		skillEl.addEventListener("change", renderAction);
 		formEl.querySelector("#tool-check-cancel").addEventListener("click", () => doClose());
-		rollBtn.addEventListener("click", async () => {
+		rollBtn.addEventListener("click", async event => {
 			const tool = getTool();
 			const skill = skills.find(it => it.key === skillEl.value) || null;
 			if (!abilityEl.value) {
@@ -27146,7 +27146,7 @@ class CharacterSheetPage {
 			}
 			if (!skill) {
 				doClose();
-				await this._rollToolCheck({toolName: tool.name, ability: abilityEl.value});
+				await this._rollToolCheck({toolName: tool.name, ability: abilityEl.value, event});
 				return;
 			}
 			const customName = `${tool.name} + ${skill.name}`;
@@ -27175,7 +27175,7 @@ class CharacterSheetPage {
 				await this._saveCurrentCharacter();
 			}
 			doClose();
-			await this._rollSkillCheck(customKey, customName, null);
+			await this._rollSkillCheck(customKey, customName, event);
 		});
 		renderTool();
 		toolEl.focus();

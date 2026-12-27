@@ -452,6 +452,19 @@ describe("Rogue Specialty d10 roll integration", () => {
 });
 
 describe("linked tool custom skills", () => {
+	test.each(["", "investigation"])("the actual Roll button carries Shift into a 2014 exhausted check (paired: %s)", async skill => {
+		const state = new CharacterSheetState();
+		state.addToolProficiency("Thieves' Tools");
+		state.setExhaustionRules("2014");
+		state.setExhaustion(1);
+		const {page, controls} = await openToolCheckModal(state);
+		controls.get("#tool-check-skill").value = skill;
+		delete page._rollD20;
+		state.setD20RollSequence([12, 2]);
+		await controls.get("#tool-check-roll")._handlers.click({shiftKey: true});
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(14);
+	});
+
 	test.each(["investigation", "stealth"])("the modal saves an unproficient %s skill with tool-only PB and no advantage", async skillKey => {
 		const state = new CharacterSheetState();
 		state.setAbilityBase("dex", 10);

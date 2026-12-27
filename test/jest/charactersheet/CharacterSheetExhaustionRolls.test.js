@@ -1,4 +1,5 @@
 import {jest} from "@jest/globals";
+import {readFileSync} from "node:fs";
 import "./setup.js";
 import {CharacterSheetState} from "../../../js/charactersheet/charactersheet-state.js";
 import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
@@ -13,7 +14,7 @@ beforeAll(async () => {
 		const element = previous.e_(opts);
 		const children = new Map();
 		element.querySelector = selector => {
-			if (!children.has(selector)) children.set(selector, previous.e_());
+			if (!children.has(selector)) children.set(selector, globalThis.e_());
 			return children.get(selector);
 		};
 		return element;
@@ -159,6 +160,34 @@ test("initiative does not re-enable a declined active effect or lose a cancelled
 	dice(12);
 	await page._rollInitiative({ctrlKey: true});
 	expectRoll("normal", 14);
+});
+
+test.each(["check:all", "save:all"])("unconditional %s cancels the tier, conditional sources need opt-in", async target => {
+	const run = () => target === "save:all" ? page._rollSavingThrow("con") : page._rollAbilityCheck("dex");
+	state.addActiveState("custom", {name: "Camp", customEffects: [{type: "advantage", target, conditional: "at camp"}]});
+	picked(false);
+	await run();
+	expectRoll("disadvantage", 4);
+	dice(12);
+	picked(true);
+	await run();
+	expectRoll("normal", 14);
+	dice(12);
+	picked(false);
+	state.addActiveState("custom", {name: "Always", customEffects: [{type: "advantage", target}]});
+	await run();
+	expectRoll("normal", 14);
+});
+
+test("armor affects Dex initiative, not an Intelligence spell attack", async () => {
+	state.setExhaustion(0);
+	state.setArmor({name: "Plate", ac: 18, type: "heavy"});
+	await combat._rollSpellAttack();
+	expectRoll("normal", 17);
+	dice(12, 2);
+	page.showDiceResult.mockClear();
+	await page._rollInitiative();
+	expectRoll("disadvantage", 4);
 });
 
 describe("saving throws", () => {
@@ -427,6 +456,47 @@ describe("attack rolls", () => {
 		await combat._executeFlurryOfBlows({name: "Flurry of Blows"}, {});
 		expect(nextInt).toHaveBeenCalledTimes(count);
 		expect(page._showDiceResult.mock.lastCall[2].split(`${total} to hit —`)).toHaveLength(3);
+	});
+});
+
+describe("Force Ballista", () => {
+	test.each([
+		["2014", 2, 1, 19],
+		["2014", 3, 1, 9],
+		["2014", 3, 2, 9],
+		["2024", 2, 2, 15],
+		["thelemar", 2, 1, 17],
+	])("%s level %i, %i cannon(s): each rolls the owner's spell attack, with one shared Bonus Action", async (rules, level, count, total) => {
+		state._data.classes = [];
+		state.setClassSummonTemplateCatalog(JSON.parse(readFileSync("data/objects.json", "utf8")).object);
+		state.addClass({name: "Artificer", source: "EFA", level: 15, subclass: {name: "Artillerist", shortName: "Artillerist", source: "EFA"}});
+		state.addItem({id: "cannon-tool", name: "Smith's Tools", source: "PHB", type: "AT", _isCustom: true}, 1, true);
+		state.addToolProficiency("Smith's Tools");
+		const request = {form: "forceBallista", size: "S", placement: "deployed", mobility: "wheels", distanceFromOwnerFt: 5, createdWith: "freeUse"};
+		const created = await state.pCreateEfaEldritchCannons({requests: Array.from({length: count}, () => ({...request}))});
+		expect(created.ok).toBe(true);
+		state.startCombat();
+		state.setExhaustionRules(rules);
+		state.setExhaustion(level);
+		const lower = rules === "2014" && level === 3;
+		dice(...Array.from({length: count}, () => lower ? [12, 2] : [12]).flat());
+		const modal = e_();
+		const form = modal.querySelector(".charsheet__efa-cannon-activate-form");
+		form.elements = {namedItem: name => name.endsWith("target-distance") ? {value: "15"} : null};
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: modal, doClose: jest.fn()});
+		page.rollDice = () => 3;
+		page.pAnimateDamageDice = jest.fn();
+		combat._announceCombat = jest.fn();
+		combat._refreshEfaCannonSurfaces = jest.fn();
+		if (count === 1) await combat._pShowEfaEldritchCannonActivationModal(created.instanceIds[0]);
+		else await combat._pShowEfaEldritchCannonsActivationModal(created.instanceIds);
+		await form._handlers.submit({preventDefault () {}});
+		expect(state.getActionEconomyState().bonus).toBe(false);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+		const attacks = page.showDiceResult.mock.calls.map(([result]) => result).filter(it => it.title.endsWith("Attack"));
+		expect(attacks).toHaveLength(count);
+		for (const attack of attacks) expect(attack).toMatchObject({roll: lower ? 2 : 12, total});
+		expect(nextInt).toHaveBeenCalledTimes(count * (lower ? 2 : 1));
 	});
 });
 

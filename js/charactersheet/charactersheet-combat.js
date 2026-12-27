@@ -8519,7 +8519,7 @@ class CharacterSheetCombat {
 				? `${cannon.calculations.tempHpDice}+${cannon.calculations.tempHpBonus}`
 				: cannon.calculations.damageDice;
 			const effectRoll = this._rollEfaCannonFormula(effectFormula);
-			const attackRoll = cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true}) : null;
+			const attackRoll = cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true, mode: getAttackMode(this._state, "attack:spell")}) : null;
 			submit.disabled = true;
 			feedback.textContent = "Activating cannon…";
 			const result = await this._pCommitEfaCannonMutation(() => this._state.activateEfaEldritchCannon({
@@ -8674,7 +8674,7 @@ class CharacterSheetCombat {
 				effect: this._rollEfaCannonFormula(cannon.form === "protector"
 					? `${cannon.calculations.tempHpDice}+${cannon.calculations.tempHpBonus}`
 					: cannon.calculations.damageDice),
-				attack: cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true}) : null,
+				attack: cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true, mode: getAttackMode(this._state, "attack:spell")}) : null,
 			}));
 			submit.disabled = true;
 			feedback.textContent = "Activating both cannons…";
