@@ -254,9 +254,13 @@ describe("Catalog magic-item powers and passive normalization", () => {
 			expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
 		});
 
-		it("rejects a linked payment when two pools match the same legacy label", async () => {
+		it.each(["name", "id"])("rejects a linked payment with a duplicate pool %s", async collision => {
 			const {state, inventory, page, pay} = makeStaff();
 			const pools = ["first", "second"].map(id => state.addResource({id, name: "Battery", max: 3, recharge: "long"}));
+			if (collision === "id") {
+				pools[0].name = "Another grant";
+				pools[1].id = pools[0].id;
+			}
 			const {id} = addActiveCatalogItem(state, {
 				name: "Wand",
 				source: "TST",

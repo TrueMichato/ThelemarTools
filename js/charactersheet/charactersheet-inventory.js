@@ -7087,10 +7087,16 @@ class CharacterSheetInventory {
 
 	_getItemPowerGuard (power, choice) {
 		const state = this._state;
-		const link = power.gemResourceId || power.resourceName;
+		const link = power.isToggle && power.isActive ? null : power.gemResourceId || power.resourceName;
 		const getLinkedId = () => {
-			const matches = state.getResources().filter(it => it.name === link || it.id === link);
-			return matches.length === 1 ? matches[0].id : null;
+			const pools = state.getResources();
+			const matches = pools.filter(it => it.name === link || it.id === link);
+			if (matches.length !== 1) return null;
+			// The legacy lookup accepts a label, but the final writer resolves by ID.
+			const {id} = matches[0];
+			if (!id || pools.some(it => it !== matches[0] && it.id === id)) return null;
+			if (this._page._getPaymentPool && !this._page._getPaymentPool(id)) return null;
+			return id;
 		};
 		const linkedId = link && getLinkedId();
 		const keys = [

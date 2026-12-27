@@ -898,8 +898,9 @@ also leaves the item untouched.
 Starting an item power in Combat checks the same turn and action again at
 payment. The action is included in the save with the charges, including
 when you pick a charge cost in the item's dialog. If multiple pools match a
-legacy resource label, the sheet asks you to resolve it instead of choosing
-the first one. Manual charge adjustments do not spend an action.
+legacy resource label or share the selected ID, the sheet asks you to check
+the link instead of charging the first one. Manual charge adjustments do not
+spend an action.
 
 Once the item payment is accepted, a failed follow-up or failed save is not
 a refund. Check the result for the actual balance. Save again or export the
