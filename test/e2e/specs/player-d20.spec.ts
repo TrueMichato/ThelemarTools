@@ -17,11 +17,15 @@ test("2014 initiative, keyboard saves and persisted death failure use their own 
 test.describe("phone", () => {
 	test.use({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
 
-	test("quick actions roll initiative and death saves at night", async ({page}) => {
+	for (const largeText of [true, false]) test(`quick actions roll initiative and death saves at night (${largeText ? 200 : 100}%)`, async ({page}) => {
 		const sheet = new PlayerD20Page(page);
-		await sheet.openSavedRanger();
+		await sheet.openSavedRanger({largeText});
 		await sheet.enableNightMode();
+		await sheet.expectQuickActionsClear();
 		expect((await sheet.roll("initiative", 1, {quick: true})).breakdown).toContain("2d20kl (12, 2)");
+		await page.setViewportSize({width: 320, height: 640});
+		await sheet.expectQuickActionsClear();
 		expect(await sheet.roll("death", 3, {quick: true})).toMatchObject({total: "2", breakdown: expect.stringContaining("2d20kl (12, 2)")});
+		await sheet.openStatusArmorClass();
 	});
 });

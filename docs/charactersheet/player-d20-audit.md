@@ -119,11 +119,12 @@ not necessarily clicked separately.
   amount again. Raw Dex and direct Dex tool give **14/14/16**. Repair
   standing caches and picker deltas together, including mixed mode/value
   modifiers. Do not infer numeric correctness from a passing mode test.
-- **Browser reach:** Chromium and WebKit desktop, 390×844 touch emulation
-  at night (default text), keyboard save and persisted death mark passed.
-  E4's Chromium 200% skill tap passed; WebKit's 200% Quick Actions tap
-  was obstructed before rolling (CS-BUG-184). No physical-device trial,
-  release, offline upgrade or human acceptance claim.
+- **Browser reach:** Chromium and WebKit desktop, keyboard save and persisted
+  death mark passed. The separate CS-BUG-184 mobile follow-up corrected the
+  WebKit obstruction at 200% text. In both browsers the 100% and 200% night
+  cases tap Quick Actions at 390×844 and 320×640 and open the status AC action.
+  E4's Chromium 200% skill tap also passed. No physical-device trial, release,
+  offline upgrade or human acceptance claim.
 
 ## Repeat and integrate
 
