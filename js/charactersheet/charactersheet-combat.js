@@ -3,7 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
-import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, replaceLowerD20, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
+import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, isStandardWeaponAttack, replaceLowerD20, rollAttackBonusDice, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -1448,7 +1448,8 @@ class CharacterSheetCombat {
 		// Determine attack type for advantage/disadvantage matching.
 		// Honor an explicit ranged flag first (active-state / spell attacks set isRanged:true
 		// with a plain "60 ft." range that the heuristic below would otherwise read as melee).
-		const {isMelee} = this._getAttackRollKind(attack);
+		const classification = this._state.getAttackClassification?.(attack);
+		const {isMelee} = classification || this._getAttackRollKind(attack);
 		let abilityResolution = this._state.getWeaponAbilityResolution?.(attack) || {
 			modifier: this._state.getWeaponAbilityMod(attack),
 			ability: this._resolveAttackAbilityKey(attack, isMelee),
@@ -1456,7 +1457,8 @@ class CharacterSheetCombat {
 		};
 		const abilityUsed = abilityResolution.ability;
 		const attackType = `attack:${isMelee ? "melee" : "ranged"}:${abilityUsed}`;
-		const conditionalProbe = this._state.aggregateModifiers?.(attackType) || {};
+		const isWeaponAttack = isStandardWeaponAttack(attack, classification);
+		const conditionalProbe = this._state.aggregateModifiers?.(attackType, {isWeaponAttack}) || {};
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (conditionalProbe.conditionalsAvailable?.length) {
@@ -1469,7 +1471,7 @@ class CharacterSheetCombat {
 			appliedConditionals = picked?.applied || [];
 		}
 		const conditionalAggregate = appliedConditionalIds.size
-			? this._state.aggregateModifiers(attackType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(attackType, {appliedConditionalIds, isWeaponAttack})
 			: conditionalProbe;
 
 		// Check for advantage/disadvantage from active states and conditions. The
@@ -1600,10 +1602,9 @@ class CharacterSheetCombat {
 		this._pendingBrutalStrike = null;
 		this._dismissPostAttackOffer();
 		this._pendingBattleMasterAttackAdvantage = false;
-		const stateDice = this._page._rollStateDiceBonuses?.(attackType) || null;
-		const stateDiceTotal = stateDice?.total || 0;
+		const bonusDice = rollAttackBonusDice(this._page, attackType, isWeaponAttack ? appliedConditionals : []);
 		const flatRollModifier = totalBonus - exhaustionPenalty;
-		const rollModifier = flatRollModifier + stateDiceTotal;
+		const rollModifier = flatRollModifier + bonusDice.total;
 		const total = rollResult.roll + rollModifier;
 		for (const source of advantageSources) sources.modeSources?.push({effect: "advantage", source});
 		if (resoluteWeaponDisadvantage) sources.modeSources?.push({effect: "disadvantage", source: "Resolute Stance"});
@@ -1622,6 +1623,7 @@ class CharacterSheetCombat {
 			probe: conditionalProbe,
 			appliedConditionalIds,
 			appliedConditionals,
+			bonusDice,
 			localAdjustments,
 		});
 
@@ -1681,7 +1683,7 @@ class CharacterSheetCombat {
 
 		// Show result
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
-		const diceBonusStr = stateDice?.breakdownStr ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = bonusDice.breakdownStr ? ` ${bonusDice.breakdownStr}` : "";
 		const rollBreakdown = `${this._page.formatD20Breakdown(rollResult, totalBonus, exhaustionStr)}${diceBonusStr}`;
 		void this._page.pAnimateD20?.(rollResult);
 		const resultEl = this._page.showDiceResult({
@@ -1786,7 +1788,7 @@ class CharacterSheetCombat {
 			totalBonus,
 			flatRollModifier,
 			rollModifier,
-			stateDice,
+			bonusDice,
 			rollFollowup,
 			isCrit: rollResult.roll >= critRange,
 			isNat20: rollResult.roll === 20,
@@ -2758,8 +2760,8 @@ class CharacterSheetCombat {
 	 */
 	async _pOfferFortuneIntervention (ctx) {
 		const flatRollModifier = ctx.flatRollModifier ?? ctx.rollModifier ?? ctx.totalBonus ?? 0;
-		const rollModifier = ctx.rollModifier ?? flatRollModifier + (ctx.stateDice?.total || 0);
-		const diceBonusStr = ctx.stateDice?.breakdownStr ? ` ${ctx.stateDice.breakdownStr}` : "";
+		const rollModifier = ctx.rollModifier ?? flatRollModifier + (ctx.bonusDice?.total || 0);
+		const diceBonusStr = ctx.bonusDice?.breakdownStr ? ` ${ctx.bonusDice.breakdownStr}` : "";
 		const result = await this._page._pMaybeApplyFortuneIntervention?.({
 			rollResult: ctx.rollResult,
 			effectiveRoll: ctx.rollResult.roll,
@@ -2787,6 +2789,7 @@ class CharacterSheetCombat {
 
 		this._page.showDiceResult({
 			title: `${ctx.attack?.name || "Attack"} Attack (revised)`,
+			rollType: ctx.bonusDice?.modifierParts?.length ? "ATTACK" : undefined,
 			roll: result.effectiveRoll,
 			modifier: rollModifier,
 			total: newTotal,

@@ -13,6 +13,8 @@ export class PlayerD20Page extends SkillExhaustionPage {
 			for (const type of ["check:wis", "save:wis", "check:dex", "attack:all"]) {
 				state.addNamedModifier({type, name: "Compass", value: 2, conditional: "on trails", enabled: true});
 			}
+			state.addNamedModifier({type: "attack:melee", name: "Aim", conditional: "in sight", bonusDie: "d10", enabled: false});
+			state.addNamedModifier({type: "attack:melee:str", name: "Strength only", conditional: "in sight", bonusDie: "d8"});
 			if (!await sheet.saveCharacter()) throw new Error("Could not save conditional bonuses");
 			return sheet._currentCharacterId;
 		});
@@ -21,7 +23,7 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		await expect(this.page.locator("#charsheet-loading-overlay")).toHaveCount(0);
 	}
 
-	async rollOnTrail (action: "skill" | "save" | "initiative" | "ability" | "weapon" | "combat", accept: boolean) {
+	async rollOnTrail (action: "skill" | "save" | "initiative" | "ability" | "weapon" | "combat", accept: boolean, aim = false) {
 		if (action === "combat") await this.switchToTab(this.tabCombat);
 		await this.page.evaluate(() => Reflect.get(globalThis, "charSheet")._state.setD20RollSequence([12]));
 		const button = this.page.locator({
@@ -38,11 +40,18 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		const choice = dialog.getByRole("checkbox", {name: /Compass.*\+2.*on trails/});
 		await expect(choice).not.toBeChecked();
 		if (accept) await choice.check();
-		await dialog.getByRole("button", {name: accept ? "Apply selected & Roll" : "Roll without"}).click();
+		if (action === "weapon" || action === "combat") {
+			const die = dialog.getByRole("checkbox", {name: /Aim.*\+d10.*in sight/});
+			await expect(die).not.toBeChecked();
+			await expect(dialog.getByRole("checkbox")).toHaveCount(2);
+			if (aim) await die.check();
+		}
+		await dialog.getByRole("button", {name: accept || aim ? "Apply selected & Roll" : "Roll without"}).click();
 		const result = this.page.locator(".charsheet__dice-result");
 		await expect(result).toBeVisible();
 		const receipt = {
 			total: await result.locator(".charsheet__dice-result-total").innerText(),
+			breakdown: await result.locator(".charsheet__dice-result-breakdown").textContent(),
 			notes: await result.locator(".charsheet__dice-result-note").allTextContents(),
 			why: await result.locator(".charsheet__dice-result-why").allTextContents(),
 		};
@@ -65,6 +74,7 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		return entries.evaluateAll(rows => rows.map(row => ({
 			type: row.querySelector(".charsheet__roll-history-entry-type")?.textContent,
 			total: row.querySelector(".charsheet__roll-history-entry-total")?.textContent,
+			breakdown: row.querySelector(".charsheet__roll-history-entry-breakdown")?.textContent,
 			note: row.querySelector(".charsheet__roll-history-entry-note")?.textContent,
 		})));
 	}

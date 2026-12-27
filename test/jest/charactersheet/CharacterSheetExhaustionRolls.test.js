@@ -458,14 +458,17 @@ describe("attack rolls", () => {
 		combatSpell: event => combat._rollSpellAttack(event),
 		classSpell: event => spells._rollSpellsTabAttack(event, "Wizard", 5),
 	};
-	test.each(["weapon", "combatWeapon"])("%s records only the selected to-hit bonus and the mode that actually rolled", async name => {
+	test.each(["weapon", "combatWeapon"])("%s offers the melee choice on a Strength attack without paying standing training twice", async name => {
 		state.addNamedModifier({type: "attack:melee", name: "Training", value: 1});
-		state.addNamedModifier({type: "attack:all", name: "Mark", conditional: "against the target", advantage: true, value: 2});
+		state.addNamedModifier({type: "attack:melee", name: "Mark", conditional: "against the target", advantage: true, value: 2, enabled: false});
+		state.addNamedModifier({type: "attack:ranged", name: "Ranged", conditional: "at range", value: 9});
+		state.addNamedModifier({type: "attack:melee:dex", name: "Dex only", conditional: "from hiding", value: 7});
 		for (const accept of [false, true, false]) {
 			picked(accept);
 			dice(12, 2);
 			await run[name]();
 			expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
+			expect(page._pPickConditionalModifiers.mock.lastCall[0].conditionalsAvailable.map(row => row.name)).toEqual(["Mark"]);
 			expectRoll(accept ? "normal" : "disadvantage", accept ? 20 : 8);
 			const {rollType, explanation} = page.showDiceResult.mock.lastCall?.[0] ?? page._showDiceResult.mock.lastCall[5];
 			expect(rollType).toBe("ATTACK");
@@ -476,6 +479,71 @@ describe("attack rolls", () => {
 			expect(explanation.includes("Advantage and disadvantage cancel")).toBe(accept);
 			expect(explanation).not.toContain("Damage");
 		}
+	});
+
+	test.each(["weapon", "combatWeapon"])("%s pays the chosen die once, separate from the same die granted by a buff and from damage", async name => {
+		state.setExhaustion(0);
+		state.addActiveState("custom", {name: "Bless", sourceFeatureId: "bless", customEffects: [{type: "rollBonus", target: "attack", dice: "1d4"}]});
+		state.addNamedModifier({type: "attack:all", name: "Aim", conditional: "in sight", bonusDie: "1d4"});
+		state.addNamedModifier({type: "attack:spell", name: "Arcana", conditional: "when casting", bonusDie: "d12"});
+		state.addNamedModifier({type: "damage:melee", name: "Damage only", bonusDie: "1d8"});
+		const random = jest.spyOn(Renderer.dice, "parseRandomise2");
+		for (const accept of [false, true, false]) {
+			picked(accept);
+			dice(12);
+			const values = accept ? [1, 3] : [1];
+			random.mockClear().mockImplementation(expr => expr === "1d6" ? 4 : values.shift());
+			await run[name]();
+			expect(page._pPickConditionalModifiers.mock.lastCall[0].conditionalsAvailable.map(row => row.name)).toEqual(["Aim"]);
+			expectRoll("normal", accept ? 21 : 18);
+			const result = page.showDiceResult.mock.lastCall?.[0];
+			const breakdown = result?.subtitle ?? page._showDiceResult.mock.lastCall[2];
+			expect(breakdown).toContain("+ 1 [1d4 Bless]");
+			expect(breakdown.includes("+ 3 [1d4 Aim]")).toBe(accept);
+			expect(random.mock.calls.flat()).toEqual(["1d4", ...(accept ? ["1d4"] : []), ...(result ? [] : ["1d6"])]);
+			if (result) expect(combat._lastAttackContext.total).toBe(result.total);
+			else expect(breakdown.split("Damage: ")[1]).toMatch(/^1d6\s*= 4 \+ 2 \(STR\) → 6$/);
+		}
+	});
+
+	test("a duplicate picker row pays once but an independent grant of the same die stacks", async () => {
+		const mark = {type: "attack:melee", name: "Mark", conditional: "on deck", value: 2, advantage: true, bonusDie: "1d4"};
+		state.addNamedModifier(mark);
+		state.addNamedModifier(mark);
+		state.addNamedModifier({type: "d20:all", name: "Luck", conditional: "at dawn", bonusDie: "1d4"});
+		picked(true);
+		const random = jest.spyOn(Renderer.dice, "parseRandomise2").mockReturnValue(3);
+		await run.combatWeapon();
+		expectRoll("normal", 25);
+		expect(page._pPickConditionalModifiers.mock.lastCall[0].conditionalsAvailable.map(row => row.name)).toEqual(["Mark", "Luck"]);
+		expect(random.mock.calls).toEqual([["1d4"], ["1d4"]]);
+		expect(page.showDiceResult.mock.lastCall[0]).toMatchObject({
+			subtitle: "1d20 (12) + 7 + 3 [1d4 Mark] + 3 [1d4 Luck]",
+			explanation: expect.stringContaining("Now +7: Mark +2"),
+			resultClass: "",
+		});
+	});
+
+	test.each(["weapon", "combatWeapon"])("%s does not give weapon choices or weapon dice to a stored spell attack", async name => {
+		state.setExhaustion(0);
+		attack.isSpell = true;
+		state.updateAttack(attack);
+		state.addNamedModifier({type: "attack:ranged", name: "Bow", conditional: "at range", value: 2, bonusDie: "d8"});
+		state.addNamedModifier({type: "attack:all", name: "Aim", conditional: "in sight", bonusDie: "d10"});
+		picked(true);
+		const random = jest.spyOn(Renderer.dice, "parseRandomise2").mockReturnValue(3);
+		await run[name]();
+		expect(page._pPickConditionalModifiers.mock.lastCall[0].conditionalsAvailable.map(row => row.name)).toEqual(["Aim"]);
+		expectRoll("normal", 17);
+		expect(random.mock.calls.flat()).toEqual(name === "weapon" ? ["1d6"] : []);
+	});
+
+	test("an unavailable martial die is not credited as a roll", async () => {
+		state.addNamedModifier({type: "attack:melee", name: "Discipline", conditional: "on deck", bonusDie: "martial"});
+		picked(true);
+		await run.combatWeapon();
+		expectRoll("disadvantage", 7);
+		expect(page.showDiceResult.mock.lastCall[0].explanation).toContain("Discipline: martial was not rolled");
 	});
 
 	test("Combat explains the same one-shot, tactical, and active effects used for this attack", async () => {
@@ -492,23 +560,23 @@ describe("attack rolls", () => {
 		expect(state.getAttackBonusBreakdown(attack).total).toBe(5);
 	});
 
-	test("a consumed rider, ammunition and a rolled buff remain distinct from an unrolled picker die", async () => {
+	test("a consumed rider, ammunition, buff and selected die remain distinct on a ranged attack", async () => {
 		state.addAttack({id: "bow", name: "Bow", isRanged: true, abilityMod: "dex", sourceItem: {id: "longbow"}});
 		state.addActiveState("custom", {name: "Ambush", sourceFeatureId: "ambush", pendingAttack: {qualifier: "nextAttackAction", advantage: true}});
 		state.addActiveState("custom", {name: "Bless", sourceFeatureId: "bless", customEffects: [{type: "rollBonus", target: "attack", dice: "1d4"}]});
-		state.addNamedModifier({type: "attack:all", name: "Aim", conditional: "at range", bonusDie: "d10"});
+		state.addNamedModifier({type: "attack:ranged", name: "Aim", conditional: "at range", bonusDie: "d10"});
 		picked(true);
 		jest.spyOn(combat, "_getSelectedAmmoForWeapon").mockReturnValue({name: "Arrow", bonusWeapon: "+1"});
 		const random = jest.spyOn(Renderer.dice, "parseRandomise2").mockReturnValue(3);
 		await combat._rollAttack("bow");
-		expectRoll("normal", 21);
+		expectRoll("normal", 24);
 		expect(state.getPendingAttackRiders()).toHaveLength(0);
 		const {explanation, subtitle} = page.showDiceResult.mock.lastCall[0];
 		expect(explanation).toContain("Advantage: Ambush");
 		expect(explanation).toContain("Now +6: Arrow +1");
-		expect(explanation).toContain("Aim: d10 was not rolled");
-		expect(subtitle).toContain("+ 3 [1d4 Bless]");
-		expect(random.mock.calls).toEqual([["1d4"]]);
+		expect(explanation).not.toContain("was not rolled");
+		expect(subtitle).toContain("+ 3 [1d4 Bless] + 3 [d10 Aim]");
+		expect(random.mock.calls).toEqual([["1d4"], ["d10"]]);
 	});
 
 	describe.each(Object.entries(run))("%s", (name, roll) => {

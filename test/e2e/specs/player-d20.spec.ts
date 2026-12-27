@@ -24,21 +24,29 @@ test("loaded checks, saves and both weapon routes keep the original sources when
 	await sheet.openSavedRanger();
 	await sheet.saveTrailBonuses();
 	const history = [];
-	for (const [action, type, base, accepted] of [
-		["ability", "Ability Check", 2, true],
-		["save", "Saving Throw", 2, true],
-		["weapon", "Attack", 6, false],
-		["combat", "Attack", 6, true],
+	for (const [action, type, base, accepted, aim] of [
+		["ability", "Ability Check", 2, true, false],
+		["save", "Saving Throw", 2, true, false],
+		["weapon", "Attack", 6, false, false],
+		["weapon", "Attack", 6, false, true],
+		["weapon", "Attack", 6, false, false],
+		["combat", "Attack", 6, true, false],
+		["combat", "Attack", 6, true, true],
+		["combat", "Attack", 6, true, false],
 	] as const) {
-		const receipt = await sheet.rollOnTrail(action, accepted);
+		const receipt = await sheet.rollOnTrail(action, accepted, aim);
 		const why = receipt.why.join("");
-		expect(receipt.total).toBe(String(12 + base + (accepted ? 2 : 0)));
+		const dice = [...(receipt.breakdown || "").matchAll(/\+ (10|[1-9]) \[d10 Aim\]/g)];
+		expect(dice).toHaveLength(aim ? 1 : 0);
+		expect(receipt.total).toBe(String(12 + base + (accepted ? 2 : 0) + Number(dice[0]?.[1] ?? 0)));
+		expect(why).not.toContain("was not rolled");
+		expect(receipt.notes.join("").includes("+d10 from Aim in sight")).toBe(aim);
 		expect(why).toContain(base === 2 ? "Base +2: WIS modifier +2" : "Base +6: DEX modifier +2, Proficiency +3, Weapon +1");
 		if (accepted) {
 			expect(why).toContain(`Now +${base + 2}: Compass +2`);
-			expect(receipt.notes).toContain("Selected: +2 from Compass on trails");
+			expect(receipt.notes.join("")).toContain("Selected: +2 from Compass on trails");
 		} else expect(why).not.toContain("Compass");
-		history.unshift({type, total: receipt.total, note: [...receipt.notes, why].join("\n")});
+		history.unshift({type, total: receipt.total, breakdown: receipt.breakdown, note: [...receipt.notes, why].join("\n")});
 	}
 	expect(await sheet.readHistoryAfterAbilityChange()).toEqual(history);
 });
