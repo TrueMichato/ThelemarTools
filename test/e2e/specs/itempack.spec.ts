@@ -249,6 +249,7 @@ test("format 3: raw copy, local preview, stable endpoints and namesakes after a 
 	await expect(editor.result).toContainText("Dependenciesresolved");
 	await expect(editor.button("Download portable")).toHaveCount(0);
 	await expect(editor.button("Download companion")).toHaveCount(0);
+	await expect(editor.button("Convert a copy to format 2")).toHaveCount(0);
 	const stats = "Damage die1d6 → 1d8Weapon attack bonus0 → +1Weapon damage bonus0 → +2Walking speed bonus+5 ft.";
 	await expect(editor.stats).toHaveText(stats);
 	const master = await editor.download<Master>();
@@ -261,6 +262,9 @@ test("format 3: raw copy, local preview, stable endpoints and namesakes after a 
 		expect(master.dependencies).toContainEqual({role, from: blade.id, kind: "itemUpgrade", to});
 	}
 	await editor.confirmMaster.click();
+	await editor.open({...master, formatVersion: 2});
+	await expect(editor.error).not.toBeEmpty();
+	expect(await editor.download()).toEqual(master);
 	await expect(editor.field("Harbor Lining|BeaconDemo")).toBeDisabled();
 	await expect(editor.fields).toContainText("Requires armor or a shield");
 	await expect(editor.fields).toContainText("Prerequisites unverified");
@@ -283,8 +287,10 @@ test("format 3: raw copy, local preview, stable endpoints and namesakes after a 
 	await editor.record.selectOption(sight.id);
 	await expect(editor.incoming).toContainText("Used by Beacon Blade|BeaconDemo (upgrade)");
 	await editor.name.fill("Keen Sight");
+	await editor.entries.fill('["Look toward {@i Clear Sight}."]');
 	await editor.apply();
 	const renamed = await editor.download<Master>();
+	expect(renamed.native.itemUpgrade.find(row => row.id === sight.id)?.value).toEqual({...sight.value, name: "Keen Sight", entries: ["Look toward {@i Clear Sight}."]});
 	expect(renamed.native.itemUpgrade.find(row => row.id === namesake.id)).toEqual(namesake);
 	expect(renamed.item[0]).toEqual(recipe);
 	expect(renamed.item[1].base).toEqual(blade.base);
@@ -310,6 +316,17 @@ test("format 3: raw copy, local preview, stable endpoints and namesakes after a 
 	await editor.open(stale);
 	await expect(editor.error).toContainText("stale");
 	expect(await editor.download()).toEqual(replaced);
+	await editor.record.selectOption(gem.id);
+	await editor.choice("Source").selectOption("OtherDemo");
+	await editor.apply();
+	const moved = await editor.download<Master>();
+	expect(moved.item[1].native?.socketedGemstones).toEqual([{name: "Path Light", source: "OtherDemo"}]);
+	expect(moved.item[1].native?.appliedUpgrades).toEqual(replaced.item[1].native?.appliedUpgrades);
+	expect(moved.dependencies).toEqual(replaced.dependencies);
+	await editor.confirmMaster.click();
+	await editor.open(moved);
+	await editor.record.selectOption(blade.id);
+	await expect(editor.stats).toHaveText(stats.replace("+1", "+4"));
 	expect(await editor.storage()).toEqual(storage);
 	checkRequests(requests, page.url());
 });
