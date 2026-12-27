@@ -5516,6 +5516,7 @@ class CharacterSheetCombat {
 			roll: rollResult.roll,
 			modifier: mod - exhaustionPenalty,
 			total,
+			resultNote: picked?.applied.length ? this._page._formatAppliedConditionalsNote(picked.applied) : "",
 			subtitle: this._page.formatD20Breakdown(rollResult, mod, exhaustionStr)
 				+ diceStr
 				+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")

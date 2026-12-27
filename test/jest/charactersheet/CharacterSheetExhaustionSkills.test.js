@@ -28,15 +28,109 @@ describe("player skill rolls under exhaustion", () => {
 		});
 	});
 
-	function roll ({skill = "survival", event, ability = null, dice = [12, 2]} = {}) {
+	function roll ({skill = "survival", event, ability = null, dice = [12, 2], dc = 10} = {}) {
 		const faces = [...dice];
 		nextInt = jest.fn(() => {
 			if (!faces.length) throw new Error("Unexpected extra d20");
 			return faces.shift();
 		});
 		state.setD20RollSource({nextInt});
-		return page._rollSkillCheck(skill, skill.toTitleCase(), event, ability, {dc: 10});
+		return page._rollSkillCheck(skill, skill.toTitleCase(), event, ability, {dc});
 	}
+
+	test.each([true, false])("a conditional check bonus changes only the accepted DC 18 roll (enabled: %s)", async enabled => {
+		state.setExhaustion(0);
+		state.setSetting("thelemar_criticalRolls", false);
+		const baseline = await roll({dc: 18});
+		const id = state.addNamedModifier({type: "check:wis", name: "Compass", value: 2, conditional: "on trails", enabled});
+		const before = structuredClone(state._data);
+		const preview = page._previewSkillCheck("survival");
+		const rolls = [baseline];
+		for (const accept of [false, true, false]) {
+			page._pPickConditionalModifiers = jest.fn(async ({conditionalsAvailable}) => {
+				expect(conditionalsAvailable).toEqual([expect.objectContaining({sourceName: "Compass", bonus: 2})]);
+				const applied = accept ? conditionalsAvailable : [];
+				return {applied, appliedConditionalIds: new Set(applied.map(it => it.id))};
+			});
+			rolls.push(await roll({dc: 18}));
+			expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
+			expect(nextInt).toHaveBeenCalledTimes(1);
+		}
+		expect(state._data).toEqual(before);
+		const standing = state.getSkillMod("survival");
+		state.removeNamedModifier(id);
+		rolls.push(await roll({dc: 18}));
+		expect(rolls.map(it => it.total)).toEqual([17, 17, 19, 17, 17]);
+		expect(rolls.map(it => it.isSuccess)).toEqual([false, false, true, false, false]);
+		expect(standing).toBe(5);
+		expect(preview.check).toMatchObject({base: 5, effective: 5, adjustments: []});
+		expect(preview.lines).toContain("Optional when rolling: +2 from Compass on trails");
+		for (const [i, [, total, breakdown, , note, {explanation}]] of page._showDiceResult.mock.calls.entries()) {
+			expect(total).toBe(rolls[i].total);
+			expect(note).toContain(i === 2 ? "Success vs DC 18" : "Failure vs DC 18");
+			expect(breakdown.includes("Compass")).toBe(i === 2);
+			expect(note.includes("Selected: +2 from Compass")).toBe(i === 2);
+			expect(explanation.includes("Compass")).toBe(i === 2);
+			expect(explanation.includes("Now +7: Compass +2")).toBe(i === 2);
+		}
+	});
+
+	test("partial picks use live amounts and preserve a zero modifier and DC", async () => {
+		state.setExhaustion(0);
+		state.addNamedModifier({type: "skill:survival", name: "Study", abilityMod: "wis", conditional: "using notes"});
+		state.addNamedModifier({type: "skill:survival:rain", name: "Rain", value: -5});
+		expect(state.getPassiveScore("survival")).toBe(15);
+		page._pPickConditionalModifiers = async ({conditionalsAvailable}) => {
+			expect(conditionalsAvailable.map(c => [c.name, c.bonus])).toEqual([["Study", 2], ["Rain", -5]]);
+			const applied = conditionalsAvailable.filter(c => c.name === "Rain");
+			return {applied, appliedConditionalIds: new Set(applied.map(c => c.id))};
+		};
+		expect(await roll({dc: 0})).toMatchObject({total: 12, isSuccess: true, resultNote: expect.stringContaining("Success vs DC 0")});
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain("Now +0: Rain -5");
+	});
+
+	test("distinct choices stack once across skill, ability and global pools, even at zero", async () => {
+		state.setExhaustionRules("2024");
+		state.addNamedModifier({type: "skill:all", name: "Training", value: 1});
+		state.addNamedModifier({type: "check:wis", name: "Compass", value: 2, conditional: "on trails"});
+		state.addNamedModifier({type: "skill:all", name: "Map", value: 1, conditional: "on trails"});
+		state.addNamedModifier({type: "d20:all", name: "Rain", value: -3, conditional: "outdoors"});
+		state.addNamedModifier({type: "check:all", name: "Focus", value: 1, conditional: "at dawn"});
+		state.addNamedModifier({type: "skill:survival", name: "Disabled", value: 10, enabled: false});
+		const choices = [];
+		page._pPickConditionalModifiers = async ({conditionalsAvailable}) => {
+			choices.push(conditionalsAvailable.map(it => it.name).sort());
+			return {applied: conditionalsAvailable, appliedConditionalIds: new Set(conditionalsAvailable.map(it => it.id))};
+		};
+		expect(await roll()).toMatchObject({total: 15});
+		expect(await roll({ability: "int"})).toMatchObject({total: 11});
+		expect(choices).toEqual([["Compass", "Focus", "Map", "Rain"], ["Focus", "Map", "Rain"]]);
+		const {explanation} = page._showDiceResult.mock.lastCall[5];
+		expect(explanation).toContain("Now -1:");
+		expect(explanation).not.toContain("Compass");
+		expect(state.getSkillBreakdown("survival")).toMatchObject({total: 2, canonical: 5});
+		expect(state.getSkillBreakdown("survival").components.map(c => c.name)).not.toContain("Map");
+		delete page._pPickConditionalModifiers;
+		state.setSetting("skipConditionalPrompt", true);
+		expect(await roll({ability: "int"})).toMatchObject({total: 12});
+		expect(page._showDiceResult.mock.lastCall[2]).not.toContain("Rain");
+	});
+
+	test("a linked tool and an ability can each contribute a selected flat alongside cancellation", async () => {
+		state.addCustomSkill("Pick Lock", "dex", {toolCheck: {tool: "Thieves' Tools", skill: "investigation"}});
+		state.addCondition({name: "Poisoned", source: "PHB"});
+		state.addNamedModifier({type: "tool:thievestools", name: "Fine pick", value: 2, conditional: "on tiny locks"});
+		state.addNamedModifier({type: "check:dex", name: "Grip", value: 1, conditional: "with gloves"});
+		page._pPickConditionalModifiers = async ({conditionalsAvailable}) => ({
+			applied: conditionalsAvailable, appliedConditionalIds: new Set(conditionalsAvailable.map(c => c.id)),
+		});
+		expect(await roll({skill: "picklock", event: {shiftKey: true}})).toMatchObject({mode: "normal", total: 15});
+		expect(nextInt).toHaveBeenCalledTimes(1);
+		const {explanation} = page._showDiceResult.mock.lastCall[5];
+		expect(explanation).toContain("Grip +1");
+		expect(explanation).toContain("Fine pick +2");
+		expect(explanation).toContain("Disadvantage: Poisoned, Exhaustion 2 (2014)");
+	});
 
 	test("preview uses the real breakdown and both sides of a cancellation without touching the actor or dice", () => {
 		state.addCondition({name: "Poisoned", source: "PHB"});

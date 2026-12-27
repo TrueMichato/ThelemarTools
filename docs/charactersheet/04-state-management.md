@@ -2129,6 +2129,7 @@ When `true`, the conditional-modifier picker is suppressed and no conditional mo
 ```javascript
 {
     bonus,                  // Combined numeric bonus (deterministic)
+    conditionalBonusContributions, // Selected nonzero flats: {id, name, value}, already included in bonus
     advantage,              // True if any non-conditional source grants advantage
     disadvantage,           // True if any non-conditional source grants disadvantage
     minimum,                // Floor (e.g. Silver Tongue "minimum 10")
@@ -2158,6 +2159,20 @@ On load, feature prose is re-parsed for bonus-die metadata so saves created befo
 A `Set<string>` of conditional modifier IDs (from `_buildConditionalModId`) that the caller has opted in. Only those are folded into `bonus` / `advantage` / `disadvantage`; the rest still surface in `conditionalsAvailable` for inspection. **Default is empty** — conditionals are gated off by default to prevent the "Dauntless Heritage applies to every save" class of bug.
 
 `getAdvantageState(type, opts)` and `getModifierBonus(type, opts)` forward `opts` unchanged.
+
+**Standing vs. selected bonuses.** A disabled ordinary modifier is ignored.
+A modifier with explicit `conditional` text is offered even if registered
+`enabled: false` (the text parser's default). Enabling it does not make it
+permanent. The skill, ability-check, save and initiative totals exclude those
+named bonuses and trailing circumstance qualifiers, including on reload.
+The picker shows the resolved flat amount, not a raw value or a mode sentinel.
+
+`_resolveSkillCheck` merges `conditionalBonusContributions` by source ID across
+the skill, effective ability and linked tool. It adds only these rows to the
+standing modifier. Saves and initiative add the difference between the selected
+and unselected aggregates; initiative queries Dexterity and initiative together.
+Direct ability and tool checks already use the aggregate, not the standing cache.
+Do not add selected amounts a second time or store picker choices on the actor.
 
 ### Registration vocabulary vs. query vocabulary
 

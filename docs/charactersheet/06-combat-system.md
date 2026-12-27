@@ -473,14 +473,10 @@ const riderRoll = this._parseDamage(rider.dice, isCrit && !criticalOnly);
 
 ### Rolling Initiative
 
-```javascript
-const mod = state.getInitiative();
-const mode = state.getInitiativeRollMode();
-const bonusDice = state.getRollBonusDiceFromStates("initiative");
-
-// The controller rolls the d20 using the resolved advantage/disadvantage mode,
-// adds the flat modifier once, then rolls and adds each bonus die.
-```
+Overview and Combat use `getInitiativeModifiers` and `getInitiativeRoll`.
+Both offer conditional Dexterity check and initiative bonuses before rolling,
+including flat-only choices. The roll adds the selected adjustment to
+`state.getInitiative()` once. Cancelling rolls no dice and triggers no recovery.
 
 ### Initiative Modifiers
 
@@ -502,8 +498,8 @@ Alert therefore names its existing bonus accurately: **PHB Alert adds +5**;
 resolved from the existing source-feature ID, including older parser-owned
 rows without `sourceType`. No effect is registered again or added twice,
 and these cached-channel contributions remain effective-only, not canonical.
-Disabled and conditional modifiers do not become unconditional named grants;
-the existing conditional opt-in mechanics are unchanged.
+Disabled ordinary modifiers do not contribute. Conditional grants are not
+standing bonuses; the result names the ones the player selected.
 
 Temporal Awareness adds the **current Intelligence modifier once**, including
 zero or negative modifiers. Rakish Audacity similarly adds the current Charisma
@@ -522,9 +518,11 @@ generated history is ambiguous. Such retained rows may still need manual review.
 `customModifiers.initiativeAdjustment` preserves the initiative-only raw scalar
 remainder across reconciliation and saved reloads. The existing
 `setCustomModifier("initiative", value)` API still sets the cached-channel total;
-its adjustment is that total minus the current enabled named contributions.
-Old saves retain their stored total's unassigned remainder without inventing a
-feature owner. A nonzero legacy remainder beside proven generated copies may
+its adjustment is that total minus the current standing named contributions.
+Old saves without an adjustment subtract the named amounts the old cache
+included, so a previously included conditional does not turn into a manual
+bonus. They retain the unassigned remainder without inventing a feature
+owner. A nonzero legacy remainder beside proven generated copies may
 represent a user adjustment or a stale ability cache; the migration warns rather
 than guessing which it was. Other custom-modifier channels are unchanged.
 
@@ -551,8 +549,9 @@ two values differ. Clicking the card still rolls initiative.
 
 Regression coverage uses real catalog acquisition, two save/load/reconcile
 cycles, score changes, exact removal, down-level and subclass Respec. Both actual
-roll handlers must contribute the effective breakdown total, applying exhaustion
-once. `initiative-feature-ownership.spec.ts` verifies the real PHB Chronurgy
+roll handlers must match the effective breakdown total, applying exhaustion
+once, before any selected adjustments or extra dice.
+`initiative-feature-ownership.spec.ts` verifies the real PHB Chronurgy
 Builder/LevelUp path, displayed value and tooltip, ability edits, actual roll
 control and two persisted browser reloads. The existing TGTT Chronurgy matrix's
 skipped, minimum-only Temporal Awareness probe does **not** certify this fix.
@@ -813,6 +812,9 @@ Clicking the skill still rolls it. The result and **Roll History** keep the
 sources for that particular roll, including modifier keys, removals, and
 why advantage and disadvantage cancelled. “Selected” and “Not selected”
 describe the picker decision, not extra numbers to add to the result.
+Declined dice choices can explain the mode, but a flat bonus appears in the
+receipt only when applied. For example, a +5 Survival check with a 12 fails
+DC 18 at 17. Choosing a +2 Compass bonus makes it 19 for this check only.
 The log is in memory only. A missing or inconsistent breakdown is reported
 as unavailable rather than replacing the roll with a guessed value.
 
@@ -961,7 +963,8 @@ The following roll sites use the same pre-roll picker pattern to let the player 
 | Roll site | Line | Notes |
 |---|---|---|
 | `_rollAbilityCheck` | ~L8957 | Probes `check:<ability>` |
-| `_rollSavingThrow` | ~L9060 | Probes `save:<ability>`; preserves Evasion passive alert |
+| `_rollSavingThrow` | save handler | Adds only selected flats to the standing save, including on an Indomitable reroll; preserves Evasion passive alert |
+| `_rollInitiative` | Overview and Combat | Unions `check:dex` and `initiative` by source before applying selections |
 | `_rollSkillCheck` | skill check helper | Probes `skill:X`, `check:<effective ability>` and any linked `tool:<canonical-key>`, dedupes by ID |
 | `_rollToolCheck` | current tool-check helper | Probes `tool:<canonical-key>` and `check:<ability>`; paired skill proficiency supplies advantage |
 | `_rollAttack` | ~L9350 | `async`; only adds the picker's bonus delta to avoid double-counting registry mods already folded into `attack.attackBonus` |

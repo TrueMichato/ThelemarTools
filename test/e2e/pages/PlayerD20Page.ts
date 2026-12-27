@@ -2,6 +2,61 @@ import {expect} from "@playwright/test";
 import {SkillExhaustionPage} from "./SkillExhaustionPage";
 
 export class PlayerD20Page extends SkillExhaustionPage {
+	async saveTrailBonuses () {
+		const id = await this.page.evaluate(async () => {
+			const sheet = Reflect.get(globalThis, "charSheet");
+			const state = sheet._state;
+			state.setExhaustion(0);
+			state.setAbilityBase("dex", 14 - state.getAbilityBonus("dex"));
+			state.setSetting("thelemar_criticalRolls", false);
+			for (const type of ["check:wis", "save:wis", "check:dex"]) {
+				state.addNamedModifier({type, name: "Compass", value: 2, conditional: "on trails", enabled: true});
+			}
+			if (!await sheet.saveCharacter()) throw new Error("Could not save conditional bonuses");
+			return sheet._currentCharacterId;
+		});
+		await this.reloadCharacterSheet();
+		await this.expectSelectedCharacter(id);
+		await expect(this.page.locator("#charsheet-loading-overlay")).toHaveCount(0);
+	}
+
+	async rollOnTrail (action: "skill" | "save" | "initiative", accept: boolean) {
+		await this.page.evaluate(() => Reflect.get(globalThis, "charSheet")._state.setD20RollSequence([12]));
+		const button = this.page.locator({
+			skill: "#charsheet-skills [data-skill=survival] .charsheet__skill-mod",
+			save: ".charsheet__save-row[data-save=wis]",
+			initiative: "#charsheet-box-initiative",
+		}[action]);
+		if (action === "save") await button.press("Enter");
+		else await button.click();
+		const dialog = this.page.getByRole("dialog", {name: /Conditional Modifiers/});
+		const choice = dialog.getByRole("checkbox", {name: /Compass.*\+2.*on trails/});
+		await expect(choice).not.toBeChecked();
+		if (accept) await choice.check();
+		await dialog.getByRole("button", {name: accept ? "Apply selected & Roll" : "Roll without"}).click();
+		const result = this.page.locator(".charsheet__dice-result");
+		await expect(result).toBeVisible();
+		const receipt = {
+			total: await result.locator(".charsheet__dice-result-total").innerText(),
+			notes: await result.locator(".charsheet__dice-result-note").allTextContents(),
+			why: await result.locator(".charsheet__dice-result-why").allTextContents(),
+		};
+		await result.getByRole("button", {name: "Dismiss roll result"}).press("Enter");
+		await expect(result).toHaveCount(0);
+		return receipt;
+	}
+
+	async expectTrailRollHistory () {
+		await expect(this.page.locator("#charsheet-skills [data-skill=survival] .charsheet__skill-mod")).toHaveText("+5");
+		await this.page.locator("#charsheet-btn-rolllog").click();
+		const notes = this.page.locator(".charsheet__roll-history-entry-note");
+		await expect(notes.nth(0)).toContainText("Base +5");
+		await expect(notes.nth(0)).not.toContainText("Compass");
+		await expect(notes.nth(1)).toContainText("Now +7: Compass +2");
+		await expect(notes.nth(2)).toContainText("Base +5");
+		await expect(notes.nth(2)).not.toContainText("Compass");
+	}
+
 	async roll (action: "initiative" | "save" | "death", level: number, shift = false) {
 		await this.page.evaluate(({level, action}) => {
 			const sheet = Reflect.get(globalThis, "charSheet");
