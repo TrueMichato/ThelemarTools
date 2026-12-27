@@ -5152,7 +5152,9 @@ in combat, and restores the full state snapshot if item creation fails.
 Recognizes recharge types: `restLong`, `dawn`, `dusk`, `midnight` (on long rest), `restShort` (short rest only). Parses `rechargeAmount` dice notation (e.g., `"1d6 + 1"`) and rolls if present.
 
 ## Exhaustion Penalty Routing
-**File**: `CharacterSheetState._getExhaustionD20Penalty` (~L9544) is the single source of truth for the per-d20 penalty. Magnitude depends on `settings.exhaustionRules`: `"thelemar"` and `"2014"` use `-1 × exhaustion`; `"2024"` uses `-2 × exhaustion`.
+**Flat penalties**: `CharacterSheetState._getExhaustionD20Penalty()` returns the amount to subtract: twice the level for `"2024"`, the level for `"thelemar"`, and zero for `"2014"`.
+
+**Player skill dice**: `_rollSkillCheck` maps Sheet `"2014"` explicitly to `EXHAUSTION_RULES.PHB` (`"standard"`) for the pure Party engine's `getExhaustionEffects(...).disadvantage.checks`. Do not pass `"2014"` directly: unknown settings there default to Thelemar. Pass `overrideAbility` to both skill aggregation and `getAdvantageState`; conditional active effects come through the picker, not a second ungated pass. A `cancelled` result contributes both sides. Combine them with the linked tool, check, exhaustion and keys before removals, then let `_rollD20` resolve the mode once. Do not write disadvantage into passive scores or the save.
 
 **Invariant — displayed bonuses are unaffected by exhaustion.** Display methods (`getSaveMod`, `getSkillModWithAbility`, `getInitiative`, party-tracker `getSaveBonus`/`getSkillBonus`) return the pure modifier with no exhaustion subtraction. The penalty is applied **once**, at the roll level, by `_rollAbilityCheck`, `_rollSavingThrow`, `_rollSkillCheck`, `_rollAttack`, and `_rollInitiative` — all of which read the canonical `state._getExhaustionD20Penalty()`. Do NOT add exhaustion to any new display getter or you will reintroduce the double-application bug.
 

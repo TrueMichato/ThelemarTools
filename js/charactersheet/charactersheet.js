@@ -1,4 +1,5 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
+import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -20654,7 +20655,7 @@ class CharacterSheetPage {
 	/**
 	 * @param {string} skillKey
 	 * @param {string} skillName
-	 * @param {Event} [event]
+	 * @param {MouseEvent|KeyboardEvent} [event]
 	 * @param {?string} [overrideAbility]
 	 * @param {object} [opts]
 	 * @param {?number} [opts.dc] When given, the result is annotated with success or failure and
@@ -20678,8 +20679,8 @@ class CharacterSheetPage {
 		const toolCheck = this._state.getToolCheckLink?.(skillKey);
 		const toolType = toolCheck ? `tool:${toolCheck.toolKey}` : null;
 
-		// Probe both pools for conditional opt-ins.
-		const skillProbe = this._state.aggregateModifiers(skillType);
+		// Probe all pools for conditional opt-ins.
+		const skillProbe = this._state.aggregateModifiers(skillType, {overrideAbility});
 		const checkProbe = this._state.aggregateModifiers(checkType);
 		const toolProbe = toolType ? this._state.aggregateModifiers(toolType) : null;
 		const mergedAvailable = [];
@@ -20707,7 +20708,7 @@ class CharacterSheetPage {
 			appliedConditionals = picked.applied;
 		}
 		const aggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(skillType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(skillType, {appliedConditionalIds, overrideAbility})
 			: skillProbe;
 		const checkAggregated = appliedConditionalIds.size
 			? this._state.aggregateModifiers(checkType, {appliedConditionalIds})
@@ -20718,22 +20719,18 @@ class CharacterSheetPage {
 				: toolProbe)
 			: null;
 
-		// Check for advantage/disadvantage from skill and check modifiers
-		const advState = this._state.getAdvantageState?.(`skill:${skillKey}`, {appliedConditionalIds, overrideAbility});
-		const hasAdvantage = advState?.advantage
-			|| aggregated.advantage
-			|| checkAggregated.advantage
-			|| toolAggregated?.advantage
-			|| this._state.hasToolSkillAdvantage?.(skillKey);
-		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || checkAggregated.disadvantage || toolAggregated?.disadvantage;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const exhaustionDisadvantage = this._state.getExhaustionRules() === "2014"
+			&& getExhaustionEffects(this._state.getExhaustion(), EXHAUSTION_RULES.PHB).disadvantage.checks;
+		// Keep both sides of a cancellation. Apply removals after all sources, including keys.
+		const advState = this._state.getAdvantageState(skillType, {appliedConditionalIds, overrideAbility});
+		const pools = [aggregated, checkAggregated, toolAggregated].filter(Boolean);
+		const effAdvantage = !pools.some(pool => pool.removeAdvantage)
+			&& (event?.shiftKey || advState.advantage || advState.cancelled
+				|| this._state.hasToolSkillAdvantage(skillKey) || pools.some(pool => pool.advantage));
+		const effDisadvantage = !pools.some(pool => pool.removeDisadvantage)
+			&& (event?.ctrlKey || event?.metaKey || advState.disadvantage || advState.cancelled
+				|| exhaustionDisadvantage || pools.some(pool => pool.disadvantage));
+		const rollResult = this._rollD20({stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage});
 
 		// Apply minimum if set (take the highest minimum from skill and check modifiers)
 		let effectiveRoll = rollResult.roll;

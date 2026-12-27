@@ -512,6 +512,18 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-181 — Player skill checks ignored 2014 exhaustion — FIXED
+
+**Reproduction on `9f180a230`**: With 2014 exhaustion 2, Survival +5 and
+dice 12 and 2, a normal click after reload showed 17 instead of 7. Command-click
+worked because it explicitly supplied disadvantage.
+
+**Fix**: `_rollSkillCheck` now includes the existing check tier alongside
+other dice sources. It retains both sides of a cancellation and respects
+the chosen ability, opted-in effects and removals. The flat penalty remains
+zero under 2014 rules. `CharacterSheetExhaustionSkills.test.js` checks the
+actual DC outcome; `skill-exhaustion.spec.ts` checks the rendered rolls.
+
 ### CS-BUG-180 — Simulacrum cards, capped laboratory submission, and terminal visibility — FIXED
 
 **Status**: Fixed during Simulacrum integration on top of `e0834d4e0`.

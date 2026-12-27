@@ -72813,7 +72813,7 @@ class CharacterSheetState {
 		}
 	}
 
-	getModifiersForType (type) {
+	getModifiersForType (type, {overrideAbility = null} = {}) {
 		if (!type) return [];
 		const parts = type.split(":");
 		const category = parts[0];
@@ -72860,7 +72860,7 @@ class CharacterSheetState {
 			// Skill checks also get ability check modifiers
 			if (category === "skill" && modCategory === "check") {
 				// Get the skill's ability
-				const skillAbility = this._getSkillAbility(specific);
+				const skillAbility = overrideAbility || this._getSkillAbility(specific);
 				if (modSpecific === "all" || modSpecific === skillAbility) matches = true;
 				// A `check:<skill>` modifier names the skill directly rather than its
 				// ability (Keen Senses' "check:advantage:perception", Synchronized
@@ -72974,13 +72974,14 @@ class CharacterSheetState {
 	 *   explicitly opted-in to for this roll.
 	 * @param {string[]} [opts.additionalTypes] - Optional queries to union without
 	 *   counting the same source twice.
+	 * @param {?string} [opts.overrideAbility] - Ability chosen for this skill roll only.
 	 * @returns {Object} Aggregated result with {bonus, advantage, disadvantage,
 	 *   minimum, maximum, bonusDice, conditionalsAvailable, …}.
 	 */
-	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = []} = {}) {
+	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = [], overrideAbility = null} = {}) {
 		const seenModifiers = new Set();
 		const modifiers = [type, ...additionalTypes].flatMap(query => [
-			...this.getModifiersForType(query),
+			...this.getModifiersForType(query, {overrideAbility}),
 			...this._getConditionalActiveStateModifiersForType(query),
 		]).filter(mod => {
 			// A union query must not add the same save/d20 source through two channels.
@@ -73224,6 +73225,7 @@ class CharacterSheetState {
 		const effectModifiers = this.getActiveStateEffects()
 			.filter(effect => effect.conditional && ["advantage", "disadvantage"].includes(effect.type))
 			.filter(effect => effect.target === type
+				|| (type.startsWith("skill:") && ["skill", "skill:all", "check:all"].includes(effect.target))
 				|| (effect.target === "save" && type.startsWith("save:"))
 				|| (effect.target === "check" && type.startsWith("check:"))
 				|| (effect.target === "attack" && type.startsWith("attack")))
@@ -73306,10 +73308,10 @@ class CharacterSheetState {
 	/**
 	 * Check if a roll type has advantage from modifiers
 	 * @param {string} type - The roll type
-	 * @returns {{advantage: boolean, disadvantage: boolean, sources: string[]}}
+	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[]}}
 	 */
 	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds, overrideAbility = null} = {}) {
-		const agg = this.aggregateModifiers(type, {appliedConditionalIds});
+		const agg = this.aggregateModifiers(type, {appliedConditionalIds, overrideAbility});
 		let hasAdvantage = agg.advantage;
 		let hasDisadvantage = agg.disadvantage;
 
@@ -73345,6 +73347,8 @@ class CharacterSheetState {
 
 			const stateName = state.name || stateType?.name || state.stateTypeId;
 			allEffects.forEach(effect => {
+				// The skill and ability pools already gate these through the per-roll picker.
+				if (effect.conditional && appliedConditionalIds && type.startsWith("skill:")) return;
 				if (effect.type === "advantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
 					hasAdvantage = true;
 					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
