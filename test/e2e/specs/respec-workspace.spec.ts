@@ -538,6 +538,7 @@ test.describe("Respec workspace", () => {
 
 		const selected = await charSheet.stageFirstMissingRespecSkillChoice(removedSkills);
 		expect(selected).toEqual(removedSkills);
+		await charSheet.expectRespecSkillReview(selected[0]);
 		const staged = await charSheet.getRespecSkillSnapshot();
 		expect(staged.live).toEqual(missing.live);
 		expect(staged.draft).toEqual(original.live);

@@ -8,12 +8,13 @@ New, worsened, or edited-still-invalid choices must be repaired first.
 
 ## Architecture
 
-Three layers divide discovery, mutation, and presentation:
+The workspace separates discovery, mutation, comparison and presentation:
 
 | Layer | File | Responsibility |
 |---|---|---|
 | Progression contract | `charactersheet-progression.js` | Builds the level-by-level decision manifest, assigns stable semantic keys, normalizes legacy history, validates selections, and projects decisions back to compatibility `choices`. |
 | Transaction engine | `charactersheet-respec-engine.js` | Owns the candidate manifest, validates and reviews the draft, commits through Page, and retains one guarded Undo snapshot. |
+| Change review | `charactersheet-progression-review.js` | Compares mechanical results on detached states and presents the details and any loss confirmation. |
 | Workspace UI | `charactersheet-respec.js` | Renders the timeline and attention states, opens decision editors, performs candidate-only mechanics, and exposes Cancel, Review, Apply, and Undo. |
 
 The live `CharacterSheetState` is never used as the editing surface. Opening
@@ -748,7 +749,7 @@ pre-existing sparse-history array entry.
 ## Apply, Cancel, and Undo
 
 - **Cancel** discards the candidate without touching the live character.
-- **Review** lists staged decision/base changes and all blocking decisions.
+- **Review** lists mechanical effects, staged decisions, and remaining repairs.
 - **Apply** validates the reviewed draft and saves a detached candidate. A
   changed draft, actor, load generation, saved row or recovery copy stops the
   operation. A refused write leaves the choices staged for retry. If the save
@@ -775,12 +776,34 @@ candidate, Apply commits its reconciled runtime result atomically and Undo
 restores the pre-Apply summon. Candidate retirement never mutates the live
 character before Apply.
 
-Apply is disabled while any required decision is missing, invalid, or ambiguous,
-or while an optional decision contains an invalid/ambiguous selection.
+Apply is disabled for new or worsened errors, unresolved edits, structural
+blockers and an unavailable preview. Unchanged legacy issues may be carried
+forward as described under [Partial repairs and Apply](#partial-repairs-and-apply).
 Rows are indented by graph depth and expose resolved, deferred, missing,
 invalid, and ambiguous status. Review lists discovery/catalog diagnostics as
 well as decision errors; unsupported required shapes and missing non-class
 catalogs are blocking rather than silently dropped.
+
+### What changes
+
+Expand **What changes** below the toolbar to see the consequences of the
+staged edits. For example, if a Fighter trades Athletics for Perception but
+their background also grants Athletics, the review shows the retained source
+and skill bonus. When the final grant goes away, Apply lists the loss. If
+there are also unresolved legacy choices, the same dialog lists them. **Keep
+Reviewing** leaves the edits staged. Gains alone need no confirmation.
+
+The review compares effective skill ranks and modifiers, scores and recorded
+increases, HP, spell slots, known and prepared spells, features, feats,
+companions, tools, languages, dependent choices, use counts and once-per-turn
+records. A recorded +0 is not an unknown increase. A linked feature and its
+resource are one counter. Balances describe stored uses, not a guarantee that
+an action or spell is legal right now. Warnings and decision history still
+matter for effects without a measurable projection.
+
+The draft and the candidate prepared for saving are separate. The engine
+reuses the prepared candidate while the draft is unchanged. Reading **Review**
+does not rerun grant callbacks, spend resources, roll dice or write the sheet.
 
 ## Spell Decisions
 

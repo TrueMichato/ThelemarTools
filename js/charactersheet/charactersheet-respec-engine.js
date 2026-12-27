@@ -1,5 +1,6 @@
 import "./charactersheet-state.js";
 import {CharacterSheetProgression} from "./charactersheet-progression.js";
+import {CharacterSheetProgressionReview} from "./charactersheet-progression-review.js";
 
 class CharacterSheetRespecEngine {
 	constructor ({page, state}) {
@@ -168,6 +169,7 @@ class CharacterSheetRespecEngine {
 	}
 
 	begin () {
+		this._prepared = null;
 		this._draftContext = this._captureContext();
 		this._originalSnapshot = CharacterSheetProgression._copy(this._liveState._data);
 		this._candidateState = this._liveState.createDetachedCopy();
@@ -200,12 +202,15 @@ class CharacterSheetRespecEngine {
 		this._addPreexistingPendingWarnings(this._originalManifest);
 		this._manifest = this._originalManifest;
 		this._persistManifest();
+		this._originalOwnership = CharacterSheetProgression._copy(this._candidateState._data.progressionOwnership);
 		this._baselineDecisionIssues = this._getDecisionIssueIndex(this._originalManifest);
 		this._baselineFreeOriginEvidence = this._getFreeOriginEvidenceFingerprint();
 		return this._candidateState;
 	}
 
 	cancel () {
+		this._prepared = null;
+		this._originalOwnership = null;
 		this._candidateState = null;
 		this._draftContext = null;
 		this._manifest = null;
@@ -1402,6 +1407,10 @@ class CharacterSheetRespecEngine {
 	}
 
 	getChangeSummary () {
+		return [...this.getDecisionChanges(), ...this.getChangeReview().changes];
+	}
+
+	getDecisionChanges () {
 		if (!this._candidateState || !this._originalSnapshot) return [];
 		const before = new Map((this._originalManifest?.decisions || []).map(decision => [decision.semanticKey, decision]));
 		const after = new Map((this._manifest?.decisions || []).map(decision => [decision.semanticKey, decision]));
@@ -1454,9 +1463,38 @@ class CharacterSheetRespecEngine {
 	getDraftGuard () {
 		const candidate = this._candidateState;
 		const data = candidate?._data;
-		const fingerprint = JSON.stringify([data, this._manifest]);
+		const signature = () => JSON.stringify([data, this._manifest?.issues, this._manifest?.decisions.map(
+			({semanticKey, status, selection, receipt}) => [semanticKey, status, selection, receipt],
+		)]);
+		const fingerprint = signature();
 		return () => candidate === this._candidateState && data === candidate?._data
-			&& !this._pendingMutations && JSON.stringify([data, this._manifest]) === fingerprint;
+			&& !this._pendingMutations && signature() === fingerprint;
+	}
+
+	_prepareCandidate () {
+		if (this._prepared?.isCurrent()) return this._prepared;
+		const candidate = this._liveState.createDetachedCopy();
+		if (candidate.loadFromJson(this._candidateState._data) === false) throw new Error("The rebuilt character could not be loaded.");
+		candidate.reconcileFeatureCompanionGrants?.({reason: "respecApply"});
+		candidate.toJson();
+		this._prepared = {candidate, isCurrent: this.getDraftGuard(), review: null};
+		return this._prepared;
+	}
+
+	getChangeReview () {
+		if (!this._isDirty || !this._candidateState) return {changes: [], losses: []};
+		const prepared = this._prepareCandidate();
+		if (!prepared.review) {
+			const before = this._liveState.createDetachedCopy(this._originalSnapshot);
+			before._data.progressionOwnership = this._originalOwnership;
+			prepared.review = CharacterSheetProgressionReview.compare({
+				before,
+				after: prepared.candidate,
+				beforeManifest: this._originalManifest,
+				afterManifest: this._manifest,
+			});
+		}
+		return prepared.review;
 	}
 
 	async apply (isCurrent = this.getDraftGuard()) {
@@ -1472,9 +1510,7 @@ class CharacterSheetRespecEngine {
 		if (context.state !== this._liveState || !context.isCurrent()) {
 			throw new Error("The live character changed while this Respec draft was open. Cancel and reopen Respec to preserve those newer changes.");
 		}
-		const candidate = this._liveState.createDetachedCopy();
-		if (candidate.loadFromJson(this._candidateState._data) === false) throw new Error("The rebuilt character could not be loaded.");
-		candidate.reconcileFeatureCompanionGrants?.({reason: "respecApply"});
+		const {candidate} = this._prepareCandidate();
 		return this._commit({context, candidate, isCurrent, isUndo: false});
 	}
 

@@ -11002,6 +11002,44 @@ body.has-quickbuild-overlay .toast__container {
 	overflow-y: auto;
 }
 
+.charsheet__progression-review {
+	min-width: 0;
+	margin-block: var(--cs-space-sm, 0.5rem) var(--cs-space-lg, 1rem);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+
+.charsheet__progression-review summary {
+	padding-block: var(--cs-space-sm, 0.5rem);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.charsheet__progression-review summary:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+.charsheet__progression-review summary span {
+	display: block;
+	font-weight: 400;
+}
+
+.charsheet__progression-review[open] summary span {
+	display: none;
+}
+
+.charsheet__progression-review ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.charsheet__progression-review li {
+	padding-block: var(--cs-space-sm, 0.5rem);
+	border-top: 1px solid var(--cs-border, var(--rgb-border-grey));
+}
+
 .charsheet__level-choice--asi {
 	background: rgba(99, 102, 241, 0.15);
 	color: var(--cs-primary-text, #6366f1);

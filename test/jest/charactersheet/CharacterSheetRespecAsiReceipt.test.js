@@ -62,6 +62,12 @@ describe("Respec validates canonical callback ASI acquisition receipts", () => {
 			},
 		});
 		expect(supplied.effects[0]).toMatchObject({amount: 1, before: 19, after: 20});
+		expect(engine.getChangeReview().changes).toContainEqual(expect.objectContaining({
+			kind: "ability",
+			before: 19,
+			after: 20,
+			detail: expect.stringMatching(/Fighter \[PHB\] level 4: \+1/),
+		}));
 		expect(engine.manifest.decisions.find(candidate => candidate.semanticKey === decision.semanticKey).receipt).toEqual(supplied);
 		engine.refreshManifest();
 		expect(engine.manifest.decisions.find(candidate => candidate.semanticKey === decision.semanticKey).receipt).toEqual(supplied);
@@ -98,6 +104,7 @@ describe("Respec validates canonical callback ASI acquisition receipts", () => {
 		});
 		const next = engine.manifest.decisions.find(candidate => candidate.semanticKey === decision.semanticKey);
 		expect(next.receipt.effects[0]).toMatchObject({amount: 0, before: 20, after: 20});
+		expect(engine.getChangeReview().changes).toContainEqual(expect.objectContaining({kind: "ability", detail: expect.stringContaining(": +0")}));
 		engine.state.reverseProgressionImprovementReceipt(next);
 		expect(engine.state.getAbilityBase("str")).toBe(20);
 	});

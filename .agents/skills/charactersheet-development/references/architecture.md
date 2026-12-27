@@ -1055,6 +1055,15 @@ written row before publication. Render only for `published && after.isCurrent()`
 Do not retry an uncertain write or roll back on a display error. Detached
 Respec test adapters must acknowledge `saveCharacter(candidate)` with `true`.
 
+`CharacterSheetProgressionReview.compare({before, after, beforeManifest,
+afterManifest})` accepts two States and optional manifests. It reads detached
+data and `getResourcePoolSnapshot()`, not the repairing `getResources()`.
+`render({review})` builds a native disclosure; `pConfirm({review, issues,
+action, title})` combines losses with unchanged issues. The caller still
+owns validation, draft/actor guards and commit. Never pass blocking errors as
+acknowledgeable issues. Respec's `getDecisionChanges()` supplies the staged
+count; `getChangeReview()` compares the candidate prepared for commit.
+
 Subclass-change preview and mutation use the same exact old-subclass identity:
 legacy history may have only `name|source`, while stored features identify their
 owner by `subclassShortName|subclassSource`. Respec can fill the missing alias

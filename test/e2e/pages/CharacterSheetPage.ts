@@ -1675,6 +1675,20 @@ export class CharacterSheetPage {
 		});
 	}
 
+	async expectRespecSkillReview (skill: string): Promise<void> {
+		const review = this.page.locator("#charsheet-level-history > .charsheet__progression-review");
+		const summary = review.locator("summary");
+		await expect(summary).toBeVisible();
+		await summary.focus();
+		await summary.press("Enter");
+		await expect(review).toHaveAttribute("open", "");
+		const text = (await review.locator("ul").innerText()).toLowerCase().replace(/\s/g, "");
+		expect(text).toContain(`gain${skill.toLowerCase().replace(/\s/g, "")}proficiency`);
+		await expect(summary).toBeFocused();
+		await summary.press("Enter");
+		await expect(review).not.toHaveAttribute("open", "");
+	}
+
 	async applyRespecDraft (): Promise<void> {
 		const apply = this.page.locator("#charsheet-respec-apply");
 		if (!await apply.isEnabled()) {
@@ -1698,14 +1712,20 @@ export class CharacterSheetPage {
 		}
 		const {validation} = await this.getRespecValidationSnapshot();
 		expect(validation.canApply).toBe(true);
+		const losses: string[] = await this.page.evaluate(() => {
+			const engine = Reflect.get(globalThis, "charSheet")._respec._engine;
+			return engine.getChangeReview().losses.map((row: {summary: string}) => row.summary);
+		});
 		await apply.click();
-		if (validation.carriedForwardIssues.length) {
-			const heading = this.page.getByRole("heading", {name: "Apply Respec With Remaining Issues", exact: true});
+		const remaining = validation.carriedForwardIssues.length;
+		if (remaining || losses.length) {
+			const heading = this.page.getByRole("heading", {name: remaining ? "Apply Respec With Remaining Issues" : "Confirm Respec Changes", exact: true});
 			await expect(heading).toBeVisible();
 			const modal = this.page.locator(".ve-ui-modal__overlay:visible").filter({has: heading});
-			await expect(modal).toContainText(`${validation.carriedForwardIssues.length} unchanged issue`);
+			if (remaining) await expect(modal).toContainText(`${remaining} unchanged issue`);
+			for (const loss of losses) await expect(modal).toContainText(loss);
 			for (const issue of validation.carriedForwardIssues) await expect(modal).toContainText(issue.message);
-			await modal.getByRole("button", {name: /Apply Changes and Keep Issues$/}).click();
+			await modal.getByRole("button", {name: remaining ? /Apply Changes and Keep Issues$/ : /Apply Changes$/}).click();
 			await expect(modal).toBeHidden();
 		}
 		await expect(this.page.locator("#charsheet-respec-undo")).toBeEnabled();
