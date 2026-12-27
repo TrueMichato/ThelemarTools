@@ -6,26 +6,42 @@ export function hasExhaustionDisadvantage (state, family) {
 		&& getExhaustionEffects(state.getExhaustion(), EXHAUSTION_RULES.PHB).disadvantage[family];
 }
 
+export function getExhaustionLabel (level, rules) {
+	if (!Number.isFinite(level) || !rules) return null;
+	return `Exhaustion ${level} (${rules === "thelemar" ? "Thelemar" : rules})`;
+}
+
 // Keep both sides until the last source (including gestures) has been added.
 // In particular a cancelled pair must still cancel a third source.
 export function getD20Sources (state, type, {
 	event = null, aggregate = state.aggregateModifiers?.(type), extra = null,
-	advantage = false, disadvantage = false, attack = null,
+	advantage = false, disadvantage = false, attack = null, explain = false,
 } = {}) {
 	const isAttack = type.startsWith("attack");
 	const isSave = type.startsWith("save:") || type === "deathSave";
 	const family = isAttack ? "attacks" : isSave ? "saves" : "checks";
+	const modeSources = explain && Array.isArray(aggregate?.modeSources) ? [...aggregate.modeSources] : null;
 	const activeAdvantage = attack && state.hasAdvantageFromStatesForAttack
-		? state.hasAdvantageFromStatesForAttack(attack, type)
-		: state.hasAdvantageFromStates?.(type);
+		? state.hasAdvantageFromStatesForAttack(attack, type, modeSources)
+		: state.hasAdvantageFromStates?.(type, modeSources);
+	const activeDisadvantage = state.hasDisadvantageFromStates?.(type, modeSources);
+	const strain = state.hasStrainDisadvantage?.(type);
+	const exhaustion = hasExhaustionDisadvantage(state, family);
+	if (modeSources) {
+		if (event?.shiftKey) modeSources.push({effect: "advantage", source: "Shift"});
+		if (event?.ctrlKey) modeSources.push({effect: "disadvantage", source: "Ctrl"});
+		if (event?.metaKey) modeSources.push({effect: "disadvantage", source: "Command"});
+		if (strain) modeSources.push({effect: "disadvantage", source: "Psionic Strain"});
+		if (exhaustion) modeSources.push({effect: "disadvantage", source: getExhaustionLabel(state.getExhaustion(), state.getExhaustionRules())});
+	}
 	return {
+		...(explain ? {modeSources} : {}),
 		preventAdvantage: !!(aggregate?.removeAdvantage || extra?.removeAdvantage),
 		stateAdvantage: !aggregate?.removeAdvantage && !extra?.removeAdvantage
 			&& !!(advantage || event?.shiftKey || aggregate?.advantage || extra?.advantage || activeAdvantage),
 		stateDisadvantage: !aggregate?.removeDisadvantage && !extra?.removeDisadvantage
 			&& !!(disadvantage || event?.ctrlKey || event?.metaKey || aggregate?.disadvantage || extra?.disadvantage
-				|| state.hasDisadvantageFromStates?.(type) || state.hasStrainDisadvantage?.(type)
-				|| hasExhaustionDisadvantage(state, family)),
+				|| activeDisadvantage || strain || exhaustion),
 	};
 }
 

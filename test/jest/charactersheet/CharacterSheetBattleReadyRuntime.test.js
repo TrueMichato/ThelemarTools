@@ -423,6 +423,7 @@ describe("Battle Ready attribution surfaces", () => {
 			expect.stringContaining("→ 10"),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({rollType: "ATTACK", explanation: expect.stringContaining("INT via Battle Ready +4")}),
 		);
 	});
 

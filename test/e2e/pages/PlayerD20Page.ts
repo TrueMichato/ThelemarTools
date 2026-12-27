@@ -9,7 +9,8 @@ export class PlayerD20Page extends SkillExhaustionPage {
 			state.setExhaustion(0);
 			state.setAbilityBase("dex", 14 - state.getAbilityBonus("dex"));
 			state.setSetting("thelemar_criticalRolls", false);
-			for (const type of ["check:wis", "save:wis", "check:dex"]) {
+			state.addAttack({id: "trail-blade", name: "Trail Blade", isMelee: true, abilityMod: "dex", attackBonus: 1, damage: "1d6", damageType: "slashing"});
+			for (const type of ["check:wis", "save:wis", "check:dex", "attack:all"]) {
 				state.addNamedModifier({type, name: "Compass", value: 2, conditional: "on trails", enabled: true});
 			}
 			if (!await sheet.saveCharacter()) throw new Error("Could not save conditional bonuses");
@@ -20,12 +21,16 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		await expect(this.page.locator("#charsheet-loading-overlay")).toHaveCount(0);
 	}
 
-	async rollOnTrail (action: "skill" | "save" | "initiative", accept: boolean) {
+	async rollOnTrail (action: "skill" | "save" | "initiative" | "ability" | "weapon" | "combat", accept: boolean) {
+		if (action === "combat") await this.switchToTab(this.tabCombat);
 		await this.page.evaluate(() => Reflect.get(globalThis, "charSheet")._state.setD20RollSequence([12]));
 		const button = this.page.locator({
 			skill: "#charsheet-skills [data-skill=survival] .charsheet__skill-mod",
 			save: ".charsheet__save-row[data-save=wis]",
 			initiative: "#charsheet-box-initiative",
+			ability: "#charsheet-ability-wis-mod",
+			weapon: '.charsheet__attack-row:has-text("Trail Blade") .charsheet__attack-btn',
+			combat: '.charsheet__attack-item[data-attack-id="trail-blade"] .charsheet__attack-roll',
 		}[action]);
 		if (action === "save") await button.press("Enter");
 		else await button.click();
@@ -44,6 +49,24 @@ export class PlayerD20Page extends SkillExhaustionPage {
 		await result.getByRole("button", {name: "Dismiss roll result"}).press("Enter");
 		await expect(result).toHaveCount(0);
 		return receipt;
+	}
+
+	async readHistoryAfterAbilityChange () {
+		await this.page.evaluate(() => {
+			const sheet = Reflect.get(globalThis, "charSheet");
+			sheet._state.setAbilityBase("wis", 8);
+			sheet._state.setAbilityBase("dex", 8);
+			sheet._state.setExhaustion(3);
+			sheet.renderCharacter();
+		});
+		await this.page.locator("#charsheet-btn-rolllog").click();
+		const entries = this.page.locator(".charsheet__roll-history-entry");
+		await expect(entries.first()).toBeVisible();
+		return entries.evaluateAll(rows => rows.map(row => ({
+			type: row.querySelector(".charsheet__roll-history-entry-type")?.textContent,
+			total: row.querySelector(".charsheet__roll-history-entry-total")?.textContent,
+			note: row.querySelector(".charsheet__roll-history-entry-note")?.textContent,
+		})));
 	}
 
 	async expectTrailRollHistory () {

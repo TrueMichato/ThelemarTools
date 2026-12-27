@@ -93,6 +93,28 @@ const checks = {
 	combatInitiative: event => combat._rollInitiative(event),
 };
 
+test("a raw check explains the chosen aggregate and retains all opposing sources", async () => {
+	state.addNamedModifier({type: "check:dex", name: "Training", value: 1});
+	state.addNamedModifier({type: "check:dex", name: "Balance", conditional: "on deck", advantage: true, value: 2});
+	state.addCondition({name: "Poisoned", source: "PHB"});
+	const before = structuredClone(state._data);
+	for (const accept of [false, true, false]) {
+		picked(accept);
+		dice(12, 2);
+		await checks.ability({ctrlKey: true});
+		expectRoll(accept ? "normal" : "disadvantage", accept ? 17 : 5);
+		const {rollType, explanation} = page._showDiceResult.mock.lastCall[5];
+		expect(rollType).toBe("ABILITY");
+		expect(explanation).toContain("Base +2: DEX modifier +2");
+		expect(explanation).toContain(accept ? "Now +5: Training +1, Balance +2" : "Now +3: Training +1");
+		expect(explanation.includes("Balance")).toBe(accept);
+		expect(explanation.includes("Advantage and disadvantage cancel")).toBe(accept);
+		const disadvantage = explanation.split("\n").find(line => line.startsWith("Disadvantage:"));
+		for (const name of ["Poisoned", "Ctrl", "Exhaustion 3 (2014)"]) expect(disadvantage).toContain(name);
+	}
+	expect(state._data).toEqual(before);
+});
+
 test.each([
 	...Object.entries(checks).map(([name, run]) => [name, run, "check:dex"]),
 	["initiative only", checks.initiative, "initiative"],
@@ -239,6 +261,31 @@ test("armor affects Dex initiative, not an Intelligence spell attack", async () 
 });
 
 describe("saving throws", () => {
+	test("a proficient save names selected flats separately from the standing bonus, removals and penalty", async () => {
+		state.setExhaustionRules("2024");
+		state.setExhaustion(2);
+		state.addSaveProficiency("dex");
+		state.addNamedModifier({type: "save:dex", name: "Antidote", value: 2, conditional: "against poison"});
+		state.addNamedModifier({type: "save:all", name: "Ward", removeDisadvantage: true});
+		picked(true);
+		await page._rollSavingThrow("dex", {shiftKey: true, metaKey: true});
+		expectRoll("advantage", 15);
+		const {rollType, explanation} = page._showDiceResult.mock.lastCall[5];
+		expect(rollType).toBe("SAVE");
+		expect(explanation).toContain("Base +5: DEX modifier +2, Proficiency +3");
+		expect(explanation).toContain("Now +3: Exhaustion 2 (2024) -4, Antidote +2");
+		expect(explanation).toContain("Advantage: Shift");
+		expect(explanation).toContain("Disadvantage removed by Ward (Command)");
+		expect(state.getSaveMod("dex")).toBe(5);
+	});
+
+	test("mismatched save evidence does not change the actual result", async () => {
+		jest.spyOn(state, "getSaveBreakdown").mockReturnValue({canonical: 20, components: []});
+		await page._rollSavingThrow("dex");
+		expectRoll("disadvantage", 4);
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain("Breakdown unavailable");
+	});
+
 	test("a parsed default-off save bonus stacks with standing training only on the opted-in roll", async () => {
 		state.addNamedModifier({type: "save:all", name: "Training", value: 1});
 		state.addFeature({name: "Antidote", source: "TEST", featureType: "Feat", description: "You gain a +2 bonus to saving throws against poison."});
@@ -318,6 +365,8 @@ describe("saving throws", () => {
 		dice(12, 2, 18, 4);
 		await page._rollSavingThrow("con");
 		expect(page._showDiceResult.mock.calls.map(call => call[1])).toEqual([6, 17]);
+		expect(page._showDiceResult.mock.calls[0][5].explanation).toContain("Now +4: Shelter +2");
+		expect(page._showDiceResult.mock.lastCall[5]?.explanation).toBeUndefined();
 		expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
 		expect(state.getSaveMod("con")).toBe(2);
 	});
@@ -409,6 +458,59 @@ describe("attack rolls", () => {
 		combatSpell: event => combat._rollSpellAttack(event),
 		classSpell: event => spells._rollSpellsTabAttack(event, "Wizard", 5),
 	};
+	test.each(["weapon", "combatWeapon"])("%s records only the selected to-hit bonus and the mode that actually rolled", async name => {
+		state.addNamedModifier({type: "attack:melee", name: "Training", value: 1});
+		state.addNamedModifier({type: "attack:all", name: "Mark", conditional: "against the target", advantage: true, value: 2});
+		for (const accept of [false, true, false]) {
+			picked(accept);
+			dice(12, 2);
+			await run[name]();
+			expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
+			expectRoll(accept ? "normal" : "disadvantage", accept ? 20 : 8);
+			const {rollType, explanation} = page.showDiceResult.mock.lastCall?.[0] ?? page._showDiceResult.mock.lastCall[5];
+			expect(rollType).toBe("ATTACK");
+			expect(explanation).toContain("Base +6: STR modifier +2, Proficiency +3, Training +1");
+			expect(explanation.includes("Now +8: Mark +2")).toBe(accept);
+			expect(explanation.includes("Advantage: Mark")).toBe(accept);
+			expect(explanation).toContain("Disadvantage: Exhaustion 3 (2014)");
+			expect(explanation.includes("Advantage and disadvantage cancel")).toBe(accept);
+			expect(explanation).not.toContain("Damage");
+		}
+	});
+
+	test("Combat explains the same one-shot, tactical, and active effects used for this attack", async () => {
+		state.setExhaustionRules("thelemar");
+		state.setExhaustion(2);
+		state.addActiveState("custom", {name: "Ambush", customEffects: [{type: "advantage", target: "attack:melee"}]});
+		combat._flankingEnabled = true;
+		await combat._rollAttack(attack.id, null, {extraBonus: {label: "Guided Strike", value: 10}});
+		expectRoll("advantage", 27);
+		expect(combat._lastAttackContext.total).toBe(27);
+		const {explanation} = page.showDiceResult.mock.lastCall[0];
+		expect(explanation).toContain("Advantage: Ambush");
+		expect(explanation).toContain("Now +15: Flanking +2, Guided Strike +10, Exhaustion 2 (Thelemar) -2");
+		expect(state.getAttackBonusBreakdown(attack).total).toBe(5);
+	});
+
+	test("a consumed rider, ammunition and a rolled buff remain distinct from an unrolled picker die", async () => {
+		state.addAttack({id: "bow", name: "Bow", isRanged: true, abilityMod: "dex", sourceItem: {id: "longbow"}});
+		state.addActiveState("custom", {name: "Ambush", sourceFeatureId: "ambush", pendingAttack: {qualifier: "nextAttackAction", advantage: true}});
+		state.addActiveState("custom", {name: "Bless", sourceFeatureId: "bless", customEffects: [{type: "rollBonus", target: "attack", dice: "1d4"}]});
+		state.addNamedModifier({type: "attack:all", name: "Aim", conditional: "at range", bonusDie: "d10"});
+		picked(true);
+		jest.spyOn(combat, "_getSelectedAmmoForWeapon").mockReturnValue({name: "Arrow", bonusWeapon: "+1"});
+		const random = jest.spyOn(Renderer.dice, "parseRandomise2").mockReturnValue(3);
+		await combat._rollAttack("bow");
+		expectRoll("normal", 21);
+		expect(state.getPendingAttackRiders()).toHaveLength(0);
+		const {explanation, subtitle} = page.showDiceResult.mock.lastCall[0];
+		expect(explanation).toContain("Advantage: Ambush");
+		expect(explanation).toContain("Now +6: Arrow +1");
+		expect(explanation).toContain("Aim: d10 was not rolled");
+		expect(subtitle).toContain("+ 3 [1d4 Bless]");
+		expect(random.mock.calls).toEqual([["1d4"]]);
+	});
+
 	describe.each(Object.entries(run))("%s", (name, roll) => {
 		test.each([
 			["2014", 2, "normal", 17],
@@ -578,6 +680,7 @@ describe("Gambler post-roll interventions", () => {
 		await page._rollSavingThrow("con");
 		expect(state.getMasterOfFortuneUses().remaining).toBe(state.getMasterOfFortuneUses().max - 1);
 		expect(page._showDiceResult.mock.lastCall[1]).toBe(enabled ? 27 : 22);
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain("Initial roll: disadvantage (12, 1), kept 1");
 	});
 
 	test.each([[12, 2], [2, 12]])("Extra Luck cancels disadvantage on %i, %i without drawing a third die", async (first, second) => {
@@ -586,6 +689,8 @@ describe("Gambler post-roll interventions", () => {
 		dice(first, second);
 		await page._rollSavingThrow("con");
 		expect(page._showDiceResult.mock.lastCall[1]).toBe(first + 2);
+		expect(page._showDiceResult.mock.lastCall[5].explanation).toContain(`Initial roll: disadvantage (${first}, ${second}), kept 2`);
+		expect(page._showDiceResult.mock.lastCall[4]).toContain("Extra Luck: disadvantage cancelled");
 		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode: "normal", roll: first, roll2: null});
 		expect(gambles.mock.calls.map(([max]) => max)).toEqual([100]);
 		expect(state.getExtraLuckUses().remaining).toBe(before - 1);
@@ -594,9 +699,15 @@ describe("Gambler post-roll interventions", () => {
 	test("Extra Luck on a normal roll reports both actual faces", async () => {
 		gambler(9, "gamblerExtraLuck");
 		state.setExhaustion(0);
+		state.addNamedModifier({type: "save:con", name: "Steady", setMinimum: 10});
 		dice(2);
 		await page._rollSavingThrow("con");
 		expect(page.pAnimateD20.mock.lastCall[0]).toMatchObject({mode: "advantage", roll1: 2, roll2: 18, roll: 18});
+		const [, total, breakdown, , note, {explanation}] = page._showDiceResult.mock.lastCall;
+		expect(total).toBe(20);
+		expect(explanation).toContain("Initial roll: normal (2), kept 2");
+		expect(note).toContain("Min 10 applied (rolled 2)");
+		expect(breakdown).toContain("2d20kh (2, 18) → 18 + 2");
 	});
 
 	test("an already cancelled pair cannot buy advantage again", async () => {

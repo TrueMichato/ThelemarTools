@@ -2129,6 +2129,7 @@ When `true`, the conditional-modifier picker is suppressed and no conditional mo
 ```javascript
 {
     bonus,                  // Combined numeric bonus (deterministic)
+    standingBonusContributions, // Nonconditional {name, value} rows in this aggregate, not an extra payment
     conditionalBonusContributions, // Selected nonzero flats: {id, name, value}, already included in bonus
     advantage,              // True if any non-conditional source grants advantage
     disadvantage,           // True if any non-conditional source grants disadvantage
