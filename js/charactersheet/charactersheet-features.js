@@ -997,15 +997,27 @@ class CharacterSheetFeatures {
 
 	refreshUseControls () {
 		const features = new Map(this._state.getFeatures().map(it => [it.id, it]));
+		let entries;
 		for (const card of document.querySelectorAll(".charsheet__feature[data-feature-id]")) {
 			const feature = features.get(card.dataset.featureId);
 			if (!feature) continue;
 			const badge = card.querySelector(".charsheet__feature-uses");
 			if (badge && feature.uses) badge.textContent = `${feature.uses.current}/${feature.uses.max}`;
 			const use = card.querySelector(".charsheet__feature-use");
-			if (use) use.disabled = !this._page._canUseFeature(feature);
+			if (use) {
+				entries ||= this._state.getActivatableFeatures();
+				use.disabled = !this._page._canUseFeature(feature, this._page._getActivatableAbilityForFeature(feature, entries));
+			}
 		}
-		this._renderFeats();
+		const feats = new Map(this._state.getFeats().map(it => [it.id, it]));
+		for (const card of document.querySelectorAll(".charsheet__feat[data-feat-id]")) {
+			const feat = feats.get(card.dataset.featId);
+			if (!feat?.uses) continue;
+			const use = card.querySelector(".charsheet__feat-activate");
+			if (!use) continue;
+			use.disabled = feat.uses.current < 1;
+			card.querySelector(".charsheet__feat-uses").textContent = `(${feat.uses.current}/${feat.uses.max})`;
+		}
 		this._renderFeaturesSummary();
 	}
 
@@ -2806,7 +2818,7 @@ class CharacterSheetFeatures {
 			// feat the page exposes an Inspiring-Leader-style handler for + that carries uses.
 			const isActivatableFeat = /^inspiring leader$/i.test(feat.name || "") && feat.uses;
 			const featUsesStr = isActivatableFeat
-				? `<span class="ve-muted ml-2 ve-small">(${feat.uses.current}/${feat.uses.max})</span>`
+				? `<span class="ve-muted ml-2 ve-small charsheet__feat-uses">(${feat.uses.current}/${feat.uses.max})</span>`
 				: "";
 			const featActivateBtn = isActivatableFeat
 				? `<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__feat-activate" title="Use ${feat.name}" ${feat.uses.current > 0 ? "" : "disabled"}>Use</button>`
@@ -2987,7 +2999,7 @@ class CharacterSheetFeatures {
 					<span class="charsheet__resource-name">${ability.name}</span>
 					<span class="charsheet__resource-recharge ve-muted ve-small ml-2">(${uses.recharge === "short" ? "Short" : "Long"})</span>
 					<div class="charsheet__resource-uses ml-auto">
-						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>Use</button>
+						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>${this._page._getLimitedAbilityUseLabel(ability)}</button>
 						<span class="charsheet__resource-current">${uses.current}</span>
 						<span class="charsheet__resource-max">/ ${uses.max}</span>
 						<button class="ve-btn ve-btn-xs ve-btn-success ml-2 charsheet__ability-restore-btn" ${!canRestore ? "disabled" : ""}>+</button>

@@ -5307,7 +5307,9 @@ class CharacterSheetCombat {
 		this._consumeActionType(actionType);
 	}
 
-	_getFeatureActionType (feature) {
+	_getFeatureActionType (feature, entry = null) {
+		if (entry?.activationInfo?.deferredDamageMaximization) return "free";
+		if (entry?.activationInfo?.interactionKind) return entry.activationInfo.activationAction;
 		const desc = feature?.description?.toLowerCase() || "";
 		if (/bonus action/i.test(desc)) return "bonus";
 		if (/reaction/i.test(desc)) return "reaction";
@@ -9406,6 +9408,7 @@ class CharacterSheetCombat {
 		if (!container) return;
 
 		const features = this._state.getFeatures();
+		const entries = this._state.getActivatableFeatures?.();
 
 		// Filter for combat-relevant features that have action economy
 		const combatActions = features.filter(f => {
@@ -9453,7 +9456,7 @@ class CharacterSheetCombat {
 			// methods / metamagic are re-checked here, so this surfaces abilities by genuine
 			// classification without flooding the list with passive features.
 			const isClassifiedAbility = classificationOverride === "ability"
-				|| !!this._page?._getActivatableAbilityForFeature?.(f);
+				|| !!this._page?._getActivatableAbilityForFeature?.(f, entries);
 			if (isClassifiedAbility) {
 				if (CharacterSheetClassUtils.isCombatMethod(f)) return false;
 				if (f.optionalFeatureTypes?.includes("MM")) return false;
@@ -9599,7 +9602,7 @@ class CharacterSheetCombat {
 				feature.combatActionEffects = {...(feature.combatActionEffects || {}), ...calc.tirelessEffects};
 			}
 
-			const actionEl = this._createCombatActionElement(feature);
+			const actionEl = this._createCombatActionElement(feature, entries);
 			container.append(actionEl);
 		}
 
@@ -10626,7 +10629,7 @@ class CharacterSheetCombat {
 						<span class="charsheet__combat-action-uses-recharge" title="${uses.recharge} rest">${rechargeIcon}</span>
 					</div>
 					<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__combat-action-use" 
-						${!canUse ? "disabled" : ""} title="Use this ability">Use${ability.resourceSource?.type === "linked" ? ` ${Number(ability.resourceSource.cost || 1)}` : ""}</button>
+						${!canUse ? "disabled" : ""} title="Use this ability">${this._page?._getLimitedAbilityUseLabel?.(ability) || "Use"}</button>
 				</div>
 			</div>
 		`});
@@ -10772,7 +10775,7 @@ class CharacterSheetCombat {
 	/**
 	 * Create a combat action element for a feature
 	 */
-	_createCombatActionElement (feature) {
+	_createCombatActionElement (feature, entries = null) {
 		const featureId = `${feature.name}-${feature.source || ""}`.replace(/\s+/g, "-").toLowerCase();
 		// Suppress the per-feature `uses` counter for Fighter pools whose uses are shown
 		// authoritatively as a synthetic combat resource in the Resources section (Second Wind /
@@ -10782,22 +10785,25 @@ class CharacterSheetCombat {
 		// the runtime render still never double-counts.
 		const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
 		const hasUses = !isSyntheticTracked && feature.uses && feature.uses.max > 0;
-		const actionTypeKey = this._getFeatureActionType(feature);
+		const entry = this._page?._getActivatableAbilityForFeature?.(feature, entries);
+		const actionTypeKey = this._getFeatureActionType(feature, entry);
 		const actionIsAvailable = this._isActionTypeAvailable(actionTypeKey);
-		const usesAvailable = this._page?._canUseFeature?.(feature) ?? (!hasUses || feature.uses.current > 0);
+		const usesAvailable = this._page?._canUseFeature?.(feature, entry) ?? (!hasUses || feature.uses.current > 0);
 		const canUse = usesAvailable && actionIsAvailable;
 
 		// Determine action type icon
-		const desc = feature.description?.toLowerCase() || "";
 		let actionIcon = "⚔️";
 		let actionType = "Action";
-		if (/bonus action/i.test(desc)) {
+		if (entry?.activationInfo?.deferredDamageMaximization) {
+			actionIcon = "✨";
+			actionType = "On damage";
+		} else if (actionTypeKey === "bonus") {
 			actionIcon = "⚡";
 			actionType = "Bonus Action";
-		} else if (/reaction/i.test(desc)) {
+		} else if (actionTypeKey === "reaction") {
 			actionIcon = "🔄";
 			actionType = "Reaction";
-		} else if (/no action required|free/i.test(desc)) {
+		} else if (actionTypeKey === "free") {
 			actionIcon = "✨";
 			actionType = "Free";
 		}
@@ -10844,9 +10850,11 @@ class CharacterSheetCombat {
 		// Manifestation options carry `consumes: {name: "Divine Manifestation"}`) with a badge
 		// naming the pool, so the card visually communicates which resource the Use button
 		// spends. Generic and data-driven — any option using the `consumes` convention is
-		// labelled automatically. Stamina is excluded (it has its own resource surface).
-		const poolBadge = (feature.consumes?.name && feature.consumes.name !== "Stamina")
-			? `<span class="badge badge-outline-info mr-1 ve-small" title="Consumes ${feature.consumes.name}">${feature.consumes.name}</span>`
+		// labelled automatically.
+		const poolName = entry?.resource?.name || feature.consumes?.name;
+		const price = entry?.resource?.cost ?? feature.consumes?.amount ?? entry?.activationInfo?.resourceCost ?? 1;
+		const poolBadge = poolName && poolName !== feature.name
+			? `<span class="badge badge-outline-info mr-1 ve-small">${CharacterSheetClassUtils.escapeHtml(`${price} ${poolName}`)}</span>`
 			: "";
 
 		const action = e_({outer: `
@@ -10912,7 +10920,8 @@ class CharacterSheetCombat {
 				JqueryUtil.doToast({type: "warning", content: `${feature.name} requires its active Zodiac Form.`});
 				return;
 			}
-			const actionType = this._getFeatureActionType(feature);
+			const activatableAbility = this._page?._getActivatableAbilityForFeature?.(feature);
+			const actionType = this._getFeatureActionType(feature, activatableAbility);
 			if (!this._isActionTypeAvailable(actionType)) {
 				const actionName = actionType === "bonus" ? "Bonus Action" : actionType === "reaction" ? "Reaction" : "Action";
 				JqueryUtil.doToast({type: "warning", content: `${actionName} already used this round.`});
@@ -10932,10 +10941,9 @@ class CharacterSheetCombat {
 			// so every current and future classified ability routes here automatically. Monk
 			// abilities (Patient Defense, Flurry of Blows, Hand of Healing/Harm, Step of the Wind,
 			// Whirlpool Strike) are NOT classified activatable abilities and fall through unchanged.
-			const activatableAbility = this._page?._getActivatableAbilityForFeature?.(feature);
 			if (activatableAbility) {
 				const handled = await this._page._pUseFeatureAbility(feature, {combatAction: actionType});
-				if (handled?.handledByPage) return handled;
+				if (handled?.handledByPage || (owner && !owner.isCurrent())) return handled;
 				if (handled) {
 					const isAtomicTransaction = typeof handled === "object" && Object.hasOwn(handled, "committed");
 					const isCommitted = !isAtomicTransaction || handled.committed;
@@ -10964,7 +10972,7 @@ class CharacterSheetCombat {
 				if (!owner) return true;
 				if (!owner.isCurrent() || this._page.getState() !== this._state || !this._isActionTypeAvailable(actionType)) return false;
 				const live = this._state.getFeatures().find(it => it.id === feature.id);
-				return live?.name === feature.name && live.source === feature.source
+				return live && live.name === feature.name && live.source === feature.source
 					&& live.description === feature.description && live.uses?.current === before;
 			};
 			let combatActionEffects = feature.combatActionEffects;
@@ -12092,7 +12100,8 @@ class CharacterSheetCombat {
 		});
 
 		// Action type
-		const actionType = this._getFeatureActionType(feature);
+		const entry = this._page?._getActivatableAbilityForFeature?.(feature);
+		const actionType = this._getFeatureActionType(feature, entry);
 		let actionLabel = "Action";
 		let actionIcon = "⚔️";
 		if (actionType === "bonus") { actionLabel = "Bonus Action"; actionIcon = "⚡"; } else if (actionType === "reaction") { actionLabel = "Reaction"; actionIcon = "🔄"; } else if (actionType === "free") { actionLabel = "Free"; actionIcon = "✨"; }
@@ -12169,7 +12178,7 @@ class CharacterSheetCombat {
 
 		// Use + Close buttons
 		const canUse = this._isActionTypeAvailable(actionType)
-			&& (this._page?._canUseFeature?.(feature) ?? (!feature.uses || feature.uses.current > 0));
+			&& (this._page?._canUseFeature?.(feature, entry) ?? (!feature.uses || feature.uses.current > 0));
 
 		const btnBar = ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
 			<button class="ve-btn ve-btn-primary mr-2 charsheet__action-modal-use" ${!canUse ? "disabled" : ""}>Use</button>
@@ -13692,13 +13701,14 @@ class CharacterSheetCombat {
 	 * @param {number} pipIndex
 	 */
 	_onResourcePipClick (resourceId, pipIndex) {
-		const resource = (this._state.getResources() || []).find(r => r.id === resourceId);
+		const resource = this._page._getPaymentPool
+			? this._page._getPaymentPool(resourceId, {correction: true})
+			: this._state.getResources().find(r => r.id === resourceId);
 		if (!resource) return;
 		const next = this._computeResourcePipClickCurrent(resource, pipIndex);
 		if (next === resource.current) return;
 		this._state.setResourceCurrent(resourceId, next);
-		this._page.saveCharacter?.();
-		this._page._refreshResourceDisplays?.();
+		return this._savePipCorrection(resource, next);
 	}
 
 	/**
@@ -13732,6 +13742,13 @@ class CharacterSheetCombat {
 		const next = this._computeResourcePipClickCurrent(resource, pipIndex);
 		if (next === resource.current) return;
 		if (!this._state.setSyntheticCombatResourceRemaining?.(kind, next)) return;
+		return this._savePipCorrection(resource, next);
+	}
+
+	_savePipCorrection (resource, next) {
+		if (this._page._pFinishResourceAction) {
+			return this._page._pFinishResourceAction(this._page._getResourceActionOwner(), `${resource.name} ${resource.current} → ${next}`);
+		}
 		this._page.saveCharacter?.();
 		this._page._refreshResourceDisplays?.();
 	}
@@ -14465,7 +14482,7 @@ class CharacterSheetCombat {
 					icon = customAbility?.icon || this._getCustomAbilityIcon(feature.category);
 				}
 				const resourceCost = resource?.cost || activationInfo.staminaCost || stateType?.resourceCost || 1;
-				const hasResourceAvailable = !resource || resource.current >= resourceCost;
+				const hasResourceAvailable = this._page._canUseFeature?.(feature, {activationInfo, resource}, resourceCost) ?? (!resource || resource.current >= resourceCost);
 
 				const buttonText = this._getActivationButtonText({activationInfo, customAbility});
 
@@ -16059,42 +16076,38 @@ class CharacterSheetCombat {
 			this._page.renderCharacter();
 		};
 
-		block.querySelector(".charsheet__combat-fighter-sw-heal")?.addEventListener("click", () => {
-			if (this._state.useSecondWind?.("hp")) {
+		const secondWind = mode => this._page._pRunResourceAction("fighter:secondWind", owner => {
+			const before = this._state.getSecondWindUsesRemaining();
+			const hp = this._state.getCurrentHp();
+			const stamina = this._state.getStaminaCurrent();
+			let detail = "";
+			if (mode === "reset") this._state.restoreSecondWind();
+			else if (!this._state.useSecondWind(mode)) return this._page._warnResourceChange();
+			else if (mode === "hp") {
 				const roll = this._page.rollDice(1, 10);
-				const amount = roll + fighterLevel;
-				this._state.heal?.(amount);
-				refresh();
-				JqueryUtil.doToast({type: "success", content: `Second Wind: healed ${amount} HP (1d10 [${roll}] + ${fighterLevel})`});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Second Wind uses remaining! Rest to regain uses."});
-			}
+				this._state.heal(roll + fighterLevel);
+				detail = ` · HP ${hp} → ${this._state.getCurrentHp()} (1d10 [${roll}] + ${fighterLevel})`;
+			} else detail = ` · Stamina ${stamina} → ${this._state.getStaminaCurrent()}`;
+			const note = `Second Wind ${before} → ${this._state.getSecondWindUsesRemaining()}${detail}`;
+			return this._page._pFinishResourceAction(owner, note, () => {
+				this._page._refreshResourceDisplays();
+				if (mode !== "hp") return;
+				this._page._renderHp();
+				this._page._renderDeathSaves();
+				this.renderDeathSaves();
+			});
 		});
-		block.querySelector(".charsheet__combat-fighter-sw-stamina")?.addEventListener("click", () => {
-			if (this._state.useSecondWind?.("stamina")) {
-				const gain = this._state.getFeatureCalculations?.().staminaEnthusiastStaminaGain ?? 0;
-				refresh();
-				JqueryUtil.doToast({type: "success", content: `Second Wind: regained ${gain} stamina`});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Second Wind uses remaining! Rest to regain uses."});
-			}
+		const actionSurge = reset => this._page._pRunResourceAction("fighter:actionSurge", owner => {
+			const before = this._state.getActionSurgeUsesRemaining();
+			if (reset) this._state.restoreActionSurge();
+			else if (!this._state.useActionSurge()) return this._page._warnResourceChange();
+			return this._page._pFinishResourceAction(owner, `Action Surge ${before} → ${this._state.getActionSurgeUsesRemaining()}`);
 		});
-		block.querySelector(".charsheet__combat-fighter-sw-reset")?.addEventListener("click", () => {
-			this._state.restoreSecondWind?.();
-			refresh();
-		});
-		block.querySelector(".charsheet__combat-fighter-as-use")?.addEventListener("click", () => {
-			if (this._state.useActionSurge?.()) {
-				refresh();
-				JqueryUtil.doToast({type: "success", content: "Used Action Surge"});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Action Surge uses remaining! Rest to regain uses."});
-			}
-		});
-		block.querySelector(".charsheet__combat-fighter-as-reset")?.addEventListener("click", () => {
-			this._state.restoreActionSurge?.();
-			refresh();
-		});
+		block.querySelector(".charsheet__combat-fighter-sw-heal")?.addEventListener("click", () => secondWind("hp"));
+		block.querySelector(".charsheet__combat-fighter-sw-stamina")?.addEventListener("click", () => secondWind("stamina"));
+		block.querySelector(".charsheet__combat-fighter-sw-reset")?.addEventListener("click", () => secondWind("reset"));
+		block.querySelector(".charsheet__combat-fighter-as-use")?.addEventListener("click", () => actionSurge(false));
+		block.querySelector(".charsheet__combat-fighter-as-reset")?.addEventListener("click", () => actionSurge(true));
 		block.querySelector(".charsheet__combat-shadow-light")?.addEventListener("click", () => {
 			this._shadowKnightDarkTarget = !this._shadowKnightDarkTarget;
 			this.renderCombatFighter();
@@ -16434,6 +16447,20 @@ class CharacterSheetCombat {
 
 			container.append(tradGroup);
 		}
+		if (showUseButton) this._updateMethodAffordability(container);
+	}
+
+	_updateMethodAffordability (root) {
+		const stamina = this._state.getStaminaCurrent?.() ?? 0;
+		const alternate = this._state.canUseFocusForStamina?.() ? this._state.getKiPointsCurrent() : 0;
+		for (const button of root.querySelectorAll(".charsheet__method-use")) {
+			const method = button.closest(".charsheet__method-item")?._methodData;
+			if (!method || button.dataset.stanceActive || this._state.isCombatMethodFocusBlocked?.(method)) continue;
+			// Variable prices expose their minimum. Never combine two partial pools.
+			const cost = Number(button.dataset.cost);
+			button.disabled = cost > Math.max(stamina, alternate);
+			button.title = button.disabled ? `Requires ${cost} Stamina${alternate ? " or Ki/Focus" : ""}` : `${method.name} (${cost} Stamina)`;
+		}
 	}
 
 	_getMethodStaminaCost (method) {
@@ -16482,9 +16509,14 @@ class CharacterSheetCombat {
 	}
 
 	async _pUseCombatMethodOnce (owner, method, {button = null, surface = "combat", requestedCost = null}) {
-		const resolvedMethod = method?.name
-			? (this._state._findCombatMethodFeature?.(method.name) || method)
-			: null;
+		const resolve = () => {
+			if (!method?.name) return null;
+			if (!owner) return this._state._findCombatMethodFeature?.(method.name) || method;
+			const matches = this._state.getFeatures().filter(it => CharacterSheetClassUtils.isCombatMethod(it)
+				&& (method.id ? it.id === method.id : it.name === method.name && it.source === method.source));
+			return matches.length === 1 ? matches[0] : null;
+		};
+		const resolvedMethod = resolve();
 		if (!resolvedMethod) return {ok: false, reason: "method-not-found"};
 
 		if (this._state.isStanceActive?.(resolvedMethod.name)) {
@@ -16514,13 +16546,14 @@ class CharacterSheetCombat {
 				});
 			}
 			if (selected == null || typeof selected === "symbol") return {ok: false, reason: "cancelled", cost: null};
-			if (owner && (!owner.isCurrent()
+			const live = owner?.isCurrent() ? resolve() : null;
+			if (owner && (!live
 				|| this._state !== this._page.getState()
 				|| this._state.getStaminaCurrent() !== staminaBefore
 				|| this._state.getKiPointsCurrent() !== kiBefore
-				|| (resolvedMethod.id && this._state._findCombatMethodFeature(resolvedMethod.name) !== resolvedMethod)
-				|| this._state.isCombatMethodFocusBlocked(resolvedMethod)
-				|| JSON.stringify(CharacterSheetClassUtils.getMethodStaminaCostMeta(resolvedMethod)) !== JSON.stringify(costMeta))) {
+				|| live.id !== resolvedMethod.id || live.source !== resolvedMethod.source || live.name !== resolvedMethod.name
+				|| this._state.isCombatMethodFocusBlocked(live)
+				|| JSON.stringify(CharacterSheetClassUtils.getMethodStaminaCostMeta(live)) !== JSON.stringify(costMeta))) {
 				this._page._warnResourceChange();
 				return {ok: false, reason: "changed"};
 			}
@@ -16939,6 +16972,7 @@ class CharacterSheetCombat {
 	_updateStaminaDisplay () {
 		const current = this._state.getStaminaCurrent() || 0;
 		const max = this._state.getStaminaMax() || 0;
+		this._updateMethodAffordability(document);
 
 		const elCurrent = document.getElementById("charsheet-stamina-current");
 		if (elCurrent) elCurrent.textContent = current;

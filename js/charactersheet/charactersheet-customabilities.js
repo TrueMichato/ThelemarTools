@@ -363,7 +363,7 @@ class CharacterSheetCustomAbilities {
 			const usesDiv = document.createElement("div");
 			usesDiv.className = "custom-abilities__uses";
 			usesDiv.innerHTML = usesDisplay ? `
-				<button class="custom-abilities__use-btn" ${state.canUseCustomAbility(ability.id) ? "" : "disabled"}>Use${ability.resourceSource?.type === "linked" ? ` ${Number(ability.resourceSource.cost || 1)}` : ""}</button>
+				<button class="custom-abilities__use-btn" ${state.canUseCustomAbility(ability.id) ? "" : "disabled"}>${this._sheet._getLimitedAbilityUseLabel(ability)}</button>
 				<span class="custom-abilities__use-counter">${usesDisplay.current}/${usesDisplay.max}</span>
 				<span class="custom-abilities__recharge" title="${usesDisplay.recharge === "short" ? "Recharges on Short Rest" : "Recharges on Long Rest"}">
 					${usesDisplay.recharge === "short" ? "⚡SR" : "🌙LR"}

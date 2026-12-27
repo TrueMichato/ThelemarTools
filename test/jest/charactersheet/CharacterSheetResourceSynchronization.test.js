@@ -358,6 +358,89 @@ describe("Stored resource inspection", () => {
 });
 
 describe("Resource mutations update the other rendered surfaces", () => {
+	test("first Overview sees Second Wind before Combat, and the same mirror survives spending, partial recovery and reload", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "XPHB", level: 5});
+		state.addFeature({name: "Second Wind", source: "XPHB", className: "Fighter", description: "Second Wind."});
+		state.loadFromJson(state.toJson());
+		page._reconcileClassFeatures();
+		page._renderResources();
+		const pool = state.getResourcePoolSnapshot().find(it => it.name === "Second Wind");
+		expect(current("charsheet-resources", pool.id)).toBe(3);
+		page._combat.renderCombatResources();
+		expect(roots["charsheet-combat-resources"].querySelectorAll(`[data-resource-id="${pool.id}"]`)).toHaveLength(1);
+		expect(resourceRow("charsheet-combat-resources", "secondWind", "resource-kind")).toBeNull();
+		await click(resourceRow("charsheet-combat-resources", pool.id).querySelector(".charsheet__resource-pip"));
+		const restored = savedState();
+		expect(restored.getResourcePoolSnapshot().find(it => it.id === pool.id)).toMatchObject({current: 0, max: 3, shortRestRecovery: 1});
+		restored.onShortRest();
+		expect(restored.getSecondWindUsesRemaining()).toBe(1);
+		expect(restored.getResourcePoolSnapshot().find(it => it.id === pool.id)).toMatchObject({current: 1, kind: "mirrored"});
+	});
+
+	test("the Fighter buttons commit each use once, report capped healing and leave the next attack armed", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "XPHB", level: 5});
+		for (const name of ["Second Wind", "Action Surge"]) state.addFeature({name, source: "XPHB", className: "Fighter"});
+		page._reconcileClassFeatures();
+		state.setHp(20, 20);
+		state.setCurrentHp(18);
+		page.rollDice = jest.fn(() => 7);
+		page._renderHp = jest.fn();
+		page._renderDeathSaves = jest.fn();
+		page._renderCharacter = jest.fn();
+		const pending = page._combat._pendingSpellRider = {attackId: "armed"};
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		render();
+		const button = key => roots["charsheet-combat-fighter"].querySelector(`.charsheet__combat-fighter-${key}`);
+		const heal = button("sw-heal");
+		await Promise.all([click(heal), click(heal)]);
+		expect(page.rollDice).toHaveBeenCalledTimes(1);
+		expect(state.getCurrentHp()).toBe(20);
+		expect(state.getSecondWindUsesRemaining()).toBe(2);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({content: expect.stringMatching(/Second Wind 3 → 2.*HP 18 → 20.*Saved/)}));
+		await click(button("as-use"));
+		expect(button("as-use").disabled).toBe(true);
+		expect(savedState().getActionSurgeUsesRemaining()).toBe(0);
+		await click(button("as-reset"));
+		expect(button("as-use").disabled).toBe(false);
+		expect(savedState().getActionSurgeUsesRemaining()).toBe(1);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+		expect(page._combat._pendingSpellRider).toBe(pending);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(3);
+	});
+
+	test.each(["direct", "linked"])("a duplicate stored pool ID cannot authorize a %s payment", async route => {
+		const state = page._state;
+		const id = addPool({max: 2});
+		const linked = state.addCustomAbility({name: "Flare", mode: "limited", resourceSource: {type: "linked", resourceId: id, cost: 2}});
+		state._data.resources.push({...state._data.resources[0], name: "Other charges"});
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		if (route === "direct") await page._pUseResource(id);
+		else await page._pUseLimitedAbility(linked);
+		expect(state.getResourcePoolSnapshot().map(it => it.current)).toEqual([2, 2]);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/pool|resource/i)}));
+	});
+
+	test("the payment quote never repairs a conflicting mirror while the picker is open", async () => {
+		const state = page._state;
+		const tgtt = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8"));
+		const act = tgtt.optionalfeature.find(it => it.name === "Fool's Folly");
+		state.addFeature({...act, featureType: "Optional Feature", optionalFeatureTypes: ["JA"]});
+		state.addFeature({name: "Bardic Inspiration", source: "TGTT", uses: {max: 3, recharge: "short"}});
+		const pool = state.getResource("Bardic Inspiration");
+		const feature = state.getFeature("Bardic Inspiration");
+		page._pChooseResourceUseAugment = jest.fn(async () => {
+			feature.uses.current = 1;
+			return {feature: null};
+		});
+		await page._pUseResource(pool.id);
+		expect(page._pChooseResourceUseAugment).toHaveBeenCalledTimes(1);
+		expect([pool.current, feature.uses.current]).toEqual([3, 1]);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
 	test("a disabled Thelemar sheet with only a self-contained ability needs no class pool or Stamina", async () => {
 		page._state.setSetting("enableTgtt", false);
 		const id = page._state.addCustomAbility({name: "Beacon", mode: "limited", uses: {max: 1, recharge: "long"}});
@@ -408,6 +491,39 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(StorageUtil.pSet).not.toHaveBeenCalled();
 	});
 
+	test("a fixed Stamina ability needs the whole cost and becomes available after a one-point correction", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "TGTT", level: 5});
+		state.setCombatTraditions(["AW"]);
+		state.ensureStaminaInitialized();
+		state.setStaminaCurrent(1);
+		state.addFeature({name: "Purge Toxins", source: "TGTT-IllR", description: "As an action you can spend 2 stamina to end one poison affecting you."});
+		state.startCombat();
+		const action = () => roots["charsheet-combat-actions"].querySelector(".charsheet__combat-action-use");
+		render();
+		expect(action().disabled).toBe(true);
+		expect(state.getStaminaCurrent()).toBe(1);
+		await click(resourceRow("charsheet-resources-list", "stamina").querySelector(".charsheet__stamina-restore-btn"));
+		expect(action().disabled).toBe(false);
+		await click(action());
+		expect(current("charsheet-resources", "stamina")).toBe(0);
+		expect(current("charsheet-resources-list", "stamina")).toBe(0);
+		expect(savedState().getStaminaCurrent()).toBe(0);
+		expect(state.isActionTypeAvailable("action")).toBe(false);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(2);
+	});
+
+	test("an ambiguous resource spell cannot silently choose the first identically named pool", async () => {
+		const {state, feature, pool} = addResourceSpell();
+		const other = state.addResource({name: pool.name, sourceDecisionKey: "different", max: 9});
+		const pick = jest.spyOn(InputUiUtil, "pGetUserEnum");
+		await page._combat._useCombatAction(feature);
+		expect(pick).not.toHaveBeenCalled();
+		expect([pool.current, other.current]).toEqual([6, 9]);
+		expect(state.isBonusActionAvailable()).toBe(true);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
 	test("a reaction's damage choice cannot spend a reloaded character's use or Reaction", async () => {
 		const state = page._state;
 		state.addFeature({
@@ -429,6 +545,32 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(state.getFeatureUses("Wrath of the Storm")).toBe(1);
 		expect(state.isActionTypeAvailable("reaction")).toBe(true);
 		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test.each(["cancel", "reload", "use"])("a structured Reaction commits the action and pool together: %s", async decision => {
+		const state = page._state;
+		state.addClass({name: "Cleric", source: "TGTT", level: 3});
+		state.addFeature({name: "Channel Divinity", className: "Cleric", source: "TGTT", level: 2});
+		const name = "Channel Divinity: Temporal Manipulation";
+		state.addFeature({name, source: "TGTT", subclassShortName: "Time", description: "Use your Reaction to affect a roll."});
+		const feature = state.getFeature(name);
+		const pool = state.getResource("Channel Divinity");
+		const before = pool.current;
+		state.startCombat();
+		page._renderCharacter = jest.fn();
+		page._combat.render = jest.fn();
+		page._pChooseTemporalManipulation = jest.fn(async () => {
+			if (decision === "reload") page._characterLoadGeneration = 2;
+			return decision === "cancel" ? null : {mode: "advantage", target: "Ally"};
+		});
+		await page._combat._useCombatAction(feature);
+		await page._pWithCharacterStorageLock(async () => {});
+		expect(page._pChooseTemporalManipulation).toHaveBeenCalledTimes(1);
+		const paid = decision === "use";
+		expect(pool.current).toBe(before - Number(paid));
+		expect(state.isActionTypeAvailable("reaction")).toBe(!paid);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(Number(paid));
+		expect(page._combat.render).not.toHaveBeenCalled();
 	});
 
 	test("arming Destructive Wrath does not pay Channel Divinity until the first eligible damage", async () => {
@@ -556,6 +698,21 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		await page._saveCurrentCharacter();
 		expect(savedState().getResources().find(it => it.id === pool.id).current).toBe(1);
 		expect(page._readActiveCharacterMirror(page._currentCharacterId)).toBeFalsy();
+	});
+
+	test("a failed summon display still saves the paid spell and warns not to repeat it", async () => {
+		const {state, feature, pool} = addResourceSpell();
+		jest.spyOn(InputUiUtil, "pGetUserEnum").mockImplementation(async ({values}) => values[0]);
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		const error = new Error("summon display failed");
+		const report = jest.spyOn(console, "error").mockImplementation(() => {});
+		page._renderCompanions.mockImplementation(() => { throw error; });
+		await page._combat._useCombatAction(feature);
+		expect(report).toHaveBeenCalledWith(expect.stringMatching(/follow-up failed/), error);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/Sorcery Points 6 → 3.*Saved.*Follow-up failed/)}));
+		expect([pool.current, state.getCompanions().length]).toEqual([3, 1]);
+		expect(savedState().getActiveResourceCastSpells()).toMatchObject([{spell: "Summon Beast", concentration: true}]);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
 	});
 
 	test.each([
@@ -717,6 +874,7 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		page._combat._renderMethodsToContainer(methods, new Map([["TI", [method]]]), {showUseButton: true});
 		const button = methods.querySelector(".charsheet__method-use");
 		expect(button).not.toBeNull();
+		expect(button.disabled).toBe(false);
 		render();
 		const result = await page._combat._useMethod(button.dataset.methodId);
 		expect(result).toMatchObject({ok: true, cost: 2});
@@ -725,6 +883,12 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(Number(roots["charsheet-stamina-current"].textContent)).toBe(0);
 		expect(savedState().getStaminaCurrent()).toBe(0);
 		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(button.disabled).toBe(true);
+		await click(resourceRow("charsheet-resources-list", "stamina").querySelector(".charsheet__stamina-restore-btn"));
+		expect(button.disabled).toBe(true);
+		await click(resourceRow("charsheet-resources", "stamina").querySelector(".charsheet__stamina-restore-btn"));
+		expect(button.disabled).toBe(false);
+		expect(savedState().getStaminaCurrent()).toBe(2);
 	});
 
 	test("Features stamina-linked custom Use and restore refresh Combat and Overview together", async () => {

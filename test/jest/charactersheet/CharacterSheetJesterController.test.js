@@ -242,6 +242,18 @@ describe("College of Jesters controller activation", () => {
 		]);
 	});
 
+	it("cannot arm a priced act with a missing pool, even when invoked directly", async () => {
+		const {page, state} = makePage();
+		const feature = addAct(state, "Laughing Lunge");
+		const entry = state.getActivatableFeatures().find(it => it.feature.id === feature.id);
+		expect(entry.activationInfo.bardicInspirationCost).toBe(1);
+		expect(entry.resource).toBeNull();
+		await page._activateFeatureState(feature, entry.stateTypeId, entry.activationInfo.stateType, entry.resource, 1, entry.activationInfo);
+		expect(state.getPendingAttackRiders()).toEqual([]);
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		expect(page._canUseFeature(feature, entry)).toBe(false);
+	});
+
 	it("does not spend Bardic Inspiration when the rider picker is cancelled", async () => {
 		const {page, state} = makePage();
 		state.addResource({name: "Bardic Inspiration", max: 5, current: 5, recharge: "short"});
