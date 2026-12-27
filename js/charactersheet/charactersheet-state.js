@@ -59562,6 +59562,13 @@ class CharacterSheetState {
 		return true;
 	}
 
+	// addFeat creates one pool for the feat's own uses. Other grants (including
+	// triggered dice) can have the same featId but are independent balances.
+	static isFeatUsePool (resource, feat) {
+		return !!feat?.id && !!feat.uses && resource?.featId === feat.id && resource.name === feat.name
+			&& !resource.triggeredDiePool && !resource.registryManaged;
+	}
+
 	setResourceCurrent (resourceId, current) {
 		if (String(resourceId).startsWith("gem:")) {
 			const [, gemInstanceId, resourceKey] = String(resourceId).split(":");
@@ -59602,6 +59609,10 @@ class CharacterSheetState {
 				if (feature?.uses) {
 					feature.uses.current = resource.current;
 				}
+			}
+			if (resource.featId) {
+				const feat = this._data.feats.find(f => CharacterSheetState.isFeatUsePool(resource, f));
+				if (feat) feat.uses.current = resource.current;
 			}
 			// (Bug 4) Divine-favor limited casts are mirrored by a linked innate spell —
 			// keep its uses in lockstep so the Spells tab, Resources tab and Combat panel
@@ -69675,7 +69686,7 @@ class CharacterSheetState {
 			} else {
 				const resource = this._data.resources.find(r => r.id === resourceId);
 				if (!resource || resource.current < cost) return null; // Can't afford
-				resource.current = Math.max(0, resource.current - cost);
+				this.setResourceCurrent(resource.id, resource.current - cost);
 			}
 		}
 
@@ -69767,7 +69778,7 @@ class CharacterSheetState {
 			// Find and deduct from the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current < cost) return false;
-			resource.current = Math.max(0, resource.current - cost);
+			this.setResourceCurrent(resource.id, resource.current - cost);
 			return true;
 		}
 
@@ -69881,7 +69892,7 @@ class CharacterSheetState {
 			// Find and restore to the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current >= resource.max) return false;
-			resource.current = Math.min(resource.max, resource.current + 1);
+			this.setResourceCurrent(resource.id, resource.current + 1);
 			return true;
 		}
 

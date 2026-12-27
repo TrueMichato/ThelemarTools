@@ -162,8 +162,12 @@ Overview, Features, and Combat read the same canonical resource state; their
 counters are not separate balances. Generic pools use `setResourceCurrent`,
 synthetic Fighter pips use `setSyntheticCombatResourceRemaining`, Stamina uses
 `setStaminaCurrent`, and custom limited abilities use their own use/restore APIs.
-Keep those writers intact so linked feature uses and resource mirrors stay in
-sync.
+Limited custom abilities and paid toggles route linked pool changes by ID
+through `setResourceCurrent`, so the feature and any linked innate spell keep
+the same balance. A feat's own pool updates its card by matching `featId`
+and name, never by name alone. Separate registry grants and triggered dice
+do not change the feat's uses. Activation pays the full cost or nothing. Deactivating is
+free, and a manual **+1** restores one point, not the cost of the last use.
 
 After a successful counter mutation, save through the Page controller, then call
 `Page._refreshResourceDisplays()`. This shared, render-only path updates the
