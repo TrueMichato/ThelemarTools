@@ -285,6 +285,35 @@ describe("Rest Undo through Page storage", () => {
 		expect(page.getState().getGameTimeMinutes()).toBe(0);
 		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
 	});
+
+	test.each(["roster", "mirror", "unchanged"])("rollback compares the failed attempt under the write lock: %s", async target => {
+		const page = makePage();
+		await seed(page, {hp: 3});
+		const rest = new globalThis.CharacterSheetRest(page);
+		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), doClose: jest.fn()});
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		await rest._showLongRestDialog();
+		const replacement = clone(backend.roster[0]);
+		replacement.notes.backstory = "Changed after preflight";
+		const writer = page._saveCurrentCharacter.bind(page);
+		let writes = 0;
+		jest.spyOn(page, "_saveCurrentCharacter").mockImplementation(opts => {
+			if (++writes === 2) {
+				if (target === "mirror") page._writeActiveCharacterMirror(replacement);
+				if (target === "roster") backend.roster[0] = clone(replacement);
+			}
+			return writer(opts);
+		});
+		StorageUtil.pSet.mockClear().mockRejectedValueOnce(new Error("Write unavailable"));
+		await dialogElements.find(el => el.textContent === "🌙 Finish Long Rest")._handlers.click();
+		expect(writes).toBe(2);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(target === "unchanged" ? 2 : 1);
+		expect(page._readActiveCharacterMirror("a")).toEqual(target === "mirror" ? replacement : null);
+		if (target === "roster") expect(backend.roster[0]).toEqual(replacement);
+		expect(backend.roster[0].hp.current).toBe(3);
+		expect(page.getState().getGameTimeMinutes()).toBe(0);
+		expect(rest.hasRestUndoAvailable()).toBe(false);
+	});
 });
 
 describe("device-local character reopening", () => {

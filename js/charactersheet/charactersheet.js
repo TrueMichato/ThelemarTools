@@ -5173,6 +5173,7 @@ class CharacterSheetPage {
 		expectedCharacterId = null,
 		expectedLoadGeneration = null,
 		expectedRecordJson = null,
+		restRollbackMirror = undefined,
 	} = {}) {
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration;
@@ -5199,7 +5200,7 @@ class CharacterSheetPage {
 		// SYNCHRONOUS rescue mirror FIRST — before any await — so an un-awaited saveCharacter()
 		// call followed by a refresh/switch still leaves the newest state recoverable by the
 		// loader even if the async IndexedDB write below never settles.
-		// Rest Undo must not replace a newer rescue before checking both copies.
+		// Rest Undo and compensation must check both copies before staging a rescue.
 		if (!guard) this._writeActiveCharacterMirror(charData);
 
 		try {
@@ -5212,10 +5213,17 @@ class CharacterSheetPage {
 					return false;
 				}
 				const existingIndex = characters.findIndex(c => c.id === characterId);
-				if (guard && (this._state !== guard.state || this._state._data !== guard.data
-					|| JSON.stringify(guard.data) !== guard.fingerprint
-					|| existingIndex < 0 || JSON.stringify(characters[existingIndex]) !== expectedRecordJson
-					|| this._readActiveCharacterMirror(characterId, {isStrict: true}))) return false;
+				if (guard) {
+					if (this._state !== guard.state || this._state._data !== guard.data
+						|| JSON.stringify(guard.data) !== guard.fingerprint) return false;
+					const mirror = this._readActiveCharacterMirror(characterId, {isStrict: true});
+					if (mirror && JSON.stringify(mirror) !== JSON.stringify(restRollbackMirror)) return false;
+					if ((existingIndex < 0 && restRollbackMirror === undefined)
+						|| JSON.stringify(characters[existingIndex] ?? null) !== expectedRecordJson) {
+						if (mirror) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: mirror});
+						return false;
+					}
+				}
 				if (this._readCharacterDeletionMarker(characterId)) {
 					if (existingIndex < 0) {
 						this._clearActiveCharacterMirror(characterId);
@@ -5253,8 +5261,8 @@ class CharacterSheetPage {
 			}
 			return isReturnStatus ? isSaved : undefined;
 		} catch (err) {
-			// Ordinary saves retain their rescue. A failed Undo must not win on reload.
-			if (guard) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
+			// Ordinary saves and compensation retain their rescue. A failed Undo must not win on reload.
+			if (guard && restRollbackMirror === undefined) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 			if (this._currentCharacterId === characterId) this._updateSaveIndicator("error");
 			this._reportCharacterStorageError("Could not save this character. Your sheet has been kept; retry or export a backup before leaving.", err);
 			return isReturnStatus ? false : undefined;

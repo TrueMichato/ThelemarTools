@@ -3351,7 +3351,7 @@ class CharacterSheetRest {
 		});
 	}
 
-	_startRestSave (owner, expectedRecordJson = null) {
+	_startRestSave (owner, expectedRecordJson = null, restRollbackMirror = undefined) {
 		const page = this._page;
 		if (!this._isRestOwnerCurrent(owner)) throw new Error("The character changed before saving.");
 		const pending = page._saveCurrentCharacter
@@ -3359,7 +3359,7 @@ class CharacterSheetRest {
 				isReturnStatus: true,
 				expectedCharacterId: owner.selectedId,
 				expectedLoadGeneration: owner.generation,
-				...(expectedRecordJson != null ? {expectedRecordJson} : {}),
+				...(expectedRecordJson != null ? {expectedRecordJson, restRollbackMirror} : {}),
 			})
 			: page.saveCharacter();
 		// Capture after Page's synchronous serialization, before the storage await.
@@ -3375,7 +3375,7 @@ class CharacterSheetRest {
 		try {
 			if (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(restored, record, write.mirror)) return false;
 			if (!this._matchesRestContext(restored)) return false;
-			const rollback = this._startRestSave(restored);
+			const rollback = this._startRestSave(restored, this._page._pReadCharacterRoster ? record : null, write.mirror ?? null);
 			const saved = await rollback.pending;
 			return saved === true && this._matchesRestContext(rollback.context);
 		} catch (error) {

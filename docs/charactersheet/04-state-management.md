@@ -83,6 +83,9 @@ Rest Undo is a conditional replacement, not an ordinary edit. It passes
 writer checks the full expected row, absence of another rescue, and the live
 owner and data before staging its own mirror. An unsuccessful write clears
 only that attempt's matching mirror, so a failed Undo cannot win on reload.
+Compensating a failed or cancelled rest uses the same locked comparison,
+allowing only the exact failed attempt's rescue if present. A failed
+compensation retains its own pre-rest rescue without clearing a later edit.
 Ordinary edits still stage their rescue synchronously before waiting for the
 lock and keep it on failure.
 
