@@ -20169,8 +20169,8 @@ class CharacterSheetPage {
 		const aggregated = appliedConditionalIds.size
 			? this._state.aggregateModifiers(aggType, {appliedConditionalIds})
 			: probe;
-		// Note: baseMod already includes custom save modifiers, avoid double-counting
-		const mod = baseMod;
+		// The standing save already includes unconditional named modifiers.
+		const mod = baseMod + (aggregated.bonus - probe.bonus);
 
 		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated});
 		const {stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage} = sources;
@@ -20298,6 +20298,7 @@ class CharacterSheetPage {
 		// reroll. Player-driven, post-roll (no DC known to the sheet).
 		await this._pMaybeApplyIndomitable({
 			ability,
+			mod,
 			mode: rollResult.mode,
 			exhaustionPenalty,
 			stateEffectStr,
@@ -20479,7 +20480,7 @@ class CharacterSheetPage {
 	 * remains, and the player opts in.
 	 * @private
 	 */
-	async _pMaybeApplyIndomitable ({ability, mode, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
+	async _pMaybeApplyIndomitable ({ability, mod, mode, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
 		if (!this._state.hasIndomitable?.()) return;
 		if ((this._state.getIndomitableRemaining?.() || 0) <= 0) return;
 		if ((/** @type {*} */ (this._state.getSettings?.() || {})).skipIndomitablePrompt) return;
@@ -20517,7 +20518,6 @@ class CharacterSheetPage {
 		if (!offer) return;
 		if (!this._state.useIndomitable()) return;
 
-		const mod = this._state.getSaveMod(ability);
 		const bonus = this._state.getIndomitableRerollBonus?.() || 0;
 		const reroll = this._rollD20({mode});
 		const newTotal = reroll.roll + mod + bonus - exhaustionPenalty + (reroll.thelemar_critBonus || 0);
@@ -20744,20 +20744,27 @@ class CharacterSheetPage {
 		if (event?.shiftKey) modeSources.push({effect: "advantage", source: "Shift"});
 		if (event?.ctrlKey) modeSources.push({effect: "disadvantage", source: "Ctrl"});
 		if (event?.metaKey) modeSources.push({effect: "disadvantage", source: "Command"});
-		const toolFlatBonus = (toolAggregated?.bonus || 0) - (toolProbe?.bonus || 0);
-		const flatModifier = probe.mod + toolFlatBonus - probe.exhaustionPenalty;
-		return {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, modeSources, missingSources, exhaustionName, exhaustionRules, toolFlatBonus, flatModifier};
+		// A check or d20 grant can match both the skill and its ability. Pay each
+		// selected source once, never the full pools already in the standing mod.
+		const selected = new Map();
+		for (const pool of pools) {
+			for (const row of pool.conditionalBonusContributions || []) selected.set(row.id, row);
+		}
+		const selectedFlats = [...selected.values()];
+		const mod = probe.mod + selectedFlats.reduce((sum, row) => sum + row.value, 0);
+		const flatModifier = mod - probe.exhaustionPenalty;
+		return {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, modeSources, missingSources, exhaustionName, exhaustionRules, selectedFlats, mod, flatModifier};
 	}
 
 	_explainSkillCheck (probe, resolved, {mode, dc = null, appliedConditionalIds = null}) {
 		const {skillKey, overrideAbility, mergedAvailable} = probe;
-		const {modeSources, exhaustionRules, exhaustionName, flatModifier, toolFlatBonus} = resolved;
+		const {modeSources, exhaustionRules, exhaustionName, flatModifier, selectedFlats} = resolved;
 		const {canonical, components, ability} = this._state.getSkillBreakdown(skillKey, {overrideAbility});
 		const sources = components.filter(c => c.isCanonical).map(({name, value}) => ({name, value}));
 		if (!sources.length && canonical === 0) sources.push({name: ability ? `${ability.toUpperCase()} modifier` : "Skill modifier", value: canonical});
 		const adjustments = components.filter(c => !c.isCanonical)
 			.map(c => ({name: c.type === "penalty" && c.name === "Exhaustion" ? exhaustionName : c.name, value: c.value}));
-		if (toolFlatBonus) adjustments.push({name: "Tool bonus", value: toolFlatBonus});
+		adjustments.push(...selectedFlats);
 		const names = effect => [...new Set(modeSources.filter(s => s.effect === effect).map(s => s.source))];
 		const advantage = names("advantage");
 		const disadvantage = names("disadvantage");
@@ -20788,10 +20795,14 @@ class CharacterSheetPage {
 		if (disadvantage.length && removeDis.length) lines.push(`Disadvantage removed by ${removeDis.join(", ")} (${disadvantage.join(", ")})`);
 		if (check.cancelled) lines.push("Advantage and disadvantage cancel. One d20.");
 		else if (!appliedConditionalIds) lines.push(check.mode === "normal" ? "Roll one d20." : `Roll two d20s and keep the ${check.mode === "advantage" ? "higher" : "lower"} one.`);
-		const unused = mergedAvailable.filter(c => !appliedConditionalIds?.has(c.id));
-		if (unused.length) {
-			if (appliedConditionalIds || this._state.getSettings().skipConditionalPrompt) lines.push(`Not selected: ${unused.map(c => `${c.sourceName} (${c.conditional})`).join(", ")}`);
-			else unused.forEach(c => lines.push(`Optional when rolling: ${this._formatConditionalModifierDisplay(c).summary}`));
+		if (mergedAvailable.length) {
+			if (!appliedConditionalIds && !this._state.getSettings().skipConditionalPrompt) {
+				mergedAvailable.forEach(c => lines.push(`Optional when rolling: ${this._formatConditionalModifierDisplay(c).summary}`));
+			} else {
+				// Keep declined dice choices explicit; name flat sources only when paid.
+				const unused = mergedAvailable.filter(c => !c.bonus && !appliedConditionalIds?.has(c.id));
+				if (unused.length) lines.push(`Not selected: ${unused.map(c => `${c.sourceName} (${c.conditional})`).join(", ")}`);
+			}
 		}
 		return {check, lines};
 	}
@@ -20822,7 +20833,7 @@ class CharacterSheetPage {
 	 */
 	async _rollSkillCheck (skillKey, skillName, event, overrideAbility = null, opts = {}) {
 		const probe = this._getSkillCheckProbe(skillKey, overrideAbility);
-		const {mod, exhaustionPenalty, skillAbility, checkType, mergedAvailable} = probe;
+		const {exhaustionPenalty, skillAbility, checkType, mergedAvailable} = probe;
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (mergedAvailable.length) {
@@ -20835,7 +20846,7 @@ class CharacterSheetPage {
 			appliedConditionals = picked.applied;
 		}
 		const resolved = this._resolveSkillCheck(probe, appliedConditionalIds, event);
-		const {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, toolFlatBonus, flatModifier} = resolved;
+		const {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, mod, flatModifier} = resolved;
 		const rollResult = this._rollD20({stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage});
 		const {lines} = this._explainSkillCheck(probe, resolved, {mode: rollResult.mode, dc: opts.dc, appliedConditionalIds});
 
@@ -20880,7 +20891,7 @@ class CharacterSheetPage {
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const triggerTotal = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
-		const triggerBreakdown = `${this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null))}${toolFlatBonus ? ` ${toolFlatBonus >= 0 ? "+" : "-"} ${Math.abs(toolFlatBonus)} (tool bonus)` : ""}`;
+		const triggerBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null));
 		const triggeredFeatDie = await this._pRollTriggeredFeatDie({
 			trigger: "skillCheck",
 			context: {skill: skillKey, ability: skillAbility},
@@ -20970,12 +20981,11 @@ class CharacterSheetPage {
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
 			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (triggeredFeatDie ? ` + ${triggeredFeatDie.sourceName} 1${triggeredFeatDie.die}` : "");
-		const toolBonusStr = toolFlatBonus ? ` ${toolFlatBonus >= 0 ? "+" : "-"} ${Math.abs(toolFlatBonus)} (tool bonus)` : "";
 
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const skillBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null)) + toolBonusStr + sourcesStr + diceBonusStr;
+		const skillBreakdown = triggerBreakdown + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${skillName}${abilityLabel} Check${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			totalWithDice,
@@ -21163,6 +21173,8 @@ class CharacterSheetPage {
 		}
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
+		const selected = this._formatAppliedConditionalsNote(picked?.applied);
+		if (selected) resultNote = [resultNote, selected].filter(Boolean).join("\n");
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
 			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : "");

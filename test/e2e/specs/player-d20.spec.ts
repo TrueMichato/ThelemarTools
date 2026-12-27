@@ -3,6 +3,22 @@ import {PlayerD20Page} from "../pages/PlayerD20Page";
 
 test.use({reducedMotion: "reduce"});
 
+test("a saved flat bonus is optional on every skill, save and initiative roll", async ({page}) => {
+	const sheet = new PlayerD20Page(page);
+	await sheet.openSavedRanger();
+	await sheet.saveTrailBonuses();
+	for (const action of ["save", "initiative", "skill"] as const) {
+		const standing = action === "skill" ? 5 : 2;
+		for (const accept of [false, true, false]) {
+			const receipt = await sheet.rollOnTrail(action, accept);
+			expect(receipt.total).toBe(String(12 + standing + (accept ? 2 : 0)));
+			expect(receipt.notes.join("").includes("+2 from Compass on trails")).toBe(accept);
+			if (action === "skill") expect(receipt.why.join("").includes("Now +7: Compass +2")).toBe(accept);
+		}
+	}
+	await sheet.expectTrailRollHistory();
+});
+
 test("2014 initiative, keyboard saves and persisted death failure use their own tiers", async ({page}) => {
 	const sheet = new PlayerD20Page(page);
 	await sheet.openSavedRanger();

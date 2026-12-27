@@ -111,14 +111,11 @@ not necessarily clicked separately.
   features. Exhaustion coverage does not certify every optional bonus die,
   all feat interactions, the Focus button's prior-mark accounting, every
   summoned weapon, or every spell's recognition as an attack.
-- **Separate numeric conditional issue** (not repaired here): on an
-  unexhausted Ranger roll 12, add a named `value: 2, conditional: "on trails"`
-  modifier. Before / declined / accepted: `check:wis` Survival **17/19/19**,
-  `save:dex` **14/16/16**. `initiative` or `check:dex` already raises
-  initiative **14→16** without a flat-only prompt; never add that cached
-  amount again. Raw Dex and direct Dex tool give **14/14/16**. Repair
-  standing caches and picker deltas together, including mixed mode/value
-  modifiers. Do not infer numeric correctness from a passing mode test.
+- **Numeric conditional follow-up (`85a231831`):** E5 found a +2 “on trails”
+  bonus leaking into standing Survival, saves and initiative. After the fix,
+  a 12 before / declined / accepted gives **17/17/19** for +5 Survival and
+  **14/14/16** for +2 saves and initiative. Raw Dex and direct Dex tool
+  already gave **14/14/16**. These checks do not verify legacy attack caches.
 - **Browser reach:** Chromium and WebKit desktop, 390×844 touch emulation
   at night (default text), keyboard save and persisted death mark passed.
   E4's Chromium 200% skill tap passed; WebKit's 200% Quick Actions tap

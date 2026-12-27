@@ -93,6 +93,54 @@ const checks = {
 	combatInitiative: event => combat._rollInitiative(event),
 };
 
+test.each([
+	...Object.entries(checks).map(([name, run]) => [name, run, "check:dex"]),
+	["initiative only", checks.initiative, "initiative"],
+	["combat initiative only", checks.combatInitiative, "initiative"],
+	["save", () => page._rollSavingThrow("dex"), "save:dex"],
+	["all saves", () => page._rollSavingThrow("dex"), "save:all"],
+])("%s: a flat-only choice is offered and paid only for the selected roll", async (name, run, type) => {
+	state.setExhaustion(0);
+	await run();
+	expectRoll("normal", 14);
+	state.addNamedModifier({type, name: "Shelter", value: 2, conditional: "inside"});
+	for (const accept of [false, true, false]) {
+		dice(12);
+		picked(accept);
+		await run();
+		expectRoll("normal", accept ? 16 : 14);
+		expect(page._pPickConditionalModifiers).toHaveBeenCalledWith(expect.objectContaining({
+			conditionalsAvailable: [expect.objectContaining({sourceName: "Shelter", bonus: 2})],
+		}));
+		const note = page.showDiceResult.mock.lastCall?.[0].resultNote ?? page._showDiceResult.mock.lastCall?.[4] ?? "";
+		expect(note.includes("+2 from Shelter inside")).toBe(accept);
+	}
+	expect(state.getAbilityCheckBreakdown("dex").total).toBe(2);
+	expect(state.getSaveBreakdown("dex").total).toBe(2);
+	expect(state.getInitiativeBreakdown().total).toBe(2);
+});
+
+test("old conditional caches are not standing bonuses or legacy initiative adjustments after reload", () => {
+	state.setExhaustion(0);
+	state.addNamedModifier({type: "d20:all", name: "Training", value: 1});
+	state.addNamedModifier({type: "d20:all", name: "Shelter", value: 2, conditional: "inside"});
+	const saved = state.toJson();
+	delete saved.customModifiers.initiativeAdjustment;
+	saved.customModifiers.initiative = 6; // +3 manual, +1 standing, +2 previously leaked
+	saved.customModifiers.abilityChecks.dex = 3;
+	saved.customModifiers.savingThrows.dex = 3;
+	for (let i = 0; i < 2; ++i) {
+		const restored = new CharacterSheetState({isDetached: true});
+		restored.loadFromJson(i ? state.toJson() : saved);
+		expect(restored.getSkillMod("stealth")).toBe(3);
+		expect(restored.getSaveMod("dex")).toBe(3);
+		expect(restored.getInitiative()).toBe(6);
+		expect(restored.getInitiativeBreakdown().total).toBe(6);
+		expect(restored.aggregateModifiers("check:dex").conditionalsAvailable).toHaveLength(1);
+		state = restored;
+	}
+});
+
 describe.each(Object.entries(checks))("%s check", (name, run) => {
 	test.each([
 		["2014", 0, "normal", 14],
@@ -191,6 +239,19 @@ test("armor affects Dex initiative, not an Intelligence spell attack", async () 
 });
 
 describe("saving throws", () => {
+	test("a parsed default-off save bonus stacks with standing training only on the opted-in roll", async () => {
+		state.addNamedModifier({type: "save:all", name: "Training", value: 1});
+		state.addFeature({name: "Antidote", source: "TEST", featureType: "Feat", description: "You gain a +2 bonus to saving throws against poison."});
+		expect(state.getNamedModifiers()).toContainEqual(expect.objectContaining({type: "save:all", enabled: false, conditional: expect.stringMatching(/poison/)}));
+		for (const accept of [false, true]) {
+			picked(accept);
+			dice(12, 2);
+			await page._rollSavingThrow("dex");
+			expectRoll("disadvantage", accept ? 7 : 5);
+			expect(page._showDiceResult.mock.lastCall[2].includes("Antidote")).toBe(accept);
+		}
+	});
+
 	test.each([["2014", 2, 18, 1], ["2014", 3, 8, 0], ["2024", 2, 14, 0], ["thelemar", 2, 16, 1]])("Strength of the Grave %s level %i resolves HP and records the same DC 15 total", async (rules, level, total, hp) => {
 		state._data.classes = [{name: "Sorcerer", source: "PHB", level: 1, subclass: {name: "Shadow Magic", shortName: "Shadow", source: "XGE"}}];
 		state.setAbilityBase("cha", 18);
@@ -247,6 +308,18 @@ describe("saving throws", () => {
 		expect(page._showDiceResult.mock.lastCall.slice(0, 3)).toEqual([
 			expect.stringContaining("Indomitable"), 15, expect.stringContaining("2d20kl (18, 4)"),
 		]);
+	});
+
+	test("Indomitable keeps a selected save adjustment on the same save without changing later saves", async () => {
+		state.addClass({name: "Fighter", source: "XPHB", level: 9});
+		state.addNamedModifier({type: "save:con", name: "Shelter", value: 2, conditional: "inside", enabled: false});
+		picked(true);
+		jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(true);
+		dice(12, 2, 18, 4);
+		await page._rollSavingThrow("con");
+		expect(page._showDiceResult.mock.calls.map(call => call[1])).toEqual([6, 17]);
+		expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
+		expect(state.getSaveMod("con")).toBe(2);
 	});
 
 	test.each([["2014", 2, 14, 2], ["2014", 3, 4, 4], ["2024", 3, 8, 4], ["thelemar", 2, 12, 2]])("Dance of the Country %s level %i applies the actual DC consequence", async (rules, level, total, final) => {

@@ -6753,9 +6753,10 @@ class CharacterSheetState {
 		this._data.customModifiers.speed = {...this._getDefaultState().customModifiers.speed, ...this._data.customModifiers.speed};
 		this._data.customModifiers.senses = {...this._getDefaultState().customModifiers.senses, ...this._data.customModifiers.senses};
 		if (!Object.hasOwn(data.customModifiers || {}, "initiativeAdjustment")) {
-			// Retain the old scalar remainder, without guessing a historical feature owner.
+			// Subtract what the old cache included, not just today's standing bonuses.
+			// Otherwise a leaked conditional becomes a permanent manual adjustment.
 			this._data.customModifiers.initiativeAdjustment = (this._data.customModifiers.initiative || 0)
-				- this._getNamedInitiativeTotal();
+				- this._getNamedInitiativeTotal({includeLegacyConditionals: true});
 			if (this._data.customModifiers.initiativeAdjustment
 				&& (this._data.namedModifiers || []).some(mod => this._isGeneratedLiveInitiativeModifier(mod))) {
 				// eslint-disable-next-line no-console
@@ -17644,7 +17645,7 @@ class CharacterSheetState {
 	 */
 	_getDynamicSkillFeatureComponents (skill) {
 		const out = [];
-		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`);
+		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`, {includeConditional: false});
 
 		skillModifiers.forEach(mod => {
 			if (mod.derivedSkill) return;
@@ -20593,10 +20594,11 @@ class CharacterSheetState {
 		});
 	}
 
-	_getNamedInitiativeTotal () {
+	_getNamedInitiativeTotal ({includeLegacyConditionals = false} = {}) {
 		return (this._data.namedModifiers || []).reduce((total, mod) => {
 			if (!mod.enabled || (!["initiative", "check:all", "d20:all", "check:dex"].includes(mod.type)
 				&& !mod.type?.startsWith("check:dex:"))) return total;
+			if (!includeLegacyConditionals && CharacterSheetState._isRollOnlyFlat(mod)) return total;
 			const {advantage, disadvantage} = this._parseModifierType(mod.type);
 			if (advantage || disadvantage) return total;
 			return total + this._getNamedModifierEffectiveValue(mod);
@@ -38287,9 +38289,8 @@ class CharacterSheetState {
 
 		// Steel Hawk (TGS2 Fighter): Eagle Eye's automatic Perception proficiency,
 		// Predatory Instinct's initiative advantage, and Bird Caller's conditional
-		// Animal Handling advantage. Advantage-carrying modifiers stay `enabled: true`
-		// even when conditional (only NUMERIC conditionals must be disabled — see
-		// CS-BUG-065); `aggregateModifiers` still routes them into `conditionalsAvailable`.
+		// Animal Handling advantage. `aggregateModifiers` routes conditional
+		// grants to the picker regardless of the registry's initial enabled flag.
 		if (calculations.hasEagleEye && !alreadyProcessed("Eagle Eye")) {
 			effects.push({
 				type: "skillProficiency",
@@ -40075,22 +40076,9 @@ class CharacterSheetState {
 
 			// ===== GENERIC MODIFIERS =====
 			case "modifier": {
-				// Conditional modifiers that carry an advantage/disadvantage flag (e.g.
-				// Danger Sense's "save:dex:advantage … against effects you can see")
-				// stay ENABLED: they contribute 0 to the numeric quick-total (the
-				// adv/dis sentinel is zeroed in _recalculateCustomModifiers), so the
-				// only thing being enabled buys them is visibility to
-				// getModifiersForType()/getAdvantageState().
-				//
-				// A purely NUMERIC conditional bonus (e.g. Increase Gravity's "+INT to
-				// Athletics when you shove") must stay DISABLED. `_recalculateCustomModifiers`
-				// gates on `enabled` alone and never on `conditional`, so enabling one
-				// leaks its value into customModifiers and therefore into getSkillMod()/
-				// getSaveMod() — i.e. it would apply to EVERY roll, not just the
-				// conditional one. Disabling costs nothing: aggregateModifiers() still
-				// surfaces disabled conditionals in `conditionalsAvailable`, so the
-				// per-roll opt-in picker keeps offering them. (CS-BUG-065 was withdrawn
-				// after this was measured; see docs/charactersheet/known-bugs.md.)
+				// Preserve the registry's disabled-by-default numeric conditionals.
+				// The picker still offers them (CS-BUG-053); neither enabled state
+				// makes a conditional check or save bonus a standing grant.
 				const {advantage: advFromType, disadvantage: disFromType} = this._parseModifierType(effect.modType);
 				const carriesAdvFlag = advFromType || disFromType || effect.advantage || effect.disadvantage;
 				this._addClassFeatureModifier({
@@ -56461,8 +56449,7 @@ class CharacterSheetState {
 	 * Eagle Eye (10): toggle the sight-based Wisdom (Perception) doubling. Modelled as
 	 * an active state rather than a numeric conditional modifier because
 	 * `getSkillBonusFromStates` is consumed by BOTH the displayed skill modifier and
-	 * the roll total, whereas an opted-in numeric conditional currently moves neither
-	 * (see CS-BUG-065's "genuine follow-up left open").
+	 * the roll total, whereas an opted-in numeric conditional changes only one roll.
 	 * @param {boolean} on
 	 * @returns {boolean} True when the toggle was applied.
 	 */
@@ -72068,7 +72055,7 @@ class CharacterSheetState {
 	_getSkillNamedModifierComponents (normalizedSkill, {includeAll = true} = {}) {
 		const out = [];
 		(this._data.namedModifiers || []).forEach(mod => {
-			if (!mod.enabled) return;
+			if (!mod.enabled || mod.conditional) return;
 			if (mod.type !== `skill:${normalizedSkill}` && (mod.type !== "skill:all" || !includeAll)) return;
 			if (mod.derivedSkill) return;
 			const value = this._getNamedModifierEffectiveValue(mod);
@@ -72099,6 +72086,13 @@ class CharacterSheetState {
 			out.push({name: mod.name || "Custom Modifier", value});
 		});
 		return out;
+	}
+
+	// A third segment is a qualifier synthesized by getModifiersForType, or a
+	// mode sentinel. Neither belongs in a standing skill, check or save total.
+	static _isRollOnlyFlat (mod) {
+		if (mod.type === "initiative" || mod.type === "d20:all") return !!mod.conditional;
+		return /^(check|save|skill):/.test(mod.type) && (!!mod.conditional || mod.type.split(":").length > 2);
 	}
 
 	/**
@@ -72171,6 +72165,10 @@ class CharacterSheetState {
 			const {advantage: _advFromType, disadvantage: _disFromType} = this._parseModifierType(mod.type);
 			if (_advFromType || _disFromType) value = 0;
 
+			// The legacy attack channel has separate consumers from checks and saves.
+			if (mod.type === "d20:all") cm.attackBonus += value;
+			if (CharacterSheetState._isRollOnlyFlat(mod)) return;
+
 			switch (mod.type) {
 				case "ac": cm.ac += value; break;
 				case "initiative": cm.initiative += value; break;
@@ -72224,7 +72222,6 @@ class CharacterSheetState {
 					// writing to both buckets double-counted a single d20:all custom mod
 					// as +2N on every skill roll (CharacterSheet bug 6.4). The
 					// `abilityChecks[abl]` write below already covers skill reads.
-					cm.attackBonus += value;
 					cm.initiative += value;
 					Parser.ABIL_ABVS.forEach(abl => {
 						cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -72234,7 +72231,6 @@ class CharacterSheetState {
 				default:
 					// Handle save:str, save:dex, etc.
 					if (mod.type.startsWith("save:")) {
-						if (mod.type === "save:con:concentration") break;
 						const abl = mod.type.split(":")[1];
 						if (abl !== "all") {
 							cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -73001,6 +72997,7 @@ class CharacterSheetState {
 
 		const result = {
 			bonus: 0,
+			conditionalBonusContributions: [], // Selected flats, separate from already cached grants.
 			advantage: false,
 			disadvantage: false,
 			removeAdvantage: false,
@@ -73043,12 +73040,7 @@ class CharacterSheetState {
 							conditional: mod.conditional,
 							advantage: !!mod.advantage,
 							disadvantage: !!mod.disadvantage,
-							// Advantage/disadvantage modifiers whose effect is encoded in the
-							// modType string carry value:1 as a *presence sentinel* (the effect
-							// lives in the ":advantage"/":disadvantage" modType), so the picker
-							// must NOT show a phantom "+1" chip for them. Modifiers that carry an
-							// explicit numeric `value` alongside an `advantage` field still show it.
-							bonus: mod._advFromType ? 0 : (typeof mod.value === "number" ? mod.value : 0),
+							bonus: this._resolveNamedModifierNumericValue(mod),
 							bonusDie: mod.bonusDie || null,
 							target: mod._baseType || mod.type || "",
 						});
@@ -73080,6 +73072,13 @@ class CharacterSheetState {
 			const value = this._resolveNamedModifierNumericValue(mod);
 
 			result.bonus += value;
+			if (mod.conditional && value) {
+				result.conditionalBonusContributions.push({
+					id: mod.id || CharacterSheetState._buildConditionalModId(mod),
+					name: sourceName,
+					value,
+				});
+			}
 
 			// Advantage/Disadvantage
 			for (const effect of ["advantage", "disadvantage", "removeAdvantage", "removeDisadvantage"]) {
@@ -86206,9 +86205,8 @@ class CharacterSheetState {
 		// Replace only the named portion genuinely cached by getSaveMod. Manual,
 		// item and active-state bonuses remain intact; contextual names are opt-in.
 		const cachedNamedBonus = this._data.namedModifiers.reduce((total, mod) => {
-			if (!mod.enabled || mod.type === "save:con:concentration" || !(["save:all", "d20:all"].includes(mod.type) || (mod.type?.startsWith("save:") && mod.type.split(":")[1] === "con"))) return total;
-			const {advantage, disadvantage} = this._parseModifierType(mod.type);
-			return total + (advantage || disadvantage ? 0 : this._getNamedModifierEffectiveValue(mod));
+			if (!mod.enabled || mod.conditional || !["save:con", "save:all", "d20:all"].includes(mod.type)) return total;
+			return total + this._getNamedModifierEffectiveValue(mod);
 		}, 0);
 		bonus += modifiers.bonus - cachedNamedBonus;
 
