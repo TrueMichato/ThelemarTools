@@ -136,6 +136,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		"charactersheet-export", "charactersheet-mobile", "charactersheet-respec", "charactersheet-respec-engine",
 		"charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades", "charactersheet-rest",
 		"charactersheet-features", "charactersheet-customabilities", "charactersheet-spell-materials", "charactersheet-rollhistory",
+		"charactersheet-materials",
 	]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
@@ -152,7 +153,10 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await page.goto(`${sheet}?upgrade`);
 	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
-	await checkFreshResources(page, [...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`]);
+	await checkFreshResources(page, [
+		...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
+		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
+	]);
 });
 
 test("warm upgrade: opening an item file loads the matching editor and lazy converter", async t => {
@@ -175,6 +179,7 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 	await expect(page.locator("#result")).toContainText(/unverified/i);
 	await checkFreshResources(page, [
 		"css/itempack.css", "js/itempack.js", "js/itembuilder/itembuilder-identity.js",
+		"js/itembuilder/itembuilder-composition-rules.js", "js/itembuilder/itembuilder-upgrade-rules.js", "js/itempack/itempack-composition.js",
 		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-engine.js",
 	].map(file => `${base}${file}`));
 });
