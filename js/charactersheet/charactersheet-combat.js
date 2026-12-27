@@ -9408,9 +9408,9 @@ class CharacterSheetCombat {
 		if (!container) return;
 
 		const features = this._state.getFeatures();
-		const entries = this._state.getActivatableFeatures?.();
 
-		// Filter for combat-relevant features that have action economy
+		// Share the lazy scan only while filtering. Card availability and clicks read live state.
+		let entries;
 		const combatActions = features.filter(f => {
 			const nameLower = f.name?.toLowerCase() || "";
 			if (this._state.isFeatureActiveForCurrentForm?.(f) === false) return false;
@@ -9456,7 +9456,7 @@ class CharacterSheetCombat {
 			// methods / metamagic are re-checked here, so this surfaces abilities by genuine
 			// classification without flooding the list with passive features.
 			const isClassifiedAbility = classificationOverride === "ability"
-				|| !!this._page?._getActivatableAbilityForFeature?.(f, entries);
+				|| !!this._page?._getActivatableAbilityForFeature?.(f, entries ??= this._state.getActivatableFeatures?.());
 			if (isClassifiedAbility) {
 				if (CharacterSheetClassUtils.isCombatMethod(f)) return false;
 				if (f.optionalFeatureTypes?.includes("MM")) return false;
@@ -9602,7 +9602,7 @@ class CharacterSheetCombat {
 				feature.combatActionEffects = {...(feature.combatActionEffects || {}), ...calc.tirelessEffects};
 			}
 
-			const actionEl = this._createCombatActionElement(feature, entries);
+			const actionEl = this._createCombatActionElement(feature);
 			container.append(actionEl);
 		}
 
@@ -10778,7 +10778,7 @@ class CharacterSheetCombat {
 	/**
 	 * Create a combat action element for a feature
 	 */
-	_createCombatActionElement (feature, entries = null) {
+	_createCombatActionElement (feature) {
 		const featureId = `${feature.name}-${feature.source || ""}`.replace(/\s+/g, "-").toLowerCase();
 		// Suppress the per-feature `uses` counter for Fighter pools whose uses are shown
 		// authoritatively as a synthetic combat resource in the Resources section (Second Wind /
@@ -10788,7 +10788,7 @@ class CharacterSheetCombat {
 		// the runtime render still never double-counts.
 		const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
 		const hasUses = !isSyntheticTracked && feature.uses && feature.uses.max > 0;
-		const entry = this._page?._getActivatableAbilityForFeature?.(feature, entries);
+		const entry = this._page?._getActivatableAbilityForFeature?.(feature);
 		const actionTypeKey = this._getFeatureActionType(feature, entry);
 		const actionIsAvailable = this._isActionTypeAvailable(actionTypeKey);
 		const usesAvailable = this._page?._canUseFeature?.(feature, entry) ?? (!hasUses || feature.uses.current > 0);

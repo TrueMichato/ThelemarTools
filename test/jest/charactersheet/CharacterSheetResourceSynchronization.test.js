@@ -441,6 +441,31 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(StorageUtil.pSet).not.toHaveBeenCalled();
 	});
 
+	test("Combat classifies the list once per render but checks availability on the current actor", () => {
+		const state = page._state;
+		const panel = roots["charsheet-combat-actions"];
+		const classify = jest.spyOn(state, "getActivatableFeatures");
+		const load = (id, active, current) => {
+			state.loadFromJson({
+				id,
+				features: ["Beacon", "Flare", "Ember"].map(name => ({
+					id: name,
+					name,
+					description: name === active ? "You can signal an ally." : "A passive trait.",
+					...(name === active ? {uses: {current, max: 1, recharge: "short"}} : {}),
+				})),
+			});
+			classify.mockClear();
+			page._combat.renderCombatActions();
+			expect(panel.querySelectorAll(".charsheet__combat-action-name").map(el => el.textContent)).toEqual([active]);
+			expect(panel.querySelector(".charsheet__combat-action-use").disabled).toBe(!current);
+			// One classification pass, then a separate live decision for the single visible card.
+			expect(classify).toHaveBeenCalledTimes(2);
+		};
+		load("first", "Flare", 1);
+		load("second", "Ember", 0);
+	});
+
 	test("a disabled Thelemar sheet with only a self-contained ability needs no class pool or Stamina", async () => {
 		page._state.setSetting("enableTgtt", false);
 		const id = page._state.addCustomAbility({name: "Beacon", mode: "limited", uses: {max: 1, recharge: "long"}});
