@@ -4,15 +4,32 @@ import {ItemEditorPage} from "../pages/ItemEditorPage";
 import {ItemPowerStatusPage} from "../pages/ItemPowerStatusPage";
 import {clearCharacterStorage} from "../utils/characterStorage";
 
-async function start (page: Page): Promise<{editor: ItemEditorPage; status: ItemPowerStatusPage}> {
+async function start (page: Page, {caster = false} = {}): Promise<{editor: ItemEditorPage; status: ItemPowerStatusPage}> {
 	await page.goto("/charactersheet.html", {waitUntil: "domcontentloaded"});
 	await page.waitForFunction(() => !!(globalThis as any).charSheet?.spawn, null, {timeout: 120_000});
-	await new CharacterSheetPage(page).spawnCharacter("fighter//1");
+	const sheet = new CharacterSheetPage(page);
+	if (caster) await sheet.spawnSavedCharacter("wizard[XPHB]/1/human", "Staff user");
+	else await sheet.spawnCharacter("fighter//1");
 	return {editor: new ItemEditorPage(page), status: new ItemPowerStatusPage(page)};
 }
 
 test.describe("Operational item powers in Active States", () => {
 	test.beforeEach(async ({page}) => clearCharacterStorage(page));
+
+	test("Combat saves the staff charge and action with the spell, but not on cancellation", async ({page}) => {
+		test.setTimeout(180_000);
+		const {editor, status} = await start(page, {caster: true});
+		const id = await status.prepareChargedStaff();
+		await status.chooseStaffSpell("cancel");
+		expect(await status.powerTurn()).toEqual({concentration: "Detect Magic", actionAvailable: true, slots: 2});
+		expect((await editor.getRawItem(id)).chargesCurrent).toBe(3);
+		await status.chooseStaffSpell("confirm");
+		const paid = {concentration: "Levitate", actionAvailable: false, slots: 2};
+		expect(await status.powerTurn()).toEqual(paid);
+		await status.reload(id);
+		expect((await editor.getRawItem(id)).chargesCurrent).toBe(1);
+		expect(await status.powerTurn()).toEqual(paid);
+	});
 
 	for (const source of ["DMG", "XDMG"]) {
 		test(`${source} Boots power appears only while truly active across all three surfaces and reload`, async ({page}) => {
