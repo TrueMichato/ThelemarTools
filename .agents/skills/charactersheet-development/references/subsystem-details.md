@@ -5050,6 +5050,15 @@ their writer. `recoverRestSlots` distinguishes the two slot pools;
 wrapper. Keep the returned roll amount distinct from the capped `restored`.
 `CharacterSheetRestRecovery` and `CharacterSheetRestSafety` cover both paths.
 
+`_getRestPreview` renders native disclosures in place. Update the Hit Die
+draft output, not the surrounding modal. Dialog confirmation requests
+`includeRolls` to retain a zero-gain item roll. `_showRestResult` runs only
+after persistence and publishes actual balance changes, item rolls, material
+feedback and reminders before optional follow-ups. Do not report projected
+amounts as gains. `test/e2e/specs/character-rest-recovery.spec.ts` exercises
+the real controls, failed Undo retry and independent saved-state readback;
+the character factory's direct rest shortcuts do not cover this dialog.
+
 ### Fighter Second Wind recovery
 
 `Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's

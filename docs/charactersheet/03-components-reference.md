@@ -788,12 +788,26 @@ await _onUndoRest()
 
 ### Confirming and undoing a rest
 
+**Will recover** shows automatic changes. An item at 4/5 charges with a
+`1d6` recharge shows the formula and a maximum gain of one, without rolling.
+Expand **Won’t recover / expires** to check full counters, other recharge
+times and expirations. **Check manually** flags unclear balances or unsupported
+formulas instead of promising a refill. **Your choices** keeps the existing
+controls for Hit Dice, effects and other options. Expanding details does not
+reset a draft.
+
 Only **Finish** applies a rest. A rolled Hit Die stays in the dialog until
 confirmation. A repeated click cannot spend it or advance the clock twice.
 If the character changes while the dialog is open, reopen the rest and check
 the current HP, dice and choices. A failed save normally restores the sheet
 and leaves the previous Undo intact. If the sheet changed during the save,
 no older snapshot is applied; check the original character before retrying.
+
+After a successful save, the **Saved** notification shows actual changes,
+with extra rows available on demand. If that item rolled 3, it reports the
+roll separately from **+1 (4 → 5/5)**. A roll that restored nothing still
+appears in Roll History. The Hit Die preview and saved HP reflect the HP cap,
+not just the sum of rolls.
 
 **Undo Short Rest** or **Undo Long Rest** in Quick Actions restores the last
 completed rest once, in this session only. Use it before making other edits.

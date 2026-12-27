@@ -56,11 +56,42 @@ async function open (rest, kind) {
 	elements.length = 0;
 	if (kind === "short") await rest._showShortRestDialog();
 	else await rest._showLongRestDialog();
-	const click = text => elements.find(el => el.textContent.includes(text))._handlers.click;
+	const click = text => elements.find(el => el.tag === "button" && el.textContent.includes(text))._handlers.click;
 	return {finish: click("Finish "), cancel: click("Cancel"), roll: kind === "short" ? click("🎲 Roll") : null, doClose};
 }
 
+const visibleText = el => typeof el === "string" ? el : [el.textContent, ...el.children.map(visibleText)].filter(Boolean).join(" ");
+const savedResult = () => JqueryUtil.doToast.mock.calls.map(([{content}]) => content).find(content => content?._clazz === "charsheet__rest-result");
+
 describe.each(routes)("%s rest", (kind, minutes) => {
+	test("shows changes, exceptions and choices without promising a refill; details use literal item names", async () => {
+		const {rest, state} = sheet();
+		state.setSpellSlots(1, 2, 0);
+		state.setPactSlots({level: 1, max: 1, current: 0});
+		state.addResource({id: "pool", name: "Reserve", current: 0, max: 3, recharge: "long", shortRestRecovery: 1});
+		state.addResource({id: "full", name: "Ready", current: 1, max: 1, recharge: "short"});
+		state._data.inventory.push(
+			{id: "bad", item: {name: "Odd <wand>", charges: 5, chargesCurrent: 2, recharge: kind === "short" ? "restShort" : "dawn", rechargeAmount: "special"}},
+			{id: "roll", item: {name: "Lantern", charges: 5, chargesCurrent: 4, recharge: kind === "short" ? "restShort" : "midnight", rechargeAmount: "1d6"}},
+		);
+		const dialog = await open(rest, kind);
+		const preview = elements.find(el => el._clazz === "charsheet__rest-preview");
+		const text = visibleText(preview);
+		expect(text).toContain("Will recover");
+		expect(text).toContain("Pact slots");
+		expect(text).toContain("Level 1 slots");
+		expect(text).toContain(kind === "short" ? "Reserve 0 → 1/3" : "Reserve 0 → 3/3");
+		expect(text).toContain("Already full");
+		expect(text).toContain("Roll 1d6 on Finish");
+		expect(text).toContain("at most +1");
+		expect(text).toContain("Odd <wand>");
+		expect(text).toMatch(/Unsupported formula: special/);
+		expect(text).not.toMatch(/all recovered|all resources restored/i);
+		expect(elements.some(el => el.textContent === "Odd <wand>" && !el.innerHTML)).toBe(true);
+		dialog.cancel();
+		expect(savedResult()).toBeUndefined();
+	});
+
 	test("opening twice and cancelling never repairs live grants or rolls a recharge", async () => {
 		const {rest, page, state} = sheet();
 		state.addClass({name: "Sorcerer", level: 20, source: "PHB"});
@@ -360,6 +391,9 @@ test("the dialog rolls a pending recharge once, even on repeated confirmation, a
 		await Promise.all([dialog.finish(), dialog.finish()]);
 		expect([first.chargesCurrent, second.chargesCurrent]).toEqual([5, 4]);
 		expect(roll).toHaveBeenCalledTimes(1);
+		const text = visibleText(savedResult());
+		expect(text).toContain("Saved");
+		expect(text).toMatch(/Twin.*1d6.*rolled 3.*\+1.*4 → 5\/5/);
 		expect(page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({total: 1, breakdown: expect.stringContaining("[3]")}));
 		const next = await open(rest, "long");
 		expect(roll).toHaveBeenCalledTimes(1);
@@ -367,6 +401,49 @@ test("the dialog rolls a pending recharge once, even on repeated confirmation, a
 		expect([first.chargesCurrent, second.chargesCurrent]).toEqual([5, 5]);
 		expect(roll).toHaveBeenCalledTimes(2);
 		expect(state.getGameTimeMinutes()).toBe(540);
+	} finally {
+		if (original === undefined) delete RollerUtil.randomise;
+		else RollerUtil.randomise = original;
+	}
+});
+
+test("a rolled Hit Die remains a draft and the saved result reports only HP actually regained", async () => {
+	const {rest, state, page} = sheet();
+	state.setCurrentHp(state.getMaxHp() - 1);
+	const previous = state.getCurrentHp();
+	const dialog = await open(rest, "short");
+	dialog.roll();
+	const draft = elements.find(el => el._clazz === "charsheet__rest-healing-value");
+	expect(draft.textContent).toContain("+1 HP");
+	expect(draft.textContent).toContain(`${previous} → ${previous + 1}`);
+	expect(state.getCurrentHp()).toBe(previous);
+	const save = Promise.withResolvers();
+	page._saveCurrentCharacter.mockReturnValueOnce(save.promise);
+	const saving = dialog.finish();
+	expect(savedResult()).toBeUndefined();
+	save.resolve(true);
+	await saving;
+	const text = visibleText(savedResult());
+	expect(text).toContain(`HP ${previous} → ${previous + 1}`);
+	expect(text).toMatch(/d10.*3 → 2/);
+	expect(text).not.toMatch(/Recovered 3 HP/);
+});
+
+test("a rolled recharge that restores zero remains visible, but a failed save records no gain", async () => {
+	const {rest, state, page} = sheet();
+	state._data.inventory.push({id: "wand", item: {name: "Cooling Wand", chargesCurrent: 2, charges: 5, recharge: "restShort", rechargeAmount: "1d6-3"}});
+	const original = RollerUtil.randomise;
+	RollerUtil.randomise = jest.fn(() => 3);
+	page._rollHistory = {addRoll: jest.fn()};
+	try {
+		const dialog = await open(rest, "short");
+		page._saveCurrentCharacter.mockResolvedValueOnce(false);
+		await dialog.finish();
+		expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+		expect(savedResult()).toBeUndefined();
+		await dialog.finish();
+		expect(visibleText(savedResult())).toMatch(/Cooling Wand.*1d6-3.*rolled 3.*\+0.*2 → 2\/5/);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledTimes(1);
 	} finally {
 		if (original === undefined) delete RollerUtil.randomise;
 		else RollerUtil.randomise = original;
