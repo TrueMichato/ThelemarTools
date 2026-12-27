@@ -121,9 +121,8 @@ CharacterSheetPage (charactersheet.js, ~6,500 lines)
 │   NOTE: Active refactor — helpers being extracted to ClassUtils.
 │
 ├── CharacterSheetQuickBuild (charactersheet-quickbuild.js, ~3,000 lines)
-│   Multi-level build (1→N). Batch collects all decisions then applies
-│   them at once. Entry from Builder or header button.
-│   Uses: ClassUtils, SpellPicker
+│   Ordered multi-level advancement from Builder or the header.
+│   Uses: ClassUtils, SpellPicker, LevelUp, ProgressionReview, Page commit
 │
 ├── CharacterSheetCombat (charactersheet-combat.js, ~3,900 lines)
 │   Attacks, damage, initiative, death saves, conditions,
@@ -1079,6 +1078,27 @@ ordinary Level Up retains its deferral policy. Both Add Class dialogs use
 (`isMulticlass: true`). Keep the same context across the dialog handoff and
 the prepared candidate across an unchanged retry. The positional
 `_applyMulticlass` adapter is for direct callers, not a second save path.
+
+Quick Build pins the same context on entry (before Builder's delayed
+handoff). `_getBatch` gives the award worker a detached actor and copied
+selections; `_awardQuickBuild` records each acquisition in allocation order
+and compares adjacent states. `acquiresSubclass` identifies the class level
+that owns both the subclass and its named choice; `needsSubclass` only controls
+picker visibility and becomes false after selection. Compare **resolved**
+semantic keys after reload, not just the presence of decision slots.
+`_reviewBatch` compares the final actor with
+the starting sheet. Do not roll HP here: the Hit Points step owns the dice.
+`_applyQuickBuildInner` resolves pending choices on a copy of the preview
+through `pResolveLevelChoices({stopOnCancel: true, ...})`, then retains the
+prepared candidate for a refused write with the same inputs. Keep
+`_isApplying` around prompts and commit; close only after acceptance.
+
+Spawn passes `save: false` to Builder core even for a saved spawn. The
+Page's actor-scoped temporary draft blocks nested autosaves, switch saves
+and unload mirrors. `onBuilt` stamps the spec onto the candidate before
+the single Page commit (level 1 only: the spawner commits it directly).
+An explicitly temporary spawn publishes in memory only. Never replace
+the Page save methods or point the live actor at a preview.
 
 `CharacterSheetProgressionReview.compare({before, after, beforeManifest,
 afterManifest})` accepts two States and optional manifests. It reads detached

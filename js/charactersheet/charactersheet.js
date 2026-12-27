@@ -2105,9 +2105,13 @@ class CharacterSheetPage {
 			&& this._draftCharacter.signature === JSON.stringify(this._state.toJson());
 	}
 
+	_isTemporaryCharacter () {
+		return !!this._draftCharacter?.isTemporary && this._draftCharacter.id === this._currentCharacterId;
+	}
+
 	async _pSaveBeforeLeavingCharacter () {
 		const characterId = this._currentCharacterId;
-		if (!characterId || this._isPristineCharacterDraft()) return true;
+		if (!characterId || this._isTemporaryCharacter() || this._isPristineCharacterDraft()) return true;
 		for (let attempt = 0; attempt < 3; ++attempt) {
 			const signature = JSON.stringify(this._state.toJson());
 			if (!await this._saveCurrentCharacter({isReturnStatus: true})) return false;
@@ -2375,7 +2379,7 @@ class CharacterSheetPage {
 		return false;
 	}
 
-	_createNewCharacter () {
+	_createNewCharacter ({isTemporary = false} = {}) {
 		this._beginCharacterNavigation();
 		this._clearLastHpChange();
 		this._currentCharacterId = CryptUtil.uid();
@@ -2384,6 +2388,7 @@ class CharacterSheetPage {
 		this._state.setClassFeatureCatalog(this._classFeatures || [], this._subclassFeatures || [], this._optionalFeaturesData || []);
 		this._state.setId(this._currentCharacterId);
 		this._draftCharacter = {id: this._currentCharacterId, signature: null};
+		if (isTemporary) this._draftCharacter.isTemporary = true;
 		this._builder?.resetSelections();
 		this._builder?._goToStep(0);
 		this._renderCharacter();
@@ -5074,7 +5079,7 @@ class CharacterSheetPage {
 	}
 
 	_mirrorCurrentCharacterOnUnload () {
-		if (!this._currentCharacterId || this._isCharacterCommitProtected() || this._isPristineCharacterDraft()) return;
+		if (!this._currentCharacterId || this._isTemporaryCharacter() || this._isCharacterCommitProtected() || this._isPristineCharacterDraft()) return;
 		const snapshot = this._state.toJson();
 		if (this.getMissingClassRules(snapshot).length) return;
 		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
@@ -5311,7 +5316,9 @@ class CharacterSheetPage {
 	} = {}) {
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration;
-		if (!characterId
+		// Nested Builder pickers can request autosaves during spawn. Only the
+		// finished candidate, including spawn metadata, may enter the roster.
+		if (!characterId || this._isTemporaryCharacter()
 			|| (expectedCharacterId && characterId !== expectedCharacterId)
 			|| (expectedLoadGeneration != null && (this._characterLoadGeneration || 0) !== expectedLoadGeneration)) {
 			return isReturnStatus ? false : undefined;
@@ -19380,6 +19387,7 @@ class CharacterSheetPage {
 		let isSettled = false;
 		const {eleModalInner: modalInner, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "Create your Steel Defender",
+			...(this._quickBuild?.isActive ? {zIndex: 10002} : {}),
 			isMinHeight0: true,
 			isWidth100: true,
 			focusRestoreTarget,

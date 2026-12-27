@@ -4,7 +4,6 @@ import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-quickbuild.js";
 
 const CharacterSheetQuickBuild = globalThis.CharacterSheetQuickBuild;
-const CharacterSheetClassUtils = globalThis.CharacterSheetClassUtils;
 
 describe("CharacterSheetQuickBuild _applyQuickBuild", () => {
 	test("preserves a selected TGTT Chained Fury subclass for level-up analysis", () => {
@@ -21,73 +20,26 @@ describe("CharacterSheetQuickBuild _applyQuickBuild", () => {
 		});
 	});
 
-	test("does not throw when there are no analyzed levels", async () => {
-		const originalUpdateRacialSpells = CharacterSheetClassUtils.updateRacialSpells;
-		CharacterSheetClassUtils.updateRacialSpells = jest.fn();
-
+	test("an empty plan cannot save stale spell or mastery picks", async () => {
 		const state = {
-			getAbilityMod: jest.fn(() => 2),
 			setWeaponMasteries: jest.fn(),
-			setCombatTraditions: jest.fn(),
-			mergeCombatTraditions: jest.fn(),
-			getCombatTraditions: jest.fn(() => []),
-			getWeaponMasteries: jest.fn(() => []),
 			recordLevelChoice: jest.fn(),
-			updateLevelChoice: jest.fn(() => true),
-			addSpell: jest.fn(),
-			addCantrip: jest.fn(),
 			setSpellMasterySpells: jest.fn(),
 			setSignatureSpells: jest.fn(),
-			ensureXpMatchesLevel: jest.fn(),
-			applyClassFeatureEffects: jest.fn(),
-			calculateSpellSlots: jest.fn(),
-			recalculateAllCompanions: jest.fn(),
-			recalculateHp: jest.fn(),
 		};
-
-		const page = {
-			saveCharacter: jest.fn(async () => {}),
-			renderCharacter: jest.fn(),
-			_updateTabVisibility: jest.fn(),
-		};
-
-		const qb = Object.create(CharacterSheetQuickBuild.prototype);
-		qb._state = state;
-		qb._page = page;
-		qb._levelAnalysis = [];
-		qb._classAllocations = [];
+		const page = {getState: () => state, saveCharacter: jest.fn()};
+		const qb = new CharacterSheetQuickBuild(page);
 		qb._targetLevel = 1;
 		qb._fromLevel = 1;
-		qb._selections = {
-			subclasses: {},
-			asi: {},
-			optionalFeatures: {},
-			featureOptions: {},
-			expertise: {},
-			languages: {},
-			scholarSkill: null,
-			spellbookSpells: [],
-			spellMasterySpells: [{name: "Shield", source: "PHB", level: 1}, {name: "Misty Step", source: "PHB", level: 2}],
-			signatureSpells: [{name: "Fireball", source: "PHB", level: 3}, {name: "Counterspell", source: "PHB", level: 3}],
-			knownSpells: [],
-			knownCantrips: [],
-			hpMethod: "average",
-			hpRolls: {},
-			weaponMasteries: [],
-			_combatTraditions: [],
-		};
-
-		globalThis.JqueryUtil = {
-			doToast: jest.fn(),
-		};
-
-		await expect(qb._applyQuickBuild()).resolves.toBeUndefined();
+		qb._selections.spellMasterySpells = [{name: "Shield", source: "PHB", level: 1}];
+		qb._selections.signatureSpells = [{name: "Fireball", source: "PHB", level: 3}];
+		qb._selections.weaponMasteries = [];
+		await expect(qb._applyQuickBuild()).rejects.toThrow("Target Level");
 		expect(state.recordLevelChoice).not.toHaveBeenCalled();
-		expect(state.setSpellMasterySpells).toHaveBeenCalledWith(qb._selections.spellMasterySpells);
-		expect(state.setSignatureSpells).toHaveBeenCalledWith(qb._selections.signatureSpells);
-		expect(page.saveCharacter).toHaveBeenCalled();
-
-		CharacterSheetClassUtils.updateRacialSpells = originalUpdateRacialSpells;
+		expect(state.setSpellMasterySpells).not.toHaveBeenCalled();
+		expect(state.setSignatureSpells).not.toHaveBeenCalled();
+		expect(state.setWeaponMasteries).not.toHaveBeenCalled();
+		expect(page.saveCharacter).not.toHaveBeenCalled();
 	});
 
 	test("builds spells step after resetting selections for builder quickbuild sorcerers", () => {

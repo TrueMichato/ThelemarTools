@@ -306,7 +306,7 @@ export class CharacterSheetProgressionReview {
 		return details;
 	}
 
-	static async pConfirm ({review, issues = [], action = "Apply", title}) {
+	static async pConfirm ({review, issues = [], action = "Apply", title, zIndex = null}) {
 		if (!issues.length && !review.losses.length) return true;
 		const list = lines => `<ul>${lines.map(text => `<li>${CharacterSheetClassUtils.escapeHtml(text)}</li>`).join("")}</ul>`;
 		const parts = [];
@@ -320,6 +320,7 @@ export class CharacterSheetProgressionReview {
 		}
 		return await InputUiUtil.pGetUserBoolean({
 			title: title || `Confirm ${action}`,
+			...(zIndex != null ? {zIndex} : {}),
 			htmlDescription: parts.join(""),
 			textYes: issues.length ? `${action} Changes and Keep Issues` : `${action} Changes`,
 			textNo: "Keep Reviewing",

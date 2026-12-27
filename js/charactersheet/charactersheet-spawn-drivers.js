@@ -55,7 +55,7 @@ class CharacterSheetSpawnBuilderDriver {
 	 * @returns {Promise<?*>} Quick Build launch data when the spec asks for a level
 	 *   above 1, exactly as the wizard's own Finish button produces it.
 	 */
-	async run () {
+	async run (isCurrent = () => true) {
 		const b = this._builder;
 		if (!b) throw new Error("Character Builder is unavailable");
 
@@ -66,22 +66,25 @@ class CharacterSheetSpawnBuilderDriver {
 		b._selectedSubrace = this._resolved.subrace;
 		b._selectedBackground = this._resolved.background;
 		b._selectedClass = primary.classData;
-		b._selectedSubclass = primary.subclass;
+		// A pinned later subclass belongs to its Quick Build level, not level 1.
+		b._selectedSubclass = CharacterSheetSpawnClassUtil.grantsSubclassAtLevel1(primary.classData) ? primary.subclass : null;
 		// Level 1 always comes from the Builder; anything above is Quick Build's job,
 		// and this field is what hands the build over.
 		b._quickBuildTargetLevel = this._resolved.totalLevel;
 
 		for (const step of CharacterSheetSpawnBuilderDriver._STEPS) {
-			await this._runStep(step);
+			await this._runStep(step, isCurrent);
+			if (!isCurrent()) throw new Error("The character changed during creation. Spawn stopped.");
 		}
 
-		return b._finishCharacterCore();
+		return b._finishCharacterCore({save: false, isCurrent});
 	}
 
 	/**
 	 * @param {{ix: number, id: string}} step
+	 * @param {Function} isCurrent
 	 */
-	async _runStep ({ix, id}) {
+	async _runStep ({ix, id}, isCurrent) {
 		const b = this._builder;
 		b._currentStep = ix;
 
@@ -98,10 +101,11 @@ class CharacterSheetSpawnBuilderDriver {
 		// `_validateCurrentStep` toasts rather than throws, so treat it as advisory:
 		// note the gap and keep building. A half-built character that says *why* it
 		// is half-built beats a spawn that silently aborts.
-		if (typeof b._validateCurrentStep === "function" && !b._validateCurrentStep()) {
+		if (!isCurrent()) throw new Error("The character changed during creation. Spawn stopped.");
+		if (typeof b._validateCurrentStep === "function" && !await b._validateCurrentStep()) {
 			this._report.markUnresolved(`Builder step "${id}" did not validate — some choices are missing`);
 		}
-
+		if (!isCurrent()) throw new Error("The character changed during creation. Spawn stopped.");
 		await b._applyCurrentStep();
 	}
 
@@ -170,14 +174,18 @@ class CharacterSheetSpawnQuickBuildDriver {
 
 	/**
 	 * @param {*} launchData - as returned by the Builder's finish routine
+	 * @param {{save: boolean, onBuilt: Function}} options
 	 */
-	async run (launchData) {
+	async run (launchData, options) {
 		const qb = this._qb;
 		if (!qb) throw new Error("Quick Build is unavailable");
 
-		await qb.showFromBuilder(launchData);
+		await qb.showFromBuilder({...launchData, subclass: this._resolved.classes[0].subclass || launchData.subclass}, options);
 		this._seedMulticlassLegs();
-		await this._runWizard();
+		const draft = qb._draft;
+		await this._runWizard(draft);
+		if (!draft.committed) throw new Error("Quick Build did not finish. Review the choices and retry.");
+		if (!draft.published) throw new Error("The build was saved but the sheet changed. Reload the saved character.");
 	}
 
 	/**
@@ -213,12 +221,13 @@ class CharacterSheetSpawnQuickBuildDriver {
 	 * Feature Choices step), so the loop is driven by the wizard's own state rather
 	 * than a precomputed step list.
 	 */
-	async _runWizard () {
+	async _runWizard (draft) {
 		const qb = this._qb;
+		const isCurrent = () => qb.isActive && qb._draft === draft && draft.context.isCurrent();
 		const maxIterations = 80;
 
 		for (let i = 0; i < maxIterations; ++i) {
-			if (!qb.isActive) return;
+			if (!isCurrent()) return;
 
 			const content = document.getElementById("quickbuild-content");
 			const stepId = qb._steps?.[qb._currentStep]?.id || `step ${qb._currentStep}`;
@@ -228,8 +237,9 @@ class CharacterSheetSpawnQuickBuildDriver {
 				await new CharacterSheetSpawnAutoFill({root: content, picker: this._picker, report: this._report}).run();
 			}
 
+			if (!isCurrent()) return;
 			await qb._nextStep();
-			if (!qb.isActive) return;
+			if (stepId === "review" || !isCurrent()) return;
 
 			if (qb._currentStep === before) {
 				// Either validation refused, or the step list was rebuilt in place.
@@ -242,22 +252,12 @@ class CharacterSheetSpawnQuickBuildDriver {
 					: 0;
 				if (!made) {
 					this._report.markUnresolved(`Quick Build stalled on step "${stepId}" — an unrecognised choice is blocking it`);
-					this._forceClose();
 					return;
 				}
 			}
 		}
 
 		this._report.markUnresolved(`Quick Build did not finish within ${maxIterations} steps`);
-		this._forceClose();
-	}
-
-	_forceClose () {
-		try {
-			this._qb._closeWizard?.(true);
-		} catch (e) {
-			this._report.warn(`Quick Build overlay could not be closed: ${(/** @type {*} */ (e)).message}`);
-		}
 	}
 }
 
@@ -304,16 +304,26 @@ class CharacterSheetSpawner {
 		prompts.install();
 		try {
 			if (!await this._page._pSaveBeforeLeavingCharacter()) throw new Error("The previous character could not be saved; spawning was stopped");
-			this._page._createNewCharacter();
+			this._page._createNewCharacter({isTemporary: true});
+			const characterId = this._page._currentCharacterId;
+			const loadGeneration = this._page._characterLoadGeneration;
+			const isCurrent = () => this._page._isCharacterTransactionCurrent({characterId, loadGeneration});
 			if (this._page._selCharacter) this._page._selCharacter.value = "";
 
-			const launchData = await new CharacterSheetSpawnBuilderDriver({page: this._page, spec, resolved, picker, report}).run();
+			const launchData = await new CharacterSheetSpawnBuilderDriver({page: this._page, spec, resolved, picker, report}).run(isCurrent);
+			if (!isCurrent()) throw new Error("The character changed during creation. Spawn stopped.");
+			const onBuilt = state => this._stampMeta(state, spec, report, resolved);
 			if (launchData) {
-				await new CharacterSheetSpawnQuickBuildDriver({page: this._page, spec, resolved, picker, report}).run(launchData);
-			}
-
-			this._stampMeta(spec, report, resolved);
-			if (save) await this._persist();
+				await new CharacterSheetSpawnQuickBuildDriver({page: this._page, spec, resolved, picker, report}).run(launchData, {save, onBuilt});
+			} else if (save) {
+				const context = this._page.getCharacterCommitContext();
+				const candidate = this._page.createCharacterCandidate(context);
+				onBuilt(candidate);
+				const result = await this._page.pCommitCharacterCandidate({context, candidate, isCurrent});
+				if (!result.published || !result.after.isCurrent()) throw new Error(result.warning || "The spawned character could not be activated.");
+				if (result.warning) report.warn(result.warning);
+			} else onBuilt(this._page._state);
+			if (!isCurrent()) throw new Error("The selected character changed during spawn.");
 		} finally {
 			prompts.uninstall();
 			picker.reportUnusedOverrides();
@@ -444,13 +454,12 @@ class CharacterSheetSpawner {
 	 * indistinguishable from a hand-built one, and "respawn with today's code"
 	 * becomes impossible.
 	 *
+	 * @param {*} state
 	 * @param {*} spec
 	 * @param {*} report
 	 * @param {*} resolved
 	 */
-	_stampMeta (spec, report, resolved) {
-		const state = this._page._state;
-		if (!state?.setSpawnMeta) return;
+	_stampMeta (state, spec, report, resolved) {
 		state.setSpawnMeta({
 			spec: CharacterSheetSpawnSpec.toJson(spec),
 			shortSpec: CharacterSheetSpawnSpec.toShortString(spec),
@@ -460,13 +469,6 @@ class CharacterSheetSpawner {
 			totalLevel: resolved.totalLevel,
 			isClean: report.isClean,
 		});
-	}
-
-	async _persist () {
-		const page = this._page;
-		await page.saveCharacter();
-		if (page._pLoadCharacters) await page._pLoadCharacters();
-		if (page._selCharacter) page._selCharacter.value = page._currentCharacterId;
 	}
 }
 

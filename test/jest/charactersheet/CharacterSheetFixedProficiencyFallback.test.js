@@ -843,8 +843,8 @@ describe.each(SURFACES)("%s fixed proficiency fallback integration", (_surfaceNa
 			status: "pending",
 			selection: null,
 		});
-		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 0 : 1);
-		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 1 : 0);
+		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Builder" ? 1 : 0);
+		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Builder" ? 0 : 1);
 	});
 
 	test("awaits the shared picker and persists the resolved exact-owner grant and decision", async () => {
@@ -859,8 +859,8 @@ describe.each(SURFACES)("%s fixed proficiency fallback integration", (_surfaceNa
 		await operation;
 
 		expectResolvedFallbackDecision(harness.state);
-		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 0 : 2);
-		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Level Up" ? 1 : 0);
+		expect(harness.page.saveCharacter).toHaveBeenCalledTimes(_surfaceName === "Builder" ? 2 : 0);
+		expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(_surfaceName === "Builder" ? 0 : 1);
 	});
 });
 

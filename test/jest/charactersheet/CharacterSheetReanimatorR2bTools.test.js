@@ -325,8 +325,16 @@ function expectResolvedFallback (state, tool = "Smith's Tools", {characterLevel 
 
 function makeProgressionPage (state, pickerPromise = Promise.resolve(null)) {
 	const page = Object.create(CharacterSheetPage.prototype);
+	state.setId("reanimator");
 	Object.assign(page, {
 		_state: state,
+		_currentCharacterId: state.getId(),
+		_savedCharacters: [],
+		pCommitCharacterCandidate: jest.fn(async ({candidate, isCurrent}) => {
+			expect(isCurrent()).toBe(true);
+			state.publishCharacterCandidate(candidate);
+			return {committed: true, published: true, after: page.getCharacterCommitContext()};
+		}),
 		_classes: [EFA_ARTIFICER],
 		_classFeatures: ARTIFICER_DATA.classFeature,
 		_subclassFeatures: ARTIFICER_DATA.subclassFeature,
@@ -388,14 +396,6 @@ function makeLevelUpSurface (pickerPromise, {fighterLevels = 0} = {}) {
 		ingest: false,
 	});
 	const page = makeProgressionPage(state, pickerPromise);
-	state.setId("reanimator");
-	page._currentCharacterId = state.getId();
-	page._savedCharacters = [];
-	page.pCommitCharacterCandidate = jest.fn(async ({candidate, isCurrent}) => {
-		expect(isCurrent()).toBe(true);
-		state.publishCharacterCandidate(candidate);
-		return {committed: true, published: true, after: page.getCharacterCommitContext()};
-	});
 	const levelUp = Object.create(CharacterSheetLevelUp.prototype);
 	Object.assign(levelUp, {
 		_state: state,
@@ -812,7 +812,7 @@ describe.each(SURFACES)("%s RHW Reanimator R2b picker integration", (_surfaceNam
 		});
 		expect(choice.options).not.toContain("Alchemist's Supplies");
 		expect(choice.options).not.toContain("Brewer's Supplies");
-		if (_surfaceName === "Level Up") {
+		if (_surfaceName !== "Builder") {
 			expect(harness.state.getTotalLevel()).toBe(2);
 			expectPendingFallback(harness.page._pPickFeatureChoice.mock.calls[0][1]);
 		} else expectPendingFallback(harness.state);
@@ -835,7 +835,7 @@ describe.each(SURFACES)("%s RHW Reanimator R2b picker integration", (_surfaceNam
 		await operation;
 
 		expectResolvedFallback(harness.state);
-		if (_surfaceName === "Level Up") {
+		if (_surfaceName !== "Builder") {
 			expect(harness.page.saveCharacter).not.toHaveBeenCalled();
 			expect(harness.page.pCommitCharacterCandidate).toHaveBeenCalledTimes(1);
 		} else expect(harness.page.saveCharacter).toHaveBeenCalled();

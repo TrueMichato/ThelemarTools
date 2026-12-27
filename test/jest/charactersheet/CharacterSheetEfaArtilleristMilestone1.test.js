@@ -393,7 +393,8 @@ describe("EFA Artillerist Tools of the Trade", () => {
 		const quickBuild = fs.readFileSync("js/charactersheet/charactersheet-quickbuild.js", "utf8");
 		const sheet = fs.readFileSync("js/charactersheet/charactersheet.js", "utf8");
 
-		for (const source of [builder, levelUp, quickBuild]) expect(source).toMatch(/processPendingFeatureChoices/);
+		for (const source of [builder, levelUp]) expect(source).toMatch(/processPendingFeatureChoices/);
+		expect(quickBuild).toMatch(/CharacterSheetLevelUp\.pResolveLevelChoices\s*\(/);
 		expect(sheet).toMatch(/const value = optionValue\(opt\);[\s\S]*finalize\(value\)/);
 	});
 
