@@ -51,19 +51,21 @@ Party, Journey, the DM Screen and Encounter Workspace can load the same scripts.
 
 For incompatible changes, bump `STANDALONE_ASSET_QUERY` in `node/standalone-assets.js`, update `_assetModules` for newly coupled dependencies and regenerate the HTML. `PARTY_RESTORE_MODULES` includes the lazy store import used when a restore removes the destination party. `ENCOUNTER_SHARED_MODULES` keeps DM Screen and Encounter on the same state and creature editor code. Keep the hand-authored `charactersheet.html` in sync, including Inventory and **both** the direct script and the import-map entry for Upgrades. Deploy HTML and assets together. This takes effect **when the new HTML loads** in a browser with import-map support. Wait for saves and close old editing tabs before switching versions. An older writer does not preserve import provenance; reverting the HTML alone is not a safe rollback. Never clear browser storage to refresh scripts.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-3`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+The Sheet's resource and rest controls, history and spell-material readers must use the same revision as State. Party's lazy character import also uses the spell-material reader. The file-only Item Pack Workspace uses its own map and the same revision, without pulling in site navigation, Party or installed homebrew. Keep its on-demand converter in the map, not the initial script list.
+
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-5`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 9f180a23022dfcea5868c01884d2cc13aa777a01 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 49ec65ab320f7eaebc2fec8fed8e99d69933d3f9 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
 
 The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers Home, the Sheet, a selectively cached Encounter model, the coupled party refresh modules and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. Encounter priming uses the **old** page's import map so a cached versioned dependency is actually exercised. The two trees can also be extracted release archives.
 
-For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only a matching JS or CSS revision may use those bytes. The check exercises versioned URLs from all six pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
+For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only a matching JS or CSS revision may use those bytes. The check exercises versioned URLs from all seven pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
 
 ## Shell (`partytracker-shell.js`)
 

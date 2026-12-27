@@ -9386,6 +9386,12 @@ class CharacterSheetState {
 
 		// (b) Remove duplicate generic resource rows owned by the synthetic system.
 		if (this._data.resources?.length) {
+			const wind = this.getFeature("Second Wind");
+			// A marked, exact mirror is not an independent tracker. Keep its ID:
+			// linked custom abilities and favorites refer to this row across loads.
+			const windMirror = wind?.id && wind.uses && this._data.resources.find(r =>
+				r.id && r.name === wind.name && r.mirrorsFeatureUses === true && r.featureId === wind.id,
+			);
 			this._data.resources = this._data.resources.filter(r => {
 				// (CS-BUG-112) Canonicalise so the classic-PHB `(N uses)` upgrade rows
 				// ("Indomitable (two uses)") resolve onto the base pool they duplicate.
@@ -9397,7 +9403,7 @@ class CharacterSheetState {
 				// (not just the derived has*() gate) is sufficient — this also keeps Arcane
 				// Shot removal decoupled from subclass-detection repair (S1), whose fix only
 				// affects whether the SYNTHETIC row renders, not whether the duplicate is stale.
-				if (n === "second wind") return !this.hasFeature?.("Second Wind");
+				if (n === "second wind") return !wind || r === windMirror;
 				if (n === "arcane shot") return !(this.hasArcaneShot?.() || this.hasFeature?.("Arcane Shot"));
 				if (n === "indomitable") return !(this.hasIndomitable?.() || this.hasFeature?.("Indomitable"));
 				return true;
@@ -55189,6 +55195,95 @@ class CharacterSheetState {
 		return restored;
 	}
 
+	/**
+	 * Inspect stored pools without running getResources()'s grant repairs. A snapshot
+	 * describes the recorded balances, not eligibility to spend or recover them.
+	 */
+	getResourcePoolSnapshot () {
+		return CharacterSheetState.projectResourcePools(this._data);
+	}
+
+	/**
+	 * One detached row per stored resource, including unresolved rows. A feature
+	 * can own a pool without tracking uses; conversely setResourceCurrent mirrors
+	 * a linked uses counter even when mirrorsFeatureUses was never stamped.
+	 */
+	static projectResourcePools ({resources, features = [], spellcasting}) {
+		const spells = spellcasting?.innateSpells ?? [];
+		if (![resources, features, spells].every(Array.isArray)) throw new TypeError("Expected stored resource, feature and innate spell arrays.");
+		const text = value => typeof value === "string" && value.trim() ? value : null;
+		const number = value => Number.isFinite(value) ? value : null;
+		// Missing keys are undefined; a repeated ID maps to null, never the first match.
+		const index = (rows, key) => {
+			const byId = new Map();
+			for (const row of rows) {
+				const id = text(row?.[key]);
+				if (id) byId.set(id, byId.has(id) ? null : row);
+			}
+			return byId;
+		};
+		const poolsById = index(resources, "id");
+		const poolsByFeature = index(resources, "featureId");
+		const poolsBySpell = index(resources, "linkedInnateSpellId");
+		const featuresById = index(features, "id");
+		const spellsById = index(spells, "id");
+		const spellsByPool = index(spells, "linkedResourceId");
+
+		return resources.map(resource => {
+			const id = text(resource?.id);
+			const featureId = text(resource?.featureId);
+			const linkedInnateSpellId = text(resource?.linkedInnateSpellId);
+			const pool = {
+				id,
+				name: text(resource?.name),
+				featureId,
+				linkedInnateSpellId,
+				current: number(resource?.current),
+				max: number(resource?.max),
+				recharge: text(resource?.recharge),
+				shortRestRecovery: number(resource?.shortRestRecovery),
+			};
+			const issues = [];
+			if (!id) issues.push({code: "missing-resource-id"});
+			else if (poolsById.get(id) === null) issues.push({code: "duplicate-resource-id"});
+			if (!Number.isSafeInteger(pool.current) || !Number.isSafeInteger(pool.max) || pool.current < 0 || pool.current > pool.max) {
+				issues.push({code: "invalid-balance"});
+			}
+			if (!pool.recharge || (resource?.shortRestRecovery != null && (!Number.isSafeInteger(pool.shortRestRecovery) || pool.shortRestRecovery < 0))) {
+				issues.push({code: "invalid-recharge"});
+			}
+			if (resource?.featId != null) issues.push({code: "feat-link-unchecked"});
+
+			const compareUses = (link, uses, recharge) => {
+				for (const field of ["current", "max", "recharge", "shortRestRecovery"]) {
+					const value = field === "recharge" ? recharge : uses[field];
+					if ((value ?? null) === pool[field]) continue;
+					issues.push({code: `${link}-mismatch`, field, actual: number(value) ?? text(value)});
+				}
+			};
+			const feature = featuresById.get(featureId);
+			if (resource?.featureId != null) {
+				if (!featureId || feature === undefined) issues.push({code: "missing-feature"});
+				else if (!feature || (feature.uses != null && poolsByFeature.get(featureId) === null)) issues.push({code: "ambiguous-feature"});
+				else if (feature.uses != null) compareUses("feature", feature.uses, feature.uses.recharge);
+				else if (resource.mirrorsFeatureUses) issues.push({code: "missing-feature-uses"});
+			}
+
+			const spell = spellsById.get(linkedInnateSpellId);
+			const reverse = spellsByPool.get(id);
+			if (resource?.linkedInnateSpellId != null || reverse !== undefined) {
+				if (!linkedInnateSpellId || spell === undefined) issues.push({code: "missing-innate-link"});
+				else if (!spell || reverse === null || poolsBySpell.get(linkedInnateSpellId) === null) issues.push({code: "ambiguous-innate-link"});
+				else if (reverse !== spell) issues.push({code: "innate-link-mismatch"});
+				else if (!spell.uses) issues.push({code: "missing-innate-uses"});
+				else compareUses("innate", spell.uses, spell.recharge);
+			}
+			const mirrored = feature?.uses || spell?.uses;
+			const kind = issues.length ? "unresolved" : mirrored ? "mirrored" : "independent";
+			return {...pool, kind, issues};
+		});
+	}
+
 	getResources () {
 		this._reconcileEfaAlchemistInnateSpellGrants();
 		this._ensureFeatRegistryResources();
@@ -59562,6 +59657,13 @@ class CharacterSheetState {
 		return true;
 	}
 
+	// addFeat creates one pool for the feat's own uses. Other grants (including
+	// triggered dice) can have the same featId but are independent balances.
+	static isFeatUsePool (resource, feat) {
+		return !!feat?.id && !!feat.uses && resource?.featId === feat.id && resource.name === feat.name
+			&& !resource.triggeredDiePool && !resource.registryManaged;
+	}
+
 	setResourceCurrent (resourceId, current) {
 		if (String(resourceId).startsWith("gem:")) {
 			const [, gemInstanceId, resourceKey] = String(resourceId).split(":");
@@ -59602,6 +59704,10 @@ class CharacterSheetState {
 				if (feature?.uses) {
 					feature.uses.current = resource.current;
 				}
+			}
+			if (resource.featId) {
+				const feat = this._data.feats.find(f => CharacterSheetState.isFeatUsePool(resource, f));
+				if (feat) feat.uses.current = resource.current;
 			}
 			// (Bug 4) Divine-favor limited casts are mirrored by a linked innate spell —
 			// keep its uses in lockstep so the Spells tab, Resources tab and Combat panel
@@ -69675,7 +69781,7 @@ class CharacterSheetState {
 			} else {
 				const resource = this._data.resources.find(r => r.id === resourceId);
 				if (!resource || resource.current < cost) return null; // Can't afford
-				resource.current = Math.max(0, resource.current - cost);
+				this.setResourceCurrent(resource.id, resource.current - cost);
 			}
 		}
 
@@ -69767,7 +69873,7 @@ class CharacterSheetState {
 			// Find and deduct from the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current < cost) return false;
-			resource.current = Math.max(0, resource.current - cost);
+			this.setResourceCurrent(resource.id, resource.current - cost);
 			return true;
 		}
 
@@ -69881,7 +69987,7 @@ class CharacterSheetState {
 			// Find and restore to the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current >= resource.max) return false;
-			resource.current = Math.min(resource.max, resource.current + 1);
+			this.setResourceCurrent(resource.id, resource.current + 1);
 			return true;
 		}
 

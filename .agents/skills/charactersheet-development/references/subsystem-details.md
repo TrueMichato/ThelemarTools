@@ -5028,6 +5028,10 @@ controls in `CharacterSheetCharacterLifecycle`.
 
 ### Fighter Second Wind recovery
 
+`Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's
+first read. Load strips stale synthetic duplicates but keeps one marked
+Second Wind mirror with the exact `featureId`; do not regenerate its row ID.
+
 `ensureFighterFeatureUses()` derives edition from the Fighter class source,
 not the feature's printing. XPHB/TGTT Second Wind has `recharge: "long"` and
 `shortRestRecovery: 1` on both feature uses and its mirrored resource; PHB
@@ -5302,6 +5306,12 @@ Applied via `combatTradition` effect type during feature calculations. Cleared a
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests: all 17 traditions parsed, stance integration, subclass grants, degree progression, DC calculation, stamina pool
 
 ## Custom Abilities
+
+For a linked limited use (`resourceSource`) or toggle activation (`resourceCost`), check
+the whole cost against the exact pool ID, then use `setResourceCurrent` to synchronize
+feature, feat and innate spell uses. `CharacterSheetState.isFeatUsePool(resource, feat)`
+identifies the matching feat's own uses, not a separately granted pool or die.
+Manual restoration is one point. Stamina uses its own setter.
 
 ### Data Structure
 ```javascript
