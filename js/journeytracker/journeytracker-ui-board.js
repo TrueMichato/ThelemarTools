@@ -345,16 +345,26 @@ function renderBoardHead (i, compact) {
 			!compact && !e.seg(i).risk ? h("button", {class: "btn btn--sm btn--ghost", "data-fk": "clear-board", disabled: !anySlots, onclick: () => { e.clearAssignments(i); ui.sel = null; toast(`Cleared the ${segName(i)} board`, {undo: true}); }}, "Clear board") : null) : null);
 }
 
+// A later adjustment or reset can change running Risk. Check the saved roll against its own modifier.
+function hasIntactCheckpoint ({risk, riskReview, history}) {
+	return !riskReview && history.entries.some(row => row.kind === "history")
+		&& Number.isInteger(risk?.d12) && risk.d12 >= 1 && risk.d12 <= 12
+		&& Number.isSafeInteger(risk.rm) && risk.d12 + risk.rm === risk.total && Object.hasOwn(RANGE, risk.range);
+}
+
 function renderBanner (i) {
-	const {history} = e.seg(i);
+	const seg = e.seg(i);
+	const {history} = seg;
 	if (!history) return null;
+	const checkpoint = history.uncertain && hasIntactCheckpoint(seg);
+	const warning = history.uncertain && !checkpoint;
 	if (editable(i)) {
-		return h("div", {class: "banner banner--warn", role: "status"},
-			h("p", {}, h("strong", {}, "You can continue with the saved Risk roll. "), history.uncertain, " Clearing the roll discards it and uses today's conditions instead."));
+		return warning ? h("div", {class: "banner banner--warn", role: "status"}, h("p", {}, history.uncertain, " Check the saved result before continuing.")) : null;
 	}
 	const a = e.activeIndex();
-	return h("div", {class: `banner${history.uncertain ? " banner--warn" : ""}`, role: "status"},
-		h("p", {}, h("strong", {}, `${segName(i)} is finished. `), history.uncertain || `${condText(e.cond(i), history)} · Base DC ${history.baseDc}. Reopen to preview a correction.`),
+	const detail = checkpoint ? "The saved roll stands. Reopen to review Risk." : history.uncertain || `${condText(e.cond(i), history)} · Base DC ${history.baseDc}. Reopen to preview a correction.`;
+	return h("div", {class: `banner${warning ? " banner--warn" : ""}`, role: "status"},
+		h("p", {}, h("strong", {}, `${segName(i)} is finished. `), detail),
 		h("div", {class: "banner__actions"},
 			h("button", {class: "btn", "data-fk": "reopen", "aria-haspopup": "dialog", onclick: ev => openCorrection(i, ev.currentTarget.dataset.fk)}, "↺ Reopen to edit"),
 			h("button", {class: "btn btn--ghost", "data-fk": "back-active", onclick: () => showStep(a)}, `Back to ${segName(a)}`)));

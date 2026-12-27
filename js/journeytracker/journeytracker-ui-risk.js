@@ -157,8 +157,11 @@ function renderLedger () {
 				}
 				return h("div", {class: "ledger__group"},
 					h("h3", {class: "ledger__where"}, h("span", {}, g.where), h("span", {class: "num muted"}, `${signed(sub)} → ${fmt(run)}`)),
-					h("ul", {class: "ledger__list"}, g.items.map(x => h("li", {class: "ledger__item"},
-						h("span", {class: "ledger__label"}, x.label.replace(/\bRM\b/g, "Risk"), x.kind === "reset" ? h("span", {class: "tag"}, "reset") : null),
+					h("ul", {class: "ledger__list"}, g.items.map((x, ri) => h("li", {class: "ledger__item"},
+						x.kind === "history" ? h("details", {class: "ledger__label"},
+							h("summary", {"data-fk": `ledger-history-${gi}-${ri}`, "aria-label": `Saved Risk details for ${g.where}`}, "Saved Risk details"),
+							h("p", {}, x.label))
+							: h("span", {class: "ledger__label"}, x.label.replace(/\bRM\b/g, "Risk"), x.kind === "reset" ? h("span", {class: "tag"}, "reset") : null),
 						h("span", {class: `delta ${dcls(x.value)} num`}, signed(x.value)),
 						manualAction(x)))));
 			}) : h("p", {class: "muted ledger__empty"}, "Nothing has changed Risk yet today."),

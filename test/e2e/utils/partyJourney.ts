@@ -100,8 +100,9 @@ export const expectIncompleteMorning = async (page: Page) => {
 	await expect(page.locator("#board-h")).toContainText("Midday");
 	await expect(risk(page)).toHaveAttribute("data-risk", "-2");
 	await expect(fk(page, "rail-0")).toContainText("Moderate 9");
-	await fk(page, "ledger-toggle").click();
-	await expect(page.locator("#ledger-body")).toContainText("Incomplete history");
+	const ledger = page.locator("#ledger-body");
+	await ledger.getByText("Saved Risk details").click();
+	await expect(ledger.getByText(/Incomplete history/)).toBeVisible();
 };
 
 type Dump = Record<string, unknown> & {

@@ -87,20 +87,45 @@ test("old Risk checkpoints show the linked heroes and saved nicknames before and
 		[`${JT}.displayNames`]: {"roster:mira": "Finch"},
 	});
 	await openJourney(page);
-	const expectNames = async () => {
+	const expectCheckpoint = async () => {
 		await expect(fk(page, "tok-rowan-0")).toContainText("Rowan");
 		await expect(fk(page, "tok-mira-0")).toHaveAccessibleName(/^Finch, on Entertain/);
 		await expect(page.getByText(/Party stealth · DC and party size unknown/)).toContainText("Rowan: 18 · Finch: 11");
+		await expect(page.locator(".banner--warn")).toHaveCount(0);
+		await expect(page.locator(".rres__f")).toHaveText("d12 7 + Risk 3 · typed");
 	};
-	await expectNames();
-	await expect(page.getByRole("status").filter({hasText: "Incomplete history"})).toContainText("You can continue with the saved Risk roll.");
-	await fk(page, "ledger-toggle").click();
-	await expect(page.locator("#ledger-body")).toContainText("Finch · Entertain (always)");
+	await expectCheckpoint();
+	await expect(fk(page, "enc-resolve")).toBeVisible();
+	const ledger = page.locator("#ledger-body");
+	await expect(ledger).toBeVisible();
+	await expect(ledger).toContainText("Finch · Entertain (always)");
+	const note = ledger.getByText(/Incomplete history/);
+	await expect(note).toBeHidden();
+	await ledger.getByLabel("Saved Risk details for Morning").press("Enter");
+	await expect(note).toBeVisible();
+	await expect(note).toContainText("Risk reconciled to the saved roll");
 	await fk(page, "next-alt").click();
 	await expect.poll(() => readJourney(page)).toMatchObject({phase: "camp", segments: [{risk, encounterResolved: false}]});
 	await page.reload();
 	await fk(page, "rail-0").click();
-	await expectNames();
+	await expectCheckpoint();
+	await fk(page, "reopen").click();
+	await expect(page.getByRole("dialog", {name: /Reopen · Morning/})).toContainText("Incomplete history");
+	await expect(fk(page, "correct-total-rowan-0")).toHaveCount(0);
+});
+
+test("a legacy Risk roll missing its die still calls for review", async ({page: pt, context}) => {
+	const page = await context.newPage();
+	await openLegacyPair(pt, {
+		[JT]: {
+			v: 1, day: 2, phase: "journey", cursor: 0, pace: "normal", weather: "clear", party: {source: "roster", ids: ["rowan", "mira"]},
+			area: {baseDc: 10, segmentNames: ["Morning"], riskRanges: {mild: {min: 1}, moderate: {min: 5}, intense: {min: 11}}},
+			segments: [{name: "Morning", status: "active", cond: {pace: "normal", weather: "clear"}, risk: {total: 8, range: "moderate"}}],
+		},
+	});
+	await openJourney(page);
+	await expect(page.locator(".banner--warn")).toContainText("Incomplete history");
+	await expect(page.locator(".rres__f")).toContainText("roll details unknown");
 });
 
 test("a live replacement during Stealth must roll before the group is final and stays in Reopen", async ({page: pt, context}) => {
