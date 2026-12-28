@@ -1114,6 +1114,12 @@ owns validation, draft/actor guards and commit. Never pass blocking errors as
 acknowledgeable issues. Respec's `getDecisionChanges()` supplies the staged
 count; `getChangeReview()` compares the candidate prepared for commit.
 
+For uninitialized legacy skill ownership, the first manifest can use earlier
+resolved class skills when filtering Expertise. `adoptLegacyProgressionEvidence`
+checks the original `feat:<id>` claims **before** `initializeProgressionOwnership`
+rebuilds the index. Only a unique, source-qualified level and feat with both
+matching rank transitions can acquire a missing parent key in the draft.
+
 Subclass-change preview and mutation use the same exact old-subclass identity:
 legacy history may have only `name|source`, while stored features identify their
 owner by `subclassShortName|subclassSource`. Respec can fill the missing alias

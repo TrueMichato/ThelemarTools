@@ -215,6 +215,13 @@ can disagree, and `feat-link-unchecked` requires a separate feat check.
 The snapshot reports stored values, not grant validity or a recovery decision.
 Recheck the actor and live balance before using the existing writer.
 
+**Healing Hands and Celestial Revelation** each have one use per long rest.
+Proficiency changes the effect, not the number of activations. On load and
+recalculation, the sheet checks the trait and its `featureId`-linked pool.
+A full legacy pool becomes 1/1; if either counter records a spent use, it
+becomes 0/1 until a long rest. An unrelated counter with the same name is
+not evidence of use and is not changed.
+
 ### Rest recovery calculation
 
 `state.getRestRecovery("short" | "long")` reads the current actor without

@@ -512,6 +512,23 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-188 — Legacy Skill Expert had no editable level owner — FIXED
+
+Older saves can record a feat pick where today's class offers ASI or feat.
+Respec now checks the unique acquisition, both skill transitions and the
+original feat-ID claims before linking that feat to the rebuilt decision in
+the draft. Earlier class skills count for the initial Expertise options.
+`CharacterSheetRespecLevelFeatSkills.test.js` covers the edit, preservation of
+the underlying proficiency, reload, Undo and conflicting evidence.
+
+### CS-BUG-187 — Single-use species traits scaled with proficiency — FIXED
+
+Leveling a character with older Healing Hands uses could save 2/1. Celestial
+Revelation could also grow to 3/3 at level 5. Both traits now use the
+one-per-long-rest rule at acquisition, load and recalculation. The linked
+pool follows the feature without refreshing a spent use. See
+`CharacterSheetHealingHands.test.js`.
+
 ### CS-BUG-186 — Quick Build lost the level that granted a subclass — FIXED
 
 On `5e0b63338`, take the same XPHB Fighter from 1 to 3 with Champion and average

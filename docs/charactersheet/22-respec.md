@@ -713,6 +713,15 @@ specific ownership-repair item and blocks Apply rather than assigning that
 grant to the feat by guesswork. This does not yet generalize the dependency
 rules for other multi-family feat shapes.
 
+For an older save without a decision key on the feat, the first Respec
+draft can recover the link when a single level and a single feat match by
+name and source. Both choices must also have matching feat-ID ownership,
+recorded rank changes (0 to 1 and 1 to 2), and the corresponding current
+ranks. A resolved earlier class skill can establish the proficiency needed
+for Expertise before the ownership index has been built. Moving Expertise
+keeps that original proficiency. Cancel discards the recovered link; Apply
+saves it with the edit. Missing or conflicting evidence still blocks the edit.
+
 Changing a parent choice is a staged graph transaction: the candidate snapshot
 is captured, descendants are reversed/removed deepest-first, the parent
 mechanics are applied, the manifest is rediscovered, and only exact child

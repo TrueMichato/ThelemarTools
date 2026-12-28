@@ -12854,8 +12854,54 @@ class CharacterSheetState {
 		return receiptValues;
 	}
 
+	_adoptLegacyLevelFeatSkills (parent, decisions) {
+		if (this._data.progressionOwnership?.initialized || parent.scope !== "level"
+			|| parent.status !== "resolved" || parent.receipt || !parent.semanticKey) return;
+		const [ref] = CharacterSheetProgression._getFeatDecisionSelections(parent);
+		if (!ref?.name || !ref.source) return;
+		const uid = CharacterSheetProgression.getEntityUid(ref);
+		const children = decisions.filter(row => row.parentSemanticKey === parent.semanticKey && row.meta?.levelFeatChoice);
+		if (children.length !== 2 || children.some(row => row.status !== "resolved" || row.provenance?.ownerUid !== uid)) return;
+
+		// Old ASI-or-feat picks can have a different decision key. Require a single
+		// placement in both the saved history and the rebuilt graph, not just a name.
+		const matches = this._data.feats.filter(feat => CharacterSheetProgression.getEntityUid(feat) === uid);
+		const [feat] = matches;
+		if (matches.length !== 1 || !feat.id || feat.sourceDecisionKey || feat.isOriginFeat || feat._divineFavor
+			|| feat.classFeatProgression || feat.linkedToOptFeature || feat.repeatable
+			|| this._data.feats.some(other => other !== feat && (other.id === feat.id || other.sourceDecisionKey === parent.semanticKey))) return;
+		const history = this._data.levelHistory.filter(row => CharacterSheetProgression.getEntityUid(row.choices?.feat) === uid);
+		const [entry] = history;
+		if (history.length !== 1 || entry.level !== parent.characterLevel || (entry.classLevel != null && entry.classLevel !== parent.classLevel)
+			|| entry.class?.name !== parent.className || entry.class?.source !== parent.classSource) return;
+		const recorded = (entry.decisions || []).filter(row => ["feat", "asiOrFeat"].includes(row.type));
+		if (recorded.length > 1 || recorded.some(row => row.receipt || row.status !== "resolved"
+			|| CharacterSheetProgression.getEntityUid(CharacterSheetProgression._getFeatDecisionSelections(row)[0]) !== uid)) return;
+		const classLevels = this._data.levelHistory.filter(row => row.level <= entry.level
+			&& row.class?.name === parent.className && row.class?.source === parent.classSource);
+		if (classLevels.length !== parent.classLevel || new Set(classLevels.map(row => row.level)).size !== classLevels.length) return;
+		const claims = decisions.filter(row => CharacterSheetProgression._getFeatDecisionSelections(row)
+			.some(choice => CharacterSheetProgression.getEntityUid(choice) === uid));
+		if (claims.length !== 1 || claims[0] !== parent) return;
+
+		for (const [type, rank] of [["skills", 1], ["expertise", 2]]) {
+			const child = children.find(row => row.meta.featChoiceKey === type);
+			const selected = feat.choices?.[type];
+			if (!child || child.meta.featId !== feat.id || child.count !== 1 || !Array.isArray(selected) || selected.length !== 1) return;
+			const key = this.normalizeSkillProficiencyKey(selected[0]);
+			const effect = feat.appliedEffects?.skillProficiencies?.[key];
+			const ownership = this._data.progressionOwnership?.values?.[type]?.[key];
+			const sources = ownership?.sources;
+			if (!key || !Array.isArray(child.selection) || child.selection.length !== 1 || this.normalizeSkillProficiencyKey(child.selection[0]) !== key
+				|| effect?.before !== rank - 1 || effect.after !== rank || this.getSkillProficiency(key) !== rank
+				|| ownership?.preserved || !Array.isArray(sources) || sources.length !== 1 || sources[0] !== `feat:${feat.id}`) return;
+		}
+		feat.sourceDecisionKey = parent.semanticKey;
+	}
+
 	adoptLegacyProgressionEvidence (manifest) {
 		for (const decision of manifest?.decisions || []) {
+			if (decision.type === "feat" || decision.type === "asiOrFeat") this._adoptLegacyLevelFeatSkills(decision, manifest.decisions);
 			if (
 				decision.meta?.legacyCumulative
 				&& ["knownSpells", "cantrips"].includes(decision.type)
@@ -59199,6 +59245,7 @@ class CharacterSheetState {
 				? this._data.resources.find(existingResource => existingResource.grantId === resource.grantId)
 				: this._data.resources.find(existingResource =>
 					existingResource.name === resource.name
+						&& (!resource.featureId || !existingResource.featureId || existingResource.featureId === resource.featureId)
 						&& (sourceDecisionKey
 							? existingResource.sourceDecisionKey === sourceDecisionKey
 							: !existingResource.sourceDecisionKey),
@@ -60040,11 +60087,8 @@ class CharacterSheetState {
 	 * Called when ability scores change or on level up
 	 */
 	recalculateResourceMaximums () {
-		const features = this.getFeatures();
-		const feats = this.getFeats();
-
-		// Recalculate for each feature with uses
-		[...features, ...feats].forEach(item => {
+		[...this._data.features, ...this._data.feats].forEach(item => {
+			if (CharacterSheetState._isSingleUseTrait(item)) return this._reconcileSingleUseTrait(item);
 			if (!item.description) return;
 
 			const getAbilityMod = (ability) => this.getAbilityMod(ability);
@@ -60058,27 +60102,25 @@ class CharacterSheetState {
 
 			if (newUses) {
 				// Update feature/feat uses
-				const dataItem = this._data.features.find(f => f.id === item.id)
-					|| this._data.feats.find(f => f.id === item.id);
-
-				if (dataItem?.uses) {
-					if (dataItem.uses.max !== newUses.max) {
-						const diff = newUses.max - dataItem.uses.max;
-						dataItem.uses.max = newUses.max;
+				if (item.uses) {
+					if (item.uses.max !== newUses.max) {
+						const diff = newUses.max - item.uses.max;
+						item.uses.max = newUses.max;
 						// Increase current if max increased (don't decrease)
 						if (diff > 0) {
-							dataItem.uses.current = Math.min(dataItem.uses.current + diff, newUses.max);
+							item.uses.current = Math.min(item.uses.current + diff, newUses.max);
 						}
 					}
 					if (curatedUses) {
-						dataItem.uses.recharge = newUses.recharge;
-						if (newUses.shortRestRecovery != null) dataItem.uses.shortRestRecovery = newUses.shortRestRecovery;
-						else delete dataItem.uses.shortRestRecovery;
+						item.uses.recharge = newUses.recharge;
+						if (newUses.shortRestRecovery != null) item.uses.shortRestRecovery = newUses.shortRestRecovery;
+						else delete item.uses.shortRestRecovery;
 					}
 				}
 
 				// Update associated resource
-				const resource = this._data.resources.find(r => r.name === item.name);
+				const resource = (item.id && this._data.resources.find(r => r.name === item.name && (r.featureId === item.id || r.featId === item.id)))
+					|| this._data.resources.find(r => !r.featureId && !r.featId && r.name === item.name);
 				if (resource) {
 					if (resource.max !== newUses.max) {
 						const diff = newUses.max - resource.max;
@@ -61604,7 +61646,10 @@ class CharacterSheetState {
 	}
 
 	_migrateFeatureUsesFromEntries () {
-		(this._data.features || []).forEach(feature => this._remintFeatureUsesFromText(feature));
+		(this._data.features || []).forEach(feature => {
+			this._remintFeatureUsesFromText(feature);
+			if (CharacterSheetState._isSingleUseTrait(feature)) this._reconcileSingleUseTrait(feature);
+		});
 	}
 
 	/**
@@ -61990,6 +62035,10 @@ class CharacterSheetState {
 			featureData.choices = {...(featureData.choices || {}), tools: []};
 		}
 		this._data.features.push(featureData);
+		if (feature.uses && CharacterSheetState._isSingleUseTrait(featureData)) {
+			this._reconcileSingleUseTrait(featureData);
+			uses = featureData.uses;
+		}
 		if (conditionalToolGrant) {
 			const source = `feature:${featureData.id}`;
 			conditionalToolGrant.fixedTools.forEach(tool => {
@@ -63608,16 +63657,27 @@ class CharacterSheetState {
 		return this.getPrimalFocusMode() !== method.requiresFocus;
 	}
 
+	static _isSingleUseTrait (feature) {
+		const name = (feature.name || "").toLowerCase();
+		return (name === "healing hands" && ["DMG", "VGM", "XPHB", "MPMM", "TGTT"].includes(feature.source))
+			|| (name === "celestial revelation" && ["XPHB", "MPMM", "TGTT"].includes(feature.source));
+	}
+
+	_reconcileSingleUseTrait (feature) {
+		if (!feature.uses) return;
+		const counters = [feature.uses];
+		if (feature.id) counters.push(...this._data.resources.filter(row => row.featureId === feature.id));
+		// A partially spent proficiency-sized pool has already used its one activation.
+		const current = counters.some(row => row.current === 0 || row.current < row.max) ? 0 : 1;
+		const uses = this._getCuratedFeatureUses(feature);
+		for (const row of counters) {
+			Object.assign(row, uses, {current});
+			delete row.shortRestRecovery;
+		}
+	}
+
 	/**
-	 * Curated use-tracking for TGTT Ranger features whose limited-use cadence the
-	 * generic uses-parser reads incorrectly (or not at all). The parser, for example,
-	 * reads Healing Salves' "uses equal to 1 + your Wisdom modifier" as the feature's
-	 * own uses — but that number is the produced *doses*; the feature itself is a
-	 * once-per-long-rest *creation*. Ephemeral Insight has no numeric count the parser
-	 * can latch onto. Rather than trusting auto-detection for these, we encode the
-	 * intended tracking explicitly here. Gated to TGTT-sourced features so it never
-	 * touches same-named features from other sources.
-	 *
+	 * Explicit use limits for features whose effect magnitude can be mistaken for a use count.
 	 * @param {object} feature
 	 * @returns {{max: number, recharge: string, shortRestRecovery?: number}|null}
 	 */
@@ -63653,12 +63713,8 @@ class CharacterSheetState {
 			if (name === "eternal war eruption") return {max: 1, recharge: "long"};
 		}
 
-		// Aasimar "Healing Hands" (DMG/VGM/MPMM/XPHB) is a single action, once per
-		// long rest. The generic parser mis-reads "roll a number of d4s equal to
-		// your Proficiency Bonus" (the heal amount) as the use COUNT, so it would
-		// size uses to PB. Curate it to the correct single use. Source-agnostic:
-		// "Healing Hands" is the Aasimar trait across every edition.
-		if (name === "healing hands") return {max: 1, recharge: "long"};
+		// Proficiency scales the healing dice or transformation damage, not activations.
+		if (name === "healing hands" || CharacterSheetState._isSingleUseTrait(feature)) return {max: 1, recharge: "long"};
 
 		// Illrigger "Baleful Interdict" (IllriggerRevised) — the generic parser reads
 		// "Once on your turn you place a magical seal..." as a single use (max 1), which

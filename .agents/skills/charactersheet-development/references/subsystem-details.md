@@ -5338,6 +5338,13 @@ Applied via `combatTradition` effect type during feature calculations. Cleared a
 - `CharacterSheetCombatActionEffects.test.js` — 90 tests: effect pipeline, modal rendering, dice rolling, choice modals, Patient Defense preview, FoHaH choice integration
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests: all 17 traditions parsed, stance integration, subclass grants, degree progression, DC calculation, stamina pool
 
+### Single-use species traits
+
+Healing Hands and Celestial Revelation scale the effect, not the use count.
+Keep `_getCuratedFeatureUses` and `_reconcileSingleUseTrait` together: the
+latter repairs old counters on load and recalculation, respecting expenditure
+on either side of an exact `featureId` link. Do not refill on a short rest.
+
 ## Custom Abilities
 
 For a linked limited use (`resourceSource`) or toggle activation (`resourceCost`), check
