@@ -2,6 +2,7 @@ import {expect, Page} from "@playwright/test";
 import {SimulacrumPage} from "./SimulacrumPage";
 
 interface MaterialState {
+	getId(): string;
 	getSpells(): {id: string; name: string; source: string; ritual?: boolean}[];
 	getInventory(): {id: string; quantity: number; item: {name: string; spellComponent?: {material: string}}}[];
 	getAc(): number;
@@ -37,6 +38,55 @@ export class SpellMaterialsPage {
 		}), "Required material caster");
 		for (const name of ["Shield", "Continual Flame", "Simulacrum"]) await this.simulacrum.prepareSpell(name, "XPHB");
 		await this.simulacrum.prepareSpell("Identify", "TGTT");
+	}
+
+	async spawnCleric (): Promise<void> {
+		await this.page.route(url => !["localhost", "127.0.0.1"].includes(url.hostname), route => route.abort());
+		await this.page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+		const sheet = this.simulacrum.sheet;
+		await sheet.goto();
+		await sheet.spawnSavedCharacter(JSON.stringify({
+			classes: [{name: "Cleric", source: "XPHB", level: 1}],
+			race: "Human", background: "Acolyte", seed: "shield-of-faith",
+		}), "Ward keeper");
+		await this.simulacrum.prepareSpell("Shield of Faith", "XPHB");
+	}
+
+	async castWard (slots: number): Promise<void> {
+		await this.cast("Shield of Faith");
+		const apply = this.page.getByRole("button", {name: /Apply Shield of Faith to Self/});
+		await expect(apply.or(this.permission())).toBeVisible();
+		if (await this.permission().isVisible()) await this.override();
+		await this.expectPayment("Shield of Faith", `Level 1 slots ${slots} → ${slots - 1}`);
+		await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+		await apply.click();
+		await expect(this.page.getByRole("button", {name: /Applied to Self/})).toBeDisabled();
+	}
+
+	async endWard (): Promise<void> {
+		const active = this.page.locator("#charsheet-active-states");
+		await expect(active).toContainText("Concentrating: Shield of Faith");
+		await active.locator(".charsheet__end-concentration-btn").click();
+		await expect(active).not.toContainText("Shield of Faith");
+	}
+
+	async expectSavedWard (active: boolean, slots: number): Promise<void> {
+		await expect.poll(() => this.page.evaluate(async () => {
+			type Stored = {
+				id: string;
+				concentrations: {spellName: string}[];
+				activeStates: {name: string; isSpellEffect?: boolean}[];
+				spellcasting: {spellSlots: Record<number, {current: number}>};
+			};
+			const scope = globalThis as Scope & {StorageUtil: {pGet(key: string): Promise<Stored[]>}};
+			const id = scope.charSheet.getState().getId();
+			const row = (await scope.StorageUtil.pGet("charsheet-characters")).find(it => it.id === id);
+			return row && {
+				spells: row.concentrations.map(c => c.spellName),
+				effects: row.activeStates.filter(s => s.isSpellEffect).map(s => s.name),
+				slots: row.spellcasting.spellSlots[1].current,
+			};
+		})).toEqual({spells: active ? ["Shield of Faith"] : [], effects: active ? ["Shield of Faith"] : [], slots});
 	}
 
 	async snapshot () {
@@ -199,11 +249,12 @@ export class SpellMaterialsPage {
 		await modal.locator(".cs-modal__btn-close").click();
 	}
 
-	async expectVisibleAc (expected: number, {play = false} = {}): Promise<void> {
+	async expectVisibleAc (expected: number, {play = false, alreadyOnOverview = false} = {}): Promise<void> {
 		if (play) {
 			await expect(this.page.locator(".pm-status__vital").filter({has: this.page.locator(".pm-status__vital-label", {hasText: /^AC$/})}).locator(".pm-status__vital-value")).toHaveText(String(expected));
 		} else {
-			await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+			if (!alreadyOnOverview) await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+			await expect(this.page.locator("#charsheet-disp-ac")).toBeVisible();
 			await expect(this.page.locator("#charsheet-disp-ac")).toHaveText(String(expected));
 		}
 		expect((await this.snapshot()).breakdown).toBe(expected);

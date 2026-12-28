@@ -11856,16 +11856,26 @@ class CharacterSheetPage {
 						</div>
 					</div>
 				`});
-				concRow.querySelector(".charsheet__end-concentration-btn").addEventListener("click", () => {
-					const hadSummonedWeapon = this._state.getConcentrations().some(it => it.summonedWeapon);
-					this._state.breakConcentration();
-					this._saveCurrentCharacter();
-					this._renderActiveStates();
-					if (hadSummonedWeapon) {
-						this._combat?.renderAttacks?.();
-						this._inventory?.render?.();
-						this._playMode?._renderActionsHub?.();
+				const owner = this._getResourceActionOwner();
+				const entries = [...this._state.getConcentrations()];
+				concRow.querySelector(".charsheet__end-concentration-btn").addEventListener("click", async () => {
+					const live = this._state.getConcentrations();
+					if (!owner.isCurrent() || live.length !== entries.length || live.some((entry, i) => entry !== entries[i])) {
+						JqueryUtil.doToast({type: "warning", content: "The character or concentration changed. Check the active effects before ending concentration."});
+						return;
 					}
+					this._state.breakConcentration();
+					await this._pFinishResourceAction(owner, "Concentration ended", () => {
+						this._renderActiveStates();
+						this._combat?.renderCombatStates?.();
+						this._combat?.renderCombatEffects?.();
+						if (entries.some(it => it.summonedWeapon)) {
+							this._combat?.renderAttacks?.();
+							this._inventory?.render?.();
+							this._playMode?._renderActionsHub?.();
+						}
+						this._updateAllCalculations();
+					});
 				});
 				activeSection.append(concRow);
 			}

@@ -84,6 +84,25 @@ test.describe("Required spell materials and committed display refresh", () => {
 		expect((await sheet.snapshot()).inventory).toEqual(before.inventory);
 	});
 
+	test("Shield of Faith updates Overview AC on self-application and End without another render", async ({page}) => {
+		const sheet = new SpellMaterialsPage(page);
+		await sheet.spawnCleric();
+		const {ac, slot1} = await sheet.snapshot();
+		await sheet.castWard(slot1);
+		await sheet.expectVisibleAc(ac + 2, {alreadyOnOverview: true});
+		await sheet.expectSavedWard(true, slot1 - 1);
+		await sheet.simulacrum.sheet.reloadCharacterSheet();
+		await sheet.expectVisibleAc(ac + 2);
+		expect((await sheet.snapshot()).slot1).toBe(slot1 - 1);
+		await sheet.endWard();
+		await sheet.expectVisibleAc(ac, {alreadyOnOverview: true});
+		await sheet.expectSavedWard(false, slot1 - 1);
+		await sheet.simulacrum.sheet.reloadCharacterSheet();
+		await sheet.expectVisibleAc(ac);
+		expect(await sheet.simulacrum.sheet.getConcentrationStatus()).toMatchObject({active: false});
+		expect((await sheet.snapshot()).slot1).toBe(slot1 - 1);
+	});
+
 	test("normal Shield Cast refreshes visible desktop/Play Mode AC and expires normally", async ({page}) => {
 		const sheet = new SpellMaterialsPage(page);
 		await sheet.spawn();

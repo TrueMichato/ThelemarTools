@@ -157,6 +157,14 @@ Detached adapters use only their own guarded render callback; they never refresh
 or borrow the owner's page. Simulacrum refresh happens only after its guarded
 save succeeds.
 
+**Shield of Faith** spends its slot on cast. Use **Apply to Self** on the
+result to add +2 AC once. Cancelling a replacement keeps the spell and
+costs nothing. Replacing it or choosing **End** on the Overview concentration
+row removes the bonus immediately, subject to Lingering Spell. The old
+button cannot reapply the bonus, even after a new cast of the same spell.
+If saving the effect or ending concentration fails, retry **Save** rather
+than casting again. The live change and slot payment are already in effect.
+
 Play Mode's Cast and ordinary/pact upcast selection forward to that same engine,
 not a second slot-only implementation. Ritual and no-slot/capstone choices use
 the canonical chooser (`decision.chooseSlot`); cancelling it spends nothing.
