@@ -230,6 +230,11 @@ name is not evidence of use. Spell preparation and infusion duration do not
 grant charges. Genuine scaling counts, such as Chronological Interference,
 still grow with proficiency.
 
+For these grants, a second pool with the same owner but a different purpose
+(such as salve doses) is independent. Only the matching activation name or
+an explicit mirror identifies the use counter. Repair skips custom grants
+and ambiguous links rather than guessing which balance to overwrite.
+
 ### Rest recovery calculation
 
 `state.getRestRecovery("short" | "long")` reads the current actor without

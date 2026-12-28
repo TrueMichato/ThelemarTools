@@ -5346,6 +5346,9 @@ and `_reconcileSingleUseFeature` use it for fresh grants, load and recalculation
 Respect expenditure on either side of the exact `featureId` link. A pool tracks
 the free activation or creation, not target count, yield, duration, damage or
 paid repeats. Keep named shared consumers and genuine scaling separate.
+For these grants, `_isFeatureUsePool` distinguishes the activation mirror from
+another pool owned by the same feature. Never infer use from a separate yield.
+Custom/manual copies and ambiguous links are not candidates for legacy repair.
 `_isPassiveClassGrant` excludes prepared counts and infusion lifetimes. See
 `CharacterSheetFeatureUseLimits.test.js` and the Gnoll Quick Build safety case.
 

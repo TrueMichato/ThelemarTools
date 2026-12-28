@@ -55278,9 +55278,9 @@ class CharacterSheetState {
 			return byId;
 		};
 		const poolsById = index(resources, "id");
-		const poolsByFeature = index(resources, "featureId");
 		const poolsBySpell = index(resources, "linkedInnateSpellId");
 		const featuresById = index(features, "id");
+		const poolsByFeature = index(resources.filter(row => CharacterSheetState._isFeatureUsePool(row, featuresById.get(row?.featureId))), "featureId");
 		const spellsById = index(spells, "id");
 		const spellsByPool = index(spells, "linkedResourceId");
 
@@ -55317,10 +55317,11 @@ class CharacterSheetState {
 				}
 			};
 			const feature = featuresById.get(featureId);
+			const mirrorsUses = CharacterSheetState._isFeatureUsePool(resource, feature);
 			if (resource?.featureId != null) {
 				if (!featureId || feature === undefined) issues.push({code: "missing-feature"});
-				else if (!feature || (feature.uses != null && poolsByFeature.get(featureId) === null)) issues.push({code: "ambiguous-feature"});
-				else if (feature.uses != null) compareUses("feature", feature.uses, feature.uses.recharge);
+				else if (!feature || (mirrorsUses && feature.uses != null && poolsByFeature.get(featureId) === null)) issues.push({code: "ambiguous-feature"});
+				else if (mirrorsUses && feature.uses != null) compareUses("feature", feature.uses, feature.uses.recharge);
 				else if (resource.mirrorsFeatureUses) issues.push({code: "missing-feature-uses"});
 			}
 
@@ -55333,7 +55334,7 @@ class CharacterSheetState {
 				else if (!spell.uses) issues.push({code: "missing-innate-uses"});
 				else compareUses("innate", spell.uses, spell.recharge);
 			}
-			const mirrored = feature?.uses || spell?.uses;
+			const mirrored = (mirrorsUses && feature?.uses) || spell?.uses;
 			const kind = issues.length ? "unresolved" : mirrored ? "mirrored" : "independent";
 			return {...pool, kind, issues};
 		});
@@ -59724,6 +59725,15 @@ class CharacterSheetState {
 			&& !resource.triggeredDiePool && !resource.registryManaged;
 	}
 
+	// Creation can grant both a free activation and separate servings. Only the
+	// activation mirrors uses. Preserve older non-curated links with custom names.
+	static _isFeatureUsePool (resource, feature) {
+		if (!feature?.id || resource?.featureId !== feature.id) return false;
+		if (!CharacterSheetState._getSingleUseRecharge(feature) && !CharacterSheetState._isPassiveClassGrant(feature)) return true;
+		return (resource.name === feature.name || resource.mirrorsFeatureUses === true)
+			&& !resource.featId && !resource.linkedInnateSpellId && !resource.triggeredDiePool && !resource.registryManaged;
+	}
+
 	setResourceCurrent (resourceId, current) {
 		if (String(resourceId).startsWith("gem:")) {
 			const [, gemInstanceId, resourceKey] = String(resourceId).split(":");
@@ -59761,7 +59771,7 @@ class CharacterSheetState {
 			// Sync back to the linked feature if one exists
 			if (resource.featureId) {
 				const feature = this._data.features.find(f => f.id === resource.featureId);
-				if (feature?.uses) {
+				if (feature?.uses && CharacterSheetState._isFeatureUsePool(resource, feature)) {
 					feature.uses.current = resource.current;
 				}
 			}
@@ -59985,7 +59995,7 @@ class CharacterSheetState {
 		this.getResourcePoolSnapshot().forEach((pool, index) => {
 			const resource = resources[index];
 			if (resource?.gemstoneResource) return;
-			if (pool.featureId) featureIds.add(pool.featureId);
+			if (pool.featureId && pool.kind !== "independent") featureIds.add(pool.featureId);
 			if (pool.linkedInnateSpellId) spellIds.add(pool.linkedInnateSpellId);
 			const issues = pool.issues.filter(issue => issue.code !== "feat-link-unchecked");
 			let featId = null;
@@ -60059,7 +60069,7 @@ class CharacterSheetState {
 				r.spentUses = 0;
 				this._syncEfaArcaneJoltFeatureUses(r);
 			}
-			if (r.featureId) recoveredFeatureIds.add(r.featureId);
+			if (r.featureId && CharacterSheetState._isFeatureUsePool(r, this._data.features.find(f => f.id === r.featureId))) recoveredFeatureIds.add(r.featureId);
 		});
 		return recoveredFeatureIds;
 	}
@@ -60089,6 +60099,7 @@ class CharacterSheetState {
 	 */
 	recalculateResourceMaximums () {
 		[...this._data.features, ...this._data.feats].forEach(item => {
+			if (item.uses && CharacterSheetState._isManualUseGrant(item)) return;
 			if (CharacterSheetState._isPassiveClassGrant(item) || this._reconcileSingleUseFeature(item)) return;
 			if (!item.description) return;
 
@@ -60102,6 +60113,7 @@ class CharacterSheetState {
 				|| FeatureUsesParser.parseUses(item.description, getAbilityMod, getProfBonus);
 
 			if (newUses) {
+				if (item.id && this._data.features.some(other => other !== item && other.id === item.id)) return;
 				// Update feature/feat uses
 				if (item.uses) {
 					if (item.uses.max !== newUses.max) {
@@ -61633,7 +61645,7 @@ class CharacterSheetState {
 			const isRedundantRider = CharacterSheetState.isRedundantImprovementFeature?.(feature, this._data.features);
 			const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
 			const singleUse = CharacterSheetState._getSingleUseRecharge(feature);
-			const existingResource = (this._data.resources || []).find(r => (feature.id && r.featureId === feature.id) || (!singleUse && r.name === feature.name));
+			const existingResource = (this._data.resources || []).find(r => CharacterSheetState._isFeatureUsePool(r, feature) || (!singleUse && r.name === feature.name));
 			if (!existingResource && !isRedundantRider && !isSyntheticTracked) {
 				this.addResource({
 					...(singleUse ? {id: CryptUtil.uid()} : {}),
@@ -61651,8 +61663,10 @@ class CharacterSheetState {
 	_migrateFeatureUsesFromEntries () {
 		(this._data.features || []).forEach(feature => {
 			if (CharacterSheetState._isPassiveClassGrant(feature)) {
+				const mirror = this._getUnambiguousUseMirror(feature);
+				if (mirror === false) return;
 				delete feature.uses;
-				if (feature.id) this._data.resources = this._data.resources.filter(row => row.featureId !== feature.id || row.name !== feature.name);
+				if (mirror) this._data.resources.splice(this._data.resources.indexOf(mirror), 1);
 				return;
 			}
 			this._remintFeatureUsesFromText(feature);
@@ -63666,8 +63680,15 @@ class CharacterSheetState {
 		return this.getPrimalFocusMode() !== method.requiresFocus;
 	}
 
-	static _isPassiveClassGrant ({name, source, className}) {
+	static _isManualUseGrant (feature) {
+		return feature.isCustom || feature._isCustom || feature._manualGranted || feature.featureType === "Custom";
+	}
+
+	static _isPassiveClassGrant (feature) {
+		if (CharacterSheetState._isManualUseGrant(feature) || feature.isSubclassFeature || feature.parentFeature) return false;
+		const {name, source, className, level} = feature;
 		// Prepared spell counts and the lifetime of an infusion are not charges.
+		if (Number(level) !== (className === "Paladin" || name === "Infuse Item" ? 2 : 1)) return false;
 		return (source === "PHB" && name === "Spellcasting" && ["Cleric", "Druid", "Paladin", "Wizard"].includes(className))
 			|| (source === "TCE" && className === "Artificer" && ["Spellcasting", "Infuse Item"].includes(name));
 	}
@@ -63675,8 +63696,8 @@ class CharacterSheetState {
 	static _getSingleUseRecharge (feature) {
 		// Match the definition book, not the acquiring class: TGTT Glamour borrows XGE.
 		// Only the free activation/creation is counted, not its yield or paid repeats.
-		if (feature.consumes?.name) return null;
-		const name = (feature.name || "").toLowerCase();
+		if (feature.consumes?.name || CharacterSheetState._isManualUseGrant(feature)) return null;
+		const name = String(feature.name || "").toLowerCase();
 		switch (feature.source || feature.classSource) {
 			case "TGTT":
 				if (["sacred protection", "unstable poison"].includes(name)) return "short";
@@ -63702,12 +63723,24 @@ class CharacterSheetState {
 		return null;
 	}
 
+	// null means feature-only; false means ownership is ambiguous, so leave both sides alone.
+	_getUnambiguousUseMirror (feature) {
+		if (!feature.id) return null;
+		if (this._data.features.filter(f => f.id === feature.id).length !== 1) return false;
+		const matches = this._data.resources.filter(row => CharacterSheetState._isFeatureUsePool(row, feature));
+		if (!matches.length) return null;
+		const [mirror] = matches;
+		if (matches.length !== 1 || !mirror.id || this._data.resources.some(row => row !== mirror && row.id === mirror.id)) return false;
+		return mirror;
+	}
+
 	_reconcileSingleUseFeature (feature) {
 		const recharge = CharacterSheetState._getSingleUseRecharge(feature);
 		if (!recharge) return false;
 		if (!feature.uses) return true;
-		const counters = [feature.uses];
-		if (feature.id) counters.push(...this._data.resources.filter(row => row.featureId === feature.id));
+		const mirror = this._getUnambiguousUseMirror(feature);
+		if (mirror === false) return true;
+		const counters = mirror ? [feature.uses, mirror] : [feature.uses];
 		// Any expenditure on either legacy counter consumed the one free activation.
 		const current = counters.some(row => row.current === 0 || row.current < row.max) ? 0 : 1;
 		for (const row of counters) {
@@ -64947,7 +64980,7 @@ class CharacterSheetState {
 			feature.uses.current = current;
 		}
 		// Sync the mirrored resource (addFeature creates a resource copy)
-		const resource = this._data.resources.find(r => r.featureId === featureId);
+		const resource = this._data.resources.find(r => CharacterSheetState._isFeatureUsePool(r, feature));
 		if (resource) {
 			resource.current = Math.max(0, Math.min(current, resource.max));
 		}
@@ -67522,7 +67555,11 @@ class CharacterSheetState {
 	 * @returns {{ok:boolean, error?:string, resourceRemaining?:number, augmentUsesRemaining?:number|null}}
 	 */
 	spendResourceUse (resourceId, {augmentFeatureId = null} = {}) {
-		const resource = (this.getResources() || []).find(it => it.id === resourceId);
+		const matches = this.getResources().filter(it => it.id === resourceId);
+		const [resource] = matches;
+		if (matches.length > 1 || (resource?.featureId && this.getResourcePoolSnapshot().find(r => r.id === resourceId)?.issues.some(issue => issue.code === "ambiguous-feature"))) {
+			return {ok: false, error: "The resource or its feature link is ambiguous."};
+		}
 		if (!resource || resource.current <= 0) return {ok: false, error: `${resource?.name || "Resource"} has no uses remaining.`};
 
 		const augment = augmentFeatureId
@@ -80229,7 +80266,7 @@ class CharacterSheetState {
 
 			// ===== RESOURCE DETECTION =====
 			// Check for explicit resource info from data-driven detection
-			const ownPool = feature.uses && feature.id && resources.find(r => r.featureId === feature.id);
+			const ownPool = feature.uses && feature.id && resources.find(r => CharacterSheetState._isFeatureUsePool(r, feature));
 			if (ownPool && activationInfo.resourceName === feature.name) {
 				resource = {...ownPool, cost: activationInfo.resourceCost || 1};
 			} else if (activationInfo.isDataDriven && activationInfo.resourceName) {

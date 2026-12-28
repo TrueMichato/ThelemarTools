@@ -103,6 +103,51 @@ describe("Free uses are not effect sizes", () => {
 		]);
 	});
 
+	test("a yield is not the once-per-rest creation, even when the grant owns both", () => {
+		const state = makeState(specialty("Ranger", 1, "Healing Salves"));
+		const feature = state.getFeature("Healing Salves");
+		const save = state.toJson();
+		const creation = save.resources.find(r => r.featureId === feature.id);
+		const yieldPool = {id: "doses", featureId: feature.id, name: "Salve doses", current: 2, max: 4, recharge: "short"};
+		save.resources.unshift(yieldPool);
+		state.loadFromJson(save);
+		state.recalculateResourceMaximums();
+		expect(state.getResourcePoolSnapshot().find(row => row.id === "doses")).toMatchObject(yieldPool);
+		expect(state.getFeature(feature.name).uses.current).toBe(1);
+		expect(state.spendResourceUse(creation.id).ok).toBe(true);
+		state.onShortRest();
+		expect(state.getFeature(feature.name).uses.current).toBe(0);
+		expect(state.getResourcePoolSnapshot().find(row => row.id === "doses")).toMatchObject({current: 4, max: 4});
+	});
+
+	test.each(["isCustom", "_isCustom", "_manualGranted"])("manual %s copies and their pools are not rewritten as published grants", flag => {
+		const state = new State();
+		const uses = {current: 2, max: 4, recharge: "short"};
+		for (const grant of [
+			{name: "Spellcasting", source: "PHB", className: "Cleric", level: 1},
+			specialty("Druid", 1, "Aerial Surveyor"),
+		]) state.addFeature({...grant, [flag]: true, uses});
+		state.loadFromJson(state.toJson());
+		state.recalculateResourceMaximums();
+		expect(state.getResourcePoolSnapshot()).toMatchObject([uses, uses]);
+	});
+
+	test.each(["feature", "resource"])("ambiguous %s IDs are neither merged nor spent", kind => {
+		const state = makeState(specialty("Druid", 1, "Aerial Surveyor"));
+		const save = state.toJson();
+		const [pool] = save.resources;
+		const old = {current: 1, max: 3, recharge: "long"};
+		Object.assign(pool, old);
+		Object.assign(save.features[0].uses, old);
+		if (kind === "feature") save.features.push({...save.features[0], source: "TST"});
+		else save.resources.push({...pool, featureId: null, name: "Other"});
+		state.loadFromJson(save);
+		state.recalculateResourceMaximums();
+		expect(state.spendResourceUse(pool.id).ok).toBe(false);
+		expect(state.getResourcePoolSnapshot()[0]).toMatchObject({...old, kind: "unresolved"});
+		expect(state.getFeature("Aerial Surveyor").uses).toMatchObject(old);
+	});
+
 	test("repair follows the exact owner, preserves a spent mirror and survives rest Undo", async () => {
 		const grant = specialty("Paladin", 5, "Sacred Protection");
 		const state = makeState(grant);
