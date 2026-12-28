@@ -12,10 +12,17 @@ const path = relative => fileURLToPath(new URL(relative, import.meta.url));
 const example = JSON.parse(readFileSync(path("../examples/road-token.json")));
 const beacon = JSON.parse(readFileSync(path("../examples/beacon-blade.json")));
 const bookPath = path("../../../homebrew/TravelersGuidetoThelemar.json");
-const cli = spawnSync(process.execPath, [path("../cli.js"), bookPath, "--scenes", scenesPath], {maxBuffer: 8 * 1024 * 1024});
-assert.equal(cli.status, 1, cli.stderr.toString());
-assert.equal(JSON.parse(cli.stdout).schemaStatus, "invalid");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const spells = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => path(`../../../data/spells/spells-${id}.json`));
+const inspections = [[], spells].map(files => {
+	const args = [path("../cli.js"), bookPath, "--scenes", scenesPath, ...files.flatMap(file => ["--spell-reference", file])];
+	const cli = spawnSync(process.execPath, args, {maxBuffer: 8 * 1024 * 1024});
+	assert.equal(cli.status, 1, cli.stderr.toString());
+	const report = JSON.parse(cli.stdout);
+	assert.equal(report.schemaStatus, "invalid");
+	assert.equal(report.summary.findingsByCode["matched-spell-parent"], files.length ? 24 : undefined);
+	return {files, expected: digest(cli.stdout)};
+});
 const original = digest(readFileSync(bookPath));
 const node = await createItemConverter({scenesPath});
 const master = node.importItems(example);
@@ -34,7 +41,7 @@ for (const type of [chromium, webkit]) {
 		await page.route("**/*", route => {
 			const request = route.request();
 			if (request.method() === "GET" && request.url() === "http://localhost/") {
-				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file">`});
+				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file"><input id="spells" type="file" multiple>`});
 			}
 			if (request.method() === "GET" && request.url() === "http://localhost/js/itempack/itempack-engine.js") {
 				return route.fulfill({contentType: "text/javascript", path: path("../../../js/itempack/itempack-engine.js")});
@@ -46,20 +53,24 @@ for (const type of [chromium, webkit]) {
 		await page.locator("#brew").setInputFiles(path("../../../node_modules/5etools-utils/schema/brew"));
 		await page.locator("#scenes").setInputFiles(scenesPath);
 		await page.locator("#book").setInputFiles(bookPath);
-		const inspection = await page.evaluate(async () => {
-			const {createBrowserCompatibilityReporter, readJsonFile} = await import("/js/itempack/itempack-engine.js");
-			const brewFiles = document.querySelector("#brew").files;
-			const [scenesFile] = document.querySelector("#scenes").files;
-			const [file] = document.querySelector("#book").files;
-			const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile});
-			const book = await readJsonFile(file);
-			const before = JSON.stringify(book);
-			const report = inspect(book);
-			return {unchanged: before === JSON.stringify(book), output: `${JSON.stringify(report, null, 2)}\n`};
-		});
-		assert.equal(inspection.unchanged, true);
-		assert.equal(digest(readFileSync(bookPath)), original);
-		assert.equal(digest(inspection.output), digest(cli.stdout), "Whole-book browser report differs from CLI output.");
+		for (const {files, expected} of inspections) {
+			await page.locator("#spells").setInputFiles(files);
+			const inspection = await page.evaluate(async () => {
+				const {createBrowserCompatibilityReporter, readJsonFile} = await import("/js/itempack/itempack-engine.js");
+				const brewFiles = document.querySelector("#brew").files;
+				const [scenesFile] = document.querySelector("#scenes").files;
+				const [file] = document.querySelector("#book").files;
+				const spellReferenceFiles = document.querySelector("#spells").files;
+				const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile, spellReferenceFiles});
+				const book = await readJsonFile(file);
+				const before = JSON.stringify(book);
+				const report = inspect(book);
+				return {unchanged: before === JSON.stringify(book), output: `${JSON.stringify(report, null, 2)}\n`};
+			});
+			assert.equal(inspection.unchanged, true);
+			assert.equal(digest(readFileSync(bookPath)), original);
+			assert.equal(digest(inspection.output), expected, `Browser report differs from CLI with ${files.length} spell files.`);
+		}
 		const result = await page.evaluate(async ({example, master, approvedOmissions, beacon, blade}) => {
 			const {createBrowserItemConverter, readJsonFile, jsonBlob} = await import("/js/itempack/itempack-engine.js");
 			const brewFiles = document.querySelector("#brew").files;
@@ -125,7 +136,7 @@ for (const type of [chromium, webkit]) {
 		assert.equal(result.mismatch.report.schemaStatus, "unverified");
 		assert.ok(result.mismatch.report.findings.some(it => it.reason.includes("Unexpected plutonium-scenes SHA-256")));
 		assert.deepEqual(unexpected, []);
-		process.stdout.write(`${type.name()} engine only: complete TGTT report matches CLI, input unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
+		process.stdout.write(`${type.name()} engine only: complete TGTT report matches CLI with and without the 24 spell parent matches, input unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
 	} finally {
 		await browser.close();
 	}

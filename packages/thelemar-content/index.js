@@ -1,7 +1,10 @@
 import {randomUUID} from "node:crypto";
-import {readFileSync} from "node:fs";
+import {readFileSync, statSync} from "node:fs";
+import {basename} from "node:path";
+import {fileURLToPath} from "node:url";
 import {hash, loadBrewProfile} from "./brew-profile.js";
 import {ITEM_COMPOSITION_SCHEMA_PATH} from "./composition.js";
+import {loadSpellReferences} from "./inspection-input.js";
 import {compatibilityReporter} from "./reporter.js";
 
 export {BREW_TARGET} from "./target.js";
@@ -17,8 +20,15 @@ async function loadComposition () {
 	}
 }
 
-export async function createCompatibilityReporter ({scenesPath} = {}) {
-	return compatibilityReporter(await loadBrewProfile(scenesPath), await loadComposition());
+export async function createCompatibilityReporter ({scenesPath, spellReferencePaths = []} = {}) {
+	const files = spellReferencePaths.map(path => {
+		const name = basename(path instanceof URL ? fileURLToPath(path) : path);
+		const stat = statSync(path);
+		if (!stat.isFile()) throw new TypeError(`Expected a local spell reference file: ${name}.`);
+		return {name, size: stat.size, arrayBuffer: () => readFileSync(path)};
+	});
+	const references = await loadSpellReferences(files);
+	return compatibilityReporter(await loadBrewProfile(scenesPath), await loadComposition(), references);
 }
 
 export async function createItemConverter ({scenesPath} = {}) {

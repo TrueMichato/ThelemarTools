@@ -24,6 +24,7 @@ interface Master {
 const example = (): Book => JSON.parse(readFileSync("packages/thelemar-content/examples/road-token.json", "utf8"));
 const beacon = (): Book & {itemUpgrade: (Ref & {upgradeType: string[]; prerequisite?: unknown; bonusWeaponAttack?: number})[]} => JSON.parse(readFileSync("packages/thelemar-content/examples/beacon-blade.json", "utf8"));
 const scenes = process.env.THELEMAR_SCENES_SCHEMA;
+const spellPaths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
 
 function checkRequests (requests: string[], url: string) {
 	const {origin} = new URL(url);
@@ -55,6 +56,63 @@ test("an unavailable converter leaves the local file untouched and offers no dow
 
 test.describe("read-only book inspection", () => {
 	test.use({hasTouch: true});
+
+	test("searching the 24 direct spell parents preserves totals, provenance and the unverified verdict", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		const requests: string[] = [];
+		page.on("request", request => requests.push(`${request.method()} ${request.url()}`));
+		await page.setViewportSize({width: 320, height: 750});
+		await page.emulateMedia({colorScheme: "dark"});
+		await editor.goto();
+		await editor.enlargeText();
+		const storage = await editor.seedStorage();
+		await editor.monitorStorageAccess();
+		await editor.showInspection();
+		await editor.bookFile.setInputFiles("homebrew/TravelersGuidetoThelemar.json");
+		await editor.spellFiles.setInputFiles(spellPaths);
+		await editor.inspect();
+		await expect(editor.bookError).toBeEmpty();
+		await expect(editor.bookReport).toContainText("24 direct spell parents matched");
+		await expect(editor.bookReport).toContainText("Copies not verified (185)");
+		await editor.choice("Collection").selectOption({label: "spell"});
+		await editor.choice("Finding category").selectOption({label: "Matched spell parents"});
+		await editor.choice("Disposition").selectOption("unknown");
+		await expect(editor.bookReport).toContainText("24 of 248 findings · 24 unique records · 0 whole-book");
+		await expect(editor.bookReport).toContainText("1–15 of 24");
+		await editor.button("Next").tap();
+		await expect(editor.bookReport).toContainText("16–24 of 24");
+		await expect(await editor.bookFinding("/spell/54/_copy")).toContainText("spells-xphb.json /spell/264");
+		await editor.checkWidth();
+		await editor.searchFindings.fill("  xPhB ");
+		await expect(editor.bookReport).toContainText("4 of 248 findings · 4 unique records");
+		await editor.searchFindings.fill("goodberry");
+		await expect(editor.bookReport).toContainText("1 of 248 findings · 1 unique record");
+		const berry = await editor.bookFinding("/spell/2/_copy");
+		await expect(berry).toContainText("spells-xphb.json /spell/164");
+		await expect(berry).toContainText("identity only");
+		await editor.searchFindings.fill("/spell/10/_copy");
+		await expect(editor.bookReport).toContainText("Fast Friends");
+		await editor.choice("Disposition").selectOption("blocked");
+		await expect(editor.bookReport).toContainText("No findings match");
+		await expect(editor.bookReport).toContainText("Whole-book schema: unverified");
+		await expect(editor.bookReport).toContainText("1,602 records: 0 blocked, 1,602 unknown");
+		await editor.button("Reset filters").press("Enter");
+		await expect(editor.searchFindings).toBeFocused();
+		await expect(editor.bookReport).toContainText("248 of 248 findings");
+		await editor.choice("Collection").selectOption({label: "Whole book (no record)"});
+		await expect(editor.bookReport).toContainText("39 of 248 findings · 0 unique records · 39 whole-book");
+		await editor.searchFindings.fill("not supplied");
+		await expect(editor.bookReport).toContainText("1 of 248 findings · 0 unique records · 1 whole-book");
+		await expect(await editor.bookFinding("Whole book")).toContainText("Local target schemas not supplied");
+		await editor.button("Remove spell references").tap();
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Copies not verified (209)");
+		await expect(editor.bookReport).not.toContainText("direct spell parents matched");
+		await editor.checkStorageUntouched();
+		expect(await editor.storage()).toEqual(storage);
+		checkRequests(requests, page.url());
+	});
 
 	test("the complete pinned book has distinct counts, paged paths and source-qualified evidence", async ({page}) => {
 		test.skip(!scenes, "Requires the separately pinned local scenes schema.");
@@ -130,10 +188,14 @@ test.describe("read-only book inspection", () => {
 		book.itemMaterial!.push({name: "IRON", source: "demosample"});
 		book._meta.sources.push({...book._meta.sources[0], json: "DEMOSAMPLE"});
 		await editor.chooseBook(book);
+		await editor.spellFiles.setInputFiles(spellPaths[0]);
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("Whole-book schema: unverified");
 		await expect(editor.bookReport).toContainText("repeated ID");
-		await editor.bookGroup("Unresolved references (1)");
+		await editor.searchFindings.fill("<img");
+		await expect(editor.bookReport).toContainText("2 of 4 findings · 1 unique record");
+		await editor.choice("Disposition").selectOption("blocked");
+		await expect(editor.bookReport).toContainText("1 of 4 findings · 1 unique record");
 		const issue = await editor.bookFinding("/item/1/material");
 		await expect(issue).toContainText("Ambiguous name and source");
 		await expect(issue).toContainText("Never fall back to name alone");
@@ -185,6 +247,29 @@ test.describe("read-only book inspection", () => {
 		await expect(editor.button("Run inspection")).toBeDisabled();
 	});
 
+	test("cancelling or replacing references makes pending reads stale and rejects a backup as a reference", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await editor.goto();
+		await editor.showInspection();
+		await editor.chooseBook({spell: [{name: "New", source: "Local", _copy: {name: "Sending", source: "PHB"}}]});
+		await editor.spellFiles.setInputFiles(spellPaths[0]);
+		await editor.holdBookRead("spells-phb.json");
+		await editor.spellFiles.dispatchEvent("cancel");
+		await editor.releaseBookRead();
+		await expect(editor.bookStatus).toContainText("cancelled");
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.holdBookRead("spells-phb.json");
+		await editor.spellFiles.setInputFiles(spellPaths[1]);
+		await editor.inspect();
+		await editor.releaseBookRead();
+		await expect(editor.bookReport).toContainText("Spell sources not supplied (1)");
+		await expect(editor.bookReport).not.toContainText("spells-phb.json");
+		await editor.spellFiles.setInputFiles({name: "backup.json", mimeType: "application/json", buffer: Buffer.from('{"sync":{},"spell":[]}')});
+		await editor.inspect();
+		await expect(editor.bookError).toContainText("site backup");
+		await expect(editor.bookReport).toBeEmpty();
+	});
+
 	test("book schemas cannot grant, revoke or replace master export approvals or download confirmation", async ({page}) => {
 		test.skip(!scenes, "Requires the separately pinned local scenes schema.");
 		const editor = new ItemPackPage(page);
@@ -197,6 +282,7 @@ test.describe("read-only book inspection", () => {
 		const {_meta, item} = example();
 		await editor.chooseBook({_meta, item: [item[0]]});
 		await editor.bookSchemas(scenes);
+		await editor.spellFiles.setInputFiles(spellPaths);
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("Whole-book schema: valid");
 		await expect(editor.approvals.first()).toBeChecked();
@@ -205,6 +291,11 @@ test.describe("read-only book inspection", () => {
 		await editor.approve();
 		const portable = await editor.download<Book>("portable");
 		const companion = await editor.download("companion");
+		await editor.chooseBook({spell: [{name: "New", source: "Local", _copy: {name: "Missing", source: "PHB"}}]});
+		await editor.inspect();
+		await editor.choice("Disposition").selectOption("blocked");
+		await expect(editor.bookReport).toContainText("Missing spell parents (1)");
+		await expect(editor.result).toContainText("Portable pair ready");
 		await editor.field("Book scenes schema").setInputFiles({name: "shared.json", mimeType: "application/json", buffer: Buffer.from("{}")});
 		await expect(editor.bookReport).toBeEmpty();
 		await editor.inspect();
@@ -362,6 +453,12 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	await editor.checkWidth();
 	const master = await editor.download<Master>();
 	expect(master.formatVersion).toBe(2);
+	await editor.showInspection();
+	await editor.chooseBook({spell: [{name: "New", source: "Local", _copy: {name: "Sending", source: "PHB"}}]});
+	await editor.spellFiles.setInputFiles(spellPaths[0]);
+	await editor.inspect();
+	await expect(editor.bookReport).toContainText("Matched spell parents (1)");
+	expect(await editor.download()).toEqual(master);
 	expect(master.item.map(it => it.id)).toEqual(original.item.map(it => it.id));
 	const [echo, namesake] = master.native.draconicResonance;
 	expect(master.dependencies).toContainEqual({from: original.item[1].id, kind: "draconicResonance", to: echo.id});
@@ -390,6 +487,10 @@ test("format 2: source-qualified resonance survives reorder and rename; resoluti
 	await editor.copyToV3();
 	const copy = await editor.download<Master>();
 	expect(copy.formatVersion).toBe(3);
+	await editor.spellFiles.setInputFiles(spellPaths[1]);
+	await editor.inspect();
+	await expect(editor.bookReport).toContainText("Spell sources not supplied (1)");
+	expect(await editor.download()).toEqual(copy);
 	expect(copy.item).toEqual(renamed.item);
 	expect(copy.dependencies).toContainEqual({from: original.item[1].id, kind: "draconicResonance", role: "resonance", to: echo.id});
 	await editor.record.selectOption(original.item[1].id);

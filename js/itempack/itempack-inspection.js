@@ -5,6 +5,12 @@ const GROUPS = {
 	"unverified-composition": "Composition not verified",
 	"invalid-composition": "Invalid composition",
 	"unresolved-reference": "Unresolved references",
+	"incomplete-spell-parent": "Incomplete spell identities",
+	"self-spell-parent": "Self-referencing spells",
+	"ambiguous-spell-parent": "Ambiguous spell parents",
+	"missing-spell-parent": "Missing spell parents",
+	"unverified-spell-source": "Spell sources not supplied",
+	"matched-spell-parent": "Matched spell parents",
 	"brew-schema": "Brew schema diagnostics",
 	"unverified-dependency": "Dependencies not loaded",
 	"unverified-copy": "Copies not verified",
@@ -12,27 +18,6 @@ const GROUPS = {
 	"composition-shape": "Composition shape checks",
 };
 const count = n => n.toLocaleString("en-US");
-
-function checkBook (book) {
-	if (!book || typeof book !== "object" || Array.isArray(book)) throw new TypeError("Choose one whole JSON book object.");
-	if (["sync", "async", "syncStyle"].some(key => Object.hasOwn(book, key))) throw new TypeError("A site backup is not a book. Choose a homebrew JSON file.");
-	if (book.format === "thelemar.item-pack" || book.format === "thelemar.item-companion") throw new TypeError("Choose the original book, not a master or companion.");
-	const collections = Object.values(book).filter(Array.isArray);
-	if (!collections.length) throw new TypeError("No book collections found. Choose a JSON book with at least one list of records.");
-	if (collections.length > 100 || collections.reduce((sum, rows) => sum + rows.length, 0) > 5000) {
-		throw new RangeError("Inspection supports up to 100 collections and 5,000 records. No partial report was made.");
-	}
-	// The reporter inventories a pointer for every nested field, even in rejected collections.
-	let fields = 0;
-	function visit (value, depth) {
-		if (!value || typeof value !== "object") return;
-		const children = Object.values(value);
-		fields += children.length;
-		if (depth > 50 || fields > 125000) throw new RangeError("This book exceeds 50 nested levels or 125,000 fields. No partial report was made.");
-		for (const child of children) visit(child, depth + 1);
-	}
-	visit(book, 0);
-}
 
 function pagedGroup (title, rows, render) {
 	const size = 15;
@@ -77,9 +62,89 @@ function findingRow (finding, entities) {
 	if (identity) row.append(element("p", "Record: ", element("code", entity), " ", JSON.stringify(identity)));
 	if (sourceId != null) row.append(element("p", `Source ID: ${JSON.stringify(sourceId)}`));
 	if (reference) row.append(element("p", `Reference: ${JSON.stringify(reference)}`));
-	if (matchedPath) row.append(element("p", "Matches: ", element("code", matchedPath)));
+	if (matchedPath) {
+		const file = finding.matchedFile ? `File ${finding.matchedFileNumber}: ${finding.matchedFile} ` : "";
+		row.append(element("p", "Matches: ", file, element("code", matchedPath)));
+	}
+	if (finding.examples) {
+		row.append(element("p", `First two of ${count(finding.candidateCount)} matches:`));
+		for (const {file, fileNumber, path} of finding.examples) row.append(element("p", `File ${fileNumber}: ${file} `, element("code", path)));
+	}
 	row.append(element("p", "Target: ", element("code", target)), element("p", reason), element("p", element("b", "Next step: "), remedy));
 	return row;
+}
+
+function identityText (value) {
+	if (!value) return "";
+	return Object.values(value).filter(it => typeof it === "string" || typeof it === "number").join("|").toLowerCase();
+}
+
+function showFindings (container, {findings, entities, summary}) {
+	const search = element("input");
+	search.type = "search";
+	const hint = element("p", "Search by name, source, path or diagnostic text.");
+	hint.id = "finding-hint";
+	search.setAttribute("aria-describedby", hint.id);
+	const collection = element("select", new Option("All collections", ""), new Option("Whole book (no record)", "book"));
+	for (const name of Object.keys(summary.collections).sort()) {
+		collection.append(new Option(name, `/${name.replaceAll("~", "~0").replaceAll("/", "~1")}`));
+	}
+	const category = element("select", new Option("All categories", ""));
+	const codes = new Set([...Object.keys(GROUPS), ...Object.keys(summary.findingsByCode)]);
+	for (const code of codes) {
+		if (summary.findingsByCode[code]) category.append(new Option(GROUPS[code] ?? code, code));
+	}
+	const disposition = element("select", new Option("All dispositions", ""), new Option("Blocked", "blocked"), new Option("Unknown", "unknown"));
+	const filters = element("div", element("label", "Collection", collection), element("label", "Finding category", category), element("label", "Disposition", disposition));
+	filters.className = "pair";
+	const reset = element("button", "Reset filters");
+	reset.type = "button";
+	const result = element("p");
+	result.setAttribute("aria-live", "polite");
+	const actions = element("div", result, reset);
+	actions.className = "actions";
+	const groups = element("div");
+	container.append(element("label", "Search findings", search), hint, filters, actions, groups);
+
+	const identities = new Map();
+	const indexed = findings.map(row => {
+		const owner = entities[row.entity];
+		const record = owner?.identity ? row.entity : "";
+		if (record && !identities.has(record)) identities.set(record, `${identityText(owner.identity)}\n${identityText(owner.copyOf)}`);
+		const text = [
+			row.path || "Whole book", row.target, row.code, GROUPS[row.code], row.reason, row.remedy,
+			row.matchedPath, row.matchedFile, JSON.stringify(row.sourceId), JSON.stringify(row.examples), identityText(row.reference),
+		].join("\n").toLowerCase();
+		return {row, record, root: row.path.split("/", 2).join("/"), text};
+	});
+	function update () {
+		const query = search.value.trim().toLowerCase();
+		const matches = indexed.filter(it => {
+			if (collection.value === "book" && it.record) return false;
+			if (collection.value.startsWith("/") && it.root !== collection.value) return false;
+			if (category.value && it.row.code !== category.value) return false;
+			if (disposition.value && it.row.disposition !== disposition.value) return false;
+			return !query || it.text.includes(query) || identities.get(it.record)?.includes(query);
+		});
+		const records = new Set(matches.map(it => it.record).filter(Boolean));
+		const whole = matches.filter(it => !it.record).length;
+		result.textContent = `${count(matches.length)} of ${count(findings.length)} findings · ${count(records.size)} unique ${records.size === 1 ? "record" : "records"} · ${count(whole)} whole-book ${whole === 1 ? "finding" : "findings"}`;
+		if (!matches.length) result.append(". No findings match. Try a different search or reset the filters.");
+		groups.replaceChildren();
+		for (const code of codes) {
+			const rows = matches.filter(it => it.row.code === code);
+			if (rows.length) groups.append(pagedGroup(GROUPS[code] ?? code, rows, it => findingRow(it.row, entities)));
+		}
+		if (groups.childElementCount === 1 && (query || collection.value || category.value || disposition.value)) groups.firstElementChild.open = true;
+	}
+	search.oninput = update;
+	for (const select of [collection, category, disposition]) select.onchange = update;
+	reset.onclick = () => {
+		search.value = collection.value = category.value = disposition.value = "";
+		update();
+		search.focus();
+	};
+	update();
 }
 
 function sourceWarning (sources) {
@@ -121,13 +186,15 @@ function showReport (container, file, book, {schemaStatus, target, entities, sum
 		...(warning ? [warning] : []),
 		element("p", `${count(summary.records)} ${summary.records === 1 ? "record" : "records"}: ${count(blocked)} blocked, ${count(summary.records - blocked)} unknown. Unknown does not mean accepted.`),
 		breakdown,
-		element("h3", `Findings (${count(findings.length)})`),
-		element("p", findings.length ? "One record can have several findings. Expand a path for the reason and next step." : "No findings. This does not verify display, links in text or rules."),
 	);
-	for (const code of new Set([...Object.keys(GROUPS), ...Object.keys(summary.findingsByCode)])) {
-		const rows = findings.filter(row => row.code === code);
-		if (rows.length) container.append(pagedGroup(GROUPS[code] ?? code, rows, row => findingRow(row, entities)));
+	if (summary.spellReferenceFiles) {
+		const files = summary.spellReferenceFiles.map(({file, records, sources}, index) => element("p", `File ${index + 1}: ${file} · ${count(records)} spells · ${sources.join(", ") || "No sources"}`));
+		container.append(disclosure(`Spell reference files (${files.length})`, ...files),
+			element("p", `${count(summary.findingsByCode["matched-spell-parent"] ?? 0)} direct spell parents matched. This checks identity only, not inheritance, modifications or declared dependencies.`));
 	}
+	container.append(element("h3", `Findings (${count(findings.length)})`),
+		element("p", findings.length ? "One record can have several findings. Expand a path for the reason and next step." : "No findings. This does not verify display, links in text or rules."));
+	if (findings.length) showFindings(container, {findings, entities, summary});
 	container.append(disclosure("Scope and expected schemas",
 		...caveats.map(text => element("p", text)),
 		element("p", `${target.id} · schema ${target.schemaVersion}`),
@@ -142,15 +209,18 @@ export function initBookInspection (loadEngine) {
 	const toggle = byId("inspect");
 	const run = byId("run-inspection");
 	const bookFile = byId("book-file");
+	const spells = byId("book-spells");
+	const clearSpells = byId("clear-spells");
 	const brew = byId("book-brew");
 	const scenes = byId("book-scenes");
 	const report = byId("book-report");
 	const status = byId("book-status");
 	const error = byId("book-error");
-	let revision = 0;
+	let pending;
 
 	function invalidate (message) {
-		revision++;
+		pending?.abort();
+		clearSpells.hidden = !spells.files.length;
 		report.replaceChildren();
 		error.textContent = "";
 		status.textContent = message;
@@ -161,40 +231,46 @@ export function initBookInspection (loadEngine) {
 		toggle.setAttribute("aria-expanded", String(!panel.hidden));
 		if (!panel.hidden) bookFile.focus();
 	};
-	for (const input of [bookFile, brew, scenes]) {
+	for (const input of [bookFile, spells, brew, scenes]) {
 		input.onchange = () => invalidate(bookFile.files.length ? "Run inspection to check the selected files." : "Choose a book to inspect.");
 		input.addEventListener("cancel", () => invalidate("Selection cancelled. Check the files before running inspection."));
 	}
+	clearSpells.onclick = () => {
+		spells.value = "";
+		invalidate("Spell references removed. Run inspection to refresh the report.");
+		spells.focus();
+	};
 	byId("clear-inspection").onclick = () => {
-		bookFile.value = brew.value = scenes.value = "";
+		bookFile.value = spells.value = brew.value = scenes.value = "";
 		invalidate("Inspection cleared.");
 		bookFile.focus();
 	};
 	run.onclick = async () => {
 		const [file] = bookFile.files;
 		invalidate("Checking the book on this device…");
-		const request = revision;
+		pending = new AbortController();
+		const {signal} = pending;
 		run.disabled = true;
 		try {
-			if (file.size > 5 * 1024 * 1024) throw new RangeError("The book exceeds 5 MiB. Choose a smaller file. No partial report was made.");
 			const engine = await loadEngine();
-			if (request !== revision) return;
-			if (!engine.createBrowserCompatibilityReporter) throw new Error("The cached engine cannot inspect books. Reload the workspace before retrying.");
+			if (signal.aborted) return;
+			if (!engine.checkInspectionBook) throw new Error("The cached engine cannot inspect books. Reload the workspace before retrying.");
+			if (file.size > engine.MAX_BOOK_BYTES) throw new RangeError("The book exceeds 5 MiB. Choose a smaller file. No partial report was made.");
 			const book = await engine.readJsonFile(file);
-			if (request !== revision) return;
-			checkBook(book);
-			const inspect = await engine.createBrowserCompatibilityReporter({brewFiles: brew.files, scenesFile: scenes.files[0]});
-			if (request !== revision) return;
+			if (signal.aborted) return;
+			engine.checkInspectionBook(book);
+			const inspect = await engine.createBrowserCompatibilityReporter({brewFiles: brew.files, scenesFile: scenes.files[0], spellReferenceFiles: spells.files, signal});
+			if (signal.aborted) return;
 			showReport(report, file, book, inspect(book));
 			status.textContent = "Read-only inspection complete.";
 			if (!panel.hidden && (document.activeElement === document.body || document.activeElement === run)) report.firstElementChild.focus();
 		} catch (cause) {
-			if (request !== revision) return;
+			if (signal.aborted) return;
 			report.replaceChildren();
 			status.textContent = "";
 			error.textContent = cause instanceof SyntaxError ? "Invalid JSON. Check the book file and try again." : `Inspection failed. ${cause.message}`;
 		} finally {
-			if (request === revision) run.disabled = false;
+			if (!signal.aborted) run.disabled = false;
 		}
 	};
 }

@@ -28,6 +28,8 @@ export class ItemPackPage {
 	get bookError () { return this.page.locator("#book-error"); }
 	get bookStatus () { return this.page.locator("#book-status"); }
 	get bookFile () { return this.field("Book JSON"); }
+	get spellFiles () { return this.field("Spell reference files (optional)"); }
+	get searchFindings () { return this.field("Search findings"); }
 
 	async showInspection () {
 		const toggle = this.button("Inspect a book");
@@ -67,12 +69,13 @@ export class ItemPackPage {
 		return summary.locator("..");
 	}
 
-	async holdBookRead () {
-		await this.bookFile.evaluate((input: HTMLInputElement) => {
+	async holdBookRead (filename?: string) {
+		await this.bookFile.evaluate((input: HTMLInputElement, name) => {
 			delete input.dataset.read;
 			// WebKit can return a different JS wrapper for the same selected File.
 			const read = File.prototype.arrayBuffer;
 			File.prototype.arrayBuffer = async function () {
+				if (name && this.name !== name) return read.call(this);
 				File.prototype.arrayBuffer = read;
 				const bytes = await read.call(this);
 				await new Promise<void>(resolve => {
@@ -81,7 +84,7 @@ export class ItemPackPage {
 				});
 				return bytes;
 			};
-		});
+		}, filename);
 		await this.button("Run inspection").click();
 		await expect(this.bookFile).toHaveAttribute("data-read", "waiting");
 	}
