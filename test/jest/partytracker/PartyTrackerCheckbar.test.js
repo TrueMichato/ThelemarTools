@@ -63,6 +63,21 @@ const setup = async ({lens = "combat", settings = null} = {}) => {
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("one check, two views", () => {
+	test("attendance changes the real group threshold and all-absent hides the check without deleting it", async () => {
+		const {store, table, ids, q, typeDc, mount} = await setup();
+		typeDc(14);
+		expect(q(".st--hero .st__l").textContent).toBe("At least 2 of 3 needed");
+		store.setAttendance(ids.kira, false);
+		expect(q(".st--hero .st__l").textContent).toBe("At least 1 of 2 needed");
+		store.setAttendance(ids.bram, false);
+		store.setAttendance(ids.vex, false);
+		expect(mount.hidden).toBe(true);
+		expect(table.getCheck()).toMatchObject({dc: 14, key: "athletics"});
+		store.setAttendance(ids.kira, true);
+		expect(mount.hidden).toBe(false);
+		expect(q(".st--hero .st__l").textContent).toBe("At least 1 of 1 needed");
+	});
+
 	test("the bar drives the table's check: typing a DC starts it, mode and roll type change it, the DC carries", async () => {
 		const {table, q, typeDc, root} = await setup();
 		expect(table.getCheck()).toBeNull();

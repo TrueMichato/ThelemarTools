@@ -603,8 +603,9 @@ export class JourneyEngine {
 	 * @param {JourneyPlayer[]} list
 	 * @param {{source?:string|null, notice?:string|null, manualDefault?:boolean}} [meta]
 	 */
-	setPlayers (list, {source = this.s.party.source, notice = null, manualDefault = false} = {}) {
-		this._setPlayers(list, this._partyMeta(list, {source, notice, manualDefault, preferManual: this.s.party.preferManual}));
+	setPlayers (list, {source = this.s.party.source, notice = null, manualDefault = false, ids, absentIds = []} = {}) {
+		this._absentIds = new Set(absentIds);
+		this._setPlayers(list, this._partyMeta(list, {source, notice, manualDefault, ids, preferManual: this.s.party.preferManual}));
 		this._emit({save: false});
 	}
 	_setPlayers (list, party) {
@@ -612,10 +613,10 @@ export class JourneyEngine {
 		this._players = (list || []).map(p => ({...p}));
 		this.s.party = party;
 	}
-	_partyMeta (list, {source, notice = null, preferManual, manualDefault}) {
+	_partyMeta (list, {source, notice = null, preferManual, manualDefault, ids}) {
 		return {
 			source,
-			ids: (list || []).map(p => p.id),
+			ids: ids ?? (list || []).map(p => p.id),
 			preferManual: source === "manual" && preferManual,
 			manualDefault: source === "manual" && manualDefault,
 			syncedAt: this._now(),
@@ -629,7 +630,7 @@ export class JourneyEngine {
 		return JSON.stringify(prev) === JSON.stringify({...this.s, party: this._savedParty});
 	}
 	/** A deliberate party choice saves identity, not characters, and stays outside game Undo. */
-	async pChooseParty (players, {source, manualDefault, isCurrent}) {
+	async pChooseParty (players, {source, manualDefault, isCurrent, ids, absentIds = []}) {
 		const revision = this._revision;
 		const stale = {error: "The journey or party changed. Review the current choices."};
 		if (this._savingParty) return stale;
@@ -641,7 +642,7 @@ export class JourneyEngine {
 			if (!this._matchesSaved(saved)) return {error: "The saved journey changed. Reload before choosing a party."};
 		}
 		if (this._savingParty || this._revision !== revision || !isCurrent()) return stale;
-		const party = this._partyMeta(players, {source, manualDefault, preferManual: source === "manual"});
+		const party = this._partyMeta(players, {source, manualDefault, ids, preferManual: source === "manual"});
 		if (this._storage) {
 			this._savingParty = true;
 			try {
@@ -662,6 +663,7 @@ export class JourneyEngine {
 			}
 			this._savedParty = party;
 		}
+		this._absentIds = new Set(absentIds);
 		this._setPlayers(players, party);
 		this._revision++;
 		this._emit({save: false});
@@ -697,6 +699,7 @@ export class JourneyEngine {
 		const people = seg.history ? [...seg.history.participants] : this.players.map(p => ({id: p.id, label: this._short(p.id), actions: this.actionsAt(i, p.id)}));
 		for (const id of participantIds(seg)) {
 			if (people.some(p => p.id === id)) continue;
+			if (this._isAbsent(id) && !this.slots(i, id).some(Boolean) && !(i === "camp" && (this.isGuard(id) || (seg.fire?.by === id && this._fireParticipates())))) continue;
 			if (this.player(id)) people.push({id, label: this._short(id), actions: this.actionsAt(i, id)});
 			else people.push({id, label: this._short(id), actions: this.slots(i, id).length, absent: true});
 		}
@@ -744,14 +747,14 @@ export class JourneyEngine {
 	_where () { return this.isDawn ? "Dawn" : this.isCamp ? "Camp" : this.s.segments[this.s.cursor]?.name; }
 	/** Cheap check (no roll evaluation, so dc() can use it without recursion). */
 	fireSetAt (i) {
-		if (i === "camp") return !!this.s.camp.campfire;
-		return this.isRest(i) && Object.values(this.seg(i).slots).some(arr => arr.some(sl => sl?.activity === "campfire"));
+		if (i === "camp") return !!this.s.camp.campfire && this._fireParticipates();
+		return this.isRest(i) && Object.values(this._activeSlots(i)).some(arr => arr.some(sl => sl?.activity === "campfire"));
 	}
 	/** The fire at a camp-style step. Only a critical failure puts it out; a plain failure still lights it. */
 	fireAt (i) {
-		if (i === "camp") { const o = this.fireOutcome(); return {set: !!this.s.camp.campfire, lit: !!this.s.camp.campfire && o?.key !== "critFail", outcome: o}; }
+		if (i === "camp") { const o = this.fireOutcome(); return {set: this.fireSetAt(i), lit: this.fireSetAt(i) && o?.key !== "critFail", outcome: o}; }
 		if (!this.isRest(i)) return {set: false, lit: false, outcome: null};
-		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
+		for (const [pid, arr] of Object.entries(this._activeSlots(i))) {
 			const k = arr.findIndex(sl => sl?.activity === "campfire");
 			if (k >= 0) { const p = this.primaryOf(i, "campfire") || {pid, slotIdx: k}; const o = this.outcome(i, p.pid, p.slotIdx); return {set: true, lit: o?.key !== "critFail", outcome: o, pid: p.pid}; }
 		}
@@ -763,7 +766,15 @@ export class JourneyEngine {
 	actDef (i, id) { return i === "camp" && id === "campfire" ? FIRE_DEF : (i === "camp" ? CAMP_ACT : this.isRest(i) ? REST_ACT : ACT)[id]; }
 	actList (i) { return Object.values(i === "camp" ? CAMP_ACT : this.isRest(i) ? REST_ACT : ACT); }
 
-	slots (i, pid) { return this.seg(i).slots[pid] || []; }
+	_isAbsent (pid) { return !!this._absentIds?.has(pid); }
+	_fireParticipates () { const fire = this.s.camp.fire; return !this._isAbsent(fire?.by) || fire?.roll?.total != null || !!this._closed("camp"); }
+	slots (i, pid) {
+		const arr = this.seg(i).slots[pid] || [];
+		if (!this._isAbsent(pid) || this._closed(i)) return arr;
+		// Keep rolled contributions and original slot indexes; unrolled jobs reconnect on return.
+		return arr.map(sl => sl?.total != null ? sl : null);
+	}
+	_activeSlots (i) { return Object.fromEntries(Object.keys(this.seg(i).slots).map(pid => [pid, this.slots(i, pid)])); }
 	actionsFor (pid) { return this.player(pid)?.journeyActions || 1; }
 
 	/* --- extra actions ---
@@ -781,6 +792,7 @@ export class JourneyEngine {
 		const saved = this.seg(i)?.history?.participants.find(p => p.id === pid);
 		if (saved) return saved.actions;
 		if (this._closed(i)) return 0;
+		if (this._isAbsent(pid)) return 0;
 		return this.baseActionsAt(i, pid) + this.standingExtra(pid, this.actionKind(i)) + this.stepExtra(i, pid);
 	}
 	/** How many jobs (tokens) the hero can hold here: their actions, less one for the camp fire-builder. */
@@ -835,14 +847,14 @@ export class JourneyEngine {
 	/** Players assigned to an activity in a segment: [{pid, slotIdx, slot}] */
 	participants (i, actId) {
 		const out = [];
-		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
+		for (const [pid, arr] of Object.entries(this._activeSlots(i))) {
 			arr.forEach((sl, k) => { if (sl?.activity === actId) out.push({pid, slotIdx: k, slot: sl}); });
 		}
 		return out;
 	}
 
 	assign (i, pid, slotIdx, actId) {
-		if (this._closed(i) || this.weatherAt(i).checks?.[actId]?.blocked) return null;
+		if (this._closed(i) || this._isAbsent(pid) || this.weatherAt(i).checks?.[actId]?.blocked) return null;
 		const lead = this.assistMode(i, actId) ? this.primaryOf(i, actId)?.slot : null;
 		return this._do(`${this._short(pid)} → ${actId ? ACT_LABEL(actId, this.campish(i)) : "nothing"}`, s => {
 			const seg = i === "camp" ? s.camp : s.segments[i];
@@ -966,7 +978,7 @@ export class JourneyEngine {
 		return R.computeEffectiveDc({
 			activityId: actId,
 			actDef: def,
-			activities: this.seg(i).slots,
+			activities: this._activeSlots(i),
 			allPlayers: history ? this.participantsAt(i).filter(p => !p.absent) : this.players,
 			pace,
 			baseDc: history?.baseDc ?? this.s.area.baseDc,
@@ -1027,7 +1039,7 @@ export class JourneyEngine {
 	}
 	/** Auto-roll: the tracker rolls d20 (2d20 with adv/dis) + the character's bonus. */
 	rollFor (i, pid, k) {
-		if (this._closed(i) || !this.slots(i, pid)[k]) return null;
+		if (this._closed(i) || this._isAbsent(pid) || !this.slots(i, pid)[k]) return null;
 		const roll = this._autoRoll(i, pid, k);
 		if (!roll) return null;
 		return this._do(`${this._short(pid)} rolled`, s => {
@@ -1055,9 +1067,9 @@ export class JourneyEngine {
 	rollAllRemaining (i) {
 		if (this._closed(i)) return 0;
 		const rolls = [];
-		for (const [pid, arr] of Object.entries(this.seg(i).slots)) {
+		for (const [pid, arr] of Object.entries(this._activeSlots(i))) {
 			arr.forEach((sl, k) => {
-				if (sl.total != null || !this.needsRoll(i, sl)) return;
+				if (!sl || sl.total != null || !this.needsRoll(i, sl)) return;
 				const roll = this._autoRoll(i, pid, k);
 				if (roll) rolls.push([pid, k, roll]);
 			});
@@ -1125,7 +1137,7 @@ export class JourneyEngine {
 	}
 	/** The job's Primary: the slot marked `lead`, otherwise the first hero assigned. At camp the fire-builder leads the fire. */
 	primaryOf (i, actId) {
-		if (i === "camp" && actId === "campfire") return this.s.camp.fire?.by ? {pid: this.s.camp.fire.by, slotIdx: -1, slot: null, fire: true} : null;
+		if (i === "camp" && actId === "campfire") return this.s.camp.fire?.by && this._fireParticipates() ? {pid: this.s.camp.fire.by, slotIdx: -1, slot: null, fire: true} : null;
 		const parts = this.participants(i, actId);
 		return parts.find(x => x.slot.lead) || parts[0] || null;
 	}
@@ -1238,12 +1250,12 @@ export class JourneyEngine {
 		}
 		if (i === "camp") {
 			const fo = this.fireOutcome();
-			if (this.s.camp.campfire && fo?.key !== "critFail") out.push({where, label: "Campfire is lit", value: 1, kind: "setup"});
+			if (this.fireSetAt("camp") && fo?.key !== "critFail") out.push({where, label: "Campfire is lit", value: 1, kind: "setup"});
 			if (fo?.key === "critFail") out.push({where, label: `${this._short(this.s.camp.fire.by)} · Campfire — flare and smoke`, value: FIRE_DEF.rmOnCritFail, kind: "roll"});
 		}
 		if (this.isRest(i)) { const f = this.fireAt(i); if (f.set && f.lit) out.push({where, label: "A fire is lit", value: 1, kind: "setup"}); }
 		const groups = {};
-		for (const [pid, arr] of Object.entries(seg.slots)) arr.forEach((sl, k) => { if (sl?.activity) (groups[sl.activity] ||= []).push({pid, k, sl}); });
+		for (const [pid, arr] of Object.entries(this._activeSlots(i))) arr.forEach((sl, k) => { if (sl?.activity) (groups[sl.activity] ||= []).push({pid, k, sl}); });
 		for (const [actId, list] of Object.entries(groups)) {
 			const def = this.actDef(i, actId);
 			if (!def) continue;
@@ -1324,7 +1336,7 @@ export class JourneyEngine {
 		return this._do("Party stealth", s => { const st = s.segments[i].stealth; st.on = !st.on; });
 	}
 	setStealthRoll (i, pid, total, d20 = null, auto = null) {
-		if (this._closed(i)) return null;
+		if (this._closed(i) || this._isAbsent(pid)) return null;
 		return this._do("Stealth roll", s => {
 			const stealth = s.segments[i].stealth;
 			if (d20 != null) (stealth.d20s ||= {})[pid] = d20;
@@ -1337,7 +1349,7 @@ export class JourneyEngine {
 		});
 	}
 	rollStealthFor (i, pid) {
-		if (this._closed(i)) return null;
+		if (this._closed(i) || this._isAbsent(pid)) return null;
 		const roll = this._autoRoll(i, pid, "stealth");
 		if (!roll) return null;
 		return this.setStealthRoll(i, pid, roll.total, roll.d20, {dice: roll.dice, appliedBonus: roll.appliedBonus});
@@ -1730,7 +1742,7 @@ export class JourneyEngine {
 		});
 	}
 	/** Every guard on a watch, its first guard first. */
-	watchPids (lead) { return [lead, ...(this.s.camp.watchMates?.[lead] || [])]; }
+	watchPids (lead) { return [lead, ...(this.s.camp.watchMates?.[lead] || [])].filter(pid => !this._isAbsent(pid) || this.s.camp.guardRolls[pid]?.total != null || this._closed("camp")); }
 	/** Every hero on watch tonight, in watch order. */
 	allGuards () { return this.s.camp.guards.flatMap(l => this.watchPids(l)); }
 	isGuard (pid) { return this.allGuards().includes(pid); }
@@ -1751,12 +1763,12 @@ export class JourneyEngine {
 		const {pace} = this.cond("camp");
 		return R.computeEffectiveDc({activityId: def.id,
 			actDef: def,
-			activities: this.s.camp.slots,
+			activities: this._activeSlots("camp"),
 			allPlayers: this.players,
 			pace,
 			baseDc: this.s.camp.history?.baseDc ?? this.s.area.baseDc,
 			weatherPreset: this.weatherAt("camp"),
-			campfireActive: this.s.camp.campfire,
+			campfireActive: this.fireSetAt("camp"),
 			isCamp: true});
 	}
 	_classify (roll, dc) {
@@ -1772,7 +1784,7 @@ export class JourneyEngine {
 	fireBonus (pid) { return R.computeActivityBonus(this.player(pid), FIRE_DEF, {}); }
 	fireOutcome () {
 		const c = this.s.camp;
-		if (!c.fire.by) return null;
+		if (!c.fire.by || !this._fireParticipates()) return null;
 		if (this.assistMode("camp", "campfire")) {
 			const r = this.resolved("camp", "campfire");
 			return r && !r.pending ? {key: r.key, dc: r.dc, total: r.total, mod: r.mod} : null;
@@ -1781,6 +1793,7 @@ export class JourneyEngine {
 	}
 	/** Who builds the fire (null = no fire tonight). Choosing a keeper lights it. Without a fire there is nobody to help. */
 	setFireKeeper (pid) {
+		if (this._isAbsent(pid)) return null;
 		return this._do(pid ? `${this._short(pid)} builds the fire` : "No campfire", s => {
 			s.camp.fire = {by: pid || null, roll: null, none: !pid}; s.camp.campfire = !!pid;
 			this._dropFireHelpers(s, pid ? [pid] : null);
@@ -1807,12 +1820,13 @@ export class JourneyEngine {
 	}
 	rollFire () {
 		const c = this.s.camp;
-		if (!c.fire.by) return null;
+		if (!c.fire.by || this._isAbsent(c.fire.by)) return null;
 		const roll = this._autoRoll("camp", c.fire.by, "fire");
 		if (!roll) return null;
 		return this._do("Campfire roll", s => { s.camp.fire.roll = roll; return true; });
 	}
 	setFireTotal (total, nat = null) {
+		if (this._isAbsent(this.s.camp.fire.by)) return null;
 		return this._do(`Campfire total ${total ?? "cleared"}`, s => { s.camp.fire.roll = total == null || Number.isNaN(total) ? null : {mode: "typed", d20: null, dice: null, total, nat}; });
 	}
 	/** Plain-language state of the fire for the camp header. */
@@ -1862,7 +1876,8 @@ export class JourneyEngine {
 	 */
 	watchOutcome (lead) {
 		const pids = this.watchPids(lead);
-		if (pids.length === 1) return this.guardOutcome(lead);
+		if (!pids.length) return null;
+		if (pids.length === 1) return this.guardOutcome(pids[0]);
 		const rolls = pids.map(p => this.s.camp.guardRolls[p]);
 		if (rolls.some(r => r?.total == null)) return null;
 		const dc = this.guardDc().dc;
@@ -1872,11 +1887,13 @@ export class JourneyEngine {
 	}
 	_guardRoll (pid, mode = this.guardAdvantage().mode) { const r = this._d20(mode); return {mode: "auto", ...r, total: r.d20 + this.guardBonus(pid).total}; }
 	rollGuard (pid) {
+		if (this._isAbsent(pid)) return null;
 		if (this.guardDc().dc == null) return null;
 		const roll = this._guardRoll(pid);
 		return this._do(`${this._short(pid)}'s watch roll`, s => { s.camp.guardRolls[pid] = roll; });
 	}
 	setGuardTotal (pid, total, nat = null) {
+		if (this._isAbsent(pid)) return null;
 		return this._do(`${this._short(pid)} watch total ${total ?? "cleared"}`, s => {
 			if (total == null || Number.isNaN(total)) delete s.camp.guardRolls[pid]; else s.camp.guardRolls[pid] = {mode: "typed", d20: null, dice: null, total, nat};
 		});
@@ -1915,7 +1932,8 @@ export class JourneyEngine {
 		if (!g.length) return [{idx: 0, pid: null, unwatched: true, from: fmt(start), to: fmt(start + 480), label: `${fmt(start)}–${fmt(start + 480)}`, n: 1, ...flag(0)}];
 		return g.map((pid, idx) => {
 			const from = fmt(start + idx * len); const to = fmt(start + (idx + 1) * len);
-			return {idx, pid, pids: this.watchPids(pid), from, to, label: `${from}–${to}`, outcome: this.watchOutcome(pid), n, ...flag(idx)};
+			const pids = this.watchPids(pid);
+			return {idx, pid, pids, unwatched: !pids.length, from, to, label: `${from}–${to}`, outcome: this.watchOutcome(pid), n, ...flag(idx)};
 		});
 	}
 	/** Pick which watch the night's event lands in (the DM rolled it at the table). */
@@ -1939,7 +1957,7 @@ export class JourneyEngine {
 		const totals = pids.map(pid => this.s.camp.guardRolls[pid]?.total);
 		const pending = totals.some(total => total == null);
 		let text, tone;
-		if (!w.pid) {
+		if (!w.pid || w.unwatched) {
 			text = "No one is on watch — the party is surprised.";
 			tone = "danger";
 		} else if (!reached) {
@@ -2095,11 +2113,11 @@ export class JourneyEngine {
 		if (!assigned && i !== "camp") return {kind: "assign", where, text: `Who does what this ${where.toLowerCase()}?`, hint: i > 0 ? "Press C to copy last segment's jobs." : "Pick an activity for each hero."};
 		if (!assigned) return {kind: "assign", where, text: "What does everyone do at camp?", hint: "Set the campfire and watch order, then assign activities."};
 		if (i !== "camp" && seg.risk?.range === "intense" && !seg.encounterResolved) return {...encounter, canContinue: true};
-		if (i === "camp" && this.s.camp.fire?.by && !this.s.camp.fire.roll) return {kind: "fire", where, pid: this.s.camp.fire.by, text: `${this._short(this.s.camp.fire.by)} builds the fire`, hint: "Survival or Nature — it decides whether Cook can happen."};
+		if (i === "camp" && this.s.camp.fire?.by && this._fireParticipates() && !this.s.camp.fire.roll) return {kind: "fire", where, pid: this.s.camp.fire.by, text: `${this._short(this.s.camp.fire.by)} builds the fire`, hint: "Survival or Nature — it decides whether Cook can happen."};
 		const pending = [];
-		for (const [pid, arr] of Object.entries(seg.slots)) {
+		for (const [pid, arr] of Object.entries(this._activeSlots(i))) {
 			arr.forEach((sl, k) => {
-				if (sl.total == null && this.needsRoll(i, sl) && !this.dc(i, sl.activity, sl).impossible) pending.push({pid, k, sl});
+				if (sl && sl.total == null && this.needsRoll(i, sl) && !this.dc(i, sl.activity, sl).impossible) pending.push({pid, k, sl});
 			});
 		}
 		const unassigned = this.players.filter(p => !seg.slots[p.id] && this.jobCapacity(i, p.id) > 0 && !(i !== "camp" && seg.banter?.[p.id]));
@@ -2132,7 +2150,7 @@ export class JourneyEngine {
 		const seg = this.seg(i);
 		if (!seg) return [];
 		const out = [];
-		if (i === "camp" && seg.fire?.by) out.push({pid: seg.fire.by, who: this._short(seg.fire.by), act: "Campfire", result: this.fireOutcome()?.key || null});
+		if (i === "camp" && seg.fire?.by && this._fireParticipates()) out.push({pid: seg.fire.by, who: this._short(seg.fire.by), act: "Campfire", result: this.fireOutcome()?.key || null});
 		for (const {id: pid, label} of this.participantsAt(i)) {
 			this.slots(i, pid).forEach((sl, k) => {
 				if (!sl) return;

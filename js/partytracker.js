@@ -115,7 +115,7 @@ const actions = {
 		}
 	},
 	onDownPill: () => {
-		const first = triageOrder(store.getCharacters()).find(isDowned);
+		const first = triageOrder(store.getPresentCharacters()).find(isDowned);
 		if (first) table?.showRow(first.id);
 	},
 };
@@ -166,10 +166,11 @@ const tooltip = createTooltip({root, store});
 hover = createHover({root, store, table, onConditions: openConditions});
 
 const updateSummary = () => {
-	const chars = store.getCharacters();
+	const chars = store.getPresentCharacters();
 	const levels = chars.map(c => getTotalLevel(c)).filter(n => n > 0);
 	shell.setSummary({
 		count: chars.length,
+		absent: store.getCharacters().length - chars.length,
 		avgLevel: levels.length ? levels.reduce((a, b) => a + b, 0) / levels.length : 0,
 		down: chars.filter(isDowned).length,
 	});

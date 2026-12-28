@@ -56,6 +56,25 @@ const fk = (wrap, key) => wrap.querySelector(`[data-fk="${key}"]`);
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("table focus preservation", () => {
+	test("absent members leave the grid but stay editable, with a focused one-action return", async () => {
+		const {store, table, kira, bram, wrap} = await mkTable();
+		store.setAttendance(kira, false);
+		expect(wrap.querySelector(`tr.row[data-id="${kira}"]`)).toBeNull();
+		const button = fk(wrap, `return:${kira}`);
+		expect(button).toBeTruthy();
+		button.focus();
+		store.updateCharacter(bram, {notes: "Other edit"});
+		expect(document.activeElement).toBe(button);
+		button.click();
+		expect(store.getCharacter(kira).isPresent).toBe(true);
+		expect(document.activeElement).toBe(fk(wrap, `open:${kira}`));
+		store.setAttendance(kira, false);
+		store.setAttendance(bram, false);
+		expect(wrap.textContent).toContain("Everyone is absent");
+		expect(wrap.querySelectorAll("[data-act=return]")).toHaveLength(2);
+		table.destroy();
+	});
+
 	test("a focused row element survives edits to another character — same node, still focused", async () => {
 		const {store, kira, bram, wrap} = await mkTable();
 		const btn = fk(wrap, `hp-q:${kira}:-1`);

@@ -93,7 +93,7 @@ export function mountGlance ({mount, store, shell, table}) {
 
 	const render = () => {
 		const lens = shell.getLens();
-		const chars = store.getCharacters();
+		const chars = store.getPresentCharacters();
 		const html = glanceHtml(glanceFacts(chars, store.getSettings(), lens), lens, {fade, partySize: chars.length, status: store.getPersistenceStatus()});
 		if (html === last) return;
 		last = html;

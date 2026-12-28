@@ -285,7 +285,7 @@ export function drawerHtml (c, s, {adjOpen = false} = {}) {
 	const sub = [c.importStatus === "estimated" ? "Estimated" : "", classLine(c), c.race, c.player ? `played by ${c.player}` : ""].filter(Boolean).join(" · ");
 	return `<div class="dr__head" data-key="head"><div><h2 id="pt-dr-title" class="display" tabindex="-1" data-fk="dr-title">${esc(c.name || "Unnamed")}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</div>`
 		+ `<button type="button" class="btn btn--ghost btn--icon" data-dr="close" data-fk="dr-close" aria-label="Close panel (Esc)" title="Close (Esc)">${icon("x")}</button></div>`
-		+ `<div class="dr__body" data-key="body">${heroHtml(c, s)}${identityHtml(c, s)}${vitalsHtml(c, s)}${sensesHtml(c)}${abilitiesHtml(c)}${savesHtml(c)}${skillsHtml(c, s)}${langsHtml(c)}${tgttHtml(c, s)}${adjustmentsHtml(c, s, adjOpen)}${notesHtml(c)}${footHtml()}</div>`;
+		+ `<div class="dr__body" data-key="body"><section class="dr__sec" data-key="attendance"><h3>Attendance</h3><p>${c.isPresent === false ? "Absent" : "Present"} · <span class="hint">Temporary absence keeps all details and past history.</span></p><button type="button" class="btn btn--sm" data-dr="attendance" data-fk="dr-attendance">${c.isPresent === false ? "Mark present" : "Mark absent"}</button></section>${heroHtml(c, s)}${identityHtml(c, s)}${vitalsHtml(c, s)}${sensesHtml(c)}${abilitiesHtml(c)}${savesHtml(c)}${skillsHtml(c, s)}${langsHtml(c)}${tgttHtml(c, s)}${adjustmentsHtml(c, s, adjOpen)}${notesHtml(c)}${footHtml()}</div>`;
 }
 
 /* ---------- Mount ---------- */
@@ -405,6 +405,10 @@ export function mountDrawer ({root, store, table, shell = null, mount, canEdit =
 		if (btn.dataset.dr !== "close" && !canEdit()) return;
 		const id = openId;
 		switch (btn.dataset.dr) {
+			case "attendance":
+				commitActive();
+				if (store.setAttendance(id, store.getCharacter(id).isPresent === false)) table?.offerUndo();
+				return;
 			case "close": close(); return;
 			case "remove": remove(); return;
 			case "save": store.updateCharacter(id, c => ({...c, saveProficiencies: {...c.saveProficiencies, [btn.dataset.ab]: !c.saveProficiencies?.[btn.dataset.ab]}})); return;

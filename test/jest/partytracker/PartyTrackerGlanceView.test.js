@@ -63,6 +63,17 @@ const chip = (mount, fk) => mount.querySelector(`[data-fk="${fk}"]`);
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("glance band chips", () => {
+	test("attendance removes heroes from glance comparisons until return", async () => {
+		const {mount, store, kira, bram} = await mkBand();
+		store.setAttendance(kira, false);
+		expect(chip(mount, `gl:init:${kira}`)).toBeNull();
+		expect(chip(mount, `gl:init:${bram}`)).toBeTruthy();
+		store.setAttendance(bram, false);
+		expect(mount.querySelector("[data-gl]")).toBeNull();
+		store.setAttendance(kira, true);
+		expect(chip(mount, `gl:init:${kira}`)).toBeTruthy();
+	});
+
 	test("Combat compares initiative bonuses, not rolled turns", async () => {
 		const {mount} = await mkBand();
 		expect(mount.querySelector("[data-gf='init'] .gf__l").textContent).toBe("Initiative bonuses");

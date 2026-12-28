@@ -10,6 +10,40 @@
 }
 
 @layer vetools {
+	#pt-root .pt-absent {
+		padding: 16px;
+		border-top: 1px solid var(--pt-border-strong);
+		color: var(--pt-ink-2);
+		font-size: var(--pt-f-sm);
+
+		h2 { font-size: var(--pt-f-md); }
+		ul {
+			margin: 0;
+			padding: 0;
+			list-style: none;
+		}
+
+		li {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			padding: 6px 0;
+		}
+
+		.nm {
+			white-space: normal;
+			text-align: left;
+			overflow-wrap: anywhere;
+		}
+	}
+
+	#pt-root .pt-absent-empty {
+		padding: 16px;
+		color: var(--pt-ink-2);
+		font-size: var(--pt-f-sm);
+	}
+
 	#pt-root .wrap {
 		flex: 0 1 auto;
 		overflow: auto;

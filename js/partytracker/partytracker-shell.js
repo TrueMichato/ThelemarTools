@@ -216,10 +216,12 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 			? h("button", {type: "button", class: "down-pill", onclick: () => actions.onDownPill?.()}, icon("alert"), `${down} down`)
 			: "");
 		const hasParty = parts.count > 0;
-		emptyState.hidden = !hasPartyRead || hasParty;
-		board.querySelector(`#${MOUNTS.table}`).hidden = !hasParty;
+		const hasMembers = hasParty || summary.absent > 0;
+		if (summary.absent > 0) meta.append(h("span", {class: "avg"}, ` · ${summary.absent} absent`));
+		emptyState.hidden = !hasPartyRead || hasMembers;
+		board.querySelector(`#${MOUNTS.table}`).hidden = !hasMembers;
 		board.querySelector(`#${MOUNTS.glance}`).hidden = !hasParty;
-		root.classList.toggle("is-empty", !hasParty);
+		root.classList.toggle("is-empty", !hasMembers);
 	};
 
 	const setControl = ({phase, editable, status: state, message, hasRead, roster}) => {

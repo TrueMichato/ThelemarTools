@@ -84,6 +84,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 
 ## Party
 
+- Attendance: only roster `isPresent: false` excludes active players. Keep full roster IDs in journey `party.ids`, so all-absent stays live through reload instead of invoking manual fallback. Suspend unrolled jobs/fire/guards without deleting assignments; keep rolled contributions and completed history. Uncovered watch windows stay scheduled as unwatched. Return reconnects slots. Manual heroes never inherit roster absence.
 - Roster read only in `journeytracker-party.js`, through the Party Tracker's `PartyRosterStore` (`get()` + `subscribe()`; transport: localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback). Envelopes are re-validated with `parseEnvelope`. `createPartyAdapter({store, rosterStore, onChange})`; `stop()` unsubscribes (page `pagehide`), `pStart` resumes (`pageshow` from bfcache). `settings.enableTgtt` unlocks TGTT skills.
 - Only the Party editor shares a verified save. A saved empty party or verified deletion of a tracked party by Load State clears the roster. At Dawn a missing roster falls back to manual heroes. Later, a source switch or disjoint membership requires a choice. Keep the last party in memory or pause if unavailable. Match by ID, not name.
 - `setPlayers()` notifies **without saving or taking Undo**. A journey edit or explicit decision persists `party.ids`, `preferManual` and `manualDefault`, not player documents. See `docs/journeytracker/03-party-integration.md`.

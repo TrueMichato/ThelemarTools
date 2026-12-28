@@ -129,7 +129,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 	const renderListeners = new Set();
 
 	const S = () => store.getSettings();
-	const chars = () => store.getCharacters();
+	const chars = () => store.getPresentCharacters();
 	const byId = id => store.getCharacter(id);
 	const lens = () => shell.getLens();
 	const saveUi = () => { try { storage?.setItem(TABLE_STORAGE_KEY, JSON.stringify(ui)); } catch { /* storage full or blocked */ } };
@@ -415,6 +415,9 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 
 	const tableHtml = (collapse = 0) => {
 		const list = chars();
+		const absent = store.getCharacters().filter(c => c.isPresent === false);
+		const absentHtml = absent.length ? `<section class="pt-absent" data-key="absent" aria-labelledby="pt-absent-title"><h2 id="pt-absent-title">Absent <span>${absent.length}</span></h2><p class="hint">Details are kept. Mark a character present when they return.</p><ul>${absent.map(c => `<li data-key="absent:${esc(c.id)}"><button type="button" class="nm" data-act="open" data-id="${esc(c.id)}" data-fk="absent-open:${esc(c.id)}" aria-haspopup="dialog">${esc(c.name || "Unnamed")}</button><button type="button" class="btn btn--sm" data-act="return" data-id="${esc(c.id)}" data-fk="return:${esc(c.id)}" aria-label="Mark ${esc(c.name || "Unnamed")} present"${store.canEdit ? "" : " disabled"}>Mark present</button></li>`).join("")}</ul></section>` : "";
+		if (!list.length) return `<p class="pt-absent-empty" data-key="all-absent" role="status">Everyone is absent. No one is included in party checks or shared participation.</p>${absentHtml}`;
 		const allCols = allColumns();
 		const hidden = collapse ? allCols.filter(c => c.lens).slice(-collapse) : [];
 		let cols = allCols.filter(c => !hidden.includes(c));
@@ -437,7 +440,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 		}
 		body += `${up.map(c => rowHtml(c, cols)).join("")}</tbody>`;
 		const cls = ["grid", checkCol && check ? "has-check" : "", compact ? "is-compact" : lens() === "skills" ? "is-skills" : ""].filter(Boolean).join(" ");
-		return `<table class="${cls}" aria-label="Party, ${list.length} character${list.length === 1 ? "" : "s"}" data-key="grid"><thead data-key="thead">${headHtml(cols, hidden)}</thead>${body}</table>`;
+		return `<table class="${cls}" aria-label="Party, ${list.length} character${list.length === 1 ? "" : "s"}" data-key="grid"><thead data-key="thead">${headHtml(cols, hidden)}</thead>${body}</table>${absentHtml}`;
 	};
 
 	const ticks = new WeakMap();
@@ -461,14 +464,14 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 
 	const render = () => {
 		const list = chars();
-		if (!list.length) {
+		if (!store.getCharacters().length) {
 			wrap.replaceChildren();
 			hpEdit = loadEdit = null;
 			activeRowId = null;
 			renderListeners.forEach(fn => fn({cols: [], chars: list}));
 			return;
 		}
-		if (!activeRowId || !byId(activeRowId)) activeRowId = triageOrder(list)[0]?.id || null;
+		if (!activeRowId || !list.some(c => c.id === activeRowId)) activeRowId = triageOrder(list)[0]?.id || null;
 		if (hpEdit && !byId(hpEdit.id)) hpEdit = null;
 		if (loadEdit && !byId(loadEdit.id)) loadEdit = null;
 		rendering = true;
@@ -550,7 +553,7 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 	const focusRow = (id, {fk = null, scroll = true} = {}) => {
 		if (!byId(id)) return false;
 		setActiveRow(id);
-		const el = q(fkSel(fk || `row:${id}`));
+		const el = q(fkSel(fk || `row:${id}`)) || q(fkSel(`absent-open:${id}`));
 		if (!el) return false;
 		el.focus({preventScroll: true});
 		if (scroll) el.scrollIntoView?.({block: "nearest", inline: "nearest", behavior: reduceMotion() ? "auto" : "smooth"});
@@ -685,8 +688,13 @@ export function createTable ({root, mount, store, shell, toasts = null, storage 
 			if (tr?.matches("tr.row") && !t.closest("button, input, a, label, [data-hw], [tabindex]:not(tr)")) tr.focus({preventScroll: true});
 			return;
 		}
-		const id = rowId;
+		const id = rowId || a.dataset.id;
 		switch (a.dataset.act) {
+			case "return":
+				if (!store.canEdit) return;
+				pendingFocus = `open:${id}`;
+				if (store.setAttendance(id, true)) offerUndo();
+				break;
 			case "stats":
 				showStats = !showStats;
 				renderWithFocus("stats");

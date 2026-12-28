@@ -1,4 +1,44 @@
-import type {Page} from "@playwright/test";
+import {expect, type Page} from "@playwright/test";
+
+/** A real, validated combat save with one foe and an unlinked ally; attendance must never remove the ally. */
+export async function seedAttendanceEncounter (page: Page) {
+	await page.goto("/encounterworkspace.html?ew=1");
+	await page.locator("#encounter-workspace[aria-busy='false']").waitFor();
+	await page.evaluate(async () => {
+		const {monster} = await (await fetch("data/bestiary/bestiary-mm.json")).json();
+		const goblin = monster.find((it: {name: string}) => it.name === "Goblin");
+		if (!goblin) throw new Error("Missing fixture Goblin");
+		const {EncounterWorkspaceState, EncounterWorkspaceStore} = await import(new URL("js/encounterworkspace/encounterworkspace-state.js", location.href).href);
+		const {createEncounterPartyInstance} = await import(new URL("js/encounterworkspace/encounterworkspace-party.js", location.href).href);
+		const state = EncounterWorkspaceState.validate({
+			version: 4,
+			sourceList: {name: "Attendance encounter", saveId: "attendance"},
+			instances: [
+				{id: "goblin", hash: "goblin_mm", monster: goblin, conditions: [], areaNotes: [], modifiers: [], statblockOperations: [], hp: {current: 7, max: 7, temp: 0}, initiative: 18},
+				createEncounterPartyInstance({id: "manual-ally", name: "Unlinked ally", hpMax: 20, ac: 12, initiative: 1}),
+			],
+			selectedIds: [], omissions: [], groups: [], ungroupedIds: [], turn: {round: 0, activeId: null},
+		});
+		await new EncounterWorkspaceStore().pSave(state);
+	});
+	await page.goto("/encounterworkspace.html?ew=2");
+	await page.locator("#ew-cockpit[aria-busy='false']").waitFor();
+}
+
+export async function readAttendanceEncounter (page: Page) {
+	return page.evaluate(async () => {
+		const {EncounterWorkspaceStore} = await import(new URL("js/encounterworkspace/encounterworkspace-state.js", location.href).href);
+		return new EncounterWorkspaceStore().pLoad();
+	});
+}
+
+export async function setAttendanceCombatInitiative (page: Page, name: string, total: number) {
+	const row = page.locator(".ewc-row").filter({hasText: name});
+	await row.locator(".ewc-row__init").click();
+	await row.locator(".ewc-row__initin").fill(String(total));
+	await row.locator(".ewc-row__initin").press("Enter");
+	await expect(row.locator(".ewc-row__init")).toHaveText(String(total));
+}
 
 export type EncounterWorkspaceUi = "legacy" | "cockpit";
 
